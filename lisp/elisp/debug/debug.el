@@ -1,4 +1,4 @@
-;;; debug.el --- debuggers and related commands for Emacs  -*- lexical-binding: t -*-
+;;; debug.el --- debuggers and related commands for Romacs  -*- lexical-binding: t -*-
 
 ;; Copyright (C) 1985-1986, 1994, 2001-2026 Free Software Foundation,
 ;; Inc.
@@ -32,7 +32,7 @@
 (require 'romacs-debug-header)
 
 (defgroup debugger nil
-  "Debuggers and related commands for Emacs."
+  "Debuggers and related commands for Romacs."
   :prefix "debugger-"
   :group 'debug)
 
@@ -43,8 +43,8 @@
   :version "20.3")
 
 (defcustom debugger-batch-max-lines 40
-  "Maximum lines to show in debugger buffer in a noninteractive Emacs.
-When the debugger is entered and Emacs is running in batch mode,
+  "Maximum lines to show in debugger buffer in a noninteractive session.
+When the debugger is entered and Romacs is running in batch mode,
 if the backtrace text has more than this many lines,
 the middle is discarded, and just the beginning and end are displayed."
   :type 'integer
@@ -166,7 +166,7 @@ In interactive sessions, this switches to a backtrace buffer and shows
 the Lisp backtrace of function calls there.  In batch mode (more accurately,
 when `noninteractive' is non-nil), it shows the Lisp backtrace on the
 standard error stream (unless `backtrace-on-error-noninteractive' is nil),
-and then kills Emacs, causing it to exit with a negative exit code.
+and then kills Romacs, causing it to exit with a negative exit code.
 
 Arguments are mainly for use when this is called from the internals
 of the evaluator.
@@ -622,7 +622,7 @@ The environment used is the one when entering the activation frame at point."
 (put 'debugger-mode 'mode-class 'special)
 
 (define-derived-mode debugger-mode backtrace-mode "Debugger"
-  "Mode for debugging Emacs Lisp using a backtrace.
+  "Mode for debugging Lisp using a backtrace.
 \\<debugger-mode-map>
 A frame marked with `*' in the backtrace means that exiting that
 frame will enter the debugger.  You can flag frames to enter the

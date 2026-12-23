@@ -328,7 +328,7 @@ a list of address strings."
                   (time-string &optional error? no-822?))
 
 (defun ietf-drums-parse-date (string)
-  "Return an Emacs time spec from STRING."
+  "Return a time spec from STRING."
   (require 'ietf-drums-date)
   (encode-time (ietf-drums-parse-date-string string)))
 

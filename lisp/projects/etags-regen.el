@@ -93,7 +93,7 @@ Each language should be one of the recognized by etags, see
 `etags --help'.  Each tag regexp should be a string in the format
 documented for the `--regex' arguments (without `{language}').
 
-We currently support only Emacs's etags program with this option."
+This option needs the `etags' program; `ctags' does not support it."
   :type '(repeat
           (cons
            :tag "Languages group"

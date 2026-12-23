@@ -26,7 +26,7 @@
     ("\\.pdf\\'" . org-romacs-open-document)
     ("\\.epub\\'" . org-romacs-open-document)
     ("\\.x?html?\\'" . org-romacs-open-html))
-  "`org-file-apps' in Romacs: GNU's, with documents and web pages opened inside.
+  "`org-file-apps' with documents and web pages opened in Romacs.
 The file name regexps have no groups, so a link's `::' search does not
 keep them from matching.")
 

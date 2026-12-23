@@ -21,7 +21,7 @@ fn integer(n: u64) -> Value {
 // so a capture open across the call holds the cells that ran.  Returns
 // the capture's depth, for `romacs--macro-capture-end'.  A non-symbol is
 // left out.  `macroexpand-1' and `macroexp--compiler-macro' open one as
-// they resolve a head or apply a handler.  Not in GNU.
+// they resolve a head or apply a handler.
 defsubr! { name = "romacs--macro-capture", gnu = "romacs:macro-record", effect = Global,
 fn macro_capture(cx; rest symbols) -> Value {
     let depth = cx.open_macro_capture(symbols);
@@ -30,7 +30,7 @@ fn macro_capture(cx; rest symbols) -> Value {
 
 // (romacs--macro-capture-end DEPTH RECORD): close the capture at DEPTH,
 // and any left open above it; with RECORD non-nil, the compile now running
-// expanded a form through its cells.  Returns nil.  Not in GNU.
+// expanded a form through its cells.  Returns nil.
 defsubr! { name = "romacs--macro-capture-end", gnu = "romacs:macro-record", effect = Global,
 fn macro_capture_end(cx, depth: Value, record: Value) {
     let depth = depth.as_integer().ok().and_then(|d| usize::try_from(d).ok()).ok_or_else(|| Fault::Wrong("natnump", depth))?;
@@ -44,7 +44,7 @@ fn macro_capture_end(cx, depth: Value, record: Value) {
 // lambdas a definition makes and the function an advice wrapper holds.
 // With TRANSITIVE, return instead those a redefinition of SYMBOL would make
 // stale: also the callers of each macro whose expander is stale.  Sorted
-// by name.  Not in GNU.
+// by name.
 defsubr! { name = "romacs-who-macroexpands", gnu = "romacs:macro-record", effect = Reads,
 fn who_macroexpands(cx, name: Value; optional transitive: Value) {
     let callers: Vec<Value> = cx.who_macroexpands(name, transitive != Value::NIL)?.into_iter().map(symbol).collect();
@@ -62,7 +62,7 @@ fn who_macroexpands(cx, name: Value; optional transitive: Value) {
 // clock runs, as in a world build), and JOINED, the macros whose
 // expanders are among them, whose callers it would reach too.  The scan
 // runs as this is read.  `:functions', `:scan-ns' and `:max-scan-ns' sum
-// and bound the log's.  Not in GNU.
+// and bound the log's.
 defsubr! { name = "romacs-macro-invalidation-stats", gnu = "romacs:macro-record", effect = Reads,
 fn macro_invalidation_stats(cx) -> Value {
     let (events, writes) = cx.macro_invalidations();

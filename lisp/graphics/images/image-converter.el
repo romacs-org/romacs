@@ -34,7 +34,7 @@
 The value should a symbol, either `imagemagick', `graphicsmagick',
 or `ffmpeg'.
 
-If nil, Emacs will try to find one of the supported converters
+If nil, Romacs will try to find one of the supported converters
 installed on the system.
 
 The actual range of image formats that will be converted depends
@@ -49,7 +49,7 @@ unclaimed image extensions."
 (defcustom image-convert-to-format "png"
   "The image format to convert to.
 This should be a string like \"png\" or \"ppm\", or some
-other (preferably lossless) format that Emacs understands
+other (preferably lossless) format that Romacs understands
 natively.  The converter chosen has to support this format; if
 not, the conversion will fail."
   :group 'image
@@ -102,7 +102,7 @@ like \"image/gif\"."
        'image-convert))
 
 (defun image-convert (image &optional image-format)
-  "Convert IMAGE to an image format which Emacs understands.
+  "Convert IMAGE to an image format which Romacs understands.
 This will usually be \"png\", but is controlled by the value
 of the `image-convert-to-format' user option.
 
@@ -215,7 +215,7 @@ converted image data as a string."
         (nreverse formats)))))
 
 (defun image-converter--find-converter ()
-  "Find an installed image converter Emacs can use."
+  "Find an installed image converter Romacs can use."
   (catch 'done
     (dolist (elem image-converter--converters)
       (when-let* ((formats (image-converter--filter-formats
@@ -320,7 +320,7 @@ converted image data as a string."
 
 ;;;###autoload
 (defun image-converter-add-handler (suffix converter)
-  "Make Emacs use CONVERTER to parse image files whose names end with SUFFIX.
+  "Make Romacs use CONVERTER to parse image files whose names end with SUFFIX.
 CONVERTER is a function with two arguments, the file name or a string
 with the image data, and a non-nil value if the first argument is image data.
 The converter should produce the image in the current buffer, converted to

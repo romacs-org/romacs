@@ -1,4 +1,4 @@
-;;; lisp-mnt.el --- utility functions for Emacs Lisp maintainers  -*- lexical-binding:t -*-
+;;; lisp-mnt.el --- utility functions for Lisp maintainers  -*- lexical-binding:t -*-
 
 ;; Copyright (C) 1992-2026 Free Software Foundation, Inc.
 
@@ -115,7 +115,7 @@
 ;;; Variables:
 
 (defgroup lisp-mnt nil
-  "Utility functions for Emacs Lisp maintainers."
+  "Utility functions for Lisp maintainers."
   :prefix "lm-"
   :group 'maint)
 
@@ -482,9 +482,9 @@ like this:
 
     ;;; some-cool-package.el ends here
 
-Such lines are required for a package to be installable by package.el in
-Emacs 29.1 or earlier, but are optional in later versions.  If the
-package depends on a version of Emacs where package.el requires such
+Such lines are required for a package to be installable by package.el
+version 29.1 or earlier, but are optional in later versions.  If the
+package depends on a version where package.el requires such
 comments, or if no version requirement is specified, return non-nil.
 
 If optional argument FILE is non-nil, use that file instead of the
@@ -682,7 +682,7 @@ It is nil for a file of Romacs, whose Maintainer header credits upstream."
 (defun lm-report-bug (topic)
   "Report a bug in the package currently being visited to its maintainer.
 Prompts for bug subject TOPIC.  Leaves you in a mail buffer.
-A file of Romacs, or one naming no maintainer, goes to `report-emacs-bug'."
+A file of Romacs, or one naming no maintainer, goes to `romacs-report-bug'."
   (interactive
    (progn
      (require 'emacsbug)
@@ -692,7 +692,7 @@ A file of Romacs, or one naming no maintainer, goes to `report-emacs-bug'."
         (addr (lm--bug-maintainer))
         (version (lm-version)))
     (if (null addr)
-        (report-emacs-bug topic)
+        (romacs-report-bug topic)
       (compose-mail (concat (car addr) " <" (cdr addr) ">") topic)
       (goto-char (point-max))
       (insert "\nIn " package)

@@ -97,7 +97,7 @@ the result is
 
 that may be executed as shell command or evaluated by
 \\[eval-expression] (wrapped with parenthesis) to read the manual
-in Emacs.
+in Romacs.
 
 Calling convention is similar to `org-link-make-description-function'.
 DESC has higher priority and returned when it is both non-nil and
@@ -137,8 +137,7 @@ non-empty.  If LINK is not an Info link, DESC is returned."
     "org" "pcl-cvs" "pgg" "rcirc" "reftex" "remember" "sasl" "sc" "semantic"
     "ses" "sieve" "smtpmail" "speedbar" "srecode" "todo-mode" "tramp" "transient"
     "url" "use-package" "vhdl-mode" "vip" "viper" "vtable" "widget" "wisent" "woman")
-  "List of Emacs documents available.
-Taken from <https://www.gnu.org/software/emacs/manual/html_mono/.>")
+  "Info manuals `org-info-map-html-url' links to their page on the web.")
 
 (defcustom org-info-other-documents
   '(("dir" . "https://www.gnu.org/manual/manual.html") ; index
@@ -154,9 +153,8 @@ converted to use these URL."
 
 (defun org-info-map-html-url (filename)
   "Return the URL or HTML file associated with the Info FILENAME.
-If FILENAME refers to an official GNU document, return the URL of the
-official page for that document, e.g., use \"gnu.org\" for all Emacs
-related documents.  Otherwise, append \".html\" to the FILENAME.  See
+If FILENAME is a manual published on the web, return the URL of its
+official page.  Otherwise, append \".html\" to the FILENAME.  See
 `org-info-emacs-documents' and `org-info-other-documents' for
 details."
   (cond ((cdr (assoc filename org-info-other-documents)))

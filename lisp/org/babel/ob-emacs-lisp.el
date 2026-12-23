@@ -1,4 +1,4 @@
-;;; ob-emacs-lisp.el --- Babel Functions for Emacs-lisp Code -*- lexical-binding: t; -*-
+;;; ob-emacs-lisp.el --- Babel Functions for Romacs Lisp Code -*- lexical-binding: t; -*-
 
 ;; Copyright (C) 2009-2026 Free Software Foundation, Inc.
 
@@ -33,7 +33,7 @@
 (require 'ob-core)
 
 (defconst org-babel-header-args:emacs-lisp '((lexical . :any))
-  "Emacs-lisp specific header arguments.")
+  "Header arguments specific to Romacs Lisp.")
 
 (defvar org-babel-default-header-args:emacs-lisp '((:lexical . "no"))
   "Default arguments for evaluating an emacs-lisp source block.

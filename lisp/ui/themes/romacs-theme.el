@@ -338,7 +338,7 @@ each ON slot's (default `bg'), for text; (dim SLOT [ON]) floored to 3:1
 against ON's (default `bg'), for de-emphasised text; (wave SLOT) a wavy
 underline in SLOT's colour floored to 3:1 against `bg'; t is t.
 Every other VALUE is itself.  A row
-sets colours and styles, never a size; where GNU's own spec gives a face
+sets colours and styles, never a size; where the face's own spec gives it
 its font by inheritance (`fixed-pitch', `variable-pitch', the mode
 line's), the row keeps it, since a theme's spec replaces the face's own.")
 
@@ -389,8 +389,8 @@ row for each of `romacs-theme-face-table'."
 (defun romacs-theme--romacs-face-p (face)
   "Whether FACE is one Romacs's engine colours over a Modus table: Romacs's
 own faces, the fringes and dividers a pane is separated without,
-`font-lock-comment-delimiter-face', which keeps GNU's defface relation
-(it inherits `font-lock-comment-face', as GNU's own tests and every
+`font-lock-comment-delimiter-face', which keeps its defface relation
+(it inherits `font-lock-comment-face', as tests and every
 change to the comment face expect) where Modus gives it the comment's
 colour directly, and `flyspell-incorrect', the spell marks it paints, in
 the warning colour where Modus gives the error one."
@@ -517,7 +517,7 @@ the warning colour where Modus gives the error one."
 ;; GNU's `theme-list-variants' reads a theme's family from its symbol, which
 ;; a theme not loaded yet would not have.
 (defun romacs-theme--register (rows)
-  "Give each theme of ROWS, (NAME MODE FAMILY), the properties GNU's
+  "Give each theme of ROWS, (NAME MODE FAMILY), the properties the
 variant lookup reads."
   (dolist (entry rows)
     (put (car entry) 'theme-properties
@@ -528,7 +528,7 @@ variant lookup reads."
 ;;;; Defining a theme
 
 (defun romacs-theme--custom-define (name doc properties mode rows)
-  "Declare theme NAME as GNU's theme over ROWS (`romacs-theme-rows'): the
+  "Declare theme NAME as a Custom theme over ROWS (`romacs-theme-rows'): the
 adapter from that value to Custom."
   (custom-declare-theme name (intern (concat (symbol-name name) "-theme")) doc
                         (list :kind 'color-scheme :background-mode mode :family (plist-get properties :family)))
@@ -564,7 +564,7 @@ RESOLVED, over it, then :floor's floors, then :faces."
 (defun romacs-theme-define (name doc &rest properties)
   "Define theme NAME, documented by DOC, from PROPERTIES :palette (base
 and pinned slots, `romacs-theme-resolve'), :mode and :family.  It is
-GNU's theme, enabled and disabled as any other, and its faces are Modus's
+a Custom theme, enabled and disabled as any other, and its faces are Modus's
 table, so every theme maps and sizes faces alike: with :modus
 \(`romacs-theme--modus-palette') the table is over that palette, Romacs's
 own faces over it from :palette, then :floor's floors and :faces on top;
@@ -670,7 +670,7 @@ vocabulary (see etc/themes/README.md), for example
 
 (defvar romacs-theme-fallback 'default
   "The theme a session starts in, which the first colour scheme enabled
-over it replaces; nil for GNU's stacking.")
+over it replaces; nil for plain stacking.")
 
 (defvar romacs-theme--stock nil
   "Non-nil while `romacs-theme-fallback' is enabled as the session's
@@ -678,7 +678,7 @@ stock theme rather than by choice.")
 
 (defun romacs-theme--colour-scheme-p (theme)
   "Whether THEME is a colour scheme: one that says so (`:kind'
-`color-scheme', as GNU's and Modus's themes do), or one that says nothing
+`color-scheme', as Modus's themes do), or one that says nothing
 and sets the `default' face, as most third-party themes do.  A theme
 packages use for their own settings, such as `use-package''s for
 `:custom-face', is neither."
@@ -694,8 +694,7 @@ packages use for their own settings, such as `use-package''s for
   "Run from `enable-theme-functions': THEME, a colour scheme enabled over
 the stock theme, replaces it, once.  Romacs's own colour schemes (those
 `romacs-theme-define' made) are one look each: enabling one disables the
-others, so `rum' and `default' toggle.  Other themes keep stacking as
-GNU's do."
+others, so `rum' and `default' toggle.  Other themes keep stacking."
   (cond ((eq theme 'user))
         ((get theme 'romacs-palette)
          (setq romacs-theme--stock nil)

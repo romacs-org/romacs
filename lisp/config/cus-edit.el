@@ -1,4 +1,4 @@
-;;; cus-edit.el --- tools for customizing Emacs and Lisp packages -*- lexical-binding:t -*-
+;;; cus-edit.el --- tools for customizing Romacs and Lisp packages -*- lexical-binding:t -*-
 
 ;; Copyright (C) 1996-2026 Free Software Foundation, Inc.
 
@@ -61,8 +61,7 @@
 ;;; Customization Groups.
 
 (defgroup emacs nil
-  "Customization of the One True Editor."
-  :link '(custom-manual "(emacs)Top"))
+  "Customization of Romacs.")
 
 ;; Most of these groups are stolen from `finder.el',
 (defgroup editing nil
@@ -96,7 +95,6 @@
 
 (defgroup emulations nil
   "Emulations of other editors."
-  :link '(custom-manual "(emacs)Emulation")
   :group 'editing)
 
 (defgroup external nil
@@ -121,7 +119,7 @@
   :group 'programming)
 
 (defgroup lisp nil
-  "Lisp support, including Emacs Lisp."
+  "Lisp support, including Romacs Lisp."
   :link '(custom-group-link :tag "Font Lock Faces group" font-lock-faces)
   :group 'languages
   :group 'development)
@@ -137,7 +135,7 @@
   :group 'programming)
 
 (defgroup applications nil
-  "Applications written in Emacs."
+  "Applications written in Lisp."
   :group 'emacs)
 
 (defgroup calendar nil
@@ -158,28 +156,28 @@
   :group 'applications)
 
 (defgroup development nil
-  "Support for further development of Emacs."
+  "Support for further development of Romacs."
   :group 'emacs)
 
 (defgroup docs nil
-  "Support for Emacs documentation."
+  "Support for Romacs documentation."
   :group 'development)
 
 (defgroup extensions nil
-  "Emacs Lisp language extensions."
+  "Romacs Lisp language extensions."
   :group 'development)
 
 (defgroup internal nil
-  "Code for Emacs internals, build process, defaults."
+  "Code for Romacs internals, build process, defaults."
   :group 'development)
 
 (defgroup maint nil
-  "Maintenance aids for the Emacs development group."
+  "Maintenance aids for the Romacs developers."
   :tag "Maintenance"
   :group 'development)
 
 (defgroup environment nil
-  "Fitting Emacs with its environment."
+  "Fitting Romacs with its environment."
   :group 'emacs)
 
 (defgroup system-interface nil
@@ -200,7 +198,6 @@
 
 (defgroup i18n nil
   "Internationalization and alternate character-set support."
-  :link '(custom-manual "(emacs)International")
   :group 'environment
   :group 'editing)
 
@@ -209,7 +206,7 @@
   :group 'environment)
 
 (defgroup frames nil
-  "Support for Emacs frames and window systems."
+  "Support for frames and window systems."
   :group 'environment)
 
 (defgroup tex nil
@@ -222,7 +219,7 @@
   :group 'emacs)
 
 (defgroup help nil
-  "Support for Emacs help systems."
+  "Support for help systems."
   :group 'emacs)
 
 (defgroup multimedia nil
@@ -245,7 +242,6 @@
 
 (defgroup undo nil
   "Undoing changes in buffers."
-  :link '(custom-manual "(emacs)Undo")
   :group 'editing)
 
 (defgroup mode-line nil
@@ -265,7 +261,7 @@
   :group 'processes)
 
 (defgroup installation nil
-  "The Emacs installation."
+  "The Romacs installation."
   :group 'environment)
 
 (defgroup dired nil
@@ -273,11 +269,11 @@
   :group 'environment)
 
 (defgroup limits nil
-  "Internal Emacs limits."
+  "Internal Romacs limits."
   :group 'internal)
 
 (defgroup debug nil
-  "Debugging Emacs itself."
+  "Debugging Romacs itself."
   :group 'development)
 
 (defgroup keyboard nil
@@ -297,12 +293,11 @@
   :group 'processes)
 
 (defgroup mule nil
-  "MULE Emacs internationalization."
+  "MULE internationalization."
   :group 'i18n)
 
 (defgroup windows nil
   "Windows within a frame."
-  :link '(custom-manual "(emacs)Windows")
   :group 'environment)
 
 
@@ -505,7 +500,7 @@ Consult `setopt-local-type-mismatch'."
   "Set the default for VARIABLE to VALUE, as `customize-set-variable' does.
 Return VALUE.  Nothing is written: the live image keeps the value, and
 a value meant to outlive the image goes in the init, by its owner.
-VARIABLE is marked saved, as GNU marks it, with COMMENT as its comment."
+VARIABLE is marked saved, with COMMENT as its comment."
   (interactive (custom-prompt-variable "Set variable: "
 				       "Set value for %s to: "
 				       current-prefix-arg))
@@ -741,9 +736,9 @@ This is one of `set', `saved', `changed', `themed', or `rogue'."
 ;; Packages will update this variable, so make it available.
 ;;;###autoload
 (defvar customize-package-emacs-version-alist nil
-  "Alist mapping versions of a package to Emacs versions.
+  "Alist mapping versions of a package to `emacs-version' numbers.
 We use this for packages that have their own names, but are released
-as part of Emacs itself.
+as part of Romacs itself.
 
 Each elements looks like this:
 
@@ -751,7 +746,7 @@ Each elements looks like this:
 
 Here PACKAGE is the name of a package, as a symbol.  After
 PACKAGE come one or more elements, each associating a
-package version PVERSION with the first Emacs version
+package version PVERSION with the first `emacs-version'
 EVERSION in which it (or a subsequent version of PACKAGE)
 was first released.  Both PVERSION and EVERSION are strings.
 PVERSION should be a string that this package used in
@@ -772,10 +767,10 @@ the user might see the value in an error message, a good choice is
 the official name of the package, such as MH-E or Gnus.")
 
 (defun customize-package-emacs-version (symbol package-version)
-  "Return the Emacs version in which SYMBOL's meaning last changed.
+  "Return the `emacs-version' in which SYMBOL's meaning last changed.
 PACKAGE-VERSION has the form (PACKAGE . VERSION).  We use
-`customize-package-emacs-version-alist' to find the version of
-Emacs that is associated with version VERSION of PACKAGE."
+`customize-package-emacs-version-alist' to find the `emacs-version'
+that is associated with version VERSION of PACKAGE."
   (let (package-versions emacs-version)
     (cond ((not (listp package-version))
            (message "Invalid package-version value for %s" symbol))
@@ -788,7 +783,7 @@ Emacs that is associated with version VERSION of PACKAGE."
                       (cdr package-version)
                       "customize-package-emacs-version-alist")))
           (t
-           (message "Package %s version %s lists no corresponding Emacs version"
+           (message "Package %s version %s lists no corresponding emacs-version"
                     (car package-version)
                     (cdr package-version))))
     emacs-version))

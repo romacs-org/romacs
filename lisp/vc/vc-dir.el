@@ -152,7 +152,7 @@ both marked.
 With the default value of this variable, `ask', if you attempt to mark
 or unmark a particular item and doing so consistent with these
 restrictions would require other items to be marked or unmarked too,
-Emacs will prompt you to confirm that you do mean for the other items to
+Romacs will prompt you to confirm that you do mean for the other items to
 be marked or unmarked.
 
 If this variable is nil, the commands will refuse to do anything if they
@@ -1800,7 +1800,7 @@ backend-specific headers."
   "Maximum output from VC-Dir status process to use, in characters.
 If non-nil, ignore status process output beyond this much.
 If nil, process all the status process's output.
-This is useful to prevent Emacs becoming unresponsive trying to process
+This is useful to prevent Romacs becoming unresponsive trying to process
 too much status output because, say, you accidentally renamed or deleted
 a subdirectory of your repository containing thousands of files."
   :type 'natnum

@@ -85,7 +85,7 @@
 		(features viet-util)
 		(sample-text . "Vietnamese (Tiếng Việt)	Chào bạn")
 		(documentation . "\
-For Vietnamese, Emacs uses special charsets internally.
+For Vietnamese, Romacs uses special charsets internally.
 They can be decoded from and encoded to VISCII, VSCII-1 (TCVN-5712),
 VIQR and windows-1258.  The current setting gives higher priority
 to the coding system VISCII than VSCII-1.  If you prefer VSCII-1,

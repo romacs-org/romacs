@@ -217,7 +217,7 @@ When ALLOW-INVIS is nil, any non-nil `invisible' property causes a fallback."
         (and ok width)))))
 
 (defun org-table-fast-string-width (string &optional pixels default-face invisibility-spec)
-  "Fast implementation of `org-string-width' for Emacs 28+."
+  "Fast implementation of `org-string-width'."
   (if (= (length string) 0)
       0
     (let* ((face (or default-face 'default))

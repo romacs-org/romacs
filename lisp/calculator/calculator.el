@@ -1,4 +1,4 @@
-;;; calculator.el --- a calculator for Emacs  -*- lexical-binding: t -*-
+;;; calculator.el --- a calculator for Romacs  -*- lexical-binding: t -*-
 
 ;; Copyright (C) 1998, 2000-2026 Free Software Foundation, Inc.
 
@@ -35,7 +35,7 @@
 ;;; Customization:
 
 (defgroup calculator nil
-  "Simple Emacs calculator."
+  "Simple calculator."
   :prefix "calculator"
   :version "21.1"
   :group 'tools
@@ -63,7 +63,7 @@ This determines the default behavior of unary operators."
   :group   'calculator)
 
 (defcustom calculator-prompt "Calc=%s> "
-  "The prompt used by the Emacs calculator.
+  "The prompt used by the calculator.
 It should contain a \"%s\" somewhere that will indicate the i/o radixes;
 this will be a two-character string as described in the documentation
 for `calculator-mode'."
@@ -128,7 +128,7 @@ arguments."
     (calculator-eng-display "Eng display")
     ((std ?f t) "Standard display, decimal point with grouping")
     ((std ?e) "Standard display, scientific")
-    ("%S"     "Emacs printer"))
+    ("%S"     "Lisp printer"))
   "A list of displayers.
 Each element is a list of a displayer and a description string.  The
 first element is the one which is currently used, this is for the
@@ -142,7 +142,7 @@ specification is the same as the values that can be stored in
 (defcustom calculator-paste-decimals t
   "If non-nil, convert pasted integers so they have a decimal point.
 This makes it possible to paste big integers since they will be read as
-floats, otherwise the Emacs reader will fail on them."
+floats, otherwise the Lisp reader will fail on them."
   :type  'boolean)
 (make-obsolete-variable 'calculator-paste-decimals
                         "it is no longer used." "26.1")
@@ -578,10 +578,10 @@ Used for repeating operations in calculator-repR/L.")
 
 (define-derived-mode calculator-mode fundamental-mode "Calculator"
   ;; this help is also used as the major help screen
-  "A [not so] simple calculator for Emacs.
+  "A [not so] simple calculator for Romacs.
 
 This calculator is used in the same way as other popular calculators
-like xcalc or calc.exe -- but using an Emacs interface.
+like xcalc or calc.exe -- but in a Romacs buffer.
 
 Expressions are entered using normal infix notation, parens are used as
 normal.  Unary functions are usually postfix, but some depends on the
@@ -678,7 +678,7 @@ more information.
 
 ;;;###autoload
 (defun calculator ()
-  "Run the Emacs calculator.
+  "Run the calculator.
 See the documentation for `calculator-mode' for more information."
   (interactive)
   (when calculator-restart-other-mode

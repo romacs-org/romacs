@@ -2659,11 +2659,11 @@ Return output file name.
 (put 'org-html-head 'safe-local-variable 'stringp)
 (put 'org-html-head-extra 'safe-local-variable 'stringp)
 (autoload 'org-html-htmlize-generate-css "ox-html"
-"Create the CSS for all font definitions in the current Emacs session.
+"Create the CSS for all font definitions in the current session.
 Use this to create face definitions in your CSS style file that can then
 be used by code snippets transformed by htmlize.
 This command just produces a buffer that contains class definitions for all
-faces used in the current Emacs session.  You can copy and paste the ones you
+faces used in the current session.  You can copy and paste the ones you
 need into your CSS file.
 
 The face definitions are prepended with

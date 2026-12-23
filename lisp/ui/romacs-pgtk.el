@@ -1,4 +1,4 @@
-;;; romacs-pgtk.el --- GNU pgtk's C entry points on Romacs's display  -*- lexical-binding: t -*-
+;;; romacs-pgtk.el --- The pgtk entry points on Romacs's display  -*- lexical-binding: t -*-
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 ;; Maintainer: Thanos Apollo <public@thanosapollo.org>
 
@@ -100,7 +100,7 @@ FRAME should be a frame that should own the selection."
     t))
 
 (defun pgtk-selection-owner-p (&optional selection _terminal)
-  "Whether the current Emacs process owns the given selection."
+  "Whether the current Romacs process owns the given selection."
   (and (romacs-pgtk--owned (romacs-pgtk--name selection)) t))
 
 (defun pgtk-selection-exists-p (&optional selection _terminal)
@@ -221,7 +221,7 @@ them.  `pgtk-dnd-init-frame' calls this for each new frame."
 
 (defun x-gtk-launch-uri (frame uri)
   "Launch the desktop's default application to show URI, as GTK would.
-Romacs asks `xdg-open', and signals as GNU does when it fails."
+Romacs asks `xdg-open', and signals an error when it fails."
   (unless (framep frame) (signal 'wrong-type-argument (list 'framep frame)))
   (unless (eq (frame-live-p frame) 'pgtk)
     (error "GTK URI launch not available for this frame"))

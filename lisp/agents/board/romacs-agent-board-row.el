@@ -102,7 +102,9 @@
 (defun romacs-agent-board-doing (row)
   "ROW's worker rollup, active tool, or concise status cue."
   (let ((children (plist-get row :children)))
-    (or (and children
+    (or (and (plist-get row :worker-asks)
+             (propertize "Worker needs you" 'face 'romacs-agent-approval))
+        (and children
              (if romacs-agent-glyphs
                  (romacs-agent-ui--kind-counts children)
                (romacs-agent-ui--rollup children)))

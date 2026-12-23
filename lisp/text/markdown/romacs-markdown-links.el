@@ -337,7 +337,7 @@ With LOCAL-ONLY, return nil before probing a decoded remote path."
   "Open Markdown link destination DEST.
 Runs `romacs-markdown-follow-link-functions' first.  Opens `file://'
 URLs and local paths (resolved against BASE-DIR or `default-directory')
-in Emacs, jumping to `#page=N' via `documents-open-link' or `#L<N>' /
+in Romacs, jumping to `#page=N' via `documents-open-link' or `#L<N>' /
 `:LINE[:COL]' anchors; dispatches registered URI schemes through
 `romacs-markdown-link-handlers' (`id:', `gnosis-cite:', `gnosis-lecture:',
 `gnosis-model:'); opens other URI schemes with `browse-url'.  Uses

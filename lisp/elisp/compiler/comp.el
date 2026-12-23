@@ -52,7 +52,7 @@
 (declare-function native-elisp-load "comp.c")
 
 (defgroup comp nil
-  "Emacs Lisp native compiler."
+  "Lisp native compiler."
   :group 'lisp)
 
 (defcustom native-comp-speed 2
@@ -94,7 +94,7 @@ during bootstrap."
 (defcustom native-comp-compiler-options nil
   "Command line options passed verbatim to GCC compiler.
 Note that not all options are meaningful and some options might even
-break your Emacs.  Use at your own risk.
+break Romacs.  Use at your own risk.
 
 Passing these options is only available in libgccjit version 9
 and above."
@@ -128,11 +128,11 @@ compilation mechanism."
   :version "28.1")
 
 (defvar no-native-compile nil
-  "Non-nil to prevent native-compiling of Emacs Lisp code.
+  "Non-nil to prevent native-compiling of Lisp code.
 Note that when `no-byte-compile' is set to non-nil it overrides the value of
 `no-native-compile'.
 This is normally set in local file variables at the end of the
-Emacs Lisp file:
+Lisp file:
 
 \;; Local Variables:\n;; no-native-compile: t\n;; End:")
 ;;;###autoload(put 'no-native-compile 'safe-local-variable 'booleanp)
@@ -3509,7 +3509,7 @@ filename (including FILE)."
   "Replace OLDFILE with NEWFILE.
 When NEWFILE is nil just delete OLDFILE.
 Takes the necessary steps when dealing with OLDFILE being a
-shared library that might be currently loaded into a running Emacs
+shared library that might be currently loaded into a running Romacs
 session."
   (cond ((eq 'windows-nt system-type)
          (ignore-errors (delete-file oldfile))
@@ -3656,9 +3656,9 @@ Search happens in `native-comp-eln-load-path'."
 ;;;###autoload
 (defun native-compile (function-or-file &optional output)
   "Compile FUNCTION-OR-FILE into native code.
-This is the synchronous entry-point for the Emacs Lisp native compiler.
+This is the synchronous entry-point for the Lisp native compiler.
 FUNCTION-OR-FILE is a function symbol, a form, an interpreted-function,
-or the filename of an Emacs Lisp source file.  If OUTPUT is non-nil, use
+or the filename of a Lisp source file.  If OUTPUT is non-nil, use
 it as the filename for the compiled object.  If FUNCTION-OR-FILE is a
 filename, if the compilation was successful return the filename of the
 compiled object.  If FUNCTION-OR-FILE is a function symbol or a form, if
@@ -3684,7 +3684,7 @@ The search within DIRECTORY is performed recursively."
 
 Native compilation equivalent of `batch-byte-compile'.
 Use this from the command line, with `-batch'; it won't work
-in an interactive Emacs session.
+in an interactive session.
 Optional argument FOR-TARBALL non-nil means the file being compiled
 as part of building the source tarball, in which case the .eln file
 will be placed under the native-lisp/ directory (actually, in the
@@ -3746,20 +3746,20 @@ variable \"NATIVE_DISABLED\" is set, only byte compile."
 
 ;;;###autoload
 (defun native-compile-prune-cache ()
-  "Remove *.eln files that aren't usable by the current Emacs build.
+  "Remove *.eln files that aren't usable by the current Romacs build.
 
 This command removes all the *.eln files in `native-comp-eln-load-path'
-which are incompatible with the Emacs session in which you invoke this
-command.  This includes the *.eln files compiled by all the Emacs
+which are incompatible with the session in which you invoke this
+command.  This includes the *.eln files compiled by all the Romacs
 sessions where `comp-native-version-dir' had a value different from the
 current session.
 
 Note that this command does not prune the *.eln files in the last
 directory in `native-comp-eln-load-path', which holds *.eln files
-compiled during the Emacs build process."
+compiled during the Romacs build process."
   (interactive)
   (unless (featurep 'native-compile)
-    (user-error "This Emacs isn't built with native-compile support"))
+    (user-error "Romacs was built without native-compile support"))
   ;; The last directory in 'native-comp-eln-load-path' is assumed to be a
   ;; system directory, so don't try to delete anything there (bug#59658).
   (dolist (dir (butlast native-comp-eln-load-path))

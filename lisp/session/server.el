@@ -86,7 +86,7 @@
 (eval-when-compile (require 'cl-lib))
 
 (defgroup server nil
-  "Emacs running as a server process."
+  "Romacs running as a server process."
   :group 'external)
 
 (defcustom server-use-tcp nil
@@ -117,7 +117,7 @@ is not encrypted."
 
 (defcustom server-port nil
   "The port number that the server process should listen on.
-This variable only takes effect when the Emacs server is using
+This variable only takes effect when the Romacs server is using
 TCP instead of local sockets.  A nil value means to use a random
 port number."
   :type '(choice
@@ -174,15 +174,15 @@ space (this means characters from ! to ~; or from code 33 to
   :version "22.1")
 
 (defcustom server-visit-hook nil
-  "Hook run when visiting a file for the Emacs server."
+  "Hook run when visiting a file for the Romacs server."
   :type 'hook)
 
 (defcustom server-switch-hook nil
-  "Hook run when switching to a buffer for the Emacs server."
+  "Hook run when switching to a buffer for the Romacs server."
   :type 'hook)
 
 (defcustom server-after-make-frame-hook nil
-  "Hook run when the Emacs server starts using a client frame.
+  "Hook run when the Romacs server starts using a client frame.
 The client frame is selected when the hook is called.
 The client frame could be a newly-created frame, or an
 existing frame reused for this purpose."
@@ -190,7 +190,7 @@ existing frame reused for this purpose."
   :version "27.1")
 
 (defcustom server-done-hook nil
-  "Hook run when done editing a buffer for the Emacs server."
+  "Hook run when done editing a buffer for the Romacs server."
   :type 'hook)
 
 (defvar server-process nil
@@ -206,7 +206,7 @@ Each element is a process.")
 (put 'server-buffer-clients 'permanent-local t)
 
 (defcustom server-window nil
-  "Specification of the window to use for selecting Emacs server buffers.
+  "Specification of the window to use for selecting server buffers.
 If nil, use the selected window.
 If it is a function, it should take one argument (a buffer) and
 display and select it.  A common value is `pop-to-buffer'.
@@ -227,13 +227,13 @@ Only programs can do so."
 (defcustom server-temp-file-regexp "\\`/tmp/Re\\|/draft\\'"
   "Regexp matching names of temporary files.
 These are deleted and reused after each edit by the programs that
-invoke the Emacs server."
+invoke the Romacs server."
   :type 'regexp)
 
 (defcustom server-kill-new-buffers t
   "Whether to kill buffers when done with them.
 If non-nil, kill a buffer unless it already existed before editing
-it with the Emacs server.  If nil, kill only buffers as specified by
+it with the Romacs server.  If nil, kill only buffers as specified by
 `server-temp-file-regexp'.
 Please note that only buffers that still have a client are killed,
 i.e. buffers visited with \"emacsclient --no-wait\" are never killed
@@ -247,7 +247,7 @@ This means that the server should not kill the buffer when you say you
 are done with it in the server.")
 
 (defvar server--external-socket-initialized nil
-  "When an external socket is passed into Emacs, we need to call
+  "When an external socket is passed into Romacs, we need to call
 `server-start' in order to initialize the connection.  This flag
 prevents multiple initializations when an external socket has
 been consumed.")
@@ -256,10 +256,10 @@ been consumed.")
   (if internal--daemon-sockname
       (file-name-nondirectory internal--daemon-sockname)
     "server")
-  "The name of the Emacs server, if this Emacs process creates one.
+  "The name of the Romacs server, if this Romacs process creates one.
 The command `server-start' makes use of this.  It should not be
 changed while a server is running.
-If this is a file name with no leading directories, Emacs will
+If this is a file name with no leading directories, Romacs will
 create a socket file by that name under `server-socket-dir'
 if `server-use-tcp' is nil, else under `server-auth-dir'.
 If this is an absolute file name, it specifies where the socket
@@ -396,7 +396,7 @@ Updates `server-clients'."
   "Function to generate timestamps for `server-buffer'.")
 
 (defconst server-buffer " *server*"
-  "Buffer used internally by Emacs's server.
+  "Buffer used internally by the Romacs server.
 One use is to log the I/O for debugging purposes (see option `server-log'),
 the other is to provide a current buffer in which the process filter can
 safely let-bind buffer-local variables like `default-directory'.")
@@ -419,7 +419,7 @@ If CLIENT is non-nil, add a description of it to the logged message."
       (or (bolp) (newline)))))
 
 (defun server-sentinel (proc msg)
-  "The process sentinel for Emacs server connections."
+  "The process sentinel for server connections."
   ;; If this is a new client process, set the query-on-exit flag to nil
   ;; for this process (it isn't inherited from the server process).
   (when (and (eq (process-status proc) 'open)
@@ -580,7 +580,7 @@ Creates the directory if necessary and makes sure:
                      (display-warning
                       'server
                       (format-message "\
-Using `%s' to store Emacs-server authentication files.
+Using `%s' to store server authentication files.
 Directories on FAT32 filesystems are NOT secure against tampering.
 See variable `server-auth-dir' for details."
                                       (file-name-as-directory dir))
@@ -634,14 +634,14 @@ If the key is not valid, signal an error."
     (expand-file-name server-name server-dir)))
 
 (defun server-stop (&optional noframe)
-  "If this Emacs process has a server communication subprocess, stop it.
+  "If this Romacs process has a server communication subprocess, stop it.
 If this actually stopped the server, return non-nil.  If the
-server is running in some other Emacs process (see
+server is running in some other Romacs process (see
 `server-running-p'), signal a `server-running-external' error.
 
 If NOFRAME is non-nil, don't delete any existing frames
 associated with a client process.  This is useful, for example,
-when killing Emacs, in which case the frames will get deleted
+when killing Romacs, in which case the frames will get deleted
 anyway."
   (let ((server-file (server--file-name))
         stopped-p)
@@ -673,7 +673,7 @@ anyway."
                   (ignore-errors
                     (delete-directory (file-name-directory server-file))))))
             (signal 'server-running-external
-                    (list (format "The existing Emacs server, called \"%s\", could not be stopped."
+                    (list (format "The existing Romacs server, called \"%s\", could not be stopped."
                                   server-name))))
       ;; If this Emacs already had a server, clear out associated status.
       (while server-clients
@@ -682,11 +682,10 @@ anyway."
 
 ;;;###autoload
 (defun server-start (&optional leave-dead inhibit-prompt)
-  "Allow this Emacs process to be a server for client processes.
+  "Allow this Romacs process to be a server for client processes.
 This starts a server communications subprocess through which client
-\"editors\" can send your editing commands to this Emacs job.
-To use the server, set up the program `emacsclient' in the Emacs
-distribution as your standard \"editor\".
+\"editors\" can send your editing commands to this Romacs job.
+To use the server, set up the program `emacsclient' as your standard \"editor\".
 
 Optional argument LEAVE-DEAD (interactively, a prefix arg) means just
 kill any existing server communications subprocess.
@@ -730,10 +729,10 @@ the `server-process' variable."
         ((not leave-dead)
          (display-warning
           'server
-          (concat "Unable to start the Emacs server.\n"
+          (concat "Unable to start the Romacs server.\n"
                   (cadr err)
                   (substitute-command-keys
-                   (concat "\nTo start the server in this Emacs session, stop "
+                   (concat "\nTo start the server in this Romacs session, stop "
                            "the existing server or call \\[server-force-delete] "
                            "to forcibly disconnect it.")))
           :warning)
@@ -741,10 +740,10 @@ the `server-process' variable."
         (t
          (display-warning
           'server
-          (concat "Unable to stop the Emacs server.\n"
+          (concat "Unable to stop the Romacs server.\n"
                   (cadr err)
                   (substitute-command-keys
-                   (concat "\n(Perhaps it was run from a different Emacs session?)\n"
+                   (concat "\n(Perhaps it was run from a different Romacs session?)\n"
                            "You can try stopping the server forcibly by calling \\[server-force-delete].")))
           :warning)))))
       ;; Now any previous server is properly stopped.
@@ -841,8 +840,8 @@ Return values:
                    commands which may have to wait for a long time.
 
 This function can return non-nil if the server was started by some other
-Emacs process.  To check from a Lisp program whether a server was started
-by the current Emacs process, use the `server-process' variable."
+Romacs process.  To check from a Lisp program whether a server was started
+by the current Romacs process, use the `server-process' variable."
   (unless name (setq name server-name))
   (condition-case nil
       (if server-use-tcp
@@ -871,8 +870,7 @@ by the current Emacs process, use the `server-process' variable."
   "Toggle Server mode.
 
 Server mode runs a process that accepts commands from the
-`emacsclient' program.  See Info node `Emacs server' and
-`server-start' for details."
+`emacsclient' program.  See `server-start' for details."
   :global t
   :version "22.1"
   :keymap server-mode-map
@@ -1129,7 +1127,7 @@ The following commands are accepted by the server:
 The following commands are accepted by the client:
 
 `-emacs-pid PID'
-  Describes the process id of the Emacs process;
+  Describes the process id of the Romacs process;
   used to forward window change signals to it.
 
 `-window-system-unsupported'
@@ -1143,9 +1141,8 @@ The following commands are accepted by the client:
 `-print-nonl STRING'
   Print STRING on stdout.  Used to continue a
   preceding -print command that would be too big to send
-  in a single message.  Unused in the server since Emacs 31;
-  mentioned here only for completeness, because the client
-  needs to support it when it connects to older Emacsen.
+  in a single message.  The server does not send it; the client
+  still reads it, from older servers.
 
 `-error DESCRIPTION'
   Signal an error and delete process PROC.
@@ -1474,9 +1471,9 @@ The following commands are accepted by the client:
 (defvar server-eval-args-left nil
   "List of eval args not yet processed.
 
-Adding or removing strings from this variable while the Emacs
+Adding or removing strings from this variable while the Romacs
 server is processing a series of eval requests will affect what
-Emacs evaluates.
+Romacs evaluates.
 
 This list includes empty strings if empty string arguments were passed
 when invoking emacsclient.
@@ -1746,7 +1743,7 @@ specifically for the clients and did not exist before their request for it."
     (server-buffer-done (current-buffer))))
 
 (defun server-kill-emacs-query-function ()
-  "Ask before exiting Emacs if it has other live clients.
+  "Ask before exiting Romacs if it has other live clients.
 A \"live client\" is a client with at least one live buffer
 associated with it.  These clients were (probably) started by
 external processes that are waiting for some buffers to be
@@ -1758,7 +1755,7 @@ their waiting processes, so ask the user to be sure."
                            (seq-some #'buffer-live-p
                                      (process-get proc 'buffers))))
                        server-clients))
-        (yes-or-no-p "This Emacs session has other clients; exit anyway? "))))
+        (yes-or-no-p "This Romacs session has other clients; exit anyway? "))))
 
 (defun server-kill-buffer ()
   "Remove the current buffer from its clients' buffer list.
@@ -1896,7 +1893,7 @@ With ARG non-nil, silently save all file-visiting buffers, then kill.
 If emacsclient was started with a list of filenames to edit, then
 only these files will be asked to be saved.
 
-When running Emacs as a daemon and with
+When running Romacs as a daemon and with
 `server-stop-automatically' (which see) set to `kill-terminal' or
 `delete-frame', this function may call `save-buffers-kill-emacs'
 if there are no other active clients."
@@ -1948,7 +1945,7 @@ if there are no other active clients."
       (save-buffers-kill-emacs))))
 
 (defun server-stop-automatically--maybe-kill-emacs ()
-  "Handle closing of Emacs daemon when `server-stop-automatically' is `empty'."
+  "Handle daemon closing when `server-stop-automatically' is `empty'."
   (unless (cdr (frame-list))
     (when (and
 	   (not (memq t (mapcar (lambda (b)
@@ -1965,9 +1962,9 @@ if there are no other active clients."
 (defun server-apply-stop-automatically ()
   "Apply the current value of `server-stop-automatically'.
 This function adds or removes the necessary helpers to manage
-stopping the Emacs server automatically, depending on the whether
+stopping the Romacs server automatically, depending on the whether
 the server is running or not.  This function only applies when
-running Emacs as a daemon."
+running Romacs as a daemon."
   (when (daemonp)
     (let (empty-timer-p delete-frame-p)
       (when server-process
@@ -2023,7 +2020,7 @@ flag can be stopped, and if so, stop the server itself."
 
 ;;;###autoload
 (defun server-stop-automatically (value)
-  "Automatically stop the Emacs server as specified by VALUE.
+  "Automatically stop the Romacs server as specified by VALUE.
 This sets the variable `server-stop-automatically' (which see)."
   (setopt server-stop-automatically value))
 
@@ -2041,14 +2038,14 @@ This sets the variable `server-stop-automatically' (which see)."
   nil)
 
 (define-error 'server-return-invalid-read-syntax
-              "Emacs server returned unreadable result of evaluation"
+              "Romacs server returned unreadable result of evaluation"
               'invalid-read-syntax)
 
 (defun server-eval-at (server form)
-  "Contact the Emacs server named SERVER and evaluate FORM there.
+  "Contact the Romacs server named SERVER and evaluate FORM there.
 Returns the result of the evaluation.  For example:
   (server-eval-at \"server\" \\='(emacs-pid))
-returns the process ID of the Emacs instance running \"server\".
+returns the process ID of the Romacs instance running \"server\".
 
 This function signals `error' if it could not contact the server.
 

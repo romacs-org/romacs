@@ -49,12 +49,13 @@ fn make_vector_matches_gnu_values() {
 /// alloc.c:3536 `make_vector` -> `allocate_vectorlike` -> `memory_full`,
 /// which signals `memory-signal-data`. Romacs has no such variable and signals
 /// alloc.c:7508's initializer text; GNU's startup.el:1738 rewrites it to the
-/// user's key binding (ledger/divergences VM2-FR5-2).
+/// user's key binding (ledger/divergences VM2-FR5-2). GNU's text says to
+/// restart Emacs, Romacs's to restart Romacs (LISP-OWN-NAME-BUILTINS).
 #[test]
 fn make_vector_impossible_length_signals_memory_full_text() {
     check(&[(
         "(condition-case e (make-vector most-positive-fixnum nil) (error e))",
-        "(ok (error \"Memory exhausted--use M-x save-some-buffers then exit and restart Emacs\"))",
+        "(ok (error \"Memory exhausted--use M-x save-some-buffers then exit and restart Romacs\"))",
     )]);
 }
 

@@ -1,4 +1,4 @@
-;;; xscheme.el --- run MIT Scheme under Emacs        -*- lexical-binding: t; -*-
+;;; xscheme.el --- run MIT Scheme under Romacs       -*- lexical-binding: t; -*-
 
 ;; Copyright (C) 1986-2026 Free Software Foundation, Inc.
 

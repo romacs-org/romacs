@@ -597,7 +597,7 @@ If FILE names an existing directory, the BACKEND argument is mandatory.
 If FILE is not registered according to cached information or names an
 existing directory and BACKEND is nil, return nil.
 If BACKEND does not have a symbolic name for the working revision or
-Emacs doesn't know what it is, call `vc-working-revision' instead.
+Romacs doesn't know what it is, call `vc-working-revision' instead.
 
 Prefer this function to `vc-working-revision' whenever a symbolic name
 will do, for it avoids a call out to the underlying VCS."
@@ -1098,9 +1098,9 @@ In the latter case, VC mode is deactivated for this buffer."
 
 (defcustom vc-use-incoming-outgoing-prefixes nil
   "Whether \\`C-x v I' and \\`C-x v O' are prefix commands.
-Historically Emacs bound \\`C-x v I' and \\`C-x v O' directly to
-commands.  That is still the default.  If this option is customized to
-non-nil, these key sequences becomes prefix commands.
+By default, \\`C-x v I' and \\`C-x v O' are bound directly to
+commands.  If this option is customized to non-nil, these key sequences
+become prefix commands.
 `vc-log-graph-incoming' moves to \\`C-x v I L', `vc-log-graph-outgoing'
 moves to \\`C-x v O L', and other commands receive global bindings where
 they had none before."

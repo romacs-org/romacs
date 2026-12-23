@@ -647,7 +647,7 @@ Leaving \"Default\" unchecked is equivalent with specifying a default of
 					      "With this choice, \
 the undo info for the current command never gets discarded.
 This should only be chosen under exceptional circumstances,
-since it could result in memory overflow and make Emacs crash."
+since it could result in memory overflow and make Romacs crash."
 					      nil))
 			       "27.1")
              ;; w32fns.c

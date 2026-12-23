@@ -1,4 +1,4 @@
-;;; compare-w.el --- compare text between windows for Emacs  -*- lexical-binding: t; -*-
+;;; compare-w.el --- compare text between windows  -*- lexical-binding: t; -*-
 
 ;; Copyright (C) 1986-2026 Free Software Foundation, Inc.
 

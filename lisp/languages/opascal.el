@@ -1,4 +1,4 @@
-;;; opascal.el --- major mode for editing Object Pascal source in Emacs  -*- lexical-binding: t -*-
+;;; opascal.el --- major mode for editing Object Pascal source  -*- lexical-binding: t -*-
 
 ;; Copyright (C) 1998-1999, 2001-2026 Free Software Foundation, Inc.
 
@@ -45,7 +45,7 @@
 (eval-when-compile (require 'cl-lib))
 
 (defgroup opascal nil
-  "Major mode for editing OPascal source in Emacs."
+  "Major mode for editing OPascal source."
   :version "24.4"
   :group 'languages)
 

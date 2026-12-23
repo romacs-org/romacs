@@ -932,7 +932,7 @@ a literal string."
 
 (defun org-cite-basic--crm-indicate-prompt (orig-prompt)
   "Return annotated ORIG-PROMPT with `crm-separator'.
-For Emacs version 31 and above, just return ORIG-PROMPT."
+Where `crm-prompt' exists, return ORIG-PROMPT unchanged."
   (cond
    ((boundp 'crm-prompt)
     orig-prompt)

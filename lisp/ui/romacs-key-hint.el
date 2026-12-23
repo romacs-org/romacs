@@ -24,7 +24,7 @@
   '(menu-bar tool-bar tab-bar header-line mode-line remap keymap-popup
     again copy cut execute find insertchar open paste redo undo)
   "Events a hint never shows: those no keyboard types, and the keys of old
-workstations, which GNU binds beside the usual ones.")
+workstations, which are bound beside the usual ones.")
 
 (defvar-local romacs-key-hint--kept nil
   "(GENERATION MAPS . TABLE): this buffer's hints since its keymaps changed.")
@@ -99,7 +99,7 @@ It changes when a key is rebound or a different set of maps is active."
 (defun romacs-key-hint-key (command)
   "The key to show for COMMAND in the current buffer, or nil.
 A key another binding shadows is never returned; `:advertised-binding'
-wins when it still runs COMMAND.  Then, as in GNU, a key made of
+wins when it still runs COMMAND.  Then a key made of
 characters comes before one with a function key: C-x C-f, not <open>."
   (let ((maps (romacs-key-hint--maps)))
     (or (romacs-key-hint--advertised command maps)

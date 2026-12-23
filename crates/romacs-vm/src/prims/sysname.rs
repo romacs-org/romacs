@@ -91,7 +91,8 @@ fn romacs_runtime_epoch(cx) -> Value {
 }}
 
 // (romacs-version): the Romacs release this executable was built as, the
-// workspace's version (build.rs); `emacs-version' stays GNU's, for packages.
+// workspace's version (build.rs); `emacs-version' is the Lisp interface's,
+// for packages.
 defsubr! { name = "romacs-version", gnu = "romacs:version", effect = Reads,
 fn romacs_version(cx) -> Value {
     cx.string(env!("ROMACS_VERSION"))

@@ -28,7 +28,7 @@
 
 (defgroup romacs-cursor nil
   "The cursor's appearance.
-Blinking is GNU's `blink-cursor-mode'."
+Blinking is `blink-cursor-mode'."
   :group 'romacs
   :prefix "romacs-cursor-")
 
@@ -39,11 +39,11 @@ Blinking is GNU's `blink-cursor-mode'."
 
 `soft' lights the selected window's cursor with a glow while the frame
 has focus, and shows an unselected or unfocused cursor as a faint ghost
-(`romacs-cursor-look-ghost-opacity').  `plain' draws GNU's shapes,
+(`romacs-cursor-look-ghost-opacity').  `plain' draws the basic shapes,
 unlit.  Either way the cursor is drawn where it is, in the frame that
 puts it there."
   :type '(choice (const :tag "Soft: lit, with a ghost" soft)
-                 (const :tag "Plain: GNU's shapes" plain))
+                 (const :tag "Plain: basic shapes" plain))
   :group 'romacs-cursor)
 
 (defcustom romacs-cursor-look-glow-reach 6.0

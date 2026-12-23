@@ -170,7 +170,7 @@ member of that sequence.  If this variable is nil, no re-execution occurs."
 ;; can just defvar the value they need here, & setq it in the repeat command:
 
 (defvar repeat-num-input-keys-at-repeat -1
-  "# key sequences read in Emacs session when `repeat' last invoked.")
+  "# key sequences read in this session when `repeat' last invoked.")
 
 ;; Also, we can assign a name to the test for which that variable is
 ;; intended, which thereby documents here how to use it, & makes code that
@@ -178,7 +178,7 @@ member of that sequence.  If this variable is nil, no re-execution occurs."
 
 (defsubst repeat-is-really-this-command ()
   "Return t if this command is happening because user invoked `repeat'.
-Usually, when a command is executing, the Emacs builtin variable
+Usually, when a command is executing, the built-in variable
 `this-command' identifies the command the user invoked.  Some commands modify
 that variable on the theory they're doing more good than harm; `repeat' does
 that, and usually does do more good than harm.  However, like all do-gooders,

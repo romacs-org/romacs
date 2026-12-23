@@ -361,11 +361,18 @@ the session."
   (romacs-agent-log-allow t))
 
 (defun romacs-agent-log-deny (reason)
-  "Deny the request at point, else the oldest pending, telling the agent
-REASON when given."
-  (interactive (list (read-string "Deny, telling the agent (RET: nothing): ")) romacs-agent-log-mode)
-  (let ((id (romacs-agent-log--ask-here)))
-    (romacs-agent-log--act #'romacs-agent-log-source-respond id nil (and (not (string-empty-p reason)) reason))))
+  "Deny the request here or the oldest pending one.  Read REASON if nil."
+  (interactive (list nil) romacs-agent-log-mode)
+  (let* ((id (romacs-agent-log--ask-here)) (chat (current-buffer))
+         (source romacs-agent-log--source) (session romacs-agent-log--session)
+         (request (gethash id (romacs-agent-log-source-approvals source session)))
+         (why (or reason (read-string (romacs-agent-ask-denial-prompt session)))))
+    (unless (and (eq chat (current-buffer)) (eq session romacs-agent-log--session)
+                 (eq source romacs-agent-log--source)
+                 (or (not (eq source romacs-agent-log-local)) (eq session (romacs-agent-loaded (romacs-agent-id session))))
+                 (romacs-agent-ask--same-request-p request (gethash id (romacs-agent-log-source-approvals source session))))
+      (user-error "That request has expired"))
+    (romacs-agent-log-source-respond source session id nil (unless (string-empty-p why) why))))
 
 (defun romacs-agent-log-next-ask ()
   "Go to the next approval that waits on you, round them all."

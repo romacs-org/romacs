@@ -1,4 +1,4 @@
-;;; cl-lib.el --- Common Lisp extensions for Emacs  -*- lexical-binding: t -*-
+;;; cl-lib.el --- Common Lisp extensions for Romacs  -*- lexical-binding: t -*-
 
 ;; Copyright (C) 1993, 2001-2026 Free Software Foundation, Inc.
 
@@ -98,7 +98,7 @@ print the object it returns true; otherwise it returns nil and the
 printer proceeds to the next function on the list.
 
 This variable is not used at present, but it is defined in hopes that
-a future Emacs interpreter will be able to use it.")
+a future Lisp interpreter will be able to use it.")
 
 ;;; Generalized variables.
 ;; These macros are defined here so that they
@@ -113,8 +113,7 @@ The return value is the incremented value of PLACE.
 If X is specified, it should be an expression that should
 evaluate to a number.
 
-This macro is deprecated in favor of the built-in macro `incf' that was
-added in Emacs 31.1.")
+This macro is deprecated in favor of the built-in macro `incf'.")
 
 (defalias 'cl-decf #'decf
   "Decrement PLACE by X (1 by default).
@@ -124,8 +123,7 @@ The return value is the decremented value of PLACE.
 If X is specified, it should be an expression that should
 evaluate to a number.
 
-This macro is deprecated in favor of the built-in macro `decf' that was
-added in Emacs 31.1.")
+This macro is deprecated in favor of the built-in macro `decf'.")
 
 (defmacro cl-pushnew (x place &rest keys)
   "Add X to the list stored in PLACE unless X is already in the list.
@@ -208,7 +206,7 @@ that the containing function should return.
 LIST specifies the list of values that the containing function
 should return.
 
-Note that Emacs Lisp doesn't really support multiple values, so
+Note that Lisp here doesn't really support multiple values, so
 all this function does is return LIST."
   (unless (listp list)
     (signal 'wrong-type-argument (list list)))
@@ -217,14 +215,14 @@ all this function does is return LIST."
 (defsubst cl-multiple-value-list (expression)
   "Return a list of the multiple values produced by EXPRESSION.
 This handles multiple values in Common Lisp style, but it does not
-work right when EXPRESSION calls an ordinary Emacs Lisp function
+work right when EXPRESSION calls an ordinary Lisp function
 that returns just one value."
   expression)
 
 (defsubst cl-multiple-value-apply (function expression)
   "Evaluate EXPRESSION to get multiple values and apply FUNCTION to them.
 This handles multiple values in Common Lisp style, but it does not work
-right when EXPRESSION calls an ordinary Emacs Lisp function that returns just
+right when EXPRESSION calls an ordinary Lisp function that returns just
 one value."
   (apply function expression))
 
@@ -235,7 +233,7 @@ This implementation only handles the case where there is only one argument.")
 (cl--defalias 'cl-nth-value #'nth
   "Evaluate EXPRESSION to get multiple values and return the Nth one.
 This handles multiple values in Common Lisp style, but it does not work
-right when EXPRESSION calls an ordinary Emacs Lisp function that returns just
+right when EXPRESSION calls an ordinary Lisp function that returns just
 one value.
 
 \(fn N EXPRESSION)")
@@ -269,26 +267,22 @@ so that they are registered at compile-time as well as run-time."
 (defalias 'cl-plusp #'plusp
   "Return t if NUMBER is positive.
 
-This function is deprecated in favor of the built-in function `plusp'
-that was added in Emacs 31.1.")
+This function is deprecated in favor of the built-in function `plusp'.")
 
 (defalias 'cl-minusp #'minusp
   "Return t if NUMBER is negative.
 
-This function is deprecated in favor of the built-in function `minusp'
-that was added in Emacs 31.1.")
+This function is deprecated in favor of the built-in function `minusp'.")
 
 (defalias 'cl-oddp #'oddp
   "Return t if INTEGER is odd.
 
-This function is deprecated in favor of the built-in function `oddp'
-that was added in Emacs 31.1.")
+This function is deprecated in favor of the built-in function `oddp'.")
 
 (defalias 'cl-evenp #'evenp
   "Return t if INTEGER is even.
 
-This function is deprecated in favor of the built-in function `evenp'
-that was added in Emacs 31.1.")
+This function is deprecated in favor of the built-in function `evenp'.")
 
 (defconst cl-digit-char-table
   (let* ((digits (make-vector 256 nil))
@@ -312,7 +306,7 @@ If true return the decimal value of digit CHAR in RADIX."
 (defconst cl-most-positive-float nil
   "The largest value that a Lisp float can hold.
 If your system supports infinities, this is the largest finite value.
-For Emacs, this equals 1.7976931348623157e+308.
+In Romacs, this equals 1.7976931348623157e+308.
 Call `cl-float-limits' to set this.")
 
 (defconst cl-most-negative-float nil
@@ -322,7 +316,7 @@ Call `cl-float-limits' to set this.")
 
 (defconst cl-least-positive-float nil
   "The smallest value greater than zero that a Lisp float can hold.
-For Emacs, this equals 5e-324 if subnormal numbers are supported,
+In Romacs, this equals 5e-324 if subnormal numbers are supported,
 `cl-least-positive-normalized-float' if they are not.
 Call `cl-float-limits' to set this.")
 
@@ -334,7 +328,7 @@ Call `cl-float-limits' to set this.")
 (defconst cl-least-positive-normalized-float nil
   "The smallest normalized Lisp float greater than zero.
 This is the smallest value that has full precision.
-For Emacs, this equals 2.2250738585072014e-308.
+In Romacs, this equals 2.2250738585072014e-308.
 Call `cl-float-limits' to set this.")
 
 (defconst cl-least-negative-normalized-float nil
@@ -345,12 +339,12 @@ Call `cl-float-limits' to set this.")
 (defconst cl-float-epsilon nil
   "The smallest positive float that adds to 1.0 to give a distinct value.
 Adding a number less than this to 1.0 returns 1.0 due to roundoff.
-For Emacs, this equals 2.220446049250313e-16.
+In Romacs, this equals 2.220446049250313e-16.
 Call `cl-float-limits' to set this.")
 
 (defconst cl-float-negative-epsilon nil
   "The smallest positive float that subtracts from 1.0 to give a distinct value.
-For Emacs, this equals 1.1102230246251565e-16.
+In Romacs, this equals 1.1102230246251565e-16.
 Call `cl-float-limits' to set this.")
 
 

@@ -1,4 +1,4 @@
-;;; compile.el --- run compiler as inferior of Emacs, parse error messages  -*- lexical-binding:t -*-
+;;; compile.el --- run compiler as inferior of Romacs, parse error messages  -*- lexical-binding:t -*-
 
 ;; Copyright (C) 1985-1987, 1993-1999, 2001-2026 Free Software
 ;; Foundation, Inc.
@@ -36,7 +36,7 @@
 (require 'text-property-search)
 
 (defgroup compilation nil
-  "Run compiler as inferior of Emacs, parse error messages."
+  "Run compiler as inferior of Romacs, parse error messages."
   :group 'tools
   :group 'processes)
 
@@ -55,7 +55,7 @@ The hook is run with one argument, the new process."
 ;;;###autoload
 (defcustom compilation-window-height nil
   "Number of lines in a compilation window.
-If nil, use Emacs default."
+If nil, use the default."
   :type '(choice (const :tag "Default" nil)
 		 integer))
 
@@ -91,7 +91,7 @@ It is called with the variable `compilation-filter-start' bound
 to the position of the start of the inserted text, and point at
 its end.
 
-If Emacs lacks asynchronous process support, this hook is run
+If Romacs lacks asynchronous process support, this hook is run
 after `call-process' inserts the grep output into the buffer."
   :type 'hook
   :options '(ansi-color-compilation-filter
@@ -123,7 +123,7 @@ makefiles, you can say something like:
 
 (defvar compilation-first-column 1
   "This is how compilers number the first column, usually 1 or 0.
-If this is buffer-local in the destination buffer, Emacs obeys
+If this is buffer-local in the destination buffer, Romacs obeys
 that value, otherwise it uses the value in the *compilation*
 buffer.  This enables a major mode to specify its own value.")
 
@@ -846,7 +846,7 @@ File = \\(.+\\), Line = \\([0-9]+\\)\\(?:, Column = \\([0-9]+\\)\\)?"
   ;; which may slow down matching (or even cause mismatches).
   (delq 'omake (mapcar #'car compilation-error-regexp-alist-alist))
   "Alist that specifies how to match errors in compiler output.
-On GNU and Unix, any string is a valid filename, so these
+On Unix, any string is a valid filename, so these
 matchers must make some common sense assumptions, which catch
 normal cases.  A shorter list will be lighter on resource usage.
 
@@ -975,9 +975,9 @@ Highlight entire line if t; don't highlight source lines if nil.")
 Otherwise they are interpreted as character positions, with
 each character occupying one column.
 The default is to use screen columns, which requires that the compilation
-program and Emacs agree about the display width of the characters,
+program and Romacs agree about the display width of the characters,
 especially the TAB character.
-If this is buffer-local in the destination buffer, Emacs obeys
+If this is buffer-local in the destination buffer, Romacs obeys
 that value, otherwise it uses the value in the *compilation*
 buffer.  This enables a major mode to specify its own value."
   :type 'boolean
@@ -2112,7 +2112,7 @@ If nil, don't hide anything."
 (defun compilation-insert-annotation (&rest args)
   "Insert ARGS at point, adding the `compilation-annotation' text property.
 This property is used to distinguish output of the compilation
-process from additional information inserted by Emacs."
+process from additional information inserted by Romacs."
   (let ((start (point)))
     (apply #'insert args)
     (put-text-property start (point) 'compilation-annotation t)))

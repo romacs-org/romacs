@@ -1,4 +1,4 @@
-;;; lpr.el --- print Emacs buffer on line printer  -*- lexical-binding: t -*-
+;;; lpr.el --- print a buffer on a line printer  -*- lexical-binding: t -*-
 
 ;; Copyright (C) 1985, 1988, 1992, 1994, 2001-2026 Free Software
 ;; Foundation, Inc.
@@ -40,7 +40,7 @@
   "Non-nil if running on a system type that uses the \"lp\" command.")
 
 (defgroup lpr nil
-  "Print Emacs buffer on line printer."
+  "Print buffers on a line printer."
   :group 'text)
 
 ;;;###autoload
@@ -104,7 +104,7 @@ This switch is used in conjunction with `printer-name'."
   "Name of program for printing a file.
 
 On MS-DOS and MS-Windows systems, if the value is an empty string then
-Emacs will write directly to the printer port named by `printer-name'.
+the output is written directly to the printer port named by `printer-name'.
 The programs `print' and `nprint' (the standard print programs on
 Windows NT and Novell Netware respectively) are handled specially, using
 `printer-name' as the destination for output; any other program is
@@ -216,7 +216,7 @@ for further customization of the printer command."
   ;; crashes the printer demon.  But using dashes looks ugly
   ;; and it seems to annoying to do for that MIPS system.
   (save-excursion
-    (let ((name  (concat (buffer-name) " Emacs buffer"))
+    (let ((name  (concat (buffer-name) " Romacs buffer"))
           ;; Make pipes use the same coding system as
           ;; writing the buffer to a file would.
           (coding-system-for-write (or coding-system-for-write

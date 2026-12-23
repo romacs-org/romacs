@@ -143,7 +143,7 @@ To achieve this, the keymap `override-global-map' is added to
 `emulation-mode-map-alists', which makes it take precedence over
 keymaps in `minor-mode-map-alist'.  Thereby, key bindings get an
 even higher precedence than global key bindings defined with
-`keymap-global-set' (or, in Emacs 28 or older, `global-set-key').
+`keymap-global-set' (or `global-set-key').
 
 The macro `bind-key*' (which see) provides a convenient way to
 add keys to that keymap."
@@ -181,7 +181,7 @@ For example:
 
 If PREDICATE is non-nil, it is a form evaluated to determine when
 a key should be bound. It must return non-nil in such cases.
-Emacs can evaluate this form at any time that it does redisplay
+Romacs can evaluate this form at any time that it does redisplay
 or operates on menu data structures, so you should write it so it
 can safely be called at any time."
   (let ((namevar (make-symbol "name"))

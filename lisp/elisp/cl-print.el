@@ -310,7 +310,7 @@ into a button whose action shows the function's disassembly.")
   "Maximum length of string to print before abbreviating.
 A value of nil means no limit.
 
-When Emacs abbreviates a string, it prints the first
+When Romacs abbreviates a string, it prints the first
 `cl-print-string-length' characters of the string, followed by
 \"...\".  You can type RET, or click on this ellipsis to expand
 the string.

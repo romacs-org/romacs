@@ -100,7 +100,7 @@ Typical values are 73 (+x) or -493 (rwxr-xr-x)."
 
 (defcustom executable-self-display "tail"
   "Command you use with argument `-n+2' to make text files self-display.
-Note that the like of `more' doesn't work too well under Emacs \\[shell]."
+Note that the like of `more' doesn't work too well under Romacs \\[shell]."
   :type 'string)
 
 (make-obsolete-variable 'executable-self-display nil "25.1" 'set)

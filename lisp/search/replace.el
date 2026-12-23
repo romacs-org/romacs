@@ -1,4 +1,4 @@
-;;; replace.el --- replace commands for Emacs -*- lexical-binding: t -*-
+;;; replace.el --- replace commands -*- lexical-binding: t -*-
 
 ;; Copyright (C) 1985-1987, 1992, 1994, 1996-1997, 2000-2026 Free
 ;; Software Foundation, Inc.
@@ -75,8 +75,7 @@ if there are no default values.")
 
 (defcustom query-replace-from-to-separator " → "
   "String that separates FROM and TO in the history of replacement pairs.
-When nil, the pair will not be added to the history (same behavior
-as in Emacs 24.5)."
+When nil, the pair will not be added to the history."
   :group 'matching
   :type '(choice
           (const :tag "Disabled" nil)
@@ -227,7 +226,7 @@ See `replace-regexp'.")
 (defun query-replace-read-from-suggestions ()
   "Return a list of standard suggestions for `query-replace-read-from'.
 By default, the list includes the active region, the identifier
-(a.k.a. \"tag\") at point (see Info node `(emacs) Identifier Search'),
+(a.k.a. \"tag\") at point,
 the last isearch string, and the last replacement regexp.
 `query-replace-read-from' appends the list returned
 by this function to the end of values available via
@@ -1121,7 +1120,7 @@ the function that you set this to can check `this-command'."
 (defun read-regexp-suggestions ()
   "Return a list of standard suggestions for `read-regexp'.
 By default, the list includes the active region, the identifier
-(a.k.a. \"tag\") at point (see Info node `(emacs) Identifier Search'),
+(a.k.a. \"tag\") at point,
 the last isearch regexp, the last isearch string, and the last
 replacement regexp.  `read-regexp' appends the list returned
 by this function to the end of values available via

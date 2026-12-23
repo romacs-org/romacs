@@ -101,7 +101,7 @@ Each capture named by a face gives that face to its node's part of the
 region, as OVERRIDE says (see `treesit-font-lock-rules'); one named by a
 function calls it with the node, OVERRIDE, START and END.  The query runs
 over the region widened by `treesit--font-lock-query-expand-range'.
-GNU's prints a message per capture when LOUDLY; this prints none."
+LOUDLY is ignored: no message is printed for each capture."
   (let ((expand treesit--font-lock-query-expand-range))
     (with-silent-modifications
       (romacs--treesit-fontify node (cons query (vector (cons 0 override)))

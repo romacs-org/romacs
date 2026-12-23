@@ -201,7 +201,7 @@ docstring.  Each docstring is either nil or a string.")
   ("yank" "paste")
   ("region" "selection"))
   "List of synonyms known by apropos.
-Each element is a list of words where the first word is the standard Emacs
+Each element is a list of words where the first word is the standard
 term, and the rest of the words are alternative terms.")
 
 (defvar apropos--current nil
@@ -928,8 +928,8 @@ search for matches for that word as a substring.  If it is a list of words,
 search for matches for any two (or more) of those words.
 
 Note that by default this command only searches in the functions predefined
-at Emacs startup, i.e., the primitives implemented in C or preloaded in the
-Emacs dump image.
+at Romacs startup, i.e., the built-in primitives and the preloaded
+libraries.
 With \\[universal-argument] prefix, or if `apropos-do-all' is non-nil, it searches
 all currently defined documentation strings.
 
