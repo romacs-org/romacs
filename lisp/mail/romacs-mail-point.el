@@ -6,9 +6,10 @@
 ;; Mail views are drawn again as mail comes, and windows, registers and
 ;; window configurations come back to positions of a text that is gone.  So
 ;; each window has the name of the mail its user last went to, by a command
-;; that moved point there from another in the same window and buffer.  With
-;; another under point `romacs-mail-point' signals an error that says so,
-;; and takes that one as gone to: the next command acts.
+;; that moved point there from another in the same window and buffer, or by a
+;; click on it from anywhere.  With another under point `romacs-mail-point'
+;; signals an error that says so, and takes that one as gone to: the next
+;; command acts.
 
 ;;; Code:
 
@@ -100,12 +101,22 @@ user went to in this window: then it is from now on."
         (with-current-buffer buffer
           (unless (member (romacs-mail-point-name) (list nil from)) (romacs-mail-point-go)))))))
 
+(defun romacs-mail-point--clicked ()
+  "Take the mail a click put point on as gone to, wherever the command began."
+  (when-let* (((memq (event-basic-type last-command-event) '(mouse-1 mouse-2 mouse-3)))
+              (at (event-end last-command-event))
+              ((and (eq (posn-window at) (selected-window)) (null (posn-area at))
+                    (eq (window-buffer) (current-buffer)) (eql (posn-point at) (point))))
+              ((romacs-mail-point-name)))
+    (romacs-mail-point-go)))
+
 (defun romacs-mail-point-follow (function)
   "Follow where the user goes in this view.
 FUNCTION is its `romacs-mail-point-function'."
   (setq romacs-mail-point-function function
         romacs-mail-point--places (make-hash-table :test #'eq :weakness 'key))
   (add-hook 'pre-command-hook #'romacs-mail-point--before-command nil t)
+  (add-hook 'post-command-hook #'romacs-mail-point--clicked nil t)
   (add-hook 'minibuffer-exit-hook #'romacs-mail-point--prompted))
 
 (provide 'romacs-mail-point)

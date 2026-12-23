@@ -372,6 +372,53 @@ both ways round."
     (should (equal one (romacs-mail-place-tests--here)))
     (should (romacs-mail-place-tests--deletes-only two))))
 
+(defun romacs-mail-place-tests--click (window id &optional command)
+  "Click the first line of the mail ID in WINDOW, by COMMAND if given."
+  (let ((at (with-current-buffer (window-buffer window)
+              (save-excursion
+                (goto-char (point-min))
+                (while (not (equal id (romacs-mail-place-tests--here))) (should (= 0 (forward-line))))
+                (point)))))
+    (set-buffer (window-buffer))
+    (let ((overriding-terminal-local-map (define-keymap "<mouse-1>" (or command #'mouse-set-point))))
+      (execute-kbd-macro (vector `(mouse-1 (,window ,at (0 . 0) 0 nil ,at)))))
+    (should (eq window (selected-window)))))
+
+(defmacro romacs-mail-place-tests--beside (&rest body)
+  "Run BODY in every view, both ways round, with BUFFER in WINDOW, not
+selected, whose user went to OTHER there; the selected window began in the
+same view or in another buffer."
+  (declare (indent 0) (debug t))
+  `(dolist (elsewhere '(nil t))
+     (romacs-mail-place-tests--each (buffer id other)
+       (romacs-mail-place-tests--go other)
+       (romacs-mail-place-tests--type "C-x 2 C-x o")
+       (let ((window (next-window)))
+         (when elsewhere (switch-to-buffer "*elsewhere*"))
+         (ignore buffer id window)
+         ,@body))))
+
+(ert-deftest romacs-mail-place-a-mail-clicked-in-another-window-is-gone-to ()
+  (romacs-mail-place-tests--beside
+    (romacs-mail-place-tests--click window id)
+    (should-not (romacs-mail-place-tests--type "d"))
+    (should (equal (list id) (romacs-mail-identity-tests--tagged "deleted")))))
+
+(ert-deftest romacs-mail-place-a-click-that-only-selects-goes-to-no-mail ()
+  "Point is on another mail since a redraw, and stays there."
+  (romacs-mail-place-tests--beside
+    (romacs-mail-place-tests--put window id)
+    (romacs-mail-place-tests--click window other (lambda (event) (interactive "e") (select-window (posn-window (event-end event)))))
+    (should (string-search "another mail" (romacs-mail-place-tests--type "d")))
+    (should-not (romacs-mail-identity-tests--tagged "deleted"))))
+
+(ert-deftest romacs-mail-place-a-redraw-after-a-click-is-still-asked-about ()
+  (romacs-mail-place-tests--beside
+    (romacs-mail-place-tests--click window id)
+    (romacs-mail-place-tests--put window other) ; As a redraw does.
+    (should (string-search "another mail" (romacs-mail-place-tests--type "d")))
+    (should-not (romacs-mail-identity-tests--tagged "deleted"))))
+
 ;;; Ordinary use is never refused
 
 (ert-deftest romacs-mail-place-a-window-drawn-again-is-not-asked ()
