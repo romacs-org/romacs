@@ -1,4 +1,4 @@
-;;; version.el --- record version number of Emacs  -*- lexical-binding:t -*-
+;;; version.el --- record version number of Romacs  -*- lexical-binding:t -*-
 
 ;; Copyright (C) 1985, 1992, 1994-1995, 1999-2026 Free Software
 ;; Foundation, Inc.
@@ -29,10 +29,10 @@
 
 
 ;; If either of the files examined by the following two functions does
-;; not exist, Emacs was configured `--disable-build-details'.
+;; not exist, Romacs was configured `--disable-build-details'.
 
 (defun android-read-build-system ()
-  "Obtain the host name of the system on which Emacs was built.
+  "Obtain the host name of the system on which Romacs was built.
 Use the data stored in the special file `/assets/build_info'.
 Value is the string ``Unknown'' upon failure, else the hostname
 of the build system."
@@ -43,7 +43,7 @@ of the build system."
         (and (not (equal string "Unknown")) string)))))
 
 (defun android-read-build-time ()
-  "Obtain the time at which Emacs was built.
+  "Obtain the time at which Romacs was built.
 Use the data stored in the special file `/assets/build_info'.
 Value is nil upon failure, else the time in the same format as
 returned by `current-time'."
@@ -59,12 +59,12 @@ returned by `current-time'."
 (defconst emacs-major-version
   (progn (string-match "^[0-9]+" emacs-version)
          (string-to-number (match-string 0 emacs-version)))
-  "Major version number of this version of Emacs.")
+  "Major version in the variable `emacs-version', the Lisp level.")
 
 (defconst emacs-minor-version
   (progn (string-match "^[0-9]+\\.\\([0-9]+\\)" emacs-version)
          (string-to-number (match-string 1 emacs-version)))
-  "Minor version number of this version of Emacs.")
+  "Minor version in the variable `emacs-version', the Lisp level.")
 
 ;; N.B. (featurep 'android) is tested for in addition to
 ;; `system-type', because that can also be Android on a TTY-only
@@ -74,35 +74,33 @@ returned by `current-time'."
                                       (eq system-type 'android)
                                       (android-read-build-system))
                                  (system-name))
-  "Name of the system on which Emacs was built, or nil if not available.")
+  "Name of the system on which Romacs was built, or nil if not available.")
 
 (defconst emacs-build-time (if emacs-build-system
                                (or (and (featurep 'android)
                                         (eq system-type 'android)
                                         (android-read-build-time))
                                    (current-time)))
-  "Time at which Emacs was dumped out, or nil if not available.")
+  "Time at which Romacs was dumped out, or nil if not available.")
 
 (defconst emacs-build-number 1          ; loadup.el may increment this
-  "The build number of this version of Emacs.
-This is an integer that increments each time Emacs is built in a given
+  "The build number of this version of Romacs.
+This is an integer that increments each time Romacs is built in a given
 directory (without cleaning).  This is likely to only be relevant when
-developing Emacs.")
+developing Romacs.")
 
-(defconst romacs-project-url "https://git.thanosapollo.org/romacs"
-  "The Romacs project's home, where its source is.
-Romacs is not a GNU or FSF project; `describe-gnu-project' points here.")
+(defconst romacs-project-url "https://romacs.org"
+  "The Romacs project's home page.")
 
 (defconst romacs-bug-url "https://github.com/romacs-org/romacs/issues"
-  "The Romacs issue tracker, where `report-emacs-bug' points.")
+  "The Romacs issue tracker, where `romacs-report-bug' points.")
 
 (declare-function romacs-version "crates/romacs-vm/src/prims/sysname.rs" ())
 
 (defun emacs-version (&optional here)
   "Display the version of Romacs that is running in this session.
-The text names the Romacs release (`romacs-version'), the GNU Emacs
-version whose Lisp it runs (the variable `emacs-version'), and
-`system-configuration'.
+The text names the release (`romacs-version') and `system-configuration'.
+The variable `emacs-version' is the Lisp level packages compare against.
 With a prefix argument, insert the version string at point
 instead of displaying it.
 If called from Lisp, by default return the version string; but
@@ -113,8 +111,7 @@ Don't use this function in programs to choose actions according
 to the system configuration; look at `system-configuration' instead."
   (interactive "P")
   (let ((version-string
-         (format "Romacs %s (Emacs %s compatible, %s)"
-                 (romacs-version) emacs-version system-configuration)))
+         (format "Romacs %s (%s)" (romacs-version) system-configuration)))
     (if here
         (insert version-string)
       (if (called-interactively-p 'interactive)
@@ -129,8 +126,8 @@ to the system configuration; look at `system-configuration' instead."
 
 ;; Set during dumping, this is a defvar so that it can be setq'd.
 (defvar emacs-repository-version nil
-  "String giving the repository revision from which this Emacs was built.
-Value is nil if Emacs was not built from a repository checkout,
+  "String giving the repository revision from which this Romacs was built.
+Value is nil if Romacs was not built from a repository checkout,
 or if we could not determine the revision.")
 
 (define-obsolete-function-alias 'emacs-bzr-get-version
@@ -149,8 +146,8 @@ or if we could not determine the revision.")
 	   (match-string 0)))))
 
 (defun emacs-repository-version-android ()
-  "Return the Emacs repository revision Emacs was built from.
-Value is nil if Emacs was not built from a repository checkout.
+  "Return the Romacs repository revision Romacs was built from.
+Value is nil if Romacs was not built from a repository checkout.
 Use information from the `/assets/version' special file."
   (with-temp-buffer
     (insert-file-contents "/assets/version")
@@ -158,16 +155,16 @@ Use information from the `/assets/version' special file."
       (and (not (equal string "Unknown")) string))))
 
 (defun emacs-repository-get-version (&optional dir _external)
-  "Try to return as a string the repository revision of the Emacs sources.
+  "Try to return as a string the repository revision of the Romacs sources.
 The format of the returned string is dependent on the VCS in use.
 
-If Emacs is built for Android, use the version information
-embedded in the Emacs installation package.
+If Romacs is built for Android, use the version information
+embedded in the Romacs installation package.
 
 Value is nil if the sources do not seem to be under version
 control, or if we could not determine the revision.  Note that
 this reports on the current state of the sources, which may not
-correspond to the running Emacs.
+correspond to the running Romacs.
 
 Optional argument DIR is a directory to use instead of `source-directory'.
 Optional argument EXTERNAL is ignored."
@@ -178,13 +175,13 @@ Optional argument EXTERNAL is ignored."
             (or dir source-directory)))))
 
 (defvar emacs-repository-branch nil
-  "String giving the repository branch from which this Emacs was built.
-Value is nil if Emacs was not built from a repository checkout,
+  "String giving the repository branch from which this Romacs was built.
+Value is nil if Romacs was not built from a repository checkout,
 or if we could not determine the branch.")
 
 (defun emacs-repository-branch-android ()
-  "Return the Emacs repository branch Emacs was built from.
-Value is nil if Emacs was not built from a repository checkout.
+  "Return the Romacs repository branch Romacs was built from.
+Value is nil if Romacs was not built from a repository checkout.
 Use information from the `/assets/version' special file."
   (with-temp-buffer
     (insert-file-contents "/assets/version")
@@ -206,16 +203,16 @@ Use information from the `/assets/version' special file."
            (buffer-substring (point) (line-end-position))))))
 
 (defun emacs-repository-get-branch (&optional dir)
-  "Try to return as a string the repository branch of the Emacs sources.
+  "Try to return as a string the repository branch of the Romacs sources.
 The format of the returned string is dependent on the VCS in use.
 
-If Emacs is built for Android, use the version information
-embedded in the Emacs installation package.
+If Romacs is built for Android, use the version information
+embedded in the Romacs installation package.
 
 Value is nil if the sources do not seem to be under version
 control, or if we could not determine the branch.  Note that
 this reports on the current state of the sources, which may not
-correspond to the running Emacs.
+correspond to the running Romacs.
 
 Optional argument DIR is a directory to use instead of `source-directory'."
   (cond ((and (featurep 'android)

@@ -7720,21 +7720,6 @@ top in order to make it into an executable script:
 (register-definition-prefixes "em-xtra" '("eshell/"))
 
 
-;;; Generated autoloads from ../text/emacs-authors-mode.el
-
-(autoload 'emacs-authors-mode "emacs-authors-mode"
-"Major mode for viewing \"etc/AUTHORS\" from the Emacs distribution.
-Provides some basic font locking and not much else.
-
-In addition to any hooks its parent mode `special-mode' might have
-run, this mode runs the hook `emacs-authors-mode-hook', as the final
-or penultimate step during initialization.
-
-\\{emacs-authors-mode-map}" t)
-(define-obsolete-function-alias 'etc-authors-mode #'emacs-authors-mode "29.1")
-(register-definition-prefixes "emacs-authors-mode" '("emacs-authors-" "etc-authors-"))
-
-
 ;;; Generated autoloads from ../editing/buffers/emacs-lock.el
 
 (autoload 'emacs-lock-mode "emacs-lock"
@@ -7766,43 +7751,24 @@ some major modes from being locked under some circumstances.
 (register-definition-prefixes "emacs-lock" '("emacs-lock-"))
 
 
-;;; Generated autoloads from ../text/emacs-news-mode.el
-
-(autoload 'emacs-news-mode "emacs-news-mode"
-"Major mode for editing the Emacs NEWS file.
-
-In addition to any hooks its parent mode `text-mode' might have run,
-this mode runs the hook `emacs-news-mode-hook', as the final or
-penultimate step during initialization.
-
-\\{emacs-news-mode-map}" t)
-(autoload 'emacs-news-view-mode "emacs-news-mode"
-"Major mode for viewing the Emacs NEWS file.
-
-In addition to any hooks its parent mode `emacs-news-mode' might have
-run, this mode runs the hook `emacs-news-view-mode-hook', as the final
-or penultimate step during initialization.
-
-\\{emacs-news-view-mode-map}" t)
-(register-definition-prefixes "emacs-news-mode" '("emacs-news-"))
-
-
 ;;; Generated autoloads from ../mail/emacsbug.el
 
-(autoload 'report-emacs-bug "emacsbug"
+(autoload 'romacs-report-bug "emacsbug"
 "Report a Romacs bug: open the issue tracker, `romacs-bug-url'.
 With `report-emacs-bug-address' set, compose mail about TOPIC to it instead.
 
 (fn TOPIC &optional UNUSED)" t)
-(set-advertised-calling-convention 'report-emacs-bug '(topic) '"24.5")
+(set-advertised-calling-convention 'romacs-report-bug '(topic) '"24.5")
+(defalias 'report-emacs-bug #'romacs-report-bug)
 (autoload 'emacs-build-description "emacsbug"
-"Insert a description of the current Emacs build in the current buffer." t)
-(autoload 'submit-emacs-patch "emacsbug"
+"Insert a description of the current Romacs build in the current buffer." t)
+(autoload 'romacs-submit-patch "emacsbug"
 "Submit a Romacs patch: open the issue tracker, `romacs-bug-url'.
 With `report-emacs-bug-address' set, compose mail to it instead, about
 SUBJECT with the patch FILE attached.
 
 (fn SUBJECT FILE)" t)
+(defalias 'submit-emacs-patch #'romacs-submit-patch)
 (register-definition-prefixes "emacsbug" '("report-emacs-bug-"))
 
 
@@ -24124,7 +24090,7 @@ If omitted, OBJECT defaults to the current buffer.
 "Query the user for a process and return the process object.
 
 (fn PROMPT)")
-(register-definition-prefixes "subr-x" '("add-remove--display-text-property" "emacs-etc--hide-local-variables" "hash-table-" "internal--thread-argument" "string-remove-" "thread-" "with-buffer-unmodified-if-unchanged" "work-buffer-"))
+(register-definition-prefixes "subr-x" '("add-remove--display-text-property" "hash-table-" "internal--thread-argument" "string-remove-" "thread-" "with-buffer-unmodified-if-unchanged" "work-buffer-"))
 
 
 ;;; Generated autoloads from ../editing/subword.el
