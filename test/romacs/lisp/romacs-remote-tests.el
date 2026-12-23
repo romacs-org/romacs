@@ -556,6 +556,55 @@ Kill the buffers BODY leaves visiting files there."
                             (should-error (romacs-remote-test--find-file (concat remote "g")) :type 'file-error))))
     (should-not (get-file-buffer (concat remote "g")))))
 
+(ert-deftest romacs-remote-test-visit-a-missing-file ()
+  "Visiting a missing file gives an empty buffer that a save creates."
+  (romacs-remote-test--visiting (dir remote)
+    (let ((file (concat remote "new")))
+      (with-current-buffer (romacs-remote-test--find-file file)
+        (should (equal (list buffer-file-name buffer-read-only (buffer-string)) (list file nil "")))
+        (should (equal default-directory remote))
+        (insert "text\n")
+        (save-buffer)
+        (should (equal (romacs-remote-test--contents (concat dir "new")) "text\n"))
+        (should (verify-visited-file-modtime))
+        (kill-buffer))
+      (with-current-buffer (romacs-remote-test--find-file file)
+        (should (equal (list buffer-read-only (buffer-string)) '(nil "text\n")))))
+    ;; Created on the host meanwhile, it is saved only if the user says so.
+    (with-current-buffer (romacs-remote-test--find-file (concat remote "raced"))
+      (insert "mine")
+      (write-region "theirs" nil (concat dir "raced") nil 'silent)
+      (cl-letf (((symbol-function 'yes-or-no-p) #'ignore))
+        (should-error (save-buffer) :type 'user-error))
+      (should (equal (romacs-remote-test--contents (concat dir "raced")) "theirs")))))
+
+(ert-deftest romacs-remote-test-visit-below-a-missing-directory ()
+  "Saving below a missing directory offers to make it; a file is no directory."
+  (romacs-remote-test--visiting (dir remote)
+    (with-current-buffer (romacs-remote-test--find-file (concat remote "sub/f"))
+      (insert "text")
+      (let (asked)
+        (cl-letf (((symbol-function 'y-or-n-p) (lambda (prompt) (setq asked prompt) nil)))
+          (should-error (save-buffer)))
+        (should (string-search (format-message "Directory `%ssub/' does not exist" remote) asked)))
+      (should-not (file-exists-p (concat dir "sub")))
+      (cl-letf (((symbol-function 'y-or-n-p) #'always)) (save-buffer))
+      (should (file-exists-p (concat dir "sub/f"))))
+    (with-current-buffer (romacs-remote-test--find-file (concat remote "sub/f/below"))
+      (insert "text")
+      (cl-letf (((symbol-function 'y-or-n-p) #'always))
+        (should-error (save-buffer) :type 'file-error))
+      (should (equal (romacs-remote-test--contents (concat dir "sub/f")) "text")))))
+
+(ert-deftest romacs-remote-test-a-lost-host-names-no-buffer ()
+  "A read that fails for want of a host does not pass for a missing file."
+  (with-temp-buffer
+    (cl-letf* ((lost (lambda (&rest _) (signal 'file-error '("Reading" "Connection lost"))))
+               ((symbol-function 'romacs--remote-read-file-text) lost)
+               ((symbol-function 'romacs--remote-stat) lost))
+      (should-error (insert-file-contents "/mock:local:/f" t) :type 'file-error))
+    (should-not buffer-file-name)))
+
 (ert-deftest romacs-remote-test-a-process-that-never-started-leaves-nothing ()
   "Neither a missing program nor a quit leaves a process or its stderr pipe."
   (let ((default-directory "/mock:local:/") (before (process-list)))

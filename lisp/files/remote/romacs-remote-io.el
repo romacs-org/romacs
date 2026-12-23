@@ -35,6 +35,23 @@
         (cons bytes coding)
       (cons (decode-coding-string bytes coding) coding))))
 
+(defun romacs-remote--set-visited (file mtime)
+  "Make the current buffer visit FILE, unmodified since MTIME."
+  (setq buffer-file-name file)
+  (set-visited-file-modtime mtime)
+  (set-buffer-modified-p nil))
+
+(defun romacs-remote--read-text (file offset max-bytes want-utf8 visit)
+  "Read FILE with `romacs--remote-read-file-text' for `insert-file-contents'.
+OFFSET, MAX-BYTES and WANT-UTF8 are for that primitive.  With VISIT, a
+file its host says is missing is visited all the same, before the error."
+  (condition-case err
+      (romacs--remote-read-file-text file offset max-bytes want-utf8)
+    (file-error
+     (when (and visit (not (file-exists-p file)))
+       (romacs-remote--set-visited file -1))
+     (signal (car err) (cdr err)))))
+
 (defun romacs-remote--insert-file-contents (filename &optional visit beg end replace)
   "Stream remote FILENAME directly into the current buffer without temp files."
   (barf-if-buffer-read-only)
@@ -43,7 +60,7 @@
          (max-bytes (and end (- end offset)))
          (want-utf8 (and enable-multibyte-characters
                          (memq coding-system-for-read '(nil utf-8 utf-8-unix undecided))))
-         (res (romacs--remote-read-file-text expanded offset max-bytes want-utf8))
+         (res (romacs-remote--read-text expanded offset max-bytes want-utf8 visit))
          (raw (nth 0 res))
          (mtime (nth 2 res))
          (is-utf8 (nth 3 res))
@@ -62,9 +79,7 @@
         (goto-char start)))
     (setq last-coding-system-used coding)
     (when visit
-      (setq buffer-file-name expanded)
-      (set-visited-file-modtime mtime)
-      (set-buffer-modified-p nil)
+      (romacs-remote--set-visited expanded mtime)
       (setq buffer-file-coding-system coding))
     (list expanded inserted)))
 
