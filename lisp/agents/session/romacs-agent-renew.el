@@ -522,7 +522,10 @@ says so, and its harness runs anew on it.  Once: its new run's note ends it."
                    (romacs-agent--enqueue-first session (romacs-agent-item (car turn) :images (cadr turn) :kind 'next))))
                (remhash session romacs-agent-renew--owed)
                (let ((token (romacs-agent-renew--holder session)))
-                 (unless (and (romacs-agent-renewal-p token) (eq (romacs-agent-renewal-phase token) 'stopped))
+                 ;; A queued message promises a resume.  An explicit renewal
+                 ;; begun on an already stopped session also goes ahead.
+                 (unless (and (or (null token) (eq (romacs-agent-renewal-phase token) 'stopped))
+                              (romacs-agent-stopped session) (null (romacs-agent-queue session)))
                    (romacs-agent--relaunch session))))
       (error (remhash session romacs-agent-renew--finishing)
              (signal (car err) (cdr err))))))

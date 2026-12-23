@@ -377,7 +377,7 @@ write failed stays first for its next chance, and ITEM waits behind it."
     (condition-case err
         (progn
           ;; Not while its selection changes or something holds it: that resumes it.
-          (unless (or (romacs-agent-pending-selection session) (romacs-agent--held-p session))
+          (unless (or (romacs-agent-pending-selection session) (romacs-agent--held-p session t))
             (romacs-agent--open session))
           (romacs-agent--dispatch session))
       (error
