@@ -51,9 +51,9 @@ pub(crate) fn boxes(snapshot: &WindowSnapshot, (window, area, gutter): (DisplayW
             if made.shown().is_some() { out.push(made); }
         };
         if block.extent == Extent::Inline {
-            for at in first..end {
-                for (left, right) in runs(&lines[at], at, &block.bytes, edge)? {
-                    add(grown(block, (left, right), (lines[at].top, lines[at].bottom)));
+            for (at, line) in lines.iter().enumerate().take(end).skip(first) {
+                for (left, right) in runs(line, at, &block.bytes, edge)? {
+                    add(grown(block, (left, right), (line.top, line.bottom)));
                 }
             }
             continue;
@@ -133,7 +133,7 @@ fn runs(line: &Line, at: usize, bytes: &Range<usize>, edge: &mut Edge<'_>) -> Re
 fn reordered(line: &Line, row: &DisplayRow, bytes: &Range<usize>) -> Vec<(f32, f32)> {
     let mut out: Vec<(f32, f32)> = vec![];
     let mut joined = false;
-    for glyph in row.glyphs.iter() {
+    for glyph in &*row.glyphs {
         if glyph.byte == RowGlyph::NO_BYTE { continue; }
         let inside = usize::try_from(glyph.byte).is_ok_and(|byte| bytes.contains(&(line.bytes.start + byte)));
         let (left, right) = (line.origin + glyph.x, line.origin + glyph.x + glyph.width);

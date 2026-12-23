@@ -71,7 +71,7 @@ mod tests {
     use super::{ReadCopy, Vm};
 
     /// Whether the value of FORM reads as its copy after CHANGE, which
-    /// calls it `v'; and whether the copy is of words.
+    /// calls it V; and whether the copy is of words.
     fn kept(form: &str, change: &str) -> (bool, bool) {
         let mut vm = Vm::new();
         let value = vm.eval_source_raw(&format!("(setq v {form})")).unwrap();
