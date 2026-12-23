@@ -281,15 +281,18 @@ first).  One timer for however many records come meanwhile."
 
 (defun romacs-agent--step (session)
   "Advance SESSION's driver after catch-up and the last line's journal echo."
-  (when-let* (((romacs-agent--live-p session))
-              (next (romacs-agent--harness-get session :next))
-              ((not (romacs-agent-startup-pending session)))
-              ((process-live-p (romacs-agent-connection session)))
-              (step (funcall next session)))
-    (if (eq step :ready)
-        (romacs-agent--mark-ready session)
-      (setf (romacs-agent-startup-pending session) (romacs-agent--step-id step))
-      (romacs-agent--line session step))))
+  (let ((connection (romacs-agent-connection session)))
+    (when-let* (((romacs-agent--live-p session))
+                (next (romacs-agent--harness-get session :next))
+                ((not (romacs-agent-startup-pending session)))
+                ((process-live-p connection))
+                (step (funcall next session))
+                ;; A hook or directory instructions can wait for a file.
+                ((romacs-agent--control-ready-p session connection)))
+      (if (eq step :ready)
+          (romacs-agent--mark-ready session)
+        (setf (romacs-agent-startup-pending session) (romacs-agent--step-id step))
+        (romacs-agent--line session step step)))))
 
 (defun romacs-agent--advance (session &optional attached)
   "Drive SESSION's startup and release its queue.

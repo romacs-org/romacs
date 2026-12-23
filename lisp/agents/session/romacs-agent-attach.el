@@ -31,20 +31,20 @@ restarted session, for a message when MESSAGE is non-nil.")
 ;;; Writing lines
 
 (defun romacs-agent--line (session object &optional journal)
-  "Write OBJECT as one line to SESSION's harness; JOURNAL, when given, is
-what the journal keeps of it: a message (`romacs-agent--input'), which
-goes on the attachment the dispatcher checked only.  For a control line,
-a detached session whose supervisor still runs is attached first; one
-whose supervisor ended says so: it resumes with `romacs-agent-resume'."
+  "Write OBJECT as one line to SESSION's harness.
+With JOURNAL, require the current attachment and record JOURNAL.  Pass
+OBJECT itself to journal a driver step unchanged.  Without JOURNAL a
+control line can attach to a detached session whose supervisor still
+runs.  Resume an ended session with `romacs-agent-resume'."
   (let ((connection (romacs-agent-connection session))
         ;; The harness's line is text inside the envelope: serialized once.
         (line (concat (json-serialize
-                       (if journal
+                       (if (and journal (not (eq journal object)))
                            (romacs-mcp--object "write" (romacs-agent--json object) "journal" (romacs-agent--json journal))
                          (romacs-mcp--object "write" (romacs-agent--json object))))
                       "\n")))
     (cond ((process-live-p connection) (process-send-string connection line))
-          ;; A message never attaches (`romacs-agent--may-write-p').
+          ;; Messages and driver steps stay on the checked attachment.
           (journal (user-error "Session %s is not attached: its message waits" (romacs-agent-title session)))
           ;; A stopped supervisor leaves its socket: only a connection says it listens.
           ((and (file-exists-p (romacs-agent-host-socket session)) (processp (romacs-agent--attach session 0)))

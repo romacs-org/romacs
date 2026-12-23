@@ -264,6 +264,65 @@ line's `env' sets only its own configuration variable."
                 (should-not sent)))
           (delete-process (romacs-agent-connection session)))))))
 
+(defun romacs-agent-driver-test--preparing (harness)
+  "Driver state for a hook or a startup line needing directory instructions."
+  (pcase harness
+    ('claude (let* ((input (romacs-mcp--object "hook_event_name" "PreToolUse" "tool_name" "Edit"
+                                                "tool_input" (romacs-mcp--object "file_path" "/tmp/edit.el")))
+                    (hook (romacs-mcp--object "subtype" "hook_callback" "input" input)))
+               (list :spoken t :ready t :owed (list (list :hook "h" hook)))))
+    ('codex (list :sent "initialized"))
+    ('agy (list :sent "initialize" :initialized t))))
+
+(defun romacs-agent-driver-test--lose-connection (session replacement ack)
+  "Lose SESSION's connection, taking its REPLACEMENT as far as ACK."
+  (delete-process (romacs-agent-connection session))
+  (unless (eq replacement 'gone)
+    (romacs-agent-test-attach session)
+    (setf (romacs-agent-caught-up session) nil)
+    (when (eq replacement 'caught-up)
+      (romacs-agent--supervisor-attached session (romacs-agent-connection session) ack))))
+
+(ert-deftest romacs-agent-driver-disconnect-while-preparing-step ()
+  (dolist (harness '(claude codex agy))
+    (dolist (replacement '(gone replay caught-up))
+      (ert-info ((format "%S %S" harness replacement))
+        (let* ((romacs-agent--sessions (make-hash-table :test #'equal))
+               (romacs-agent-caught-up-functions nil)
+               (session (romacs-agent-test-attach
+                         (romacs-agent--make :id "race" :harness harness :state 'idle :cwd "/tmp/"
+                                             :driver-state (romacs-agent-driver-test--preparing harness))))
+               (old (romacs-agent-connection session))
+               (ack (romacs-mcp--object "attached" 2 "ring" t "state" "idle" "seq" 1
+                                         "attention" 0 "asksBytes" 123))
+               (pause (lambda (&rest _)
+                        (when (process-live-p old)
+                          (romacs-agent-driver-test--lose-connection session replacement ack))
+                        "checked"))
+               sent)
+          (puthash "race" session romacs-agent--sessions)
+          (unwind-protect
+              (cl-letf (((symbol-function 'romacs-agent-gate-check) pause)
+                        ((symbol-function 'romacs-agent--instructions) pause)
+                        ((symbol-function 'romacs-agent--agy-mcp-servers) (lambda (_) []))
+                        ((symbol-function 'romacs-agent--attach) (lambda (&rest _) (ert-fail "Implicit attach")))
+                        ((symbol-function 'romacs-agent-host-socket) (lambda (_) temporary-file-directory))
+                        ((symbol-function 'process-send-string)
+                         (lambda (process text)
+                           (should (romacs-agent-caught-up session))
+                           (should (eq process (romacs-agent-connection session)))
+                           (push (json-parse-string (gethash "write" (json-parse-string text))) sent))))
+                (romacs-agent--step session)
+                (unless (eq replacement 'caught-up)
+                  (should-not (or sent (romacs-agent-startup-pending session)))
+                  (when (eq replacement 'gone)
+                    (romacs-agent-test-attach session)
+                    (setf (romacs-agent-caught-up session) nil))
+                  (romacs-agent--supervisor-attached session (romacs-agent-connection session) ack))
+                (should (= (length sent) 1))
+                (should (equal (romacs-agent--step-id (car sent)) (romacs-agent-startup-pending session))))
+            (delete-process (romacs-agent-connection session))))))))
+
 (ert-deftest romacs-agent-startup-step-waits-for-its-own-echo ()
   ;; An interrupt written while a startup step is out (its echo first)
   ;; does not count as that step's: one session/new, not two.
@@ -273,7 +332,7 @@ line's `env' sets only its own configuration variable."
     (load romacs-agent-driver-test--fakerpc nil t)
     (let ((session (romacs-agent--make :id "rpc-test" :harness 'fakerpc :cwd "/tmp")))
       (puthash "rpc-test" session romacs-agent--sessions)
-      (cl-letf (((symbol-function 'romacs-agent--line) (lambda (_ object) (push object written)))
+      (cl-letf (((symbol-function 'romacs-agent--line) (lambda (_ object &optional _journal) (push object written)))
                 ((symbol-function 'process-live-p) (lambda (_) t)))
         (setf (romacs-agent-caught-up session) t)
         (romacs-agent--step session)
