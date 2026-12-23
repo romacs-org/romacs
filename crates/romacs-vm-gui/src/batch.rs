@@ -51,11 +51,13 @@ pub(super) fn attach_cells(vm: &mut Vm) {
 /// depth 0 (keyboard.c `command_loop`) under its own catch, as GNU's batch
 /// does: a throw out of that loop ends the session normally. The VM up to
 /// the chain's end is the batch world's ([`boot`]).
-pub fn run_emacs(args: Vec<String>, quick: bool, store: Option<PathBuf>) -> Result<(), String> {
+///
+/// PRELOAD is the library of a preloaded batch world (`--world-preload`).
+pub fn run_emacs(args: Vec<String>, quick: bool, store: Option<PathBuf>, preload: Option<String>) -> Result<(), String> {
     let store = store.or_else(environment_store);
     configure_compiled_lisp(store.as_deref(), false, None);
     super::spawn_evaluator(move || -> Result<(), String> {
-        let mut vm = boot(store, false)?;
+        let mut vm = boot(store, false, preload.as_deref())?;
         attach_cells(&mut vm);
         // The minibuffer reads piped stdin as GNU's batch does; a terminal
         // stays unread, so a launch with nothing piped in never waits on it.
@@ -299,7 +301,7 @@ pub fn compile_lisp(file: PathBuf, store: Option<PathBuf>) -> Result<(), String>
     if let Some(home) = std::env::var_os("HOME") { std::env::set_current_dir(home).map_err(|e| e.to_string())?; }
     configure_compiled_lisp(store.as_deref(), false, Some(&file));
     let status = super::spawn_evaluator(move || -> Result<i32, String> {
-        let mut vm = boot(store, true)?;
+        let mut vm = boot(store, true, None)?;
         attach_cells(&mut vm);
         if romacs_vm::compiled_lisp::no_compile_world() {
             eprintln!("romacs-compile: {}: no compile world", file.display());
@@ -423,14 +425,15 @@ static RESTORED: std::sync::OnceLock<(PathBuf, [u8; 32], serde_json::Value)> = s
 /// session ([`world`]), or, when WAIT (a compile process, whose world keys
 /// what it compiles), once it has. With no STORE named, the installation's
 /// world serves first ([`installed_world`]). A builder prunes the store,
-/// builds the world and exits here.
-fn boot(store: Option<PathBuf>, wait: bool) -> Result<Vm, String> {
+/// builds the world and exits here. PRELOAD names a preloaded world's library,
+/// which the installation never holds.
+fn boot(store: Option<PathBuf>, wait: bool, preload: Option<&str>) -> Result<Vm, String> {
     let dir = super::startup::lisp_root(&super::startup::lisp_dir())?;
-    if store.is_none() && let Some(vm) = installed_world(&dir) {
+    if store.is_none() && preload.is_none() && let Some(vm) = installed_world(&dir) {
         return restarted(*vm);
     }
-    let launched = world(store, &dir).map(|world| (world.launch::<()>(|| builder_args(&world), wait, |_| {}), world));
-    let Some((launched, world)) = launched else { return chain(&dir) };
+    let launched = world(store, &dir, preload).map(|world| (world.launch::<()>(|| builder_args(&world, preload), wait, |_| {}), world));
+    let Some((launched, world)) = launched else { return chain(&dir, preload) };
     match launched {
         Launch::Restored { vm, manifest, .. } => {
             diagnose(&serde_json::json!({"mode": "restored", "store": world.store, "guard": format!("{:?}", romacs_vm::world::arena::executable_guard())}));
@@ -446,7 +449,7 @@ fn boot(store: Option<PathBuf>, wait: bool) -> Result<Vm, String> {
                 Ok(deleted) => romacs_vm::host::event_line("romacs-world", &serde_json::json!({"event": "pruned", "worlds": deleted})),
                 Err(error) => eprintln!("romacs-world: prune failed: {error}"),
             }
-            let result = build(&world, &dir);
+            let result = build(&world, &dir, preload);
             match &result {
                 Ok(len) => romacs_vm::host::event_line("romacs-world", &serde_json::json!({"event": "world-build", "ok": true, "image_bytes": len})),
                 Err(error) => eprintln!("romacs-world: build failed: {error}"),
@@ -455,7 +458,7 @@ fn boot(store: Option<PathBuf>, wait: bool) -> Result<Vm, String> {
         }
         Launch::Chain { reason } => {
             diagnose(&serde_json::json!({"mode": "source", "reason": reason}));
-            chain(&dir)
+            chain(&dir, preload)
         }
     }
 }
@@ -487,18 +490,19 @@ pub fn prepare_beside(store: PathBuf) {
         .is_some_and(|(dir, installed)| World::ready_read_only(&installed, recipe(&dir)));
     if installed {
         romacs_vm::host::event_line("romacs-world", &serde_json::json!({"event": "batch-world", "skipped": "the installation's serves"}));
-    } else if let Err(reason) = prepare(store) {
+    } else if let Err(reason) = prepare(store, None) {
         romacs_vm::host::event_line("romacs-world", &serde_json::json!({"event": "batch-world", "ok": false, "warning": reason}));
     }
 }
 
 /// `--world-build` for a batch session: its world in STORE made usable,
 /// built by a builder or waited for, as `world::prepare` makes the GUI's.
-/// An installer names the installation's store, `EXECUTABLE.worlds`.
-pub fn prepare(store: PathBuf) -> Result<(), String> {
+/// An installer names the installation's store, `EXECUTABLE.worlds`. With
+/// PRELOAD it is the world preloaded with that library.
+pub fn prepare(store: PathBuf, preload: Option<&str>) -> Result<(), String> {
     let dir = super::startup::lisp_root(&super::startup::lisp_dir())?;
-    let world = World::new(store, recipe(&dir)).map_err(|e| e.to_string())?;
-    match world.prepare(|| builder_args(&world), |_| {}) {
+    let world = World::new(store, session_recipe(&dir, preload)).map_err(|e| e.to_string())?;
+    match world.prepare(|| builder_args(&world, preload), |_| {}) {
         Ok(manifest) => {
             romacs_vm::host::event_line("romacs-world", &serde_json::json!({"mode": "prepared", "launch": "batch", "key": manifest["key"],
                                                                          "lisp_errors": manifest["events"]["lisp_errors"]}));
@@ -512,11 +516,11 @@ pub fn prepare(store: PathBuf) -> Result<(), String> {
 /// or the default store when that exists already: a session never waits
 /// for a build, and one in a fresh HOME makes no store. None when worlds
 /// are off, or the store cannot be used, which a named store says.
-fn world(store: Option<PathBuf>, dir: &Path) -> Option<World> {
+fn world(store: Option<PathBuf>, dir: &Path, preload: Option<&str>) -> Option<World> {
     if romacs_vm::world::store::disabled() { return None; }
     let named = store.is_some();
     let store = store.or_else(|| super::world::default_store(|name| std::env::var_os(name)).filter(|store| store.is_dir()))?;
-    match World::new(store, recipe(dir)) {
+    match World::new(store, session_recipe(dir, preload)) {
         Ok(world) => Some(world),
         // The default store's session stays as quiet as GNU's.
         Err(reason) => {
@@ -541,31 +545,53 @@ pub(crate) fn recipe(dir: &Path) -> Vec<String> {
          format!("lisp {}", dir.display()), crate::startup::lisp_subdirs_recipe(dir)]
 }
 
-/// A builder's arguments for WORLD: its store, absolute, then `--batch`.
-fn builder_args(world: &World) -> Vec<std::ffi::OsString> {
-    vec!["--world-store".into(), world.store.clone().into(), "--batch".into()]
+/// The recipe of a batch session's world: [`recipe`], or, with PRELOAD
+/// (`--world-preload`), that of the world whose build also loaded the library
+/// PRELOAD. It is a family of its own, so neither evicts the other's worlds.
+/// Its name is the command line's, never the environment's: a Romacs that such
+/// a session starts takes the ordinary world.
+fn session_recipe(dir: &Path, preload: Option<&str>) -> Vec<String> {
+    let mut lines = recipe(dir);
+    if let Some(library) = preload {
+        lines[1] = format!("launch batch preload {library}");
+    }
+    lines
+}
+
+/// A builder's arguments for WORLD: its store, absolute, PRELOAD, then `--batch`.
+fn builder_args(world: &World, preload: Option<&str>) -> Vec<OsString> {
+    let mut args: Vec<OsString> = vec!["--world-store".into(), world.store.clone().into()];
+    if let Some(library) = preload {
+        args.extend(["--world-preload".into(), library.into()]);
+    }
+    args.push("--batch".into());
+    args
 }
 
 /// The batch chain from source: a VM on GNU batch's initial terminal
 /// frame, 80 columns by 25 lines of 1x1 characters (ledger/divergences
 /// VM2-WIN5), through the GNU-loadup chain over DIR and its startup
 /// steps. What a session without a world boots, and what a batch world
-/// holds up to the dump point.
-fn chain(dir: &Path) -> Result<Vm, String> {
+/// holds up to the dump point. Then the library PRELOAD, whose error is noted
+/// as the chain's own Lisp's is.
+fn chain(dir: &Path, preload: Option<&str>) -> Result<Vm, String> {
     let mut vm = Vm::new();
     vm.world_begin();
     vm.set_frame_geometry(80, 25, 1, 1)?;
     super::startup::drive_loadup(&mut vm, dir)?;
+    if let Some(library) = preload {
+        super::startup::load_lisp(&mut vm, &super::startup::bundled_load_path(dir)?, library)?;
+    }
     Ok(vm)
 }
 
 /// The builder: the chain in build mode up to GNU's dump point, then the
 /// world published. The image's length.
-fn build(world: &World, dir: &Path) -> Result<usize, String> {
+fn build(world: &World, dir: &Path, preload: Option<&str>) -> Result<usize, String> {
     world.begin_build().map_err(|e| e.to_string())?;
     romacs_vm::host::end_at_dump_point();
     world.build(|| {
-        let mut vm = chain(dir)?;
+        let mut vm = chain(dir, preload)?;
         // Romacs's Lisp that failed in the build, for the manifest: each
         // session restored from the world says the same errors itself.
         let events = serde_json::json!({"lisp_errors": super::startup::noted_lisp_errors(&mut vm)?});
@@ -591,6 +617,20 @@ mod tests {
         assert_eq!(named(None, Some("")), None);
         assert_eq!(named(None, None), None);
         assert_eq!(named(Some("/argv/worlds"), Some("/run/worlds")), Some(PathBuf::from("/argv/worlds")));
+    }
+
+    /// `--world-preload` keys a world apart from the ordinary batch world,
+    /// whose recipe stays its own, and its builder is asked for the same one.
+    #[test]
+    fn a_preloaded_world_is_keyed_apart_from_the_ordinary_one() {
+        let lisp = super::super::startup::lisp_root(&super::super::startup::lisp_dir()).unwrap();
+        let (plain, ert) = (session_recipe(&lisp, None), session_recipe(&lisp, Some("ert")));
+        assert_eq!(plain, recipe(&lisp));
+        let differ: Vec<_> = plain.iter().zip(&ert).filter(|(a, b)| a != b).collect();
+        assert_eq!(differ, [(&"launch batch".to_owned(), &"launch batch preload ert".to_owned())]);
+        let world = World { store: "/store".into(), key: [0; 32], recipe: ert };
+        assert_eq!(builder_args(&world, Some("ert")), ["--world-store", "/store", "--world-preload", "ert", "--batch"].map(OsString::from));
+        assert_eq!(builder_args(&world, None), ["--world-store", "/store", "--batch"].map(OsString::from));
     }
 
     /// A runtime root reached through a symlink names its themes by their

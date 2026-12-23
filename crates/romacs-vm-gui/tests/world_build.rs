@@ -414,3 +414,31 @@ fn a_world_built_over_broken_lisp_says_which_file_and_line() {
     assert!(errors[0]["line"].as_u64().is_some_and(|line| line > 1), "{prepared}");
     let _ = std::fs::remove_dir_all(&home);
 }
+
+/// `--world-preload LIB --batch` restores a world whose build also loaded
+/// LIB. A Romacs that session starts in the same store, as a test does,
+/// restores the ordinary batch world, which lacks it.
+#[test]
+fn a_preloaded_world_is_the_session_s_alone() {
+    let home = std::env::temp_dir().canonicalize().unwrap().join(format!("romacs-world-preload-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&home);
+    std::fs::create_dir_all(&home).unwrap();
+    let store = home.join("worlds");
+    let run = |args: &[&str]| {
+        let output = std::process::Command::new(env!("CARGO_BIN_EXE_romacs-vm-gui")).arg("--world-store").arg(&store).args(args)
+            .env("HOME", &home).env("ROMACS_WORLD_STORE", &store).env("ROMACS_DIAGNOSTICS", "1")
+            .env_remove("ROMACS_WORLD").output().unwrap();
+        let said = format!("{}{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
+        assert!(output.status.success(), "{args:?}: {said}");
+        said
+    };
+    run(&["--world-preload", "ert", "--world-build", "--batch"]);
+    run(&["--world-build", "--batch"]);
+    let said = run(&["--world-preload", "ert", "-Q", "--batch", "--eval", "(progn (princ (format \"OWN %S\" (featurep 'ert)))
+        (call-process (expand-file-name invocation-name invocation-directory) nil t nil \"-Q\" \"--batch\"
+                      \"--eval\" \"(princ (format \\\"CHILD %S\\\" (featurep 'ert)))\")
+        (princ (buffer-string)))"]);
+    let _ = std::fs::remove_dir_all(&home);
+    assert!(said.contains("OWN t") && said.contains("CHILD nil"), "{said}");
+    assert_eq!(said.matches(r#""mode":"restored""#).count(), 2, "both restore a world: {said}");
+}

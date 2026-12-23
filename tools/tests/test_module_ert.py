@@ -157,7 +157,7 @@ while not (own.exists() and orphan.exists()):
         self.assertNotIn('Traceback', result.stderr)
         self.assertIn('ERT complete:', result.stdout)
         escapees = sorted(self.home.glob('*.pid'))
-        self.assertEqual(len(escapees), 4, 'two from the world build, two from the file')
+        self.assertEqual(len(escapees), 6, 'two from each world build tried, two from the file')
         for pidfile in escapees:
             state = Path(f'/proc/{int(pidfile.read_text())}/stat')
             alive = state.exists() and state.read_text().rsplit(')', 1)[1].split()[0] != 'Z'
@@ -300,7 +300,7 @@ with open({str(record)!r}, 'a') as runs:
         with patch.dict(os.environ, ROMACS_LISP_DIR='/outer/lisp', ROMACS_RUNTIME_ROOT='/outer'):
             self.invoke(binary=fake)
         self.assertEqual([json.loads(line) for line in record.read_text().splitlines()],
-                         [[str(ROOT), str(ROOT / 'lisp')]] * 2)
+                         [[str(ROOT), str(ROOT / 'lisp')]] * 3, 'two world builds tried, then the file')
 
     def test_list_finds_packages_and_library_patterns(self):
         result = subprocess.run([sys.executable, '-IB', 'tools/test-ert', '--list'], cwd=ROOT,
@@ -413,8 +413,8 @@ raise SystemExit(1)
             result = self.invoke(binary=fake)
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn('incomplete=1', result.stdout)
-        world, suite = [json.loads(line) for line in record.read_text().splitlines()]
-        self.assertEqual(world, suite)
+        *worlds, suite = [json.loads(line) for line in record.read_text().splitlines()]
+        self.assertEqual(worlds, [suite] * 2, 'each world build tried and the file share one')
         runtime, mode = Path(suite[0]), suite[1]
         parent = Path(f'/run/user/{os.getuid()}')
         self.assertIn(runtime.parent, (parent, Path('/tmp')))
@@ -561,7 +561,7 @@ signal.pause()
         interrupted = (self.home / 'driver.el').exists
         with (patch.object(tempfile, 'TemporaryDirectory', return_value=nullcontext(self.home)),
               patch.object(subprocess, 'Popen') as spawn):
-            result = run_suite(self.fixture, "'t", None, self.binary, 120, [], None,
+            result = run_suite(self.fixture, "'t", None, self.binary, 120, [], None, [],
                                str(self.home), False, interrupted)
         self.assertTrue(interrupted())
         spawn.assert_not_called()
@@ -572,7 +572,7 @@ signal.pause()
         run_suite = runpy.run_path(str(ROOT / 'tools/test-ert'))['run_suite']
         with patch.object(subprocess, 'Popen') as spawn:
             spawn.return_value.returncode = None
-            result = run_suite(self.fixture, "'t", None, self.binary, 120, [], None,
+            result = run_suite(self.fixture, "'t", None, self.binary, 120, [], None, [],
                                str(self.home), False, lambda: spawn.called)
         self.assertEqual(result['status'], 'incomplete')
         self.assertEqual(result['reason'], 'interrupted')
@@ -593,7 +593,7 @@ signal.pause()
             return submit(pool, fn, path, *args)
 
         with patch.object(executor, 'submit', record), patch.dict(
-                run.__globals__, prepared_store=lambda *a: (None, 'fixture'),
+                run.__globals__, prepared_store=lambda *a: (None, [], 'fixture'),
                 run_suite=lambda path, *a: path, report=lambda path, logs: reported.append(path)):
             results = run(args, files, self.binary, [], lambda: False)
         self.assertEqual(submitted, [files[1], files[2], files[0]])
@@ -716,11 +716,25 @@ if {builds!r} and '--world-build' in sys.argv:
             json.loads(line) for line in record.read_text().splitlines()]
         store = prepare[prepare.index('--world-store') + 1]
         self.assertEqual(store, str(self.home / 'relative' / 'worlds'))
-        self.assertEqual(prepare[-2:], ['--world-build', '--batch'])
-        self.assertEqual(run[:4], ['--world-store', store, '-Q', '--batch'])
+        self.assertEqual(prepare[2:], ['--world-preload', 'ert', '--world-build', '--batch'])
+        self.assertEqual(run[:6], ['--world-store', store, '--world-preload', 'ert', '-Q', '--batch'])
         self.assertEqual((world, run_world), (None, None))
         self.assertEqual(run_store, store, 'a Romacs the test starts inherits the world store')
         self.assertEqual(compiled, 'on', 'files load compiled Lisp through the store')
+
+    def test_a_suite_that_starts_a_romacs_has_the_ordinary_world_prepared_too(self):
+        fake, record = self.recording_host(builds=True)
+        self.fixture.write_text('(ert-deftest child () (call-process invocation-name nil t nil "--batch"))')
+        self.invoke(binary=fake)
+        prepares = [json.loads(line)[0][2:] for line in record.read_text().splitlines() if '--world-build' in line]
+        self.assertEqual(prepares, [['--world-preload', 'ert', '--world-build', '--batch'], ['--world-build', '--batch']])
+
+    def test_a_host_with_no_preloaded_world_restores_the_ordinary_one(self):
+        fake, record = self.recording_host(builds=True)
+        fake.write_text(fake.read_text() + "if '--world-preload' in sys.argv: sys.exit(1)\n")
+        self.assertIn('ERT batch world: prepared', self.invoke(binary=fake).stdout)
+        *_, (run, *_) = [json.loads(line) for line in record.read_text().splitlines()]
+        self.assertEqual(run[2:4], ['-Q', '--batch'])
 
     def test_runtime_root_is_implicit_for_local_builds_and_explicit_for_reused_hosts(self):
         runner = runpy.run_path(str(ROOT / 'tools/test-ert'))
@@ -753,7 +767,7 @@ if {builds!r} and '--world-build' in sys.argv:
         with patch.dict(os.environ, ROMACS_WORLD_STORE=str(self.home / 'outer')):
             result = self.invoke(binary=fake)
         self.assertIn('ERT batch world: none', result.stdout)
-        _, (run, run_world, compiled, run_store) = [json.loads(line) for line in record.read_text().splitlines()]
+        *_, (run, run_world, compiled, run_store) = [json.loads(line) for line in record.read_text().splitlines()]
         self.assertEqual(run[:2], ['-Q', '--batch'])
         self.assertEqual((run_world, compiled, run_store), ('off', 'off', None),
                          'no store, none inherited from the runner')

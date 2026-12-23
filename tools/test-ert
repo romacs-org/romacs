@@ -8,9 +8,11 @@ nor --file, every suite runs.  A suite is a file under
 test/packages (the bundled packages') or
 test/romacs/lisp (Romacs's own Lisp's) that defines a test; the rest are
 support files its suites require.  Tests imported from another selected
-suite run in their defining file.  The run first prepares one batch world in a
-store, which every file then restores rather than booting GNU's Lisp from
-source; a host that builds none runs each file from source.
+suite run in their defining file.  The run first prepares a batch world with
+ERT loaded in a store, which every file then restores rather than booting GNU's
+Lisp from source and loading ERT; a host that builds none runs each file from
+source.  A Romacs a test starts restores the ordinary batch world, prepared too
+when a selected file starts one.
 
 The store persists across runs: ROMACS_TEST_STORE, else
 $XDG_CACHE_HOME/romacs/test-ert.  With --compiled (or ROMACS_TEST_COMPILED=1)
@@ -49,6 +51,8 @@ NOTHING = dict(selected=0, started=0, completed=0, passed=0, failed=0, skipped=0
 XDG = ('XDG_CONFIG_HOME', 'XDG_CACHE_HOME', 'XDG_DATA_HOME', 'XDG_STATE_HOME')
 REAPER = ROOT / 'tools/lib/reaper.py'
 NOT_STARTED = object()
+# The library each file's world holds beside the batch chain (`--world-preload').
+PRELOADED = ('--world-preload', 'ert')
 SLOW_CPU = 1.0  # Seconds of CPU over which the summary names a test.
 
 
@@ -179,30 +183,40 @@ def host_environment(home, runtime_dir, binary, store, compiled=False):
     return env
 
 
-def host_command(binary, store):
-    return [str(binary), *(['--world-store', str(store)] if store else []), '-Q', '--batch']
+def starts_romacs(path):
+    """Whether the suite at PATH names the running Romacs, as a test that starts one does.
+    A wrong answer costs time alone: a session with no world boots from source."""
+    return b'invocation-' in path.read_bytes()
 
 
-def prepared_store(binary, persistent, directory, runtime_dir, timeout, interrupted):
-    """The batch world store in PERSISTENT, its world built for this host once
-    (`--world-build --batch`, a no-op when an earlier run built it) for every file
-    to restore, or None and why: a host that cannot build one runs each file
-    booting from source, as before.  A world is the runtime at the chain's end, the
-    same in every process; each file still takes its startup steps and runs its
-    tests in its own process and HOME.  DIRECTORY holds this run's own files."""
+def prepared_store(files, binary, persistent, directory, runtime_dir, timeout, interrupted):
+    """The batch world store in PERSISTENT and the switches with which each of FILES
+    restores its world there, and None; or None, no switches and why: a host that cannot
+    build one runs each file booting from source, as before.  A world is built for this host once
+    (`--world-build --batch`, a no-op when an earlier run built it).  It is the runtime
+    at the chain's end, with ERT loaded unless the host has no such world, the same in
+    every process; each file still takes its startup steps and runs its tests in its own
+    process and HOME.  DIRECTORY holds this run's own files."""
     store, home = persistent / 'worlds', directory / 'home'
     store.mkdir(parents=True, exist_ok=True)
     home.mkdir()
-    env = host_environment(home, runtime_dir, binary, store)
-    status = run_host([str(binary), '--world-store', str(store), '--world-build', '--batch'],
-                      env, home, directory / 'prepare.log', timeout, interrupted)
-    if interrupted():
-        return None, None
-    if status == 0 and any(store.glob('**/*.rwi')):
-        return store, None
-    log = (directory / 'prepare.log').read_text(encoding='utf-8', errors='replace').strip()
-    why = 'no result within the timeout' if status is None else f'exit {status}: {log[-300:] or "no world built"}'
-    return None, why
+    env, log = host_environment(home, runtime_dir, binary, store), directory / 'prepare.log'
+
+    def built(*preload):
+        """Whether the host has the world PRELOAD names, None, or why not."""
+        status = run_host([str(binary), '--world-store', str(store), *preload, '--world-build', '--batch'],
+                          env, home, log, timeout, interrupted)
+        if interrupted() or status == 0 and any(store.glob('**/*.rwi')):
+            return None
+        said = log.read_text(encoding='utf-8', errors='replace').strip()
+        return 'no result within the timeout' if status is None else f'exit {status}: {said[-300:] or "no world built"}'
+
+    preload = PRELOADED if built(*PRELOADED) is None else ()
+    if not preload or any(map(starts_romacs, files)):
+        why = built()
+        if why and not preload:
+            return None, [], why
+    return store, ['--world-store', str(store), *preload], None
 
 
 def wait_host(process, timeout, interrupted):
@@ -257,8 +271,9 @@ def verdict(output, status):
                 failed=counts['failed'], skipped=counts['skipped'])
 
 
-def run_suite(path, selector, inventory, binary, timeout, load_paths, store, runtime_dir, compiled,
+def run_suite(path, selector, inventory, binary, timeout, load_paths, store, world, runtime_dir, compiled,
               interrupted):
+    """PATH's result on the host started with the switches WORLD, which name its world in STORE."""
     if interrupted():
         return None
     with tempfile.TemporaryDirectory(prefix='romacs-ert-') as temp:
@@ -266,7 +281,7 @@ def run_suite(path, selector, inventory, binary, timeout, load_paths, store, run
         script = home / 'driver.el'
         script.write_text(driver(path, selector, inventory))
         env = host_environment(home, runtime_dir, binary, store, compiled)
-        command = host_command(binary, store)
+        command = [str(binary), *world, '-Q', '--batch']
         command += load_switches(load_paths + [path.parent])
         started = time.monotonic()
         status = run_host(command + ['-l', str(script)], env, home, home / 'output', timeout, interrupted)
@@ -357,21 +372,21 @@ def dispatch_order(files, jobs):
 
 def run_files(args, files, binary, load_paths, interrupted):
     with (runtime_directory() as runtime_dir,
-          tempfile.TemporaryDirectory(prefix='romacs-ert-world-') as world):
+          tempfile.TemporaryDirectory(prefix='romacs-ert-world-') as scratch):
         before = time.monotonic()
-        store, why = prepared_store(binary, args.store.expanduser().resolve(), Path(world), runtime_dir,
-                                    args.timeout, interrupted)
+        store, world, why = prepared_store(files, binary, args.store.expanduser().resolve(), Path(scratch),
+                                           runtime_dir, args.timeout, interrupted)
         if interrupted():
             return []
         print(f'ERT batch world: prepared in {time.monotonic() - before:.2f}s' if store else
               f'ERT batch world: none ({why}); each file boots from source', flush=True)
-        inventory = write_inventory(files, Path(world))
+        inventory = write_inventory(files, Path(scratch))
         selector = suite_selector(args.selector, inventory)
         with ThreadPoolExecutor(args.jobs) as pool:
             futures = [None] * len(files)
             for i in dispatch_order(files, args.jobs):
                 futures[i] = pool.submit(run_suite, files[i], selector, inventory, binary,
-                                         args.timeout, load_paths, store, runtime_dir, args.compiled, interrupted)
+                                         args.timeout, load_paths, store, world, runtime_dir, args.compiled, interrupted)
             results = []
             for future in futures:
                 result = future.result()

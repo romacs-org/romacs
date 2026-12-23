@@ -37,6 +37,8 @@ Startup and diagnostics:
   --world-build         prepare the live and batch worlds without opening
                         a window, then exit. Before --batch, prepare only
                         the batch world in the selected store.
+  --world-preload LIB   before --batch, use a batch world of its own whose
+                        build also loaded the library LIB (test runners)
   --world-census        print what the base world of a live launch
                         holds, kind by kind (JSON), reading the store only
   --world-reset         forget the store's failed builds and what builds could
@@ -117,6 +119,7 @@ impl Default for Session {
 #[derive(Default)]
 pub(super) struct Worlds {
     store: Option<PathBuf>,
+    preload: Option<String>,
     build: bool,
     census: bool,
     reset: Option<bool>,
@@ -138,11 +141,11 @@ impl Worlds {
     fn batch(self, quick: bool, actions: Vec<String>) -> Result<(), String> {
         if self.build {
             if !actions.is_empty() { return Err("--world-build --batch takes no other arguments".into()); }
-            return batch::prepare(build_store(self.store)?);
+            return batch::prepare(build_store(self.store)?, self.preload.as_deref());
         }
         use_collector_threads();
         let (quick, args) = batch_line::order(actions, quick)?;
-        batch::run_emacs(args, quick, self.store)
+        batch::run_emacs(args, quick, self.store, self.preload)
     }
 
     /// The named store wins. Otherwise try the installation before the user.
@@ -160,6 +163,7 @@ impl Worlds {
     /// Census and build use the session's collector and tracing but no window.
     pub(super) fn prepare(self, session: &Session) -> Result<Option<Store>, String> {
         let live = session.live;
+        if self.preload.is_some() { return Err("--world-preload needs --batch after it".into()); }
         if self.census {
             if !live { return Err("--world-census needs a live launch".into()); }
             self.show_census()?;
@@ -313,6 +317,7 @@ impl Options {
         let session = &mut self.session;
         match arg {
             "--world-build" => self.worlds.build = true,
+            "--world-preload" => self.worlds.preload = Some(remaining.next().ok_or("--world-preload needs a LIBRARY")?),
             "--world-census" => self.worlds.census = true,
             "--world-reset" => self.worlds.reset = Some(false),
             "--world-reset=all" => self.worlds.reset = Some(true),

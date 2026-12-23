@@ -200,7 +200,11 @@ pub fn resume_loadup(vm: &mut Vm, loadup: crate::loadup::Loadup) -> Result<Start
 
 /// Load the library NAME where `load` finds it on SEARCH, the load path of
 /// Romacs's Lisp tree ([`bundled_load_path`]); a library SEARCH lacks is noted as a file that signals is. See [`load_source`].
-fn load_lisp(vm: &mut Vm, search: &[std::path::PathBuf], name: &str) -> Result<(), String> {
+///
+/// # Errors
+///
+/// The VM's error when it cannot note one of the library's.
+pub fn load_lisp(vm: &mut Vm, search: &[std::path::PathBuf], name: &str) -> Result<(), String> {
     match crate::lisp_layout::locate(search, name) {
         Some(file) => load_source(vm, &file),
         None => note_lisp_error(vm, &format!("file missing: {name}: no such library on the runtime tree's load path")),
