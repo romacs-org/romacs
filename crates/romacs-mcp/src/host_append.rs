@@ -1,7 +1,7 @@
 //! Keep a batch before sending it. Storage failures stall the harness
 //! until the write succeeds or the session itself is gone.
 
-use super::{Record, Shared, Store, record_lines, session_removed};
+use super::{Json, Record, Shared, Store, record_lines, session_removed};
 use std::fs::{File, OpenOptions};
 use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom, Write};
 use std::path::Path;
@@ -79,7 +79,7 @@ pub(super) fn journal_tip(path: &Path) -> Result<(u64, u64), String> {
     let mut tip = (0, 0);
     for line in BufReader::new(file).split(b'\n') {
         let line = line.map_err(|e| format!("{}: {e}", path.display()))?;
-        let Ok(doc) = serde_json::from_slice::<super::Json>(&line) else { continue };
+        let Ok(doc) = serde_json::from_slice::<Json>(&line) else { continue };
         tip.0 = tip.0.max(doc.get("seq").and_then(Json::as_u64).unwrap_or(0));
         tip.1 = tip.1.max(doc.pointer("/in/romacsRequest").and_then(Json::as_u64).unwrap_or(0));
     }
@@ -93,7 +93,7 @@ pub(super) fn replay_journal(path: &Path, from: u64, mut each: impl FnMut(&str) 
     for line in BufReader::new(file).split(b'\n') {
         let line = line?;
         let valid = std::str::from_utf8(&line).ok().and_then(|text| {
-            let seq = serde_json::from_str::<super::Json>(text).ok()?["seq"].as_u64()?;
+            let seq = serde_json::from_str::<Json>(text).ok()?["seq"].as_u64()?;
             Some((seq, text))
         });
         let send = match valid {
