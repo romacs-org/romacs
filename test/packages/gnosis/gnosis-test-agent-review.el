@@ -460,9 +460,8 @@ Only recursive input and feedback choice are controlled; writers are real."
        (should (equal (aref before 0) (aref (plist-get (gnosis-agent-review--data state) :attempts) 0)))
        (should (= 2 (length (plist-get (gnosis-agent-review--data state) :attempts))))))))
 
-(ert-deftest gnosis-test-local-native-cancel-settled-pause-reopen ()
-  (skip-unless (not noninteractive))
-  (gnosis-test-local--cancel-settled t))
+(ert-deftest gnosis-test-local-cancel-settled-pause-reopen ()
+  (gnosis-test-local--cancel-settled nil))
 
 (ert-deftest gnosis-test-local-cancel-pending-late-and-reentrant-retry ()
   (dolist (reentrant '(nil t))
@@ -690,6 +689,35 @@ Only recursive input and feedback choice are controlled; writers are real."
        (when failure (signal (car failure) (cdr failure)))
        (should (= calls 2))
        (should (= 1 (gnosis-review-state-reviewed state)))))))
+
+(ert-deftest gnosis-test-local-ready-event-owner-and-depth ()
+  "A queued result never unwinds another input or supersedes cancellation."
+  (gnosis-test-local--with-session
+   (let ((gnosis-agent-review-function
+          (lambda (_request resolve _reject)
+            (funcall resolve '(:verdict "fail" :explanation "Opening increases flow.")) #'ignore)))
+     (cl-letf (((symbol-function 'recursive-edit)
+                (lambda ()
+                  (insert "Unknown")
+                  (gnosis-agent-eval-submit)
+                  (let* ((context gnosis-agent-eval--context)
+                         (event (car (last unread-command-events)))
+                         (depth (1+ (plist-get context :depth)))
+                         exited)
+                    (cl-letf (((symbol-function 'exit-recursive-edit) (lambda () (setq exited t))))
+                      ;; The callback itself did not exit, nor may wrong depth.
+                      (gnosis-agent-eval--ready event)
+                      (should-not exited)
+                      (cl-letf (((symbol-function 'recursion-depth) (lambda () depth)))
+                        (with-current-buffer review (gnosis-agent-eval--ready event))
+                        (should-not exited)
+                        (gnosis-agent-eval-cancel)
+                        (gnosis-agent-eval--ready event)
+                        (should-not exited)))
+                    (signal 'quit nil)))))
+       (condition-case nil (gnosis-agent-review--question-input state) (quit nil)))
+     (should-not (seq-some (lambda (event) (eq (car-safe event) 'gnosis-agent-eval-ready))
+                          unread-command-events)))))
 
 (ert-deftest gnosis-test-local-native-settled-reopen-needs-no-resubmit ()
   "Restore a settled response directly to teaching, without provider replay."

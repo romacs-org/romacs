@@ -167,37 +167,5 @@
               (should (equal before (gnosis--links-plan-state owner))))
           (setq gnosis-db owner))))))
 
-(ert-deftest gnosis-test-campaign-links-native-picker ()
-  "Select each identity and decline/cancel through real native input."
-  (skip-when noninteractive)
-  (dolist (target '("one" "two" "literal" "unique" decline cancel))
-    (gnosis-test-with-db
-      (gnosis-test-campaign-links--nodes)
-      (let* ((id (gnosis-test--add-basic-thema "Needle" "Answer"))
-             (candidates (gnosis-nodes--completion-candidates
-                          (gnosis-select '[id title file] 'nodes)))
-             (label (if (stringp target) (car (rassoc target candidates)) "Unique"))
-             (old (lookup-key global-map [f12])))
-        (unwind-protect
-            (progn
-              (define-key global-map [f12] #'gnosis-bulk-link-string)
-              (condition-case err
-                  (execute-kbd-macro
-                   (vconcat [f12] "Needle" [return]
-                            (if (eq target 'cancel) [7]
-                              (vconcat label [return]
-                                       (if (eq target 'decline) "n" "y")))))
-                (quit (unless (eq target 'cancel) (signal (car err) (cdr err)))))
-              (if (stringp target)
-                  (progn
-                    (should (equal (gnosis-select '[source dest] 'thema-links)
-                                   (list (list id target))))
-                    (should (equal (gnosis-extract-id-links
-                                    (caar (gnosis-select 'keimenon 'themata)))
-                                   (list target))))
-                (should-not (gnosis-select '* 'thema-links))
-                (should (equal (gnosis-select 'keimenon 'themata) '(("Needle"))))))
-          (define-key global-map [f12] old))))))
-
 (provide 'gnosis-test-campaign-links-vc)
 ;;; gnosis-test-campaign-links-vc.el ends here

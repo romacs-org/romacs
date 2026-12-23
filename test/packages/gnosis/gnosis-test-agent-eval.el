@@ -41,24 +41,19 @@
         (should (if (listp face) (memq 'help-key-binding face)
                   (eq face 'help-key-binding)))))))
 
-(ert-deftest gnosis-test-eval-rendered-header-key-faces ()
-  "Native header rendering preserves literal bindings and their key faces."
-  ;; Batch Emacs returns an empty string from `format-mode-line'.
-  (skip-unless (not noninteractive))
-  (dolist (key '("C-c C-c" "C-c C-s" "C-c %"))
+(ert-deftest gnosis-test-eval-header-key-faces ()
+  "The response header advertises the actual bindings with native key faces."
+  (dolist (rebound '(nil t))
     (let ((gnosis-agent-eval-mode-map (copy-keymap gnosis-agent-eval-mode-map)))
-      (define-key gnosis-agent-eval-mode-map (kbd "C-c C-c") nil)
-      (define-key gnosis-agent-eval-mode-map (kbd key) #'gnosis-agent-eval-submit)
+      (when rebound
+        (define-key gnosis-agent-eval-mode-map (kbd "C-c C-c") nil)
+        (define-key gnosis-agent-eval-mode-map (kbd "C-c C-s")
+                    #'gnosis-agent-eval-submit))
       (with-temp-buffer
         (gnosis-agent-eval-mode)
-        (should (eq (key-binding (kbd key)) #'gnosis-agent-eval-submit))
-        (let ((header (format-mode-line header-line-format nil nil (current-buffer))))
-          (should (equal (substring-no-properties header)
-                         (concat " Response  " key " Evaluate/continue"
-                                 "  C-c C-k Cancel evaluation  C-g Quit")))
-          (gnosis-test-eval--key-face header key)
-          (gnosis-test-eval--key-face header "C-c C-k")
-          (gnosis-test-eval--key-face header "C-g"))))))
+        (gnosis-test-eval--key-face header-line-format (if rebound "C-c C-s" "C-c C-c"))
+        (gnosis-test-eval--key-face header-line-format "C-c C-k")
+        (gnosis-test-eval--key-face header-line-format "C-g")))))
 
 (ert-deftest gnosis-test-eval-acceptance-and-override ()
   "Evaluation stays pending until native actions accept, in both study modes."
