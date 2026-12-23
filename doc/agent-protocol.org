@@ -248,6 +248,19 @@ started by older builds keep working.
 
 * Protocol v1: =romacs-agents/1=
 
+** Current implementation limits
+The remote chat reports a queued send and its position when supplied.
+The host owns the queue.  Open replies still send empty =queue=,
+=answering= and =undelivered= arrays.  Queue changes and edits,
+=pending.answering=, =pending.taken= and answering again remain planned.
+=request-gone= carries no resolution.  Questions use their own options
+and leave =choices= empty.  An oversized request retains its handle,
+kind and time, with no choices.
+
+The client reopens from recent history on reconnect.  Resuming from a
+cursor, paging project and provider catalogs and enforcing the 128-byte
+=cid= limit remain planned.  Clients should respect that limit today.
+
 ** Framing
 - *Messages:* JSON-RPC 2.0.  One message per line on a Unix socket, and
   one per reassembled WebSocket text message through the relay.  Messages
