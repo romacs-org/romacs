@@ -157,25 +157,24 @@ fn a_starred_text_reads_back_with_its_length() {
         (print-escape-newlines t) (print-escape-control-characters t) (print-secrets 'star)) \
         (equal (read (prin1-to-string text)) \"\\\"\\\\*****7\\\\\\\"\\n*****\\0\"))", "t");
 }
-/// The mark is read as `get-text-property` reads it, through a `category`,
-/// an alias and the defaults, and `romacs-secret-string-p`'s
-/// `text-property-not-all` finds it in the same strings.
+/// The mark is the text's own `romacs-secret`, or its `category`'s. What an
+/// alias or a default of the current buffer says of it does not count.
 #[test]
-fn print_secrets_reads_the_mark_as_get_text_property_does() {
+fn print_secrets_goes_by_the_text_not_by_the_buffer() {
  let each = "(progn (put 'sealed 'romacs-secret t) (put 'open 'romacs-secret nil) \
-   (let ((seen nil) (loop (list 'a 1)) (char-property-alias-alist '((romacs-secret hidden)))) \
+   (let ((seen nil) (loop (list 'a 1))) \
      (setcdr (cdr loop) loop) (setplist 'looped loop) \
      (dolist (s (list (propertize \"ab\" 'category 'sealed) (propertize \"ab\" 'hidden t) (concat \"a\" (propertize \"b\" 'category 'sealed)) \
                       (propertize \"ab\" 'category 'sealed 'romacs-secret nil) (propertize \"ab\" 'category 'open) (propertize \"ab\" 'category 5) \
-                      (propertize \"ab\" 'category 'looped) (propertize \"ab\" 'face 'bold) \"ab\") (nreverse seen)) \
+                      (propertize \"ab\" 'category 'looped) (propertize \"ab\" 'face 'bold) (propertize \"ab\" 'romacs-secret nil) \"ab\") (nreverse seen)) \
        (setq seen (cons (list (let ((print-secrets 'star)) (substring-no-properties (car (read-from-string (prin1-to-string s))))) \
-                              (let ((print-secrets nil)) (condition-case nil (progn (prin1-to-string s) 'printed) (print-secret 'refused))) \
-                              (and (text-property-not-all 0 2 'romacs-secret nil s) t)) seen)))))";
- check(each, "((\"**\" refused t) (\"**\" refused t) (\"a*\" refused t) (\"ab\" printed nil) (\"ab\" printed nil) (\"ab\" printed nil) \
-   (\"ab\" printed nil) (\"ab\" printed nil) (\"ab\" printed nil))");
- check("(let ((default-text-properties '(romacs-secret t)) (print-secrets 'star) (s (concat \"a\" (propertize \"b\" 'face 'bold) (propertize \"c\" 'romacs-secret nil)))) \
-         (list (prin1-to-string s) (text-property-not-all 0 3 'romacs-secret nil s) (prin1-to-string \"plain\")))",
-       "(\"\\\"**c\\\"\" 0 \"\\\"plain\\\"\")");
+                              (let ((print-secrets nil)) (condition-case nil (progn (prin1-to-string s) 'printed) (print-secret 'refused)))) seen)))))";
+ let read = "((\"**\" refused) (\"ab\" printed) (\"a*\" refused) (\"ab\" printed) (\"ab\" printed) (\"ab\" printed) \
+   (\"ab\" printed) (\"ab\" printed) (\"ab\" printed) (\"ab\" printed))";
+ check(each, read);
+ for local in ["char-property-alias-alist '((romacs-secret hidden))", "default-text-properties '(romacs-secret t)", "default-text-properties '(romacs-secret nil)"] {
+  check(&format!("(with-temp-buffer (make-local-variable (car '({local}))) (setq {local}) {each})"), read);
+ }
 }
 /// What only the properties of a starred string share is no shared structure
 /// of the print: nothing prints it, and no label tells of it.

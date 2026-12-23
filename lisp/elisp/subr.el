@@ -4841,13 +4841,13 @@ if it's an autoloaded macro."
   "How to print text whose `romacs-secret' property is non-nil.
 t prints it as any text, `star' prints a `*' for each character and none
 of the string's properties, and nil signals `print-secret' in place of the
-whole print.  The property is read as `get-text-property' reads it.
+whole print.  What is marked, `romacs-secret-in' tells.
 Code that writes Lisp data to a file binds this to `star' or nil.
 It governs the Lisp printer, not the %s of a string in `format'.")
 
 (defun romacs-secret-string-p (string)
-  "Non-nil when any of STRING is marked as a secret (`romacs-secret')."
-  (text-property-not-all 0 (length string) 'romacs-secret nil string))
+  "Non-nil when any of STRING is marked as a secret (`romacs-secret-in')."
+  (romacs-secret-in 0 (length string) string))
 
 ;; What is typed after an inserted secret is no part of it.
 (add-to-list 'text-property-default-nonsticky '(romacs-secret . t))

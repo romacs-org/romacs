@@ -244,7 +244,7 @@ what needs a change is copied, shared and circular structure as such."
   "Whether VALUE is a string holding a secret, which no image holds: text
 with the `romacs-secret' property anywhere, as the password manager
 marks its secrets."
-  (and (stringp value) (text-property-not-all 0 (length value) 'romacs-secret nil value) t))
+  (and (stringp value) (romacs-secret-string-p value) t))
 
 (defun warm-restart--parts ()
   "The parts `warm-restart-image-part-functions' give, as printable data:

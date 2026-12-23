@@ -180,5 +180,38 @@
         (should (equal (alist-get 'warm-restart-secrets-tests--local (plist-get record :locals)) (list "a" (make-string 12 ?*))))
         (should-not (plist-get record :undo-cut))))))
 
+;; Whether text is secret is its own doing, never the current buffer's.
+(ert-deftest warm-restart-secrets-no-alias-or-default-marks-text ()
+  (warm-restart-secrets-tests--with
+    (let ((data (list (propertize "OPENDATA" 'hidden t) (warm-restart-secrets-tests--secret)))
+          (kill-ring (list (propertize "OPENKILL" 'hidden t))) (kill-ring-yank-pointer nil))
+      (set-register ?o (propertize "OPENREGISTER" 'hidden t))
+      (cl-flet ((locally () (setq-local char-property-alias-alist '((romacs-secret hidden)) default-text-properties '(romacs-secret t))))
+        (with-current-buffer buffer
+          (locally)
+          (insert (propertize "OPENTEXT" 'hidden t))
+          (setq-local desktop-locals-to-save (append '(warm-restart-secrets-tests--local desktop-locals-to-save)
+                                                     (default-value 'desktop-locals-to-save)))
+          (setq-local warm-restart-secrets-tests--local data)
+          ;; With a marker on it, only its being a secret would make it data.
+          (push (list 'apply #'ignore (propertize "OPENUNDO" 'hidden t 'at (point-marker))) buffer-undo-list))
+        (dolist (from (list buffer (current-buffer)))
+          (with-temp-buffer
+            (when (eq from buffer) (locally))
+            (should-not (romacs-secret-string-p (car data)))
+            (should (romacs-secret-string-p (cadr data)))
+            (should (equal (warm-restart-redacted (apply #'concat data)) (concat "OPENDATA" (make-string 12 ?*))))
+            (dolist (file (list (warm-restart-write) (plist-get (romacs-checkpoint-now) :file)))
+              (let* ((form (car (warm-restart--read file))) (bytes (warm-restart-secrets-tests--bytes file))
+                     (record (cl-find "wrs-notes" (plist-get form :buffers) :key (lambda (r) (plist-get r :name)) :test #'equal)))
+                (should-not (string-search "UNIQUESECRET" bytes))
+                (should (string-search "typed notesOPENTEXT" bytes))
+                (should (equal (alist-get 'warm-restart-secrets-tests--local (plist-get record :locals))
+                               (list "OPENDATA" (make-string 12 ?*))))
+                (should (plist-get record :undo-cut))
+                (unless (plist-get form :checkpoint)
+                  (should (equal (plist-get form :kill-ring) '("OPENKILL")))
+                  (should (equal (alist-get ?o (plist-get form :registers)) "OPENREGISTER")))))))))))
+
 (provide 'warm-restart-secrets-tests)
 ;;; warm-restart-secrets-tests.el ends here

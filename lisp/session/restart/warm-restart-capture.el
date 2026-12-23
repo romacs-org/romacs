@@ -244,7 +244,7 @@ recorded: the new session's init and mode hooks decide it."
   "Whether any part of the current buffer holds a secret, even if narrowed."
   (save-restriction
     (widen)
-    (text-property-not-all (point-min) (point-max) 'romacs-secret nil)))
+    (romacs-secret-in (point-min) (point-max))))
 
 (defun warm-restart--tick ()
   "A number the current buffer has no more once its text changed, or once

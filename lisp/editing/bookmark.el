@@ -697,7 +697,7 @@ old one."
   "The text from BEG to END as a bookmark's context, nil when it may be secret.
 Romacs: the bookmark file is no place for text marked `romacs-secret', nor
 for any of a buffer that holds decrypted text."
-  (unless (or (romacs-decrypted-buffer-p) (text-property-not-all beg end 'romacs-secret nil))
+  (unless (or (romacs-decrypted-buffer-p) (romacs-secret-in beg end))
     (buffer-substring-no-properties beg end)))
 
 (defun bookmark-make-record-default (&optional no-file no-context posn)

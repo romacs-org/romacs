@@ -1,6 +1,6 @@
 //! The body of a printed Lisp value. Recursive elements go back through
 //! `print_object` for graph labels, nesting and quit checks.
-use super::{Hiding, PRINT_SECRET, PrintFlag, PrintOptions, Secrets, Unreadable};
+use super::{PRINT_SECRET, PrintFlag, PrintOptions, Secrets, Unreadable};
 use crate::{Result, Value, Vm, data, lstring, properties::{Interval, Key}};
 use std::{fmt::Write, ops::Range};
 
@@ -30,13 +30,13 @@ impl Vm {
     }
 
     fn print_string_body(&self, value: Value, view: lstring::StrView<'_>, quoted: bool, options: &PrintOptions, depth: usize) -> Result<String> {
-        let hides = options.hiding.secrets != Secrets::Shown;
+        let hides = options.secrets != Secrets::Shown;
         let mut properties = if quoted || hides { self.print_string_properties(value) } else { Vec::new() };
-        let marked = if hides && !properties.is_empty() { self.take_secrets(value, &mut properties, &options.hiding)? } else { Vec::new() };
+        let marked = if hides && !properties.is_empty() { self.take_secrets(value, &mut properties)? } else { Vec::new() };
         if !quoted { properties.clear(); }
         let mut out = if marked.is_empty() {
             self.print_string_text(view, view.chars(), quoted, options)?
-        } else if options.hiding.secrets == Secrets::Refused {
+        } else if options.secrets == Secrets::Refused {
             return Err(PRINT_SECRET.into());
         } else {
             let mut runs = marked.into_iter().peekable();
@@ -73,10 +73,9 @@ impl Vm {
 
     /// The characters of string VALUE marked `romacs-secret`. With some, its
     /// PROPERTIES go too: a checksum of the secret, say, tells of it.
-    pub(super) fn take_secrets(&self, value: Value, properties: &mut Vec<Interval>, hiding: &Hiding) -> Result<Vec<Range<usize>>> {
+    pub(super) fn take_secrets(&self, value: Value, properties: &mut Vec<Interval>) -> Result<Vec<Range<usize>>> {
         let decides = |&(key, _): &(Key, Value)| key == Key::ROMACS_SECRET || key == Key::CATEGORY;
-        let indirect = *hiding.indirect.get_or_init(|| self.textget_beyond_plist(Key::ROMACS_SECRET.symbol()));
-        if !indirect && !properties.iter().any(|(_, _, plist)| plist.iter().any(decides)) {
+        if !properties.iter().any(|(_, _, plist)| plist.iter().any(decides)) {
             return Ok(Vec::new());
         }
         let marked = self.string_property_ranges(value, Key::ROMACS_SECRET)?;

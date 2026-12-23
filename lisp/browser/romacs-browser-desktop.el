@@ -49,7 +49,7 @@ Check page titles too, since they become saved buffer names."
           url)
          (not (string-match-p (rx (any space cntrl "\\")) url))
          (not (romacs-browser--credentials-p url))
-         (not (text-property-not-all 0 (length url) 'romacs-secret nil url))
+         (not (romacs-secret-string-p url))
          (substring-no-properties url))))
 
 (defun romacs-browser--desktop-save (_dirname)
