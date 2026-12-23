@@ -16,10 +16,10 @@ const EOL_SEEN_CRLF: u8 = 4;
 /// of CR and CRLF counting as CRLF and any other mixture as LF, looking at
 /// most at `MAX_EOL_CHECK_COUNT` line ends. UTF16 reads 16-bit units, whose
 /// high byte GNU always takes first (its byte-order test never holds).
-pub(super) fn detect_eol(bytes: &[u8], utf16: bool) -> u8 {
-    let (mut seen, mut total, mut at) = (0u8, 0, 0);
+pub(super) fn detect_eol(bytes: &[u8], utf16: bool, pass: &mut Pass) -> u8 {
+    let (mut seen, mut total, mut at, mut next) = (0u8, 0, 0, CHUNK);
     let step = if utf16 { 2 } else { 1 };
-    while at + step <= bytes.len() {
+    while at + step <= bytes.len() && pass.goes_on(at, &mut next) {
         let (high, c) = if utf16 { (bytes[at], bytes[at + 1]) } else { (0, bytes[at]) };
         at += step;
         if high != 0 || (c != b'\n' && c != b'\r') { continue }

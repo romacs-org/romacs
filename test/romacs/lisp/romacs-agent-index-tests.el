@@ -231,6 +231,38 @@ row and its journal, read one after the other, are of the same moment."
       (should (eq (romacs-agent-state (romacs-agent-index-session (romacs-agent-id notes))) 'idle))
       (should (eq (romacs-agent-state (romacs-agent-index-session (romacs-agent-id switched))) 'idle)))))
 
+(ert-deftest romacs-agent-index-unloaded-sessions-say-their-turns ()
+  "A row's turns are its host's count, and unknown, never zero, with none.
+Asked as a task, which loads it, it says the same."
+  (romacs-agent-test-index-with-no-sqlite
+    (pcase-dolist (`(,n ,turns ,done ,seed ,status)
+                   '((30 5 10 (:status "exited" :ring t) "completed")
+                     (31 0 0 (:status "exited" :ring t) "failed")
+                     ;; An older host's status says no count.
+                     (32 nil 10 (:status "exited" :ring t) "completed")
+                     (33 nil 0 (:status "exited" :ring t) "failed")
+                     ;; A chat recorded before hosts kept a status.
+                     (34 nil 10 (:journal t :marker stopped) "completed")))
+      (apply #'romacs-agent-test-index-seed root n 'codex 'ended :turns turns :done done :seen done seed)
+      (let* ((id (romacs-agent-test-index-id n)) (summary (romacs-agent-summary id)))
+        (should-not (romacs-agent-info id :loaded))
+        (should (equal (list n (romacs-agent-info id :turns)) (list n turns)))
+        (should (equal (list n (romacs-agent-tools--status summary)) (list n status)))
+        (should (equal (gethash "turns" (romacs-agent-tools--task summary)) (or turns :null)))
+        (when (plist-get seed :ring)
+          (let ((task (romacs-agent-tools--status-of (romacs-mcp--object "taskId" id))))
+            (should (romacs-agent-info id :loaded))
+            (should (equal (list n (gethash "turns" task) (gethash "status" task)) (list n (or turns :null) status)))
+            (should (equal (list n (romacs-agent-info id :turns)) (list n turns)))))))
+    ;; Loaded uncounted, it says a host's count as that comes, none asked.
+    (pcase-dolist (`(,n ,turns) '((35 5) (36 0)))
+      (romacs-agent-test-index-seed root n 'codex 'ended :done 10 :status "exited" :ring t)
+      (let* ((id (romacs-agent-test-index-id n)) (session (romacs-agent-load-session id)))
+        (should-not (romacs-agent-info id :turns))
+        (romacs-agent--apply-status session (romacs-mcp--object "turns" turns))
+        (should (equal (romacs-agent-info id :turns) turns))
+        (should (equal (gethash "turns" (romacs-agent-tools--task (romacs-agent-summary id))) turns))))))
+
 (ert-deftest romacs-agent-index-board-window-and-auto-grow-without-sqlite ()
   "Initial board paint stays bounded with no `more-sessions' row and auto-grows near end."
   (romacs-agent-test-index-with-no-sqlite

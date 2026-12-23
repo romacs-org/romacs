@@ -337,7 +337,7 @@ impl Vm {
         self.set_var(slot, buffer);
         let mut shown = self.window_text(window, height, None)?;
         // The mini-window shows its overlay strings (icomplete's candidates).
-        if mini { shown.segments = self.splice_mini_window(window, buffer, &mut shown)?; }
+        if mini && !shown.has_segments() { shown.segments = self.splice_mini_window(window, buffer, &mut shown)?; }
         // No version bump here: this runs once per WINDOW, and
         // `display_state.width/height` is frame-wide, so each window's own
         // dimensions looked like a frame resize and every `frame_snapshot`

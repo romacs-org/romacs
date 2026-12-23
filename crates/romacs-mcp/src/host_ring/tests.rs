@@ -377,6 +377,27 @@ fn status_tracker_parity_steer_plan_offer_and_auth_refusal() {
     std::fs::remove_dir_all(adir).unwrap();
 }
 
+#[test]
+fn a_refused_codex_start_is_unstarted() {
+    for request in ["initialize:1", "thread/start:2", "thread/resume:2", "thread/fork:2"] {
+        let dir = temp_dir("codex-refused");
+        let mut codex = RingStore::open(&dir, None, 0, "codex".into(), "run-r".into()).unwrap();
+        keep_one(&mut codex, 2, "out", &json!({"id": request, "error": {"code": -32600, "message": "no rollout"}}));
+        let refused = read_status(&dir);
+        assert_eq!(refused["state"], "unstarted", "{request}");
+        assert_eq!(refused["failed"], "no rollout");
+        assert_eq!(refused["doneSeq"], 2);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+    // A renewal's thread refused leaves the session's own as it is.
+    let dir = temp_dir("codex-renewal-refused");
+    let mut codex = RingStore::open(&dir, None, 0, "codex".into(), "run-r".into()).unwrap();
+    keep_one(&mut codex, 2, "out", &json!({"id": "thread/start:2", "result": {"thread": {"id": "t1"}}}));
+    keep_one(&mut codex, 3, "out", &json!({"id": "renew:stage:thread/start:3", "error": {"message": "no"}}));
+    assert_eq!(read_status(&dir)["state"], "idle");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 /// Codex begins a goal's next turn unasked: its log can hold the start
 /// before the host hears of the turn.
 #[test]

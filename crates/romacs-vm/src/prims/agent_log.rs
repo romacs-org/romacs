@@ -1,4 +1,4 @@
-//! Agent harnesses' own logs read a page at a time (`crate::agent_log`,
+//! Agent harnesses' own logs read a page at a time (the `romacs-agent-log` crate,
 //! over `prim/leaf/agent_log.rs`): a transcript open in this VM is a
 //! fixnum handle, which also names its one unread part, its hole.
 use super::{Integer, Value};
@@ -56,7 +56,7 @@ fn agent_journal_inputs(cx, path: Value, ids: Value) {
 }}
 
 // The session store's rows, from this VM's index of the sessions under ROOT
-// (`agent_log/rows/index.rs`), read whole once on a worker and then kept
+// (`romacs_agent_log::rows::index`), read whole once on a worker and then kept
 // current with what any process writes. Until it is read, the caller's turn
 // waits parked, and C-g ends its wait; a turn that cannot park gets t.
 

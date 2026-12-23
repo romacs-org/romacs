@@ -2,12 +2,74 @@
 
 use super::*;
 use romacs_vm::BrowserEventKind;
+use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 use std::time::Instant;
 mod ending;
 mod turns;
 mod watched;
 fn open() -> BrowserOpen {
     BrowserOpen { url: "about:blank".into(), width: 8, height: 8, scale: 1.0, hidden: false, cef_path: vec![], profile: None, helper: None }
+}
+
+/// Without a runtime directory each user has their own private one, so
+/// one's temporary profiles never stand in another's way.
+#[test]
+fn temporary_profiles_are_each_users_own() {
+    let (dir, _) = scratch("profiles");
+    let run = Root::new(Some(dir.join("run")), Some(dir.clone()), 7);
+    assert!(!run.shared);
+    let shared = [7, 8].map(|uid| Root::new(None, Some(dir.clone()), uid));
+    assert!(shared.iter().all(|root| root.shared));
+    assert_ne!(shared[0].base, shared[1].base);
+    for root in [run, Root { base: dir.join("romacs7"), shared: true }] {
+        for _ in 0..2 {
+            let profile = temporary_profile(&root).expect("a profile");
+            assert!(profile.starts_with(root.base.join("romacs/browser/profiles")));
+            assert_eq!(std::fs::metadata(&profile).expect("made").permissions().mode() & 0o777, 0o700);
+        }
+    }
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// A directory gone between its making and its check is not a checked one.
+#[test]
+fn a_vanished_temporary_directory_gets_no_profile() {
+    let (dir, _) = scratch("vanished");
+    // Whatever the umask left others.
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).expect("made private");
+    checked(&dir, 0o022).expect("there");
+    let gone = dir.join("gone");
+    let refused = checked(&gone, 0o022).expect_err("refused");
+    assert!(refused.to_string().contains(&gone.display().to_string()), "{refused}");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// In shared temporary space another user may have made a directory of the
+/// path first: a link or one others may change is refused, and nothing is
+/// made in it.
+#[test]
+fn a_planted_temporary_directory_gets_no_profile() {
+    let (dir, _) = scratch("planted");
+    let parts = ["", "romacs", "romacs/browser", "romacs/browser/profiles"];
+    for (n, part) in parts.iter().enumerate() {
+        for link in [true, false] {
+            let root = Root { base: dir.join(format!("romacs{n}{link}")), shared: true };
+            let planted = root.base.join(part).components().collect::<PathBuf>();
+            let above = planted.parent().expect("a parent");
+            std::fs::DirBuilder::new().mode(0o700).recursive(true).create(above).expect("above");
+            let target = if link { dir.join(format!("theirs{n}")) } else { planted.clone() };
+            std::fs::create_dir(&target).expect("planted");
+            if link {
+                std::os::unix::fs::symlink(&target, &planted).expect("a link");
+            } else {
+                std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o777)).expect("open");
+            }
+            let refused = temporary_profile(&root).expect_err("refused").to_string();
+            assert!(refused.contains(&format!("{} is not a private directory", planted.display())), "{refused}");
+            assert_eq!(std::fs::read_dir(&target).expect("read").count(), 0, "nothing made in {}", target.display());
+        }
+    }
+    let _ = std::fs::remove_dir_all(dir);
 }
 
 /// A start the service thread cannot take fails as a start does: the
@@ -69,7 +131,7 @@ fn scratch(name: &str) -> (PathBuf, PathBuf) {
 /// A service whose helpers stage under DIR, painting for FRAMES.
 fn service(dir: &Path, frames: Option<Arc<dyn Frames>>) -> Service {
     let mut service = Service::new(Arc::new(|| {}));
-    service.place = Place { root: dir.join("run"), stages: dir.join("run/stage"), frames, log: BrowserLog::at(dir.join("browser.log")) };
+    service.place = Place { root: Root { base: dir.join("run"), shared: false }, stages: dir.join("run/stage"), frames, log: BrowserLog::at(dir.join("browser.log")) };
     service
 }
 
@@ -93,11 +155,13 @@ fn a_gui_start_tells_the_helper_its_display_and_hands_over_its_frames() {
     let dmabuf = proto::DmabufDisplay::from_raw(0xe280, vec![(0x3432_5241, 0), (0x3432_5241, 0x0100_0000_0000_0001)]).expect("dmabuf");
     let display = Arc::new(Display::new(proto::Presentation::Dmabuf(dmabuf)));
     let mut service = service(&dir, Some(display.clone()));
-    for _ in 0..2 {
+    let generations = [(); 2].map(|()| {
         let status = started(&mut service, &cef);
         assert!(status.running && status.note.is_none() && status.cef_version.as_deref().is_some_and(|v| v.starts_with("0.0.0+stub-framed ")), "{status:?}");
         service.shutdown();
-    }
+        status.generation
+    });
+    assert_ne!(generations[0], generations[1], "each helper has its own generation");
     let line = "display 57984 0x34325241:0x0 0x34325241:0x100000000000001";
     assert_eq!(*display.seen.lock().expect("the lines"), [line, line]);
     drop(service);

@@ -254,7 +254,7 @@
   "Default password.
 If you customize this, the value will be stored in your init
 file.  Since that is a plaintext file, this could be dangerous."
-  :type 'string
+  :type '(string :secret ?*)
   :risky t)
 
 (defcustom sql-database ""

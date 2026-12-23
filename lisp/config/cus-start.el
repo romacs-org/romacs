@@ -336,8 +336,7 @@ Leaving \"Default\" unchecked is equivalent with specifying a default of
               (repeat (cons :format "%v"
                             (symbol :tag "Parameter"
                                     :completions ,frame--special-parameters)
-                            (sexp :tag "Value"
-                                  :complete frame--complete-parameter-value))))
+                            (sexp :tag "Value"))))
 	     (mouse-highlight mouse (choice (const :tag "disabled" nil)
 					    (const :tag "always shown" t)
 					    (other :tag "hidden by keypress" 1))
