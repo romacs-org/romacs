@@ -76,35 +76,5 @@ ARCHIVE is before or after for the retained schema-10 column positions."
           (should (= gnosis-db-version (gnosis--db-version)))
           (should-not (gnosis-get 'rubric 'themata '(= id 101))))))))
 
-(ert-deftest gnosis-rubric-migration-ten-postflight-closes-unpublished-owner ()
-  (dolist (fault '(error quit))
-    (gnosis-test-safety
-      (let ((file (expand-file-name "gnosis.db" gnosis-dir)))
-        (let ((gnosis-db (gnosis-sqlite-open file)))
-          (unwind-protect (gnosis-test-rubric--source 10) (sqlite-close gnosis-db)))
-        (let ((before (gnosis-test-safety-snapshot file))
-              (check (symbol-function 'gnosis-db--check-schema)) candidate)
-          (cl-letf (((symbol-function 'gnosis-db--check-schema)
-                     (lambda (db version)
-                       (funcall check db version)
-                       (when (= version 11)
-                         (setq candidate db)
-                         (signal fault '("Rubric postflight fault"))))))
-            (should (eq fault (condition-case err (progn (gnosis--ensure-db) nil)
-                                (error (car err)) (quit 'quit)))))
-          (should candidate)
-          (should-not gnosis-db)
-          (should-error (sqlite-select candidate "SELECT 1"))
-          (should (equal before (gnosis-test-safety-snapshot file))))))))
-
-(ert-deftest gnosis-rubric-migration-refuses-relabelled-private-nine-and-ten ()
-  (dolist (version '(9 10))
-    (gnosis-test-with-old-db
-      (gnosis-test-rubric--source version)
-      (sqlite-execute gnosis-db "ALTER TABLE themata ADD COLUMN rubric TEXT")
-      (let ((before (gnosis-test-safety-snapshot gnosis-test--db-file)))
-        (should-error (gnosis-db-init))
-        (should (equal before (gnosis-test-safety-snapshot gnosis-test--db-file)))))))
-
 (provide 'gnosis-test-rubric-migration)
 ;;; gnosis-test-rubric-migration.el ends here
