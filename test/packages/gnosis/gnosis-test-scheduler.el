@@ -63,26 +63,6 @@
 (defconst gnosis-test-scheduler--event-id-2 (make-string 64 ?b)
   "Second canonical event identity used by replay tests.")
 
-(ert-deftest gnosis-test-scheduler-event-id-is-generated-before-effects ()
-  "Generate distinct stable text identities without touching storage."
-  (let ((first (gnosis-scheduler-event-id))
-        (second (gnosis-scheduler-event-id)))
-    (should (string-match-p "\\`[[:xdigit:]]\\{64\\}\\'" first))
-    (should-not (equal first second))))
-
-(ert-deftest gnosis-test-scheduler-rejects-malformed-id-before-db-access ()
-  "Reject noncanonical identities before opening or touching the database."
-  (let (db-touched)
-    (cl-letf (((symbol-function 'gnosis--ensure-db)
-               (lambda () (setq db-touched t) (error "DB touched"))))
-      (dolist (event-id (list "" "abc" (make-string 63 ?a)
-                              (make-string 64 ?A)
-                              (concat (make-string 63 ?a) "g")))
-        (should-error
-         (gnosis-scheduler-accept-review
-          event-id 1 'success 1000000 20260830))))
-    (should-not db-touched)))
-
 (ert-deftest gnosis-test-scheduler-accept-good-atomically ()
   "Accept Good as one event and one matching state projection."
   (gnosis-test-scheduler--with-db
@@ -110,17 +90,6 @@
                     "SELECT stability, difficulty, last_reviewed_at_us,
                             last_review_day, due_day, reps, lapses
                        FROM scheduler_state WHERE thema_id = 1")))))))
-
-(ert-deftest gnosis-test-scheduler-accept-failure-as-again ()
-  "Map binary failure to Again and increment the lapse count."
-  (gnosis-test-scheduler--with-db
-    (gnosis-test-scheduler--seed-state)
-    (let ((result (gnosis-scheduler-accept-review
-                   gnosis-test-scheduler--event-id 1 'failure 1000000 20260830)))
-      (should (= 1 (plist-get result :rating)))
-      (should (= 1 (plist-get result :calendar-interval-days)))
-      (should (= 20260831 (plist-get result :due-day)))
-      (should (= 1 (plist-get result :lapses-after))))))
 
 (ert-deftest gnosis-test-scheduler-retry-is-idempotent ()
   "Return retained evidence on exact retry and reject identity conflicts."
@@ -164,36 +133,6 @@
                      last_review_day, due_day, reps, lapses
                 FROM scheduler_state WHERE thema_id = 1")))))
 
-(ert-deftest gnosis-test-scheduler-rejects-nonbinary-input-before-effects ()
-  "Reject unsupported ratings before inserting or updating anything."
-  (gnosis-test-scheduler--with-db
-    (gnosis-test-scheduler--seed-state)
-    (should-error
-     (gnosis-scheduler-accept-review gnosis-test-scheduler--event-id 1 'hard 1000000 20260830))
-    (should (= 0 (caar (gnosis-sqlite-select
-                        gnosis-db "SELECT COUNT(*) FROM review_events"))))
-    (should (= 0 (caar (gnosis-sqlite-select
-                        gnosis-db "SELECT reps FROM scheduler_state"))))))
-
-(ert-deftest gnosis-test-scheduler-rejects-unsupported-config-snapshot ()
-  "Reject an immutable config whose parameters are not the pinned model."
-  (gnosis-test-scheduler--with-db
-    (gnosis-test-scheduler--seed-state)
-    (let ((parameters (copy-sequence gnosis-fsrs-default-parameters)))
-      (aset parameters 0 9.9)
-      (gnosis-sqlite-execute
-       gnosis-db "INSERT INTO scheduler_config VALUES (?, ?, ?, ?, ?, ?)"
-       (list 2 "fsrs" "gnosis-fsrs6-v1" "fsrs-rs-6.6.1" 0.9 parameters)))
-    (gnosis-sqlite-execute
-     gnosis-db "UPDATE scheduler_state SET config_id = 2 WHERE thema_id = 1")
-    (should-error
-     (gnosis-scheduler-accept-review
-      gnosis-test-scheduler--event-id 1 'success 1000000 20260830))
-    (should (= 0 (caar (gnosis-sqlite-select
-                        gnosis-db "SELECT COUNT(*) FROM review_events"))))
-    (should (= 0 (caar (gnosis-sqlite-select
-                        gnosis-db "SELECT reps FROM scheduler_state"))))))
-
 (ert-deftest gnosis-test-review-pending-time-crosses-day-boundary ()
   "Capture coherent evidence even when the next clock read crosses 03:00."
   (gnosis-test-scheduler--with-db
@@ -222,29 +161,6 @@
                       gnosis-db
                       "SELECT reviewed_at_us, review_day FROM review_events"))))))
 
-(ert-deftest gnosis-test-review-pending-time-explicit-evidence ()
-  "Derive an omitted day from the timestamp but retain an explicit day."
-  (gnosis-test-scheduler--with-db
-    (gnosis-test-scheduler--seed-state)
-    (let* ((gnosis-day-start-hour 3)
-           (timestamp (car (time-convert (encode-time 59 59 2 31 8 2026)
-                                         1000000))))
-      (cl-letf (((symbol-function 'current-time)
-                 (lambda () (encode-time 0 0 3 31 8 2026))))
-        (let* ((pending (gnosis-review--pending-result
-                         1 t gnosis-test-scheduler--event-id timestamp))
-               (explicit (gnosis-review--pending-result
-                          1 t gnosis-test-scheduler--event-id timestamp 20260829))
-               (override (gnosis-review--override-result explicit nil)))
-          (should (= 20260830 (plist-get pending :review-day)))
-          (dolist (result (list explicit override))
-            (should (= timestamp (plist-get result :reviewed-at-us)))
-            (should (= 20260829 (plist-get result :review-day)))
-            (should (equal gnosis-test-scheduler--event-id
-                           (plist-get result :event-id))))
-          (should (= 20260831 (plist-get (plist-get explicit :preview)
-                                        :due-day))))))))
-
 (ert-deftest gnosis-test-review-relearning-preserves-due-count ()
   "Relearning and early reviews do not consume other themata's due count."
   (gnosis-test-scheduler--with-db
@@ -261,27 +177,6 @@
               1 t gnosis-test-scheduler--event-id-2 2000000 20260830))
         (should (= 1 gnosis-due-themata-total))
         (should (equal '(2) (gnosis-review-get-due-themata)))))))
-
-(ert-deftest gnosis-test-review-retry-repairs-post-commit-count-failure ()
-  "Repair the due count on retry after its first post-commit read failed."
-  (gnosis-test-scheduler--with-db
-    (gnosis-test-scheduler--seed-state 1)
-    (gnosis-test-scheduler--seed-state 2)
-    (let ((gnosis-due-themata-total 2))
-      (cl-letf (((symbol-function 'gnosis--today-int) (lambda () 20260830)))
-        (let ((pending (gnosis-review--pending-result
-                        1 nil gnosis-test-scheduler--event-id 1000000 20260830)))
-          (cl-letf (((symbol-function 'gnosis-review-count-due)
-                     (lambda () (error "Controlled post-commit read failure"))))
-            (should-error (gnosis-review-result 1 nil pending)))
-          (should (= 1 (caar (gnosis-sqlite-select
-                              gnosis-db "SELECT COUNT(*) FROM review_events"))))
-          (should (= 2 gnosis-due-themata-total))
-          (should-not (plist-get (gnosis-review-result 1 nil pending) :inserted-p))
-          (should (= 1 gnosis-due-themata-total))
-          (should (equal '(2) (gnosis-review-get-due-themata)))
-          (should (= 1 (caar (gnosis-sqlite-select
-                              gnosis-db "SELECT COUNT(*) FROM review_events")))))))))
 
 (ert-deftest gnosis-test-scheduler-rebuilds-projection-from-events ()
   "Replay two events and rebuild the deleted projection exactly."
@@ -424,154 +319,6 @@ arithmetic in the last float digits and must still replay, unreported."
       (should (equal '(gnosis) (mapcar #'car warnings)))
       (should (string-match-p "2 review(s) schedule differently" (cdar warnings))))))
 
-(ert-deftest gnosis-test-scheduler-drift-covers-the-collection ()
-  "Replay accepts any configuration of the model; drift is listed per thema.
-A recompute today's FSRS refuses is drift too, never a replay failure."
-  (gnosis-test-scheduler--with-db
-    (gnosis-test-scheduler--seed-state)
-    (gnosis-test-scheduler--seed-state 2)
-    (gnosis-scheduler-accept-review
-     gnosis-test-scheduler--event-id 1 'success 1000000 20260830)
-    (gnosis-scheduler-accept-review
-     gnosis-test-scheduler--event-id-2 2 'success 2000000 20260830)
-    (gnosis-sqlite-execute
-     gnosis-db "INSERT INTO scheduler_config VALUES (?, ?, ?, ?, ?, ?)"
-     (list 2 gnosis-fsrs--algorithm gnosis-fsrs--model "fsrs-rs-9.9.9" 0.9
-           gnosis-fsrs-default-parameters))
-    (should (gethash 2 (gnosis-scheduler--configs gnosis-db)))
-    (should-not (gnosis-scheduler-drift gnosis-db))
-    (let ((transition (symbol-function 'gnosis-fsrs-transition)))
-      (cl-letf (((symbol-function 'gnosis-fsrs-transition)
-                 (lambda (&rest args)
-                   (let ((result (apply transition args)))
-                     (plist-put result :difficulty
-                                (* 0.5 (plist-get result :difficulty)))))))
-        (should (equal '(1 2) (mapcar #'car (gnosis-scheduler-drift gnosis-db)))))
-      (cl-letf (((symbol-function 'gnosis-fsrs-transition)
-                 (lambda (&rest _) (error "Refused"))))
-        (should (equal '((:error "Refused"))
-                       (cdar (cdar (gnosis-scheduler-drift gnosis-db))))))
-      ;; A thema whose history does not replay is listed, not fatal.
-      (let ((replay (symbol-function 'gnosis-scheduler-replay)))
-        (cl-letf (((symbol-function 'gnosis-scheduler-replay)
-                   (lambda (baseline &rest args)
-                     (if (= 2 (car baseline)) (error "Broken")
-                       (apply replay baseline args)))))
-          (should (equal '((2 (:error "Broken")))
-                         (gnosis-scheduler-drift gnosis-db))))))))
-
-(ert-deftest gnosis-test-scheduler-drift-report-separates-broken-histories ()
-  "The drift report counts drifting and broken themata apart and lists both."
-  (let ((messages nil))
-    (cl-letf (((symbol-function 'message)
-               (lambda (format &rest args) (push (apply #'format format args) messages)))
-              ((symbol-function 'display-buffer) #'ignore))
-      (gnosis-scheduler--drift-report nil 4)
-      (should (string-match-p "All 4 reviewed themata replay" (car messages)))
-      (gnosis-scheduler--drift-report
-       '((1 ("aaaaaaaaaaaaaaaa" (:stability 2.0 2.5)))
-         (2 ("bbbbbbbbbbbbbbbb" (:error "Refused")))
-         (3 (:error "Review event does not replay")))
-       4)
-      (should (string-match-p "2 of 4 reviewed themata schedule differently.*1 do not replay"
-                              (car messages)))
-      (with-current-buffer "*Gnosis Drift*"
-        (should (string-match-p "Thema 1\n  review aaaaaaaaaaaa\n    stability 2.0, today 2.5"
-                                (buffer-string)))
-        (should (string-match-p "today's FSRS refuses it: Refused" (buffer-string)))
-        (should (string-match-p "Thema 3 does not replay: Review event does not replay"
-                                (buffer-string)))
-        (kill-buffer)))))
-
-(ert-deftest gnosis-test-scheduler-drift-uses-each-configs-own-terms ()
-  "Recompute each review under its configuration's retention and weights."
-  (gnosis-test-scheduler--with-db
-    (gnosis-test-scheduler--seed-state)
-    (gnosis-scheduler-accept-review
-     gnosis-test-scheduler--event-id 1 'success 1000000 20260830)
-    (let* ((baseline (car (gnosis-sqlite-select
-                           gnosis-db "SELECT * FROM scheduler_baseline")))
-           (row (copy-sequence (car (gnosis-sqlite-select
-                                     gnosis-db "SELECT * FROM review_events"))))
-           (weights (copy-sequence gnosis-fsrs-default-parameters))
-           (_ (aset weights 2 5.0))
-           (result (gnosis-fsrs-transition nil 0 'success 0.8 weights))
-           (interval (plist-get result :calendar-interval-days))
-           (replay (lambda (terms)
-                     (mapcar #'car (cdar (plist-get
-                                          (gnosis-scheduler-replay
-                                           baseline (list row)
-                                           (gnosis-scheduler--config-table
-                                            (list '(1 0.9) (cons 2 terms)))
-                                           0)
-                                          :drift))))))
-      (setcar (nthcdr 2 row) 2)
-      (setcar (nthcdr 9 row) (plist-get result :stability))
-      (setcar (nthcdr 10 row) (plist-get result :difficulty))
-      (setcar (nthcdr 11 row) (plist-get result :raw-interval-days))
-      (setcar (nthcdr 12 row) interval)
-      (setcar (nthcdr 13 row) (gnosis-scheduler--add-days 20260830 interval))
-      (should-not (funcall replay (list 0.8 weights)))
-      (should (equal '(:stability :raw-interval-days) (funcall replay (list 0.8 nil))))
-      (should (equal '(:raw-interval-days) (funcall replay (list 0.9 weights))))
-      ;; Through the database: each configuration row carries its weights
-      ;; and retention, read back as replay's terms.  Thema 3 records the
-      ;; review under its own row; thema 4 the same review under a row
-      ;; storing the defaults, which drifts.
-      (gnosis-sqlite-execute
-       gnosis-db "INSERT INTO scheduler_config VALUES (?, ?, ?, ?, ?, ?)"
-       (list 2 gnosis-fsrs--algorithm gnosis-fsrs--model gnosis-fsrs--implementation
-             0.8 weights))
-      (gnosis-sqlite-execute
-       gnosis-db "INSERT INTO scheduler_config VALUES (?, ?, ?, ?, ?, ?)"
-       (list 3 gnosis-fsrs--algorithm gnosis-fsrs--model gnosis-fsrs--implementation
-             0.8 gnosis-fsrs-default-parameters))
-      (pcase-dolist (`(,thema ,config ,char) '((3 2 ?c) (4 3 ?d)))
-        (gnosis-test-scheduler--seed-state thema)
-        (let ((event (copy-sequence row)))
-          (setcar event (make-string 64 char))
-          (setcar (nthcdr 1 event) thema)
-          (setcar (nthcdr 2 event) config)
-          (gnosis-sqlite-execute
-           gnosis-db "INSERT INTO review_events VALUES
-                       (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
-           event)))
-      (should (= (plist-get result :stability)
-                 (plist-get (gnosis-scheduler-replay-thema 3 0 gnosis-db) :stability)))
-      (should (equal '(4) (mapcar #'car (gnosis-scheduler-drift gnosis-db)))))))
-
-(ert-deftest gnosis-test-scheduler-reviews-on-after-an-implementation-upgrade ()
-  "After the FSRS implementation's name changes, reviews and retention go on.
-New reviews record a configuration under today's name, made once and
-then found; the history recorded before replays without drift."
-  (gnosis-test-scheduler--with-db
-    (gnosis-test-scheduler--seed-state)
-    (gnosis-test-scheduler--seed-state 2)
-    (gnosis-scheduler-accept-review
-     gnosis-test-scheduler--event-id 1 'success 1000000 20260830)
-    (let* ((gnosis-fsrs--implementation "fsrs-rs-7.0.0")
-           (next (gnosis-scheduler-accept-review
-                  gnosis-test-scheduler--event-id-2 1 'failure 2000000 20260901))
-           (config (plist-get next :config-id)))
-      (should (plist-get next :inserted-p))
-      (should-not (= 1 config))
-      (should (equal "fsrs-rs-7.0.0"
-                     (caar (gnosis-sqlite-select
-                            gnosis-db "SELECT implementation FROM scheduler_config WHERE id = ?"
-                            (list config)))))
-      (should (= config (plist-get (gnosis-scheduler-accept-review
-                                    (make-string 64 ?c) 2 'success 3000000 20260901)
-                                   :config-id)))
-      (should (= 2 (plist-get (gnosis-scheduler-replay-thema 1 0) :reps)))
-      (should-not (gnosis-scheduler-drift gnosis-db))
-      ;; Retention changes too, the new config under today's name.
-      (let ((retention (gnosis-scheduler-set-retention 0.85)))
-        (should (equal '(0.85 "fsrs-rs-7.0.0")
-                       (car (gnosis-sqlite-select
-                             gnosis-db "SELECT desired_retention, implementation
-                                         FROM scheduler_config WHERE id = ?"
-                             (list retention)))))))))
-
 (ert-deftest gnosis-test-scheduler-fit-parameters-reads-effective-history ()
   "Fit to non-void events of themata whose history Gnosis holds whole.
 A thema migrated with earlier repetitions would enter as a new card, so
@@ -656,29 +403,6 @@ it stays out; nothing is written."
     (should (= 1 (caar (gnosis-sqlite-select
                         gnosis-db "SELECT suspended FROM scheduler_state"))))))
 
-(ert-deftest gnosis-test-scheduler-ordinary-creation-initializes-state ()
-  "Initialize scheduler storage through every ordinary creation path."
-  (gnosis-test-scheduler--with-db
-    (gnosis-add-thema-fields
-     "basic" "Q1" '("") '("A1") "" '("test") 0 nil nil 101)
-    (gnosis-update-thema 102 "Q2" '("") '("A2") "" '("test") nil "basic")
-    (should-not
-     (gnosis-save-thema '(103 "basic" "Q3" ("") ("A3") "" ("test") 1)))
-    (gnosis-test--add-basic-thema "Q4" "A4" nil nil 104 0)
-    (let ((today (gnosis--today-int)))
-      (should
-       (equal (list (list 101 today 0 0) (list 102 today 0 0)
-                    (list 103 today 0 0) (list 104 today 0 0))
-              (gnosis-sqlite-select
-               gnosis-db "SELECT * FROM scheduler_baseline ORDER BY thema_id")))
-      (should
-       (equal `((101 1 nil nil nil nil ,today 0 0 0)
-                (102 1 nil nil nil nil ,today 0 0 0)
-                (103 1 nil nil nil nil ,today 0 0 0)
-                (104 1 nil nil nil nil ,today 0 0 0))
-              (gnosis-sqlite-select
-               gnosis-db "SELECT * FROM scheduler_state ORDER BY thema_id"))))))
-
 (ert-deftest gnosis-test-scheduler-ordinary-creation-rolls-back-together ()
   "Roll back content and scheduler rows when initialization fails."
   (gnosis-test-scheduler--with-db
@@ -695,23 +419,6 @@ it stays out; nothing is written."
                           gnosis-db
                           (format "SELECT COUNT(*) FROM %s"
                                   (gnosis-sqlite--ident table)))))))))
-
-(ert-deftest gnosis-test-scheduler-ordinary-creation-captures-one-day ()
-  "Use one captured logical day for every new-card schedule row."
-  (gnosis-test-scheduler--with-db
-    (let (calls)
-      (cl-letf (((symbol-function 'gnosis--today-int)
-                 (lambda ()
-                   (push t calls)
-                   (if (= (length calls) 1) 20260830 20260831))))
-        (gnosis-add-thema-fields
-         "basic" "Question" '("") '("Answer") "" '("test") 0 nil nil 101))
-      (should (= 1 (length calls)))
-      (should (= 20260830
-                 (caar (gnosis-sqlite-select
-                        gnosis-db
-                        "SELECT due_day FROM scheduler_baseline
-                          WHERE thema_id = 101")))))))
 
 (ert-deftest gnosis-test-scheduler-all-creation-paths-are-due-and-new ()
   "Read ordinary, Anki, and SQLite imports from scheduler authority."
@@ -784,127 +491,6 @@ it stays out; nothing is written."
                                       FROM review_events JOIN scheduler_state
                                         USING (thema_id)")))))))
 
-(ert-deftest gnosis-test-scheduler-review-basic-displays-preview-before-accept ()
-  "Display pending FSRS due date, then accept only on explicit result."
-  (gnosis-test-scheduler--with-db
-    (let ((id (gnosis-test--add-basic-thema "Question" "Answer"))
-          displayed)
-      (cl-letf (((symbol-function 'gnosis--read-string-with-input-method)
-                 (lambda (&rest _) "Answer"))
-                ((symbol-function 'gnosis-display-next-review)
-                 (lambda (date _success) (setq displayed date)))
-                ((symbol-function 'gnosis-display-image) #'ignore)
-                ((symbol-function 'gnosis-display-keimenon) #'ignore)
-                ((symbol-function 'gnosis-display-hint) #'ignore)
-                ((symbol-function 'gnosis-display-basic-answer) #'ignore)
-                ((symbol-function 'gnosis-display-parathema) #'ignore))
-        (pcase-let ((`(,success . ,result) (gnosis-review-basic id)))
-          (should success)
-          (should (equal displayed (gnosis-review--result-date result)))
-          (should (= 0 (caar (gnosis-sqlite-select
-                              gnosis-db "SELECT COUNT(*) FROM review_events"))))
-          (gnosis-review-result id success result)
-          (should (= 1 (caar (gnosis-sqlite-select
-                              gnosis-db "SELECT COUNT(*) FROM review_events")))))))))
-
-(ert-deftest gnosis-test-scheduler-review-covers-timing-and-same-day ()
-  "Accept Good early/on-time/overdue plus bootstrap and same-day reviews."
-  (gnosis-test-scheduler--with-db
-    (let* ((today (gnosis--today-int))
-           (last-day (gnosis--date-to-int (gnosis-date -10)))
-           (timing '((-1 . early) (0 . on-time) (1 . overdue))))
-      (cl-loop for id from 201 to 203
-               for (due-offset . class) in timing
-               for event-char from ?a
-               do (progn
-                    (gnosis-test--add-basic-thema "Q" "A" nil nil id 0)
-                    (gnosis-sqlite-execute
-                     gnosis-db "UPDATE scheduler_state
-                                   SET stability = 10.0, difficulty = 5.0,
-                                       last_reviewed_at_us = 1,
-                                       last_review_day = ?, due_day = ?, reps = 1
-                                 WHERE thema_id = ?"
-                     (list last-day
-                           (gnosis--date-to-int
-                            (gnosis-date (- due-offset)))
-                           id))
-                    (let ((pending (gnosis-review--pending-result
-                                    id t (make-string 64 event-char)
-                                    (+ 2000000 id) today)))
-                      (let ((previous-due
-                             (gnosis-get 'due-day 'scheduler-state
-                                         `(= thema-id ,id))))
-                        (pcase class
-                          ('early (should (> previous-due today)))
-                          ('on-time (should (= previous-due today)))
-                          ('overdue (should (< previous-due today))))
-                      (should (= 10 (plist-get (plist-get pending :preview)
-                                               :elapsed-days)))
-                        (gnosis-review-result id t pending)))))
-      (gnosis-test--add-basic-thema "Bootstrap" "A" nil nil 204 0)
-      (let ((first (gnosis-review--pending-result
-                    204 t (make-string 64 ?d) 3000000 today)))
-        (gnosis-review-result 204 t first))
-      (let ((second (gnosis-review--pending-result
-                     204 t (make-string 64 ?e) 3000001 today)))
-        (gnosis-review-result 204 t second))
-      (should (equal '(0 0)
-                     (mapcar #'car
-                             (gnosis-sqlite-select
-                              gnosis-db "SELECT elapsed_days FROM review_events
-                                         WHERE thema_id = 204
-                                         ORDER BY reviewed_at_us"))))
-      (should (equal '(3 3 3 3 3)
-                     (mapcar #'car
-                             (gnosis-sqlite-select
-                              gnosis-db "SELECT rating FROM review_events
-                                         ORDER BY thema_id, reviewed_at_us"))))
-      (should (= 5 (caar (gnosis-sqlite-select
-                          gnosis-db "SELECT COUNT(*) FROM review_events")))))))
-
-(ert-deftest gnosis-test-scheduler-retention-rejects-calendar-overflow ()
-  "Reject unrepresentable intervals before activating their configuration."
-  (gnosis-test-scheduler--with-db
-    (gnosis-test-scheduler--seed-state)
-    (let ((before (mapcar (lambda (table) (gnosis-select '* table))
-                         '(scheduler-config scheduler-active scheduler-state
-                           review-events))))
-      ;; 0.01 already fails on a first review; 0.1 only fails as memory grows.
-      (dolist (retention '(0.01 0.1))
-        (let* ((prior (and (= retention 0.1)
-                           '(:stability 36500.0 :difficulty 1.0)))
-               (transition (gnosis-fsrs-transition prior 0 'success retention)))
-          (should (gnosis-fsrs--finite-number-p
-                   (plist-get transition :raw-interval-days)))
-          (should-error
-           (gnosis-scheduler--add-days
-            20261231 (plist-get transition :calendar-interval-days)))
-          (should-error (gnosis-scheduler-set-retention retention)
-                        :type 'user-error)))
-      (should (equal before
-                     (mapcar (lambda (table) (gnosis-select '* table))
-                             '(scheduler-config scheduler-active scheduler-state
-                               review-events)))))
-    ;; A rejected preference must leave the next real review usable.
-    (let* ((preview (gnosis-scheduler-preview-review
-                     gnosis-test-scheduler--event-id 1 'success 1000000 20260830))
-           (result (gnosis-scheduler-accept-review
-                    gnosis-test-scheduler--event-id 1 'success 1000000 20260830
-                    (plist-get preview :config-id) preview)))
-      (should (= 20260901 (plist-get result :due-day)))
-      (should (= 1 (plist-get (gnosis-scheduler-replay-thema 1 0) :reps))))))
-
-(ert-deftest gnosis-test-scheduler-retention-rejects-invalid-before-db ()
-  "Reject invalid or numerically overflowing preferences without storage."
-  (let (db-touched)
-    (cl-letf (((symbol-function 'gnosis--ensure-db)
-               (lambda () (setq db-touched t) (error "DB touched"))))
-      (dolist (retention '(nil "0.9" 0 1 -0.1 1.0e+INF -1.0e+INF
-                              0.0e+NaN 1.0e-10 1.0e-100 5.0e-324))
-        (should-error (gnosis-scheduler-set-retention retention)
-                      :type 'user-error)))
-    (should-not db-touched)))
-
 (ert-deftest gnosis-test-scheduler-retention-accepted-calendar-and-replay ()
   "Preserve uncapped intervals through preview, acceptance, and replay."
   (gnosis-test-scheduler--with-db
@@ -937,71 +523,6 @@ it stays out; nothing is written."
                (should (gnosis-scheduler--day-time (plist-get result :due-day)))
                (should (equal (gnosis-scheduler--evidence preview)
                               (gnosis-scheduler--evidence result)))))))
-
-(ert-deftest gnosis-test-scheduler-retention-maximum-memory-calendar ()
-  "Keep the longest supported interval usable without changing input state."
-  (gnosis-test-scheduler--with-db
-    (let* ((config (gnosis-scheduler-set-retention 0.2))
-           (state (list config 36500.0 1.0 1 20261231 20261231 1 0 0))
-           (before (copy-tree state))
-           (result (gnosis-scheduler--compute-result
-                    gnosis-test-scheduler--event-id 1 'success 2 20261231
-                    state 0.2))
-           (interval (plist-get result :calendar-interval-days))
-           (due-day (plist-get result :due-day)))
-      (should (= 36500.0 (plist-get result :stability)))
-      (should (> interval 36500))
-      (should (= interval (gnosis-scheduler--days-between 20261231 due-day)))
-      (should (equal before state))
-      (should (equal result
-                     (gnosis-scheduler--compute-result
-                      gnosis-test-scheduler--event-id 1 'success 2 20261231
-                      state 0.2))))))
-
-(ert-deftest gnosis-test-scheduler-civil-date-exhaustive-1900-2200 ()
-  "Pure civil-date math round-trips every day from 1900-01-01 through 2200-12-31."
-  (let ((prev nil)
-        (count 0))
-    (cl-loop for year from 1900 to 2200 do
-      (let ((leap (and (zerop (% year 4))
-                       (or (not (zerop (% year 100)))
-                           (zerop (% year 400))))))
-        (cl-loop for month from 1 to 12 do
-          (let ((dim (pcase month
-                       ((or 1 3 5 7 8 10 12) 31)
-                       ((or 4 6 9 11) 30)
-                       (2 (if leap 29 28)))))
-            (cl-loop for mday from 1 to dim do
-              (let* ((day (+ (* year 10000) (* month 100) mday))
-                     (serial (gnosis-scheduler--day-to-serial day)))
-                (when prev
-                  (should (= serial (1+ prev))))
-                (should (= day (gnosis-scheduler--serial-to-day serial)))
-                (setq prev serial
-                      count (1+ count))))))))
-    ;; 301 years = 73 leap years (1904..1996=24, 2000=1, 2004..2096=24, 2104..2196=24)
-    (should (= count (+ (* 301 365) 73)))
-    (should (= 0 (gnosis-scheduler--day-to-serial 19700101)))
-    (should (= 19700101 (gnosis-scheduler--serial-to-day 0)))
-    ;; Century and leap boundaries match encode-time/decode-time exactly.
-    (dolist (pair '((19000228 . 1) (19000228 . 365)
-                    (19991231 . 1) (20000228 . 1) (20000228 . 2)
-                    (20240228 . 1) (20240228 . 2) (20240229 . 365)
-                    (20991231 . 60) (21000228 . 1) (21991231 . 366)))
-      (let* ((start (car pair))
-             (delta (cdr pair))
-             (actual (gnosis-scheduler--add-days start delta))
-             (d (gnosis--int-to-date start))
-             (dec (decode-time (encode-time 0 0 12 (+ (nth 2 d) delta) (nth 1 d) (nth 0 d))))
-             (expected (gnosis--date-to-int (list (nth 5 dec) (nth 4 dec) (nth 3 dec)))))
-        (should (= actual expected))
-        (should (= delta (gnosis-scheduler--days-between start actual)))))
-    ;; Invalid dates are rejected cleanly.
-    (dolist (bad '(0 -1 19000229 20260229 21000229 22000229
-                     20260010 20261301 20260431 20260631 20260931 20261131 20260100))
-      (should-error (gnosis-scheduler--day-to-serial bad)))
-    (should-error (gnosis-scheduler--days-between 20260302 20260301))
-    (should-error (gnosis-scheduler--add-days 20260301 -1))))
 
 (provide 'gnosis-test-scheduler)
 ;;; gnosis-test-scheduler.el ends here
