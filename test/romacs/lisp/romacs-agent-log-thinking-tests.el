@@ -185,5 +185,26 @@
       (search-forward "Second")
       (should (eq (invisible-p (1- (point))) folded)))))
 
+(ert-deftest romacs-agent-log-thinking-overrides-follow-stream ()
+  (dolist (harness '(claude codex agy))
+    (dolist (parent '(nil "child"))
+      (dolist (mode '(summary full))
+        (romacs-agent-log-thinking-tests--with-chat
+          (setf (romacs-agent-harness romacs-agent-log--session) harness)
+          (romacs-agent-log-toggle-thinking mode)
+          (when parent (draw :type 'tool :state 'started :name "Agent" :id parent))
+          (draw :type 'thinking :parent parent :text "Idea.\nEarlier details.\n")
+          (goto-char (point-min))
+          (search-forward "Idea")
+          (romacs-agent-log-open)
+          (draw :type 'thinking :parent parent :text "Later details.\n")
+          (draw :type 'message-end :parent parent)
+          (let ((early (search-forward "Earlier")) (late (search-forward "Later")))
+            (dolist (pos (list early late))
+              (should (eq (not (invisible-p pos)) (eq mode 'summary))))
+            (romacs-agent-log-toggle-thinking 'summary)
+            (should (invisible-p early))
+            (should (invisible-p late))))))))
+
 (provide 'romacs-agent-log-thinking-tests)
 ;;; romacs-agent-log-thinking-tests.el ends here

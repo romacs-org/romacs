@@ -127,6 +127,14 @@ work that the agent's words follow."
                                  'romacs-agent-log-thinking-tail t))
       (setf (romacs-agent-log-stream-thinking-folded stream) t))))
 
+(defun romacs-agent-log--tail-invisibility (end)
+  "Continue the reasoning tail ending at END with its current RET override."
+  (save-restriction
+    (widen)
+    (or (and (> end (point-min)) (get-text-property (1- end) 'romacs-agent-log-thinking-tail)
+             (get-text-property (1- end) 'invisible))
+        romacs-agent-log--thinking-tail-invis)))
+
 (defun romacs-agent-log--stream-root (kind text &optional at)
   "Stream TEXT of KIND at the transcript's end, tagged with transcript
 coordinate AT when given."
@@ -144,7 +152,8 @@ coordinate AT when given."
                                (if (romacs-agent-log-stream-thinking-folded stream)
                                    (list 'romacs-agent-log-thinking t
                                          'romacs-agent-log-thinking-tail t
-                                         'invisible romacs-agent-log--thinking-tail-invis)
+                                         'invisible (romacs-agent-log--tail-invisibility
+                                                     (romacs-agent-log-stream-at stream)))
                                  (list 'romacs-agent-log-thinking t
                                        'invisible romacs-agent-log--thinking-preview-invis))
                                chunk))
@@ -277,7 +286,9 @@ parent call."
          (before (marker-position under))
          (len (length rendered))
          (folded (romacs-agent-log-call-thinking-folded block))
-         (tail-props (list 'romacs-agent-log-thinking-tail t 'invisible romacs-agent-log--thinking-tail-invis)))
+         (tail-props (list 'romacs-agent-log-thinking-tail t 'invisible
+                           (if folded (romacs-agent-log--tail-invisibility (1- before))
+                             romacs-agent-log--thinking-tail-invis))))
     (add-text-properties 0 len (list 'romacs-agent-log-thinking t
                                      'invisible romacs-agent-log--thinking-preview-invis)
                          rendered)
