@@ -129,3 +129,53 @@ fn a_watch_of_the_clients_own_leaves_the_cache_its_events() {
     settle();
     assert!(mgr.drain_watch_events().is_empty(), "the client asked for no attribute changes");
 }
+
+#[test]
+fn a_file_with_another_name_is_not_trusted() {
+    let (mgr, dir) = (RemoteManager::new(Duration::ZERO), tempfile::tempdir().expect("tempdir"));
+    let (here, elsewhere) = (dir.path().join("a/f"), dir.path().join("b/g"));
+    for file in [&here, &elsewhere] {
+        fs::create_dir(file.parent().expect("parent")).expect("mkdir");
+    }
+    fs::write(&here, "old").expect("write");
+    fs::hard_link(&here, &elsewhere).expect("link");
+    let text = || mgr.read_file(&remote(&here), 0, None, &mut || false).expect("read").0;
+    assert_eq!((size(&mgr, &here), text()), (Some(3), b"old".to_vec()));
+    fs::write(&elsewhere, "newer").expect("write");
+    assert_eq!((size(&mgr, &here), text()), (Some(5), b"newer".to_vec()));
+    // Nor are the attributes that a listing tells.
+    mgr.read_dir(&remote(&dir.path().join("a")), true, &mut || false).expect("listing");
+    fs::write(&elsewhere, "newest").expect("write");
+    assert_eq!(size(&mgr, &here), Some(6));
+}
+
+#[test]
+fn a_file_given_another_name_is_no_longer_trusted() {
+    let (mgr, dir) = (RemoteManager::new(Duration::ZERO), tempfile::tempdir().expect("tempdir"));
+    let (here, elsewhere) = (dir.path().join("f"), dir.path().join("b/g"));
+    fs::create_dir(dir.path().join("b")).expect("mkdir");
+    fs::write(&here, "old").expect("write");
+    settle();
+    assert_eq!(size(&mgr, &here), Some(3));
+    let target = here.to_string_lossy();
+    mgr.hard_link(&target, &remote(&elsewhere), false, &mut || false).expect("link");
+    fs::write(&elsewhere, "newer").expect("write");
+    assert_eq!(size(&mgr, &here), Some(5));
+}
+
+/// Each connection's agent numbers its own watches.
+#[test]
+fn a_watch_of_a_lost_connection_is_not_a_later_one() {
+    let (mgr, dir) = (RemoteManager::new(Duration::ZERO), tempfile::tempdir().expect("tempdir"));
+    let watch = || mgr.watch_add(&remote(dir.path()), false, &mut || false);
+    let Ok((key, old)) = watch() else {
+        return; // No file watcher on this system (`server/watch_none.rs`).
+    };
+    assert!(mgr.disconnect(&key));
+    let (_, new) = watch().expect("watch");
+    assert_ne!(old, new);
+    mgr.watch_remove(&key, old);
+    mgr.ping_us(&remote(dir.path()), &mut || false).expect("the removal is done");
+    fs::write(dir.path().join("f"), "").expect("write");
+    soon("the new watch lives on", || mgr.drain_watch_events().iter().any(|event| event.watch_id == new));
+}

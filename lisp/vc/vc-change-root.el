@@ -21,6 +21,11 @@
     (or (and backend (vc-call-backend backend 'root default-directory))
         (user-error "Not in a version-controlled directory"))))
 
+(defun vc-change-path (file root)
+  "The absolute name of FILE, a path in the repository at ROOT as the
+backend names it: one starting with a tilde is no home directory."
+  (expand-file-name (concat "./" file) root))
+
 (defvar vc-change-revision-history nil
   "Revisions read for change views.")
 

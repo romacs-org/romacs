@@ -283,3 +283,44 @@ fn failed_peer_wakes_the_reader_without_closing_the_session() {
     assert!(matches!(producer.input_rx.try_recv(), Ok(crate::thread_comm::InputEvent::WindowFailed { emacs_frame_id: 1 })));
     assert!(producer.input_rx.is_empty());
 }
+
+/// Each way a window ends tells its frame closed once, and a close the
+/// user may still cancel tells nothing.
+#[test]
+fn a_frame_is_told_closed_once_when_its_window_ends_and_never_when_asked_to_close() {
+    let (producer, render) = ThreadComms::new().split();
+    let mut app = RenderApp::new(render, 800, 600, "closing".into());
+    app.comms.keep_alive_without_frames = true;
+    let closed = || producer.facts_rx.try_iter()
+        .filter_map(|fact| if let crate::thread_comm::Fact::FrameClosed(frame) = fact { Some(frame) } else { None })
+        .collect::<Vec<_>>();
+    let realize = |app: &mut RenderApp, id| app.handle_window(WindowCommand::RealizeFrame {
+        frame: FrameRef::Frame(id), title: "window".into(), width: 800, height: 600,
+        visual: None, adopt_primary: id == 1, request: None,
+    });
+    let destroy = |app: &mut RenderApp, id| app.handle_window(WindowCommand::DestroyWindow { frame: FrameRef::Frame(id) });
+    for id in 1..=4 { realize(&mut app, id); }
+    app.send_window_close(2);
+    assert!(closed().is_empty(), "Lisp may refuse the close");
+    destroy(&mut app, 2);
+    assert_eq!(closed(), [2], "deleted from Lisp");
+    app.retire_window(3);
+    app.send_window_close(3);
+    destroy(&mut app, 3);
+    assert_eq!(closed(), [3], "closed by the compositor, then deleted from Lisp");
+    app.failed_window(4, "no surface");
+    destroy(&mut app, 4);
+    assert_eq!(closed(), [4], "never made");
+    for _ in 0..2 {
+        destroy(&mut app, 1);
+        assert_eq!(closed(), [1], "the primary hidden");
+        realize(&mut app, 1);
+        assert!(app.frame_windows.get(1).is_some(), "and opened again");
+    }
+    let mut unnamed = make_test_app();
+    let (producer, render) = ThreadComms::new().split();
+    unnamed.comms = render;
+    unnamed.retire_primary_window();
+    assert!(matches!(producer.facts_rx.try_iter().collect::<Vec<_>>()[..],
+        [crate::thread_comm::Fact::FrameClosed(crate::paint_host::INITIAL_FRAME)]), "before its adoption");
+}

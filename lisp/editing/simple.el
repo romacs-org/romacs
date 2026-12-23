@@ -30,8 +30,6 @@
 
 (eval-when-compile (require 'cl-lib))
 
-(declare-function widget-apply "wid-edit" (widget property &rest args))
-(declare-function widget-convert "wid-edit" (type &rest args))
 
 ;;; From compile.el
 (defvar compilation-current-error)
@@ -9841,6 +9839,8 @@ makes it easier to edit it."
 		   (read-variable (format-prompt "Set variable" default-var)
 				  default-var)
 		 (read-variable "Set variable: ")))
+          ;; An alias has no type of its own.
+          (option (indirect-variable var))
 	  (minibuffer-help-form `(describe-variable ',var))
 	  (prop (get var 'variable-interactive))
           (obsolete (car (get var 'byte-obsolete-variable)))
@@ -9857,31 +9857,30 @@ makes it easier to edit it."
                                     (if (symbolp obsolete) "use `%S' instead" "%s"))
                             var obsolete)
                    (sit-for 3))
-                 (if prop
-                     ;; Use VAR's `variable-interactive' property
-                     ;; as an interactive spec for prompting.
-                     (call-interactively `(lambda (arg)
-                                            (interactive ,prop)
-                                            arg))
-                   (read-from-minibuffer
-                    prompt nil
-                    read-expression-map t
-                    'set-variable-value-history
-                    (when (boundp var)
-                      (format "%S" (symbol-value var))))))))
+                 (custom-load-symbol option)
+                 (cond
+                  ;; Use VAR's `variable-interactive' property
+                  ;; as an interactive spec for prompting.
+                  (prop (call-interactively `(lambda (arg)
+                                               (interactive ,prop)
+                                               arg)))
+                  ((custom-type-secret-p (get option 'custom-type))
+                   (custom-type-read (get option 'custom-type) prompt nil t))
+                  (t (read-from-minibuffer
+                      prompt nil
+                      read-expression-map t
+                      'set-variable-value-history
+                      (when (boundp var)
+                        (format "%S" (symbol-value var)))))))))
      (list var val current-prefix-arg)))
 
   (and (custom-variable-p variable)
        (not (get variable 'custom-type))
        (custom-load-symbol variable))
-  (let ((type (get variable 'custom-type)))
-    (when type
-      ;; Match with custom type.
-      (require 'cus-edit)
-      (setq type (widget-convert type))
-      (unless (widget-apply type :match value)
-	(user-error "Value `%S' does not match type %S of %S"
-		    value (car type) variable))))
+  (let ((type (get variable 'custom-type)) (print-secrets 'star))
+    (when-let* ((reason (custom-type-mismatch type value)))
+      (user-error "Value `%S' does not match type %S of %S: %s"
+		  value (car (ensure-list type)) variable reason)))
 
   (if make-local
       (make-local-variable variable))

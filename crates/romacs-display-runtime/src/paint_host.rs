@@ -307,10 +307,11 @@ impl PaintSender {
         self.facts.take_lost_images()
     }
 
-    /// Whether a GPU rebuild lost every image since the last take.
-    pub fn images_reset_pending(&self) -> bool {
-        romacs_display_protocol::call_count::count("sender.images_reset_pending");
-        self.facts.images_reset_pending()
+    /// Whether, since the last take, the renderer evicted an image DRAWN
+    /// says a scene draws, or a GPU rebuild lost every image.
+    pub fn lost_images_pending(&self, drawn: &dyn Fn(u32) -> bool) -> bool {
+        romacs_display_protocol::call_count::count("sender.lost_images_pending");
+        self.facts.lost_images_pending(drawn)
     }
 
     /// Debug: rebuild the GPU state as after a device loss

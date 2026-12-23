@@ -271,7 +271,7 @@ impl RenderApp {
             .map(|hit| romacs_renderer_wgpu::model::GlyphHit { id: hit.id, u: hit.u, v: hit.v });
         match state {
             ElementState::Pressed => {
-                if let Some(drag) = ModelDrag::for_modifiers(self.modifiers)
+                if let Some(drag) = ModelDrag::for_modifiers(self.modifiers_for(EventKind::Mouse))
                     && let Some(hit) = hit
                 {
                     self.models.press_as(key, hit, (f64::from(x), f64::from(y)), drag);
@@ -528,7 +528,7 @@ impl RenderApp {
         }
         let Some(at) = self.pointer_at(window_id, self.button_wants_hit()) else { return };
         // Wheel over a document view or interactive model belongs to it.
-        if self.modifiers == 0
+        if self.modifiers_for(EventKind::Mouse) == 0
             && let Some(hit) = at.hit
             && self.wheel_over_surface(hit.id, device, delta, phase, scale)
         {

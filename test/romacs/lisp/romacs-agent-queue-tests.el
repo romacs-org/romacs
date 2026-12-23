@@ -198,6 +198,24 @@
       (romacs-agent--apply-completed-turn session (list :seq 6 :turns 1 :reply "done"))
       (should (equal (nth 3 (car (romacs-agent-ends session))) "m-1")))))
 
+(ert-deftest romacs-agent-a-steer-into-a-resumed-cut-turn-keeps-what-it-answers ()
+  ;; An exit cut the turn, told as an end, and the resumed harness goes on
+  ;; with it: a message then steers it.  A per-turn harness's next prompt
+  ;; begins a turn whatever its last run left.
+  (dolist (case (list (cons (romacs-mcp--object "type" "user" "romacsRequest" 2
+                                                "message" (romacs-mcp--object "role" "user" "content" "also"))
+                            "m-1")
+                      (cons (romacs-mcp--object "prompt" "also") nil)))
+    (let ((session (romacs-agent--make :id "c" :harness 'claude :state 'running :seq 5 :input-seq 5 :completed-seq 4
+                                       :done-seq 4 :answering "m-1" :options '(:parent "p"))))
+      (cl-flet ((feed (seq key object) (romacs-agent--record session (romacs-mcp--object "seq" seq key object))))
+        (feed 7 "exit" 1)
+        (feed 8 "note" (romacs-mcp--object "type" "run" "harness" "claude"))
+        (feed 9 "in" (car case))
+        (feed 10 "out" (romacs-mcp--object "type" "result" "subtype" "success" "is_error" :false "result" "done")))
+      (should (equal (mapcar (lambda (end) (list (car end) (nth 3 end))) (romacs-agent-ends session))
+                     (list (list 10 (cdr case)) '(7 "m-1")))))))
+
 (ert-deftest romacs-agent-messages-in-one-turn-are-each-told ()
   ;; One message's delivery failing, or quit, leaves the others' told:
   ;; each was written, none waits to go again.

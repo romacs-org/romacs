@@ -285,7 +285,7 @@
     (gnosis-test-inbox--ui
       (gnosis-inbox-edit)
       (should (eq major-mode 'gnosis-edit-mode))
-      (should (eq (key-binding (kbd "C-c C-c")) #'gnosis-inbox-draft-save))
+      (should (eq (key-binding (kbd "C-c C-c")) #'gnosis-save))
       ;; Long prose wraps instead of clipping at the window edge.
       (should-not truncate-lines)
       (should visual-line-mode)

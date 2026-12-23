@@ -94,7 +94,7 @@ Set this to nil if you don't want a mode line indicator."
      message-cited-text-3 message-cited-text-4 message-separator))
   "Alist of (MODE FACE...): in MODE, text in any FACE shows no misspelling.
 MODE is a major mode, matched with its derived modes, or a minor mode."
-  :type '(alist :key-type symbol :value-type (repeat face)))
+  :type '(alist :key-type symbol :value-type (repeat symbol)))
 
 (defcustom flyspell-use-meta-tab nil
   "Non-nil means that M-TAB corrects the word before point in `flyspell-mode'.

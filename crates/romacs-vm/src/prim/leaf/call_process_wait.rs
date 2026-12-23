@@ -91,7 +91,8 @@ fn polled(cx: &mut Leaf<'_>, woke: Value, saved: &[Value]) -> Next {
     let revents = match crate::park::woke_events(cx, woke) {
         Ok(revents) => revents,
         Err(errno) => {
-            drop(cx.vm.subprocesses.take_wait(id));
+            let child = cx.vm.subprocesses.take_wait(id);
+            cx.vm.subprocesses.deleted.push((child.pid, None));
             return Err(cx.file_errno("Waiting for process", &std::io::Error::from_raw_os_error(errno)));
         }
     };
@@ -277,5 +278,38 @@ impl Leaf<'_> {
             self.set_hidden_value(REQUITS, rest);
         }
         found
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ChildWait, Fault, Leaf, Value, polled};
+    use std::time::{Duration, Instant};
+
+    /// A poll that fails ends the wait with its error, and leaves the child
+    /// to the reaper of deleted children.
+    #[test]
+    fn a_failed_poll_hands_its_child_to_the_reaper() {
+        let mut vm = crate::Vm::new();
+        let child = std::process::Command::new("sleep").arg("30").spawn().unwrap();
+        let pid = child.id().cast_signed();
+        let wait = ChildWait { pid, pidfd: None, reader: None, bytes: Vec::new(), budget_expired: false };
+        let id = vm.subprocesses.insert_wait(wait);
+        let saved = [Value::expect_fixnum(id.cast_signed()), Value::NIL];
+        let mut cx = Leaf::new(&mut vm);
+        let Err(Fault::Signal(_, data)) = polled(&mut cx, Value::expect_fixnum(-libc::EIO), &saved) else { panic!("the poll's failure was lost") };
+        let (doing, rest) = cx.pair(data).unwrap();
+        let said = [doing, cx.pair(rest).unwrap().0].map(|text| cx.string_text(text).ok());
+        let owned = vm.subprocesses.owns(pid);
+        crate::host::kill(pid, libc::SIGKILL).unwrap();
+        assert_eq!(said, [Some("Waiting for process".into()), Some(crate::host::error_text(libc::EIO))]);
+        assert!(owned, "nothing owns the child");
+        let end = Instant::now() + Duration::from_secs(10);
+        while vm.subprocesses.owns(pid) {
+            assert!(Instant::now() < end, "the child was not reaped");
+            vm.subprocesses.reap_deleted();
+            std::thread::yield_now();
+        }
+        drop(child);
     }
 }

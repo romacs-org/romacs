@@ -247,7 +247,6 @@ mod markdown;
 pub(crate) mod org;
 mod spell;
 mod spell_frames;
-pub mod agent_log;
 mod syntax_scan;
 mod syntax_summary;
 mod surface;

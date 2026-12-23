@@ -367,7 +367,7 @@ impl Leaf<'_> {
     fn measure_from(&mut self, from: Value, begv: i64, zv: i64) -> std::result::Result<(i64, i64), Fault> {
         if from == Value::NIL { return Ok((begv, 0)); }
         if from == Value::TRUE {
-            return self.accessible_scan(|text| {
+            return self.accessible_scan(usize::MAX, |text| {
                 let mut at = text.iter().position(|b| !b" \t\n\r".contains(b)).unwrap_or(text.len());
                 while at > 0 {
                     at -= 1;
@@ -390,27 +390,43 @@ impl Leaf<'_> {
     fn measure_to(&mut self, to: Value, start: i64, zv: i64) -> std::result::Result<i64, Fault> {
         if to == Value::NIL { return Ok(zv); }
         if to != Value::TRUE { return Ok(self.fix_position(to)?.clamp(start, zv)); }
-        self.accessible_scan(|text| {
-            let mut at = text.iter().rposition(|b| !b" \t\n\r".contains(b)).map_or(0, |i| i + 1);
-            while at < text.len() {
-                let blank = b" \t".contains(&text[at]);
-                at += 1;
-                if !blank { break; }
-            }
-            at
-        })
+        // The buffer's last 64 KiB, doubled while they are blank; fewer bytes
+        // than asked for are all of it.
+        let mut tail = 1 << 16;
+        loop {
+            let mut found = false;
+            let end = self.accessible_scan(tail, |text| {
+                let last = text.iter().rposition(|b| !b" \t\n\r".contains(b));
+                found = last.is_some() || text.len() < tail;
+                let mut at = last.map_or(0, |i| i + 1);
+                while at < text.len() {
+                    let blank = b" \t".contains(&text[at]);
+                    at += 1;
+                    if !blank { break; }
+                }
+                at
+            })?;
+            if found { return Ok(end); }
+            self.native_poll()?;
+            tail *= 2;
+        }
     }
 
-    /// The position SCAN finds in the current buffer's accessible bytes.
+    /// The position SCAN finds in the last TAIL of the current buffer's
+    /// accessible bytes, from the start of a character.
     /// It tests only ASCII blanks; a byte inside a character it passed
     /// becomes the end of that character, as `fetch_char_advance` leaves it.
-    fn accessible_scan(&mut self, scan: impl FnOnce(&[u8]) -> usize) -> std::result::Result<i64, Fault> {
+    fn accessible_scan(&mut self, tail: usize, scan: impl FnOnce(&[u8]) -> usize) -> std::result::Result<i64, Fault> {
         let text = self
             .vm
             .text(self.vm.buffer_cell())
             .map_err(|_| unsupported("in a unibyte buffer"))?;
-        let r = text.accessible();
+        let mut r = text.accessible();
+        r.start.0 = r.start.0.max(r.end.0.saturating_sub(tail));
+        while !text.is_boundary(r.start) { r.start.0 -= 1; }
         let bytes = text.internal_bytes(r.clone()).map_err(Fault::Error)?;
+        #[cfg(test)]
+        tests::READS.with_borrow_mut(|reads| reads.push(bytes.len()));
         let mut at = scan(&bytes).min(bytes.len());
         if text.multibyte() {
             while at < bytes.len() && (bytes[at] & 0xC0) == 0x80 {
@@ -623,7 +639,50 @@ fn limits(args: &TextSizeArgs) -> (Option<i64>, i64) {
 
 #[cfg(test)]
 mod tests {
-    use super::{Leaf, Vm};
+    use super::{Fault, Leaf, Value, Vm};
+
+    thread_local! {
+        /// The bytes each `accessible_scan` of this thread read.
+        pub(super) static READS: std::cell::RefCell<Vec<usize>> = const { std::cell::RefCell::new(Vec::new()) };
+    }
+
+    /// Where TO t ends in the current buffer, and the bytes each try read.
+    fn end_and_reads(vm: &mut Vm) -> (Result<i64, Fault>, Vec<usize>) {
+        READS.take();
+        let end = Leaf::new(vm).quittable(|cx| cx.measure_to(Value::TRUE, 1, i64::MAX));
+        (end, READS.take())
+    }
+
+    /// The end of the last text reads the tail it needs, not the buffer.
+    #[test]
+    fn the_last_text_is_found_from_the_buffers_tail() {
+        const K: usize = 1 << 10;
+        for (text, end, reads) in [
+            ("(make-string 1000000 ?a) \"\\n\"", 1_000_002, vec![64 * K]),
+            ("(make-string 1000000 ?a) (make-string 150000 ?\\n)", 1_000_002, vec![64 * K, 128 * K, 256 * K]),
+            // A tail that would start inside a character starts before it.
+            ("(make-string 100000 ?日) (make-string 65536 ?\\n)", 100_002, vec![64 * K, 128 * K + 2]),
+            ("\"ab\" (make-string 100000 ?\\n)", 4, vec![64 * K, 100_002]),
+            ("(make-string 100000 ?\\n)", 2, vec![64 * K, 100_000]),
+            ("(make-string 65536 ?\\n)", 2, vec![64 * K, 64 * K]),
+        ] {
+            let mut vm = Vm::new();
+            vm.eval_source_raw(&format!("(insert {text})")).unwrap();
+            let (found, read) = end_and_reads(&mut vm);
+            assert_eq!((found.ok(), read), (Some(end), reads), "{text}");
+        }
+    }
+
+    /// A C-g ends the search between two tries.
+    #[test]
+    fn a_blank_tail_quits_at_its_next_try() {
+        let (mut vm, signal) = crate::prim::quit_reach_tests::busy_vm();
+        vm.eval_source_raw("(insert (make-string 1000000 ?\\n))").unwrap();
+        assert!(signal.interrupt());
+        let (end, reads) = end_and_reads(&mut vm);
+        assert!(crate::prim::quit_reach_tests::quit_signalled(&mut vm, &end.map(|_| Value::NIL)));
+        assert_eq!(reads, [1 << 16]);
+    }
 
     #[test]
     fn fallback_dimensions_respect_narrowing_and_count_bytes_in_unibyte_buffers() {

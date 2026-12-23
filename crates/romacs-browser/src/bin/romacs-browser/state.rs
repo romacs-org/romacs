@@ -128,7 +128,7 @@ pub struct Helper {
     /// The last prompt id given: ids are the helper's, never reused.
     pub next_prompt: u64,
     /// The downloads under way (`downloads.rs`).
-    pub downloads: crate::downloads::Downloads,
+    pub downloads: romacs_browser::downloads::Downloads<cef::DownloadItemCallback>,
     /// A flush of dirty pages is posted and not yet run.
     pub flush_posted: bool,
     /// The session asked the helper to end; it does once no page is left.
@@ -155,7 +155,7 @@ pub fn install(control: Sender, frames: Option<Frames>) {
         blocker: Arc::new(Blocker::with_on_publish(Arc::new(crate::adblock_cef::post_reprepare_all))),
         next_call: 0,
         next_prompt: 0,
-        downloads: crate::downloads::Downloads::default(),
+        downloads: romacs_browser::downloads::Downloads::default(),
         flush_posted: false,
         ending: false,
         popup_base: romacs_browser_proto::POPUP_BASE,

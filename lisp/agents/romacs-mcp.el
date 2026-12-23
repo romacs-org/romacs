@@ -241,9 +241,9 @@ Return non-nil when it was answered now, not deferred, held or quit."
 
 (defun romacs-mcp--withdraw (peer id target)
   "Answer PEER's request ID: withdraw its queued request TARGET if it has
-not started, and say whether it was.  A deferred TARGET (started, its
-answer awaited) is retired too: the relay answered for it, so its poll
-must not act as if its answer were delivered."
+not started, and say whether it was.  A TARGET running, waiting in its
+handler, or deferred (started, its answer awaited) is retired too: the
+relay answered for it, so it must not act as if its answer were delivered."
   (let ((request (gethash (cons peer target) romacs-mcp--queued)))
     (if request
         (progn (setf (plist-get request :cancelled) t)
@@ -252,12 +252,13 @@ must not act as if its answer were delivered."
         (setf (plist-get (car entry) :cancelled) t)
         ;; The clock sweeps a burst of withdrawals together.  Unindex and clean up now.
         (romacs-mcp--retire-deferred entry (or (nth 4 entry) (not romacs-mcp--deferred-timer))))
-      ;; A subscription it gave up on: the client listens anew.  The held
-      ;; subscriptions alone: a scan of the queue per withdrawal is quadratic.
-      (dolist (listen romacs-mcp--subscriptions)
-        (when (and (eq peer (plist-get listen :peer))
-                   (equal target (gethash "id" (plist-get listen :message) :absent)))
-          (setf (plist-get listen :cancelled) t))))
+      ;; The call running now, or a subscription it gave up on: the client
+      ;; listens anew.  Not the queue: a scan of it per withdrawal is quadratic.
+      (dolist (started (cons romacs-mcp--active romacs-mcp--subscriptions))
+        (when (and (eq peer (plist-get started :peer))
+                   (hash-table-p (plist-get started :message))
+                   (equal target (gethash "id" (plist-get started :message) :absent)))
+          (setf (plist-get started :cancelled) t))))
     (romacs-mcp--send (list :peer peer :generation romacs-mcp--generation :cancelled nil)
                       (romacs-mcp--object "jsonrpc" "2.0" "id" id
                                           "result" (romacs-mcp--object "cancelled" (if request t :false))))))

@@ -149,8 +149,9 @@ impl RemoteCache {
                 } else {
                     format!("{base}/{}", entry.name)
                 };
-                // What a directory holds changes its own times unseen from here.
-                let watched = watched && attr.kind != FileKind::Directory;
+                // What a directory holds changes its own times unseen from here,
+                // and so does a write to a file by another name.
+                let watched = watched && attr.kind != FileKind::Directory && attr.nlinks == 1;
                 self.stats.insert(
                     (child, false),
                     Cached { value: Some(attr.clone()), inserted: now, watched },

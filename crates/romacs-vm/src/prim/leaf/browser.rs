@@ -307,8 +307,9 @@ impl Leaf<'_> {
         let headless = text(&status.headless);
         let count = |n: Result<i64, std::num::TryFromIntError>| Value::integer(n.unwrap_or(i64::MAX)).map_err(Fault::Error);
         let (pages, paints) = (count(i64::try_from(status.pages))?, count(i64::try_from(status.paints))?);
-        let dropped = count(i64::try_from(status.paints_dropped))?;
-        Ok(self.browser_plist(vec![(":running", Value::from_bool(status.running)), (":starting", Value::from_bool(status.starting)), (":pages", pages),
+        let (dropped, generation) = (count(i64::try_from(status.paints_dropped))?, count(i64::try_from(status.generation))?);
+        Ok(self.browser_plist(vec![(":running", Value::from_bool(status.running)), (":starting", Value::from_bool(status.starting)),
+                                   (":generation", generation), (":pages", pages),
                                    (":cef-dir", dir), (":cef-version", version), (":note", note), (":headless", headless),
                                    (":paints", paints), (":paints-dropped", dropped), (":error", error)]))
     }
