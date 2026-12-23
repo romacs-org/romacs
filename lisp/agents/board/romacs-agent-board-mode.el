@@ -255,8 +255,8 @@ turn after any waits.  PARENTS guards against a malformed cycle."
 (declare-function romacs-agent-remote--hosts "romacs-agent-remote-connection" ())
 (declare-function romacs-agent-remote-source "romacs-agent-remote-connection" (name))
 
-(defun romacs-agent-board--read-machine ()
-  "The source of the machine a new thread runs on: local when alone, else read."
+(defun romacs-agent-board--read-machine (&optional prompt)
+  "Read a machine source with PROMPT, choosing local when alone."
   (let* ((board (or romacs-agent-board--drawn-source romacs-agent-board-source))
          (shown (and (not (eq board 'drawing)) (romacs-agent-board-source-machine board))))
     (if (not (or shown (romacs-agent-machines-other) (bound-and-true-p romacs-agent-remote-hosts)))
@@ -265,7 +265,7 @@ turn after any waits.  PARENTS guards against a malformed cycle."
       (let* ((here (or (car (romacs-agent-machine-here)) (system-name)))
              (others (mapcar #'car (romacs-agent-remote--hosts)))
              (names (delete-dups (append (list here) (and shown (list shown)) others)))
-             (name (romacs-agent--read-ordered "Run on machine: " names nil nil t nil nil (or shown here))))
+             (name (romacs-agent--read-ordered (or prompt "Run on machine: ") names nil nil t nil nil (or shown here))))
         (cond ((equal name here) romacs-agent-log-local)
               ((equal name shown) board)
               (t (romacs-agent-remote-source name)))))))
