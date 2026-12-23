@@ -367,7 +367,7 @@ outer position in its parent, and text size in columns and lines."
                          :interaction (or (frame-parameter frame 'romacs-layer-interaction) 'passive)
                          :position (frame-position frame)
                          :size (cons (frame-text-cols frame) (frame-text-lines frame))
-                         :minibuffer (eq frame (romacs--minibuffer-host)))))
+                         :minibuffer (eq frame (romacs--minibuffer-host frame)))))
 
 ;; Messages as toasts: a stack from the top-right corner of the selected
 ;; window's text (or the frame's, `romacs-layer-toast-position'), which

@@ -368,7 +368,7 @@ layer is a child frame (`romacs--minibuffer-host'), which the root
 window's edges know nothing of."
   (let* ((root (or frame (romacs-chrome-root-frame)))
          (bottom (nth 3 (window-edges (frame-root-window root) nil nil t)))
-         (host (romacs--minibuffer-host)))
+         (host (romacs--minibuffer-host root)))
     (when (and host (not (eq host except)) (eq (frame-parent host) root) (frame-visible-p host))
       (let ((top (cdr (frame-position host))))
         (when (> (+ top (frame-pixel-height host)) bottom)

@@ -172,7 +172,7 @@ window."
                       (puthash "position" (vector (car (frame-position frame)) (cdr (frame-position frame))) layer)
                       (puthash "size" (vector (frame-text-cols frame) (frame-text-lines frame)) layer)
                       ;; It also shows the minibuffer window (romacs-complete.el).
-                      (puthash "minibuffer" (eq frame (romacs--minibuffer-host)) layer)
+                      (puthash "minibuffer" (eq frame (romacs--minibuffer-host frame)) layer)
                       layer))))
 
 (defun romacs-mcp-session--tree (window windows)
