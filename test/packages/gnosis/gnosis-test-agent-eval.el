@@ -38,6 +38,7 @@ A narrowed response is evaluated whole; a thema may lack its extras row."
     (gnosis-test-eval--with-review mode
       (when (eq mode 'due) (gnosis--delete 'extras `(= id ,id)))
       (let* ((before (gnosis-test-eval--evidence))
+             (response "Context β\nMy mechanism\nand consequence α")
              (cancelled 0) request resolve reject
              (gnosis-agent-eval-function
               (lambda (req yes no)
@@ -47,10 +48,13 @@ A narrowed response is evaluated whole; a thema may lack its extras row."
               (cl-letf (((symbol-function 'recursive-edit)
                          (lambda ()
                            (should (eq major-mode 'gnosis-agent-eval-mode))
-                           (insert "My mechanism\nand consequence α")
-                           (narrow-to-region (point-min) (line-end-position 0))
+                           (insert response)
+                           ;; A middle line: text before and after is hidden.
+                           (goto-char (point-min))
+                           (forward-line 1)
+                           (narrow-to-region (point) (line-end-position))
                            (gnosis-test-eval--key "C-c C-c")
-                           (should (buffer-narrowed-p))
+                           (should (equal "My mechanism" (buffer-string)))
                            (should buffer-read-only)
                            (should-error (gnosis-test-eval--key "C-c C-c") :type 'user-error)
                            (should (equal before (gnosis-test-eval--evidence)))
@@ -60,9 +64,9 @@ A narrowed response is evaluated whole; a thema may lack its extras row."
                            (should (equal before (gnosis-test-eval--evidence))))))
                 (gnosis-review-agent-eval id))))
         (should (= cancelled 1))
-        (should (equal request '(:question "Explain α" :reference-answer "Mechanism\nand consequence"
+        (should (equal request `(:question "Explain α" :reference-answer "Mechanism\nand consequence"
                                 :rubric "Essential: mechanism. Error: reverse causality."
-                                :response "My mechanism\nand consequence α")))
+                                :response ,response)))
         (should-not (car result))
         (should (equal before (gnosis-test-eval--evidence)))
         ;; Existing override preserves the captured content, including rubric.
@@ -74,7 +78,7 @@ A narrowed response is evaluated whole; a thema may lack its extras row."
         (when (eq mode 'practice)
           (let ((encounter (gnosis-get 'data 'practice-encounters)))
             (should (equal (plist-get encounter :response)
-                           '(:kind "text" :text "My mechanism\nand consequence α")))
+                           (list :kind "text" :text response)))
             (should (equal (plist-get encounter :match-rule)
                            '(:kind "agent-eval"
                              :rubric "Essential: mechanism. Error: reverse causality.")))

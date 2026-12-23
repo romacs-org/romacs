@@ -119,6 +119,19 @@
 (ert-deftest gnosis-image-targets-native-keymap-edit-delete-and-cancel ()
   (gnosis-test-image--delete-cancel gnosis-test-image-targets--regions))
 
+(ert-deftest gnosis-image-targets-save-alias-supplied-semantics ()
+  "Omitted aliases are kept; an explicit nil clears them."
+  (let (calls)
+    (cl-letf (((symbol-function 'gnosis-add-thema--assert-common) #'ignore)
+              ((symbol-function 'gnosis-add-thema--dispatch)
+               (lambda (&rest args) (push args calls))))
+      (gnosis-image--save "id" "basic" "q" nil '("a") "p" nil 0 nil)
+      (gnosis-image--save "id" "basic" "q" nil '("a") "p" nil 0 nil nil)
+      (gnosis-image--save "id" "basic" "q" nil '("a") "p" nil 0 nil '("alias")))
+    (should (equal '(10 10 9) (mapcar #'length calls)))
+    (should (equal '("alias") (nth 9 (car calls))))
+    (should-not (nth 9 (cadr calls)))))
+
 ;;; Viewer ownership
 
 (ert-deftest gnosis-image-selection-does-not-submit-and-occlusion-needs-reveal ()

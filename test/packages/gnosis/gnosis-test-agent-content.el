@@ -65,10 +65,10 @@
       (dolist (id edges)
         (gnosis-add-thema-fields "basic" "Q" nil '("A") "" nil 0 nil nil id))
       (let ((ids (vconcat (mapcar #'number-to-string edges))))
-        (should (equal (seq-take (mapcar (lambda (r) (plist-get r :id))
-                                         (plist-get (gnosis-agent-content-search) :items))
-                                 3)
-                       (seq-take (append ids nil) 3)))
+        (should (equal '("-9223372036854775808" "-1" "0" "102"
+                         "9007199254740993" "9223372036854775807")
+                       (mapcar (lambda (r) (plist-get r :id))
+                               (plist-get (gnosis-agent-content-search) :items))))
         (should (equal ids (vconcat (mapcar (lambda (r) (plist-get r :id))
                                             (plist-get (gnosis-agent-content-fetch ids)
                                                        :items)))))))))
@@ -321,6 +321,7 @@
              (tags-only (gnosis-test-content-plan
                          (vector (gnosis-test-content-change "101" :add-tags ["new"]))))
              (before (gnosis-agent-content-fetch ["101"]))
+             (stale (gnosis-test-content-change "101" :add-tags ["new"]))
              (refused (lambda (plan) (should-error (gnosis-agent-content-apply plan)
                                                    :type 'user-error))))
         (let ((gnosis-review--running "encounter"))
@@ -343,6 +344,9 @@
         (should (equal before (gnosis-agent-content-fetch ["101"])))
         (gnosis-update 'extras '(= parathema "Changed teaching") '(= id 101))
         (funcall refused tags-only)
+        ;; Nor may a change read before that edit be previewed over it.
+        (should-error (gnosis-test-content-plan (vector stale)) :type 'user-error)
+        (should (equal "Changed teaching" (gnosis-get 'parathema 'extras '(= id 101))))
         (should (equal '((101 "test")) (gnosis-select '* 'thema-tag)))))
     ;; A source cited by the question itself is not removable here.
     (gnosis-update 'themata '(= keimenon "[[id:source][Question]]") '(= id 101))
