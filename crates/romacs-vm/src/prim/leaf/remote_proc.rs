@@ -231,7 +231,7 @@ impl Leaf<'_> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Leaf, Value, sp};
+    use super::{Leaf, Slot, Value, sp};
     use std::time::{Duration, Instant};
 
     fn process(cx: &mut Leaf<'_>, name: &str) -> Value {
@@ -316,6 +316,8 @@ mod tests {
         vm.install_lisp_prelude().unwrap();
         let mut cx = Leaf::new(&mut vm);
         let remote = process(&mut cx, "far");
+        let real = cx.intern("real");
+        cx.process_mut(remote).set(Slot::Type, real);
         assert!(cx.attach_remote_bridge(remote, bridge, false, Value::NIL).is_ok());
         vm.eval_source(r#"(progn (stop-process "far") (continue-process "far"))"#).unwrap();
         let sent = [(); 2].map(|()| signals.recv_timeout(Duration::from_secs(10)).unwrap());
