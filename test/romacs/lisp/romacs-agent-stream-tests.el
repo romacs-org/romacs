@@ -16,6 +16,19 @@ says t."
   (with-timeout (10 (error "No output from %s" process))
     (while (not (funcall until)) (accept-process-output process 0.05))))
 
+(defun romacs-agent-stream-tests--drain (process)
+  "Let PROCESS finish frames deferred past a `romacs-agent--drain-turn' slice."
+  (with-timeout (10 (error "Queued frames did not drain for %s" process))
+    (while (or (process-get process 'frames) (process-get process 'drain-timer))
+      (accept-process-output nil 0.01))))
+
+(defun romacs-agent-stream-tests--cleanup (process)
+  "Cancel any pending drain timer on PROCESS and delete it."
+  (when-let* ((timer (process-get process 'drain-timer)))
+    (cancel-timer timer)
+    (process-put process 'drain-timer nil))
+  (delete-process process))
+
 (ert-deftest romacs-agent-stream-records-in-any-chunks ()
   ;; A record split over many chunks is handled once, whole; two in one
   ;; chunk, each; a record's start ending a chunk waits for its rest.  The
@@ -38,7 +51,7 @@ says t."
           (romacs-agent-stream-tests--echo process "q\":4}\n" (lambda () (memq 4 seen)))
           (should (equal (reverse seen) '(1 2 3 4)))
           (should-not (process-get process 'frames)))
-      (delete-process process))))
+      (romacs-agent-stream-tests--cleanup process))))
 
 (ert-deftest romacs-agent-stream-journal-lines-by-offset ()
   ;; A journal read a slice at a time, slices smaller than a line and
@@ -74,11 +87,12 @@ says t."
           (process-put process 'notes-only t)
           (romacs-agent--filter process '("{\"attached\":true}" "{\"seq\":2}" "{\"seq\":3}"))
           (should (process-get process 'attached))
-          (should (equal (reverse seen) '(2 3)))
           ;; Reported at once, in its chat: never left silent.
           (should (equal (mapcar (lambda (e) (plist-get e :type)) raised) '(error)))
-          (should (string-search "Broken" (plist-get (car raised) :text))))
-      (delete-process process))))
+          (should (string-search "Broken" (plist-get (car raised) :text)))
+          (romacs-agent-stream-tests--drain process)
+          (should (equal (reverse seen) '(2 3))))
+      (romacs-agent-stream-tests--cleanup process))))
 
 (ert-deftest romacs-agent-stream-output-while-handling-waits ()
   ;; Output that comes while a record is handled (its handler waited on a
@@ -95,9 +109,10 @@ says t."
                        (when (eql seq 1) (romacs-agent--filter process (list "{\"seq\":3}" "{\"seq\":4}")))))))
           (process-put process 'romacs-agent session)
           (romacs-agent--filter process (list "{\"seq\":1}" "{\"seq\":2}"))
+          (romacs-agent-stream-tests--drain process)
           (should (equal (reverse seen) '(1 2 3 4)))
           (should-not (process-get process 'frames)))
-      (delete-process process))))
+      (romacs-agent-stream-tests--cleanup process))))
 
 (ert-deftest romacs-agent-stream-history-keeps-the-current-manifest ()
   (let* ((dir (make-temp-file "romacs-stream-" t))
