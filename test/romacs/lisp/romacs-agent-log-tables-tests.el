@@ -667,7 +667,7 @@ old text is deleted."
     (let* ((quit-flag nil)
            (win (selected-window))
            (chat (current-buffer))
-           (function (if held 'delete-region 'replace-region-contents))
+           (function (if held 'romacs-agent-log-tables--delete 'replace-region-contents))
            (replace (symbol-function function))
            (source (concat "| Name | Detail |\n|---|---|\n| quit-copy | "
                            (make-string 140 ?a) " |"))
