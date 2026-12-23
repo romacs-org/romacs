@@ -225,15 +225,15 @@ fn note_loaded(path: &Path) {
 /// load finds it (lread.c openp): `PATH.el`, then PATH unless NOSUFFIX,
 /// and whether the suffix was added.
 pub(crate) fn find_source(roots: &[String], path: &Path, nosuffix: bool) -> Option<(PathBuf, bool)> {
-    let probe = |base: PathBuf| {
-        if !nosuffix {
-            let suffixed = PathBuf::from(format!("{}.el", base.display()));
-            if crate::host::probe(crate::host::Probe::IsFile, &suffixed) { return Some((suffixed, true)); }
-        }
-        crate::host::probe(crate::host::Probe::IsFile, &base).then_some((base, false))
+    let suffixed = (!nosuffix).then(|| PathBuf::from(format!("{}.el", path.display())));
+    let find = |root: &Path| {
+        let names = crate::host::dir_names(root, path);
+        let file = |name: &Path| names.may_hold(name).then(|| root.join(name))
+            .filter(|file| crate::host::probe(crate::host::Probe::IsFile, file));
+        suffixed.as_deref().and_then(file).map(|file| (file, true)).or_else(|| file(path).map(|file| (file, false)))
     };
-    if path.is_absolute() { return probe(path.to_owned()); }
-    roots.iter().find_map(|root| probe(Path::new(root).join(path)))
+    if path.is_absolute() { return find(Path::new("")); }
+    roots.iter().find_map(|root| find(Path::new(root)))
 }
 
 /// An absolute file name with `.' and `..' resolved lexically, as
@@ -378,6 +378,30 @@ mod tests {
         assert_eq!(super::find_source(&roots, name, false), Some((suffixed.clone(), true)));
         assert_eq!(super::find_source(&[], &bare, false), Some((suffixed, true)));
         assert_eq!(super::find_source(&roots, name, true), Some((bare, false)));
+    }
+
+    /// What a search costs is its directories, not the names they lack: a
+    /// library is probed for only where its directory lists it.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_library_is_probed_for_only_where_it_is_listed() {
+        let root = crate::host::scratch();
+        let roots: Vec<_> = (0..32).map(|n| root.path().join(format!("dir{n}"))).collect();
+        for dir in &roots { std::fs::create_dir(dir).unwrap(); }
+        for n in 0..32 { std::fs::write(roots[31].join(format!("lib{n}.el")), "").unwrap(); }
+        let roots: Vec<_> = roots.iter().map(|dir| dir.display().to_string()).collect();
+        let count = |call: &str| crate::host_calls::counts().iter().find(|(name, ..)| *name == call).map_or(0, |(.., n)| *n);
+        let search = || for n in 0..32 {
+            assert!(super::find_source(&roots, std::path::Path::new(&format!("lib{n}")), false).is_some());
+            assert_eq!(super::find_source(&roots, std::path::Path::new(&format!("none{n}")), false), None);
+        };
+        crate::host::settled(|| {
+            let (probes, opens) = (count("probe"), count("opendir"));
+            search();
+            assert_eq!((count("probe") - probes, count("opendir") - opens), (32, 32));
+            search();
+            assert_eq!(count("opendir") - opens, 32, "each directory is read once");
+        });
     }
 
     #[test]

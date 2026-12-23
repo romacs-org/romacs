@@ -90,7 +90,6 @@ for arg in "$@"; do
     esac
 done
 if "$fresh" && [ "$server" != off ]; then
-    set -- --loadup "$@"
     server=off
 fi
 if [ "$server" != off ]; then
