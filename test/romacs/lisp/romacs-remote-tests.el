@@ -608,6 +608,28 @@ Kill the buffers BODY leaves visiting files there."
       (should-error (romacs-remote-test--find-file file) :type 'file-error)
       (should-not (get-file-buffer file)))))
 
+(ert-deftest romacs-remote-test-a-failed-revert-keeps-the-edits ()
+  "A file gone as it is read again leaves its buffer modified, visited as before."
+  (romacs-remote-test--visiting (dir remote)
+    (dolist (reread (list (lambda (_file) (revert-buffer t t))
+                          (lambda (file) (insert-file-contents file t nil nil 'if-regular))
+                          (lambda (file) (insert-file-contents file t nil nil t))))
+      (write-region "theirs" nil (concat dir "f") nil 'silent)
+      (with-current-buffer (romacs-remote-test--find-file (concat remote "f"))
+        (insert "mine ")
+        (let ((time (visited-file-modtime))
+              (read (symbol-function 'romacs--remote-read-file-text)))
+          (cl-letf (((symbol-function 'romacs--remote-read-file-text)
+                     (lambda (file &rest args)
+                       (delete-file (concat dir "f"))
+                       (romacs--remote-invalidate file)
+                       (apply read file args))))
+            (should-error (funcall reread buffer-file-name) :type 'file-missing))
+          (should (equal (list (buffer-string) (buffer-modified-p) (visited-file-modtime))
+                         (list "mine theirs" t time))))
+        (set-buffer-modified-p nil)
+        (kill-buffer)))))
+
 (ert-deftest romacs-remote-test-a-lost-host-names-no-buffer ()
   "A read that fails for want of a host does not pass for a missing file."
   (with-temp-buffer

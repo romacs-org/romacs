@@ -49,12 +49,14 @@
 
 (defun romacs-remote--read-text (file offset max-bytes want-utf8 visit)
   "Read FILE with `romacs--remote-read-file-text' for `insert-file-contents'.
-OFFSET, MAX-BYTES and WANT-UTF8 are for that primitive.  With VISIT, a
-file its host says is missing is visited all the same, before the error."
+OFFSET, MAX-BYTES and WANT-UTF8 are for that primitive.  With VISIT, an
+empty buffer that visits nothing yet visits a file its host says is
+missing, before the error.  Any other keeps its state: it may hold edits."
   (condition-case err
       (romacs--remote-read-file-text file offset max-bytes want-utf8)
     (file-error
-     (when (and visit (not (romacs-remote--visited-attributes file)))
+     (when (and visit (not buffer-file-name) (zerop (buffer-size))
+                (not (romacs-remote--visited-attributes file)))
        (romacs-remote--set-visited file -1))
      (signal (car err) (cdr err)))))
 
