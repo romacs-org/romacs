@@ -53,6 +53,40 @@ fn codex_elicitation_needs_attention_and_replays_while_idle_or_running() {
 }
 
 #[test]
+fn agy_retires_only_the_ended_prompts_permissions() {
+    let dir = temp_dir("agy-asks");
+    let mut ring = RingStore::open(&dir, None, 0, "agy".into(), "run".into()).unwrap();
+    let prompt = |id| json!({"method":"session/prompt","id":id});
+    let ask = |id| json!({"method":"session/request_permission","id":id});
+    let cancel = |id| json!({"id":id,"result":{"stopReason":"cancelled"}});
+    keep_one(&mut ring, 1, "out", &ask("detached"));
+    keep_one(&mut ring, 2, "in", &prompt("session/prompt:1"));
+    keep_one(&mut ring, 3, "out", &ask("first"));
+    keep_one(&mut ring, 4, "in", &prompt("session/prompt:2"));
+    keep_one(&mut ring, 5, "out", &ask("second"));
+    assert_eq!(read_status(&dir)["attention"], 3);
+    keep_one(&mut ring, 6, "out", &cancel("session/prompt:1"));
+    assert_eq!(read_status(&dir)["attention"], 2);
+    assert!(ring.status.in_turn);
+    assert!(ring.status.asks.contains_key("second"));
+    keep_one(&mut ring, 7, "out", &cancel("session/prompt:2"));
+    assert_eq!(read_status(&dir)["attention"], 1);
+    assert_eq!(read_status(&dir)["state"], "ask");
+    // A cold attach replays the last completed turn as history. Move past
+    // the cancellation so only independently retained asks can reappear.
+    keep_one(&mut ring, 8, "in", &prompt("session/prompt:3"));
+    keep_one(&mut ring, 9, "out", &json!({"id":"session/prompt:3","result":{"stopReason":"end_turn"}}));
+    let asks: Vec<_> = replay_vec(&mut ring, 0).into_iter()
+        .filter(|r| r["out"]["method"] == "session/request_permission").collect();
+    assert_eq!(asks.len(), 1);
+    assert_eq!(asks[0]["out"], ask("detached"));
+    keep_one(&mut ring, 10, "in", &json!({"id":"detached","result":{}}));
+    assert_eq!(read_status(&dir)["state"], "idle");
+    assert_eq!(read_status(&dir)["attention"], 0);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn unanswered_requests_survive_their_turn_once_and_clear_on_reply_or_exit() {
     let dir = temp_dir("requests");
     let mut ring = RingStore::open(&dir, None, 0, "codex".into(), "run".into()).unwrap();

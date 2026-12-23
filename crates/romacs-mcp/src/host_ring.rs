@@ -109,6 +109,11 @@ impl RingTurn {
     }
 }
 
+struct PendingAsk {
+    entry: RingEntry,
+    prompt: Option<String>,
+}
+
 /// Lifecycle state and unanswered requests shared by status and replay.
 /// Both journal and memory-only hosts publish it through the ring.
 pub struct StatusTracker {
@@ -126,7 +131,7 @@ pub struct StatusTracker {
     active_prompt: Option<String>,
     superseded_prompts: VecDeque<String>,
     plan_offer: Option<u64>,
-    asks: BTreeMap<String, RingEntry>,
+    asks: BTreeMap<String, PendingAsk>,
     failed: Option<String>,
     exit_code: Option<i32>,
     model: Option<String>,
@@ -198,6 +203,12 @@ impl StatusTracker {
             return false;
         }
         let id = payload.get("id").and_then(Json::as_str);
+        // Even a superseded prompt closes its own requests. An ask made
+        // while detached has no prompt and survives every turn boundary.
+        if self.harness == "agy" && let Some(id) = id {
+            self.asks.retain(|_, ask| ask.prompt.as_deref() != Some(id));
+            self.refresh_attention();
+        }
         if let Some(id) = id
             && self.superseded_prompts.iter().any(|s| s == id)
         {
@@ -236,7 +247,7 @@ impl StatusTracker {
         let resolved_ask = resolved_ask_id(method, payload).and_then(|id| self.resolve_ask(&id));
         dirty |= resolved_ask.is_some();
         if let Some(id) = ask_id(kind, payload) {
-            self.asks.insert(id, rec.into());
+            self.asks.insert(id, PendingAsk { entry: rec.into(), prompt: self.active_prompt.clone() });
             self.state = HostState::Ask;
             dirty = true;
         }
@@ -312,14 +323,22 @@ impl StatusTracker {
 
     fn resolve_ask(&mut self, id: &str) -> Option<RingEntry> {
         let removed = self.asks.remove(id)?;
+        self.refresh_attention();
+        Some(removed.entry)
+    }
+
+    fn refresh_attention(&mut self) {
         if self.asks.is_empty() && self.state == HostState::Ask {
             self.state = if self.in_turn { HostState::Running } else { HostState::Idle };
         }
-        Some(removed)
+    }
+
+    fn ask_entries(&self) -> impl Iterator<Item = &RingEntry> {
+        self.asks.values().map(|ask| &ask.entry)
     }
 
     fn json(&self, updated: f64) -> Json {
-        let asks_bytes: usize = self.asks.values().map(|entry| entry.text.len()).sum();
+        let asks_bytes: usize = self.ask_entries().map(|entry| entry.text.len()).sum();
         let mut status = json!({
             "harness": self.harness,
             "hostRun": self.host_run,
@@ -508,7 +527,7 @@ impl RingStore {
                 insert_slice(&mut merged, &turn.records, from, None);
             }
         }
-        let retained = self.status.asks.values()
+        let retained = self.status.ask_entries()
             .chain(self.settings.iter().flatten())
             .chain(&self.pending_tasks)
             .chain(&self.pending_notes);
@@ -609,8 +628,9 @@ impl RingStore {
             .filter(|&method| !others || method == "serverRequest/resolved");
         let end = is_turn_end(kind, method, payload, !idle);
         let handshake = handshake_out(kind, method, payload, idle, self.status.saw_init);
+        let pending = self.status.asks.len();
         let (dirty, resolved_ask) = if self.status.consume_agy_prompt_reply(payload) {
-            (false, None)
+            (pending != self.status.asks.len(), None)
         } else if end {
             self.status.finish_turn(rec.seq, payload);
             (true, None)

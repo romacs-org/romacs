@@ -382,7 +382,7 @@ impl RingStore {
 
     /// Earliest retained `seq` visible in a full chat snapshot, in O(turns + asks).
     pub(super) fn snapshot_first_seq(&self) -> Option<u64> {
-        self.status.asks.values().map(|ask| ask.seq).chain(self.snapshot_held_seq()).min()
+        self.status.ask_entries().map(|ask| ask.seq).chain(self.snapshot_held_seq()).min()
     }
 
     fn snapshot_meta(
@@ -465,7 +465,7 @@ impl RingStore {
         for turn in &self.turns {
             insert_slice(&mut merged, &turn.records, 0, upto);
         }
-        for entry in self.status.asks.values().chain(&self.pending_notes) {
+        for entry in self.status.ask_entries().chain(&self.pending_notes) {
             if upto.is_none_or(|max| entry.seq <= max) {
                 merged.entry(entry.seq).or_insert(entry.text.as_str());
             }
@@ -500,7 +500,7 @@ impl RingStore {
             }
             insert_slice(&mut merged, &turn.records, from, Some(upto));
         }
-        for entry in self.status.asks.values() {
+        for entry in self.status.ask_entries() {
             if entry.seq <= upto {
                 merged.entry(entry.seq).or_insert(entry.text.as_str());
             }
