@@ -645,6 +645,35 @@ BODY sees `written', the methods of the requests written, newest first,
               (should-not (string-match-p "may have been" text)))
             (romacs-agent-mail-tests--settled before dir)))))))
 
+;; The user's own draft: the agent gives up on it, and then sends it again.
+(ert-deftest romacs-agent-mail-send-retired-before-the-hello-frees-the-draft ()
+  (dolist (how '(timeout cancel))
+    (ert-info ((format "Retired by %s" how))
+      (romacs-agent-mail-tests--with-written nil
+        (romacs-agent-mail-tests--with-clock late
+          (save-window-excursion
+            (romacs-mail-compose "a@example.org" "s")
+            (let* ((draft (current-buffer))
+                   (marks (lambda () (buffer-local-value 'message-sent-message-via draft)))
+                   (send (lambda ()
+                           (romacs-agent-mail--send
+                            (romacs-mcp--object "draft" (buffer-name draft)))))
+                   (first (funcall send)))
+              (should (memq 'message-sent-message-via desktop-locals-to-save))
+              (should (funcall marks))
+              (when (eq how 'timeout) (setq late 3600))
+              (romacs-agent-mail-tests--retire first how)
+              ;; What a restart saves now says it was not sent.
+              (should-not (funcall marks))
+              (should (romacs-agent-mail-tests--drafts))
+              (funcall send)
+              (cl-letf (((symbol-function 'run-at-time) (lambda (_time _repeat fn &rest args) (apply fn args))))
+                (romacs-mail--handle-hello romacs-mail--conn (romacs-mcp--object "capabilities" ["send"])))
+              ;; The first call's failure has come, and leaves the second's mark.
+              (should (equal written '("send" "configure")))
+              (should (equal (funcall marks) '(mail)))
+              (should-error (funcall send) :type 'user-error))))))))
+
 ;; A reply first fetches its original, which can come after the agent gave up.
 (ert-deftest romacs-agent-mail-send-retired-in-the-fetch-sends-nothing ()
   (dolist (how '(nil timeout cancel))
