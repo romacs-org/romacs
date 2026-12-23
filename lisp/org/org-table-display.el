@@ -35,6 +35,9 @@
 (defvar romacs-org-table--buffers nil
   "Live buffers whose tables follow the windows showing them.")
 
+(defvar romacs-org-table--indirects nil
+  "Those of `romacs-org-table--buffers' that are indirect.")
+
 (defvar-local romacs-org-table--owner nil
   "The buffer that set up this table state; an indirect clone copies its base's.")
 
@@ -349,7 +352,8 @@ In unchanged views only refit tables intersecting EDITED, a (BEG . END) range."
 
 (defun romacs-org-table--windows-changed (_frame)
   "Fit every registered buffer's tables to the windows now showing it."
-  (setq romacs-org-table--buffers (cl-delete-if-not #'buffer-live-p romacs-org-table--buffers))
+  (setq romacs-org-table--buffers (cl-delete-if-not #'buffer-live-p romacs-org-table--buffers)
+        romacs-org-table--indirects (cl-delete-if-not #'buffer-live-p romacs-org-table--indirects))
   (dolist (buf romacs-org-table--buffers)
     (with-current-buffer buf (romacs-org-table--sync)))
   (unless romacs-org-table--buffers
@@ -601,11 +605,13 @@ deleted more than one character."
 
 (defun romacs-org-table--siblings ()
   "Other registered buffers sharing the current buffer's text."
-  (let ((base (or (buffer-base-buffer) (current-buffer))))
-    (cl-loop for b in romacs-org-table--buffers
-             when (and (not (eq b (current-buffer))) (buffer-live-p b)
-                       (eq base (or (buffer-base-buffer b) b)))
-             collect b)))
+  (when romacs-org-table--indirects
+    (let ((base (or (buffer-base-buffer) (current-buffer))))
+      (cl-loop for b in (cons base romacs-org-table--indirects)
+               when (and (not (eq b (current-buffer))) (buffer-live-p b)
+                         (eq base (or (buffer-base-buffer b) b))
+                         (buffer-local-value 'romacs-org-table--owner b))
+               collect b))))
 
 (defun romacs-org-table--schedule-refresh (beg end old-len)
   "Enter smooth raw editing when typing inside a table; else coalesce refresh.
@@ -675,6 +681,7 @@ an indirect clone sets itself up through `clone-indirect-buffer-hook'."
   (add-hook 'after-change-functions #'romacs-org-table--schedule-refresh nil t)
   (add-hook 'clone-indirect-buffer-hook #'org-table-display--setup nil t)
   (cl-pushnew (current-buffer) romacs-org-table--buffers)
+  (when (buffer-base-buffer) (cl-pushnew (current-buffer) romacs-org-table--indirects))
   (add-hook 'window-state-change-functions #'romacs-org-table--windows-changed)
   (romacs-org-table-refresh))
 
@@ -689,7 +696,8 @@ The buffer's text and undo list are untouched."
   (remove-hook 'post-command-hook #'romacs-org-table--post-command t)
   (remove-hook 'after-change-functions #'romacs-org-table--schedule-refresh t)
   (remove-hook 'clone-indirect-buffer-hook #'org-table-display--setup t)
-  (setq romacs-org-table--buffers (delq (current-buffer) romacs-org-table--buffers))
+  (setq romacs-org-table--buffers (delq (current-buffer) romacs-org-table--buffers)
+        romacs-org-table--indirects (delq (current-buffer) romacs-org-table--indirects))
   (unless romacs-org-table--buffers
     (remove-hook 'window-state-change-functions #'romacs-org-table--windows-changed))
   (when romacs-org-table--raw-remap

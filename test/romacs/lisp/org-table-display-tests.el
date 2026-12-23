@@ -482,6 +482,38 @@ the base's rows alone; an edit in it re-fits the base on idle."
         (with-current-buffer clone (org-table-display--teardown))
         (kill-buffer clone)))))
 
+(ert-deftest org-table-display-deletion-visits-only-indirect-buffers ()
+  "Deleting prose looks at no unrelated buffer, and still finds a clone."
+  (org-table-display-tests--with "prose\n\n| abc\n"
+    (let ((base (current-buffer)) (others nil) (visits 0) (clone nil))
+      (unwind-protect
+          (cl-flet ((delete-a-letter ()
+                      (setq visits 0)
+                      (cl-letf* ((live (symbol-function 'buffer-live-p))
+                                 ((symbol-function 'buffer-live-p)
+                                  (lambda (b) (setq visits (1+ visits)) (funcall live b))))
+                        (goto-char (point-min))
+                        (delete-char 1))
+                      visits))
+            (dotimes (_ 20)
+              (push (generate-new-buffer "otd-other.org") others)
+              (with-current-buffer (car others)
+                (setq-local org-display--active t)
+                (org-table-display--setup)))
+            (should (= (delete-a-letter) 0))
+            (setq clone (clone-indirect-buffer "otd-clone3.org" nil))
+            (should (equal (romacs-org-table--siblings) (list clone)))
+            (should (equal (with-current-buffer clone (romacs-org-table--siblings)) (list base)))
+            (should (<= 1 (delete-a-letter) 4))
+            (should (timerp (buffer-local-value 'romacs-org-table--refresh-timer clone)))
+            (with-current-buffer clone (org-table-display--teardown))
+            (should-not romacs-org-table--indirects)
+            (should-not (romacs-org-table--siblings)))
+        (dolist (b (cons clone others))
+          (when (buffer-live-p b)
+            (with-current-buffer b (org-table-display--teardown))
+            (kill-buffer b)))))))
+
 ;;;; Text, undo and lifecycle
 
 (ert-deftest org-table-display-leaves-text-and-undo-alone ()
