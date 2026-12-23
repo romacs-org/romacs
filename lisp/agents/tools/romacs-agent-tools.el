@@ -35,13 +35,10 @@
 
 ;;; Editing
 
-(defun romacs-agent-tools--session-dir ()
-  (when-let* ((session (romacs-agent-tools--caller)))
-    (romacs-agent-tools--dir session)))
-
-(defun romacs-agent-tools--pre-image (buffer)
-  "Keep BUFFER's content as it was before this session first changed it."
-  (when-let* ((dir (romacs-agent-tools--session-dir))
+(defun romacs-agent-tools--prepare-edit (buffer)
+  "Back up BUFFER before its first edit and check for disk conflicts."
+  (when-let* ((session (romacs-agent-tools--caller))
+              (dir (romacs-agent-tools--dir session))
               (name (or (buffer-file-name buffer) (buffer-name buffer)))
               (file (expand-file-name (concat (secure-hash 'sha1 name) ".pre") (expand-file-name "pre-images" dir))))
     (unless (file-exists-p file)
@@ -52,7 +49,18 @@
           (let ((coding-system-for-write 'utf-8-unix))
             (write-region (point-min) (point-max) file nil 'silent))))
       (set-file-modes file #o600)
-      (with-temp-file (concat file ".name") (insert name)))))
+      (with-temp-file (concat file ".name") (insert name))))
+  (when (and buffer-file-name (not (verify-visited-file-modtime buffer)))
+    (user-error "Changed on disk, resolve before editing %s" buffer-file-name))
+  (undo-boundary))
+
+(defun romacs-agent-tools--unattended (handler)
+  (lambda (args)
+    (let ((inhibit-interaction t))
+      (condition-case nil (funcall handler args)
+        (inhibited-interaction
+         (user-error "Resolve the prompt for %s interactively and check its contents before retrying"
+                     (or (gethash "path" args) (gethash "name" args))))))))
 
 (defun romacs-agent-tools--live-buffer (name)
   (or (get-buffer name) (user-error "No buffer named %s" name)))
@@ -78,8 +86,7 @@
                           (lambda (a b) (> (car a) (car b))))))
         (cl-loop for (a b) on sorted while b
                  when (> (cadr b) (car a)) do (user-error "Edits overlap"))
-        (romacs-agent-tools--pre-image buffer)
-        (undo-boundary)
+        (romacs-agent-tools--prepare-edit buffer)
         ;; All or none: a failing edit (read-only text) undoes the others.
         (atomic-change-group
           (save-excursion
@@ -105,8 +112,7 @@
          (buffer (find-file-noselect path)))
     (with-current-buffer buffer
       (when buffer-read-only (user-error "Buffer %s is read-only" (buffer-name)))
-      (romacs-agent-tools--pre-image buffer)
-      (undo-boundary)
+      (romacs-agent-tools--prepare-edit buffer)
       (atomic-change-group
         (save-restriction
           (widen)
@@ -425,7 +431,7 @@ first character); edits must not overlap. With expectedTick the edit is refused 
 read it (romacs_buffer_read gives the tick). Safe to repeat with expectedTick."
  (romacs-mcp--schema '(("instance" . "string") ("name" . "string") ("expectedTick" . "integer") ("edits" . "array"))
                      '("name" "edits"))
- #'romacs-agent-tools--buffer-edit)
+ (romacs-agent-tools--unattended #'romacs-agent-tools--buffer-edit))
 
 (romacs-mcp-register-tool
  "romacs_file_write"
@@ -433,13 +439,13 @@ read it (romacs_buffer_read gives the tick). Safe to repeat with expectedTick."
 file's earlier content is kept for this session."
  (romacs-mcp--schema '(("instance" . "string") ("path" . "string") ("text" . "string") ("save" . "boolean"))
                      '("path" "text"))
- #'romacs-agent-tools--file-write)
+ (romacs-agent-tools--unattended #'romacs-agent-tools--file-write))
 
 (romacs-mcp-register-tool
  "romacs_visit"
  "Visit a file in a buffer (not shown), optionally at a line, and return the buffer's name and tick."
  (romacs-mcp--schema '(("path" . "string") ("line" . "integer")) '("path"))
- #'romacs-agent-tools--visit)
+ (romacs-agent-tools--unattended #'romacs-agent-tools--visit))
 
 (romacs-mcp-register-tool
  "romacs_call_outcome"

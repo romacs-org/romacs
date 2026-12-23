@@ -50,5 +50,28 @@
       (should (romacs-agent-tools-summary-tests--guard
                (lambda () (romacs-agent-tools--wakes-p ends '(1 "done" nil))) t)))))
 
+(ert-deftest romacs-agent-tools-guard-unattended-file-conflict ()
+  (let* ((file (make-temp-file "agent-file-" nil ".txt" "old"))
+         (buffer (find-file-noselect file))
+         (name (buffer-name buffer))
+         (edit (romacs-mcp--object "start" 1 "end" 1 "text" "new")))
+    (unwind-protect
+        (progn
+          (with-temp-file file (insert "changed on disk"))
+          (with-current-buffer buffer (set-visited-file-modtime '(1 0)))
+          (dolist (call `(("romacs_visit" "path" ,file)
+                          ("romacs_file_write" "path" ,file "text" "new" "save" t)
+                          ("romacs_buffer_edit" "name" ,name "edits" [,edit])))
+            (let* ((args (apply #'romacs-mcp--object (cdr call)))
+                   (params (romacs-mcp--object "name" (car call) "arguments" args))
+                   (reply (romacs-mcp--call params nil)))
+              (should (eq t (gethash "isError" reply)))
+              (should (string-match-p (regexp-quote name)
+                                      (gethash "text" (aref (gethash "content" reply) 0))))))
+          (should (equal "old" (with-current-buffer buffer (buffer-string))))
+          (should (equal "changed on disk" (with-temp-buffer (insert-file-contents file) (buffer-string)))))
+      (kill-buffer buffer)
+      (delete-file file))))
+
 (provide 'romacs-agent-tools-guard-tests)
 ;;; romacs-agent-tools-guard-tests.el ends here
