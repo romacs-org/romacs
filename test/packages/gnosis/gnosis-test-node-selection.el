@@ -46,6 +46,14 @@ When JOURNAL is non-nil, use the journal directory and index."
     (gnosis-nodes-update-file file)
     file))
 
+(ert-deftest gnosis-test-node-selection-title-helper-preserves-decoration ()
+  "The legacy tagged-title helper maps selected labels, never strips text."
+  (let* ((title "Org  #literal title")
+         (gnosis-nodes-completing-read-func
+          (lambda (_prompt values) (car (all-completions "" values)))))
+    (should (equal title (gnosis-nodes-find--with-tags
+                         nil `((,title "(\"tag\")")))))))
+
 (ert-deftest gnosis-test-node-selection-duplicate-find-and-insert ()
   "Plain/tagged pickers retain namesake IDs for root and heading targets."
   (dolist (show-tags '(nil t))

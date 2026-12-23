@@ -110,5 +110,62 @@ policy with the compatibility guard disabled in the native save pipeline."
     (should (equal '("root") (gnosis-select 'id 'nodes nil t)))
     (should (equal '(("root" "kept")) (gnosis-select '* 'node-tag)))))
 
+(defmacro gnosis-test-node-retained--with-journal (relative &rest body)
+  "Run BODY with retained journal B and ordinary namesake C at RELATIVE.
+Keep unrelated source D, its tags, incoming/outgoing links, and TODO bytes."
+  (declare (indent 1) (debug t))
+  `(gnosis-test-node-paths--with-vault
+     (delete-file a)
+     (delete-file j)
+     (let* ((c (expand-file-name ,relative gnosis-nodes-dir))
+            (d (expand-file-name "source.org" gnosis-nodes-dir))
+            (gnosis-journal-todo-files (list d)))
+       (with-temp-file b
+         (insert ":PROPERTIES:\n:ID: nested\n:END:\n#+title: Journal\n#+filetags: :kept:\n[[id:source]]\n* Goals\n+ [X] Exercise\n"))
+       (with-temp-file d
+         (insert ":PROPERTIES:\n:ID: source\n:END:\n#+title: Source\n#+filetags: :source:\n[[id:nested]]\n* TODO Exercise\n"))
+       (gnosis-test-node-retained--save b)
+       (gnosis-test-node-retained--save d)
+       (should (equal "same.org" (gnosis-get 'file 'nodes '(= id "nested"))))
+       ;; Change configuration only after the real former native save.  Do not
+       ;; sync/rebuild first: that would hide the retained-owner transition.
+       (setq gnosis-journal-file b)
+       (make-directory (file-name-directory c) t)
+       (with-temp-file c
+         (insert ":PROPERTIES:\n:ID: other\n:END:\n#+title: Other\n#+filetags: :ordinary:\n[[id:nested]]\n"))
+       (let ((journal-bytes (gnosis-test-node-paths--bytes b))
+             (source-bytes (gnosis-test-node-paths--bytes d))
+             (source-row (gnosis-select '* 'nodes '(= id "source")))
+             (source-tags (gnosis-select '* 'node-tag '(= node-id "source")))
+             (links (gnosis-select '* 'node-links '(= source "source"))))
+         ,@body
+         (should (equal journal-bytes (gnosis-test-node-paths--bytes b)))
+         (should (equal source-bytes (gnosis-test-node-paths--bytes d)))
+         (should (equal source-row (gnosis-select '* 'nodes '(= id "source"))))
+         (should (equal source-tags (gnosis-select '* 'node-tag '(= node-id "source"))))
+         (dolist (link links) (should (member link (gnosis-select '* 'node-links))))))))
+
+(defun gnosis-test-node-retained--journal-adopted ()
+  "Assert the retained journal is adopted with its tags, not ordinary rows."
+  (should-not (gnosis-select 'id 'nodes '(= id "nested")))
+  (should (equal '(("nested" "../sub/same.org"))
+                 (gnosis-select '[id file] 'journal)))
+  ;; Journal tags live in the row, not the nodes-only junction table.
+  (should (equal '("kept")
+                 (read (gnosis-get 'tags 'journal '(= id "nested"))))))
+
+(ert-deftest gnosis-test-node-retained-journal-namesake-delete ()
+  "Public deletion adopts a known journal before any prior save or rebuild."
+  (dolist (relative '("same.org" "other/same.org"))
+    (gnosis-test-node-retained--with-journal relative
+      (switch-to-buffer (find-file-noselect c))
+      (cl-letf (((symbol-function 'y-or-n-p) (lambda (&rest _) t))
+                ((symbol-function 'gnosis-journal--update-todos)
+                 (lambda (&rest _) (ert-fail "Index adoption ran TODO hook"))))
+        (call-interactively #'gnosis-nodes-delete-file))
+      (should-not (file-exists-p c))
+      (should (equal '("source") (gnosis-select 'id 'nodes nil t)))
+      (gnosis-test-node-retained--journal-adopted))))
+
 (provide 'gnosis-test-node-retained)
 ;;; gnosis-test-node-retained.el ends here
