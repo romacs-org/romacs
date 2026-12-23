@@ -20,6 +20,7 @@
 (declare-function romacs-mail-forward "romacs-mail-send" (msg))
 (declare-function romacs-mail-send-extract-from "romacs-mail-send" (buf))
 (declare-function romacs-mail-send-spool-buffer "romacs-mail-send" (buf))
+(declare-function romacs-mail-send-forget-failed "romacs-mail-send" (&optional buffer))
 (declare-function romacs-mail-send-context "romacs-mail-send" (&optional buf))
 (declare-function message-mode "message" ())
 (declare-function message-send "message" (&optional arg))
@@ -352,7 +353,8 @@ Leaves BUF untouched and returns a plist with :spool, :from, :size,
   "Mark the draft BUF as sent, as Message does, or refuse to send it again."
   (when (romacs-agent-mail--draft-sent-p buf)
     (user-error "Draft %S was sent already, or is being sent: not sent again" (buffer-name buf)))
-  (with-current-buffer buf (push 'mail message-sent-message-via)))
+  (with-current-buffer buf (push 'mail message-sent-message-via))
+  (romacs-mail-send-forget-failed buf))
 
 (defun romacs-agent-mail--release-draft (buf)
   "Let the draft BUF, if it lives, be sent again: its message did not go."

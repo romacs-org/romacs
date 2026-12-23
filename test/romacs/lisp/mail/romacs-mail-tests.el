@@ -20,6 +20,7 @@
 (require 'romacs-mail-html)
 (require 'romacs-mail-tree)
 (require 'romacs-mail-send)
+(require 'romacs-agent-mail)
 
 (declare-function sqlite-open "sqlite.c")
 (declare-function sqlite-execute "sqlite.c")
@@ -728,6 +729,7 @@ and `fake-toasts'."
               (should-not (string-match-p "SIMULATED-SIGNED-MARKER" (buffer-string)))))
           ;; 2. Plain `romacs-mail-resend' retries the exact spooled wire file and toasts Sent.
           (romacs-mail-resend)
+          (should-error (romacs-mail-resend) :type 'user-error)
           (should (romacs-mail-tests--wait (lambda () send-replies)))
           (let* ((retry (pop send-replies))
                  (retry-id (car retry))
@@ -738,6 +740,52 @@ and `fake-toasts'."
              (romacs-agent-rpc-result retry-id (romacs-agent-rpc-object "message_id" "<sent-1@example.org>")))
             (should (romacs-mail-tests--wait
                      (lambda () (cl-some (lambda (x) (string-match-p "Sent" (car x))) fake-toasts))))))))))
+
+;; A failed message can go again from its file or from its reopened draft.
+(ert-deftest romacs-mail-send-retries-a-failed-message-once ()
+  (dolist (retry '(resend draft agent))
+    (dolist (kind '("smtp" "unconfirmed"))
+      (ert-info ((format "%s after %s" retry kind))
+        (ert-with-temp-directory dir
+          :suffix "-rmail"
+          (let* ((process-environment (cons (concat "XDG_RUNTIME_DIR=" dir) process-environment))
+                 (romacs-mail-accounts '(("Work" :address "me@example.org" :smtp "smtp.example.org:587")))
+                 (romacs-mail--conn (romacs-mail--conn-make))
+                 (romacs-mail-send--last-failed nil)
+                 (message-confirm-send nil) (message-kill-buffer-on-exit nil)
+                 (inhibit-message t) (sent nil) (asked 0) (answer nil))
+            (setf (romacs-mail--conn-hello romacs-mail--conn)
+                  (romacs-agent-rpc-object "capabilities" ["send" "sent_copy_error"]))
+            (cl-letf (((symbol-function 'romacs-layer-notify) #'ignore)
+                      ((symbol-function 'y-or-n-p) (lambda (_) (cl-incf asked) answer))
+                      ((symbol-function 'romacs-mail-request)
+                       (lambda (_method params callback &optional admit)
+                         (when (or (null admit) (funcall admit))
+                           (push (cons (gethash "path" params) callback) sent)))))
+              (save-window-excursion
+                (romacs-mail-compose "a@example.org" "s")
+                (message-send-and-exit)
+                (funcall (cdar sent) nil (romacs-mail--error kind "why"))
+                (let ((draft (plist-get romacs-mail-send--last-failed :buffer)))
+                  (should (buffer-live-p draft))
+                  (pcase retry
+                    ('resend
+                     (when (equal kind "unconfirmed")
+                       (should-error (romacs-mail-resend) :type 'user-error)
+                       (should (= (length sent) 1)))
+                     (setq answer t)
+                     (romacs-mail-resend)
+                     (should (equal (caar sent) (caadr sent)))
+                     (should (= asked (if (equal kind "unconfirmed") 2 0)))
+                     ;; Its draft is that message, so another send of it asks.
+                     (should (memq 'mail (buffer-local-value 'message-sent-message-via draft))))
+                    ('draft (with-current-buffer draft (message-send)))
+                    ('agent (romacs-agent-mail--send
+                             (romacs-agent-rpc-object "draft" (buffer-name draft)))))
+                  (should (= (length sent) 2))
+                  (should-error (romacs-mail-resend) :type 'user-error)
+                  (should (= (length sent) 2))
+                  (kill-buffer draft))))))))))
 
 ;; The server took the message: only its Sent copy failed.
 (ert-deftest romacs-mail-send-offers-no-resend-of-accepted-mail ()

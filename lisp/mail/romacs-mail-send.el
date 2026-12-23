@@ -33,7 +33,9 @@
   "Pre-encoding compose buffer text captured before `message-send-hook' runs.")
 
 (defvar romacs-mail-send--last-failed nil
-  "Plist (:spool PATH :from ADDR :draft TEXT) of the last failed send.")
+  "Plist (:spool PATH :from ADDR :draft TEXT) of the last failed send.
+Its :buffer is the draft reopened for it, and its :unconfirmed is non-nil
+when the server may have the message.  Gone once either is sent again.")
 
 (defvar-local romacs-mail-send--kind 'compose
   "Composition kind: `compose', `reply', `reply-all', or `forward'.")
@@ -657,12 +659,18 @@ still runs without, also fails a send whose Sent copy alone failed."
                        (romacs-mail-find-capable-p "sent_copy_error"))))
       (romacs-mail-send-unconfirmed-text (gethash "message" err)))))
 
+(defun romacs-mail-send-forget-failed (&optional buffer)
+  "Forget the failed send whose reopened draft is BUFFER, or the current one.
+The draft is sent anew, so its first message is not to be resent."
+  (when (eq (or buffer (current-buffer)) (plist-get romacs-mail-send--last-failed :buffer))
+    (setq romacs-mail-send--last-failed nil)))
+
 (defun romacs-mail-send--failed (failed err)
   "Reopen the draft of FAILED, a `romacs-mail-send--last-failed', saying ERR."
   (let* ((reason (or (gethash "message" err) "unknown error"))
          (unconfirmed (romacs-mail-send-unconfirmed err))
          (replied-id (plist-get failed :replied-id)))
-    (setq romacs-mail-send--last-failed failed)
+    (setq romacs-mail-send--last-failed (cl-list* :unconfirmed unconfirmed failed))
     (let ((inhibit-message t))
       (message "%s" (or unconfirmed (concat "Send failed: " reason))))
     (romacs-mail--notify (if unconfirmed "May have been sent · draft kept" "Send failed · draft kept") 'error)
@@ -671,22 +679,24 @@ still runs without, also fails a send whose Sent copy alone failed."
                 (if unconfirmed "May have been sent · check before sending again"
                   (romacs-mail-send--format-error reason))
                 (or unconfirmed reason))))
-      (when (and buf replied-id)
+      (when buf
+        (setq romacs-mail-send--last-failed (cl-list* :buffer buf romacs-mail-send--last-failed))
         (with-current-buffer buf
+          (message-add-action #'romacs-mail-send-forget-failed 'send)
           (setq-local message-romacs-mail-replied-id replied-id))))))
 
 (defun romacs-mail-send--dispatch-spool (spool from draft-text &optional replied-id)
   "Send spooled file SPOOL from FROM via daemon, reopening DRAFT-TEXT on failure.
 When REPLIED-ID is a nonempty Message-ID, tag it `replied' once sent."
   (romacs-mail--notify "Sending...")
+  (when (equal (plist-get romacs-mail-send--last-failed :spool) spool)
+    (setq romacs-mail-send--last-failed nil))
   (romacs-mail-request
    "send" (romacs-agent-rpc-object "path" spool "from" from)
    (lambda (result err)
      (if err
          (romacs-mail-send--failed
           (list :spool spool :from from :draft draft-text :replied-id replied-id) err)
-       (when (equal (plist-get romacs-mail-send--last-failed :spool) spool)
-         (setq romacs-mail-send--last-failed nil))
        ;; First, as it may keep the only copy.
        (romacs-mail-send--notify-sent spool (gethash "sent_copy_error" result))
        (when (and (stringp replied-id) (not (string-empty-p replied-id)))
@@ -733,15 +743,22 @@ Intended as `message-send-mail-function'; returns immediately without blocking."
 
 ;;;###autoload
 (defun romacs-mail-resend ()
-  "Retry sending the last failed spooled wire message without re-encoding."
+  "Retry sending the last failed spooled wire message without re-encoding.
+Ask first when the server may have it.  Its reopened draft counts as sent."
   (interactive)
   (let* ((failed romacs-mail-send--last-failed)
          (spool (plist-get failed :spool))
          (from (plist-get failed :from))
          (draft (plist-get failed :draft))
-         (replied-id (plist-get failed :replied-id)))
+         (replied-id (plist-get failed :replied-id))
+         (buffer (plist-get failed :buffer)))
     (unless (and (stringp spool) (file-readable-p spool))
       (user-error "No failed spooled message to resend"))
+    (when (and (plist-get failed :unconfirmed)
+               (not (y-or-n-p "The mail may have been sent.  Send it again? ")))
+      (user-error "Not sent again"))
+    (when (buffer-live-p buffer)
+      (with-current-buffer buffer (push 'mail message-sent-message-via)))
     (romacs-mail-send--dispatch-spool spool from draft replied-id)))
 
 (defun romacs-mail-send-extract-from (buf)
