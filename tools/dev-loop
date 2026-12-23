@@ -29,6 +29,23 @@ def select(package, tests=(), library=False):
     return flags
 
 
+def incremental_filter(package, targets, chosen, entries):
+    """The nextest filter for a stage build of PACKAGE's TARGETS (Cargo flags): CHOSEN
+    less the tests among ENTRIES, whose code generation only a non-incremental build
+    judges. An entry FILE::TEST of a folded target is TEST in FILE's own binary."""
+    built = {f"{package}::{target}" for target in targets if not target.startswith("--")}
+    built |= {package} if "--lib" in targets else set()
+    listed = []
+    for binary, name in entries:
+        file, _, test = name.partition("::")
+        alone = (f"{package}::{file}", test)
+        listed += [(binary, name)] + ([alone] if binary.startswith(f"{package}::") and test else [])
+    left = " | ".join(f"(binary_id(={binary}) & test(={name}))" for binary, name in listed if binary in built)
+    if not left:
+        return chosen
+    return f"({chosen}) & not ({left})" if chosen else f"not ({left})"
+
+
 def private_tmpdir(env):
     """A fresh TMPDIR for one run, removed after it: tests share nothing a
     run before left, and it is short, as a socket path under it is capped at
@@ -53,8 +70,9 @@ def main():
     parser.add_argument("--lib", action="store_true", help="include library tests")
     parser.add_argument("-E", "--filter", help="nextest filter expression")
     parser.add_argument("--jobs", type=positive, help="Cargo build jobs")
-    parser.add_argument("--profile", choices=("dev-fast", "gate"), default="dev-fast",
-                        help="use gate for compute-heavy GNU loading/oracle tests")
+    parser.add_argument("--profile", choices=("dev-fast", "stage", "gate"), default="dev-fast",
+                        help="stage: optimized and incremental, for compute-heavy tests, without those of "
+                             "nonincremental_tests.txt; gate: the landing build")
     parser.add_argument("--threads", type=positive, default=1, help="test workers (default: 1)")
     parser.add_argument("--list", action="store_true", help="show selection without building")
     args = parser.parse_args()
@@ -74,8 +92,16 @@ def main():
                    "--cargo-profile", args.profile, "--locked", "--offline", "-p", args.crate,
                    *targets, "--test-threads", str(args.threads), "--no-fail-fast", "--retries", "0",
                    "--no-tests=fail", "--status-level", "fail", "--final-status-level", "fail"]
-        if args.filter:
-            command.extend(["-E", args.filter])
+        chosen = args.filter
+        if args.profile == "stage":
+            from impact import NONINCREMENTAL_TESTS, nonincremental_tests
+            chosen = incremental_filter(args.crate, targets, chosen, nonincremental_tests(ROOT))
+            if chosen != args.filter:
+                print(f"dev-loop: NOT RUN: any selected test of {NONINCREMENTAL_TESTS}; use --profile gate", flush=True)
+        if args.profile == "gate":
+            env["CARGO_INCREMENTAL"] = "0"
+        if chosen:
+            command.extend(["-E", chosen])
         if args.jobs is not None:
             command.extend(["--build-jobs", str(args.jobs)])
         print("dev-loop:", shlex.join(command), flush=True)
