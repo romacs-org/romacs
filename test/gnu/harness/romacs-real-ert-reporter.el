@@ -5,6 +5,10 @@
 (defvar ert-scoreboard--suite-file nil)
 (defvar ert-scoreboard--void-functions nil)
 (defvar ert-scoreboard--observing nil)
+(defvar ert-scoreboard--cpu-start 0)
+(defun ert-scoreboard--cpu ()
+  "The CPU seconds this process has used, without its children's."
+  (float-time (get-internal-run-time)))
 (defun ert-scoreboard--audit-error (_describe condition type _exclude)
   (when (and (eq (car-safe condition) 'void-function)
              (not (memq 'void-function (if (listp type) type (list type)))))
@@ -16,7 +20,8 @@
    (nconc
     (when ert-scoreboard--suite-file
       (list :defined_here (if (equal (ert-test-file-name test) ert-scoreboard--suite-file)
-                              t :false)))
+                              t :false)
+            :cpu (- (ert-scoreboard--cpu) ert-scoreboard--cpu-start)))
     (list :event "result" :test (symbol-name (ert-test-name test))
           :outcome (cond ((ert-test-passed-p result) "passed")
                          ((ert-test-skipped-p result) "skipped")
@@ -42,7 +47,8 @@
                  (setq ert-scoreboard--void-functions nil)
                  (ert-scoreboard--emit
                   (list :event "started" :test
-                        (symbol-name (ert-test-name (nth 1 values))))))
+                        (symbol-name (ert-test-name (nth 1 values)))))
+                 (setq ert-scoreboard--cpu-start (ert-scoreboard--cpu)))
                 ((eq event 'test-ended)
                  (ert-scoreboard--result (nth 1 values) (nth 2 values))))
                (apply listener event values))

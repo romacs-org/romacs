@@ -636,6 +636,18 @@ signal.pause()
         self.assertEqual([row['event'] for row in events], ['selected', 'started', 'result', 'started'])
         self.assertEqual(events[-1]['test'], 'interrupted')
 
+    def test_the_summary_names_a_test_over_a_second_of_cpu(self):
+        self.fixture.write_text(''';;; -*- lexical-binding: t -*-
+(ert-deftest busy () (let ((start (float-time (get-internal-run-time))))
+  (while (< (- (float-time (get-internal-run-time)) start) 1.1))))
+(ert-deftest asleep () (sleep-for 1.1))
+''')
+        result = self.invoke('--file', str(self.fixture))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        slow = [line for line in result.stdout.splitlines() if line.startswith('ERT slow:')]
+        self.assertEqual(len(slow), 1, result.stdout)
+        self.assertRegex(slow[0], r'^ERT slow: 1\.\ds CPU busy \(')
+
     def test_empty_requires_a_complete_zero_report_and_clean_exit(self):
         verdict = runpy.run_path(str(ROOT / 'tools/test-ert'))['verdict']
         selected = 'ERT-SCOREBOARD {"event":"selected","names":[]}\n'

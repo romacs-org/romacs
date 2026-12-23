@@ -49,6 +49,7 @@ NOTHING = dict(selected=0, started=0, completed=0, passed=0, failed=0, skipped=0
 XDG = ('XDG_CONFIG_HOME', 'XDG_CACHE_HOME', 'XDG_DATA_HOME', 'XDG_STATE_HOME')
 REAPER = ROOT / 'tools/lib/reaper.py'
 NOT_STARTED = object()
+SLOW_CPU = 1.0  # Seconds of CPU over which the summary names a test.
 
 
 def directories(root):
@@ -248,8 +249,9 @@ def verdict(output, status):
     except ReportError as error:
         return dict(NOTHING, status='incomplete', reason=str(error))
     counts, execution = report['summary'], report['execution']
+    slow = [(row['cpu'], name) for name, row in report['results'].items() if row.get('cpu', 0) > SLOW_CPU]
     local = any(row.get('defined_here') and row['outcome'] != 'skipped' for row in report['results'].values())
-    return dict(status='pass' if status == 0 else 'fail', reason=None, local=local,
+    return dict(status='pass' if status == 0 else 'fail', reason=None, local=local, slow=slow,
                 selected=execution['selected'], started=execution['started'],
                 completed=execution['terminal'], passed=counts['passed'],
                 failed=counts['failed'], skipped=counts['skipped'])
@@ -451,7 +453,15 @@ def main(interrupted):
     return summarize(results, coverage, started)
 
 
+def name_slow_tests(results):
+    """Name every test whose body used over SLOW_CPU in the file's own process, not in the
+    processes it started, slowest first."""
+    for cpu, name, path in sorted(((*test, r['path']) for r in results for test in r.get('slow', ())), reverse=True):
+        print(f'ERT slow: {cpu:.1f}s CPU {name} ({shown(path)})')
+
+
 def summarize(results, coverage, started):
+    name_slow_tests(results)
     total = {key: sum(r[key] for r in results) for key in ('selected', 'started', 'completed', 'passed', 'failed', 'skipped')}
     classes = {name: sum(r['status'] == name for r in results) for name in ('fail', 'timeout', 'incomplete')}
     print(f"ERT complete: files={len(results)} selected={total['selected']} started={total['started']} "
