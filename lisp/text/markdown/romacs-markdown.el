@@ -283,11 +283,24 @@ text has changed from since it was last coloured."
 
 ;;; Fontifying and structure
 
+(defun romacs-markdown--hide-fence-line (end)
+  "Hide the line break before END too, where all else on its line is hidden."
+  (save-excursion
+    (goto-char (1- end))
+    (forward-line 0)
+    (when (and (looking-at "[ \t]*[`~]\\{3,\\}[ \t]*\n")
+               (eq (get-text-property (progn (skip-chars-forward " \t") (point)) 'invisible) 'romacs-markdown-markup))
+      (put-text-property (1- end) end 'invisible 'romacs-markdown-markup))))
+
 ;; One box a block: its fences and code are one stretch of it.
-(defun romacs-markdown--box (beg end left)
-  "Draw BEG..END, a code block's whole lines, on one box LEFT columns in."
+(defun romacs-markdown--box (beg end left &optional hide)
+  "Draw BEG..END, a code block's whole lines, on one box LEFT columns in.
+With HIDE, its marks being hidden, a fence that says nothing takes no line."
+  (when hide
+    (romacs-markdown--hide-fence-line (save-excursion (goto-char beg) (min end (1+ (pos-eol)))))
+    (when (eq (char-before end) ?\n) (romacs-markdown--hide-fence-line end)))
   (let ((pad (and (zerop left) "  ")))
-    (add-text-properties beg end `(romacs-block (romacs-block :face romacs-markdown-code-surface :radius 8 :left ,left :bleed (0 . 2))
+    (add-text-properties beg end `(romacs-block (romacs-block :face romacs-markdown-code-surface :radius 8 :left ,left :bleed (0 . 4))
                                    line-prefix ,pad wrap-prefix ,pad))))
 
 (defun romacs-markdown--unbox (beg end)
@@ -298,14 +311,15 @@ text has changed from since it was last coloured."
         (remove-text-properties beg next '(romacs-block nil line-prefix nil wrap-prefix nil)))
       (setq beg next))))
 
-(defun romacs-markdown--box-codes (beg end)
-  "Draw each code block of BEG..END, whole top-level blocks, on its box."
+(defun romacs-markdown--box-codes (beg end hide)
+  "Draw each code block of BEG..END, whole top-level blocks, on its box.
+HIDE is `romacs-markdown--box''s."
   (pcase-dolist (`(,kind ,start ,stop . ,_) (romacs-markdown--blocks beg end))
     (when (eq kind 'code)
       (save-excursion
         (goto-char start)
         (romacs-markdown--box (pos-bol) (progn (goto-char stop) (if (bolp) stop (min end (1+ (pos-eol)))))
-                              (save-excursion (goto-char start) (current-column)))))))
+                              (save-excursion (goto-char start) (current-column)) hide)))))
 
 (defun romacs-markdown-fontify-region (beg end &optional from hide)
   "Face BEG..END of the current buffer as one Markdown document, in place.
@@ -325,13 +339,13 @@ from which the region may be read again as a document of its own."
                  (`(,start ,changed . ,codes)
                   (romacs-markdown--fontify beg end romacs-markdown-faces from (and hide t))))
       (romacs-markdown--colour-codes codes)
-      (romacs-markdown--unbox start end)
-      (when codes (romacs-markdown--box-codes start end))
       ;; What hides a character is its face and itself: those before are as
       ;; they were.  A language's colours are no marks.
       (when hide
         (let ((same (if (eq hide t) from hide)))
           (romacs-markdown-hide-markup (if same (max start (min same (or changed same))) start) end)))
+      (romacs-markdown--unbox start end)
+      (when codes (romacs-markdown--box-codes start end hide))
       start)))
 
 (defun romacs-markdown--unended-blanks (end)
@@ -346,18 +360,24 @@ Such a line, its document ending in it, closes an open fence."
   "Face the text from FROM's line to END in an open fence of LANGUAGE.
 BEG is where the fence's code starts.  It lies in no list or quote, is
 faced already before FROM and ends with its document, at END: no line
-from FROM's on has a fence's marks.  The faces come out as
-`romacs-markdown-fontify-region' leaves them, the document not read."
+from FROM's on has a fence's marks.  The faces, the box and what is
+hidden come out as `romacs-markdown-fontify-region' with HIDE leaves
+them, the document not read."
   (with-silent-modifications
     (let ((grown (max beg (save-excursion (goto-char from) (pos-bol))))
           (code-end (max beg (romacs-markdown--unended-blanks end))))
       (put-text-property grown end 'face (alist-get 'code-block romacs-markdown-faces))
-      ;; What came is on the fence's own box.
-      (when (> beg (point-min))
-        (dolist (key '(romacs-block line-prefix wrap-prefix))
-          (put-text-property grown end key (get-text-property (1- beg) key))))
+      ;; A fence with no code yet has no box: its first code brings it.
+      (when (< grown end)
+        (if (not (get-text-property (1- beg) 'romacs-block))
+            (save-excursion
+              (goto-char (1- beg))
+              (romacs-markdown--box (pos-bol) end (current-indentation) t))
+          (dolist (key '(romacs-block line-prefix wrap-prefix))
+            (put-text-property grown end key (get-text-property (1- beg) key)))))
       (when (< code-end end)
         (add-face-text-property code-end end (alist-get 'markup romacs-markdown-faces)))
+      (romacs-markdown-hide-markup grown end)
       (romacs-markdown--colour-codes (list (list language beg code-end (and (< beg grown) grown)))))))
 
 (defun romacs-markdown--hidden-faces ()

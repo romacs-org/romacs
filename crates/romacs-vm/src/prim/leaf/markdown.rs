@@ -266,11 +266,10 @@ impl Leaf<'_> {
         };
         let table = self.markdown_face_table(faces);
         let start = positions.at(write.start)?;
-        let code_block = table[Kind::CodeBlock.index()];
         let mut grown = Vec::with_capacity(codes.len());
         for code in &codes {
             grown.push(match line {
-                Some(line) => self.markdown_grown(code, line, &runs, &positions, code_block, buffer)?,
+                Some(line) => self.markdown_grown(code, line, &runs, &positions, &table, buffer)?,
                 None => None,
             });
         }
@@ -299,7 +298,6 @@ impl Leaf<'_> {
         map: SliceMap,
         buffer: Value,
     ) -> R<Option<i64>> {
-        let code_block = table[Kind::CodeBlock.index()];
         let face_sym = self.intern("face");
         let mut remove_face: Option<PropertyEdit> = None;
         let mut single = *table;
@@ -313,7 +311,7 @@ impl Leaf<'_> {
                 let mut wanted = self.markdown_cached_face(table, &single, &mut multi, kinds);
                 let orig = wanted;
                 let bytes = (map.base_byte + at)..(map.base_byte + next);
-                if let Some(Unlike { span, counted }) = self.markdown_unlike(&mut wanted, bytes, code_block, map, buffer)? {
+                if let Some(Unlike { span, counted }) = self.markdown_unlike(&mut wanted, bytes, table, map, buffer)? {
                     first = first.or(counted);
                     self.markdown_write_face(wanted, span, face_sym, &mut remove_face, buffer)?;
                 }
@@ -349,7 +347,8 @@ impl Leaf<'_> {
     /// What of BYTES in BUFFER has a `face` other than WANTED (nil: none),
     /// if any has. WANTED becomes the last value there that is it, so that
     /// what is put beside it is one run.
-    fn markdown_unlike(&self, wanted: &mut Value, bytes: Range<usize>, code_block: Value, map: SliceMap, buffer: Value) -> R<Option<Unlike>> {
+    fn markdown_unlike(&self, wanted: &mut Value, bytes: Range<usize>, table: &[Value; Kind::ALL.len()], map: SliceMap, buffer: Value) -> R<Option<Unlike>> {
+        let code_block = table[Kind::CodeBlock.index()];
         let body = self.markdown_body(buffer)?;
         let sk = store_key(Key::FACE);
         if !body.store().props().has_prop_key(sk) {
@@ -371,7 +370,7 @@ impl Leaf<'_> {
                 *wanted = had.unwrap_or(Value::NIL);
                 return Ok(());
             }
-            if counted.is_none() && !(*wanted == code_block && had.is_some_and(|had| self.markdown_coloured(had, code_block))) {
+            if counted.is_none() && !(*wanted == code_block && had.is_some_and(|had| self.markdown_coloured(had, table))) {
                 counted = Some(seg.start);
             }
             let from = unlike.map_or(seg.start, |(from, _)| from);
@@ -394,12 +393,17 @@ impl Leaf<'_> {
         true
     }
 
-    /// Whether FACE is colours in front of CODE-BLOCK.
-    fn markdown_coloured(&self, mut face: Value, code_block: Value) -> bool {
+    /// Whether FACE is a code block's of TABLE, its language's colours in
+    /// front or none: not a fence's, its markup in front.
+    fn markdown_coloured(&self, mut face: Value, table: &[Value; Kind::ALL.len()]) -> bool {
+        let markup = table[Kind::Markup.index()];
+        if markup != Value::NIL && self.pair(face).is_some_and(|(head, _)| head == markup) {
+            return false;
+        }
         while let Some((head, rest)) = self.pair(face) {
             face = if rest == Value::NIL { head } else { rest };
         }
-        face == code_block
+        face == table[Kind::CodeBlock.index()]
     }
 
     /// Make the `face` of SPAN VALUE (nil: none).
@@ -438,12 +442,12 @@ impl Leaf<'_> {
     /// no fence opens, one that began at LINE or after, one with any face
     /// but CODE-BLOCK's own (a container's marks), or a part not faced so
     /// yet, with whatever its language's colours put in front.
-    fn markdown_grown(&mut self, code: &markdown::Code, (line, changed): (usize, bool), runs: &RunSet, positions: &Positions, code_block: Value, buffer: Value) -> R<Option<usize>> {
+    fn markdown_grown(&mut self, code: &markdown::Code, (line, changed): (usize, bool), runs: &RunSet, positions: &Positions, table: &[Value; Kind::ALL.len()], buffer: Value) -> R<Option<usize>> {
         let grown = line.min(code.body.end);
         // A closer that began on the line that grew took the end of what was
         // the body: its colours are not those of the body left.
         let shrank = changed && code.body.end == line;
-        if !code.fenced || shrank || grown <= code.body.start || code_block == Value::NIL {
+        if !code.fenced || shrank || grown <= code.body.start || table[Kind::CodeBlock.index()] == Value::NIL {
             return Ok(None);
         }
         let mut covered = code.body.start;
@@ -461,7 +465,7 @@ impl Leaf<'_> {
         let last = positions.at(grown)?.integer_value().unwrap_or(0) - 1;
         for position in [first, last] {
             let value = self.text_property_at(buffer, position, face)?;
-            if !self.markdown_coloured(value, code_block) {
+            if !self.markdown_coloured(value, table) {
                 return Ok(None);
             }
         }
