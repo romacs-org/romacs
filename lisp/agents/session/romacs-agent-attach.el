@@ -178,16 +178,16 @@ answer not handled leaves its session starting)."
 
 (defun romacs-agent--supervisor-attached (session process &optional record)
   "Finish SESSION's replay from PROCESS (with ack RECORD) and let work go."
-  ;; Only Claude's host tracks every automatic request.  A lost cancellation
-  ;; can leave just the pending send.  Mode recovery lines are local work.
+  ;; Only Claude's host tracks every automatic request.  Mode recovery is local.
   (when (and (eq (romacs-agent-harness session) 'claude) record
              (eql (gethash "attention" record) 0) (eql (gethash "asksBytes" record) 0))
     (dolist (id (hash-table-keys (romacs-agent-approvals session)))
       (romacs-agent--apply-record-event session (list :type 'approval-withdrawn :request-id id)))
     (let* ((owed (plist-get (romacs-agent-driver-state session) :owed))
            (local (cl-loop for item in owed when (eq (car item) :line) collect item)))
-      (romacs-agent--apply-driver-state session (list :owed local)))
-    (setf (romacs-agent-startup-pending session) nil))
+      (romacs-agent--apply-driver-state session (list :owed local))))
+  ;; Replay applied the echoes.  Let the new connection retry any step still owed.
+  (setf (romacs-agent-startup-pending session) nil)
   (romacs-agent--answer-gap session record t)
   (let* ((state (romacs-agent-driver-state session))
          (keep (cl-loop for id in (plist-get state :answer-gap)
