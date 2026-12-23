@@ -340,6 +340,17 @@ unread, whether shift was translated away, and the raw keys if others."
       (should (equal (read-key-sequence-vector nil nil t) [3 ?A]))
       (should-not this-command-keys-shift-translated))))
 
+(ert-deftest command-loop-tests-recent-keys-are-the-last-300 ()
+  (command-loop-tests--with-input (number-sequence 1000 1309)
+    (dotimes (_ 310) (read-event))
+    (should (equal (append (recent-keys) nil) (number-sequence 1010 1309)))))
+
+(ert-deftest command-loop-tests-input-method-takes-printing-bytes ()
+  (command-loop-tests--with-input (list 31 32 126 127 128 255 256 65536)
+    (let ((input-method-function (lambda (event) (command-loop-tests--note event) (list event))))
+      (dotimes (_ 8) (read-event nil t))
+      (should (equal (reverse command-loop-tests--log) '(32 126 128 255))))))
+
 (ert-deftest command-loop-tests-translation-keys ()
   (command-loop-tests--with-input (list 'f5)
     (let (seen)
@@ -725,25 +736,26 @@ with the command's name, before `post-command-hook', and the loop goes on."
                       (cons '(21 53) 5) (cons (list (aref (kbd "M-5") 0)) 5)
                       (cons '(21 45) '-) (cons (list (aref (kbd "M--") 0)) '-)
                       (cons '(21 45 21) '(-4))))
-    (command-loop-tests--with-input (append (car case) '(f5 f12))
-      (let ((state (lambda () (list prefix-arg current-prefix-arg last-prefix-arg
-                                    (this-command-keys-vector))))
-            (arg (cdr case)))
-        (local-set-key [f5] #'command-loop-tests--note-keys)
-        (let ((pre-command-hook
-               (list (lambda ()
-                       (when (eq this-command 'command-loop-tests--note-keys)
-                         (command-loop-tests--note (cons 'pre (funcall state)))))))
-              (post-command-hook
-               (list (lambda ()
-                       (when (eq this-command 'command-loop-tests--note-keys)
-                         (command-loop-tests--note (cons 'post (funcall state))))))))
-          (recursive-edit))
-        (should (equal (reverse command-loop-tests--log)
-                       (list (list 'pre arg nil nil [f5])
-                             '([f5] [f5]) (list 'post nil arg arg [f5]))))
-        (should-not prefix-arg)
-        (should-not unread-command-events)))))
+    (ert-info ((format "%S" (car case)))
+      (command-loop-tests--with-input (append (car case) '(f5 f12))
+        (let ((state (lambda () (list prefix-arg current-prefix-arg last-prefix-arg
+                                      (this-command-keys-vector))))
+              (arg (cdr case)))
+          (local-set-key [f5] #'command-loop-tests--note-keys)
+          (let ((pre-command-hook
+                 (list (lambda ()
+                         (when (eq this-command 'command-loop-tests--note-keys)
+                           (command-loop-tests--note (cons 'pre (funcall state)))))))
+                (post-command-hook
+                 (list (lambda ()
+                         (when (eq this-command 'command-loop-tests--note-keys)
+                           (command-loop-tests--note (cons 'post (funcall state))))))))
+            (recursive-edit))
+          (should (equal (reverse command-loop-tests--log)
+                         (list (list 'pre arg nil nil [f5])
+                               '([f5] [f5]) (list 'post nil arg arg [f5]))))
+          (should-not prefix-arg)
+          (should-not unread-command-events))))))
 
 (ert-deftest command-loop-tests-command-rotation ()
   (command-loop-tests--with-input (list 'f5 'f6 'f12)

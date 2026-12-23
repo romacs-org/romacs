@@ -145,11 +145,29 @@ Only a match over the anchor may overlap the one before it."
                                                              (romacs-search-set-place set index))))))))))
 
 (ert-deftest romacs-search-set-grows-past-its-first-chunks ()
-  "Sixteen chunks of 1024 to begin with, on each side of the anchor."
+  "Room for 16 chunks of 1024 to begin with, doubled at 16, 32 and 64.
+A count of the side after the anchor passes 16 bits."
   (with-temp-buffer
-    (insert (make-string 34000 ?m))
-    (should (equal (number-sequence 1 34000)
-                   (romacs-search-tests--starts (romacs-search-tests--set "m" 17001))))))
+    (insert (make-string 100000 ?m))
+    (let ((set (romacs-search-tests--set "m" 33501)))
+      (should (equal '(100000 -33500 66499 1 100000 66499)
+                     (list (romacs-search-set-count set) (romacs-search-set-first set) (romacs-search-set-last set)
+                           (romacs-search-set-place set -33500) (romacs-search-set-place set 66499)
+                           (romacs-search-set-index set 100000))))
+      (should (equal (cl-loop for at from 1 to 100000 collect (cons at (1+ at)))
+                     (romacs-search-tests--list set))))))
+
+(ert-deftest romacs-search-set-narrows-past-its-first-chunk ()
+  "On each side of the anchor, what is read and what is kept."
+  (with-temp-buffer
+    (dotimes (_ 2) (dotimes (_ 2500) (insert "foo\n")) (insert "foo last\n"))
+    (let ((set (romacs-search-tests--set "foo" 10010)) (last '(10001 20010)))
+      (pcase-dolist (`(,terms . ,starts)
+                     `(("last" . ,last)
+                       ("!last" . ,(append (number-sequence 1 9997 4) (number-sequence 10010 20006 4)))))
+        (let ((narrowed (romacs-search-set-narrow set terms)))
+          (romacs-search-set-scan narrowed)
+          (should (equal (cons terms starts) (cons terms (romacs-search-tests--starts narrowed)))))))))
 
 (ert-deftest romacs-search-set-is-found-in-slices-that-input-ends ()
   (with-temp-buffer
@@ -356,11 +374,14 @@ Only a match over the anchor may overlap the one before it."
 The point expected is in a list where the search has ended."
   (pcase-dolist
       (`(,name ,text ,steps ,expected)
-       (let ((three "foo\nfoo\nfoo\n") (good "foo good 1\nfoo good 2\nfoo good 3\nfoo good 4\n"))
+       (let ((three "foo\nfoo\nfoo\n") (many (concat (apply #'concat (make-list 5000 "foo\n")) "foo last\n"))
+             (good "foo good 1\nfoo good 2\nfoo good 3\nfoo good 4\n"))
          `(("a move lands in a slice" ,three ("foo <down> <up>" 4 slices) 12)
            ("RET waits for a move round the end" ,three ("foo <down> <up> RET") (12))
            ("RET waits for a move on" ,three ("foo <down> <down> RET") (8))
            ("RET waits for terms and a move" "foo\nfoo b 1\nfoo b 2\n" ("foo TAB b C-n RET") (16))
+           ("RET waits for terms past the first chunk" ,many ("foo TAB last" 4 "RET") (20004))
+           ("and slices land on them" ,many ("foo TAB last" 4 slices) 20004)
            ("a move outlives a suspension" ,three ("foo <down> <up>" (suspended) slices) 12)
            ("and a write in it" ,three ("foo <down> <up>" (suspended (write nil 0 "foo\n")) slices) 16)
            ("a move in a text that keeps changing" ,three ("foo <down> <down>" 4 (write nil 0 "x\n") slice) 8)
@@ -451,7 +472,13 @@ command after them sets out from there."
         (romacs-search-tests--play '(write nil 0 "more\n") 'slice))
       (should (= 2999 (line-number-at-pos)))
       (romacs-search-tests--play '(write nil 0 "more\n") 'redisplay 'slice)
-      (should-not (romacs-search-session-slice session)))))
+      (should-not (romacs-search-session-slice session))
+      ;; Input ends a slice, and two seconds do.
+      (romacs-search-tests--play "<up>")
+      (should (equal '(1.024 2.0 2.0)
+                     (last (let ((romacs-search--slice 0.004))
+                             (cl-loop repeat 10 collect (romacs-search--slice session t)))
+                           3))))))
 
 (ert-deftest romacs-search-help-and-scrolling-wait-for-nothing ()
   "Any other command lands on the pending match first, a prefix that ends the search too."
@@ -901,9 +928,22 @@ command after them sets out from there."
     (romacs-search-tests--session "foo"
       (pcase-dolist (`(,width . ,contexts) '((80 nil "alpha" "beta") (40 nil nil nil)))
         (should (equal contexts (mapcar #'romacs-search-floater-row-context
-                                        (romacs-search-floater-rows session width))))))))
+                                        (romacs-search-floater-rows session width)))))))
+  ;; Its heading is looked for 20000 characters up; a long line leaves it 12 columns.
+  (pcase-dolist (`(,above ,after ,context ,columns)
+                 '((19000 0 "a-name-of-thirty-columns-in-all" 26) (19000 100 "a-name-of-thirty-columns-in-all" 14)
+                   (21000 0 nil 0)))
+    (romacs-search-tests--with (concat "(defun a-name-of-thirty-columns-in-all ()\n" (make-string above ?\n)
+                                       "  foo" (make-string after ?x) ")\n")
+      (emacs-lisp-mode)
+      (romacs-search-tests--session "foo"
+        (let ((row (car (romacs-search-floater-rows session 80))))
+          (should (equal (list above after context columns)
+                         (list above after (romacs-search-floater-row-context row)
+                               (romacs-search-floater-row-columns row)))))))))
 
 (ert-deftest romacs-search-head-is-as-wide-as-asked ()
+  (should (equal '("999999" "1.0M" "12.5M") (mapcar #'romacs-search-floater--number '(999999 1000000 12500000))))
   (romacs-search-tests--with romacs-search-tests--text
     (romacs-search-tests--session "foo"
       (should (equal (concat "foo" (make-string 23 ?\s) "1/30")
