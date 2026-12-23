@@ -149,9 +149,9 @@ impl CommandLoop<'_> {
             }
             return Ok(None);
         }
-        let (event, delivery, ingress) = native_admission(event);
+        let (event, key, delivery, ingress) = native_admission(event);
         // read_char's timer_stop_idle: Emacs is idle until a key arrives.
-        if live && timers::ends_idle(&event, Some(&self.previous.frame.snapshot)) { vm.timer_stop_idle(); }
+        if live && (key.is_some() || timers::ends_idle(&event, Some(&self.previous.frame.snapshot))) { vm.timer_stop_idle(); }
         let command_start = Instant::now();
         if live && roots::window_event(vm, host, &self.session.engine, &event, root, (&mut self.view.width, &mut self.view.height))? {
             self.view.presentation.changed();
@@ -178,9 +178,9 @@ impl CommandLoop<'_> {
         let prefix = if self.waits.is_empty() { None } else {
             vm.parked_prefixes().find_map(|(id, own)| (own == root).then_some(id))
         };
-        if live && prefix.is_none() && root == vm.selected_root_id() && terminal_key(vm, &event, ingress)? { return Ok(None); }
+        if live && prefix.is_none() && root == vm.selected_root_id() && terminal_key(vm, key.as_ref(), ingress)? { return Ok(None); }
         // The Lisp command loop reads the key itself, from the host keyboard's queue.
-        let (raw, key) = command_input(event, live, &host.borrow().roots.shown(root, &self.previous).frame.snapshot, held);
+        let (raw, key) = command_input(event, key, live, &host.borrow().roots.shown(root, &self.previous).frame.snapshot, held);
         let Some(key) = key else { return Ok(None) };
         if raw.as_ref().is_some_and(native::motion) && vm.variable_non_nil("track-mouse") != Some(true) { return Ok(None); }
         if let Some(raw) = raw { queue(host).push_front(tracked(raw, delivery)); }
@@ -238,13 +238,12 @@ impl CommandLoop<'_> {
     }
 }
 
-/// A key the command loop would only send to the selected terminal can
+/// KEY, which the command loop would only send to the selected terminal, can
 /// bypass the command loop once the keymaps have decided.
-fn terminal_key(vm: &mut Vm, event: &InputEvent, ingress: Option<EventTime>) -> Result<bool, String> {
-    if !matches!(event, InputEvent::Key { pressed: true, .. }) { return Ok(false); }
-    let Some(key) = native::translate(event.clone()) else { return Ok(false) };
+fn terminal_key(vm: &mut Vm, key: Option<&CommandEvent>, ingress: Option<EventTime>) -> Result<bool, String> {
+    let Some(key) = key else { return Ok(false) };
     let fast_start = Instant::now();
-    let fast = vm.terminal_passthrough_key(&key);
+    let fast = vm.terminal_passthrough_key(key);
     if tracing() {
         crate::diagnostic_line(&json!({"diagnostic":"terminal-passthrough","taken":fast == Ok(true),"ns":fast_start.elapsed().as_nanos()}));
     }
