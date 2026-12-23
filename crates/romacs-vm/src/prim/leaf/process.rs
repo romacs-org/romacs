@@ -467,7 +467,7 @@ impl Leaf<'_> {
             p.set(Slot::Status, run);
             self.process_tick(proc);
         }
-        if self.remote_try_signal(proc, signo).is_none() && self.local_child(proc).is_some() {
+        if self.remote_try_signal(proc, super::remote_proc::sent_number(signo)).is_none() && self.local_child(proc).is_some() {
             let gid = i32::try_from(gid).map_err(|_| Fault::Error("Invalid process group".into()))?;
             let _ = crate::host::kill(-gid, signo);
         }
