@@ -220,6 +220,28 @@ buffer has none."
                (concat "romacs-theme-modus-" rest))))
        t t))))
 
+(defun romacs-theme-modus--adapt-faces ()
+  "Leave what Romacs draws itself out of the face table in this buffer."
+  ;; The active window's line is `mode-line' itself, so a buffer's
+  ;; remapping of `mode-line' (`face-remap-add-relative') reaches it.
+  (romacs-theme-modus--replace
+   "`(mode-line-active\n\\(?:.\\|\n\\)*?(t :underline ,border-mode-line-active)))"
+   "`(mode-line-active ((,c :inherit mode-line)))" "mode-line-active" t)
+  ;; romacs-ui-faces.el derives these with the header's: one colour
+  ;; for a severity wherever it shows.
+  (dolist (face '("flymake-error" "flymake-error-echo" "flymake-warning" "flymake-warning-echo"
+                  "flymake-note" "flymake-note-echo"))
+    (romacs-theme-modus--replace (concat "^ *`(" face " .*\n") "" face t))
+  ;; An Org block stands on a rounded surface of its own
+  ;; (`org-presentation-blocks-surface'), not on bands.
+  (romacs-theme-modus--replace "`(org-block ((,c .*" "`(org-block ((,c :inherit modus-themes-fixed-pitch)))"
+                               "org-block" t)
+  (dolist (face '("org-block-begin-line" "org-block-end-line"))
+    (romacs-theme-modus--replace
+     (concat "`(" face " .*")
+     (concat "`(" face " ((,c :inherit modus-themes-fixed-pitch :foreground ,fg-prose-block-delimiter)))")
+     face t)))
+
 (defun romacs-theme-modus--adapt (key text)
   "The form whose source is TEXT, KEY's, adapted to Romacs."
   (let ((name (cadr key)))
@@ -253,26 +275,7 @@ buffer has none."
           (when (member name '("modus-themes-faces" "modus-themes-custom-variables"))
             (dolist (literal romacs-theme-modus--table-literals)
               (romacs-theme-modus--replace-all (car literal) (cdr literal))))
-          (when (equal name "modus-themes-faces")
-            ;; The active window's line is `mode-line' itself, so a buffer's
-            ;; remapping of `mode-line' (`face-remap-add-relative') reaches it.
-            (romacs-theme-modus--replace
-             "`(mode-line-active\n\\(?:.\\|\n\\)*?(t :underline ,border-mode-line-active)))"
-             "`(mode-line-active ((,c :inherit mode-line)))" "mode-line-active" t)
-            ;; romacs-ui-faces.el derives these with the header's: one colour
-            ;; for a severity wherever it shows.
-            (dolist (face '("flymake-error" "flymake-error-echo" "flymake-warning" "flymake-warning-echo"
-                            "flymake-note" "flymake-note-echo"))
-              (romacs-theme-modus--replace (concat "^ *`(" face " .*\n") "" face t))
-            ;; An Org block stands on a rounded surface of its own
-            ;; (`org-presentation-blocks-surface'), not on bands.
-            (romacs-theme-modus--replace "`(org-block ((,c .*" "`(org-block ((,c :inherit modus-themes-fixed-pitch)))"
-                                         "org-block" t)
-            (dolist (face '("org-block-begin-line" "org-block-end-line"))
-              (romacs-theme-modus--replace
-               (concat "`(" face " .*")
-               (concat "`(" face " ((,c :inherit modus-themes-fixed-pitch :foreground ,fg-prose-block-delimiter)))")
-               face t)))
+          (when (equal name "modus-themes-faces") (romacs-theme-modus--adapt-faces))
           (romacs-theme-modus--rename)
           (goto-char (point-min))
           (read (current-buffer)))))))
