@@ -496,7 +496,17 @@ keep counting down TRIES even if the attachment disappears."
 (add-hook 'romacs-agent-caught-up-functions #'romacs-agent--finish-reap -95)
 
 (defvar romacs-agent--unit-stops (make-hash-table :test #'equal)
-  "Each unit's in-flight stop, with its callbacks in reverse order.")
+  "Each unit's stop: its client or retry timer, then callbacks in reverse order.")
+
+(defun romacs-agent--end-unit-stop (unit ok)
+  "End UNIT's stop before reuse or on completion.  Tell its callers OK."
+  (when-let* ((job (gethash unit romacs-agent--unit-stops)))
+    (remhash unit romacs-agent--unit-stops)
+    (let ((owner (car job)))
+      (cond ((timerp owner) (cancel-timer owner))
+            ((and (processp owner) (process-live-p owner)) (delete-process owner))))
+    (dolist (callback (nreverse (cdr job)))
+      (romacs-agent--call-guarded "stopping a unit" callback ok))))
 
 (defun romacs-agent--systemctl-stop (unit then)
   "Start or join UNIT's stop.  Call THEN with success in registration order.
@@ -504,28 +514,22 @@ A killed client says nothing about the manager's job.  Keep the slot
 and retry after a pause unless a new launch has retired it."
   (if-let* ((job (gethash unit romacs-agent--unit-stops)))
       (push then (cdr job))
-    (let ((job (list unit then)))
+    (let ((job (list nil then)))
       (puthash unit job romacs-agent--unit-stops)
       (cl-labels
-          ((finish (ok)
-             (when (eq job (gethash unit romacs-agent--unit-stops))
-               (remhash unit romacs-agent--unit-stops))
-             (let ((callbacks (nreverse (cdr job))))
-               (setcdr job nil)
-               (dolist (callback callbacks)
-                 (romacs-agent--call-guarded "stopping a unit" callback ok))))
+          ((current () (eq job (gethash unit romacs-agent--unit-stops)))
+           (sentinel (process _event)
+             (when (and (current) (not (process-live-p process)))
+               (if (eq (process-status process) 'signal)
+                   (setcar job (run-at-time 5 nil #'start))
+                 (romacs-agent--end-unit-stop unit (zerop (process-exit-status process))))))
            (start ()
-             (if (not (eq job (gethash unit romacs-agent--unit-stops))) (finish t)
+             (when (current)
                (condition-case nil
-                   (make-process
-                    :name "romacs-agent-stop" :noquery t :connection-type 'pipe
-                    :command (list "systemctl" "--user" "stop" unit)
-                    :sentinel (lambda (process _event)
-                                (unless (process-live-p process)
-                                  (if (eq (process-status process) 'signal)
-                                      (run-at-time 5 nil #'start)
-                                    (finish (zerop (process-exit-status process)))))))
-                 ((error quit) (finish nil))))))
+                   (setcar job (make-process :name "romacs-agent-stop" :noquery t :connection-type 'pipe
+                                             :command (list "systemctl" "--user" "stop" unit)
+                                             :sentinel #'sentinel))
+                 ((error quit) (when (current) (romacs-agent--end-unit-stop unit nil)))))))
         (start)))))
 
 (defun romacs-agent--stop-unit (session unit target tries)

@@ -416,10 +416,9 @@ to it."
     ;; the supervisor reads UTF-8.  The harness gets the editor's
     ;; environment but for the editor's own launch variables.
     (if (and (memq tracking '(unit unit-or-setsid))
-             (romacs-agent--launch-unit unit command))
-        (progn
-          (remhash unit romacs-agent--unit-stops)
-          (setf (romacs-agent-unit session) unit))
+             (progn (romacs-agent--end-unit-stop unit t)
+                    (romacs-agent--launch-unit unit command)))
+        (setf (romacs-agent-unit session) unit)
       (when (eq tracking 'unit)
         (error "Session %s is not started: no user unit could be made for its host" (romacs-agent-title session)))
       (let ((coding-system-for-write 'utf-8-unix)
