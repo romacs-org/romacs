@@ -695,6 +695,32 @@ fn claude_unsolicited_turn_followed_by_active_turn_does_not_resurrect_earlier_ta
 }
 
 #[test]
+fn own_turn_opens_on_resumed_claude_init_or_codex_start() {
+    for harness in ["codex", "claude"] {
+        let dir = temp_dir("own-turn");
+        let mut store = RingStore::open(&dir, None, 0, harness.into(), "run".into()).unwrap();
+        let (start, end) = if harness == "claude" {
+            keep_one(&mut store, 1, "note", &json!({"type":"run", "harness":"claude", "resumeTurn":true}));
+            (json!({"type":"system","subtype":"init","session_id":"s"}), json!({"type":"result","subtype":"success"}))
+        } else {
+            keep_one(&mut store, 1, "out", &json!({"id":"thread/resume:1","result":{"thread":{"id":"s"}}}));
+            let event = |method| json!({"method":method,"params":{"threadId":"s","turn":{"id":"own"}}});
+            (event("turn/started"), event("turn/completed"))
+        };
+        keep_one(&mut store, 2, "out", &start);
+        let status = read_status(&dir);
+        assert_eq!(status["state"], "running", "{harness}");
+        assert_eq!(status["turnSeq"], 2);
+        assert_eq!(store.ack_json(1, true, "ring")["turnSeq"], 2);
+        assert_eq!(replay_vec(&mut store, 0).iter().filter(|v| v["out"] == start).count(), 1);
+        keep_one(&mut store, 3, "out", &end);
+        assert_eq!(read_status(&dir)["state"], "idle");
+        assert!(store.ack_json(2, true, "ring")["turnSeq"].is_null());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}
+
+#[test]
 fn claude_resumed_session_keeps_initial_init_in_handshake_and_tracks_later_unsolicited_turn() {
     let dir = temp_dir("claude-resumed-init");
     // Prior run completed 2 turns before this host started.

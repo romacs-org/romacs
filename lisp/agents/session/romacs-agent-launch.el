@@ -353,11 +353,15 @@ launch finds by its harness's driver in the directory the harness gets
 \(`romacs-agent--home-stamp'): a refusal or a turn gone through in this
 run is of that login (`romacs-agent--attempt-stamp').  And whether it was
 resumed for a message (`romacs-agent-resume')."
-  (let ((stamp (romacs-agent--home-stamp (romacs-agent-harness session) (romacs-agent-config-dir session))))
+  (let ((stamp (romacs-agent--home-stamp (romacs-agent-harness session) (romacs-agent-config-dir session)))
+        (message (plist-get (romacs-agent-driver-state session) :for-message)))
     (json-serialize
      (romacs-mcp--object "type" "run" "provider" (romacs-agent-provider session)
                          "harness" (symbol-name (romacs-agent-harness session))
-                         "forMessage" (if (plist-get (romacs-agent-driver-state session) :for-message) t :false)
+                         "forMessage" (if message t :false)
+                         ;; Only this resume makes Claude's first init a turn start.
+                         "resumeTurn" (if (and (not message) (romacs-agent-interrupted session)
+                                               (eq (romacs-agent-harness session) 'claude)) t :false)
                          ;; Its two parts: the file, and its time to the nanosecond.
                          "credentials" (if (romacs-agent--valid-stamp-p stamp) (car stamp) :null)
                          "stamp" (if (romacs-agent--valid-stamp-p stamp) (romacs-agent--time-text (cdr stamp)) :null)))))

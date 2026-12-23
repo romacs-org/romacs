@@ -410,7 +410,7 @@ instance and credentials stamp (`romacs-agent--run-note'), else nothing."
 harness's, the one EVENT names when it does (`romacs-agent-switch-harness').
 Approvals belong to one run, even on a turn the harness started itself.
 A new run can be the first evidence that the earlier supervisor died."
-  (when (romacs-agent--run-cut-p session)
+  (when (or (plist-get event :resume-turn) (romacs-agent--run-cut-p session))
     (setf (romacs-agent-interrupted session) t))
   (romacs-agent--clear-approvals session)
   (when (eq (romacs-agent-state session) 'waiting-approval)

@@ -405,6 +405,25 @@ attach."
               (should (= reads (1+ pass))))
           (delete-process (romacs-agent-connection s)))))))
 
+(ert-deftest romacs-agent-reattach-active-turn-without-its-opening-record ()
+  ;; A cold replay need not include what made the first init resume work.
+  ;; A null or absent turn sequence does not open a turn.
+  (dolist (harness '(claude codex agy))
+    (dolist (summary '("ring" "coldSummary"))
+      (dolist (turn '(5 :null nil))
+        (let* ((s (romacs-agent-test-attach (romacs-agent--make :id "s" :state 'idle :harness harness) t))
+               (host (romacs-agent-connection s))
+               (ack (romacs-mcp--object summary t "state" (if (integerp turn) "running" "idle") "seq" 7 "doneSeq" 4))
+               (romacs-agent--advance-function nil))
+          (when turn (puthash "turnSeq" turn ack))
+          (setf (romacs-agent-caught-up s) nil)
+          (unwind-protect
+              (cl-letf (((symbol-function 'romacs-agent--kept) #'ignore))
+                (romacs-agent--supervisor-attached s host ack)
+                (should (eq (romacs-agent-state s) (if (integerp turn) 'running 'idle)))
+                (should (eq (romacs-agent--goes-p s (romacs-agent-item "later" :kind 'next)) (not (integerp turn)))))
+            (delete-process host)))))))
+
 (ert-deftest romacs-agent-reattach-lost-write-respects-harness-turn ()
   (dolist (harness '(claude codex agy))
     (dolist (outcome '(steer opened ended))

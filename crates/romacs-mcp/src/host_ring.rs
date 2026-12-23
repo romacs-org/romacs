@@ -112,6 +112,15 @@ struct PendingAsk {
     prompt: Option<String>,
 }
 
+// Only a cut turn resumed without a prompt makes the first init both
+// handshake and turn start. Later inits always start work when idle.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ClaudeInit {
+    Startup,
+    Resuming,
+    Seen,
+}
+
 /// Lifecycle state and unanswered requests shared by status and replay.
 /// Both journal and memory-only hosts publish it through the ring.
 pub struct StatusTracker {
@@ -125,7 +134,7 @@ pub struct StatusTracker {
     done_seq: u64,
     turns: u64,
     in_turn: bool,
-    saw_init: bool,
+    init: ClaudeInit,
     active_prompt: Option<String>,
     superseded_prompts: VecDeque<String>,
     plan_offer: Option<u64>,
@@ -152,7 +161,7 @@ impl StatusTracker {
             done_seq: previous["doneSeq"].as_u64().unwrap_or(0),
             turns: previous["turns"].as_u64().unwrap_or(0),
             in_turn: false,
-            saw_init: false,
+            init: ClaudeInit::Startup,
             active_prompt: None,
             superseded_prompts: VecDeque::new(),
             plan_offer: None,
@@ -166,6 +175,9 @@ impl StatusTracker {
 
     fn apply_note(&mut self, note: &Json) -> bool {
         let kind = note.get("type").and_then(Json::as_str);
+        if kind == Some("run") && note["resumeTurn"] == true {
+            self.init = ClaudeInit::Resuming;
+        }
         let clear = matches!(kind, Some("rollback" | "mode"))
             || (kind == Some("plan") && note.get("on").and_then(Json::as_bool) == Some(false));
         clear && self.plan_offer.take().is_some()
@@ -237,7 +249,7 @@ impl StatusTracker {
             dirty = true;
         }
         if !self.in_turn
-            && (method == Some("turn/started") || is_claude_turn_start(&self.harness, kind, payload, self.saw_init))
+            && (method == Some("turn/started") || is_claude_turn_start(&self.harness, kind, payload, self.init != ClaudeInit::Startup))
         {
             self.begin_turn(seq);
             dirty = true;
@@ -255,7 +267,7 @@ impl StatusTracker {
 
     fn apply_out_handshake(&mut self, seq: u64, payload: &Json, handshake: Handshake) -> bool {
         if handshake == Handshake::FirstInit || (handshake == Handshake::Reply && !self.in_turn) {
-            self.saw_init |= handshake == Handshake::FirstInit;
+            if handshake == Handshake::FirstInit { self.init = ClaudeInit::Seen; }
             if let Some(m) = handshake_model(payload) {
                 self.model = Some(m);
             }
@@ -315,7 +327,7 @@ impl StatusTracker {
             self.failed = Some(reason);
         }
         self.in_turn = false;
-        self.saw_init = true;
+        self.init = ClaudeInit::Seen;
         self.state = if self.asks.is_empty() { HostState::Idle } else { HostState::Ask };
     }
 
@@ -625,7 +637,7 @@ impl RingStore {
         let method = payload.get("method").and_then(Json::as_str)
             .filter(|&method| !others || method == "serverRequest/resolved");
         let end = is_turn_end(kind, method, payload, !idle);
-        let handshake = handshake_out(kind, method, payload, idle, self.status.saw_init);
+        let handshake = handshake_out(kind, method, payload, idle, self.status.init == ClaudeInit::Seen);
         let pending = self.status.asks.len();
         let (dirty, resolved_ask) = if self.status.consume_agy_prompt_reply(payload) {
             (pending != self.status.asks.len(), None)

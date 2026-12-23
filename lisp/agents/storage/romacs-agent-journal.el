@@ -591,8 +591,18 @@ REATTACH-EVENT)' for either, or nil.  Only a ring marks PROCESS and has a
   (let ((ring (and (hash-table-p record) (eq (gethash "ring" record) t))))
     (when (or ring (and (hash-table-p record) (eq (gethash "coldSummary" record) t)))
       (when ring (process-put process 'ring-host t))
-      (cons (romacs-agent--apply-status session record)
-            (and ring (list :type 'ring-reattach :host-seq (or (gethash "seq" record) 0)))))))
+      ;; The host can see a turn whose opening is missing from replay.
+      ;; An older host can also miss a resumed turn we saw open ourselves.
+      (when (integerp (gethash "turnSeq" record))
+        (romacs-agent--apply-handshake session '(:turn-open t)))
+      (let ((done (romacs-agent-completed-seq session))
+            (state (romacs-agent--apply-status session record)))
+        (when (and (eq state 'idle) (eq (romacs-agent-harness session) 'claude)
+                   (= done (romacs-agent-completed-seq session))
+                   (eq (plist-get (romacs-agent-driver-state session) :turn-open) t))
+          (setq state 'running))
+        (cons state
+              (and ring (list :type 'ring-reattach :host-seq (or (gethash "seq" record) 0))))))))
 
 (defun romacs-agent--attach-from (session)
   "Initial attach `from' seq for SESSION: 0, its cold summary, on a first

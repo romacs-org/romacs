@@ -164,6 +164,7 @@ STEER is non-nil when the journal already records a turn under way."
                            :credentials (romacs-agent--value (gethash "credentials" note))
                            :provider (romacs-agent--value (gethash "provider" note))))
                    (and (stringp (gethash "harness" note)) (list :harness (intern (gethash "harness" note))))
+                   (and (eq (gethash "resumeTurn" note) t) (list :resume-turn t))
                    (and (eq (gethash "forMessage" note) t) (list :for-message t))))
     ("answer" (romacs-agent--record-answer note))
     ("selection" (list :type 'selection
