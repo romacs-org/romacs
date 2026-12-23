@@ -144,4 +144,33 @@
       (romacs-agent-tools--status-page (romacs-mcp--object "result" "short") (romacs-mcp--object))
       (should (zerop calls)))))
 
+(defun romacs-agent-task-pages-tests--growth (session update)
+  (dolist (suffix '(" second" ""))
+    (funcall update nil)
+    (let ((id (gethash "nextItemId" (romacs-agent-task-read-tests--read session))))
+      (funcall update suffix)
+      (let ((page (romacs-agent-task-read-tests--read session "afterItemId" id)))
+        (should (equal (if (equal suffix "") '("next") '(" second" "next"))
+                       (mapcar (lambda (item) (gethash "text" item)) (gethash "items" page))))))))
+
+(ert-deftest romacs-agent-task-pages-delta-growth ()
+  (let (events)
+    (cl-letf (((symbol-function 'romacs-agent-task-read-events) (lambda (_) (cons events nil))))
+      (romacs-agent-task-pages-tests--growth
+       (romacs-agent--make)
+       (lambda (suffix)
+         (setq events (append '((:type delta :text "First" :seq 1))
+                              (when suffix
+                                (list (list :type 'delta :text suffix :seq 2)
+                                      '(:type message-end :seq 3) '(:type input :text "next" :seq 4))))))))))
+
+(ert-deftest romacs-agent-task-pages-claude-growth ()
+  (romacs-agent-task-read-tests--claude-session session '("c1a0de00-0000-4000-8000-000000000001")
+    (romacs-agent-task-pages-tests--growth
+     session
+     (lambda (suffix)
+       (write-region (concat (romacs-agent-task-read-tests--claude-turn "start" "u1" "tool-1" (concat "First" suffix))
+                             (when suffix (romacs-agent-task-read-tests--claude-call "next" "u2" "tool-2")))
+                     nil log nil 'silent)))))
+
 (provide 'romacs-agent-task-pages-tests)

@@ -441,7 +441,8 @@ clamps a limit past its maximum); DEFAULT when not given."
       id)))
 
 (defun romacs-agent-task-read--find (vec cursor &optional offset)
-  "Find CURSOR in VEC, allowing growth beyond its prefix but no gap to OFFSET."
+  "Return (POSITION . RESUME) for CURSOR in VEC, refusing a gap to OFFSET.
+RESUME is the served prefix length when the answer has more text."
   (let* ((prefix (string-match (rx string-start (group (+ digit)) ":" (= 64 hex-digit) ":") cursor))
          (end (and prefix (string-to-number (match-string 1 cursor))))
          (id (if prefix (substring cursor (match-end 0)) cursor))
@@ -450,7 +451,7 @@ clamps a limit past its maximum); DEFAULT when not given."
     (if (and item (<= (or offset 0) (or end most-positive-fixnum))
              (<= (or end 0) (length (plist-get item :text)))
              (equal cursor (romacs-agent-task-read--cursor item (or end 0))))
-        pos
+        (cons pos (and end (< end (length (plist-get item :text))) end))
       (user-error "History cursor expired or view changed. Items may be missing. Read the latest page again"))))
 
 (defun romacs-agent-task-read--object (item position max offset)
@@ -470,23 +471,27 @@ characters of it, and where the rest begins when it is cut."
      "time" (or (plist-get item :time) :null))))
 
 (defun romacs-agent-task-read--position (vec arguments key fallback low)
-  "Resolve KEY's item cursor in VEC before falling back to its numeric position."
+  "Resolve KEY in ARGUMENTS to (POSITION . RESUME) in VEC."
   (let ((id (gethash (concat key "ItemId") arguments)))
     (if (memq id '(nil :null))
-        (romacs-agent-task-read--int arguments key fallback low most-positive-fixnum)
+        (list (romacs-agent-task-read--int arguments key fallback low (length vec)))
       (romacs-agent-task-read--find vec id))))
 
 (defun romacs-agent-task-read--window (vec arguments)
-  "The positions, (START . END), of VEC items a page given ARGUMENTS
-shows: itemId's alone; from after on, reading forward; else the latest
-before before (default all), newest first."
-  (let* ((count (length vec))
-         (limit (romacs-agent-task-read--int arguments "limit" 20 1 100))
-         (after (romacs-agent-task-read--position vec arguments "after" nil -1))
-         (before (romacs-agent-task-read--position vec arguments "before" count 0)))
-    (if after
-        (let ((start (min count (1+ after)))) (cons start (min count (+ start limit))))
-      (let ((end (min count before))) (cons (max 0 (- end limit)) end)))))
+  "Return (START END OFFSET FORWARD) in VEC for ARGUMENTS.
+Only the first item can resume at a text offset."
+  (if-let* ((item (gethash "itemId" arguments)))
+      (let* ((offset (romacs-agent-task-read--int arguments "textOffset" 0 0 most-positive-fixnum))
+             (pos (car (romacs-agent-task-read--find vec item offset))))
+        (list pos (1+ pos) offset t))
+    (pcase-let* ((count (length vec))
+                 (limit (romacs-agent-task-read--int arguments "limit" 20 1 100))
+                 (`(,after . ,resume) (romacs-agent-task-read--position vec arguments "after" nil -1))
+                 (end (car (romacs-agent-task-read--position vec arguments "before" count 0))))
+      (if after
+          (let ((start (if resume after (min count (1+ after)))))
+            (list start (min count (+ start limit)) resume t))
+        (list (max 0 (- end limit)) end nil nil)))))
 
 (defconst romacs-agent-task-read--cut-note
   "Some items are cut off (textTruncated): read the rest with that itemId and textOffset=nextTextOffset, or raise \
@@ -497,19 +502,15 @@ maxCharsPerItem."
   "A page of ITEMS (`romacs-agent-task-read-items'), the history's latest
 read (earlier left out when CUT), as ARGUMENTS ask (romacs_task_read's):
 the items, chronological, how many there are, and where to read on."
-  (let* ((vec (vconcat items))
-         (max (romacs-agent-task-read--int arguments "maxCharsPerItem" 4000 100 20000))
-         (item-id (gethash "itemId" arguments))
-         (offset (and item-id (romacs-agent-task-read--int arguments "textOffset" 0 0 most-positive-fixnum)))
-         (found (and item-id (romacs-agent-task-read--find vec item-id offset)))
-         (window (if found (cons found (1+ found)) (romacs-agent-task-read--window vec arguments)))
-         (forward (or (integerp (gethash "after" arguments)) (stringp (gethash "afterItemId" arguments))))
-         (size (- (cdr window) (car window))))
+  (pcase-let* ((vec (vconcat items))
+               (max (romacs-agent-task-read--int arguments "maxCharsPerItem" 4000 100 20000))
+               (`(,first ,end ,offset ,forward) (romacs-agent-task-read--window vec arguments))
+               (size (- end first)))
     (romacs-agent-page-fit
      (* size max)
      (lambda (budget)
        (let* ((n (if (zerop size) 0 (max 1 (/ budget max))))
-              (start (if forward (car window) (- (cdr window) n)))
+              (start (if forward first (- end n)))
               (range (cons start (+ start n)))
               (page (romacs-agent-task-read--slice vec range (min budget max) offset cut)))
          (when task (puthash "task" task page))
@@ -518,7 +519,8 @@ the items, chronological, how many there are, and where to read on."
 (defun romacs-agent-task-read--slice (vec window max offset cut)
   (let* ((count (length vec))
          (page (cl-loop for position from (car window) below (cdr window)
-                        collect (romacs-agent-task-read--object (aref vec position) position max offset))))
+                        collect (romacs-agent-task-read--object (aref vec position) position max
+                                                               (and (= position (car window)) offset)))))
     (romacs-mcp--object
      "items" (vconcat page) "totalItems" count "historyCut" (if cut t :false)
      "hasMore" (if (< (cdr window) count) t :false)
