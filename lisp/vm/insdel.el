@@ -146,12 +146,14 @@ moved it, as GNU's preserve_ptr, and the overlays' hooks found, as
     (if inhibit-modification-hooks
         (list preserve)
       (when modification-hooks
-        (setq preserve
-              (car (romacs--relocated
-                    (list preserve)
-                    (lambda ()
-                      (dolist (hooks modification-hooks)
-                        (dolist (fn hooks) (funcall fn beg end))))))))
+        (let ((moved (car (romacs--relocated
+                           (list preserve)
+                           (lambda ()
+                             (dolist (hooks modification-hooks)
+                               (dolist (fn hooks) (funcall fn beg end))))))))
+          ;; The hooks below would be those of whichever buffer is current.
+          (if (and preserve (not moved)) (error "Marker does not point anywhere"))
+          (setq preserve moved)))
       (romacs--change-lock)
       (when (and mark-active (boundp 'saved-region-selection)
                  (not saved-region-selection) region-extract-function
