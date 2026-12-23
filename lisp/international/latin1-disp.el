@@ -56,7 +56,7 @@
 (defconst latin1-display-sets '(latin-2 latin-3 latin-4 latin-5 latin-8
 		                latin-9 arabic cyrillic greek hebrew)
   "The ISO8859 character sets with defined Latin-1 display sequences.
-These are the nicknames for the sets and correspond to Emacs language
+These are the nicknames for the sets and correspond to language
 environments.")
 
 (defgroup latin1-display ()

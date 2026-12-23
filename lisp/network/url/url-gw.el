@@ -97,12 +97,11 @@ This list will be executed as a command after logging in via telnet."
 
 (defcustom url-gateway-broken-resolution nil
   "Whether to use nslookup to resolve hostnames.
-This should be used when your version of Emacs cannot correctly
+This should be used when Romacs cannot correctly
 use DNS, but your machine can.
 
-This used to happen on SunOS 4.x and Ultrix when Emacs was linked
-statically, and also was not linked with the resolver libraries.
-Those systems are no longer supported by Emacs."
+This used to happen on SunOS 4.x and Ultrix when the program was
+linked statically and without the resolver libraries."
   :type 'boolean
   :group 'url-gateway)
 (make-obsolete-variable 'url-gateway-broken-resolution nil "30.1")

@@ -46,14 +46,13 @@
 (defgroup image-dired-external nil
   "External process support for Image-Dired."
   :prefix "image-dired-"
-  :link '(info-link "(emacs) Image-Dired")
   :group 'image-dired)
 
 (defcustom image-dired-cmd-create-thumbnail-program
   (if (executable-find "gm") "gm" "convert")
   "File name of the executable used to create thumbnails.
 Used together with `image-dired-cmd-create-thumbnail-options'.
-On MS-Windows, if such an executable is not available, Emacs
+On MS-Windows, if such an executable is not available, Romacs
 will use `w32image-create-thumbnail' to create thumbnails."
   :type 'file
   :version "29.1")
@@ -275,7 +274,7 @@ and remove the cached thumbnail files between each trial run.
 This is unused on MS-Windows when `w32image-create-thumbnail' is
 used instead of ImageMagick or GraphicsMagick commands.
 In addition, even if those commands are available, the actual number
-of concurrent jobs will be limited by 30 from above, since Emacs
+of concurrent jobs will be limited by 30 from above, since Romacs
 on MS-Windows cannot have too many concurrent sub-processes.")
 
 (defun image-dired-pngnq-thumb (spec)
@@ -458,7 +457,7 @@ on MS-Windows cannot have too many concurrent sub-processes.")
 (defun image-dired-create-thumb-2 (original-file thumbnail-file)
   "For ORIGINAL-FILE, create thumbnail image named THUMBNAIL-FILE.
 This is like `image-dired-create-thumb-1', but used when the thumbnail
-file is created by Emacs itself."
+file is created by Romacs itself."
   (let ((size (image-dired--thumb-size))
         (thumbnail-dir (file-name-directory thumbnail-file)))
     (when (not (file-exists-p thumbnail-dir))
