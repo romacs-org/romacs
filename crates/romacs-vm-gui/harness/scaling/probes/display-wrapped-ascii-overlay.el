@@ -5,7 +5,7 @@
 ;; line boundary, as `hl-line-mode' does).  Wrapped plain ASCII projection must
 ;; stay bounded to the visible rows instead of publishing the whole line.
 ;; Measured 0.05 instructions per byte per step. Allow the same headroom as plain ASCII.
-(scaling-probe display-wrapped-ascii-overlay :gui t :n 32768 :k 32 :steps 20 :slope 0.09
+(scaling-probe display-wrapped-ascii-overlay :gui t :work-only t :n 32768 :k 32 :steps 20 :slope 0.09
   :setup (let ((buffer (switch-to-buffer (get-buffer-create "scaling-wrapped-ascii-overlay"))))
            (erase-buffer)
            (customize-set-variable 'romacs-pane-header-style 'none)

@@ -166,3 +166,50 @@ fn a_gui_probe_without_setup_ready_waits_for_setup_redisplay() {
     assert!(output.status.success(), "{stdout}{stderr}");
     assert!(stdout.contains("CODE=0 MARKS=2 READS=4 RAN=3"), "stdout={stdout}\nstderr={stderr}");
 }
+
+/// The instructions a `:work-only` probe reports when its step, the timer
+/// the step sets off and the runner's wait each run the given number of loops.
+fn work_only_count(step: u32, timer: u32, wait: u32) -> u64 {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("scaling-work-only-{}-{step}-{timer}-{wait}", std::process::id()));
+    std::fs::create_dir_all(dir.join("probes")).unwrap();
+    std::fs::write(dir.join("probes/work.el"), format!(
+        "(defun scaling--burn (loops) (let ((x 0)) (dotimes (_ loops) (setq x (1+ x)))))\n\
+         (scaling-probe work :gui t :work-only t :n 1 :steps 2 :setup nil\n\
+           :body (progn (scaling--burn {step}) (run-with-timer 0 nil #'scaling--burn {timer}))\n\
+           :ready (progn (scaling--burn {wait}) t))\n")).unwrap();
+    let out = dir.join("out.json");
+    let form = format!(
+        "(let ((scaling--probe-directory {:?}) (later (symbol-function 'run-with-timer)) (queue nil) (done nil))\n\
+           (cl-letf (((symbol-function 'romacs--redisplay-since-mark) (lambda (&optional mark) (not mark)))\n\
+                     ((symbol-function 'run-with-timer)\n\
+                      (lambda (_secs _rep fn &rest args)\n\
+                        (setq queue (append queue (list (apply later 1000 nil fn args))))))\n\
+                     ((symbol-function 'kill-emacs) (lambda (&rest _) (setq done t))))\n\
+             (timer-event-handler (scaling-gui-start 'work 1 {out:?}))\n\
+             (while (and queue (not done)) (timer-event-handler (pop queue)))))",
+        dir.join("probes"));
+    let output = Command::new(env!("CARGO_BIN_EXE_romacs-vm-gui"))
+        .arg("-Q").arg("--batch")
+        .arg("-l").arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("harness/scaling/probes.el"))
+        .args(["--eval", &form])
+        .env_remove("WAYLAND_DISPLAY")
+        .env_remove("DISPLAY")
+        .output()
+        .unwrap();
+    let written = std::fs::read_to_string(&out).unwrap_or_default();
+    let _ = std::fs::remove_dir_all(&dir);
+    written.split("\"instructions\":").nth(1).and_then(|rest| rest.trim_end_matches('}').parse().ok())
+        .unwrap_or_else(|| panic!("{written}\n{}", String::from_utf8_lossy(&output.stderr)))
+}
+
+/// A `:work-only` probe counts its steps and the timers they set off, and
+/// not what the runner does while it waits for a paint.
+#[test]
+fn a_work_only_probe_counts_steps_and_their_timers_but_no_waiting() {
+    const LOOPS: u32 = 200_000;
+    let least = u64::from(LOOPS);
+    let quiet = work_only_count(0, 0, 0);
+    assert!(work_only_count(0, 0, LOOPS) < quiet + least, "the wait was counted");
+    assert!(work_only_count(LOOPS, 0, 0) > quiet + 2 * least, "a step was missed");
+    assert!(work_only_count(0, LOOPS, 0) > quiet + 2 * least, "a step's timer was missed");
+}
