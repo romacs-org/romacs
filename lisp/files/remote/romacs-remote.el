@@ -29,7 +29,6 @@
 (declare-function romacs--remote-mkdir "remote.rs" (filename &optional parents mode))
 (declare-function romacs--remote-delete "remote.rs" (filename &optional recursive is-dir))
 (declare-function romacs--remote-symlink "remote.rs" (target linkname &optional replace))
-(declare-function romacs--remote-hard-link "remote.rs" (target linkname &optional replace))
 (declare-function romacs--remote-set-modes "remote.rs" (filename mode))
 (declare-function romacs--remote-set-times "remote.rs" (filename asec ansec msec mnsec))
 (declare-function romacs--remote-statvfs "remote.rs" (filename))
@@ -229,15 +228,6 @@ The local name is FILE's tail and keeps its text properties."
           (t (time-less-p (file-attribute-modification-time a2)
                           (file-attribute-modification-time a1))))))
 
-(defun romacs-remote--file-equal-p (file1 file2)
-  "Handle `file-equal-p' for FILE1 and FILE2."
-  (and (romacs-remote--same-host-p (expand-file-name file1) (expand-file-name file2))
-       (let ((a1 (file-attributes file1))
-             (a2 (file-attributes file2)))
-         (and a1 a2
-              (equal (file-attribute-inode-number a1) (file-attribute-inode-number a2))
-              (equal (file-attribute-device-number a1) (file-attribute-device-number a2))))))
-
 (defun romacs-remote--file-in-directory-p (file dir)
   "Handle `file-in-directory-p' for FILE and DIR."
   (let ((f (file-truename (expand-file-name file)))
@@ -375,7 +365,7 @@ the answers to them all come with the list.")
 (defconst romacs-remote--handler-alist
   `((abbreviate-file-name . romacs-remote--abbreviate-file-name)
     (access-file . romacs-remote--access-file)
-    (add-name-to-file . ,(lambda (file newname &optional ok) (romacs--remote-hard-link (romacs-remote--localname (expand-file-name file)) (expand-file-name newname) ok)))
+    (add-name-to-file . romacs-remote--add-name-to-file)
     (copy-directory . romacs-remote--copy-directory)
     (copy-file . romacs-remote--copy-file)
     (delete-directory . ,(lambda (dir &optional rec _trash) (romacs--remote-delete (expand-file-name dir) rec t)))
