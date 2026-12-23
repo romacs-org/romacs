@@ -572,12 +572,15 @@ end before TEXT."
   "How many columns a subagent's line DEPTH deep is indented by."
   (if (zerop depth) 0 (+ (* 2 (1- depth)) (string-width (romacs-agent-glyph 'subagent)) 1)))
 
+(defun romacs-agent-log--bar (depth)
+  "What opens a line of a subagent DEPTH deep."
+  (propertize (concat (make-string (* 2 (1- depth)) ?\s) (romacs-agent-glyph 'subagent) " ") 'face 'romacs-agent-log-rule))
+
 (defun romacs-agent-log--indent (text depth &optional decor)
   "TEXT with every line indented for a subagent DEPTH deep, its bars
 `romacs-agent-decor' when DECOR: left out of what is copied or read."
   (if (zerop depth) text
-    (let ((bar (apply #'propertize (concat (make-string (* 2 (1- depth)) ?\s) (romacs-agent-glyph 'subagent) " ")
-                      'face 'romacs-agent-log-rule (and decor '(romacs-agent-decor t)))))
+    (let ((bar (apply #'propertize (romacs-agent-log--bar depth) (and decor '(romacs-agent-decor t)))))
       ;; The bar opens what its line does.
       (replace-regexp-in-string "^\\(.\\)"
                                 (lambda (match)

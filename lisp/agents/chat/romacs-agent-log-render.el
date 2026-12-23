@@ -125,7 +125,8 @@ call's input, or nil for a plan, shown above it."
                                        'romacs-agent-log-plan (plist-get event :plan)
                                        'keymap romacs-agent-log-ask-map))
     (push (romacs-agent-log-ask--make :id id :start start :end (copy-marker romacs-agent-log--end))
-          romacs-agent-log--asks)))
+          romacs-agent-log--asks)
+    (romacs-agent-log--put "\n")))
 
 (defun romacs-agent-log-refresh-approval-keys ()
   "Refresh only the key rows of pending approvals in this chat."
@@ -157,7 +158,7 @@ call's input, or nil for a plan, shown above it."
       (romacs-agent-log--writing
         ;; Its keys answer nothing any more: their row goes.
         (when-let* ((keys (text-property-any start end 'romacs-agent-log-keys t)))
-          (delete-region keys (or (next-single-property-change keys 'romacs-agent-log-keys nil end) end)))
+          (delete-region keys (min end (save-excursion (goto-char keys) (line-beginning-position 2)))))
         (add-face-text-property start end 'romacs-agent-log-note)
         ;; The box goes quiet with its words.
         (put-text-property start end 'romacs-block (romacs-ui-card-look 'muted))

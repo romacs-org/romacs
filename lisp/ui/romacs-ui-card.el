@@ -25,9 +25,9 @@
 (defconst romacs-ui-card--pad "  "
   "What a card's lines stand in from its box's left edge.")
 
-(defconst romacs-ui-card--bleed '(0 . 6)
-  "How far, in pixels, a card's box grows past its rows: (SIDES . ENDS).
-Half a blank line, so two cards one blank line apart do not touch.")
+(defconst romacs-ui-card--bleed 6
+  "How far, in pixels, a card's box grows past its first and last rows:
+half a blank line, so two cards one blank line apart do not touch.")
 
 (defun romacs-ui-on-block (text block)
   "TEXT on BLOCK, the very `romacs-block' value of the box it joins.
@@ -87,10 +87,10 @@ and META at the right."
   "The `romacs-block' of a card in LOOK: ID, OUTLINE and COLUMN as
 `romacs-ui-card's.  A view gives it to a card's text to change its look."
   (let ((ink (romacs-ui-card--ink look)))
-    `(romacs-block ,@(and id (list :id id)) ,@(and column (list :left column))
+    `(romacs-block ,@(and id (list :id id)) ,@(and column (list :left column :inset-right '(10)))
                    :face ,(romacs-ui-surface-face (if outline 'muted look)) :edge t
                    ,@(and ink (not outline) (not (eq look 'muted)) (list :rail ink))
-                   :radius 8 :bleed ,romacs-ui-card--bleed)))
+                   :radius 8 :bleed ,(cons (if column 10 0) romacs-ui-card--bleed))))
 
 (cl-defun romacs-ui-card (body &key head footer look id outline column)
   "BODY on a card: a rounded surface tinted toward LOOK, a tone of
@@ -111,12 +111,13 @@ caller leaves a blank line above and below."
 (cl-defun romacs-ui-bubble (text &key look id column)
   "TEXT on a rounded box as wide as its longest line, tinted toward LOOK as a
 card is.  With COLUMN, where its caller starts its lines, the box stands
-round them there.  ID is as `romacs-ui-card's.  Ends in a newline."
+round them there, no taller than its rows.  ID is as `romacs-ui-card's.
+Ends in a newline."
   (let ((text (concat (string-trim-right text "\n") "\n")))
     (apply #'romacs-ui-block (if column text (romacs-ui-card--padded text))
            `(,@(and id (list :id id)) :face ,(romacs-ui-surface-face look) :edge t :radius 10 :extent fit
              ;; Its left edge on the text's, as a card's is.
-             :left ,(or column '(14)) :bleed (14 . ,(if column 4 6))))))
+             :left ,(or column '(14)) :bleed (14 . ,(if column 0 6))))))
 
 (provide 'romacs-ui-card)
 ;;; romacs-ui-card.el ends here

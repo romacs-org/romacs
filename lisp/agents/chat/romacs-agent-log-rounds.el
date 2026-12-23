@@ -168,20 +168,24 @@ DEPTH is the subagent nesting depth (default 0) for live refreshes."
                 (romacs-agent-log-rounds--replace-quote at end fresh)
                 (setq at (+ at (length fresh)))))))))))
 
+(defun romacs-agent-log-rounds--card (body head look depth)
+  "BODY under HEAD on a card in LOOK, for a subagent's lines when DEPTH deep."
+  (let ((card (romacs-ui-card body :head head :look look :column (and depth (romacs-agent-log--indent-width depth)))))
+    (if depth (propertize card 'wrap-prefix (romacs-agent-log--bar depth)) card)))
+
 (defun romacs-agent-log-rounds-incoming (event incoming)
   "Draw INCOMING, from EVENT, a message from elsewhere: a round of its own,
 not the user's; its first lines dim, RET shows all.  Under a subagent's
 call it is that call's, in its lines; else it opens a round, the one
 before it ended."
   (pcase-let* ((`(,parent . ,depth) (romacs-agent-log--where event))
-               (indent (romacs-agent-log--indent-width depth))
                (look (romacs-agent-log-rounds--look incoming))
                ;; One blank line before it: an arrival before ends in its own.
                (text (concat (if (and (not parent) (> romacs-agent-log--end (1+ (point-min))) (romacs-agent-log--blank-p)) "" "\n")
-                             (romacs-ui-card
+                             (romacs-agent-log-rounds--card
                               (romacs-agent-log-rounds--quote incoming romacs-agent-log-message-width depth)
-                              :head (romacs-agent-log-rounds--head incoming look (plist-get event :at))
-                              :look look :column (and parent indent))
+                              (romacs-agent-log-rounds--head incoming look (plist-get event :at))
+                              look (and parent depth))
                              (if parent "" "\n"))))
     (unless parent
       (romacs-agent-log-rounds-end))
