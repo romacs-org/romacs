@@ -57,7 +57,7 @@ Saved buffers go with it; `custom-file' starts nil."
       (should-not (file-exists-p (expand-file-name ".emacs" dir))))))
 
 (ert-deftest romacs-saved-settings-an-invalid-command-is-refused-without-a-file ()
-  (romacs-saved-settings-test--with (dir init default)
+  (romacs-saved-settings-test--with (dir init _default)
     (let ((user-init-file nil))
       (should-error (disable-command 'romacs-saved-settings-no-such))
       (should-not (get 'romacs-saved-settings-no-such 'disabled)))))

@@ -7,6 +7,11 @@
 (require 'romacs-icons)
 (require 'romacs-pane-header)
 
+;; A segment's variable is made when the segment is configured.
+(defvar romacs-pane-header--seg-search)
+(defvar romacs-pane-header--seg-probe)
+(defvar romacs-pane-header--seg-gprobe)
+
 (defmacro romacs-pane-header-test--with-mode (&rest body)
   "Run BODY with `romacs-pane-header-mode' on, then turn it off."
   (declare (indent 0))
