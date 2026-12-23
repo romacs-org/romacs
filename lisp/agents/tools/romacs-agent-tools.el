@@ -27,6 +27,7 @@
 (require 'romacs-agent-wake)
 (require 'romacs-agent-reap)
 (require 'romacs-agent-delegate)
+(require 'romacs-agent-objective)
 (require 'romacs-agent-diagnose)
 (require 'warm-restart-paths)
 
@@ -599,7 +600,8 @@ Answers the reply's messageId and the sender's short record, as romacs_task_send
 other delegated, your own among them), most recently active first: \
 each task's record with the first 300 characters of its result and resultChars, its whole length, its stateKey, \
 activeTool, watchUnit, lastActivityAt, workerCount and activeWorkers. status keeps those whose status or stateKey is \
-one given (active: running, waiting or watching); titleContains those whose title has it, in any case. They are kept \
+one given (active: running, waiting or watching); titleContains those whose title or objective (what the session \
+says it works on now, null when it said nothing or is not loaded since a restart) has it, in any case. They are kept \
 on disk, so a restarted Romacs or a lead that lost its context finds them again. A page at a time: limit rows \
 (default 50, at most 200) from offset; total counts them all and nextOffset reads on. Read one whole with \
 romacs_task_status, its history with romacs_task_read; talk to one with romacs_task_send."

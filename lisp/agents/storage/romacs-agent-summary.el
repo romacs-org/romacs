@@ -266,6 +266,7 @@ its user: as data, its reply shared, not copied
           (romacs-agent-summary-turns summary) (romacs-agent-turns session)
           (romacs-agent-summary-turns-uncounted summary) (and (gethash session romacs-agent--turns-partial) t)
           (romacs-agent-summary-cancelled summary) (romacs-agent-cancelled session)
+          (romacs-agent-summary-objective summary) (romacs-agent-summary--plain (plist-get options :objective))
           (romacs-agent-summary-role summary) (romacs-agent-summary--plain (plist-get options :role))
           (romacs-agent-summary-worktree summary) (romacs-agent-summary--plain (plist-get options :worktree))
           (romacs-agent-summary-branch summary) (romacs-agent-summary--plain (plist-get options :branch))
