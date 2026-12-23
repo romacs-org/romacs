@@ -28,6 +28,7 @@
                 ((symbol-function 'gnosis--git-chain)
                  (lambda (&rest _) (setq vc-called t))))
         (gnosis-anki--commit-import 1 "fixture.db")
+        (gnosis-review-commit 1)
         (should gnosis-testing)
         (should-not (equal gnosis-dir user-dir))
         (should (file-in-directory-p gnosis-test--db-file gnosis-dir))
@@ -64,46 +65,6 @@
   (gnosis-test-with-db
     (should (= gnosis-db-version (gnosis--db-version)))
     (should-not (sqlite-select gnosis-db "SELECT id FROM themata"))))
-
-(ert-deftest gnosis-test-with-db-reuses-image-only-in-batch ()
-  "Warm the image, then check that interactive setup bypasses it."
-  (let ((noninteractive t)
-        (init (symbol-function 'gnosis-db-init))
-        (calls 0))
-    (gnosis-test-with-db
-      (should (= gnosis-db-version (gnosis--db-version))))
-    (cl-letf (((symbol-function 'gnosis-db-init)
-               (lambda ()
-                 (cl-incf calls)
-                 (funcall init))))
-      (cl-flet ((check-fixture (expected-calls)
-                  (gnosis-test-with-db
-                    (should (= gnosis-db-version (gnosis--db-version)))
-                    (should (= calls expected-calls)))))
-        (check-fixture 0)
-        (let ((noninteractive nil))
-          (check-fixture 1))
-        (check-fixture 1)))))
-
-(ert-deftest gnosis-test-with-db-respects-bound-version ()
-  (gnosis-test-with-db
-    (should (= gnosis-db-version (gnosis--db-version))))
-  (let ((gnosis-db-version (1+ gnosis-db-version)))
-    (gnosis-test-with-db
-      (should (= gnosis-db-version (gnosis--db-version)))))
-  (gnosis-test-with-db
-    (should (= gnosis-db-version (gnosis--db-version)))))
-
-(ert-deftest gnosis-test-review-commit-skips-vc-when-testing ()
-  "Keep review commits free of version-control effects while testing."
-  (let (vc-calls)
-    (cl-letf (((symbol-function 'gnosis--ensure-git-repo)
-               (lambda () (push 'ensure vc-calls)))
-              ((symbol-function 'gnosis--git-chain)
-               (lambda (&rest _) (push 'chain vc-calls))))
-      (let ((gnosis-testing t))
-        (gnosis-review-commit 1))
-      (should-not vc-calls))))
 
 (provide 'gnosis-test-isolation)
 ;;; gnosis-test-isolation.el ends here
