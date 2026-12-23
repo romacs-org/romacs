@@ -188,5 +188,23 @@ not shown."
             (should (equal (romacs-animate-tests--woken) romacs-animate-tests--none)))
         (kill-buffer hidden)))))
 
+(ert-deftest romacs-animate-an-option-set-by-no-command-stills-the-display ()
+  "What the display draws stands still once `romacs-animation' says so,
+whoever set it: no command need follow."
+  (let ((moves (symbol-function 'romacs-animate-motion-p)) (value (default-value 'romacs-animation)))
+    (romacs-animate-tests--with buffer
+      (cl-letf (((symbol-function 'romacs-animate-motion-p) moves)
+                ((symbol-function 'romacs-animate--display-p) (lambda () t)))
+        (unwind-protect
+            (cl-flet ((moving () (sleep-for 0.01) (mapcar (lambda (entry) (nth 7 entry)) romacs-animate--elements)))
+              (set-default 'romacs-animation t)
+              (romacs-animate-start 'romacs-animate-tests buffer 25 #'ignore
+                                    (lambda (_) (list :start 1 :cols 1 :rows 1 :kind 'x)))
+              (set-window-buffer (selected-window) buffer)
+              (should (equal (moving) '(t)))
+              (set-default 'romacs-animation 'reduced)
+              (should (equal (moving) '(still))))
+          (set-default 'romacs-animation value))))))
+
 (provide 'romacs-animate-tests)
 ;;; romacs-animate-tests.el ends here

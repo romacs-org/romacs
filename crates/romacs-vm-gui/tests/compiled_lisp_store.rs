@@ -151,3 +151,68 @@ fn a_load_path_library_compiles_through_tilde_relative_and_nil_entries() {
     }
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// Loads the user twice: as it is, after an edit of each file its compile
+/// used, and after the link to their directory leads to another one. What it
+/// is each time, and whether that load took an artifact: the first makes it,
+/// and the second finds that what it was made from holds.
+const RELOAD: &str = r#"(let* ((taken (lambda () (plist-get (romacs-compiled-lisp-stats) :taken)))
+       (dir (file-name-directory (locate-library "t-value")))
+       (write (lambda (name text) (write-region text nil (expand-file-name name dir) nil 'quiet))))
+  (dolist (change (list #'ignore
+                        (lambda () (funcall write "t-value.el" ";;; -*- lexical-binding: t -*-\n(defun t-value () 'edited)\n(provide 't-value)\n"))
+                        (lambda () (funcall write "t-data" "edited"))
+                        (lambda () (make-symbolic-link "b" (directory-file-name dir) t))))
+    (funcall change)
+    (load "t-value" nil t)
+    (dotimes (_ 2)
+      (let ((before (funcall taken)))
+        (load "t-user" nil t)
+        (princ (format "%S %S\n" (t-user) (> (funcall taken) before)))))))"#;
+
+/// What RELOAD prints in a batch session over ROOT's libraries and store,
+/// with compiled Lisp SETTING.
+fn reload_session(root: &Path, setting: &str) -> String {
+    let [lib, current] = ["lib", "current"].map(|name| root.join(name));
+    for dir in ["tmp", "lib", "a", "b"] { std::fs::create_dir_all(root.join(dir)).unwrap(); }
+    let _ = std::fs::remove_file(&current);
+    std::os::unix::fs::symlink("a", &current).unwrap();
+    // The other directory's data is what the first one's is edited to.
+    for (dir, value, data) in [("a", "old", "old"), ("b", "linked", "edited")] {
+        let value = format!(";;; -*- lexical-binding: t -*-\n(defun t-value () '{value})\n(provide 't-value)\n");
+        std::fs::write(root.join(dir).join("t-value.el"), value).unwrap();
+        std::fs::write(root.join(dir).join("t-data"), data).unwrap();
+    }
+    std::fs::write(lib.join("t-user.el"), ";;; -*- lexical-binding: t -*-\n(eval-when-compile (require 't-value))\n\
+        (defun t-user () (list (eval-when-compile (t-value)) (eval-when-compile (with-temp-buffer\n\
+          (insert-file-contents (expand-file-name \"t-data\" (file-name-directory (locate-library \"t-value\"))))\n\
+          (buffer-string)))))\n(provide 't-user)\n").unwrap();
+    // Siblings `.elc`: GNU would load compiled code, so Romacs does.
+    for name in ["a/t-value.elc", "b/t-value.elc", "lib/t-user.elc"] { std::fs::write(root.join(name), "").unwrap(); }
+    let tree = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_romacs-vm-gui"))
+        .args(["-Q", "--batch", "-L"]).arg(&lib).arg("-L").arg(&current).args(["--eval", RELOAD])
+        .env_clear().env("PATH", "/usr/bin:/bin").env("HOME", root).env("TMPDIR", root.join("tmp")).env("LANG", "C.UTF-8")
+        .env("ROMACS_RUNTIME_ROOT", &tree)
+        .env("ROMACS_COMPILED_LISP", setting).env("ROMACS_COMPILED_LISP_STORE", root.join("store"))
+        .envs(std::env::var_os("LD_LIBRARY_PATH").map(|v| ("LD_LIBRARY_PATH", v)))
+        .output().unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{setting}: {stderr}");
+    String::from_utf8(output.stdout).unwrap()
+}
+
+/// A library loaded again in one session is what its files say now: an
+/// artifact taken before is not taken once a file its compile loaded, or
+/// read, was edited, or the name it had leads to another.
+#[test]
+fn a_library_reloaded_after_its_inputs_changed_is_not_the_old_artifact() {
+    let root = std::env::temp_dir().join(format!("romacs-reload-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    for (setting, second) in [("off", "nil"), ("on", "t")] {
+        let want: String = ["old \"old\"", "edited \"old\"", "edited \"edited\"", "linked \"edited\""]
+            .map(|user| format!("({user}) nil\n({user}) {second}\n")).concat();
+        assert_eq!(reload_session(&root, setting), want, "{setting}");
+    }
+    let _ = std::fs::remove_dir_all(&root);
+}

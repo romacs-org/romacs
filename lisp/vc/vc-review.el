@@ -15,10 +15,11 @@
 ;; per repository, its directory-local variables the main worktree's.  The
 ;; rest run asynchronously, call back with plain data and return their
 ;; processes, killed with the list: `review-trunk ROOT CALLBACK', the
-;; trunk's name; `review-work ROOT TRUNK CALLBACK', the worktrees and
-;; branches; `review-dirty ROOT WORKTREE CALLBACK', whether a worktree has
-;; uncommitted changes, tracked or new files; `review-counts ROOT TRUNK REV
-;; CALLBACK', a detached head's commits ahead of and behind the trunk.
+;; trunk's name, nil or (:error MESSAGE); `review-work ROOT TRUNK
+;; CALLBACK', the worktrees and branches; `review-dirty ROOT WORKTREE
+;; CALLBACK', whether a worktree has uncommitted changes, tracked or new
+;; files; `review-counts ROOT TRUNK REV CALLBACK', a detached head's
+;; commits ahead of and behind the trunk.
 ;; The last two run only for the worktree rows a window shows, as the list
 ;; opens, scrolls or refreshes, a few at a time, each checked still shown
 ;; as it starts, and their answers are kept until the next refresh: never
@@ -244,9 +245,9 @@ names it; GENERATION drops an answer a newer refresh made stale."
                             (vc-review--landing
                              (current-buffer) generation
                              (lambda (trunk)
-                               (if (not trunk)
-                                   (vc-review--landed '(:error "No trunk found: set `vc-review-trunk'"))
-                                 (funcall then (setq vc-review--trunk trunk vc-review--found-trunk trunk))))))))))
+                               (if (stringp trunk)
+                                   (funcall then (setq vc-review--trunk trunk vc-review--found-trunk trunk))
+                                 (vc-review--landed (or trunk '(:error "No trunk found: set `vc-review-trunk'")))))))))))
 
 (defun vc-review-refresh ()
   "Read the repository's work in flight anew and draw it, the worktrees'

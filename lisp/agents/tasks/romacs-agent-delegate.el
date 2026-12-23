@@ -120,6 +120,14 @@ says), or its end for mode wait.  A cancelled task returns its record at once."
                (romacs-agent-tools--ack child)))
      prompted)))
 
+(defun romacs-agent-tools--check-delegation (arguments)
+  "Refuse romacs_delegate_task ARGUMENTS whose mode or isolation is no
+value it takes: misspelt, a writer would start in the shared checkout."
+  (unless (member (gethash "mode" arguments) '(nil "async" "wait"))
+    (user-error "mode must be one of async, wait"))
+  (unless (member (gethash "isolation" arguments) '(nil "shared" "worktree"))
+    (user-error "isolation must be one of shared, worktree")))
+
 (defun romacs-agent-tools--delegate (arguments)
   "Start a child session on ARGUMENTS' task, or find the one this caller
 started with the same clientRequestId.  The child runs on the instance
@@ -130,6 +138,7 @@ worktree of its directory's repository (`romacs-agent-worktree-create');
 with resume it goes on with that conversation of the instance's
 \(`romacs-agent-tools--adopt')."
   (romacs-mcp-check-instance arguments)
+  (romacs-agent-tools--check-delegation arguments)
   (let* ((parent (romacs-agent-tools--caller))
          (delegating (and parent (romacs-agent-summary parent)))
          (request (gethash "clientRequestId" arguments))

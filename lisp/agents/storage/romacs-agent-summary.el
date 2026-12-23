@@ -400,7 +400,10 @@ waits on (`romacs-agent-tools--waits') it is waiting, not completed."
           ;; else it waits on.
           ((romacs-agent-tools--delegates-working-p summary) "running")
           ((romacs-agent-tools--waits summary) "waiting")
-          ((> (romacs-agent-summary-turns summary) 0) "completed")
+          ((or (> (romacs-agent-summary-turns summary) 0)
+               ;; Not counted: a turn's end says there was one.
+               (and (romacs-agent-summary-turns-uncounted summary) (> (romacs-agent-summary-done-seq summary) 0)))
+           "completed")
           ((eq state 'ended) "failed")
           (t (symbol-name state)))))
 

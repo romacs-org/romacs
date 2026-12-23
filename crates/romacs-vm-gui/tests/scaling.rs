@@ -179,15 +179,15 @@ fn work_only_count(step: u32, timer: u32, wait: u32) -> u64 {
            :ready (progn (scaling--burn {wait}) t))\n")).unwrap();
     let out = dir.join("out.json");
     let form = format!(
-        "(let ((scaling--probe-directory {:?}) (later (symbol-function 'run-with-timer)) (queue nil) (done nil))\n\
+        "(let ((scaling--probe-directory \"{}\") (later (symbol-function 'run-with-timer)) (queue nil) (done nil))\n\
            (cl-letf (((symbol-function 'romacs--redisplay-since-mark) (lambda (&optional mark) (not mark)))\n\
                      ((symbol-function 'run-with-timer)\n\
                       (lambda (_secs _rep fn &rest args)\n\
                         (setq queue (append queue (list (apply later 1000 nil fn args))))))\n\
                      ((symbol-function 'kill-emacs) (lambda (&rest _) (setq done t))))\n\
-             (timer-event-handler (scaling-gui-start 'work 1 {out:?}))\n\
+             (timer-event-handler (scaling-gui-start 'work 1 \"{}\"))\n\
              (while (and queue (not done)) (timer-event-handler (pop queue)))))",
-        dir.join("probes"));
+        dir.join("probes").display(), out.display());
     let output = Command::new(env!("CARGO_BIN_EXE_romacs-vm-gui"))
         .arg("-Q").arg("--batch")
         .arg("-l").arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("harness/scaling/probes.el"))

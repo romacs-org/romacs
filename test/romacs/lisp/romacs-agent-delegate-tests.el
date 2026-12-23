@@ -13,6 +13,7 @@
       (romacs-mcp-tools (copy-alist romacs-mcp-tools)))
   (require 'romacs-agent)
   (require 'romacs-agent-tools)
+  (require 'romacs-agent-settle)
   (require 'romacs-agent-codex)
   (require 'romacs-agent-claude))
 (require 'romacs-agent-test-attached)
@@ -215,6 +216,60 @@ recorded in a private directory; `delivered' collects what wakes it."
                      '("all done")))
       (delete-directory (romacs-agent-dir writer) t))))
 
+(ert-deftest romacs-agent-delegate-a-coordinator-may-close-quietly ()
+  ;; Its turn after its writer's end says nothing to its parent: the end
+  ;; held while the writer worked is superseded all the same, and owes nothing.
+  (romacs-agent-delegate-tests--family ((a nil))
+    (let ((writer (romacs-agent-delegate-tests--session "wwwwwwww-0000-4000-8000-000000000000"
+                                                        :options (list :parent (romacs-agent-id a))))
+          (mark (expand-file-name (format "%s.owed" (romacs-agent-id a)) (romacs-agent--marks-dir))))
+      (setf (romacs-agent-state writer) 'running)
+      (romacs-agent-ui--summarize-children a)
+      (romacs-agent-delegate-tests--end a 5 "delegated a writer")
+      (should (file-exists-p mark))
+      (romacs-agent-delegate-tests--end writer 3 "written")
+      (romacs-agent-ui--summarize-children a)
+      (romacs-agent-tools--mark-woken writer 3)
+      (romacs-agent-delegate-tests--end a 9 "[quiet] all landed")
+      (romacs-agent-tools--flush parent)
+      (should-not delivered)
+      (should-not (romacs-agent-ends a))
+      (should-not (file-exists-p mark))
+      (should-not (romacs-agent-settle--work-p parent))
+      ;; Kept: a restart reads the held end back as done with.
+      (clrhash romacs-agent-tools--answered)
+      (should-not (romacs-agent-tools--wanted-p a 5))
+      (delete-directory (romacs-agent-dir writer) t))))
+
+(ert-deftest romacs-agent-delegate-an-end-survives-a-receipt-that-cannot-be-written ()
+  ;; The receipt of the held end it supersedes cannot be written: the
+  ;; newer end goes all the same, by its own event and timers, once.
+  (let ((timer (symbol-function 'run-at-time)))
+    (romacs-agent-delegate-tests--family ((a nil))
+      (let ((writer (romacs-agent-delegate-tests--session "wwwwwwww-0000-4000-8000-000000000000"
+                                                          :options (list :parent (romacs-agent-id a)))))
+        (setf (romacs-agent-state writer) 'running)
+        (romacs-agent-ui--summarize-children a)
+        (romacs-agent-delegate-tests--end a 5 "delegated a writer")
+        (should (gethash a romacs-agent-tools--held))
+        (romacs-agent-delegate-tests--end writer 3 "written")
+        (romacs-agent-ui--summarize-children a)
+        (romacs-agent-tools--mark-woken writer 3)
+        (make-directory (expand-file-name "answered" (romacs-agent-dir a)))
+        (setf (romacs-agent-state a) 'running)
+        ;; Scheduled so far on the family's timers, which never run.
+        (clrhash romacs-agent-tools--waking)
+        (cl-letf (((symbol-function 'run-at-time) timer))
+          (romacs-agent--raise a '(:type done :seq 9 :text "all done"))
+          (with-timeout (5) (while (not delivered) (accept-process-output nil 0.05)))
+          ;; Past any wake still to come.
+          (let ((end (+ (float-time) 1.2)))
+            (while (< (float-time) end) (accept-process-output nil 0.05))))
+        (should (equal (mapcar (lambda (text) (romacs-agent-delegate-tests--results (list text))) delivered)
+                       '(("all done"))))
+        (should-not (gethash a romacs-agent-tools--held))
+        (delete-directory (romacs-agent-dir writer) t)))))
+
 (ert-deftest romacs-agent-delegate-a-task-asks-its-parent ()
   ;; A question only a user answers blocks a task: its parent is told it
   ;; with its request id, and answers it as the user would.
@@ -246,6 +301,32 @@ recorded in a private directory; `delivered' collects what wakes it."
           (should-error (romacs-agent-tools--answer-request
                          (romacs-mcp--object "taskId" (romacs-agent-id a) "requestId" "q1"))
                         :type 'user-error))))))
+
+(ert-deftest romacs-agent-delegate-a-question-follows-its-task-to-a-new-parent ()
+  ;; Taken over while it waits on an answer: the notice still queued for
+  ;; its old parent goes, and its new one is told, once.
+  (romacs-agent-delegate-tests--family ((a nil))
+    (let ((other (romacs-agent-delegate-tests--session "oooooooo-0000-4000-8000-000000000000"))
+          (told nil) (romacs-agent-tools--asked-parents (make-hash-table :test #'equal)))
+      (puthash "q1" t (romacs-agent-approvals a))
+      (romacs-agent--set-asks a '("q1"))
+      (cl-letf (((symbol-function 'romacs-agent--live-p) (lambda (_) t))
+                (romacs-agent-approval-policy 'ask)
+                ((symbol-function 'romacs-agent-tools--deliver)
+                 (lambda (session _text _done &optional valid &rest _) (push (cons session valid) told))))
+        (cl-flet ((valid () (mapcar (lambda (notice) (cons (car notice) (and (funcall (cdr notice)) t))) told)))
+          (romacs-agent-tools--ask-parent-pending a)
+          (should (equal (valid) `((,parent . t))))
+          (romacs-agent-adopt-session (romacs-agent-id a) (romacs-agent-id other) nil t)
+          (romacs-agent-tools--ask-parent-pending a)
+          (should (equal (valid) `((,other . t) (,parent))))
+          ;; Given back before its first notice went: that one stays gone.
+          (romacs-agent-adopt-session (romacs-agent-id a) (romacs-agent-id parent) nil t)
+          (should (equal (valid) `((,parent . t) (,other) (,parent))))
+          ;; Answered, no one is told.
+          (remhash "q1" (romacs-agent-approvals a))
+          (should (equal (valid) `((,parent) (,other) (,parent))))))
+      (delete-directory (romacs-agent-dir other) t))))
 
 (ert-deftest romacs-agent-delegate-withdrawal-and-exit-forget-asked-parents ()
   (romacs-agent-delegate-tests--family ((a nil) (b nil))
