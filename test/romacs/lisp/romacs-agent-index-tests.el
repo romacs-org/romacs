@@ -253,7 +253,15 @@ Asked as a task, which loads it, it says the same."
           (let ((task (romacs-agent-tools--status-of (romacs-mcp--object "taskId" id))))
             (should (romacs-agent-info id :loaded))
             (should (equal (list n (gethash "turns" task) (gethash "status" task)) (list n (or turns :null) status)))
-            (should (equal (list n (romacs-agent-info id :turns)) (list n turns)))))))))
+            (should (equal (list n (romacs-agent-info id :turns)) (list n turns)))))))
+    ;; Loaded uncounted, it says a host's count as that comes, none asked.
+    (pcase-dolist (`(,n ,turns) '((35 5) (36 0)))
+      (romacs-agent-test-index-seed root n 'codex 'ended :done 10 :status "exited" :ring t)
+      (let* ((id (romacs-agent-test-index-id n)) (session (romacs-agent-load-session id)))
+        (should-not (romacs-agent-info id :turns))
+        (romacs-agent--apply-status session (romacs-mcp--object "turns" turns))
+        (should (equal (romacs-agent-info id :turns) turns))
+        (should (equal (gethash "turns" (romacs-agent-tools--task (romacs-agent-summary id))) turns))))))
 
 (ert-deftest romacs-agent-index-board-window-and-auto-grow-without-sqlite ()
   "Initial board paint stays bounded with no `more-sessions' row and auto-grows near end."

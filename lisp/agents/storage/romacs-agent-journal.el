@@ -372,18 +372,16 @@ from seq 0: its `host.json' declares a ring, or a journal's hot tail
 
 (defvar romacs-agent--turns-partial (make-hash-table :test #'eq :weakness 'key)
   "Sessions loaded from a partial tail, or made from a row that says none,
-whose full turn count is uncounted, each to how many turns were told since
-\(`romacs-agent--turns-counted'), which a count made meanwhile must not add
-again.")
+whose turns are uncounted till `romacs-agent--turns-counted' says them.")
 
 (defun romacs-agent--turns-counted (session count)
-  "Say SESSION's turns are COUNT, more than it counted: its records' tail
+  "Say SESSION's turns are COUNT, no fewer than it counted: its records' tail
 alone was read (a long journal's, a cold summary's, a ring's), and the
 turns before it are counted now (a full count, a host's status).  Each
 message it received meanwhile, stamped by the tail's count
 \(`romacs-agent--received'), is stamped by COUNT's instead."
-  (let ((by (- count (romacs-agent-turns session))) (told (gethash session romacs-agent--turns-partial)))
-    (when told (puthash session (+ told by) romacs-agent--turns-partial))
+  (remhash session romacs-agent--turns-partial)
+  (let ((by (- count (romacs-agent-turns session))))
     (setf (romacs-agent-turns session) count
           (romacs-agent-received session)
           (mapcar (lambda (m) (if (plist-get m :turn) (plist-put (copy-sequence m) :turn (+ by (plist-get m :turn))) m))
@@ -407,7 +405,7 @@ prompt a cold summary may not hold."
       (when (and (integerp done) (> done (romacs-agent-completed-seq session)))
         (setf (romacs-agent-completed-seq session) done
               (romacs-agent-done-seq session) done))
-      (when (and (not keep-seq) (integerp turns) (> turns (romacs-agent-turns session)))
+      (when (and (not keep-seq) (integerp turns) (>= turns (romacs-agent-turns session)))
         (romacs-agent--turns-counted session turns))
       ;; An older host's says no count, and its ring holds its last turns alone.
       (unless (or (integerp turns) (gethash session romacs-agent--turns-partial)

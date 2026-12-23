@@ -167,7 +167,7 @@ unknown, and is made again when next asked.  A session whose tail held no
 record has folded none: its whole journal is counted, till it folds one
 \(`romacs-agent--record')."
   (when-let* ((session (romacs-agent-get id))
-              (told (gethash session romacs-agent--turns-partial))
+              ((gethash session romacs-agent--turns-partial))
               (before (romacs-agent-turns session))
               (seq (romacs-agent-seq session))
               (count (condition-case err
@@ -178,14 +178,10 @@ record has folded none: its whole journal is counted, till it folds one
                               nil)))
               ;; Its first record folded meanwhile: COUNT may hold it too.
               ((or (> seq 0) (zerop (romacs-agent-seq session))))
-              ;; Another count may have ended meanwhile.
-              (told-since (gethash session romacs-agent--turns-partial)))
-    ;; Those folded meanwhile are not in COUNT; those a host told are.
-    (cl-incf count (- (romacs-agent-turns session) before (- told-since told)))
-    (when (> count (romacs-agent-turns session))
-      (romacs-agent--turns-counted session count))
-    (remhash session romacs-agent--turns-partial)
-    (romacs-agent--summary-stale id)))
+              ;; Another count, or a host's, may have come meanwhile.
+              ((gethash session romacs-agent--turns-partial)))
+    ;; Those folded meanwhile are not in COUNT.
+    (romacs-agent--turns-counted session (+ (max count before) (- (romacs-agent-turns session) before)))))
 
 (defun romacs-agent-tools--told (id answer)
   "Return ANSWER applied to ID after ensuring session ID is loaded."
