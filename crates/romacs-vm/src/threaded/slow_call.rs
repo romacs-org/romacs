@@ -1,11 +1,13 @@
 //! Calls requiring a load, a lambda-list walk or a nested Lisp run.
 use super::{
     Continue, Eng, Engine, Escape, Gc, Nested, Orch, Pc, Plain, Primitive, RootFrame, Value, Vm,
-    continue_at, fail, lend, orchestrate, raise,
+    continue_at, lend, orchestrate, raise,
 };
 use super::calls::invoke_full;
+use crate::known::Known;
 use super::cold::bind_special;
 use super::continuation::t2_dispatch;
+use super::primitives::legacy_failed;
 use super::symbols::t2_resolve;
 use super::trace::enter_native;
 use super::unwind::uncallable_condition;
@@ -50,34 +52,14 @@ fn slow_target<'x>(e: &mut Engine<'_>, pc: Pc<'x>, function: Value, start: usize
         enter_native::<false>(e, pc, target, start, argc);
         let signal = target == Value::reference(Primitive::Signal as usize, 6);
         if !(argc == 2 || (signal && argc == 1)) {
-            fail(e, "wrong primitive arity");
+            let p = if signal { Primitive::Signal } else { Primitive::Throw };
+            let start = e.frame_base() + start;
+            legacy_failed(e, p, start, argc, "wrong primitive arity".into());
             return Slow::Done;
         }
         if signal {
-            // eval.c Fsignal/signal_or_quit: an error object with DATA
-            // omitted re-signals itself; nil with non-list DATA is `error`.
             let data = if argc == 2 { e.reg(start + 1) } else { Value::NIL };
-            let mut condition = e.reg(start);
-            if condition.tag_is(3) && data == Value::NIL {
-                let Ok((condition, data)) = e.vm.cons_pair(condition) else {
-                    fail(e, "invalid error object");
-                    return Slow::Done;
-                };
-                e.escape = Some(Escape::Signal(condition, data));
-                return Slow::Done;
-            }
-            if condition == Value::NIL && !data.tag_is(3) {
-                condition = e.vm.intern("error");
-            }
-            e.escape = Some(Escape::Signal(condition, data));
-            if condition != Value::NIL
-                && condition != Value::TRUE
-                && (!condition.tag_is(7) || condition == Value::UNBOUND)
-            {
-                e.escape = None;
-                crate::data::type_error(e, "symbolp", condition);
-                return Slow::Done;
-            }
+            signal_object(e, e.reg(start), data);
             return Slow::Done;
         }
         e.escape = Some(Escape::Throw(e.reg(start), e.reg(start + 1)));
@@ -92,6 +74,35 @@ fn slow_target<'x>(e: &mut Engine<'_>, pc: Pc<'x>, function: Value, start: usize
     debug_assert!(!target.tag_is(4), "invoke_full calls a closure itself");
     raise_uncallable(e, function, target);
     Slow::Done
+}
+
+/// eval.c `Fsignal` and `signal_or_quit`: an error object given with DATA
+/// omitted, or as the DATA of nil, is signalled itself; nil with other DATA
+/// is `error`. An object whose car names no condition is an error of its own;
+/// a symbol given with its data need not name one (a worker's may not here).
+#[inline(never)]
+fn signal_object(e: &mut Engine<'_>, symbol: Value, data: Value) {
+    let given = match (symbol, data) {
+        (Value::NIL, object) | (object, Value::NIL) => object,
+        _ => Value::NIL,
+    };
+    let again = e.vm.cons_pair_if(given);
+    let (name, object) = if let Some((name, _)) = again { (name, given) } else {
+        let name = if symbol == Value::NIL { e.vm.intern("error") } else { symbol };
+        (name, e.vm.alloc_cons(name, data))
+    };
+    let condition = e.vm.sympos_bare(name);
+    if condition != Value::NIL && condition != Value::TRUE && (!condition.tag_is(7) || condition == Value::UNBOUND) {
+        crate::data::type_error(e, "symbolp", name);
+        return;
+    }
+    e.escape = Some(if again.is_none() || e.vm.condition_property(condition, Known::ErrorConditions) != Value::NIL {
+        Escape::Error { condition, object, conditions: Value::NIL, target: None }
+    } else {
+        let message = e.vm.make_lisp_string(b"Invalid error symbol".to_vec(), true);
+        let data = if name == Value::NIL { e.vm.list_value(&[message]) } else { e.vm.list_value(&[message, name]) };
+        Escape::Signal(e.vm.intern("error"), data)
+    });
 }
 
 /// The lend a call of TARGET (FUNCTION's value) needs when it is an

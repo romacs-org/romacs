@@ -8,8 +8,8 @@
 //!
 //! Moving collection: a key's hash may read a private heap index, which
 //! compaction changes. Such entries carry a `moving` bit; the collector
-//! rewrites every key and value and marks the table stale when a moving key's
-//! bits change, and the bucket index is rebuilt before the next lookup.
+//! rewrites every key and value and marks the table stale when such a hash
+//! may have changed, and the bucket index is rebuilt before the next lookup.
 //! Content-hashed keys (numbers, symbols, strings, trees of those) are never
 //! re-hashed. Slot indices never move, so iteration order is independent of
 //! collection. No borrowed `&Value` outlives a single primitive call.
@@ -372,8 +372,11 @@ impl HashTable {
             }
         }
     }
-    /// Compaction forwarding. A moved index-hashed key invalidates the index.
+    /// Compaction forwarding. An identity hash changes when its key moves. A
+    /// content hash can read an index the key contains, which moves without
+    /// it, so any compaction invalidates one that does.
     pub(super) fn forward(&mut self, rewrite: &mut impl FnMut(&mut Value)) {
+        let content = matches!(self.test, Test::Equal | Test::User(_, Native::EqualIncludingProperties));
         for i in 0..self.keys.len() {
             if self.keys[i] == UNUSED {
                 continue;
@@ -381,7 +384,7 @@ impl HashTable {
             let old = self.keys[i];
             rewrite(&mut self.keys[i]);
             rewrite(&mut self.values[i]);
-            if self.moving[i] && self.keys[i] != old {
+            if self.moving[i] && (content || self.keys[i] != old) {
                 self.stale = true;
             }
         }
