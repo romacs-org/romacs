@@ -921,7 +921,7 @@ fn a_string_nested_in_an_image_spec_written_in_place_shows() {
     let file = scratch("nested");
     std::fs::write(&file, [b'x'; 12]).unwrap();
     let make = format!(r##"(progn (setq row (copy-sequence "A") colour (copy-sequence "#102030"))
-        (put-text-property 15 18 'display (list 'image :type 'xbm :width 8 :height 2 :data (vector row "B")))
+        (put-text-property 15 18 'display (list 'image :type 'xbm :data-width 8 :data-height 2 :data (vector row "B")))
         (put-text-property 45 48 'display (list 'image :type 'png :file {file:?} :mask (list 'heuristic colour)))
         (put-text-property 75 78 'display '(image :type png :file {file:?} :ascent center :margin (2 . 3))))"##);
     compare_writes(imaged, &make, &["(aset row 0 ?C)", "(aset colour 1 ?f)"]);
