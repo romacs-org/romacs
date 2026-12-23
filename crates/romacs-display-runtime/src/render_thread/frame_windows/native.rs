@@ -28,6 +28,8 @@ pub(crate) struct GuiFrameNativeWindowState {
     pub width: u32,
     pub height: u32,
     pub scale_factor: f64,
+    /// Acquisitions of this surface lost or outdated since one succeeded.
+    pub(in crate::render_thread) failed_acquisitions: u32,
     /// Whether the window shows what is behind it (`Self::show_behind`).
     shows_behind: bool,
 }
@@ -49,6 +51,7 @@ impl GuiFrameNativeWindowState {
             height: surface_config.height,
             surface_config,
             scale_factor,
+            failed_acquisitions: 0,
             shows_behind: SHOWS_BEHIND,
         }
     }
