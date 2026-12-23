@@ -127,21 +127,9 @@
 (load "faces")  ; after here, `defface' may be used.
 
 
-;; We don't want to store loaddefs.el in the repository because it is
-;; a generated file; but it is required in order to compile the lisp files.
-;; When bootstrapping, we cannot generate loaddefs.el until an
-;; emacs binary has been built.  We therefore compromise and keep
-;; ldefs-boot.el in the repository.  This does not need to be updated
-;; as often as the real loaddefs.el would.  Bootstrap should always
-;; work with ldefs-boot.el.  Therefore, whenever a new autoload cookie
-;; gets added that is necessary during bootstrapping, ldefs-boot.el
-;; should be updated by overwriting it with an up-to-date copy of
-;; loaddefs.el that is not corrupted by local changes.
-;; admin/update_autogen can be used to update ldefs-boot.el periodically.
-(condition-case nil
-    (load "loaddefs")
-  (file-error
-   (load "ldefs-boot.el")))
+;; loaddefs.el is generated, but stays in the repository because this loads
+;; it before anything could make it.  tools/lisp-loaddefs makes it.
+(load "loaddefs")
 
 (load "button")                  ;After loaddefs, because of define-minor-mode!
 

@@ -57,6 +57,3 @@ lisp/international/tables/uni-comment.el
 lisp/international/tables/uni-decomposition.el
 lisp/international/tables/uni-name.el
 lisp/international/tables/uni-old-name.el
-
-# Bootstrap copy of loaddefs.el, retained for builds without current autoloads.
-lisp/session/ldefs-boot.el

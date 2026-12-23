@@ -186,10 +186,6 @@ for headline \"1.2.3\" is (3 2 1).")
             (if org-odd-levels-only (1- (* 2 org-num-max-level))
               org-num-max-level))))
 
-(defsubst org-num--overlay-p (o)
-  "Non-nil if overlay O is a numbering overlay."
-  (overlay-get o 'org-num))
-
 (defsubst org-num--valid-overlay-p (o)
   "Non-nil if overlay O is still active in the buffer."
   (not (eq 'invalid (overlay-get o 'org-num))))
