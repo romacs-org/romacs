@@ -149,7 +149,7 @@ Both encodings use the same request id and turn uuid."
          (id (romacs-agent-request-id session))
          (record (funcall encode session text id))
          (prompt (romacs-agent--prepare-prompt text messages (float-time) session))
-         (brief (and (or (not own) (equal own romacs-agent--renew-continuation))
+         (brief (and (romacs-agent--work-turn-p own)
                      (romacs-agent-brief session)))
          (request (list :id id :own own :queued queued :joined joined :images images :messages (cdr prompt) :brief brief))
          ;; Resolve the parent before handing the request to the transport.
@@ -475,48 +475,74 @@ with the conversation it leaves, and its next message tells it
                                                       "anew" (if lost (or (romacs-agent-harness-session session) :null) :null)))
       (romacs-agent--changed session))))
 
+(defun romacs-agent--permission-options (session &optional target)
+  "SESSION's explicit permissions for a fork or a switch to TARGET.
+Refuse a switch if either the active or return mode has no equivalent."
+  (let* ((options (romacs-agent-options session))
+         (from (plist-get options :plan-from))
+         (mode (or (plist-get options :mode) from))
+         (modes (and target (plist-get (romacs-agent--driver-of target) :modes))))
+    (cl-flet ((translate (value)
+                (if (not target) value
+                  (or (when-let* ((kind (romacs-agent-mode-kind-of (romacs-agent-harness session) value)))
+                        (car (cl-find kind modes :key (lambda (entry) (plist-get (cdr entry) :kind)))))
+                      (user-error "%s has no equivalent for %s mode %s" target (romacs-agent-harness session) value)))))
+      (append (and mode (list :mode (translate mode)))
+              (and (plist-get options :plan) (list :plan t))
+              (and from (list :plan-from (translate from)))))))
+
 ;;; Relaunch, resume and continuation
 
 (defun romacs-agent--relaunch (session &optional before)
   "Run SESSION's harness anew, its conversation where its journal now has
 it (a rollback's, a renewal's): stopped first when it runs.  BEFORE, when
 given, is called just before the resume."
-  (if (romacs-agent--relaunch-gone-p session)
-      (progn (when before (funcall before)) (romacs-agent-resume session))
-    ;; Held from here: nothing more goes to the run it ends, attached still
-    ;; while it stops (its exit, or the resume, starts the next run's state).
-    (setf (romacs-agent-driver-state session) (plist-put (romacs-agent-driver-state session) :relaunching t))
-    (puthash session t romacs-agent--relaunching)
-    (condition-case err
-        (romacs-agent--stop-then session (lambda () (romacs-agent--resume-when-gone session romacs-agent--exit-tries before)))
-      ;; Its stop not even started: held still, as for one that does not stop.
-      (error (remhash session romacs-agent--relaunching)
-             (romacs-agent--not-stopped session)
-             (signal (car err) (cdr err))))))
+  (unless (romacs-agent-cancelled session)
+    (let ((token (list before)))
+      (puthash session token romacs-agent--relaunching)
+      (let ((gone (romacs-agent--relaunch-gone-p session)))
+        (when (eq token (gethash session romacs-agent--relaunching))
+          (if gone (romacs-agent--resume-relaunch session token before)
+            (setf (romacs-agent-driver-state session) (plist-put (romacs-agent-driver-state session) :relaunching t))
+            (condition-case err
+                (romacs-agent--stop-then
+                 session (lambda () (romacs-agent--resume-when-gone session romacs-agent--exit-tries before token)))
+              (error (when (eq token (gethash session romacs-agent--relaunching))
+                       (remhash session romacs-agent--relaunching)
+                       (romacs-agent--not-stopped session))
+                     (signal (car err) (cdr err))))))))))
+
+(defun romacs-agent--resume-relaunch (session token before)
+  "Resume SESSION only if TOKEN still owns the relaunch after BEFORE."
+  (when (eq token (gethash session romacs-agent--relaunching))
+    (when (and before (not (romacs-agent-cancelled session))) (funcall before))
+    (when (eq token (gethash session romacs-agent--relaunching))
+      (remhash session romacs-agent--relaunching)
+      (unless (romacs-agent-cancelled session) (romacs-agent-resume session)))))
 
 (defun romacs-agent--not-stopped (session)
   "SESSION's old run did not stop for its relaunch: held still, so nothing
 goes to the conversation it left; a stop and a resume go on."
   (romacs-agent--raise session (list :type 'error :text "Its harness did not stop for the relaunch: stop it, then resume it")))
 
-(defun romacs-agent--resume-when-gone (session tries &optional before)
+(defun romacs-agent--resume-when-gone (session tries &optional before token)
   "Resume SESSION once its stopped run is gone (`romacs-agent--when-gone'),
-looking again for TRIES tenths of a second; BEFORE as `romacs-agent--relaunch'.
+looking again for TRIES tenths of a second while TOKEN is current.
+BEFORE as `romacs-agent--relaunch'.
 Not once it was resumed meanwhile, nor cancelled: nothing runs then.  A
 settled one goes on, as a message to it does."
+  (unless token (setq token (gethash session romacs-agent--relaunching)))
   (romacs-agent--when-gone
    session tries
    (lambda ()
-     (and (gethash session romacs-agent--relaunching)
+     (and token (eq token (gethash session romacs-agent--relaunching))
           (or (not (romacs-agent-cancelled session))
               (progn (remhash session romacs-agent--relaunching) nil))))
+   (lambda () (romacs-agent--resume-relaunch session token before))
    (lambda ()
-     (remhash session romacs-agent--relaunching)
-     (when before (funcall before))
-     (romacs-agent-resume session))
-   (lambda ()
-     (remhash session romacs-agent--relaunching)
-     (romacs-agent--not-stopped session))))
+     (when (eq token (gethash session romacs-agent--relaunching))
+       (remhash session romacs-agent--relaunching)
+       (romacs-agent--not-stopped session)))))
 
 (defun romacs-agent--fork-note (source after)
   "The note saying a fork goes on from SOURCE as it stands now; AFTER is
@@ -664,9 +690,14 @@ that turn, or a /compact waits, which goes with no word before it."
            (romacs-agent--with-note brief romacs-agent--cut-note))
           (t brief))))
 
+(defvar romacs-agent--resume-target-function nil
+  "Function of a renewing session to apply its journaled harness before launch.")
+
 (defun romacs-agent--resume-now (session message)
   "Resume SESSION for MESSAGE (`romacs-agent-resume'), its launch once it
 is moved."
+  (when (and (romacs-agent-renewing session) romacs-agent--resume-target-function)
+    (funcall romacs-agent--resume-target-function session))
   (romacs-agent--check-resume session)
   (remhash session romacs-agent--relaunching)
   (romacs-agent--rehome session)
