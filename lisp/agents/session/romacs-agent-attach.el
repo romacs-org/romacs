@@ -298,13 +298,10 @@ the lines after it waiting."
   ;; Notes it did not write: through whatever comes next, or another host.
   (romacs-agent--held-host session))
 
-(defun romacs-agent--resume-promised (session)
-  "Resume SESSION, stopped here with messages waiting for it: stopping it
-promised them its resume (romacs#313), after its attachment ended or as
-a restore brings them back.  Not when a selection restarted it: that
-resumes it once the selection is in effect, and a resume now would run
-the old one; nor while a relaunch, which resumes it, or an attachment is
-under way."
+(defun romacs-agent--resume-promised (session &optional tries)
+  "Resume stopped SESSION for queued messages once its supervisor is gone.
+Wait TRIES more tenths for a tracked supervisor.  A selection or
+relaunch owns its own resume (romacs#313)."
   (when (and romacs-agent--resume-function
              (not (romacs-agent-cancelled session))
              (romacs-agent-stopped session) (romacs-agent-queue session)
@@ -312,7 +309,9 @@ under way."
              (not (gethash session romacs-agent--relaunching))
              (not (process-live-p (romacs-agent-connection session)))
              (not (eq (romacs-agent-state session) 'starting)))
-    (funcall romacs-agent--resume-function session t)))
+    (cond ((romacs-agent--relaunch-gone-p session) (funcall romacs-agent--resume-function session t))
+          ((eql tries 0) (message "Supervisor still running for session %s" (romacs-agent-id session)))
+          (t (run-at-time 0.1 nil #'romacs-agent--resume-promised session (1- (or tries romacs-agent--exit-tries)))))))
 
 (defun romacs-agent--sentinel (process _event)
   "PROCESS, an attachment, ended: once its records waiting are handled
