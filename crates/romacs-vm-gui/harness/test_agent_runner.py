@@ -224,6 +224,8 @@ class Run(unittest.TestCase):
                          {'status': 'PASS', 'failed': [], 'skipped': ['skipped']})
         self.assertEqual(agent_runner.report({'bad': {'ok': []}, 'raw': 'nope'}),
                          {'status': 'FAIL', 'failed': ['bad', 'raw']})
+        self.assertEqual(agent_runner.report({'bare': {'skipped': 'bus'}}),
+                         {'status': 'FAIL', 'failed': [], 'skipped': ['bare']})
 
     def test_a_run_that_only_skipped_did_not_pass(self):
         out = Path(self.enterContext(tempfile.TemporaryDirectory())) / 'out'

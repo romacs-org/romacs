@@ -51,7 +51,7 @@ def report(results):
     names those that did not, only when there are some: Forge compares the
     report of a run without skips whole."""
     failed = [name for name, result in results.items() if not passed(result)]
-    skipped = [name for name, result in results.items() if name not in failed and result['ok'] is None]
+    skipped = [name for name, result in results.items() if name not in failed and result.get('ok') is None]
     verdict = {'status': 'FAIL' if failed or len(skipped) == len(results) else 'PASS', 'failed': failed}
     return {**verdict, 'skipped': skipped} if skipped else verdict
 
