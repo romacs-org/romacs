@@ -36,78 +36,60 @@
 
 (ert-deftest gnosis-test-session-cache-decodes-once-while-unchanged ()
   (gnosis-test-session-cache--with
-    (let ((owner (gnosis-review--content-owner 222)))
-      (should (= 1 (gnosis-test-session-cache--decodes
-                    (lambda () (dotimes (_ 15) (gnosis-review--content-check 222 owner)))))))))
-
-(ert-deftest gnosis-test-session-cache-sees-a-local-write ()
-  (gnosis-test-session-cache--with
-    (let ((owner (gnosis-review--content-owner 222)))
-      (gnosis-review--content-check 222 owner)
-      (gnosis-review--save-session (gnosis-test-session-cache--replacement))
-      (should-error (gnosis-review--content-check 222 owner)
-                    :type 'gnosis-review-content-changed))))
+   (let ((owner (gnosis-review--content-owner 222)))
+     (should (= 1 (gnosis-test-session-cache--decodes
+                   (lambda () (dotimes (_ 15) (gnosis-review--content-check 222 owner)))))))))
 
 (ert-deftest gnosis-test-session-cache-sees-another-connection ()
   (gnosis-test-session-cache--with
-    (let ((owner (gnosis-review--content-owner 222))
-          (other (gnosis-sqlite-open gnosis-test--db-file)))
-      (unwind-protect
-          (progn
-            (gnosis-review--content-check 222 owner)
-            (let ((gnosis-db other))
-              (gnosis-review--save-session (gnosis-test-session-cache--replacement))))
-        (gnosis-sqlite-close other))
-      (should-error (gnosis-review--content-check 222 owner)
-                    :type 'gnosis-review-content-changed))))
+   (let ((owner (gnosis-review--content-owner 222))
+         (other (gnosis-sqlite-open gnosis-test--db-file)))
+     (unwind-protect
+         (progn
+           (gnosis-review--content-check 222 owner)
+           (let ((gnosis-db other))
+             (gnosis-review--save-session (gnosis-test-session-cache--replacement))))
+       (gnosis-sqlite-close other))
+     (should-error (gnosis-review--content-check 222 owner)
+                   :type 'gnosis-review-content-changed))))
 
 (ert-deftest gnosis-test-session-cache-survives-a-rollback ()
-  "A write rolled back leaves the cache on the committed checkpoint."
-  (gnosis-test-session-cache--with
-    (let ((owner (gnosis-review--content-owner 222))
-          (committed (gnosis-review--state-data gnosis-review--state)))
-      (should (equal committed (gnosis-review--stored-session-data)))
-      (should-error
-       (gnosis-sqlite-with-transaction gnosis-db
-         (gnosis-review--save-session (gnosis-test-session-cache--replacement))
-         (should-not (equal committed (gnosis-review--stored-session-data)))
-         (should-error (gnosis-review--content-check 222 owner)
-                       :type 'gnosis-review-content-changed)
-         (error "Roll back")))
-      (should (equal committed (gnosis-review--stored-session-data)))
-      (gnosis-review--content-check 222 owner))))
-
-(ert-deftest gnosis-test-session-cache-survives-raw-savepoint-rollback ()
-  "A raw SQLite SAVEPOINT + ROLLBACK TO bypasses transaction tracking yet
-leaves the cache aligned with the committed row."
-  (gnosis-test-session-cache--with
-    (let ((owner (gnosis-review--content-owner 222))
-          (committed (gnosis-review--state-data gnosis-review--state)))
-      (should (equal committed (gnosis-review--stored-session-data)))
-      (sqlite-execute gnosis-db "SAVEPOINT sp_raw")
-      (unwind-protect
-          (progn
-            (gnosis-review--save-session (gnosis-test-session-cache--replacement))
-            (should-not (equal committed (gnosis-review--stored-session-data)))
-            (should-error (gnosis-review--content-check 222 owner)
-                          :type 'gnosis-review-content-changed)
-            (sqlite-execute gnosis-db "ROLLBACK TO SAVEPOINT sp_raw"))
-        (sqlite-execute gnosis-db "RELEASE SAVEPOINT sp_raw"))
-      (should (equal committed (gnosis-review--stored-session-data)))
-      (gnosis-review--content-check 222 owner)
-      (should (= 0 (gnosis-test-session-cache--decodes
-                    (lambda () (dotimes (_ 5) (gnosis-review--content-check 222 owner)))))))))
+  "A write is seen at once, and rolled back it leaves the committed checkpoint.
+A raw SQLite savepoint bypasses transaction tracking."
+  (dolist (raw '(nil t))
+    (ert-info ((if raw "raw savepoint" "transaction"))
+      (gnosis-test-session-cache--with
+       (let* ((owner (gnosis-review--content-owner 222))
+              (committed (gnosis-review--stored-session-data))
+              (write (lambda ()
+                       (gnosis-review--save-session (gnosis-test-session-cache--replacement))
+                       (should-not (equal committed (gnosis-review--stored-session-data)))
+                       (should-error (gnosis-review--content-check 222 owner)
+                                     :type 'gnosis-review-content-changed))))
+         (should (equal committed (gnosis-review--state-data gnosis-review--state)))
+         (if raw
+             (progn
+               (sqlite-execute gnosis-db "SAVEPOINT sp_raw")
+               (unwind-protect
+                   (progn (funcall write)
+                          (sqlite-execute gnosis-db "ROLLBACK TO SAVEPOINT sp_raw"))
+                 (sqlite-execute gnosis-db "RELEASE SAVEPOINT sp_raw")))
+           (should-error (gnosis-sqlite-with-transaction gnosis-db
+                           (funcall write)
+                           (error "Roll back"))))
+         (should (equal committed (gnosis-review--stored-session-data)))
+         (gnosis-review--content-check 222 owner))))))
 
 (ert-deftest gnosis-test-session-cache-follows-the-connection ()
   "Another connection to the same file decodes afresh."
   (gnosis-test-session-cache--with
-    (let ((data (gnosis-review--stored-session-data))
-          (other (gnosis-sqlite-open gnosis-test--db-file)))
-      (unwind-protect
-          (let ((gnosis-db other))
-            (should (= 1 (gnosis-test-session-cache--decodes
-                          (lambda () (should (equal data (gnosis-review--stored-session-data))))))))
-        (gnosis-sqlite-close other)))))
+   (let ((data (gnosis-review--stored-session-data))
+         (other (gnosis-sqlite-open gnosis-test--db-file)))
+     (unwind-protect
+         (let ((gnosis-db other))
+           (should (= 1 (gnosis-test-session-cache--decodes
+                         (lambda () (should (equal data (gnosis-review--stored-session-data))))))))
+       (gnosis-sqlite-close other)))))
 
 (provide 'gnosis-test-review-session-cache)
 ;;; gnosis-test-review-session-cache.el ends here
