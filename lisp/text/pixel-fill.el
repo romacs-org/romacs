@@ -140,10 +140,6 @@ prefix on subsequent lines."
   "Return non-nil if a line can be broken before and after CHAR."
   (inline-quote (aref fill-find-break-point-function-table ,char)))
 
-(define-inline pixel-fill--char-nospace-p (char)
-  "Return non-nil if no space is required before and after CHAR."
-  (inline-quote (aref fill-nospace-between-words-table ,char)))
-
 (define-inline pixel-fill--char-kinsoku-bol-p (char)
   "Return non-nil if a line ought not to begin with CHAR."
   (inline-letevals (char)

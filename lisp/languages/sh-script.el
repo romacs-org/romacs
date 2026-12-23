@@ -2026,14 +2026,6 @@ deeper than the initial line."
           (const :value always :tag "Always"))
   :group 'sh-indentation)
 
-(defun sh-smie--continuation-start-indent ()
-  "Return the initial indentation of a continued line.
-May return nil if the line should not be treated as continued."
-  (save-excursion
-    (forward-line -1)
-    (unless (sh-smie--looking-back-at-continuation-p)
-      (current-indentation))))
-
 (defun sh-smie--indent-continuation ()
   (cond
    ((not (and sh-indent-after-continuation
