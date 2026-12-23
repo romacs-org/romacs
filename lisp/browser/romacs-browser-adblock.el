@@ -37,6 +37,9 @@
   "The helper that has the current configuration, as `romacs-browser-status'
 gives its :generation, or nil when none does.")
 
+(defvar romacs-browser-adblock--pushes 0
+  "How many times the configuration was to be pushed.")
+
 (defvar-local romacs-browser-adblock--page-status nil
   "Last `Romacs.adblock.status' plist observed for this buffer's page.")
 
@@ -136,13 +139,17 @@ parsed with trusted scriptlet permissions."
 
 (defun romacs-browser-adblock--sync (&optional page)
   "Push the current adblock configuration to the helper through PAGE.
-With no live page, or when the call fails, the next page's state pushes it."
+With no live page, or when the call fails, the next page's state pushes it.
+The call waits: only the last push begun says the helper is current."
   (setq romacs-browser-adblock--synced nil)
+  (setq romacs-browser-adblock--pushes (1+ romacs-browser-adblock--pushes))
   (when-let* ((target (or page (romacs-browser-adblock--any-live-page))))
-    (let ((generation (plist-get (romacs-browser-status) :generation)))
+    (let ((generation (plist-get (romacs-browser-status) :generation))
+          (this romacs-browser-adblock--pushes))
       (prog1 (romacs-browser-call target "Romacs.adblock.configure"
                                   (romacs-browser-adblock--config-params) 5)
-        (setq romacs-browser-adblock--synced generation)))))
+        (when (= this romacs-browser-adblock--pushes)
+          (setq romacs-browser-adblock--synced generation))))))
 
 (defun romacs-browser-adblock--ensure-synced (page)
   "Push the adblock configuration to PAGE's helper unless it has it."

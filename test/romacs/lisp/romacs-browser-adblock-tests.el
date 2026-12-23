@@ -230,6 +230,23 @@ changed with no page open, and after a call that failed."
         (should (equal (state) '(:false)))
         (should-not (state))))))
 
+(ert-deftest romacs-browser-adblock-an-older-push-hides-no-newer-change ()
+  "An option changed while a push is waited on, whose own push fails, is
+pushed again at the next state, though the older push succeeded."
+  (let ((romacs-browser--buffers (make-hash-table)) (romacs-browser-page 1)
+        (romacs-browser-adblock--synced nil) (romacs-browser-adblock-enabled t) (sent nil))
+    (cl-letf (((symbol-function 'romacs-browser-status) (lambda () (list :running t :generation 3)))
+              ((symbol-function 'romacs-browser-page-state) (lambda (_) '(:url "about:blank")))
+              ((symbol-function 'romacs-browser-call)
+               (lambda (_page _method params _timeout)
+                 (push (plist-get params :enabled) sent)
+                 (pcase (length sent)
+                   (1 (setopt romacs-browser-adblock-enabled nil))
+                   (2 (error "Page asks")))
+                 nil)))
+      (dotimes (_ 3) (romacs-browser-adblock--on-event 1 'state nil))
+      (should (equal sent '(:false :false t))))))
+
 (ert-deftest romacs-browser-adblock-network-scriptlet-csp-and-trust-cef ()
   "Network blocking, main-world scriptlets, trusted permissions, and CSP-safe CSS work."
   (romacs-browser-adblock-tests--with-cef
