@@ -502,12 +502,12 @@ again; else that file is kept, and named."
   (let* ((spool (plist-get encoded :spool))
          (unconfirmed (romacs-mail-send-unconfirmed err))
          (file (and unconfirmed (romacs-mail-send-keep-unsaved spool unconfirmed))))
+    ;; First: what follows can quit.
+    (unless unconfirmed (romacs-agent-mail--release-draft draft-buf))
     (funcall reject (cond (file (format "%s (the message is in %s)" unconfirmed file))
                           (unconfirmed)
                           (t (romacs-agent-mail--err-text err))))
-    (unless unconfirmed
-      (ignore-errors (delete-file spool))
-      (romacs-agent-mail--release-draft draft-buf))
+    (unless unconfirmed (ignore-errors (delete-file spool)))
     (romacs-agent-mail--kill-draft owned-buf)))
 
 (defun romacs-agent-mail--send-encoded (encoded draft-buf owned-buf dry-run resolve reject &optional admit)

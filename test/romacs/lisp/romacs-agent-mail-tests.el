@@ -754,6 +754,13 @@ BODY sees `sent', the callbacks of the sends asked for, newest first, and
           ;; One that did not go can go again.
           (should (eq (and fails t) (and (romacs-agent-mail-tests--drafts) t))))))))
 
+(ert-deftest romacs-agent-mail-send-frees-a-draft-whatever-the-cleanup ()
+  (romacs-agent-mail-tests--with-draft
+    (funcall send)
+    (cl-letf (((symbol-function 'delete-file) (lambda (&rest _) (signal 'quit nil))))
+      (condition-case nil (funcall (car sent) nil (romacs-mail--error "smtp" "why")) (quit nil)))
+    (should (romacs-agent-mail-tests--drafts))))
+
 (ert-deftest romacs-agent-mail-send-frees-a-draft-that-did-not-go ()
   (pcase-dolist (`(,kind ,free) '(("smtp" t) ("withdrawn" t) ("unavailable" t) ("unconfirmed" nil) ("disconnected" nil)))
     (ert-info (kind :prefix "Error: ")
