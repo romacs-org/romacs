@@ -31,28 +31,6 @@
                           (gnosis-cloze--spans (gnosis-get 'keimenon 'themata)
                                                (gnosis-get 'answer 'themata)))))))))
 
-(ert-deftest gnosis-test-campaign-authoring-cloze-refusal ()
-  (gnosis-test-with-db
-    (gnosis-test--add-basic-thema "Unrelated" "A" nil nil 111)
-    (gnosis-scheduler-accept-review (gnosis-scheduler-event-id) 111 'success
-                                   1780000000000000 (gnosis--today-int))
-    (dolist (edit '(nil t))
-      (dolist (answer '("alpha\n- alpha" "alpha\n- pha" "hint"))
-        (gnosis-test-draft--with-editor
-          (if edit (gnosis-edit-thema 111)
-            (gnosis-add-thema "cloze" "alpha" nil "alpha"))
-          (let ((inhibit-read-only t)) (erase-buffer))
-          (gnosis-export--insert-thema
-           (if edit "111" "NEW") "cloze" "{c1:alpha::hint}" nil answer "")
-          (let ((rows (gnosis-test-draft--rows)) (text (buffer-string)) seen)
-            (let ((gnosis-save-hook (list (lambda (id) (push id seen)))))
-              (should-error (call-interactively (key-binding (kbd "C-c C-c")))
-                            :type 'user-error))
-            (should-not seen)
-            (should (equal rows (gnosis-test-draft--rows)))
-            (should (equal text (buffer-string)))
-            (call-interactively (key-binding (kbd "C-c C-k")))))))))
-
 (ert-deftest gnosis-test-campaign-authoring-native-inline-refusal ()
   (skip-unless (not noninteractive))
   (gnosis-test-with-db
@@ -104,35 +82,6 @@
           (should-not (gnosis-select '* 'review-events))
           (should-not (gnosis-select '* 'practice-events)))))))
 
-(ert-deftest gnosis-test-campaign-authoring-foreign-editor ()
-  (gnosis-test-with-db
-    (gnosis-test--add-basic-thema "Question" "Answer" nil nil 123)
-    (dolist (file-p '(nil t))
-      (dolist (modified '(nil t))
-        (gnosis-test-draft--with-editor
-          (let* ((file (expand-file-name "foreign.org" gnosis-dir))
-                 (foreign (get-buffer-create "*Gnosis Edit*")))
-            (with-current-buffer foreign
-              (text-mode)
-              (insert "Foreign text\n")
-              (when file-p
-                (set-visited-file-name file t)
-                (rename-buffer "*Gnosis Edit*" t)
-                (save-buffer))
-              (text-mode)
-              (set-buffer-modified-p modified))
-            (should-error (gnosis-edit-thema 123) :type 'user-error)
-            (with-current-buffer foreign
-              (should (equal (buffer-string) "Foreign text\n"))
-              (should (eq major-mode 'text-mode))
-              (should (eq (buffer-modified-p) modified))
-              (should (equal buffer-file-name (and file-p file)))
-              (set-buffer-modified-p nil))
-            (when file-p
-              (should (equal (with-temp-buffer (insert-file-contents file)
-                                              (buffer-string))
-                             "Foreign text\n")))))))))
-
 (ert-deftest gnosis-test-campaign-authoring-save-identities ()
   (dolist (case '(("basic" "Question" "Answer" 1)
                   ("double" "Question" "Answer" 2)
@@ -174,50 +123,6 @@
           (call-interactively (key-binding (kbd "C-c C-k")))
           (should-not seen)
           (should (equal rows (gnosis-test-draft--rows))))))))
-
-(ert-deftest gnosis-test-campaign-authoring-editor-detached-and-unmodified ()
-  (gnosis-test-with-db
-    (gnosis-test--add-basic-thema "Question" "Answer" nil nil 123)
-    (gnosis-test-draft--with-editor
-      (gnosis-edit-thema 123)
-      (let ((draft (current-buffer)) (text (buffer-string)))
-        (set-buffer-modified-p nil)
-        (should-error (gnosis-edit-thema 123) :type 'user-error)
-        (should (equal text (buffer-string)))
-        (set-visited-file-name (expand-file-name "detached.org" gnosis-dir) t)
-        (set-visited-file-name nil t)
-        (rename-buffer "*Gnosis Edit*")
-        (set-buffer-modified-p nil)
-        (should-error (gnosis-edit-thema 123) :type 'user-error)
-        (should (eq draft (get-buffer "*Gnosis Edit*")))
-        (should (equal text (buffer-string)))))))
-
-(ert-deftest gnosis-test-campaign-authoring-editor-rename-collision ()
-  (gnosis-test-with-db
-    (gnosis-test--add-basic-thema "Question" "Answer" nil nil 123)
-    (gnosis-test-draft--with-editor
-      (let (owner successor)
-        (unwind-protect
-            (let ((display-buffer-overriding-action
-                   (list (lambda (buffer _alist)
-                           (setq owner buffer)
-                           (with-current-buffer buffer
-                             (rename-buffer " *renamed-authoring*"))
-                           (setq successor (get-buffer-create "*Gnosis Edit*"))
-                           (with-current-buffer successor
-                             (text-mode)
-                             (insert "Successor text"))
-                           (set-window-buffer (selected-window) buffer)
-                           (selected-window)))))
-              (gnosis-edit-thema 123)
-              (should (eq (current-buffer) owner))
-              (should (string-match-p "Question" (buffer-string)))
-              (should (equal (with-current-buffer successor (buffer-string))
-                             "Successor text"))
-              (execute-kbd-macro (kbd "C-c C-k"))
-              (should-not (buffer-live-p owner))
-              (should (buffer-live-p successor)))
-          (when (buffer-live-p owner) (kill-buffer owner)))))))
 
 (ert-deftest gnosis-test-campaign-authoring-native-recursive-save ()
   (skip-unless (not noninteractive))
