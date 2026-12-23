@@ -913,7 +913,7 @@ Require both databases to keep their evidence."
   (gnosis-test-study
     (pcase-dolist (`(,id ,tag ,reps ,offset)
                    '((101 "chosen" 0 0) (102 "chosen" 1 -1) (103 "chosen" 0 1) (104 "other" 0 0)))
-      (gnosis-test--add-basic-thema "Q" "Answer" (list tag) nil id)
+      (gnosis-test--add-basic-thema "Q" "Answer" (cons tag (and (= id 103) '("later"))) nil id)
       (gnosis-sqlite-execute gnosis-db
         "UPDATE scheduler_state SET reps = ?, due_day = ? WHERE thema_id = ?"
         (list reps (gnosis--date-to-int (gnosis-date offset)) id)))
@@ -928,8 +928,14 @@ Require both databases to keep their evidence."
           (let (typing review)
             (cl-letf (((symbol-function 'gnosis-completing-read)
                        (lambda (_ offered &rest _) (should (member choice offered)) choice))
-                      ((symbol-function 'gnosis-tags-filter-prompt)
-                       (lambda (&rest _) '(("chosen"))))
+                      ((symbol-function 'completing-read-multiple)
+                       (lambda (_ offered &rest _)
+                         ;; Only a due review leaves out a tag with nothing due.
+                         (should (equal (append '("+chosen" "+other")
+                                                (and (equal key "T") '("+later")))
+                                        (seq-filter (lambda (tag) (member tag offered))
+                                                    '("+chosen" "+other" "+later"))))
+                         '("+chosen")))
                       ((symbol-function 'gnosis-monkeytype-thema)
                        (lambda (id) (push id typing)))
                       ((symbol-function 'gnosis-review-loop)
@@ -1148,7 +1154,8 @@ PROMPT defaults to `y-or-n-p'.  The command must be refused and write nothing."
     (gnosis-test-study-open-view 'repair)
     (dolist (key '("d" "p" "c"))
       (should (memq (key-binding (kbd key)) '(nil undefined))))
-    (cl-letf (((symbol-function 'completing-read) (lambda (&rest _) "Displayed")))
+    (cl-letf (((symbol-function 'completing-read)
+                (lambda (_ offered &rest _) (should (assoc "Displayed" offered)) "Displayed")))
       (call-interactively (key-binding (kbd "o"))))
     (should (equal "topic" gnosis-study--topic))
     (should (equal '(gnosis-study-due gnosis-study-practice gnosis-study-create)

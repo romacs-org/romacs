@@ -99,10 +99,12 @@ Timers are kept in `timers', newest last, instead of run."
     (let ((gnosis-new-themata-limit -900))
       (should-error (gnosis-review-get--due-themata))
       (should-error (gnosis-review-count-due)))
-    (dolist (limit '(nil 0 7 900 -1 -580))
+    ;; 18 old cards are due, and 580 new ones up to the limit.
+    (pcase-dolist (`(,limit . ,expected) '((nil . 598) (0 . 18) (7 . 25) (900 . 598)
+                                          (-1 . 597) (-580 . 18)))
       (let* ((gnosis-new-themata-limit limit)
-             (expected (length (gnosis-review-get--due-themata)))
              (select (symbol-function 'gnosis-sqlite-select)))
+        (should (= expected (length (gnosis-review-get--due-themata))))
         (with-temp-buffer
           (cl-letf (((symbol-function 'gnosis-sqlite-select)
                      (lambda (&rest args)
