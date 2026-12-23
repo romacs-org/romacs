@@ -363,7 +363,7 @@ impl WgpuRenderer {
     /// as tall as BANDS make its row.
     pub(super) fn push_background(out: &mut BackgroundBuckets, params: &FrameParams<'_>, bands: &RowBgBands, glyph: &FrameGlyph) {
         let (frame, faces, (dx, dy)) = (params.frame_glyphs, params.faces, params.offset);
-        let bare = |bg: Color| super::blocks::ground(frame, glyph, bg).is_some();
+        let bare = |bg: Color| super::blocks::behind(frame, glyph, bg);
         match glyph {
             FrameGlyph::Background { bounds, color } => {
                 add_rect(&mut out.window, bounds.x + dx, bounds.y + dy, bounds.width, bounds.height, color);
