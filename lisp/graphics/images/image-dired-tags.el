@@ -285,11 +285,13 @@ Optionally use old comment from FILE as initial value."
     (nreverse starts)))
 
 (defun image-dired-edit--changes ()
-  "The fields edited, each (FILE KIND OLD NEW)."
-  (cl-loop for start in (image-dired-edit--fields)
-           for field = (get-text-property (1- start) 'image-dired-field)
-           for new = (buffer-substring-no-properties start (text-property-any start (point-max) 'read-only t))
-           unless (equal new (nth 2 field)) collect (append field (list new))))
+  "The fields edited in the whole buffer, each (FILE KIND OLD NEW)."
+  (save-restriction
+    (widen)
+    (cl-loop for start in (image-dired-edit--fields)
+             for field = (get-text-property (1- start) 'image-dired-field)
+             for new = (buffer-substring-no-properties start (text-property-any start (point-max) 'read-only t))
+             unless (equal new (nth 2 field)) collect (append field (list new)))))
 
 (defun image-dired-edit--tags (text)
   "The tags in TEXT, separated by commas."

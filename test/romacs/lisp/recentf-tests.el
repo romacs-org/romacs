@@ -98,6 +98,17 @@
     (should (string-match-p "No recent file matches" (buffer-string)))
     (should-error (recentf-tests--key "RET") :type 'user-error)))
 
+(ert-deftest recentf-list-drawn-anew-while-narrowed-is-whole-once ()
+  (recentf-tests--with-list (copy-sequence recentf-tests--files)
+    (dolist (key '("m" "g" "D"))
+      (widen)
+      (romacs-list-goto (nth 3 recentf-list))
+      (narrow-to-region (pos-bol) (pos-bol 2))
+      (cl-letf (((symbol-function 'y-or-n-p) #'always)) (recentf-tests--key key))
+      (widen)
+      (ert-info (key :prefix "After: ")
+        (should (equal (recentf-tests--shown) recentf-list))))))
+
 (ert-deftest recentf-mode-loads-no-view-library ()
   "Keeping the recent list loads nothing its view alone needs."
   (let ((out (with-temp-buffer

@@ -71,4 +71,15 @@
    (image-dired-edit-tests--key "<backtab>")
    (should (looking-at-p "xy$"))))
 
+(ert-deftest image-dired-edit-saves-what-is-outside-a-narrowing ()
+  (image-dired-edit-tests--with-form
+   (insert "one ")
+   (image-dired-edit-tests--key "TAB")
+   (image-dired-edit-tests--key "TAB")
+   (insert "two")
+   (narrow-to-region (pos-bol) (pos-bol 2))
+   (image-dired-edit-tests--key "C-c C-c")
+   (should (equal (image-dired-get-comment a) "one a cat"))
+   (should (equal (image-dired-get-comment b) "two"))))
+
 ;;; image-dired-edit-tests.el ends here
