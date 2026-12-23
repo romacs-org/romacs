@@ -881,6 +881,8 @@ the only ones with requests it answers."
     (romacs-agent-service-tests--write-manifest "child" "lead")
     (romacs-agent-service-start socket)
     (let* ((asked nil) (summary (symbol-function 'romacs-agent-summary)) (romacs-agent-approval-policy romacs-agent-approval-policy)
+           ;; Every row on the first page, however busy the machine is.
+           (romacs-agent-service--page-time 3600)
            (read (lambda ()
                    (setq asked nil)
                    (cl-letf (((symbol-function 'romacs-agent-summary)

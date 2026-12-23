@@ -29,6 +29,7 @@ def workspace(root):
         'crates/romacs-vm/src/gc.rs': '',
         'crates/romacs-vm/tests/all/standalone.txt': 'plain: runs in a child process\n',
         'crates/romacs-vm/tests/quit_async.rs': '',
+        'crates/romacs-vm/tests/elisp_runner.rs': '',
         'crates/romacs-vm/tests/pane_header.rs': '#[path = "support/gui_probe.rs"]\nmod gui_probe;\n',
         'crates/romacs-vm/tests/support/gui_probe.rs': '#[path = "gnu_lisp.rs"]\nmod gnu_lisp;\n',
         'crates/romacs-vm/tests/support/gnu_lisp.rs': 'fn f() { root.join("lisp/session/x.el"); }\n',
@@ -48,6 +49,7 @@ def workspace(root):
                                                     '[lib]\nproc-macro = true\n',
         'crates/romacs-vm-gui-test-build/src/lib.rs': '//! Reads the standalone.txt list.\n',
         'crates/romacs-vm-gui/tests/scaling.rs': 'const H: &str = "harness/scaling_live.py";\n',
+        'crates/romacs-vm-gui/tests/find_file.rs': '',
         'crates/romacs-vm-gui/tests/fixtures/sample.el': '',
         'crates/romacs-vm-gui/tests/samples.rs': 'const F: &str = "tests/fixtures/sample.el";\n',
         'crates/romacs-vm-gui/tests/lisp_tree_compiles.rs': 'const K: &str = include_str!("lisp_tree_compile_failures.txt");\n',
@@ -452,6 +454,21 @@ class Select(unittest.TestCase):
         self.assertEqual((found['packages'], set(found['files'])), ({}, {'romacs-vm::quit_async'}))
         self.assertIn(impact.test_file('romacs-vm::quit_async'), found['filter'])
 
+    def test_deleted_test_files_are_omitted_from_selection_and_runs(self):
+        gone = 'crates/romacs-vm/tests/previous.rs'
+        alone = self.select(gone, landing=True)
+        self.assertEqual((alone['packages'], alone['files'], alone['filter']), ({}, {}, ''))
+        self.assertEqual(impact.runs(alone, self.root), [])
+        mixed = self.select(gone, 'crates/romacs-vm/tests/quit_async.rs', landing=True)
+        self.assertEqual((mixed['packages'], set(mixed['files'])), ({}, {'romacs-vm::quit_async'}))
+        self.assertNotIn('previous', mixed['filter'])
+        (package, flags, terms), = impact.runs(mixed, self.root, structural=False)
+        self.assertEqual((package, flags), ('romacs-vm', ['--test', 'all']))
+        self.assertIn(impact.test_file('romacs-vm::quit_async'), terms)
+        self.assertNotIn('previous', terms)
+        unfolded = self.select('crates/romacs-display-runtime/tests/previous.rs', landing=True)
+        self.assertEqual((unfolded['files'], unfolded['filter'], impact.runs(unfolded, self.root)), ({}, '', []))
+
     def test_a_test_file_is_named_in_its_packages_folded_targets_only(self):
         self.assertEqual(impact.test_file('romacs-vm-gui::samples'),
                          'binary_id(romacs-vm-gui::samples) | ((binary_id(romacs-vm-gui::all)) & test(/^samples::/))')
@@ -765,7 +782,9 @@ class Select(unittest.TestCase):
 
         self.assertEqual(flags('quit_async', 'filelock'), ['--test', 'all'])
         self.assertEqual(flags('pane_header', 'plain'), ['--test', 'gnu', '--test', 'plain'])
-        self.assertEqual(flags('gone'), impact.test_modules.targets(self.root, 'romacs-vm'))
+        unknown = {'everything': False, 'packages': {}, 'files': {'romacs-vm::unknown': 'synthetic'}}
+        self.assertEqual(impact.runs(unknown, self.root, structural=False)[0][1],
+                         impact.test_modules.targets(self.root, 'romacs-vm'))
         with patch.object(impact, 'STRUCTURAL', ('romacs-vm::quit_async',)):
             runs = impact.runs(self.select('crates/romacs-vm-gui/tests/samples.rs'), self.root)
             self.assertEqual([flags for _, flags, _ in runs], [['--test', 'all'], ['--test', 'all']])
