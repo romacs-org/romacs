@@ -180,6 +180,7 @@ answer not handled leaves its session starting)."
 
 (defun romacs-agent--supervisor-attached (session process &optional record)
   "Finish SESSION's replay from PROCESS (with ack RECORD) and let work go."
+  (process-put process 'replay-queue nil)
   (romacs-agent--reset-after-replay session record)
   (when-let* ((status (ignore-errors (romacs-agent--read-status session))))
     (process-put process 'host-run (gethash "hostRun" status)))

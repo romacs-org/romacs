@@ -351,6 +351,58 @@ attach."
           (delete-process old)
           (delete-process (romacs-agent-connection s)))))))
 
+(ert-deftest romacs-agent-reattach-restart-before-storage ()
+  ;; The host got the line before the restart.  The old input first
+  ;; becomes visible during catch-up, after the queue has been restored.
+  (dolist (harness '(claude codex agy))
+    (dolist (blocked '(stopped full ring))
+      (romacs-agent-test-with-store
+        (let* ((id (romacs-agent--uuid))
+               (dir (expand-file-name id (romacs-agent--state-root)))
+               (s (romacs-agent--make :id id :dir dir :state 'detached :harness harness))
+               (ring (eq blocked 'ring)))
+          (make-directory dir t)
+          (unless ring (write-region "" nil (expand-file-name "journal.jsonl" dir) nil 'silent))
+          (dolist (key '("first" "second"))
+            (romacs-agent--keep-item s (romacs-agent-item key :id key :position 1 :held (and ring 'sending))))
+          (romacs-agent-test-attach s t)
+          (setf (romacs-agent-caught-up s) nil)
+          (let ((host (romacs-agent-connection s)))
+            (unwind-protect
+                (progn
+                  (when (eq blocked 'stopped)
+                    (romacs-agent--confirm-input s (romacs-mcp--object "romacsQueued" "older")))
+                  (romacs-agent--restore-queue s nil)
+                  (should (= (romacs-agent-queue-length s) (if ring 0 2)))
+                  (when (eq blocked 'full)
+                    (romacs-agent--apply-attachment-record s host (romacs-mcp--object "storage" "failing")))
+                  (romacs-agent--record s (romacs-mcp--object "seq" 1 "in"
+                                                              (romacs-mcp--object "romacsQueued" "first" "romacsJoined" ["second"])))
+                  (should-not (romacs-agent-queue s))
+                  (should (zerop (romacs-agent-queue-length s)))
+                  (should-not (romacs-agent-store-queued id)))
+              (delete-process host))))))))
+
+(ert-deftest romacs-agent-reattach-reads-saved-rows-once-per-replay ()
+  (romacs-agent-test-with-store
+    (let* ((id (romacs-agent--uuid))
+           (dir (expand-file-name id (romacs-agent--state-root)))
+           (s (romacs-agent--make :id id :dir dir :state 'detached :harness 'claude))
+           (read-rows (symbol-function 'romacs-agent-store--queued-read-file))
+           (reads 0))
+      (make-directory dir t)
+      (romacs-agent--keep-item s (romacs-agent-item "waiting" :id "waiting" :position 1))
+      (dotimes (pass 2)
+        (romacs-agent-test-attach s t)
+        (setf (romacs-agent-caught-up s) nil)
+        (unwind-protect
+            (cl-letf (((symbol-function 'romacs-agent-store--queued-read-file)
+                       (lambda (&rest args) (cl-incf reads) (apply read-rows args))))
+              (dotimes (i 50)
+                (romacs-agent--confirm-input s (romacs-mcp--object "romacsQueued" (number-to-string i))))
+              (should (= reads (1+ pass))))
+          (delete-process (romacs-agent-connection s)))))))
+
 (ert-deftest romacs-agent-reattach-replayed-group-retires-only-its-saved-rows ()
   (dolist (harness '(claude codex agy))
     (romacs-agent-test-with-store

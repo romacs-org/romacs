@@ -155,25 +155,42 @@ take their single row off the queue before launching."
       (cl-loop for item in items unless (gethash (romacs-agent-item-id item) known) collect item)
     items))
 
+(defun romacs-agent--outstanding-ids (session)
+  "IDs awaiting their live group's echo in SESSION."
+  (cl-loop for group in (gethash session romacs-agent--unconfirmed)
+           append (mapcar #'romacs-agent-item-id (car group))))
+
 (defun romacs-agent--inactive-rows (session saved)
   "Rows of SAVED neither queued nor awaiting an echo in SESSION."
   (romacs-agent--queued-except
    saved (append (mapcar #'romacs-agent-item-id (romacs-agent-queue session))
-                 (cl-loop for group in (gethash session romacs-agent--unconfirmed)
-                          append (mapcar #'romacs-agent-item-id (car group))))))
+                 (romacs-agent--outstanding-ids session))))
+
+(defun romacs-agent--replay-queue (session host)
+  "Index SESSION's saved rows once for HOST's replay, excluding active writes."
+  (or (process-get host 'replay-queue)
+      (let ((rows (make-hash-table :test #'equal)) (id (romacs-agent-id session)))
+        (when (file-exists-p (romacs-agent-store--queued-file id))
+          (dolist (item (romacs-agent--queued-except (romacs-agent-store-queued id) (romacs-agent--outstanding-ids session)))
+            (puthash (romacs-agent-item-id item) item rows)))
+        (process-put host 'replay-queue rows)
+        rows)))
 
 (defun romacs-agent--confirm-input (session input)
   "Retire only an exact echo of SESSION's group in INPUT."
-  ;; After an editor restart only the saved rows remain. A replay copy
-  ;; shares the session ID, but must never change the live queue.
   (when-let* ((id (gethash "romacsQueued" input))
               ((not (or (romacs-agent-caught-up session) (romacs-agent--replay-copy-p session))))
-              ((processp (romacs-agent-connection session)))
-              (key (romacs-agent-id session))
-              ((file-exists-p (romacs-agent-store--queued-file key)))
-              (ids (cons id (append (gethash "romacsJoined" input) nil)))
-              (saved (romacs-agent--inactive-rows session (romacs-agent-store-queued key)))
-              (confirmed (cl-remove-if-not (lambda (item) (member (romacs-agent-item-id item) ids)) saved)))
+              (host (romacs-agent-connection session)) ((processp host))
+              (rows (romacs-agent--replay-queue session host))
+              (confirmed (cl-loop for key in (cons id (append (gethash "romacsJoined" input) nil))
+                                  for item = (gethash key rows) when item collect item)))
+    (dolist (item confirmed)
+      ;; Restore can run between two replay records, creating new objects.
+      (let* ((key (romacs-agent-item-id item))
+             (waiting (cl-find key (romacs-agent-queue session) :key #'romacs-agent-item-id :test #'equal)))
+        (remhash key rows)
+        (when (and waiting (not (romacs-agent-item-held waiting)))
+          (romacs-agent--dequeue session waiting t))))
     (romacs-agent--unkeep-items session confirmed))
   (when-let* ((id (gethash "romacsQueued" input))
               (groups (gethash session romacs-agent--unconfirmed))
