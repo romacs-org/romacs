@@ -75,14 +75,18 @@ impl Vm {
             let point = self.window_point_value(window)?.integer_value();
             let id = self.window(window)?.id;
             let hooked = self.display_state.hooked.as_ref();
-            match hooked.unwrap_or(&self.display_state.shown).get(&id) {
+            let told = match hooked {
+                Some(hooked) => hooked.get(&id).map(|(key, point)| (key, *point)),
+                None => self.display_state.shown.get(&id).map(|shown| (&shown.key, shown.point)),
+            };
+            match told {
                 // A collection may have moved what a saved key names.
-                Some(shown) if hooked.is_some() && shown.key.collections != key.collections => all = true,
-                Some(shown) if !shown.key.same_size(&key) => all = true,
-                Some(shown) if shown.key.same_display(&key) => {
+                Some((old, _)) if hooked.is_some() && old.collections != key.collections => all = true,
+                Some((old, _)) if !old.same_size(&key) => all = true,
+                Some((old, old_point)) if old.same_display(&key) => {
                     // Selection flags the window it left and the one it reached.
-                    if shown.key.selected_id != key.selected_id && [shown.key.selected_id, key.selected_id].contains(&id) { picked.push(window); }
-                    else if point != Some(shown.point) { moved.push(window); }
+                    if old.selected_id != key.selected_id && [old.selected_id, key.selected_id].contains(&id) { picked.push(window); }
+                    else if point != Some(old_point) { moved.push(window); }
                 }
                 Some(_) => buffers.push(key.buffer),
                 // A mini-window or child frame's window keeps no record.
@@ -532,9 +536,8 @@ impl Vm {
     /// fontifying it: a buffer that asks so (`romacs-fontify-after-frame`,
     /// classic C's) and has fontification functions, its text edited since
     /// a frame last fontified it by LIMIT bytes at most (`Unshown::small`),
-    /// by typing: the last command `self-insert-command` or Org's
-    /// `org-self-insert-command`, whose character inherits the face it is
-    /// drawn with. A yank's text has none.
+    /// by typing: the last command one whose symbol asks so too, as its
+    /// character inherits the face it is drawn with. A yank's text has none.
     fn fontify_after_frame(&mut self, buffer: Value, limit: &mut Option<i64>) -> Result<bool> {
         if self.treesit_text_of(buffer)?.is_none_or(|text| text.unshown.edited() == 0) {
             return Ok(false);
@@ -546,9 +549,9 @@ impl Vm {
         }
         let last = self.known_slot(crate::known::Known::RealLastCommand);
         let last = self.variable_value(last)?;
-        if last != self.known_symbol(crate::known::Known::SelfInsertCommand) && last != self.intern("org-self-insert-command") {
-            return Ok(false);
-        }
+        // A command that is no symbol, a lambda or a keyboard macro, has no properties.
+        let property = self.known_symbol(crate::known::Known::FontifyAfterFrame);
+        if !set(self.symbol_property(last, property)) { return Ok(false); }
         let limit = *limit.get_or_insert_with(|| self.treesit_show_limit());
         Ok(self.treesit_text_of(buffer)?.is_some_and(|text| text.unshown.small(limit)))
     }
@@ -619,7 +622,7 @@ impl Vm {
         }
         let state = &mut self.display_state;
         state.parses.frame = Some(DeferredFrame { repaint: ids, running });
-        state.hooked.get_or_insert_with(|| state.shown.clone());
+        state.hooked.get_or_insert_with(|| state.shown.iter().map(|(&id, shown)| (id, (shown.key.clone(), shown.point))).collect());
         Ok(())
     }
     /// `redisplay` ran the hooks: they have been told what changed so far.
@@ -659,13 +662,14 @@ mod tests {
     use crate::Vm;
 
     /// A buffer that fontifies after the frame shows a typed character
-    /// first, whether `self-insert-command` or Org's own command typed it;
-    /// any other command's edit is fontified before its frame.
+    /// first, whichever command that asks so typed it; any other command's
+    /// edit is fontified before its frame.
     #[test]
     fn typed_characters_show_before_their_fontification() {
         let mut vm = Vm::new();
         vm.set_gc_stress(0);
         vm.eval_source_raw("(progn (defvar romacs-treesit-show-before-parse 8) (defvar romacs-fontify-after-frame nil) \
+            (put 'my-insert 'romacs-fontify-after-frame t) \
             (set-window-buffer nil (get-buffer-create \"typed\")) (set-buffer \"typed\") (insert \"prose\\n\") \
             (set (make-local-variable 'romacs-fontify-after-frame) t) \
             (set (make-local-variable 'fontification-functions) \
@@ -673,7 +677,7 @@ mod tests {
             .expect("setup");
         vm.frame_snapshot(800, 600).expect("frame");
         for (command, shown_first) in
-            [("self-insert-command", true), ("org-self-insert-command", true), ("yank", false)]
+            [("my-insert", true), ("yank", false), ("(lambda () (interactive))", false)]
         {
             vm.eval_source_raw(&format!("(progn (insert \"x\") (setq real-last-command '{command}))")).expect("edit");
             vm.defer_parse().expect("defer");

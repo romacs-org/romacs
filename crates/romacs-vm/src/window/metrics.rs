@@ -62,7 +62,7 @@ impl Windows<'_> {
             Some(name) => self.vm.named_buffer(&name).unwrap_or(Value::NIL),
             None => object,
         };
-        if !matches!(self.vm.object_if(buffer), Some(Object::Buffer(b)) if b.state.live) { return Ok(Value::NIL); }
+        if !self.vm.live_buffer_value(buffer) { return Ok(Value::NIL); }
         let selected = self.vm.window_root_peek(SELECTED);
         let (_, windows) = self.candidates(selected, Value::TRUE, Value::TRUE)?;
         let ids: Vec<u64> = windows.into_iter().filter_map(|w| self.get(w).ok().filter(|w| w.live() && w.buffer == buffer).map(|w| w.id)).collect();

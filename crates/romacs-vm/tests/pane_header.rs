@@ -1260,7 +1260,7 @@ impl romacs_vm::LayoutHost for Scaled {
     #[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, clippy::cast_precision_loss, reason = "a row is far under 2^24 px")]
     fn measure(&mut self, input: &romacs_layout_input::MeasureInput, columns: &dyn romacs_layout_input::Columns) -> Result<romacs_layout_input::Measured, String> {
         let mut measured = self.0.measure(input, columns)?;
-        for (height, face) in measured.face_heights.iter_mut().zip(&input.faces) {
+        for (height, face) in measured.face_heights.iter_mut().zip(input.faces.iter()) {
             let edges = face.decor.boxed.map_or(0, |b| 2 * u32::from(b.horizontal.max(0).unsigned_abs()));
             *height = (*height as f32 * (face.pixel_size / self.1).max(1.0)).round() as u32 + edges;
         }
