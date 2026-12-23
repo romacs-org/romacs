@@ -4,9 +4,9 @@ use crate::markdown::PARSES;
 use crate::quit::query_polls;
 use crate::{QuitSignal, Vm};
 
-/// `show' faces what redisplay would, the text without `fontified', marked
-/// first and unmarked by a quit, as `jit-lock-fontify-now' does;
-/// `cut-before' deletes as an edit JIT Lock saw; `faces' lists the buffer's
+/// `show` faces what redisplay would, the text without `fontified`, marked
+/// first and unmarked by a quit, as `jit-lock-fontify-now` does;
+/// `cut-before` deletes as an edit JIT Lock saw; `faces` lists the buffer's
 /// faces.
 const PRELUDE: &str = r"(progn
   (defalias 'show (lambda ()
