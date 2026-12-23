@@ -98,5 +98,73 @@
   ;; A register's strings lose their properties all the same.
   (should (equal-including-properties (warm-restart--strip (vector (propertize "b" 'face 'bold))) ["b"])))
 
+;; `print-secrets' is what stars these: nothing looks into them before the print.
+(ert-deftest warm-restart-secrets-a-buffer-s-name-is-starred ()
+  (warm-restart-secrets-tests--with
+    (with-current-buffer buffer
+      (rename-buffer (concat "wrs-" (warm-restart-secrets-tests--secret)))
+      (setq default-directory (concat dir (warm-restart-secrets-tests--secret) "/")))
+    (dolist (file (list (warm-restart-write) (plist-get (romacs-checkpoint-now) :file)))
+      (should-not (string-search "UNIQUESECRET" (warm-restart-secrets-tests--bytes file)))
+      (let ((records (plist-get (car (warm-restart--read file)) :buffers)))
+        (should (cl-find (concat "wrs-" (make-string 12 ?*)) records :key (lambda (r) (plist-get r :name)) :test #'equal))))))
+
+;; Two names that differ only in their secret are one name starred.
+(ert-deftest warm-restart-secrets-names-starred-alike-lose-no-text ()
+  (warm-restart-secrets-tests--with
+    (let ((texts '("first text" "second text")) (names '("AAAA" "BBBB")) file)
+      (cl-flet ((ours () (seq-filter (lambda (b) (string-prefix-p "wrs-twin-" (buffer-name b))) (buffer-list)))
+                (discard (b) (with-current-buffer b (set-buffer-modified-p nil)) (kill-buffer b)))
+        (unwind-protect
+            (progn
+              (cl-mapc (lambda (name text)
+                         (with-current-buffer (generate-new-buffer "wrs-twin")
+                           (text-mode) (insert text)
+                           (rename-buffer (concat "wrs-twin-" (propertize name 'romacs-secret t)))))
+                       names texts)
+              (setq file (warm-restart-write))
+              (mapc #'discard (ours))
+              (warm-restart-restore-image file)
+              (should (equal (sort (mapcar (lambda (b) (with-current-buffer b (buffer-string))) (ours)) #'string<) texts)))
+          (mapc #'discard (ours)))))))
+
+(ert-deftest warm-restart-secrets-a-file-visited-by-a-marked-name-comes-back ()
+  ;; Its path pasted from a decrypted buffer is marked, and names a file all the same.
+  (warm-restart-secrets-tests--with
+    (let ((path (expand-file-name "plan.txt" dir)) visiting)
+      (write-region "on disk\n" nil path nil 'silent)
+      (unwind-protect
+          (progn
+            (setq visiting (find-file-noselect (propertize path 'romacs-secret t)))
+            (with-current-buffer visiting
+              (should (warm-restart--secret-p buffer-file-name))
+              (set-register ?p (copy-marker 3)))
+            (let ((form (car (warm-restart--read (warm-restart-write)))))
+              (should (cl-find path (plist-get form :buffers) :key (lambda (r) (plist-get r :file)) :test #'equal))
+              (should (equal (alist-get ?p (plist-get form :registers)) (list 'file-query path 3))))
+            (with-current-buffer visiting (goto-char (point-max)) (insert "typed"))
+            (dolist (file (list (warm-restart-write) (plist-get (romacs-checkpoint-now) :file)))
+              (should (cl-find path (plist-get (car (warm-restart--read file)) :buffers)
+                               :key (lambda (r) (plist-get r :file)) :test #'equal))))
+        (when visiting (with-current-buffer visiting (set-buffer-modified-p nil)) (kill-buffer visiting))))))
+
+(ert-deftest warm-restart-secrets-what-else-marked-text-carries-is-left-out ()
+  ;; The printer keeps the other properties of text it stars: org-crypt
+  ;; puts a checksum of the text on it, a link its address.
+  (let ((value (list (propertize "UNIQUESECRET" 'romacs-secret t 'org-crypt-checksum "CHECKSUM"
+                                 'htmlize-link '(:uri "UNIQUESECRET")))))
+    (warm-restart-secrets-tests--with
+      (with-current-buffer buffer
+        (setq-local desktop-locals-to-save (append '(warm-restart-secrets-tests--local desktop-locals-to-save)
+                                                   (default-value 'desktop-locals-to-save)))
+        (setq-local warm-restart-secrets-tests--local value)
+        (push (list 'apply #'ignore value) buffer-undo-list))
+      (let ((warm-restart-image-part-functions (list (lambda () (cons 'wrs-part value)))))
+        (dolist (file (list (warm-restart-write) (plist-get (romacs-checkpoint-now) :file)))
+          (let ((bytes (warm-restart-secrets-tests--bytes file)))
+            (should (string-search (make-string 12 ?*) bytes))
+            (should-not (string-search "UNIQUESECRET" bytes))
+            (should-not (string-search "CHECKSUM" bytes))))))))
+
 (provide 'warm-restart-secrets-tests)
 ;;; warm-restart-secrets-tests.el ends here

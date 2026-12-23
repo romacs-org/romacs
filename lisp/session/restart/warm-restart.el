@@ -108,7 +108,7 @@ nil when it cannot be carried, or is a secret."
         ((markerp value)
          (let ((buffer (marker-buffer value)))
            (cond ((null buffer) nil)
-                 ((buffer-file-name buffer) (list 'file-query (buffer-file-name buffer) (marker-position value)))
+                 ((buffer-file-name buffer) (list 'file-query (warm-restart--file-name buffer) (marker-position value)))
                  (t (list 'warm-restart-position (with-current-buffer buffer (warm-restart--buffer-id))
                           (marker-position value))))))
         (t (let ((value (warm-restart--strip value))) (and (warm-restart--portable-p value) value)))))

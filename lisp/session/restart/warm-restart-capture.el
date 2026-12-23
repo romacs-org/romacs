@@ -256,6 +256,13 @@ text of it was marked a secret."
   (push buffer (cdr blobs))
   (1- (cl-incf (car blobs))))
 
+;; A path pasted from a decrypted buffer is marked `romacs-secret', and
+;; starred it would name no file.
+(defun warm-restart--file-name (&optional buffer)
+  "The file BUFFER, the current one by default, visits, as an image names
+it: never starred.  nil when it visits none."
+  (when-let* ((file (buffer-file-name buffer))) (substring-no-properties file)))
+
 (defun warm-restart--file-gone-p ()
   "Whether the visited file is gone, or may be: its existence could not be
 checked.  A remote file counts as there: asking its host could hold the
@@ -290,7 +297,7 @@ onto BLOBS, a cell (COUNT . BUFFERS), and name its index."
                   :modified (and (buffer-modified-p) t) :typed (warm-restart-unsaved-p) :undo (car undo) :undo-cut (cdr undo)
                   :unibyte (not enable-multibyte-characters) :properties (warm-restart--property-runs))
             (and buffer-file-name
-                 (list :file buffer-file-name :modtime (visited-file-modtime)))
+                 (list :file (warm-restart--file-name) :modtime (visited-file-modtime)))
             (and carry (list :blob (warm-restart--add-blob (current-buffer) blobs))))))
 
 (defun warm-restart--unsaved-data ()
@@ -322,7 +329,7 @@ is not portable."
        (let ((misc (warm-restart--handler-data)))
          (if (warm-restart--portable-p misc)
              (append (warm-restart--common)
-                     (list :strategy 'handler :misc misc :file buffer-file-name
+                     (list :strategy 'handler :misc misc :file (warm-restart--file-name)
                            :unsaved (warm-restart--unsaved-data)))
            (list :lost (buffer-name) :reason (format "%s data is not portable" major-mode))))))))
 

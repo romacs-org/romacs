@@ -272,13 +272,16 @@ a part that is not data is left out, and its secrets are starred."
 
 (defun warm-restart--print (form)
   "FORM printed under fixed bindings, so ambient printer settings never
-reach an image."
+reach an image, each secret in it starred.  `print-secrets' stars what
+nothing looked into before, a buffer's name; it keeps what else marked
+text carries, a checksum of it too, so data goes through
+`warm-restart--strip' first."
   (let ((print-length nil) (print-level nil) (print-circle t) (print-gensym t)
         (print-escape-newlines nil) (print-escape-nonascii nil)
         (print-escape-multibyte nil) (print-escape-control-characters nil)
         (print-continuous-numbering nil) (print-number-table nil)
         (float-output-format nil) (print-integers-as-characters nil)
-        (print-charset-text-property nil) (print-quoted t))
+        (print-charset-text-property nil) (print-quoted t) (print-secrets 'star))
     (prin1-to-string form)))
 
 (defun warm-restart--invalid (form blobs)
