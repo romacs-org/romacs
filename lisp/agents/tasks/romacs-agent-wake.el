@@ -230,11 +230,11 @@ CHILD's, when read already."
     (romacs-agent-tools--prune-ends child summary)
     (when parent
       (dolist (end ends)
-        (puthash child (car end) romacs-agent-tools--handed)
-        ;; A newer end of it: one held before is superseded, and done with.
+        ;; One held before is superseded.  Its receipt first: it may fail.
         (when-let* ((held (gethash child romacs-agent-tools--held)))
-          (remhash child romacs-agent-tools--held)
-          (romacs-agent-tools--answer child (car held)))
+          (romacs-agent-tools--answer child (car held))
+          (remhash child romacs-agent-tools--held))
+        (puthash child (car end) romacs-agent-tools--handed)
         (when (romacs-agent-tools--wanted-p child (car end) summary)
           (cond
            ((not (romacs-agent-tools--wakes-p child end summary))
