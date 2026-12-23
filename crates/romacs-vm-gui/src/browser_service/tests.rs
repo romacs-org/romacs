@@ -35,6 +35,8 @@ fn temporary_profiles_are_each_users_own() {
 #[test]
 fn a_vanished_temporary_directory_gets_no_profile() {
     let (dir, _) = scratch("vanished");
+    // Whatever the umask left others.
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).expect("made private");
     checked(&dir, 0o022).expect("there");
     let gone = dir.join("gone");
     let refused = checked(&gone, 0o022).expect_err("refused");

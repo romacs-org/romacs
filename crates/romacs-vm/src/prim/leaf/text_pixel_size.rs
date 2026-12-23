@@ -661,7 +661,7 @@ mod tests {
             ("(make-string 1000000 ?a) \"\\n\"", 1_000_002, vec![64 * K]),
             ("(make-string 1000000 ?a) (make-string 150000 ?\\n)", 1_000_002, vec![64 * K, 128 * K, 256 * K]),
             // A tail that would start inside a character starts before it.
-            ("(make-string 100000 ?日) \"\\n\"", 100_002, vec![64 * K]),
+            ("(make-string 100000 ?日) (make-string 65536 ?\\n)", 100_002, vec![64 * K, 128 * K + 2]),
             ("\"ab\" (make-string 100000 ?\\n)", 4, vec![64 * K, 100_002]),
             ("(make-string 100000 ?\\n)", 2, vec![64 * K, 100_000]),
             ("(make-string 65536 ?\\n)", 2, vec![64 * K, 64 * K]),
