@@ -607,7 +607,7 @@ activeTool, watchUnit, lastActivityAt, workerCount and activeWorkers. status kee
 one given (active: running, waiting or watching); titleContains those whose title or objective (what the session \
 says it works on now, null when it said nothing or is not loaded since a restart) has it, in any case. \
 work: each worktree it changes, its branch and changedFiles since it left the trunk. sharedWithYou: where its changes \
-meet yours: deletedThere, deletedHere (moved ones too), sameLines, sameFiles (different places), sameCheckout. They are kept \
+meet yours: deletedThere, deletedHere (moved ones too), sameFiles, sameCheckout. They are kept \
 on disk, so a restarted Romacs or a lead that lost its context finds them again. A page at a time: limit rows \
 (default 50, at most 200) from offset; total counts them all and nextOffset reads on. Pass prefixId=nextPrefixId to detect reordering. \
 If restart is true start over. Offset alone can skip or repeat tasks as activity changes. Read one whole with \
