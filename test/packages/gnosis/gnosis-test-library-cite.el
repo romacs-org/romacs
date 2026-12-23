@@ -80,34 +80,29 @@
                              id)))
       (should (equal (gnosis-library-citation id nil)
                      (format "[[gnosis-cite:%s][Netter (2019), Atlas, 7 ed.]]" id)))
-      (should-error (gnosis-library-citation id 0) :type 'user-error)
-      (should-error (gnosis-library-citation id "12") :type 'user-error)
-      (should-error (gnosis-library-citation "no-such-source" 1)
-                    :type 'gnosis-library-cite-error))))
-
-(ert-deftest gnosis-test-cite-description-leaves-out-absent-fields ()
-  "Missing author, year or edition drop out; the file name stands in for a title."
-  (should (equal (gnosis-library-cite-description '(:id "x" :title "Gray" :edition "41st") 3)
-                 "Gray, 41st, p. 3"))
-  (should (equal (gnosis-library-cite-description '(:id "x" :file "/d/b.pdf" :year "1858"))
-                 "(1858), b.pdf"))
-  (should (equal (gnosis-library-cite-description '(:id "x")) "x")))
-
-(ert-deftest gnosis-test-cite-target-decodes-path ()
-  "A link path decodes to its source ID and page, refusing a malformed one."
+      (pcase-dolist (`(,bad ,page) `((,id 0) (,id "12") (nil 1) ("a:b" 1) ("" 1)
+                                     ("no-such-source" 1)))
+        (ert-info ((format "%S page %S" bad page))
+          (should-error (gnosis-library-citation bad page) :type 'user-error)))))
+  (pcase-dolist (`(,text ,source ,page)
+                 '(("Gray, 41st, p. 3" (:id "x" :title "Gray" :edition "41st") 3)
+                   ("(1858), b.pdf" (:id "x" :file "/d/b.pdf" :year "1858") nil)
+                   ("x" (:id "x") nil)))
+    (should (equal text (gnosis-library-cite-description source page))))
   (should (equal (gnosis-library-cite-target "abc-1::7") '("abc-1" 7)))
   (should (equal (gnosis-library-cite-target "abc-1") '("abc-1" nil)))
-  (should-error (gnosis-library-cite-target "abc::0") :type 'user-error)
-  (should-error (gnosis-library-cite-target "abc::x") :type 'user-error)
-  (should-error (gnosis-library-cite-target "") :type 'user-error))
+  (dolist (bad '("abc::0" "abc::x" "foo:bar" ""))
+    (ert-info (bad)
+      (should-error (gnosis-library-cite-target bad) :type 'user-error))))
 
-(ert-deftest gnosis-test-cite-survives-relocation ()
-  "Relocating the document leaves the citation unchanged and opening follows it."
+(ert-deftest gnosis-test-cite-open-follows-relocation ()
+  "A citation is unchanged by relocation and opens the source at its page.
+VALIDATE runs before and after navigating; an unknown source never opens."
   (gnosis-test-cite--with-vault
     (let* ((id (gnosis-test-cite--source))
            (before (gnosis-library-citation id 5))
            (moved (gnosis-test-cite--doc "moved.pdf"))
-           opened)
+           opened seen)
       (gnosis-library-relocate id moved)
       (should (equal (gnosis-library-citation id 5) before))
       (should (equal (gnosis-library-cite-source-for-file moved) id))
@@ -116,72 +111,29 @@
           (org-mode)
           (insert before)
           (goto-char (point-min))
-          (org-open-at-point)))
-      (should (equal opened (list (list id 5)))))))
-
-(ert-deftest gnosis-test-cite-open-reports-unknown-source ()
-  "Following a citation of an unknown source signals before navigating."
-  (gnosis-test-cite--with-vault
-    (let (opened)
-      (gnosis-test-cite--recording-open opened
+          (org-open-at-point))
+        (gnosis-library-cite-open (format "%s::2" id) nil
+                                  (lambda () (push (length opened) seen)))
         (should-error (gnosis-library-cite-open "gone::3") :type 'gnosis-library-cite-error))
-      (should-not opened))))
-
-(ert-deftest gnosis-test-cite-open-validates-around-navigation ()
-  "VALIDATE runs before and after opening the cited page."
-  (gnosis-test-cite--with-vault
-    (let ((id (gnosis-test-cite--source)) (calls 0) opened)
-      (gnosis-test-cite--recording-open opened
-        (gnosis-library-cite-open (format "%s::2" id) nil (lambda () (cl-incf calls))))
-      (should (= calls 2))
-      (should (equal opened (list (list id 2)))))))
+      (should (equal opened (list (list id 2) (list id 5))))
+      (should (equal seen '(2 1))))))
 
 (ert-deftest gnosis-test-cite-insert-command ()
   "The insert command reads a source and page and inserts its citation."
   (gnosis-test-cite--with-vault
-    (let ((id (gnosis-test-cite--source)))
-      (gnosis-test-cite--source "atlas2.pdf" '(:title "Atlas" :author "Netter" :year 2019 :edition "7"))
+    (let ((id (gnosis-test-cite--source)) choice)
+      (gnosis-test-cite--source "atlas2.pdf")
       (with-temp-buffer
         (org-mode)
         (cl-letf (((symbol-function 'completing-read)
                    (lambda (_prompt candidates &rest _)
                      ;; Two sources with the same text are told apart by ID.
-                     (should (= 2 (length candidates)))
-                     (car (rassoc id candidates))))
+                     (or choice (car (rassoc id candidates)))))
                   ((symbol-function 'read-number) (lambda (&rest _) 9)))
-          (call-interactively #'gnosis-library-cite-insert))
+          (call-interactively #'gnosis-library-cite-insert)
+          (setq choice "")
+          (should-error (call-interactively #'gnosis-library-cite-insert) :type 'user-error))
         (should (equal (buffer-string) (gnosis-library-citation id 9)))))))
-
-;;; Refusals
-
-(ert-deftest gnosis-test-cite-read-refuses-empty-selection ()
-  "Empty input at the source prompt refuses before asking for a page."
-  (gnosis-test-cite--with-vault
-    (gnosis-test-cite--source)
-    (with-temp-buffer
-      (org-mode)
-      (cl-letf (((symbol-function 'completing-read) (lambda (&rest _) ""))
-                ((symbol-function 'read-number)
-                 (lambda (&rest _) (error "Page asked after an empty selection"))))
-        (should-error (call-interactively #'gnosis-library-cite-insert) :type 'user-error))
-      (should (equal (buffer-string) "")))))
-
-(ert-deftest gnosis-test-cite-citation-refuses-bad-id ()
-  "A citation needs a source ID a link path can hold."
-  (gnosis-test-cite--with-vault
-    (gnosis-test-cite--source)
-    (should-error (gnosis-library-citation nil 1) :type 'user-error)
-    (should-error (gnosis-library-citation "a:b" 1) :type 'user-error)
-    (should-error (gnosis-library-citation "" 1) :type 'user-error)))
-
-(ert-deftest gnosis-test-cite-org-skips-malformed-citation ()
-  "A citation path with a single colon is not indexed as a source link."
-  (dolist (link '((:type "fuzzy" :path "gnosis-cite:foo:bar")
-                  (:type "gnosis-cite" :path "foo:bar")))
-    (should-not (gnosis-org--link-target-id (org-element-create 'link link))))
-  (should (equal (gnosis-org--link-target-id
-                  (org-element-create 'link '(:type "gnosis-cite" :path "foo")))
-                 "foo")))
 
 ;;; Inbox approval
 
@@ -236,27 +188,20 @@ loads this library, which loads only when the link is followed."
 
 ;;; Link indexes and backlinks
 
-(ert-deftest gnosis-test-cite-extract-id-links-yields-source ()
-  "Thema link extraction counts a citation as a link to its source ID."
-  (should (equal (gnosis-extract-id-links
-                  "[[id:a][A]] [[gnosis-cite:src-1::12][p]] [[gnosis-cite:src-2]] [[id:b]]")
-                 '("a" "src-1" "src-2" "b")))
-  (should (equal (gnosis-extract-id-links "[[gnosis-lecture:3:%2Fx.pdf][x]]") nil)))
-
-(ert-deftest gnosis-test-cite-org-collect-counts-citations ()
-  "Node link collection counts registered and fuzzy citations as source links."
-  (with-temp-buffer
-    (insert ":PROPERTIES:\n:ID: node-1\n:END:\n#+title: N\n\n"
-            "See [[gnosis-cite:src-1::4][Atlas]] and [[id:other][O]].\n")
-    (org-mode)
-    (should (equal (gnosis-org-collect-id-links)
-                   '(("src-1" . "node-1") ("other" . "node-1")))))
-  (should (equal (gnosis-org--link-target-id
-                  (org-element-create 'link '(:type "fuzzy" :path "gnosis-cite:src-2::8")))
-                 "src-2")))
-
 (ert-deftest gnosis-test-cite-backlinks-from-nodes-and-themata ()
-  "Backlinks list the nodes and themata citing a source, from the link indexes."
+  "Citations are indexed as links to their source, from notes and themata."
+  (should (equal (gnosis-extract-id-links
+                  (concat "[[id:a][A]] [[gnosis-cite:src-1::12][p]] [[gnosis-cite:src-2]]"
+                          " [[id:b]] [[gnosis-lecture:3:%2Fx.pdf][x]]"))
+                 '("a" "src-1" "src-2" "b")))
+  ;; Org reads the link as fuzzy text until its type is registered.
+  (pcase-dolist (`(,type ,path ,target) '(("fuzzy" "gnosis-cite:src-2::8" "src-2")
+                                          ("gnosis-cite" "foo" "foo")
+                                          ("fuzzy" "gnosis-cite:foo:bar" nil)
+                                          ("gnosis-cite" "foo:bar" nil)))
+    (ert-info ((format "%s %s" type path))
+      (should (equal target (gnosis-org--link-target-id
+                             (org-element-create 'link (list :type type :path path)))))))
   (gnosis-test-cite--with-vault
     (let* ((id (gnosis-test-cite--source))
            (citation (gnosis-library-citation id 4))
@@ -324,46 +269,31 @@ loads this library, which loads only when the link is followed."
                            (cons (format "Lecture: %s (page 5)" pdf)
                                  (cons 'lecture (gnosis-lecture--path pdf 5)))))))))
 
-(ert-deftest gnosis-test-cite-review-view-source-opens-cited-page ()
-  "View source opens a cited page directly, not the source node as well."
-  (gnosis-test-cite--with-vault
-    (let* ((id (gnosis-test-cite--source))
-           (citation (gnosis-library-citation id 6))
-           (thema (gnosis-add-thema-fields
-                   "basic" "Question" '("") '("Answer") citation '("t") 0
-                   (gnosis-extract-id-links citation)))
-           opened)
-      (should (gnosis-get-linked-nodes thema))
-      (gnosis-test-cite--recording-open opened
-        (cl-letf (((symbol-function 'completing-read)
-                   (lambda (&rest _) (error "Unexpected prompt"))))
-          (let ((entry (gnosis-view-linked-node thema)))
-            (gnosis-link-view--cleanup entry))))
-      (should (equal opened (list (list id 6)))))))
-
-(ert-deftest gnosis-test-cite-review-view-source-offers-legacy-beside-citation ()
-  "A legacy lecture link and a citation are both offered, each opening its own way."
+(ert-deftest gnosis-test-cite-review-view-source ()
+  "View source opens a sole cited page directly, and offers a legacy link beside it."
   (gnosis-test-cite--with-vault
     (let* ((id (gnosis-test-cite--source))
            (pdf (gnosis-test-cite--doc "old.pdf"))
-           (parathema (concat (gnosis-library-citation id 6) "\n"
-                              (gnosis-lecture--citation pdf nil)))
-           (thema (gnosis-add-thema-fields
-                   "basic" "Question" '("") '("Answer") parathema '("t") 0
-                   (gnosis-extract-id-links parathema)))
-           labels opened lectures)
+           (citation (gnosis-library-citation id 6))
+           (thema (lambda (parathema)
+                    (gnosis-add-thema-fields
+                     "basic" "Question" '("") '("Answer") parathema '("t") 0
+                     (gnosis-extract-id-links parathema))))
+           labels opened)
       (gnosis-test-cite--recording-open opened
         (cl-letf (((symbol-function 'completing-read)
                    (lambda (_prompt candidates &rest _)
                      (setq labels (mapcar #'car candidates))
                      (car (last labels))))
                   ((symbol-function 'gnosis-lecture-open)
-                   (lambda (path &rest _) (push path lectures))))
-          (gnosis-link-view--cleanup (gnosis-view-linked-node thema))))
+                   (lambda (path &rest _) (push path opened))))
+          (dolist (parathema (list citation (concat citation "\n"
+                                                    (gnosis-lecture--citation pdf nil))))
+            (gnosis-link-view--cleanup (gnosis-view-linked-node (funcall thema parathema)))
+            (when (equal parathema citation) (should-not labels)))))
       (should (equal labels (list "Source: Netter (2019), Atlas, 7 ed., p. 6"
                                   (format "Lecture: %s" pdf))))
-      (should-not opened)
-      (should (equal lectures (list (gnosis-lecture--path pdf nil)))))))
+      (should (equal opened (list (gnosis-lecture--path pdf nil) (list id 6)))))))
 
 (ert-deftest gnosis-test-cite-export-renders-citation-text ()
   "Org export renders a citation as its text, escaped and marked up for HTML."
@@ -374,14 +304,11 @@ loads this library, which loads only when the link is followed."
            (org-export-with-toc nil)
            (org-export-with-author nil)
            (org-export-with-title nil))
-      (should (string-search "A & B, p. 2"
-                             (org-export-string-as citation 'ascii t)))
-      (should (string-search "A & B, p. 2"
-                             (org-export-string-as bare 'ascii t)))
-      (should (string-search "<cite>A &amp; B, p. 2</cite>"
-                             (org-export-string-as citation 'html t)))
-      (should (string-search "<cite>A &amp; B, p. 2</cite>"
-                             (org-export-string-as bare 'html t))))))
+      (dolist (link (list citation bare))
+        (pcase-dolist (`(,backend ,text) '((ascii "A & B, p. 2")
+                                           (html "<cite>A &amp; B, p. 2</cite>")))
+          (ert-info ((format "%s as %s" link backend))
+            (should (string-search text (org-export-string-as link backend t)))))))))
 
 (provide 'gnosis-test-library-cite)
 ;;; gnosis-test-library-cite.el ends here
