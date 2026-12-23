@@ -36,6 +36,28 @@
           (should (equal bytes (with-temp-buffer
                                  (insert-file-contents file) (buffer-string)))))))))
 
+(ert-deftest gnosis-test-campaign-nodes-delete-missing-replacement ()
+  "Index-only confirmation cannot unlink a file that appears during input."
+  (dolist (journal '(nil t))
+    (gnosis-test-node-selection--with-vault
+      (let* ((file (if journal
+                       (gnosis-test-journal-selection--file
+                        "journal.org" "2001-02-03" "old")
+                     (gnosis-test-node-selection--file "node.org" "old" "Old")))
+             (table (if journal 'journal 'nodes))
+             (rows (gnosis-select '* table))
+             (bytes ":PROPERTIES:\n:ID: replacement\n:END:\n#+title: Replacement\n"))
+        (when-let* ((buffer (get-file-buffer file))) (kill-buffer buffer))
+        (delete-file file)
+        (cl-letf (((symbol-function 'y-or-n-p)
+                   (lambda (&rest _)
+                     (with-temp-file file (insert bytes))
+                     t)))
+          (should-error (gnosis-nodes-delete-file file) :type 'user-error))
+        (should (equal rows (gnosis-select '* table)))
+        (should (equal bytes (with-temp-buffer
+                              (insert-file-contents file) (buffer-string))))))))
+
 (ert-deftest gnosis-test-campaign-nodes-delete-visit-replacement ()
   "File-visiting hooks cannot substitute an unconfirmed same-content file."
   (gnosis-test-node-selection--with-vault

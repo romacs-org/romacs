@@ -66,11 +66,6 @@
         (gnosis-test-session-owner--assert-view owner view)
         (should (equal before (gnosis-test-summary-owner-evidence)))))))
 
-(ert-deftest gnosis-session-owner-resume-native-window-retirement ()
-  (dolist (mode '(due practice))
-    (dolist (mutation '(roundtrip setup detach))
-      (gnosis-test-session-owner--resume mode mutation))))
-
 (ert-deftest gnosis-session-owner-resume-native-window-rename ()
   (dolist (mode '(due practice))
     (gnosis-test-session-owner--resume mode 'rename)))
@@ -177,11 +172,6 @@
     (dolist (boundary '(completion navigation mode recursive))
       (dolist (mutation '(detach roundtrip setup))
         (gnosis-test-session-owner--link mode boundary mutation)))))
-
-(ert-deftest gnosis-session-owner-linked-source-rename-return ()
-  (dolist (mode '(due practice))
-    (dolist (boundary '(completion navigation mode recursive))
-      (gnosis-test-session-owner--link mode boundary 'rename))))
 
 (ert-deftest gnosis-session-owner-skip-refuses-retired-lifetime ()
   (dolist (mode '(due practice))

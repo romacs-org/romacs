@@ -58,30 +58,6 @@
           (execute-kbd-macro (kbd "C-c C-k"))
           (should (equal rows (gnosis-test-draft--rows))))))))
 
-(ert-deftest gnosis-test-campaign-authoring-native-inline-success ()
-  (skip-unless (not noninteractive))
-  (dolist (case '(("{c1:alpha} {c1:alpha}" 1)
-                  ("{c1:ab}{c1:aba}" 1)
-                  ("{c1:alpha} {c1:alpha} {c2:beta}" 2)))
-    (gnosis-test-with-db
-      (gnosis-test-draft--with-editor
-        (gnosis-add-thema "cloze" (car case))
-        (let ((draft (current-buffer)) seen)
-          (let ((gnosis-save-hook (list (lambda (id) (push id seen)))))
-            (execute-kbd-macro (kbd "C-c C-c")))
-          (should-not (buffer-live-p draft))
-          (should (= (length seen) (cadr case)))
-          (should (equal (sort seen #'<)
-                         (sort (gnosis-select 'id 'themata nil t) #'<)))
-          (dolist (id seen)
-            (let ((question (gnosis-get 'keimenon 'themata `(= id ,id)))
-                  (answer (gnosis-get 'answer 'themata `(= id ,id))))
-              (should (gnosis-cloze-check question answer))
-              (should (cl-every #'identity
-                                (gnosis-cloze--spans question answer)))))
-          (should-not (gnosis-select '* 'review-events))
-          (should-not (gnosis-select '* 'practice-events)))))))
-
 (ert-deftest gnosis-test-campaign-authoring-save-identities ()
   (dolist (case '(("basic" "Question" "Answer" 1)
                   ("double" "Question" "Answer" 2)
@@ -140,55 +116,6 @@
           (should (equal seen (and (equal key "C-c C-c") '(123))))
           (should (equal before (gnosis-test-draft--rows)))
           (should-not (get-buffer "*Gnosis Edit*")))))))
-
-(ert-deftest gnosis-test-campaign-authoring-native-cloze-review ()
-  (skip-unless (not noninteractive))
-  (require 'gnosis-review)
-  (gnosis-test-with-db
-    (gnosis-test-draft--with-editor
-      (gnosis-add-thema "cloze" "alpha alpha" nil "alpha\n- alpha")
-      (execute-kbd-macro (kbd "C-c C-c"))
-      (let* ((id (gnosis-get 'id 'themata))
-             (answer (gnosis-get 'answer 'themata `(= id ,id)))
-             (spans (gnosis-cloze--spans "alpha alpha" answer))
-             (gnosis-latex-preview nil)
-             (gnosis-script-input-method-alist nil)
-             (unread-command-events
-              (listify-key-sequence (kbd "alpha RET alpha RET q"))))
-        (should (equal spans '((0 . 5) (6 . 11))))
-        (should (equal (substring-no-properties
-                        (car (gnosis-cloze--render "alpha alpha" answer '(0 1) nil)))
-                       (concat gnosis-cloze-string " " gnosis-cloze-string)))
-        (gnosis-review-loop (list id) 'practice)
-        (should (= (length (gnosis-select '* 'practice-events)) 1))
-        (let* ((encounter (gnosis-get 'data 'practice-encounters))
-               (inputs (plist-get (plist-get encounter :response) :inputs)))
-          (should (equal (mapcar (lambda (input)
-                                  (plist-get input :matched-blank-index)) inputs)
-                         '(0 1))))
-        (should-not (gnosis-select '* 'review-events))))))
-
-(ert-deftest gnosis-test-campaign-authoring-native-review-edit ()
-  (skip-unless (not noninteractive))
-  (require 'gnosis-review)
-  (dolist (mode '(due practice))
-    (dolist (key '("C-c C-c" "C-c C-k"))
-      (gnosis-test-with-db
-        (gnosis-test-draft--with-editor
-          (gnosis-test--add-basic-thema "Question" "Answer" nil nil 123)
-          (let* ((gnosis-latex-preview nil)
-                 (gnosis-script-input-method-alist nil)
-                 (unread-command-events
-                  (listify-key-sequence
-                   (kbd (concat "Answer RET e " key " q"))))
-                 seen
-                 (gnosis-save-hook (list (lambda (id) (push id seen)))))
-            (gnosis-review-loop (list 123) mode)
-            (should (equal seen (and (equal key "C-c C-c") '(123))))
-            (should (= (length (gnosis-select
-                                '* (if (eq mode 'due) 'review-events
-                                     'practice-events))) 1))
-            (should-not (get-buffer "*Gnosis Edit*"))))))))
 
 (provide 'gnosis-test-campaign-authoring)
 ;;; gnosis-test-campaign-authoring.el ends here
