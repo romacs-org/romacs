@@ -626,6 +626,50 @@ and `fake-toasts'."
                     (kill-buffer (get-file-buffer att-file))))))))
       (delete-directory tmp-dir t))))
 
+;; The sender chooses an attachment's name, the reader where it goes.
+(defconst romacs-mail-tests--attachment-names
+  '(("a b.txt" . "a b.txt") ("../victim" . "victim") ("sub/../../victim" . "victim")
+    ("/etc/victim" . "victim") ("/ssh:h:/f" . "f") ("~x" . "~x") ("~root" . "~root") ("$HOME" . "$HOME")
+    ("" . "attachment") ("." . "attachment") (".." . "attachment") ("x/.." . "attachment") ("x/" . "attachment"))
+  "Names a sender may give, with the file each is saved as in a directory.")
+
+(ert-deftest romacs-mail-attachment-file-stays-in-its-directory ()
+  (ert-with-temp-directory dir
+    :suffix "-rmail"
+    (pcase-dolist (`(,name . ,leaf) romacs-mail-tests--attachment-names)
+      (ert-info (name :prefix "Name: ")
+        (dolist (dest (list dir (directory-file-name dir)))
+          (should (equal (romacs-mail-attachment-file name dest) (concat dir leaf))))
+        ;; A file the reader names is that file.
+        (should (equal (romacs-mail-attachment-file name (concat dir "mine")) (concat dir "mine")))))))
+
+(ert-deftest romacs-mail-save-attachment-stays-in-the-chosen-directory ()
+  (ert-with-temp-directory root
+    :suffix "-rmail"
+    (let* ((dir (file-name-as-directory (expand-file-name "in" root)))
+           (part (expand-file-name "part" root))
+           (victim (expand-file-name "victim" root))
+           (inhibit-message t) (offered nil))
+      (make-directory dir)
+      (write-region "sent" nil part nil 'silent)
+      (write-region "mine" nil victim nil 'silent)
+      (cl-letf (((symbol-function 'romacs-mail--with-message)
+                 (lambda (fn)
+                   (funcall fn (romacs-agent-rpc-object
+                                "id" 1 "attachments"
+                                (vector (romacs-agent-rpc-object "name" "../victim" "part" 2))))))
+                ((symbol-function 'read-file-name)
+                 (lambda (_prompt &optional _dir _default _match initial &rest _)
+                   (setq offered initial)
+                   dir))
+                ((symbol-function 'romacs-mail-request)
+                 (lambda (_method _params callback &rest _)
+                   (funcall callback (romacs-agent-rpc-object "path" part) nil))))
+        (romacs-mail-save-attachment))
+      (should (equal offered "victim"))
+      (should (equal (with-temp-buffer (insert-file-contents victim) (buffer-string)) "mine"))
+      (should (equal (with-temp-buffer (insert-file-contents (concat dir "victim")) (buffer-string)) "sent")))))
+
 (ert-deftest romacs-mail-send-captures-pre-encode-draft-and-resends ()
   (let ((send-replies nil))
     (romacs-mail-tests--with-daemon

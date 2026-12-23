@@ -13,6 +13,7 @@
 ;;; Code:
 
 (require 'ert)
+(require 'ert-x)
 (require 'cl-lib)
 (require 'json)
 (require 'romacs-mcp)
@@ -381,6 +382,39 @@ Returns (OK . PARSED-OR-ERROR-STRING)."
                   (should ok8)
                   (should (eql (gethash "total" cnt) 1)))))))
       (delete-directory mail-root t))))
+
+;;; Where an attachment goes
+
+(ert-deftest romacs-agent-mail-attachment-stays-in-the-chosen-directory-and-replaces-nothing ()
+  (ert-with-temp-directory root
+    :suffix "-rmail"
+    (let* ((dir (file-name-as-directory (expand-file-name "in" root)))
+           (part (expand-file-name "part" root))
+           (victim (expand-file-name "victim" root))
+           (save (lambda (name to)
+                   (gethash "path" (romacs-agent-mail--attachment-result
+                                    1 (romacs-mcp--object "part" 2 "name" name) part to :false 100))))
+           (text (lambda (file) (with-temp-buffer (insert-file-contents file) (buffer-string)))))
+      (make-directory dir)
+      (write-region "sent" nil part nil 'silent)
+      (write-region "mine" nil victim nil 'silent)
+      (pcase-dolist (`(,name . ,leaf) '(("../victim" . "victim") ("/etc/hosts" . "hosts") ("~root" . "~root")
+                                        ("/ssh:h:/f" . "f") (".." . "attachment")))
+        (ert-info (name :prefix "Name: ")
+          (should (equal (funcall save name dir) (concat dir leaf)))
+          (should (equal (funcall text (concat dir leaf)) "sent"))))
+      (should (equal (directory-files root nil "\\`[^.]") '("in" "part" "victim")))
+      (should (equal (funcall text victim) "mine"))
+      ;; Neither a file there already nor one named outright is replaced.
+      (write-region "kept" nil (concat dir "victim") nil 'silent)
+      (dolist (to (list dir (concat dir "victim")))
+        (should (string-match-p "exists already"
+                                (cadr (should-error (funcall save "../victim" to) :type 'user-error)))))
+      (should (equal (funcall text (concat dir "victim")) "kept"))
+      ;; A new file named outright may be anywhere.
+      (let ((new (expand-file-name "new/report" root)))
+        (should (equal (funcall save "../victim" new) new))
+        (should (equal (funcall text new) "sent"))))))
 
 ;;; What the agent hears of a send
 

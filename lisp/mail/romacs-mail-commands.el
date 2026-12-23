@@ -297,6 +297,20 @@ headers a view has are not all of them."
        (insert-file-contents-literally (gethash "path" msg))
        (shell-command-on-region (point-min) (point-max) command "*romacs-mail-pipe*")))))
 
+(defun romacs-mail-attachment-name (name)
+  "The last part of NAME, which a sender chose, as a name in any directory."
+  (let* ((file-name-handler-alist nil)
+         (leaf (file-name-nondirectory name)))
+    (if (member leaf '("" "." "..")) "attachment" leaf)))
+
+(defun romacs-mail-attachment-file (name dest)
+  "The file to save the attachment NAME as: DEST, or one in it when a directory."
+  (let ((dest (expand-file-name dest)))
+    (if (file-directory-p dest)
+        ;; `expand-file-name' would take a leading ~ for a home directory.
+        (concat (file-name-as-directory dest) (romacs-mail-attachment-name name))
+      dest)))
+
 (defun romacs-mail-save-attachment ()
   "Save one of the message's attachments, chosen by name, to a file."
   (interactive)
@@ -308,12 +322,13 @@ headers a view has are not all of them."
                         ((null (cdr atts)) (car names))
                         (t (completing-read "Save attachment: " names nil t))))
             (att (nth (cl-position name names :test #'equal) atts))
+            (name (romacs-mail-attachment-name name))
             (dest (read-file-name "Save to: " nil nil nil name)))
        (romacs-mail-request
         "part" (romacs-agent-rpc-object "message" (gethash "id" msg) "part" (gethash "part" att))
         (lambda (result err)
           (if-let* ((path (and (not err) (hash-table-p result) (gethash "path" result))))
-              (progn (copy-file path (if (file-directory-p dest) (expand-file-name name dest) dest) 1)
+              (progn (copy-file path (romacs-mail-attachment-file name dest) 1)
                      (message "Saved %s" name))
             (romacs-mail--notify "Could not save the attachment" 'error))))))))
 
