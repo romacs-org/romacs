@@ -2735,7 +2735,9 @@ by doing (clear-string STRING)."
             (let ((enable-recursive-minibuffers t)
 		  (read-hide-char (or read-hide-char ?*))
                   (overriding-text-conversion-style 'password))
-              (read-string prompt nil t default)) ; t = "no history"
+              (prog1 (read-string prompt nil t default) ; t = "no history"
+                ;; Nor is a command given it recorded.
+                (setq romacs--secret-answers (1+ romacs--secret-answers))))
           (when (buffer-live-p minibuf)
             (with-current-buffer minibuf
               (read-passwd-mode -1)

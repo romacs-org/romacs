@@ -15914,6 +15914,12 @@ A prefix argument reverses the value of `Man-support-remote-systems'
 for the current invocation.
 
 (fn MAN-ARGS)" t)
+(autoload 'woman "man"
+"Get the manual page TOPIC with `man', asking for it without one.
+The WoMan reader is gone; this keeps its command for init files and
+packages that call it.
+
+(fn &optional TOPIC RE-CACHE)" t)
 (autoload 'man-follow "man"
 "Get a Un*x manual page of the item under point and put it in a buffer.
 

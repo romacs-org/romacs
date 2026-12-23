@@ -90,8 +90,9 @@ then `man' with the entry at point when available, or signal a
 Preserves user and theme customizations.  Idempotent while active."
   (unless romacs-evil-defaults--saved
     (require 'evil-vars)
+    ;; An Evil of the user's own may still name `woman'.
     (let ((lookup (and (not (romacs-evil-defaults--customized-p 'evil-lookup-func))
-                       (eq (default-value 'evil-lookup-func) 'woman)))
+                       (car (memq (default-value 'evil-lookup-func) '(man woman)))))
           (undo (and (not (romacs-evil-defaults--customized-p 'evil-undo-system))
                      (null (default-value 'evil-undo-system))
                      (eq (default-value 'evil-undo-function) 'undo)
@@ -110,7 +111,7 @@ Leaves any option customized since enabling untouched."
     (when (and (plist-get saved :lookup)
                (not (romacs-evil-defaults--customized-p 'evil-lookup-func))
                (eq (default-value 'evil-lookup-func) #'romacs-evil-lookup))
-      (set-default 'evil-lookup-func 'woman))
+      (set-default 'evil-lookup-func (plist-get saved :lookup)))
     (when (and (plist-get saved :undo)
                (not (romacs-evil-defaults--customized-p 'evil-undo-system))
                (eq (default-value 'evil-undo-system) 'undo-redo)

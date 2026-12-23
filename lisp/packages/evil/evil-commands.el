@@ -842,7 +842,9 @@ for specifying the tag."
 (evil-define-motion evil-lookup ()
   "Look up the keyword at point.
 Calls `evil-lookup-func'."
-  (funcall evil-lookup-func))
+  (if (commandp evil-lookup-func)
+      (call-interactively evil-lookup-func)
+    (funcall evil-lookup-func)))
 
 (defun evil-ret-gen (count indent?)
   (let ((widget (or (get-char-property (point) 'field)
