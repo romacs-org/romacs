@@ -208,6 +208,27 @@
             (romacs-agent-respond session (car (romacs-agent-asks session)) t)
             (should (= (length sent) 1))))))))
 
+(ert-deftest romacs-agent-approval-run-retires-chat-requests ()
+  (dolist (harness '(claude codex agy))
+    (with-temp-buffer
+      (romacs-agent-log-mode)
+      (let* ((romacs-agent-approval-policy 'ask)
+             (session (romacs-agent--make :id "s" :state 'idle :harness harness :provider (symbol-name harness)
+                                          :harness-session "s" :caught-up t :driver-state (list :run 1 :ready t)))
+             (romacs-agent-event-functions
+              (list (lambda (s e) (romacs-agent-log-draw s e) (romacs-agent-log--separator)))))
+        (setq romacs-agent-log--session session romacs-agent-log--end (point-min-marker)
+              romacs-agent-log--input (point-min-marker))
+        (set-marker-insertion-type romacs-agent-log--end t)
+        (romacs-agent-log--separator t)
+        (romacs-agent--record session (romacs-mcp--object "seq" 2 "out"
+                                                        (romacs-agent-approval-tests--request harness "old")))
+        (should (= (romacs-agent-log--waiting-count) 1))
+        (should (text-property-any (point-min) (point-max) 'romacs-agent-log-keys t))
+        (romacs-agent--record session (romacs-mcp--object "seq" 3 "note" (romacs-mcp--object "type" "run")))
+        (should (zerop (romacs-agent-log--waiting-count)))
+        (should-not (text-property-any (point-min) (point-max) 'romacs-agent-log-keys t))))))
+
 (ert-deftest romacs-agent-approval-claude-turn ()
   (romacs-agent-approval-tests--turn 'claude))
 

@@ -302,9 +302,11 @@ sent (`romacs-agent-log--drawn-ahead') is not drawn again."
                                     (propertize line 'romacs-agent-log-turn request)
                                   line))))))
 
-(defun romacs-agent-log--done (event)
-  "Draw turn end EVENT: a rule with how long it took, when it ended and
-why it failed; what it cost RET on it shows, never the rule."
+(defun romacs-agent-log--done (session event)
+  "Close SESSION's turn at EVENT and draw its duration, end and failure.
+RET on the rule shows the cost."
+  (setq romacs-agent-log--current nil romacs-agent-log--early nil)
+  (romacs-agent-log--close-asks session event 'turn-end)
   (romacs-agent-log--line
    event 'turn
    (let* ((cost (plist-get event :cost))
@@ -317,7 +319,8 @@ why it failed; what it cost RET on it shows, never the rule."
           (text (concat " " (string-join facts " · "))))
      (add-face-text-property 0 (length text) 'romacs-agent-log-rule t text)
      (propertize (concat (romacs-agent-glyph-styled 'turn-end) text)
-                 'romacs-agent-log-full (and cost (cons nil (format "This turn cost $%.2f." cost)))))))
+                 'romacs-agent-log-full (and cost (cons nil (format "This turn cost $%.2f." cost))))))
+  (romacs-agent-log-rounds-end))
 
 (defun romacs-agent-log--retire-offer ()
   "The plan row drawn taking y offers nothing more: its keys are the
@@ -454,15 +457,13 @@ on RET."
     ('tool (romacs-agent-log--tool event))
     ('task (romacs-agent-log--task session event))
     ('tool-output (romacs-agent-log--tool-output event))
+    ('run (romacs-agent-log--close-asks session event 'exit))
     ('approval (romacs-agent-log--ask session event))
     ;; Who answered: said, the block settled once its answer is written.
     ('attributed (romacs-agent-log--attributed event))
     ('answered (romacs-agent-log--answered event))
     ('plan (romacs-agent-log--plan session event))
-    ('done (setq romacs-agent-log--current nil romacs-agent-log--early nil)
-           (romacs-agent-log--close-asks session event 'turn-end)
-           (romacs-agent-log--done event)
-           (romacs-agent-log-rounds-end))
+    ('done (romacs-agent-log--done session event))
     ('error (romacs-agent-log--line event 'error (concat (romacs-agent-glyph 'denied) " " (or (plist-get event :text) "error")) 'romacs-agent-log-denied))
     ('unstarted (romacs-agent-log--line event 'error (concat (romacs-agent-glyph 'denied) " " (or (plist-get event :text) "never started"))
                                         'romacs-agent-log-denied))
