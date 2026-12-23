@@ -253,6 +253,62 @@
         (when (process-live-p old) (delete-process old))
         (delete-process new)))))
 
+(defun romacs-agent-plan-tests--frame (line)
+  "Describe one supervisor LINE by its note, requested mode or response."
+  (let* ((frame (json-parse-string line)) (write (gethash "write" frame)))
+    (if (not write) (list 'note (gethash "type" (gethash "note" frame)))
+      (let* ((obj (json-parse-string write)) (request (gethash "request" obj)))
+        (if request (gethash "mode" request) (gethash "type" obj))))))
+
+(defun romacs-agent-plan-tests--claude-wire (replace)
+  "Return the frames for a plan toggle and acceptance interrupted at REPLACE."
+  (let* ((kill-emacs-hook nil)
+         (romacs-agent--sessions (make-hash-table :test #'equal))
+         (romacs-agent--held-notes (make-hash-table :test #'equal))
+         (dir (make-temp-file "agent-plan-" t))
+         (make (symbol-function 'make-temp-file))
+         (old (make-pipe-process :name "old" :noquery t))
+         (new (make-pipe-process :name "new" :noquery t))
+         (session (romacs-agent--make :id "p" :dir dir :harness 'claude :connection old :caught-up t
+                                      :provider "claude" :cwd dir :title "Plan"))
+         (phase 'toggle) sent)
+    (unwind-protect
+        (progn
+          (puthash "p" session romacs-agent--sessions)
+          (romacs-agent--manifest session nil)
+          (cl-letf (((symbol-function 'make-temp-file)
+                     (lambda (prefix &rest args)
+                       (prog1 (apply make prefix args)
+                         (when (and (eq phase replace) (string-suffix-p "/manifest.json." prefix))
+                           (setf (romacs-agent-connection session) new)))))
+                    ((symbol-function 'process-send-string)
+                     (lambda (process text)
+                       (should (eq process old))
+                       (when (null sent)
+                         (romacs-agent--raise session '(:type session :permission-mode "bypassPermissions")))
+                       (dolist (line (split-string text "\n" t))
+                         (push (romacs-agent-plan-tests--frame line) sent))
+                       (when (and (eq replace 'send) (equal (car sent) "bypassPermissions"))
+                         (setf (romacs-agent-connection session) new)))))
+            (romacs-agent-set-plan session t)
+            (unless (eq replace 'toggle)
+              (romacs-agent--raise session '(:type mode :permission-mode "plan"))
+              (setq phase 'restore)
+              (puthash "p1" (romacs-mcp--object "tool_name" "ExitPlanMode") (romacs-agent-approvals session))
+              (romacs-agent-respond session "p1" t nil 'user))
+            (should (eq (romacs-agent-connection session) (if (eq replace 'none) old new)))
+            (nreverse sent)))
+      (mapc #'delete-process (list old new))
+      (delete-directory dir t))))
+
+(ert-deftest romacs-agent-plan-claude-keeps-the-toggle-and-restoration-on-one-run ()
+  (let ((accepted '("plan" (note "plan") (note "answer") "control_response")))
+    (should (equal (romacs-agent-plan-tests--claude-wire 'restore) accepted))
+    (should-not (romacs-agent-plan-tests--claude-wire 'toggle))
+    (should (equal (romacs-agent-plan-tests--claude-wire 'send) (append accepted '("bypassPermissions"))))
+    (should (equal (romacs-agent-plan-tests--claude-wire 'none)
+                   (append accepted '("bypassPermissions" (note "plan")))))))
+
 (ert-deftest romacs-agent-plan-codex-proceeds-out-of-plan-mode ()
   ;; Codex's plan is no request: its event says it is proceeded with by
   ;; leaving plan mode, and the next turn says the default mode.

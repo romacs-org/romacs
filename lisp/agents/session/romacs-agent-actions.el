@@ -66,7 +66,8 @@ mode it had: what plan mode lets it do is the harness's to say.  A
 harness running takes it now (its driver's :plan), else at its next
 launch."
   (romacs-agent--check-mode-switch session)
-  (let* ((options (romacs-agent-options session))
+  (let* ((connection (romacs-agent-connection session))
+         (options (romacs-agent-options session))
          (now (romacs-agent-permission-mode session))
          ;; The mode to go back to: never plan itself, unknown till the
          ;; harness says (`mode' events fill it in).
@@ -75,14 +76,18 @@ launch."
     (unless (eq (and (plist-get options :plan) t) (and on t))
       ;; Its note able to go first: never the option changed and its note lost.
       (romacs-agent--check-note session)
+      ;; A mode report during the send can fill in :plan-from.  Both the
+      ;; manifest write and the send can let another run take the session.
       (romacs-agent--set-options
        session (append (and on (list :plan t)) (and on from (list :plan-from from))
                        (romacs-agent--without options '(:plan :plan-from))))
-      (when-let* ((line (romacs-agent--harness-get session :plan))
-                  ((process-live-p (romacs-agent-connection session)))
+      (when-let* (((eq connection (romacs-agent-connection session)))
+                  ((process-live-p connection))
+                  (line (romacs-agent--harness-get session :plan))
                   (object (funcall line session on from)))
         (romacs-agent--line session object))
-      (romacs-agent--note session (romacs-mcp--object "type" "plan" "on" (if on t :false))))))
+      (when (eq connection (romacs-agent-connection session))
+        (romacs-agent--note session (romacs-mcp--object "type" "plan" "on" (if on t :false)))))))
 
 (defun romacs-agent-proceed (id seq)
   "Proceed with the plan session ID offers, its event's SEQ: it leaves
