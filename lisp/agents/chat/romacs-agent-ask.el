@@ -161,7 +161,7 @@ Use \\[romacs-agent-ask-hide] to hide the questions without answering.
 
 (defun romacs-agent-ask--buffer-name (session id)
   "The layer's buffer for SESSION's request ID: ids are a session's own."
-  (format " *agent question %s %s*" (romacs-agent-id session) id))
+  (format " *agent question %s %s %s*" (romacs-agent-id session) (sxhash-eq session) id))
 
 (defun romacs-agent-ask--here ()
   "The choosing row at point: (INDEX . WHAT), or nil."
@@ -310,7 +310,8 @@ its :chosen too, ((QUESTION . LABELS) ...), each label as picked."
 
 (defun romacs-agent-ask-close (session id)
   "Put away and forget the layer of SESSION's request ID, answered."
-  (when-let* ((buffer (get-buffer (romacs-agent-ask--buffer-name session id))))
+  (when-let* ((buffer (get-buffer (romacs-agent-ask--buffer-name session id)))
+              ((eq session (buffer-local-value 'romacs-agent-ask--session buffer))))
     (romacs-popup-hide buffer)
     (kill-buffer buffer)))
 
@@ -323,11 +324,13 @@ its chat gone, and nothing waits for their answers."
       (kill-buffer buffer))))
 
 (defun romacs-agent-ask--on-event (session event)
-  "Close SESSION's layers when EVENT ends its turn or its harness, live.
+  "Close SESSION's answered layer or all its layers at turn or harness end.
 A replayed event is skipped (`romacs-agent--replaying-p')."
-  (when (and (memq (plist-get event :type) '(done exit))
+  (when (and (memq (plist-get event :type) '(done exit answered))
              (not (romacs-agent--replaying-p session)))
-    (romacs-agent-ask-close-all session)))
+    (if (eq (plist-get event :type) 'answered)
+        (romacs-agent-ask-close session (plist-get event :request-id))
+      (romacs-agent-ask-close-all session))))
 
 (add-hook 'romacs-agent-event-functions #'romacs-agent-ask--on-event)
 

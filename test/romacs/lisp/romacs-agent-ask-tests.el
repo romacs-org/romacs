@@ -8,7 +8,8 @@
 (let ((romacs-mcp-call-function romacs-mcp-call-function)
       (romacs-mcp-tools (copy-alist romacs-mcp-tools)))
   (require 'romacs-agent)
-  (require 'romacs-agent-ui))
+  (require 'romacs-agent-ui)
+  (require 'romacs-agent-remote))
 
 (defconst romacs-agent-ask-tests--questions
   '(("Which way?" :header "Approach" :options ("Tail" "Virtual") :notes (("Tail" . "the last turns")) :multi nil)))
@@ -55,9 +56,9 @@
     (should (equal (cdr (assq 0 picks)) '("Research, then implement")))))
 
 (ert-deftest romacs-agent-ask-layers-are-each-sessions ()
-  ;; Two sessions may ask under the same request id: a layer each.
+  ;; Two machines may have the same session and request ids.
   (let ((a (romacs-agent--make :id "aaaaaaaa-0000-4000-8000-000000000001" :harness 'codex :title "a"))
-        (b (romacs-agent--make :id "bbbbbbbb-0000-4000-8000-000000000002" :harness 'codex :title "b"))
+        (b (romacs-agent--make :id "aaaaaaaa-0000-4000-8000-000000000001" :harness 'codex :title "b"))
         (sent nil))
     (cl-letf (((symbol-function 'romacs-agent-respond)
                (lambda (session id allow &rest _) (setq sent (list (romacs-agent-title session) id allow)))))
@@ -178,6 +179,43 @@
                    (should (string-search "save work" (car lines))))
           (should (string-search "record only" prompt))
           (should-not (string-search "save work" (car lines))))))))
+
+(ert-deftest romacs-agent-ask-answered-closes-only-matching-layer ()
+  (dolist (harness '(claude codex agy))
+    (romacs-agent-ask-tests--with-chat session
+      (setf (romacs-agent-harness session) harness)
+      (let ((a (romacs-agent-ask-open session "A" '(("First?"))))
+            (b (romacs-agent-ask-open session "B" '(("Second?"))))
+            (answer '(:type answered :request-id "A")))
+        (unwind-protect
+            (progn
+              (cl-letf (((symbol-function 'romacs-agent--replaying-p) (lambda (_) t)))
+                (romacs-agent-ask--on-event session answer))
+              (should (buffer-live-p a))
+              (romacs-agent-ask--on-event session answer)
+              (should-not (buffer-live-p a))
+              (should (buffer-live-p b)))
+          (romacs-agent-ask-close-all session))))))
+
+(ert-deftest romacs-agent-ask-mirror-reconciles-handles ()
+  (let* ((source (romacs-agent-remote--make))
+         (session (romacs-agent-remote--mirror source (romacs-agent-rpc-object "id" "far" "harness" "codex")))
+         (requests (make-hash-table :test #'equal)))
+    (dolist (id '("A" "B"))
+      (puthash id (romacs-agent-rpc-object "handle" (romacs-agent-rpc-object "id" id "run" 1)) requests))
+    (romacs-agent-remote--waits source "far" requests)
+    (let ((a (romacs-agent-ask-open session "A" '(("First?")) nil #'ignore))
+          (b (romacs-agent-ask-open session "B" '(("Second?")) nil #'ignore)))
+      (unwind-protect
+          (progn
+            (puthash "A" (romacs-agent-rpc-object "handle" (romacs-agent-rpc-object "id" "A" "run" 2)) requests)
+            (romacs-agent-remote--waits source "far" requests)
+            (should-not (buffer-live-p a))
+            (should (buffer-live-p b))
+            (clrhash requests)
+            (romacs-agent-remote--waits source "far" requests)
+            (should-not (buffer-live-p b)))
+        (romacs-agent-ask-close-all session)))))
 
 (ert-deftest romacs-agent-ask-size-wraps-long-text ()
   ;; As wide as its longest line, at most the room it has; as tall as
