@@ -270,5 +270,24 @@
                   (should (cl-some (lambda (text) (string-match-p "high.*not applied" text)) warnings)))
               (romacs-agent--cancel-select session))))))))
 
+(ert-deftest romacs-agent-agy-cancel-during-answer ()
+  (romacs-agent-agy-request-tests--with
+    (with-temp-buffer
+      (romacs-agent-log-mode)
+      (setq romacs-agent-log--session session romacs-agent-log--end (point-min-marker)
+            romacs-agent-log--input (point-min-marker))
+      (set-marker-insertion-type romacs-agent-log--end t)
+      (romacs-agent-log--separator t)
+      (let* ((romacs-agent-event-functions (list (lambda (s e) (romacs-agent-log-draw s e)
+                                                   (romacs-agent-log--separator))))
+             (p (prompt 10))
+             (id (ask "question")))
+        (romacs-agent-respond session id '(:answers (("Which?" . "Tests"))))
+        (cancel p)
+        (echo)
+        (should-not (string-match-p "unanswered" (buffer-string)))
+        (should (string-match-p "unconfirmed" (buffer-string)))
+        (should (eq (romacs-agent-state session) 'idle))))))
+
 (provide 'romacs-agent-agy-request-tests)
 ;;; romacs-agent-agy-request-tests.el ends here
