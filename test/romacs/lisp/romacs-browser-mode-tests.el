@@ -280,6 +280,23 @@ Each state has its map."
       (should (equal (string-trim (substring-no-properties (romacs-browser--badge))) "Normal"))
       (should (equal (buffer-name) "*web: T*")))))
 
+(ert-deftest romacs-browser-leaving-the-mode-closes-the-page ()
+  "Another mode, the browser mode again and the buffer's death each free
+the page's surface and close the page, once."
+  (dolist (leave (list #'fundamental-mode #'romacs-browser-mode #'kill-buffer))
+    (let ((romacs-browser--buffers (make-hash-table))
+          (buffer (generate-new-buffer "*web*")) (calls nil))
+      (cl-letf (((symbol-function 'romacs-browser--unbind-surface) (lambda (&rest args) (push args calls)))
+                ((symbol-function 'romacs-browser--close) (lambda (page) (push page calls))))
+        (with-current-buffer buffer
+          (romacs-browser-mode)
+          (romacs-browser-own-page 7 buffer)
+          (setq romacs-browser--surface 9)
+          (funcall leave))
+        (should (equal calls '(7 (7 9))))
+        (when (buffer-live-p buffer) (kill-buffer buffer))
+        (should (equal calls '(7 (7 9))))))))
+
 (ert-deftest romacs-browser-headless-page-shows-why ()
   "A page whose helper runs headless shows the reason, in its face, in
 place of the page; the page comes back once it paints, and a gone
