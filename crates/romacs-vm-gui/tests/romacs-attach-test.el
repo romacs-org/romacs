@@ -203,26 +203,25 @@ selection is always shown."
 
 (ert-deftest romacs-attach-prepare-runs-the-helper ()
   "Every planned copy through `romacs-attach-tool', and the first error."
-  (when romacs-attach-test-helper
-    (romacs-attach-test--in-temp
-      (let* ((romacs-attach-tool-program romacs-attach-test-helper)
-             (plan (romacs-attach-plan 'romacs-attach-test-claude nil
-                                       (list (romacs-attach-item (romacs-attach-test--fixture "plain.png"))
-                                             (romacs-attach-item (romacs-attach-test--fixture "photo.jpg")))))
-             (result nil))
-        (romacs-attach-prepare plan (expand-file-name "store" dir) (lambda (r) (setq result r)))
+  (romacs-attach-test--in-temp
+    (let* ((romacs-attach-tool-program romacs-attach-test-helper)
+           (plan (romacs-attach-plan 'romacs-attach-test-claude nil
+                                     (list (romacs-attach-item (romacs-attach-test--fixture "plain.png"))
+                                           (romacs-attach-item (romacs-attach-test--fixture "photo.jpg")))))
+           (result nil))
+      (romacs-attach-prepare plan (expand-file-name "store" dir) (lambda (r) (setq result r)))
+      (with-timeout (20 (error "the helper did not finish"))
+        (while (null result) (accept-process-output nil 0.05)))
+      (should (= (length result) 2))
+      (dolist (entry result)
+        (should (file-exists-p (plist-get (car entry) :sent-path)))
+        (should (= (length (plist-get (car entry) :sha256)) 64)))
+      (let* ((max-image-size 10)
+             (failed nil))
+        (romacs-attach-prepare plan (expand-file-name "store" dir) (lambda (r) (setq failed r)))
         (with-timeout (20 (error "the helper did not finish"))
-          (while (null result) (accept-process-output nil 0.05)))
-        (should (= (length result) 2))
-        (dolist (entry result)
-          (should (file-exists-p (plist-get (car entry) :sent-path)))
-          (should (= (length (plist-get (car entry) :sha256)) 64)))
-        (let* ((max-image-size 10)
-               (failed nil))
-          (romacs-attach-prepare plan (expand-file-name "store" dir) (lambda (r) (setq failed r)))
-          (with-timeout (20 (error "the helper did not finish"))
-            (while (null failed) (accept-process-output nil 0.05)))
-          (should (string-match-p "max-image-size" (plist-get failed :error))))))))
+          (while (null failed) (accept-process-output nil 0.05)))
+        (should (string-match-p "max-image-size" (plist-get failed :error)))))))
 
 (ert-deftest romacs-attach-a-cancelled-empty-preparation-calls-nothing ()
   (let* ((called nil)
