@@ -157,9 +157,9 @@ default filter of a unibyte buffer decodes as raw text."
         ((null symbol) (not (null process-connection-type)))
         (t (signal 'file-error (list "Unknown connection type" symbol)))))
 
+;; GNU process.c `Fmake_process'.
 (defun make-process (&rest args)
-  "Start a program in a subprocess.  Return the process object for it.
-GNU process.c Fmake_process."
+  "Start a program in a subprocess.  Return the process object for it."
   (when args
     (romacs--check-keyword-args args)
     (let ((handler (and (plist-get args :file-handler)
@@ -267,7 +267,7 @@ GNU process.c Fmake_process."
 (defun romacs-remove-unstarted-child (proc made-stderr)
   "start_process_unwind: remove PROC unless it started, with MADE-STDERR.
 MADE-STDERR is the pipe `make-process' made for a :stderr buffer, or nil;
-GNU keeps that pipe (VM2-PROC-STDERR1).  Removal runs no sentinel."
+that pipe is kept (VM2-PROC-STDERR1).  Removal runs no sentinel."
   (let ((pid (or (and proc (process-id proc)) 0)))
     (when (and (<= pid 0) (/= pid -2))
       (when proc (romacs--proc-remove proc))
@@ -307,9 +307,9 @@ Only an Internet socket looks up the service's coding systems."
                                  (find-operation-coding-system 'open-network-stream name buffer host service))))
             (if (consp systems) (cdr systems) (cdr-safe default-process-coding-system)))))))
 
+;; GNU process.c `Fmake_pipe_process'.
 (defun make-pipe-process (&rest args)
-  "Create and return a bidirectional pipe process.
-GNU process.c Fmake_pipe_process."
+  "Create and return a bidirectional pipe process."
   (when args
     (romacs--check-keyword-args args)
     (let* ((name (romacs--required-string-keyword args :name))
@@ -398,9 +398,10 @@ An immediate failure of a :nowait connection runs no sentinel."
     (when (and (not failed) (not server) (plist-get contact :tls-parameters))
       (romacs--boot-tls-parameters proc))))
 
+;; GNU process.c `Fmake_network_process'.
 (defun make-network-process (&rest args)
   "Create and return a network server or client process.
-GNU process.c Fmake_network_process, for TCP and local stream sockets."
+TCP and local stream sockets are supported."
   (when args
     (romacs--check-keyword-args args)
     (when (plist-get args :type) (error "Unsupported connection type"))
@@ -439,11 +440,11 @@ GNU process.c Fmake_network_process, for TCP and local stream sockets."
             (unless done (romacs--proc-remove proc)))
           proc)))))
 
+;; GNU process.c `Fformat_network_address'.
 (defun format-network-address (address &optional omit-port)
   "Convert network ADDRESS from internal format to a string.
-GNU process.c Fformat_network_address: a 4 or 5 element vector is an
-IPv4 address, an 8 or 9 element one IPv6, each with a port unless
-OMIT-PORT; a string (a local socket's path) is itself; a cons is its
+A 4 or 5 element vector is an IPv4 address,
+an 8 or 9 element one IPv6, each with a port unless OMIT-PORT; a string (a local socket's path) is itself; a cons is its
 family; nil for anything else, or for an element out of range."
   (cond ((null address) nil)
         ((stringp address) address)

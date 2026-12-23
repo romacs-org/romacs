@@ -229,7 +229,7 @@ a quit) an exit keeps every status not yet notified pending: a process
 still draining and registered is re-ticked, and with processes left the
 global tick is raised for them; a process whose sentinel began, or one
 a callback deleted, leaves nothing pending.  Unbounded (the master), an
-exit does what GNU's does: nothing, losing them (lifecycle §8)."
+exit does nothing, losing them (lifecycle §8)."
   (cond ((eq event 'spent) '((re-tick)))
         ((not bounded) nil)
         ((and (eq stage 'draining) registered) '((re-tick)))

@@ -17,9 +17,9 @@
 
 ;;;; Process state changes that run Lisp
 
+;; GNU process.c `Fset_process_buffer'.
 (defun set-process-buffer (process buffer)
-  "Set buffer associated with PROCESS to BUFFER (a buffer, or nil).
-GNU process.c Fset_process_buffer."
+  "Set buffer associated with PROCESS to BUFFER (a buffer, or nil)."
   (or (processp process) (signal 'wrong-type-argument (list 'processp process)))
   (if buffer (or (bufferp buffer) (signal 'wrong-type-argument (list 'bufferp buffer))))
   (if (not (eq (process-buffer process) buffer))
@@ -32,9 +32,9 @@ GNU process.c Fset_process_buffer."
   (romacs--setup-process-coding-systems process)
   buffer)
 
+;; GNU process.c `Fset_process_coding_system'.
 (defun set-process-coding-system (process &optional decoding encoding)
-  "Set coding systems of PROCESS to DECODING and ENCODING.
-GNU process.c Fset_process_coding_system."
+  "Set coding systems of PROCESS to DECODING and ENCODING."
   (or (processp process) (signal 'wrong-type-argument (list 'processp process)))
   (if (not (romacs--proc-get process 'infd))
       (error "Input file descriptor of %s closed" (process-name process)))
@@ -47,9 +47,9 @@ GNU process.c Fset_process_coding_system."
   (romacs--setup-process-coding-systems process)
   nil)
 
+;; GNU process.c `Fdelete_process'.
 (defun delete-process (&optional process)
-  "Delete PROCESS: kill it and forget about it immediately.
-GNU process.c Fdelete_process."
+  "Delete PROCESS: kill it and forget about it immediately."
   (interactive (list 'message))
   (let ((mess nil))
     (if (eq process 'message) (setq mess t process nil))
@@ -87,23 +87,27 @@ GNU process.c Fdelete_process."
   (romacs--send-signal process 2 current-group)
   process)
 
+;; GNU process.c `Finterrupt_process'.
 (defun interrupt-process (&optional process current-group)
-  "Interrupt process PROCESS.  GNU process.c Finterrupt_process."
+  "Interrupt process PROCESS."
   (run-hook-with-args-until-success 'interrupt-process-functions process current-group))
 
+;; GNU process.c `Fkill_process'.
 (defun kill-process (&optional process current-group)
-  "Kill process PROCESS.  GNU process.c Fkill_process."
+  "Kill process PROCESS."
   (interactive (list (read-process-name "Kill process")))
   (romacs--send-signal process 9 current-group)
   process)
 
+;; GNU process.c `Fquit_process'.
 (defun quit-process (&optional process current-group)
-  "Send QUIT signal to process PROCESS.  GNU process.c Fquit_process."
+  "Send QUIT signal to process PROCESS."
   (romacs--send-signal process 3 current-group)
   process)
 
+;; GNU process.c `Fstop_process'.
 (defun stop-process (&optional process current-group)
-  "Stop process PROCESS.  GNU process.c Fstop_process."
+  "Stop process PROCESS."
   (if (and (processp process) (memq (process-type process) '(network serial pipe)))
       (progn
         (if (and (null (process-command process)) (romacs--proc-get process 'infd))
@@ -112,8 +116,9 @@ GNU process.c Fdelete_process."
     (romacs--send-signal process 20 current-group))
   process)
 
+;; GNU process.c `Fcontinue_process'.
 (defun continue-process (&optional process current-group)
-  "Continue process PROCESS.  GNU process.c Fcontinue_process."
+  "Continue process PROCESS."
   (if (and (processp process) (memq (process-type process) '(network serial pipe)))
       (progn
         (if (and (eq (process-command process) t)
@@ -125,8 +130,9 @@ GNU process.c Fdelete_process."
     (romacs--send-signal process 18 current-group))
   process)
 
+;; GNU process.c `Fsignal_process'.
 (defun signal-process (process sigcode &optional remote)
-  "Send PROCESS the signal with code SIGCODE.  GNU process.c Fsignal_process."
+  "Send PROCESS the signal with code SIGCODE."
   (run-hook-with-args-until-success 'signal-process-functions process sigcode remote))
 
 ;;;; Sending
@@ -213,9 +219,9 @@ PROC, then run and \"open\" (its handshake waited for the connection)."
 (defun romacs--send-process (proc string)
   "send_process: encode STRING as PROC's encoding requires, and write it.
 While the channel is full, wait at most 20 ms, until PROC can take
-more, reading output and running filters and timers as GNU's wait
+more, reading output and running filters and timers as any wait
 does, returning right after the last write, so a peer's answer reaches
-no filter before the send returns.  As GNU's write_queue, what the
+no filter before the send returns.  As in a write queue, what the
 channel holds is written only by a send (`romacs--proc-send'): a send
 that quits leaves the rest for the next send to PROC, and the send's own
 wait, given PROC as SEND-PROC, ends once PROC can take more."
@@ -229,10 +235,10 @@ wait, given PROC as SEND-PROC, ends once PROC can take more."
         (while (not (romacs--proc-send proc nil))
           (romacs--wait-reading-process-output 0.02 nil 0 nil proc)))))
 
+;; GNU process.c `Fprocess_send_string'.
 (defun process-send-string (process string)
   "Send PROCESS the contents of STRING as input.
-GNU process.c Fprocess_send_string.
-As GNU's, it waits while PROCESS's channel is full (a command's turn parks
+It waits while PROCESS's channel is full (a command's turn parks
 there); `romacs-process-send-nowait' never waits."
   (or (stringp string) (signal 'wrong-type-argument (list 'stringp string)))
   (romacs--send-process (romacs--get-process process) string)
@@ -256,16 +262,17 @@ any send: call it on an accepted or connected one."
                               string)
                       t)))
 
+;; GNU process.c `Fprocess_send_region'.
 (defun process-send-region (process start end)
-  "Send current contents of region as input to PROCESS.
-GNU process.c Fprocess_send_region."
+  "Send current contents of region as input to PROCESS."
   (let ((proc (romacs--get-process process)))
     (if (eq (process-type proc) 'network) (romacs--wait-while-connecting proc))
     (romacs--send-process proc (buffer-substring-no-properties start end)))
   nil)
 
+;; GNU process.c `Fprocess_send_eof'.
 (defun process-send-eof (&optional process)
-  "Make PROCESS see end-of-file in its input.  GNU process.c Fprocess_send_eof."
+  "Make PROCESS see end-of-file in its input."
   (let ((proc (romacs--get-process process)))
     (if (eq (process-type proc) 'network) (romacs--wait-while-connecting proc))
     (if (not (eq (romacs--proc-get proc 'status) 'run))
@@ -319,9 +326,9 @@ out once `romacs-process-send-nowait' with no STRING answers t."
 
 ;; `internal-default-process-filter' is native (prims/process_filter.rs).
 
+;; GNU process.c `Finternal_default_process_sentinel'.
 (defun internal-default-process-sentinel (proc msg)
-  "Function used as default sentinel for processes.  GNU process.c
-Finternal_default_process_sentinel."
+  "Function used as default sentinel for processes."
   (or (processp proc) (signal 'wrong-type-argument (list 'processp proc)))
   (let ((buffer (process-buffer proc))
         (symbol (romacs--proc-get proc 'status)))
@@ -397,8 +404,7 @@ Background reads leave this process alone while the callback waits.")
   "How many filter and sentinel calls the waits may still make, or nil
 for no bound.  A worker's loop binds it (`romacs--isolate-run-between'),
 so a burst of output leaves its calls their turn; a call binds it nil
-again, so a wait inside a filter or a sentinel is bounded by nothing.
-Not in GNU.")
+again, so a wait inside a filter or a sentinel is bounded by nothing.")
 
 (defun romacs--process-spent-p ()
   "Whether no filter or sentinel call is left (`romacs--process-dispatches')."
@@ -453,12 +459,12 @@ reports it."
 
 (defun romacs--status-notify (deleting wait-proc)
   "status_notify: run the sentinel of each process whose status changed,
-first reading what remains of its output.  GNU's got_some_output.  With
+first reading what remains of its output (got_some_output).  With
 no call left (`romacs--process-dispatches') it stops at the process it is
 on, which stays changed: a later one reads the rest of its output, then
 runs its sentinel.  A callback that leaves the pass leaves what
 `romacs--process-status-row' says: in a worker's bounded pass, every
-status not yet notified stays pending; in the master, GNU's loss."
+status not yet notified stays pending; in the master, it is lost."
   (let ((got -1) (held nil) (stage 'between) (current nil) (procs (process-list)))
     (romacs--proc-ticks-acknowledge)
     (unwind-protect
@@ -521,10 +527,10 @@ the processes this one did not."
 
 (defvar romacs-timer-pass-budget 0.008
   "Seconds of timers one pass runs before it lets pending input go first.
-GNU's timer_check runs every ripe timer at once; a burst of them (a
+Without a budget every ripe timer runs at once, and a burst of them (a
 network stream queues one per stanza) then holds the key behind it.  Past
 this budget, with input pending, the ripe timers left run on the next pass,
-in order, after the key.  Nil runs them all, as GNU does.")
+in order, after the key.  Nil runs them all.")
 
 (defun romacs--timer-run (timer)
   "Run the ripe TIMER for `romacs--timer-check', as keyboard.c
@@ -553,9 +559,9 @@ time for keys, timers and redisplay between rounds."
 
 ;;;; Synchronous processes
 
+;; GNU callproc.c `Fcall_process'.
 (defun call-process (program &optional infile destination display &rest args)
-  "Call PROGRAM synchronously in separate process.
-GNU callproc.c Fcall_process."
+  "Call PROGRAM synchronously in separate process."
   (let ((infile (if infile
                     (let ((name (expand-file-name infile (romacs--current-directory))))
                       (or (stringp name) (signal 'wrong-type-argument (list 'stringp name)))
@@ -687,9 +693,9 @@ CODING-SYSTEMS is the lookup for ALL-ARGS, or t if still needed."
                   bytes
                 (romacs--decode-output bytes coding)))))
 
+;; GNU callproc.c `Fcall_process_region'.
 (defun call-process-region (start end program &optional delete buffer display &rest args)
-  "Send text from START to END to a synchronous process running PROGRAM.
-GNU callproc.c Fcall_process_region."
+  "Send text from START to END to a synchronous process running PROGRAM."
   (let ((empty-input nil) (infile nil) (tempfile nil) (all-args nil))
     (cond ((stringp start) (setq empty-input (= (length start) 0)))
           ((null start) (setq empty-input (= (point-min) (point-max))))
