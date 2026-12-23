@@ -67,9 +67,9 @@ goes on the current attachment only, once it has replayed its records
 back, never to a harness stopped or ended.
 Cancellation blocks both kinds of harness even if clearing the queue
 or writing the stop marker failed."
-  (and (not (plist-get (romacs-agent-limited session) :moving))
+  (and (if token (eq token (romacs-agent--held-p session)) (not (romacs-agent--held-p session)))
+       (not (plist-get (romacs-agent-limited session) :moving))
        (not (romacs-agent-pending-selection session))
-       (if token (eq token (romacs-agent--held-p session)) (not (romacs-agent--held-p session)))
        (not (romacs-agent-cancelled session))
        (if (romacs-agent--per-turn-p session)
            ;; Its last run retired: its supervisor gone.
@@ -238,6 +238,9 @@ An unconfirmed write clears the old permission without granting another."
                   ((not (equal id (romacs-agent-id session)))))
         (puthash session (cons (romacs-agent-item-id item) id) romacs-agent--contacts)))))
 
+(defvar romacs-agent--dispatch-connection nil
+  "The attachment on which the dispatcher chose the message being prepared.")
+
 (defvar romacs-agent--writing nil
   "The (SESSION . ITEMS) being written (`romacs-agent--write-queue-group').")
 
@@ -297,8 +300,16 @@ connection, is answered on catching up."
     (when (and (ready) romacs-agent--settle-function (romacs-agent-pending-selection session))
       (funcall romacs-agent--settle-function session))))
 
+(defvar romacs-agent--write-group nil
+  "The dispatcher's reservation, retained even after a fast echo retires it.")
+
+(defun romacs-agent--echoed-p ()
+  "Whether the group being sent has already had its exact echo."
+  (eq (nth 2 romacs-agent--write-group) 'echoed))
+
 (defvar romacs-agent--unconfirmed (make-hash-table :test #'eq :weakness 'key)
-  "Groups (PARTS CONNECTION REQUEST BRIEF TURN-OPEN), newest first.")
+  "Groups (PARTS CONNECTION REQUEST BRIEF TURN-OPEN), newest first.
+REQUEST becomes nil on uncertain delivery or `echoed' on confirmation.")
 
 (defvar romacs-agent--recover-writes-function nil
   "Function of SESSION reconciling outstanding writes after replay.")
@@ -312,17 +323,18 @@ Its echo may arrive before the send returns."
   (if (not (and journal (eq session (car romacs-agent--writing))
                 (memq (cadr romacs-agent--writing) (romacs-agent-queue session))))
       (process-send-string connection line)
-    (push (list (cdr romacs-agent--writing) connection (gethash "romacsRequest" journal)
+    (setq romacs-agent--write-group
+          (list (cdr romacs-agent--writing) connection (gethash "romacsRequest" journal)
                 (and (gethash "romacsBrief" journal) (romacs-agent-brief session))
-                (plist-get (romacs-agent-driver-state session) :turn-open))
-          (gethash session romacs-agent--unconfirmed))
+                (plist-get (romacs-agent-driver-state session) :turn-open)))
+    (push romacs-agent--write-group (gethash session romacs-agent--unconfirmed))
     (condition-case err (process-send-string connection line)
       (error
        ;; A replacement can already have replayed the line.  Leave its
        ;; reserved group to replay instead of rolling back a failed send.
-       (if (eq connection (romacs-agent-connection session))
-           (signal (car err) (cdr err))
-         'interrupted)))))
+       (cond ((romacs-agent--echoed-p) nil)
+             ((eq connection (romacs-agent-connection session)) (signal (car err) (cdr err)))
+             (t 'interrupted))))))
 
 (defun romacs-agent--written (unsure)
   "The items being written (`romacs-agent--writing') are: `written',
@@ -330,9 +342,9 @@ never sent or restored again, and so are the drafts they are
 \(`romacs-agent--draft-written'), or, UNSURE, `unconfirmed' ones: their
 line cut short as it went.  Only proof of non-delivery permits a retry."
   (let ((inhibit-quit t))
+    (when (romacs-agent--echoed-p) (setq unsure nil))
     ;; Only a replacement ring can prove a cut request missing.
-    (when-let* (unsure (group (assq (cdr romacs-agent--writing)
-                                    (gethash (car romacs-agent--writing) romacs-agent--unconfirmed))))
+    (when-let* (unsure (group romacs-agent--write-group))
       (unless (and (process-get (cadr group) 'ring-host)
                    (not (eq (cadr group) (romacs-agent-connection (car romacs-agent--writing)))))
         (setf (nth 2 group) nil)))
@@ -349,9 +361,11 @@ written at the moment it returns, nothing quitting between
 \(`romacs-agent--written').  A quit within WRITE commits it unsure: a
 message cut by C-g as it is sent may be lost, never sent twice."
   (let ((inhibit-quit t))
-    (condition-case err
-        (romacs-agent--written (eq (let ((inhibit-quit nil)) (funcall write)) 'interrupted))
-      (quit (romacs-agent--written t) (signal (car err) (cdr err))))))
+    (romacs-agent--written
+     (eq (condition-case err
+             (let ((inhibit-quit nil)) (funcall write))
+           (quit (romacs-agent--written t) (signal (car err) (cdr err))))
+         'interrupted))))
 
 (provide 'romacs-agent-delivery)
 ;;; romacs-agent-delivery.el ends here
