@@ -73,7 +73,7 @@ mod tests {
 6000-7000 rw-p 00005000 00:1f 77                         /opt/my romacs (deleted)
 7000-8000 r--s 00000000 00:1f 77                         /opt/my romacs (deleted)
 8000-9000 ---p 00000000 00:1f 77                         /opt/my romacs (deleted)
-9000-a000 rw-p 00000000 00:00 0 
+9000-a000 rw-p 00000000 00:00 0 \n\
 a000-b000 r-xp 00000000 00:1f 78                         /usr/lib/libc.so.6
 b000-f000 r--p 00000000 00:1f 77                         /opt/my romacs (deleted)
 f000-10000 r-xp 00000000 00:00 0                         [vdso]
