@@ -281,6 +281,47 @@
             (should-not romacs-agent-board--settled-undo))
         (delete-process pipe)))))
 
+(ert-deftest romacs-agent-board-settlement-checks-subagents-and-background-commands ()
+  (dolist (harness '(claude codex agy))
+    (romacs-agent-board-update-tests--with
+      (let ((lead (romacs-agent-board-update-tests--add "lead" harness 10)))
+        (romacs-agent-ui-track-workers
+         lead (list :type 'task :id "worker" :state 'started :subagent t :time (float-time)))
+        (should-not (romacs-agent-ui--workers-live-p lead))
+        (should (romacs-agent-settle--work-p lead))
+        (romacs-agent-ui-track-workers lead '(:type task :id "worker" :state completed))
+        (should-not (romacs-agent-settle--work-p lead))
+        (romacs-agent-ui-track-workers lead '(:type task :id "shell" :state started :background t))
+        (romacs-agent-board-update-tests--flush)
+        (should-not (romacs-agent-live-subagent-p lead))
+        (should (romacs-agent-settle--work-p lead))))))
+
+(ert-deftest romacs-agent-board-batch-keeps-workers-started-during-confirmation ()
+  (dolist (flush '(t nil))
+    (romacs-agent-board-update-tests--with
+      (let ((lead (romacs-agent-board-update-tests--add "lead" 'codex 10)) started)
+        (setf (romacs-agent-harness-session lead) "parent" (romacs-agent-caught-up lead) t)
+        (romacs-agent-board-update-tests--flush)
+        (romacs-agent-board--redraw t)
+        (cl-letf (((symbol-function 'y-or-n-p)
+                   (lambda (_)
+                     (romacs-agent--record
+                      lead (romacs-mcp--object
+                            "seq" 5 "t" (float-time) "out"
+                            (romacs-mcp--object
+                             "method" "item/completed" "params"
+                             (romacs-mcp--object
+                              "threadId" "parent" "item"
+                              (romacs-mcp--object "type" "subAgentActivity" "id" "i1" "kind" "started"
+                                                  "agentThreadId" "child" "agentPath" "/root/worker")))))
+                     (setq started (romacs-agent-live-subagent-p lead))
+                     (when flush (romacs-agent-board-update-tests--flush))
+                     t)))
+          (romacs-agent-board-settle-finished))
+        (should started)
+        (should-not (romacs-agent-settled-p lead))
+        (should-not romacs-agent-board--settled-undo)))))
+
 (ert-deftest romacs-agent-board-batch-rechecks-each-confirmed-turn ()
   (dolist (harness '(codex claude agy))
     (romacs-agent-board-update-tests--with
