@@ -48,15 +48,12 @@
   "Open a round with TEXT, its prompt mark and body, in a bubble."
   (romacs-agent-log-rounds-end)
   (let* ((body (string-trim-left text "\n+"))
-         (text (concat (romacs-agent-log-rounds--air) (substring text 0 (- (length text) (length body)))
+         ;; A blank line more than between paragraphs, and at the top of the
+         ;; chat room for the bubble's edge.
+         (text (concat "\n" (substring text 0 (- (length text) (length body)))
                        (romacs-ui-bubble body :look 'accent) "\n")))
     (put-text-property 0 1 'romacs-agent-log-round t text)
     text))
-
-(defun romacs-agent-log-rounds--air ()
-  "The blank line more a round opens after, unless the transcript is
-empty: rounds read apart as the chat scrolls, with no rule drawn."
-  (if (<= romacs-agent-log--end (1+ (point-min))) "" "\n"))
 
 (defun romacs-agent-log-rounds--words (text width)
   "TEXT in WIDTH columns, cut at a word's end before an ellipsis, never
@@ -76,20 +73,26 @@ inside one (unless its first word is longer)."
 (defun romacs-agent-log-rounds--hue (sender)
   "The hue SENDER, a session's name, keeps in this chat."
   (gethash sender (setq romacs-agent-log-rounds--hues
-                        (romacs-ui-hue-assign (list sender) romacs-agent-log-rounds--hues))))
+                        (romacs-ui-hue-assign (list sender) romacs-agent-log-rounds--hues romacs-ui-who-faces))))
 
-(defun romacs-agent-log-rounds--head (incoming hue &optional time)
-  "INCOMING's head in HUE: a mark, whom it is from, its state, and TIME."
+(defun romacs-agent-log-rounds--look (incoming)
+  "The look of INCOMING's card: its sender's hue, or what needs seeing to."
+  (let ((tone (cdr (assoc (plist-get incoming :state) romacs-agent-log-rounds--state-tones))))
+    (if (memq tone '(error warning)) tone
+      (romacs-agent-log-rounds--hue (or (plist-get incoming :from) "elsewhere")))))
+
+(defun romacs-agent-log-rounds--head (incoming look &optional time)
+  "INCOMING's head in LOOK: a mark, whom it is from, its state, and TIME."
   (let ((state (plist-get incoming :state)))
     (romacs-ui-card-head
      ;; A session's title is as long as a name.
      (romacs-agent-log-rounds--words (or (plist-get incoming :from) "elsewhere") 60)
-     :look hue :icon (romacs-agent-glyph 'from)
+     :look look :icon (romacs-agent-glyph 'from)
      :state state :state-tone (cdr (assoc state romacs-agent-log-rounds--state-tones))
      :meta (and time (format-time-string "%H:%M" time)))))
 
 (defun romacs-agent-log-rounds--quote (incoming width &optional depth)
-  "Quote the first nonempty lines of INCOMING at WIDTH in dimmed Markdown.
+  "Quote the first nonempty lines of INCOMING at WIDTH as they read.
 A cut quote shows how to open the full message when the view supports it.
 DEPTH is the subagent nesting depth (default 0) for live refreshes."
   (let* ((body (string-trim (or (plist-get incoming :text) "")))
@@ -106,11 +109,7 @@ DEPTH is the subagent nesting depth (default 0) for live refreshes."
          (more (and (<= (length body) 4096) (- (length lines) (length shown)))))
     (let ((rendered
            (concat (mapconcat (lambda (line)
-                                (let ((line (truncate-string-to-width line width nil nil (truncate-string-ellipsis))))
-                                  ;; Before its faces: the dim colour wins, they
-                                  ;; keep their weight and slant.
-                                  (add-face-text-property 0 (length line) 'romacs-agent-log-other nil line)
-                                  line))
+                                (truncate-string-to-width line width nil nil (truncate-string-ellipsis)))
                               shown "\n")
                    (if (or (not more) (> more 0) (seq-some (lambda (line) (> (string-width line) width)) shown))
                        (concat "\n" (romacs-agent-log--omission more))
@@ -169,25 +168,27 @@ DEPTH is the subagent nesting depth (default 0) for live refreshes."
                 (romacs-agent-log-rounds--replace-quote at end fresh)
                 (setq at (+ at (length fresh)))))))))))
 
+(defun romacs-agent-log-rounds--card (body head look depth)
+  "BODY under HEAD on a card in LOOK, for a subagent's lines when DEPTH deep."
+  (let ((card (romacs-ui-card body :head head :look look :column (and depth (romacs-agent-log--indent-width depth)))))
+    (if depth (propertize card 'wrap-prefix (romacs-agent-log--bar depth)) card)))
+
 (defun romacs-agent-log-rounds-incoming (event incoming)
   "Draw INCOMING, from EVENT, a message from elsewhere: a round of its own,
 not the user's; its first lines dim, RET shows all.  Under a subagent's
 call it is that call's, in its lines; else it opens a round, the one
-before it ended, after the air every round begins with."
+before it ended."
   (pcase-let* ((`(,parent . ,depth) (romacs-agent-log--where event))
-               (indent (romacs-agent-log--indent-width depth))
-               (hue (romacs-agent-log-rounds--hue (or (plist-get incoming :from) "elsewhere")))
+               (look (romacs-agent-log-rounds--look incoming))
                ;; One blank line before it: an arrival before ends in its own.
-               (text (concat (if (and (not parent) (romacs-agent-log--blank-p)) "" "\n")
-                             (romacs-ui-card
-                              ;; A row's room less the card's and a subagent's indentation.
-                              (romacs-agent-log-rounds--quote incoming (- romacs-agent-log-output-width 2 indent) depth)
-                              :head (romacs-agent-log-rounds--head incoming hue (plist-get event :time))
-                              :look hue :column (and parent indent))
+               (text (concat (if (and (not parent) (> romacs-agent-log--end (1+ (point-min))) (romacs-agent-log--blank-p)) "" "\n")
+                             (romacs-agent-log-rounds--card
+                              (romacs-agent-log-rounds--quote incoming romacs-agent-log-message-width depth)
+                              (romacs-agent-log-rounds--head incoming look (plist-get event :at))
+                              look (and parent depth))
                              (if parent "" "\n"))))
     (unless parent
-      (romacs-agent-log-rounds-end)
-      (setq text (concat (romacs-agent-log-rounds--air) text)))
+      (romacs-agent-log-rounds-end))
     (let ((text (propertize (romacs-agent-log--shared-faces text)
                             'romacs-agent-log-full (cons nil (or (plist-get incoming :full)
                                                                  (string-trim (or (plist-get incoming :text) "")))))))

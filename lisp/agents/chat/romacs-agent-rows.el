@@ -276,6 +276,7 @@ and its usage after it).  RET still shows all of it."
   "Recipient label for a harness subagent message INPUT."
   (or (romacs-agent-rows--field input "recipient_title")
       (when-let* ((id (or (romacs-agent-rows--field input "recipient")
+                          (romacs-agent-rows--field input "to")
                           (when-let* ((recs (romacs-agent-rows--get input "receivers"))
                                       ((vectorp recs)) ((> (length recs) 0))
                                       ((stringp (aref recs 0))))
@@ -286,15 +287,20 @@ and its usage after it).  RET still shows all of it."
           (truncate-string-to-width (romacs-agent-rows--line id) 36 nil nil "…")))
       "subagent"))
 
-(romacs-agent-rows-define
- "Message subagent"
- :row (lambda (input) (romacs-agent-rows--message-to (romacs-agent-rows--subagent-target input)))
- :ended (lambda (input output)
-          (let ((outcome (romacs-agent-rows-outcome output)))
-            (concat (romacs-agent-rows--message-to (romacs-agent-rows--subagent-target input))
-                    (if (string-empty-p outcome) (romacs-agent-rows--dim " · sent") outcome))))
- :sent #'romacs-agent-rows--message-words
- :body #'romacs-agent-rows--message-body)
+(defun romacs-agent-rows--subagent-messaged (input output)
+  "The row of a message INPUT sent, OUTPUT its answer: a receipt says sent."
+  (let ((outcome (if (string-prefix-p "{" (or output "")) "" (romacs-agent-rows-outcome output))))
+    (concat (romacs-agent-rows--message-to (romacs-agent-rows--subagent-target input))
+            (if (string-empty-p outcome) (romacs-agent-rows--dim " · sent") outcome))))
+
+;; Codex and Agy by their drivers' name, Claude Code by its own.
+(dolist (name '("Message subagent" "SendMessage"))
+  (romacs-agent-rows-define
+   name
+   :row (lambda (input) (romacs-agent-rows--message-to (romacs-agent-rows--subagent-target input)))
+   :ended #'romacs-agent-rows--subagent-messaged
+   :sent #'romacs-agent-rows--message-words
+   :body #'romacs-agent-rows--message-body))
 
 (defun romacs-agent-rows--manage-subagents (input past)
   "Row text for a `Manage subagents' call with INPUT; PAST uses past tense."

@@ -289,6 +289,11 @@
                             (funcall T "recipient" "28d33c1f-8496-4613-b467-b6d4b9c66d8b"))
                    "✉\uFE0E → 28d33c1f"))
     (should (equal (funcall draw "Message subagent" :body (funcall T "prompt" "Ping") "") "Ping"))
+    ;; Claude Code's own: its receipt is no outcome.
+    (let ((msg (funcall T "to" "reviewer" "message" "Look again")))
+      (should (equal (funcall draw "SendMessage" :ended msg "{\"success\":true,\"message\":\"Message queued\"}")
+                     "✉\uFE0E → reviewer · sent"))
+      (should (equal (romacs-agent-rows-sent "SendMessage" msg) "Look again")))
     ;; Manage subagents: list, kill singular/plural, kill_all.
     (should (equal (funcall draw "Manage subagents" :row (funcall T "action" "list")) "◷ list subagents"))
     (should (equal (funcall draw "Manage subagents" :row (funcall T "action" "kill" "conversation_ids" ["a"]))

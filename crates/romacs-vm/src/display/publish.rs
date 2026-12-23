@@ -377,7 +377,7 @@ impl Vm {
             Some(segments) => { self.display_state.segments.insert(id, segments); }
             None => { self.display_state.segments.remove(&id); }
         }
-        let ShownText { text, start_byte, point_byte, faces, base: _, range, at_zv, table, merged: _, segments: _, stretches, images, wrap_flips, prefixes, line_numbers, marks } = shown;
+        let ShownText { text, start_byte, point_byte, faces, base: _, range, at_zv, table, merged: _, segments: _, stretches, images, wrap_flips, prefixes, blocks, line_numbers, marks } = shown;
         let (mode_line, header_line, band_stretches) = self.band_slices(root, &table, bands, band_face, header_face)?;
         let header_line_rule = self.header_line_rule(window, &table, header_line.is_some())?;
         // Before FACES is published: what it asks for is realised as it asks.
@@ -398,7 +398,7 @@ impl Vm {
             wrap: self.window_line_wrap(window, buffer)?,
             cursor_off: self.window(window)?.cursor_off,
             cursor: self.window_cursor_kinds(window, buffer)?,
-            stretches, images, wrap_flips, prefixes, line_numbers, chrome,
+            stretches, images, wrap_flips, prefixes, blocks, line_numbers, chrome,
             underline_rules: self.buffer_underline_rules(buffer),
             band_stretches, header_line_rule,
         };

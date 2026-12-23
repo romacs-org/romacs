@@ -1,7 +1,8 @@
 //! The reuse check (`romacs-display-check`): each time a window's snapshot
 //! is answered from its last one (`Vm::reuse_shown`), the window's text is
 //! also built in full from the same state, and the two are compared: text,
-//! face runs, start, point, stretches, images, wraps, prefixes and line numbers. A
+//! face runs, start, point, stretches, images, wraps, prefixes, blocks and line
+//! numbers. A
 //! difference is an input the window's key (`ShownKey`) does not hold. It
 //! is counted (`romacs--display-stats`, `check-mismatches`) and told once
 //! per window and cause as a display diagnostic.
@@ -20,7 +21,7 @@ use romacs_layout_input::{Extend, Face, FaceRun, WindowSnapshot};
 
 /// What a reused snapshot and the full build can differ in, in the order
 /// told; a cause's index is its bit in `DisplayState::check_told`.
-const CAUSES: [&str; 12] = ["text", "raw bytes", "face runs", "line ends", "start", "point", "stretches", "images", "wraps", "line numbers", "prefixes", "full build"];
+const CAUSES: [&str; 13] = ["text", "raw bytes", "face runs", "line ends", "start", "point", "stretches", "images", "wraps", "line numbers", "prefixes", "full build", "blocks"];
 const NO_BUILD: usize = 11;
 
 /// At most this much of a text or a list is quoted in a diagnostic.
@@ -72,6 +73,7 @@ fn differences(reused: &WindowSnapshot, rebuilt: &ShownText, faces: &[Face]) -> 
         (7, first_difference(&reused.images, &rebuilt.images)),
         (8, first_difference(&reused.wrap_flips, &rebuilt.wrap_flips)),
         (10, first_difference(&reused.prefixes, &rebuilt.prefixes)),
+        (12, first_difference(&reused.blocks, &rebuilt.blocks)),
         (9, (reused.line_numbers != rebuilt.line_numbers).then(|| format!("reused {:?}, rebuilt {:?}", reused.line_numbers, rebuilt.line_numbers))),
     ];
     out.extend(listed.into_iter().filter_map(|(cause, detail)| detail.map(|detail| (cause, detail))));

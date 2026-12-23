@@ -31,7 +31,7 @@
     (warning "⚠" "Before what went wrong in a view")
     (allowed "✓" "Before an approval allowed")
     (denied "✗" "Before an approval denied, or an error")
-    (plan "📋" "Before a plan")
+    (plan "☰" "Before a plan")
     (earlier "↑" "Before the line that shows earlier turns")
     (rolled-back "↶" "Before a rollback's note")
     (image "▣" "Before an image's link")

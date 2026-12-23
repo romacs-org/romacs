@@ -15,6 +15,7 @@
 (require 'romacs-agent-glyphs)
 (require 'romacs-agent-source)
 (require 'romacs-key-hint)
+(require 'romacs-ui-card)
 (require 'romacs-working)
 
 (declare-function romacs-agent-state "romacs-agent-core" (session))
@@ -24,6 +25,10 @@
   "How many lines of a tool's output, or of its input, a chat shows
 under its call; RET on it shows all of it."
   :type 'natnum :group 'romacs-agent)
+
+(defconst romacs-agent-log-message-width 280
+  "Columns of each line of a message between sessions that show on its
+card, where a long line wraps.")
 
 (defcustom romacs-agent-log-output-width 96
   "How many columns of each line of a tool's output a chat shows under
@@ -567,12 +572,15 @@ end before TEXT."
   "How many columns a subagent's line DEPTH deep is indented by."
   (if (zerop depth) 0 (+ (* 2 (1- depth)) (string-width (romacs-agent-glyph 'subagent)) 1)))
 
+(defun romacs-agent-log--bar (depth)
+  "What opens a line of a subagent DEPTH deep."
+  (propertize (concat (make-string (* 2 (1- depth)) ?\s) (romacs-agent-glyph 'subagent) " ") 'face 'romacs-agent-log-rule))
+
 (defun romacs-agent-log--indent (text depth &optional decor)
   "TEXT with every line indented for a subagent DEPTH deep, its bars
 `romacs-agent-decor' when DECOR: left out of what is copied or read."
   (if (zerop depth) text
-    (let ((bar (apply #'propertize (concat (make-string (* 2 (1- depth)) ?\s) (romacs-agent-glyph 'subagent) " ")
-                      'face 'romacs-agent-log-rule (and decor '(romacs-agent-decor t)))))
+    (let ((bar (apply #'propertize (romacs-agent-log--bar depth) (and decor '(romacs-agent-decor t)))))
       ;; The bar opens what its line does.
       (replace-regexp-in-string "^\\(.\\)"
                                 (lambda (match)
@@ -668,8 +676,8 @@ Offer to open the full text only when this view has that command."
 key its block binds the command to."
   (let ((map (if (romacs-agent-log--navigating-p)
                  'romacs-agent-log-mode-map 'romacs-agent-log-ask-map)))
-    (mapconcat (lambda (pair) (concat (romacs-agent-log--key (car pair) map) " " (cadr pair)))
-               (seq-partition pairs 2) "  ")))
+    (mapconcat (lambda (pair) (romacs-ui-tag (concat (romacs-agent-log--key (car pair) map) " " (cadr pair))))
+               (seq-partition pairs 2) " ")))
 
 (defun romacs-agent-log--json (value)
   "VALUE, a tool's input, as indented JSON text."

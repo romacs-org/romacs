@@ -44,8 +44,9 @@ them inherits."
         (should (string-search "Done\n" shown))
         (should-not (string-search "##" shown))
         (should (string-search "Some bold, em and code." shown))
-        ;; A fence keeps its marks and a table has aligned cells.
-        (should (string-search "```sh" shown))
+        ;; A fence's box shows its language, not its marks.
+        (should (string-search "\nsh\nmake\n" shown))
+        (should-not (string-search "```" shown))
         (should (string-match-p "^  1    2$" shown)))
       ;; The text itself is whole: copied, it is the Markdown.
       (should (string-search "**bold**" (buffer-substring-no-properties (point-min) romacs-agent-log--end))))))
@@ -76,7 +77,7 @@ them inherits."
             romacs-agent-log--input (point-min-marker))
       (set-marker-insertion-type romacs-agent-log--end t)
       (romacs-agent-log-draw session '(:type input :text "first line\nsecond line" :request 1))
-      (goto-char (point-min))
+      (goto-char (1+ (point-min)))
       (should (looking-at "❯ first line\nsecond line"))
       (should (romacs-agent-eye-tests--face-p 'romacs-agent-log-prompt-mark (get-text-property (point) 'face)))
       (forward-line)
@@ -101,12 +102,12 @@ them inherits."
                                                          "Reply to this message with romacs_task_reply(messageId=\"m-1\", text=...).")))
       (let ((text (substring-no-properties (romacs-agent-log--undecorated (buffer-substring (point-min) romacs-agent-log--end)))))
         (should (string-search "← lane x  child\nDone: the fix landed.\n- next" text))
-        ;; Its Markdown faces, dimmed over: bold reads bold.
+        ;; Its Markdown faces: bold reads bold, and none is dimmed.
         (goto-char (point-min))
         (search-forward "Done:")
         (let ((faces (ensure-list (get-text-property (match-beginning 0) 'face))))
           (should (memq 'romacs-markdown-strong faces))
-          (should (memq 'romacs-agent-log-other faces)))
+          (should-not (memq 'romacs-agent-log-other faces)))
         (should-not (string-search "**" text))))))
 
 (ert-deftest romacs-agent-eye-a-sender-is-cut-at-a-word ()
@@ -265,7 +266,7 @@ them inherits."
 (ert-deftest romacs-agent-eye-a-blank-line-stays-empty ()
   (romacs-agent-eye-tests--chat
     (draw :type 'input :text "one\n\ntwo" :request 1)
-    (should (equal (buffer-substring-no-properties (point-min) romacs-agent-log--end) "❯ one\n\ntwo\n\n"))))
+    (should (equal (buffer-substring-no-properties (point-min) romacs-agent-log--end) "\n❯ one\n\ntwo\n\n"))))
 
 (ert-deftest romacs-agent-eye-a-failure-is-marked ()
   (should (string-match-p "✗ failed" (romacs-agent-rows--said-state "failed")))

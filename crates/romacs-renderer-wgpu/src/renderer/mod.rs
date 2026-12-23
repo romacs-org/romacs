@@ -8,6 +8,7 @@ mod geometry;
 /// The media budget unless `ROMACS_MEDIA_BUDGET_MB` sets one: 256 MiB.
 const DEFAULT_MEDIA_LIMIT: usize = 256 * 1024 * 1024;
 
+mod blocks;
 mod box_tessellation;
 mod child_frames;
 pub use child_frames::{ChildPreparationError, PreparedChildFrame};

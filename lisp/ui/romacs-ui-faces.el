@@ -113,16 +113,21 @@ any, which only the states (`romacs-ui-faces--states') keep apart.")
 (defface romacs-ui-surface '((t :inherit romacs-layer-glass))
   "A card's plain surface.")
 
+(defconst romacs-ui-who-faces (vconcat (seq-drop romacs-ui-hue-faces 4))
+  "The hues that say who, where a card also says how it went: cyan, blue,
+violet and magenta, none near an error's red, a warning's amber or a
+success's green.")
+
 (defun romacs-ui-surface-face (look)
   "The surface face of LOOK: a tone of `romacs-ui-surface-tones', a face of
-`romacs-ui-hue-faces', or nil for the plain one."
+`romacs-ui-who-faces', or nil for the plain one."
   (if look (intern (format "romacs-ui-surface-%s" (string-remove-prefix "romacs-ui-" (symbol-name look))))
     'romacs-ui-surface))
 
 (defconst romacs-ui-surface-tones '(accent info success warning error muted note)
   "The tones a surface comes in.")
 
-(dolist (look (append romacs-ui-surface-tones romacs-ui-hue-faces nil))
+(dolist (look (append romacs-ui-surface-tones romacs-ui-who-faces nil))
   (custom-declare-face (romacs-ui-surface-face look) '((t :inherit romacs-ui-surface))
                        (format "A card's surface tinted toward %s." look) :group 'romacs-ui))
 
@@ -419,9 +424,10 @@ its fill, and a hairline a third of the way to INK."
     (list :background fill :foreground (romacs-color-mix fill (or ink fg) (if ink 0.34 0.16)))))
 
 (defun romacs-ui-faces--surfaces (colours)
-  "The surface faces' attributes from COLOURS: plain, each tone's, each hue's."
+  "The surface faces' attributes from COLOURS: plain, each tone's, each of
+`romacs-ui-who-faces'."
   (let ((muted (list 'romacs-ui-surface-muted :background (plist-get colours :bg)
-                     :foreground (romacs-color-mix (plist-get colours :bg) (plist-get colours :fg) 0.22))))
+                     :foreground (romacs-color-mix (plist-get colours :bg) (plist-get colours :fg) 0.34))))
     `((romacs-ui-surface ,@(romacs-ui-faces--surface-look colours nil))
       ,muted
       ,@(mapcar (lambda (tone) (cons (romacs-ui-surface-face tone)
@@ -429,7 +435,8 @@ its fill, and a hairline a third of the way to INK."
                 (remq 'muted romacs-ui-surface-tones))
       ,@(mapcar (pcase-lambda (`(,face :foreground ,ink))
                   (cons (romacs-ui-surface-face face) (romacs-ui-faces--surface-look colours ink)))
-                (romacs-ui-faces--hues colours)))))
+                (seq-filter (lambda (hue) (seq-contains-p romacs-ui-who-faces (car hue)))
+                            (romacs-ui-faces--hues colours))))))
 
 (defun romacs-ui-faces--structure (colours)
   "The tone text, key-value, heading and motion faces' attributes from COLOURS."

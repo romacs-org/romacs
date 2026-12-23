@@ -20,6 +20,7 @@ mod shown_rows;
 mod display_trigger;
 mod bands;
 mod bidi;
+mod blocks;
 mod faces;
 mod frame;
 mod measure;
