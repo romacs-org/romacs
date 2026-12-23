@@ -73,12 +73,13 @@
   "Strong emphasis: **text**.")
 (defface romacs-markdown-strike '((t :strike-through t))
   "Strikethrough: ~~text~~.")
-(defface romacs-markdown-code-block
-  '((t :inherit fixed-pitch))
+;; Code and tables are in the text's own font, monospace here: in another a
+;; table's columns are not those its rules and box are measured in.
+(defface romacs-markdown-code-block '((t))
   "A code block's text, fences included.")
 (defface romacs-markdown-code-surface '((t :inherit romacs-ui-surface))
   "The box a code block is drawn on (`romacs-block').")
-(defface romacs-markdown-code '((t :inherit (fixed-pitch font-lock-constant-face)))
+(defface romacs-markdown-code '((t :inherit font-lock-constant-face))
   "An inline code span.")
 (defface romacs-markdown-language '((t :inherit font-lock-type-face))
   "A fenced code block's language.")
@@ -94,7 +95,7 @@
   "A task list item's box.")
 (defface romacs-markdown-quote '((t :inherit font-lock-doc-face))
   "A block quote.")
-(defface romacs-markdown-table '((t :inherit fixed-pitch))
+(defface romacs-markdown-table '((t))
   "A table.")
 (defface romacs-markdown-table-header '((t :inherit bold))
   "A table's header row.")
