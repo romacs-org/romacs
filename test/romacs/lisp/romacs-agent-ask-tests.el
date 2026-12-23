@@ -261,6 +261,27 @@
       (should (equal (gethash "decision" (car sent)) "deny"))
       (should (equal (gethash "reason" (car sent)) "later")))))
 
+(ert-deftest romacs-agent-ask-reused-id-replaces-hidden-question ()
+  (dolist (harness '(claude codex agy))
+    (romacs-agent-ask-tests--with-chat session
+      (setf (romacs-agent-harness session) harness)
+      (let ((requests (romacs-agent-approvals session)) first sent)
+        (unwind-protect
+            (progn
+              (puthash "q" (list harness) requests)
+              (setq first (romacs-agent-ask-open session "q" '(("Old?" :options ("old")))))
+              (with-current-buffer first (romacs-agent-ask-hide))
+              (remhash "q" requests)
+              (puthash "q" (list harness) requests)
+              (cl-letf (((symbol-function 'romacs-agent-respond)
+                         (lambda (_session _id answer &rest _) (setq sent answer))))
+                (with-current-buffer (romacs-agent-ask-open session "q" '(("New?" :options ("new"))))
+                  (should-not (buffer-live-p first))
+                  (should (string-search "New?" (buffer-string)))
+                  (romacs-agent-ask-pick)))
+              (should (equal sent '(:answers (("New?" . "new"))))))
+          (romacs-agent-ask-close-all session))))))
+
 (ert-deftest romacs-agent-ask-size-wraps-long-text ()
   ;; As wide as its longest line, at most the room it has; as tall as
   ;; its lines wrapped there.

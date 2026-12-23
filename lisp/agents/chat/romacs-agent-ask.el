@@ -300,6 +300,10 @@ answered, clear of PLACE, their row in the chat, (WINDOW . POSITION),
 and return its buffer.  RESPOND, when given, sends its answers, called
 with the allow `romacs-agent-respond' takes (another machine's session),
 its :chosen too, ((QUESTION . LABELS) ...), each label as picked."
+  (when-let* ((old (get-buffer (romacs-agent-ask--buffer-name session id))))
+    (unless (romacs-agent-ask--same-request-p (buffer-local-value 'romacs-agent-ask--request old)
+                                             (gethash id (romacs-agent-approvals session)))
+      (romacs-agent-ask-close session id)))
   (let ((buffer (get-buffer-create (romacs-agent-ask--buffer-name session id))))
     (with-current-buffer buffer
       (unless (derived-mode-p 'romacs-agent-ask-mode)
