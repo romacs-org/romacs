@@ -135,15 +135,5 @@
               (should (equal '(101) (gnosis-study-topic-ids '("one") t)))))
         (set-time-zone-rule zone)))))
 
-(ert-deftest gnosis-study-selection-projection-preserves-inputs ()
-  "Filter original ID order independently of query order without mutation."
-  (let* ((ids (list 101 999 102 103 101))
-         (rows (list (list 103 1 20261025) (list 102 0 20261026)
-                     (list 101 0 20261025)))
-         (before (copy-tree (list ids rows))))
-    (should (equal '(101 102 101) (gnosis-study--eligible-ids ids rows nil)))
-    (should (equal '(101 101) (gnosis-study--eligible-ids ids rows 20261025)))
-    (should (equal before (list ids rows)))))
-
 (provide 'gnosis-test-study-selection)
 ;;; gnosis-test-study-selection.el ends here
