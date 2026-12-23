@@ -866,6 +866,36 @@ fn only_a_shown_string_written_in_place_converts_a_window_showing_strings() {
     assert_eq!(rebuilds("(aset unshown 0 ?X) (put-text-property 0 3 'face 'bold unshown) (fillarray unshown ?Y)"), 0);
     assert_eq!(rebuilds("(aset shown 0 ?X)"), 4);
 }
+/// Each of CHANGES to what MAKE shows beside a string, written in place with
+/// point still, shows as in the twin's forced redisplay.
+fn compare_writes(new: fn() -> Session, make: &str, changes: &[&str]) {
+    let (mut reuses, mut full) = (new(), new());
+    for s in [&mut reuses, &mut full] {
+        s.eval("(setq-default mode-line-format \"band\")");
+        tricky(s, false);
+        s.eval("(overlay-put (make-overlay 3 3) 'before-string \"shown\")");
+        s.eval(make);
+        for _ in 0..3 { s.paint(); }
+    }
+    for change in changes {
+        let before = reuses.shown();
+        for s in [&mut reuses, &mut full] { s.eval(change); }
+        full.eval("(force-window-update)");
+        let (shown, forced) = (reuses.shown(), full.shown());
+        assert_ne!(before, shown, "{change} shows");
+        assert_eq!(shown, forced, "{change} shows as a full redisplay shows it");
+    }
+}
+/// The mini-window splices its overlay strings in itself: what their face
+/// lists hold is read as an element's is.
+#[test]
+fn a_colour_in_a_minibuffer_overlay_string_written_in_place_shows() {
+    compare_writes(session, r##"(with-current-buffer (window-buffer (minibuffer-window))
+        (insert "M-x fi")
+        (setq colour (copy-sequence "#102030"))
+        (overlay-put (make-overlay (point-min) (point-max)) 'after-string
+                     (propertize "find" 'face (list :foreground colour))))"##, &["(aset colour 1 ?f)", "(aset colour 3 ?f)"]);
+}
 #[test]
 fn a_display_spec_changed_in_place_shows_where_the_window_is_reused() {
     compare_string_changes(&["(setcar (cddr spec) 12)", "(setcdr (cdr spec) (list 9))"]);

@@ -281,6 +281,7 @@ impl Vm {
         if !spliced.has_strings() { return Ok(None); }
         let TextSlice { utf8, face_runs, raw, extends } = &shown.text;
         let mut strings = Vec::with_capacity(spliced.string_faces.len());
+        for &(_, face) in &spliced.string_faces { self.note_read(face); }
         let ft = self.face_table(&shown.table);
         for (bytes, value) in &spliced.string_faces {
             strings.push(FaceRun { bytes: bytes.clone(), face: self.face_handle(ft, &mut shown.merged, *value) });
