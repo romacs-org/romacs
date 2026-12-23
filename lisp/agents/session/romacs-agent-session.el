@@ -17,6 +17,7 @@
 (require 'romacs-agent-pools)
 (require 'romacs-agent-kept)
 (require 'romacs-agent-fold)
+(require 'romacs-agent-renew)
 
 ;; The harnesses Romacs runs.
 (require 'romacs-agent-claude)
@@ -243,11 +244,17 @@ own: the task's parent merges the task's.  Return the new session."
                       ;; Journaled before its supervisor's first record, which follows on from it.
                       (lambda (fork) (romacs-agent--note fork (romacs-agent--fork-note session 0)))))
 
+(defun romacs-agent--revoke (session)
+  "Withdraw work that would restart SESSION after an explicit Stop."
+  (remhash session romacs-agent--relaunching)
+  (romacs-agent-renew--stop session))
+
 (defun romacs-agent-stop (session &optional reaped)
   "End SESSION: its unit stops, ending the harness and everything it started.
 It reads ended, not detached: its supervisor, stopped too, journals no end.
 REAPED: its task is done and it only sleeps (`romacs-agent-reaped-p'); it
 reads idle, and its next message resumes it."
+  (unless reaped (romacs-agent--revoke session))
   (condition-case err
       (progn
         (unless reaped (romacs-agent-watch-stop session))

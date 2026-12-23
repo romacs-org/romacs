@@ -481,42 +481,52 @@ with the conversation it leaves, and its next message tells it
   "Run SESSION's harness anew, its conversation where its journal now has
 it (a rollback's, a renewal's): stopped first when it runs.  BEFORE, when
 given, is called just before the resume."
-  (if (romacs-agent--relaunch-gone-p session)
-      (progn (when before (funcall before)) (romacs-agent-resume session))
-    ;; Held from here: nothing more goes to the run it ends, attached still
-    ;; while it stops (its exit, or the resume, starts the next run's state).
-    (setf (romacs-agent-driver-state session) (plist-put (romacs-agent-driver-state session) :relaunching t))
-    (puthash session t romacs-agent--relaunching)
-    (condition-case err
-        (romacs-agent--stop-then session (lambda () (romacs-agent--resume-when-gone session romacs-agent--exit-tries before)))
-      ;; Its stop not even started: held still, as for one that does not stop.
-      (error (remhash session romacs-agent--relaunching)
-             (romacs-agent--not-stopped session)
-             (signal (car err) (cdr err))))))
+  (unless (romacs-agent-cancelled session)
+    (let ((token (list before)))
+      (puthash session token romacs-agent--relaunching)
+      (let ((gone (romacs-agent--relaunch-gone-p session)))
+        (when (eq token (gethash session romacs-agent--relaunching))
+          (if gone (romacs-agent--resume-relaunch session token before)
+            (setf (romacs-agent-driver-state session) (plist-put (romacs-agent-driver-state session) :relaunching t))
+            (condition-case err
+                (romacs-agent--stop-then
+                 session (lambda () (romacs-agent--resume-when-gone session romacs-agent--exit-tries before token)))
+              (error (when (eq token (gethash session romacs-agent--relaunching))
+                       (remhash session romacs-agent--relaunching)
+                       (romacs-agent--not-stopped session))
+                     (signal (car err) (cdr err))))))))))
+
+(defun romacs-agent--resume-relaunch (session token before)
+  "Resume SESSION only if TOKEN still owns the relaunch after BEFORE."
+  (when (eq token (gethash session romacs-agent--relaunching))
+    (when (and before (not (romacs-agent-cancelled session))) (funcall before))
+    (when (eq token (gethash session romacs-agent--relaunching))
+      (remhash session romacs-agent--relaunching)
+      (unless (romacs-agent-cancelled session) (romacs-agent-resume session)))))
 
 (defun romacs-agent--not-stopped (session)
   "SESSION's old run did not stop for its relaunch: held still, so nothing
 goes to the conversation it left; a stop and a resume go on."
   (romacs-agent--raise session (list :type 'error :text "Its harness did not stop for the relaunch: stop it, then resume it")))
 
-(defun romacs-agent--resume-when-gone (session tries &optional before)
+(defun romacs-agent--resume-when-gone (session tries &optional before token)
   "Resume SESSION once its stopped run is gone (`romacs-agent--when-gone'),
-looking again for TRIES tenths of a second; BEFORE as `romacs-agent--relaunch'.
+looking again for TRIES tenths of a second while TOKEN is current.
+BEFORE as `romacs-agent--relaunch'.
 Not once it was resumed meanwhile, nor cancelled: nothing runs then.  A
 settled one goes on, as a message to it does."
+  (unless token (setq token (gethash session romacs-agent--relaunching)))
   (romacs-agent--when-gone
    session tries
    (lambda ()
-     (and (gethash session romacs-agent--relaunching)
+     (and token (eq token (gethash session romacs-agent--relaunching))
           (or (not (romacs-agent-cancelled session))
               (progn (remhash session romacs-agent--relaunching) nil))))
+   (lambda () (romacs-agent--resume-relaunch session token before))
    (lambda ()
-     (remhash session romacs-agent--relaunching)
-     (when before (funcall before))
-     (romacs-agent-resume session))
-   (lambda ()
-     (remhash session romacs-agent--relaunching)
-     (romacs-agent--not-stopped session))))
+     (when (eq token (gethash session romacs-agent--relaunching))
+       (remhash session romacs-agent--relaunching)
+       (romacs-agent--not-stopped session)))))
 
 (defun romacs-agent--fork-note (source after)
   "The note saying a fork goes on from SOURCE as it stands now; AFTER is
