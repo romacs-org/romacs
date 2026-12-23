@@ -249,7 +249,8 @@ has startup steps."
       (plist-get (romacs-agent-driver-state session) :ready)))
 
 (defun romacs-agent--ready-state (state input-seq completed-seq turn-open)
-  "Keep STATE for a replayed TURN-OPEN even when INPUT-SEQ is no later than COMPLETED-SEQ."
+  "Derive the ready state from STATE, INPUT-SEQ and COMPLETED-SEQ.
+TURN-OPEN also counts a replayed turn with no local input."
   (if (and (memq state '(starting running)) (not turn-open) (<= (or input-seq 0) completed-seq))
       'idle
     state))
