@@ -547,5 +547,19 @@
         (should (cl-every #'romacs-agent-settled-p (list lead seen stopped)))
         (should-not (romacs-agent-settled-p failed))))))
 
+(ert-deftest romacs-agent-board-projects-each-workers-state-once ()
+  (romacs-agent-board-update-tests--with
+    (dotimes (i 10) (romacs-agent-board-update-tests--add (format "L%d" i) 'claude i))
+    (dotimes (i 1000)
+      (romacs-agent-board-update-tests--add (format "k%d" i) 'codex i (format "L%d" (% i 10))))
+    (romacs-agent-board-update-tests--flush)
+    (romacs-agent-board--redraw t)
+    (let ((read-key (symbol-function 'romacs-agent-summary-state-key)) (reads 0))
+      (cl-letf (((symbol-function 'romacs-agent-summary-state-key)
+                 (lambda (summary) (cl-incf reads) (funcall read-key summary))))
+        (romacs-agent-board--redraw t))
+      (should (= 10 romacs-agent-board--finished-count))
+      (should (<= reads 1020)))))
+
 (provide 'romacs-agent-board-update-tests)
 ;;; romacs-agent-board-update-tests.el ends here

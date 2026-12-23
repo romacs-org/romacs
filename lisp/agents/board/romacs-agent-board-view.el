@@ -86,7 +86,7 @@ always takes precedence."
 (defvar-local romacs-agent-board--window-size nil "Current unloaded root window size, growing as the user scrolls.")
 (defvar-local romacs-agent-board--more-sessions 0 "How many threads of the view lie beyond the current board window.")
 (defvar-local romacs-agent-board--finished-function nil
-  "Test a summary and its children index for batch settlement.")
+  "Test a summary with its children and state keys for batch settlement.")
 
 (defvar-local romacs-agent-board--finished-count 0 "Number of finished threads on the drawn board.")
 (defvar-local romacs-agent-board--drawn-source nil
@@ -181,14 +181,14 @@ When DISAMBIGUATE is non-nil, prepend its parent directory name."
       (romacs-agent-board--text-matches-p (romacs-agent-board--text summary) words
                                           (romacs-agent-summary-parent summary))))
 
-(defun romacs-agent-board--worker-asks (sessions)
-  "Index waiting workers in SESSIONS by each ancestor's ID."
+(defun romacs-agent-board--worker-asks (sessions keys)
+  "Index waiting workers in SESSIONS by ancestor ID using their state KEYS."
   (let ((parents (make-hash-table :test #'equal))
         (asks (make-hash-table :test #'equal)))
     (dolist (session sessions)
       (puthash (romacs-agent-summary-id session) (romacs-agent-summary-parent session) parents))
     (dolist (session sessions)
-      (let ((key (romacs-agent-summary-state-key session)))
+      (let ((key (gethash session keys)))
         (when (memq key '(approval question))
           (let* ((id (romacs-agent-summary-id session))
                  (ask (list key id (romacs-agent-summary-title session)))
@@ -213,11 +213,11 @@ When DISAMBIGUATE is non-nil, prepend its parent directory name."
   "Whether filter WORDS include an explicit `parent:ID' drill-down."
   (and (cl-some (lambda (word) (string-prefix-p "parent:" word)) words) t))
 
-(defun romacs-agent-board--child-keys (session children)
-  "Unsettled state keys of SESSION's direct delegated children."
+(defun romacs-agent-board--child-keys (session children keys)
+  "Unsettled state KEYS of SESSION's direct delegated CHILDREN."
   (if-let* ((direct (gethash (romacs-agent-summary-id session) children)))
       (cl-loop for child in direct
-               for key = (romacs-agent-summary-state-key child)
+               for key = (gethash child keys)
                unless (eq key 'settled)
                collect key)
     (cl-loop for row in (romacs-agent-summary-children-rows session)
@@ -236,19 +236,19 @@ When DISAMBIGUATE is non-nil, prepend its parent directory name."
                projects))
     projects))
 
-(defun romacs-agent-board--thread-row (session children asks projects now)
-  "Project SESSION at NOW using CHILDREN, ASKS, and PROJECTS."
+(defun romacs-agent-board--thread-row (session children asks projects now keys)
+  "Project SESSION at NOW using CHILDREN, ASKS, PROJECTS and KEYS."
   (let ((project (gethash (romacs-agent-summary-cwd session) projects))
-        (key (romacs-agent-summary-state-key session)))
+        (key (gethash session keys)))
     (list :kind 'thread :id (romacs-agent-summary-id session) :summary session
           :worker-asks (gethash (romacs-agent-summary-id session) asks)
           :finished (and romacs-agent-board--finished-function
                          (romacs-agent-log-source-commands-p romacs-agent-board-source)
                          (ignore-error romacs-agent-store-unread
-                           (funcall romacs-agent-board--finished-function session children)))
+                           (funcall romacs-agent-board--finished-function session children keys)))
           :key key :cwd (car project) :project (cdr project)
           :age (unless (eq key 'working) (romacs-agent-board--age (romacs-agent-summary-last-time session) now))
-          :children (romacs-agent-board--child-keys session children))))
+          :children (romacs-agent-board--child-keys session children keys))))
 
 (defun romacs-agent-board--history-text (item cwd)
   "Lower-case searchable text for transcript ITEM in project CWD."
@@ -286,33 +286,37 @@ When DISAMBIGUATE is non-nil, prepend its parent directory name."
 (defun romacs-agent-board--prepare (sessions history)
   "Index SESSIONS, sort roots across all projects, and compute project labels."
   (let ((children (romacs-agent-board--children-of sessions))
-        (asks (romacs-agent-board--worker-asks sessions))
+        (priorities (make-hash-table :test #'eq))
         (keys (make-hash-table :test #'eq))
         cwds)
     (dolist (session sessions)
-      (puthash session (romacs-agent-board--priority (romacs-agent-summary-state-key session)
-                                                    (gethash (romacs-agent-summary-id session) asks)) keys)
+      (puthash session (romacs-agent-summary-state-key session) keys)
       (push (romacs-agent-summary-cwd session) cwds))
     (dolist (item history)
       (push (plist-get item :cwd) cwds))
-    (let* ((sorted (romacs-agent-board--sorted sessions keys))
-           (roots (seq-filter (lambda (session) (null (romacs-agent-summary-parent session))) sorted)))
-      (list sorted children asks roots history (romacs-agent-board--projects cwds)))))
+    (let ((asks (romacs-agent-board--worker-asks sessions keys)))
+      (dolist (session sessions)
+        (puthash session (romacs-agent-board--priority (gethash session keys)
+                                                      (gethash (romacs-agent-summary-id session) asks))
+                 priorities))
+      (let* ((sorted (romacs-agent-board--sorted sessions priorities))
+             (roots (seq-filter (lambda (session) (null (romacs-agent-summary-parent session))) sorted)))
+        (list sorted children asks roots history (romacs-agent-board--projects cwds) keys)))))
 
 (defun romacs-agent-board--listing-rows (listing view)
   "Project a prepared LISTING into flat rows for VIEW."
-  (pcase-let* ((`(,sessions ,children ,asks ,roots ,history ,projects) listing)
+  (pcase-let* ((`(,sessions ,children ,asks ,roots ,history ,projects ,keys) listing)
                (now (float-time))
                (words (plist-get view :words))
                (settled-view (and (plist-get view :settled) t))
                (only (plist-get view :project))
                (pool (if (romacs-agent-board--parent-filter-p words) sessions roots))
                (threads (cl-loop for session in pool
-                                 when (and (eq (eq (romacs-agent-summary-state-key session) 'settled) settled-view)
+                                 when (and (eq (eq (gethash session keys) 'settled) settled-view)
                                            (or (null only)
                                                (equal only (car (gethash (romacs-agent-summary-cwd session) projects))))
                                            (romacs-agent-board--matches-p session words))
-                                 collect (romacs-agent-board--thread-row session children asks projects now))))
+                                 collect (romacs-agent-board--thread-row session children asks projects now keys))))
     (append threads
             (when settled-view
               (or (romacs-agent-board--history-rows history view projects now)

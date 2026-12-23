@@ -215,41 +215,54 @@ all transcripts."
 (defun romacs-agent-board--family (id children)
   "Direct children of ID including those outside the board window.
 Use the drawn CHILDREN for loaded sessions, or read all anew for a write."
-  (if (not children) (romacs-agent-summaries-under id)
+  (cond
+   ((not children) (romacs-agent-summaries-under id))
+   ;; Filtered windows already include the open descendants of each match.
+   ((or romacs-agent-board--words romacs-agent-board--project) (gethash id children))
+   (t
     (let* ((romacs-agent-index-held t)
            (stored (romacs-agent-index-unloaded id))
            (shown (gethash id children)))
       (if (not stored) shown
         (append (seq-filter (lambda (s) (romacs-agent-loaded (romacs-agent-summary-id s))) shown)
-                (romacs-agent-summary--listed nil stored))))))
+                (romacs-agent-summary--listed nil stored)))))))
 
-(defun romacs-agent-board--finished-p (shown &optional children parents)
-  "Can SHOWN and its descendants retire?  Use the listing's CHILDREN
-when drawing.  Without it, read each family anew, checking the same
+(defun romacs-agent-board--eligible-p (now key parent)
+  "Whether NOW with state KEY is ready to settle, or settled under PARENT."
+  (and (or (and parent (eq key 'settled))
+           (and (memq key '(completed idle ended detached))
+                (not (or (romacs-agent-tools--settled-p now) (romacs-agent-summary-limited now)))))
+       (not (or (romacs-agent-tools--waits now) (romacs-agent-tools--asks-user-p now)
+                (romacs-agent-summary-resume-at now) (romacs-agent-summary-pending-selection now)
+                (romacs-agent-summary-undelivered now)
+                (> (or (romacs-agent-summary-waiting-count now) 0) 0)
+                (if-let* ((live (romacs-agent-loaded (romacs-agent-summary-id now))))
+                    (or (not (romacs-agent--read-through-p live))
+                        ;; Both checks descend through every loaded child.
+                        (and (not (and parent (romacs-agent-loaded parent)))
+                             (or (romacs-agent-settle--work-p live)
+                                 (romacs-agent-settle--pending-requests-p live))))
+                  (and (romacs-agent-summary-parent now)
+                       (romacs-agent-store-row-owed-p (romacs-agent-index-one (romacs-agent-summary-id now)))))))))
+
+(defun romacs-agent-board--finished-p (shown &optional children keys parents)
+  "Can SHOWN and its descendants retire?  Check the row before its
+CHILDREN when drawing with cached KEYS.  For a write check the same
 turn after any waits.  PARENTS guards against a malformed cycle."
   (let ((id (romacs-agent-summary-id shown)))
     (and (not (member id parents))
+         (or (not children)
+             (romacs-agent-board--eligible-p
+              shown (or (gethash shown keys) (romacs-agent-summary-state-key shown)) (car parents)))
          (cl-every (lambda (child)
-                     (romacs-agent-board--finished-p child children (cons id parents)))
+                     (romacs-agent-board--finished-p child children keys (cons id parents)))
                    (romacs-agent-board--family id children))
-         (when-let* ((now (if children shown (romacs-agent-summary id))))
-           (and (equal (romacs-agent-summary-parent now) (romacs-agent-summary-parent shown))
-                (eql (romacs-agent-summary-input-seq now) (romacs-agent-summary-input-seq shown))
-                (eql (romacs-agent-summary-done-seq now) (romacs-agent-summary-done-seq shown))
-                (or (and parents (eq (romacs-agent-summary-state-key now) 'settled))
-                    (and (memq (romacs-agent-summary-state-key now) '(completed idle ended detached))
-                         (not (or (romacs-agent-tools--settled-p now)
-                                  (romacs-agent-summary-limited now)))))
-                (not (or (romacs-agent-tools--waits now) (romacs-agent-tools--asks-user-p now)
-                         (romacs-agent-summary-resume-at now) (romacs-agent-summary-pending-selection now)
-                         (romacs-agent-summary-undelivered now)
-                         (> (or (romacs-agent-summary-waiting-count now) 0) 0)
-                         (if-let* ((live (romacs-agent-loaded id)))
-                             (or (not (romacs-agent--read-through-p live))
-                                 (romacs-agent-settle--work-p live)
-                                 (romacs-agent-settle--pending-requests-p live))
-                           (and (romacs-agent-summary-parent now)
-                                (romacs-agent-store-row-owed-p (romacs-agent-index-one id)))))))))))
+         (or (and children t)
+             (when-let* ((now (romacs-agent-summary id)))
+               (and (equal (romacs-agent-summary-parent now) (romacs-agent-summary-parent shown))
+                    (eql (romacs-agent-summary-input-seq now) (romacs-agent-summary-input-seq shown))
+                    (eql (romacs-agent-summary-done-seq now) (romacs-agent-summary-done-seq shown))
+                    (romacs-agent-board--eligible-p now (romacs-agent-summary-state-key now) (car parents))))))))
 
 (defun romacs-agent-board-settle-finished ()
   "Settle the finished threads shown that are still done after confirmation."
