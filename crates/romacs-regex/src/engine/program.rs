@@ -301,6 +301,15 @@ fn counted_loops(insts: &[Inst], slots: usize) -> Vec<Counted> {
     }).collect()
 }
 
+/// `Program::runs` of INSTS.
+fn bounded_runs(insts: &[Inst]) -> (u64, u64) {
+    let bounds = insts.iter().filter_map(|inst| match *inst {
+        Inst::Run { min, max, .. } if min > 1 || max > 0 => Some(u64::from(min.max(max))),
+        _ => None,
+    });
+    bounds.fold((0, 0), |(runs, chars), bound| (runs + 1, chars + bound))
+}
+
 impl Program {
     pub(super) fn finish(mut draft: Draft, fold: Option<&Fold<'_>>) -> Self {
         draft.insts.extend([Inst::Match, Inst::Fail]);
@@ -324,14 +333,10 @@ impl Program {
         let has = |f: fn(&Inst) -> bool| draft.insts.iter().any(f);
         let reentrant = has(|inst| matches!(inst, Inst::Open(_)));
         let begun = if reentrant && has(|inst| matches!(inst, Inst::Inc { .. })) { draft.slots } else { 0 };
-        let bounded = draft.insts.iter().filter_map(|inst| match *inst {
-            Inst::Run { min, max, .. } if min > 1 || max > 0 => Some(u64::from(min.max(max))),
-            _ => None,
-        });
         let mut program = Self {
             reentrant,
             begun: index(begun),
-            runs: bounded.fold((0, 0), |(runs, chars), max| (runs + 1, chars + max)),
+            runs: bounded_runs(&draft.insts),
             backrefs: has(|inst| matches!(inst, Inst::Backref(_))),
             nodes: Vec::new(),
             stars: Vec::new(),
