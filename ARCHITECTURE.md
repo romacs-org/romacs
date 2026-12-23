@@ -104,8 +104,7 @@ Follow a row from left to right. Links to tests open the examples.
 ### Tests and tools
 
 - [Test commands](doc/testing.md) cover [Romacs ERT](test/romacs/lisp/),
-  [primitive tests](test/romacs/src/), [Romacs tests](test/romacs/romacs-test/)
-  and [bundled packages](test/packages/). The [GNU suite](test/gnu/) uses
+  [primitive tests](test/romacs/src/) and [bundled packages](test/packages/). The [GNU suite](test/gnu/) uses
   [`romacs-gnu-tests`](crates/romacs-gnu-tests/src/main.rs).
 - [`romacs-infra`](crates/romacs-infra/src/lib.rs) isolates display tests.
   [`romacs-gui-oracle`](crates/romacs-gui-oracle/src/lib.rs) checks captures

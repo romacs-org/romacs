@@ -29,7 +29,6 @@ def workspace(root):
         'crates/romacs-vm/src/gc.rs': '',
         'crates/romacs-vm/tests/all/standalone.txt': 'plain: runs in a child process\n',
         'crates/romacs-vm/tests/quit_async.rs': '',
-        'crates/romacs-vm/tests/elisp_runner.rs': '',
         'crates/romacs-vm/tests/pane_header.rs': '#[path = "support/gui_probe.rs"]\nmod gui_probe;\n',
         'crates/romacs-vm/tests/support/gui_probe.rs': '#[path = "gnu_lisp.rs"]\nmod gnu_lisp;\n',
         'crates/romacs-vm/tests/support/gnu_lisp.rs': 'fn f() { root.join("lisp/session/x.el"); }\n',
@@ -382,8 +381,8 @@ class Select(unittest.TestCase):
     def test_install_checks_both_consumers_and_host_tests_use_their_owner(self):
         self.assertEqual(impact.python_files(['tools/install.sh']),
                          ['tools/tests/test_cef_packaging.py', 'tools/tests/test_install.py'])
-        paths = impact.quick_paths(['tools/tests/test_elisp_runner.py'])
-        self.assertEqual(paths, {'crates/romacs-vm/tests/elisp_runner.rs'})
+        paths = impact.quick_paths(['crates/romacs-vm-gui/harness/test_find_file_live.py'])
+        self.assertEqual(paths, {'crates/romacs-vm-gui/tests/find_file.rs'})
         self.assertFalse(impact.python_files(paths, quick=True))
 
     def test_quick_uses_direct_targets_and_keeps_unmapped_paths_visible(self):

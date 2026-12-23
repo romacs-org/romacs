@@ -11,7 +11,7 @@ fn tree_library(library: &str) -> PathBuf {
 fn a_nested_file_is_named_from_the_lisp_directory() {
     let lisp = Path::new("/usr/share/romacs/lisp");
     assert_eq!(nested_name("/usr/share/romacs/lisp/elisp/pcase.el", lisp), "elisp/pcase.el");
-    assert_eq!(nested_name("/usr/share/romacs/lisp/elisp/test/romacs-test.el", lisp), "elisp/test/romacs-test.el");
+    assert_eq!(nested_name("/usr/share/romacs/lisp/elisp/test/ert.el", lisp), "elisp/test/ert.el");
     assert_eq!(nested_name("/home/u/.emacs.d/init.el", lisp), "/home/u/.emacs.d/init.el");
 }
 

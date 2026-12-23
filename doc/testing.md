@@ -113,9 +113,6 @@ Check new lint findings with
   unmatched and entirely skipped or filtered inputs make the run incomplete
   (runner exit 2). Other suites still run and failures take precedence (exit 1).
   Keep `make check` for acceptance.
-- For `romacs-deftest` files in [the Romacs suite](../test/romacs/romacs-test/)
-  use `python3 tools/test-elisp` with file arguments, `--test` or `--match`.
-  Use `--core` for the bare VM.
 - For a single ERT case, pass the file and test name to the runner, for example
   `python3 tools/test-ert --file test/romacs/lisp/process-read-tests.el --selector '(member process-read-carries-an-unfinished-character)'`.
 - For a suite run `make check-list` to find modules. Run one with

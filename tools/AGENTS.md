@@ -25,11 +25,6 @@ Checks and runners for branches and builds.
   `tools/dev-check` exits 2 for it, 1 for a failure.
 - A check holds a branch to its merge-base with the trunk. The epoch stage of `tools/dev-check`
   checks the names of the runtime contract fragments in `etc/romacs-runtime-epoch.d`.
-- `tools/test-elisp` refuses, before any host runs, a file with a top-level
-  `(ert-deftest`; a file that registers no `romacs-deftest` as it loads fails
-  the run by name. A file whose leading comments say
-  `;; romacs-test: editor (cause)` needs the editor's startup: `--core`'s
-  default set skips it, and naming it to `--core` is an error.
 - What `impact.py` cannot place runs everything, and it says which path did.
   Within a crate's sources it selects the whole crate: a module-level guess
   can miss a test. The default also selects dependent crates.
