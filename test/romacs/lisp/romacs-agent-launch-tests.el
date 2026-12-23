@@ -257,9 +257,9 @@ whatever TMPDIR is); `delivered' collects wakes."
 (ert-deftest romacs-agent-launch-a-refusal-past-the-deadline-corrects-its-end ()
   ;; The deadline ended the launch, its harness left running: refused after
   ;; that, its reason is the harness's, and its parent has one end of it,
-  ;; whether or not that end had gone to it by then.
+  ;; whether that end had gone to it by then, not yet, or was being told.
   (require 'romacs-agent-codex)
-  (dolist (handed '(nil t))
+  (dolist (handed '(nil t telling))
     (romacs-agent-launch-tests--with
       (setf (romacs-agent-harness child) 'codex (romacs-agent-state child) 'starting (romacs-agent-caught-up child) t)
       (let ((token (romacs-agent--attempt child)) (seq 0))
@@ -269,14 +269,25 @@ whatever TMPDIR is); `delivered' collects wakes."
           (cl-letf (((symbol-function 'romacs-agent--line) #'ignore))
             (feed "note" (romacs-mcp--object "type" "run" "harness" "codex"))
             (setf (romacs-agent-state child) 'starting)
-            (romacs-agent--attempt-due child token)
-            (should (string-match-p "did not come up" (romacs-agent-reply child)))
-            (when handed (hand-on))
-            (feed "in" (romacs-mcp--object "id" "initialize:1" "method" "initialize"
-                                            "params" (romacs-mcp--object "capabilities" (romacs-mcp--object))))
-            (feed "out" (romacs-mcp--object "id" "initialize:1" "error" (romacs-mcp--object "code" -1 "message" "bad"))))
+            (let* ((refuse (lambda (&rest _)
+                             (feed "in" (romacs-mcp--object
+                                         "id" "initialize:1" "method" "initialize"
+                                         "params" (romacs-mcp--object "capabilities" (romacs-mcp--object))))
+                             (feed "out" (romacs-mcp--object "id" "initialize:1" "error"
+                                                             (romacs-mcp--object "code" -1 "message" "bad")))))
+                   (observer (lambda (&rest _)
+                               (when (eq handed 'telling)
+                                 (setq handed nil)
+                                 (funcall refuse)
+                                 (setq refuse #'ignore))))
+                   (romacs-agent-event-functions (cons observer romacs-agent-event-functions)))
+              (romacs-agent--attempt-due child token)
+              (when handed (hand-on))
+              (funcall refuse)))
           (should (eq (romacs-agent-state child) 'unstarted))
           (should (equal (romacs-agent-reply child) "Codex could not start: bad"))
+          ;; Two would go in one wake.
+          (should (= (length (romacs-agent-ends child)) 1))
           (hand-on)
           (should (= (length delivered) 1))
           (should (string-match-p (if handed "did not come up" "Codex could not start: bad") (car delivered)))
@@ -288,6 +299,21 @@ whatever TMPDIR is); `delivered' collects wakes."
             (feed "out" (romacs-mcp--object "id" "initialize:2" "error" (romacs-mcp--object "code" -1 "message" "again"))))
           (hand-on)
           (should (= (length delivered) 2)))))))
+
+(ert-deftest romacs-agent-launch-each-refused-launch-replayed-is-an-end ()
+  ;; Replayed, two refusals with no exit between (a host killed) are two
+  ;; launches': neither end is lost.
+  (require 'romacs-agent-codex)
+  (romacs-agent-launch-tests--with
+    (setf (romacs-agent-harness child) 'codex)
+    (let ((seq 0))
+      (dolist (why '("bad" "again"))
+        (dolist (record (list (list "note" (romacs-mcp--object "type" "run" "harness" "codex"))
+                              (list "out" (romacs-mcp--object "id" "initialize:1" "error"
+                                                              (romacs-mcp--object "code" -1 "message" why)))))
+          (romacs-agent--record-from-disk child (apply #'romacs-mcp--object "seq" (cl-incf seq) record)))))
+    (should (equal (mapcar #'cl-second (romacs-agent-ends child))
+                   '("Codex could not start: again" "Codex could not start: bad")))))
 
 (defun romacs-agent-launch-tests--resuming (body)
   "Call BODY with an ended session that can be resumed, with no supervisor,

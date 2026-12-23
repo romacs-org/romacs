@@ -118,19 +118,15 @@ A start that failed has told its own end, and why."
                    (format "the harness exited (%s) before its turn ended" (plist-get event :status)))
         :seq (or (plist-get event :seq) 0)))
 
-(defvar romacs-agent--launch-ends (make-hash-table :test #'eq :weakness 'key)
-  "Each session whose launch was ended here (`romacs-agent--unstarted'),
-its harness perhaps still running, to that end's seq.")
-
 (defun romacs-agent--take-launch-end (session event)
   "Take `unstarted' EVENT as the end of SESSION's launch; non-nil when new.
-One of a launch ended here already corrects that end's reason."
-  (let ((ended (gethash session romacs-agent--launch-ends)))
-    (if (and ended (eql ended (romacs-agent-done-seq session)))
-        (when-let* ((end (assq ended (romacs-agent-ends session))))
-          (setf (nth 1 end) (plist-get event :text))
-          nil)
-      (setf (romacs-agent-done-seq session) (plist-get event :seq)))))
+A live one of a launch ended already, as by its deadline, corrects that
+end's reason.  Each replayed is its own launch's."
+  (if (and (eq (romacs-agent-state session) 'unstarted) (romacs-agent-caught-up session))
+      (when-let* ((end (assq (romacs-agent-done-seq session) (romacs-agent-ends session))))
+        (setf (nth 1 end) (plist-get event :text))
+        nil)
+    (setf (romacs-agent-done-seq session) (plist-get event :seq))))
 
 (defun romacs-agent--manifest-put (session &rest fields)
   "Write changed FIELDS (NAME VALUE ...) into SESSION's own manifest.
