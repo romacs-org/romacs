@@ -246,10 +246,21 @@ return whether ID was one.  A refusal restarts SESSION on the selection."
   "SESSION's selection is in effect: recorded, noted, and its messages go.
 Asked to another account while at its limit, it goes on there first
 \=(`romacs-agent--moved')."
+  (let (committed)
+    (unwind-protect
+        (progn (romacs-agent--install-selection session) (setq committed t))
+      ;; A failed or quit write can interrupt either route to this commit.
+      (unless committed (romacs-agent--release-limit-end session))))
+  (romacs-agent--dispatch session))
+
+(defun romacs-agent--install-selection (session)
+  "Apply SESSION's pending selection and record it before continuing its turn."
   (romacs-agent--cancel-select session)
   (let* ((from (romacs-agent--selection session))
          (switch (romacs-agent-pending-selection session))
          (limited (romacs-agent-limited session))
+         (move (and limited (plist-get switch :provider)
+                    (not (equal (plist-get switch :provider) (plist-get from :provider)))))
          (options (romacs-agent-options session))
          (to (romacs-agent--commit-move
               session (list :model (plist-get switch :model) :effort (plist-get switch :effort)
@@ -262,7 +273,10 @@ Asked to another account while at its limit, it goes on there first
           (romacs-agent-pending-selection session)
           (when (eq (plist-get switch :state) 'restarting)
             (list :state 'resuming)))
-    ;; One write: a stop before it leaves the selection to apply again.
+    ;; Once the manifest drops the switch, a restart must still load this
+    ;; task until its continuation is kept or its parent receives the end.
+    (when (and move (plist-get options :parent))
+      (romacs-agent-mark (romacs-agent-id session) 'owed t))
     (when (and (romacs-agent-segments session) (romacs-agent-harness-session session))
       (romacs-agent--record-segment session (romacs-agent-harness session)
                                     (romacs-agent-config-dir session)
@@ -277,11 +291,8 @@ Asked to another account while at its limit, it goes on there first
     (romacs-agent--note session (romacs-mcp--object "type" "selection"
                                                     "from" (romacs-agent--selection-object from)
                                                     "to" (romacs-agent--selection-object to)))
-    ;; Hold the end through the manifest write.  Stop can run there, and
-    ;; an exit must leave the end owed until the continuation is kept.
-    (when (and (plist-get switch :provider) (not (equal (plist-get switch :provider) (plist-get from :provider))))
-      (romacs-agent--moved session (plist-get from :provider) (plist-get to :provider) limited))
-    (romacs-agent--dispatch session)))
+    (when move
+      (romacs-agent--moved session (plist-get from :provider) (plist-get to :provider) limited))))
 
 (defun romacs-agent--restart (session)
   "Stop SESSION's harness to go on with its selection in a new one."
@@ -342,7 +353,7 @@ Sleeping is reversible.  A user's explicit Stop is final for this retry."
        (not (eq (romacs-agent--stopped-state (romacs-agent-dir session)) 'ended))))
 
 (defun romacs-agent--release-limit-end (session)
-  "Release SESSION's held end when its restart did not continue the turn."
+  "Release SESSION's held end when its selection did not continue the turn."
   (when (plist-get (romacs-agent-limited session) :moving)
     (let ((from (romacs-agent-provider session)))
       (romacs-agent--moved session from from (romacs-agent-limited session)))))
@@ -376,13 +387,14 @@ Sleeping is reversible.  A user's explicit Stop is final for this retry."
       (unwind-protect
           (progn
             (romacs-agent--commit-switch session)
-            (when (and romacs-agent--resume-function (or (not limited) (romacs-agent--limit-allowed-p session)))
-              ;; Its turn is over: what waits is next, not that turn again.
-              (funcall romacs-agent--resume-function session (and (romacs-agent-queue session) t))
-              (setq launched t)))
+            (cond ((and limited (not (romacs-agent--limit-allowed-p session)))
+                   (romacs-agent--dequeue session (cl-find romacs-agent--limit-continue (romacs-agent-queue session)
+                                                          :key #'romacs-agent-item-own :test #'equal)))
+                  (romacs-agent--resume-function
+                   ;; Its turn is over: what waits is next, not that turn again.
+                   (funcall romacs-agent--resume-function session (and (romacs-agent-queue session) t))
+                   (setq launched t))))
         (when (and (not launched) (romacs-agent--finish-selection-resume session))
-          ;; The manifest write can fail before the move releases its end.
-          (romacs-agent--release-limit-end session)
           (romacs-agent--changed session)))
       (unless launched (romacs-agent--resume-promised session)))))
 
