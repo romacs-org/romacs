@@ -395,7 +395,7 @@ impl Vm {
         // The mini-window's overlay strings are spliced in after
         // (`splice_mini_window`), unless its own text takes the walk, which
         // shows them too: a password's stars are `display' properties.
-        let elements = if mini { self.text_shows_elements(buffer, &question.shown)? }
+        let elements = if mini { self.text_shows_elements(buffer, &question.shown) }
             else { self.shows_elements(window, buffer, question.shown.clone())? };
         let converting = self.display_state.converting(self.window(window)?.id);
         let keyed = kept && converting && !mini && question.labels.is_none();
@@ -483,21 +483,21 @@ impl Vm {
     }
     /// Whether BUFFER's bytes SHOWN have a `display' or `invisible'
     /// property of their own, maybe through a category.
-    fn text_shows_elements(&mut self, buffer: Value, shown: &std::ops::Range<usize>) -> Result<bool> {
+    fn text_shows_elements(&mut self, buffer: Value, shown: &std::ops::Range<usize>) -> bool {
         use crate::known::Known;
         let names = [Known::Display, Known::Invisible, Known::Category].map(|k| self.known_symbol(k));
-        let Ok(b) = self.shown_text(buffer) else { return Ok(false) };
-        if b.store().props_is_empty() { return Ok(false); }
+        let Ok(b) = self.shown_text(buffer) else { return false };
+        if b.store().props_is_empty() { return false; }
         for name in names {
             let Some(key) = crate::properties::Key::of(name) else { continue };
             let sk = crate::store_val::store_key(key);
             if b.store().props_ref_at(shown.start).is_some_and(|(s, _)| s.get(sk).is_some())
                 || b.store().props().single_prop_change(romacs_store::Dir::Forward, shown.start, shown.end, sk).0 < shown.end
             {
-                return Ok(true);
+                return true;
             }
         }
-        Ok(false)
+        false
     }
     /// Whether WINDOW shows BUFFER's bytes SHOWN as more than its
     /// characters: text there has a `display' or `invisible' property, maybe
@@ -507,7 +507,7 @@ impl Vm {
         use crate::known::Known;
         let display = [Known::Display, Known::Invisible].map(|k| self.known_symbol(k));
         let keys = [Known::Display, Known::Invisible, Known::BeforeString, Known::AfterString].map(|k| self.known_symbol(k));
-        if self.text_shows_elements(buffer, &shown)? { return Ok(true); }
+        if self.text_shows_elements(buffer, &shown) { return Ok(true); }
         let Ok(b) = self.shown_text(buffer) else { return Ok(false) };
         // An overlay ending at the start shows its after-string there, one
         // starting at the end its before-string: the characters around.
