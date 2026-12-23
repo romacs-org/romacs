@@ -111,23 +111,13 @@ all transcripts."
 (defun romacs-agent-board-mouse-open (event)
   "Select and open the board item clicked by mouse EVENT."
   (interactive "e" romacs-agent-board-mode)
-  (when-let* ((pos (posn-point (event-start event))))
-    (goto-char pos)
+  (when (numberp (posn-point (event-start event)))
+    (posn-set-point (event-start event))
     (when-let* ((bounds (romacs-list-row-bounds)))
       (goto-char (car bounds))
       (romacs-list-highlight)
       (romacs-agent-board--acknowledge)
       (romacs-agent-board-open))))
-
-(defun romacs-agent-board-scroll-up ()
-  "Scroll the board forward by a few lines."
-  (interactive nil romacs-agent-board-mode)
-  (ignore-errors (scroll-up 4)))
-
-(defun romacs-agent-board-scroll-down ()
-  "Scroll the board backward by a few lines."
-  (interactive nil romacs-agent-board-mode)
-  (ignore-errors (scroll-down 4)))
 
 (defun romacs-agent-board--live (summary)
   "The session of SUMMARY as it is now, unless gone: then redraw the board."
@@ -475,9 +465,7 @@ after it."
   "M-RET" #'romacs-agent-board-toggle-settled
   "<escape>" #'romacs-agent-board-close "C-g" #'romacs-agent-board-close
   "C-x C-a a" #'romacs-agent-board-close
-  "<down-mouse-1>" #'ignore "<mouse-1>" #'romacs-agent-board-mouse-open
-  "<wheel-up>" #'romacs-agent-board-scroll-down "<mouse-4>" #'romacs-agent-board-scroll-down
-  "<wheel-down>" #'romacs-agent-board-scroll-up "<mouse-5>" #'romacs-agent-board-scroll-up)
+  "<down-mouse-1>" #'ignore "<mouse-1>" #'romacs-agent-board-mouse-open)
 
 (keymap-popup-annotate romacs-agent-board-mode-map
   :description "Agents" :exit-key "C-g"
