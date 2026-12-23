@@ -552,7 +552,7 @@ narrowing of the original buffer.  If a region was active in
 BUFFER, contents will be narrowed to that region instead.
 
 When optional key COPY-UNREADABLE is non-nil, do not ensure that all
-the copied local variables will be readable in another Emacs session.
+the copied local variables will be readable in another session.
 
 When optional keys DROP-VISIBILITY, DROP-NARROWING, DROP-CONTENTS,
 DROP-TEXT-PROPERTIES, or DROP-LOCALS are non-nil, do not preserve
@@ -654,13 +654,13 @@ narrowing.
 IMPORTANT: The buffer copy may also have variable `buffer-file-name'
 copied.
 
-To prevent Emacs overwriting the original buffer file,
+To prevent Romacs overwriting the original buffer file,
 `write-contents-functions' is set to \\='(always).  Do not alter this
 variable and do not do anything that might alter it (like calling a
-major mode) to prevent data corruption.  Also, do note that Emacs may
+major mode) to prevent data corruption.  Also, do note that Romacs may
 jump into the created buffer if the original file buffer is closed and
 then re-opened.  Making edits in the buffer copy may also trigger
-Emacs save dialog.  Prefer using `org-element-with-buffer-copy' macro
+the save dialog.  Prefer using `org-element-with-buffer-copy' macro
 when possible.
 
 When optional key TO-BUFFER is non-nil, copy into BUFFER.
@@ -5767,7 +5767,7 @@ indentation removed from its contents."
   "Non-nil when Org parser should cache its results.")
 
 (defvar org-element-cache-persistent t
-  "Non-nil when cache should persist between Emacs sessions.")
+  "Non-nil when cache should persist between sessions.")
 
 (defconst org-element-cache-version "2.3"
   "Version number for Org AST structure.
@@ -6336,7 +6336,7 @@ and after the modification.")
 When optional argument THRESHOLD is non-nil, do the
 synchronization for all elements starting before or at threshold,
 then exit.  Otherwise, synchronize cache for as long as
-`org-element-cache-sync-duration' or until Emacs leaves idle
+`org-element-cache-sync-duration' or until Romacs leaves idle
 state.
 
 FUTURE-CHANGE, when non-nil, is a buffer position where changes
@@ -6436,7 +6436,7 @@ When non-nil, THRESHOLD is a buffer position.  Synchronization
 stops as soon as a shifted element begins after it.
 
 When non-nil, TIME-LIMIT is a time value.  Synchronization stops
-after this time or when Emacs exits idle state.
+after this time or when Romacs exits idle state.
 
 When non-nil, FUTURE-CHANGE is a buffer position where changes not
 registered yet in the cache are going to happen.  OFFSET is the
@@ -6770,7 +6770,7 @@ the expected result."
                  (setq org-element--cache-interrupt-C-g-count 0)
                  (org-element-cache-reset)
                  (error "org-element: Parsing aborted by user.  Cache has been cleared.
-If you observe Emacs hangs frequently, please report this with M-x org-submit-bug-report"))
+If you observe Romacs hangs frequently, please report this with M-x org-submit-bug-report"))
                (message (substitute-command-keys
                          "`org-element--parse-to': Suppressed `\\[keyboard-quit]'.  Press `\\[keyboard-quit]' %d more times to force interruption.")
                         (- org-element--cache-interrupt-C-g-max-count

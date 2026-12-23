@@ -151,7 +151,7 @@ VALUE and TYPE are string output from an ocaml process."
 (defun org-babel-ocaml-read-list (results)
   "Convert RESULTS into an elisp table or string.
 If the results look like a table, then convert them into an
-Emacs-lisp table, otherwise return the results as a string."
+Lisp table, otherwise return the results as a string."
   ;; XXX: This probably does not behave as expected when a semicolon
   ;; is in a string in a list.  The same comment applies to
   ;; `org-babel-ocaml-read-array' below (with even more failure
@@ -161,7 +161,7 @@ Emacs-lisp table, otherwise return the results as a string."
 (defun org-babel-ocaml-read-array (results)
   "Convert RESULTS into an elisp table or string.
 If the results look like a table, then convert them into an
-Emacs-lisp table, otherwise return the results as a string."
+Lisp table, otherwise return the results as a string."
   (org-babel-script-escape
    (replace-regexp-in-string
     "\\[|" "[" (replace-regexp-in-string

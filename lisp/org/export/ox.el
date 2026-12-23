@@ -426,8 +426,8 @@ string."
   :safe (lambda (x) (or (null x) (stringp x))))
 
 (defcustom org-export-creator-string
-  (format "Emacs %s (Org mode %s)"
-	  emacs-version
+  (format "Romacs %s (Org mode %s)"
+	  (romacs-version)
 	  (if (fboundp 'org-version) (org-version) "unknown version"))
   "Information about the creator of the document.
 This option can also be set on with the CREATOR keyword."
@@ -1010,7 +1010,7 @@ automatically.  But you can retrieve them with `\\[org-export-stack]'."
   "File used to initialize external export process.
 
 Value must be either nil or an absolute file name.  When nil, the
-external process is launched like a regular Emacs session,
+external process is launched like a regular Romacs session,
 loading user's initialization file and any site specific
 configuration.  If a file is provided, it, and only it, is loaded
 at start-up.
@@ -5729,7 +5729,7 @@ Caches across calls only during `org-export-as' transcoding."
         (t 'left)))
 
 (defun org-export--table-alignment-vector (table row column info)
-  "Return GNU's `:table-cell-alignment-cache' vector for TABLE at COLUMN."
+  "Return the `:table-cell-alignment-cache' vector for TABLE at COLUMN."
   (when info
     (let* ((cache (or (plist-get info :table-cell-alignment-cache)
                       (let ((ht (make-hash-table :test #'eq)))
@@ -7583,7 +7583,7 @@ If optional argument SOURCE is non-nil, remove it instead."
 (defun org-export-stack-view (&optional in-emacs)
   "View export results at point in stack.
 With an optional prefix argument IN-EMACS, force viewing files
-within Emacs."
+within Romacs."
   (interactive "P")
   (let ((source (org-export--stack-source-at-point)))
     (cond ((processp source)

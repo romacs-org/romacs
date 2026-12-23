@@ -1,4 +1,4 @@
-;;; org-persist.el --- Persist cached data across Emacs sessions         -*- lexical-binding: t; -*-
+;;; org-persist.el --- Persist cached data across sessions               -*- lexical-binding: t; -*-
 
 ;; Copyright (C) 2021-2026 Free Software Foundation, Inc.
 
@@ -301,7 +301,7 @@ remote files.  When t, always keep the data.  When
 keep the data when the file exists on the server.  When a number, keep
 up to that number persistent values for remote files.
 
-Note that the last option `check-existence' may cause Emacs to show
+Note that the last option `check-existence' may cause Romacs to show
 password prompts to log in."
   :package-version '(Org . "9.6")
   :type '(choice (const :tag "Never" nil)
@@ -312,7 +312,7 @@ password prompts to log in."
 (defcustom org-persist-default-expiry 30
   "Default expiry condition for persistent data.
 
-When this variable is nil, all the data vanishes at the end of Emacs
+When this variable is nil, all the data vanishes at the end of the
 session.  When `never', the data never vanishes.  When a number, the
 data is deleted that number days after last access.  When a function,
 it should be a function returning non-nil when the data is expired.  The
@@ -327,12 +327,12 @@ function will be called with a single argument - collection."
   "File name used to store the data index.")
 
 (defconst org-persist-gc-lock-file "gc-lock.eld"
-  "File used to store information about active Emacs sessions.
+  "File used to store information about active sessions.
 The file contains an alist of (`before-init-time' . LAST-ACTIVE-TIME).
-`before-init-time' uniquely identifies Emacs process and
+`before-init-time' uniquely identifies a Romacs process and
 LAST-ACTIVE-TIME is written every `org-persist-gc-lock-interval'
 seconds.  When LAST-ACTIVE-TIME is more than
-`org-persist-gc-lock-expiry' seconds ago, that Emacs session is
+`org-persist-gc-lock-expiry' seconds ago, that session is
 considered not active.")
 
 (defvar org-persist-gc-lock-interval (* 60 60) ; 1 hour
@@ -342,7 +342,7 @@ considered not active.")
   "Interval in seconds for expiring a record in `org-persist-gc-lock-file'.")
 
 (defvar org-persist--disable-when-emacs-Q t
-  "Disable persistence when Emacs is called with -Q command line arg.
+  "Disable persistence when Romacs is called with -Q command line arg.
 When non-nil, this sets `org-persist-directory' to temporary directory.
 
 This variable must be set before loading org-persist library.")
@@ -395,7 +395,7 @@ When the value is a non-nil non-number, always display the message.
 When the value is nil, never display the message.")
 
 (defvar org-persist--wrote-to-disk nil
-  "Whether we wrote to disk during current Emacs session.")
+  "Whether we wrote to disk during the current session.")
 
 ;;;; Common functions
 
@@ -440,9 +440,9 @@ FORMAT and ARGS are passed to `message'."
          (unless (bufferp buffer-or-file) (delete-file buffer-or-file))
          ;; Do not report the known error to user.
          (if (string-match-p "Invalid read syntax" (error-message-string err))
-             (message "Emacs reader failed to read data in %S. The error was: %S"
+             (message "The Lisp reader failed to read data in %S. The error was: %S"
                       buffer-or-file (error-message-string err))
-           (warn "Emacs reader failed to read data in %S. The error was: %S"
+           (warn "The Lisp reader failed to read data in %S. The error was: %S"
                  buffer-or-file (error-message-string err)))
          nil)))))
 
@@ -995,7 +995,7 @@ Items with different details are considered too difficult, and skipped."
       &key (expiry org-persist-default-expiry)
       &key (write-immediately nil)
       &allow-other-keys)
-  "Register CONTAINER in ASSOCIATED to be persistent across Emacs sessions.
+  "Register CONTAINER in ASSOCIATED to be persistent across sessions.
 Optional key INHERIT makes CONTAINER dependent on another container.
 Such dependency means that data shared between variables will be
 preserved (see elisp#Circular Objects).
@@ -1336,9 +1336,9 @@ Also, remove containers associated with non-existing files."
 (defun org-persist-clear-storage-maybe ()
   "Clear `org-persist-directory' according to `org-persist--disable-when-emacs-Q'.
 
-When `org-persist--disable-when-emacs-Q' is non-nil and Emacs is called with -Q
-command line argument, `org-persist-directory' is created in potentially public
-system temporary directory.  Remove everything upon existing Emacs in
+When `org-persist--disable-when-emacs-Q' is non-nil and Romacs is called with
+-Q command line argument, `org-persist-directory' is created in potentially public
+system temporary directory.  Remove everything upon exiting Romacs in
 such scenario."
   (when (and org-persist--disable-when-emacs-Q
              ;; FIXME: This is relying on undocumented fact that

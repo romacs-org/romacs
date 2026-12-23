@@ -109,7 +109,7 @@ in a way to minimize disturbing the table structure (i.e. in overwrite mode
 for empty fields).  Outside tables, the correct binding of the keys is
 restored.
 
-Changing this variable requires a restart of Emacs to become
+Changing this variable requires a restart of Romacs to become
 effective."
   :group 'org-table
   :type 'boolean)
@@ -355,7 +355,7 @@ So this is about 08:32:34 versus 8:33:34."
 If the current field starts with an equal sign, it is assumed to be a formula
 which should be evaluated as described in the manual and in the documentation
 string of the command `org-table-eval-formula'.  This feature requires the
-Emacs calc package.
+Calc package.
 When this variable is nil, formula calculation is only available through
 the command `\\[org-table-eval-formula]'."
   :group 'org-table-calculation
@@ -446,7 +446,7 @@ available parameters."
   "Max lines that `org-table-convert-region' will attempt to process.
 
 The function can be slow on larger regions; this safety feature
-prevents it from hanging Emacs."
+prevents it from hanging Romacs."
   :group 'org-table-import-export
   :type 'integer
   :package-version '(Org . "8.3"))
@@ -582,7 +582,7 @@ This works for both table types.")
 This space serves as a segment separator for the purposes of the
 bidirectional reordering.
 Note that `org-table--separator-space-pre' is not `eq' to
-`org-table--separator-space-post'.  This is done to prevent Emacs from
+`org-table--separator-space-post'.  This is done to prevent Romacs from
 visually merging spaces in an empty table cell.  See bug#45915.")
 
 (defconst org-table--separator-space-post
@@ -591,7 +591,7 @@ visually merging spaces in an empty table cell.  See bug#45915.")
 This space serves as a segment separator for the purposes of the
 bidirectional reordering.
 Note that `org-table--separator-space-pre' is not `eq' to
-`org-table--separator-space-post'.  This is done to prevent Emacs from
+`org-table--separator-space-post'.  This is done to prevent Romacs from
 visually merging spaces in an empty table cell.  See bug#45915.")
 
 
@@ -1778,7 +1778,7 @@ If there is no active region, use just the field at point."
   "Increment string FIELD according to PREVIOUS field.
 
 Increment FIELD only if it is a string representing a number, per
-Emacs Lisp syntax, a timestamp, or is either prefixed or suffixed
+Lisp syntax, a timestamp, or is either prefixed or suffixed
 with a number.  In any other case, return FIELD as-is.
 
 If PREVIOUS has the same structure as FIELD, e.g.,

@@ -41,14 +41,14 @@
 
 (defvar org--inhibit-version-check nil
   "When non-nil, skip the detection of mixed-versions situations.
-For internal use only.  See Emacs bug #62762.
-This variable is only supposed to be changed by Emacs build scripts.
+For internal use only.  This variable is only supposed
+to be changed by the build scripts.
 When nil, Org tries to detect when Org source files were compiled with
 a different version of Org (which tends to lead to incorrect `.elc' files),
-or when the current Emacs session has loaded a mix of files from different
-Org versions (typically the one bundled with Emacs and another one installed
-from GNU ELPA), which can happen if some parts of Org were loaded before
-`load-path' was changed (e.g. before the GNU-ELPA-installed Org is activated
+or when the current session has loaded a mix of files from different
+Org versions (typically the one bundled with Romacs and another one
+installed from GNU ELPA), which can happen if some parts of Org were
+loaded before `load-path' was changed (e.g. before the Org from GNU ELPA is activated
 by `package-activate-all').")
 (defmacro org-assert-version ()
   "Assert compile time and runtime version match."
@@ -66,7 +66,7 @@ prior to the more recent Org version.
 
 Version mismatch is commonly encountered in the following situations:
 
-1. Emacs is loaded using literate Org config and more recent Org
+1. Romacs is loaded using literate Org config and more recent Org
    version is loaded inside the file loaded by `org-babel-load-file'.
    `org-babel-load-file' triggers the built-in Org version clashing
    the newer Org version attempt to be loaded later.
@@ -105,7 +105,7 @@ Version mismatch is commonly encountered in the following situations:
    sufficient if the corresponding `use-package' statement is
    deferring the loading.
 
-5. A new Org version is synchronized with Emacs git repository and
+5. A new Org version is synchronized with the Romacs git repository and
    stale .elc files are still left from the previous build.
 
    It is recommended to remove .elc files from lisp/org directory and
@@ -1181,7 +1181,7 @@ delimiting S."
 	     (t (string-width (substring s cursor end)))))))
 
 (defvar org-string-width--old-emacs (version< emacs-version "28")
-  "When non-nil, use fallback behavior, primarily for old Emacs versions.")
+  "When non-nil, use fallback behavior, primarily for old versions.")
 
 (defun org--string-width-1 (string)
   "Return width of STRING when displayed in the current buffer.
@@ -1554,16 +1554,13 @@ nil, just return 0."
 (defmacro org-encode-time (&rest time)
   "Compatibility and convenience helper for `encode-time'.
 TIME may be a 9 components list (SECONDS ... YEAR IGNORED DST ZONE)
-as the recommended way since Emacs-27 or 6 or 9 separate arguments
-similar to the only possible variant for Emacs-26 and earlier.
-6 elements list as the only argument causes wrong type argument till
-Emacs-29.
+as the recommended way, or 6 or 9 separate arguments.
 
 Warning: use -1 for DST to guess the actual value, nil means no
 daylight saving time and may be wrong at particular time.
 
-DST value is ignored prior to Emacs-27.  Since Emacs-27 DST value matters
-even when multiple arguments is passed to this macro and such
+DST value matters even when multiple arguments are passed to this
+macro and such
 behavior is different from `encode-time'.  See
 Info node `(elisp)Time Conversion' for details and caveats,
 preferably the latest version."

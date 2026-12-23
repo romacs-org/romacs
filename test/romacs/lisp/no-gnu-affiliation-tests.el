@@ -146,6 +146,16 @@ that say where Romacs lives name its home."
     (should (string-search "Org</a> mode" creator))
     (should-not (string-search "gnu.org" creator))))
 
+(ert-deftest no-gnu-affiliation-org-export-creator ()
+  "Org's export creator and iCalendar product names are Romacs."
+  (require 'ox-icalendar)
+  (should (string-prefix-p
+           (format "Romacs %s " (romacs-version))
+           (eval (car (get 'org-export-creator-string 'standard-value)) t)))
+  (should (string-search
+           "//Romacs with Org mode//EN"
+           (org-icalendar--vcalendar "name" "owner" "UTC" "" nil ""))))
+
 (ert-deftest no-gnu-affiliation-version-string ()
   "`emacs-version' names the Romacs release and the Emacs version it runs."
   (should (string-match-p "\\`[0-9]+\\.[0-9]+\\.[0-9]+" (romacs-version)))

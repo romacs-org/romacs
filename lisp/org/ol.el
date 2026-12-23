@@ -338,7 +338,7 @@ with possibly modified values of type and path."
     (file . find-file-other-window)
     (wl . wl-other-frame))
   "Setup the frame configuration for following links.
-When following a link with Emacs, it may often be useful to display
+When following a link, it may often be useful to display
 this link in another window or frame.  This variable can be used to
 set this up for the different types of links.
 For VM, use any of
@@ -449,7 +449,7 @@ single keystroke rather than having to type \"yes\"."
   :type 'regexp)
 
 (defcustom org-link-elisp-confirm-function 'yes-or-no-p
-  "Non-nil means ask for confirmation before executing Emacs Lisp links.
+  "Non-nil means ask for confirmation before executing Romacs Lisp links.
 Elisp links can be dangerous: just think about a link
 
      [[elisp:(shell-command \"rm -rf ~/*\")][Web Search]]
@@ -644,7 +644,7 @@ original string length.")
 (defvar-local org-target-link-regexps nil
   "List of regular expressions matching radio targets in plain text.
 This list is non-nil, when a single regexp would be too long to match
-all the possible targets, exceeding Emacs's regexp length limit.")
+all the possible targets, exceeding the regexp length limit.")
 
 (defvar org-link-types-re nil
   "Matches a link that has a url-like prefix like \"http:\".")
@@ -711,7 +711,7 @@ other functions from trying.
 
 Each function can access the current prefix argument through the
 variable `current-prefix-arg'.  Note that a single prefix is used
-to force opening a link in Emacs, so it may be good to only use a
+to force opening a link in Romacs, so it may be good to only use a
 numeric or double prefix to guide the search function.
 
 In case this is needed, a function in this hook can also restore

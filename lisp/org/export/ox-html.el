@@ -321,8 +321,8 @@ This affects IDs that are determined from the ID property.")
   pre.src-D:before { content: 'D'; }
   pre.src-ditaa:before { content: 'ditaa'; }
   pre.src-dot:before { content: 'Graphviz'; }
-  pre.src-calc:before { content: 'Emacs Calc'; }
-  pre.src-emacs-lisp:before { content: 'Emacs Lisp'; }
+  pre.src-calc:before { content: 'Calc'; }
+  pre.src-emacs-lisp:before { content: 'Romacs Lisp'; }
   pre.src-fortran:before { content: 'Fortran'; }
   pre.src-gnuplot:before { content: 'gnuplot'; }
   pre.src-haskell:before { content: 'Haskell'; }
@@ -379,7 +379,7 @@ This affects IDs that are determined from the ID property.")
   pre.src-ksh:before  { content: 'ksh'; }
   pre.src-mksh:before  { content: 'mksh'; }
   pre.src-posh:before  { content: 'posh'; }
-  /* Additional Emacs modes also supported by the LaTeX listings package */
+  /* Additional modes also supported by the LaTeX listings package */
   pre.src-ada:before { content: 'Ada'; }
   pre.src-asm:before { content: 'Assembler'; }
   pre.src-caml:before { content: 'Caml'; }
@@ -887,15 +887,15 @@ to export the CSS attribute values inline in the HTML or nil to
 export plain text.  We use as default `inline-css', in order to
 make the resulting HTML self-containing.
 
-However, this will fail when using Emacs in batch mode for export, because
+However, this will fail when using Romacs in batch mode for export, because
 then no rich font definitions are in place.  It will also not be good if
-people with different Emacs setup contribute HTML files to a website,
+people with different Romacs setups contribute HTML files to a website,
 because the fonts will represent the individual setups.  In these cases,
 it is much better to let Org/Htmlize assign classes only, and to use
 a style file to define the look of these classes.
-To get a start for your css file, start Emacs session and make sure that
-all the faces you are interested in are defined, for example by loading files
-in all modes you want.  Then, use the command
+To get a start for your css file, start a Romacs session and make sure
+that all the faces you are interested in are defined, for example by
+loading files in all modes you want.  Then, use the command
 `\\[org-html-htmlize-generate-css]' to extract class definitions."
   :group 'org-export-html
   :type '(choice (const css) (const inline-css) (const nil))
@@ -1860,11 +1860,11 @@ the settings define in the org-... variables."
 
 ;;;###autoload
 (defun org-html-htmlize-generate-css ()
-  "Create the CSS for all font definitions in the current Emacs session.
+  "Create the CSS for all font definitions in the current session.
 Use this to create face definitions in your CSS style file that can then
 be used by code snippets transformed by htmlize.
 This command just produces a buffer that contains class definitions for all
-faces used in the current Emacs session.  You can copy and paste the ones you
+faces used in the current session.  You can copy and paste the ones you
 need into your CSS file.
 
 The face definitions are prepended with
