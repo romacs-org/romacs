@@ -18,13 +18,17 @@
   (pcase-dolist (`(,html ,lines)
                  '(("alpha<br>beta<br/>gamma<br />delta" ("alpha" "beta" "gamma" "delta"))
                    ("alpha<div>beta</div>gamma<p>delta</p>" ("alpha" "beta" "gamma" "delta"))
-                   ("alpha<br class=\"line\">beta" ("alpha" "beta"))
-                   ("alpha<br clear=all />beta" ("alpha" "beta"))
-                   ("alpha<br style='clear: both'/>beta" ("alpha" "beta"))
-                   ("alpha<br class=line clear=all>beta" ("alpha" "beta"))
                    ("alpha<bravo>beta" ("alphabeta"))))
     (ert-info (html)
-      (should (equal (split-string (gnosis-anki--html-to-org html) "\n+" t) lines)))))
+      (should (equal (split-string (gnosis-anki--html-to-org html) "\n+" t) lines))))
+  (should (equal (gnosis-anki--html-to-org "alpha<br>beta<br/>gamma<br />delta")
+                 "alpha\nbeta\ngamma\ndelta"))
+  ;; An attributed break is exactly one newline, never a blank line.
+  (dolist (tag '("<br class=\"line\">" "<br clear=all />"
+                 "<br style='clear: both'/>" "<br class=line clear=all>"))
+    (ert-info (tag)
+      (should (equal (gnosis-anki--html-to-org (concat "alpha" tag "beta"))
+                     "alpha\nbeta")))))
 
 (ert-deftest gnosis-test-authoring-bare-id-links ()
   "Extract both bracket link forms, not other link types or plain IDs."

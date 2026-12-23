@@ -59,7 +59,7 @@
 (ert-deftest gnosis-test-cloze-check ()
   "Every answer must be present in the sentence."
   (pcase-dolist (`(,answers ,expected) '((("Penicillin" "infections") t)
-                                         (("Penicillin" "Amoxicillin") nil)
+                                         (("Penicillin" "Amoxicillin" "infections") nil)
                                          (nil t)))
     (ert-info ((format "%S" answers))
       (should (eq expected (not (not (gnosis-cloze-check

@@ -159,7 +159,7 @@ Uses NOCASE instead of Anki's custom unicase collation."
                `((1 100 ,(concat "<b>Bold</b> &amp;lt;tag&gt; "
                                  "<a href=\"http://e.org\">link</a>")
                     "<i>it</i> <u>un</u> H<sub>2</sub>O<sup>3</sup>&nbsp;&quot;q&quot;[sound:a.mp3]"
-                    ,(concat " Science::Bio-Chem #Med marked Leech Cafe" (string #x301)
+                    ,(concat " Science::Bio-Chem::Lipids #Med marked Leech Cafe" (string #x301)
                              " Ob/Gyn gram+ Science "))
                  (2 100 "<span>one</span><br/>two<div></div><div></div><div>three</div>"
                     "plain" " ΑΓΙΑ_ΓΡΑΦΗ AnKing_Step_1_&_2 [OLD_VERSION] ")
@@ -175,7 +175,7 @@ Uses NOCASE instead of Anki's custom unicase collation."
 (defconst gnosis-test-anki--example-rows
   '(("guid1" (("basic" "*Bold* &lt;tag> [[http://e.org][link]]" ("")
                ("it un H_{2}O^{3} \"q\"") ""))
-     ("Bio_Chem" "Café" "Med" "ObGyn" "Science" "gram" "imported"))
+     ("Bio_Chem" "Café" "Lipids" "Med" "ObGyn" "Science" "gram" "imported"))
     ("guid2" (("basic" "one\ntwo\n\nthree" ("") ("plain") ""))
      ("AnKing_Step_1_2" "OLD_VERSION" "imported" "ΑΓΙΑ_ΓΡΑΦΗ"))
     ("guid3" (("basic" "Capital of Crete" ("") ("Heraklion") "")
@@ -398,7 +398,8 @@ Uses NOCASE instead of Anki's custom unicase collation."
 (ert-deftest gnosis-test-anki-import-answer-field-identity ()
   "Skip unusable selected answers without promoting explanations."
   (dolist (kind '(basic reversed))
-    (gnosis-test-anki--check-answer-field-identity kind)))
+    (ert-info ((symbol-name kind))
+      (gnosis-test-anki--check-answer-field-identity kind))))
 
 (defun gnosis-test-anki--check-generated-answers (kind cases)
   "Import KIND CASES and check stored fields and the reported skip count.

@@ -26,6 +26,8 @@
     ("Use C-x C-f (find-file) to open" "(find-file)"
      "Use C-x C-f [[id:n][(find-file)]] to open")
     ("x*y xxy" "x*y" "[[id:n][x*y]] xxy")
+    ("[[id:a][x]] foo [[id:b][y]]" "foo"
+     "[[id:a][x]] [[id:n][foo]] [[id:b][y]]")
     ("foo[[id:a][bar]]foo" "foo" "[[id:n][foo]][[id:a][bar]][[id:n][foo]]")
     ("Emacs: [[id:a][Emacs Lisp]] and Emacs [[id:b][bar]]" "Emacs"
      "[[id:n][Emacs]]: [[id:a][Emacs Lisp]] and [[id:n][Emacs]] [[id:b][bar]]")))

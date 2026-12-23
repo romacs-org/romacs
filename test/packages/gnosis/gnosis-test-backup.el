@@ -101,7 +101,8 @@
 
 ;; Each row makes one change: before the snapshot (PREPARE, given the
 ;; asset file) or right after that file is copied (DURING, given it and
-;; its staged copy).  LEFT names what may remain at the destination.
+;; its staged copy).  LEFT lists what the destination holds afterwards;
+;; without it the destination must not exist, not even as an empty directory.
 (defconst gnosis-test-backup--refusals
   `((root-link :prepare ,(lambda (_file)
                            (delete-directory (gnosis-assets-root) t)
@@ -173,8 +174,9 @@
             (should-error (gnosis-backup-data snapshot)))
           (should (equal (plist-get row :left)
                          (and (file-exists-p snapshot)
-                              (directory-files snapshot nil
-                                               directory-files-no-dot-files-regexp))))
+                              (or (directory-files snapshot nil
+                                                   directory-files-no-dot-files-regexp)
+                                  'empty))))
           (should (file-directory-p outside))
           (should (equal '((1)) (sqlite-select gnosis-db "SELECT 1")))
           (gnosis-test-backup--no-stage))))))

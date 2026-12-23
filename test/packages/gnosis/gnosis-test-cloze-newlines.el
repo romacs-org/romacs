@@ -9,7 +9,7 @@
 (ert-deftest gnosis-test-cloze-newlines-saved-literal-hints ()
   "Render saved cloze hints verbatim, including backslashes and line breaks."
   ;; Spelling variants are pinned by the transform test; these cross storage.
-  (dolist (hint '("tail\\" "Ελληνικά\\alpha\n\\1\\&"))
+  (dolist (hint '("tail\\" "\\\\" "Ελληνικά\\alpha\n\\1\\&"))
     (gnosis-test-with-db
       (let* ((source "Before Αθήνα after")
              (hints (list hint))
