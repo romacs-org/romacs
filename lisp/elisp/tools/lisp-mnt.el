@@ -667,7 +667,7 @@ which do not include a recognizable synopsis."
               (lm-summary))
           (when must-kill (kill-buffer (current-buffer))))))))
 
-(declare-function report-emacs-bug--check-address "emacsbug" ())
+(declare-function report-emacs-bug--mail-p "emacsbug" ())
 
 (defun lm--bug-maintainer ()
   "Return the (NAME . ADDRESS) to mail about the visited package, or nil.
@@ -686,8 +686,8 @@ A file of Romacs, or one naming no maintainer, goes to `report-emacs-bug'."
   (interactive
    (progn
      (require 'emacsbug)
-     (unless (lm--bug-maintainer) (report-emacs-bug--check-address))
-     (list (read-string "Bug Subject: "))))
+     (list (when (or (lm--bug-maintainer) (report-emacs-bug--mail-p))
+             (read-string "Bug Subject: ")))))
   (let ((package (lm-get-package-name))
         (addr (lm--bug-maintainer))
         (version (lm-version)))

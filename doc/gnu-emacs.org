@@ -166,7 +166,7 @@ tutorial, omits GNU release NEWS and translated tutorials, and trims
 the [[file:../ledger/divergences/LISP-LEIM-CHINESE.md][Chinese input tables]] to Pinyin (=chinese-py=) and tone marks
 (=chinese-sisheng=). To avoid sending Romacs bugs to GNU maintainers,
 =report-emacs-bug= has no default mail address, and the bug commands of
-bundled modes such as CC Mode and Org run it. File reports on
+bundled modes such as CC Mode and Org run it. It opens
 [[https://github.com/romacs-org/romacs/issues][the Romacs issue tracker]].
 
 For individual decisions, package compatibility and limitations, see
