@@ -13,6 +13,7 @@
       (romacs-mcp-tools (copy-alist romacs-mcp-tools)))
   (require 'romacs-agent)
   (require 'romacs-agent-tools)
+  (require 'romacs-agent-settle)
   (require 'romacs-agent-codex)
   (require 'romacs-agent-claude))
 (require 'romacs-agent-test-attached)
@@ -213,6 +214,31 @@ recorded in a private directory; `delivered' collects what wakes it."
       (romacs-agent-tools--flush parent)
       (should (equal (mapcar (lambda (w) (plist-get w :result)) (romacs-agent-tools--wakes-parse (car delivered)))
                      '("all done")))
+      (delete-directory (romacs-agent-dir writer) t))))
+
+(ert-deftest romacs-agent-delegate-a-coordinator-may-close-quietly ()
+  ;; Its turn after its writer's end says nothing to its parent: the end
+  ;; held while the writer worked is superseded all the same, and owes nothing.
+  (romacs-agent-delegate-tests--family ((a nil))
+    (let ((writer (romacs-agent-delegate-tests--session "wwwwwwww-0000-4000-8000-000000000000"
+                                                        :options (list :parent (romacs-agent-id a))))
+          (mark (expand-file-name (format "%s.owed" (romacs-agent-id a)) (romacs-agent--marks-dir))))
+      (setf (romacs-agent-state writer) 'running)
+      (romacs-agent-ui--summarize-children a)
+      (romacs-agent-delegate-tests--end a 5 "delegated a writer")
+      (should (file-exists-p mark))
+      (romacs-agent-delegate-tests--end writer 3 "written")
+      (romacs-agent-ui--summarize-children a)
+      (romacs-agent-tools--mark-woken writer 3)
+      (romacs-agent-delegate-tests--end a 9 "[quiet] all landed")
+      (romacs-agent-tools--flush parent)
+      (should-not delivered)
+      (should-not (romacs-agent-ends a))
+      (should-not (file-exists-p mark))
+      (should-not (romacs-agent-settle--work-p parent))
+      ;; Kept: a restart reads the held end back as done with.
+      (clrhash romacs-agent-tools--answered)
+      (should-not (romacs-agent-tools--wanted-p a 5))
       (delete-directory (romacs-agent-dir writer) t))))
 
 (ert-deftest romacs-agent-delegate-a-task-asks-its-parent ()
