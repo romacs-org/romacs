@@ -192,9 +192,10 @@ Timers are kept in `timers', newest last, instead of run."
                 (current-prefix-arg '(4)))
         (dolist (command '(gnosis-dashboard-themata-show-new
                            gnosis-dashboard-filter-themata-by-reviews))
-          (gnosis-dashboard-output-themata '(101 102 103 104))
-          (call-interactively command)
-          (should (equal '(101 104) (sort (gnosis-test-dashboard--ids) #'<)))))
+          (ert-info ((symbol-name command))
+            (gnosis-dashboard-output-themata '(101 102 103 104))
+            (call-interactively command)
+            (should (equal '(101 104) (sort (gnosis-test-dashboard--ids) #'<))))))
       (gnosis-dashboard-output-themata '(101 102 103))
       (gnosis-dashboard-filter-themata-by-reviews 3)
       (should (equal '(101 102) (sort (gnosis-test-dashboard--ids) #'<))))))
