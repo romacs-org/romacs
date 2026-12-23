@@ -8,6 +8,9 @@
 #![cfg(target_os = "linux")]
 #[path = "support/compiled_store.rs"]
 mod compiled_store;
+#[path = "support/compiled_uses.rs"]
+mod compiled_uses;
+use compiled_uses::uses;
 use std::path::Path;
 use std::process::Command;
 
@@ -144,15 +147,11 @@ fn a_load_path_library_compiles_through_tilde_relative_and_nil_entries() {
         };
         assert_eq!(run(), ("42".into(), true), "{name}: the first session compiles");
         let compiled = artifacts(&root);
-        let uses = |root: &Path| std::fs::read_dir(root.join("store")).unwrap().flatten()
-            .filter(|g| g.file_name().len() == 16)
-            .filter_map(|g| std::fs::read_to_string(g.path().join("use.log")).ok())
-            .map(|log| log.lines().filter(|l| l.ends_with(&format!("{name}/lib/t-sib-a.el"))).count())
-            .sum::<usize>();
-        let before = uses(&root);
+        let taken = || uses(&root.join("store"), &format!("{name}/lib/t-sib-a.el"));
+        let before = taken();
         assert_eq!(run(), ("42".into(), false), "{name}: the second session started a compile");
         assert_eq!(artifacts(&root), compiled, "{name}: the second session compiled again");
-        assert!(uses(&root) > before, "{name}: the second session did not load t-sib-a's artifact");
+        assert!(taken() > before, "{name}: the second session did not load t-sib-a's artifact");
     }
     let _ = std::fs::remove_dir_all(&root);
 }

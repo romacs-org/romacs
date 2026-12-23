@@ -7,6 +7,9 @@
 #![cfg(target_os = "linux")]
 #[path = "support/compiled_store.rs"]
 mod compiled_store;
+#[path = "support/compiled_uses.rs"]
+mod compiled_uses;
+use compiled_uses::uses;
 use std::path::Path;
 use std::process::Command;
 
@@ -50,7 +53,7 @@ fn a_file_compiled_with_the_passes_answers_as_its_source() {
     let root = std::env::temp_dir().join(format!("romacs-compiled-passes-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(root.join("lib")).unwrap();
-    let held = compiled_store::seed(&root.join("store"));
+    compiled_store::seed(&root.join("store"));
     std::fs::write(root.join("lib/t-pass.el"), PASSES).unwrap();
     // A sibling `.elc`: GNU would load compiled code, so Romacs does.
     std::fs::write(root.join("lib/t-pass.elc"), "").unwrap();
@@ -58,6 +61,6 @@ fn a_file_compiled_with_the_passes_answers_as_its_source() {
     assert_eq!(source, "((\"abcdef\" \"foo\" (a b)) t 6 (nil) ((10 20) (10 20) (970 980) wrong-type-argument circular-list) t (((((7))))) (nil))");
     assert_eq!(session(&root, true), source);
     // The file was compiled into the store, not refused and read as source.
-    assert!(compiled_store::artifacts(&root.join("store")) > held, "no compiled artifact for t-pass.el");
+    assert!(uses(&root.join("store"), "/lib/t-pass.el") > 0, "t-pass.el was not run compiled");
     let _ = std::fs::remove_dir_all(&root);
 }

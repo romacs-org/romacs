@@ -10,6 +10,9 @@
 //! calls `match-data`.
 #[path = "support/compiled_store.rs"]
 mod compiled_store;
+#[path = "support/compiled_uses.rs"]
+mod compiled_uses;
+use compiled_uses::uses;
 use std::path::Path;
 use std::process::Command;
 
@@ -77,7 +80,7 @@ fn an_open_coded_defsubst_answers_as_its_source() {
     let root = std::env::temp_dir().join(format!("romacs-compiled-open-code-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(root.join("lib")).unwrap();
-    let held = compiled_store::seed(&root.join("store"));
+    compiled_store::seed(&root.join("store"));
     std::fs::write(root.join("lib/t-open.el"), CASES).unwrap();
     // A sibling `.elc`: GNU would load compiled code, so Romacs does.
     std::fs::write(root.join("lib/t-open.elc"), "").unwrap();
@@ -87,7 +90,7 @@ fn an_open_coded_defsubst_answers_as_its_source() {
     let expected = "(7 (1 nil) (1 2) (1) (1 2 3) 2 1001 (1 10) (5 10) 4 2 6 (42 9))";
     assert_eq!(session(&root, false, cases), expected);
     assert_eq!(session(&root, true, cases), expected);
-    assert!(compiled_store::artifacts(&root.join("store")) > held, "no compiled artifact for t-open.el");
+    assert!(uses(&root.join("store"), "/lib/t-open.el") > 0, "t-open.el was not run compiled");
     let _ = std::fs::remove_dir_all(&root);
 }
 
@@ -96,7 +99,7 @@ fn a_compiled_save_match_data_is_lowered_natively_as_its_source() {
     let root = std::env::temp_dir().join(format!("romacs-compiled-native-form-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(root.join("lib")).unwrap();
-    let held = compiled_store::seed(&root.join("store"));
+    compiled_store::seed(&root.join("store"));
     std::fs::write(root.join("lib/t-native.el"), NATIVE).unwrap();
     std::fs::write(root.join("lib/t-native.elc"), "").unwrap();
     // The match data `save-match-data' saved is restored, and the save
@@ -106,9 +109,9 @@ fn a_compiled_save_match_data_is_lowered_natively_as_its_source() {
                   (prin1 (list (t-native-run) n))))";
     assert_eq!(session(&root, false, native), "(1 0)");
     assert_eq!(session(&root, true, native), "(1 0)");
-    // macOS writes no world images, so it compiles nothing.
-    if cfg!(target_os = "linux") {
-        assert!(compiled_store::artifacts(&root.join("store")) > held, "no compiled artifact for t-native.el");
+    // Where no world image can be made nothing is compiled.
+    if romacs_vm::world::arena::images_possible() {
+        assert!(uses(&root.join("store"), "/lib/t-native.el") > 0, "t-native.el was not run compiled");
     }
     let _ = std::fs::remove_dir_all(&root);
 }

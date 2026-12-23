@@ -11,8 +11,8 @@
 //!
 //! The store is kept in the target's test directory, named by the executable,
 //! the Lisp it compiled and the environment compiles inherit. It is made
-//! aside and renamed into place, all under one lock, so a session that fails
-//! or is killed publishes nothing and the next test makes it afresh.
+//! aside, checked and renamed into place, all under one lock, so a session
+//! that fails or is killed publishes nothing and the next test makes it afresh.
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
@@ -22,12 +22,12 @@ use std::process::Command;
 /// (src/batch.rs `COMPILE_INHERITS`), but `PATH`, which these tests set.
 const INHERITED: [&str; 3] = ["ROMACS_RUNTIME_ROOT", "ROMACS_LISP_DIR", "LD_LIBRARY_PATH"];
 
-/// Make STORE, which must not exist, a copy of the kept store: the number of
-/// artifacts it starts with. Where no world image can be made nothing is
-/// compiled (src/batch.rs `worlds_unavailable`), and STORE is left unmade.
-pub fn seed(store: &Path) -> usize {
+/// Make STORE, which must not exist, a copy of the kept store. Where no world
+/// image can be made nothing is compiled (src/batch.rs `worlds_unavailable`),
+/// and STORE is left unmade.
+pub fn seed(store: &Path) {
     if !romacs_vm::world::arena::images_possible() {
-        return 0;
+        return;
     }
     let kept = Path::new(env!("CARGO_TARGET_TMPDIR")).join("compiled-store");
     std::fs::create_dir_all(&kept).unwrap();
@@ -50,43 +50,51 @@ pub fn seed(store: &Path) -> usize {
     let clone = if cfg!(target_os = "macos") { "-c" } else { "--reflink=auto" };
     let copied = Command::new("cp").args(["-a", clone]).arg(&current).arg(store).status().unwrap();
     assert!(copied.success(), "copying the kept compiled-Lisp store");
-    artifacts(store)
 }
 
-/// How many artifacts STORE holds.
-pub fn artifacts(store: &Path) -> usize {
-    let entries = |dir: PathBuf| std::fs::read_dir(dir).into_iter().flatten().flatten().map(|entry| entry.path());
-    entries(store.to_owned()).filter(|generation| generation.file_name().is_some_and(|name| name.len() == 16))
-        .flat_map(entries).flat_map(entries)
-        .filter(|file| file.extension().is_some_and(|e| e == "rlc"))
-        .count()
-}
-
-/// A session in the fresh directory ROOT over an empty store: that store.
+/// A session in the fresh directory ROOT over an empty store: that store,
+/// once a second session has found all it loads in it. A compile that could
+/// not publish (a full disk) fails no session, but would leave each test's
+/// sessions to compile that file.
 fn make(root: &Path) -> PathBuf {
     let (store, home) = (root.join("store"), root.join("home"));
     for dir in ["config", "cache", "tmp"] {
         std::fs::create_dir_all(home.join(dir)).unwrap();
     }
-    let output = Command::new(env!("CARGO_BIN_EXE_romacs-vm-gui")).args(["-Q", "--batch", "--eval", "nil"])
-        .env_clear().env("PATH", "/usr/bin:/bin").env("LANG", "C.UTF-8").env("HOME", &home).env("TMPDIR", home.join("tmp"))
-        .env("XDG_CONFIG_HOME", home.join("config")).env("XDG_CACHE_HOME", home.join("cache"))
-        .env("ROMACS_COMPILED_LISP", "on").env("ROMACS_COMPILED_LISP_STORE", &store)
-        .envs(INHERITED.iter().filter_map(|name| Some((name, std::env::var_os(name)?))))
-        .output().unwrap();
-    assert!(output.status.success() && artifacts(&store) > 0,
-            "the session that fills the compiled-Lisp store: {}", String::from_utf8_lossy(&output.stderr));
+    // How many files the session took from the store, and what it said.
+    let session = || {
+        let output = Command::new(env!("CARGO_BIN_EXE_romacs-vm-gui"))
+            .args(["-Q", "--batch", "--eval", "(princ (plist-get (romacs-compiled-lisp-stats) :taken))"])
+            .env_clear().env("PATH", "/usr/bin:/bin").env("LANG", "C.UTF-8").env("HOME", &home).env("TMPDIR", home.join("tmp"))
+            .env("XDG_CONFIG_HOME", home.join("config")).env("XDG_CACHE_HOME", home.join("cache"))
+            .env("ROMACS_COMPILED_LISP", "on").env("ROMACS_COMPILED_LISP_STORE", &store)
+            .env("ROMACS_COMPILED_LISP_TRACE", "1")
+            .envs(INHERITED.iter().filter_map(|name| Some((name, std::env::var_os(name)?))))
+            .output().unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+        assert!(output.status.success(), "a session that fills the compiled-Lisp store: {stderr}");
+        (String::from_utf8_lossy(&output.stdout).parse::<usize>().unwrap(), stderr)
+    };
+    session();
+    let (taken, stderr) = session();
+    assert!(taken > 0 && !stderr.contains("romacs-compiled-lisp: {\"compile\""),
+            "the compiled-Lisp store was only partly filled (is the disk full?), so it is not kept: \
+             a second session took {taken} files from it, and said: {stderr}");
     store
 }
 
 /// The kept store's name: what its artifacts and compile world hold for.
 fn key() -> String {
     let mut hash = DefaultHasher::new();
-    let tree = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().unwrap();
+    // The trees a session loads (src/startup/runtime.rs `lisp_dir_from`):
+    // the ones its environment names, else the checkout's.
+    let root = std::env::var_os("ROMACS_RUNTIME_ROOT")
+        .map_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."), PathBuf::from);
+    let trees = [root.join("lisp"), root.join("etc")].into_iter().chain(std::env::var_os("ROMACS_LISP_DIR").map(PathBuf::from));
     INHERITED.map(std::env::var_os).hash(&mut hash);
     hash_files(Path::new(env!("CARGO_BIN_EXE_romacs-vm-gui")), &mut hash);
-    for dir in ["lisp", "etc"] {
-        hash_files(&tree.join(dir), &mut hash);
+    for tree in trees {
+        hash_files(&tree, &mut hash);
     }
     format!("{:016x}", hash.finish())
 }

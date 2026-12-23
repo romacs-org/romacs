@@ -9,6 +9,9 @@
 mod installed;
 #[path = "support/compiled_store.rs"]
 mod compiled_store;
+#[path = "support/compiled_uses.rs"]
+mod compiled_uses;
+use compiled_uses::uses;
 use std::process::Command;
 
 /// (NAME, FORM): FORM's printed value, or its signal.
@@ -76,7 +79,7 @@ fn late_specials_in_loaded_files_bind_as_gnu() {
         for dir in [&source, &compiled] { std::fs::copy(fixtures.join(name), dir.join(name)).unwrap(); }
     }
     let probe = "(progn (require 'late-file-test) (require 'late-file-early) (prin1 (list (reverse late-file-results) late-early-result (late-early-f))))";
-    let held = compiled_store::seed(&root.join("store"));
+    compiled_store::seed(&root.join("store"));
     let run_probe = |binary: &str, dir: &std::path::Path, store: bool, probe: &str| -> String {
         let mut command = Command::new(binary);
         command.args(["-Q", "--batch", "-L"]).arg(dir).args(["--eval", probe])
@@ -88,6 +91,16 @@ fn late_specials_in_loaded_files_bind_as_gnu() {
         String::from_utf8_lossy(&output.stdout).into_owned()
     };
     let run = |binary: &str, dir: &std::path::Path, store: bool| run_probe(binary, dir, store, probe);
+    // Romacs loading the source directory through the store: its answer,
+    // with each file run from its artifact, not refused and read as source.
+    let run_stored = || {
+        let taken = || ["lib", "test", "early"].map(|name| uses(&root.join("store"), &format!("/source/late-file-{name}.el")));
+        let before = taken();
+        let answer = run(env!("CARGO_BIN_EXE_romacs-vm-gui"), &source, true);
+        let after = taken();
+        assert!(before.iter().zip(&after).all(|(before, after)| after > before), "a file was not run compiled: {before:?}, then {after:?}");
+        answer
+    };
     // A `load' naming the `.el' reads the source even beside an `.elc'.
     let explicit = |dir: &std::path::Path| format!("(progn (load {:?} nil t t) (prin1 (list late-early-result (late-early-f))))",
         dir.join("late-file-early.el").display().to_string());
@@ -107,7 +120,7 @@ fn late_specials_in_loaded_files_bind_as_gnu() {
     // does; with one it compiles the library into the store, as package.el
     // compiles a package it installs, and runs it compiled.
     assert_eq!(run(romacs, &source, false), interpreted, "Romacs loading source");
-    assert_eq!(run(romacs, &source, true), compiled_answer, "Romacs compiling a load-path library through a store");
+    assert_eq!(run_stored(), compiled_answer, "Romacs compiling a load-path library through a store");
     // A sibling `.elc': GNU would load compiled code.  Without a store
     // Romacs reads the source as GNU's compiled load would have it; with
     // one, the store's compile process makes the artifact, then a load runs it.
@@ -115,8 +128,7 @@ fn late_specials_in_loaded_files_bind_as_gnu() {
     assert_eq!(run(romacs, &source, false), compiled_answer, "Romacs loading source GNU would load compiled");
     assert_eq!(run_probe(romacs, &source, false, &explicit(&source)), "(2 2)", "Romacs loading the .el beside an .elc");
     assert_eq!(run_probe(romacs, &source, true, &explicit(&source)), "(2 2)", "Romacs loading the .el beside an .elc and a store");
-    assert_eq!(run(romacs, &source, true), compiled_answer, "Romacs compiling through the store");
-    assert!(compiled_store::artifacts(&root.join("store")) > held, "the store holds the artifacts");
-    assert_eq!(run(romacs, &source, true), compiled_answer, "Romacs loading the store's artifact");
+    assert_eq!(run_stored(), compiled_answer, "Romacs compiling through the store");
+    assert_eq!(run_stored(), compiled_answer, "Romacs loading the store's artifact");
     let _ = std::fs::remove_dir_all(&root);
 }
