@@ -530,14 +530,16 @@ argument), the Untracked section's too.  Conflicts are left alone."
   (ignore-errors (delete-directory directory)))
 
 (defun vc-status--delete (status change files &optional directory)
-  "Delete FILES, untracked paths of STATUS's repository, then refresh STATUS."
+  "Delete FILES, untracked paths of STATUS's repository, then refresh STATUS.
+Stop at one a link now leads elsewhere from."
   (with-current-buffer status
     (vc-change-write
      "discarded"
      (lambda ()
-       (let ((root (vc-status--root)))
+       (let ((root (file-truename (vc-status--root))))
          (dolist (file files)
-           (let ((path (vc-change-path file root)))
+           (let* ((path (vc-change-path file root)) (parent (file-name-directory path)))
+             (unless (equal (file-truename parent) parent) (error "%s is behind a link now" file))
              (when (or (file-symlink-p path) (file-regular-p path))
                (delete-file path delete-by-moving-to-trash))))
          (when directory (vc-status--remove-empty-directories (vc-change-path directory root))))
