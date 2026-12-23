@@ -98,7 +98,9 @@ Only `after-change-functions' receives the old LENGTH."
 
 (defun romacs--before-change-hooks (beg end preserve)
   "Run signal_before_change, relocating BEG, END and PRESERVE between hooks.
-Look up overlays only after the buffer hooks have moved the bounds."
+Look up overlays only after the buffer hooks have moved the bounds.
+Signal an error when a hook killed the buffer whose text held them, so
+that the change cannot reach the buffer that is current instead."
   (let ((inhibit-modification-hooks t))
     (when (and first-change-hook (not (buffer-modified-p)))
       (let ((moved (romacs--relocated
@@ -111,6 +113,7 @@ Look up overlays only after the buffer hooks have moved the bounds."
                     (lambda ()
                       (romacs--run-change-functions 'before-change-functions beg end)))))
         (setq beg (car moved) end (nth 1 moved) preserve (nth 2 moved))))
+    (unless beg (error "Marker does not point anywhere"))
     (let ((overlays (romacs--overlay-change-hooks beg end)))
       (when overlays
         (setq preserve

@@ -60,8 +60,8 @@ fn a_waiting_edits_holds_follow_a_swap_by_another_turn() {
     assert_eq!(vm.display(texts).unwrap(), r#"("1256" "abcdef")"#);
 }
 
-/// Whether the hook returns, escapes, changes the buffer's kind or swaps
-/// its text under the holds, an edit leaves none behind, collecting all the while.
+/// Whether the hook returns, escapes, changes the buffer's kind, swaps
+/// its text or kills it under the holds, an edit leaves none behind, collecting all the while.
 #[test]
 fn an_edit_leaves_no_hold_behind() {
     let mut vm = Vm::new();
@@ -71,9 +71,12 @@ fn an_edit_leaves_no_hold_behind() {
     for multibyte in ["t", "nil"] {
         for hook in ["(progn (goto-char 1) (insert \"XX\"))", "(delete-region 1 5)", "(error \"no\")",
                      "(set-buffer-multibyte (not enable-multibyte-characters))",
+                     "(kill-buffer (current-buffer))", "(progn (buffer-swap-text other) (kill-buffer other))",
                      "(buffer-swap-text other)", "(progn (buffer-swap-text other) (error \"no\"))"] {
-            for edit in ["(delete-region 3 5)", "(delete-and-extract-region 3 5)", "(progn (goto-char 3) (insert \"z\"))"] {
+            for edit in ["(delete-region 3 5)", "(delete-and-extract-region 3 5)", "(progn (goto-char 3) (insert \"z\"))",
+                         "(progn (goto-char 1) (search-forward \"cd\") (replace-match \"Q\" t t))"] {
                 let source = format!("(let ((other (get-buffer-create \"other\")))
+                    (set-buffer (get-buffer-create \"hold\"))
                     (with-current-buffer other (erase-buffer) (insert \"123456\"))
                     (erase-buffer) (set-buffer-multibyte {multibyte}) (insert \"abcdef\")
                     (let ((before-change-functions (list (lambda (&rest _) {hook})))) (condition-case nil {edit} (error nil))))");
