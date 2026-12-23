@@ -18,6 +18,7 @@
 (declare-function romacs--remote-write-file "remote.rs" (filename bytes &optional offset append atomic mode))
 (declare-function romacs--remote-read-dir "remote.rs" (filename &optional with-attrs id-format))
 (declare-function romacs--remote-stat "remote.rs" (filename &optional follow id-format))
+(declare-function romacs--remote-read-link "remote.rs" (filename))
 (declare-function romacs--remote-copy "remote.rs" (from to &optional replace preserve-time))
 (declare-function romacs--remote-rename "remote.rs" (from to &optional replace))
 (declare-function romacs--remote-hard-link "remote.rs" (target linkname &optional replace))
@@ -183,8 +184,9 @@ or delete a file that is put onto itself."
      (funcall put t))))
 
 (defun romacs-remote--last-name-p (from to)
-  "Return non-nil if TO is the only name of the file that FROM leads to."
-  (let ((attr (file-attributes to)))
+  "Return non-nil if TO is the only name of the file that FROM leads to.
+This asks the host itself: a handler may not know a name the client reads."
+  (let ((attr (romacs--remote-stat to)))
     (and attr (not (stringp (file-attribute-type attr)))
          (= (file-attribute-link-number attr) 1)
          (romacs-remote--file-equal-p from to))))
@@ -239,17 +241,22 @@ As GNU's, but a link does not replace the last name of the file it leads to."
         (romacs-remote--put (lambda (replace) (romacs--remote-rename from to replace))
                             from to (romacs-remote--replace-p to ok-if-already-exists)
                             (lambda (from to)
-                              (and (file-symlink-p from) (romacs-remote--last-name-p from to))))
+                              (and (romacs--remote-read-link from) (romacs-remote--last-name-p from to))))
       (romacs-remote--copy-file from to ok-if-already-exists t)
       (delete-file from))))
 
 (defun romacs-remote--add-name-to-file (file newname &optional ok-if-already-exists)
   "Give FILE the additional name NEWNAME on its host."
-  (let ((from (expand-file-name file))
-        (to (expand-file-name newname)))
+  (let* ((from (expand-file-name file))
+         (to (expand-file-name newname))
+         (local (or (nth 4 (romacs--remote-parse from)) from)))
     (romacs-remote--put
-     (lambda (replace) (romacs--remote-hard-link (or (nth 4 (romacs--remote-parse from)) from) to replace))
-     from to ok-if-already-exists #'romacs-remote--last-name-p)))
+     (lambda (replace) (romacs--remote-hard-link local to replace))
+     from to ok-if-already-exists
+     (lambda (from to)
+       (or (and (romacs-remote--same-host-p from to)
+                (equal local (nth 4 (romacs--remote-parse to))))
+           (romacs-remote--last-name-p from to))))))
 
 (defun romacs-remote--file-local-copy (filename)
   "Stream remote FILENAME to a local temporary file and return its path."
