@@ -1,440 +1,793 @@
-;;; keymap-popup-descriptions-tests.el --- What a popup shows -*- lexical-binding: t; -*-
+;;; keymap-popup-descriptions-tests.el --- Description regressions -*- lexical-binding: t; -*-
 
 ;; Copyright (C) 2026 Free Software Foundation, Inc.
 
 ;;; Commentary:
-;; Which rows a popup draws, under which keys, how it lays them out, and
-;; that a key obeys the row that native lookup selects right now.
+;; Native composition, inherited rebinding and display-column alignment.
 
 ;;; Code:
 
 (require 'ert)
 (require 'keymap-popup)
 
-(defun keymap-popup-descriptions-test--map (key command label &rest properties)
-  "Return a map binding KEY to COMMAND, described by LABEL and PROPERTIES."
+(defun keymap-popup-descriptions-test--map (name key command label &rest props)
+  "Return a described map with NAME, KEY, COMMAND, LABEL and PROPS."
   (let ((map (make-sparse-keymap)))
     (keymap-set map key command)
-    (keymap-popup-attach map (list key (append (list label command) properties)))
+    (keymap-popup-attach map
+                        (list :group name key (append (list label command) props)))
     map))
 
-(defun keymap-popup-descriptions-test--filter (map key command enabled)
-  "Bind KEY in MAP to COMMAND while the function ENABLED returns non-nil."
-  (keymap-set map key `(menu-item "" ,command
-                                  :filter ,(lambda (command) (and (funcall enabled) command)))))
+(defun keymap-popup-descriptions-test--entries (map)
+  "Return resolved entries of MAP in display order."
+  (cl-loop for row in (keymap-popup--resolve-descriptions
+                      (keymap-popup--collect-descriptions map) map)
+           append (cl-loop for group in row append (plist-get group :entries))))
 
-(defmacro keymap-popup-descriptions-test--with-popup (map &rest body)
-  "Open MAP in a popup without a window, over a buffer \"abcdef\", and run BODY."
-  (declare (indent 1) (debug t))
-  `(let ((overriding-terminal-local-map nil)
-         (pre-command-hook nil) (post-command-hook nil)
-         (keymap-popup--buffer-name " *keymap-popup-description-test*")
-         (keymap-popup-backend
-          (lambda () (list :show #'ignore :fit #'ignore :hide #'ignore))))
-     (save-window-excursion
-       (with-temp-buffer
-         (switch-to-buffer (current-buffer))
-         (insert "abcdef")
-         (unwind-protect (progn (keymap-popup ,map) ,@body)
-           (keymap-popup-dismiss))))))
+(defun keymap-popup-descriptions-test--popup (map check)
+  "Open MAP in a disposable popup, then call CHECK with its buffer.
+Only the display backend is replaced; session and wrapper setup are real."
+  (let ((keymap-popup--buffer-name " *keymap-popup-description-test*")
+        (keymap-popup-backend
+         (lambda () (list :show #'ignore :fit #'ignore :hide #'ignore))))
+    (unwind-protect
+        (progn
+          (keymap-popup map)
+          (funcall check (get-buffer keymap-popup--buffer-name)))
+      (keymap-popup-dismiss))))
 
-(defun keymap-popup-descriptions-test--shown ()
-  "Return the open popup's rows, each \"KEY  LABEL\", without its footer."
-  (with-current-buffer (keymap-popup--popup-buffer)
-    (mapcar #'string-trim
-            (butlast (split-string (buffer-substring-no-properties (point-min) (point-max))
-                                   "\n" t)))))
+(ert-deftest keymap-popup-descriptions-test-composed-public ()
+  "Later components supply both visible labels and popup-only restrictions."
+  (let* ((a (keymap-popup-descriptions-test--map "First" "a" 'forward-char "Forward"))
+         (b (keymap-popup-descriptions-test--map "Second" "b" 'backward-char "Backward"
+                                                :inapt-if (lambda () t)))
+         (map (make-composed-keymap (list a b))))
+    (should (eq (keymap-lookup map "b") 'backward-char))
+    (keymap-popup-descriptions-test--popup
+     map (lambda (buf)
+           (with-current-buffer buf
+             (should (string-match-p "Forward" (buffer-string)))
+             (should (string-match-p "Backward" (buffer-string))))
+           (let ((wrapper (keymap-popup--active-get buf :wrapper-map)))
+             (with-temp-buffer
+               (insert "ab")
+               (goto-char 2)
+               (call-interactively (keymap-lookup wrapper "b"))
+               (should (= (point) 2))))))))
 
-(defun keymap-popup-descriptions-test--rows (map)
-  "Return the rows a popup for MAP shows."
-  (keymap-popup-descriptions-test--with-popup map (keymap-popup-descriptions-test--shown)))
+(ert-deftest keymap-popup-descriptions-test-nested-composition ()
+  "Nested components, shared parents and collisions follow native lookup."
+  (let* ((parent (keymap-popup-descriptions-test--map "Parent" "p" 'beginning-of-line "Parent"))
+         (a (keymap-popup-descriptions-test--map "First" "a" 'forward-char "Winner"))
+         (b (keymap-popup-descriptions-test--map "Second" "a" 'backward-char "Loser"))
+         (c (keymap-popup-descriptions-test--map "Third" "c" 'end-of-line "Third")))
+    (set-keymap-parent a parent)
+    (set-keymap-parent c parent)
+    (let* ((map (make-composed-keymap (list a (make-composed-keymap (list b c))) parent))
+           (snapshot (copy-tree map))
+           (entries (keymap-popup-descriptions-test--entries map)))
+      (should (eq (keymap-lookup map "a") 'forward-char))
+      (should (equal (mapcar (lambda (entry) (plist-get entry :description)) entries)
+                     '("Winner" "Parent" "Third")))
+      (should (equal map snapshot)))))
 
-(defun keymap-popup-descriptions-test--moved (key)
-  "Type KEY at position 3 and return how far point went."
-  (goto-char 3)
-  (execute-kbd-macro (key-parse key))
-  (- (point) 3))
+(ert-deftest keymap-popup-descriptions-test-rebound-parent-public ()
+  "A parent's moved action survives a child at the old declaration key."
+  (let* ((parent (keymap-popup-descriptions-test--map "Parent" "x" 'forward-char "Parent action"))
+         (child (keymap-popup-descriptions-test--map "Child" "x" 'backward-char "Child action")))
+    (keymap-unset parent "x" t)
+    (keymap-set parent "y" #'forward-char)
+    (set-keymap-parent child parent)
+    (should (eq (keymap-lookup child "x") 'backward-char))
+    (should (eq (keymap-lookup child "y") 'forward-char))
+    (keymap-popup-descriptions-test--popup
+     child (lambda (buf)
+             (with-current-buffer buf
+               (should (string-match-p "x  Child action" (buffer-string)))
+               (should (string-match-p "y  Parent action" (buffer-string))))))))
 
-;;; Which rows, under which keys
+(defun keymap-popup-descriptions-test--aliases ()
+  "Return native alias pairs in both orders for `meta-prefix-char'."
+  (let ((prefix (single-key-description meta-prefix-char)))
+    (cl-loop for pair in
+             (append '(("TAB" "C-i") ("RET" "C-m"))
+                     (list (list "M-f" (concat prefix " f"))
+                           (list "C-c M-f M-b"
+                                 (concat "C-c " prefix " f " prefix " b"))
+                           (list (concat (single-key-description
+                                          (logior meta-prefix-char #x8000000)) " f")
+                                 (concat prefix " " prefix " f"))))
+             append (list pair (reverse pair)))))
 
-(ert-deftest keymap-popup-descriptions-test-keys-follow-bindings ()
-  "A row shows the key its command has now, and goes when it has none.
-Rows: the bindings of the map, its description, what shows."
-  (let* ((body '(lambda () (interactive) (insert value)))
-         (old (eval body '((value . "x")))) (equal-new (eval body '((value . "x")))))
-    (should (equal old equal-new))
-    (pcase-dolist
-        (`(,name ,bindings ,description ,shown)
-         `((bound (("n" next-line)) ("n" ("Next" next-line)) ("n  Next"))
-           (rebound (("j" next-line)) ("n" ("Next" next-line)) ("j  Next"))
-           (unbound () ("n" ("Next" next-line)) ("n  Next"))
-           (replaced (("n" ignore)) ("n" ("Next" next-line)) ())
-           (replaced-by-an-equal-function (("n" ,equal-new)) ("n" ("Old" ,old)) ())
-           (annotated (("j" next-line)) (next-line "Next") ("j  Next"))
-           ;; C-n is `next-line' globally; the menu's own map decides.
-           (annotated-unbound () (next-line "Next") ())
-           (one-key-twice (("n" next-line)) (next-line "First" "n" ("Second" next-line))
-                          ("n  First"))
-           (submenu () ("n" ("Menu" :keymap ,(make-sparse-keymap))) ("n  Menu ›"))))
-      (ert-info ((format "%s" name))
-        (let ((map (make-sparse-keymap)))
-          (pcase-dolist (`(,key ,command) (cons '("z" ignore) bindings))
-            (keymap-set map key command))
-          (keymap-popup-attach map (append description '("z" ("Last" ignore))))
-          (should (equal (keymap-popup-descriptions-test--rows map)
-                         (append shown '("z  Last")))))))))
-
-(ert-deftest keymap-popup-descriptions-test-inheritance-and-composition ()
-  "Rows of parents and components follow native lookup: the binding that
-wins shows once, one it hides does not, one moved to another key shows
-there, and showing them leaves the maps alone."
-  (let* ((map #'keymap-popup-descriptions-test--map)
-         (child (lambda (map parent) (set-keymap-parent map parent) map))
-         (parent (funcall map "p" #'beginning-of-line "Parent"))
-         (moved (funcall map "x" #'forward-char "Moved"))
-         (plain (make-sparse-keymap))
-         (masked (funcall map "f" #'forward-char "Masked child" :if #'ignore))
-         (masked-first (funcall map "f" #'forward-char "First"))
-         (filtered (make-sparse-keymap)))
-    (keymap-set masked-first "f" '(menu-item "" forward-char :filter ignore))
-    (keymap-unset moved "x" t)
-    (keymap-set moved "y" #'forward-char)
-    (keymap-set masked "f" '(menu-item "" forward-char :filter ignore))
-    (keymap-set filtered "p" '(menu-item "" beginning-of-line :filter ignore))
-    (keymap-set plain "x" #'backward-char)
-    (keymap-set plain "y" #'forward-char)
-    (pcase-dolist
-        (`(,name ,map ,shown)
-         `((through-a-plain-child ,(funcall child (make-sparse-keymap) parent) ("p  Parent"))
-           (shadowed ,(funcall child (funcall map "p" #'end-of-line "Child") parent) ("p  Child"))
-           (three-levels ,(funcall child (funcall map "c" #'ignore "Child")
-                                   (funcall child (funcall map "m" #'next-line "Middle") parent))
-                         ("c  Child" "m  Middle" "p  Parent"))
-           (moved-in-the-parent ,(funcall child (funcall map "x" #'backward-char "Child") moved)
-                                ("x  Child" "y  Moved"))
-           (moved-in-the-child ,(funcall child plain (funcall map "x" #'forward-char "Inherited"))
-                               ("y  Inherited"))
-           (nested-components
-            ,(make-composed-keymap
-              (list (funcall child (funcall map "a" #'forward-char "Winner") parent)
-                    (make-composed-keymap
-                     (list (funcall map "a" #'backward-char "Loser")
-                           (funcall child (funcall map "c" #'end-of-line "Third") parent))))
-              parent)
-            ("a  Winner" "p  Parent" "c  Third"))
-           ;; A filter hides the child's binding and still masks the parent's.
-           (masked ,(make-composed-keymap
-                     (list (funcall map "z" #'ignore "Last")
-                           (funcall child masked (funcall map "f" #'forward-char "Parent f"))))
-                   ("z  Last"))
-           ;; Its first path filtered out, a shared parent is reached by another.
-           (second-path ,(make-composed-keymap
-                          (list (funcall child filtered parent)
-                                (funcall child (make-sparse-keymap) parent)))
-                        ("p  Parent"))
-           ;; Its own binding filtered out, a row does not describe another's.
-           (filtered-component ,(make-composed-keymap
-                                 (list masked-first (funcall map "f" #'forward-char "Second")))
-                               ("f  Second"))
-           ;; A row hidden by `:if' keeps its key from the next component.
-           (hidden-winner ,(make-composed-keymap
-                            (list (funcall map "f" #'forward-char "Hidden" :if #'ignore)
-                                  (funcall map "f" #'forward-char "Loser")
-                                  (funcall map "z" #'ignore "Last")))
-                          ("z  Last"))))
-      (ert-info ((format "%s" name))
-        (let ((before (copy-tree map)))
-          (should (equal (keymap-popup-descriptions-test--rows map) shown))
-          (should (equal map before)))))))
-
-(ert-deftest keymap-popup-descriptions-test-native-key-aliases ()
-  "Two spellings of one key are one row, the first; its restriction holds
-for both, in the popup only.  Keys that only look alike stay two."
+(ert-deftest keymap-popup-descriptions-test-native-alias-deduplication ()
+  "Equivalent spellings share one effective key and keep first precedence."
   (dolist (meta-prefix-char '(27 24))
-    (let* ((prefix (single-key-description meta-prefix-char))
-           (pairs `(("TAB" "C-i") ("RET" "C-m") ("M-f" ,(concat prefix " f"))
-                    ("C-c M-f M-b" ,(format "C-c %s f %s b" prefix prefix))
-                    (,(concat (single-key-description (logior meta-prefix-char #x8000000)) " f")
-                     ,(format "%s %s f" prefix prefix)))))
-      (dolist (pair (append pairs (mapcar #'reverse pairs)))
-        (dolist (inherited '(nil t))
-          (ert-info ((format "%S inherited=%s" pair inherited))
-            (let* ((a (keymap-popup-descriptions-test--map
-                       (car pair) #'forward-char "Winner" :inapt-if #'always))
-                   (b (keymap-popup-descriptions-test--map
-                       (cadr pair) #'forward-char "Loser" :stay-open t))
-                   (map (if inherited (progn (set-keymap-parent a b) a)
-                          (make-composed-keymap (list a b)))))
-              (keymap-popup-descriptions-test--with-popup map
-                (should (equal (keymap-popup-descriptions-test--shown)
-                               (list (concat (car pair) "  Winner"))))
-                (dolist (key pair)
-                  (goto-char 1)
-                  (call-interactively (key-binding (key-parse key)))
-                  (should (= (point) 1))))
-              (with-temp-buffer
-                (insert "ab")
-                (goto-char 1)
-                (call-interactively (keymap-lookup map (cadr pair)))
-                (should (= (point) 2)))))))))
-  (pcase-dolist (`(,meta-prefix-char ,first ,second)
-                 '((27 "TAB" "<tab>") (27 "RET" "<return>") (27 "M-<left>" "ESC <left>")
-                   (24 "M-f" "ESC f")))
-    (should (equal (length (keymap-popup-descriptions-test--rows
-                            (make-composed-keymap
-                             (list (keymap-popup-descriptions-test--map first #'forward-char "1")
-                                   (keymap-popup-descriptions-test--map
-                                    second #'forward-char "2")))))
-                   2))))
+    (dolist (pair (keymap-popup-descriptions-test--aliases))
+      (let* ((a (keymap-popup-descriptions-test--map "First" (car pair) 'forward-char "Winner"))
+             (b (keymap-popup-descriptions-test--map "Second" (cadr pair) 'forward-char "Loser"))
+             (map (make-composed-keymap (list a b)))
+             (entries (keymap-popup-descriptions-test--entries map)))
+        (should (eq (keymap-lookup a (cadr pair)) #'forward-char))
+        (should (= (length entries) 1))
+        (should (equal (plist-get (car entries) :description) "Winner"))))))
 
-;;; A key obeys the row native lookup selects now
+(ert-deftest keymap-popup-descriptions-test-native-alias-popup-restriction ()
+  "Composed and inherited aliases cannot bypass the winning popup policy."
+  (dolist (meta-prefix-char '(27 24))
+    (dolist (pair (keymap-popup-descriptions-test--aliases))
+      (dolist (inherited '(nil t))
+        (with-temp-buffer
+          (insert "ab")
+          (goto-char (point-min))
+          (let* ((a (keymap-popup-descriptions-test--map
+                     "First" (car pair) 'forward-char "Winner" :inapt-if #'always))
+                 (b (keymap-popup-descriptions-test--map
+                     "Second" (cadr pair) 'forward-char "Loser" :stay-open t))
+                 (map (if inherited
+                          (progn (set-keymap-parent a b) a)
+                        (make-composed-keymap (list a b)))))
+            (should (eq (keymap-lookup a (cadr pair)) #'forward-char))
+            (keymap-popup-descriptions-test--popup
+             map (lambda (buf)
+                   (let ((wrapper (keymap-popup--active-get buf :wrapper-map))
+                         (rows (keymap-popup--active-get buf :descriptions)))
+                     ;; Exercise the actual wrapper before policy assertions:
+                     ;; duplicate alias wrappers used to run the losing action.
+                     (dolist (key pair)
+                       (call-interactively (keymap-lookup wrapper key))
+                       (should (= (point) 1))
+                       (should (keymap-popup--inapt-key-p buf key))
+                       (should-not (keymap-popup--keep-popup-p rows key)))
+                     (should (eq (keymap-popup--find-entry-by-key rows (car pair))
+                                 (keymap-popup--find-entry-by-key rows (cadr pair)))))
+                   (with-current-buffer buf
+                     (should (string-match-p "Winner" (buffer-string)))
+                     (should-not (string-match-p "Loser" (buffer-string))))))
+            ;; The winning restriction remains popup-only.
+            (call-interactively (keymap-lookup map (car pair)))
+            (should (= (point) 2))))))))
 
-(ert-deftest keymap-popup-descriptions-test-live-component-filter ()
-  "While the popup is open a filter moves a restricted row between x and
-its alias y, and x to another component's command.  The rows follow the
-toggle, and keys and kept handlers follow the filter even before."
-  (dolist (initial '(nil t))
-    (let* ((enabled initial)
-           (first (keymap-popup-descriptions-test--map
-                   "x" #'forward-char "Restricted" :inapt-if #'always))
-           (toggle (lambda () (interactive) (setq enabled (not enabled))))
-           (map (make-composed-keymap
-                 (list first (keymap-popup-descriptions-test--map "x" #'backward-char "Free")
-                       (keymap-popup-descriptions-test--map "t" toggle "Toggle" :stay-open t))))
-           (keymap-popup-persistent t))
-      (keymap-set first "y" #'forward-char)
-      (keymap-popup-descriptions-test--filter first "x" #'forward-char (lambda () enabled))
-      (keymap-popup-descriptions-test--with-popup map
-        (let* ((wrapper (keymap-popup--active-get (keymap-popup--popup-buffer) :wrapper-map))
-               (kept (mapcar (lambda (key) (nth 2 (keymap-popup--raw-local-binding wrapper key)))
-                             '("x" "y")))
-               (call (lambda (command) (goto-char 3) (call-interactively command) (- (point) 3)))
-               ;; What x and y do: refused is 0.
-               (expected (lambda () (if enabled '(0 1) '(-1 0)))))
-          (dotimes (round 3)
-            (ert-info ((format "initial=%s round %d" initial round))
-              (should (equal (keymap-popup-descriptions-test--shown)
-                             (if enabled '("x  Restricted" "t  Toggle")
-                               '("y  Restricted" "x  Free" "t  Toggle"))))
-              (should (equal (mapcar #'keymap-popup-descriptions-test--moved '("x" "y"))
-                             (funcall expected)))
-              ;; Turn the filter with no command, so nothing redraws.
-              (setq enabled (not enabled))
-              (should (equal (mapcar call kept) (funcall expected)))
-              (should (equal (mapcar (lambda (key) (funcall call (key-binding key))) '("x" "y"))
-                             (funcall expected)))
-              (setq enabled (not enabled))
-              (execute-kbd-macro (kbd "t"))))))
-      ;; The map itself never takes on the popup's restriction.
-      (setq enabled t)
+(ert-deftest keymap-popup-descriptions-test-filtered-component-policy ()
+  "Native component fallback selects labels and policy before deduplication."
+  (dolist (pair '(("f" "f") ("M-f" "ESC f") ("ESC f" "M-f")))
+    (dolist (enabled '(nil t))
       (with-temp-buffer
         (insert "ab")
-        (goto-char 1)
-        (call-interactively (keymap-lookup map "x"))
-        (should (= (point) 2))))))
+        (goto-char (point-min))
+        (let* ((a (keymap-popup-descriptions-test--map
+                   "First" (car pair) 'forward-char "First action"
+                   :if (lambda () enabled) :stay-open t))
+               (b (keymap-popup-descriptions-test--map
+                   "Second" (cadr pair) 'forward-char "Second action"
+                   :inapt-if #'always))
+               (map (make-composed-keymap (list a b))))
+          (keymap-set a (car pair)
+                      `(menu-item "" forward-char
+                                  :filter ,(lambda (command)
+                                             (and enabled command))))
+          (should (eq (keymap-lookup map (car pair)) #'forward-char))
+          (keymap-popup-descriptions-test--popup
+           map (lambda (buf)
+                 (let ((wrapper (keymap-popup--active-get buf :wrapper-map))
+                       (rows (keymap-popup--active-get buf :descriptions)))
+                   (dolist (key pair)
+                     (goto-char (point-min))
+                     (call-interactively (keymap-lookup wrapper key))
+                     (should (= (point) (if enabled 2 1)))
+                     (should (eq (not (null (keymap-popup--keep-popup-p rows key)))
+                                 enabled))
+                     (should (eq (not (null (keymap-popup--inapt-key-p buf key)))
+                                 (not enabled)))))
+                 (with-current-buffer buf
+                   (should (string-match-p
+                            (if enabled "First action" "Second action")
+                            (buffer-string)))
+                   (should-not (string-match-p
+                                (if enabled "Second action" "First action")
+                                (buffer-string))))))
+          ;; The selected component's restriction is popup-only.
+          (goto-char (point-min))
+          (call-interactively (keymap-lookup map (cadr pair)))
+          (should (= (point) 2)))))))
 
-(ert-deftest keymap-popup-descriptions-test-live-predicates-hide-popup-keys ()
-  "An `:if' that turns false takes a submenu's or a switch's key away."
-  (dolist (where '(entry group))
-    (let* ((on t) (test (lambda () on)) (map (make-sparse-keymap))
-           (entry (list "Sub" :keymap (keymap-popup-descriptions-test--map "a" #'ignore "A"))))
-      (keymap-popup-attach
-       map (if (eq where 'group) (list :group (list "Group" :if test) "s" entry)
-             (list "s" (append entry (list :if test)))))
-      (keymap-popup-descriptions-test--with-popup map
-        (let ((wrapper (keymap-popup--active-get (keymap-popup--popup-buffer) :wrapper-map)))
-          (should (commandp (keymap-lookup wrapper "s")))
-          (setq on nil)
-          (should-not (keymap-lookup wrapper "s")))))))
+(ert-deftest keymap-popup-descriptions-test-filtered-child-masks-parent ()
+  "A filtered inherited binding masks its parent rather than falling back."
+  (dolist (pair '(("f" "f") ("M-f" "ESC f") ("ESC f" "M-f")))
+    (let* ((a (keymap-popup-descriptions-test--map
+               "Child" (car pair) 'forward-char "Hidden child" :if #'ignore))
+           (b (keymap-popup-descriptions-test--map
+               "Parent" (cadr pair) 'forward-char "Masked parent" :inapt-if #'always)))
+      (keymap-set a (car pair) '(menu-item "" forward-char :filter ignore))
+      (set-keymap-parent a b)
+      (should-not (keymap-lookup a (car pair)))
+      (keymap-popup-descriptions-test--popup
+       a (lambda (buf)
+           (let* ((rows (keymap-popup--active-get buf :descriptions))
+                  (entry (keymap-popup--find-entry-by-key rows (car pair))))
+             (should (equal (plist-get entry :description) "Hidden child")))
+           (with-current-buffer buf
+             (should-not (string-match-p "Masked parent" (buffer-string)))
+             (should-not (string-match-p "Hidden child" (buffer-string)))))))))
 
-(ert-deftest keymap-popup-descriptions-test-submenu-follows-native-winner ()
-  "A submenu key opens the menu of the component that wins now, and going
-back redraws the parent for a filter that changed meanwhile."
+(ert-deftest keymap-popup-descriptions-test-filtered-component-parent-paths ()
+  "Inherited metadata must reach the binding through an effective component."
+  (dolist (shared '(nil t))
+    (with-temp-buffer
+      (insert "ab")
+      (goto-char (point-min))
+      (let* ((parent (keymap-popup-descriptions-test--map
+                      "Parent" "M-f" 'forward-char "Parent action" :stay-open t))
+             (a (make-sparse-keymap))
+             (b (if shared (make-sparse-keymap)
+                  (keymap-popup-descriptions-test--map
+                   "Second" "ESC f" 'forward-char "Second action" :inapt-if #'always))))
+        (keymap-set a "M-f" '(menu-item "" forward-char :filter ignore))
+        (set-keymap-parent a parent)
+        (when shared (set-keymap-parent b parent))
+        (let ((map (make-composed-keymap (list a b))))
+          (should-not (keymap-lookup a "M-f"))
+          (should (eq (keymap-lookup map "M-f") #'forward-char))
+          (keymap-popup-descriptions-test--popup
+           map (lambda (buf)
+                 (call-interactively
+                  (keymap-lookup (keymap-popup--active-get buf :wrapper-map) "M-f"))
+                 (should (= (point) (if shared 2 1)))
+                 (with-current-buffer buf
+                   (should (string-match-p
+                            (if shared "Parent action" "Second action")
+                            (buffer-string)))
+                   (should-not (string-match-p
+                                (if shared "Second action" "Parent action")
+                                (buffer-string)))))))))))
+
+(ert-deftest keymap-popup-descriptions-test-presentation-is-not-dispatch ()
+  "A presentation predicate cannot select another component's metadata."
+  (with-temp-buffer
+    (insert "ab")
+    (goto-char (point-min))
+    (let* ((a (keymap-popup-descriptions-test--map
+               "First" "f" 'forward-char "Hidden winner" :if #'ignore))
+           (b (keymap-popup-descriptions-test--map
+               "Second" "f" 'forward-char "Visible loser" :inapt-if #'always))
+           (map (make-composed-keymap (list a b))))
+      (should (eq (keymap-lookup a "f") #'forward-char))
+      (keymap-popup-descriptions-test--popup
+       map (lambda (buf)
+             (let* ((rows (keymap-popup--active-get buf :descriptions))
+                    (entry (keymap-popup--find-entry-by-key rows "f")))
+               (should (equal (plist-get entry :description) "Hidden winner")))
+             (call-interactively
+              (keymap-lookup (keymap-popup--active-get buf :wrapper-map) "f"))
+             (should (= (point) 2))
+             (with-current-buffer buf
+               (should-not (string-match-p "Visible loser" (buffer-string)))
+               (should-not (string-match-p "Hidden winner" (buffer-string)))))))))
+
+(ert-deftest keymap-popup-descriptions-test-distinct-native-keys ()
+  "Keep genuinely distinct keys despite identical command identities."
+  (dolist (case '((27 "TAB" "<tab>") (27 "RET" "<return>")
+                  (27 "M-<left>" "ESC <left>") (24 "M-f" "ESC f")))
+    (pcase-let* ((`(,meta-prefix-char ,first ,second) case)
+                 (a (keymap-popup-descriptions-test--map
+                     "First" first 'forward-char "First"))
+                 (b (keymap-popup-descriptions-test--map
+                     "Second" second 'forward-char "Second"))
+                 (map (make-composed-keymap (list a b)))
+                 (entries (keymap-popup-descriptions-test--entries map)))
+      (should-not (eq (keymap-lookup a second) #'forward-char))
+      (should (equal (mapcar (lambda (entry) (plist-get entry :description)) entries)
+                     '("First" "Second"))))))
+
+(ert-deftest keymap-popup-descriptions-test-unannotated-child ()
+  "Inherited metadata is collected only once through an unannotated map."
+  (let* ((parent (keymap-popup-descriptions-test--map "Parent" "a" 'forward-char "Forward"))
+         (child (make-sparse-keymap)))
+    (set-keymap-parent child parent)
+    (should (= (length (keymap-popup--collect-descriptions child)) 1))))
+
+(ert-deftest keymap-popup-descriptions-test-unicode-exact-fit ()
+  "Display-width padding keeps every neighboring label at an exact fit."
+  (dolist (label '("界" "é" "ASCII"))
+    (let* ((text (propertize label 'face 'success 'help-echo "Original"))
+           (rows `(((:name ,label :entries ((:key "a" :description ,text)))
+                    (:name "Next" :entries ((:key "b" :description "OK"))))))
+           (natural (split-string (keymap-popup--render rows) "\n" t))
+           (width (apply #'max (mapcar #'string-width natural)))
+           (output (keymap-popup--render rows nil width))
+           (lines (split-string output "\n" t))
+           (position (string-match (regexp-quote label) (cadr lines))))
+      ;; Exactly as wide as the two columns: still side by side.
+      (should (equal (mapcar #'substring-no-properties lines) (mapcar #'substring-no-properties natural)))
+      (should (string-match-p "b  OK" (cadr lines)))
+      (should (= (string-width (substring (car lines) 0 (string-match "Next" (car lines))))
+                 (- (string-width (substring (cadr lines) 0 (string-match "b  OK" (cadr lines)))) 2)))
+      (should (seq-every-p (lambda (line) (<= (string-width line) width)) lines))
+      (should (equal (get-text-property position 'help-echo (cadr lines)) "Original"))
+      (should (eq (get-text-property position 'face (cadr lines)) 'success)))))
+
+(ert-deftest keymap-popup-descriptions-test-unicode-key-alignment ()
+  "Wide and combining keys align by display columns, not character count."
+  (let* ((group '(:entries ((:key "界" :description "Wide")
+                           (:key "é" :description "Combining")
+                           (:key "a" :description "ASCII"))))
+         (lines (keymap-popup--render-group-lines group)))
+    (should (equal
+             (cl-mapcar (lambda (line label)
+                          (string-width (substring line 0 (string-match label line))))
+                        lines '("Wide" "Combining" "ASCII"))
+             '(6 6 6)))))
+
+(ert-deftest keymap-popup-descriptions-test-deferred-annotation-keys ()
+  "Collect nil keys unchanged, then resolve every described command."
+  (let ((map (make-sparse-keymap)))
+    (keymap-set map "a" #'forward-char)
+    (keymap-set map "b" #'backward-char)
+    (keymap-popup-attach map '(forward-char "Forward" backward-char "Backward"))
+    (let* ((collected (keymap-popup--collect-descriptions map))
+           (entries (plist-get (caar collected) :entries)))
+      (should (= (length entries) 2))
+      (should (seq-every-p (lambda (entry) (null (plist-get entry :key))) entries))
+      (should (equal (mapcar (lambda (entry) (plist-get entry :key))
+                            (keymap-popup-descriptions-test--entries map))
+                     '("a" "b")))
+      (should (seq-every-p (lambda (entry) (null (plist-get entry :key))) entries)))))
+
+(ert-deftest keymap-popup-descriptions-test-hidden-filter-fallback ()
+  "Hidden inherited bindings retain stored keys for later rendering."
   (let* ((enabled nil)
-         (first-target (keymap-popup-descriptions-test--map "a" #'ignore "First target"))
-         (second-target (keymap-popup-descriptions-test--map "b" #'ignore "Second target"))
-         (a (make-sparse-keymap)) (b (make-sparse-keymap)))
-    (keymap-popup-descriptions-test--filter a "f" first-target (lambda () enabled))
-    (keymap-set b "f" second-target)
-    (keymap-popup-attach a (list "f" (list "First" :keymap first-target)))
-    (keymap-popup-attach b (list "f" (list "Second" :keymap second-target)))
-    (keymap-popup-descriptions-test--with-popup (make-composed-keymap (list a b))
-      (dotimes (_ 3)
-        (should (equal (keymap-popup-descriptions-test--shown)
-                       (list (if enabled "f  First ›" "f  Second ›"))))
-        (execute-kbd-macro "f")
-        (should (eq (keymap-popup--active-get (keymap-popup--popup-buffer) :keymap)
-                    (if enabled first-target second-target)))
-        (setq enabled (not enabled))
-        (execute-kbd-macro "q")))))
+         (predicate (lambda () enabled))
+         (parent (keymap-popup-descriptions-test--map
+                  "Parent" "p" 'forward-char "Parent action" :if predicate))
+         (child (keymap-popup-descriptions-test--map "Child" "c" 'backward-char "Child action")))
+    (keymap-set parent "p" `(menu-item "" forward-char
+                                      :filter ,(lambda (command)
+                                                 (and enabled command))))
+    (set-keymap-parent child parent)
+    (let* ((rows (keymap-popup--resolve-descriptions
+                  (keymap-popup--collect-descriptions child) child))
+           (entry (keymap-popup--find-entry-by-key rows "p")))
+      (should entry)
+      (should-not (keymap-lookup child "p"))
+      (should-not (string-match-p "Parent action" (keymap-popup--render rows)))
+      (setq enabled t)
+      (should (eq (keymap-lookup child "p") 'forward-char))
+      (should (string-match-p "Parent action" (keymap-popup--render rows))))))
 
-(ert-deftest keymap-popup-descriptions-test-submenu-over-any-binding ()
-  "An attached submenu opens from the popup on an unbound or bound key,
-and the map keeps its binding."
+(ert-deftest keymap-popup-descriptions-test-effective-child-shadowing ()
+  "Resolved live collisions keep the child group and drop the parent group."
+  (let* ((parent (keymap-popup-descriptions-test--map "Parent" "a" 'forward-char "Parent action"))
+         (child (keymap-popup-descriptions-test--map "Child" "a" 'backward-char "Child action")))
+    (set-keymap-parent child parent)
+    (let ((rows (keymap-popup--resolve-descriptions
+                 (keymap-popup--collect-descriptions child) child)))
+      (should (equal (mapcar (lambda (row) (plist-get (car row) :name)) rows)
+                     '("Child")))
+      (should (equal (plist-get (car (plist-get (caar rows) :entries)) :description)
+                     "Child action")))))
+
+(ert-deftest keymap-popup-descriptions-test-alias-rows ()
+  "Deduplication compares events even when declared spellings differ."
+  (let ((rows '(((:entries ((:key "TAB" :description "First")
+                            (:key "C-i" :description "Second")
+                            (:key nil :description "Annotation one")
+                            (:key nil :description "Annotation two")))))))
+    (should (equal
+             (mapcar (lambda (entry) (plist-get entry :description))
+                     (plist-get (caar (keymap-popup--dedupe-descriptions rows)) :entries))
+             '("First" "Annotation one" "Annotation two")))))
+
+(ert-deftest keymap-popup-descriptions-test-alias-popup-policy ()
+  "Native key spelling finds stay-open policy for an alias declaration."
+  (let* ((map (keymap-popup-descriptions-test--map
+               "Actions" "C-i" 'forward-char "Forward" :stay-open t))
+         (rows (keymap-popup--resolve-descriptions
+                (keymap-popup--collect-descriptions map) map)))
+    (should (keymap-popup--keep-popup-p rows "TAB"))
+    (should (equal (plist-get (keymap-popup--find-entry-by-key rows "TAB") :key)
+                   "C-i"))))
+
+(ert-deftest keymap-popup-descriptions-test-unicode-wrap-and-truncate ()
+  "Narrow widths wrap groups, and genuinely overwide labels truncate."
+  (let* ((truncate-string-ellipsis "…")
+         (rows '(((:name "界" :entries ((:key "a" :description "界界界")))
+                  (:name "Next" :entries ((:key "b" :description "OK"))))))
+         (wrapped (keymap-popup--render rows nil 12))
+         (truncated (keymap-popup--render rows nil 8)))
+    (should (string-match-p "界界界\n\nNext\n" wrapped))
+    (should (string-match-p "b  OK" wrapped))
+    (should (string-match-p "…" truncated))
+    (should (string-match-p "b  OK" truncated))
+    (should (seq-every-p (lambda (line) (<= (string-width line) 8))
+                        (split-string truncated "\n" t)))))
+
+(ert-deftest keymap-popup-descriptions-test-truncated-cell-keeps-next-column ()
+  "A description cut to its room, with a GUI session's three dots
+\(VM2-ELLIPSIS), leaves the next column where every other row has it:
+no `…', which some fonts draw wider than the one column it counts."
+  (let* ((truncate-string-ellipsis "...")
+         (long (keymap-popup--resolve-description
+                "Go on under another instance, a label far past the forty columns a description has"))
+         (rows `(((:name "Session" :entries ((:key "H" :description ,long) (:key "n" :description "New session")))
+                  (:name "Workers" :entries ((:key "1" :description "lane gen-gc")
+                                             (:key "2" :description "lane text-core"))))))
+         (lines (split-string (keymap-popup--render rows) "\n" t))
+         ;; Where the Workers group's entries start: on the truncated
+         ;; entry's row and on the one under it.
+         (column (lambda (line)
+                   (when-let* ((at (string-match "[12]  lane" line)))
+                     (string-width (substring line 0 at))))))
+    (should (string-suffix-p "..." long))
+    (should-not (string-search "…" long))
+    ;; Cut at a word, within the description's room.
+    (should (<= (string-width long) keymap-popup--max-description-width))
+    (should (string-match-p "[[:alpha:]]\\.\\.\\.\\'" long))
+    (should (string-prefix-p (string-remove-suffix "..." long)
+                             "Go on under another instance, a label far past the forty columns a description has"))
+    (let ((columns (delq nil (mapcar column lines))))
+      (should (= (length columns) 2))
+      (should (apply #'= columns)))))
+
+(defun keymap-popup-descriptions-test--child-local-rebinding (annotated)
+  "Check inherited labels and policy after child-local ANNOTATED rebinding."
+  (with-temp-buffer
+    (insert "ab")
+    (goto-char (point-min))
+    (let ((parent (make-sparse-keymap))
+          (child (make-sparse-keymap)))
+      (keymap-set parent "x" #'forward-char)
+      (keymap-popup-attach
+       parent (if annotated
+                  '(forward-char ("Inherited forward" :inapt-if always))
+                '("x" ("Inherited forward" forward-char :inapt-if always))))
+      (set-keymap-parent child parent)
+      (keymap-set child "x" #'backward-char)
+      (keymap-set child "y" #'forward-char)
+      (keymap-set child "z" #'ignore)
+      (keymap-popup-attach child '("z" ("Child action" ignore)))
+      (should (eq (keymap-lookup parent "x") #'forward-char))
+      (should-not (keymap-lookup parent "y"))
+      (should (eq (keymap-lookup child "x") #'backward-char))
+      (should (eq (keymap-lookup child "y") #'forward-char))
+      (keymap-popup-descriptions-test--popup
+       child (lambda (buf)
+               (call-interactively
+                (keymap-lookup (keymap-popup--active-get buf :wrapper-map) "y"))
+               (should (= (point) 1))
+               (should (keymap-popup--inapt-key-p buf "y"))
+               (with-current-buffer buf
+                 (should (string-match-p "y  Inherited forward" (buffer-string))))))
+      (call-interactively (keymap-lookup child "y"))
+      (should (= (point) 2)))))
+
+(ert-deftest keymap-popup-descriptions-test-child-local-keyed-rebinding ()
+  "Inherited keyed metadata follows a command moved only in the child."
+  (keymap-popup-descriptions-test--child-local-rebinding nil))
+
+(ert-deftest keymap-popup-descriptions-test-child-local-annotated-rebinding ()
+  "Inherited command annotations follow a command moved only in the child."
+  (keymap-popup-descriptions-test--child-local-rebinding t))
+
+(ert-deftest keymap-popup-descriptions-test-runtime-submenu-native-winner ()
+  "Runtime submenu metadata follows native fallback and parent restoration."
+  (let* ((enabled nil)
+         (first-target (keymap-popup-descriptions-test--map
+                        "First" "a" 'ignore "First target body"))
+         (second-target (keymap-popup-descriptions-test--map
+                         "Second" "b" 'ignore "Second target body"))
+         (a (make-sparse-keymap))
+         (b (make-sparse-keymap)))
+    (keymap-set a "f" `(menu-item "" ,first-target
+                                 :filter ,(lambda (target) (and enabled target))))
+    (keymap-set b "f" second-target)
+    (keymap-popup-attach a (list "f" (list "First submenu" :keymap first-target)))
+    (keymap-popup-attach b (list "f" (list "Second submenu" :keymap second-target)))
+    (let ((map (make-composed-keymap (list a b))))
+      (should-not (keymap-lookup a "f"))
+      (should (eq (keymap-lookup map "f") second-target))
+      (keymap-popup-descriptions-test--popup
+       map (lambda (buf)
+             (let ((open (keymap-lookup (keymap-popup--active-get buf :wrapper-map) "f")))
+               (dolist (value '(nil t nil))
+                 (setq enabled value)
+                 (keymap-popup--refresh buf)
+                 (let ((target (if enabled first-target second-target))
+                       (entry (keymap-popup--find-entry-by-key
+                               (keymap-popup--active-get buf :descriptions) "f")))
+                   (should-not (plist-get entry :command))
+                   (should (eq (plist-get entry :target) target))
+                   (with-current-buffer buf
+                     (should (string-match-p
+                              (if enabled "First submenu" "Second submenu")
+                              (buffer-string)))
+                     (should-not (string-match-p
+                                  (if enabled "Second submenu" "First submenu")
+                                  (buffer-string))))
+                   ;; Retain the original handler, not merely a fresh lookup.
+                   (call-interactively open)
+                   (should (eq (keymap-popup--active-get buf :keymap) target)))
+                 ;; A filter changes while the parent is stacked.  Its real
+                 ;; transient exit callback must restore a fresh projection.
+                 (setq enabled (not enabled))
+                 (cl-letf (((symbol-function 'this-command-keys-vector)
+                            (lambda () [?q])))
+                   (funcall (keymap-popup--active-get buf :exit-function)))
+                 (should (eq (keymap-popup--active-get buf :keymap) map))
+                 (with-current-buffer buf
+                   (should (string-match-p
+                            (if enabled "First submenu" "Second submenu")
+                            (buffer-string)))))))))))
+
+(ert-deftest keymap-popup-descriptions-test-runtime-submenu-popup-only ()
+  "An attached submenu can still override a command or an unbound key."
   (dolist (binding '(nil ignore))
     (let ((map (make-sparse-keymap))
-          (target (keymap-popup-descriptions-test--map "a" #'ignore "Target")))
+          (target (keymap-popup-descriptions-test--map
+                   "Target" "a" 'ignore "Target body")))
       (when binding (keymap-set map "s" binding))
       (keymap-popup-attach map (list "s" (list "Submenu" :keymap target)))
-      (keymap-popup-descriptions-test--with-popup map
-        (execute-kbd-macro "s")
-        (should (equal (keymap-popup-descriptions-test--shown) '("a  Target"))))
+      (keymap-popup-descriptions-test--popup
+       map (lambda (buf)
+             (call-interactively
+              (keymap-lookup (keymap-popup--active-get buf :wrapper-map) "s"))
+             (should (eq (keymap-popup--active-get buf :keymap) target))))
       (should (eq (keymap-lookup map "s") binding)))))
 
-;;; Layout
+(ert-deftest keymap-popup-descriptions-test-runtime-switch-rejected ()
+  "Runtime attachments cannot create switch commands."
+  (should-error
+   (keymap-popup-attach (make-sparse-keymap) '("s" ("Switch" :switch some-switch)))))
 
-(defun keymap-popup-descriptions-test--render (width &rest bindings)
-  "Return the lines of BINDINGS laid out in WIDTH columns, nil for no limit."
-  (split-string (substring-no-properties
-                 (keymap-popup--render (keymap-popup--parse-bindings bindings 'runtime) nil width))
-                "\n"))
+(ert-deftest keymap-popup-descriptions-test-live-composed-policy ()
+  "A persistent toggle reselects the live component's label and restriction."
+  (dolist (initial '(nil t))
+    (with-temp-buffer
+      (insert "abc")
+      (goto-char (point-min))
+      (let* ((enabled initial)
+             (toggle (lambda () (interactive) (setq enabled (not enabled))))
+             (first (keymap-popup-descriptions-test--map
+                     "First" "x" 'forward-char "Restricted first"
+                     :if (lambda () enabled) :inapt-if #'always))
+             (second (keymap-popup-descriptions-test--map
+                      "Second" "x" 'forward-char "Available second"))
+             (control (keymap-popup-descriptions-test--map
+                       "Control" "t" toggle "Toggle" :stay-open t))
+             (map (make-composed-keymap (list first second control)))
+             (keymap-popup-persistent t))
+        (keymap-set first "x" `(menu-item "" forward-char
+                                         :filter ,(lambda (cmd) (and enabled cmd))))
+        (save-window-excursion
+          (switch-to-buffer (current-buffer))
+          (keymap-popup-descriptions-test--popup
+           map (lambda (buf)
+                 (dotimes (_ 2)
+                   ;; Native pre/post-command hooks and the suffix's normal
+                   ;; refresh must preserve the popup and reselect metadata.
+                   (execute-kbd-macro (kbd "t"))
+                   (with-current-buffer buf
+                     (should (string-match-p
+                              (if enabled "Restricted first" "Available second")
+                              (buffer-string)))
+                     (should-not (string-match-p
+                                  (if enabled "Available second" "Restricted first")
+                                  (buffer-string))))
+                   (goto-char (point-min))
+                   (execute-kbd-macro (kbd "x"))
+                   (should (= (point) (if enabled 1 2)))
+                   (should (buffer-live-p buf))
+                   (should (eq (keymap-lookup map "x") #'forward-char))))))))))
 
-(ert-deftest keymap-popup-descriptions-test-columns ()
-  "Groups stand side by side, each column at one place whatever the width
-of its letters and keys, and flow under each other where the room ends.  A label
-past the room is cut."
-  (let ((truncate-string-ellipsis "…")
-        (rows (list :group "界" "a" '("界界界" ignore) "<left>" '("Left" ignore)
-                    :group "Next" "b" '("OK" ignore)
-                    :row :group "Long" "é" '("Wide\u0301" ignore) :group "D" "d" '("D" ignore)
-                    "界" '("W" ignore))))
-    (pcase-dolist (`(,width . ,lines)
-                   '((nil "界            Next" "  a  界界界     b  OK" "  ←  Left" ""
-                          "Long          D" "  é  Wide\u0301        d  D"
-                          "                界  W" "")
-                     (21 "界            Next" "  a  界界界     b  OK" "  ←  Left" ""
-                         "Long          D" "  é  Wide\u0301        d  D"
-                         "                界  W" "")
-                     (20 "界" "  a  界界界" "  ←  Left" "" "Next" "  b  OK" ""
-                         "Long" "  é  Wide\u0301" "" "D" "   d  D" "  界  W" "")
-                     (8 "界" "  a  界…" "  ←  Le…" "" "Next" "  b  OK" ""
-                        "Long" "  é  Wi…" "" "D" "   d  D" "  界  W" "")))
-      (ert-info ((format "width %s" width))
-        (should (equal (apply #'keymap-popup-descriptions-test--render width rows) lines))))))
+(ert-deftest keymap-popup-descriptions-test-live-policy-before-refresh ()
+  "Native wrapper lookup follows the winner even before a display refresh."
+  (with-temp-buffer
+    (insert "ab")
+    (let* ((enabled nil)
+           (first (keymap-popup-descriptions-test--map
+                   "First" "x" 'forward-char "Restricted first"
+                   :if (lambda () enabled) :inapt-if #'always))
+           (second (keymap-popup-descriptions-test--map
+                    "Second" "x" 'forward-char "Available second"))
+           (map (make-composed-keymap (list first second))))
+      (keymap-set first "x" `(menu-item "" forward-char
+                                       :filter ,(lambda (cmd) (and enabled cmd))))
+      (keymap-popup-descriptions-test--popup
+       map (lambda (buf)
+             (let* ((wrapper (keymap-popup--active-get buf :wrapper-map))
+                    (action (nth 2 (keymap-popup--raw-local-binding wrapper "x"))))
+               (dolist (value '(t nil))
+                 (setq enabled value)
+                 (goto-char (point-min))
+                 (should (commandp (keymap-lookup wrapper "x")))
+                 (call-interactively action)
+                 (should (= (point) (if enabled 1 2))))))))))
 
-(ert-deftest keymap-popup-descriptions-test-labels ()
-  "A label's text: functions called, other values printed, white space
-collapsed, an overlong one cut at a word with the session's own dots, and
-nothing for nil.  Its text properties stay."
-  (let ((truncate-string-ellipsis "...")
-        (long "Go on under another instance, a label far past the forty columns a description has"))
-    (pcase-dolist (`(,label ,shown)
-                   `(("Plain" "Plain") (,(lambda () 42) "42") (,(lambda () 'ready) "ready")
-                     (,(lambda () nil) nil) ("two\n  lines" "two lines")
-                     (,long "Go on under another instance, a label far...")))
-      (should (equal (keymap-popup-descriptions-test--render nil "a" (list label #'ignore))
-                     (if shown (list (concat "  a  " shown) "") '("" ""))))))
-  (let* ((text (keymap-popup--render
-                (keymap-popup--parse-bindings
-                 (list "a" (list (propertize "Label" 'face 'success 'help-echo "Help") #'ignore))
-                 'runtime)))
-         (at (string-search "Label" text)))
-    (should (eq (get-text-property at 'face text) 'success))
-    (should (equal (get-text-property at 'help-echo text) "Help"))))
+(ert-deftest keymap-popup-descriptions-test-distinct-command-live-filter ()
+  "A native filter toggle guards a previously shadowed, different command."
+  (with-temp-buffer
+    (insert "abcd")
+    (let* ((enabled nil)
+           (first (keymap-popup-descriptions-test--map
+                   "First" "x" 'forward-char "Restricted first"
+                   :inapt-if #'always))
+           (second (keymap-popup-descriptions-test--map
+                    "Second" "x" 'backward-char "Available second"))
+           (toggle (lambda () (interactive) (setq enabled (not enabled))))
+           (control (keymap-popup-descriptions-test--map
+                     "Control" "t" toggle "Toggle" :stay-open t))
+           (map (make-composed-keymap (list first second control)))
+           (keymap-popup-persistent t))
+      (keymap-set first "x" `(menu-item "" forward-char
+                                       :filter ,(lambda (cmd) (and enabled cmd))))
+      (save-window-excursion
+        (switch-to-buffer (current-buffer))
+        (keymap-popup-descriptions-test--popup
+         map (lambda (buf)
+               (dolist (value '(nil t nil))
+                 (unless (eq enabled value)
+                   (execute-kbd-macro (kbd "t")))
+                 (should (eq enabled value))
+                 (with-current-buffer buf
+                   (should (string-match-p
+                            (if enabled "Restricted first" "Available second")
+                            (buffer-string)))
+                   (should-not (string-match-p
+                                (if enabled "Available second" "Restricted first")
+                                (buffer-string))))
+                 (goto-char 2)
+                 (execute-kbd-macro (kbd "x"))
+                 (should (= (point) (if enabled 2 1)))
+                 (should (buffer-live-p buf))
+                 (should (eq (keymap-lookup map "x")
+                             (if enabled #'forward-char #'backward-char)))))))
+      ;; The source keymap never acquires popup-only restrictions.
+      (setq enabled t)
+      (goto-char 2)
+      (call-interactively (keymap-lookup map "x"))
+      (should (= (point) 3)))))
 
-(ert-deftest keymap-popup-descriptions-test-faces ()
-  "The faces that say what a row is, plain and under a typed prefix, and
-the parts of a row that take the mouse."
-  (let ((rows (keymap-popup--parse-bindings
-               (list "a" '("Apt" ignore :inapt-if ignore) "i" '("Inapt" ignore :inapt-if always)
-                     "s" (list "Sub" :keymap (make-sparse-keymap))
-                     "p" '("Prefixed" ignore :c-u "force")
-                     :group '("Off" :inapt-if always) "g" '("Grouped" ignore))
-               'runtime)))
-    (pcase-dolist (`(,label ,plain ,prefixed ,mouse)
-                   '(("Apt" nil shadow t) ("Inapt" keymap-popup-inapt keymap-popup-inapt nil)
-                     ("Sub" keymap-popup-submenu shadow t) ("Prefixed" nil nil t)
-                     ("(force)" shadow warning t)
-                     ("Off" keymap-popup-inapt keymap-popup-inapt nil)
-                     ("Grouped" keymap-popup-inapt keymap-popup-inapt nil)))
-      (ert-info (label)
-        (pcase-dolist (`(,prefix ,face) `((nil ,plain) (t ,prefixed)))
-          (let* ((text (keymap-popup--render rows prefix))
-                 (at (string-match (regexp-quote label) text)))
-            (should (eq (get-text-property at 'face text) face))
-            (should (eq (and (get-text-property at 'keymap-popup--entry text) t) mouse))
-            (should (eq (and (get-text-property at 'mouse-face text) t) mouse))))))
-    (let ((text (keymap-popup--render rows)))
-      (should-not (get-text-property (1- (string-match "a  Apt" text))
-                                     'keymap-popup--entry text)))))
+(ert-deftest keymap-popup-descriptions-test-potential-stored-and-resolved-keys ()
+  "Keep stored and resolved handlers, but select only current native policy."
+  (dolist (alias '(nil t))
+    (with-temp-buffer
+      (insert "abcd")
+      (let* ((enabled nil)
+             (first (keymap-popup-descriptions-test--map
+                     "First" "x" 'forward-char "Restricted first"
+                     :inapt-if #'always))
+             (second (keymap-popup-descriptions-test--map
+                      "Second" "x" 'backward-char "Available second"))
+             (map (make-composed-keymap (list first second))))
+        (keymap-set first "x" `(menu-item "" forward-char
+                                         :filter ,(lambda (cmd) (and enabled cmd))))
+        (when alias (keymap-set first "y" #'forward-char))
+        (keymap-set second "z" #'backward-char)
+        (keymap-popup-descriptions-test--popup
+         map (lambda (buf)
+               (let* ((wrapper (keymap-popup--active-get buf :wrapper-map))
+                      (stored (nth 2 (keymap-popup--raw-local-binding wrapper "x")))
+                      (resolved (and alias
+                                     (nth 2 (keymap-popup--raw-local-binding
+                                             wrapper "y")))))
+                 (should (commandp stored))
+                 (should (eq (keymap-lookup wrapper "z") #'backward-char))
+                 ;; Capture the raw handler, not the resolved native command.
+                 ;; Both this handler and fresh lookups reselect live policy.
+                 (dolist (value '(nil t nil))
+                   (setq enabled value)
+                   (dolist (action (list stored (keymap-lookup wrapper "x")))
+                     (goto-char 2)
+                     (call-interactively action)
+                     (should (= (point) (if enabled 2 1))))
+                   (when alias
+                     (dolist (action (list resolved (keymap-lookup wrapper "y")))
+                       (goto-char 2)
+                       (call-interactively action)
+                       ;; Once x wins, y has no selected metadata and is native.
+                       (should (= (point) (if enabled 3 2)))))))))
+        (when alias
+          (goto-char 2)
+          (call-interactively (keymap-lookup map "y"))
+          (should (= (point) 3)))))))
 
-(ert-deftest keymap-popup-descriptions-test-window-and-pages ()
-  "Opening lays the rows out in the window's width without running a label
-twice; a menu taller than its room shows every row on some page, and the
-paging keys turn them."
-  (let ((map (make-sparse-keymap)) (calls 0) (keys '("a" "b" "c" "d" "e" "f")))
-    (dolist (key keys) (keymap-set map key #'ignore))
-    (keymap-popup-attach
-     map (mapcan (lambda (key)
-                   (list :group (concat "Group " key)
-                         key (list (lambda () (cl-incf calls) (concat "Row " key)) #'ignore)))
-                 keys))
-    (keymap-popup-descriptions-test--with-popup map
-      (keymap-popup-dismiss)
-      (setq calls 0)
-      (let* ((popup (selected-window)) (room nil)
-             (_ (split-window popup 25 'right))
-             (keymap-popup-backend
-              (lambda () (list :show (lambda (buf) (set-window-buffer popup buf))
-                               :fit #'ignore :hide #'ignore)))
-             (seen (lambda ()
-                     (with-current-buffer (keymap-popup--popup-buffer)
-                       (let ((text (buffer-string)) (from 0) (found nil))
-                         (dolist (line (split-string text "\n"))
-                           (should (<= (string-width line)
-                                       (max 1 (1- (window-body-width popup))))))
-                         (while (string-match "Row \\([a-f]\\)" text from)
-                           (push (match-string 1 text) found)
-                           (setq from (match-end 0)))
-                         (sort found #'string<))))))
-        (keymap-popup map)
-        (should (= calls 6))
-        (should (equal (funcall seen) '("a" "b" "c" "d" "e" "f")))
-        (keymap-popup-dismiss)
-        (cl-letf (((symbol-function 'keymap-popup--room) (lambda (&rest _) (or room '(20 . 8)))))
-          (keymap-popup map)
-          (let ((first (funcall seen)) (rest nil))
-            (should (< 0 (length first) 6))
-            (dotimes (_ 5)
-              (execute-kbd-macro (kbd "C-v"))
-              (setq rest (seq-union rest (funcall seen))))
-            (should (equal (sort (seq-union first rest) #'string<) '("a" "b" "c" "d" "e" "f")))
-            (should-not (seq-intersection first (funcall seen)))
-            (dotimes (_ 5) (execute-kbd-macro (kbd "M-v")))
-            (should (equal (funcall seen) first))))))))
+(ert-deftest keymap-popup-descriptions-test-live-alias-roundtrip ()
+  "Native filter toggles move rendered restrictions to an existing alias."
+  (dolist (initial '(t nil))
+    (with-temp-buffer
+      (insert "abcdef")
+      (let* ((enabled initial)
+             (first (keymap-popup-descriptions-test--map
+                     "First" "x" 'forward-char "Restricted first"
+                     :inapt-if #'always))
+             (second (keymap-popup-descriptions-test--map
+                      "Second" "x" 'backward-char "Available second"))
+             (control (keymap-popup-descriptions-test--map
+                       "Control" "t"
+                       (lambda () (interactive) (setq enabled (not enabled)))
+                       "Toggle" :stay-open t))
+             (map (make-composed-keymap (list first second control)))
+             (keymap-popup-persistent t))
+        (keymap-set first "y" #'forward-char)
+        (keymap-set first "x" `(menu-item "" forward-char
+                                         :filter ,(lambda (cmd) (and enabled cmd))))
+        (save-window-excursion
+          (switch-to-buffer (current-buffer))
+          (keymap-popup-descriptions-test--popup
+           map (lambda (buf)
+                 (dolist (state (list initial (not initial) initial))
+                   (unless (eq enabled state)
+                     (execute-kbd-macro (kbd "t")))
+                   (should (eq enabled state))
+                   (should (keymap-popup--inapt-key-p buf (if enabled "x" "y")))
+                   (with-current-buffer buf
+                     (should (string-match-p
+                              (if enabled "x  Restricted first" "y  Restricted first")
+                              (buffer-string))))
+                   (goto-char 3)
+                   (execute-kbd-macro (kbd "x"))
+                   (should (= (point) (if enabled 3 2)))
+                   (goto-char 3)
+                   (execute-kbd-macro (kbd "y"))
+                   (should (= (point) (if enabled 4 3)))
+                   (should (buffer-live-p buf))))))
+        ;; Popup refusal must never modify direct native dispatch.
+        (dolist (state '(nil t))
+          (setq enabled state)
+          (goto-char 3)
+          (call-interactively (keymap-lookup map "x"))
+          (should (= (point) (if enabled 4 2)))
+          (goto-char 3)
+          (call-interactively (keymap-lookup map "y"))
+          (should (= (point) 4)))))))
 
-(ert-deftest keymap-popup-descriptions-test-exit-hint ()
-  "The way out is said once, as plain text: in the footer, or at the right
-end of the title's row where both fit; Back in a submenu."
-  (pcase-dolist (`(,title ,width ,nested . ,lines)
-                 '((nil nil nil "  a  Act" "" "  q  Dismiss")
-                   (nil nil t "  a  Act" "" "  q  Back")
-                   (nil 8 nil "  a  Act" "" "q")
-                   ("Menu" 40 nil "Menu   q  Dismiss" "" "  a  Act")
-                   ("Menu" 14 nil "Menu" "" "  a  Act" "" "  q  Dismiss")))
-    (ert-info ((format "%s %s %s" title width nested))
-      (let ((map (keymap-popup-descriptions-test--map "a" #'ignore "Act")))
-        (keymap-popup-attach map '("a" ("Act" ignore)) :description title)
-        (keymap-popup-descriptions-test--with-popup map
-          (keymap-popup-dismiss)
-          (let ((keymap-popup-backend
-                 (lambda () (list :show #'ignore :fit #'ignore :hide #'ignore :title t))))
-            (cl-letf (((symbol-function 'keymap-popup--room) (lambda (&rest _) (cons width nil))))
-              (keymap-popup map)
-              (let ((buf (keymap-popup--popup-buffer)))
-                (when nested (keymap-popup--push-submenu buf (copy-keymap map)))
-                (with-current-buffer buf
-                  (should (equal (split-string (string-trim-right (buffer-substring-no-properties
-                                                                   (point-min) (point-max)))
-                                               "\n")
-                                 lines))
-                  (goto-char (point-min))
-                  (search-forward "q" nil t)
-                  (dolist (property '(keymap-popup--entry mouse-face help-echo keymap))
-                    (should-not (get-text-property (1- (point)) property)))
-                  (when (and title (= width 40))
-                    (should (equal (get-text-property 7 'display)
-                                   '(space :align-to (- right 11))))))))))))))
+(ert-deftest keymap-popup-descriptions-test-all-potential-alias-handlers ()
+  "All known aliases retain handlers; only the current winner is guarded."
+  (dolist (initial '(t nil))
+    (with-temp-buffer
+      (insert "abcdef")
+      (let* ((enabled initial)
+             (first (keymap-popup-descriptions-test--map
+                     "First" "x" 'forward-char "Restricted first"
+                     :inapt-if #'always))
+             (second (keymap-popup-descriptions-test--map
+                      "Second" "x" 'backward-char "Available second"))
+             (map (make-composed-keymap (list first second))))
+        (keymap-set first "x" `(menu-item "" forward-char
+                                         :filter ,(lambda (cmd) (and enabled cmd))))
+        (keymap-set first "y" #'forward-char)
+        (keymap-set first "z" #'forward-char)
+        (keymap-set second "u" #'backward-char)
+        (keymap-popup-descriptions-test--popup
+         map (lambda (buf)
+               (let* ((wrapper (keymap-popup--active-get buf :wrapper-map))
+                      ;; Capture installed payloads, not filtered native results.
+                      (handlers
+                       (mapcar (lambda (key)
+                                 (cons key (nth 2 (cdr (assq (aref key 0)
+                                                            (cdr wrapper))))))
+                               '("x" "y" "z"))))
+                 (dolist (pair handlers)
+                   (should (commandp (cdr pair))))
+                 (dolist (state (list initial (not initial) initial))
+                   (setq enabled state)
+                   (let* ((entries (keymap-popup-descriptions-test--entries map))
+                          (restricted (seq-find
+                                       (lambda (entry)
+                                         (eq (plist-get entry :command) #'forward-char))
+                                       entries))
+                          (winner (plist-get restricted :key)))
+                     (should (member winner (if enabled '("x") '("y" "z"))))
+                     ;; No display refresh precedes these fresh/captured calls.
+                     (pcase-dolist (`(,key . ,handler) handlers)
+                       (let ((fresh (keymap-lookup wrapper key)))
+                         (when (and (not (equal key winner)) (not (equal key "x")))
+                           (should (eq fresh (keymap-lookup map key))))
+                         (dolist (action (list handler fresh))
+                           (goto-char 3)
+                           (call-interactively action)
+                           (should (= (point) (cond ((equal key winner) 3)
+                                                    ((equal key "x") 2)
+                                                    (t 4)))))))
+                     (should (eq (keymap-lookup wrapper "u") #'backward-char)))))))))))
 
 (provide 'keymap-popup-descriptions-tests)
 ;;; keymap-popup-descriptions-tests.el ends here

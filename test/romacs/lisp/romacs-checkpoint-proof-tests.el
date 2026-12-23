@@ -512,11 +512,13 @@ restart's image when IN and else not.")
     (pcase-let ((`(,_ ,_ ,view) (rcp--session)) (said nil))
       (with-current-buffer view
         (setq-local warm-restart-unsaved-data-function (lambda () (setq rct-typed (concat rct-typed "x")))))
-      ;; An idle round waits for the next one and says nothing.
+      ;; An idle round leaves it for a restart and says nothing: the text
+      ;; typed elsewhere is on the disk once the background write is.
       (cl-letf (((symbol-function 'message) (lambda (format &rest _) (push format said))))
         (romacs-checkpoint--step t))
       (should-not said)
-      (should-not (rct--directory-files))
+      (while (not (romacs-checkpoint--collect)) (sleep-for 0.005))
+      (should (equal '(1 0) (list (rcp--left "TYPEDTEXT") (rcp--left "DRAFTTEXT"))))
       ;; A restart says which it was.
       (should (string-search "rcp-view" (error-message-string (should-error (warm-restart-write))))))))
 

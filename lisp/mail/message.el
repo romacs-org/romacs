@@ -6916,6 +6916,16 @@ are not included."
   ;; rmail-start-mail expects message-mail to return t (Bug#9392)
   t)
 
+(defun message--free-draft-name ()
+  "A draft's file name for now, one no draft on disk or in a buffer has.
+Two messages can start in the same second."
+  (let* ((base (expand-file-name (format-time-string "*message*-%Y%m%d-%H%M%S")
+                                 message-auto-save-directory))
+         (name base) (n 1))
+    (while (or (get-file-buffer name) (file-exists-p name))
+      (setq name (format "%s-%d" base (setq n (1+ n)))))
+    name))
+
 (defun message-set-auto-save-file-name ()
   "Associate the message buffer with a file in the drafts directory."
   (when message-auto-save-directory
@@ -6924,9 +6934,7 @@ are not included."
       (make-directory message-auto-save-directory t))
     ;; Save the draft in a regular file in `message-auto-save-directory',
     ;; with a time-based suffix so that several drafts can coexist.
-    (setq buffer-file-name (expand-file-name
-			    (format-time-string "*message*-%Y%m%d-%H%M%S")
-			    message-auto-save-directory))
+    (setq buffer-file-name (message--free-draft-name))
     (setq buffer-auto-save-file-name (make-auto-save-file-name))
     (clear-visited-file-modtime)
     (setq buffer-file-coding-system message-draft-coding-system)))

@@ -21,6 +21,7 @@
 (declare-function romacs--session-image-write "session_image.rs" (file form buffers))
 
 (defvar uniquify-managed)
+(declare-function uniquify-buffer-base-name "uniquify" ())
 (defvar warm-restart--deferred)
 
 (defcustom warm-restart-buffer-properties '(hard)
@@ -222,6 +223,12 @@ whose value is data, and MODES the enabled modes with a
                             collect (cons var value)))
           :minor-modes (cl-remove-if-not (lambda (mode) (assq mode desktop-minor-mode-handlers)) local-minor-modes))))
 
+(defun warm-restart--named-by-file-p ()
+  "Whether uniquify names the current buffer after its file, and not after
+a name the buffer was given since, as a sent message's is."
+  (and buffer-file-name (bound-and-true-p uniquify-managed)
+       (equal (uniquify-buffer-base-name) (file-name-nondirectory buffer-file-name))))
+
 (defun warm-restart--common ()
   "Record live buffer state, keeping modes still waiting for first display:
 until they run, the current mode and its package's data are temporary.
@@ -234,7 +241,7 @@ recorded: the new session's init and mode hooks decide it."
           :directory default-directory :coding buffer-file-coding-system
           :point (point) :mark (mark t) :mark-active (and mark-active t)
           :mark-ring (mapcar #'marker-position (cl-remove-if-not #'marker-position mark-ring))
-          :read-only buffer-read-only :uniquify (and (bound-and-true-p uniquify-managed) t)
+          :read-only buffer-read-only :uniquify (warm-restart--named-by-file-p)
           :narrowing (and (buffer-narrowed-p) (cons (point-min) (point-max)))
           :locals (plist-get package :locals) :minor-modes (plist-get package :minor-modes))))
 

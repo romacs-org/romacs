@@ -431,6 +431,12 @@ Signal `user-error' when it is not there: a view has not all headers."
   (setq romacs-mail-send--pending-draft
         (buffer-substring-no-properties (point-min) (point-max))))
 
+(defvar warm-restart-text-elsewhere)
+
+(defun romacs-mail-send--note-sent ()
+  "Tell a restart that this text is sent, so it is no unsaved draft."
+  (setq-local warm-restart-text-elsewhere (buffer-hash)))
+
 ;;;###autoload
 (define-minor-mode romacs-mail-send--transport-mode
   "Use the Romacs outbox and keep an editable draft for retry."
@@ -441,8 +447,10 @@ Signal `user-error' when it is not there: a view has not all headers."
         (setq-local message-send-mail-function #'romacs-mail-send-it
                     message-fcc-handler-function #'ignore
                     gnus-message-archive-group nil)
-        (add-hook 'message-send-hook #'romacs-mail-send--capture-draft -90 t))
+        (add-hook 'message-send-hook #'romacs-mail-send--capture-draft -90 t)
+        (add-hook 'message-sent-hook #'romacs-mail-send--note-sent nil t))
     (remove-hook 'message-send-hook #'romacs-mail-send--capture-draft t)
+    (remove-hook 'message-sent-hook #'romacs-mail-send--note-sent t)
     (when (eq message-send-mail-function #'romacs-mail-send-it)
       (kill-local-variable 'message-send-mail-function))
     (when (eq message-fcc-handler-function #'ignore)
@@ -463,7 +471,7 @@ Signal `user-error' when it is not there: a view has not all headers."
 
 ;; A draft left on disk, or one a restart visits again, is a message.
 ;;;###autoload
-(add-to-list 'auto-mode-alist '("/\\*message\\*-[0-9]+-[0-9]+\\'" . message-mode))
+(add-to-list 'auto-mode-alist '("/\\*message\\*-[0-9]+-[0-9]+\\(?:-[0-9]+\\)?\\'" . message-mode))
 
 (add-to-list 'desktop-minor-mode-handlers
              '(romacs-mail-send--transport-mode . romacs-mail-send--restore-transport))
@@ -476,7 +484,8 @@ KIND is `compose', `reply', `reply-all', or `forward'."
   (romacs-mail-send--transport-mode 1)
   (make-local-variable 'desktop-locals-to-save)
   (dolist (var '(message-send-mail-function romacs-mail-send--kind
-                 message-romacs-mail-replied-id))
+                 message-romacs-mail-replied-id message-sent-message-via
+                 warm-restart-text-elsewhere))
     (cl-pushnew var desktop-locals-to-save))
   (save-excursion
     (save-restriction

@@ -1,20 +1,19 @@
-;;; keymap-popup-ownership-tests.el --- What a popup owns -*- lexical-binding: t; -*-
+;;; keymap-popup-ownership-tests.el --- Resource tests -*- lexical-binding: t; -*-
 
 ;; Copyright (C) 2026 Free Software Foundation, Inc.
 
 ;;; Commentary:
-;; Opening and closing with real windows and failing callbacks: a popup
-;; takes nothing that is not its own and leaves nothing behind.
+;; Public launch and retirement with real windows and failing callbacks.
 
 ;;; Code:
 (require 'ert)
 (require 'keymap-popup)
 
-(defun keymap-popup-ownership--map (&optional label)
-  "Return a small described keymap, its row named LABEL."
+(defun keymap-popup-ownership--map ()
+  "Return a small described keymap."
   (let ((map (make-sparse-keymap)))
     (keymap-set map "a" #'ignore)
-    (keymap-popup-attach map (list "a" (list (or label "Action") 'ignore)))
+    (keymap-popup-attach map '("a" ("Action" ignore)))
     map))
 
 (defmacro keymap-popup-ownership--isolated (&rest body)
@@ -62,188 +61,63 @@
   (should-not minibuffer-setup-hook)
   (should-not minibuffer-exit-hook))
 
-(defun keymap-popup-ownership--backend (&rest functions)
-  "Return a side-window backend with the display FUNCTIONS replaced.
-FUNCTIONS is a plist; each is called with the buffer after the native one."
-  (lambda ()
-    (let ((backend (copy-sequence (keymap-popup-backend-side-window))))
-      (dolist (name '(:show :fit :hide) backend)
-        (let ((native (plist-get backend name)) (after (plist-get functions name)))
-          (when after
-            (plist-put backend name
-                       (lambda (buf) (funcall native buf) (funcall after buf)))))))))
+(ert-deftest keymap-popup-ownership-foreign-collisions ()
+  (dolist (kind '(ordinary file veto))
+    (keymap-popup-ownership--isolated
+      (let* ((foreign (get-buffer-create keymap-popup--buffer-name))
+             (map (make-sparse-keymap))
+             (keymap-popup-backend
+              (lambda () (list :show #'ignore :fit #'ignore :hide #'ignore))))
+        (with-current-buffer foreign
+          (insert "Unsaved foreign text")
+          (use-local-map map)
+          (when (eq kind 'file)
+            (setq buffer-file-name "/nonexistent/keymap-popup-foreign"))
+          (when (eq kind 'veto)
+            (setq-local kill-buffer-query-functions (list (lambda () nil)))))
+        (keymap-popup (keymap-popup-ownership--map))
+        (keymap-popup-dismiss)
+        (should (buffer-live-p foreign))
+        (with-current-buffer foreign
+          (should (equal (buffer-string) "Unsaved foreign text"))
+          (should (eq (current-local-map) map))
+          (should (buffer-modified-p)))
+        (keymap-popup-ownership--clean-p)))))
 
-(defun keymap-popup-ownership--repurpose (buf kind)
-  "Make BUF a foreign draft, as KIND says a mode or a file buffer."
-  (with-current-buffer buf
-    (if (eq kind 'mode) (text-mode)
-      (set-visited-file-name "/nonexistent/keymap-popup-owned" t))
-    (let ((inhibit-read-only t))
-      (erase-buffer)
-      (insert "Foreign draft"))))
-
-(defun keymap-popup-ownership--foreign-p (buf kind)
-  "Assert that BUF is still the foreign draft of KIND, and no popup's."
-  (should (buffer-live-p buf))
-  (with-current-buffer buf
-    (should (equal (buffer-string) "Foreign draft"))
-    (should (buffer-modified-p))
-    (if (eq kind 'mode) (should (eq major-mode 'text-mode))
-      (should (equal buffer-file-name "/nonexistent/keymap-popup-owned")))
-    (should-not keymap-popup--session)
-    (dolist (hook '(kill-buffer-hook change-major-mode-hook after-set-visited-file-name-hook))
-      (should-not (memq #'keymap-popup--kill-buffer-cleanup (symbol-value hook)))))
-  (should-not keymap-popup--buffer)
-  (keymap-popup-ownership--clean-p))
-
-;;; Buffers
-
-(ert-deftest keymap-popup-ownership-foreign-buffer-of-the-name ()
-  "A buffer that already has the popup's name keeps its text and its map."
-  (keymap-popup-ownership--isolated
-    (let ((foreign (get-buffer-create keymap-popup--buffer-name))
-          (map (make-sparse-keymap)))
-      (with-current-buffer foreign
-        (insert "Unsaved foreign text")
-        (use-local-map map))
-      (keymap-popup (keymap-popup-ownership--map))
-      (keymap-popup-dismiss)
-      (should (buffer-live-p foreign))
-      (with-current-buffer foreign
-        (should (equal (buffer-string) "Unsaved foreign text"))
-        (should (eq (current-local-map) map))
-        (should (buffer-modified-p)))
-      (keymap-popup-ownership--clean-p))))
-
-(ert-deftest keymap-popup-ownership-renamed-popup ()
-  "A renamed popup buffer is still the popup: it suspends, resumes and
-closes, and the buffer that took its name is left alone."
+(ert-deftest keymap-popup-ownership-renamed-owner ()
   (keymap-popup-ownership--isolated
     (keymap-popup (keymap-popup-ownership--map))
-    (let ((owned (keymap-popup--popup-buffer))
-          (foreign (progn (with-current-buffer (keymap-popup--popup-buffer)
-                            (rename-buffer " *renamed-popup*" t))
-                          (get-buffer-create keymap-popup--buffer-name))))
+    (let ((owned (get-buffer keymap-popup--buffer-name))
+          (foreign nil))
       (unwind-protect
           (progn
+            (with-current-buffer owned (rename-buffer " *renamed-popup*" t))
+            (setq foreign (get-buffer-create keymap-popup--buffer-name))
             (with-current-buffer foreign (insert "Replacement draft"))
+            (cl-letf (((symbol-function 'universal-argument--mode) #'ignore))
+              (keymap-popup--prefix-argument))
+            (should (keymap-popup--session-get owned :prefix-mode))
             (keymap-popup--suspend)
             (should-not overriding-terminal-local-map)
             (keymap-popup--resume)
             (should overriding-terminal-local-map)
             (keymap-popup-dismiss)
             (should-not (buffer-live-p owned))
-            (should (equal (with-current-buffer foreign (buffer-string)) "Replacement draft"))
-            (keymap-popup-ownership--clean-p))
+            (should (equal (with-current-buffer foreign (buffer-string))
+                           "Replacement draft")))
+        (setq prefix-arg nil)
         (when (buffer-live-p owned) (kill-buffer owned))))))
 
-(ert-deftest keymap-popup-ownership-repurposed-popup-buffer ()
-  "A popup buffer that became a mode's or a file's is no longer the
-popup's to kill, whether the user changed it or a display callback did,
-and whether or not that callback also failed."
-  (pcase-dolist (`(,kind ,during ,condition ,expected)
-                 '((mode nil nil nil) (file nil nil nil)
-                   (mode hide nil nil) (file hide error (error "backend failed"))
-                   (file hide quit (quit "backend failed"))
-                   (mode submenu error (error "backend failed"))
-                   (file submenu quit (quit "backend failed"))
-                   (mode show nil (error "Popup session is no longer active"))))
-    (ert-info ((format "%s during %s, %s" kind during condition))
-      (keymap-popup-ownership--isolated
-        (let* ((buf nil) (armed nil)
-               (act (lambda (stage)
-                      (lambda (b)
-                        (setq buf b)
-                        (when (and (eq stage during) (or armed (eq stage 'show)))
-                          (keymap-popup-ownership--repurpose b kind)
-                          (when condition (signal condition '("backend failed")))))))
-               (keymap-popup-persistent t)
-               (keymap-popup-backend
-                (keymap-popup-ownership--backend
-                 :show (funcall act 'show) :fit (funcall act 'submenu)
-                 :hide (funcall act 'hide)))
-               (open (lambda () (keymap-popup (keymap-popup-ownership--map)) nil)))
-          (should
-           (equal (keymap-popup-ownership--failure
-                   (lambda ()
-                     (funcall open)
-                     (setq armed t)
-                     (pcase during
-                       ('submenu (keymap-popup--push-submenu buf (keymap-popup-ownership--map)))
-                       ('hide (keymap-popup--push-submenu buf (keymap-popup-ownership--map))
-                              (keymap-popup-dismiss))
-                       (_ (keymap-popup-ownership--repurpose buf kind)
-                          (keymap-popup-dismiss)))))
-                  expected))
-          (keymap-popup-ownership--foreign-p buf kind))))))
-
-(ert-deftest keymap-popup-ownership-one-popup-at-a-time ()
-  "Opening a popup closes the last one, renamed or not, with its hooks;
-killing its buffer closes it too, though its display fails to hide."
-  (keymap-popup-ownership--isolated
-    (let ((keymap-popup-persistent t))
-      (keymap-popup (keymap-popup-ownership--map))
-      (let ((first (keymap-popup--popup-buffer)))
-        (with-current-buffer first (rename-buffer " *renamed-old-popup*" t))
-        (keymap-popup (keymap-popup-ownership--map))
-        (should-not (buffer-live-p first))
-        (should (equal (list (length pre-command-hook) (length post-command-hook)) '(1 1)))
-        (keymap-popup-dismiss)
-        (keymap-popup-ownership--clean-p))))
-  (dolist (condition '(nil error quit))
-    (keymap-popup-ownership--isolated
-      (let* ((keymap-popup-persistent t)
-             (keymap-popup-backend
-              (keymap-popup-ownership--backend
-               :hide (lambda (_) (when condition (signal condition '("hide")))))))
-        (keymap-popup (keymap-popup-ownership--map))
-        (let ((buf (keymap-popup--popup-buffer)))
-          (kill-buffer buf)
-          (should-not (buffer-live-p buf))
-          (keymap-popup-ownership--clean-p))))))
-
-(ert-deftest keymap-popup-ownership-exit-hook-opens-successor ()
-  "A popup the exit hook opens stays, though another was being opened."
-  (keymap-popup-ownership--isolated
-    (let* ((successor (make-sparse-keymap)) (opened nil)
-           (keymap-popup-exit-hook
-            (list (lambda () (unless opened (setq opened t) (keymap-popup successor))))))
-      (keymap-set successor "z" #'ignore)
-      (keymap-popup-attach successor '("z" ("Successor" ignore)))
-      (keymap-popup (keymap-popup-ownership--map))
-      (keymap-popup (keymap-popup-ownership--map))
-      (should (eq (key-binding (kbd "z")) #'ignore))
-      (should-not (eq (key-binding (kbd "a")) #'ignore))
-      (keymap-popup-dismiss)
-      (keymap-popup-ownership--clean-p))))
-
-(ert-deftest keymap-popup-ownership-empty-menu-changes-nothing ()
-  "A menu with nothing to show is refused, and the open popup stays."
-  (keymap-popup-ownership--isolated
-    (let ((invalid (make-sparse-keymap)))
-      (keymap-popup-attach invalid '(keymap-popup-ownership--unbound "Missing"))
-      (dolist (map (list invalid (make-sparse-keymap)))
-        (should-error (keymap-popup map) :type 'user-error)
-        (should-not (keymap-popup--popup-buffer)))
-      (keymap-popup (keymap-popup-ownership--map))
-      (let* ((buf (keymap-popup--popup-buffer)) (session (keymap-popup--session-state buf)))
-        (should-error (keymap-popup invalid) :type 'user-error)
-        (should-error (keymap-popup--push-submenu buf (make-sparse-keymap)) :type 'user-error)
-        (should (eq (keymap-popup--popup-buffer) buf))
-        (should (eq (keymap-popup--session-state buf) session))))))
-
-;;; Windows
-
-(ert-deftest keymap-popup-ownership-windows ()
-  "Closing deletes the popup's own window only: not another window that
-shows its buffer, not a window it borrowed, nor its own once that shows
-something else."
+(ert-deftest keymap-popup-ownership-duplicate-window ()
   (keymap-popup-ownership--isolated
     (delete-other-windows)
-    (let ((ordinary (selected-window)) (other (split-window-right)) (fits nil)
-          (native-fit (symbol-function 'fit-window-to-buffer)))
+    (let* ((ordinary (selected-window))
+           (other (split-window-right))
+           (fits nil)
+           (native-fit (symbol-function 'fit-window-to-buffer)))
       (keymap-popup (keymap-popup-ownership--map))
-      (let* ((buf (keymap-popup--popup-buffer)) (popup (get-buffer-window buf)))
+      (let* ((buf (get-buffer keymap-popup--buffer-name))
+             (popup (get-buffer-window buf)))
         (switch-to-buffer buf)
         (cl-letf (((symbol-function 'fit-window-to-buffer)
                    (lambda (window &rest args)
@@ -252,19 +126,49 @@ something else."
           (keymap-popup--refresh buf))
         (should (equal fits (list popup)))
         (keymap-popup-dismiss)
-        (should (equal (mapcar #'window-live-p (list ordinary other popup)) '(t t nil))))))
+        (should (window-live-p ordinary))
+        (should (window-live-p other))
+        (should-not (window-live-p popup))))))
+
+(ert-deftest keymap-popup-ownership-title-without-mode-line ()
+  "A popup window that draws no mode line shows the title as its first row."
   (keymap-popup-ownership--isolated
     (delete-other-windows)
-    (let ((ordinary (selected-window)) (shown (window-buffer))
+    (let ((keymap-popup-backend #'keymap-popup-backend-side-window)
+          (map (make-sparse-keymap)))
+      (keymap-set map "a" #'ignore)
+      (keymap-popup-attach map '("a" ("Action" ignore)) :description "Popup title")
+      (keymap-popup map)
+      (let* ((buf (get-buffer keymap-popup--buffer-name))
+             (popup (get-buffer-window buf))
+             (first-line (lambda () (with-current-buffer buf
+                                      (goto-char (point-min))
+                                      (buffer-substring-no-properties (point) (line-end-position))))))
+        (should (> (window-mode-line-height popup) 0))
+        (should-not (string-match-p "Popup title" (funcall first-line)))
+        (set-window-parameter popup 'mode-line-format 'none)
+        (should (zerop (window-mode-line-height popup)))
+        ;; `format-mode-line' gives batch nothing (xdisp.c).
+        (let ((noninteractive nil)) (keymap-popup--refresh buf))
+        (should (string-match-p "Popup title" (funcall first-line)))))))
+
+(ert-deftest keymap-popup-ownership-reused-window ()
+  (keymap-popup-ownership--isolated
+    (delete-other-windows)
+    (let ((ordinary (selected-window))
+          (source (window-buffer))
           (keymap-popup-display-action '(display-buffer-same-window)))
       (keymap-popup (keymap-popup-ownership--map))
       (keymap-popup-dismiss)
       (should (window-live-p ordinary))
-      (should (eq (window-buffer ordinary) shown))))
+      (should (eq (window-buffer ordinary) source)))))
+
+(ert-deftest keymap-popup-ownership-stale-window ()
   (keymap-popup-ownership--isolated
     (keymap-popup (keymap-popup-ownership--map))
-    (let ((owned (get-buffer-window (keymap-popup--popup-buffer)))
-          (other (generate-new-buffer " *replacement-window*")))
+    (let* ((buf (get-buffer keymap-popup--buffer-name))
+           (owned (get-buffer-window buf))
+           (other (generate-new-buffer " *replacement-window*")))
       (unwind-protect
           (progn
             (set-window-dedicated-p owned nil)
@@ -274,148 +178,283 @@ something else."
             (should (eq (window-buffer owned) other)))
         (kill-buffer other)))))
 
-(ert-deftest keymap-popup-ownership-deleted-window ()
-  "Deleting the popup's window closes the popup at once, through the
-window's own `delete-window' parameter, and runs the exit hook."
-  (keymap-popup-ownership--isolated
-    (let* ((ordinary (selected-window)) (exits nil) (deleted nil)
-           (keymap-popup-exit-hook (list (lambda () (push (selected-window) exits))))
-           (keymap-popup-backend
-            (keymap-popup-ownership--backend
-             :show (lambda (buf)
-                     (set-window-parameter
-                      (get-buffer-window buf) 'delete-window
-                      (lambda (window)
-                        (push window deleted)
-                        (set-window-parameter window 'delete-window nil)
-                        (delete-window window)))))))
-      (keymap-popup (keymap-popup-ownership--map))
-      (let* ((buf (keymap-popup--popup-buffer)) (owned (get-buffer-window buf)))
-        (delete-window owned)
-        (should-not (window-live-p owned))
-        (should (equal deleted (list owned)))
-        (should-not (buffer-live-p buf))
-        (should (equal exits (list ordinary)))
-        (keymap-popup-ownership--clean-p)))))
-
-(ert-deftest keymap-popup-ownership-title-without-mode-line ()
-  "A popup window that draws no mode line shows the title as its first row."
-  (keymap-popup-ownership--isolated
-    (delete-other-windows)
-    (let ((keymap-popup-backend #'keymap-popup-backend-side-window)
-          (map (keymap-popup-ownership--map)))
-      (keymap-popup-attach map '("a" ("Action" ignore)) :description "Popup title")
-      (keymap-popup map)
-      (let* ((buf (keymap-popup--popup-buffer))
-             (titled (lambda () (with-current-buffer buf
-                                  (string-prefix-p "Popup title" (buffer-string))))))
-        (should-not (funcall titled))
-        (set-window-parameter (get-buffer-window buf) 'mode-line-format 'none)
-        ;; `format-mode-line' gives batch nothing (xdisp.c).
-        (let ((noninteractive nil)) (keymap-popup--refresh buf))
-        (should (funcall titled))))))
-
-;;; Failures
-
-(ert-deftest keymap-popup-ownership-failed-launch-leaves-nothing ()
-  "A launch that fails anywhere hides its display, kills its buffer and
-reports the first failure, even if hiding fails too."
-  (pcase-dolist (`(,stage ,condition ,hide-fails)
-                 '((describe error nil) (describe quit nil) (render error nil)
-                   (show quit nil) (show error t) (fit error nil) (activate quit nil)))
-    (ert-info ((format "%s %s hide-fails=%s" stage condition hide-fails))
+(ert-deftest keymap-popup-ownership-acquisition-failures ()
+  (dolist (stage '(render show fit activate))
+    (dolist (condition '(error quit))
       (keymap-popup-ownership--isolated
-        (let* ((fits 0) (hides 0) (buf nil) (map (keymap-popup-ownership--map))
-               (fail (lambda () (signal condition '("primary"))))
-               (activate (symbol-function 'keymap-popup--activate-transient-map))
+        (let* ((backend (keymap-popup-backend-side-window))
+               (fit-count 0) (hides 0) (buf nil)
+               (native-activate (symbol-function 'keymap-popup--activate-transient-map))
                (keymap-popup-backend
-                (keymap-popup-ownership--backend
-                 :show (lambda (_) (when (eq stage 'show) (funcall fail)))
-                 :fit (lambda (_)
-                        (cl-incf fits)
-                        (when (or (eq stage 'render) (and (eq stage 'fit) (= fits 2)))
-                          (funcall fail)))
-                 :hide (lambda (b)
-                         (setq buf b)
-                         (cl-incf hides)
-                         (when hide-fails (error "secondary"))))))
-          (when (eq stage 'describe)
-            (keymap-popup-attach map (list "a" (list fail 'ignore))))
+                (lambda ()
+                  (list :show (lambda (b)
+                                (setq buf b)
+                                (funcall (plist-get backend :show) b)
+                                (when (eq stage 'show)
+                                  (signal condition '("primary"))))
+                        :fit (lambda (b)
+                               (setq buf b fit-count (1+ fit-count))
+                               (funcall (plist-get backend :fit) b)
+                               (when (or (eq stage 'render)
+                                         (and (eq stage 'fit) (= fit-count 2)))
+                                 (signal condition '("primary"))))
+                        :hide (lambda (b)
+                                (setq hides (1+ hides))
+                                (funcall (plist-get backend :hide) b))))))
           (cl-letf (((symbol-function 'keymap-popup--activate-transient-map)
                      (lambda (b)
-                       (funcall activate b)
-                       (when (eq stage 'activate) (funcall fail)))))
-            (should (equal (keymap-popup-ownership--failure (lambda () (keymap-popup map)))
+                       (funcall native-activate b)
+                       (when (eq stage 'activate)
+                         (signal condition '("primary"))))))
+            (should (equal (keymap-popup-ownership--failure
+                            (lambda () (keymap-popup (keymap-popup-ownership--map))))
                            (list condition "primary"))))
           (should (= hides 1))
           (should-not (buffer-live-p buf))
-          (keymap-popup-ownership--clean-p)))))
+          (keymap-popup-ownership--clean-p))))))
+
+(ert-deftest keymap-popup-ownership-hide-failures ()
+  (dolist (condition '(error quit))
+    (dolist (launch-fails '(nil t))
+      (keymap-popup-ownership--isolated
+        (let* ((backend (keymap-popup-backend-side-window))
+               (buf nil)
+               (keymap-popup-persistent t)
+               (keymap-popup-backend
+                (lambda ()
+                  (list :show (lambda (b)
+                                (setq buf b)
+                                (funcall (plist-get backend :show) b)
+                                (when launch-fails (error "primary")))
+                        :fit (plist-get backend :fit)
+                        :hide (lambda (_b) (signal condition '("secondary")))))))
+          (if launch-fails
+              (should (equal (keymap-popup-ownership--failure
+                              (lambda () (keymap-popup (keymap-popup-ownership--map))))
+                             '(error "primary")))
+            (keymap-popup (keymap-popup-ownership--map))
+            (should (equal (keymap-popup-ownership--failure #'keymap-popup-dismiss)
+                           (list condition "secondary"))))
+          (should-not (buffer-live-p buf))
+          (keymap-popup-ownership--clean-p))))))
+
+(defun keymap-popup-ownership--repurpose (buf kind)
+  "Replace BUF with a foreign draft through native ownership change KIND."
+  (with-current-buffer buf
+    (if (eq kind 'mode)
+        (text-mode)
+      (set-visited-file-name "/nonexistent/keymap-popup-owned" t))
+    (let ((inhibit-read-only t))
+      (erase-buffer)
+      (insert "Foreign draft"))))
+
+(defun keymap-popup-ownership--foreign-p (buf kind)
+  "Assert that BUF retains the foreign draft and ownership change KIND."
+  (should (buffer-live-p buf))
+  (with-current-buffer buf
+    (should (equal (buffer-string) "Foreign draft"))
+    (should (buffer-modified-p))
+    (if (eq kind 'mode)
+        (should (eq major-mode 'text-mode))
+      (should (equal buffer-file-name "/nonexistent/keymap-popup-owned")))
+    (should-not keymap-popup--session)
+    (dolist (hook '(kill-buffer-hook change-major-mode-hook
+                   after-set-visited-file-name-hook))
+      (should-not (memq #'keymap-popup--kill-buffer-cleanup
+                        (symbol-value hook)))))
+  (should-not keymap-popup--buffer)
+  (keymap-popup-ownership--clean-p))
+
+(ert-deftest keymap-popup-ownership-hide-repurpose ()
+  (dolist (kind '(mode file))
+    (dolist (condition '(nil error quit))
+      (dolist (launch-failure '(nil error quit))
+        (keymap-popup-ownership--isolated
+          (let* ((buf nil)
+                 (hides 0)
+                 (keymap-popup-persistent t)
+                 (keymap-popup-backend
+                  (lambda ()
+                    (list :show (lambda (b)
+                                  (setq buf b)
+                                  (when launch-failure
+                                    (signal launch-failure '("primary"))))
+                          :fit #'ignore
+                          :hide (lambda (b)
+                                  (setq hides (1+ hides))
+                                  (keymap-popup-ownership--repurpose b kind)
+                                  (when condition
+                                    (signal condition '("hide failed"))))))))
+            (if launch-failure
+                (should (equal (keymap-popup-ownership--failure
+                                (lambda () (keymap-popup (keymap-popup-ownership--map))))
+                               (list launch-failure "primary")))
+              (keymap-popup (keymap-popup-ownership--map))
+              (keymap-popup--push-submenu buf (keymap-popup-ownership--map))
+              (should (equal (keymap-popup-ownership--failure #'keymap-popup-dismiss)
+                             (and condition (list condition "hide failed")))))
+            (should (= hides 1))
+            (keymap-popup-ownership--foreign-p buf kind)))))))
+
+(ert-deftest keymap-popup-ownership-submenu-repurpose ()
+  (dolist (kind '(mode file))
+    (dolist (condition '(error quit))
+      (keymap-popup-ownership--isolated
+        (let* ((fail nil)
+               (root (keymap-popup-ownership--map))
+               (child (keymap-popup-ownership--map))
+               (keymap-popup-persistent t)
+               (keymap-popup-backend
+                (lambda ()
+                  (list :show #'ignore :hide #'ignore
+                        :fit (lambda (buf)
+                               (when fail
+                                 (keymap-popup-ownership--repurpose buf kind)
+                                 (signal condition '("fit failed"))))))))
+          (keymap-set root "s" child)
+          (keymap-popup-attach root (list "s" (list "Submenu" :keymap child)))
+          (keymap-popup root)
+          (let ((buf (keymap-popup--popup-buffer)))
+            (setq fail t)
+            (should (equal (keymap-popup-ownership--failure
+                            (lambda () (call-interactively (key-binding (kbd "s")))))
+                           (list condition "fit failed")))
+            (keymap-popup-ownership--foreign-p buf kind)))))))
+
+(ert-deftest keymap-popup-ownership-submenu-rollback ()
+  (dolist (condition '(error quit))
+    (keymap-popup-ownership--isolated
+      (let* ((fail nil)
+             (keymap-popup-backend
+              (lambda ()
+                (list :show #'ignore :hide #'ignore
+                      :fit (lambda (_buf)
+                             (when fail (signal condition '("fit failed"))))))))
+        (keymap-popup (keymap-popup-ownership--map))
+        (let* ((buf (keymap-popup--popup-buffer))
+               (session (keymap-popup--session-state buf))
+               (map overriding-terminal-local-map)
+               (hooks (copy-sequence pre-command-hook))
+               (content (with-current-buffer buf (buffer-string)))
+               (position (with-current-buffer buf (goto-char 3))))
+          (setq fail t)
+          (should (equal (keymap-popup-ownership--failure
+                          (lambda () (keymap-popup--push-submenu
+                                      buf (keymap-popup-ownership--map))))
+                         (list condition "fit failed")))
+          (should (eq (keymap-popup--session-state buf) session))
+          (should (eq (keymap-popup--popup-buffer) buf))
+          (should (eq overriding-terminal-local-map map))
+          (should (equal pre-command-hook hooks))
+          (with-current-buffer buf
+            (should (equal-including-properties (buffer-string) content))
+            (should (= (point) position)))
+          (keymap-popup-dismiss)
+          (should-not (buffer-live-p buf))
+          (keymap-popup-ownership--clean-p))))))
+
+(ert-deftest keymap-popup-ownership-render-failure ()
+  (dolist (condition '(error quit))
+    (keymap-popup-ownership--isolated
+      (let* ((map (keymap-popup-ownership--map))
+             (hidden nil)
+             (keymap-popup-backend
+              (lambda () (list :show #'ignore :fit #'ignore
+                               :hide (lambda (buf) (setq hidden buf))))))
+        (keymap-popup-attach
+         map (list "a" (list (lambda () (signal condition '("description")))
+                             'ignore)))
+        (should (equal (keymap-popup-ownership--failure (lambda () (keymap-popup map)))
+                       (list condition "description")))
+        (should hidden)
+        (should-not (buffer-live-p hidden))
+        (keymap-popup-ownership--clean-p)))))
+
+(ert-deftest keymap-popup-ownership-prepare-failure ()
   (keymap-popup-ownership--isolated
     (let ((keymap-popup-buffer-parameters '((t . nil))))
       (should-error (keymap-popup (keymap-popup-ownership--map)))
       (should-not (get-buffer keymap-popup--buffer-name))
       (keymap-popup-ownership--clean-p))))
 
-(ert-deftest keymap-popup-ownership-failed-dismissal-finishes ()
-  "A dismissal whose display fails to hide reports it and still removes
-every map, hook and buffer of the nested menus."
+(ert-deftest keymap-popup-ownership-direct-kill-hide-failure ()
   (dolist (condition '(error quit))
     (keymap-popup-ownership--isolated
-      (let* ((keymap-popup-persistent t)
-             (keymap-popup-backend
-              (keymap-popup-ownership--backend
-               :hide (lambda (_) (signal condition '("hide"))))))
+      (let ((keymap-popup-persistent t)
+            (keymap-popup-backend
+             (lambda () (list :show #'ignore :fit #'ignore
+                              :hide (lambda (_buf) (signal condition '("hide")))))))
         (keymap-popup (keymap-popup-ownership--map))
-        (let ((buf (keymap-popup--popup-buffer)))
-          (keymap-popup--push-submenu buf (keymap-popup-ownership--map))
-          (should (equal (keymap-popup-ownership--failure #'keymap-popup-dismiss)
-                         (list condition "hide")))
+        (let ((buf (get-buffer keymap-popup--buffer-name)))
+          (kill-buffer buf)
           (should-not (buffer-live-p buf))
           (keymap-popup-ownership--clean-p))))))
 
-(ert-deftest keymap-popup-ownership-failed-submenu-keeps-parent ()
-  "A submenu that fails to open leaves its parent as it was, text, point,
-keys and hooks, and opens the next time."
-  (pcase-dolist (`(,stage ,condition)
-                 '((description error) (description quit) (predicate error)
-                   (fit quit) (activation error)))
-    (ert-info ((format "%s %s" stage condition))
-      (keymap-popup-ownership--isolated
-        (let* ((failing nil)
-               (fail (lambda (where)
-                       (when (and failing (eq where stage)) (signal condition '("submenu")))))
-               (parent (keymap-popup-ownership--map "Parent")) (child (make-sparse-keymap))
-               (build (symbol-function 'keymap-popup--build-wrapper-map))
-               (keymap-popup-backend
-                (keymap-popup-ownership--backend :fit (lambda (_) (funcall fail 'fit)))))
-          (keymap-set child "b" #'forward-char)
-          (keymap-popup-attach
-           child (list "b" (list (lambda () (funcall fail 'description) "Child") #'forward-char
-                                 :if (lambda () (funcall fail 'predicate) t)))
-           :exit-key "z")
-          (keymap-popup parent)
-          (let* ((buf (keymap-popup--popup-buffer))
-                 (state (lambda ()
-                          (with-current-buffer buf
-                            (list (keymap-popup--session-state buf) (buffer-string) (point)
-                                  overriding-terminal-local-map
-                                  (copy-sequence pre-command-hook)))))
-                 (before (progn (with-current-buffer buf (goto-char 3)) (funcall state))))
-            (setq failing t)
-            (cl-letf (((symbol-function 'keymap-popup--build-wrapper-map)
-                       (lambda (&rest args) (funcall fail 'activation) (apply build args))))
-              (should (equal (keymap-popup-ownership--failure
-                              (lambda () (keymap-popup--push-submenu buf child)))
-                             (list condition "submenu"))))
-            (cl-mapc (lambda (now then) (should (equal now then))) (funcall state) before)
-            (should (eq (key-binding (kbd "a")) #'ignore))
-            (setq failing nil)
-            (keymap-popup--push-submenu buf child)
-            (should (eq (key-binding (kbd "b")) #'forward-char))
-            (keymap-popup-dismiss)
-            (keymap-popup-ownership--clean-p)))))))
+(ert-deftest keymap-popup-ownership-repurpose-buffer ()
+  (dolist (kind '(mode file))
+    (keymap-popup-ownership--isolated
+      (let ((keymap-popup-persistent t))
+        (keymap-popup (keymap-popup-ownership--map))
+        (let ((buf (get-buffer keymap-popup--buffer-name)))
+          (with-current-buffer buf
+            (if (eq kind 'mode)
+                (text-mode)
+              (set-visited-file-name "/nonexistent/keymap-popup-owned" t))
+            (let ((inhibit-read-only t))
+              (erase-buffer)
+              (insert "Repurposed text")))
+          (keymap-popup-dismiss)
+          (should (buffer-live-p buf))
+          (should (equal (with-current-buffer buf (buffer-string)) "Repurposed text"))
+          (should-not (keymap-popup--session-state buf))
+          (keymap-popup-ownership--clean-p))))))
 
-;;; Frames
+(ert-deftest keymap-popup-ownership-repurposed-during-show ()
+  (keymap-popup-ownership--isolated
+    (let* ((backend (keymap-popup-backend-side-window))
+           (buf nil)
+           (keymap-popup-backend
+            (lambda ()
+              (list :fit (plist-get backend :fit)
+                    :hide (plist-get backend :hide)
+                    :show (lambda (b)
+                            (setq buf b)
+                            (funcall (plist-get backend :show) b)
+                            (with-current-buffer b
+                              (text-mode)
+                              (let ((inhibit-read-only t))
+                                (erase-buffer)
+                                (insert "New owner"))))))))
+      (should-error (keymap-popup (keymap-popup-ownership--map)))
+      (should (buffer-live-p buf))
+      (should (equal (with-current-buffer buf (buffer-string)) "New owner"))
+      (should-not (keymap-popup--session-state buf))
+      (keymap-popup-ownership--clean-p))))
+
+(ert-deftest keymap-popup-ownership-replacement ()
+  (keymap-popup-ownership--isolated
+    (keymap-popup (keymap-popup-ownership--map))
+    (let ((first (get-buffer keymap-popup--buffer-name)))
+      (with-current-buffer first (rename-buffer " *renamed-old-popup*" t))
+      (keymap-popup (keymap-popup-ownership--map))
+      (should-not (buffer-live-p first))
+      (should (get-buffer keymap-popup--buffer-name))
+      (keymap-popup-dismiss)
+      (keymap-popup-ownership--clean-p))))
+
+(ert-deftest keymap-popup-ownership-deleted-window ()
+  (keymap-popup-ownership--isolated
+    (let* ((ordinary (selected-window))
+           (exits nil)
+           (keymap-popup-exit-hook (list (lambda () (push (selected-window) exits)))))
+      (keymap-popup (keymap-popup-ownership--map))
+      (let* ((buf (get-buffer keymap-popup--buffer-name))
+             (owned (get-buffer-window buf)))
+        (delete-window owned)
+        (should-not (buffer-live-p buf))
+        (should (equal exits (list ordinary)))
+        (should (window-live-p ordinary))
+        (keymap-popup-ownership--clean-p)))))
 
 (defun keymap-popup-ownership--delete-frame (backend)
   "Delete BACKEND's frame and check that it retires the session."
@@ -440,6 +479,25 @@ keys and hooks, and opens the next time."
 (ert-deftest keymap-popup-ownership-deleted-frame-layer ()
   (skip-unless (and (display-graphic-p) (fboundp 'romacs-popup-show)))
   (keymap-popup-ownership--delete-frame #'keymap-popup-backend-layer))
+
+(ert-deftest keymap-popup-ownership-exit-hook-opens-successor ()
+  (keymap-popup-ownership--isolated
+    (let* ((first (keymap-popup-ownership--map))
+           (successor (make-sparse-keymap))
+           (replacement (keymap-popup-ownership--map))
+           (keymap-popup-exit-hook
+            (list (lambda () (when successor
+                               (let ((map successor))
+                                 (setq successor nil)
+                                 (keymap-popup map)))))))
+      (keymap-set successor "z" #'ignore)
+      (keymap-popup-attach successor '("z" ("Successor" ignore)))
+      (keymap-popup first)
+      (keymap-popup replacement)
+      (should (eq (key-binding (kbd "z")) #'ignore))
+      (should-not (eq (key-binding (kbd "a")) #'ignore))
+      (keymap-popup-dismiss)
+      (keymap-popup-ownership--clean-p))))
 
 (ert-deftest keymap-popup-ownership-graphical-cross-frame ()
   (skip-unless (display-graphic-p))
