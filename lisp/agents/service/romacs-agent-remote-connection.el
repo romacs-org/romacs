@@ -12,6 +12,7 @@
 (require 'subr-x)
 (require 'romacs-agent-core)
 (require 'romacs-agent-client)
+(require 'romacs-agent-service-path)
 (require 'romacs-agent-log-source)
 (require 'romacs-agent-board-view)
 
@@ -121,10 +122,9 @@ the first of a name wins."
 
 (defun romacs-agent-remote--socket (name)
   "The local socket `romacs-relay connect' listens on for the machine NAME:
-in a directory of its own, which the relay makes the user's alone (the
-editor makes `romacs-agent--runtime-root' 0755)."
-  (expand-file-name (format "remote/%s.sock" (substring (secure-hash 'sha256 name) 0 16))
-                    (romacs-agent--runtime-root)))
+in a private directory of its own."
+  (expand-file-name (format "%s.sock" (substring (secure-hash 'sha256 name) 0 16))
+                    (romacs-agent-service-directory "remote")))
 
 (defun romacs-agent-remote--control-dir ()
   "The directory of ssh's master connections' sockets, made the user's
@@ -132,7 +132,7 @@ alone, in the agents' runtime directory; nil when a socket there would
 not fit a socket's name (ssh's digest, 40 bytes, and the suffix of its
 temporary name, 17, after it), or when ssh would read its name otherwise
 \(a space, a quote, a backslash, a % or a $)."
-  (let ((dir (expand-file-name "ssh" (romacs-agent--runtime-root))))
+  (let ((dir (romacs-agent-service-directory "ssh")))
     (when (and (<= (+ (string-bytes dir) 1 40 17) romacs-agent-remote--socket-path-most)
                (not (string-match-p "[[:space:]%\"'$\\]" dir)))
       (make-directory dir t)
@@ -211,38 +211,49 @@ an ssh pipe, or a relay URL through `romacs-relay connect'.  A connection
 that cannot be made, or that ends as it is made, is one that ended: it is
 tried again (`romacs-agent-remote--again'), what failed said."
   (romacs-agent-remote--cancel-retry source)
-  (let ((old (romacs-agent-remote-client source)) (place (romacs-agent-remote-place source)))
+  (let ((old (romacs-agent-remote-client source)) (place (romacs-agent-remote-place source)) (dial (list nil)))
     ;; Not SOURCE's once closed: its end is no reason to connect again.
-    (setf (romacs-agent-remote-client source) nil (romacs-agent-remote-dial source) nil
+    (setf (romacs-agent-remote-client source) nil (romacs-agent-remote-dial source) dial
           (romacs-agent-remote-retry source) nil)
     (when old (romacs-agent-client-close old))
     (condition-case err
-        (cond
-         ((stringp place) (romacs-agent-remote--connected source (romacs-agent-client-connect place)))
-         ((plist-get place :ssh)
-          (romacs-agent-remote--connected
-           source (romacs-agent-client-connect
-                   (romacs-agent-remote--ssh-command place (romacs-agent-remote--control-dir))
-                   (romacs-agent-remote--stderr source))))
-         (t (romacs-agent-remote--relay source (plist-get place :url))))
-      (error (message "Agents on %s: not connected: %s" (romacs-agent-remote-name source) (error-message-string err))
-             (romacs-agent-remote--again source)))))
+        (let* ((ssh (and (consp place) (plist-get place :ssh)))
+               (control (and ssh (romacs-agent-remote--control-dir)))
+               (url (and (consp place) (not ssh) (plist-get place :url))))
+          (when url (setcar dial (romacs-agent-remote--socket (romacs-agent-remote-name source))))
+          (when (eq dial (romacs-agent-remote-dial source))
+            (if url (romacs-agent-remote--relay source url dial)
+              (romacs-agent-remote--dialed
+               source dial
+               (if (stringp place) (romacs-agent-client-connect place)
+                 (romacs-agent-client-connect (romacs-agent-remote--ssh-command place control)
+                                              (romacs-agent-remote--stderr source)))))))
+      (error
+       (when (eq dial (romacs-agent-remote-dial source))
+         (setf (romacs-agent-remote-dial source) nil)
+         (message "Agents on %s: not connected: %s" (romacs-agent-remote-name source) (error-message-string err))
+         (romacs-agent-remote--again source))))))
 
-(defun romacs-agent-remote--relay (source url)
-  "Connect SOURCE through `romacs-relay connect' to URL, started unless it
-runs, once it listens; the editor not waiting."
-  (let ((socket (romacs-agent-remote--socket (romacs-agent-remote-name source))))
+(defun romacs-agent-remote--dialed (source dial client)
+  "Keep CLIENT only while DIAL is SOURCE's current connection attempt."
+  (if (not (eq dial (romacs-agent-remote-dial source))) (romacs-agent-client-close client)
+    (romacs-agent-remote--connected source client)
+    (when (eq dial (romacs-agent-remote-dial source))
+      (setf (romacs-agent-remote-dial source) nil))))
+
+(defun romacs-agent-remote--relay (source url dial)
+  "Start SOURCE's relay for URL and connect to DIAL's verified socket."
+  (let ((socket (car dial)))
     (unless (process-live-p (romacs-agent-remote-relay source))
-      ;; Its socket's directory the relay's to make: the user's alone.
-      (setf (romacs-agent-remote-relay source)
-            (make-process :name "romacs-relay" :noquery t
-                          :buffer (with-current-buffer (get-buffer-create (format " *romacs-relay %s*" (romacs-agent-remote-name source)))
-                                    (erase-buffer)
-                                    (current-buffer))
-                          :command (list romacs-agent-remote-relay "connect" url "--socket" socket))))
-    (let ((dial (list 'dial)))
-      (setf (romacs-agent-remote-dial source) dial)
-      (romacs-agent-remote--dial source dial (+ (float-time) 10)))))
+      (let ((relay (make-process :name "romacs-relay" :noquery t
+                                 :buffer (with-current-buffer (get-buffer-create (format " *romacs-relay %s*" (romacs-agent-remote-name source)))
+                                           (erase-buffer)
+                                           (current-buffer))
+                                 :command (list romacs-agent-remote-relay "connect" url "--socket" socket))))
+        (if (eq dial (romacs-agent-remote-dial source))
+            (setf (romacs-agent-remote-relay source) relay)
+          (delete-process relay))))
+    (romacs-agent-remote--dial source dial (+ (float-time) 10))))
 
 (defun romacs-agent-remote--dial (source dial deadline)
   "Connect SOURCE through its relay once it listens, trying again a moment
@@ -251,18 +262,18 @@ it, a stale one, refuses until the relay replaces it."
   (let ((relay (romacs-agent-remote-relay source)))
     (when (eq dial (romacs-agent-remote-dial source))
       (if-let* ((client (ignore-error file-error
-                          (romacs-agent-client-connect (romacs-agent-remote--socket (romacs-agent-remote-name source))))))
-          (progn (setf (romacs-agent-remote-dial source) nil)
-                 (romacs-agent-remote--connected source client))
-        (if (and (process-live-p relay) (< (float-time) deadline))
-            (run-at-time 0.05 nil #'romacs-agent-remote--dial source dial deadline)
-          (when (process-live-p relay) (delete-process relay))
-          (let ((buffer (process-buffer relay)))
-            (message "No relay to %s%s" (romacs-agent-remote-name source)
-                     (if (buffer-live-p buffer)
-                         (with-current-buffer buffer (concat ": " (string-trim (buffer-string))))
-                       "")))
-          (romacs-agent-remote--again source))))))
+                          (romacs-agent-client-connect (car dial)))))
+          (romacs-agent-remote--dialed source dial client)
+        (when (eq dial (romacs-agent-remote-dial source))
+          (if (and (process-live-p relay) (< (float-time) deadline))
+              (run-at-time 0.05 nil #'romacs-agent-remote--dial source dial deadline)
+            (when (process-live-p relay) (delete-process relay))
+            (let ((buffer (process-buffer relay)))
+              (message "No relay to %s%s" (romacs-agent-remote-name source)
+                       (if (buffer-live-p buffer)
+                           (with-current-buffer buffer (concat ": " (string-trim (buffer-string))))
+                         "")))
+            (romacs-agent-remote--again source)))))))
 
 (defun romacs-agent-remote--lists (source)
   "Ask SOURCE's service what a session may start in and under, kept for
