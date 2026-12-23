@@ -1094,6 +1094,20 @@ READ is the backend function reading it."
     (should (file-directory-p (expand-file-name "d" root)))
     (should (equal (vc-ops-tests--read root "f") "theirs\n"))))
 
+(ert-deftest vc-ops-remove-refuses-a-worktree-with-another-file-changed ()
+  (vc-ops-tests--with-repo
+    (let ((tree (expand-file-name "tree" scratch)))
+      (vc-ops-tests--git root "worktree" "add" "-q" "-b" "feat" tree)
+      (vc-ops-tests--write tree "one.txt" "1\n")
+      (should (string-match-p "other files of it are changed now"
+                              (vc-ops-tests--do (lambda (_) (vc-ops-tests--write tree "second.txt" "2\n") t)
+                                                #'vc-ops-worktree-remove tree)))
+      (should (equal (vc-ops-tests--read tree "second.txt") "2\n"))
+      ;; Asked again, of both files, and as asked: gone.
+      (should-not (vc-ops-tests--do t #'vc-ops-worktree-remove tree))
+      (should (string-match-p "2 changed or untracked files" (car vc-ops-tests--questions)))
+      (should-not (file-exists-p tree)))))
+
 (ert-deftest vc-ops-drop-and-remove-refuse-a-worktree-that-changed ()
   (vc-ops-tests--with-repo
     (let ((tree (expand-file-name "tree" scratch)))

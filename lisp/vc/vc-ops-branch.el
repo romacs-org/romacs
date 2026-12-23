@@ -111,10 +111,10 @@ branch has, interactively), BRANCH is made there at HEAD."
                 (format "added worktree %s" (abbreviate-file-name path))
                 'ops-worktree-add (list path branch) (and new '(:new t)))))
 
-(defun vc-ops--dirty-count (status)
-  "How many files STATUS (the backend's `status') has changed, untracked
-ones too."
-  (length (seq-uniq (mapcar (lambda (f) (plist-get f :file)) (plist-get status :files)))))
+(defun vc-ops--dirty-files (status)
+  "The files STATUS (the backend's `status') has changed, untracked ones
+too, sorted."
+  (sort (seq-uniq (mapcar (lambda (f) (plist-get f :file)) (plist-get status :files))) #'string<))
 
 (defun vc-ops--same-path-p (a b)
   "Whether paths A and B name the same directory."
@@ -154,6 +154,22 @@ they are)."
   (format "worktree %s with %severy ignored file (build outputs)"
           name (if (zerop dirty) "" (format "%d changed or untracked files and " dirty))))
 
+(defun vc-ops--remove-as-asked (root path entry files here finish then)
+  "Remove the worktree at PATH of ROOT's repository if it still is as ENTRY
+says (`vc-ops--worktree-entry', HERE too) with FILES changed; then THEN."
+  (vc-ops--worktree-entry
+   root path entry here finish
+   (lambda (_entry)
+     (vc-ops-step
+      finish path 'status nil
+      (vc-ops-then
+       finish
+       (lambda (status)
+         (if (equal (vc-ops--dirty-files status) files)
+             (vc-ops-step finish root 'ops-worktree-remove path (vc-ops-after finish then) :force (and files t))
+           (funcall finish (format "%s changed: other files of it are changed now; left alone"
+                                   (abbreviate-file-name path))))))))))
+
 (defun vc-ops--remove-step (root path expect here question finish then)
   "Remove the worktree at PATH of ROOT's repository, as EXPECT says it is,
 never one holding a directory of HERE (`vc-ops--worktree-entry'), after
@@ -167,14 +183,9 @@ anew right before, and refused if it changed meanwhile.  Then THEN."
       (vc-ops-then
        finish
        (lambda (status)
-         (let ((dirty (vc-ops--dirty-count status)))
-           (vc-ops-ask finish (funcall question dirty)
-                       (lambda ()
-                         (vc-ops--worktree-entry
-                          root path entry here finish
-                          (lambda (_entry)
-                            (vc-ops-step finish root 'ops-worktree-remove path (vc-ops-after finish then)
-                                         :force (> dirty 0)))))))))))))
+         (let ((files (vc-ops--dirty-files status)))
+           (vc-ops-ask finish (funcall question (length files))
+                       (lambda () (vc-ops--remove-as-asked root path entry files here finish then))))))))))
 
 (defun vc-ops-worktree-remove (path &optional expect)
   "Remove the worktree at PATH after asking, with every file in it: the
