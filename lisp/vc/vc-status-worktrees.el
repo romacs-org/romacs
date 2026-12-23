@@ -38,7 +38,8 @@ Worktrees owned by a live agent are always shown."
 (defvar-local vc-status-worktrees--gen 0 "Generation counter dropping stale worktree answers.")
 (defvar-local vc-status-worktrees--action 0 "Action counter dropping stale review openings.")
 (defvar-local vc-status-worktrees--jobs nil "Running backend handles for worktree queries.")
-(defvar-local vc-status-worktrees--loading nil "Non-nil while `review-work' is in flight.")
+(defvar-local vc-status-worktrees--loading nil
+  "Non-nil while `review-work' is in flight, or its rows are yet to be asked.")
 (defvar-local vc-status-worktrees--queue nil "The queue asking the worktrees their state (vc-review-probe.el).")
 (defvar-local vc-status-worktrees--error nil "Why the last listing failed, or nil.")
 (defvar-local vc-status-worktrees--raw nil "The last listing `review-work' gave: a plist.")
@@ -115,9 +116,11 @@ A state kept in PROBES takes no other worktree's turn to be asked."
 ;;;; Async queries
 
 (defun vc-status-worktrees-busy-p (&optional buffer)
-  "Return non-nil while BUFFER (default current) has worktree queries running."
+  "Return non-nil while BUFFER (default current) has worktree queries running
+or answers of theirs yet to show."
   (with-current-buffer (or buffer (current-buffer))
-    (or vc-status-worktrees--loading (vc-review-probe-busy-p vc-status-worktrees--queue))))
+    (or vc-status-worktrees--loading vc-status-worktrees--timer
+        (vc-review-probe-busy-p vc-status-worktrees--queue))))
 
 (defun vc-status-worktrees-summary ()
   "Return the current buffer's computed worktree summary plist, or nil:
@@ -228,9 +231,14 @@ the last good one and its trunk, and says why."
     (unless vc-status-worktrees--error
       (setq vc-status-worktrees--raw work vc-status-worktrees--trunk trunk))
     (vc-status-worktrees--recompute)
+    ;; Either may refresh: loading and the probes are the newer listing's then.
+    (when (eql gen vc-status-worktrees--gen)
+      (setq vc-status-worktrees--loading
+            (and (seq-some #'vc-status-worktrees--probes-of (plist-get vc-status-worktrees--summary :probe)) t)))
     (vc-status-worktrees--notify)
-    ;; Either may have refreshed: the probes are the newer listing's then.
-    (when (eql gen vc-status-worktrees--gen) (vc-status-worktrees--probe-shown))))
+    (when (eql gen vc-status-worktrees--gen)
+      (setq vc-status-worktrees--loading nil)
+      (vc-status-worktrees--probe-shown))))
 
 (defun vc-status-worktrees--while-current (function)
   "A callback applying FUNCTION in this buffer, unless a newer refresh came."
@@ -287,7 +295,9 @@ unless a newer refresh came.  A query that cannot start is a failed listing."
           (if trunk
               (vc-status-worktrees--list main trunk)
             (vc-status-worktrees--query 'review-trunk (list main)
-                                        (lambda (found) (vc-status-worktrees--list main found)))))))))
+                                        (lambda (found)
+                                          (if (consp found) (vc-status-worktrees--landed found)
+                                            (vc-status-worktrees--list main found))))))))))
 
 ;;;; Section helpers and actions
 
