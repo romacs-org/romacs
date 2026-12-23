@@ -196,6 +196,19 @@ unfontified, so redisplay asks for them again."
         (romacs-markdown-follow-link)
         (should (equal browsed "https://example.org/r"))))))
 
+(ert-deftest romacs-markdown-mode-link-at-takes-the-first-definition ()
+  "A reference goes where the document's first definition of it says."
+  (romacs-markdown-mode-tests--with "[r]: first\n\n> [r]: second\n>\n> [go][r] [in](line) [no]()\n"
+    (cl-flet ((dest (label) (save-excursion
+                              (goto-char (point-min))
+                              (search-forward (concat "[" label))
+                              (nth 3 (romacs-markdown-link-at (1- (point)))))))
+      (dotimes (_ 2)
+        (should (equal (mapcar #'dest '("go" "in" "no")) '("first" "line" "")))
+        (font-lock-ensure))
+      (delete-region (point-min) (progn (forward-line 1) (point)))
+      (should (equal (dest "go") "second")))))
+
 (ert-deftest romacs-markdown-mode-colours-each-block-afresh ()
   "A block with no grammar is lexed from its own start: a string the
 block before left open does not run into it."
