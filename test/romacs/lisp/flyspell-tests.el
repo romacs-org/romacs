@@ -243,6 +243,22 @@ The personal dictionary is a file of the test's own, `personal'."
           (global-flyspell-mode -1)
           (mapc #'kill-buffer buffers))))))
 
+(ert-deftest flyspell-tests-global-mode-only-logs-a-missing-dictionary ()
+  "macOS ships no dictionaries: a notice at startup and every file is noise."
+  (let ((ispell-dictionary "xx_XX") (ispell-hunspell-dict-paths-alist nil)
+        (said nil))
+    (cl-letf (((symbol-function 'message)
+               (lambda (&rest _) (push (if inhibit-message 'logged 'shown) said))))
+      (with-temp-buffer
+        (rename-buffer (generate-new-buffer-name "flyspell-tests"))
+        (text-mode)
+        (flyspell--turn-on)
+        (should-not flyspell-mode))
+      (should (equal said '(logged)))
+      ;; Asked for by name, it says why.
+      (with-temp-buffer (flyspell-mode 1))
+      (should (equal said '(shown logged))))))
+
 (ert-deftest flyspell-tests-checkdoc-finds-misspelled-doc-words ()
   (flyspell-tests--with-dictionary
     (with-temp-buffer

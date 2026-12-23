@@ -158,13 +158,18 @@ stay apart from it."
         (setq faces (append listed faces))))
     faces))
 
+(defvar flyspell--global nil
+  "Non-nil while `global-flyspell-mode' turns checking on in a buffer.")
+
 (defun flyspell--set-languages ()
   "Check the current buffer against its dictionaries from now on.
-A dictionary not found turns `flyspell-mode' off, saying why."
+A dictionary not found turns `flyspell-mode' off, saying why: in
+*Messages* alone for the global mode, which nobody may have asked for."
   (condition-case err
       (romacs-spell-set-languages (ispell--languages))
     (error (flyspell-mode -1)
-           (message "Flyspell: %s" (error-message-string err)))))
+           (let ((inhibit-message (or inhibit-message flyspell--global)))
+             (message "Flyspell: %s" (error-message-string err))))))
 
 (defun flyspell--on ()
   "Start checking the current buffer."
@@ -249,7 +254,8 @@ accepting it for the session."
 Not in hidden, indirect or read-only buffers, as jinx."
   (unless (or (minibufferp) buffer-read-only (buffer-base-buffer)
               (string-prefix-p " " (buffer-name)))
-    (if (derived-mode-p 'prog-mode 'conf-mode) (flyspell-prog-mode) (flyspell-mode 1))))
+    (let ((flyspell--global t))
+      (if (derived-mode-p 'prog-mode 'conf-mode) (flyspell-prog-mode) (flyspell-mode 1)))))
 
 ;;;###autoload
 (define-globalized-minor-mode global-flyspell-mode flyspell-mode flyspell--turn-on
