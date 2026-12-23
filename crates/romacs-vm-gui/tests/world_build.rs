@@ -354,6 +354,9 @@ fn an_installed_gui_world_serves_any_home_without_replaying_installation_inputs(
     assert!(census.status.success(), "the installed world did not serve: {}", String::from_utf8_lossy(&census.stderr));
     assert_eq!(files(&installed), before, "a launch wrote to the installation's store");
     assert!(!b.join("cache/romacs/worlds-2").exists(), "a launch made a store of its own");
+    // A store the environment names is the launch's, so the census's too.
+    let named = command(&b).env("ROMACS_WORLD_STORE", b.join("named")).args(["--loadup", "--world-census"]).output().unwrap();
+    assert!(!named.status.success(), "the census described the installation's world, which such a launch skips");
     // The installer asks every record again before it keeps a world: a
     // recorded fact that changed builds the batch world anew, as the GUI's.
     let again = command(&a).env("EMACS_TEST_DIRECTORY", "/elsewhere").arg("--loadup").arg("--world-store").arg(&installed)

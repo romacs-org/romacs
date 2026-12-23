@@ -121,12 +121,12 @@ fn recorder() -> Option<&'static Recorder> {
             let path = match parse_path(std::env::var_os("ROMACS_PRESENT_TRACE")) {
                 Ok(path) => path?,
                 Err(error) => {
-                    tracing::warn!(error, "presentation trace disabled");
+                    tracing::warn!(target: "romacs_options", error, "presentation trace disabled");
                     return None;
                 }
             };
             if !cfg!(target_os = "linux") {
-                tracing::warn!("presentation trace requires Linux clocks");
+                tracing::warn!(target: "romacs_options", "presentation trace requires Linux clocks");
                 return None;
             }
             let (events, incoming) = bounded(CAPACITY);

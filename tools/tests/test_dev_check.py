@@ -361,10 +361,10 @@ class Tests(unittest.TestCase):
     def test_a_change_that_reaches_everything_has_no_plan(self):
         self.assertIsNone(check.plan(answer(everything=True), ROOT))
 
-    def test_the_summary_names_what_the_gate_runs(self):
-        self.assertEqual(check.gate_runs(answer(harnesses=['popup', 'agent'])),
-                         'the gate runs compile_boundaries, primitive_gc_boundary and the harnesses agent, popup')
-        self.assertEqual(check.gate_runs(answer()), 'the gate runs compile_boundaries, primitive_gc_boundary')
+    def test_the_summary_names_what_is_left_to_the_gate_and_to_live_harnesses(self):
+        self.assertEqual(check.left(answer(harnesses=['popup', 'agent'])),
+                         'the gate runs compile_boundaries, primitive_gc_boundary; live harnesses separate: agent, popup')
+        self.assertEqual(check.left(answer()), 'the gate runs compile_boundaries, primitive_gc_boundary')
 
     def test_a_build_that_failed_says_its_errors_and_where(self):
         log = '\n'.join([
