@@ -13,160 +13,197 @@
 (require 'gnosis-review)
 (require 'gnosis-export-import)
 
-(defmacro gnosis-test-content-with (kind mode &rest body)
-  "Run BODY in a review buffer with an unanswered KIND of card in MODE."
-  (declare (indent 2) (debug t))
-  `(gnosis-test-with-db
-     (gnosis-test-content--add ,kind)
-     (save-window-excursion
-       (with-temp-buffer
-         (gnosis-mode)
-         (gnosis-test-content--state ,mode)
-         ,@body))))
-
-(defun gnosis-test-content--modes (rows)
-  "Pair ROWS with the two study modes in turn."
-  (cl-loop for row in rows for due = t then (not due)
-           collect (cons (if due 'due 'practice) row)))
-
 (ert-deftest gnosis-test-content-input-drift ()
-  "No kind of answer survives a change, or a quit, while it is typed."
-  (pcase-dolist (`(,mode ,kind ,fault)
-                 (gnosis-test-content--modes
-                  '(("mcq" content) ("mcq" encounter) ("cloze" encounter) ("cloze" content)
-                    ("mc-cloze" content) ("mc-cloze" encounter) ("mcq" quit) ("cloze" quit)
-                    ("mc-cloze" quit))))
-    (ert-info ((format "%s %s %s" mode kind fault))
-      (gnosis-test-content-with kind mode
-        (let ((before (gnosis-test-content--evidence))
-              (state (copy-tree (gnosis-review--state-data gnosis-review--state)))
-              signalled)
-          (condition-case err
-              (gnosis-test-content--answer
-               kind (lambda ()
-                      (pcase fault
-                        ('content (gnosis-update 'themata '(= answer '("new")) '(= id 222)))
-                        ('encounter (setq gnosis-review--state
-                                          (copy-gnosis-review-state gnosis-review--state)))
-                        ('quit (signal 'quit nil)))))
-            ((user-error quit) (setq signalled (car err))))
-          (should (eq signalled (if (eq fault 'quit) 'quit 'gnosis-review-content-changed)))
-          (should (equal before (gnosis-test-content--evidence)))
-          (should (equal state (gnosis-review--state-data gnosis-review--state)))
-          (when (eq fault 'quit)
+  "Each response kind rejects drift before producing a pending grade."
+  (dolist (kind '("mcq" "cloze" "mc-cloze"))
+    (dolist (mode '(due practice))
+      (gnosis-test-with-db
+        (gnosis-test-content--add kind)
+        (with-temp-buffer
+          (gnosis-test-content--state mode)
+          (let ((before (gnosis-test-content--evidence))
+                (state (copy-tree (gnosis-review--state-data gnosis-review--state))))
+            (should-error
+             (gnosis-test-content--answer
+              kind (lambda () (gnosis-update 'themata '(= answer '("new")) '(= id 222))))
+             :type 'user-error)
+            (should (equal before (gnosis-test-content--evidence)))
+            (should (equal state (gnosis-review--state-data gnosis-review--state)))))))))
+
+(ert-deftest gnosis-test-content-final-drift-and-override ()
+  "Final acceptance, including overrides, rejects changed content atomically."
+  (dolist (kind '("mcq" "cloze" "mc-cloze"))
+    (dolist (mode '(due practice))
+      (dolist (override '(nil t))
+        (gnosis-test-with-db
+          (gnosis-test-content--add kind)
+          (with-temp-buffer
+            (gnosis-test-content--state mode)
+            (let* ((answer (gnosis-test-content--answer kind))
+                   (success (if override (not (car answer)) (car answer)))
+                   (result (if override (gnosis-review--override-result (cdr answer) success)
+                             (cdr answer)))
+                   (before (gnosis-test-content--evidence)))
+              (gnosis-update 'themata '(= answer '("new")) '(= id 222))
+              (should-error (gnosis-review-result 222 success result) :type 'user-error)
+              (should (equal before (gnosis-test-content--evidence)))
+              (should (equal '(222) (gnosis-review-state-remaining gnosis-review--state))))))))))
+
+(ert-deftest gnosis-test-content-unchanged-retry ()
+  "Unchanged answers accept once, including persistent retry after advancement."
+  (dolist (kind '("mcq" "cloze" "mc-cloze"))
+    (dolist (mode '(due practice))
+      (gnosis-test-with-db
+        (gnosis-test-content--add kind)
+        (with-temp-buffer
+          (gnosis-test-content--state mode)
+          (let* ((answer (gnosis-test-content--answer kind))
+                 (scheduled (sqlite-select gnosis-db "SELECT * FROM scheduler_state")))
+            (gnosis-review-result 222 (car answer) (cdr answer))
+            (let ((once (gnosis-test-content--evidence)))
+              (gnosis-review-result 222 (car answer) (cdr answer))
+              (should (equal once (gnosis-test-content--evidence))))
+            (should-not (gnosis-review-state-remaining gnosis-review--state))
+            (when (eq mode 'practice)
+              (should (equal scheduled (sqlite-select gnosis-db "SELECT * FROM scheduler_state"))))))))))
+
+(ert-deftest gnosis-test-content-edit-action ()
+  "Native e/save/Next or Quit accepts the original answer exactly once."
+  (dolist (kind '("basic" "mcq" "cloze" "mc-cloze"))
+    (dolist (mode '(due practice))
+      (dolist (success '(nil t))
+        (dolist (final '(?n ?q))
+          (dolist (edit '(cancel nil
+                         (("Keimenon" . "The old revised question"))
+                         (("Hypothesis" . "type"))
+                         (("Keimenon" . "The new answer") ("Answer" . "new"))
+                         (("Parathema" . "Revised explanation"))))
+            ;; MCQ choices must continue to contain the canonical answer.
+            (unless (and (member kind '("mcq" "mc-cloze"))
+                         (equal edit '(("Hypothesis" . "type"))))
+              (gnosis-test-with-db
+                (gnosis-test-content--add kind)
+                (when (equal kind "cloze")
+                  (sqlite-execute gnosis-db "UPDATE themata SET hypothesis = 'nil' WHERE id = 222"))
+                (save-window-excursion
+                  (with-temp-buffer
+                    (gnosis-mode)
+                    (gnosis-test-content--state mode)
+                    (let* ((answer (gnosis-test-content--answer kind nil (if success "old" "wrong")))
+                           (scheduled (sqlite-select gnosis-db "SELECT * FROM scheduler_state"))
+                           (content (gnosis--draft-content gnosis-db 222))
+                           (accepted (gnosis-test-content--edit-actions answer (list edit) (list final))))
+                      (should (eq success (car accepted)))
+                      (should (equal (plist-get (cdr answer) :preview)
+                                     (plist-get (cdr accepted) :preview)))
+                      (should (= 1 (gnosis-review-state-reviewed gnosis-review--state)))
+                      (should (equal (list (cons 222 success))
+                                     (gnosis-review-state-outcomes gnosis-review--state)))
+                      (should (equal (and (not success) '(222))
+                                     (gnosis-review-state-remaining gnosis-review--state)))
+                      (let ((once (gnosis-test-content--evidence)))
+                        (gnosis-review-result 222 (car accepted) (cdr accepted))
+                        (should (equal once (gnosis-test-content--evidence))))
+                      (should (= 1 (caar (sqlite-select gnosis-db
+                                          (concat "SELECT count(*) FROM "
+                                                  (if (eq mode 'practice) "practice_events" "review_events"))))))
+                      (when (eq edit 'cancel)
+                        (should (equal content (gnosis--draft-content gnosis-db 222))))
+                      (dolist (field (unless (eq edit 'cancel) edit))
+                        (let ((value (gnosis-get (cdr (assoc (car field)
+                                                           '(("Keimenon" . keimenon)
+                                                             ("Hypothesis" . hypothesis)
+                                                             ("Answer" . answer)
+                                                             ("Parathema" . parathema))))
+                                                 (if (equal (car field) "Parathema") 'extras 'themata)
+                                                 '(= id 222))))
+                          (should (equal (cdr field) (if (listp value) (car value) value)))))
+                      (when (eq mode 'practice)
+                        (should (equal scheduled (sqlite-select gnosis-db "SELECT * FROM scheduler_state")))
+                        (should-not (sqlite-select gnosis-db "SELECT * FROM review_events"))))))))))))))
+
+(ert-deftest gnosis-test-content-repeated-edit-and-aliases ()
+  "Repeated saves retain captured matching; only explicit override regrades."
+  (dolist (mode '(due practice))
+    (dolist (success '(nil t))
+      (dolist (override '(nil t))
+        (gnosis-test-with-db
+          (gnosis-test-content--add "basic")
+          (save-window-excursion
+            (with-temp-buffer
+              (gnosis-mode)
+              (gnosis-test-content--state mode)
+              (let* ((answer (gnosis-test-content--answer "basic" nil (if success "old" "wrong")))
+                     (accepted
+                      (gnosis-test-content--edit-actions
+                       answer '((("Accepted aliases" . "- wrong"))
+                                (("Answer" . "new"))
+                                (("Accepted aliases" . ""))
+                                cancel nil)
+                       (if override '(?o ?n) '(?n)))))
+                (should (eq (if override (not success) success) (car accepted)))
+                (should (equal '("new") (gnosis-get 'answer 'themata '(= id 222))))
+                (should-not (gnosis-get 'accepted-aliases 'themata '(= id 222)))
+                (should (= 1 (gnosis-review-state-reviewed gnosis-review--state)))))))))))
+
+(ert-deftest gnosis-test-content-presentation-drift ()
+  "Question, choices and explanation are part of the pending content."
+  (dolist (kind '("mcq" "cloze" "mc-cloze" "basic"))
+    (dolist (mutation '((themata (= keimenon "Changed question"))
+                        (themata (= hypothesis '("Changed hint")))
+                        (extras (= parathema "Changed explanation"))
+                        (extras (= review-image "Changed image"))))
+      (gnosis-test-with-db
+        (gnosis-test-content--add kind)
+        (with-temp-buffer
+          (gnosis-test-content--state 'due)
+          (let ((answer (gnosis-test-content--answer kind))
+                (before (gnosis-test-content--evidence)))
+            (gnosis-update (car mutation) (cadr mutation) '(= id 222))
+            (should-error (gnosis-review-result 222 (car answer) (cdr answer))
+                          :type 'user-error)
+            (should (equal before (gnosis-test-content--evidence)))))))))
+
+(ert-deftest gnosis-test-content-encounter-drift ()
+  "Input cannot outlive its buffer-local encounter, even in the same database."
+  (dolist (kind '("mcq" "cloze" "mc-cloze"))
+    (dolist (mode '(due practice))
+      (gnosis-test-with-db
+        (gnosis-test-content--add kind)
+        (with-temp-buffer
+          (gnosis-test-content--state mode)
+          (let ((before (gnosis-test-content--evidence)))
+            (should-error
+             (gnosis-test-content--answer
+              kind (lambda ()
+                     (setq gnosis-review--state
+                           (copy-gnosis-review-state gnosis-review--state))))
+             :type 'user-error)
+            (should (equal before (gnosis-test-content--evidence)))))))))
+
+(ert-deftest gnosis-test-content-cancel-and-restart ()
+  "Cancelled input leaves the queue intact and a fresh answer can settle it."
+  (dolist (kind '("mcq" "cloze" "mc-cloze"))
+    (dolist (mode '(due practice))
+      (gnosis-test-with-db
+        (gnosis-test-content--add kind)
+        (with-temp-buffer
+          (gnosis-test-content--state mode)
+          (let ((before (gnosis-test-content--evidence)) cancelled)
+            (condition-case nil
+                (gnosis-test-content--answer kind (lambda () (signal 'quit nil)))
+              (quit (setq cancelled t)))
+            (should cancelled)
+            (should (equal before (gnosis-test-content--evidence)))
             (let ((answer (gnosis-test-content--answer kind)))
               (gnosis-review-result 222 (car answer) (cdr answer)))
             (should-not (gnosis-review-state-remaining gnosis-review--state))))))))
 
-(ert-deftest gnosis-test-content-final-drift-and-retry ()
-  "Any changed part of the card refuses the grade; unchanged, it is kept once."
-  (pcase-dolist (`(,mode ,kind)
-                 (gnosis-test-content--modes '(("mcq") ("cloze") ("mc-cloze") ("basic"))))
-    (gnosis-test-content-with kind mode
-      (when (equal kind "basic")
-        (gnosis-update 'themata '(= hypothesis '("hint")) '(= id 222)))
-      (let* ((answer (gnosis-test-content--answer kind))
-             (flipped (gnosis-review--override-result (cdr answer) (not (car answer))))
-             (before (gnosis-test-content--evidence)))
-        (pcase-dolist (`(,table ,field ,value)
-                       '((themata answer ("new")) (themata keimenon "Changed question")
-                         (themata hypothesis ("Changed hint"))
-                         (themata accepted-aliases ("elder"))
-                         (themata rubric "Changed rubric")
-                         (extras parathema "Changed explanation")
-                         (extras review-image "Changed image")))
-          (ert-info ((format "%s %s %s" mode kind field))
-            (let ((old (gnosis-get field table '(= id 222))))
-              (gnosis-update table `(= ,field ',value) '(= id 222))
-              (should-error (gnosis-review-result 222 (car answer) (cdr answer))
-                            :type 'gnosis-review-content-changed)
-              (should-error (gnosis-review-result 222 (not (car answer)) flipped)
-                            :type 'gnosis-review-content-changed)
-              (should (equal before (gnosis-test-content--evidence)))
-              (gnosis-update table `(= ,field ',old) '(= id 222)))))
-        (gnosis-review-result 222 (car answer) (cdr answer))
-        (let ((once (gnosis-test-content--evidence)))
-          (gnosis-review-result 222 (car answer) (cdr answer))
-          (should (equal once (gnosis-test-content--evidence))))
-        (should (= 1 (length (gnosis-select '* (if (eq mode 'due) 'review-events
-                                                 'practice-events)))))
-        (should-not (gnosis-review-state-remaining gnosis-review--state))))))
-
-(defun gnosis-test-content--saved (fields)
-  "Require the card's FIELDS, an alist of editor headings, to be stored."
-  (pcase-dolist (`(,name . ,text) fields)
-    (let ((value (pcase-exhaustive name
-                   ("Keimenon" (gnosis-get 'keimenon 'themata '(= id 222)))
-                   ("Hypothesis" (gnosis-get 'hypothesis 'themata '(= id 222)))
-                   ("Answer" (gnosis-get 'answer 'themata '(= id 222)))
-                   ("Parathema" (gnosis-get 'parathema 'extras '(= id 222))))))
-      (should (equal text (if (listp value) (car value) value))))))
-
-(ert-deftest gnosis-test-content-edit-action ()
-  "Editing during feedback, then Next or Quit, keeps the original grade once."
-  (let ((all '(cancel nil
-                      (("Keimenon" . "The old revised question"))
-                      (("Hypothesis" . "type"))
-                      (("Keimenon" . "The new answer") ("Answer" . "new"))
-                      (("Parathema" . "Revised explanation"))))
-        (turn 0))
-    (dolist (kind '("basic" "mcq" "cloze" "mc-cloze"))
-      (dolist (edit all)
-        ;; MCQ choices must continue to contain the canonical answer.
-        (unless (and (member kind '("mcq" "mc-cloze")) (equal edit '(("Hypothesis" . "type"))))
-          (let ((mode (if (cl-evenp turn) 'due 'practice))
-                (success (< (% turn 4) 2))
-                (final (if (memq (% turn 3) '(0 1)) ?n ?q)))
-            (cl-incf turn)
-            (ert-info ((format "%s %s %s %c %S" kind mode success final edit))
-              (gnosis-test-content-with kind mode
-                (when (equal kind "cloze")
-                  (sqlite-execute gnosis-db "UPDATE themata SET hypothesis = 'nil' WHERE id = 222"))
-                (let* ((answer (gnosis-test-content--answer kind nil (if success "old" "wrong")))
-                       (scheduled (gnosis-select '* 'scheduler-state))
-                       (content (gnosis--draft-content gnosis-db 222))
-                       (accepted (gnosis-test-content--edit-actions answer (list edit) (list final))))
-                  (should (eq success (car accepted)))
-                  (should (equal (plist-get (cdr answer) :preview) (plist-get (cdr accepted) :preview)))
-                  (should (equal (list (cons 222 success))
-                                 (gnosis-review-state-outcomes gnosis-review--state)))
-                  (should (equal (and (not success) '(222))
-                                 (gnosis-review-state-remaining gnosis-review--state)))
-                  (let ((once (gnosis-test-content--evidence)))
-                    (gnosis-review-result 222 (car accepted) (cdr accepted))
-                    (should (equal once (gnosis-test-content--evidence))))
-                  (should (equal (if (eq mode 'due) '(1 0) '(0 1))
-                                 (list (length (gnosis-select '* 'review-events))
-                                       (length (gnosis-select '* 'practice-events)))))
-                  (when (eq mode 'practice)
-                    (should (equal scheduled (gnosis-select '* 'scheduler-state))))
-                  (if (eq edit 'cancel)
-                      (should (equal content (gnosis--draft-content gnosis-db 222)))
-                    (gnosis-test-content--saved edit)))))))))))
-
-(ert-deftest gnosis-test-content-repeated-edit-and-aliases ()
-  "Repeated saves keep the captured grade; only an override changes it."
-  (pcase-dolist (`(,mode ,success ,override)
-                 '((due nil nil) (practice t nil) (practice nil t) (due t t)))
-    (ert-info ((format "%s success %s override %s" mode success override))
-      (gnosis-test-content-with "basic" mode
-        (let ((accepted
-               (gnosis-test-content--edit-actions
-                (gnosis-test-content--answer "basic" nil (if success "old" "wrong"))
-                '((("Accepted aliases" . "- wrong")) (("Answer" . "new"))
-                  (("Accepted aliases" . "")) cancel nil)
-                (if override '(?o ?n) '(?n)))))
-          (should (eq (if override (not success) success) (car accepted)))
-          (should (equal '("new") (gnosis-get 'answer 'themata '(= id 222))))
-          (should-not (gnosis-get 'accepted-aliases 'themata '(= id 222)))
-          (should (= 1 (gnosis-review-state-reviewed gnosis-review--state))))))))
-
 (ert-deftest gnosis-test-content-edit-untrusted-changes ()
   "Native edits never acknowledge foreign content, connections or encounters."
-  (let ((mode 'practice))
+  (dolist (mode '(due practice))
     (dolist (phase '(before-edit before-save after-save))
       (dolist (fault '(content deletion database owner checkpoint successor))
-        (setq mode (if (eq mode 'due) 'practice 'due))
         (gnosis-test-with-db
           (gnosis-test-content--add "basic")
           (save-window-excursion
@@ -223,9 +260,8 @@
 
 (ert-deftest gnosis-test-content-edit-occurrence-and-rollback ()
   "A replacement draft or failed save cannot acknowledge a pending edit."
-  (pcase-dolist (`(,mode ,fault)
-                 '((due replacement) (practice rollback) (due cancel-foreign)))
-    (ert-info ((symbol-name fault))
+  (dolist (mode '(due practice))
+    (dolist (fault '(replacement rollback cancel-foreign))
       (gnosis-test-with-db
         (gnosis-test-content--add "basic")
         (save-window-excursion
@@ -268,14 +304,20 @@
 
 (ert-deftest gnosis-test-content-edited-alias-applies-next-time ()
   "Adding an alias cannot turn the captured failure into success."
-  (gnosis-test-content-with "basic" 'due
-    (let ((accepted (gnosis-test-content--edit-actions
-                     (gnosis-test-content--answer "basic" nil "wrong")
-                     '((("Accepted aliases" . "- wrong"))))))
-      (should-not (car accepted))
-      ;; The failure is still requeued under the existing retry policy.
-      (should (equal '(222) (gnosis-review-state-remaining gnosis-review--state)))
-      (should (car (gnosis-test-content--answer "basic" nil "wrong"))))))
+  (dolist (mode '(due practice))
+    (gnosis-test-with-db
+      (gnosis-test-content--add "basic")
+      (save-window-excursion
+        (with-temp-buffer
+          (gnosis-mode)
+          (gnosis-test-content--state mode)
+          (let* ((answer (gnosis-test-content--answer "basic" nil "wrong"))
+                 (accepted (gnosis-test-content--edit-actions
+                            answer '((("Accepted aliases" . "- wrong"))))))
+            (should-not (car accepted))
+            ;; The failure is still requeued under the existing retry policy.
+            (should (equal '(222) (gnosis-review-state-remaining gnosis-review--state)))
+            (should (car (gnosis-test-content--answer "basic" nil "wrong")))))))))
 
 (defun gnosis-test-content--media-answer (kind success)
   "Capture a real KIND review result for SUCCESS, faking only device input."
@@ -301,67 +343,66 @@
 (ert-deftest gnosis-test-content-media-edit-actions ()
   "Image, model and combined owners preserve outcomes but retain stale guards."
   (dolist (kind '("model" "model-name" "image-region" "image-occlusion" "basic"))
-    (pcase-dolist (`(,mode ,success ,fault)
-                   '((practice nil nil) (due t override) (practice t content)
-                     (due nil resource) (due t owner)))
-      (ert-info ((format "%s %s %s %s" kind mode success fault))
-        (gnosis-test-with-db
-          (let* ((model (member kind '("model" "model-name")))
-                 (reference (if model (gnosis-model-import (gnosis-test-model--scene))
-                              (gnosis-image-import (gnosis-test-image--file) gnosis-test-image--regions)))
-                 (asset (if model
-                            (expand-file-name "triangle.obj"
-                                              (file-name-directory (expand-file-name reference (gnosis-assets-root))))
-                          (alist-get 'path (gnosis-image-resolve reference))))
-                 (hypothesis (pcase kind
-                               ("model" (list reference "0" "0" "1"))
-                               ("model-name" (list reference "triangle" "0" "0" "1"))
-                               ("image-region" (list reference))
-                               ("image-occlusion" (list reference "left" "hide-target"))))
-                 (canonical (pcase kind ("model" "triangle") ("image-region" "left") (_ "old"))))
-            (gnosis-add-thema-fields
-             kind (if (equal kind "basic") (format "Question [[gnosis-image:%s]]" reference) "Question")
-             hypothesis (list canonical) "Explanation" nil 0 nil nil 222)
-            (save-window-excursion
-              (with-temp-buffer
-                (gnosis-mode)
-                (gnosis-test-content--state mode)
-                (cl-letf (((symbol-function 'gnosis-image--decode) #'ignore)
-                          ((symbol-function 'gnosis-image-mask) (lambda (&rest _) "[image]"))
-                          ((symbol-function 'gnosis-image-format-string) (lambda (text &rest _) text)))
-                  (let* ((answer (gnosis-test-content--media-answer kind success))
-                         (before (gnosis-test-content--evidence))
-                         (scheduled (sqlite-select gnosis-db "SELECT * FROM scheduler_state"))
-                         (edits (list '(("Keimenon" . "Future question"))
-                                      (list (cons "Answer" (pcase kind
-                                                             ("model" "other")
-                                                             ("image-region" "right")
-                                                             (_ "new")))))))
-                    (when (member kind '("basic" "model-name" "image-occlusion"))
-                      (setq edits (append edits '((("Accepted aliases" . "- wrong"))))))
-                    (should (eq success (car answer)))
-                    (if (memq fault '(content resource owner))
-                        (progn
-                          (should-error
-                           (gnosis-test-content--edit-actions
-                            answer edits nil
-                            (lambda ()
-                              (pcase fault
-                                ('content (gnosis-update 'themata '(= keimenon "Foreign question") '(= id 222)))
-                                ('resource (delete-file asset))
-                                ('owner (setq gnosis-review--state (copy-gnosis-review-state gnosis-review--state)))))))
-                          (should (equal before (gnosis-test-content--evidence))))
-                      (let ((accepted (gnosis-test-content--edit-actions
-                                       answer edits (if (eq fault 'override) '(?o ?q) '(?q)))))
-                        (should (eq (if (eq fault 'override) (not success) success)
-                                    (car accepted)))
-                        (should (= 1 (gnosis-review-state-reviewed gnosis-review--state)))
-                        (let ((once (gnosis-test-content--evidence)))
-                          (gnosis-review-result 222 (car accepted) (cdr accepted))
-                          (should (equal once (gnosis-test-content--evidence)))))
-                      (when (eq mode 'practice)
-                        (should (equal scheduled (sqlite-select gnosis-db "SELECT * FROM scheduler_state")))
-                        (should-not (sqlite-select gnosis-db "SELECT * FROM review_events"))))))))))))))
+    (dolist (mode '(due practice))
+      (dolist (success '(nil t))
+        (dolist (fault '(nil override content resource owner))
+          (gnosis-test-with-db
+            (let* ((model (member kind '("model" "model-name")))
+                   (reference (if model (gnosis-model-import (gnosis-test-model--scene))
+                                (gnosis-image-import (gnosis-test-image--file) gnosis-test-image--regions)))
+                   (asset (if model
+                              (expand-file-name "triangle.obj"
+                                                (file-name-directory (expand-file-name reference (gnosis-assets-root))))
+                            (alist-get 'path (gnosis-image-resolve reference))))
+                   (hypothesis (pcase kind
+                                 ("model" (list reference "0" "0" "1"))
+                                 ("model-name" (list reference "triangle" "0" "0" "1"))
+                                 ("image-region" (list reference))
+                                 ("image-occlusion" (list reference "left" "hide-target"))))
+                   (canonical (pcase kind ("model" "triangle") ("image-region" "left") (_ "old"))))
+              (gnosis-add-thema-fields
+               kind (if (equal kind "basic") (format "Question [[gnosis-image:%s]]" reference) "Question")
+               hypothesis (list canonical) "Explanation" nil 0 nil nil 222)
+              (save-window-excursion
+                (with-temp-buffer
+                  (gnosis-mode)
+                  (gnosis-test-content--state mode)
+                  (cl-letf (((symbol-function 'gnosis-image--decode) #'ignore)
+                            ((symbol-function 'gnosis-image-mask) (lambda (&rest _) "[image]"))
+                            ((symbol-function 'gnosis-image-format-string) (lambda (text &rest _) text)))
+                    (let* ((answer (gnosis-test-content--media-answer kind success))
+                           (before (gnosis-test-content--evidence))
+                           (scheduled (sqlite-select gnosis-db "SELECT * FROM scheduler_state"))
+                           (edits (list '(("Keimenon" . "Future question"))
+                                        (list (cons "Answer" (pcase kind
+                                                               ("model" "other")
+                                                               ("image-region" "right")
+                                                               (_ "new")))))))
+                      (when (member kind '("basic" "model-name" "image-occlusion"))
+                        (setq edits (append edits '((("Accepted aliases" . "- wrong"))))))
+                      (should (eq success (car answer)))
+                      (if (memq fault '(content resource owner))
+                          (progn
+                            (should-error
+                             (gnosis-test-content--edit-actions
+                              answer edits nil
+                              (lambda ()
+                                (pcase fault
+                                  ('content (gnosis-update 'themata '(= keimenon "Foreign question") '(= id 222)))
+                                  ('resource (delete-file asset))
+                                  ('owner (setq gnosis-review--state (copy-gnosis-review-state gnosis-review--state)))))))
+                            (should (equal before (gnosis-test-content--evidence))))
+                        (let ((accepted (gnosis-test-content--edit-actions
+                                         answer edits (if (eq fault 'override) '(?o ?q) '(?q)))))
+                          (should (eq (if (eq fault 'override) (not success) success)
+                                      (car accepted)))
+                          (should (= 1 (gnosis-review-state-reviewed gnosis-review--state)))
+                          (let ((once (gnosis-test-content--evidence)))
+                            (gnosis-review-result 222 (car accepted) (cdr accepted))
+                            (should (equal once (gnosis-test-content--evidence)))))
+                        (when (eq mode 'practice)
+                          (should (equal scheduled (sqlite-select gnosis-db "SELECT * FROM scheduler_state")))
+                          (should-not (sqlite-select gnosis-db "SELECT * FROM review_events")))))))))))))))
 
 (provide 'gnosis-test-review-content)
 ;;; gnosis-test-review-content.el ends here

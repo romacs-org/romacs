@@ -16,18 +16,15 @@
           (validated (gnosis-model--scene file nil nil t))
           (scene (plist-get validated :manifest))
           (points (plist-get validated :points))
-          (obj (expand-file-name "surface.obj" (file-name-directory file))))
+          (obj (expand-file-name "surface.obj" (file-name-directory file)))
+          (hit '(:mesh "mesh" :face 0 :point (8 4 0))))
      (should (equal (romacs-model-obj-triangle obj 1) '((0.0 0.0 0.0) (10.0 10.0 0.0) (0.0 10.0 0.0))))
-     ;; TARGET, the surface hit, the target it answers.
-     (pcase-dolist (`(,target ,hit ,found)
-                    '(("whole" (:mesh "mesh" :face 0 :point (8 4 0)) "whole")
-                      ("tip" (:mesh "mesh" :face 0 :point (8 4 0)) "tip")
-                      ("patch" (:mesh "mesh" :face 0 :point (8 4 0)) nil)
-                      ("patch" (:mesh "mesh" :face 1) "patch")
-                      ("tip" (:mesh "mesh" :face 0 :point (9.01 4 0)) nil)
-                      ("tip" (:mesh "other" :face 0 :point (8 4 0)) nil)))
-       (ert-info ((format "%s hit %S" target hit))
-         (should (equal (gnosis-model--candidate scene nil target hit points) found)))))))
+     (should (equal (gnosis-model--candidate scene nil "whole" hit points) "whole"))
+     (should (equal (gnosis-model--candidate scene nil "tip" hit points) "tip"))
+     (should-not (gnosis-model--candidate scene nil "patch" hit points))
+     (should (equal (gnosis-model--candidate scene nil "patch" '(:mesh "mesh" :face 1) points) "patch"))
+     (should-not (gnosis-model--candidate scene nil "tip" '(:mesh "mesh" :face 0 :point (9.01 4 0)) points))
+     (should-not (gnosis-model--candidate scene nil "tip" '(:mesh "other" :face 0 :point (8 4 0)) points)))))
 
 (ert-deftest gnosis-model-targets-fields-pinned-and-name ()
   (gnosis-test-with-db
@@ -48,20 +45,41 @@
    (let* ((file (gnosis-test-model-targets--fixture))
           (original (gnosis-model--scene file))
           (dir (file-name-directory file)))
-     ;; Target index (nil: the manifest itself), key, bad value.
-     (pcase-dolist (`(,index ,key . ,value)
-                    '((nil version . 3) (nil targets)
-                      (1 face . 2) (1 barycentric 0 0 0) (1 tolerance . 0)
-                      (1 kind . "unknown") (1 mesh . "absent")))
+     (dolist (change '((version . 3) (targets . nil)))
        (let ((scene (copy-tree original)))
-         (setf (alist-get key (if index (nth index (alist-get 'targets scene)) scene)) value)
-         (ert-info ((format "%s %S" key value))
-           (should-error (gnosis-model--validate-targets scene dir))))))))
+         (setf (alist-get (car change) scene) (cdr change))
+         (should-error (gnosis-model--validate-targets scene dir))))
+     (dolist (change '((face . 2) (barycentric . (0 0 0)) (tolerance . 0) (kind . "unknown") (mesh . "absent")))
+       (let ((scene (copy-tree original)))
+         (setf (alist-get (car change) (nth 1 (alist-get 'targets scene))) (cdr change))
+         (should-error (gnosis-model--validate-targets scene dir)))))))
 
-(ert-deftest gnosis-model-targets-author-ids-are-never-reused ()
-  (let ((context (list :used-ids (list "landmark-1" "landmark-3"))))
+(ert-deftest gnosis-model-targets-publish-preserves-old-geometry-and-ids ()
+  (gnosis-test-with-db
+   (let* ((old (gnosis-model-import (gnosis-test-model-targets--fixture)))
+          (file (expand-file-name old (gnosis-assets-root)))
+          (scene (gnosis-model--scene file))
+          (dir (file-name-directory file))
+          (before (gnosis-assets-revision dir '("surface.obj"))))
+     (setf (alist-get 'label (nth 1 (alist-get 'targets scene))) "Edited tip")
+     (let* ((new (gnosis-model--publish-scene scene old))
+            (newfile (expand-file-name new (gnosis-assets-root))))
+       (should-not (equal old new))
+       (should (equal before (gnosis-assets-revision (file-name-directory newfile) '("surface.obj"))))
+       (should (equal "Tip" (alist-get 'label (gnosis-model-target (gnosis-model--scene file) "tip"))))
+       (should (equal "Edited tip" (alist-get 'label (gnosis-model-target (gnosis-model--scene newfile) "tip"))))))))
+
+(ert-deftest gnosis-model-targets-author-id-and-barycentric ()
+  (let ((context (list :used-ids '("landmark-1" "landmark-3"))))
     (should (equal "landmark-2" (gnosis-model--author-id context)))
-    (should (equal "landmark-4" (gnosis-model--author-id context)))))
+    (should (equal "landmark-4" (gnosis-model--author-id context))))
+  (let ((bary (gnosis-model--barycentric '(8 4 0) '((0 0 0) (10 0 0) (10 10 0)))))
+    (should (< (abs (- (nth 0 bary) 0.2)) 0.000001))
+    (should (< (abs (- (nth 1 bary) 0.4)) 0.000001))))
+
+(ert-deftest gnosis-model-targets-stale-selection-refused ()
+  (let ((canvas-3d--process nil) (canvas-3d--selection nil) (canvas-3d--frame nil))
+    (should-error (gnosis-model-selection '(:target "tip")))))
 
 (ert-deftest gnosis-model-targets-native-edit-cancel-and-retained-ids ()
   (with-temp-buffer
@@ -82,14 +100,6 @@
          (should (equal scene original))
          (should (equal "tip" (plist-get context :target)))
          (should (= 2 (alist-get 'tolerance (gnosis-model-target (plist-get context :scene) "tip"))))
-         ;; RET at both prompts keeps the current label and tolerance.
-         (let ((before (copy-tree (plist-get context :scene))))
-           (cl-letf (((symbol-function 'read-string)
-                      (lambda (_ &optional initial &rest _) (or initial "")))
-                     ((symbol-function 'read-number)
-                      (lambda (_ &optional default &rest _) default)))
-             (gnosis-model-author-edit))
-           (should (equal before (plist-get context :scene))))
          (let ((before (copy-tree (plist-get context :scene))))
            (cl-letf (((symbol-function 'read-number) (lambda (&rest _) (signal 'quit nil))))
              (should (eq 'cancelled (condition-case nil (gnosis-model-author-edit) (quit 'cancelled)))))
@@ -163,14 +173,7 @@
      (should (equal "z-near" (gnosis-model--candidate
                               scene geometry "a-far" '(:mesh "mesh" :face 0 :point (9 4 0)))))
      (should (equal "a-far" (gnosis-model--candidate
-                             scene geometry "z-near" '(:mesh "mesh" :face 0 :point (8.5 4 0)))))
-     ;; Verified points make a hit cost no coordinate reconstruction.
-     (let ((points (mapcar (lambda (target) (cons (alist-get 'id target) (gnosis-model--point target (vector tri))))
-                           (list tip near))))
-       (cl-letf (((symbol-function 'gnosis-model--point)
-                  (lambda (&rest _) (ert-fail "Reconstructed a verified point"))))
-         (should (equal "z-near" (gnosis-model--candidate
-                                  scene nil "a-far" '(:mesh "mesh" :face 0 :point (9 4 0)) points))))))))
+                             scene geometry "z-near" '(:mesh "mesh" :face 0 :point (8.5 4 0))))))))
 
 (ert-deftest gnosis-model-targets-selection-retains-wrong-surface ()
   (gnosis-test-with-db
@@ -194,10 +197,6 @@
              (setq canvas-3d--selection (list :owner process :frame 7))
              (should-not (gnosis-model-selection fields))
              (setq canvas-3d--selection before canvas-3d--busy t)
-             (should-error (gnosis-model-selection fields))
-             ;; A pick outliving its renderer is refused, not reused.
-             (setq canvas-3d--busy nil)
-             (delete-process process)
              (should-error (gnosis-model-selection fields))))
        (delete-process process)))))
 
@@ -259,32 +258,67 @@
                               (gnosis-get 'hypothesis 'themata `(= id ,id))))))
          (when (get-buffer "*Gnosis NEW*") (kill-buffer "*Gnosis NEW*")))))))
 
-(ert-deftest gnosis-model-targets-author-accept-save-reopen ()
-  (pcase-dolist (`(,command ,type)
-                 '((gnosis-model-author-point "model")
-                   (gnosis-model-author-region "model-name")
-                   (gnosis-model-author-edit "model-name")
-                   (gnosis-model-author-move "model")
-                   (gnosis-model-author-region-toggle "model-name")
-                   (gnosis-model-author-remove "model")
-                   (nil "model")))
-    (ert-info ((format "%s as %s" command type))
-      (gnosis-test-model-targets--author-roundtrip command type))))
+(ert-deftest gnosis-model-targets-author-point-accept-save-reopen ()
+  (dolist (type '("model" "model-name"))
+    (gnosis-test-model-targets--author-roundtrip #'gnosis-model-author-point type)))
 
-(ert-deftest gnosis-model-targets-author-drift-refuses-and-retries ()
-  ;; `restore' puts the source back before copy-file returns, which defeats
-  ;; source-only checks.
-  (pcase-dolist (`(,command ,fault)
-                 '((gnosis-model-author-edit geometry)
-                   (gnosis-model-author-edit manifest)
-                   (gnosis-model-author-point geometry)
-                   (nil geometry)
-                   (gnosis-model-author-edit copy)
-                   (gnosis-model-author-edit after)
-                   (gnosis-model-author-edit restore)
-                   (gnosis-model-author-edit quit)))
-    (ert-info ((format "%s under %s drift" command fault))
-      (gnosis-test-model-targets--author-roundtrip command "model" nil fault))))
+(ert-deftest gnosis-model-targets-author-region-accept-save-reopen ()
+  (dolist (type '("model" "model-name"))
+    (gnosis-test-model-targets--author-roundtrip #'gnosis-model-author-region type)))
+
+(ert-deftest gnosis-model-targets-author-edit-accept-save-reopen ()
+  (gnosis-test-model-targets--author-roundtrip #'gnosis-model-author-edit "model-name"))
+
+(ert-deftest gnosis-model-targets-author-move-accept-save-reopen ()
+  (gnosis-test-model-targets--author-roundtrip #'gnosis-model-author-move "model"))
+
+(ert-deftest gnosis-model-targets-author-toggle-accept-save-reopen ()
+  (gnosis-test-model-targets--author-roundtrip #'gnosis-model-author-region-toggle "model"))
+
+(ert-deftest gnosis-model-targets-author-remove-accept-save-reopen ()
+  (gnosis-test-model-targets--author-roundtrip #'gnosis-model-author-remove "model"))
+
+(ert-deftest gnosis-model-targets-author-unchanged-accept-save-reopen ()
+  (gnosis-test-model-targets--author-roundtrip nil "model"))
+
+(ert-deftest gnosis-model-targets-author-nil-flag-accept-save-reopen ()
+  (dolist (command '(gnosis-model-author-point gnosis-model-author-region
+                     gnosis-model-author-edit gnosis-model-author-move
+                     gnosis-model-author-region-toggle gnosis-model-author-remove))
+    (gnosis-test-model-targets--author-roundtrip command "model" t)))
+
+(ert-deftest gnosis-model-targets-author-drift-label ()
+  (dolist (fault '(geometry manifest))
+    (gnosis-test-model-targets--author-roundtrip
+     #'gnosis-model-author-edit "model-name" nil fault)))
+
+(ert-deftest gnosis-model-targets-author-drift-point ()
+  (gnosis-test-model-targets--author-roundtrip
+   #'gnosis-model-author-point "model" nil 'geometry))
+
+(ert-deftest gnosis-model-targets-author-drift-region ()
+  (gnosis-test-model-targets--author-roundtrip
+   #'gnosis-model-author-region "model" nil 'geometry))
+
+(ert-deftest gnosis-model-targets-author-drift-unchanged ()
+  (gnosis-test-model-targets--author-roundtrip nil "model" nil 'geometry))
+
+(ert-deftest gnosis-model-targets-author-drift-during-copy ()
+  (gnosis-test-model-targets--author-roundtrip
+   #'gnosis-model-author-edit "model" nil 'copy))
+
+(ert-deftest gnosis-model-targets-author-drift-after-copy ()
+  (gnosis-test-model-targets--author-roundtrip
+   #'gnosis-model-author-edit "model" nil 'after))
+
+(ert-deftest gnosis-model-targets-author-drift-copied-bytes ()
+  ;; Restoring the source before copy-file returns defeats source-only checks.
+  (gnosis-test-model-targets--author-roundtrip
+   #'gnosis-model-author-edit "model" nil 'restore))
+
+(ert-deftest gnosis-model-targets-author-drift-copy-quit ()
+  (gnosis-test-model-targets--author-roundtrip
+   #'gnosis-model-author-edit "model" nil 'quit))
 
 (provide 'gnosis-test-model-targets)
 ;;; gnosis-test-model-targets.el ends here

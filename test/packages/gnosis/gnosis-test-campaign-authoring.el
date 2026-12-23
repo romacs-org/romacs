@@ -10,25 +10,26 @@
 (require 'gnosis-test-draft-ownership)
 
 (ert-deftest gnosis-test-campaign-authoring-cloze-spans ()
-  "Each answer needs its own occurrence; accepted cards save through C-c C-c."
   (dolist (case '(("alpha" ("alpha" "alpha") nil)
                   ("alpha" ("alpha" "pha") nil)
                   ("alpha alpha" ("alpha" "alpha") t)
                   ("ababa" ("ab" "aba") t)
                   ("12.2 and 2" ("2" "2") t)
                   ("transporter" ("port") t)))
-    (pcase-let ((`(,text ,answers ,valid) case))
-      (should (equal case (list text answers (gnosis-cloze-check text answers))))
-      (when valid
-        (gnosis-test-with-db
-          (gnosis-test-draft--with-editor
-            (gnosis-add-thema "cloze" text nil
-                              (mapconcat #'identity answers gnosis-export-separator))
-            (call-interactively (key-binding (kbd "C-c C-c")))
-            (should (equal (gnosis-get 'answer 'themata) answers))
-            (should (cl-every #'identity
-                              (gnosis-cloze--spans (gnosis-get 'keimenon 'themata)
-                                                   (gnosis-get 'answer 'themata))))))))))
+    (should (eq (gnosis-cloze-check (car case) (cadr case)) (nth 2 case)))
+  (dolist (case '(("alpha alpha" ("alpha" "alpha"))
+                  ("ababa" ("ab" "aba"))
+                  ("12.2 and 2" ("2" "2"))
+                  ("transporter" ("port"))))
+    (gnosis-test-with-db
+      (gnosis-test-draft--with-editor
+        (gnosis-add-thema "cloze" (car case) nil
+                          (mapconcat #'identity (cadr case) gnosis-export-separator))
+        (call-interactively (key-binding (kbd "C-c C-c")))
+        (should (equal (gnosis-get 'answer 'themata) (cadr case)))
+        (should (cl-every #'identity
+                          (gnosis-cloze--spans (gnosis-get 'keimenon 'themata)
+                                               (gnosis-get 'answer 'themata)))))))))
 
 (ert-deftest gnosis-test-campaign-authoring-cloze-refusal ()
   (gnosis-test-with-db

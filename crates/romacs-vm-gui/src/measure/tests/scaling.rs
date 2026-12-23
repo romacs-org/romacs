@@ -329,7 +329,7 @@ fn tail_command_costs(sizes: &[usize]) -> Vec<(usize, Option<u64>)> {
         vm.set_frame_geometry(960, 800, 20, 10).unwrap();
         vm.set_display_host(Some(Box::new(crate::fonts::Display::new().unwrap())));
         crate::test_home::private_home(&mut vm, "truncated-tail-command");
-        crate::startup::initialize_loadup(&mut vm, crate::startup::Launch::Loadup, None).unwrap();
+        crate::startup::initialize_loadup(&mut vm, None).unwrap();
         let engine = Rc::new(RefCell::new(romacs_layout::LayoutEngine::new().unwrap()));
         let measured = count_layout(&mut vm, engine);
         let mut costs = Vec::new();
@@ -384,7 +384,7 @@ fn copying_the_whole_buffer_lays_out_the_window_only() {
             vm.set_frame_geometry(960, 800, 20, 10).unwrap();
             vm.set_display_host(Some(Box::new(crate::fonts::Display::new().unwrap())));
             crate::test_home::private_home(&mut vm, "copy-region");
-            crate::startup::initialize_loadup(&mut vm, crate::startup::Launch::Loadup, None).unwrap();
+            crate::startup::initialize_loadup(&mut vm, None).unwrap();
             let engine = Rc::new(RefCell::new(romacs_layout::LayoutEngine::new().unwrap()));
             let measured = count_layout(&mut vm, engine.clone());
             vm.eval_source(&format!(r#"(progn (switch-to-buffer (get-buffer-create "copied")) (buffer-disable-undo)

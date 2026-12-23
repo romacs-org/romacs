@@ -578,7 +578,7 @@ fn terminal_header_is_its_pane_s() {
     vm.set_display_host(Some(Box::new(fonts::Display::new().unwrap())));
     vm.set_terminal_host(Some(Box::new(Host(state.clone())))).unwrap();
     crate::test_home::private_home(&mut vm, "terminal-mode");
-    startup::initialize_loadup(&mut vm, startup::Launch::Loadup, None).unwrap();
+    startup::initialize_loadup(&mut vm, None).unwrap();
     open(&mut vm);
     // Every header's text, the frame wide enough that nothing is dropped to fit.
     let headers = |vm: &mut Vm| -> Vec<String> {

@@ -44,7 +44,7 @@ fn minibuffer_motion_keeps_to_the_input_field() {
         let mut vm = Vm::new();
         vm.set_frame_geometry(1280, 800, 20, 10).unwrap();
         home::private_home(&mut vm, "minibuffer-fields");
-        startup::initialize_loadup(&mut vm, startup::Launch::Loadup, None).unwrap();
+        startup::initialize_loadup(&mut vm, None).unwrap();
         vm.eval_source(&format!("(setq default-directory {})", quoted(&directory))).unwrap();
         // C-c p records point from the prompt's end and from the input's end.
         vm.eval_source("(progn (defvar field-probes nil)

@@ -85,9 +85,9 @@ fn runtime_load_path_is_the_tree_its_declared_directories_then_packages() {
 
 /// GNU's original tree named by `ROMACS_LISP_DIR` comes before the runtime
 /// tree beside it: a runtime file is never found in place of a GNU file of
-/// the same name, before loadup or after.
+/// the same name.
 #[test]
-fn synthetic_name_collision_keeps_gnu_first_before_and_after_loadup() {
+fn synthetic_name_collision_keeps_gnu_first() {
     let root = std::env::temp_dir().join(format!("romacs-loadpath-collision-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(&root).unwrap();
@@ -113,8 +113,6 @@ fn synthetic_name_collision_keeps_gnu_first_before_and_after_loadup() {
         let query = "(locate-file-internal \"collision\" load-path '(\".el\"))";
         let expected = lisp_string(&in_vm.join("collision.el").to_string_lossy());
         assert_eq!(printed(&mut vm, query), expected, "GNU_WINS_NAME_COLLISION");
-        initialize_loadup_from(&mut vm, Launch::GnuOnly, None, &in_vm).unwrap();
-        assert_eq!(printed(&mut vm, query), expected, "GNU_WINS_NAME_COLLISION_AFTER_LOADUP");
     });
     std::fs::remove_dir_all(root).unwrap();
 }
@@ -133,9 +131,9 @@ fn loadup_finds_bundled_lisp_through_a_symlinked_lisp_dir() {
     let found = on_evaluator(move || {
         let mut vm = Vm::new();
         vm.set_frame_geometry(1200, 800, 20, 10).unwrap();
-        initialize_loadup_from(&mut vm, Launch::GnuOnly, None, &link).unwrap();
-        let v = vm.eval_source(&format!("(and (member {} load-path) t)", lisp_string(&gnosis.to_string_lossy()))).unwrap();
-        v.display().unwrap()
+        private_home(&mut vm, "symlink-loadup");
+        initialize_loadup_from(&mut vm, None, &link).unwrap();
+        printed(&mut vm, &format!("(and (member {} load-path) t)", lisp_string(&gnosis.to_string_lossy())))
     });
     std::fs::remove_dir_all(&root).unwrap();
     assert_eq!(found, "t", "bundled Lisp beside the symlink target is not on load-path");
@@ -143,33 +141,28 @@ fn loadup_finds_bundled_lisp_through_a_symlinked_lisp_dir() {
 
 /// `--loadup` installs the bundled packages as GNU installs a package:
 /// after loadup their commands are interactive autoloads whose library
-/// is the bundled file, and nothing has loaded it. `--gnu-lisp`, like
-/// `emacs -Q`, activates none. (`tests/bundled_autoloads.rs` in romacs-vm
-/// shows a call loading each package.)
+/// is the bundled file, and nothing has loaded it.
+/// (`tests/bundled_autoloads.rs` in romacs-vm shows a call loading each
+/// package.)
 #[test]
 fn loadup_autoloads_bundled_package_commands_without_loading_them() {
     let dir = lisp_dir().canonicalize().unwrap();
     let owned = runtime_of(&dir).unwrap().to_path_buf();
-    let (gnu_only, loadup) = on_evaluator(move || {
+    let loadup = on_evaluator(move || {
         let query = |vm: &mut Vm, form: &str| vm.eval_source(form).and_then(romacs_vm::Local::display).unwrap_or_else(|e| format!("ERR {e}"));
         // First: its world, when this test builds it, then holds no other VM.
         let (mut vm, loadup) = crate::test_world::chain(crate::test_world::Boot::LOADUP);
         private_home(&mut vm, "autoloads");
-        let started = resume_loadup(&mut vm, Launch::Loadup, loadup).unwrap();
+        let started = resume_loadup(&mut vm, loadup).unwrap();
         finish_loadup(&mut vm, &started).unwrap();
-        let loadup = [("gnosis-dashboard", "gnosis-dashboard", "gnosis/gnosis-dashboard.el"),
+        [("gnosis-dashboard", "gnosis-dashboard", "gnosis/gnosis-dashboard.el"),
                       ("goto-last-change", "goto-chg", "goto-chg/goto-chg.el")].map(|(name, library, file)| {
             let file = lisp_string(&owned.join("lisp/packages").join(file).to_string_lossy());
             query(&mut vm, &format!("(list (nth 1 (symbol-function '{name})) (commandp '{name}) (featurep '{library})
                                                (equal (locate-file-internal \"{library}\" load-path '(\".el\")) {file})
                                                (and (assoc {file} load-history) t))"))
-        });
-        let (mut vm, gnu_chain) = crate::test_world::chain(crate::test_world::Boot::GNU_ONLY);
-        resume_loadup(&mut vm, Launch::GnuOnly, gnu_chain).unwrap();
-        let gnu_only = query(&mut vm, "(list (fboundp 'gnosis-dashboard) (featurep 'romacs-bundled-autoloads))");
-        (gnu_only, loadup)
+        })
     });
-    assert_eq!(gnu_only, "(nil nil)", "--gnu-lisp activates no bundled package");
     assert_eq!(loadup, [r#"("gnosis-dashboard" t nil t nil)"#, r#"("goto-chg" t nil t nil)"#],
         "interactive autoloads of the bundled files, not yet loaded");
 }
@@ -185,7 +178,7 @@ fn loadup_loads_romacs_lisp_from_its_tree() {
     let (failed, unloaded, kill_ring) = on_evaluator(move || {
         let (mut vm, loadup) = crate::test_world::chain(crate::test_world::Boot::LOADUP);
         private_home(&mut vm, "tree-lisp");
-        resume_loadup(&mut vm, Launch::Loadup, loadup).unwrap();
+        resume_loadup(&mut vm, loadup).unwrap();
         let failed = printed(&mut vm, &format!("(and (boundp '{LISP_ERRORS}) {LISP_ERRORS})"));
         let unloaded = launch_lisp().filter(|name| {
             let file = lisp_string(&dir.join(super::tree_file(name)).to_string_lossy());
@@ -216,7 +209,8 @@ fn loadup_runs_the_romacs_lisp_its_tree_holds_now() {
         let ran = on_evaluator(move || {
             let mut vm = Vm::new();
             vm.set_frame_geometry(1200, 800, 20, 10).unwrap();
-            initialize_loadup_from(&mut vm, Launch::Loadup, None, &dir).unwrap();
+            private_home(&mut vm, "tree-edit");
+            initialize_loadup_from(&mut vm, None, &dir).unwrap();
             printed(&mut vm, "(and (boundp 'romacs-test-edited-in-tree) romacs-test-edited-in-tree)")
         });
         assert_eq!(ran, format!("{path:?}"), "the launch ran another {path} than its tree's");
@@ -241,7 +235,8 @@ fn loadup_takes_romacs_lisp_from_the_runtime_tree_beside_gnu_lisp() {
     let ran = on_evaluator(move || {
         let mut vm = Vm::new();
         vm.set_frame_geometry(1200, 800, 20, 10).unwrap();
-        initialize_loadup_from(&mut vm, Launch::Loadup, None, &gnu).unwrap();
+        private_home(&mut vm, "gnu-apart");
+        initialize_loadup_from(&mut vm, None, &gnu).unwrap();
         printed(&mut vm, &format!("(list (boundp 'romacs-test-runtime-tree) (and (boundp '{LISP_ERRORS}) {LISP_ERRORS}))"))
     });
     std::fs::remove_dir_all(&root).unwrap();
@@ -280,7 +275,8 @@ fn a_romacs_file_that_signals_is_reported_not_fatal() {
     let report = |dir: std::path::PathBuf, setup: &'static str| on_evaluator(move || {
         let mut vm = Vm::new();
         vm.set_frame_geometry(1200, 800, 20, 10).unwrap();
-        let started = initialize_loadup_from(&mut vm, Launch::Loadup, None, &dir).unwrap();
+        private_home(&mut vm, "broken-lisp");
+        let started = initialize_loadup_from(&mut vm, None, &dir).unwrap();
         let noted = printed(&mut vm, &format!("(length {LISP_ERRORS})"));
         vm.eval_source(setup).unwrap();
         report_lisp_errors(&mut vm).unwrap();

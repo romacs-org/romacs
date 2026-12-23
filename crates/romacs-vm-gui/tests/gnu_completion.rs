@@ -109,7 +109,7 @@ fn gnu_completion_reads_commands_files_and_buffers_through_icomplete() {
         let mut vm = Vm::new();
         vm.set_frame_geometry(1280, 800, LINE, 10).unwrap();
         home::private_home(&mut vm, "gnu-completion");
-        startup::initialize_loadup(&mut vm, startup::Launch::Loadup, None).unwrap();
+        startup::initialize_loadup(&mut vm, None).unwrap();
         let mut report = vec![];
         // Romacs's defaults are standard values, set through their :set.
         report.push(printed(&mut vm, "(list completion-styles completion-ignore-case completions-format completions-sort
@@ -412,7 +412,7 @@ fn romacs_complete_is_the_default_on_a_window_system_and_return_takes_the_typed_
         vm.set_frame_geometry(1280, 800, LINE, 10).unwrap();
         vm.set_display_host(Some(Box::new(fonts::Display::new().unwrap())));
         home::private_home(&mut vm, "complete-default");
-        startup::initialize_loadup(&mut vm, startup::Launch::Loadup, None).unwrap();
+        startup::initialize_loadup(&mut vm, None).unwrap();
         let mut report = vec![printed(&mut vm, "(list window-system romacs-complete-mode
             (eval (car (get 'romacs-complete-mode 'standard-value)) t) fido-vertical-mode icomplete-mode
             (frame-live-p (romacs--minibuffer-host)))")];
@@ -466,7 +466,7 @@ fn chrome_colours_follow_the_theme() {
         vm.set_frame_geometry(1280, 800, LINE, 10).unwrap();
         vm.set_display_host(Some(Box::new(fonts::Display::new().unwrap())));
         home::private_home(&mut vm, "chrome-colours");
-        startup::initialize_loadup(&mut vm, startup::Launch::Loadup, None).unwrap();
+        startup::initialize_loadup(&mut vm, None).unwrap();
         // The default background; the panel's selected row and matches; then
         // as painted, the root frame's focus edge and hairline, and a toast's
         // glow and glass, the same toast each time (the same text extends
@@ -570,7 +570,7 @@ fn a_theme_switch_recomputes_the_background_mode() {
         vm.set_frame_geometry(1280, 800, LINE, 10).unwrap();
         vm.set_display_host(Some(Box::new(fonts::Display::new().unwrap())));
         home::private_home(&mut vm, "background-mode");
-        startup::initialize_loadup(&mut vm, startup::Launch::Loadup, None).unwrap();
+        startup::initialize_loadup(&mut vm, None).unwrap();
         vm.eval_source("(defun bm-probe ()
             (romacs-layer-toast \"toast\")
             (let ((toast (romacs-layer--frame (caar romacs-layer--toasts))))
@@ -680,7 +680,7 @@ fn theme_lisp_tests_pass(file: &'static str) {
         vm.set_frame_geometry(1280, 800, LINE, 10).unwrap();
         vm.set_display_host(Some(Box::new(fonts::Display::new().unwrap())));
         home::private_home(&mut vm, std::path::Path::new(file).file_stem().unwrap().to_str().unwrap());
-        startup::initialize_loadup(&mut vm, startup::Launch::Loadup, None).unwrap();
+        startup::initialize_loadup(&mut vm, None).unwrap();
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         for file in ["lisp/elisp/test/romacs-test.el", file] {
             vm.load_file(&root.join(file)).unwrap_or_else(|e| panic!("{file}: {e}"));
@@ -701,7 +701,7 @@ fn faces_paint_their_weight_and_slant() {
         vm.set_frame_geometry(1280, 800, LINE, 10).unwrap();
         vm.set_display_host(Some(Box::new(fonts::Display::new().unwrap())));
         home::private_home(&mut vm, "faces-weight");
-        startup::initialize_loadup(&mut vm, startup::Launch::Loadup, None).unwrap();
+        startup::initialize_loadup(&mut vm, None).unwrap();
         vm.eval_source("(progn (require 'org-faces) (delete-other-windows)
             (switch-to-buffer (get-buffer-create \"fw\")) (fundamental-mode)
             (insert (propertize \"B\" 'face 'bold) (propertize \"I\" 'face 'italic)

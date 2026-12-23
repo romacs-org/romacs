@@ -64,7 +64,6 @@ UNNAMED: LINE's prompt is the first to name the session."
     ("control_request"
      (pcase (gethash "subtype" (gethash "request" line))
        ("initialize" (list (list :type 'handshake :state (list :initialize (gethash "request_id" line)))))
-       ("generate_session_title" (list (list :type 'handshake :state '(:naming nil))))
        ("set_permission_mode"
         (list (list :type 'handshake
                     :state (list :mode-asked (gethash "mode" (gethash "request" line))

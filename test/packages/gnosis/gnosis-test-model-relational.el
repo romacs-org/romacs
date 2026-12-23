@@ -112,6 +112,40 @@ Only the camera and primary target come from the viewer."
             (should (equal (nth 3 thema) (list reference "-30" "-50" "1.5" "triangle")))
             (should (equal (nth 4 thema) '("other" "third")))))))))
 
+(ert-deftest gnosis-model-relational-review-accepts-any-listed-target ()
+  "Any acceptable target grades correct; the cue or another target is wrong.
+Feedback lists the whole acceptable set."
+  (gnosis-test-with-db
+    (save-window-excursion
+      (let* ((reference (gnosis-test-relational--scene))
+             (gnosis-review-buffer-name " *Gnosis relational*")
+             cued)
+        (dolist (case '(("third" t) ("other" t) ("triangle" nil)))
+          (let* ((model (gnosis-add-thema-fields
+                         "model" "Click a structure beside the triangle."
+                         (list reference "0" "-90" "1" "triangle") '("other" "third")
+                         "" nil 0 nil))
+                 (buffer (gnosis-review--setup-buffer (list model) 'practice)))
+            (unwind-protect
+                (with-current-buffer buffer
+                  (cl-letf (((symbol-function 'gnosis-model-backend-cue)
+                             (lambda (targets) (setq cued (mapcar (lambda (target) (alist-get 'id target))
+                                                                   targets))
+                               nil))
+                            ((symbol-function 'gnosis-model-backend-highlight) #'ignore))
+                    (let* ((display (gnosis-test-model--encounter
+                                      (setq-local canvas-3d-selected-id (car case))
+                                      (gnosis-test-model--review-pick (car case) canvas-3d--process)
+                                      (gnosis-review-model-submit)))
+                           (pair (cadr display)))
+                      (should (equal cued '("triangle")))
+                      (should (eq (and (car pair) t) (cadr case)))
+                      (should (string-match-p "Answer: Other triangle or Third triangle"
+                                              (buffer-string)))
+                      (unless (cadr case)
+                        (should (string-match-p "Your answer: Triangle" (buffer-string)))))))
+              (kill-buffer buffer))))))))
+
 (ert-deftest gnosis-model-relational-show-cues-whole-set-or-nothing ()
   "Backends without cue layers paint no cue, never a partial set.
 A partial set can leak the answer: a contrast card cues its answer and a
@@ -144,7 +178,7 @@ distractor, and painting only the first would show the answer alone."
 
 (defun gnosis-test-relational--canvas-review (cues answers pick)
   "Review a canvas Find cueing CUES with ANSWERS, picking PICK.
-Return (QUESTION-TEXT QUESTION-TARGET-ID FEEDBACK-REQUESTS SUCCESS TEXT) where
+Return (QUESTION-TEXT QUESTION-TARGET-ID FEEDBACK-REQUESTS SUCCESS) where
 FEEDBACK-REQUESTS are the (TARGET-ID . SELECTED-ID) renderer requests
 issued after submission.  Only the renderer process boundary is stubbed."
   (let* ((reference (gnosis-test-relational--scene))
@@ -169,8 +203,7 @@ issued after submission.  Only the renderer process boundary is stubbed."
                              (gnosis-review-model-submit))))
               (list question question-target
                     (reverse (butlast requests submitted))
-                    (and (car (cadr display)) t)
-                    (buffer-string)))))
+                    (and (car (cadr display)) t)))))
       (kill-buffer buffer))))
 
 (ert-deftest gnosis-model-relational-canvas-question-and-feedback ()
@@ -178,30 +211,35 @@ issued after submission.  Only the renderer process boundary is stubbed."
 the correct answer rather than the cue after submission."
   (gnosis-test-with-db
     (save-window-excursion
-      ;; Cues, answers, pick, graded, target revealed, question text, feedback.
-      (pcase-dolist
-          (`(,cues ,answers ,pick ,success ,shown ,text . ,lines)
-           '((("other" "triangle") ("other") "other" t "other" "Cues: Other triangle, Triangle")
-             (("triangle" "other") ("other") "triangle" nil "other" "Cues: Triangle, Other triangle")
-             (("triangle") ("other") "triangle" nil "other" "Cue: Triangle" "Your answer: Triangle")
-             (("triangle") ("other") "other" t "other" "Cue: Triangle")
-             ;; Any-of: a correct alternate shows the alternate picked.
-             (("triangle") ("other" "third") "third" t "third" "Cue: Triangle"
-              "Answer: Other triangle or Third triangle")
-             (("triangle") ("other" "third") "triangle" nil "other" "Cue: Triangle")
-             (nil ("other") "other" t "other" nil)))
-        (ert-info ((format "cues %s answers %s pick %s" cues answers pick))
-          (pcase-let ((`(,question ,question-target ,feedback ,graded ,after)
+      (dolist (case '((("other" "triangle") ("other") "other" t "other"
+                       "Cues: Other triangle, Triangle")
+                      (("triangle" "other") ("other") "triangle" nil "other"
+                       "Cues: Triangle, Other triangle")
+                      (("triangle") ("other") "triangle" nil "other" "Cue: Triangle")
+                      (("triangle") ("other") "other" t "other" "Cue: Triangle")
+                      ;; Any-of: a correct alternate shows the alternate picked.
+                      (("triangle") ("other" "third") "third" t "third" "Cue: Triangle")
+                      (("triangle") ("other" "third") "triangle" nil "other" "Cue: Triangle")))
+        (pcase-let ((`(,cues ,answers ,pick ,success ,shown ,text) case))
+          (pcase-let ((`(,question ,question-target ,feedback ,graded)
                        (gnosis-test-relational--canvas-review cues answers pick)))
-            (if text
-                (should (string-match-p (regexp-quote text) question))
-              (should-not (string-match-p "Cue" question)))
+            (should (string-match-p (regexp-quote text) question))
             ;; No question highlight: picks remain visible and no cue leaks alone.
             (should-not question-target)
             (should (eq graded success))
-            (should (equal (car (last feedback)) (cons shown nil)))
-            (dolist (line lines)
-              (should (string-match-p (regexp-quote line) after)))))))))
+            (should feedback)
+            (should (equal (car (last feedback)) (cons shown nil)))))))))
+
+(ert-deftest gnosis-model-relational-plain-find-has-no-cue-text ()
+  "Ordinary Finds keep their question unchanged on canvas."
+  (gnosis-test-with-db
+    (save-window-excursion
+      (pcase-let ((`(,question ,question-target ,feedback ,graded)
+                   (gnosis-test-relational--canvas-review nil '("other") "other")))
+        (should-not (string-match-p "Cue" question))
+        (should-not question-target)
+        (should graded)
+        (should (equal (car (last feedback)) (cons "other" nil)))))))
 
 (ert-deftest gnosis-model-relational-cue-cards-keep-authored-camera ()
   "Varied cameras are prepared for the answer only, so a cue could leave
@@ -273,18 +311,36 @@ all-object set paints a wrong mesh red."
             (gnosis-review--model-reveal gnosis-review--model-context nil)
             (let ((reveal (car calls)))
               (should (equal (alist-get 'id (plist-get reveal :target)) (car (car case))))
-              ;; Relational cards keep the cue and show every answer.
-              (should (equal (mapcar (lambda (target) (alist-get 'id target)) (plist-get reveal :cues))
-                             '("cue")))
-              (should (equal (mapcar (lambda (target) (alist-get 'id target))
-                                     (plist-get reveal :alternates))
-                             (cdr (car case))))
               (if (eq (cadr case) 'spot)
                   (progn (should-not (plist-get reveal :wrong-mesh))
                          (should (equal (plist-get (plist-get reveal :wrong-pick) :mesh)
                                         "cue-m")))
                 (should (equal (plist-get reveal :wrong-mesh) "cue-m"))
                 (should-not (plist-get reveal :wrong-pick))))))))))
+
+(ert-deftest gnosis-model-relational-reveal-arguments ()
+  "Reveal adds the cue and the other acceptable targets for relational cards."
+  (let* ((targets '(((id . "a") (label . "A") (mesh . "m1") (kind . "object"))
+                    ((id . "b") (label . "B") (mesh . "m2") (kind . "object"))
+                    ((id . "c") (label . "C") (mesh . "m3") (kind . "object"))))
+         (scene (list (cons 'version 2) (cons 'targets targets)))
+         calls)
+    (cl-letf (((symbol-function 'gnosis-model-backend-reveal)
+               (lambda (&rest args) (push args calls) t))
+              ((symbol-function 'gnosis-review--feedback-picture-size) (lambda (_) nil)))
+      (with-temp-buffer
+        (setq-local gnosis-review--model-context
+                    (list :process 'p :attachment 'a :view '(0 0 1)
+                          :fields (list :response 'find :target "b" :answers '("b" "c")
+                                        :cues '("a")
+                                        :verified (list :manifest scene :radius 10.0))
+                          :selection '(:id "a" :mesh "m1" :face 0 :point (1 2 3))))
+        (gnosis-review--model-reveal gnosis-review--model-context nil)
+        (let ((reveal (nth 2 (car calls))))
+          (should (equal (plist-get reveal :target) (nth 1 targets)))
+          (should (equal (plist-get reveal :wrong-mesh) "m1"))
+          (should (equal (plist-get reveal :cues) (list (nth 0 targets))))
+          (should (equal (plist-get reveal :alternates) (list (nth 2 targets)))))))))
 
 (ert-deftest gnosis-model-relational-author-from-scene ()
   "r marks the reference, then each acceptable answer; R saves the card."

@@ -178,14 +178,9 @@ pub fn clear(vm: &mut Vm) -> Result<(), String> {
 /// # Errors
 /// Returns an error if Lisp cannot read the minibuffer window or its printed text cannot be decoded.
 pub fn text(vm: &mut Vm) -> Result<String, String> {
-    // Not with-current-buffer: under --gnu-lisp that is GNU's macro over the
-    // special form save-current-buffer, which the VM does not have yet.
     let value = vm.eval_source(
-        "(let ((old-buffer (current-buffer)))
-           (unwind-protect
-               (progn (set-buffer (window-buffer (minibuffer-window)))
-                      (buffer-substring-no-properties (point-min) (point-max)))
-             (set-buffer old-buffer)))",
+        "(with-current-buffer (window-buffer (minibuffer-window))
+           (buffer-substring-no-properties (point-min) (point-max)))",
     )?;
     serde_json::from_str(&value.display()?).map_err(|error| error.to_string())
 }
@@ -227,7 +222,7 @@ mod tests {
         let boot = crate::test_world::Boot { echo_area: true, ..crate::test_world::Boot::LOADUP };
         let (mut vm, loadup) = crate::test_world::chain(boot);
         crate::test_home::private_home(&mut vm, "echo-read");
-        crate::startup::resume_loadup(&mut vm, boot.launch, loadup).unwrap();
+        crate::startup::resume_loadup(&mut vm, loadup).unwrap();
         vm
     }
 
@@ -457,18 +452,18 @@ mod tests {
         assert_eq!(text(&mut vm).unwrap(), "");
     }
 
-    /// Under --gnu-lisp the keys resolve through GNU's own subr.el keymaps,
-    /// after GNU's loadup.el ran on the GUI evaluator's 64 MiB stack.
+    /// The keys resolve through GNU's own subr.el keymaps after the chain,
+    /// under a collection at every chance.
     #[test]
     fn gnu_subr_keymap_drives_editing_and_reports_what_is_missing() {
         crate::evaluator::on_evaluator(gnu_subr_keymap_body);
     }
     fn gnu_subr_keymap_body() {
-        let (mut vm, loadup) = crate::test_world::chain(crate::test_world::Boot { floor: Some(1), ..crate::test_world::Boot::GNU_ONLY });
+        let (mut vm, loadup) = crate::test_world::chain(crate::test_world::Boot { floor: Some(1), ..crate::test_world::Boot::LOADUP });
         crate::test_home::private_home(&mut vm, "echo-keymap");
-        let started = crate::startup::resume_loadup(&mut vm, crate::startup::Launch::GnuOnly, loadup).unwrap();
+        let started = crate::startup::resume_loadup(&mut vm, loadup).unwrap();
         let loadup = &started.loadup;
-        assert!(loadup.rows.iter().any(|r| std::path::Path::new(&r.site.name).file_name().is_some_and(|name| name == "backquote")
+        assert!(loadup.rows.iter().any(|r| std::path::Path::new(&r.site.name).file_stem().is_some_and(|name| name == "backquote")
             && matches!(r.outcome, crate::loadup::Outcome::Complete { .. })), "{}", loadup.table());
         assert!(loadup.rows.iter().flat_map(|r| &r.nested).any(|n| n.0 == "elisp/pcase.el"), "{}", loadup.table());
         let (mut commands, mut presentation) = (crate::command::Commands::default(), crate::presentation::Presentation::default());

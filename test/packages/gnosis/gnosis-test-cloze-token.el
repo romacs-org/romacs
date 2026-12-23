@@ -63,42 +63,85 @@
     (search-forward token)
     (eq face (get-text-property (1- (point)) 'face))))
 
-(ert-deftest gnosis-test-cloze-token-mask-occurrence ()
-  "Mask a standalone token where there is one, else the first substring."
-  (dolist (case `(;; Standalone beats a digit, letter or letter inside a word.
-                  (,gnosis-test-cloze-token--digit ("2")
-                   "See 122, 2A and the (...) items.")
-                  (,gnosis-test-cloze-token--letter ("a")
-                   "The analog has (...) receptor.")
-                  (,gnosis-test-cloze-token--unicode ("α")
-                   "The αβ pair has (...) left.")
-                  ("See a_b and the a item." ("a") "See a_b and the (...) item.")
-                  ;; A period or comma decimal fraction is not standalone.
-                  ("See 12.2 and the 2 items." ("2")
-                   "See 12.2 and the (...) items.")
-                  ("See 12,2 and the 2 items." ("2")
-                   "See 12,2 and the (...) items.")
-                  ("See 2, plus 12,2 extra." ("2") "See (...), plus 12,2 extra.")
-                  ("Count 2." ("2") "Count (...).")
-                  ;; Each cloze takes its first remaining token.
-                  ("See 122 then 2 plus 2 or α." ("2" "2" "α")
-                   "See 122 then (...) plus (...) or (...).")
-                  ("The analog has a receptor and b." ("a" "b")
-                   "The analog has (...) receptor and (...).")
-                  ;; Interior-only needles stay maskable.
-                  ("A transporter." ("port") "A trans(...)er.")
-                  ("See 122, 2A items." ("2") "See 1(...)2, 2A items.")
-                  ("The analog has receptors." ("a") "The (...)nalog has receptors.")
-                  ("The αβ pair." ("α") "The (...)β pair.")
-                  ("See a_b only." ("a") "See (...)_b only.")
-                  ;; An absent answer changes nothing.
-                  ("See the 2 items." ("mitochondria") "See the 2 items.")))
-    (pcase-let ((`(,text ,answers ,masked) case)
-                (gnosis-latex-preview nil))
-      (should (equal (list text answers masked)
-                     (list text answers
-                           (substring-no-properties
-                            (gnosis-cloze-create text answers))))))))
+(ert-deftest gnosis-test-cloze-token-replace-skips-interior-matches ()
+  "Mask the standalone token, not a digit, letter, or letter inside a word."
+  (let ((gnosis-latex-preview nil))
+    (should (equal "See 122, 2A and the (...) items."
+                   (substring-no-properties
+                    (gnosis-cloze-create gnosis-test-cloze-token--digit
+                                         '("2")))))
+    (should (equal "The analog has (...) receptor."
+                   (substring-no-properties
+                    (gnosis-cloze-create gnosis-test-cloze-token--letter
+                                         '("a")))))
+    (should (equal "The αβ pair has (...) left."
+                   (substring-no-properties
+                    (gnosis-cloze-create gnosis-test-cloze-token--unicode
+                                         '("α")))))
+    (should (equal "See 122, 2A and the 2 items."
+                   (substring-no-properties
+                    (gnosis-cloze-create "See 122, 2A and the 2 items."
+                                         '("mitochondria")))))))
+
+(ert-deftest gnosis-test-cloze-token-replace-multiple-occurrences ()
+  "Replace each cloze's first remaining token, including repeated 2."
+  (let ((gnosis-latex-preview nil))
+    (should (equal "See 122 then (...) plus (...) or (...)."
+                   (substring-no-properties
+                    (gnosis-cloze-create "See 122 then 2 plus 2 or α."
+                                         '("2" "2" "α")))))
+    (should (equal "The analog has (...) receptor and (...)."
+                   (substring-no-properties
+                    (gnosis-cloze-create "The analog has a receptor and b."
+                                         '("a" "b")))))))
+
+(ert-deftest gnosis-test-cloze-token-prefers-standalone-over-decimal-fraction ()
+  "Mask a real standalone digit rather than a period or comma decimal fraction."
+  (let ((gnosis-latex-preview nil))
+    (should (equal "See 12.2 and the (...) items."
+                   (substring-no-properties
+                    (gnosis-cloze--replace "See 12.2 and the 2 items."
+                                           '("2") "(...)"))))
+    (should (equal "See 12,2 and the (...) items."
+                   (substring-no-properties
+                    (gnosis-cloze--replace "See 12,2 and the 2 items."
+                                           '("2") "(...)"))))
+    (should (equal "See 122, 2A and the (...) items."
+                   (substring-no-properties
+                    (gnosis-cloze--replace gnosis-test-cloze-token--digit
+                                           '("2") "(...)"))))
+    (should (equal "Count (...)."
+                   (substring-no-properties
+                    (gnosis-cloze--replace "Count 2." '("2") "(...)"))))
+    (should (equal "See (...), plus 12,2 extra."
+                   (substring-no-properties
+                    (gnosis-cloze--replace "See 2, plus 12,2 extra."
+                                           '("2") "(...)"))))
+    (should (equal "See a_b and the (...) item."
+                   (substring-no-properties
+                    (gnosis-cloze--replace "See a_b and the a item."
+                                           '("a") "(...)"))))))
+
+(ert-deftest gnosis-test-cloze-token-falls-back-to-legacy-substring ()
+  "Keep interior-only needles maskable, including the original multi-character case."
+  (let ((gnosis-latex-preview nil))
+    (should (equal "A trans(...)er."
+                   (substring-no-properties
+                    (gnosis-cloze--replace "A transporter." '("port") "(...)"))))
+    (should (equal "See 1(...)2, 2A items."
+                   (substring-no-properties
+                    (gnosis-cloze--replace "See 122, 2A items."
+                                           '("2") "(...)"))))
+    (should (equal "The (...)nalog has receptors."
+                   (substring-no-properties
+                    (gnosis-cloze--replace "The analog has receptors."
+                                           '("a") "(...)"))))
+    (should (equal "The (...)β pair."
+                   (substring-no-properties
+                    (gnosis-cloze--replace "The αβ pair." '("α") "(...)"))))
+    (should (equal "See (...)_b only."
+                   (substring-no-properties
+                    (gnosis-cloze--replace "See a_b only." '("a") "(...)"))))))
 
 (ert-deftest gnosis-test-cloze-token-check-accepts-legacy-substring ()
   "Saving accepts a standalone match or the legacy interior substring."
