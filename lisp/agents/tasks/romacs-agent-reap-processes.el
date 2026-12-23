@@ -7,6 +7,21 @@
 (defconst romacs-agent-tools--shells '("bash" "sh" "zsh" "dash" "fish" "ksh")
   "What a harness runs its commands in: one running means work goes on.")
 
+(defun romacs-agent-tools--host-of (id host manifest)
+  "(UNIT PID HARNESS) of the supervisor of session ID, as its HOST and
+MANIFEST records (tables, or nil) say: UNIT nil when it runs detached,
+HARNESS the harness's pid it records.  `dead' when its socket is gone or
+PID is no longer that supervisor (`romacs-agent-tools--host-pid-p'), so
+no other process is ever stopped; nil when its records name no pid."
+  (let* ((socket (romacs-agent--host-socket id))
+         (pid (and (hash-table-p host) (gethash "pid" host)))
+         (unit (and (hash-table-p manifest) (romacs-agent--value (gethash "unit" manifest)))))
+    (cond ((not (file-exists-p socket)) 'dead)
+          ((not (integerp pid)) nil)
+          ((not (romacs-agent-tools--host-pid-p pid host socket)) 'dead)
+          (t (let ((harness (gethash "harness" host)))
+               (list (and (stringp unit) unit) pid (and (integerp harness) harness)))))))
+
 (defun romacs-agent-tools--processes (unit pid)
   "The pids a session's supervisor PID runs beside: its UNIT's cgroup when
 it runs as that unit, else PID's descendants and the process group it

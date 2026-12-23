@@ -70,4 +70,36 @@
       (when (process-live-p child) (delete-process child))
       (delete-directory dir t))))
 
+(ert-deftest romacs-agent-reap-race-stop-exhausted ()
+  (let ((stop (symbol-function 'romacs-agent-stop))
+        (romacs-agent--pending-stops (make-hash-table)) (calls 0))
+    (romacs-agent-reap-tests--with
+      (remhash "l" romacs-agent--sessions)
+      (cl-letf (((symbol-function 'romacs-agent-stop) stop)
+                ((symbol-function 'make-process) (lambda (&rest _) (cl-incf calls) (error "systemctl failed"))))
+        (romacs-agent-tools--reap-look)
+        (romacs-agent-tools--reap-sweep)
+        (dotimes (_ 2)
+          (romacs-agent--stop-when-ready review (gethash review romacs-agent--pending-stops)))
+        (should (= calls 3))
+        (should-not (romacs-agent-stopped review))
+        (should (timerp romacs-agent-tools--reaper))))))
+
+(ert-deftest romacs-agent-reap-race-unloaded-lingers ()
+  (romacs-agent-marks-reap-tests--with
+    (let* ((id romacs-agent-marks-reap-tests--b)
+           (pid (process-id (car (push (romacs-agent-marks-reap-tests--host id) children))))
+           (dir (romacs-agent-marks-reap-tests--dir id :unit "romacs-agent-test-b" :pid pid
+                                                    :settled romacs-agent--inactive-settlement))
+           check)
+      (cl-letf (((symbol-function 'run-at-time)
+                 (lambda (_ _repeat fn &rest args) (setq check (lambda () (apply fn args))) (timer-create))))
+        (romacs-agent-tools--reap-host id))
+      (should (romacs-agent-marks-reap-tests--reaped-p dir))
+      (when check (funcall check))
+      (should-not (romacs-agent-marks-reap-tests--reaped-p dir))
+      (should (timerp romacs-agent-tools--reaper))
+      (romacs-agent-tools--reap-look)
+      (should (= 2 (length systemctl))))))
+
 (provide 'romacs-agent-reap-race-tests)
