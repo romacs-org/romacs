@@ -10,7 +10,7 @@ working on a branch and landing it.
 | --- | --- | --- |
 | Rust | A named test, then `make gate-small` | `make gate-full` |
 | Lisp | `make quick`, `make check-MODULE` or a named test | `make check` |
-| Source rules and Python | The affected test module | `python3 tools/check-derived` |
+| Source rules and Python | `tools/check-source-rules` or the affected test module | `python3 tools/check-derived` |
 | Documentation only | Check references and examples | `python3 tools/lib/agents_md.py check` for instructions |
 
 `make quick` selects changed-crate unit targets, affected test files, Python
