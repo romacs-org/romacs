@@ -2497,10 +2497,15 @@ or (if one of MODES is a minor mode), if it is switched on in BUFFER."
     (mapcar
      (lambda (command-name)
        (let* ((fun (and (stringp command-name) (intern-soft command-name)))
-              (binding (where-is-internal fun overriding-local-map t))
-              (obsolete (get fun 'byte-obsolete-info))
               (alias (symbol-function fun))
-              (suffix (cond ((symbolp alias)
+              ;; A command with a new name (romacs-names.el): the old one
+              ;; is not shown, but keys are bound to it.
+              (renamed (and alias (symbolp alias)
+                            (eq (get alias 'completion-predicate) 'ignore)))
+              (binding (where-is-internal (if renamed alias fun)
+                                          overriding-local-map t))
+              (obsolete (get fun 'byte-obsolete-info))
+              (suffix (cond ((and (symbolp alias) (not renamed))
                              (format " (%s)" alias))
                             (obsolete
                              (format " (%s)" (car obsolete)))

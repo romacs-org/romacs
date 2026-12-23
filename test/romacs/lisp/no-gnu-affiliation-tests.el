@@ -214,6 +214,8 @@ selected window when CONCISE."
                                   (romacs-submit-patch . submit-emacs-patch)))
     (should (commandp new))
     (should-not (get new 'completion-predicate))
-    (should (eq (indirect-function new) (indirect-function old)))))
+    (should (eq (indirect-function new) (indirect-function old)))
+    (let ((shown (car (read-extended-command--affixation (list (symbol-name new))))))
+      (should-not (string-search (symbol-name old) (nth 2 shown))))))
 
 ;;; no-gnu-affiliation-tests.el ends here

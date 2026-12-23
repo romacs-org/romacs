@@ -31,6 +31,7 @@
 ;; These have a Romacs command that does the job, or are for Lisp to call.
 ;;;###autoload
 (dolist (old '(emacs-build-description
+               emacs-lisp-compilation-mode
                emacs-lisp-compilation-recompile
                emacs-lisp-native-compile
                emacs-lisp-native-compile-and-load
