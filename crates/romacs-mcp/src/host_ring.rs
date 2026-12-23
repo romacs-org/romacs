@@ -499,15 +499,17 @@ impl RingStore {
         self.active_turn().map(|turn| turn.start_seq)
     }
 
-    /// The attachment ID's acknowledgement, the host's status in it: KIND
-    /// (`ring`, or `coldSummary` for a journal's hot tail) says what was replayed.
+    /// Acknowledge attachment ID with the status at the end of replay (`ring` or `coldSummary`).
     pub fn ack_json(&self, id: u64, harness: bool, kind: &str) -> Json {
+        let status = self.status.json(super::now());
         let mut ack = json!({
             "attached": id,
             kind: true,
             "state": self.status.state.as_str(),
             "seq": self.status.seq,
             "turnSeq": self.active_turn_seq(),
+            "attention": status["attention"],
+            "asksBytes": status["asksBytes"],
             "doneSeq": self.status.done_seq,
             "turns": self.status.turns,
             "lastRequest": self.status.last_request,

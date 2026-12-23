@@ -162,3 +162,23 @@ fn idle_cancellations_do_not_extend_the_finished_turn() {
     assert_eq!(ring.last_finished.as_ref().unwrap().records.len(), before);
     assert!(replay_vec(&mut ring, 3).len() <= PENDING_CAP);
 }
+
+#[test]
+fn attach_reports_outstanding_requests_after_idle_cancellation_eviction() {
+    let dir = temp_dir("evicted-cancel");
+    let mut ring = RingStore::open(&dir, None, 0, "claude".into(), "run".into()).unwrap();
+    let ask = json!({"type":"control_request","request_id":"q","request":{"subtype":"can_use_tool"}});
+    keep_one(&mut ring, 1, "out", &ask);
+    let open = ring.ack_json(1, true, "ring");
+    keep_one(&mut ring, 2, "out", &json!({"type":"control_cancel_request","request_id":"q"}));
+    for seq in 3..3 + PENDING_CAP as u64 {
+        keep_one(&mut ring, seq, "note", &json!({"type":"title","title":"new"}));
+    }
+    let closed = ring.ack_json(2, true, "ring");
+    assert!(replay_vec(&mut ring, 2).iter().all(|line| line["note"].is_object()));
+    std::fs::remove_dir_all(dir).unwrap();
+    assert_eq!(open["attention"], 1);
+    assert_eq!(open["asksBytes"], rec(1, "out", &ask).2.len());
+    assert_eq!(closed["attention"], 0);
+    assert_eq!(closed["asksBytes"], 0);
+}

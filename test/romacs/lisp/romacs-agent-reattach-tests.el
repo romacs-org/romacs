@@ -616,8 +616,9 @@ attach."
             (setf (romacs-agent-caught-up session) nil)
             (when (eq outcome 'echoed)
               (romacs-agent--record session (romacs-mcp--object "seq" 1 "in" (car writes))))
-            (setf (romacs-agent-caught-up session) t)
-            (romacs-agent--advance session 'attached)
+            ;; A catch-up hook can already send the replacement connection's step.
+            (let ((romacs-agent-caught-up-functions (list #'romacs-agent--step)))
+              (romacs-agent--supervisor-attached session (romacs-agent-connection session)))
             (should (= (length writes) (if (eq outcome 'lost) 2 1)))))
         (delete-process (romacs-agent-connection session))))))
 

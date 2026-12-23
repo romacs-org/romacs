@@ -713,4 +713,63 @@ sessions are left to look at; (fire) runs the timer due."
             (should (equal stopped (list review)))
             (should (< calls 5))))))))
 
+(defun romacs-agent-reap-tests--reattach (session ack)
+  (cl-letf (((symbol-function 'romacs-agent--kept) #'ignore)
+            ((symbol-function 'romacs-agent--send-held) #'ignore))
+    (let ((romacs-agent-caught-up-functions nil))
+      (romacs-agent--supervisor-attached session (romacs-agent-connection session) ack))))
+
+(ert-deftest romacs-agent-reap-reconcile-automatic-reply-after-disconnect ()
+  (dolist (outcome '(cancel evicted open legacy))
+    (romacs-agent-reap-tests--with
+      (let ((romacs-agent-reap-after 0)
+            (ack (romacs-mcp--object "ring" t "state" "idle" "seq" 2)))
+        (setf (romacs-agent-driver-state lane) (list :ready t :spoken t))
+        (romacs-agent--record
+         lane (romacs-mcp--object "seq" 1 "t" (float-time) "out"
+                                  (romacs-mcp--object "type" "control_request" "request_id" "e"
+                                                      "request" (romacs-mcp--object "subtype" "elicitation"))))
+        (should (equal "e" (romacs-agent-startup-pending lane)))
+        (delete-process (romacs-agent-connection lane))
+        (setf (romacs-agent-state lane) 'detached (romacs-agent-caught-up lane) nil
+              (romacs-agent-connection lane) (romacs-agent-connection review))
+        (when (eq outcome 'cancel)
+          (romacs-agent--record lane (romacs-mcp--object "seq" 2 "out"
+                                     (romacs-mcp--object "type" "control_cancel_request" "request_id" "e"))))
+        (unless (eq outcome 'legacy)
+          (puthash "attention" 0 ack)
+          (puthash "asksBytes" (if (eq outcome 'open) 123 0) ack))
+        (romacs-agent-reap-tests--reattach lane ack)
+        (romacs-agent-tools--reap-sweep)
+        (let ((over (and (memq outcome '(evicted cancel)) t)))
+          (should (eq (null (plist-get (romacs-agent-driver-state lane) :owed)) over))
+          (should (eq (null (romacs-agent-startup-pending lane)) over))
+          (should (eq (and (memq lane asleep) t) over)))))))
+
+(ert-deftest romacs-agent-reap-evicted-approval-at-catch-up ()
+  (dolist (case '(claude codex agy open legacy))
+    (romacs-agent-reap-tests--with
+      (let ((ack (romacs-mcp--object "ring" t "state" "idle" "seq" 260))
+            (romacs-agent--advance-function nil))
+        (setf (romacs-agent-harness lane) (if (memq case '(codex agy)) case 'claude)
+              (romacs-agent-state lane) 'detached (romacs-agent-caught-up lane) nil)
+        (puthash "q" (romacs-mcp--object "tool_name" "Bash") (romacs-agent-approvals lane))
+        (romacs-agent--set-asks lane '("q"))
+        ;; The cancellation at 4 fell out of the 256 retained notes.
+        (romacs-agent--record lane (romacs-mcp--object "seq" 5 "note" (romacs-mcp--object "type" "title" "title" "new")))
+        (unless (eq case 'legacy)
+          (puthash "attention" (if (eq case 'open) 1 0) ack)
+          (puthash "asksBytes" (if (eq case 'open) 100 0) ack))
+        (romacs-agent-reap-tests--reattach lane ack)
+        (if (eq case 'claude)
+            (progn
+              (should-not (romacs-agent-asks lane))
+              (should-error (romacs-agent-respond lane "q" t) :type 'user-error)
+              (romacs-agent--record lane (romacs-mcp--object "seq" 261 "out"
+                 (romacs-mcp--object "type" "control_request" "request_id" "q" "request"
+                                     (romacs-mcp--object "subtype" "can_use_tool" "tool_name" "Bash"
+                                                         "input" (romacs-mcp--object "command" "make"))))))
+          (should (romacs-agent-asks lane)))
+        (should (gethash "q" (romacs-agent-approvals lane)))))))
+
 (provide 'romacs-agent-reap-tests)

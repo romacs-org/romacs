@@ -405,31 +405,28 @@ first).  One timer for however many records come meanwhile."
 
 (defun romacs-agent--step (session)
   "Advance SESSION's driver after catch-up and the last line's journal echo."
-  (when-let* (((romacs-agent--live-p session))
-              (next (romacs-agent--harness-get session :next))
-              ((not (romacs-agent-startup-pending session)))
-              ((process-live-p (romacs-agent-connection session)))
-              (step (funcall next session)))
-    (if (eq step :ready)
-        (romacs-agent--mark-ready session)
-      (let ((id (romacs-agent--step-id step)) (host (romacs-agent-connection session)))
-        (setf (romacs-agent-startup-pending session) id)
-        (condition-case err (romacs-agent--line session step)
-          (error
-           (when (and (eq host (romacs-agent-connection session)) (eq id (romacs-agent-startup-pending session)))
-             (setf (romacs-agent-startup-pending session) nil))
-           (signal (car err) (cdr err))))))))
+  (let ((connection (romacs-agent-connection session)))
+    (when-let* (((romacs-agent--live-p session))
+                (next (romacs-agent--harness-get session :next))
+                ((not (romacs-agent-startup-pending session)))
+                ((process-live-p connection))
+                (step (funcall next session))
+                ;; A hook or directory instructions can wait for a file.
+                ((romacs-agent--control-ready-p session connection)))
+      (if (eq step :ready)
+          (romacs-agent--mark-ready session)
+        (let ((id (romacs-agent--step-id step)))
+          (setf (romacs-agent-startup-pending session) id)
+          (condition-case err (romacs-agent--line session step step)
+            (error
+             (when (and (eq connection (romacs-agent-connection session)) (eq id (romacs-agent-startup-pending session)))
+               (setf (romacs-agent-startup-pending session) nil))
+             (signal (car err) (cdr err)))))))))
 
 (defun romacs-agent--advance (session &optional attached)
   "Drive SESSION's startup and release its queue.
 On a new record, give observers a chance to take a hold before sending.
 On ATTACHED, replay has finished and messages can go immediately."
-  (when attached
-    (when-let* (((eq (romacs-agent-harness session) 'claude))
-                (pending (romacs-agent-startup-pending session))
-                (owed (plist-get (romacs-agent-driver-state session) :owed))
-                ((eq (car (cl-find pending owed :key #'cadr :test #'equal)) :hook)))
-      (setf (romacs-agent-startup-pending session) nil)))
   (romacs-agent--step session)
   (cond (attached (romacs-agent--dispatch session))
         ((eq (romacs-agent-loaded (romacs-agent-id session)) session)

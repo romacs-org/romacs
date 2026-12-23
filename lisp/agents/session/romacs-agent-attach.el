@@ -31,20 +31,21 @@ restarted session, for a message when MESSAGE is non-nil.")
 ;;; Writing lines
 
 (defun romacs-agent--line (session object &optional journal)
-  "Write OBJECT as one line to SESSION's harness; JOURNAL, when given, is
-what the journal keeps of it: a message (`romacs-agent--input'), which
-goes on the attachment the dispatcher checked only.  For a control line,
-a detached session whose supervisor still runs is attached first; one
-whose supervisor ended says so: it resumes with `romacs-agent-resume'."
+  "Write OBJECT as one line to SESSION's harness.
+With JOURNAL, require the current attachment and record JOURNAL.  Pass
+OBJECT itself to journal a driver step unchanged.  Without JOURNAL a
+control line can attach to a detached session whose supervisor still
+runs.  Resume an ended session with `romacs-agent-resume'."
   (let ((connection (romacs-agent-connection session))
         ;; The harness's line is text inside the envelope: serialized once.
         (line (concat (json-serialize
-                       (if journal
+                       (if (and journal (not (eq journal object)))
                            (romacs-mcp--object "write" (romacs-agent--json object) "journal" (romacs-agent--json journal))
                          (romacs-mcp--object "write" (romacs-agent--json object))))
                       "\n")))
-    (cond ((process-live-p connection) (romacs-agent--write-line session connection line journal))
-          ;; A message never attaches (`romacs-agent--may-write-p').
+    (cond ((process-live-p connection)
+           (romacs-agent--write-line session connection line (unless (eq object journal) journal)))
+          ;; Messages and driver steps stay on the checked attachment.
           (journal (user-error "Session %s is not attached: its message waits" (romacs-agent-title session)))
           ;; A stopped supervisor leaves its socket: only a connection says it listens.
           ((and (file-exists-p (romacs-agent-host-socket session)) (processp (romacs-agent--attach session 0)))
@@ -75,24 +76,6 @@ its thread."
                       (memq (romacs-agent-state session) '(running waiting-approval))
                       (eql (romacs-agent-turns session) turn))
              (romacs-agent--apply-driver-state session (list :stopping-turn turn))))))))
-
-(defun romacs-agent--harness-live-p (session)
-  "Whether SESSION's persistent harness runs and is attached here."
-  (and (not (romacs-agent--per-turn-p session)) (not (eq (romacs-agent-state session) 'ended))
-       (process-live-p (romacs-agent-connection session))))
-
-(defun romacs-agent--harness-free-p (session)
-  "Whether nothing stands between SESSION's harness and a new selection:
-no turn runs, a per-turn harness's run has retired, and a supervisor that
-may run has been heard from."
-  (let ((live (process-live-p (romacs-agent-connection session))))
-    (pcase (romacs-agent-state session)
-      ((or 'running 'waiting-approval) nil)
-      ;; Waiting for its first message, unless it is taking up a cut turn.
-      ('starting (and live (romacs-agent-caught-up session) (not (romacs-agent--per-turn-p session))
-                      (not (romacs-agent-interrupted session))))
-      ('detached (not (or live (file-exists-p (romacs-agent-host-socket session)))))
-      (_ (if live (and (romacs-agent-caught-up session) (not (romacs-agent--per-turn-p session))) t)))))
 
 ;;; Attachment framing, draining and sentinel
 
@@ -176,17 +159,33 @@ answer not handled leaves its session starting)."
     (with-demoted-errors "romacs-agent: reporting a record's failure: %S"
       (romacs-agent--raise session (list :type 'error :text text)))))
 
+(defun romacs-agent--settle-replayed-requests (session record)
+  "Retire requests the host no longer holds for SESSION at acknowledgement RECORD."
+  ;; Only Claude's host tracks every automatic request.  Mode recovery is local.
+  (when (and (eq (romacs-agent-harness session) 'claude) record
+             (eql (gethash "attention" record) 0) (eql (gethash "asksBytes" record) 0))
+    (dolist (id (hash-table-keys (romacs-agent-approvals session)))
+      (romacs-agent--apply-record-event session (list :type 'approval-withdrawn :request-id id)))
+    (let* ((owed (plist-get (romacs-agent-driver-state session) :owed))
+           (local (cl-loop for item in owed when (eq (car item) :line) collect item)))
+      (romacs-agent--apply-driver-state session (list :owed local)))))
+
 (defun romacs-agent--supervisor-attached (session process &optional record)
   "Finish SESSION's replay from PROCESS (with ack RECORD) and let work go."
   (process-put process 'replay-queue nil)
-  (romacs-agent--reset-after-replay session record)
-  (when-let* ((status (ignore-errors (romacs-agent--read-status session))))
-    (process-put process 'host-run (gethash "hostRun" status)))
-  (when (hash-table-p record) (process-put process 'last-request (gethash "lastRequest" record)))
-  (romacs-agent--kept session process)
-  (romacs-agent--send-held session process)
-  (remhash session romacs-agent--reattaching)
-  (let ((ring (romacs-agent--apply-ring-attached session process record)))
+  ;; Applying the ring status advances the cursor past any missing tail.
+  (let* ((replayed (romacs-agent-seq session))
+         (ring (romacs-agent--apply-ring-attached session process record)))
+    (romacs-agent--reset-after-replay session record replayed)
+    (romacs-agent--settle-replayed-requests session record)
+    ;; Only steps still owed after replay can go out on the new connection.
+    (setf (romacs-agent-startup-pending session) nil)
+    (when-let* ((status (ignore-errors (romacs-agent--read-status session))))
+      (process-put process 'host-run (gethash "hostRun" status)))
+    (when (hash-table-p record) (process-put process 'last-request (gethash "lastRequest" record)))
+    (romacs-agent--kept session process)
+    (romacs-agent--send-held session process)
+    (remhash session romacs-agent--reattaching)
     (when (and romacs-agent--recover-writes-function (gethash session romacs-agent--unconfirmed))
       (funcall romacs-agent--recover-writes-function session))
     (when (eq (romacs-agent-state session) 'detached)

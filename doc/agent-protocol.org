@@ -51,6 +51,8 @@ The editor can still read older records in the =events= table of
     host replays every record from seq N inclusive, then acknowledges
     with ={"attached":ID}=, or ={"attached":ID,"notesOnly":true}= from a
     notes-only host.  After that it sends each new record.
+    Ring and cold summary acknowledgements include =attention= and
+    =asksBytes= at the replay boundary.  Older hosts may omit both.
   - ={"write":LINE[,"journal":LINE]}= is journaled as =in= and written to
     the harness's stdin, journal first.
   - ={"note":OBJ}= is journaled as =note=.

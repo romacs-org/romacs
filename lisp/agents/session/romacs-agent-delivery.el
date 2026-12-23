@@ -112,6 +112,24 @@ the turn it was sent into.  The driver decides when it can steer."
   "What a refusal of SESSION, its harness ended, says."
   (format "Session %s has ended. Resume it to continue." (romacs-agent-title session)))
 
+(defun romacs-agent--harness-live-p (session)
+  "Whether SESSION's persistent harness runs and is attached here."
+  (and (not (romacs-agent--per-turn-p session)) (not (eq (romacs-agent-state session) 'ended))
+       (process-live-p (romacs-agent-connection session))))
+
+(defun romacs-agent--harness-free-p (session)
+  "Whether nothing stands between SESSION's harness and a new selection:
+no turn runs, a per-turn harness's run has retired, and a supervisor that
+may run has been heard from."
+  (let ((live (process-live-p (romacs-agent-connection session))))
+    (pcase (romacs-agent-state session)
+      ((or 'running 'waiting-approval) nil)
+      ;; Waiting for its first message, unless it is taking up a cut turn.
+      ('starting (and live (romacs-agent-caught-up session) (not (romacs-agent--per-turn-p session))
+                      (not (romacs-agent-interrupted session))))
+      ('detached (not (or live (file-exists-p (romacs-agent-host-socket session)))))
+      (_ (if live (and (romacs-agent-caught-up session) (not (romacs-agent--per-turn-p session))) t)))))
+
 (defun romacs-agent--control-ready-p (session connection)
   "Whether SESSION still has the caught-up CONNECTION a control line targets."
   (and (eq connection (romacs-agent-connection session))
@@ -223,16 +241,16 @@ An unconfirmed write clears the old permission without granting another."
 (defvar romacs-agent--writing nil
   "The (SESSION . ITEMS) being written (`romacs-agent--write-queue-group').")
 
-(defun romacs-agent--answer-gap (session record &optional ack)
-  "Keep SESSION's claims across a replay gap before RECORD, inclusive for an ACK."
+(defun romacs-agent--answer-gap (session record &optional replayed)
+  "Keep SESSION's claims across a replay gap before RECORD, or after REPLAYED for an ack."
   (when-let* ((seq (and record (gethash "seq" record)))
-              ((and (integerp seq) (> seq (+ (romacs-agent-seq session) (if ack 0 1)))))
+              ((and (integerp seq) (> seq (or replayed (1+ (romacs-agent-seq session))))))
               (claims (plist-get (romacs-agent-driver-state session) :answered)))
     (romacs-agent--apply-driver-state session (list :answer-gap claims))))
 
-(defun romacs-agent--reset-after-replay (session record)
-  "Reset SESSION for a new attachment, preserving claims across gaps in RECORD."
-  (romacs-agent--answer-gap session record t)
+(defun romacs-agent--reset-after-replay (session record replayed)
+  "Reset SESSION for a new attachment, preserving claims across gaps between REPLAYED and RECORD."
+  (romacs-agent--answer-gap session record replayed)
   (let* ((state (romacs-agent-driver-state session))
          (keep (cl-loop for id in (plist-get state :answer-gap)
                         when (and (gethash id (romacs-agent-approvals session)) (memq id (plist-get state :answered)))
