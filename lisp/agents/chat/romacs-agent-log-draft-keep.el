@@ -42,12 +42,6 @@
 (defvar-local romacs-agent-log--draft-loose nil
   "Draft text of this chat its composer is yet to take back: a queued
 message is in it to edit.")
-(defvar-local romacs-agent-log--draft-left nil
-  "What this chat's composer held when it went alone, until it is made
-again: a draft, or the queued message under edit.")
-
-(defvar romacs-agent-log-draft-discarded-functions nil
-  "Functions called with a chat that stays, once its user gave up its draft.")
 
 (defun romacs-agent-log--draft-queued-p (text)
   "Whether TEXT is the queued message under edit as it waits, or blank,
@@ -60,18 +54,17 @@ which leaves it so.  Gone from the queue, it waits no more."
   "This chat's draft, untrimmed, \"\" for none.  A queued message in the
 composer is none until it is edited (`romacs-agent-log--draft-queued-p').
 Behind an earlier prompt M-p shows, as it was sent or cleared away, the
-draft it found is; that prompt, edited since, comes after it.
-What the composer is yet to take back goes after it.  A secret in it is
-still marked: only `romacs-agent-log--draft-saved' may reach a disk."
-  (let* ((text (concat (romacs-agent-log--draft-text) romacs-agent-log--draft-left))
-         (recalled (car romacs-agent-log--recalled))
-         (own (lambda (text) (if (romacs-agent-log--draft-queued-p text) "" text)))
-         (kept (funcall own (or romacs-agent-log--draft-kept ""))))
-    (concat (cond ((null recalled) (funcall own text))
-                  ((or (string-blank-p text) (equal text (car recalled))) kept)
-                  ((string-blank-p kept) (funcall own text))
-                  (t (concat kept "\n\n" text)))
-            romacs-agent-log--draft-loose)))
+draft it found is; that prompt, edited since, comes after it, and then
+what the composer is yet to take back, a blank line between them.
+A secret is still marked: only `romacs-agent-log--draft-saved' may reach
+a disk."
+  (let* ((text (romacs-agent-log--draft-text)) (recalled (car romacs-agent-log--recalled))
+         (own (lambda (text) (if (or (null text) (romacs-agent-log--draft-queued-p text)) "" text))))
+    (string-join (seq-remove #'string-blank-p
+                             (list (funcall own (and recalled romacs-agent-log--draft-kept))
+                                   (if (equal text (car recalled)) "" (funcall own text))
+                                   (or romacs-agent-log--draft-loose "")))
+                 "\n\n")))
 
 (defun romacs-agent-log--draft-saved ()
   "This chat's draft (`romacs-agent-log--draft-unsent') as it may reach a
@@ -189,7 +182,7 @@ one taken again while it was written."
   "Give up a draft just sent, now and for whatever image has it.  A queued
 message put back was none."
   (when (and (not romacs-agent-log-queue--editing) (string-empty-p (romacs-agent-log--draft-raw)))
-    (setq romacs-agent-log--draft-loose nil romacs-agent-log--draft-left nil)
+    (setq romacs-agent-log--draft-loose nil)
     (romacs-agent-log--draft-take "")))
 
 ;;; Closing
@@ -209,10 +202,25 @@ An agent or a timer that kills one is not held up: the draft stays."
               (and (y-or-n-p "Discard this chat's unsent draft? ")
                    (setq romacs-agent-log--draft-discarded t)))))))
 
+(defun romacs-agent-log--draft-given-up ()
+  "Forget what this chat holds of a draft beside its composer."
+  (setq romacs-agent-log--draft-loose nil romacs-agent-log--draft-left nil)
+  (romacs-agent-log--recall-end))
+
+(defun romacs-agent-log-queue--release ()
+  "This chat lets go of the message it held to edit, unchanged."
+  (when romacs-agent-log-queue--editing
+    (ignore-error user-error
+      (romacs-agent-log-source-queue-change romacs-agent-log--source romacs-agent-log--session
+                                            'hold romacs-agent-log-queue--editing nil))
+    (setq romacs-agent-log-queue--editing nil)))
+
 (defun romacs-agent-log--draft-closed ()
   "Keep this chat's draft as the chat goes, or none the user discarded."
   (when romacs-agent-log--draft-timer (cancel-timer romacs-agent-log--draft-timer))
-  (if romacs-agent-log--draft-discarded (romacs-agent-log--draft-take "")
+  (if romacs-agent-log--draft-discarded
+      ;; Its composer goes next, and has nothing left to ask about.
+      (progn (romacs-agent-log--draft-given-up) (romacs-agent-log--draft-take ""))
     (romacs-agent-log--draft-take-unsent)
     (when-let* ((id romacs-agent-log--sending) (file (romacs-agent-log--draft-file)))
       (push (list id romacs-agent-log--session-id file (romacs-agent-log--draft-unsent))
@@ -250,18 +258,19 @@ the user, it is gone, and that message waits as it was."
       (when (eq romacs-agent-log--composer composer)
         (let ((text (romacs-agent-log--draft-text)) (discarded romacs-agent-log--draft-discarded))
           (setq romacs-agent-log--composer nil romacs-agent-log--draft-discarded nil)
-          (if discarded
-              (setq romacs-agent-log--draft-loose nil romacs-agent-log--draft-left nil
-                    romacs-agent-log--recalled nil romacs-agent-log--draft-kept nil)
-            (setq romacs-agent-log--draft-left (concat text romacs-agent-log--draft-left)))
+          (if discarded (romacs-agent-log--draft-given-up)
+            (setq romacs-agent-log--draft-left (and (not (string-empty-p text)) text)))
           (romacs-agent-log--draft-take (romacs-agent-log--draft-unsent))
           ;; In another mode, it is no composer to open again.
           (when-let* ((input (romacs-agent-composer--session-of chat)))
             (romacs-input-destroy input)
             (setq romacs-agent-composer--session nil))
-          (if discarded (romacs-agent--run-hook 'romacs-agent-log-draft-discarded-functions chat)
-            ;; Its composer is made again once this one is gone.
-            (run-with-timer 0 nil #'romacs-agent-log--draft-put-left chat)))))))
+          (cond (romacs-agent-log--draft-left
+                 ;; Its composer is made again once this one is gone.
+                 (run-with-timer 0 nil #'romacs-agent-log--draft-show-left chat))
+                ((and discarded romacs-agent-log-queue--editing)
+                 (romacs-agent-log-queue--release)
+                 (romacs-agent-log--separator t))))))))
 
 (defun romacs-agent-log--draft-keep-composer ()
   "Keep what is typed in this composer as its chat's draft."
@@ -281,13 +290,13 @@ the user, it is gone, and that message waits as it was."
      (lambda () (save-excursion (goto-char (point-max)) (insert text))))
     (when romacs-agent-log--floating (romacs-agent-composer-sync-pill (current-buffer)))))
 
-(defun romacs-agent-log--draft-put-left (chat)
-  "Have CHAT's composer, made again, take back what the one that went held."
+(defun romacs-agent-log--draft-show-left (chat)
+  "Make CHAT's composer again, with what the one that went held."
   (when (buffer-live-p chat)
     (with-current-buffer chat
       (when romacs-agent-log--draft-left
-        (romacs-agent-log--draft-put
-         (prog1 romacs-agent-log--draft-left (setq romacs-agent-log--draft-left nil)))))))
+        (romacs-agent-composer-buffer chat)
+        (romacs-agent-composer-sync-pill chat)))))
 
 (defun romacs-agent-log--draft-put-back (chat)
   "Have CHAT's composer take back `romacs-agent-log--draft-loose', unless
@@ -307,8 +316,8 @@ queued message under edit it is kept at once, and shown after."
     (cond ((or romacs-agent-log--sending
                (and held (<= (or at 0) (cdr held)))))
           (romacs-agent-log-queue--editing
-           (unless (or (string-empty-p text) (equal text (romacs-agent-log--draft-saved)))
-             (setq romacs-agent-log--draft-loose text)
+           (unless (string-search text (romacs-agent-log--draft-saved))
+             (setq romacs-agent-log--draft-loose (concat romacs-agent-log--draft-loose text))
              (romacs-agent-log--draft-take-unsent)))
           ((equal text now))
           (t (when (equal now (or (car held) ""))

@@ -193,7 +193,7 @@ timers left, those they leave too; `floating' says which."
             ('sent (with-current-buffer chat (romacs-agent-log--sent)))
             ('typed (type chat "other")))
           (later)
-          (let ((want (pcase then ('close "words") ('sent "") ('typed "otherwords"))))
+          (let ((want (pcase then ('close "words") ('sent "") ('typed "wordsother"))))
             (should (equal (draft chat) want))
             (should (equal (kept) want))))))))
 
@@ -494,20 +494,6 @@ back, and `put-back' ends the edit as RET does."
       (should (equal (romacs-agent-item-text item) (concat "queued" typed)))
       (should-not (romacs-agent-item-held item)))))
 
-(ert-deftest romacs-agent-draft-discard-observed-late-ends-its-own-edit ()
-  ;; Observers held run later, in whatever buffer is current then.
-  (romacs-agent-draft-tests--editing
-    (when floating
-      (type chat ", edited")
-      (let ((noninteractive nil) (this-command 'kill-buffer) (late nil))
-        (cl-letf (((symbol-function 'y-or-n-p) #'always)
-                  ((symbol-function 'romacs-agent--run-hook)
-                   (lambda (&rest call) (push call late))))
-          (kill-buffer (buffer-local-value 'romacs-agent-log--composer chat)))
-        (with-temp-buffer (dolist (call late) (apply #'run-hook-with-args call))))
-      (should-not (buffer-local-value 'romacs-agent-log-queue--editing chat))
-      (should-not (romacs-agent-item-held item)))))
-
 (ert-deftest romacs-agent-draft-unedited-queued-message-is-none ()
   ;; As it is, but for a newline put-back trims, or behind a prompt M-p shows.
   (dolist (how '("" "\n" recalled))
@@ -639,6 +625,146 @@ back, and `put-back' ends the edit as RET does."
     (should (equal (kept) "queued *******"))
     (should (equal (plist-get (with-current-buffer chat (romacs-agent-log--desktop-save nil)) :draft) "queued *******"))
     (should (equal (draft chat) "queued hunter2"))))
+
+;;; Every state of the composer, by every way out of it
+
+(defun romacs-agent-draft-tests--state (state type)
+  "Bring this chat's composer to STATE; TYPE adds to it."
+  (pcase state
+    ('own (funcall type "mine"))
+    ('recalled (funcall type "mine") (romacs-agent-log-history-previous))
+    ('unedited (romacs-agent-log-queue-edit))
+    ('edited (romacs-agent-log-queue-edit) (funcall type "!"))
+    ('edited-recalled (romacs-agent-log-queue-edit) (funcall type "!") (romacs-agent-log-history-previous))
+    ;; An own draft M-p put aside, its prompt cleared, then a queue edit.
+    ('aside (funcall type "mine") (romacs-agent-log-history-previous)
+            (romacs-agent-log--edit-draft (lambda () (delete-region romacs-agent-log--input (point-max))))
+            (romacs-agent-log-queue-edit))))
+
+(defun romacs-agent-draft-tests--act (act)
+  "Do ACT in this chat; t when it is an error of the user's."
+  (condition-case nil
+      (progn (pcase act
+               ('ret (romacs-agent-log--submit 'send))
+               ('m-p (romacs-agent-log-history-previous))
+               ('m-n (romacs-agent-log-history-next))
+               ('edit (romacs-agent-log-queue-edit)))
+             nil)
+    (user-error t)))
+
+(defconst romacs-agent-draft-tests--table
+  ;; STATE ACT COMPOSER SAVED QUEUED HELD: ACT done, also right after the
+  ;; composer was killed, before it is made again, which changes nothing.
+  '((own none "mine" "mine" "queued" nil)
+    (own ret "" "" "queued" nil)
+    (own m-p "old" "mine" "queued" nil)
+    (own m-n "mine" "mine" "queued" nil)
+    (own edit "mine" "mine" "queued" nil)
+    (recalled none "old" "mine" "queued" nil)
+    (recalled ret "" "" "queued" nil)
+    (recalled m-p "older" "mine" "queued" nil)
+    (recalled m-n "mine" "mine" "queued" nil)
+    (recalled edit "old" "mine" "queued" nil)
+    (unedited none "queued" "" "queued" t)
+    (unedited ret "" "" "queued" nil)
+    (unedited m-p "old" "" "queued" t)
+    (unedited m-n "queued" "" "queued" t)
+    (edited none "queued!" "queued!" "queued" t)
+    (edited ret "" "" "queued!" nil)
+    (edited m-p "old" "queued!" "queued" t)
+    (edited m-n "queued!" "queued!" "queued" t)
+    (edited-recalled none "old" "queued!" "queued" t)
+    (edited-recalled ret "" "" "old" nil)
+    (edited-recalled m-p "older" "queued!" "queued" t)
+    (edited-recalled m-n "queued!" "queued!" "queued" t)
+    (aside none "queued" "mine" "queued" t)
+    (aside ret "mine" "mine" "queued" nil)
+    (aside m-p "old" "mine" "queued" t)))
+
+(defmacro romacs-agent-draft-tests--in-state (state &rest body)
+  "BODY in a chat with a queued message, its composer brought to STATE.
+`check' tests what the composer, both savers and the queue hold."
+  (declare (indent 1))
+  `(romacs-agent-draft-tests--with
+     (let ((chat (open)) (item (romacs-agent-item "queued" :user t)) (sent nil))
+       (setf (romacs-agent-queue session) (list item))
+       (cl-letf (((symbol-function 'romacs-agent-composer-open) #'ignore)
+                 ((symbol-function 'romacs-agent-composer-hide) #'ignore)
+                 ((symbol-function 'romacs-agent-store-queued-update) #'ignore)
+                 ((symbol-function 'romacs-agent--dispatch-soon) #'ignore)
+                 ((symbol-function 'romacs-agent-log-queue--target) (lambda () item))
+                 ((symbol-function 'romacs-agent-log--draw-sent) #'ignore)
+                 ((symbol-function 'romacs-agent-log--act)
+                  (lambda (act &optional intent then)
+                    (when (eq act #'romacs-agent-log-source-submit)
+                      (push (plist-get intent :text) sent)
+                      (funcall then (list :status 'accepted :draft-id (plist-get intent :draft-id)))))))
+         (cl-flet ((kill-composer () (when floating (kill-buffer (buffer-local-value 'romacs-agent-log--composer chat))))
+                   (check (composer saved queued held)
+                     (should (equal (draft chat) composer))
+                     (should (equal (plist-get (with-current-buffer chat (romacs-agent-log--desktop-save nil)) :draft) saved))
+                     (should (equal (or (kept) "") saved))
+                     (should (equal (romacs-agent-item-text item) queued))
+                     (should (eq (romacs-agent-item-held item) held))
+                     (should (equal (romacs-agent-queue session) (list item)))
+                     (should (eq (buffer-local-value 'romacs-agent-log-queue--editing chat) (and held item)))))
+           (ignore #'kill-composer #'check)
+           (with-current-buffer chat
+             (setq romacs-agent-log--prompts '("old" "older"))
+             (romacs-agent-draft-tests--state ,state (lambda (text) (type chat text))))
+           ,@body)))))
+
+(ert-deftest romacs-agent-draft-table ()
+  (pcase-dolist (`(,state ,act ,composer ,saved ,queued ,held) romacs-agent-draft-tests--table)
+    ;; The composer kept, killed and made again, or killed just before ACT.
+    (dolist (killed '(nil again just))
+      (ert-info ((format "%s %s, killed %s" state act killed))
+        (romacs-agent-draft-tests--in-state state
+          (when killed (kill-composer))
+          (when (eq killed 'again) (later))
+          (with-current-buffer chat (romacs-agent-draft-tests--act act))
+          (later)
+          (check composer saved queued held)
+          (should (equal sent (and (eq act 'ret) (pcase state ('own '("mine")) ('recalled '("old")))))))))))
+
+(ert-deftest romacs-agent-draft-table-of-closing ()
+  ;; The chat killed: by an agent what is unsent comes back, by the user it
+  ;; is asked about once, and given up; the message waits as it was.
+  (pcase-dolist (`(,state ,saved) '((own "mine") (recalled "mine") (unedited "") (edited "queued!")
+                                    (edited-recalled "queued!") (aside "mine")))
+    (dolist (how '(agent killed-just agent-both user))
+      (ert-info ((format "%s %s" state how))
+        (romacs-agent-draft-tests--in-state state
+          (when (memq how '(killed-just agent-both)) (kill-composer))
+          (when (eq how 'agent-both) (later))
+          (if (not (eq how 'user)) (kill-buffer chat)
+            (let ((noninteractive nil) (this-command 'kill-buffer) (asked 0))
+              (cl-letf (((symbol-function 'y-or-n-p) (lambda (_) (cl-incf asked) t))) (kill-buffer chat))
+              (should (= asked (if (equal saved "") 0 1)))))
+          (later)
+          (setq chat (open))
+          (let ((want (if (eq how 'user) "" saved))) (check want want "queued" nil)))))))
+
+(ert-deftest romacs-agent-draft-table-of-discarding ()
+  ;; The composer killed by the user: nothing typed asks nothing.
+  (dolist (state '(own recalled edited edited-recalled aside))
+    (ert-info ((format "%s" state))
+      (romacs-agent-draft-tests--in-state state
+        (when floating
+          (let ((noninteractive nil) (this-command 'kill-buffer) (asked 0) (late nil) (next (romacs-agent-item "next" :user t)))
+            ;; Observers held, another message is taken to edit first.
+            (cl-letf (((symbol-function 'y-or-n-p) (lambda (_) (cl-incf asked) t))
+                      ((symbol-function 'romacs-agent--run-hook) (lambda (&rest call) (push call late))))
+              (kill-composer)
+              (should (= asked 1))
+              (check "" "" "queued" nil)
+              (setf (romacs-agent-queue session) (list item next))
+              (cl-letf (((symbol-function 'romacs-agent-log-queue--target) (lambda () next)))
+                (with-current-buffer chat (romacs-agent-log-queue-edit))))
+            (dolist (call late) (apply #'run-hook-with-args call))
+            (should (eq (romacs-agent-item-held next) t))
+            (should (eq (buffer-local-value 'romacs-agent-log-queue--editing chat) next))
+            (should (equal (draft chat) "next"))))))))
 
 (provide 'romacs-agent-log-draft-keep-tests)
 ;;; romacs-agent-log-draft-keep-tests.el ends here

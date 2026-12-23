@@ -373,6 +373,10 @@ seq and turn put on it (`romacs-agent-log--prompt').")
   "Companion floating composer buffer owned by this agent chat buffer.")
 (put 'romacs-agent-log--composer 'permanent-local t)
 
+(defvar-local romacs-agent-log--draft-left nil
+  "What this chat's composer held when it went alone, or nil: the chat's
+composer text until the composer made next starts with it.")
+
 (defvar-local romacs-agent-composer--chat nil
   "The agent chat buffer that owns this companion composer buffer.")
 

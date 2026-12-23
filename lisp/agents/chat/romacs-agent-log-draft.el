@@ -59,7 +59,7 @@ its properties: a secret in it is still marked `romacs-secret'."
       (if (buffer-live-p romacs-agent-log--composer)
           (with-current-buffer romacs-agent-log--composer
             (save-restriction (widen) (buffer-string)))
-        "")
+        (or romacs-agent-log--draft-left ""))
     (save-restriction
       (widen)
       (buffer-substring romacs-agent-log--input (point-max)))))
@@ -202,6 +202,10 @@ nothing while the draft is sent (`romacs-agent-log--sending')."
          (goto-char (point-max))
          (insert text))
        :replaced t :show 'ensure))))
+
+(defun romacs-agent-log--recall-end ()
+  "The composer shows no earlier prompt any more, nor gives a draft back."
+  (setq romacs-agent-log--recalled nil romacs-agent-log--draft-kept nil))
 
 (defun romacs-agent-log-history-previous ()
   "Put the previous prompt in the composer."
