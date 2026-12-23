@@ -358,14 +358,14 @@ fn a_deferred_frames_turn_runs_no_hook() {
         vm.defer_parse().unwrap();
         assert!(vm.run_redisplay_turn(romacs_core::TurnId(1)).unwrap().is_none());
         vm.frame_snapshot(800, 600).unwrap();
-        (eval_display(&mut vm, "(list (and (memq t seen) t) (and (memq nil seen) t))").unwrap(), vm.deferred_parse_done())
+        (eval_display(&mut vm, "(cons (length seen) (length (delq nil seen)))").unwrap(), vm.deferred_parse_done())
     };
     frame("nil");
     for _ in 0..2 {
-        assert_eq!(frame("(select-window (next-window)) (insert \"x\")"), ("(nil nil)".into(), true), "a small edit's frame waits for nothing");
+        assert_eq!(frame("(select-window (next-window)) (insert \"x\")"), ("(0 . 0)".into(), true), "a small edit's frame waits for nothing");
     }
-    assert_eq!(frame("(select-window (next-window))"), ("(t t)".into(), false), "both windows the selection moved between");
-    assert_eq!(frame("nil").0, "(t nil)", "and only then");
+    assert_eq!(frame("(select-window (next-window))"), ("(2 . 1)".into(), false), "both windows the selection moved between, once each");
+    assert_eq!(frame("nil").0, "(1 . 1)", "and then the selected one alone");
 }
 
 /// An overwrite charges the frame's budget each changed character's old
