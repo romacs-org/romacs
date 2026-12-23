@@ -20,4 +20,25 @@
       (should (string-search file (cdar told)))
       (should (< (string-bytes (cdar told)) 17000)))))
 
+(ert-deftest romacs-agent-watch-delivery-retry ()
+  (dolist (action '(retry stop replace))
+    (romacs-agent-watch-tests--with
+      (cl-labels ((register (prompt)
+                    (romacs-agent-watch-tests--watch "taskId" "child" "interval" "once"
+                                                      "everySeconds" 600 "maxTicks" 1 "prompt" prompt)))
+        (register "original")
+        (cl-letf (((symbol-function 'romacs-agent-tools--tell)
+                   (lambda (&rest _)
+                     (pcase action
+                       ('stop (romacs-agent-watch-stop child))
+                       ('replace (register "new")))
+                     (user-error "Cannot resume"))))
+          (romacs-agent-watch-tests--due "child"))
+        (if (eq action 'stop)
+            (should-not (romacs-agent-watch-tests--intervals "child"))
+          (should (eql 0 (plist-get (car (romacs-agent-watch-tests--intervals "child")) :ticks)))
+          (romacs-agent-watch-tests--due "child")
+          (should (string-suffix-p (if (eq action 'retry) "original" "new") (cdar told)))
+          (should-not (romacs-agent-watch-tests--intervals "child")))))))
+
 (provide 'romacs-agent-watch-delivery-tests)

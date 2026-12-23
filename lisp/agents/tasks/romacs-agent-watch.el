@@ -216,19 +216,23 @@ stay due until idle.  The last tick retires the watch."
               ((memq watch (gethash id romacs-agent-watch--watches))))
     (let* ((every (plist-get watch :every))
            (busy (romacs-agent-watch--busy-p task now))
-           (ticks (+ (plist-get watch :ticks) (if busy 0 1)))
+           (ticks (1+ (plist-get watch :ticks)))
            (max (plist-get watch :max-ticks))
-           (had (cond ((and busy (romacs-agent-watch--reassessment-p watch)) nil)
-                      ((and max (>= ticks max)) (romacs-agent-watch--forget id (list watch)))
-                      (t (romacs-agent-watch--replace
-                          task watch (plist-put (plist-put (copy-sequence watch) :ticks ticks)
-                                                :next-at (+ now every)))))))
-      ;; Keeping the tick can let another turn stop the watch: it tells nothing then.
-      (when (and (not busy) (memq watch had))
-        (romacs-agent-tools--tell
-         task (format "[watch: %s #%d%s] (romacs_task_watch, every %ds)\n%s"
-                      (plist-get watch :interval) ticks (if max (format "/%d" max) "")
-                      every (plist-get watch :prompt)))))))
+           (due (plist-put (copy-sequence watch) :next-at (+ now every))))
+      ;; Reserve the period, not the tick.  A refused admission leaves it
+      ;; due next period.  A stop or replacement wins across either write.
+      (unless (and busy (romacs-agent-watch--reassessment-p watch))
+        (romacs-agent-watch--replace task watch due)
+        (when (and (not busy) (memq due (gethash id romacs-agent-watch--watches))
+                   (not (romacs-agent-watch--busy-p task now))
+                   (memq (romacs-agent-tools--tell
+                          task (format "[watch: %s #%d%s] (romacs_task_watch, every %ds)\n%s"
+                                       (plist-get watch :interval) ticks (if max (format "/%d" max) "")
+                                       every (plist-get watch :prompt)))
+                         '(queued sent steered interrupting)))
+          (if (and max (>= ticks max))
+              (romacs-agent-watch--forget id (list due))
+            (romacs-agent-watch--replace task due (plist-put (copy-sequence due) :ticks ticks))))))))
 
 (defun romacs-agent-watch--check-intervals (watches now)
   "Tick the interval WATCHES due at NOW; a task whose parent ended has its
