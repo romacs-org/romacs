@@ -641,6 +641,16 @@ class Quick(unittest.TestCase):
                     if 'romacs-vm' in cmd:
                         self.assertEqual('& not (' in cmd[-1] and 'every_dispatch_is_a_jump' in cmd[-1], vm == 'stage')
 
+    def test_quick_runs_the_editors_units_side_by_side_and_its_other_tests_alone(self):
+        flags = ['--lib', '--bins', '--test', 'all']
+        for run, expected in ((('romacs-vm-gui', flags, 'R'), [('1', '(R) & kind(test)'), ('8', '(R) & not kind(test)')]),
+                              (('romacs-vm-gui', flags[:2], 'R'), [('8', '(R) & not kind(test)')]),
+                              (('romacs-vm-gui', flags[2:], 'R'), [('1', 'R')]),
+                              (('romacs-layout', flags, 'R'), [('1', 'R')])):
+            with self.subTest(run=run), patch('builtins.print'):
+                steps, _ = check.quick_builds([run], [], set(), 8)[0]
+                self.assertEqual([(step[step.index('--test-threads') + 1], step[-1]) for step in steps if 'nextest' in step], expected)
+
     def test_quick_judges_a_changed_cost_test_in_the_gate_build(self):
         entries = check.impact.nonincremental_tests(ROOT)
         metadata = check.impact.metadata_of(ROOT)
