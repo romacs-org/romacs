@@ -99,12 +99,11 @@ startup_order_tests! {
     startup_after_the_init_screen_keys: "screen-keys",
 }
 
-/// The GNU Lisp boot ends before `normal-top-level` (loadup.rs,
-/// deviation 3), so a world holds nothing of its builder's session: with
-/// the whole tree under the builder's HOME, which this test arranges, no
-/// `~` is cached from that HOME and `default-directory` stays absolute.
-/// The session then takes GNU's steps under its own HOME and locale
-/// (`GNU_SESSION_STEPS`): its directory is still there, its per-user
+/// A boot takes no session's startup steps, so a world holds nothing of its
+/// builder's session: with the whole tree under the builder's HOME, which
+/// this test arranges, no `~` is cached from that HOME and
+/// `default-directory` stays absolute. The session then takes GNU's steps
+/// under its own HOME and locale: its directory is still there, its per-user
 /// directory is under its HOME, and its coding systems are its locale's.
 #[test]
 fn a_boot_under_home_keeps_nothing_of_the_builders_session() {
