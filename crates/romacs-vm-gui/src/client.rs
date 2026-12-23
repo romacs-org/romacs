@@ -22,7 +22,7 @@ const USAGE: &str = "usage: romacs --server NAME [-n|--no-wait] [-e|--eval FORM]
 
 /// Launch options that take a value, forwarded with it to a server this
 /// client starts.
-const VALUED: [&str; 4] = ["--geometry", "--world-store", "--gc-floor", "--restore"];
+const VALUED: [&str; 5] = ["--geometry", "--world-store", "--gc-floor", "--restore", "--wayland"];
 
 /// Environment a started server does not inherit: the client's terminal
 /// and its own unit's bookkeeping.
@@ -639,6 +639,10 @@ mod tests {
         assert_eq!(request.files, vec![(PathBuf::from("/home/u/a.txt"), Some((3, 4))), (PathBuf::from("/home/u/b"), None)]);
         assert_eq!(request.launch, args(&["--loadup", "--geometry", "800x600"]));
         assert!(!request.wait);
+        // A restart forwards the session's launch flags: the socket is
+        // `--wayland`'s, no file to visit.
+        let request = parse(&args(&["--server", "work", "-n", "--wayland", "wayland-1", "--live"]), Path::new("/home/u")).unwrap();
+        assert_eq!((request.files, request.launch), (vec![], args(&["--wayland", "wayland-1", "--live"])));
     }
 
     /// Only a client with nothing to visit has the server land before its

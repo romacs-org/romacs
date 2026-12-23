@@ -432,12 +432,19 @@ fn play_spawner() -> ! {
     std::process::exit(0);
 }
 
-/// Say when bound to the parent, then whether its end came as a termination.
+/// Take the control socket from standard input, with what waits on it, say
+/// when bound to the parent, then whether its end came as a termination.
 fn play_worker() -> ! {
-    use std::os::fd::IntoRawFd;
     assert!(!crate::host::end_with_parent(crate::host::pid().cast_signed()).unwrap(), "no process is its own parent");
-    let (_spawner, socket) = crate::host::socketpair().unwrap();
-    let _socket = worker_socket(socket.into_raw_fd(), Some(crate::host::parent_pid())).unwrap();
+    let (spawner, socket) = crate::host::socketpair().unwrap();
+    let image = std::fs::File::open("/dev/null").unwrap();
+    hand_live_image(spawner.as_fd(), 4, image.as_fd()).unwrap();
+    rustix::stdio::dup2_stdin(&socket).unwrap();
+    drop(socket);
+    let socket = worker_socket(Some(crate::host::parent_pid())).unwrap();
+    let stdin = rustix::fs::fstat(std::io::stdin()).unwrap();
+    assert_eq!(rustix::fs::FileType::from_raw_mode(stdin.st_mode), rustix::fs::FileType::CharacterDevice, "nothing else reads the control socket");
+    assert!(take_live_image(socket.as_fd(), 4).unwrap().is_some(), "what the spawner queued first waits on it");
     println!("bound");
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
     while !crate::host::terminate_pending() && std::time::Instant::now() < deadline {
