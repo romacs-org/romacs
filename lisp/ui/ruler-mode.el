@@ -103,8 +103,6 @@
 
 
 ;;; Code:
-(eval-when-compile
-  (require 'wid-edit))
 (require 'scroll-bar)
 (require 'fringe)
 
@@ -121,69 +119,37 @@ or remove a tab stop.  \\[ruler-mode-toggle-show-tab-stops] or
 <C-down-mouse-2> on the ruler toggles showing/editing of tab stops."
   :type 'boolean)
 
-;; IMPORTANT: This function must be defined before the following
-;; defcustoms because it is used in their :validate clause.
-(defun ruler-mode-character-validate (widget)
-  "Ensure WIDGET value is a valid character value."
-  (save-excursion
-    (let ((value (widget-value widget)))
-      (unless (characterp value)
-        (widget-put widget :error
-                    (format "Invalid character value: %S" value))
-        widget))))
-
 (defcustom ruler-mode-fill-column-char (if (char-displayable-p ?¶)
                                            ?\¶
                                          ?\|)
   "Character used at the `fill-column' location."
-  :type '(choice
-          (character :tag "Character")
-          (integer :tag "Integer char value"
-                   :validate ruler-mode-character-validate)))
+  :type 'character)
 
 (defcustom ruler-mode-comment-column-char ?\#
   "Character used at the `comment-column' location."
-  :type '(choice
-          (character :tag "Character")
-          (integer :tag "Integer char value"
-                   :validate ruler-mode-character-validate)))
+  :type 'character)
 
 (defcustom ruler-mode-goal-column-char ?G
   "Character used at the `goal-column' location."
-  :type '(choice
-          (character :tag "Character")
-          (integer :tag "Integer char value"
-                   :validate ruler-mode-character-validate)))
+  :type 'character)
 
 (defcustom ruler-mode-current-column-char (if (char-displayable-p ?¦)
                                               ?\¦
                                             ?\@)
   "Character used at the `current-column' location."
-  :type '(choice
-          (character :tag "Character")
-          (integer :tag "Integer char value"
-                   :validate ruler-mode-character-validate)))
+  :type 'character)
 
 (defcustom ruler-mode-tab-stop-char ?\T
   "Character used at `tab-stop-list' locations."
-  :type '(choice
-          (character :tag "Character")
-          (integer :tag "Integer char value"
-                   :validate ruler-mode-character-validate)))
+  :type 'character)
 
 (defcustom ruler-mode-basic-graduation-char ?\.
   "Character used for basic graduations."
-  :type '(choice
-          (character :tag "Character")
-          (integer :tag "Integer char value"
-                   :validate ruler-mode-character-validate)))
+  :type 'character)
 
 (defcustom ruler-mode-inter-graduation-char ?\!
   "Character used for intermediate graduations."
-  :type '(choice
-          (character :tag "Character")
-          (integer :tag "Integer char value"
-                   :validate ruler-mode-character-validate)))
+  :type 'character)
 
 (defcustom ruler-mode-set-goal-column-ding-flag t
   "Non-nil means do `ding' when `goal-column' is set."

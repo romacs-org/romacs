@@ -21,6 +21,7 @@ romacs-regex = { path = "../romacs-regex" }
 romacs-snapshot = { path = "../romacs-snapshot" }
 romacs-store = { path = "../romacs-store" }
 romacs-json = { path = "../romacs-json" }
+romacs-agent-log = { path = "../romacs-agent-log" }
 # Pure-Rust hunspell checker (src/spell/); agrees with libhunspell on en_US and
 # on the polytonic el_GR dictionary except hunspell's final-sigma bug.
 spellbook = "=0.4.2"

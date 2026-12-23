@@ -258,49 +258,6 @@ pub fn read_thread_page(
     Ok(rows)
 }
 
-/// Read a subsequent keyset page past `(last_newest, last_id)` as `romacs-rows-sql` does.
-///
-/// # Errors
-/// Returns `MailError::Db` on `SQLite` failure.
-pub fn read_thread_page_after(
-    conn: &Connection,
-    reply: &SearchReply,
-    last_newest: i64,
-    last_id: i64,
-    limit: usize,
-) -> Result<Vec<ThreadRow>, MailError> {
-    let base_where = if reply.where_clause.is_empty() {
-        "1 = 1"
-    } else {
-        reply.where_clause.as_str()
-    };
-    let mut rows = Vec::with_capacity(limit);
-    let arm1 = format!(
-        "SELECT id, newest, subject, authors, total, unread, tags, attach
-         FROM {} WHERE ({base_where}) AND (newest = ?) AND (id > ?)
-         ORDER BY newest DESC, id ASC LIMIT {limit}",
-        reply.from
-    );
-    let mut vals1 = json_args_to_values(&reply.args);
-    vals1.push(Value::Integer(last_newest));
-    vals1.push(Value::Integer(last_id));
-    collect_rows(conn, &arm1, vals1, &mut rows)?;
-
-    if rows.len() < limit {
-        let rem = limit - rows.len();
-        let arm2 = format!(
-            "SELECT id, newest, subject, authors, total, unread, tags, attach
-             FROM {} WHERE ({base_where}) AND (newest < ?)
-             ORDER BY newest DESC, id ASC LIMIT {rem}",
-            reply.from
-        );
-        let mut vals2 = json_args_to_values(&reply.args);
-        vals2.push(Value::Integer(last_newest));
-        collect_rows(conn, &arm2, vals2, &mut rows)?;
-    }
-    Ok(rows)
-}
-
 fn collect_rows(
     conn: &Connection,
     sql: &str,

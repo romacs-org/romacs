@@ -281,12 +281,7 @@ This is a list of regexps and regexp matches."
   :group 'message-news
   :group 'message-headers
   :link '(custom-manual "(message)Message Headers")
-  :type '(repeat :value-to-internal (lambda (widget value)
-				      (custom-split-regexp-maybe value))
-		 :match (lambda (widget value)
-			  (or (stringp value)
-			      (widget-editable-list-match widget value)))
-		 regexp))
+  :type '(choice regexp (repeat regexp)))
 
 (defcustom message-ignored-mail-headers
   "^\\([GF]cc\\|Resent-Fcc\\|Xref\\|X-Draft-From\\|X-Gnus-Agent-Meta-Information\\):"
@@ -302,12 +297,7 @@ It's best to delete old Path and Date headers before posting to avoid
 any confusion."
   :group 'message-interface
   :link '(custom-manual "(message)Superseding")
-  :type '(repeat :value-to-internal (lambda (widget value)
-				      (custom-split-regexp-maybe value))
-		 :match (lambda (widget value)
-			  (or (stringp value)
-			      (widget-editable-list-match widget value)))
-		 regexp))
+  :type '(choice regexp (repeat regexp)))
 
 (defcustom message-subject-re-regexp
   (mail--wrap-re-regexp
@@ -632,12 +622,7 @@ Done before generating the new subject of a forward."
   :version "24.4"
   :group 'message-interface
   :link '(custom-manual "(message)Resending")
-  :type '(repeat :value-to-internal (lambda (widget value)
-				      (custom-split-regexp-maybe value))
-		 :match (lambda (widget value)
-			  (or (stringp value)
-			      (widget-editable-list-match widget value)))
-		 regexp))
+  :type '(choice regexp (repeat regexp)))
 
 (defcustom message-forward-ignored-headers "^Content-Transfer-Encoding:\\|^X-Gnus"
   "All headers that match this regexp will be deleted when forwarding a message.
@@ -647,12 +632,7 @@ In addition, see `message-forward-included-mime-headers'.
 This may also be a list of regexps."
   :version "21.1"
   :group 'message-forwarding
-  :type '(repeat :value-to-internal (lambda (widget value)
-				      (custom-split-regexp-maybe value))
-		 :match (lambda (widget value)
-			  (or (stringp value)
-			      (widget-editable-list-match widget value)))
-		 regexp))
+  :type '(choice regexp (repeat regexp)))
 
 (defcustom message-forward-included-headers
   '("^From:" "^Subject:" "^Date:" "^To:" "^Cc:")
@@ -668,12 +648,7 @@ When forwarding messages as MIME, but when
 `message-forward-included-mime-headers' take precedence."
   :version "27.1"
   :group 'message-forwarding
-  :type '(repeat :value-to-internal (lambda (widget value)
-				      (custom-split-regexp-maybe value))
-		 :match (lambda (widget value)
-			  (or (stringp value)
-			      (widget-editable-list-match widget value)))
-		 regexp))
+  :type '(choice regexp (repeat regexp)))
 
 (defcustom message-forward-included-mime-headers
   '("^Content-Type:" "^MIME-Version:")
@@ -686,12 +661,7 @@ When forwarding messages as MIME, but when
 `message-forward-included-mime-headers' take precedence."
   :version "28.1"
   :group 'message-forwarding
-  :type '(repeat :value-to-internal (lambda (widget value)
-				      (custom-split-regexp-maybe value))
-		 :match (lambda (widget value)
-			  (or (stringp value)
-			      (widget-editable-list-match widget value)))
-		 regexp))
+  :type '(choice regexp (repeat regexp)))
 
 (defcustom message-ignored-cited-headers "."
   "Delete these headers from the messages you yank."
@@ -1318,12 +1288,6 @@ It is a vector of the following headers:
 (defvar message-postpone-actions nil
   "A list of actions to be performed after postponing a message.")
 
-(define-widget 'message-header-lines 'text
-  "All header lines must be LFD terminated."
-  :format "%{%t%}:%n%v"
-  :valid-regexp "^\\'"
-  :error "All header lines must be newline terminated")
-
 (defcustom message-default-headers ""
   "Header lines to be inserted in outgoing messages.
 This can be set to a string containing or a function returning
@@ -1334,7 +1298,7 @@ called and its result is inserted."
   :group 'message-headers
   :link '(custom-manual "(message)Message Headers")
   :type '(choice
-          (message-header-lines :tag "String")
+          string
           (function :tag "Function")))
 
 (defcustom message-default-mail-headers
@@ -1354,14 +1318,14 @@ called and its result is inserted."
   :group 'message-headers
   :group 'message-mail
   :link '(custom-manual "(message)Mail Headers")
-  :type 'message-header-lines)
+  :type 'string)
 
 (defcustom message-default-news-headers ""
   "A string of header lines to be inserted in outgoing news articles."
   :group 'message-headers
   :group 'message-news
   :link '(custom-manual "(message)News Headers")
-  :type 'message-header-lines)
+  :type 'string)
 
 ;; Note: could use /usr/ucb/mail instead of sendmail;
 ;; options -t, and -v if not interactive.

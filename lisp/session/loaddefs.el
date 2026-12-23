@@ -5,9 +5,8 @@
 
 ;;; Commentary:
 
-;; This file will be copied to ldefs-boot.el and checked in
-;; periodically.  Note: When checking in ldefs-boot.el, don't include
-;; changes to any other files in the commit.
+;; tools/lisp-loaddefs makes this file, which stays in the repository
+;; because loadup.el loads it before anything could make it.
 
 ;;; Code:
 
@@ -4491,8 +4490,8 @@ disabled.
 If VARIABLE has a `variable-interactive' property, that is used as if
 it were the arg to `interactive' (which see) to interactively read the value.
 
-If VARIABLE has a `custom-type' property, it must be a widget and the
-`:prompt-value' property of that widget will be used for reading the value.
+If VARIABLE has a `custom-type' property, `custom-type-read' reads a value
+of that type.
 
 If given a prefix (or a COMMENT argument), also prompt for a comment.
 
@@ -4507,8 +4506,8 @@ VARIABLE, otherwise `set-default' is used.
 If VARIABLE has a `variable-interactive' property, that is used as if
 it were the arg to `interactive' (which see) to interactively read the value.
 
-If VARIABLE has a `custom-type' property, it must be a widget and the
-`:prompt-value' property of that widget will be used for reading the value.
+If VARIABLE has a `custom-type' property, `custom-type-read' reads a value
+of that type.
 
 If given a prefix (or a COMMENT argument), also prompt for a comment.
 
@@ -4693,7 +4692,7 @@ GROUP is a symbol or its name; it defaults to `emacs'.
 (fn &optional FILENAME)" t)
 (defalias 'customize-changed-options #'customize-changed)
 (defalias 'customize-customized #'customize-unsaved)
-(register-definition-prefixes "cus-edit" '("custom" "help-customize-group" "setopt--local-accept-p" "widget-f"))
+(register-definition-prefixes "cus-edit" '("custom" "help-customize-group" "setopt--"))
 
 
 ;;; Generated autoloads from ../config/cus-start.el
@@ -4716,6 +4715,41 @@ GROUP is a symbol or its name; it defaults to `emacs'.
 
 (fn &optional THEME BUFFER)" t)
 (register-definition-prefixes "cus-theme" '("describe-theme-"))
+
+
+;;; Generated autoloads from ../config/custom-type.el
+
+(autoload 'widget-convert "custom-type"
+"Resolve TYPE, as a `defcustom' :type gives it, into its full form.
+The result is fresh: (NAME PROPERTY VALUE...), the members resolved too
+and under :args.  ARGS are more properties, and then members that
+replace TYPE's.
+
+(fn TYPE &rest ARGS)")
+(autoload 'widgetp "custom-type"
+"Whether WIDGET is a type: a name `define-widget' defined, or a list led by one.
+
+(fn WIDGET)")
+(autoload 'custom-type-match-p "custom-type"
+"Whether VALUE fits TYPE, a `defcustom' :type.  Any value fits a nil TYPE.
+
+(fn TYPE VALUE)")
+(autoload 'custom-type-mismatch "custom-type"
+"Why VALUE does not fit TYPE, a `defcustom' :type, or nil if it does.
+
+(fn TYPE VALUE)")
+(autoload 'custom-type-secret-p "custom-type"
+"Whether a value of TYPE, a `defcustom' :type, may be a password.
+It is one of a :secret type, or of a choice with such a member at any depth.
+
+(fn TYPE)")
+(autoload 'custom-type-read "custom-type"
+"Read a value of TYPE, a `defcustom' :type, in the minibuffer with PROMPT.
+VALUE is the current one, unless UNBOUND.  Signal a `user-error' that
+says why if what is read does not fit TYPE.
+
+(fn TYPE PROMPT &optional VALUE UNBOUND)")
+(register-definition-prefixes "custom-type" '("custom-type-" "widget-"))
 
 
 ;;; Generated autoloads from ../languages/c/cwarn.el
@@ -5236,7 +5270,7 @@ See Info node `(elisp)Derived Modes' for more details.
 ;;; Generated autoloads from ../help/descr-text.el
 
 (autoload 'describe-text-properties "descr-text"
-"Describe widgets, buttons, overlays, and text properties at POS.
+"Describe buttons, overlays, and text properties at POS.
 POS is taken to be in BUFFER or in current buffer if nil.
 Interactively, describe them for the character after point.
 If optional second argument OUTPUT-BUFFER is non-nil,
@@ -5268,7 +5302,7 @@ The character information includes:
  the composition information for displaying the character (if relevant);
  the character's canonical name and other properties defined by the
    Unicode Data Base;
- and widgets, buttons, overlays, and text properties relevant to POS.
+ and buttons, overlays, and text properties relevant to POS.
 
 (fn POS &optional BUFFER)" t)
 (autoload 'describe-char-eldoc "descr-text"
@@ -7314,16 +7348,6 @@ It creates an autoload function for CNAME's constructor.
 
 (fn CNAME SUPERCLASSES FILENAME DOC)")
 (register-definition-prefixes "eieio-core" '("cl--generic-struct-tag" "class-" "eieio-" "inconsistent-class-hierarchy" "invalid-slot-" "unbound-slot"))
-
-
-;;; Generated autoloads from ../elisp/eieio-custom.el
-
-(autoload 'customize-object "eieio-custom"
-"Customize OBJ in a custom buffer.
-Optional argument GROUP is the sub-group of slots to display.
-
-(fn OBJ &optional GROUP)")
-(register-definition-prefixes "eieio-custom" '("eieio-"))
 
 
 ;;; Generated autoloads from ../elisp/eieio-opt.el
@@ -11113,10 +11137,6 @@ Guideline for numbers:
 ARGS are passed to `message'.
 
 (fn LEVEL &rest ARGS)")
-(autoload 'gmm-widget-p "gmm-utils"
-"Non-nil if SYMBOL is a widget.
-
-(fn SYMBOL)")
 (autoload 'gmm-tool-bar-from-list "gmm-utils"
 "Make a tool bar from ICON-LIST.
 
@@ -11820,8 +11840,8 @@ If INHIBIT-WARNING is non-nil, do not display a warning message when
 there is no help property at point.
 
 If DESCRIBE-BUTTON in non-nil (interactively, the prefix arg), and
-there's a button/widget at point, pop up a buffer describing that
-button/widget instead.
+there's a button at point, pop up a buffer describing that button
+instead.
 
 (fn &optional INHIBIT-WARNING DESCRIBE-BUTTON)" t)
 (autoload 'help-at-pt-cancel-timer "help-at-pt"
@@ -12032,9 +12052,8 @@ is enabled in the Help buffer.
 
 (fn &optional BUFFER)" t)
 (autoload 'describe-widget "help-fns"
-"Display a buffer with information about a widget.
-You can use this command to describe buttons (e.g., the links in a *Help*
-buffer), editable fields of the customization buffers, etc.
+"Display a buffer with information about a widget, such as a button.
+You can use this command to describe the links in a *Help* buffer.
 
 Interactively, click on a widget to describe it, or hit RET to describe the
 widget at point.
@@ -13825,9 +13844,9 @@ With prefix argument ARG, remove tag from file at point.
 (autoload 'image-dired-dired-comment-files "image-dired-tags"
 "Add comment to current or marked files in Dired." '(dired-mode))
 (autoload 'image-dired-dired-edit-comment-and-tags "image-dired-tags"
-"Edit comment and tags of current or marked image files.
-Edit comment and tags for all marked image files in an
-easy-to-use form." '(dired-mode))
+"Edit the comments and tags of the current or marked image files.
+Each file has a line for its comment and one for its tags, separated by
+commas, to edit as text." '(dired-mode))
 (register-definition-prefixes "image-dired-tags" '("image-dired-"))
 
 
@@ -22116,9 +22135,15 @@ disabled.
 
 ;;; Generated autoloads from ../passwords/secrets.el
 
-(when (featurep 'dbusbind)
- (autoload 'secrets-show-secrets "secrets" nil t))
 (register-definition-prefixes "secrets" '("secrets-"))
+
+
+;;; Generated autoloads from ../passwords/secrets-view.el
+
+(when (featurep 'dbusbind)
+ (autoload 'secrets-show-secrets "secrets-view" nil t)
+ (autoload 'secrets-mode "secrets-view" nil t))
+(register-definition-prefixes "secrets-view" '("secrets-"))
 
 
 ;;; Generated autoloads from ../system/send-to.el
@@ -26268,7 +26293,7 @@ the output buffer or changing the window configuration.
 ;;; Generated autoloads from ../editing/track-changes.el
 
 (push '(track-changes 1 5) package--builtin-versions)
-(register-definition-prefixes "track-changes" '("track-changes-" "with--track-changes"))
+(register-definition-prefixes "track-changes" '("track-changes-"))
 
 
 ;;; Generated autoloads from ../files/remote/tramp.el
@@ -26319,11 +26344,6 @@ the output buffer or changing the window configuration.
 
 (fn &rest BODY)" nil t)
 (register-definition-prefixes "tramp" '("tramp-"))
-
-
-;;; Generated autoloads from ../ui/widgets/tree-widget.el
-
-(register-definition-prefixes "tree-widget" '("tree-widget-"))
 
 
 ;;; Generated autoloads from ../languages/treesit/treesit.el
@@ -30159,96 +30179,6 @@ cleaning up these problems.
 
 (fn START END &optional FORCE REPORT-IF-BOGUS)" t)
 (register-definition-prefixes "whitespace" '("whitespace-"))
-
-
-;;; Generated autoloads from ../ui/widgets/wid-browse.el
-
-(autoload 'widget-browse-at "wid-browse"
-"Browse the widget under point.
-
-(fn POS)" t)
-(autoload 'widget-browse "wid-browse"
-"Create a widget browser for WIDGET.
-
-(fn WIDGET)" t)
-(autoload 'widget-browse-other-window "wid-browse"
-"Show widget browser for WIDGET in other window.
-
-(fn &optional WIDGET)" t)
-(autoload 'widget-minor-mode "wid-browse"
-"Minor mode for traversing widgets.
-
-This is a minor mode.  If called interactively, toggle the `Widget minor
-mode' mode.  If the prefix argument is positive, enable the mode, and if
-it is zero or negative, disable the mode.
-
-If called from Lisp, toggle the mode if ARG is `toggle'.  Enable the
-mode if ARG is nil, omitted, or is a positive number.  Disable the mode
-if ARG is a negative number.
-
-To check whether the minor mode is enabled in the current buffer,
-evaluate the variable `widget-minor-mode'.
-
-The mode's hook is called both when the mode is enabled and when it is
-disabled.
-
-(fn &optional ARG)" t)
-(register-definition-prefixes "wid-browse" '("widget-"))
-
-
-;;; Generated autoloads from ../ui/widgets/wid-edit.el
-
-(autoload 'widgetp "wid-edit"
-"Return non-nil if WIDGET is a widget.
-
-(fn WIDGET)")
-(autoload 'widget-put "wid-edit"
-"In WIDGET, set PROPERTY to VALUE.
-The value can later be retrieved with `widget-get'.
-
-(fn WIDGET PROPERTY VALUE)")
-(autoload 'widget-get "wid-edit"
-"In WIDGET, get the value of PROPERTY.
-The value could either be specified when the widget was created, or
-later with `widget-put'.
-
-(fn WIDGET PROPERTY)")
-(autoload 'widget-apply "wid-edit"
-"Apply the value of WIDGET's PROPERTY to the widget itself.
-Return the result of applying the value of PROPERTY to WIDGET.
-ARGS are passed as extra arguments to the function.
-
-(fn WIDGET PROPERTY &rest ARGS)")
-(autoload 'widget-prompt-value "wid-edit"
-"Prompt for a value matching WIDGET, using PROMPT.
-The current value is assumed to be VALUE, unless UNBOUND is non-nil.
-
-(fn WIDGET PROMPT &optional VALUE UNBOUND)")
-(autoload 'widget-create "wid-edit"
-"Create widget of TYPE.
-The optional ARGS are additional keyword arguments.
-
-(fn TYPE &rest ARGS)")
-(autoload 'widget-delete "wid-edit"
-"Delete WIDGET.
-
-(fn WIDGET)")
-(autoload 'widget-convert "wid-edit"
-"Convert TYPE to a widget without inserting it in the buffer.
-The optional ARGS are additional keyword arguments.
-
-(fn TYPE &rest ARGS)")
-(autoload 'widget-insert "wid-edit"
-"Call `insert' with ARGS even if surrounding text is read only.
-
-(fn &rest ARGS)")
-(defvar widget-keymap (let ((map (make-sparse-keymap))) (define-key map (kbd "TAB") 'widget-forward) (define-key map (kbd "ESC TAB") 'widget-backward) (define-key map [(shift tab)] 'widget-backward) (put 'widget-backward :advertised-binding [(shift tab)]) (define-key map [backtab] 'widget-backward) (define-key map [down-mouse-2] 'widget-button-click) (define-key map [down-mouse-1] 'widget-button-click) (define-key map [touchscreen-begin] 'widget-button-click) (define-key map [(control 109)] 'widget-button-press) map)
-"Keymap containing useful binding for buffers containing widgets.
-Recommended as a parent keymap for modes using widgets.
-Note that such modes will need to require wid-edit.")
-(autoload 'widget-setup "wid-edit"
-"Setup current buffer so editing string widgets works.")
-(register-definition-prefixes "wid-edit" '("widget-"))
 
 
 ;;; Generated autoloads from ../ui/windows/windmove.el

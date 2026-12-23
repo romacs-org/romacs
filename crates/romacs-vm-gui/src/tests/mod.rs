@@ -1,7 +1,6 @@
 //! Command journeys which use the library's restored loadup image.
 mod editing_commands;
 mod find_file;
-mod install_command;
 mod terminal_loadup;
 mod terminal_mode;
 

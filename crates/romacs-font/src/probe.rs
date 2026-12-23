@@ -90,46 +90,6 @@ fn probe_px_metrics(
     None
 }
 
-/// The `wght` design-axis values of a variable font's fvar NAMED
-/// INSTANCES (OT axis units == CSS weight), sorted ascending and
-/// deduped. Empty for a non-variable font or one whose instances omit
-/// a `wght` axis.
-///
-/// GNU/fontconfig expose named instances as separate font entities,
-/// so weight resolution snaps a request to the nearest instance
-/// rather than synthesizing an arbitrary axis value (the renderer's
-/// emergency weight matching snaps to these).
-#[must_use]
-pub fn named_instance_wght_values(file: &str, face_index: u32) -> Vec<u16> {
-    let Ok(library) = Library::init() else {
-        return Vec::new();
-    };
-    let Some(mut face) = open_face(&library, file, face_index) else {
-        return Vec::new();
-    };
-    let Some(var) = variations::of(&library, &mut face) else {
-        return Vec::new();
-    };
-    let Some(wght) = var.axes.iter().position(|axis| axis.tag == WGHT) else {
-        return Vec::new();
-    };
-    let mut weights: Vec<u16> = var
-        .named_styles
-        .iter()
-        .filter_map(|coords| coords.get(wght))
-        .filter_map(|&value| named_weight(value))
-        .collect();
-    weights.sort_unstable();
-    weights.dedup();
-    weights
-}
-
-fn named_weight(value: ft::FT_Fixed) -> Option<u16> {
-    // Only positive CSS weights survive. Round a 16.16 half unit upward.
-    let weight = u16::try_from(value.checked_add(0x8000)? >> 16).ok()?;
-    (1..=1000).contains(&weight).then_some(weight)
-}
-
 #[expect(
     clippy::cast_precision_loss,
     reason = "variation identities and replay store 16.16 design coordinates at f32 precision"

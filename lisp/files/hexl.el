@@ -208,9 +208,6 @@ as that will override any bit grouping options set here."
 (defvar hl-line-range-function)
 (defvar hl-line-face)
 
-;; Variables where the original values are stored to.
-(defvar-local hexl-mode--old-var-vals ())
-
 (defvar-local hexl-ascii-overlay nil
   "Overlay used to highlight ASCII element corresponding to current point.")
 
