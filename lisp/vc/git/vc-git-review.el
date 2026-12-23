@@ -140,7 +140,8 @@ commits.  That process is added to HANDLE, the call's list of processes."
                  (list (vc-git--review-run root (append '("log" "--no-walk=unsorted" "--format=%H%x00%ct%x00%s") heads)
                                            (lambda (exit text)
                                              (funcall done (and (zerop exit) (vc-git-review-parse-commits text)))))))
-        (error (funcall done nil))))))
+        (error (funcall done nil))
+        (quit (funcall done nil) (signal 'quit nil))))))
 
 (defun vc-git-review-work (root trunk callback)
   "Collect ROOT's work in flight against TRUNK, call CALLBACK with it.

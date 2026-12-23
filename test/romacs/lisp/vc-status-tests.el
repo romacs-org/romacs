@@ -910,25 +910,27 @@ that holds the git whose command line has the word `hold' names, until
 
 (ert-deftest vc-status-commit-that-cannot-start-never-stays-busy ()
   "HEAD was checked by then: the commit starts from that check's sentinel."
-  (vc-status-tests--with-repo
-    (vc-status-tests--write root "a.txt" "z\n")
-    (vc-status-tests--git root "add" "a.txt")
-    (let* ((view (vc-status-tests--open root)) (change vc-change--change) (errors nil)
-           (head (string-trim (vc-status-tests--git root "rev-parse" "HEAD")))
-           (deadline (+ (float-time) 5)) (make (symbol-function 'make-process)))
-      (cl-letf (((symbol-function 'make-process)
-                 (lambda (&rest args)
-                   (if (member "commit" (plist-get args :command)) (error "Too many open files") (apply make args)))))
-        (vc-change-write "committed"
-                         (lambda ()
-                           (vc-git-commit root "m"
-                                          (vc-change-write-callback
-                                           view (lambda (error) (push error errors) (vc-change-applied view change "committed" error)))
-                                          :head head :branch "main")))
-        (while (and (not errors) (< (float-time) deadline)) (ignore-errors (accept-process-output nil 0.05))))
-      (should (equal errors '("Too many open files")))
-      (vc-status-tests--settle)
-      (should-not vc-change--writing))))
+  (pcase-dolist (`(,signal . ,said) '(((error "Too many open files") . "Too many open files") ((quit) . "Quit")))
+    (vc-status-tests--with-repo
+      (vc-status-tests--write root "a.txt" "z\n")
+      (vc-status-tests--git root "add" "a.txt")
+      (let* ((view (vc-status-tests--open root)) (change vc-change--change) (errors nil)
+             (head (string-trim (vc-status-tests--git root "rev-parse" "HEAD")))
+             (deadline (+ (float-time) 5)) (make (symbol-function 'make-process)))
+        (cl-letf (((symbol-function 'make-process)
+                   (lambda (&rest args)
+                     (if (member "commit" (plist-get args :command)) (signal (car signal) (cdr signal)) (apply make args)))))
+          (vc-change-write "committed"
+                           (lambda ()
+                             (vc-git-commit root "m"
+                                            (vc-change-write-callback
+                                             view (lambda (error) (push error errors) (vc-change-applied view change "committed" error)))
+                                            :head head :branch "main")))
+          (while (and (not errors) (< (float-time) deadline))
+            (condition-case nil (accept-process-output nil 0.05) ((error quit) nil))))
+        (should (equal errors (list said)))
+        (vc-status-tests--settle)
+        (should-not vc-change--writing)))))
 
 (ert-deftest vc-status-marks-recompute-only-their-repository ()
   (vc-status-tests--with-repo

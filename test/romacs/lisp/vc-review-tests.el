@@ -304,19 +304,21 @@ HOME and global config, signing off."
 
 (ert-deftest vc-review-git-work-without-a-process-for-detached-heads ()
   "It is answered all the same, and leaves no buffer."
-  (vc-review-tests--with-repo
-    (vc-review-tests--git repo "worktree" "add" "-q" "--detach" (expand-file-name "loose" scratch))
-    (let* ((make (symbol-function 'make-process)) (before (buffer-list))
-           (work (cl-letf (((symbol-function 'make-process)
-                            (lambda (&rest args)
-                              (if (member "log" (plist-get args :command)) (error "Too many open files") (apply make args)))))
-                   (let ((result nil) (end (+ (float-time) 5)))
-                     (vc-git-review-work repo "main" (lambda (value) (push value result)))
-                     (while (and (not result) (< (float-time) end)) (ignore-errors (accept-process-output nil 0.05)))
-                     (should (= (length result) 1))
-                     (car result)))))
-      (should (= (length (plist-get work :worktrees)) 2))
-      (should-not (seq-difference (buffer-list) before)))))
+  (dolist (signal '((error "Too many open files") (quit)))
+    (vc-review-tests--with-repo
+      (vc-review-tests--git repo "worktree" "add" "-q" "--detach" (expand-file-name "loose" scratch))
+      (let* ((make (symbol-function 'make-process)) (before (buffer-list))
+             (work (cl-letf (((symbol-function 'make-process)
+                              (lambda (&rest args)
+                                (if (member "log" (plist-get args :command)) (signal (car signal) (cdr signal)) (apply make args)))))
+                     (let ((result nil) (end (+ (float-time) 5)))
+                       (vc-git-review-work repo "main" (lambda (value) (push value result)))
+                       (while (and (not result) (< (float-time) end))
+                         (condition-case nil (accept-process-output nil 0.05) ((error quit) nil)))
+                       (should (= (length result) 1))
+                       (car result)))))
+        (should (= (length (plist-get work :worktrees)) 2))
+        (should-not (seq-difference (buffer-list) before))))))
 
 (ert-deftest vc-review-opens-on-a-repository-and-logs-a-branch ()
   (vc-review-tests--with-repo

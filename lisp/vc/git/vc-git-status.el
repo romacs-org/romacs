@@ -370,7 +370,8 @@ never waits on an editor.  CALLBACK gets nil, or git's error output."
                         (condition-case failure
                             (setq stop (vc-git-commit root message callback :amend amend :reword reword
                                                       :extend extend :fixup fixup :squash squash))
-                          (error (funcall callback (error-message-string failure))))))))
+                          (error (funcall callback (error-message-string failure)))
+                          (quit (funcall callback "Quit") (signal 'quit nil)))))))
         (lambda () (funcall stop)))
     (vc-git--commit-run root message callback amend reword extend fixup squash)))
 
