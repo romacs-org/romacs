@@ -48,8 +48,8 @@ a different version of Org (which tends to lead to incorrect `.elc' files),
 or when the current session has loaded a mix of files from different
 Org versions (typically the one bundled with Romacs and another one
 installed from GNU ELPA), which can happen if some parts of Org were
-loaded before `load-path' was changed (e.g. before the Org from GNU ELPA is activated
-by `package-activate-all').")
+loaded before `load-path' was changed (e.g. before the Org from GNU ELPA is
+activated by `package-activate-all').")
 (defmacro org-assert-version ()
   "Assert compile time and runtime version match."
   ;; We intentionally use a more permissive `org-release' instead of

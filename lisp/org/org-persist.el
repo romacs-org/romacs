@@ -1337,9 +1337,9 @@ Also, remove containers associated with non-existing files."
   "Clear `org-persist-directory' according to `org-persist--disable-when-emacs-Q'.
 
 When `org-persist--disable-when-emacs-Q' is non-nil and Romacs is called with
--Q command line argument, `org-persist-directory' is created in potentially public
-system temporary directory.  Remove everything upon exiting Romacs in
-such scenario."
+-Q command line argument, `org-persist-directory' is created in
+potentially public system temporary directory.  Remove everything
+upon exiting Romacs in such scenario."
   (when (and org-persist--disable-when-emacs-Q
              ;; FIXME: This is relying on undocumented fact that
              ;; Emacs sets `user-init-file' to nil when loaded with
