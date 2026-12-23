@@ -185,11 +185,16 @@ other cases inject validation errors on the first preparation attempt."
           (mapc #'gnosis-model-cancel-preparation jobs)
           (when (buffer-live-p buffer) (kill-buffer buffer)))))))
 
-(ert-deftest gnosis-model-preparation-process-failure-or-cancel-then-retry ()
-  (pcase-dolist (`(,fault ,mode) '((user-error practice) (error due) (empty practice)
-                                   (queued due) (queued practice)))
-    (ert-info ((format "Mode %s; fault %s" mode fault))
-      (gnosis-test-preparation--retry fault mode))))
+(ert-deftest gnosis-model-preparation-process-failure-retry ()
+  (dolist (mode '(practice due))
+    (dolist (fault '(user-error error empty))
+      (ert-info ((format "Mode %s; fault %s" mode fault))
+        (gnosis-test-preparation--retry fault mode)))))
+
+(ert-deftest gnosis-model-preparation-process-cancel-queued-success-retry ()
+  (dolist (mode '(practice due))
+    (ert-info ((format "Mode %s; cancelled deferred timer delivery" mode))
+      (gnosis-test-preparation--retry 'queued mode))))
 
 (provide 'gnosis-test-model-preparation-process)
 ;;; gnosis-test-model-preparation-process.el ends here
