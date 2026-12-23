@@ -65,7 +65,7 @@ curl -fsSL https://romacs.org/install.sh | bash
 
 Run `romacs` to start. If your shell can't find it, run `~/.local/bin/romacs`.
 
-[Install, upgrade and uninstall](doc/getting-started.org) · [First steps](etc/manual.org#first-steps) ·
+[Install, upgrade and uninstall](doc/getting-started.org) · [First steps](etc/tutorial.org) ·
 [Settings](etc/manual.org#settings) · [Report a bug](etc/manual.org#reporting-a-bug)
 
 ### Experimental macOS support
