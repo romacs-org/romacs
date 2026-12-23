@@ -16,7 +16,8 @@
 //! delegate whether to quit; Romacs's delegate puts the question to Lisp
 //! (`crate::app_quit`). Winit sets no delegate of its own.
 //!
-//! Run on the main thread, inside the event loop.
+//! Run on the main thread, inside the event loop but for `name_application`,
+//! which comes before it is built.
 //!
 //! The Dock icon's setter and the delegate's class are unsafe in objc2 and
 //! objc2-app-kit, and no crate in `Cargo.lock` covers them safely; each

@@ -87,7 +87,7 @@ fn questions_wait_for_the_store_and_a_quit_leaves_it_being_read() {
     assert!(vm.agent_logs.scans.is_empty(), "each wait's ticket is retired");
     // Unwatched, what a request started is told only by a look begun after it was asked.
     let looks = if cfg!(target_os = "linux") { 1 } else { 2 };
-    assert_eq!(LOOKS.get(), looks, "one look answered them all but the request");
+    assert_eq!(LOOKS.get(), looks, "one look answered them all, but a request where it is unwatched");
     assert_eq!(asking(&mut vm, 9, "again", &all(&held)), Step::Done, "read, it waits no more");
 }
 
