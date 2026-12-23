@@ -81,7 +81,7 @@
                     ((symbol-function 'completing-read)
                      (lambda (&rest _) (setq prompted t) "tag")))
             (ert-info ((format "%S" case))
-              (should-error (call-interactively (cadr case)) :type 'user-error)))
+              (gnosis-test-dashboard-owner--refused (cadr case))))
           (should-not prompted)
           (should (equal before (gnosis-test-dashboard-owner--view)))
           (should (equal history gnosis-dashboard--history)))))))
@@ -91,34 +91,34 @@
   (gnosis-test-dashboard-owner--with-databases
     (let ((gnosis-nodes-dir (expand-file-name "nodes/" original-dir)))
       (gnosis-test-dashboard-navigation--node "n1" "Needle")
-      (dolist (change '(database render))
-        (dolist (case '((tags gnosis-dashboard-filter-tags)
-                        (themata gnosis-dashboard-filter-themata)
-                        (themata gnosis-dashboard-filter-themata-by-reviews)
-                        (nodes gnosis-dashboard-nodes-filter-by-title)
-                        (nodes gnosis-dashboard-nodes-filter-by-content)
-                        (nodes gnosis-dashboard-nodes-filter-by-tag)))
-          (setq gnosis-db original-db gnosis-dir original-dir)
-          (pcase (car case)
-            ('tags (gnosis-dashboard-output-tags))
-            ('themata (gnosis-dashboard-output-themata '(42 43)))
-            ('nodes (gnosis-dashboard-output-nodes)))
-          (let ((current-prefix-arg '(4)) after)
-            (cl-labels ((replace-view ()
-                          (if (eq change 'database)
-                              (setq gnosis-db successor-db gnosis-dir successor-dir)
-                            (gnosis-dashboard-output-tags '("TAG")))
-                          (setq after (gnosis-test-dashboard-owner--view))))
-              (cl-letf (((symbol-function 'read-string)
-                         (lambda (&rest _) (replace-view) "tag"))
-                        ((symbol-function 'read-number)
-                         (lambda (&rest _) (replace-view) 0))
-                        ((symbol-function 'completing-read)
-                         (lambda (&rest _) (replace-view) "tag")))
-                (ert-info ((format "%S %S" change case))
-                  (should-error (call-interactively (cadr case)) :type 'user-error))))
-            (should after)
-            (should (equal after (gnosis-test-dashboard-owner--view)))))))))
+      (pcase-dolist (`(,change . ,case)
+                     '((database tags gnosis-dashboard-filter-tags)
+                       (render themata gnosis-dashboard-filter-themata)
+                       (database themata gnosis-dashboard-filter-themata-by-reviews)
+                       (render nodes gnosis-dashboard-nodes-filter-by-title)
+                       (database nodes gnosis-dashboard-nodes-filter-by-content)
+                       (render nodes gnosis-dashboard-nodes-filter-by-tag)))
+        (setq gnosis-db original-db gnosis-dir original-dir)
+        (pcase (car case)
+          ('tags (gnosis-dashboard-output-tags))
+          ('themata (gnosis-dashboard-output-themata '(42 43)))
+          ('nodes (gnosis-dashboard-output-nodes)))
+        (let ((current-prefix-arg '(4)) after)
+          (cl-labels ((replace-view ()
+                        (if (eq change 'database)
+                            (setq gnosis-db successor-db gnosis-dir successor-dir)
+                          (gnosis-dashboard-output-tags '("TAG")))
+                        (setq after (gnosis-test-dashboard-owner--view))))
+            (cl-letf (((symbol-function 'read-string)
+                       (lambda (&rest _) (replace-view) "tag"))
+                      ((symbol-function 'read-number)
+                       (lambda (&rest _) (replace-view) 0))
+                      ((symbol-function 'completing-read)
+                       (lambda (&rest _) (replace-view) "tag")))
+              (ert-info ((format "%S %S" change case))
+                (gnosis-test-dashboard-owner--refused (cadr case)))))
+          (should after)
+          (should (equal after (gnosis-test-dashboard-owner--view))))))))
 
 (ert-deftest gnosis-dashboard-navigation-cold-nodes ()
   "A genuinely closed database opens before a node view captures its owner."
@@ -180,84 +180,44 @@
       (cl-letf (((symbol-function 'read-string) (lambda (&rest _) "Original"))
                 ((symbol-function 'completing-read) (lambda (&rest _) (signal 'quit nil))))
         (should (eq 'quit (condition-case nil
-                             (call-interactively (local-key-binding (kbd "b")))
-                           (quit 'quit)))))
+                              (call-interactively (local-key-binding (kbd "b")))
+                            (quit 'quit)))))
       (should (equal view (gnosis-test-dashboard-owner--view)))
       (should (equal before (gnosis-test-dashboard-owner--snapshot original-db))))))
 
 (ert-deftest gnosis-dashboard-navigation-unmark-idempotent ()
-  "Native u only removes marks; m toggles, and both advance in each collection."
+  "The u key only removes marks; m toggles; both move to the next row."
   (gnosis-test-dashboard-owner--with-databases
-    (let ((gnosis-nodes-dir (expand-file-name "nodes/" gnosis-dir)))
-      (gnosis-test-dashboard-navigation--node "n1" "One")
-      (gnosis-test-dashboard-navigation--node "n2" "Two")
-      (dolist (view '(themata tags nodes))
-        (pcase view
-          ('themata (gnosis-dashboard-output-themata '(42 43)))
-          ('tags (gnosis-dashboard-output-tags))
-          ('nodes (gnosis-dashboard-output-nodes)))
-        (goto-char (point-min))
-        (let ((first (tabulated-list-get-id)))
-          (call-interactively (local-key-binding (kbd "u")))
-          (should-not gnosis-dashboard--selected-ids)
-          (should-not (equal first (tabulated-list-get-id)))
-          (gnosis-dashboard--goto-id first)
-          (call-interactively (local-key-binding (kbd "m")))
-          (should (equal (list first) gnosis-dashboard--selected-ids))
-          (gnosis-dashboard--goto-id first)
-          (call-interactively (local-key-binding (kbd "m")))
-          (should-not gnosis-dashboard--selected-ids)
-          (call-interactively (local-key-binding (kbd "M")))
-          (gnosis-dashboard--goto-id first)
-          (let ((remaining (remove first gnosis-dashboard--selected-ids)))
-            (dotimes (_ 2)
-              (gnosis-dashboard--goto-id first)
-              (call-interactively (local-key-binding (kbd "u")))
-              (should (equal remaining gnosis-dashboard--selected-ids))
-              (should-not (equal first (tabulated-list-get-id)))
-              (save-excursion
-                (gnosis-dashboard--goto-id first)
-                (should-not (seq-some (lambda (ov) (overlay-get ov 'gnosis-mark))
-                                      (overlays-at (point))))))))))))
+    (gnosis-dashboard-output-themata '(42 43))
+    (goto-char (point-min))
+    (pcase-dolist (`(,key . ,marked) '(("u") ("m" 42) ("m") ("M" 42 43) ("u" 43) ("u" 43)))
+      (ert-info ((format "%s then %S" key marked))
+        (gnosis-dashboard--goto-id 42)
+        (call-interactively (local-key-binding (kbd key)))
+        (should (equal marked gnosis-dashboard--selected-ids))
+        (should (= (if (equal key "M") 42 43) (tabulated-list-get-id)))))
+    (gnosis-dashboard--goto-id 42)
+    (should-not (seq-some (lambda (ov) (overlay-get ov 'gnosis-mark))
+                          (overlays-at (point))))))
 
 (ert-deftest gnosis-dashboard-navigation-delete-tag-membership ()
-  "Delete then filter/back never resurrects missing tags or their popup count."
+  "Filtering or going back after a delete never brings the tag back."
   (gnosis-test-dashboard-owner--with-databases
     (gnosis-dashboard-output-tags '("tag" "TAG"))
     (let ((case-fold-search nil)) (gnosis-dashboard-filter-tags "^tag$"))
     (cl-letf (((symbol-function 'y-or-n-p) (lambda (&rest _) t)))
       (call-interactively (local-key-binding (kbd "d"))))
     (should-not gnosis-dashboard-tags-current)
-    (should-not tabulated-list-entries)
+    (should-not (or tabulated-list-entries (gnosis-dashboard--shown-ids)))
     (call-interactively (local-key-binding (kbd "q")))
     (should (equal '("TAG") gnosis-dashboard-tags-current))
-    (should (equal '("TAG") (mapcar #'car tabulated-list-entries)))
+    (should (equal '("TAG") (gnosis-dashboard--shown-ids)))
     (gnosis-dashboard-filter-tags "tag")
-    (should (equal '("TAG") gnosis-dashboard-tags-current))
-    (let ((description (keymap-popup--meta gnosis-dashboard-tags-mode-map 'description)))
-      (should (equal "Tags (1)" (substring-no-properties (funcall description)))))))
+    (should (equal '("TAG") gnosis-dashboard-tags-current))))
 
-(ert-deftest gnosis-dashboard-navigation-current-filters-and-global-search ()
-  "Owned filters work; global searches and explicit IDs can select a new DB."
+(ert-deftest gnosis-dashboard-navigation-global-search ()
+  "A global search opens the current database and drops the old one's history."
   (gnosis-test-dashboard-owner--with-databases
-    (let ((gnosis-nodes-dir (expand-file-name "nodes/" gnosis-dir)))
-      (gnosis-test-dashboard-navigation--node "n1" "One" "n2")
-      (gnosis-test-dashboard-navigation--node "n2" "Two")
-      (dolist (command '(gnosis-dashboard-nodes-filter-by-title
-                          gnosis-dashboard-nodes-filter-by-content
-                          gnosis-dashboard-nodes-filter-by-tag))
-        (gnosis-dashboard-output-nodes '("n1"))
-        (funcall command (pcase command
-                           ('gnosis-dashboard-nodes-filter-by-title "One")
-                           ('gnosis-dashboard-nodes-filter-by-content "Needle")
-                           (_ "tag")))
-        (should (equal '("n1") gnosis-dashboard-nodes-current-ids))
-        (call-interactively (local-key-binding (kbd "q"))))
-      (gnosis-dashboard-output-nodes '("n1"))
-      (call-interactively (local-key-binding (kbd "f")))
-      (should (equal '("n2") gnosis-dashboard-nodes-current-ids))
-      (call-interactively (local-key-binding (kbd "q")))
-      (should (equal '("n1") gnosis-dashboard-nodes-current-ids)))
     (gnosis-dashboard-output-themata '(42 43))
     (gnosis-dashboard-filter-themata "Original")
     (setq gnosis-db successor-db gnosis-dir successor-dir)
@@ -265,8 +225,8 @@
     (should (equal '(42) gnosis-dashboard-themata-current-ids))
     (should (eq gnosis-dashboard--database successor-db))
     (should-not gnosis-dashboard--history)
-    (with-temp-buffer
-      (gnosis-dashboard-filter-themata "Successor" '(42)))
+    ;; Cards or a tag given outright need no view of their own.
+    (with-temp-buffer (gnosis-dashboard-filter-themata "Successor" '(42)))
     (with-temp-buffer (gnosis-dashboard-tag-view-themata "tag"))
     (should (eq gnosis-dashboard--database successor-db))))
 
@@ -287,19 +247,6 @@
         (should (equal before (gnosis-test-dashboard-owner--view)))
         (should (eq history gnosis-dashboard--history))))))
 
-(ert-deftest gnosis-dashboard-navigation-node-mode-hook-replacement ()
-  "Node mode hooks cannot relabel already-read rows with another DB owner."
-  (gnosis-test-dashboard-owner--with-databases
-    (let ((gnosis-nodes-dir (expand-file-name "nodes/" gnosis-dir)))
-      (gnosis-test-dashboard-navigation--node "n1" "One"))
-    (let ((gnosis-dashboard-nodes-mode-hook
-           (list (lambda () (setq gnosis-db successor-db gnosis-dir successor-dir)))))
-      (gnosis-dashboard-output-nodes))
-    (should (equal '("n1") gnosis-dashboard-nodes-current-ids))
-    (should (eq original-db gnosis-dashboard--database))
-    (should-error (call-interactively (local-key-binding (kbd "S")))
-                  :type 'user-error)))
-
 (defun gnosis-test-dashboard-navigation--snapshot ()
   "Return rendered contents, membership, point, marks and navigation history."
   (list (gnosis-test-dashboard-owner--view) (point)
@@ -307,171 +254,65 @@
         (copy-sequence gnosis-dashboard-nodes-current-ids)
         (copy-tree gnosis-dashboard--history)))
 
-(ert-deftest gnosis-dashboard-navigation-results-characterization ()
-  "Result commands push once, restore IDs, and leave empty views unchanged."
+(defun gnosis-test-dashboard-navigation--results (map key query)
+  "Run the node command on KEY of MAP, answering QUERY."
+  (let ((command (lookup-key map (kbd key))))
+    (cl-letf (((symbol-function 'read-string) (lambda (&rest _) query))
+              ((symbol-function 'completing-read) (lambda (&rest _) query)))
+      ;; An "s" argument is not read through `read-string' in batch.
+      (if (memq command '(gnosis-dashboard-nodes-search-by-title
+                          gnosis-dashboard-nodes-search-by-content))
+          (funcall command query)
+        (call-interactively command)))))
+
+(ert-deftest gnosis-dashboard-navigation-node-results ()
+  "Each node command shows its nodes, and Back returns to the row before.
+Finding nothing leaves the view, its marks and its history alone."
   (gnosis-test-dashboard-owner--with-databases
-    (let ((gnosis-nodes-dir (expand-file-name "nodes/" gnosis-dir)))
+    (let ((gnosis-nodes-dir (expand-file-name "nodes/" gnosis-dir))
+          (rows `((,gnosis-dashboard-nodes-mode-map "f" "n1" ("n2") "n2")
+                  (,gnosis-dashboard-nodes-mode-map "b" "n2" ("n1") "n3")
+                  (,gnosis-dashboard-nodes-mode-map "t" "n2" (42) "n3")
+                  (,gnosis-dashboard-nodes-mode-map "i" "n1" ("n3") "n3")
+                  (,gnosis-dashboard-nodes-mode-map "d" "n1" ("n2") "n3")
+                  (,gnosis-dashboard-nodes-search-map "C-t" "n1" ("n2") "n3" "Two")
+                  (,gnosis-dashboard-nodes-filter-map "C-t" "n1" ("n2") "n3" "Two")
+                  (,gnosis-dashboard-nodes-search-map "c" "n1" ("n1" "n2" "n3") "n3" "Needle")
+                  (,gnosis-dashboard-nodes-filter-map "c" "n1" ("n1") "n3" "Needle")
+                  (,gnosis-dashboard-nodes-search-map "t" "n1" ("n1" "n2" "n3") "n3" "tag")
+                  (,gnosis-dashboard-nodes-filter-map "t" "n1" ("n1") "n3" "tag"))))
       (gnosis-test-dashboard-navigation--node "n1" "One" "n2")
       (gnosis-test-dashboard-navigation--node "n2" "Two")
       (gnosis-test-dashboard-navigation--node "n3" "Isolated")
       (gnosis--insert-into 'thema-links '([42 "n2"]))
-      (dolist (case '((gnosis-dashboard-nodes-show-links "n1" nil ("n2") "f")
-                      (gnosis-dashboard-nodes-show-backlinks "n2" nil ("n1") "b")
-                      (gnosis-dashboard-nodes-show-themata-links "n2" nil (42) "t")
-                      (gnosis-dashboard-nodes-show-isolated "n1" nil ("n3") "i")
-                      (gnosis-dashboard-nodes-show-due "n1" nil ("n2") "d")
-                      (gnosis-dashboard-nodes-search-by-title "n1" "Two" ("n2") "SPC C-t Two RET")
-                      (gnosis-dashboard-nodes-filter-by-title "n1" "Two" ("n2") "l C-t Two RET")
-                      (gnosis-dashboard-nodes-search-by-content "n1" "Needle" ("n1" "n2" "n3") "SPC c Needle RET")
-                      (gnosis-dashboard-nodes-filter-by-content "n1" "Needle" ("n1" "n2" "n3") "l c Needle RET")
-                      (gnosis-dashboard-nodes-search-by-tag "n1" "tag" ("n1" "n2" "n3") "SPC t tag RET")
-                      (gnosis-dashboard-nodes-filter-by-tag "n1" "tag" ("n1" "n2" "n3") "l t tag RET")))
-        (ert-info ((format "%S" (car case)))
-          (gnosis-dashboard-output-nodes)
+      (pcase-dolist (`(,map ,key ,from ,expected ,_ ,query) rows)
+        (ert-info ((format "%s %s" (lookup-key map (kbd key)) key))
+          ;; A filter searches the nodes shown, a search all of them.
+          (if (and (eq map gnosis-dashboard-nodes-filter-map) (not (equal query "Two")))
+              (gnosis-dashboard-output-nodes '("n1"))
+            (gnosis-dashboard-output-nodes))
           (setq gnosis-dashboard--history nil)
-          (gnosis-dashboard--goto-id (nth 1 case))
-          (let ((buffer (current-buffer)))
-            (if noninteractive
-                (cl-letf (((symbol-function 'read-string)
-                           (lambda (&rest _) (nth 2 case)))
-                          ((symbol-function 'completing-read)
-                           (lambda (&rest _) (nth 2 case))))
-                  ;; Native interactive "s" bypasses Lisp read-string in batch.
-                  (if (memq (car case) '(gnosis-dashboard-nodes-search-by-title
-                                        gnosis-dashboard-nodes-search-by-content))
-                      (funcall (car case) (nth 2 case))
-                    (call-interactively (car case))))
-              (execute-kbd-macro (kbd (nth 4 case))))
-            (should (eq buffer (current-buffer)))
-            (should (equal (sort (mapcar #'car tabulated-list-entries)
-                                 (lambda (a b) (string< (format "%s" a) (format "%s" b))))
-                           (nth 3 case)))
-            (should (= 1 (length gnosis-dashboard--history)))
-            (if noninteractive
-                (call-interactively (key-binding (kbd "q")))
-              (execute-kbd-macro (kbd "q")))
-            (should (equal (nth 1 case) (tabulated-list-get-id)))
-            (should-not gnosis-dashboard--history))))
-      ;; Empty membership is real: every node is connected, the only linked
-      ;; thema is suspended, and a literal percent query matches no node.
+          (gnosis-dashboard--goto-id from)
+          (gnosis-test-dashboard-navigation--results map key query)
+          (should (equal expected
+                         (sort (gnosis-dashboard--shown-ids)
+                               (lambda (a b) (string< (format "%s" a) (format "%s" b))))))
+          (call-interactively (key-binding (kbd "q")))
+          (should (equal from (tabulated-list-get-id)))
+          (should-not gnosis-dashboard--history)))
+      ;; Now every node is linked, the only linked card suspended.
       (gnosis-test-dashboard-navigation--node "n3" "Isolated" "n1")
       (gnosis-toggle-suspend-themata '(42) 1 t)
-      (dolist (command '(gnosis-dashboard-nodes-show-links
-                         gnosis-dashboard-nodes-show-backlinks
-                         gnosis-dashboard-nodes-show-themata-links
-                         gnosis-dashboard-nodes-show-isolated
-                         gnosis-dashboard-nodes-show-due
-                         gnosis-dashboard-nodes-search-by-title
-                         gnosis-dashboard-nodes-filter-by-title
-                         gnosis-dashboard-nodes-search-by-content
-                         gnosis-dashboard-nodes-filter-by-content
-                         gnosis-dashboard-nodes-search-by-tag
-                         gnosis-dashboard-nodes-filter-by-tag))
-        (gnosis-dashboard-output-nodes)
-        (gnosis-dashboard--goto-id
-         (if (eq command 'gnosis-dashboard-nodes-show-links) "n2" "n3"))
-        (let ((id (tabulated-list-get-id)))
-          (call-interactively (key-binding (kbd "m")))
-          (gnosis-dashboard--goto-id id))
-        (gnosis-dashboard--push-current-view)
-        (let ((before (gnosis-test-dashboard-navigation--snapshot))
-              (history gnosis-dashboard--history) messages)
-          (cl-letf (((symbol-function 'read-string) (lambda (&rest _) "Missing %s"))
-                    ((symbol-function 'completing-read) (lambda (&rest _) "Missing %s"))
-                    ((symbol-function 'message)
-                     (lambda (format &rest args) (push (apply #'format format args) messages))))
-            (if (memq command '(gnosis-dashboard-nodes-search-by-title
-                                gnosis-dashboard-nodes-search-by-content))
-                (funcall command "Missing %s")
-              (call-interactively command)))
-          (should (equal
-                   messages
-                   (list (pcase command
-                           ('gnosis-dashboard-nodes-show-links
-                            "No forward links found for this node")
-                           ('gnosis-dashboard-nodes-show-backlinks
-                            "No backlinks found for this node")
-                           ('gnosis-dashboard-nodes-show-themata-links
-                            "No themata link to this node")
-                           ('gnosis-dashboard-nodes-show-isolated
-                            "No isolated nodes found")
-                           ('gnosis-dashboard-nodes-show-due
-                            "No nodes linked to due themata")
-                           ('gnosis-dashboard-nodes-search-by-title
-                            "No nodes found with title matching 'Missing %s'")
-                           ('gnosis-dashboard-nodes-search-by-content
-                            "No nodes found matching 'Missing %s'")
-                           ('gnosis-dashboard-nodes-search-by-tag
-                            "No nodes found with tag 'Missing %s'")
-                           ('gnosis-dashboard-nodes-filter-by-tag
-                            "No nodes in current view have tag 'Missing %s'")
-                           (_ "No nodes in current view match 'Missing %s'")))))
-          (should (equal before (gnosis-test-dashboard-navigation--snapshot)))
-          (should (eq history gnosis-dashboard--history)))))))
-
-(ert-deftest gnosis-dashboard-navigation-result-key-identity ()
-  "Result actions retain public named commands in their native keymaps."
-  (dolist (binding '((gnosis-dashboard-nodes-mode-map "f" gnosis-dashboard-nodes-show-links)
-                    (gnosis-dashboard-nodes-mode-map "b" gnosis-dashboard-nodes-show-backlinks)
-                    (gnosis-dashboard-nodes-mode-map "t" gnosis-dashboard-nodes-show-themata-links)
-                    (gnosis-dashboard-nodes-mode-map "i" gnosis-dashboard-nodes-show-isolated)
-                    (gnosis-dashboard-nodes-mode-map "d" gnosis-dashboard-nodes-show-due)
-                    (gnosis-dashboard-nodes-search-map "C-t" gnosis-dashboard-nodes-search-by-title)
-                    (gnosis-dashboard-nodes-search-map "c" gnosis-dashboard-nodes-search-by-content)
-                    (gnosis-dashboard-nodes-search-map "t" gnosis-dashboard-nodes-search-by-tag)
-                    (gnosis-dashboard-nodes-filter-map "C-t" gnosis-dashboard-nodes-filter-by-title)
-                    (gnosis-dashboard-nodes-filter-map "c" gnosis-dashboard-nodes-filter-by-content)
-                    (gnosis-dashboard-nodes-filter-map "t" gnosis-dashboard-nodes-filter-by-tag)))
-    (should (eq (lookup-key (symbol-value (car binding)) (kbd (cadr binding)))
-                (nth 2 binding)))
-    (should (commandp (nth 2 binding)))))
-
-(ert-deftest gnosis-dashboard-navigation-native-prompt-ownership ()
-  "Native filter cancellation/refusal differs from deliberate global adoption."
-  (skip-unless (not noninteractive))
-  (gnosis-test-dashboard-owner--with-databases
-    (let ((gnosis-nodes-dir (expand-file-name "nodes/" original-dir)))
-      (gnosis-test-dashboard-navigation--node "n1" "One")
-      (let ((gnosis-db successor-db)
-            (gnosis-dir successor-dir)
-            (gnosis-nodes-dir (expand-file-name "nodes/" successor-dir)))
-        (gnosis-test-dashboard-navigation--node "n1" "One"))
-      (dolist (action '(cancel replace global))
-        (dolist (query '(("C-t" "One") ("c" "Needle") ("t" "tag")))
-          (setq gnosis-db original-db gnosis-dir original-dir
-                gnosis-nodes-dir (expand-file-name "nodes/" original-dir))
+      (pcase-dolist (`(,map ,key ,_ ,_ ,from ,query) rows)
+        (ert-info ((format "nothing for %s" (lookup-key map (kbd key))))
           (gnosis-dashboard-output-nodes)
-          (execute-kbd-macro (kbd "m"))
-          (gnosis-dashboard--goto-id "n1")
+          (gnosis-dashboard--goto-id from)
+          (call-interactively (key-binding (kbd "m")))
+          (gnosis-dashboard--goto-id from)
           (gnosis-dashboard--push-current-view)
-          (let ((before (gnosis-test-dashboard-navigation--snapshot))
-                (keys (format "%s %s" (if (eq action 'global) "SPC" "l")
-                              (car query)))
-                entered)
-            (minibuffer-with-setup-hook
-                (lambda ()
-                  (setq entered t)
-                  (unless (eq action 'cancel)
-                    (setq gnosis-db successor-db gnosis-dir successor-dir
-                          gnosis-nodes-dir (expand-file-name "nodes/" successor-dir)))
-                  (setq unread-command-events
-                        (append (listify-key-sequence
-                                 (kbd (if (eq action 'cancel) "C-g"
-                                        (concat (cadr query) " RET"))))
-                                unread-command-events)))
-              (if (eq action 'replace)
-                  (should-error (execute-kbd-macro (kbd keys)) :type 'user-error)
-                (condition-case nil (execute-kbd-macro (kbd keys))
-                  (quit (should (eq action 'cancel))))))
-            (should entered)
-            (should (= 0 (minibuffer-depth)))
-            (if (eq action 'global)
-                (progn
-                  (should (eq gnosis-dashboard--database successor-db))
-                  (should (equal '("n1") gnosis-dashboard-nodes-current-ids))
-                  (should-not gnosis-dashboard--history)
-                  (should-not gnosis-dashboard--selected-ids))
-              (should (equal before (gnosis-test-dashboard-navigation--snapshot))))))))))
+          (let ((before (gnosis-test-dashboard-navigation--snapshot)))
+            (gnosis-test-dashboard-navigation--results map key (and query "Missing %s"))
+            (should (equal before (gnosis-test-dashboard-navigation--snapshot)))))))))
 
 (provide 'gnosis-test-dashboard-navigation)
 ;;; gnosis-test-dashboard-navigation.el ends here

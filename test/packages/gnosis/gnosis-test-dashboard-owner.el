@@ -29,6 +29,7 @@
                 (buffer (generate-new-buffer " *dashboard-owner*"))
                 (gnosis-dashboard-buffer-name (buffer-name buffer))
                 (gnosis-dashboard-timer-delay 60))
+           (ignore successor-db successor-dir)
            (unwind-protect
                (save-window-excursion
                  (with-current-buffer buffer (gnosis-dashboard-mode))
@@ -40,6 +41,12 @@
   (mapcar (lambda (table)
             (gnosis-sqlite-select db (format "SELECT * FROM %s ORDER BY 1, 2" table)))
           '(themata extras thema_tag scheduler_state scheduler_baseline)))
+
+(defun gnosis-test-dashboard-owner--refused (command)
+  "Require COMMAND to refuse because its view changed, not for a later reason."
+  (should (string-search "Dashboard view changed"
+                         (cadr (should-error (call-interactively command)
+                                             :type 'user-error)))))
 
 (ert-deftest gnosis-dashboard-owner-stale-commands-refuse-before-input ()
   "Every thema/tag mutation rejects a foreign connection before prompting."
@@ -61,10 +68,9 @@
                   ((symbol-function 'completing-read-multiple)
                    (lambda (&rest _) (setq prompted t) '("+new"))))
           (dolist (key (if (eq view 'themata) '("d" "s" "RET" "b" "t")
-                        '("d" "s" "r" "R" "C")))
+                         '("d" "s" "r" "R" "C")))
             (ert-info ((format "Stale %s command %s" view key))
-              (should-error (call-interactively (local-key-binding (kbd key)))
-                            :type 'user-error))))
+              (gnosis-test-dashboard-owner--refused (local-key-binding (kbd key))))))
         (should-not prompted)
         (should (equal before (buffer-string)))
         (should (equal original (gnosis-test-dashboard-owner--snapshot original-db)))
@@ -100,8 +106,7 @@
                     ((symbol-function 'completing-read-multiple)
                      (lambda (&rest _) (replace-db) '("+new"))))
             (ert-info ((format "Replacement in %S" case))
-              (should-error (call-interactively (local-key-binding (kbd (cadr case))))
-                            :type 'user-error))))
+              (gnosis-test-dashboard-owner--refused (local-key-binding (kbd (cadr case)))))))
         (should replaced)
         (should (equal before (buffer-string)))
         (should (equal original (gnosis-test-dashboard-owner--snapshot original-db)))
@@ -124,8 +129,7 @@
                        ('kill (kill-buffer buffer)))
                      (setq successor-text (buffer-string))
                      t)))
-          (should-error (call-interactively (local-key-binding (kbd "d")))
-                        :type 'user-error))
+          (gnosis-test-dashboard-owner--refused (local-key-binding (kbd "d"))))
         (should (equal successor-text (buffer-string)))
         (should (equal original (gnosis-test-dashboard-owner--snapshot original-db)))))))
 
@@ -153,23 +157,20 @@
 (ert-deftest gnosis-dashboard-owner-projection-keeps-producing-database ()
   "Mode hooks cannot relabel original rows as belonging to a new database."
   (gnosis-test-dashboard-owner--with-databases
-    (dolist (view '(themata tags))
-      (setq gnosis-db original-db gnosis-dir original-dir)
-      (let* ((hook (if (eq view 'themata)
-                       'gnosis-dashboard-themata-mode-hook
-                     'gnosis-dashboard-tags-mode-hook))
-             (replace-db (lambda ()
-                           (setq gnosis-db successor-db
-                                 gnosis-dir successor-dir))))
-        (add-hook hook replace-db)
-        (unwind-protect
-            (if (eq view 'themata)
-                (gnosis-dashboard-output-themata '(42))
-              (gnosis-dashboard-output-tags))
-          (remove-hook hook replace-db)))
-      (should (eq gnosis-dashboard--database original-db))
-      (should-error (call-interactively (local-key-binding (kbd "d")))
-                    :type 'user-error))))
+    (gnosis--insert-into 'nodes '(["n1" "one.org" "One" "0" nil nil nil]))
+    (pcase-dolist (`(,show ,hook ,key)
+                   `((,(lambda () (gnosis-dashboard-output-themata '(42)))
+                      gnosis-dashboard-themata-mode-hook "d")
+                     (gnosis-dashboard-output-tags gnosis-dashboard-tags-mode-hook "d")
+                     (gnosis-dashboard-output-nodes gnosis-dashboard-nodes-mode-hook "S")))
+      (ert-info ((format "%s" hook))
+        (setq gnosis-db original-db gnosis-dir original-dir)
+        (cl-progv (list hook)
+            (list (list (lambda () (setq gnosis-db successor-db gnosis-dir successor-dir))))
+          (funcall show))
+        (should tabulated-list-entries)
+        (should (eq gnosis-dashboard--database original-db))
+        (gnosis-test-dashboard-owner--refused (local-key-binding (kbd key)))))))
 
 (defun gnosis-test-dashboard-owner--view ()
   "Return the current display and selection for preservation assertions."
@@ -250,26 +251,35 @@ When AT-NODE is non-nil, replace ownership during node selection instead."
         (should (equal view (gnosis-test-dashboard-owner--view)))
         (should (eq result (pcase change ('no 'ok) ('quit 'quit) (_ 'user-error))))))))
 
-(ert-deftest gnosis-dashboard-owner-bulk-final-database ()
-  "Final confirmation must not overwrite a successor's colliding thema."
-  (gnosis-test-dashboard-owner--bulk-link 'database))
+(ert-deftest gnosis-dashboard-owner-bulk-link ()
+  "Bulk linking writes the marked cards alone, and only if all stays the same.
+Each change comes at the confirmation or, with t, as the node is chosen."
+  (pcase-dolist (`(,change ,at-node)
+                 '((success nil) (no nil) (quit nil)
+                   (database nil) (refresh nil) (mode nil) (kill nil) (replace nil)
+                   (database t) (refresh t) (kill t)))
+    (ert-info ((format "%s at node %s" change at-node))
+      (gnosis-test-dashboard-owner--bulk-link change at-node))))
 
-(ert-deftest gnosis-dashboard-owner-bulk-final-view ()
-  "Final confirmation cannot outlive the initiating view or buffer object."
-  (dolist (change '(refresh mode kill replace))
-    (ert-info ((format "Final confirmation replacement: %s" change))
-      (gnosis-test-dashboard-owner--bulk-link change))))
-
-(ert-deftest gnosis-dashboard-owner-bulk-node-selection ()
-  "Node selection must not authorize a stale view or connection."
-  (dolist (change '(database refresh mode kill replace))
-    (ert-info ((format "Node selection replacement: %s" change))
-      (gnosis-test-dashboard-owner--bulk-link change t))))
-
-(ert-deftest gnosis-dashboard-owner-bulk-cancel-and-success ()
-  "Final no and quit preserve selection; yes links only selected themata."
-  (dolist (change '(no quit success))
-    (gnosis-test-dashboard-owner--bulk-link change)))
+(ert-deftest gnosis-dashboard-owner-bulk-link-unmarked ()
+  "With nothing marked, bulk linking changes every card shown and no other."
+  (gnosis-test-dashboard-owner--with-databases
+    (gnosis--insert-into 'nodes '(["node-1" "disposable.org" "Target" "0" nil nil nil]))
+    (gnosis-update 'themata '(= keimenon "Original unmarked") '(= id 43))
+    (gnosis-test--add-basic-thema "Original hidden" "Answer" nil nil 44)
+    (gnosis-dashboard-output-themata '(42 43))
+    (let ((before (gnosis-test-dashboard-owner--snapshot original-db)))
+      (cl-letf (((symbol-function 'read-string) (lambda (&rest _) "Original"))
+                ((symbol-function 'gnosis-completing-read) (lambda (&rest _) "Target"))
+                ((symbol-function 'y-or-n-p) (lambda (&rest _) t)))
+        (call-interactively (local-key-binding (kbd "b"))))
+      (should (equal '((42 "[[id:node-1][Original]]") (43 "[[id:node-1][Original]] unmarked")
+                       (44 "Original hidden"))
+                     (gnosis-select '[id keimenon] 'themata)))
+      (should (equal '((42 "node-1") (43 "node-1"))
+                     (gnosis-select '[source dest] 'thema-links)))
+      (should (equal (cdr before)
+                     (cdr (gnosis-test-dashboard-owner--snapshot original-db)))))))
 
 (provide 'gnosis-test-dashboard-owner)
 ;;; gnosis-test-dashboard-owner.el ends here

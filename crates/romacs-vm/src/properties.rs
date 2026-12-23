@@ -95,6 +95,7 @@ builtin_keys! {
     WRAP_PREFIX = "wrap-prefix";
     LINE_HEIGHT = "line-height";
     LINE_SPACING = "line-spacing";
+    ROMACS_SECRET = "romacs-secret";
 }
 
 const _: () = assert!(Key::BUILTIN.len() + 2 <= 32, "built-in keys must keep exact store mask bits");

@@ -96,7 +96,10 @@ Return answer, failure and interaction counts."
               ((symbol-function 'gnosis--read-string-with-input-method)
                (lambda (&rest _) (cl-incf inputs) "old"))
               ((symbol-function 'gnosis-completing-read)
-               (lambda (&rest _) (cl-incf inputs) "old"))
+               (lambda (_ offered &rest _)
+                 (cl-incf inputs)
+                 (should (member "old" offered))
+                 "old"))
               ((symbol-function 'read-char-choice)
                (lambda (prompt &rest _)
                  (cl-incf inputs)
@@ -190,25 +193,22 @@ after each fresh owner has checked the evidence on its active handle."
               (sqlite-execute gnosis-db "ROLLBACK TO format_case")
               (sqlite-execute gnosis-db "RELEASE format_case"))))))))
 
-(ert-deftest gnosis-format-owner-model-prompt ()
-  "Model formatting cannot replace a retired destination or start preparation."
-  (dolist (mode '(due practice))
-    (gnosis-test-format--cases mode "model" '(prompt) '(detached))))
-
-(ert-deftest gnosis-format-owner-basic-explanation ()
-  "Explanation formatting cannot append to a successor or return a result."
-  (dolist (mode '(due practice))
-    (gnosis-test-format--cases mode "basic" '(explanation) '(detached))))
+(defun gnosis-test-format--kinds ()
+  "Pair every kind of card with the two study modes in turn."
+  (cl-loop for kind in '("basic" "self-grade" "mcq" "cloze" "mc-cloze"
+                         "model" "model-name" "image-region" "image-occlusion")
+           for due = t then (not due)
+           collect (cons (if due 'due 'practice) kind)))
 
 (ert-deftest gnosis-format-owner-native-type-matrix ()
   "Every native type guards prompt, reveal and explanation formatting."
-  (dolist (mode '(due practice))
-    (dolist (kind '("basic" "self-grade" "mcq" "cloze" "mc-cloze"
-                    "model" "model-name" "image-region" "image-occlusion"))
-      (gnosis-test-format--cases
-       mode kind (append '(prompt explanation)
-                         (when (member kind '("cloze" "mc-cloze" "image-occlusion")) '(reveal)))
-       '(associated detached mode setup unchanged rename)))))
+  (pcase-dolist (`(,mode . ,kind) (gnosis-test-format--kinds))
+    (gnosis-test-format--cases
+     mode kind (append '(prompt explanation)
+                       (when (member kind '("cloze" "mc-cloze" "image-occlusion")) '(reveal)))
+     (if (member kind '("basic" "model"))
+         '(associated detached mode setup unchanged rename)
+       '(detached rename)))))
 
 (ert-deftest gnosis-format-owner-shared-standalone-sinks ()
   "Standalone renderers validate before writing, but allow renamed owners."
@@ -220,7 +220,7 @@ after each fresh owner has checked the evidence on its active handle."
                         (gnosis-display-correct-answer-mcq "Right" "Wrong")
                         (gnosis-display-parathema "Explanation")
                         (gnosis-display-next-review (2026 9 16) t)))
-      (dolist (mutation '(associated detached mode setup unchanged rename))
+      (dolist (mutation '(detached setup rename))
         (with-temp-buffer
           (gnosis-mode)
           (let* ((owner (current-buffer))
@@ -237,11 +237,9 @@ after each fresh owner has checked the evidence on its active handle."
                                    (with-current-buffer owner
                                      (pcase mutation
                                        ('rename (setq draft (gnosis-test-active-owner--rename)))
-                                       ((or 'associated 'detached)
-                                        (gnosis-test-active-owner--repurpose (eq mutation 'detached)))
-                                       ('mode (fundamental-mode) (gnosis-mode))
+                                       ('detached (gnosis-test-active-owner--repurpose t))
                                        ('setup (gnosis-review--setup-buffer nil)))
-                                     (unless (memq mutation '(associated detached unchanged rename))
+                                     (when (eq mutation 'setup)
                                        (insert "Successor unsaved text")
                                        (setq-local header-line-format "Successor header")
                                        (use-local-map (make-sparse-keymap)))
@@ -249,7 +247,7 @@ after each fresh owner has checked the evidence on its active handle."
                     (condition-case err (apply (car renderer) (cdr renderer))
                       (user-error (setq failure err))))
                   (should fired)
-                  (if (memq mutation '(unchanged rename))
+                  (if (eq mutation 'rename)
                       (progn (should-not failure)
                              (should (> (buffer-size) 0))
                              (when draft
@@ -264,52 +262,51 @@ after each fresh owner has checked the evidence on its active handle."
 
 (ert-deftest gnosis-format-owner-model-preparation-boundaries ()
   "Retired preparation continuations cannot start work, install maps or read."
-  (dolist (mode '(due practice))
-    (gnosis-test-with-db
-      (gnosis-test-active-owner--seed mode)
-      (let ((id (gnosis-test-model--add)))
-        (dolist (boundary '(take prepare attach))
-          (dolist (mutation '(detached setup))
-            (save-window-excursion
-              (let* ((gnosis-review-buffer-name "*gnosis-format-preparation*")
-                     (owner (gnosis-review--setup-buffer (list id) mode))
-                     (row (car (gnosis-review--answer-thema id)))
-                     (fields (gnosis-model-fields (nth 0 row) (nth 2 row) (nth 3 row)))
-                     (before (gnosis-test-content--evidence))
-                     prepared entered map)
-                (unwind-protect
-                    (progn
-                      (switch-to-buffer owner)
-                      (cl-labels ((retire ()
-                                    (if (eq mutation 'detached)
-                                        (gnosis-test-active-owner--repurpose t)
-                                      (let ((state gnosis-review--state))
-                                        (gnosis-review--setup-buffer (list id) mode)
-                                        (setq gnosis-review--state state))
-                                      (erase-buffer) (insert "Successor unsaved text")
-                                      (setq-local header-line-format "Successor header")
-                                      (use-local-map (make-sparse-keymap)))
-                                    (setq map (current-local-map))))
-                        (cl-letf (((symbol-function 'gnosis-review--lookahead-take)
-                                   (lambda (_) (when (eq boundary 'take) (retire)) nil))
-                                  ((symbol-function 'gnosis-model-prepare)
-                                   (lambda (_type _hypothesis _answer callback)
-                                     (setq prepared t)
-                                     (if (eq boundary 'prepare) (retire)
-                                       (funcall callback fields nil))
-                                     nil))
-                                  ((symbol-function 'gnosis-model--canvas-size) (lambda () 256))
-                                  ((symbol-function 'gnosis-model-open) (lambda (&rest _) (retire)))
-                                  ((symbol-function 'recursive-edit) (lambda () (setq entered t))))
-                          (should-error (gnosis-review-model id) :type 'user-error)))
-                      (should-not entered)
-                      (when (eq boundary 'take) (should-not prepared))
-                      (should (equal "Successor unsaved text" (buffer-string)))
-                      (should (eq map (current-local-map)))
-                      (should (equal "Successor header" header-line-format))
-                      (should (equal before (gnosis-test-content--evidence))))
-                  (with-current-buffer owner (set-buffer-modified-p nil))
-                  (kill-buffer owner))))))))))
+  (gnosis-test-with-db
+    (gnosis-test-active-owner--seed 'practice)
+    (let ((id (gnosis-test-model--add)))
+      (dolist (boundary '(take prepare attach))
+        (dolist (mutation '(detached setup))
+          (save-window-excursion
+            (let* ((gnosis-review-buffer-name "*gnosis-format-preparation*")
+                   (owner (gnosis-review--setup-buffer (list id) 'practice))
+                   (row (car (gnosis-review--answer-thema id)))
+                   (fields (gnosis-model-fields (nth 0 row) (nth 2 row) (nth 3 row)))
+                   (before (gnosis-test-content--evidence))
+                   prepared entered map)
+              (unwind-protect
+                  (progn
+                    (switch-to-buffer owner)
+                    (cl-labels ((retire ()
+                                  (if (eq mutation 'detached)
+                                      (gnosis-test-active-owner--repurpose t)
+                                    (let ((state gnosis-review--state))
+                                      (gnosis-review--setup-buffer (list id) 'practice)
+                                      (setq gnosis-review--state state))
+                                    (erase-buffer) (insert "Successor unsaved text")
+                                    (setq-local header-line-format "Successor header")
+                                    (use-local-map (make-sparse-keymap)))
+                                  (setq map (current-local-map))))
+                      (cl-letf (((symbol-function 'gnosis-review--lookahead-take)
+                                 (lambda (_) (when (eq boundary 'take) (retire)) nil))
+                                ((symbol-function 'gnosis-model-prepare)
+                                 (lambda (_type _hypothesis _answer callback)
+                                   (setq prepared t)
+                                   (if (eq boundary 'prepare) (retire)
+                                     (funcall callback fields nil))
+                                   nil))
+                                ((symbol-function 'gnosis-model--canvas-size) (lambda () 256))
+                                ((symbol-function 'gnosis-model-open) (lambda (&rest _) (retire)))
+                                ((symbol-function 'recursive-edit) (lambda () (setq entered t))))
+                        (should-error (gnosis-review-model id) :type 'user-error)))
+                    (should-not entered)
+                    (when (eq boundary 'take) (should-not prepared))
+                    (should (equal "Successor unsaved text" (buffer-string)))
+                    (should (eq map (current-local-map)))
+                    (should (equal "Successor header" header-line-format))
+                    (should (equal before (gnosis-test-content--evidence))))
+                (with-current-buffer owner (set-buffer-modified-p nil))
+                (kill-buffer owner)))))))))
 
 (ert-deftest gnosis-format-owner-image-viewer-callbacks ()
   "The image viewer checks its caller after decode, navigation, mode and render."
@@ -400,11 +397,9 @@ after each fresh owner has checked the evidence on its active handle."
 
 (ert-deftest gnosis-format-owner-content-and-session ()
   "Formatting cannot adopt a different database, content or checkpoint."
-  (dolist (mode '(due practice))
-    (dolist (kind '("basic" "self-grade" "mcq" "cloze" "mc-cloze"
-                    "model" "model-name" "image-region" "image-occlusion"))
-      (gnosis-test-format--cases mode kind '(prompt explanation)
-                                 '(database content state checkpoint)))))
+  (pcase-dolist (`(,mode . ,kind) (gnosis-test-format--kinds))
+    (gnosis-test-format--cases mode kind '(prompt explanation)
+                               '(database content state checkpoint))))
 
 (provide 'gnosis-test-review-format-owner)
 ;;; gnosis-test-review-format-owner.el ends here

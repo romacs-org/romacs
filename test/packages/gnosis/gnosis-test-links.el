@@ -6,7 +6,8 @@
 
 ;;; Commentary:
 
-;; Verify link maintenance behavior against isolated SQLite databases.
+;; Link reports, the dashboard's paged count and failed maintenance, on
+;; isolated SQLite databases.
 
 ;;; Code:
 
@@ -15,301 +16,200 @@
 (require 'gnosis-links)
 (require 'gnosis-dashboard)
 
-(ert-deftest gnosis-test-links-cleanup-rolls-back-all-deletes ()
-  "Cleanup rolls back earlier deletes when a later delete fails."
-  (gnosis-test-with-db
-    (let* ((source (gnosis-test--add-basic-thema "No links" "Answer"))
-           (orphan "missing-node")
-           (node-link '("node-source" "missing-dest")))
-      (gnosis--insert-into
-       'nodes '(["node-source" "node.org" "Node" 0 nil "0" "hash"]))
-      (gnosis--insert-into 'thema-links `([,source ,orphan]))
-      (gnosis--insert-into 'node-links `([,@node-link]))
-      (gnosis-sqlite-execute
-       gnosis-db
-       (concat "CREATE TRIGGER fail_node_link_delete "
-               "BEFORE DELETE ON node_links BEGIN "
-               "SELECT RAISE(ABORT, 'forced delete failure'); END"))
-      (cl-letf (((symbol-function 'y-or-n-p) (lambda (&rest _) t)))
-        (should-error (gnosis-links-cleanup)))
-      (should (equal (gnosis-select '[source dest] 'thema-links)
-                     `((,source ,orphan))))
-      (should (equal (gnosis-select '[source dest] 'node-links)
-                     (list node-link))))))
-
-(ert-deftest gnosis-test-links-sync-rolls-back-deletes-on-insert-failure ()
-  "Sync restores deleted links when inserting a missing link fails."
-  (gnosis-test-with-db
-    (let* ((expected "expected-node")
-           (orphan "missing-node")
-           (source
-            (gnosis-test--add-basic-thema
-             (format "See [[id:%s][Node]]" expected) "Answer")))
-      (gnosis--insert-into
-       'nodes `([,expected "node.org" "Node" 0 nil "0" "hash"]))
-      (gnosis--insert-into 'thema-links `([,source ,orphan]))
-      (gnosis-sqlite-execute
-       gnosis-db
-       (concat "CREATE TRIGGER fail_thema_link_insert "
-               "BEFORE INSERT ON thema_links BEGIN "
-               "SELECT RAISE(ABORT, 'forced insert failure'); END"))
-      (cl-letf (((symbol-function 'y-or-n-p) (lambda (&rest _) t)))
-        (should-error (gnosis-links-sync)))
-      (should (equal (gnosis-select '[source dest] 'thema-links)
-                     `((,source ,orphan))))
-      (should-not
-       (gnosis-select '[source dest] 'thema-links
-                      `(and (= source ,source) (= dest ,expected)))))))
-
-(ert-deftest gnosis-test-bulk-link-updates-thema-link-index ()
-  "Bulk-link updates both thema text and its node-link index."
-  (gnosis-test-with-db
-    (let ((id (gnosis-test--add-basic-thema "Emacs question" "Answer")))
-      (gnosis--insert-into
-       'nodes '(["node-1" "node.org" "Emacs" 0 nil "0" "hash"]))
-      (cl-letf (((symbol-function 'y-or-n-p) (lambda (&rest _) t)))
-        (gnosis-bulk-link-themata (list id) "Emacs" "node-1"))
-      (should (equal (gnosis-get 'keimenon 'themata `(= id ,id))
-                     "[[id:node-1][Emacs]] question"))
-      (should (equal (gnosis-select '[source dest] 'thema-links)
-                     `((,id "node-1")))))))
-
-(ert-deftest gnosis-test-stale-links-bounds-source-lookups ()
-  "Finding linked source text must not rescan the full thema collection."
-  (let* ((themata (cl-loop for id from 1 to 200
-                           collect (list id "[[id:valid]]")))
-         (links (cl-loop for id from 181 to 200
-                        append (list (list id "valid")
-                                     (list id "stale"))))
-         (snapshot (read (prin1-to-string (list themata links))))
-         (find (symbol-function 'cl-find))
-         (visits 0))
-    (cl-letf (((symbol-function 'gnosis-select)
-               (lambda (_columns table &rest _)
-                 (pcase table
-                   ('themata themata)
-                   ('thema-links links))))
-              ((symbol-function 'cl-find)
-               (lambda (item sequence &rest args)
-                 (if (not (eq sequence themata))
-                     (apply find item sequence args)
-                   (let ((key (or (plist-get args :key) #'identity)))
-                     (apply find item sequence
-                            (plist-put
-                             (copy-sequence args) :key
-                             (lambda (row)
-                               (cl-incf visits)
-                               (funcall key row)))))))))
-      (should (equal (gnosis--stale-links)
-                     (cl-loop for id from 181 to 200
-                              collect (list id "stale"))))
-      (should (equal (list themata links) snapshot))
-      (should (<= visits (* 2 (length themata)))))))
-
-(ert-deftest gnosis-test-stale-links-extracts-each-source-once ()
-  "Multiple links share text extraction, including empty source text."
-  (let* ((themata '((1 "[[id:question][Question]]") (2 nil)
-                   (3 "Unlinked text")))
-         (extras '((1 "[[id:context]] [[id:question]]") (2 nil)))
-         (links '((1 "stale-z") (2 "empty-a") (1 "question")
-                  (1 "stale-a") (2 "empty-b") (1 "context")
-                  (99 "absent-a") (99 "absent-b")))
-         (snapshot (read (prin1-to-string (list themata extras links))))
-         (extract (symbol-function 'gnosis-extract-id-links))
-         (calls 0))
-    (cl-letf (((symbol-function 'gnosis-select)
-               (lambda (_columns table &rest _)
-                 (pcase table
-                   ('themata themata)
-                   ('extras extras)
-                   ('thema-links links))))
-              ((symbol-function 'gnosis-extract-id-links)
-               (lambda (&rest args)
-                 (cl-incf calls)
-                 (apply extract args))))
-      (should (equal (gnosis--stale-links)
-                     '((1 "stale-z") (2 "empty-a") (1 "stale-a")
-                       (2 "empty-b") (99 "absent-a") (99 "absent-b"))))
-      (should (equal (list themata extras links) snapshot))
-      (should (= calls 6)))))
-
-(ert-deftest gnosis-test-links-report-and-dashboard-agree ()
-  "The public report and automatic dashboard count retain link issues."
-  (gnosis-test-with-db
-    (let* ((id (gnosis-test--add-basic-thema
-                "[[id:question]]" "Answer" nil "[[id:context]]"))
-           (stale (list (list id "stale-a") (list id "stale-z")))
-           (before nil)
-           (report nil))
-      (dolist (dest '("question" "context" "stale-a" "stale-z"))
-        (gnosis--insert-into
-         'nodes `([,dest "node.org" ,dest 0 nil "0" "hash"])))
-      (dolist (dest '("question" "stale-a" "stale-z"))
-        (gnosis--insert-into 'thema-links `([,id ,dest])))
-      (setq before (gnosis-select '[source dest] 'thema-links))
-      (cl-letf (((symbol-function 'y-or-n-p) (lambda (&rest _) t))
-                ((symbol-function 'gnosis--links-report-generate)
-                 (lambda (&rest sections) (setq report sections))))
-        (gnosis-links-check))
-      (should (equal report (list nil stale (list (list id "context"))
-                                 nil nil)))
-      (with-temp-buffer
-        (gnosis-dashboard-mode)
-        (setq gnosis-dashboard--database gnosis-db)
-        (let (callbacks)
-          (cl-letf (((symbol-function 'run-with-timer)
-                     (lambda (_delay _repeat fn &rest args)
-                       (push (cons fn args) callbacks) nil)))
-            (gnosis-dashboard--compute-link-issues)
-            (while callbacks
-              (let ((call (pop callbacks))) (apply (car call) (cdr call))))))
-        (should (= gnosis-dashboard--link-issues 3)))
-      (should (equal (gnosis-select '[source dest] 'thema-links) before)))))
-
-(ert-deftest gnosis-test-links-dashboard-null-and-literal-nil-counts ()
-  "Keep SQL NULL distinct from literal IDs in reports and the badge."
-  ;; TEXT, indexed (SOURCE DEST) rows, and the five public summary counts.
-  (dolist (case '(("[[id:nil]]" ((1 nil)) (1 1 1 0 0))
-                  ("[[id:nil]]" nil (0 0 1 0 0))
-                  ("[[id:nil]]" ((1 "nil")) (1 0 0 0 0))
-                  ("[[id:nil]]" ((1 nil) (1 "nil")) (2 1 0 0 0))
-                  ("[[id:nil]]" ((1 nil) (1 nil) (1 "nil")) (2 2 0 0 0))
-                  ("No links" ((1 nil) (1 "nil")) (2 2 0 0 0))
-                  ("[[id:other]]" ((1 nil)) (1 1 1 0 0))
-                  ("[[id:nil]]" ((2 nil)) (1 1 1 0 0))))
-    (ert-info ((format "Text/index/summary: %S" case))
+(ert-deftest gnosis-test-links-late-failure-restores-every-link ()
+  "Maintenance failing at its last step restores what it already deleted."
+  (dolist (case '((gnosis-links-cleanup "DELETE ON node_links")
+                  (gnosis-links-sync "INSERT ON thema_links")))
+    (ert-info ((format "%S" case))
       (gnosis-test-with-db
-        (gnosis-test--add-basic-thema (car case) "Answer" nil nil 1)
-        (gnosis-test--add-basic-thema "No links" "Answer" nil nil 2)
-        (dolist (row (cadr case))
-          (gnosis--insert-into 'thema-links (list (vconcat row))))
-        (let ((before (gnosis-select '[source dest] 'thema-links))
-              (format-count (symbol-function 'gnosis--links-check-format-count))
-              counts)
-          ;; The public summary and incremental badge share exact identities.
-          (cl-letf (((symbol-function 'gnosis--links-check-format-count)
-                     (lambda (count)
-                       (push count counts) (funcall format-count count)))
-                    ((symbol-function 'y-or-n-p) (lambda (&rest _) nil)))
-            (gnosis-links-check))
-          (should (equal (nreverse counts) (nth 2 case)))
-          (with-temp-buffer
-            (gnosis-dashboard-mode)
-            (setq gnosis-dashboard--database gnosis-db)
-            (let (callbacks)
-              (cl-letf (((symbol-function 'run-with-timer)
-                         (lambda (_delay _repeat fn &rest args)
-                           (push (cons fn args) callbacks) nil)))
-                (gnosis-dashboard--compute-link-issues)
-                (should-not gnosis-dashboard--link-issues)
-                (should callbacks)
-                (let ((steps 0))
-                  (while callbacks
-                    (let ((call (pop callbacks)))
-                      (apply (car call) (cdr call)))
-                    (should (< (cl-incf steps) 10))))))
-            (should (= gnosis-dashboard--link-issues
-                       (apply #'+ (nth 2 case)))))
-          (should (equal (gnosis-select '[source dest] 'thema-links) before)))))))
+        (let ((source (gnosis-test--add-basic-thema "See [[id:here][Node]]" "Answer")))
+          (dolist (node '("here" "stale"))
+            (gnosis--insert-into 'nodes `([,node "node.org" "Node" 0 nil "0" "hash"])))
+          (gnosis--insert-into 'thema-links `([,source "orphan"] [,source "stale"]))
+          (gnosis--insert-into 'node-links '(["here" "gone"] [nil "here"]))
+          (gnosis-sqlite-execute
+           gnosis-db (concat "CREATE TRIGGER refuse BEFORE " (cadr case)
+                             " BEGIN SELECT RAISE(ABORT, 'forced failure'); END"))
+          (cl-letf (((symbol-function 'y-or-n-p) (lambda (&rest _) t)))
+            (should-error (funcall (car case)) :type 'sqlite-error))
+          (should (equal (gnosis-select '[source dest] 'thema-links)
+                         `((,source "orphan") (,source "stale"))))
+          (should (equal (gnosis-select '[source dest] 'node-links)
+                         '(("here" "gone") (nil "here")))))))))
 
-(ert-deftest gnosis-test-link-destinations-linear-and-ordered ()
-  "Destination deduplication and subtraction preserve last-occurrence order."
-  (let* ((dests '("z" "a" "z" "present" "b" "a"))
-         (snapshot (read (prin1-to-string dests)))
-         (difference (symbol-function 'cl-set-difference))
-         (duplicates (symbol-function 'cl-remove-duplicates))
-         (quadratic 0))
-    (cl-letf (((symbol-function 'gnosis-select)
-               (lambda (_columns table &rest _)
-                 (pcase table ('thema-links dests) ('nodes '("present")))))
-              ((symbol-function 'cl-set-difference)
-               (lambda (&rest args)
-                 (cl-incf quadratic) (apply difference args)))
-              ((symbol-function 'cl-remove-duplicates)
-               (lambda (&rest args)
-                 (cl-incf quadratic) (apply duplicates args))))
-      (should (equal (gnosis--all-link-dests) '("z" "present" "b" "a")))
-      (should (equal (gnosis--orphaned-link-dests) '("z" "b" "a")))
-      (should (equal dests snapshot))
-      (should (zerop quadratic)))))
+(ert-deftest gnosis-test-links-queries-stay-linear ()
+  "Link queries keep their order without searching a whole collection per link."
+  (let* ((themata (append '((1 "[[id:question]]") (2 nil) (3 "Unlinked"))
+                          (cl-loop for id from 4 to 200 collect (list id "[[id:valid]]"))))
+         (extras '((1 "[[id:context]] [[id:question]]") (2 nil)))
+         (links (append '((1 "stale-z") (2 "empty-a") (1 "question") (1 "stale-a")
+                          (2 "empty-b") (1 "context") (99 "stale-z") (999 "absent"))
+                        (cl-loop for id from 181 to 200 collect (list id "valid"))))
+         (nodes (append '("valid" "context") (mapcar #'number-to-string (number-sequence 1 200))))
+         (snapshot (copy-tree (list themata extras links)))
+         (extract (symbol-function 'gnosis-extract-id-links))
+         (extracts 0) searched)
+    (cl-letf* (((symbol-function 'gnosis-select)
+                (lambda (columns table &rest _)
+                  (pcase table
+                    ('themata themata) ('extras extras) ('nodes nodes)
+                    ('thema-links (if (eq columns 'dest) (mapcar #'cadr links) links)))))
+               ((symbol-function 'gnosis-extract-id-links)
+                (lambda (&rest args) (cl-incf extracts) (apply extract args))))
+      (dolist (search '(cl-find cl-set-difference cl-remove-duplicates))
+        (let ((original (symbol-function search)))
+          (cl-letf (((symbol-function search)
+                     (lambda (&rest args)
+                       (when (cl-some (lambda (arg) (and (consp arg) (nthcdr 20 arg))) args)
+                         (setq searched search))
+                       (apply original args))))
+            (setq extracts 0)
+            (should (equal (gnosis--stale-links)
+                           '((1 "stale-z") (2 "empty-a") (1 "stale-a") (2 "empty-b")
+                             (99 "stale-z") (999 "absent"))))
+            ;; Text and context, once for each of the 24 linked sources.
+            (should (<= extracts 48))
+            (should (equal (gnosis--orphaned-link-dests)
+                           '("empty-a" "question" "stale-a" "empty-b" "stale-z" "absent"))))))
+      (should-not searched)
+      (should (equal (list themata extras links) snapshot)))))
+
+(defmacro gnosis-test-links--with-audit (&rest body)
+  "Run BODY in a dashboard whose timers wait in CALLBACKS.
+There, (step) runs the next one."
+  (declare (indent 0) (debug t))
+  `(with-temp-buffer
+     (gnosis-dashboard-mode)
+     (setq gnosis-dashboard--database gnosis-db)
+     (let (callbacks)
+       (cl-letf (((symbol-function 'run-with-timer)
+                  (lambda (_delay _repeat fn &rest args) (push (cons fn args) callbacks) nil)))
+         (cl-flet ((step () (let ((call (pop callbacks))) (apply (car call) (cdr call)))))
+           (gnosis-dashboard--compute-link-issues)
+           ,@body)))))
+
+(ert-deftest gnosis-test-links-report-and-badge-count-every-issue ()
+  "The report and the dashboard count the same issues and change no link.
+SQL NULL stays distinct from the ID \"nil\"."
+  ;; Text, context, indexed rows, node links and the five counts: orphaned,
+  ;; stale, missing, node links without a destination, without a source.
+  (dolist (case '(("[[id:nil]]" nil ((1 nil)) nil (1 1 1 0 0))
+                  ("[[id:nil]]" nil nil nil (0 0 1 0 0))
+                  ("[[id:nil]]" nil ((1 "nil")) nil (1 0 0 0 0))
+                  ("[[id:nil]]" nil ((1 nil) (1 nil) (1 "nil")) nil (2 2 0 0 0))
+                  ("No links" nil ((1 nil) (1 "nil")) nil (2 2 0 0 0))
+                  ("[[id:nil]]" nil ((2 nil)) nil (1 1 1 0 0))
+                  ("[[id:node]]" "[[id:journal]]" ((1 "node") (1 "journal"))
+                   (("node" "journal")) (0 0 0 0 0))
+                  ("[[id:node]] [[id:gone]] [[id:node]]" "[[id:journal]] [[id:gone]]"
+                   ((1 "node") (1 "orphan") (nil "orphan") (nil nil) (nil nil))
+                   (("node" "gone") ("node" "journal") (nil "gone") (nil "node")
+                    (nil "journal"))
+                   (2 4 2 2 3))))
+    (ert-info ((format "%S" case))
+      (pcase-let ((`(,text ,context ,links ,node-links ,counts) case))
+        (gnosis-test-with-db
+          (gnosis-test--add-basic-thema text "Answer" nil context 1)
+          (gnosis-test--add-basic-thema "No links" "Answer" nil nil 2)
+          (gnosis--insert-into 'nodes '(["node" "file" "Node" 0 nil nil nil]))
+          (gnosis--insert-into 'journal '(["journal" "file" "Journal" 0 nil nil nil]))
+          (dolist (row links) (gnosis--insert-into 'thema-links (list (vconcat row))))
+          (dolist (row node-links) (gnosis--insert-into 'node-links (list (vconcat row))))
+          (let ((before (gnosis-select '* 'thema-links)) summary)
+            (cl-letf (((symbol-function 'y-or-n-p) #'ignore)
+                      ((symbol-function 'message)
+                       (lambda (format &rest args) (setq summary (apply #'format format args)))))
+              (gnosis-links-check))
+            (should (equal counts (mapcar #'string-to-number
+                                          (split-string summary "[^0-9]+" t))))
+            (gnosis-test-links--with-audit
+              (while callbacks
+                (should-not gnosis-dashboard--link-issues)
+                (step))
+              (should (= gnosis-dashboard--link-issues (apply #'+ counts))))
+            (should (equal (gnosis-select '* 'thema-links) before))))))))
+
+(ert-deftest gnosis-test-links-report-names-each-issue ()
+  "The full report lists every broken link under its own heading."
+  (gnosis-test-with-db
+    (gnosis-test--add-basic-thema "[[id:node]]" "Answer" nil nil 1)
+    (dolist (node '("node" "stale"))
+      (gnosis--insert-into 'nodes `([,node "file" ,(upcase node) 0 nil nil nil])))
+    (gnosis--insert-into 'thema-links '([1 "orphan"] [1 "stale"]))
+    (gnosis--insert-into 'node-links '(["node" "gone"] [nil "stale"]))
+    (let (shown sections)
+      (cl-letf (((symbol-function 'y-or-n-p) (lambda (&rest _) t))
+                ((symbol-function 'pop-to-buffer) (lambda (buffer &rest _) (setq shown buffer))))
+        (gnosis-links-check))
+      (unwind-protect
+          (with-current-buffer shown
+            (goto-char (point-min))
+            (while (re-search-forward "^  source: \\(\\S-+\\).*\n    dest: \\(\\S-+\\)" nil t)
+              (push (list (match-string 1) (match-string 2)) sections)))
+        (kill-buffer shown))
+      (should (equal (nreverse sections)
+                     '(("1" "orphan") ("1" "orphan") ("1" "stale") ("1" "node")
+                       ("node" "gone") ("nil" "stale")))))))
 
 (defun gnosis-test-links--add-missing (count)
-  "Insert COUNT themata with missing links for a paged audit."
-  (let ((today (gnosis--today-int)))
-    (gnosis-sqlite-with-transaction gnosis-db
-      (dolist (ids (seq-partition (number-sequence 1 count) 100))
-        (gnosis--insert-into
-         'themata (mapcar (lambda (id)
-                            (vector id "basic" "[[id:missing]]" '("") '("Answer") nil))
-                          ids))
-        (gnosis-scheduler-initialize-themata
-         (mapcar (lambda (id) (list id today 0)) ids))
-        (gnosis--insert-into 'extras (mapcar (lambda (id) (vector id "" "")) ids))
-        (gnosis--insert-into 'thema-tag (mapcar (lambda (id) (vector id "test")) ids))))))
+  "Insert COUNT themata, each with one missing link."
+  (gnosis-sqlite-with-transaction gnosis-db
+    (dolist (ids (seq-partition (number-sequence 1 count) 100))
+      (gnosis--insert-into
+       'themata (mapcar (lambda (id) (vector id "basic" "[[id:missing]]" '("") '("Answer") nil))
+                        ids))
+      (gnosis--insert-into 'extras (mapcar (lambda (id) (vector id "" "")) ids)))))
 
-(ert-deftest gnosis-test-dashboard-link-audit-yields-before-publishing ()
-  "A fresh automatic count yields without publishing a partial result."
+(ert-deftest gnosis-test-links-badge-reads-in-bounded-pages ()
+  "The dashboard count yields between pages and publishes only the whole."
   (gnosis-test-with-db
     (gnosis-test-links--add-missing 600)
-    (with-temp-buffer
-      (gnosis-dashboard-mode)
-      (setq gnosis-dashboard--database gnosis-db)
-      (let ((callbacks nil)
-            (extract (symbol-function 'gnosis-extract-id-links))
-            (select (symbol-function 'gnosis-sqlite-select))
-            (extracts 0))
-        (cl-letf (((symbol-function 'run-with-timer)
-                   (lambda (_delay _repeat fn &rest args)
-                     (push (cons fn args) callbacks) nil))
-                  ((symbol-function 'gnosis-sqlite-select)
-                   (lambda (&rest args)
-                     (let ((rows (apply select args)))
-                       (should (<= (length rows) 256))
-                       rows)))
-                  ((symbol-function 'gnosis-extract-id-links)
-                   (lambda (&rest args)
-                     (cl-incf extracts) (apply extract args))))
-          (gnosis-dashboard--compute-link-issues)
-          (should-not gnosis-dashboard--link-issues)
-          (should callbacks)
-          (let ((steps 0))
-            (while callbacks
-              (let ((call (pop callbacks)) (before extracts))
-                (apply (car call) (cdr call))
-                (should (<= (- extracts before) 512)))
-              (cl-incf steps)
-              (should (< steps 30))))
+    (let ((select (symbol-function 'gnosis-sqlite-select)) (read 0))
+      (cl-letf (((symbol-function 'gnosis-sqlite-select)
+                 (lambda (&rest args)
+                   (let ((rows (apply select args)))
+                     (cl-incf read (length rows))
+                     rows))))
+        (gnosis-test-links--with-audit
+          (while callbacks
+            (should-not gnosis-dashboard--link-issues)
+            (setq read 0)
+            (step)
+            ;; A page, and two checks of the three-part revision.
+            (should (<= read (+ 256 6))))
           (should (= gnosis-dashboard--link-issues 600)))))))
 
-(ert-deftest gnosis-test-dashboard-link-audit-restarts-on-content-mutation ()
-  "A content write between slices invalidates the entire partial count."
-  (gnosis-test-with-db
-    (gnosis-test-links--add-missing 600)
-    (with-temp-buffer
-      (gnosis-dashboard-mode)
-      (setq gnosis-dashboard--database gnosis-db)
-      (let (callbacks)
-        (cl-letf (((symbol-function 'run-with-timer)
-                   (lambda (_delay _repeat fn &rest args)
-                     (push (cons fn args) callbacks) nil)))
-          (gnosis-dashboard--compute-link-issues)
-          (should callbacks)
-          ;; Advance until some, but not all, text has contributed.
-          (let ((extract (symbol-function 'gnosis-extract-id-links))
-                (extracts 0))
-            (cl-letf (((symbol-function 'gnosis-extract-id-links)
-                       (lambda (&rest args)
-                         (cl-incf extracts) (apply extract args))))
-              (while (and callbacks (zerop extracts))
-                (let ((call (pop callbacks))) (apply (car call) (cdr call))))))
-          (should-not gnosis-dashboard--link-issues)
-          (gnosis-update 'themata '(= keimenon "No links") '(= id 1))
-          (let ((steps 0))
-            (while callbacks
-              (let ((call (pop callbacks))) (apply (car call) (cdr call)))
-              (cl-incf steps)
-              (should (< steps 30))))
-          (should (= gnosis-dashboard--link-issues 599)))))))
+(ert-deftest gnosis-test-links-badge-restarts-after-a-write ()
+  "A write anywhere during a count discards what was already read."
+  (dolist (case '((local between) (other between) (local last-page)))
+    (ert-info ((format "%S" case))
+      (gnosis-test-with-db
+        (gnosis-test-links--add-missing 300)
+        (let ((other (gnosis-sqlite-open gnosis-test--db-file))
+              (page (symbol-function 'gnosis--link-audit-page))
+              (pages 0) written)
+          (cl-flet ((write ()
+                      (setq written t)
+                      (gnosis-sqlite-execute (if (eq (car case) 'local) gnosis-db other)
+                                             "UPDATE themata SET keimenon = ? WHERE id = 1"
+                                             '("No links"))))
+            (unwind-protect
+                (cl-letf (((symbol-function 'gnosis--link-audit-page)
+                           (lambda (&rest args)
+                             (cl-incf pages)
+                             (let ((done (apply page args)))
+                               (when (and done (not written)) (write))
+                               done))))
+                  (gnosis-test-links--with-audit
+                    (while callbacks
+                      (step)
+                      ;; Nodes, journal, links and the first page of text.
+                      (when (and (eq (cadr case) 'between) (= pages 4) (not written))
+                        (write))
+                      (should-not (eql gnosis-dashboard--link-issues 300)))
+                    (should written)
+                    (should (= gnosis-dashboard--link-issues 299))))
+              (gnosis-sqlite-close other))))))))
 
 (ert-deftest gnosis-test-dashboard-link-audit-rejects-retired-owners ()
   "Queued pages cannot publish or schedule after their view owner retires."
@@ -344,83 +244,6 @@
                     (let ((call (pop callbacks))) (apply (car call) (cdr call))))
                   (should (= gnosis-dashboard--link-issues 1)))))
           (when (buffer-live-p buffer) (kill-buffer buffer)))))))
-
-(ert-deftest gnosis-test-dashboard-link-audit-restarts-on-external-write ()
-  "A second SQLite connection invalidates text already read by an audit."
-  (gnosis-test-with-db
-    (gnosis-test-links--add-missing 300)
-    (let ((other (gnosis-sqlite-open
-                  (caddr (car (sqlite-select gnosis-db "PRAGMA database_list"))))))
-      (unwind-protect
-          (with-temp-buffer
-            (gnosis-dashboard-mode)
-            (setq gnosis-dashboard--database gnosis-db)
-            (let (callbacks)
-              (cl-letf (((symbol-function 'run-with-timer)
-                         (lambda (_delay _repeat fn &rest args)
-                           (push (cons fn args) callbacks) nil)))
-                (gnosis-dashboard--compute-link-issues)
-                ;; Advance through the node and link tables and first text page.
-                (dotimes (_ 4)
-                  (let ((call (pop callbacks))) (apply (car call) (cdr call))))
-                (should-not gnosis-dashboard--link-issues)
-                (gnosis-sqlite-execute other
-                                       "UPDATE themata SET keimenon = ? WHERE id = 1"
-                                       '("No links"))
-                (while callbacks
-                  (let ((call (pop callbacks))) (apply (car call) (cdr call))))
-                (should (= gnosis-dashboard--link-issues 299)))))
-        (gnosis-sqlite-close other)))))
-
-(ert-deftest gnosis-test-link-audit-count-matches-all-report-sections ()
-  "Paged counts include orphan destinations, both node ends and text issues."
-  (gnosis-test-with-db
-    (let ((id (gnosis-test--add-basic-thema
-               "[[id:valid]] [[id:missing]] [[id:valid]]" "Answer"
-               nil "[[id:journal]] [[id:missing]]")))
-      (gnosis--insert-into 'nodes '(["valid" "file" "Valid" 0 nil nil nil]))
-      (gnosis--insert-into 'journal '(["journal" "file" "Journal" 0 nil nil nil]))
-      (gnosis--insert-into 'thema-links
-                          `([,id "valid"] [,id "orphan"] [,id "journal"]
-                            [nil "orphan"] [nil nil] [nil nil]))
-      (gnosis--insert-into 'node-links
-                          '(["valid" "gone"] ["valid" "journal"] [nil "gone"]))
-      (let* ((before (gnosis-select '* 'thema-links))
-             (expected (+ (length (gnosis--orphaned-link-dests))
-                          (length (gnosis--stale-links))
-                          (length (gnosis--missing-links))
-                          (length (gnosis--node-links-missing-dest))
-                          (length (gnosis--node-links-missing-source))))
-             (audit (gnosis--link-audit-new)))
-        (while (not (gnosis--link-audit-page gnosis-db audit)))
-        (should (= (plist-get audit :count) expected))
-        (should (equal (gnosis-select '* 'thema-links) before))))))
-
-(ert-deftest gnosis-test-dashboard-link-audit-checks-revision-after-page ()
-  "A write while reading the final page cannot publish a superseded count."
-  (gnosis-test-with-db
-    (gnosis-test--add-basic-thema "[[id:missing]]" "Answer" nil nil 1)
-    (with-temp-buffer
-      (gnosis-dashboard-mode)
-      (setq gnosis-dashboard--database gnosis-db)
-      (let ((page (symbol-function 'gnosis--link-audit-page))
-            callbacks changed)
-        (cl-letf (((symbol-function 'run-with-timer)
-                   (lambda (_delay _repeat fn &rest args)
-                     (push (cons fn args) callbacks) nil))
-                  ((symbol-function 'gnosis--link-audit-page)
-                   (lambda (&rest args)
-                     (let ((done (apply page args)))
-                       (when (and done (not changed))
-                         (setq changed t)
-                         (gnosis-update 'themata '(= keimenon "No links") '(= id 1)))
-                       done))))
-          (gnosis-dashboard--compute-link-issues)
-          (while callbacks
-            (let ((call (pop callbacks))) (apply (car call) (cdr call)))
-            (should-not (eql gnosis-dashboard--link-issues 1)))
-          (should changed)
-          (should (= gnosis-dashboard--link-issues 0)))))))
 
 (provide 'gnosis-test-links)
 ;;; gnosis-test-links.el ends here

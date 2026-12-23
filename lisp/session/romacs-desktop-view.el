@@ -147,7 +147,7 @@ What it was a view of stays its recipe."
   (while (and (consp data) (romacs-desktop-view--plain-p (car data)))
     (setq data (cdr data)))
   (if (stringp data)
-      (not (text-property-not-all 0 (length data) 'romacs-secret nil data))
+      (not (romacs-secret-string-p data))
     (or (symbolp data) (numberp data))))
 
 (defun romacs-desktop-view--stripped (data)

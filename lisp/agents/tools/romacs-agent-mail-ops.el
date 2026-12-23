@@ -111,8 +111,9 @@ request still waits: not answered, timed out, cancelled or its client gone."
               (unless state (setq state 'cancelled))
               (when cleanup (funcall cleanup)))))))))
 
-(defun romacs-agent-mail--rpc (method params on-ok on-err)
-  "Send daemon RPC METHOD with PARAMS, calling ON-OK or ON-ERR."
+(defun romacs-agent-mail--rpc (method params on-ok on-err &optional admit)
+  "Send METHOD with PARAMS, calling ON-OK or ON-ERR.
+ADMIT is checked by `romacs-mail-request' just before dispatch."
   (require 'romacs-mail)
   (romacs-mail-request
    method (or params (romacs-agent-rpc-object))
@@ -121,7 +122,8 @@ request still waits: not answered, timed out, cancelled or its client gone."
          (funcall on-err (romacs-agent-mail--err-text err))
        (condition-case failure
            (funcall on-ok result)
-         ((error quit) (funcall on-err (error-message-string failure))))))))
+         ((error quit) (funcall on-err (error-message-string failure))))))
+   admit))
 
 ;;;; Live view inspection
 
@@ -382,7 +384,7 @@ Never loads `romacs-mail' when it is not already loaded."
                (need-folders (not (null (romacs-mcp-arg arguments "account")))))
     (romacs-agent-mail--defer
      romacs-agent-mail--rpc-timeout
-     (lambda (resolve reject)
+     (lambda (resolve reject waiting-p)
        (romacs-agent-mail--with-folders
         need-folders
         (lambda (folders)
@@ -401,13 +403,15 @@ Never loads `romacs-mail' when it is not already loaded."
                            "messages_changed" (or (and (hash-table-p res) (gethash "messages" res)) 0)
                            "query" query "shown" (if shown t :false)
                            "add" (vconcat add) "remove" (vconcat remove))))
-               reject))))
-        reject)))))
+               reject waiting-p))))
+        reject))
+     nil #'identity)))
 
 ;;;; mail_draft, mail_send, mail_sync
 
-(defun romacs-agent-mail--fetch-target-message (arguments on-msg on-err)
-  "Fetch the target message for reply/forward in ARGUMENTS and pass it to ON-MSG."
+(defun romacs-agent-mail--fetch-target-message (arguments on-msg on-err &optional admit)
+  "Fetch the target message for reply/forward in ARGUMENTS and pass it to ON-MSG.
+ADMIT is checked before the fetch goes out."
   (let* ((mid (romacs-mcp-arg arguments "message"))
          (rfc-id (romacs-agent-mail--nonempty-arg arguments "message_id"))
          (tid (romacs-mcp-arg arguments "thread")))
@@ -423,7 +427,7 @@ Never loads `romacs-mail' when it is not already loaded."
        (let* ((msgs (and (hash-table-p res) (gethash "messages" res)))
               (msg (and (vectorp msgs) (> (length msgs) 0) (aref msgs (1- (length msgs))))))
          (if msg (funcall on-msg msg) (funcall on-err "Target thread has no messages"))))
-     on-err)))
+     on-err admit)))
 
 (defun romacs-agent-mail--draft (arguments)
   "Create, list, get, update, or discard a Romacs mail draft buffer."
@@ -450,7 +454,7 @@ Never loads `romacs-mail' when it is not already loaded."
       ("create"
        (romacs-agent-mail--defer
         romacs-agent-mail--rpc-timeout
-        (lambda (resolve reject)
+        (lambda (resolve reject waiting-p)
           (cl-flet ((finish (orig-msg)
                       (let* ((buf (romacs-agent-mail--build-compose mode arguments orig-msg))
                              (summary (romacs-agent-mail--compose-summary buf)))
@@ -459,7 +463,8 @@ Never loads `romacs-mail' when it is not already loaded."
                         (funcall resolve summary))))
             (if (equal mode "compose")
                 (finish nil)
-              (romacs-agent-mail--fetch-target-message arguments #'finish reject))))))
+              (romacs-agent-mail--fetch-target-message arguments #'finish reject waiting-p))))
+        nil #'identity))
       (_ (user-error "Unknown mail_draft action %S; expected create, list, get, update, or discard" action)))))
 
 (defun romacs-agent-mail--kill-draft (buf)
@@ -584,7 +589,7 @@ ADMIT is asked as the send is written, as in `romacs-mail-request'."
                             "message" "No configured accounts have IMAP sync enabled")
       (romacs-agent-mail--defer
        (if dry-run romacs-agent-mail--long-timeout romacs-agent-mail--rpc-timeout)
-       (lambda (resolve reject)
+       (lambda (resolve reject waiting-p)
          (romacs-agent-mail--rpc
           "sync" params
           (lambda (res)
@@ -596,7 +601,8 @@ ADMIT is asked as the send is written, as in `romacs-mail-request'."
               (funcall resolve
                        (romacs-mcp--object "status" "started" "account" (or account "all")
                                            "syncable_accounts" (vconcat (if account (list account) syncable))))))
-          reject))))))
+          reject waiting-p))
+       nil #'identity))))
 
 (provide 'romacs-agent-mail-ops)
 ;;; romacs-agent-mail-ops.el ends here

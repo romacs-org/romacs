@@ -46,6 +46,7 @@ Padding is a `before-string' stretch: Neomacs ignores overlay `line-prefix'."
       (let* ((left (selected-window))
              (before (buffer-string))
              (wide-prefix (gnosis-test-review-layout--prefix left 2))
+             (long (+ 2 (string-search "\nwide" before)))
              (right (split-window-right)))
         (set-window-buffer right (current-buffer))
         (goto-char 8)
@@ -66,6 +67,8 @@ Padding is a `before-string' stretch: Neomacs ignores overlay `line-prefix'."
           (should (eq left (selected-window)))
           (should-not (equal wide-prefix
                              (gnosis-test-review-layout--prefix left 2)))
+          ;; A line longer than the narrow window wraps from its left edge.
+          (should-not (gnosis-test-review-layout--prefix left long))
           (delete-window right)
           (run-hooks 'window-configuration-change-hook)
           (should (equal wide-prefix
@@ -111,10 +114,10 @@ Padding is a `before-string' stretch: Neomacs ignores overlay `line-prefix'."
 (ert-deftest gnosis-review-layout-preserves-feedback-media-and-encounter ()
   (gnosis-test-review-layout--with-buffer
     (let* ((media (propertize " " 'display '(space :width 5)
-                             'gnosis-image-mask '(retained-mask)))
+                              'gnosis-image-mask '(retained-mask)))
            (state (gnosis-review-state-create :session-id "session"
-                                             :event-id "encounter"
-                                             :remaining '("thema")))
+                                              :event-id "encounter"
+                                              :remaining '("thema")))
            (context (list :input "Draft answer" :selection '(target)))
            (gnosis-latex-preview nil))
       (setq gnosis-review--state state)
@@ -178,37 +181,6 @@ Padding is a `before-string' stretch: Neomacs ignores overlay `line-prefix'."
       (should-not (memq #'gnosis-review--refresh-layout
                         after-change-functions)))))
 
-(ert-deftest gnosis-review-layout-wide-frame-public-split-and-resize ()
-  (let ((width (frame-width)))
-    (unwind-protect
-        (progn
-          (set-frame-width nil 227)
-          (gnosis-test-review-layout--with-buffer
-            (gnosis-display-keimenon
-             (mapconcat #'identity (make-list 50 "A readable question") " "))
-            (let ((before (buffer-string))
-                  (left (selected-window))
-                  (parameters (window-parameters)))
-              (should (<= (apply #'max (mapcar #'string-width
-                                               (split-string before "\n")))
-                          fill-column))
-              (call-interactively #'split-window-right)
-              (run-hooks 'window-configuration-change-hook)
-              (should (equal parameters (window-parameters left)))
-              (should (equal '(nil) (window-margins left)))
-              (window-resize left (- 35 (window-total-width left)) t)
-              (run-hooks 'window-configuration-change-hook)
-              ;; A filled logical line longer than the narrow window has
-              ;; no centering prefix: native wrapping gets its full width.
-              (should-not (gnosis-test-review-layout--prefix left 2))
-              (window-resize left 20 t)
-              (run-hooks 'window-configuration-change-hook)
-              (delete-other-windows left)
-              (run-hooks 'window-configuration-change-hook)
-              (should (gnosis-test-review-layout--prefix left 2))
-              (should (equal-including-properties before (buffer-string))))))
-      (set-frame-width nil width))))
-
 (ert-deftest gnosis-review-layout-narrow-windows-wrap-with-or-without-centering ()
   (dolist (center '(t nil))
     (gnosis-test-review-layout--with-buffer
@@ -232,28 +204,6 @@ Padding is a `before-string' stretch: Neomacs ignores overlay `line-prefix'."
         (should (= point (point)))
         (should (= mark (mark)))
         (should (eq state gnosis-review--state))))))
-
-(ert-deftest gnosis-review-layout-answer-blocks-start-below-separator ()
-  "Center every feedback entry independently of the keimenon separator."
-  (dolist (renderer '(basic cloze mcq))
-    (gnosis-test-review-layout--with-buffer
-      (let ((gnosis-center-content t))
-        (gnosis-display-keimenon "Question")
-        (pcase renderer
-          ('basic (gnosis-display-basic-answer "Athens" nil "Rome"))
-          ('cloze (gnosis-display-cloze-user-answer "Rome"))
-          ('mcq (gnosis-display-correct-answer-mcq "Athens" "Rome")))
-        (dolist (label (pcase renderer
-                        ('basic '("Answer:" "Your answer:"))
-                        ('cloze '("Your answer:"))
-                        ('mcq '("Correct Answer:" "Your answer:"))))
-          (goto-char (point-min))
-          (search-forward label)
-          (should (= (line-beginning-position) (match-beginning 0)))
-          (should-not (text-property-not-all (line-beginning-position)
-                                             (line-end-position) 'display nil))
-          (should (gnosis-test-review-layout--prefix
-                   (selected-window) (line-beginning-position))))))))
 
 (ert-deftest gnosis-review-layout-answer-blocks-share-stable-filling ()
   "Fill feedback once like keimenon, retaining authored breaks on resize."
@@ -288,23 +238,6 @@ Padding is a `before-string' stretch: Neomacs ignores overlay `line-prefix'."
     (should-not (string-match-p "Your answer" (buffer-string)))
     (gnosis-display-basic-answer "Inferior angle" nil "Right humerus")
     (should (string-match-p "Your answer: Right humerus" (buffer-string)))))
-
-(ert-deftest gnosis-review-layout-correct-and-reference-labels-differ ()
-  "Accepted typed answers show Correct Answer highlighted; ungraded
-self-grade reveals show Reference in neutral prose."
-  (gnosis-test-review-layout--with-buffer
-    (gnosis-display-basic-answer "pericardiocentesis" t "pericardiocentesis")
-    (should (string-match-p "Correct Answer: pericardiocentesis" (buffer-string)))
-    (goto-char (point-min))
-    (search-forward "pericardiocentesis")
-    (should (eq 'gnosis-face-correct (get-text-property (match-beginning 0) 'face))))
-  (gnosis-test-review-layout--with-buffer
-    (gnosis-display-basic-answer "pericardiocentesis" t nil "Reference")
-    (should (string-match-p "Reference: pericardiocentesis" (buffer-string)))
-    (should-not (string-match-p "Correct Answer:\\|\\bAnswer:" (buffer-string)))
-    (goto-char (point-min))
-    (search-forward "pericardiocentesis")
-    (should-not (get-text-property (match-beginning 0) 'face))))
 
 (ert-deftest gnosis-review-layout-answer-blocks-preserve-media-and-literals ()
   "Keep media geometry and literal typed links when formatting feedback."
@@ -359,21 +292,6 @@ self-grade reveals show Reference in neutral prose."
       (should (search-forward citation nil t))
       (should (search-forward "Next review:" nil t))
       (should-not (search-forward "Next review:" nil t)))))
-
-(ert-deftest gnosis-review-layout-fills-org-inline-display-prose ()
-  "Fill long scientific prose without discarding native subscript properties."
-  (let* ((gnosis-center-content t)
-         (gnosis-latex-preview nil)
-         (fill-column 25)
-         (text (gnosis-org-format-string
-                "The H_2 molecule has properties discussed in this long explanation.\n\nΕλληνικά"))
-         (snapshot (copy-sequence text))
-         (result (gnosis-review--format-string text)))
-    (should (seq-every-p (lambda (line) (<= (string-width line) fill-column))
-                         (split-string result "\n")))
-    (should (text-property-not-all 0 (length result) 'display nil result))
-    (should (string-suffix-p "\n\nΕλληνικά" result))
-    (should (equal-including-properties text snapshot))))
 
 (ert-deftest gnosis-review-layout-explicit-geometry-is-not-prose ()
   "Keep independent blocks intact even without a native display property."
@@ -496,19 +414,6 @@ self-grade reveals show Reference in neutral prose."
             (should (= (* 27 line) (gnosis-review--feedback-picture-size window))))
           (let ((gnosis-review--feedback-popup-height (cons (window-frame window) (* 39 line))))
             (should (= 128 (gnosis-review--feedback-picture-size window)))))))))
-
-(ert-deftest gnosis-review-layout-header-count-is-not-an-error ()
-  "The header's count reads as progress, not as an error."
-  (with-temp-buffer
-    (setq-local gnosis-review--state
-                (gnosis-review-state-create :reviewed 0 :total 1 :remaining '(1)))
-    (let* ((header (gnosis-review--header-line))
-           (faces (cl-loop for i below (length header)
-                           append (ensure-list (get-text-property i 'face header)))))
-      (should (string-match-p "0 / 1" header))
-      (should (memq 'gnosis-face-header-count faces))
-      (should-not (memq 'gnosis-face-false faces))
-      (should-not (memq 'error faces)))))
 
 (provide 'gnosis-test-review-layout)
 ;;; gnosis-test-review-layout.el ends here

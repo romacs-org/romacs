@@ -21,10 +21,10 @@
   (when (memq where '(field body)) (org-narrow-to-subtree)))
 
 (defun gnosis-test-narrowed-tags--prompt (input)
-  "Invoke the native tag binding with INPUT or a simulated quit."
+  "Invoke the native tag binding with INPUT, or signal INPUT when a symbol."
   (cl-letf (((symbol-function 'completing-read-multiple)
              (lambda (&rest _)
-               (if (eq input 'quit) (signal 'quit nil) (copy-sequence input)))))
+               (if (symbolp (or input '(nil))) (signal input nil) (copy-sequence input)))))
     (call-interactively (key-binding (kbd "C-c C-q")))))
 
 (ert-deftest gnosis-test-narrowed-tags-owning-thema ()
@@ -78,31 +78,26 @@
           (call-interactively (key-binding (kbd "C-c C-k"))))))))
 
 (ert-deftest gnosis-test-narrowed-tags-refusal-preserves-draft ()
-  "Invalid, empty and cancelled tag input preserves the entire draft."
-  (dolist (where '(headline unrestricted field body))
-    (dolist (input '(nil quit ("needs-work")))
-      (gnosis-test-with-db
-        (gnosis-test-draft--with-editor
-          (gnosis-add-thema "basic" "Question\n*** Details\nBody" nil "Answer" nil '("original"))
-          (let ((text (buffer-string))
-                (rows (gnosis-test-draft--rows))
-                (gnosis-previous-thema-tags '("previous")))
-            (gnosis-test-narrowed-tags--position where)
-            (let ((position (point)) (start (point-min)) (end (point-max)))
-              (pcase input
-                ('quit (should (eq 'quit (condition-case nil
-                                            (gnosis-test-narrowed-tags--prompt input)
-                                          (quit 'quit)))))
-                ('nil (gnosis-test-narrowed-tags--prompt input))
-                (_ (should-error (gnosis-test-narrowed-tags--prompt input) :type 'user-error)))
-              (should (= (point) position))
-              (should (= (point-min) start))
-              (should (= (point-max) end)))
-            (should (equal gnosis-previous-thema-tags '("previous")))
-            (should (equal rows (gnosis-test-draft--rows)))
-            (save-restriction
+  "Empty, invalid, failed and cancelled input preserve the entire draft."
+  (gnosis-test-with-db
+    (gnosis-test-draft--with-editor
+      (gnosis-add-thema "basic" "Question\n*** Details\nBody" nil "Answer" nil '("original"))
+      (put-text-property (point-min) (1+ (point-min)) 'help-echo "exact")
+      (let ((text (buffer-string)) (rows (gnosis-test-draft--rows))
+            (gnosis-previous-thema-tags '("previous")))
+        (dolist (where '(headline body))
+          (dolist (case '((nil nil) (quit quit) (error error) (("needs-work") user-error)))
+            (ert-info ((format "%s: %S" where case))
+              (gnosis-test-narrowed-tags--position where)
+              (let ((place (list (point) (point-min) (point-max))) caught)
+                (condition-case err (gnosis-test-narrowed-tags--prompt (car case))
+                  ((error quit) (setq caught (car err))))
+                (should (eq caught (cadr case)))
+                (should (equal place (list (point) (point-min) (point-max)))))
               (widen)
-              (should (equal text (buffer-string))))))))))
+              (should (equal-including-properties text (buffer-string)))
+              (should (equal gnosis-previous-thema-tags '("previous")))
+              (should (equal rows (gnosis-test-draft--rows))))))))))
 
 (provide 'gnosis-test-narrowed-tags)
 ;;; gnosis-test-narrowed-tags.el ends here

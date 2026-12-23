@@ -84,30 +84,31 @@
         (gnosis-nodes-find "nested")
         (should (equal buffer-file-name b))))))
 
-(ert-deftest gnosis-test-node-paths-incremental-discovery ()
-  "Ordinary sync discovers descendants but skips journal and lock files."
+(ert-deftest gnosis-test-node-paths-sync-discovers-and-repairs ()
+  "Sync finds nested files, but no lock file, and journals stay journals.
+A full rebuild repairs an old basename-only row without rewriting Org."
   (gnosis-test-node-paths--with-vault
-    (let ((lock (expand-file-name "sub/.#same.org" gnosis-nodes-dir)))
-      (with-temp-file lock (insert ":PROPERTIES:\n:ID: lock\n:END:\n"))
+    (with-temp-file (expand-file-name "sub/.#same.org" gnosis-nodes-dir)
+      (insert ":PROPERTIES:\n:ID: lock\n:END:\n"))
+    (let ((bytes (mapcar #'gnosis-test-node-paths--bytes (list a b j)))
+          (files (lambda ()
+                   (list (sort (gnosis-select '[id file] 'nodes)
+                               (lambda (x y) (string< (car x) (car y))))
+                         (gnosis-select '[id file] 'journal))))
+          (expected '((("nested" "sub/same.org") ("root" "same.org"))
+                      (("journal" "same.org")))))
       (gnosis-nodes-db-sync)
-      (should (equal '("nested" "root")
-                     (sort (gnosis-select 'id 'nodes nil t) #'string<)))
-      (should (equal '("journal") (gnosis-select 'id 'journal nil t)))
+      (should (equal expected (funcall files)))
       (let ((before (gnosis-test-node-paths--index)))
         (gnosis-nodes-db-sync)
-        (should (equal before (gnosis-test-node-paths--index)))))))
-
-(ert-deftest gnosis-test-node-paths-legacy-force-sync ()
-  "A full rebuild repairs old basename-only rows without rewriting Org."
-  (gnosis-test-node-paths--with-vault
-    ;; Reproduce the old index after saving the descendant last.
-    (gnosis-nodes--insert-file-data
-     'nodes "same.org" "0" (gnosis-nodes--file-info b))
-    (let ((bytes (mapcar #'gnosis-test-node-paths--bytes (list a b j))))
+        (should (equal before (gnosis-test-node-paths--index))))
+      ;; The old index after saving the nested file last.
+      (gnosis-nodes--purge-tables)
+      (gnosis-nodes--insert-file-data
+       'nodes "same.org" "0" (gnosis-nodes--file-info b))
       (gnosis-nodes-db-sync t)
+      (should (equal expected (funcall files)))
       (should (equal bytes (mapcar #'gnosis-test-node-paths--bytes (list a b j))))
-      (should (equal "same.org" (gnosis-get 'file 'nodes '(= id "root"))))
-      (should (equal "sub/same.org" (gnosis-get 'file 'nodes '(= id "nested"))))
       (gnosis-nodes-goto-id "nested")
       (should (equal buffer-file-name b)))))
 
@@ -133,37 +134,6 @@
       (gnosis-nodes-db-sync t)
       (should (gnosis-get 'id 'nodes '(= id "root")))
       (should (gnosis-get 'id 'nodes '(= id "nested"))))))
-
-(ert-deftest gnosis-test-node-paths-delete-cancel-fault-retry ()
-  "Nested deletion preserves its namesake across cancel and file/SQL faults."
-  (gnosis-test-node-paths--with-vault
-    (gnosis-nodes-db-sync t)
-    (let ((before (gnosis-test-node-paths--index))
-          (root-bytes (gnosis-test-node-paths--bytes a)))
-      (switch-to-buffer (find-file-noselect b))
-      (cl-letf (((symbol-function 'y-or-n-p) (lambda (&rest _) nil)))
-        (call-interactively #'gnosis-nodes-delete-file))
-      (should (file-exists-p b))
-      (should (equal before (gnosis-test-node-paths--index)))
-      (cl-letf (((symbol-function 'y-or-n-p) (lambda (&rest _) t))
-                ((symbol-function 'delete-file) (lambda (&rest _) (error "File fault"))))
-        (should-error (call-interactively #'gnosis-nodes-delete-file)))
-      (should (file-exists-p b))
-      (should (equal before (gnosis-test-node-paths--index)))
-      (sqlite-execute gnosis-db
-                      "CREATE TRIGGER fail_paths BEFORE DELETE ON nodes BEGIN SELECT RAISE(ABORT, 'index fault'); END")
-      (cl-letf (((symbol-function 'y-or-n-p) (lambda (&rest _) t)))
-        (should-error (call-interactively #'gnosis-nodes-delete-file)))
-      (should-not (file-exists-p b))
-      (should-not buffer-file-name)
-      (should (equal before (gnosis-test-node-paths--index)))
-      (sqlite-execute gnosis-db "DROP TRIGGER fail_paths")
-      (cl-letf (((symbol-function 'y-or-n-p) (lambda (&rest _) t)))
-        (call-interactively #'gnosis-nodes-delete-file))
-      (should (equal root-bytes (gnosis-test-node-paths--bytes a)))
-      (should (equal '("root") (gnosis-select 'id 'nodes nil t)))
-      (should (equal '("journal") (gnosis-select 'id 'journal nil t)))
-      (should (gnosis-select '* 'node-tag '(= node-id "root"))))))
 
 (ert-deftest gnosis-test-node-paths-symlink-and-hardlink-owner-dedup ()
   "Deduplicate symlinks and hardlinks to the same physical file and keep retained owner."

@@ -906,9 +906,6 @@ QUOTE may be `may' (value may be quoted),
      (if (condition-case nil (read (format "%S" value)) (error nil))
          (cons 'may value)
        (let ((copy (copy-sequence value)))
-         ;; Romacs: a secret in it is starred before its mark goes.
-         (dotimes (i (length copy))
-           (when (get-text-property i 'romacs-secret copy) (aset copy i ?*)))
          (set-text-properties 0 (length copy) nil copy)
          (cons 'may copy))))
     ((symbolp value)

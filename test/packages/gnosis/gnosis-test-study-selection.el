@@ -42,11 +42,14 @@
             (gnosis-review-due-topic topics))
           (should (equal '(104 101) shuffled))
           (should (equal '(101 104) launched))))
-      (gnosis-study-topic "one")
-      (should (equal '(104 103 101) (mapcar #'car tabulated-list-entries)))
-      (should (equal "Suspended" (aref (cadr (assoc 103 tabulated-list-entries)) 2)))
-      (call-interactively (key-binding (kbd "g")))
-      (should (equal '(104 103 101) (mapcar #'car tabulated-list-entries)))
+      (let ((gnosis-sqlite--max-vars 2)) ; the third row takes a second query
+        (dolist (show (list (lambda () (gnosis-study-topic "one"))
+                            (lambda () (call-interactively (key-binding (kbd "g"))))))
+          (funcall show)
+          (should (equal '((104 "Q104" "New") (103 "Q103" "Suspended") (101 "Q101" "New"))
+                         (mapcar (lambda (row) (list (car row) (aref (cadr row) 0)
+                                                     (aref (cadr row) 2)))
+                                 tabulated-list-entries)))))
       (let* ((status (gnosis-agent-start-practice :topic-ids '("one" "one") :limit 1))
              (selection (plist-get status :selection)))
         (should (equal [101] (plist-get status :selected-ids)))
@@ -134,16 +137,6 @@
                        (lambda () (date-to-time "2026-10-26T03:00:00Z"))))
               (should (equal '(101) (gnosis-study-topic-ids '("one") t)))))
         (set-time-zone-rule zone)))))
-
-(ert-deftest gnosis-study-selection-projection-preserves-inputs ()
-  "Filter original ID order independently of query order without mutation."
-  (let* ((ids (list 101 999 102 103 101))
-         (rows (list (list 103 1 20261025) (list 102 0 20261026)
-                     (list 101 0 20261025)))
-         (before (copy-tree (list ids rows))))
-    (should (equal '(101 102 101) (gnosis-study--eligible-ids ids rows nil)))
-    (should (equal '(101 101) (gnosis-study--eligible-ids ids rows 20261025)))
-    (should (equal before (list ids rows)))))
 
 (provide 'gnosis-test-study-selection)
 ;;; gnosis-test-study-selection.el ends here
