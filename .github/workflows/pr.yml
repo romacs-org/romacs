@@ -133,8 +133,10 @@ jobs:
         run: |
           crates=(-p romacs-allocator -p romacs-record -p romacs-infra -p romacs-browser-proto -p romacs-mail -p romacs-media
                   -p romacs-keeper -p romacs-remote)
-          cargo check --locked --all-targets "${crates[@]}" -p romacs-browser -p romacs-display-runtime -p romacs-vm -p romacs-mcp
+          cargo check --locked --all-targets "${crates[@]}" -p romacs-agent-log -p romacs-browser -p romacs-display-runtime -p romacs-vm -p romacs-mcp
           cargo test --locked "${crates[@]}"
+          # The session index is sampled where no inotify watches it.
+          cargo test --locked -p romacs-agent-log --lib
           # Its helper tests need a CEF, which the GUI job installs.
           cargo test --locked -p romacs-browser --lib
       - name: Test romacs-mcp and relay transport

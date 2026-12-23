@@ -9,7 +9,7 @@ use std::collections::{HashMap, HashSet};
 
 /// One word of a filter.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum Term {
+pub enum Term {
     /// `parent:ID`, as typed: ID's children, listed instead of the roots.
     Parent(String),
     /// What the title, project, provider or model holds, in any case.
@@ -19,7 +19,8 @@ pub(crate) enum Term {
 }
 
 impl Term {
-    pub(crate) fn directory(name: &str) -> Self { Self::Directory(bare(name).to_owned()) }
+    #[must_use]
+    pub fn directory(name: &str) -> Self { Self::Directory(bare(name).to_owned()) }
 }
 
 /// Directory NAME without the slash at its end.
@@ -33,7 +34,7 @@ impl From<&str> for Term {
 
 /// What the VM that asks knows besides the store.
 #[derive(Default)]
-pub(crate) struct Beside {
+pub struct Beside {
     /// The sessions loaded there, which it lists itself.
     pub loaded: HashSet<String>,
     /// Those not loaded that wait on a worker: no file of theirs says so.
@@ -50,7 +51,7 @@ impl Beside {
 
 /// The first of a group (`Index::window`).
 #[derive(Default)]
-pub(crate) struct Listed {
+pub struct Listed {
     pub rows: Vec<SessionRow>,
     /// How many it left out.
     pub more: usize,
@@ -115,7 +116,8 @@ impl Index {
     /// the roots, what waits on the user or is busy, with the sessions above
     /// it: all newest first. The settled and those WORDS choose come with
     /// what is open under them (`open_under`).
-    pub(crate) fn window(&self, group: Group, limit: usize, words: &[Term], beside: &Beside) -> Listed {
+    #[must_use]
+    pub fn window(&self, group: Group, limit: usize, words: &[Term], beside: &Beside) -> Listed {
         let roots = matches!(group, Group::Open | Group::Settled | Group::Roots);
         let mut shown = if roots { self.waiting(beside) } else { Shown::new() };
         let mut left = limit;

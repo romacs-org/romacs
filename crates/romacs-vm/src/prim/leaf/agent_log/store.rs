@@ -1,13 +1,43 @@
-//! Questions of the session store (`agent_log::rows::index`), answered from
+//! Questions of the session store (`romacs_agent_log::rows::index`), answered from
 //! the VM's index of it. Until that is read the asking turn parks behind
 //! its worker; where a turn cannot wait it gets t, never a scan in place,
 //! but for a prefix's ids, which the names and a stat for each match tell.
 use super::super::Kind;
 use super::{Fault, Leaf, Next, Out, Result, Scanned, Step, Value, gated, number, rows};
-use rows::index::{Beside, Group, Index, Name, State, Store, Term, queue_behind};
+use crate::worker_jobs::{Pool, Ticket};
+use rows::index::{Beside, Found, Group, Index, Job, Name, State, Store, System, Taking, Term};
 use rows::{IdQuery, Prefixes};
 use std::collections::{HashMap, HashSet};
+use std::io;
 use std::path::{Path, PathBuf};
+
+/// The store's clocks are the host's, which a world build tracks, and its
+/// looks run on a worker of ours.
+pub(super) const SYSTEM: System = System { monotonic, clock: crate::host::clock, alive: crate::host::process_alive, start };
+
+#[cfg(not(test))]
+use crate::host::monotonic;
+#[cfg(test)]
+use tests::monotonic;
+
+/// One worker: a turn waiting for a look queues behind it.
+fn pool() -> io::Result<&'static Pool> {
+    static POOL: std::sync::OnceLock<Option<Pool>> = std::sync::OnceLock::new();
+    POOL.get_or_init(|| Pool::new("agent-index", 1)).as_ref().ok_or_else(|| io::Error::other("could not start the worker"))
+}
+
+fn start(job: Job) -> io::Result<Taking> {
+    #[cfg(test)]
+    tests::LOOKS.set(tests::LOOKS.get() + 1);
+    let ticket: Ticket<io::Result<Found>> = pool()?.start(move |stop| {
+        #[cfg(test)]
+        let root = job.root().to_owned();
+        #[cfg(test)]
+        let stop = &|| { tests::hold(&root, stop); stop() };
+        job.run(stop)
+    }, || Err(io::Error::other("the scan failed")))?;
+    Ok(Box::new(move || ticket.take()))
+}
 
 pub(crate) enum Query {
     /// The first of a group that a filter's words match, with those busy.
@@ -165,7 +195,7 @@ impl Leaf<'_> {
     fn agent_ask(&mut self, root: Value, query: Query, skip: Value, wait: Wait) -> Next {
         gated()?;
         // Missed, a request asked again would start a second session.
-        let at = matches!(query, Query::Requested(..)).then(crate::host::monotonic);
+        let at = matches!(query, Query::Requested(..)).then(monotonic);
         self.agent_answer(Ask { root: self.file_name_path(root)?, query, at }, skip, wait)
     }
 
@@ -173,7 +203,7 @@ impl Leaf<'_> {
     /// WAIT says; t where this turn cannot wait.
     pub(super) fn agent_answer(&mut self, ask: Ask, skip: Value, wait: Wait) -> Next {
         // Out of the VM while Lisp values are made; no Lisp runs meanwhile.
-        let mut store: Store = std::mem::take(&mut self.vm.agent_logs.store);
+        let mut store: Store = std::mem::replace(&mut self.vm.agent_logs.store, Store::new(SYSTEM));
         let answer = match store.ask(&ask.root, ask.at, self.vm.isolate_has_parent()) {
             Ok(state) => store.index().filter(|_| state == State::Ready || wait == Wait::Held)
                 .map(|index| {
@@ -190,10 +220,10 @@ impl Leaf<'_> {
         let ticket = match query {
             Query::Ids(query) => super::names()?.start(move |stop| {
                 #[cfg(test)]
-                rows::index::held(&root, stop);
+                let stop = &|| { tests::hold(&root, stop); stop() };
                 Scanned::Ids(rows::list_ids(&root, &query, stop))
             }, || Scanned::Failed),
-            query => queue_behind(move || Scanned::Store(Ask { root, query, at }), || Scanned::Failed),
+            query => pool().and_then(|pool| pool.start(move |_| Scanned::Store(Ask { root, query, at }), || Scanned::Failed)),
         };
         self.job_park(ticket.map_err(|error| failed(&error))?, &[skip])
     }

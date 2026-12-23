@@ -1,6 +1,6 @@
 //! Every session's files read off the main thread: at first all of them,
 //! later only those whose stamps differ from what the index holds.
-use super::super::{Host, SessionRow, Stamp, Stop, dir_names, open_root, read_session, stopped};
+use super::super::{Alive, Host, SessionRow, Stamp, Stop, dir_names, open_root, read_session, stopped};
 use super::feed::{Feed, Watched};
 use rustix::fd::OwnedFd;
 use std::collections::HashMap;
@@ -58,7 +58,7 @@ pub(super) type Known = HashMap<String, (Stamps, bool)>;
 ///
 /// # Errors
 /// FEED could not watch it.
-fn read(root: &Path, fd: &OwnedFd, id: &str, feed: Option<&Feed>, known: Option<&(Stamps, bool)>) -> io::Result<Option<(Watched, Option<Read>)>> {
+fn read(root: &Path, fd: &OwnedFd, id: &str, feed: Option<&Feed>, known: Option<&(Stamps, bool)>, alive: Alive) -> io::Result<Option<(Watched, Option<Read>)>> {
     let watch = match feed {
         Some(feed) => {
             let watch = feed.place(id, true)?;
@@ -72,7 +72,7 @@ fn read(root: &Path, fd: &OwnedFd, id: &str, feed: Option<&Feed>, known: Option<
     let (mut rel, mut buf) = (String::with_capacity(64), Vec::with_capacity(4096));
     let same = known.filter(|(known, _)| *known == stamps);
     let read = same.is_none().then(|| {
-        let session = read_session(root, fd, id, &mut rel, &mut buf);
+        let session = read_session(root, fd, id, alive, &mut rel, &mut buf);
         let (status, host) = session.as_ref().map_or((false, None), |session| (session.status, session.host));
         Read { stamps, row: session.map(|session| session.row), host, status, watched }
     });
@@ -98,23 +98,21 @@ type Found = (String, Option<(Watched, Option<Read>)>);
 /// # Errors
 /// The root could not be listed whole, or `Interrupted` once STOP holds:
 /// no part of a scan is ever answered from.
-pub(super) fn scan(root: &Path, known: &Known, stop: Stop<'_>) -> io::Result<Scan> {
-    let watched = Feed::open(root).and_then(|feed| scan_with(root, Some(feed), known, stop));
+pub(super) fn scan(root: &Path, known: &Known, alive: Alive, stop: Stop<'_>) -> io::Result<Scan> {
+    let watched = Feed::open(root).and_then(|feed| scan_with(root, Some(feed), known, alive, stop));
     match watched {
-        Err(err) if err.kind() != io::ErrorKind::Interrupted => scan_with(root, None, known, stop),
+        Err(err) if err.kind() != io::ErrorKind::Interrupted => scan_with(root, None, known, alive, stop),
         other => other,
     }
 }
 
-fn scan_with(root: &Path, mut feed: Option<Feed>, known: &Known, stop: Stop<'_>) -> io::Result<Scan> {
+fn scan_with(root: &Path, mut feed: Option<Feed>, known: &Known, alive: Alive, stop: Stop<'_>) -> io::Result<Scan> {
     let Some(fd) = open_root(root)? else { return Ok(Scan { feed: None, names: Vec::new(), read: Vec::new() }) };
     let names = dir_names(root)?;
     let look = |chunk: &[String]| -> io::Result<Vec<Found>> {
         chunk.iter().map(|id| {
-            #[cfg(test)]
-            super::held(root, stop);
             if stop() { return Err(stopped()); }
-            Ok((id.clone(), read(root, &fd, id, feed.as_ref(), known.get(id))?))
+            Ok((id.clone(), read(root, &fd, id, feed.as_ref(), known.get(id), alive)?))
         }).collect()
     };
     let mut found = Vec::with_capacity(names.len());
@@ -137,8 +135,8 @@ fn scan_with(root: &Path, mut feed: Option<Feed>, known: &Known, stop: Stop<'_>)
 ///
 /// # Errors
 /// FEED could not watch it.
-pub(super) fn read_now(root: &Path, fd: &OwnedFd, id: &str, feed: Option<&mut Feed>) -> io::Result<Option<Read>> {
-    let Some((watch, read)) = read(root, fd, id, feed.as_deref(), None)? else { return Ok(None) };
+pub(super) fn read_now(root: &Path, fd: &OwnedFd, id: &str, feed: Option<&mut Feed>, alive: Alive) -> io::Result<Option<Read>> {
+    let Some((watch, read)) = read(root, fd, id, feed.as_deref(), None, alive)? else { return Ok(None) };
     let alone = feed.is_none_or(|feed| feed.keep(id, &watch));
     Ok(read.map(|mut read| { read.watched &= alone; read }))
 }
