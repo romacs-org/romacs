@@ -110,6 +110,30 @@
                                    (lambda (a b) (string< (car a) (car b)))))))
           (when (get-buffer "*Gnosis Edit*") (kill-buffer "*Gnosis Edit*")))))))
 
+(ert-deftest gnosis-guards-repeated-id-line-saves-nothing ()
+  (dolist (line '(":gnosis_id:  101  \n" ":gnosis_id: NEW\n"))
+    (ert-info (line)
+      (gnosis-test-with-db
+        (let ((gnosis-save-hook nil) (gnosis-review-editing-p nil))
+          (gnosis-test--add-basic-thema "Question" "original" nil nil 101)
+          (save-window-excursion
+            (unwind-protect
+                (progn
+                  (gnosis-edit-thema 101)
+                  (gnosis-test-guards--change "original" "variant")
+                  (goto-char (point-min))
+                  (search-forward ":GNOSIS_TYPE:")
+                  (goto-char (line-beginning-position))
+                  (insert-for-yank line)
+                  (let ((text (buffer-string)))
+                    (should (string-search
+                             "delete the repeated line"
+                             (cadr (should-error (gnosis-save) :type 'user-error))))
+                    (should (equal text (buffer-string))))
+                  (should (equal '((101 ("original")))
+                                 (gnosis-select '[id answer] 'themata nil))))
+              (when (get-buffer "*Gnosis Edit*") (kill-buffer "*Gnosis Edit*")))))))))
+
 (ert-deftest gnosis-guards-double-links-follow-each-side ()
   (gnosis-test-with-db
     (pcase-let ((`(,forward ,reverse)

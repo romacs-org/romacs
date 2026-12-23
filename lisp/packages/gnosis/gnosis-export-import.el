@@ -144,7 +144,15 @@ RUBRIC: Independent grading guidance for agent-eval themata."
         (dolist (item (org-element-contents child))
           (unless (eq (org-element-type item) 'property-drawer)
             (user-error "Line %s: content outside a field; move it under a thema field heading"
-                        (line-number-at-pos (org-element-property :begin item)))))))))
+                        (line-number-at-pos (org-element-property :begin item))))
+          ;; Org would silently merge or replace a repeated property.
+          (when-let* ((extra (cadr (seq-filter
+                                    (lambda (property)
+                                      (equal "GNOSIS_ID"
+                                             (upcase (org-element-property :key property))))
+                                    (org-element-contents item)))))
+            (user-error "Line %s: a thema has one GNOSIS_ID; delete the repeated line"
+                        (line-number-at-pos (org-element-property :begin extra)))))))))
 
 (defun gnosis-export-parse-themata (&optional separator)
   "Extract level-1 themata by field heading, using list SEPARATOR.
