@@ -21,6 +21,7 @@
 
 (require 'cl-lib)
 (require 'romacs-mcp)
+(require 'romacs-agent-page)
 (require 'romacs-display)
 
 (declare-function documents-viewable-p "documents" (file))
@@ -203,6 +204,30 @@ Answer how often TEXT is there."
         (puthash "text" (documents-query (list 'text (gethash "page" (car states)))) (car states))))
     (romacs-mcp--object "documents" (vconcat states))))
 
+(defun romacs-agent-documents--chunk (range offset labels read-page field value)
+  "Fit text from READ-PAGE for RANGE starting at character OFFSET.
+Keep LABELS and the FIELD and VALUE describing the result.  Reuse
+already fetched pages when JSON escaping calls for a smaller chunk."
+  (let ((cache nil) (last (cdr range)))
+    (romacs-agent-page-fit
+     romacs-mcp--output-limit
+     (lambda (remaining)
+       (let ((page (car range)) (start offset) rows)
+         (while (and (<= page last) (< page (+ (car range) 16)) (> remaining 0))
+           (let* ((text (or (alist-get page cache)
+                            (setf (alist-get page cache) (funcall read-page page))))
+                  (end (min (length text) (+ start remaining))))
+             (unless (<= 0 start (length text)) (user-error "Invalid offset for page %d" page))
+             (push (romacs-agent-documents--text labels page (substring text start end)) rows)
+             (cl-decf remaining (max 1 (- end start)))
+             (if (< end (length text)) (setq start end)
+               (cl-incf page)
+               (setq start 0))))
+         (let ((reply (romacs-mcp--object "pages" (vconcat (nreverse rows)) field value)))
+           (when (<= page last)
+             (puthash "next" (romacs-mcp--object "pages" (format "%d-%d" page last) "offset" start) reply))
+           reply))))))
+
 (defun romacs-agent-documents--read (arguments)
   "The text of the pages ARGUMENTS name."
   (let* ((source (romacs-agent-documents--source arguments))
@@ -210,14 +235,12 @@ Answer how often TEXT is there."
          (range (documents-parse-pages (or (romacs-mcp-arg arguments "pages")
                                            (number-to-string (romacs-agent-documents--default-page source)))
                                        pages))
-         (labels (romacs-agent-documents--labels source)))
+         (labels (romacs-agent-documents--labels source))
+         (offset (or (romacs-mcp-arg arguments "offset") 0)))
     (if (eq (romacs-mcp-arg arguments "ocr") t)
-        (romacs-agent-documents--ocr source (car range) labels)
-      (romacs-mcp--object
-       "pages" (vconcat (cl-loop for page from (car range) to (cdr range)
-                                 collect (romacs-agent-documents--text
-                                          labels page (romacs-agent-documents--query source (list 'text page)))))
-       "of" pages))))
+        (romacs-agent-documents--ocr source (car range) labels offset)
+      (romacs-agent-documents--chunk
+       range offset labels (lambda (page) (romacs-agent-documents--query source (list 'text page))) "of" pages))))
 
 (defun romacs-agent-documents--picture (source page width &optional rect)
   "A PNG of PAGE of SOURCE's document, or of RECT of it, WIDTH pixels wide:
@@ -257,7 +280,7 @@ lines of words, each its text and box."
     (when lines (puthash "lines" lines answer))
     answer))
 
-(defun romacs-agent-documents--ocr (source page labels)
+(defun romacs-agent-documents--ocr (source page labels &optional offset)
   "Read PAGE of SOURCE's document, labelled as LABELS say, with tesseract:
 a deferred result."
   (unless (executable-find "tesseract") (user-error "Tesseract is not installed"))
@@ -279,7 +302,8 @@ a deferred result."
      (lambda ()
        (pcase result
          (`(error ,status) (user-error "Tesseract failed (%s)" status))
-         (`(,text) (list (romacs-mcp--object "pages" (vector (romacs-agent-documents--text labels page text)) "ocr" t)))
+         (`(,text) (list (romacs-agent-documents--chunk
+                          (cons page page) (or offset 0) labels (lambda (_) text) "ocr" t)))
          (_ (when (>= (float-time) deadline) (user-error "Document OCR timed out")))))
      deadline
      (lambda ()
@@ -387,8 +411,9 @@ selected, and the first one's page text."
 (romacs-mcp-register-instance-tool "document_read"
   "The text of pages of a document, \"N\" or \"N-M\" (numbers in the file; default the page shown), \
 without showing it. file: default the one the user looks at. Empty text means a scan: ocr true reads page N with \
-tesseract, or look at document_page_image."
-  '(("file" . "string") ("pages" . "string") ("ocr" . "boolean")) nil #'romacs-agent-documents--read
+tesseract, or look at document_page_image. If next is present, repeat with its pages and offset (characters \
+into the first page), keeping file and ocr unchanged."
+  '(("file" . "string") ("pages" . "string") ("offset" . "integer") ("ocr" . "boolean")) nil #'romacs-agent-documents--read
   (romacs-mcp--object "readOnlyHint" t))
 
 (romacs-mcp-register-instance-tool "document_page_image"
