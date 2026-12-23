@@ -27,7 +27,8 @@ Called with the section at point; nil folds it or unfolds it.")
             ('leaf (propertize "·" 'face 'romacs-ui-rule-label))
             (_ (propertize (if state "▾" "▸") 'face 'romacs-ui-rule-label
                            'mouse-face 'highlight 'romacs-tree-mark t)))
-          " " label))
+          ;; Fonts draw the marks at different widths: labels start in one column.
+          (propertize " " 'display `(space :align-to ,(+ 3 (* 2 depth)))) label))
 
 (defun romacs-tree-insert (label depth data &optional fill)
   "Insert a folded node at point, LABEL at DEPTH from the roots' 0.

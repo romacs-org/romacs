@@ -28,8 +28,8 @@
          (with-temp-buffer
            (eglot-hierarchy-mode)
            (setq eglot--hierarchy-roots (vector (eglot-hierarchy-tests--node "main" 1))
-                 eglot--hierarchy-specs '((:callHierarchy/incomingCalls " ← " incoming "incoming calls" "called by" :from :fromRanges)
-                                          (:callHierarchy/outgoingCalls " → " base "outgoing calls" "calls" :to :fromRanges)))
+                 eglot--hierarchy-specs '((:callHierarchy/incomingCalls "← " incoming "incoming calls" "called by" :from :fromRanges)
+                                          (:callHierarchy/outgoingCalls "→ " base "outgoing calls" "calls" :to :fromRanges)))
            (eglot--hierarchy-2)
            ,@body)))))
 
@@ -39,7 +39,7 @@
 
 (ert-deftest eglot-hierarchy-inserts-children-once-every-answer-came ()
   (eglot-hierarchy-tests--with-view
-   (should (equal (buffer-substring-no-properties (point-min) (point-max)) "▾  ∘ main\n"))
+   (should (equal (buffer-substring-no-properties (point-min) (point-max)) "▾ ∘ main\n"))
    (pcase-let ((`(,out ,in) requests))
      (eglot-hierarchy-tests--answer out :success-fn
                                     (vector (list :to (eglot-hierarchy-tests--node "helper" 7)
@@ -49,7 +49,7 @@
                                     (vector (list :from (eglot-hierarchy-tests--node "start" 2)
                                                   :fromRanges (vector (eglot-hierarchy-tests--range 5))))))
    (should (equal (buffer-substring-no-properties (point-min) (point-max))
-                  "▾  ∘ main\n  ▸  ← start\n  ▸  → helper\n"))
+                  "▾ ∘ main\n  ▸ ← start\n  ▸ → helper\n"))
    ;; Point at a heading's start is on its item.
    (call-interactively (key-binding (kbd "n")))
    (should (equal (plist-get (eglot--hierarchy-node) :name) "start"))
@@ -68,12 +68,12 @@
 (ert-deftest eglot-hierarchy-with-nothing-under-it-is-a-leaf-unless-asking-failed ()
   (eglot-hierarchy-tests--with-view
    (dolist (request requests) (eglot-hierarchy-tests--answer request :success-fn nil))
-   (should (equal (buffer-substring-no-properties (point-min) (point-max)) "·  ∘ main\n"))
+   (should (equal (buffer-substring-no-properties (point-min) (point-max)) "· ∘ main\n"))
    (setq requests nil)
    (eglot--hierarchy-2)
    (eglot-hierarchy-tests--answer (car requests) :success-fn [])
    (eglot-hierarchy-tests--answer (cadr requests) :error-fn '(:code -1 :message "no index yet"))
-   (should (string-match-p "\\`▾  ∘ main\n .*no index yet\n\\'" (buffer-string)))))
+   (should (string-match-p "\\`▾ ∘ main\n .*no index yet\n\\'" (buffer-string)))))
 
 (ert-deftest eglot-hierarchy-late-answers-to-a-replaced-tree-are-dropped ()
   (eglot-hierarchy-tests--with-view
@@ -81,6 +81,6 @@
      (eglot-hierarchy-center-on-node)
      (dolist (request late)
        (eglot-hierarchy-tests--answer request :success-fn (vector (list :to (eglot-hierarchy-tests--node "old" 1)))))
-     (should (equal (buffer-substring-no-properties (point-min) (point-max)) "▾  ∘ main\n")))))
+     (should (equal (buffer-substring-no-properties (point-min) (point-max)) "▾ ∘ main\n")))))
 
 ;;; eglot-hierarchy-tests.el ends here

@@ -5825,17 +5825,17 @@ lock machinery calls us again."
  "type"
  :typeHierarchyProvider
  :textDocument/prepareTypeHierarchy
- ((:typeHierarchy/supertypes " ↑ " derived "supertypes" "derives from")
-  (:typeHierarchy/subtypes " ↓ " base "subtypes" "base of")))
+ ((:typeHierarchy/supertypes "↑ " derived "supertypes" "derives from")
+  (:typeHierarchy/subtypes "↓ " base "subtypes" "base of")))
 
 (eglot--define-hierarchy-command
  eglot-show-call-hierarchy
  "call"
  :callHierarchyProvider
  :textDocument/prepareCallHierarchy
- ((:callHierarchy/incomingCalls " ← " incoming "incoming calls" "called by"
+ ((:callHierarchy/incomingCalls "← " incoming "incoming calls" "called by"
                                 :from :fromRanges)
-  (:callHierarchy/outgoingCalls " → " base "outgoing calls" "calls"
+  (:callHierarchy/outgoingCalls "→ " base "outgoing calls" "calls"
                                 :to :fromRanges)))
 
 (defvar-local eglot--hierarchy-roots nil)
@@ -5848,7 +5848,7 @@ ITEM is a plist: :node, the server's item, and of a child also :spec, its
 element of `eglot--hierarchy-specs', :parent-uri and :sites, its call sites."
   (pcase-let ((`(,_ ,bullet ,_ ,_ ,hint) (plist-get item :spec)))
     (romacs-tree-insert
-     (concat (propertize (or bullet " ∘ ") 'face 'shadow 'help-echo hint)
+     (concat (propertize (or bullet "∘ ") 'face 'shadow 'help-echo hint)
              (propertize (plist-get (plist-get item :node) :name)
                          'face 'font-lock-function-name-face 'mouse-face 'highlight))
      depth item (lambda (section) (eglot--hierarchy-ask section (1+ depth))))))

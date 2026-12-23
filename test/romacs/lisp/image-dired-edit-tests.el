@@ -60,7 +60,7 @@
   (image-dired-edit-tests--with-form
    (should (= (length (image-dired-edit--fields)) 4))
    (dotimes (n 4)
-     (goto-char (nth n (image-dired-edit--fields))) (insert "x")
+     (goto-char (aref (vconcat (image-dired-edit--fields)) n)) (insert "x")
      (goto-char (pos-eol)) (insert "y")
      (should-error (delete-char 1) :type 'text-read-only)
      (goto-char (pos-bol))

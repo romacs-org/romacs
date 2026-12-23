@@ -1210,9 +1210,9 @@ A sub-menu's :id is its title before PARENTS, those of the ones it is in."
                              (format "%d recent files" (length (or recentf--files recentf-list))))
                            'face 'bold)
            "   ")
-   '((recentf-list-open . "open") (recentf-list-mark . "mark") (recentf-list-unmark . "unmark")
+   `((recentf-list-open . "open") (recentf-list-mark . "mark") (recentf-list-unmark . "unmark")
      (recentf-list-remove . "remove from list") (recentf-list-filter . "filter")
-     (recentf-list-toggle . "fold") (quit-window . "quit"))
+     ,@(and recentf-menu-filter '((recentf-list-toggle . "fold"))) (quit-window . "quit"))
    'shadow))
 
 (defun recentf--empty ()
