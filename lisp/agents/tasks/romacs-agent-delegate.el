@@ -227,13 +227,20 @@ it: its result's head and length, its workers counted (workerCount, and
 activeWorkers still going on), and no advice."
   (let* ((task (romacs-agent-tools--task summary)) (result (gethash "result" task)))
     (dolist (key romacs-agent-tools--row-dropped) (remhash key task))
+    (when-let* ((limit (gethash "limit" task)) ((hash-table-p limit)))
+      (romacs-agent-tools--preview limit "text"))
     (puthash "workerCount" (length (romacs-agent-summary-children-rows summary)) task)
     (puthash "activeWorkers" (romacs-agent-task-read-workers-active summary) task)
     (when (stringp result)
       (puthash "resultChars" (length result) task)
-      (when (> (length result) romacs-agent-tools--row-result)
-        (puthash "result" (concat (substring result 0 romacs-agent-tools--row-result) "…") task)))
+      (romacs-agent-tools--preview task "result"))
     task))
+
+(defun romacs-agent-tools--preview (object key)
+  "Keep a list row's preview of KEY in OBJECT, including repeated limit text."
+  (let ((text (gethash key object)))
+    (when (and (stringp text) (> (length text) romacs-agent-tools--row-result))
+      (puthash key (concat (substring text 0 romacs-agent-tools--row-result) "…") object))))
 
 (defun romacs-agent-tools--list-statuses (status)
   "romacs_task_list's STATUS argument as the words it keeps, active
@@ -295,10 +302,12 @@ all, those left unloaded as their rows have them."
          (total (+ (length sorted) (cdr found)))
          ;; Rows made for the page alone: a long history stays one answer.
          (page (seq-take (nthcdr offset sorted) limit)))
-    (romacs-mcp--object
-     "tasks" (vconcat (mapcar #'romacs-agent-tools--row page))
-     "total" total
-     "nextOffset" (if (< (+ offset limit) total) (+ offset limit) :null))))
+    (let ((rows (vconcat (mapcar #'romacs-agent-tools--row page))))
+      (romacs-agent-page-fit
+       (length rows)
+       (lambda (n)
+         (romacs-mcp--object "tasks" (substring rows 0 n) "total" total
+                             "nextOffset" (if (< (+ offset n) total) (+ offset n) :null)))))))
 
 (defconst romacs-agent-tools--list-page 50
   "The rows romacs_task_list answers by default: a page, not every task.")
@@ -596,14 +605,10 @@ result (resultChars says its length)."
          (id (if (stringp named) (romacs-agent-tools--resolve named)
                (or (romacs-agent-tools--caller) (user-error "Name a taskId: this caller is no session"))))
          (session (or (romacs-agent-get id) (user-error "No task %s" id)))
-         (page (romacs-agent-task-read session arguments))
          (task (progn (romacs-agent-tools--count-turns id)
-                      (romacs-agent-tools--task (romacs-agent-summary id))))
-         (result (gethash "result" task)))
-    (puthash "resultChars" (if (stringp result) (length result) 0) task)
-    (remhash "result" task)
-    (puthash "task" task page)
-    page))
+                      (romacs-agent-tools--task (romacs-agent-summary id)))))
+    (romacs-agent-tools--omit-result task)
+    (romacs-agent-task-read session arguments task)))
 
 (provide 'romacs-agent-delegate)
 ;;; romacs-agent-delegate.el ends here

@@ -25,6 +25,7 @@
 (require 'seq)
 (require 'subr-x)
 (require 'romacs-mcp)
+(require 'romacs-agent-page)
 (require 'romacs-agent-state)
 (require 'romacs-agent-summary)
 (require 'romacs-agent-handoff)
@@ -466,17 +467,31 @@ before before (default all), newest first."
 maxCharsPerItem."
   "What a page with an item cut says.")
 
-(defun romacs-agent-task-read-page (items cut arguments)
+(defun romacs-agent-task-read-page (items cut arguments &optional task)
   "A page of ITEMS (`romacs-agent-task-read-items'), the history's latest
 read (earlier left out when CUT), as ARGUMENTS ask (romacs_task_read's):
 the items, chronological, how many there are, and where to read on."
-  (let* ((vec (vconcat items)) (count (length vec))
+  (let* ((vec (vconcat items))
          (max (romacs-agent-task-read--int arguments "maxCharsPerItem" 4000 100 20000))
          (item-id (gethash "itemId" arguments))
          (found (and item-id (or (cl-position item-id vec :key (lambda (item) (plist-get item :id)) :test #'equal)
                                  (user-error "No item %s in the task's history read: read the page again" item-id))))
          (window (if found (cons found (1+ found)) (romacs-agent-task-read--window vec arguments)))
          (offset (and found (romacs-agent-task-read--int arguments "textOffset" 0 0 most-positive-fixnum)))
+         (forward (or (integerp (gethash "after" arguments)) (stringp (gethash "afterItemId" arguments))))
+         (size (- (cdr window) (car window))))
+    (romacs-agent-page-fit
+     (* size max)
+     (lambda (budget)
+       (let* ((n (if (zerop size) 0 (max 1 (/ budget max))))
+              (start (if forward (car window) (- (cdr window) n)))
+              (range (cons start (+ start n)))
+              (page (romacs-agent-task-read--slice vec range (min budget max) offset cut)))
+         (when task (puthash "task" task page))
+         page)))))
+
+(defun romacs-agent-task-read--slice (vec window max offset cut)
+  (let* ((count (length vec))
          (page (cl-loop for position from (car window) below (cdr window)
                         collect (romacs-agent-task-read--object (aref vec position) position max offset))))
     (romacs-mcp--object
@@ -490,7 +505,7 @@ the items, chronological, how many there are, and where to read on."
                 romacs-agent-task-read--cut-note
               :null))))
 
-(defun romacs-agent-task-read (session arguments)
+(defun romacs-agent-task-read (session arguments &optional task)
   "A page of SESSION's latest history as ARGUMENTS ask (romacs_task_read's
 view, limit, before, after, maxCharsPerItem, itemId and textOffset):
 read (`romacs-agent-task-read-events'), made items in its view
@@ -499,7 +514,7 @@ read (`romacs-agent-task-read-events'), made items in its view
     (unless (member view '("messages" "activity"))
       (user-error "view must be messages or activity, not %S" view))
     (pcase-let ((`(,events . ,cut) (romacs-agent-task-read-events session)))
-      (romacs-agent-task-read-page (romacs-agent-task-read-items events view) cut arguments))))
+      (romacs-agent-task-read-page (romacs-agent-task-read-items events view) cut arguments task))))
 
 (provide 'romacs-agent-task-read)
 ;;; romacs-agent-task-read.el ends here

@@ -511,14 +511,16 @@ result. Talk to a running task with romacs_task_send; romacs_task_list finds you
 (romacs-mcp-register-tool
  "romacs_task_status"
  "A delegated task's status (running; waiting, waitingOn naming its user, watched units and files or queuedMessages; limited at its usage \
-limit, limit.resets when; completed once nothing remains; failed; cancelled), provider, model, turns, cost and its last result, whole: the \
+limit, limit.resets when; completed once nothing remains; failed; cancelled), provider, model, turns, cost and its last result \
+(result:false for length only, resultOffset=nextResultOffset to continue a large result): the \
 tools that act on a task answer only its length (resultChars). What it does now: stateKey (as its chat shows it: working, waiting, \
 watching, limited, approval, question, completed, failed, idle...), activity, activeTool (its running turn's tool), turnStartedAt, \
 lastActivityAt, watchUnit, contextUsed of contextWindow, and workers: its delegated threads (taskId) and its harness's own subagents and \
 commands, each with kind, title, state and stateKey. sentMessages: your messages to it, waiting ones first, each {messageId, messageNumber, \
 state (queued, delivered, superseded by a replace, dropped, replied), turn (its turn that took it), replyId}. Sent numbered messages by its \
 parent: lastMessageRead, the last its last result's turn had (null: none known), and unreadMessages, those that result predates. queued: what waits for it, oldest first, each {firstLine, from, messageNumber, sentAt}; at its turn's end they go together as one turn. romacs_task_read reads its history."
- (romacs-mcp--schema '(("instance" . "string") ("taskId" . "string")) '("taskId"))
+ (romacs-mcp--schema '(("instance" . "string") ("taskId" . "string") ("result" . "boolean")
+                       ("resultOffset" . "integer")) '("taskId"))
  #'romacs-agent-tools--status-of
  (romacs-mcp--object "readOnlyHint" t))
 

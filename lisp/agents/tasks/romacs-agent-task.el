@@ -65,6 +65,31 @@ Its turns are null while not counted (`romacs-agent-tools--count-turns')."
       (maphash (lambda (key value) (puthash key value task)) more))
     task))
 
+(defun romacs-agent-tools--omit-result (task)
+  "Keep only the length of TASK's result, including when repeated in limit."
+  (let ((result (gethash "result" task)))
+    (puthash "resultChars" (if (stringp result) (length result) 0) task))
+  (remhash "result" task)
+  (when (hash-table-p (gethash "limit" task)) (remhash "text" (gethash "limit" task)))
+  task)
+
+(defun romacs-agent-tools--status-page (task arguments)
+  (let ((result (gethash "result" task)))
+    (cond ((eq :false (gethash "result" arguments)) (romacs-agent-tools--omit-result task))
+          ((not (stringp result)) task)
+          (t
+           (let* ((end (length result))
+                  (start (romacs-agent-task-read--int arguments "resultOffset" 0 0 end)))
+             (romacs-agent-page-fit
+              (min romacs-mcp--output-limit (- end start))
+              (lambda (n)
+                (when (or (> start 0) (< n end))
+                  (romacs-agent-tools--omit-result task)
+                  (puthash "resultChars" end task)
+                  (puthash "result" (substring result start (+ start n)) task)
+                  (puthash "nextResultOffset" (if (< (+ start n) end) (+ start n) :null) task))
+                task)))))))
+
 (defun romacs-agent-tools--status-of (arguments)
   "romacs_task_status's answer to ARGUMENTS: the whole record of task
 taskId (`romacs-agent-tools--task'), with sentMessages, what became of
@@ -83,7 +108,7 @@ the caller's messages to it (`romacs-agent-sent-messages')."
                                   (when (eq (gethash "turns" task) :null)
                                     (seq-doseq (row sent) (puthash "turn" :null row)))
                                   (puthash "sentMessages" sent task)
-                                  task)))))
+                                  (romacs-agent-tools--status-page task arguments))))))
 
 (defconst romacs-agent-tools--ack-keys
   '("taskId" "status" "state" "title" "provider" "harness" "model" "worktree" "branch" "limit" "waitingOn"

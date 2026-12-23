@@ -613,5 +613,18 @@
       (dolist (tool '("term_list" "term_open" "term_read" "term_send" "term_run" "term_wait"))
         (should (member tool names))))))
 
+
+(ert-deftest romacs-agent-term-large-completion ()
+  (with-temp-buffer
+    (insert (make-string 140000 ?界) (make-string 60000 ?\") "end")
+    (cl-letf (((symbol-function 'romacs-term-last-output-bounds) (lambda () (cons 1 (point-max))))
+              ((symbol-function 'romacs-term-running-p) #'ignore)
+              ((symbol-function 'romacs-term-attention-entry) #'ignore))
+      (let* ((watch (list :buffer (current-buffer) :name (buffer-name) :until-command-done t
+                          :command-done t :exit-code 7 :lines 20))
+             (reply (romacs-agent-term-wait--check-live watch 0)))
+        (should (cdr (romacs-mcp--wire (romacs-agent-rpc-result 1 (romacs-mcp--result reply nil t)) t)))
+        (should (= 7 (gethash "exit_code" reply)))
+        (should (string-suffix-p "end" (gethash "last_output" reply)))
+        (should (string-match-p "romacs_buffer_read" (gethash "note" reply)))))))
 (provide 'romacs-agent-term-tests)
-;;; romacs-agent-term-tests.el ends here

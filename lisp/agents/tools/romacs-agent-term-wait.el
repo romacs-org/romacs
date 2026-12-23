@@ -18,6 +18,7 @@
 (require 'cl-lib)
 (require 'subr-x)
 (require 'romacs-mcp)
+(require 'romacs-agent-page)
 (require 'romacs-term)
 (require 'romacs-term-events)
 (require 'romacs-term-attention)
@@ -187,7 +188,15 @@ Applies native SGR-8 HIDDEN-RANGES and `romacs-term-hidden'/`invisible' spans."
                 (romacs-agent-term-wait--redact-concealed (point-min) (point-max) hidden)
                 (or (plist-get state :rows) 24)))))))
 
-(defun romacs-agent-term-read-snapshot (buffer source lines)
+(defun romacs-agent-term-wait--tail (text)
+  "Fit TEXT for a terminal reply, leaving room for terminal metadata."
+  (let ((end (length text)))
+    (romacs-agent-page-fit
+     (min end romacs-mcp--output-limit)
+     (lambda (n)
+       (romacs-mcp--object "text" (substring text (- end n)))) 4096)))
+
+(defun romacs-agent-term-read-snapshot (buffer source lines &optional matching)
   "Read terminal BUFFER text according to SOURCE and line limit LINES.
 Returns a plist `(:text STR :lines N :note STR-OR-NIL)'."
   (with-current-buffer buffer
@@ -210,6 +219,10 @@ Returns a plist `(:text STR :lines N :note STR-OR-NIL)'."
                             (buffer-substring-no-properties (car bounds) (cdr bounds))
                           (setq note "No OSC 133 command output marks recorded yet")
                           ""))))))
+        (unless matching
+          (let ((tail (gethash "text" (romacs-agent-term-wait--tail text))))
+            (when (< (length tail) (length text))
+              (setq text tail note "Output truncated to tail. Use romacs_buffer_read on the terminal buffer for earlier text."))))
         (list :text text :lines (romacs-agent-term-wait--line-count text) :note note)))))
 
 ;;;; Watch parsing, matching and answer shaping
@@ -272,7 +285,15 @@ Returns a plist `(:text STR :lines N :note STR-OR-NIL)'."
         (puthash "status" (romacs-agent-term-wait--status-object romacs-term-program-status) obj)))
     (cl-loop for (k v) on extra by #'cddr
              when k do (puthash k v obj))
-    obj))
+    (if-let* ((text (gethash "text" obj)))
+        (romacs-agent-page-fit
+         (min (length text) romacs-mcp--output-limit)
+         (lambda (n)
+           (when (< n (length text))
+             (puthash "text" (substring text (- (length text) n)) obj)
+             (puthash "note" "Output truncated to tail. Use romacs_buffer_read for earlier text." obj))
+           obj))
+      obj)))
 
 (defun romacs-agent-term-wait--check-live (watch now)
   "Evaluate WATCH against its live buffer at timestamp NOW.
@@ -299,7 +320,7 @@ Returns a JSON object when finished, or nil to keep waiting."
   "Check text match conditions and deadline for WATCH at NOW."
   (let* ((buf (plist-get watch :buffer))
          (snap (and (or (plist-get watch :match) (plist-get watch :regex) (>= now (plist-get watch :deadline)))
-                    (romacs-agent-term-read-snapshot buf (plist-get watch :source) (plist-get watch :lines))))
+                    (romacs-agent-term-read-snapshot buf (plist-get watch :source) (plist-get watch :lines) t)))
          (text (and snap (plist-get snap :text)))
          (hit (and text (romacs-agent-term-wait--text-matches-p watch text))))
     (cond (hit (romacs-agent-term-wait--build-answer watch t hit (list "text" text)))
