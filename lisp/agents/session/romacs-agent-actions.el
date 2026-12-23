@@ -34,13 +34,15 @@ Switching to \"plan\" delegates to `romacs-agent-set-plan' so the prior
 mode is kept; any other mode leaves plan mode and asks the driver's
 `:set-mode' to apply it live, relaunch the harness when required, or take
 effect on the next turn."
-  (romacs-agent--check-mode-switch session)
-  (let* ((modes (romacs-agent-modes session))
+  (let* ((connection (romacs-agent-connection session))
+         (modes (romacs-agent-modes session))
          (entry (and modes (assoc mode modes))))
+    (romacs-agent--check-mode-switch session)
     (when (and modes (not entry))
       (user-error "Mode %s is not offered by %s" mode (romacs-agent-harness session)))
     (if (equal mode "plan")
-        (romacs-agent-set-plan session t)
+        (when (eq connection (romacs-agent-connection session))
+          (romacs-agent-set-plan session t))
       (let* ((options (romacs-agent-options session))
              (was-plan (plist-get options :plan))
              (now (romacs-agent-permission-mode session)))
@@ -48,17 +50,21 @@ effect on the next turn."
           (romacs-agent--check-note session)
           (let* ((setter (romacs-agent--harness-get session :set-mode))
                  (plan-fn (and was-plan (not setter) (romacs-agent--harness-get session :plan)))
-                 (live (process-live-p (romacs-agent-connection session)))
                  (action (cond (setter (funcall setter session mode))
                                (plan-fn (funcall plan-fn session nil mode))))
-                 (relaunch (and live (eq action 'restart))))
+                 (relaunch (and (eq action 'restart) (process-live-p connection))))
             (when relaunch (romacs-agent--check-mode-relaunch session mode))
             (romacs-agent--set-options
              session (append (list :mode mode) (romacs-agent--without options '(:plan :plan-from :mode))))
-            (when (and live (hash-table-p action)) (romacs-agent--line session action))
-            (let ((label (or (and entry (plist-get (cdr entry) :label)) mode)))
-              (romacs-agent--note session (romacs-mcp--object "type" "mode" "mode" mode "label" label)))
-            (when relaunch (romacs-agent--relaunch session))))))))
+            ;; The manifest, the line and the note can each wait across a reattachment.
+            (when (and (hash-table-p action) (eq connection (romacs-agent-connection session))
+                       (process-live-p connection))
+              (romacs-agent--line session action))
+            (when (eq connection (romacs-agent-connection session))
+              (let ((label (or (and entry (plist-get (cdr entry) :label)) mode)))
+                (romacs-agent--note session (romacs-mcp--object "type" "mode" "mode" mode "label" label))))
+            (when (and relaunch (eq connection (romacs-agent-connection session)))
+              (romacs-agent--relaunch session))))))))
 
 (defun romacs-agent-set-plan (session on)
   "Put SESSION in its harness's own plan mode when ON, else back in the

@@ -309,6 +309,53 @@
     (should (equal (romacs-agent-plan-tests--claude-wire 'none)
                    (append accepted '("bypassPermissions" (note "plan")))))))
 
+(defun romacs-agent-plan-tests--switch (driver mode state)
+  "Switch DRIVER to MODE live, stopped or with a replacement at STATE."
+  (let* ((dir (make-temp-file "agent-mode-" t))
+         (make (symbol-function 'make-temp-file))
+         (old (unless (eq state 'stopped) (make-pipe-process :name "old" :noquery t)))
+         (new (make-pipe-process :name "new" :noquery t))
+         (session (romacs-agent--make :id "p" :dir dir :harness driver :provider (symbol-name driver)
+                                      :cwd dir :title "Mode" :connection old :caught-up t
+                                      :state (if old 'idle 'ended)))
+         events)
+    (unwind-protect
+        (progn
+          (romacs-agent--manifest session nil)
+          (cl-letf (((symbol-function 'make-temp-file)
+                     (lambda (prefix &rest args)
+                       (prog1 (apply make prefix args)
+                         (when (and (eq state 'manifest) (string-suffix-p "/manifest.json." prefix))
+                           (setf (romacs-agent-connection session) new)))))
+                    ((symbol-function 'process-send-string)
+                     (lambda (process text)
+                       (push (list (if (eq process old) 'old 'new) (romacs-agent-plan-tests--frame text)) events)
+                       (when (eq state 'send) (setf (romacs-agent-connection session) new))))
+                    ((symbol-function 'romacs-agent--note)
+                     (lambda (_ note)
+                       (push (list 'note (gethash "mode" note)) events)
+                       (when (eq state 'note) (setf (romacs-agent-connection session) new))))
+                    ((symbol-function 'romacs-agent--relaunch) (lambda (_) (push 'relaunch events))))
+            (romacs-agent-set-mode session mode))
+          (should (eq (romacs-agent-connection session) (if (memq state '(live stopped)) old new)))
+          (should (equal (plist-get (romacs-agent-options session) :mode) mode))
+          (nreverse events))
+      (when old (delete-process old))
+      (delete-process new)
+      (delete-directory dir t))))
+
+(ert-deftest romacs-agent-mode-never-sends-bypass-to-a-replacement ()
+  (let ((mode "bypassPermissions"))
+    (should (equal (romacs-agent-plan-tests--switch 'claude mode 'live) `((old ,mode) (note ,mode))))
+    (should (equal (romacs-agent-plan-tests--switch 'claude mode 'stopped) `((note ,mode))))
+    (should-not (romacs-agent-plan-tests--switch 'claude mode 'manifest))
+    (should (equal (romacs-agent-plan-tests--switch 'claude mode 'send) `((old ,mode))))))
+
+(ert-deftest romacs-agent-mode-never-relaunches-a-replacement ()
+  (should (equal (romacs-agent-plan-tests--switch 'agy "bypass" 'live) '((note "bypass") relaunch)))
+  (should-not (romacs-agent-plan-tests--switch 'agy "bypass" 'manifest))
+  (should (equal (romacs-agent-plan-tests--switch 'agy "bypass" 'note) '((note "bypass")))))
+
 (ert-deftest romacs-agent-plan-codex-proceeds-out-of-plan-mode ()
   ;; Codex's plan is no request: its event says it is proceeded with by
   ;; leaving plan mode, and the next turn says the default mode.
