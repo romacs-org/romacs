@@ -470,13 +470,13 @@ VC says that it failed and takes the file for unregistered."
 
 (ert-deftest romacs-remote-test-a-save-outlives-a-failing-vc-probe ()
   "A host lost right after the write does not cost the save its hooks."
-  (let* ((tmp (make-temp-file "romacs-remote-save-" t))
-         (buffer (find-file-noselect (concat "/mock:local:" tmp "/f")))
+  (let* ((tmp (make-temp-file "romacs-remote-save-"))
+         (buffer (find-file-noselect (concat "/mock:local:" tmp)))
          (ran nil))
     (unwind-protect
         (with-current-buffer buffer
           (add-hook 'after-save-hook (lambda () (setq ran t)) nil t)
-          (insert "text")
+          (let ((inhibit-read-only t)) (insert "text"))
           (cl-letf (((symbol-function 'romacs--remote-open-probe)
                      (lambda (&rest _) (signal 'file-error '("Probing" "Connection lost")))))
             (save-buffer))
@@ -484,7 +484,7 @@ VC says that it failed and takes the file for unregistered."
           (should-not (buffer-modified-p)))
       (with-current-buffer buffer (set-buffer-modified-p nil))
       (kill-buffer buffer)
-      (delete-directory tmp t))))
+      (delete-file tmp))))
 
 (ert-deftest romacs-remote-test-a-process-that-never-started-leaves-nothing ()
   "Neither a missing program nor a quit leaves a process or its stderr pipe."
