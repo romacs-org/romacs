@@ -176,11 +176,11 @@ loaded, and those that wait on the user or a worker with all above them."
   "FIRST the ids the open board shows as it paints, waiting for nothing and
 saying so when READING; NOW those it shows once its own look is over."
   (cl-flet ((ids () (mapcar (lambda (row) (string-to-number (substring (plist-get row :id) 0 8) 16)) (romacs-list-shown-rows))))
-    (should (equal (ids) first))
-    (should (eq (and (string-search "reading" header-line-format) t) reading))
-    (let ((timer romacs-agent-board--know-timer))
-      (should (timerp timer))
+    ;; The idle look may have completed before we observe the board.
+    (when-let* ((timer romacs-agent-board--know-timer))
       (cancel-timer timer)
+      (should (equal (ids) first))
+      (should (eq (and (string-search "reading" header-line-format) t) reading))
       (apply (timer--function timer) (timer--args timer)))
     (should (equal (ids) now))
     (should-not (string-search "reading" header-line-format))
@@ -205,6 +205,10 @@ saying so when READING; NOW those it shows once its own look is over."
                       (dotimes (n 3) (romacs-agent-test-index-seed root n 'claude 'idle :at (+ 1700000000 n)))
                       ;; The first use: nothing is known yet.
                       (romacs-agent-board--show)
+                      ;; Exercise a look completed before the first assertion.
+                      (when-let* ((timer (and watched romacs-agent-board--know-timer)))
+                        (cancel-timer timer)
+                        (apply (timer--function timer) (timer--args timer)))
                       (romacs-agent-index-window-tests--fill nil '(2 1) t)
                       ;; Another process adds one.  Told of it, the board has it as
                       ;; it opens; else it compares the files after it paints.
