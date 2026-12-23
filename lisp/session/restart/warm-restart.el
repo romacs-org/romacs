@@ -36,6 +36,8 @@
 ;; - `warm-restart-left-out' (buffer-local) keeps a buffer out of every
 ;;   image, unsaved edits and all; the restored session names it.  So
 ;;   are decrypted and memory-only files (warm-restart-kept-out.el).
+;; - `warm-restart-text-elsewhere' (buffer-local) is the hash of a text
+;;   not lost with its file (a sent message's draft never saved).
 ;; - desktop.el's `desktop-save-buffer' and `desktop-buffer-mode-handlers'
 ;;   carry a buffer as its package's own data instead of its text;
 ;;   `warm-restart-unsaved-data-function' (buffer-local) says what of it a

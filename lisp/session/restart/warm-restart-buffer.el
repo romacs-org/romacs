@@ -150,6 +150,7 @@ An older image has it among the locals, but for a file's."
       (unless (buffer-live-p buffer) (error "Buffer killed while restoring its modes")))))
 
 (declare-function romacs-checkpoint--local-p "romacs-checkpoint-write" (file))
+(declare-function romacs-checkpoint--unsaved-record-p "romacs-checkpoint" (record))
 (declare-function romacs-checkpoint--disk-state "romacs-checkpoint" (file))
 (declare-function romacs-checkpoint--unchanged-p "romacs-checkpoint" (disk-state record))
 
@@ -343,12 +344,13 @@ older image's view nobody can tell (`warm-restart--unproven-p')."
   "FORM's records, ready to restore.  An unedited file's record carries its
 text only when the file was gone, which made it the one copy left: its
 buffer comes back modified, whatever took the file's place since, so a
-checkpoint holds it and saving asks.  In an image written before shells
-were carried as transcripts (no `:transcripts') a record may name a
-shell's mode: it carries `:legacy-names', a table of all the image's, for
+checkpoint holds it and saving asks.  One whose text is kept elsewhere
+comes back as it was (`romacs-checkpoint--unsaved-record-p').  In an image
+written before shells were carried as transcripts (no `:transcripts') a
+record may name a shell's mode: it carries `:legacy-names', a table of all the image's, for
 `warm-restart--legacy-destination' to name its buffer from at its turn."
   (let ((records (mapcar (lambda (record)
-                           (if (and (eq (plist-get record :strategy) 'file) (plist-get record :blob))
+                           (if (and (eq (plist-get record :strategy) 'file) (romacs-checkpoint--unsaved-record-p record))
                                (plist-put (copy-sequence record) :modified t)
                              record))
                          (plist-get form :buffers))))
