@@ -59,6 +59,21 @@
        (secrets-view-tests--key leave)
        (should-not (secrets-view-tests--holds-p))))))
 
+(ert-deftest secrets-view-hides-a-password-its-buffer-is-buried-with ()
+  (secrets-view-tests--with-view
+   (secrets-view-tests--key "TAB")
+   (secrets-view-tests--key "n")
+   (dolist (leave (list (lambda () (call-interactively (key-binding (kbd "q"))))
+                        (lambda () (delete-other-windows) (switch-to-buffer "*scratch*"))))
+     (pop-to-buffer "*Secrets*")
+     (secrets-view-tests--key "v")
+     (should (secrets-view-tests--holds-p))
+     (funcall leave)
+     ;; The next command ends in another buffer.
+     (with-temp-buffer (run-hooks 'post-command-hook))
+     (should-not (secrets-view-tests--holds-p))
+     (should-not (memq #'secrets--hide-left (default-value 'post-command-hook))))))
+
 (ert-deftest secrets-view-return-on-the-password-shows-it ()
   (secrets-view-tests--with-view
    (secrets-view-tests--key "TAB")

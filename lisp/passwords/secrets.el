@@ -806,12 +806,12 @@ to its attributes.  A password shows only when asked for."
       (secrets-mode)
       (secrets-show-collections))))
 
-(defvar-local secrets--shown nil
+(defvar secrets--shown nil
   "The section of the item whose password shows, or nil.")
 
 (defun secrets-show-collections (&optional _ignore _noconfirm)
   "Show all available collections."
-  (setq secrets--shown nil)
+  (secrets--hide)
   (romacs-tree-draw
    (lambda ()
      (dolist (coll (secrets-list-collections))
@@ -842,32 +842,41 @@ to its attributes.  A password shows only when asked for."
 
 (defun secrets--write-password (section text)
   "Make TEXT what shows as the password of the item SECTION is."
-  (when (romacs-sections-live-p section)
-    (save-excursion
-      (let* ((inhibit-read-only t)
-             (start (text-property-any (romacs-section-body section) (romacs-section-end section)
-                                       'secrets-password t))
-             (end (next-single-property-change start 'secrets-password))
-             (invisible (get-text-property start 'invisible)))
-        (goto-char end)
-        (insert (propertize text 'secrets-password t 'romacs-section section 'invisible invisible))
-        (delete-region start end)))))
+  (save-excursion
+    (let* ((inhibit-read-only t)
+           (start (text-property-any (romacs-section-body section) (romacs-section-end section)
+                                     'secrets-password t))
+           (end (next-single-property-change start 'secrets-password))
+           (invisible (get-text-property start 'invisible)))
+      (goto-char end)
+      (insert (propertize text 'secrets-password t 'romacs-section section 'invisible invisible))
+      (delete-region start end))))
 
 (defun secrets--hide ()
-  "Take the password that shows out of the buffer."
-  (remove-hook 'post-command-hook #'secrets--hide-left t)
-  (when secrets--shown
-    (secrets--write-password secrets--shown secrets--hidden)
-    (setq secrets--shown nil)))
+  "Take the password that shows out of its buffer."
+  (remove-hook 'post-command-hook #'secrets--hide-left)
+  (when-let* ((section secrets--shown))
+    (setq secrets--shown nil)
+    (when (romacs-sections-live-p section)
+      (with-current-buffer (marker-buffer (romacs-section-start section))
+        (secrets--write-password section secrets--hidden)))))
+
+(defun secrets--shown-p ()
+  "Whether the password that shows is still looked at: its buffer shows,
+point there is in its item, and the item is open."
+  (when-let* ((buffer (and secrets--shown (marker-buffer (romacs-section-start secrets--shown))))
+              (_ (get-buffer-window buffer t)))
+    (with-current-buffer buffer
+      (and (eq (romacs-sections-at) secrets--shown) (not (romacs-section-hidden secrets--shown))))))
 
 (defun secrets--hide-left ()
-  "Hide the password that shows once point left its item, or it is folded."
-  (unless (and (eq (romacs-sections-at) secrets--shown) (not (romacs-section-hidden secrets--shown)))
-    (secrets--hide)))
+  "Hide the password that shows once it is no more looked at."
+  (unless (secrets--shown-p) (secrets--hide)))
 
 (defun secrets-toggle-password ()
   "Show the password of the item at point, or hide it again.
-It goes back into hiding when point leaves the item or the item is folded."
+It goes back into hiding when point leaves the item, the item is folded
+or no window shows the buffer."
   (interactive nil secrets-mode)
   (let* ((section (romacs-sections-at)) (data (and section (romacs-section-data section)))
          (showing (eq section secrets--shown)))
@@ -879,7 +888,7 @@ It goes back into hiding when point leaves the item or the item is folded."
         (secrets--write-password section (if secret (propertize secret 'romacs-secret t)
                                            (propertize "none" 'face 'shadow))))
       (setq secrets--shown section)
-      (add-hook 'post-command-hook #'secrets--hide-left nil t))))
+      (add-hook 'post-command-hook #'secrets--hide-left))))
 
 (defun secrets--open (section)
   "On a password show or hide it, elsewhere fold or unfold SECTION."

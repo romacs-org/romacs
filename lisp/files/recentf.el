@@ -1163,12 +1163,15 @@ as they are; `recentf-menu-filter' arranges the others."
 
 (defun recentf--rows (elements folded &optional parents)
   "ELEMENTS as list rows, a sub-menu's files under it unless FOLDED has it.
-A sub-menu's :id is its title before PARENTS, those of the ones it is in."
+A sub-menu's :id is its title before PARENTS, those of the ones it is in.
+A file's :marked and :digit are what its line shows, so that a row equal to
+the one drawn needs no drawing."
   (mapcan (lambda (element)
             (let ((item (recentf-menu-element-item element))
                   (value (recentf-menu-element-value element)))
               (if (not (recentf-sub-menu-element-p element))
-                  (list (list :id value :kind 'file :name item :depth (length parents)))
+                  (list (list :id value :kind 'file :name item :depth (length parents)
+                              :marked (and (member value recentf--marked) t) :digit (recentf--digit value)))
                 (let* ((id (cons item parents)) (open (not (member id folded))))
                   (cons (list :id id :kind 'group :open open :depth (length parents))
                         (and open (recentf--rows value folded id)))))))
@@ -1180,13 +1183,13 @@ A sub-menu's :id is its title before PARENTS, those of the ones it is in."
               (key (romacs-key-hint-key (recentf-digit-shortcut-command-name (% (1+ place) 10)))))
     (propertize (romacs-key-hint-description key) 'face 'help-key-binding)))
 
-(defun recentf--file-head (file)
-  "What goes before FILE's name: its mark, its digit and its icon."
-  (concat (if (member file recentf--marked)
+(defun recentf--file-head (row)
+  "What goes before the name of ROW's file: its mark, its digit and its icon."
+  (concat (if (plist-get row :marked)
               (propertize recentf-mark-glyph 'face 'romacs-ui-row-marked-indicator)
             " ")
-          " " (or (recentf--digit file) " ") " "
-          (if-let* ((icon (romacs-icons-for-file file))) (concat icon " ") "")))
+          " " (or (plist-get row :digit) " ") " "
+          (if-let* ((icon (romacs-icons-for-file (plist-get row :id)))) (concat icon " ") "")))
 
 (defun recentf--line (row width)
   "ROW of the list of recent files as a line WIDTH columns wide."
@@ -1200,7 +1203,7 @@ A sub-menu's :id is its title before PARENTS, those of the ones it is in."
            . ,(max 12 (min 40 (/ width 2))))
           (,(lambda (_) (propertize (abbreviate-file-name (or (file-name-directory id) "")) 'face 'recentf-directory))
            . fill))
-        row width (concat indent (recentf--file-head id))))
+        row width (concat indent (recentf--file-head row))))
      'mouse-face 'highlight)))
 
 (defun recentf--header ()
@@ -1222,10 +1225,12 @@ A sub-menu's :id is its title before PARENTS, those of the ones it is in."
 
 (defun recentf--redraw (&optional _reread)
   "Draw the list of recent files anew."
-  (let ((files (or recentf--files recentf-list)))
+  (let ((files (or recentf--files recentf-list)) (rows nil))
     (setq-local recentf--files-with-key (seq-take files 10))
+    (setq rows (recentf--rows (recentf--elements files recentf--filter) recentf--folded))
+    (setq romacs-list-group-kind (and (seq-some (lambda (row) (eq (plist-get row :kind) 'group)) rows) 'group))
     (setq mode-line-process (romacs-list-filter-lighter (and (not (string-empty-p recentf--filter)) recentf--filter)))
-    (romacs-list-render (current-buffer) (recentf--rows (recentf--elements files recentf--filter) recentf--folded))))
+    (romacs-list-render (current-buffer) rows nil t)))
 
 (defun recentf--row (kind)
   "The :id of the row at point when it is of KIND, else nil."
@@ -1313,7 +1318,6 @@ The files themselves stay."
   (require 'romacs-icons)
   (setq-local romacs-list-redraw-function #'recentf--redraw
               romacs-list-line-function #'recentf--line
-              romacs-list-group-kind 'group
               romacs-list-empty-function #'recentf--empty
               header-line-format '((:eval (recentf--header)))))
 

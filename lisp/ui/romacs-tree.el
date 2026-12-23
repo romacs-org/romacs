@@ -40,10 +40,12 @@ the section, runs when the node first opens; without one it is a leaf."
 (defun romacs-tree-fill (section insert)
   "Call INSERT to insert what is under SECTION's node: nothing makes it a leaf."
   (romacs-sections-fill section insert)
-  (when (and (romacs-sections-live-p section)
-             (= (romacs-section-body section) (romacs-section-end section)))
-    (romacs-sections-set-heading section (funcall (romacs-section-heading section) 'leaf))
-    (setf (romacs-section-heading section) nil)))
+  (when (romacs-sections-live-p section)
+    ;; What came may have come in any buffer.
+    (with-current-buffer (marker-buffer (romacs-section-start section))
+      (when (= (romacs-section-body section) (romacs-section-end section))
+        (romacs-sections-set-heading section (funcall (romacs-section-heading section) 'leaf))
+        (setf (romacs-section-heading section) nil)))))
 
 (defun romacs-tree-draw (insert)
   "Draw this buffer's tree anew: INSERT inserts its roots."

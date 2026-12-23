@@ -21,7 +21,7 @@
   (declare (debug t))
   `(let ((requests nil))
      (cl-letf (((symbol-function 'eglot--current-server-or-lose) (lambda () 'server))
-               ((symbol-function 'eglot--async-request)
+               ((symbol-function 'jsonrpc-async-request)
                 (lambda (_ method params &rest callbacks)
                   (push `(,method ,(plist-get (plist-get params :item) :name) . ,callbacks) requests))))
        (save-window-excursion
@@ -34,8 +34,8 @@
            ,@body)))))
 
 (defun eglot-hierarchy-tests--answer (request key &rest arguments)
-  "Call REQUEST's KEY callback with ARGUMENTS."
-  (apply (plist-get (cddr request) key) arguments))
+  "Call REQUEST's KEY callback with ARGUMENTS, in some other buffer."
+  (with-temp-buffer (apply (plist-get (cddr request) key) arguments)))
 
 (ert-deftest eglot-hierarchy-inserts-children-once-every-answer-came ()
   (eglot-hierarchy-tests--with-view

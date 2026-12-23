@@ -5882,7 +5882,7 @@ element of `eglot--hierarchy-specs', :parent-uri and :sites, its call sites."
             (cl-flet ((fail (why)
                         (setq failed (format "%s: %s" method why))
                         (came)))
-              (eglot--async-request
+              (jsonrpc-async-request
                (eglot--current-server-or-lose) method `(:item ,node)
                :success-fn (lambda (answer) (aset answers i answer) (came))
                :error-fn (lambda (err) (fail (plist-get err :message)))
