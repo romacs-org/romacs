@@ -49,5 +49,37 @@ that in its composer; both savers must agree, the composer floating or not."
                  "my draft\n\nbetter old prompt"))
   (should (equal (romacs-agent-log-recall-tests--saved "" (lambda () (insert "better "))) "better old prompt")))
 
+;; Two earlier pages, the first drawn as M-p shows the chat's oldest prompt.
+(ert-deftest romacs-agent-log-recall-reaches-the-prompts-of-earlier-pages ()
+  (with-temp-buffer
+    (romacs-agent-log-mode)
+    (let ((session (romacs-agent--make :id "s-pages" :harness 'claude :state 'idle)))
+      (setq romacs-agent-log--session session romacs-agent-log--floating nil
+            romacs-agent-log--end (copy-marker (point-min) t)
+            romacs-agent-log--input (point-min-marker))
+      (romacs-agent-log--separator t)
+      (cl-flet ((said (&rest prompts)
+                  (dolist (text prompts) (romacs-agent-log-draw session (list :type 'input :text text))))
+                (recalled ()
+                  (romacs-agent-log-history-previous)
+                  (buffer-substring-no-properties romacs-agent-log--input (point-max))))
+        (said "newest")
+        (should (equal (recalled) "newest"))
+        (let ((cell (car romacs-agent-log--recalled)))
+          (romacs-agent-log--draw-above session 'transcript (lambda () (said "third" "fourth")))
+          (romacs-agent-log--draw-above session nil (lambda () (said "first" "second")))
+          (should (eq cell romacs-agent-log--prompts)))
+        (should (equal (list (recalled) (recalled) (recalled) (recalled)) '("fourth" "third" "second" "first")))
+        (should-error (romacs-agent-log-history-previous) :type 'user-error)))))
+
+(ert-deftest romacs-agent-log-recall-reaches-an-earlier-page-past-no-prompt ()
+  (with-temp-buffer
+    (romacs-agent-log-mode)
+    (setq romacs-agent-log--end (copy-marker (point-min) t) romacs-agent-log--input (point-min-marker))
+    (let ((session (romacs-agent--make :id "s-page" :harness 'claude :state 'idle)))
+      (romacs-agent-log--draw-above
+       session nil (lambda () (romacs-agent-log-draw session '(:type input :text "old")))))
+    (should (equal romacs-agent-log--prompts '("old")))))
+
 (provide 'romacs-agent-log-recall-tests)
 ;;; romacs-agent-log-recall-tests.el ends here
