@@ -524,11 +524,12 @@ enum Holds {
     /// As long as this process runs.
     Always,
     /// While the file is in this state: it may be edited between two loads.
-    While(Seen),
+    While(Arc<Seen>),
 }
 
 /// A file whose content was found as a record has it, and its state then.
-type Seen = Arc<(PathBuf, Stamp)>;
+struct Seen { path: PathBuf, stamp: Stamp }
+
 /// What tells a file's state from another: device, inode, size, and the
 /// times its content and its inode changed. (A write through a mapping
 /// already open may change none of them, here as in `store::source_digest`.)
@@ -552,7 +553,7 @@ fn holds_for(record: &Json) -> Option<Holds> {
             let path = Path::new(record["path"].as_str()?);
             let stamp = stamp(path)?;
             let sized = record["result"]["len"].as_i64().is_none_or(|len| len == stamp[2]);
-            sized.then(|| Holds::While(Arc::new((path.to_owned(), stamp))))
+            sized.then(|| Holds::While(Arc::new(Seen { path: path.to_owned(), stamp })))
         }
         "canon" if record["path"] != record["result"] => None,
         _ => Some(Holds::Always),
@@ -578,7 +579,7 @@ impl Configured {
         // Records name files of the installation's tree relative to it
         // (`store::rooted`): checked against this process's tree.
         let root = self.config.root.as_deref();
-        let unknown: Vec<(&str, u128, Option<Seen>)> = {
+        let unknown: Vec<(&str, u128, Option<Arc<Seen>>)> = {
             let mut held = HOLDING.lock().unwrap();
             let held = held.get_or_insert_default();
             artifact.inputs.iter()
@@ -592,7 +593,7 @@ impl Configured {
                 .collect()
         };
         unknown.into_iter().all(|(text, memo, seen)| {
-            if seen.is_some_and(|seen| stamp(&seen.0) == Some(seen.1)) { return true; }
+            if seen.is_some_and(|seen| stamp(&seen.path) == Some(seen.stamp)) { return true; }
             let Ok(record) = serde_json::from_str::<Json>(text) else { return false };
             let record = &store::unrooted(&record, root);
             let kept = holds_for(record);
