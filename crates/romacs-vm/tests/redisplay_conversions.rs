@@ -896,6 +896,27 @@ fn a_colour_in_a_minibuffer_overlay_string_written_in_place_shows() {
         (overlay-put (make-overlay (point-min) (point-max)) 'after-string
                      (propertize "find" 'face (list :foreground colour))))"##, &["(aset colour 1 ?f)", "(aset colour 3 ?f)"]);
 }
+/// Where the acronym ends at its first character past ASCII, its box narrows.
+#[test]
+fn a_glyphless_acronym_written_in_place_shows() {
+    compare_writes(session, r#"(aset glyphless-char-display ?z (setq acronym (copy-sequence "ZEDS")))"#, &["(aset acronym 1 ?\\u00e9)"]);
+}
+/// A window measured with the acronym a character no font has shows as.
+#[test]
+fn a_no_font_acronym_written_in_place_converts_a_window_measured_with_it() {
+    let mut s = session();
+    s.eval("(setq-default mode-line-format \"band\")");
+    tricky(&mut s, true);
+    s.eval(r#"(progn (aset glyphless-char-display ?z "ZED")
+                (set-char-table-extra-slot glyphless-char-display 0 (setq acronym (copy-sequence "NONE"))))"#);
+    for _ in 0..3 { s.paint(); }
+    let rebuilt = s.count("windows-rebuilt");
+    s.paint();
+    assert_eq!(s.count("windows-rebuilt"), rebuilt, "the window is reused");
+    s.eval("(aset acronym 0 ?X)");
+    s.paint();
+    assert!(s.count("windows-rebuilt") > rebuilt, "the window is measured again");
+}
 #[test]
 fn a_display_spec_changed_in_place_shows_where_the_window_is_reused() {
     compare_string_changes(&["(setcar (cddr spec) 12)", "(setcdr (cdr spec) (list 9))"]);
