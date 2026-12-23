@@ -243,6 +243,24 @@
                 (should (equal (cdr (assq 0 romacs-agent-ask--picks)) '("fixed" "another")))))
           (romacs-agent-ask-close-all session))))))
 
+(ert-deftest romacs-agent-ask-deny-unknown-remote-harness ()
+  (let* ((source (romacs-agent-remote--make))
+         (session (romacs-agent-remote--mirror source (romacs-agent-rpc-object "id" "far" "harness" "future")))
+         prompt sent)
+    (with-temp-buffer
+      (romacs-agent-ask-tests--requests session)
+      (setq romacs-agent-log--source source)
+      (puthash "A" '(:type approval :run 7 :request-id "A") (romacs-agent-approvals session))
+      (cl-letf (((symbol-function 'read-string) (lambda (p &rest _) (setq prompt p) "later"))
+                ((symbol-function 'romacs-agent-remote--command)
+                 (lambda (_source method params) (should (equal method "agents/answer")) (push params sent))))
+        (call-interactively #'romacs-agent-log-deny))
+      (should (string-search "record" prompt))
+      (should-not (string-search "telling the agent" prompt))
+      (should (= (length sent) 1))
+      (should (equal (gethash "decision" (car sent)) "deny"))
+      (should (equal (gethash "reason" (car sent)) "later")))))
+
 (ert-deftest romacs-agent-ask-size-wraps-long-text ()
   ;; As wide as its longest line, at most the room it has; as tall as
   ;; its lines wrapped there.

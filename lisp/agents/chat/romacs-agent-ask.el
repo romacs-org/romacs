@@ -388,9 +388,11 @@ them.")
 
 (defun romacs-agent-ask-denial-prompt (session)
   "Ask for a denial reason, saying whether SESSION's harness receives it."
-  (if (romacs-agent--harness-get session :denial-reason)
-      "Deny, telling the agent (RET: nothing): "
-    "Deny, record only (reason won't reach the agent, RET: nothing): "))
+  (let ((driver (or (romacs-agent-driver session)
+                    (cdr (gethash (romacs-agent-harness session) romacs-agent--driver-table)))))
+    (cond ((null driver) "Deny, record reason (delivery unknown, RET: nothing): ")
+          ((plist-get driver :denial-reason) "Deny, telling the agent (RET: nothing): ")
+          (t "Deny, record only (reason won't reach the agent, RET: nothing): "))))
 
 (defun romacs-agent-ask--same-request-p (request current)
   "Whether REQUEST is still CURRENT.  A remote mirror rebuilds approval
