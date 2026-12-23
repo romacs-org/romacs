@@ -63,6 +63,8 @@ impl RenderApp {
         self.retire_window(self.frame_windows.primary_event_frame_id());
     }
 
+    /// FRAME's window ends, however it does: the one place the evaluator's
+    /// facts about it do too, behind those it told before.
     pub(super) fn retire_window(&mut self, frame: u64) {
         self.comms.focus(frame, false);
         self.frame_opacity.focus(frame, false);
@@ -75,7 +77,11 @@ impl RenderApp {
         if let Some(window) = self.frame_windows.get_mut(frame) {
             window.render.compositor.text_animations.install(Vec::new(), self.renderer.as_mut());
         }
-        if self.frame_windows.retire(frame) && frame != 0 {
+        if !self.frame_windows.retire(frame) { return; }
+        // As `send_input` has it: an unnamed primary is the initial frame's.
+        let closed = if frame == 0 { crate::paint_host::INITIAL_FRAME } else { frame };
+        self.comms.tell(crate::thread_comm::Fact::FrameClosed(closed));
+        if frame != 0 {
             self.note_models_window_destroyed(frame);
             if let Some(renderer) = self.renderer.as_mut() {
                 renderer.forget_gpu_budget_frame_window(frame);

@@ -9,6 +9,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use romacs_display_protocol::document::{DocumentChange, DocumentEvent, PageRect};
+use romacs_display_protocol::modifier_policy::EventKind;
 use romacs_documents::{DocId, Engine, Lease, Priority, RenderJob, Target};
 use romacs_renderer_wgpu::document::{DocumentGpuHost, Message, Opened, Opening, PageKey, PageSource, Pending, Picture};
 use romacs_renderer_wgpu::document::store::MAX_PICTURE;
@@ -170,7 +171,7 @@ impl RenderApp {
         let hit = hit.filter(|hit| hit.role == super::pointer_events::SurfaceRole::Document);
         match state {
             winit::event::ElementState::Pressed => {
-                if let Some(hit) = hit.filter(|_| self.modifiers == 0) {
+                if let Some(hit) = hit.filter(|_| self.modifiers_for(EventKind::Mouse) == 0) {
                     self.documents.press(hit.id, (hit.u, hit.v));
                     self.document_press = Some(hit.id);
                 }
