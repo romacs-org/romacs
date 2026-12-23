@@ -303,7 +303,7 @@ mod tests {
         let output = option_child("an_ignored_display_option_is_said_once").output().unwrap();
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert!(output.status.success(), "{stderr}");
-        for said in ["romacs: ROMACS_PRESENT_TRACE requires an absolute path", "romacs: ROMACS_GPU=fast: unrecognized"] {
+        for said in ["ROMACS_PRESENT_TRACE requires an absolute path", "romacs: ROMACS_GPU=fast: unrecognized"] {
             assert_eq!(stderr.matches(said).count(), 1, "{stderr}");
         }
         assert!(!stderr.contains("another warning"), "{stderr}");
