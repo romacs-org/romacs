@@ -131,7 +131,9 @@
 (ert-deftest warm-restart-secrets-a-file-visited-by-a-marked-name-comes-back ()
   ;; Its path pasted from a decrypted buffer is marked, and names a file all the same.
   (warm-restart-secrets-tests--with
-    (let ((path (expand-file-name "plan.txt" dir)) visiting)
+    (let ((path (expand-file-name "plan.txt" dir)) visiting
+          ;; Under HOME the name is abbreviated and expanded anew, without the mark.
+          (abbreviated-home-dir "\\`\\'."))
       (write-region "on disk\n" nil path nil 'silent)
       (unwind-protect
           (progn
