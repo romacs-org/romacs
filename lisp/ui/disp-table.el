@@ -395,8 +395,8 @@ This function produces a buffer with code to set up `standard-display-table'
 such that characters that cannot be displayed by the terminal, and
 don't already have their display set up in `standard-display-table', will
 be represented by a replacement character.  You can evaluate the produced
-code to use the setup for the current Emacs session, or copy the code
-into your init file, to make Emacs use it for subsequent sessions.
+code to use the setup for the current session, or copy the code
+into your init file, to make Romacs use it for subsequent sessions.
 
 Interactively, the produced code arranges for any character in
 the range [#x100..#x10FFFF] that the terminal cannot display to
@@ -413,7 +413,7 @@ The produced code sets up `standard-display-table' to show REPL with
 the `homoglyph' face, making the replacements stand out on display.
 
 This command is most useful with text-mode terminals, such as the
-Linux console, for which Emacs has a reliable way of determining
+Linux console, for which there is a reliable way of determining
 which characters can be displayed and which cannot."
   (interactive)
   (or repl
@@ -429,10 +429,10 @@ which characters can be displayed and which cannot."
       (erase-buffer)
       (insert "\
 ;; This code was produced by `standard-display-by-replacement-char'.
-;; Evaluate the Lisp code below to make Emacs show the standard
+;; Evaluate the Lisp code below to make Romacs show the standard
 ;; replacement character as a substitute for each undisplayable character.
 ;; One way to do that is with \"C-x h M-x eval-region RET\".
-;; Normally you would put this code in your Emacs initialization file,
+;; Normally you would put this code in your initialization file,
 ;; perhaps conditionally based on the type of terminal, so that
 ;; this setup happens automatically on each startup.
 (let ((tbl (or standard-display-table

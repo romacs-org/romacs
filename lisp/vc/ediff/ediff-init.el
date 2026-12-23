@@ -478,7 +478,7 @@ set local variables that determine how the display looks like."
   "%S: Bad diff region number, %d.  Valid numbers are 1 to %d")
 (defconst ediff-BAD-INFO "
 *** The Info file for Ediff, a part of the standard distribution
-*** of Emacs, does not seem to be properly installed.
+*** of Romacs, does not seem to be properly installed.
 ***
 *** Please contact your system administrator. ")
 
@@ -683,7 +683,7 @@ Not used any more, but may be needed in the future.")
 (defcustom ediff-version-control-package 'vc
   "Version control package used.
 Currently, Ediff supports vc.el, rcs.el, pcl-cvs.el, and generic-sc.el.  The
-standard Emacs interface to RCS, CVS, SCCS, etc., is vc.el.  However, some
+standard interface to RCS, CVS, SCCS, etc., is vc.el.  However, some
 people find the other two packages more convenient.  Set this variable to the
 appropriate symbol: `rcs', `pcl-cvs', or `generic-sc' if you so desire."
   :type 'symbol
@@ -693,7 +693,7 @@ appropriate symbol: `rcs', `pcl-cvs', or `generic-sc' if you so desire."
   "Coding system for read to use when running the diff program as a subprocess.
 In most cases, the default will do.  However, under certain circumstances in
 MS-Windows you might need to use something like `raw-text-dos' here.
-So, if the output that your diff program sends to Emacs contains extra ^M's,
+So, if the output that your diff program sends to Romacs contains extra ^M's,
 you might need to experiment here, if the default or `raw-text-dos' doesn't
 work."
   :type 'symbol
@@ -1210,7 +1210,7 @@ or `ediff-merge-directory-revisions'."
   :group 'ediff-merge)
 
 (defcustom ediff-no-emacs-help-in-control-buffer nil
-  "Non-nil means C-h should not invoke Emacs help in control buffer.
+  "Non-nil means C-h should not invoke help in control buffer.
 Instead, C-h would jump to previous difference."
   :type 'boolean
   :group 'ediff)

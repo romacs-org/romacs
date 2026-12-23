@@ -64,7 +64,7 @@ a command it calls again (`eval-defun' with Edebug) shows none of its own.")
 
 (defun romacs-eval-chip--last-sexp-p (arg)
   "Whether `eval-last-sexp' with ARG prints its value to the echo area:
-GNU's own reading of the argument (`eval-expression-get-print-arguments'),
+ARG is read by `eval-expression-get-print-arguments',
 where nil and `-' print and others insert."
   (not (car (eval-expression-get-print-arguments arg))))
 

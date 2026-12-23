@@ -749,7 +749,7 @@ against.  Either answers this vector itself for a case it leaves to
     (if (eq value eieio--slot-layout) (eieio--oref obj slot) value)))
 
 (defun eieio--oref (obj slot)
-  "GNU's `eieio-oref': OBJ's SLOT, every case."
+  "`eieio-oref': OBJ's SLOT, every case."
   (cl-check-type slot symbol)
   (cond
    ((cl-typep obj '(or eieio-object cl-structure-object))
@@ -826,7 +826,7 @@ Fills in OBJ's SLOT with VALUE."
     (if (eq done eieio--slot-layout) (eieio--oset obj slot value) done)))
 
 (defun eieio--oset (obj slot value)
-  "GNU's `eieio-oset': fill in OBJ's SLOT with VALUE, every case."
+  "`eieio-oset': fill in OBJ's SLOT with VALUE, every case."
   (cl-check-type slot symbol)
   (cond
    ((cl-typep obj '(or eieio-object cl-structure-object))

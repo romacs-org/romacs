@@ -3,7 +3,7 @@
 //! these loops in Lisp, deletion by deletion.
 use super::{Integer, Value};
 
-// (romacs--line-events REGEXP KIND POINT START END): GNU's `keep-lines'
+// (romacs--line-events REGEXP KIND POINT START END): the `keep-lines'
 // (KIND `keep') or `flush-lines' (`flush') loop for REGEXP from POINT to
 // END, keep's first unkept position START, as a plan
 // [SPANS COUNT FIRST FINAL LATE] (tests/line_events.rs), or nil
@@ -19,7 +19,7 @@ fn romacs_line_events(cx, regexp: Value, kind: Value, point: Integer, start: Val
 }}
 
 // (romacs--duplicate-line-events BEG END REVERSE ADJACENT KEEP-BLANKS):
-// GNU's `delete-duplicate-lines' loop from BEG to END as a plan, or nil.
+// the `delete-duplicate-lines' loop from BEG to END as a plan, or nil.
 defsubr! { name = "romacs--duplicate-line-events", gnu = "romacs:line-events", effect = Reads,
 fn romacs_duplicate_line_events(cx, beg: Integer, end: Integer, reverse: Value, adjacent: Value, keep_blanks: Value) {
     let dedup = crate::line_events::Dedup {

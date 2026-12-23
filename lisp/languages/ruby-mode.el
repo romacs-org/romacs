@@ -524,7 +524,7 @@ Only has effect when `ruby-use-smie' is nil."
     (shift-jis      . cp932)     ;; Emacs charset name of Shift_JIS
     (shift_jis      . cp932)     ;; MIME charset name of Shift_JIS
     (japanese-cp932 . cp932))    ;; Emacs charset name of CP932
-  "Alist to map encoding name from Emacs to Ruby.
+  "Alist to map encoding name from Romacs to Ruby.
 Associating an encoding name with nil means it needs not be
 explicitly declared in magic comment."
   :type '(repeat (cons (symbol :tag "From") (symbol :tag "To"))))

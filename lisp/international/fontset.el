@@ -1353,7 +1353,7 @@ Internal use only.  Should be called at startup time."
       (list '("-cdac$" . 1.3)))
 
 (defvar x-font-name-charset-alist nil
-  "This variable has no meaning starting with Emacs 22.1.")
+  "This variable has no meaning.")
 (make-obsolete-variable 'x-font-name-charset-alist nil "30.1")
 
 ;;; XLFD (X Logical Font Description) format handler.

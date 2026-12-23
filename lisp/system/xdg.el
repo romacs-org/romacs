@@ -164,7 +164,7 @@ file:///foo/bar.jpg"
   (concat (md5 (xdg-thumb-uri filename)) ".png"))
 
 (defun xdg-thumb-mtime (filename)
-  "Return modification time of FILENAME as an Emacs timestamp."
+  "Return modification time of FILENAME as a Lisp timestamp."
   (file-attribute-modification-time (file-attributes filename)))
 
 

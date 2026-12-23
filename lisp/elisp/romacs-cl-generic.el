@@ -1,4 +1,4 @@
-;;; romacs-cl-generic.el --- GNU generic functions for Romacs -*- lexical-binding: t; -*-
+;;; romacs-cl-generic.el --- generic functions for Romacs -*- lexical-binding: t; -*-
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 ;; Maintainer: Thanos Apollo <public@thanosapollo.org>
 

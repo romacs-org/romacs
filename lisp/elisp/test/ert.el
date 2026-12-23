@@ -1,4 +1,4 @@
-;;; ert.el --- Emacs Lisp Regression Testing  -*- lexical-binding: t -*-
+;;; ert.el --- Lisp Regression Testing  -*- lexical-binding: t -*-
 
 ;; Copyright (C) 2007-2026 Free Software Foundation, Inc.
 
@@ -67,7 +67,7 @@
 ;;; UI customization options.
 
 (defgroup ert ()
-  "ERT, the Emacs Lisp regression testing tool."
+  "ERT, the Lisp regression testing tool."
   :prefix "ert-"
   :group 'lisp)
 
@@ -208,7 +208,7 @@ Macros in BODY are expanded when the test is defined, not when it
 is run.  If a macro (possibly with side effects) is to be tested,
 it has to be wrapped in `(eval (quote ...))'.
 
-If NAME is already defined as a test and Emacs is running
+If NAME is already defined as a test and Romacs is running
 in batch mode, an error is signaled.
 
 \(fn NAME () [DOCSTRING] [:expected-result RESULT-TYPE] \
@@ -1433,7 +1433,7 @@ RESULT must be an `ert-test-result-with-condition'."
 SELECTOR selects which tests to run as described in `ert-select-tests' when
 called with its second argument t, except if SELECTOR is nil, in which case
 all tests rather than none will be run; this makes the command line
- \"emacs -batch -l my-tests.el -f ert-run-tests-batch-and-exit\" useful.
+ \"romacs --batch -l my-tests.el -f ert-run-tests-batch-and-exit\" useful.
 
 Returns the stats object."
   (unless selector (setq selector 't))
@@ -1568,7 +1568,7 @@ Returns the stats object."
 
 ;;;###autoload
 (defun ert-run-tests-batch-and-exit (&optional selector)
-  "Like `ert-run-tests-batch', but exits Emacs when done.
+  "Like `ert-run-tests-batch', but exits Romacs when done.
 
 The exit status will be 0 if all test results were as expected, 1
 on unexpected results, or 2 if the tool detected an error outside
@@ -1781,7 +1781,7 @@ test packages depend on each other, it might be helpful.")
   "Summarize the results of testing.
 Expects to be called in batch mode, with logfiles as command-line arguments.
 The logfiles should have the `ert-run-tests-batch' format.  When finished,
-this exits Emacs, with status as per `ert-run-tests-batch-and-exit'.
+this exits Romacs, with status as per `ert-run-tests-batch-and-exit'.
 
 If HIGH is a natural number, the HIGH long lasting tests are summarized."
   (or noninteractive
@@ -3306,7 +3306,7 @@ Renames the buffer BUFFER-NAME to a new temporary name, creates a
 new buffer named BUFFER-NAME, executes THUNK, kills the new
 buffer, and renames the original buffer back to BUFFER-NAME.
 
-This is useful if THUNK has undesirable side-effects on an Emacs
+This is useful if THUNK has undesirable side-effects on a
 buffer with a fixed name such as *Messages*."
   (let ((new-buffer-name (generate-new-buffer-name
                           (format "%s orig buffer" buffer-name))))

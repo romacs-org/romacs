@@ -26,7 +26,7 @@
     ;; A dropped paren: told, saying where; the check writes nothing.
     (let ((why (romacs-agent-gate-check "Edit" (romacs-agent-gate-tests--input
                                                "file_path" file "old_string" "(list 1 2))" "new_string" "(list 1 2)"))))
-      (should (string-match-p "unreadable as Emacs Lisp: the form that starts at line [0-9]+" why))
+      (should (string-match-p "unreadable as Elisp: the form that starts at line [0-9]+" why))
       (should (string-match-p "(defun a" (with-temp-buffer (insert-file-contents file) (buffer-string)))))
     ;; A sound edit, a Write, and MultiEdit's last step decide.
     (should-not (romacs-agent-gate-check "Edit" (romacs-agent-gate-tests--input
@@ -87,7 +87,7 @@
              (answer (gethash "hookSpecificOutput" (gethash "response" (gethash "response" reply)))))
         (should (equal (gethash "request_id" (gethash "response" reply)) "h1"))
         (should-not (gethash "permissionDecision" answer))
-        (should (string-match-p "unreadable as Emacs Lisp" (gethash "additionalContext" answer)))
+        (should (string-match-p "unreadable as Elisp" (gethash "additionalContext" answer)))
         ;; Its echo is known by its request id, not taken for another line's.
         (should (equal (romacs-agent--step-id reply) "h1"))
         (let ((paid (romacs-agent--decode-driver-record session 'in reply)))

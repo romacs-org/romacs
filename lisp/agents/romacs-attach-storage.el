@@ -67,7 +67,7 @@ processes' staging directories, and received/ over its bounds."
 ;;;; Preparing outgoing copies
 
 (defun romacs-attach--max-image-size ()
-  "GNU's `max-image-size' as the helper's W,H, or nil without a limit."
+  "`max-image-size' as the helper's W,H, or nil without a limit."
   (cond ((integerp max-image-size) (format "%d,%d" max-image-size max-image-size))
         ((floatp max-image-size)
          (format "%d,%d" (floor (* max-image-size (frame-pixel-width)))

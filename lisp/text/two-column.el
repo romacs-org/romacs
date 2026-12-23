@@ -158,7 +158,7 @@ minus this value."
   :type 'integer)
 
 (defcustom 2C-autoscroll t
-  "If non-nil, Emacs attempts to keep the two column's buffers aligned."
+  "If non-nil, Romacs attempts to keep the two column's buffers aligned."
   :type 'boolean)
 
 

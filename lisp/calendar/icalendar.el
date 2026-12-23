@@ -329,7 +329,7 @@ its times START-T to END-T."
   "Write the events of the first iCalendar object in the current buffer as
 diary entries at the end of the file DIARY-FILENAME, visited and saved;
 read its name when nil.  NON-MARKING starts each entry with `&'.
-DO-NOT-ASK is accepted for GNU's callers: no event is asked about.
+DO-NOT-ASK is accepted for compatibility: no event is asked about.
 Return t, or nil when the buffer holds no iCalendar object."
   (interactive)
   (ignore do-not-ask)

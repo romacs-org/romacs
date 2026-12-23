@@ -179,7 +179,7 @@
 (defvar compilation-mode-font-lock-keywords)
 
 (defgroup checkdoc nil
-  "Support for doc string checking in Emacs Lisp."
+  "Support for doc string checking in Lisp."
   :prefix "checkdoc"
   :group 'lisp
   :link '(emacs-commentary-link "checkdoc.el")
@@ -333,14 +333,14 @@ In other words, it allows writing them like this: \\=`nil\\=', \\=`t\\='."
     "top-level" "user-error" "version-control" "window-system")
   "A list of symbol names (strings) which also happen to make good words.
 These words are ignored when unquoted symbols are searched for.
-This should be set in an Emacs Lisp file's local variables."
+This should be set in a Lisp file's local variables."
   :type '(repeat (string :tag "Word"))
   :version "28.1")
 ;;;###autoload(put 'checkdoc-symbol-words 'safe-local-variable #'list-of-strings-p)
 
 (defcustom checkdoc-column-zero-backslash-before-paren t
   "Non-nil means to warn if there is no \"\\\" before \"(\" in column zero.
-This backslash is no longer needed on Emacs 27.1 or later.
+This backslash is no longer needed.
 
 See Info node `(elisp) Documentation Tips' for background."
   :type 'boolean
@@ -365,14 +365,14 @@ See Info node `(elisp) Documentation Tips' for background."
 
 (defvar checkdoc--disambiguate-symbol-flag t
   "Non-nil means ask to disambiguate Lisp symbol.
-This variable is intended for use on Emacs itself, where the
+This variable is intended for use on Romacs itself, where the
 large number of libraries means it is impractical to fix all
 of these warnings masse.  In almost any other case, setting
 this to anything but t is likely to be counter-productive.")
 
 (defvar checkdoc--interactive-docstring-flag t
   "Non-nil means warn if interactive function has no docstring.
-This variable is intended for use on Emacs itself, where the
+This variable is intended for use on Romacs itself, where the
 large number of libraries means it is impractical to fix all
 of these warnings masse.  In almost any other case, setting
 this to anything but t is likely to be counter-productive.")
@@ -1030,7 +1030,7 @@ don't move point."
 
 ;;;###autoload
 (defun checkdoc-comments (&optional take-notes)
-  "Find missing comment sections in the current Emacs Lisp file.
+  "Find missing comment sections in the current Lisp file.
 Prefix argument TAKE-NOTES non-nil means to save warnings in a
 separate buffer.  Otherwise print a message.  This returns the error
 if there is one."
@@ -1138,7 +1138,7 @@ space at the end of each line."
 ;;;###autoload
 (defun checkdoc-dired (files)
   "In Dired, run `checkdoc' on marked files.
-Skip anything that doesn't have the Emacs Lisp library file
+Skip anything that doesn't have the Lisp library file
 extension (\".el\").
 When called from Lisp, FILES is a list of filenames."
   (interactive
@@ -1383,7 +1383,7 @@ checking of documentation strings.
 Check for style only, such as the first line always being a complete
 sentence, whitespace restrictions, and making sure there are no
 hard-coded key-codes such as C-[char] or mouse-[number] in the comment.
-See the style guide in the Emacs Lisp manual for more details.
+See the style guide in the Lisp manual for more details.
 
 With a non-nil TAKE-NOTES, store all errors found in a warnings
 buffer, otherwise stop after the first error."
@@ -2139,7 +2139,7 @@ Examples of recognized abbreviations: \"e.g.\", \"i.e.\", \"cf.\"."
 
 (defun checkdoc-proper-noun-region-engine (begin end)
   "Check all text between BEGIN and END for lower case proper nouns.
-These are Emacs centric proper nouns which should be capitalized for
+These are proper nouns which should be capitalized for
 consistency.  Return an error list if any are not fixed, but
 internally skip over no answers.
 If the offending word is in a piece of quoted text, then it is skipped."
@@ -2333,7 +2333,7 @@ News agents may remove it"
      ;; end of different lines.
      (progn
        (goto-char start)
-       ;; There is no documentation in the Emacs Lisp manual about this check,
+       ;; There is no documentation in the Lisp manual about this check,
        ;; it is intended to help clean up messy code and reduce the file size.
        (while (and (not msg) (re-search-forward "[^ \t\n;]\\([ \t]+\\)$" end t))
 	 ;; This is not a complex activity
@@ -2353,7 +2353,7 @@ News agents may remove it"
 ;;; Comment checking engine
 ;;
 (defun checkdoc-file-comments-engine ()
-  "Return a message list if this file does not match the Emacs standard.
+  "Return a message list if this file does not match the library standard.
 This checks for style only, such as the first line, Commentary:,
 Code:, and others referenced in the style guide."
   (save-excursion
@@ -2620,7 +2620,7 @@ The correct format is \"Foo\" or \"some-symbol: Foo\".  See also
 (defun checkdoc--fix-y-or-n-p ()
   "Fix `y-or-n-p' prompt to end with \"?\" or \"? \".
 The space is technically redundant, but also more compatible with
-Emacs versions before Emacs 24.1.  In the future, we might treat
+old versions of `y-or-n-p'.  In the future, we might treat
 a space as a style error."
   (when (and (save-excursion (forward-sexp 1)
                              (forward-char -3)

@@ -141,8 +141,8 @@ element of this list should have the same form as an element of
 `font-lock-keywords'.
 
 AUTO-MODE-LIST is a list of regular expressions to add to
-`auto-mode-alist'.  These regular expressions are added when Emacs
-runs the macro expansion.
+`auto-mode-alist'.  These regular expressions are added when the
+macro expansion runs.
 
 FUNCTION-LIST is a list of functions to call to do some additional
 setup.  The mode command calls these functions just before it runs the

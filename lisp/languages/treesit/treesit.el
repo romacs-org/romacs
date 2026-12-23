@@ -67,7 +67,7 @@
   "Declare C functions and variables defined in treesit.c.
 
 This macro is only needed when a file needs to be able to byte-compile
-in a Emacs not built with tree-sitter library."
+in a Romacs built without the tree-sitter library."
   '(progn
      (declare-function treesit-language-available-p "treesit.c")
      (declare-function treesit-language-version "treesit.c")
@@ -725,7 +725,7 @@ using a single parser for all the ranges.  If OFFSET is non-nil, it
 should be a cons of numbers (START-OFFSET . END-OFFSET), where the start
 and end offset are added to each queried range to get the result ranges.
 
-If RANGE-FN is non-nil, it should be a function; Emacs uses this
+If RANGE-FN is non-nil, it should be a function; Romacs uses this
 function to compute the ranges to use for the embedded parser.  The
 function is passed the captured node and OFFSET, and should return a
 list of ranges, where each range is a cons of the start and end
@@ -767,7 +767,7 @@ it.  For example,
 
 The `:embed' keyword specifies the embedded language, and the
 `:host' keyword specifies the host language.  They are used in
-this way: Emacs queries QUERY in the host language's parser,
+this way: Romacs queries QUERY in the host language's parser,
 computes the ranges spanned by the captured nodes, and applies
 these ranges to parsers for the embedded language.
 
@@ -790,7 +790,7 @@ be (3 . 7).  This can be used to exclude things like surrounding
 delimiters from being included in the range covered by an
 embedded parser.
 
-If there's a `:range-fn' keyword with a function, Emacs uses that
+If there's a `:range-fn' keyword with a function, Romacs uses that
 function to compute the ranges to use for the embedded parser.  The
 function is passed the captured node and the offset given by the
 `:offset' keyword, and should return a list of ranges, where each range
@@ -1138,7 +1138,7 @@ and returns a language symbol.
 
 When this function touches an overlay, it sets the
 `treesit-parser-ov-timestamp' property of the overlay to MODIFIED-TICK.
-This will help Emacs garbage-collect overlays that aren't in use
+This will help Romacs garbage-collect overlays that aren't in use
 anymore.
 
 EMBED-LEVEL is the embed level for the local parsers being created or
@@ -1228,7 +1228,7 @@ property.
 
 When this function touches an overlay, it sets the
 `treesit-parser-ov-timestamp' property of the overlay to MODIFIED-TICK.
-This will help Emacs garbage-collect overlays that aren't in use
+This will help Romacs garbage-collect overlays that aren't in use
 anymore.
 
 EMBED-LEVEL is the embed level for the local parsers being created or
@@ -1614,7 +1614,7 @@ use `setopt' or \\[customize-option] instead."
 (defvar-local treesit--font-lock-query-expand-range (cons 0 0)
   "The amount to expand the start and end of the region when fontifying.
 This should be a cons cell (START . END).  When fontifying a
-buffer, Emacs will move the start of the query range backward by
+buffer, Romacs will move the start of the query range backward by
 START amount, and the end of the query range by END amount.  Both
 START and END should be positive integers or 0.  This doesn't
 affect the fontified range.")
@@ -2022,7 +2022,7 @@ user."
                         ",\n")))
         (display-warning
          'treesit-font-lock-rules-mismatch
-         (format "Emacs cannot compile every font-lock rules because a mismatch between the grammar and the rules.  This is most likely due to a mismatch between the font-lock rules defined by the major mode and the tree-sitter grammar.\n\nThis error can be fixed by either downgrading the grammar (%s) on your system, or upgrading the major mode package.  The following are the temporarily disabled features:\n\n%s."
+         (format "Romacs cannot compile every font-lock rules because a mismatch between the grammar and the rules.  This is most likely due to a mismatch between the font-lock rules defined by the major mode and the tree-sitter grammar.\n\nThis error can be fixed by either downgrading the grammar (%s) on your system, or upgrading the major mode package.  The following are the temporarily disabled features:\n\n%s."
                  languages features))))))
 
 (defun treesit-fontify-with-override
@@ -2350,15 +2350,15 @@ line content, the position of the first non-whitespace character.
 NODE is the largest (highest-in-tree) node starting at that
 point.  PARENT is the parent of NODE.
 
-If MATCHER returns non-nil, meaning the rule matches, Emacs then
+If MATCHER returns non-nil, meaning the rule matches, Romacs then
 uses ANCHOR to find an anchor, it should be a function that takes
 the same argument (NODE PARENT BOL) and returns a point.
 
-Finally Emacs computes the column of that point returned by
+Finally Romacs computes the column of that point returned by
 ANCHOR and adds OFFSET to it, and indents to that column.  OFFSET
 can be an integer or a variable whose value is an integer.
 
-For MATCHER and ANCHOR, Emacs provides some convenient presets.
+For MATCHER and ANCHOR, Romacs provides some convenient presets.
 See `treesit-simple-indent-presets'.
 
 For complex cases, a RULE can also be a single function.  This function
@@ -2785,7 +2785,7 @@ and returns
 BOL is the position of the beginning of the line; NODE is the
 \"largest\" node that starts at BOL (and isn't a root node);
 PARENT is its parent; ANCHOR is a point (not a node), and OFFSET
-is a number.  Emacs finds the column of ANCHOR and adds OFFSET to
+is a number.  Romacs finds the column of ANCHOR and adds OFFSET to
 it as the final indentation of the current line.")
 
 (defun treesit--indent-largest-node-at (pos)
@@ -3553,9 +3553,9 @@ for invalid node.
 This is used by `treesit-beginning-of-defun' and friends.")
 
 (defvar-local treesit-defun-tactic 'nested
-  "Determines how Emacs treats nested defuns.
-If the value is `top-level', Emacs only moves across top-level
-defuns, if the value is `nested', Emacs recognizes nested defuns.")
+  "Determines how Romacs treats nested defuns.
+If the value is `top-level', Romacs only moves across top-level
+defuns, if the value is `nested', Romacs recognizes nested defuns.")
 
 (defvar-local treesit-defun-skipper #'treesit-default-defun-skipper
   "A function called after tree-sitter navigation moved a step.
@@ -3652,7 +3652,7 @@ If search is successful, return t, otherwise return nil.
 This is a tree-sitter equivalent of `beginning-of-defun'.
 Behavior of this function depends on `treesit-defun-type-regexp'
 and `treesit-defun-skipper'.  If `treesit-defun-type-regexp' is
-not set, Emacs also looks for definition of defun in
+not set, Romacs also looks for definition of defun in
 `treesit-thing-settings'.
 
 Whether this goes to the innermost nested defun or a top-level
@@ -3691,7 +3691,7 @@ move back to the ARGth preceding end of defun.
 This is a tree-sitter equivalent of `end-of-defun'.  Behavior of
 this function depends on `treesit-defun-type-regexp' and
 `treesit-defun-skipper'.  If `treesit-defun-type-regexp' is not
-set, Emacs also looks for definition of defun in
+set, Romacs also looks for definition of defun in
 `treesit-thing-settings'."
   (interactive "^p\nd")
   (let ((orig-point (point))
@@ -4708,7 +4708,7 @@ instead of emitting a warning."
         (setq msg (if (fboundp 'treesit-node-p)
                       ;; Windows loads tree-sitter dynamically.
                       "tree-sitter library is not available or failed to load"
-                    "Emacs is not compiled with tree-sitter library"))
+                    "Romacs is not compiled with tree-sitter library"))
         (throw 'term nil))
       (when (> (position-bytes (max (point-min) (1- (point-max))))
                treesit-max-buffer-size)
@@ -5569,7 +5569,7 @@ This command requires Git, a C compiler and (sometimes) a C++ compiler,
 and the linker to be installed and on PATH.  It also requires that the
 recipe for LANG exists in `treesit-language-source-alist'.
 
-See `exec-path' for the current path where Emacs looks for
+See `exec-path' for the current path where Romacs looks for
 executable programs, such as the C/C++ compiler and linker.
 
 Interactively, prompt for the directory in which to install the
@@ -5687,7 +5687,7 @@ clone if `treesit--install-language-grammar-blobless' is t."
   "Compile and install a tree-sitter language grammar library.
 
 OUT-DIR is the directory to put the compiled library file.  If it
-is nil, the \"tree-sitter\" directory under user's Emacs
+is nil, the \"tree-sitter\" directory under user's Romacs
 configuration directory is used (and automatically created if it
 does not exist).
 
@@ -5753,7 +5753,7 @@ If anything goes wrong, this function signals an `treesit-error'."
 
 WORKDIR is the cloned repo's directory.  OUT-DIR is the directory to put
 the compiled library file.  If it is nil, the \"tree-sitter\" directory
-under user's Emacs configuration directory is used (and automatically
+under user's Romacs configuration directory is used (and automatically
 created if it does not exist).
 
 For LANG, SOURCE-DIR, CC, C++, see `treesit-language-source-alist'.
@@ -5768,7 +5768,7 @@ If anything goes wrong, this function signals an `treesit-error'."
          (c++ (or c++ (seq-find #'executable-find '("c++" "g++"))
                   "c++"))
          (soext (or (car dynamic-library-suffixes)
-                    (signal 'treesit-error '("Emacs cannot figure out the file extension for dynamic libraries for this system, because `dynamic-library-suffixes' is nil"))))
+                    (signal 'treesit-error '("Romacs cannot figure out the file extension for dynamic libraries for this system, because `dynamic-library-suffixes' is nil"))))
          (out-dir (or (and out-dir (expand-file-name out-dir))
                       (locate-user-emacs-file "tree-sitter")))
          (lib-name (concat "libtree-sitter-" lang soext)))
@@ -5836,7 +5836,7 @@ The copied query files are queries/highlights.scm."
 
 (defcustom treesit-auto-install-grammar 'ask
   "Whether to install tree-sitter language grammar libraries when needed.
-This controls whether Emacs will install missing grammar libraries
+This controls whether Romacs will install missing grammar libraries
 when they are needed by some tree-sitter based mode.
 
 If `always', install the grammar library without asking.

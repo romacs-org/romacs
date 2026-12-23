@@ -1,4 +1,4 @@
-;;; sort.el --- commands to sort text in an Emacs buffer -*- lexical-binding: t -*-
+;;; sort.el --- commands to sort text in a buffer -*- lexical-binding: t -*-
 
 ;; Copyright (C) 1986-1987, 1994-1995, 2001-2026 Free Software
 ;; Foundation, Inc.
@@ -32,7 +32,7 @@
 (eval-when-compile (require 'subr-x))
 
 (defgroup sort nil
-  "Commands to sort text in an Emacs buffer."
+  "Commands to sort text in a buffer."
   :group 'data)
 
 (defcustom sort-fold-case nil

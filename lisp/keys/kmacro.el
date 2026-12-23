@@ -268,10 +268,7 @@ the previous value of `kmacro-counter', and do not increment the
 current value.
 
 The previous value of the counter is the one it had before
-the last increment.
-
-See Info node `(emacs) Keyboard Macro Counter' for more
-information."
+the last increment."
   (interactive "P")
   (if kmacro-initial-counter-value
       (setq kmacro-counter kmacro-initial-counter-value
@@ -297,10 +294,7 @@ If you run this command while defining a keyboard macro, it
 affects only that macro, from that point on.
 
 Do not put the format string inside double quotes when you insert
-it in the minibuffer.
-
-See Info node `(emacs) Keyboard Macro Counter' for more
-information."
+it in the minibuffer."
   (interactive "sMacro Counter Format: ")
   (setq kmacro-counter-format
 	(if (equal format "") "%d" format))
@@ -310,10 +304,7 @@ information."
 
 
 (defun kmacro-display-counter (&optional value)
-  "Display current counter value.
-
-See Info node `(emacs) Keyboard Macro Counter' for more
-information."
+  "Display current counter value."
   (unless value (setq value kmacro-counter))
   (message "New macro counter value: %s (%d)"
            (format kmacro-counter-format value) value))
@@ -321,10 +312,7 @@ information."
 (defun kmacro-set-counter (arg)
   "Set the value of `kmacro-counter' to ARG, or prompt for value if no argument.
 With \\[universal-argument] prefix, reset counter to its value prior to this iteration of the
-macro.
-
-See Info node `(emacs) Keyboard Macro Counter' for more
-information."
+macro."
   (interactive "NMacro counter value: ")
   (if (not (or defining-kbd-macro executing-kbd-macro))
       (kmacro-display-counter (setq kmacro-initial-counter-value arg))
@@ -338,10 +326,7 @@ information."
 
 (defun kmacro-add-counter (arg)
   "Add the value of numeric prefix arg (prompt if missing) to `kmacro-counter'.
-With \\[universal-argument], restore previous counter value.
-
-See Info node `(emacs) Keyboard Macro Counter' for more
-information."
+With \\[universal-argument], restore previous counter value."
   (interactive "NAdd to macro counter: ")
   (if kmacro-initial-counter-value
       (setq kmacro-counter kmacro-initial-counter-value
@@ -1871,9 +1856,7 @@ current line."
 ;;;; Commands that Modify a Keyboard Macro
 
 (defun kmacro-menu-edit-position ()
-  "Move the keyboard macro at point to a new position.
-
-See the Info node `(emacs) Keyboard Macro Ring' for more information."
+  "Move the keyboard macro at point to a new position."
   (declare (modes kmacro-menu-mode))
   (interactive nil kmacro-menu-mode)
   (let ((id (tabulated-list-get-id)))
@@ -1953,8 +1936,7 @@ table."
 Valid counter formats are those for integers accepted by the function
 `format'.
 
-See the command `kmacro-set-format' and the Info node `(emacs) Keyboard
-Macro Counter' for more information."
+See the command `kmacro-set-format'."
   (declare (modes kmacro-menu-mode))
   (interactive nil kmacro-menu-mode)
   (let ((id (tabulated-list-get-id)))
@@ -1971,10 +1953,7 @@ Macro Counter' for more information."
       (tabulated-list-revert))))
 
 (defun kmacro-menu-edit-counter ()
-  "Edit the counter of the keyboard macro at point.
-
-See Info node `(emacs) Keyboard Macro Counter' for more
-information."
+  "Edit the counter of the keyboard macro at point."
   (declare (modes kmacro-menu-mode))
   (interactive nil kmacro-menu-mode)
   (let ((id (tabulated-list-get-id)))
@@ -1992,10 +1971,7 @@ information."
       (tabulated-list-revert))))
 
 (defun kmacro-menu-edit-keys ()
-  "Edit the keys of the keyboard macro at point via `edmacro-mode'.
-
-See Info node `(emacs) Edit Keyboard Macro' for more
-information."
+  "Edit the keys of the keyboard macro at point via `edmacro-mode'."
   (declare (modes kmacro-menu-mode))
   (interactive nil kmacro-menu-mode)
   (let ((id (tabulated-list-get-id)))

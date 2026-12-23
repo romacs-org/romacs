@@ -96,7 +96,7 @@ MAP can be an alist, plist, hash-table, or array."
   (condition-case nil
       (with-no-warnings (plist-get () nil #'eq) t)
     (wrong-number-of-arguments))
-  "Non-nil means `plist-get' & co. accept a predicate in Emacs 29+.
+  "Non-nil means `plist-get' & co. accept a predicate.
 Note that support for this predicate in map.el is patchy and
 deprecated.")
 
@@ -115,7 +115,7 @@ Assumes non-nil PLIST satisfies `map--plist-p'."
 
 (defalias 'map--plist-member
   (if map--plist-has-predicate #'plist-member #'map--plist-member-1)
-  "Compatibility shim for `plist-member' in Emacs 29+.
+  "Compatibility shim for `plist-member'.
 \n(fn PLIST PROP &optional PREDICATE)")
 
 (defun map--plist-put-1 (plist prop val &optional predicate)
@@ -135,7 +135,7 @@ Assumes non-nil PLIST satisfies `map--plist-p'."
 
 (defalias 'map--plist-put
   (if map--plist-has-predicate #'plist-put #'map--plist-put-1)
-  "Compatibility shim for `plist-put' in Emacs 29+.
+  "Compatibility shim for `plist-put'.
 \n(fn PLIST PROP VAL &optional PREDICATE)")
 
 (cl-defgeneric map-elt (map key &optional default testfn)

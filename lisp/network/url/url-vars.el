@@ -114,16 +114,14 @@ paranoid -- don't send anything
 
 If a list, this should be a list of symbols of what NOT to send.
 Valid symbols are:
-email    -- the email address (in Emacs 29 or older)
+email    -- the email address
 os       -- the operating system info
-emacs    -- the version of Emacs
+emacs    -- the version of Romacs
 lastloc  -- the last location (see also `url-lastloc-privacy-level')
 agent    -- do not send the User-Agent string
 cookies  -- never accept HTTP cookies
 
-Emacs 30 and newer never includes the email address in the
-User-Agent string.  If you expect to use older versions of Emacs,
-it is recommended to always customize this list to include `email'.
+The User-Agent string never includes the email address.
 
 Samples:
 
@@ -148,7 +146,7 @@ variable."
 		(checklist :tag "Custom"
 			   (const :tag "Email address" :value email)
 			   (const :tag "Operating system" :value os)
-			   (const :tag "Emacs version" :value emacs)
+			   (const :tag "Romacs version" :value emacs)
 			   (const :tag "Last location" :value lastloc)
 			   (const :tag "Browser identification" :value agent)
                            (const :tag "No cookies" :value cookies)))
@@ -433,7 +431,7 @@ This should be set, e.g. by mail user agents rendering HTML to avoid
 
 ;; Obsolete
 
-(defconst url-version "Emacs" "Version number of URL package.")
+(defconst url-version "Romacs" "Version number of URL package.")
 (make-obsolete-variable 'url-version 'emacs-version "28.1")
 
 (provide 'url-vars)

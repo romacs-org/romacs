@@ -119,7 +119,7 @@ This function is called by `org-babel-execute-src-block'."
 (defun org-babel-js-read (results)
   "Convert RESULTS into an appropriate elisp value.
 If RESULTS look like a table, then convert them into an
-Emacs-lisp table, otherwise return the results as a string."
+Lisp table, otherwise return the results as a string."
   (org-babel-read
    (if (and (stringp results)
 	    (string-prefix-p "[" results)

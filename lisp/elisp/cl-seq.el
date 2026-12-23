@@ -378,7 +378,7 @@ This is a destructive function; it reuses the storage of SEQ whenever possible.
 
 (defun cl--hashable-test (test test-not &optional key)
   "Return hash-table test symbol for CL TEST, TEST-NOT, and KEY, or nil.
-Only allow nil or `identity' KEY so arbitrary key callbacks keep GNU's
+Only allow nil or `identity' KEY so arbitrary key callbacks keep the
 exact traversal order and short-circuiting."
   (and (not test-not)
        (or (null key) (eq key #'identity))

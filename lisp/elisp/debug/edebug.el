@@ -1,4 +1,4 @@
-;;; edebug.el --- a source-level debugger for Emacs Lisp  -*- lexical-binding: t -*-
+;;; edebug.el --- a source-level debugger for Lisp  -*- lexical-binding: t -*-
 
 ;; Copyright (C) 1988-1995, 1997, 1999-2026 Free Software Foundation,
 ;; Inc.
@@ -62,7 +62,7 @@
 ;;; Options
 
 (defgroup edebug nil
-  "A source-level debugger for Emacs Lisp."
+  "A source-level debugger for Lisp."
   :group 'lisp)
 
 (defface edebug-enabled-breakpoint '((t :inherit highlight))
@@ -4022,9 +4022,9 @@ be installed in `emacs-lisp-mode-map'.")
 (defvar edebug--mode-saved-vars nil)
 
 (define-minor-mode edebug-mode
-  "Mode for Emacs Lisp buffers while in Edebug.
+  "Mode for Lisp buffers while in Edebug.
 
-In addition to all Emacs Lisp commands (except those that modify the
+In addition to all Lisp mode commands (except those that modify the
 buffer) there are local and global key bindings to several Edebug
 specific commands.  E.g. `edebug-step-mode' is bound to \\[edebug-step-mode]
 in the Edebug buffer and \\<global-map>\\[edebug-step-mode] in any buffer.
@@ -4192,7 +4192,7 @@ May only be called from within `edebug--recursive-edit'."
 (define-derived-mode edebug-eval-mode lisp-interaction-mode "Edebug Eval"
   "Mode for evaluation list buffer while in Edebug.
 
-In addition to all Interactive Emacs Lisp commands there are local and
+In addition to all Interactive Lisp commands there are local and
 global key bindings to several Edebug specific commands.  E.g.
 `edebug-step-mode' is bound to \\[edebug-step-mode] in the Edebug
 buffer and \\<global-map>\\[edebug-step-mode] in any buffer.

@@ -88,7 +88,7 @@ paths known to exist. In these instances, files will be sent instead.\"
 
 ;;;###autoload
 (defun send-to (&optional items)
-  "Send file(s) or region text to (non-Emacs) applications or services.
+  "Send file(s) or region text to (non-Romacs) applications or services.
 
 Sending is handled by the first supported handler from `send-to-handlers'.
 
@@ -177,7 +177,7 @@ explicitly overridden."
   (fboundp 'shell-command-do-open))
 
 (defun send-to--open-externally (items)
-  "Open ITEMS externally (using a non-Emacs application)."
+  "Open ITEMS externally (using a non-Romacs application)."
   (unless (fboundp 'shell-command-do-open)
     (require 'dired-aux))
   (when (y-or-n-p (format "Open externally: %s ?"

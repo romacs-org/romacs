@@ -1,4 +1,4 @@
-;;; misc.el --- some nonstandard editing and utility commands for Emacs  -*- lexical-binding:t -*-
+;;; misc.el --- some nonstandard editing and utility commands  -*- lexical-binding:t -*-
 
 ;; Copyright (C) 1989, 2001-2026 Free Software Foundation, Inc.
 
@@ -283,7 +283,7 @@ Internal use only."
 
 ;;;###autoload
 (defun list-dynamic-libraries (&optional loaded-only-p buffer)
-  "Display a list of all dynamic libraries known to Emacs.
+  "Display a list of all dynamic libraries known to Romacs.
 \(These are the libraries listed in `dynamic-library-alist'.)
 If optional argument LOADED-ONLY-P (interactively, prefix arg)
 is non-nil, only libraries already loaded are listed.

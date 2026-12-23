@@ -15,9 +15,9 @@
 ;; with each row's leftmost pixel in bit 15, which redisplay reads
 ;; (fringe.rs) before the standard bitmap of its number.
 
+;; GNU fringe.c `Fdefine_fringe_bitmap'.
 (defun define-fringe-bitmap (bitmap bits &optional height width align)
-  "Define fringe bitmap BITMAP from BITS of size HEIGHT x WIDTH.
-GNU fringe.c `Fdefine_fringe_bitmap'."
+  "Define fringe bitmap BITMAP from BITS of size HEIGHT x WIDTH."
   (unless (symbolp bitmap) (signal 'wrong-type-argument (list 'symbolp bitmap)))
   (unless (or (vectorp bits) (stringp bits) (bool-vector-p bits))
     (signal 'wrong-type-argument (list 'arrayp bits)))
@@ -53,9 +53,9 @@ GNU fringe.c `Fdefine_fringe_bitmap'."
     (force-window-update)
     bitmap))
 
+;; GNU fringe.c `Fdestroy_fringe_bitmap'.
 (defun destroy-fringe-bitmap (bitmap)
-  "Destroy fringe bitmap BITMAP, restoring a standard one it overrode.
-GNU fringe.c `Fdestroy_fringe_bitmap'."
+  "Destroy fringe bitmap BITMAP, restoring a standard one it overrode."
   (unless (symbolp bitmap) (signal 'wrong-type-argument (list 'symbolp bitmap)))
   (let ((n (get bitmap 'fringe)))
     (when (integerp n)
@@ -67,9 +67,9 @@ GNU fringe.c `Fdestroy_fringe_bitmap'."
       (force-window-update)))
   nil)
 
+;; GNU fringe.c `Fset_fringe_bitmap_face'.
 (defun set-fringe-bitmap-face (bitmap &optional face)
-  "Set face for fringe bitmap BITMAP to FACE; nil restores the `fringe' face.
-GNU fringe.c `Fset_fringe_bitmap_face'."
+  "Set face for fringe bitmap BITMAP to FACE; nil restores the `fringe' face."
   (unless (integerp (get bitmap 'fringe)) (error "Undefined fringe bitmap"))
   (put bitmap 'romacs--fringe-face face)
   (force-window-update)
@@ -143,7 +143,7 @@ X and Y are nil when the mouse is not over the frame, or there is none."
 (defun handle-switch-frame (event)
   "Handle a switch-frame event EVENT.
 Switch-frame events are usually bound to this function.
-A switch-frame event is an event Emacs sends itself to
+A switch-frame event is an event Romacs sends itself to
 indicate that input is arriving in a new frame. It does not
 necessarily represent user-visible input focus."
   (interactive "^e")

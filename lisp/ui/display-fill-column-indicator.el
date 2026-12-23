@@ -39,8 +39,7 @@
 (defgroup display-fill-column-indicator nil
   "Display a fill column indicator in the buffer."
   :group 'convenience
-  :group 'display
-  :link '(info-link "(emacs)Displaying Boundaries"))
+  :group 'display)
 
 (defcustom display-fill-column-indicator-warning nil
   "Highlight fill-column-indicator when current line is too long.

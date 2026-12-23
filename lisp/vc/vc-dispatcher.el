@@ -250,7 +250,7 @@ For backwards compatibility, passing PROC (or, if PROC is nil, the
 current buffer's process) as OKSTATUS means the same as OKSTATUS zero.
 Passing other process object is invalid.
 
-The optional PROC argument specifies the process Emacs should wait for
+The optional PROC argument specifies the process Romacs should wait for
 before executing CODE.  It defaults to the current buffer's process.
 If PROC is nil and the current buffer has no process, just evaluate
 CODE.  Otherwise, add CODE to the process's sentinel."
@@ -340,14 +340,14 @@ If the current buffer has no process, execute BODY immediately."
   `(vc-exec-after (lambda () ,@body) ,okstatus))
 
 (defun vc-wait-for-process-before-save (proc message)
-  "Make Emacs wait for PROC before saving buffers under current VC tree.
+  "Make Romacs wait for PROC before saving buffers under current VC tree.
 If waiting for PROC takes more than a second, display MESSAGE.
 
 This is used to implement `vc-async-checkin'.  It effectively switches
 to a synchronous checkin in the case that the user asks to save a buffer
 under the tree in which the checkin operation is running.
 
-The hook installed by this function will make Emacs unconditionally wait
+The hook installed by this function will make Romacs unconditionally wait
 for PROC if the root of the current VC tree couldn't be determined, and
 whenever writing out a buffer which doesn't have any `buffer-file-name'
 yet."
