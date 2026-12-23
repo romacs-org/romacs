@@ -7,14 +7,13 @@ use rustc_hash::FxHashSet;
 use romacs_display_protocol::font::{ResolvedFontId, ResolvedGlyphId};
 use romacs_display_protocol::frame_glyphs::{FrameGlyph, MaterializedFaceData};
 use romacs_display_protocol::present_trace::{self, Stage};
-use romacs_display_protocol::types::{FaceId, Rect};
+use romacs_display_protocol::types::{Color, DisplayWindowId, FaceId, Rect};
 
 use super::super::super::glyph_atlas::{
     AnyAtlasEntry, ComposedGlyphKey, GlyphAtlasHandle, GlyphKey, SubpixelRequest, WgpuGlyphAtlas,
 };
 use super::super::super::vertex::{CoverageGlyphInstance, GlyphVertex};
 use super::super::WgpuRenderer;
-use super::super::blocks::Ground;
 use super::super::clip::{FacePaint, clip_geometry, moved};
 use super::super::frame_pass::FrameParams;
 use super::super::glyphs::{coverage_background_color, coverage_foreground_color};
@@ -123,8 +122,8 @@ struct CharPaint<'g> {
     ink_clip: Option<Rect>,
     fg: [f32; 4],
     bg: [f32; 4],
-    /// Its cell stands on more than one colour: its ink is blended with them.
-    blended: bool,
+    /// Its window and that window's background, where a box shows behind it.
+    boxed: Option<(DisplayWindowId, Color)>,
 }
 
 /// The per-glyph atlas tessellation of one text pass.
@@ -214,8 +213,7 @@ impl TextTessellator<'_, '_> {
             }
             _ => (rf.fg, rf.bg),
         };
-        let ground = super::super::blocks::ground(self.params.frame_glyphs, glyph, bg);
-        let bg = match ground { Some(Ground::Even(color)) => color, _ => bg };
+        let boxed = glyph.window_id().filter(|_| super::super::blocks::behind(self.params.frame_glyphs, glyph, bg)).map(|window| (window, bg));
         Some(CharPaint {
             index,
             glyph,
@@ -226,7 +224,7 @@ impl TextTessellator<'_, '_> {
             ink_clip: moved(glyph.ink_clip(), offset),
             fg: coverage_foreground_color(fg, fg.a),
             bg: coverage_background_color(bg),
-            blended: ground == Some(Ground::Mixed),
+            boxed,
         })
     }
 
@@ -370,12 +368,16 @@ impl TextTessellator<'_, '_> {
             out.color.push(entry, GlyphVertex::quad(quad.bounds, quad.uv, [1.0; 4]));
             return;
         }
-        if paint.blended {
-            out.overhang.push(entry, quad);
-            return;
-        }
         let opaque = if matches!(entry, AnyAtlasEntry::Subpixel(_)) { &mut out.subpixel } else { &mut out.mask };
-        push_coverage((entry, quad), (paint.strict, paint.ink_clip), opaque, &mut out.overhang);
+        let Some((window, base)) = paint.boxed else {
+            push_coverage((entry, quad), (paint.strict, paint.ink_clip), opaque, &mut out.overhang);
+            return;
+        };
+        for (piece, color) in super::super::blocks::pieces(self.params, window, base, ink) {
+            let Some(part) = clip_coverage(quad, Some(&piece)) else { continue };
+            let part = CoverageGlyphInstance { bg_color: coverage_background_color(color), ..part };
+            push_coverage((entry, part), (paint.strict, paint.ink_clip), opaque, &mut out.overhang);
+        }
     }
 }
 

@@ -1,12 +1,12 @@
 //! Boxes behind the text (`TextBlock`): drawn over the windows' own
 //! backgrounds and under the rows'. Text with no background of its own
 //! paints the window's in its cells, which would hide a box; over one its
-//! cells stay bare, and its glyphs are blended with what they stand on.
+//! cells stay bare, and each glyph is drawn on the colours it stands on.
 
 use std::hash::{DefaultHasher, Hash, Hasher};
 
 use romacs_display_protocol::frame_glyphs::{FrameGlyph, FrameGlyphBuffer, TextBlock};
-use romacs_display_protocol::types::{Color, Point, Rect};
+use romacs_display_protocol::types::{Color, DisplayWindowId, Rect};
 
 use super::super::vertex::RoundedRectVertex;
 use super::{PassPipelines, WgpuRenderer};
@@ -19,66 +19,62 @@ use super::rows::Segment;
 
 /// How wide a block's rail is.
 const RAIL: f32 = 3.0;
+/// How far a row's ink may leave its cells.
+const REACH: f32 = 8.0;
 
-/// What a glyph with the window's background stands on.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(super) enum Ground {
-    /// One colour, all over its cell.
-    Even(Color),
-    /// A box's side, corner or rail crosses its cell.
-    Mixed,
+/// Whether a box shows behind GLYPH of FRAME, whose background is BG: it
+/// then paints none of its own.
+pub(super) fn behind(frame: &FrameGlyphBuffer, glyph: &FrameGlyph, bg: Color) -> bool {
+    if frame.blocks.is_empty() { return false; }
+    let Some((window, cell)) = glyph.window_id().zip(glyph.box_rect()) else { return false };
+    frame.blocks.iter().any(|block| block.window == window && block.base == bg && block.bounds.intersects(&cell))
 }
 
-/// Where a cell lies of a box.
-#[derive(Clone, Copy, PartialEq)]
-enum Lies { Outside, Inside, Across }
-
-fn lies(cell: Rect, block: &TextBlock) -> Lies {
-    let b = block.bounds;
-    if !cell.intersects(&b) { return Lies::Outside; }
-    let edge = if block.edge.is_some() { 1.0 } else { 0.0 };
-    let left = if block.rail.is_some() { RAIL } else { edge };
-    // A cell that ends where the box does is inside it.
-    let slack = 0.01;
-    let within = [(cell.x - left, cell.y - edge), (cell.right() + edge, cell.y - edge), (cell.x - left, cell.bottom() + edge), (cell.right() + edge, cell.bottom() + edge)]
-        .into_iter().all(|(x, y)| {
-            let (x, y) = (if x < b.x + b.width / 2.0 { x + slack } else { x - slack }, if y < b.y + b.height / 2.0 { y + slack } else { y - slack });
-            b.contains_rounded(Point::new(x, y), block.radius)
-        });
-    if within { Lies::Inside } else { Lies::Across }
-}
-
-/// What GLYPH of FRAME, whose background is BG, stands on where a box
-/// shows behind it; None where it paints its own.
-pub(super) fn ground(frame: &FrameGlyphBuffer, glyph: &FrameGlyph, bg: Color) -> Option<Ground> {
-    if frame.blocks.is_empty() { return None; }
-    let (window, cell) = (glyph.window_id()?, glyph.box_rect()?);
-    let mut ground = None;
-    for block in frame.blocks.iter().filter(|block| block.window == window && block.base == bg) {
-        ground = match (lies(cell, block), block.fill) {
-            (Lies::Outside, _) => ground,
-            (Lies::Across, _) => Some(Ground::Mixed),
-            (Lies::Inside, Some(fill)) => Some(Ground::Even(fill)),
-            (Lies::Inside, None) => ground.or(Some(Ground::Even(bg))),
-        };
+/// INK, where a character of WINDOW with the background BASE draws in
+/// PARAMS' target, cut into parts that each stand on one colour.
+pub(super) fn pieces(params: &FrameParams<'_>, window: DisplayWindowId, base: Color, ink: Rect) -> Vec<(Rect, Color)> {
+    let mut pieces = vec![(ink, base)];
+    for block in params.frame_glyphs.blocks.iter().filter(|block| block.window == window && block.base == base) {
+        let bounds = placed(block, params);
+        if !bounds.intersects(&ink) { continue; }
+        let rail = Rect::new(bounds.x, bounds.y, RAIL.min(bounds.width), bounds.height);
+        for (rect, color) in [(bounds, block.fill), (rail, block.rail)] {
+            let Some(color) = color else { continue };
+            pieces = pieces.into_iter().flat_map(|piece| repainted(piece, rect, color)).collect();
+        }
     }
-    ground
+    pieces
+}
+
+/// The parts of PIECE, painted COLOR inside RECT and as it is outside.
+fn repainted((piece, own): (Rect, Color), rect: Rect, color: Color) -> impl Iterator<Item = (Rect, Color)> {
+    let across = |piece: Rect, from: f32, to: f32| Rect::new(from, piece.y, to - from, piece.height);
+    let down = |piece: Rect, from: f32, to: f32| Rect::new(piece.x, from, piece.width, to - from);
+    let (left, right) = (rect.x.clamp(piece.x, piece.right()), rect.right().clamp(piece.x, piece.right()));
+    let (top, bottom) = (rect.y.clamp(piece.y, piece.bottom()), rect.bottom().clamp(piece.y, piece.bottom()));
+    let inner = across(piece, left, right);
+    [
+        (across(piece, piece.x, left), own), (across(piece, right, piece.right()), own),
+        (down(inner, piece.y, top), own), (down(inner, bottom, piece.bottom()), own),
+        (down(inner, top, bottom), color),
+    ].into_iter().filter(|(rect, _)| rect.width > 0.0 && rect.height > 0.0)
 }
 
 /// KEY, a row's drawn from ORIGIN, and what the boxes of FRAME make of
-/// SEGMENT, that row: a box's end out of the row's reach is not told, so
-/// the rows inside a box that grows keep their keys.
+/// SEGMENT, that row: where a box ends out of the row's reach is not told,
+/// so the rows inside a box that grows keep their keys.
 pub(super) fn key(key: u64, frame: &FrameGlyphBuffer, segment: &Segment<'_>, origin: f32) -> u64 {
     let mut h = DefaultHasher::new();
     let mut met = false;
     for block in frame.blocks.iter().filter(|block| segment.meets(block.window, block.bounds)) {
-        let TextBlock { window: _, bounds, clip: _, radius, fill, edge, rail, base } = block;
-        let reach = radius + 1.0;
-        let top = (bounds.y + reach > segment.top).then(|| (bounds.y - origin).to_bits());
-        let bottom = (bounds.bottom() - reach < segment.bottom).then(|| (bounds.bottom() - origin).to_bits());
-        (top, bottom, [bounds.x, bounds.width, *radius].map(f32::to_bits), edge.is_some(), rail.is_some()).hash(&mut h);
-        for color in [fill.unwrap_or(*base), *base] { [color.r, color.g, color.b, color.a].map(f32::to_bits).hash(&mut h); }
-        fill.is_some().hash(&mut h);
+        // Its corners and outline are drawn apart from the rows.
+        let TextBlock { window: _, bounds, clip: _, radius: _, fill, edge: _, rail, base } = block;
+        let top = (bounds.y + REACH > segment.top).then(|| (bounds.y - origin).to_bits());
+        let bottom = (bounds.bottom() - REACH < segment.bottom).then(|| (bounds.bottom() - origin).to_bits());
+        (top, bottom, [bounds.x, bounds.width].map(f32::to_bits)).hash(&mut h);
+        for color in [*fill, *rail, Some(*base)] {
+            color.map(|color| [color.r, color.g, color.b, color.a].map(f32::to_bits)).hash(&mut h);
+        }
         met = true;
     }
     if !met { return key; }
@@ -94,11 +90,12 @@ pub(super) struct BlockVertices {
     pub(super) rails: Vec<RoundedRectVertex>,
 }
 
-/// R with its sides on whole device pixels at SCALE.
-fn snapped(r: Rect, scale: f32) -> Rect {
+/// BLOCK's box in PARAMS' target, its sides on whole device pixels.
+fn placed(block: &TextBlock, params: &FrameParams<'_>) -> Rect {
+    let ((dx, dy), scale, b) = (params.offset, params.device_scale.get(), block.bounds);
     let snap = |v: f32| (v * scale).round() / scale;
-    let (x, y) = (snap(r.x), snap(r.y));
-    Rect::new(x, y, snap(r.right()) - x, snap(r.bottom()) - y)
+    let (x, y) = (snap(b.x + dx), snap(b.y + dy));
+    Rect::new(x, y, snap(b.right() + dx) - x, snap(b.bottom() + dy) - y)
 }
 
 /// PARAMS' frame's boxes, each cut to its window's text area.
@@ -107,7 +104,7 @@ pub(super) fn vertices(params: &FrameParams<'_>) -> BlockVertices {
     let (offset, scale) = (params.offset, params.device_scale.get());
     for block in &params.frame_glyphs.blocks {
         let Some(clip) = moved(Some(block.clip), offset) else { continue };
-        let Some(b) = moved(Some(block.bounds), offset).map(|b| snapped(b, scale)) else { continue };
+        let b = placed(block, params);
         let add = |to: &mut Vec<RoundedRectVertex>, color: Option<Color>, border: f32, clip: Rect| {
             let Some(color) = color else { return };
             let start = to.len();
