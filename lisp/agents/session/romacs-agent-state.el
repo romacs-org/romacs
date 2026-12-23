@@ -55,6 +55,9 @@
 (defvar romacs-agent--delivered-seq-function (lambda (_session) 0)
   "Function called with (SESSION) for the seq of its last end its parent got.")
 
+(defvar romacs-agent-echo-functions nil
+  "Functions called with (SESSION) after an echoed harness input record.")
+
 ;;; Held-observer release and change notifications
 
 (defun romacs-agent--release-later ()
@@ -743,8 +746,11 @@ The original session acknowledges held notes during catch-up."
           (unless (romacs-agent--increments-only-p record cursor decoded)
             (romacs-agent--summary-stale (romacs-agent-id session)))
           (romacs-agent--deliver-record-events session events seq time)
-          (when (and romacs-agent--advance-function (romacs-agent-caught-up session))
-            (funcall romacs-agent--advance-function session)))))))
+          (when (romacs-agent-caught-up session)
+            (when romacs-agent--advance-function
+              (funcall romacs-agent--advance-function session))
+            (unless (eq input :absent)
+              (romacs-agent--run-hook 'romacs-agent-echo-functions session))))))))
 
 (defun romacs-agent-replay-copy (session from &optional harness)
   "A copy of SESSION to replay its records from place FROM into
