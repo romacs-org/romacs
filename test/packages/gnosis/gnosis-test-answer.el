@@ -40,8 +40,8 @@
   (should-not (gnosis-answer-aliases-from-section "\n\n"))
   (should-error (gnosis-answer-aliases-from-section "- one\n  continuation")))
 
-(ert-deftest gnosis-test-answer-numbers-are-exact ()
-  "Typo tolerance forgives words, never a different number or unit."
+(ert-deftest gnosis-test-answer-exact-tokens ()
+  "Typo tolerance forgives words, never a number, unit, sign or numeral."
   (dolist (case '(("10" "15" nil) ("10" "100" nil) ("100" "10" nil)
                   ("1.5" "15" nil) ("15" "1.5" nil) ("2-3" "23" nil)
                   ("0.5 mg" "0.6 mg" nil) ("2026-11-05" "2026-11-06" nil)
@@ -55,15 +55,9 @@
                   ("Vitamin B12" "Vitamn B12" t)
                   ("Vitamin B12 deficiency" "Vitamin B12 deficency" t)
                   ("10" "10" t) ("1.5" "1.5" t)
-                  ("Athens" "athenz" t) ("1,5 mg" "1.5 mg" t)))
-    (ert-info ((format "%S vs %S" (nth 0 case) (nth 1 case)))
-      (should (eq (nth 2 case)
-                  (and (gnosis-answer-match-p (nth 0 case) (nth 1 case) nil 1) t)))
-      (should (eq (nth 2 case) (and (gnosis-compare-strings (nth 0 case) (nth 1 case)) t))))))
-
-(ert-deftest gnosis-test-answer-signed-decimals-units-and-roman-are-exact ()
-  "Signed quantities, leading decimals, units and Roman numerals are exact."
-  (dolist (case '(;; Leading decimals vs integers.
+                  ("Athens" "athenz" t) ("1,5 mg" "1.5 mg" t)
+                  ;; Signs, leading decimals, units and Roman numerals.
+                  ;; Leading decimals vs integers.
                   ("5 mg" ".5 mg" nil) (".5 mg" "5 mg" nil)
                   ("5 mg" ",5 mg" nil) ("0.5 mg" ".5 mg" nil)
                   (".5 mg" ".5 mg" t) (".5 mg daily" ".5 mg daly" t)
@@ -97,16 +91,9 @@
                   ("factor V Leiden" "factor V Leidin" t)
                   ;; Ordinary prose words (including \"mix\") keep typo tolerance.
                   ("mix well" "mox well" t)
-                  ("pericardiocentesis" "pericardocentesis" t)))
-    (ert-info ((format "%S vs %S" (nth 0 case) (nth 1 case)))
-      (should (eq (nth 2 case)
-                  (and (gnosis-answer-match-p (nth 0 case) (nth 1 case) nil 1) t)))
-      (should (eq (nth 2 case)
-                  (and (gnosis-compare-strings (nth 0 case) (nth 1 case)) t))))))
-
-(ert-deftest gnosis-test-answer-fractions-scripts-and-si-prefix-case ()
-  "Unicode fractions, superscripts/subscripts and SI unit prefix case are exact."
-  (dolist (case '(;; Unicode fractions (must reject different fractions).
+                  ("pericardiocentesis" "pericardocentesis" t)
+                  ;; Fractions, scripts and SI prefix case.
+                  ;; Unicode fractions (must reject different fractions).
                   ("½ tablet" "¼ tablet" nil)
                   ("¼ tablet" "½ tablet" nil)
                   ("½ tablet" "¾ tablet" nil)

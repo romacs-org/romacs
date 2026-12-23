@@ -620,8 +620,8 @@ mod tests {
         let world = World { store: store.clone(), key, recipe: vec![] };
         // Each manifest read a file that is not there: it holds as long as
         // that stays so, and the two name different Lisp.
-        let manifest = |name: &str| serde_json::json!({"records": [{"kind": "file-read",
-            "path": store.join(name).to_str().unwrap(), "result": {"errno": libc::ENOENT}}]});
+        let manifest = |name: &str| serde_json::json!({"format": romacs_vm::world::store::FORMAT, "absent": {},
+            "records": [{"kind": "file-read", "path": store.join(name).to_str().unwrap(), "result": {"errno": libc::ENOENT}}]});
         let (v1, v2) = (manifest("v1.el"), manifest("v2.el"));
         let published = store.join(format!("{}.json", crate::world::hex(&key)));
         std::fs::write(&published, v2.to_string()).unwrap();

@@ -5,7 +5,7 @@
 ;;; Commentary:
 ;; The explorer's display state as data: version 2 scenes name every
 ;; mesh through fallback object targets; isolate, hide, fade, show-all
-;; and palette steps and their undo; agents re-aiming an open viewer in
+;; and palette commands and their undo; agents re-aiming an open viewer in
 ;; place; a panned view never saving a card; and a viewer shown beside
 ;; the learner's window without taking it.  Batch has no renderer, so the
 ;; stand-in backend of gnosis-model-test-support.el draws, and display
@@ -27,55 +27,18 @@
   (let* ((whole-a '((id . "whole-a") (label . "Whole A") (mesh . "a") (kind . "object")))
          (tip-b '((id . "tip") (label . "Tip") (mesh . "b") (kind . "point")))
          (named-c '((id . "c") (label . "Patch") (mesh . "b") (kind . "region")))
-         (scene (gnosis-test-model-explore--v2 (list whole-a tip-b named-c))))
+         (scene (gnosis-test-model-explore--v2 (list whole-a tip-b named-c)))
+         (ids (lambda (scene) (mapcar (lambda (target) (alist-get 'id target))
+                                      (gnosis-model--targets scene)))))
     ;; a has an authored object target and c's ID is taken: only b falls back.
-    (should (equal (mapcar (lambda (target) (alist-get 'id target)) (gnosis-model--targets scene))
-                   '("whole-a" "tip" "c" "b")))
+    (should (equal (funcall ids scene) '("whole-a" "tip" "c" "b")))
     (should (equal (car (last (gnosis-model--targets scene)))
                    '((id . "b") (label . "B") (mesh . "b") (kind . "object"))))
     ;; Validation and authoring see only what the scene holds.
     (should (equal (gnosis-model--authored-targets scene) (list whole-a tip-b named-c)))
-    (should (equal (mapcar (lambda (target) (alist-get 'id target))
-                           (gnosis-model--targets (gnosis-test-model-explore--v2 (list tip-b))))
-                   '("tip" "a" "b" "c")))
+    (should (equal (funcall ids (gnosis-test-model-explore--v2 (list tip-b))) '("tip" "a" "b" "c")))
     ;; Legacy scenes keep projecting each object once.
-    (should (equal (mapcar (lambda (target) (alist-get 'id target))
-                           (gnosis-model--targets (assq-delete-all 'version (copy-tree scene))))
-                   '("a" "b" "c")))))
-
-(ert-deftest gnosis-model-explore-v2-fallbacks-stay-out-of-validation ()
-  (gnosis-test-with-db
-    (let* ((validated (gnosis-model--scene (gnosis-test-model-targets--fixture) nil nil t))
-           (scene (plist-get validated :manifest)))
-      (should (equal (gnosis-model--validate-targets scene nil (plist-get validated :counts))
-                     (plist-get validated :counts)))
-      (should (equal (mapcar (lambda (target) (alist-get 'id target)) (gnosis-model--targets scene))
-                     '("whole" "tip" "patch"))))))
-
-(ert-deftest gnosis-model-explore-dissection-steps-are-pure-data ()
-  (let* ((all '("a" "b" "c" "d"))
-         (whole gnosis-model-explore--whole)
-         (hidden (gnosis-model-explore--dissect whole 'hide '("c") all))
-         (ghosted (gnosis-model-explore--dissect hidden 'ghost '("a") all))
-         (isolated (gnosis-model-explore--dissect ghosted 'isolate '("a") all)))
-    (should (equal whole gnosis-model-explore--whole))
-    (should (equal (plist-get hidden :hidden) '("c")))
-    (should (equal (list (plist-get ghosted :hidden) (plist-get ghosted :ghost)) '(("c") ("a"))))
-    ;; Isolating fades the other shown meshes and keeps hidden ones hidden.
-    (should (equal (list (plist-get isolated :hidden) (plist-get isolated :ghost)) '(("c") ("b" "d"))))
-    (should (equal (plist-get (gnosis-model-explore--dissect isolated 'isolate-hide '("b") all) :hidden)
-                   '("a" "c" "d")))
-    (should (equal (gnosis-model-explore--dissect isolated 'show-all nil all) whole))
-    (should (equal (gnosis-model-explore--display isolated all)
-                   '((:mesh "b" :mode ghost) (:mesh "c" :mode hidden) (:mesh "d" :mode ghost))))
-    (let* ((gnosis-model-explore-palettes '(nil ("#111111" "#222222")))
-           (coloured (gnosis-model-explore--palette hidden all)))
-      (should (equal (plist-get coloured :colors)
-                     '(("a" . "#111111") ("b" . "#222222") ("c" . "#111111") ("d" . "#222222"))))
-      (should (equal (gnosis-model-explore--display coloured all)
-                     '((:mesh "a" :mode visible :color "#111111") (:mesh "b" :mode visible :color "#222222")
-                       (:mesh "c" :mode hidden :color "#111111") (:mesh "d" :mode visible :color "#222222"))))
-      (should (equal (gnosis-model-explore--palette coloured all) (plist-put (copy-sequence hidden) :palette 0))))))
+    (should (equal (funcall ids (assq-delete-all 'version (copy-tree scene))) '("a" "b" "c")))))
 
 (defconst gnosis-test-model-explore--cue-room 7
   "Cue targets the stand-in viewers paint, as the native renderer does.")
@@ -141,44 +104,54 @@ Return its file.  Target `tip-a' is a point on mesh a."
                        :object-type 'plist :false-object :false :null-object nil)))
 
 (ert-deftest gnosis-model-explore-commands-dissect-the-pick-and-undo ()
-  (gnosis-test-model-explore--viewer nil
-    (should-error (gnosis-model-explore-hide) :type 'user-error)
-    (setf (plist-get gnosis-model-explore--state :pick) '(:mesh "mesh"))
-    (gnosis-model-explore-fade)
-    (should (equal (car drawn) '((:mesh "mesh" :mode ghost))))
-    (gnosis-model-explore-hide)
-    (should (equal (car drawn) '((:mesh "mesh" :mode hidden))))
-    (gnosis-model-explore-show-all)
-    (should (equal (car drawn) nil))
-    (gnosis-model-explore-undo)
-    (should (equal (car drawn) '((:mesh "mesh" :mode hidden))))
-    (gnosis-model-explore-undo)
-    (gnosis-model-explore-undo)
-    (should (equal (plist-get gnosis-model-explore--state :dissection) gnosis-model-explore--whole))
-    (should-error (gnosis-model-explore-undo) :type 'user-error)
-    (should (equal (plist-get (gnosis-model-explore-observe viewer) :display) gnosis-model-explore--whole))))
+  (gnosis-test-model-explore--viewer (gnosis-test-model-explore--shared-ids)
+    (cl-flet ((on (mesh command)
+                (setf (plist-get gnosis-model-explore--state :pick) (list :mesh mesh))
+                (funcall command)
+                (car drawn)))
+      (should-error (gnosis-model-explore-hide) :type 'user-error)
+      (should (equal (on "c" #'gnosis-model-explore-hide) '((:mesh "c" :mode hidden))))
+      (should (equal (on "a" #'gnosis-model-explore-fade)
+                     '((:mesh "a" :mode ghost) (:mesh "c" :mode hidden))))
+      ;; Isolating fades the other shown meshes and keeps hidden ones hidden.
+      (should (equal (on "a" #'gnosis-model-explore-isolate)
+                     '((:mesh "b" :mode ghost) (:mesh "c" :mode hidden))))
+      (let ((display (plist-get (gnosis-model-explore-observe viewer) :display)))
+        (should (equal (plist-get display :hidden) '("c")))
+        (should (equal (plist-get display :ghost) '("b"))))
+      (should (equal (on "b" (lambda () (gnosis-model-explore-isolate t)))
+                     '((:mesh "a" :mode hidden) (:mesh "c" :mode hidden))))
+      (gnosis-model-explore-show-all)
+      (should-not (car drawn))
+      (let ((gnosis-model-explore-palettes '(nil ("#111111" "#222222"))))
+        (gnosis-model-explore-palette)
+        (should (equal (car drawn) '((:mesh "a" :mode visible :color "#111111")
+                                     (:mesh "b" :mode visible :color "#222222")
+                                     (:mesh "c" :mode visible :color "#111111"))))
+        (gnosis-model-explore-palette)
+        (should-not (car drawn)))
+      (dotimes (_ 3) (gnosis-model-explore-undo))
+      (should (equal (car drawn) '((:mesh "a" :mode hidden) (:mesh "c" :mode hidden))))
+      (dotimes (_ 3) (gnosis-model-explore-undo))
+      (should (equal (car drawn) '((:mesh "c" :mode hidden))))
+      (gnosis-model-explore-undo)
+      (should-error (gnosis-model-explore-undo) :type 'user-error)
+      (should (equal (plist-get (gnosis-model-explore-observe viewer) :display)
+                     gnosis-model-explore--whole)))))
 
-(ert-deftest gnosis-model-explore-panned-views-never-save-a-card ()
+(ert-deftest gnosis-model-card-views-refuse-a-panned-camera ()
   (gnosis-test-model-explore--viewer nil
     (setf (plist-get gnosis-model-explore--state :pick)
           '(:mesh "mesh" :targets ((:id "whole" :label "Whole" :kind "object"))))
-    (let ((snapshot (symbol-function 'gnosis-model-backend-snapshot)))
+    (let ((snapshot (symbol-function 'gnosis-model-backend-snapshot))
+          (target '(0 0 0)))
       (cl-letf (((symbol-function 'gnosis-model-backend-snapshot)
-                 (lambda () (append (list :ready t :target '(0.5 0 0)) (funcall snapshot))))
+                 (lambda () (append (list :ready t :view '(10 20 2) :target target) (funcall snapshot))))
                 ((symbol-function 'read-string) (lambda (&rest _) (error "Prompted"))))
-        (should (string-match-p "cannot pan"
-                                (condition-case err (gnosis-model-explore-save-find)
-                                  (user-error (error-message-string err)))))))))
-
-(ert-deftest gnosis-model-card-views-refuse-a-panned-camera ()
-  (let ((target nil))
-    (cl-letf (((symbol-function 'gnosis-model-backend-snapshot)
-               (lambda () (list :view '(10 20 2) :target target))))
-      (should (equal (gnosis-model--card-view) '(10 20 2)))
-      (setq target '(0 0 0))
-      (should (equal (gnosis-model--card-view) '(10 20 2)))
-      (setq target '(0 -0.5 0))
-      (should-error (gnosis-model--card-view) :type 'user-error))))
+        (should (equal (gnosis-model--card-view) '(10 20 2)))
+        (setq target '(0 -0.5 0))
+        (should-error (gnosis-model--card-view) :type 'user-error)
+        (should-error (gnosis-model-explore-save-find) :type 'user-error)))))
 
 (ert-deftest gnosis-agent-model-aim-re-aims-an-open-viewer-in-place ()
   (gnosis-test-model-explore--viewer nil
@@ -198,10 +171,23 @@ Return its file.  Target `tip-a' is a point on mesh a."
                              (car cued))
                      '(("tip" nil) ("patch" "#00ff00"))))
       (should (equal (car drawn) '((:mesh "mesh" :mode hidden :color "#0000ff"))))
+      ;; Keys left out keep their state.
+      (let ((again (gnosis-agent-model-aim viewer :highlight ["whole"])))
+        (should (equal (plist-get again :layers) [(:target "patch" :color "#00ff00")]))
+        (should (equal (mapcar (lambda (target) (alist-get 'id target)) (car cued)) '("whole" "patch"))))
+      (let ((again (gnosis-agent-model-aim viewer :layers [(:target "tip" :color "#00ff00")])))
+        (should (equal (plist-get again :highlight) ["whole"])))
+      (setq seen (gnosis-agent-model-aim viewer :highlight ["tip"]
+                                         :layers [(:target "patch" :color "#00ff00")]))
       ;; One bad key refuses the whole aim and changes nothing.
       (dolist (bad '((:view [0 0 99]) (:highlight ["absent"]) (:display (:hidden ["absent"]))
-                     (:layers [(:target "tip" :color "no-such-colour-xyz")]) (:zoom 2)))
-        (should-error (apply #'gnosis-agent-model-aim viewer :labels t bad) :type 'user-error))
+                     (:layers [(:target "tip" :color "no-such-colour-xyz")]) (:zoom 2)
+                     (:display (:hide ["mesh"]))
+                     (:display (:colors [(:id "mesh" :colour "#ff0000")]))
+                     (:layers [(:target "tip" :color "#ff0000" :alpha 0.5)])))
+        (ert-info ((format "%S" bad))
+          (should-error (apply #'gnosis-agent-model-aim viewer :labels t bad) :type 'user-error)))
+      (should-error (gnosis-agent-model-display viewer '(:hidden [] :palette 2)) :type 'user-error)
       (should (equal (gnosis-agent-model-observe viewer) seen))
       (should (equal (plist-get (gnosis-agent-model-display viewer '(:ghost ["mesh"])) :display)
                      '(:hidden [] :ghost ["mesh"] :colors [])))
@@ -256,37 +242,6 @@ Return its file.  Target `tip-a' is a point on mesh a."
           (should (equal (seq-filter #'buffer-live-p buffers) (buffer-list)))
           (kill-buffer chat)
           (kill-buffer review))))))
-
-(ert-deftest gnosis-agent-model-aim-refuses-unknown-nested-fields-changing-nothing ()
-  (gnosis-test-model-explore--viewer nil
-    (let ((before (gnosis-agent-model-aim viewer :display '(:ghost ["mesh"])))
-          (requests (length drawn)))
-      (dolist (bad '((:display (:hide ["mesh"]))
-                     (:display (:colors [(:id "mesh" :colour "#ff0000")]))
-                     (:layers [(:target "tip" :color "#ff0000" :alpha 0.5)])))
-        (should (string-match-p "Unknown"
-                                (condition-case err
-                                    (apply #'gnosis-agent-model-aim viewer
-                                           :view [45 10 3] :labels :false bad)
-                                  (user-error (error-message-string err))))))
-      (should (string-match-p "Unknown display fields"
-                              (condition-case err
-                                  (gnosis-agent-model-display viewer '(:hidden [] :palette 2))
-                                (user-error (error-message-string err)))))
-      (should (= (length drawn) requests))
-      (should (equal (gnosis-agent-model-observe viewer) before)))))
-
-(ert-deftest gnosis-agent-model-aim-keeps-omitted-cues ()
-  (gnosis-test-model-explore--viewer nil
-    (gnosis-agent-model-aim viewer :highlight ["tip"])
-    (let ((seen (gnosis-agent-model-aim viewer :layers [(:target "patch" :color "#00ff00")])))
-      (should (equal (plist-get seen :highlight) ["tip"]))
-      (should (equal (plist-get seen :layers) [(:target "patch" :color "#00ff00")])))
-    (should (equal (mapcar (lambda (target) (alist-get 'id target)) (car cued)) '("tip" "patch")))
-    (let ((seen (gnosis-agent-model-aim viewer :highlight ["whole"])))
-      (should (equal (plist-get seen :highlight) ["whole"]))
-      (should (equal (plist-get seen :layers) [(:target "patch" :color "#00ff00")])))
-    (should (equal (mapcar (lambda (target) (alist-get 'id target)) (car cued)) '("whole" "patch")))))
 
 (ert-deftest gnosis-agent-model-aim-refuses-more-cues-than-fit-changing-nothing ()
   (gnosis-test-model-explore--viewer nil

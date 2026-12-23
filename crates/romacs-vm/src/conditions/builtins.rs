@@ -290,6 +290,7 @@ pub(super) const BUILTINS: &[(&str, &[&str], &str)] = &[
         &["permission-denied", "file-error", "error"],
         "Cannot access file or directory",
     ),
+    ("print-secret", &["print-secret", "error"], "Text marked secret is not printed here"),
     (
         "protected-field",
         &["protected-field", "error"],

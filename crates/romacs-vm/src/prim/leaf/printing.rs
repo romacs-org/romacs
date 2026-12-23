@@ -30,7 +30,7 @@ impl Leaf<'_> {
         self.vm.format_values(&values, Some(style)).map_err(|error| {
             if error == "floating-point overflow" {
                 Fault::Signal(self.intern("overflow-error"), Value::NIL)
-            } else { Fault::Error(error) }
+            } else { self.print_fault(error) }
         })
     }
 
@@ -86,11 +86,16 @@ impl Leaf<'_> {
         self.printing(overrides, stream, |vm, overrides, target| vm.print_unreadables(object, quoted, overrides, target))
     }
 
+    /// The fault a print that failed with ERROR signals.
+    fn print_fault(&mut self, error: String) -> Fault {
+        if error == crate::eval_data::PRINT_SECRET { Fault::Signal(self.intern("print-secret"), Value::NIL) } else { Fault::Error(error) }
+    }
+
     /// `prin1-to-string''s text: printed into a multibyte buffer, as GNU's
     /// ` prin1' buffer is, each unreadable object taking the next of ANSWERS.
     pub(crate) fn print_string(&mut self, object: Value, quoted: bool, overrides: Value, answers: Value) -> std::result::Result<Value, Fault> {
         let answers = self.vm.list_values(answers).map_err(Fault::Error)?;
-        let render = |cx: &mut Self| cx.vm.print_render_answered(object, quoted, overrides, PrintTarget::Buffer, answers.clone()).map_err(Fault::Error);
+        let render = |cx: &mut Self| cx.vm.print_render_answered(object, quoted, overrides, PrintTarget::Buffer, answers.clone()).map_err(|error| cx.print_fault(error));
         let text = self.quittable(|cx| match render(cx) {
             Err(Fault::Error(stopped)) if stopped == crate::eval_data::PRINT_STOPPED => { cx.native_poll()?; render(cx) }
             text => text,
@@ -121,7 +126,7 @@ impl Leaf<'_> {
         let target = self.print_target(stream, buffer);
         let result = print(self.vm, overrides, target);
         if let Some(current) = current { self.vm.set_buffer_cell(current); }
-        result.map_err(Fault::Error)
+        result.map_err(|error| self.print_fault(error))
     }
 
     /// STREAM's target, BUFFER being the buffer it prints into.
@@ -155,7 +160,7 @@ impl Leaf<'_> {
     pub(crate) fn princ_text(&mut self, object: Value, stream: Value, answers: Value) -> std::result::Result<Value, Fault> {
         let continuous = self.intern("print-continuous-numbering");
         let continuous = self.variable_value(continuous)?.is_some_and(|v| v != Value::NIL);
-        if continuous || !matches!(self.kind(object), Kind::String | Kind::Bytes) {
+        if continuous || !matches!(self.kind(object), Kind::String | Kind::Bytes) || self.hides_secrets_of(object)? {
             return self.print_text(object, false, Value::NIL, stream, answers);
         }
         let view = self.string_view(object)?;
@@ -169,6 +174,13 @@ impl Leaf<'_> {
         let nonascii = self.variable_value(nonascii)?.is_some_and(|v| v != Value::NIL);
         let text = self.vm.print_plain_string(object, target, nonascii).map_err(Fault::Error)?;
         Ok(self.vm.printed_value(text))
+    }
+
+    /// Whether the string OBJECT has properties and `print-secrets` hides
+    /// text by them: its text alone is not its print.
+    fn hides_secrets_of(&mut self, object: Value) -> std::result::Result<bool, Fault> {
+        Ok(matches!(self.vm.object_if(object), Some(data::Object::String(s) | data::Object::RawString(s)) if !s.properties.is_empty())
+            && self.variable_or_nil("print-secrets")? != Value::TRUE)
     }
 
     /// Whether printing TEXT to the buffer or marker STREAM runs Lisp.

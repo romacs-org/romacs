@@ -385,8 +385,7 @@ and `eshell--stored-incomplete-input' is a non-empty string, restore the
 saved input."
   (when (null eshell-history-index)
     (setq eshell--stored-incomplete-input
-          (buffer-substring-no-properties eshell-last-output-end
-                                          (point-max))))
+          (romacs-input-text eshell-last-output-end (point-max))))
   (setq eshell-history-index pos)
   ;; Can't use kill-region as it sets this-command
   (delete-region eshell-last-output-end (point-max))
@@ -511,11 +510,12 @@ See also `eshell-read-history'."
 	(with-temp-buffer
 	  (while (> index 0)
 	    (setq index (1- index))
-	    (let ((start (point)))
-              ;; Remove properties before inserting, to avoid trouble
-              ;; with read-only strings (Bug#28700).
-              (insert (substring-no-properties (ring-ref ring index)) ?\n)
-	      (subst-char-in-region start (1- (point)) ?\n ?\177)))
+	    (let ((start (point)) (input (ring-ref ring index)))
+	      (unless (romacs-secret-string-p input) ; Romacs
+		;; Remove properties before inserting, to avoid trouble
+		;; with read-only strings (Bug#28700).
+		(insert (substring-no-properties input) ?\n)
+		(subst-char-in-region start (1- (point)) ?\n ?\177))))
 	  (eshell-with-private-file-modes
 	   (write-region (point-min) (point-max) resolved-file append
 			 'no-message)))
@@ -596,7 +596,7 @@ See also `eshell-read-history'."
 	      pose (cdr pose))
 	(cl-assert (= (length posb) (length args)))
 	(cl-assert (<= (length posb) (length pose))))
-      (setq hist (buffer-substring-no-properties begin end))
+      (setq hist (romacs-input-text begin end))
       (let ((b posb) (e pose))
 	(while b
 	  (nconc textargs
@@ -611,7 +611,7 @@ See also `eshell-read-history'."
 (defun eshell-expand-history-references (beg end)
   "Parse and expand any history references in current input."
   (let ((result (eshell-hist-parse-arguments beg end))
-	(full-line (buffer-substring-no-properties beg end)))
+	(full-line (romacs-input-text beg end)))
     (when result
       (let ((textargs (nreverse (nth 0 result)))
 	    (posb (nreverse (nth 1 result)))

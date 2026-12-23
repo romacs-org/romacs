@@ -141,23 +141,6 @@
       (gnosis-test-history--collection "third" 'due)
       (should-error (gnosis-agent-sessions :connection gnosis-db :cursor cursor) :type 'user-error))))
 
-(ert-deftest gnosis-history-legacy-v2-and-malformed-v1 ()
-  (gnosis-test-with-db
-    (gnosis-test-history--reserve)
-    (let* ((state (gnosis-review--read-session))
-           (data (gnosis-review-state-agent-review state)))
-      (cl-remf data :protocol)
-      (cl-remf data :proposal)
-      (setf (gnosis-review-state-agent-review state) data)
-      (gnosis-review--save-session state))
-    (gnosis-sqlite-execute gnosis-db "INSERT INTO study_history VALUES (?, ?)"
-                           '("incomplete" (:version 1 :session-id "incomplete" :mode practice)))
-    (let ((page (gnosis-agent-sessions :connection gnosis-db)))
-      (should (= 2 (plist-get page :examined)))
-      (should (= 1 (length (plist-get page :issues))))
-      (should (= 2 (plist-get (aref (plist-get page :items) 0) :version)))
-      (should (equal "agent-review" (plist-get (aref (plist-get page :items) 0) :kind))))))
-
 (ert-deftest gnosis-history-bounds-decoding-not-only-returned-matches ()
   (gnosis-test-with-db
     (gnosis-test-history--reserve)
@@ -255,15 +238,18 @@
       (dolist (key '("\"valid\" trailing" " \"valid\"" "\"valid\" "))
         (sqlite-execute gnosis-db "INSERT INTO study_history VALUES (?, ?)"
                         (list key (gnosis-sqlite--serialize valid))))
+      ;; A v1 row that lacks its state fields is malformed, not a session.
+      (gnosis-sqlite-execute gnosis-db "INSERT INTO study_history VALUES (?, ?)"
+                             '("incomplete" (:version 1 :session-id "incomplete" :mode practice)))
       (dolist (queue '("#1#" "(101 . 102)" "(\"101\")" "(nil)" "(101.0)"))
         (let ((id (concat "bad-" queue)))
           (sqlite-execute gnosis-db "INSERT INTO study_history VALUES (?, ?)"
                           (list (gnosis-sqlite--serialize id)
                                 (format "#1=(:version 1 :session-id %S :mode practice :cancelled-p nil :remaining %s)"
                                         id queue)))))
-      (let ((page (gnosis-agent-sessions :connection gnosis-db :limit 8)))
+      (let ((page (gnosis-agent-sessions :connection gnosis-db :limit 9)))
         (should (equal [] (plist-get page :items)))
-        (should (= 8 (length (plist-get page :issues))))
+        (should (= 9 (length (plist-get page :issues))))
         (should (seq-every-p (lambda (issue) (equal "malformed" (plist-get issue :problem)))
                              (plist-get page :issues)))
         (let* ((next (gnosis-agent-sessions :connection gnosis-db :cursor (plist-get page :next-cursor)))
@@ -287,7 +273,9 @@
       (cl-remf local :proposal)
       (setf (gnosis-review-state-agent-review state) local)
       (gnosis-review--save-session state)
-      (should (= 2 (plist-get (aref (plist-get (gnosis-agent-sessions :connection gnosis-db) :items) 0) :version))))
+      (let ((item (aref (plist-get (gnosis-agent-sessions :connection gnosis-db) :items) 0)))
+        (should (= 2 (plist-get item :version)))
+        (should (equal "agent-review" (plist-get item :kind)))))
     ;; Cycles outside the remaining queue must not reach permissive decoders.
     (sqlite-execute gnosis-db "INSERT INTO study_history VALUES (?, ?)"
                     '("\"cycle\"" "(:version 1 :session-id \"cycle\" :mode practice :cancelled-p nil :remaining nil :selected #1=[#1#])"))

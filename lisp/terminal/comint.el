@@ -990,7 +990,7 @@ by the global keymap (usually `mouse-yank-at-click')."
       (and (< pos (field-end pos))
 	   (< (field-end pos) (point-max))
            (progn (setq field (field-at-pos pos))
-		  (setq input (field-string-no-properties pos)))))
+		  (setq input (romacs-input-text (field-beginning pos) (field-end pos))))))
     (if (or (null input) (null comint-accum-marker) field)
 	;; Fall back to the global definition if (i) the selected
 	;; buffer is not a comint buffer (which can happen if a
@@ -1131,7 +1131,9 @@ See also `comint-read-input-ring'."
 	   ;; than writing it one line at a time.
 	   (with-temp-buffer
 	     (while (> index 0)
-	       (insert (ring-ref ring (decf index)) separator))
+	       (let ((input (ring-ref ring (decf index))))
+		 (unless (romacs-secret-string-p input) ; Romacs
+		   (insert input separator))))
 	     (write-region nil nil file nil 'no-message))))))
 
 (defvar comint-dynamic-list-input-ring-window-conf)
@@ -2463,9 +2465,9 @@ the current line with any initial string matching the regexp
              ;; Make sure we're in an input rather than output field.
              (not (setq field-prop (get-char-property
                                     (setq bof (field-beginning)) 'field))))
-	(field-string-no-properties bof)
+	(romacs-input-text (field-beginning bof) (field-end bof))
       (comint-bol)
-      (buffer-substring-no-properties (point)
+      (romacs-input-text (point)
                                       (if (or comint-use-prompt-regexp
                                               (eq field-prop 'output))
 					  (line-end-position)
