@@ -298,7 +298,9 @@ it leaves out; or nil, as when BUFFER's base carries its text."
 (defun romacs-checkpoint--scan ()
   "The unsaved buffers, as (:entries PLAN-ENTRIES :lost NOTES).
 warm-restart.el loads only when a buffer may hold unsaved text."
-  (let ((candidates (seq-filter #'romacs-checkpoint--candidate-p (buffer-list))) entries lost)
+  (let ((candidates (seq-filter #'romacs-checkpoint--candidate-p
+                                (seq-difference (buffer-list) (mapcar (lambda (e) (plist-get e :buffer)) romacs-checkpoint--views))))
+        entries lost)
     (when candidates
       (require 'warm-restart)
       (dolist (buffer candidates)
@@ -529,31 +531,18 @@ decides after every hook instead (`romacs-checkpoint--at-handover')."
         (romacs-checkpoint--end (romacs-checkpoint--exit-action (plist-get (romacs-checkpoint--scan) :entries)
                                                                 romacs-checkpoint--exit-confirmed))))))
 
-(defun romacs-checkpoint--ticks ()
-  "Each buffer that may hold unsaved text with its text's tick, read from
-memory: no package is asked, and nothing waits."
-  (cl-loop for buffer in (buffer-list) when (romacs-checkpoint--candidate-p buffer)
-           collect (cons buffer (buffer-chars-modified-tick buffer))))
-
 (defun romacs-checkpoint--at-handover (held)
   "The last a session does whose successor restores an image that has HELD,
 each text's buffer id and tick, and each view's typed data
 \(`warm-restart--held-in'): delete its checkpoint only when that is all
 its unsaved text as it is now.  Else write it, whether the mode is on or
-not, for the successor to bring back (`romacs-checkpoint--after-restart').
-The look asks packages, and one may edit: look until nothing changed
-since, four times at most."
+not, for the successor to bring back (`romacs-checkpoint--after-restart')."
   (romacs-checkpoint--own)
-  (let ((inhibit-quit t) (romacs-checkpoint--views nil) seen)
-    (or (cl-loop repeat 4 do (setq seen (romacs-checkpoint--ticks))
-                 (with-demoted-errors "Checkpoint at restart: %S"
-                   (setq romacs-checkpoint--views (warm-restart--unheld-views held))
-                   (let ((keys (romacs-checkpoint--keys (plist-get (romacs-checkpoint--scan) :entries))))
-                     (romacs-checkpoint--end (and (cl-every (lambda (key) (member (take 2 key) held)) keys) 'clear))))
-                 thereis (equal seen (romacs-checkpoint--ticks)))
-        (progn (romacs-checkpoint--end 'keep)
-               (romacs-checkpoint--log "ending while a buffer keeps changing; the last checkpoint: %s"
-                                       (or romacs-checkpoint--file "none"))))))
+  (let ((inhibit-quit t))
+    (with-demoted-errors "Checkpoint at restart: %S"
+      (let* ((romacs-checkpoint--views (warm-restart--unheld-views held))
+             (keys (romacs-checkpoint--keys (plist-get (romacs-checkpoint--scan) :entries))))
+        (romacs-checkpoint--end (and (cl-every (lambda (key) (member (take 2 key) held)) keys) 'clear))))))
 
 (defun romacs-checkpoint--after-save ()
   "Delete this session's checkpoint once a save leaves no unsaved buffer."

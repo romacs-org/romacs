@@ -504,7 +504,7 @@ and what each view had unsaved with its buffer's id."
 \(`warm-restart--held-in') lacks, a chat's draft typed since."
   (cl-loop for buffer in (buffer-list)
            when (with-current-buffer buffer
-                  (when-let* (((warm-restart--handler)) ((not (warm-restart-unsaved-p)))
+                  (when-let* (((eq (car (warm-restart--classify)) 'handler)) ; one with text of its own goes as that
                               (data (ignore-errors (warm-restart--unsaved-data))))
                     (not (member (list (warm-restart--buffer-id) data) held))))
            collect (list :name (buffer-name buffer) :strategy 'handler :reason "typed since the image" :unsaved t :buffer buffer)))

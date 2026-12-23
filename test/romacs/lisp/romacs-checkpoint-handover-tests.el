@@ -105,21 +105,24 @@ restart makes, and `add' adding a text to `notes'."
       (should-not (rch--left)))))
 
 (ert-deftest romacs-checkpoint-handover-what-was-typed-in-a-view-comes-back ()
-  ;; A chat's draft: no text of its buffer, which its package fills.
-  (dolist (typed '("draft one" "draft two"))
+  ;; A chat's draft: no text of its buffer, which its package fills.  The
+  ;; buffer is writable when the draft is typed in it.
+  (dolist (case '(("draft one" t) ("draft two" t) ("draft one" nil) ("draft two" nil)))
     (rch--with
-      (let* ((desktop-buffer-mode-handlers
-              (cons (cons 'rct-view-mode (lambda (_file name misc) (rct--view name (plist-get misc :field)))) desktop-buffer-mode-handlers))
-             (view (rct--view "rch-view" "draft one"))
-             (image (rch--restart "rch" (lambda ()
-                                          (with-current-buffer view
-                                            (setq rct-typed typed)
-                                            (let ((inhibit-read-only t)) (insert "filled")))))))
-        (should (eq (equal typed "draft one") (null (rch--left))))
+      (pcase-let* ((`(,typed ,read-only) case) (late (equal typed "draft two"))
+                   (desktop-buffer-mode-handlers
+                    (cons (cons 'rct-view-mode (lambda (_file name misc) (rct--view name (plist-get misc :field))))
+                          desktop-buffer-mode-handlers))
+                   (view (rct--view "rch-view" "draft one"))
+                   (fill (lambda () (let ((inhibit-read-only t)) (insert "filled"))))
+                   (image (progn (with-current-buffer view (funcall fill) (setq buffer-read-only read-only))
+                                 (rch--restart "rch" (lambda () (with-current-buffer view (setq rct-typed typed) (funcall fill)))))))
+        (should (eq late (and (rch--left) t)))
         (warm-restart-restore-image image)
         (rch--take-up)
         (should (equal (buffer-local-value 'rct-typed (get-buffer "rch-view")) "draft one"))
-        (should (equal (rch--texts) (append (and (equal typed "draft two") '("draft two")) '("first" "other"))))
+        (should (equal (rch--texts) (append (and late '("draft two")) '("first" "other"))))
+        (should-not (plist-get (car romacs-checkpoint-last-report) :left-out))
         (should-not (rch--left))))))
 
 (ert-deftest romacs-checkpoint-handover-a-clones-text-is-held-once ()
@@ -152,21 +155,6 @@ restart makes, and `add' adding a text to `notes'."
       (should-not (warm-restart--held-in (list :buffers (list (list :id "another" :blob 0) (list :id id))) seen))
       (romacs-checkpoint--at-handover nil)
       (should (member "rch-notes" (rct--names romacs-checkpoint--file))))))
-
-(ert-deftest romacs-checkpoint-handover-the-last-look-is-made-again-when-it-changed-something ()
-  ;; It asks packages, and this one types in a buffer looked at before.
-  (rch--with
-    (let* ((left 1)
-           (warm-restart-blocker-functions
-            (list (lambda () (when (and (eq (current-buffer) other) (> left 0)) (cl-decf left) (funcall add " late")) nil))))
-      (with-current-buffer notes (warm-restart--buffer-id))
-      (romacs-checkpoint--at-handover nil)
-      (should (string-search "first late" (rct--bytes romacs-checkpoint--file)))
-      ;; One that never ends is given up on, its last text but one kept.
-      (setq left 1000)
-      (cl-letf (((symbol-function 'romacs-checkpoint--log) #'ignore)) (romacs-checkpoint--at-handover nil))
-      (should (< 980 left 1000))
-      (should (string-search "first late late late" (rct--bytes romacs-checkpoint--file))))))
 
 (ert-deftest romacs-checkpoint-handover-an-old-session-still-ending-is-waited-for ()
   (rch--with
