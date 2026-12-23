@@ -131,12 +131,10 @@
 
 (require 'dired)
 (require 'image-mode)
-(require 'widget)
 (require 'xdg)
 
 (eval-when-compile
-  (require 'cl-lib)
-  (require 'wid-edit))
+  (require 'cl-lib))
 
 (require 'image-dired-external)
 (require 'image-dired-tags)
