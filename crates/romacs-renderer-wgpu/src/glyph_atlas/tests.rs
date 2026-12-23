@@ -395,17 +395,17 @@ fn frame_font_installation_invalidates_atlas_on_catalog_generation_change() {
     let initial = romacs_display_protocol::font::FontCatalogGeneration::default();
 
     atlas.set_current_frame_fonts(frame.font_bindings());
-    atlas.cached_char_width = Some(7.0);
+    atlas.cached_font_ascent = Some(7.0);
     atlas.set_current_frame_fonts(frame.font_bindings());
     assert_eq!(
-        atlas.cached_char_width,
+        atlas.cached_font_ascent,
         Some(7.0),
         "the same catalog keeps what the atlas holds"
     );
 
     frame.font_catalog_generation = initial.next();
     atlas.set_current_frame_fonts(frame.font_bindings());
-    assert_eq!(atlas.cached_char_width, None, "a new catalog clears it");
+    assert_eq!(atlas.cached_font_ascent, None, "a new catalog clears it");
 }
 
 #[cfg(target_os = "linux")]

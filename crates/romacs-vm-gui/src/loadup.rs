@@ -99,15 +99,7 @@ pub struct FormFailure {
 /// Returns an error for unbalanced lists, a top-level atom or string,
 /// or a load site whose file name is not a literal string.
 pub fn load_sites(source: &str) -> Result<(Vec<Span>, Vec<Site>), String> {
-    scan_forms(source, true)
-}
-
-/// Read top-level form spans `(start, end, line)` without interpreting nested load calls.
-///
-/// # Errors
-/// Returns an error for unbalanced lists or a top-level atom or string.
-pub fn form_spans(source: &str) -> Result<Vec<Span>, String> {
-    scan_forms(source, false).map(|(spans, _)| spans)
+    scan_forms(source)
 }
 
 /// The wrapper every rewritten load site calls. Plain functions only, defined
