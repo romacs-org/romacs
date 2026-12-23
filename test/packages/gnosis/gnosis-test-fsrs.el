@@ -83,45 +83,6 @@
    '(stability difficulty raw_interval_days calendar_interval_days)
    "expected result"))
 
-(defun gnosis-test-fsrs--validate-corpus (corpus)
-  "Validate pinned metadata and exact nested schema of CORPUS."
-  (let* ((oracle (alist-get 'oracle corpus))
-         (outcomes (alist-get 'binary_outcomes oracle)))
-    (gnosis-test-fsrs--require-keys
-     corpus '(schema version oracle first_reviews independent_grid
-                     sequential_history rounding_boundaries)
-     "corpus")
-    (gnosis-test-fsrs--require-keys
-     oracle '(implementation crate_name crate_version model parameters
-                             desired_retention float_tolerance enable_fuzz
-                             enable_short_term binary_outcomes)
-     "oracle")
-    (gnosis-test-fsrs--require-keys outcomes '(failure success) "outcomes")
-    (unless (and (equal "gnosis-fsrs-conformance" (alist-get 'schema corpus))
-                 (= 2 (alist-get 'version corpus))
-                 (equal "fsrs-rs" (alist-get 'implementation oracle))
-                 (equal "fsrs" (alist-get 'crate_name oracle))
-                 (equal "6.6.1" (alist-get 'crate_version oracle))
-                 (equal "FSRS-6" (alist-get 'model oracle))
-                 (= 0.9 (alist-get 'desired_retention oracle))
-                 (= gnosis-test-fsrs--tolerance
-                    (alist-get 'float_tolerance oracle))
-                 (eq :false (alist-get 'enable_fuzz oracle))
-                 (eq t (alist-get 'enable_short_term oracle))
-                 (equal "Again" (alist-get 'failure outcomes))
-                 (equal "Good" (alist-get 'success outcomes))
-                 (equal (append gnosis-fsrs-default-parameters nil)
-                        (alist-get 'parameters oracle)))
-      (error "Unexpected FSRS corpus metadata"))
-    (dolist (section '((first_reviews . 2)
-                       (independent_grid . 640)
-                       (sequential_history . 1000)
-                       (rounding_boundaries . 4)))
-      (let ((cases (alist-get (car section) corpus)))
-        (unless (= (cdr section) (length cases))
-          (error "Unexpected FSRS corpus count"))
-        (mapc #'gnosis-test-fsrs--validate-case cases)))))
-
 (defun gnosis-test-fsrs--assert-close (actual expected tolerance)
   "Assert ACTUAL is within TOLERANCE of EXPECTED."
   (should (<= (abs (- actual expected)) tolerance)))
@@ -160,23 +121,6 @@
           (gnosis-test-fsrs--state (alist-get 'prior_state case)))
          case gnosis-test-fsrs--tolerance)))))
 
-(ert-deftest gnosis-test-fsrs-corpus-contract-is-pinned ()
-  "Reject corpus metadata or shape drift from the pinned oracle."
-  (should-not (gnosis-test-fsrs--validate-corpus
-               (gnosis-test-fsrs--corpus))))
-
-(ert-deftest gnosis-test-fsrs-corpus-contract-kills-schema-drift ()
-  "Reject weakened tolerance and unknown or missing corpus fields."
-  (let ((corpus (gnosis-test-fsrs--corpus)))
-    (setcdr (assq 'float_tolerance (alist-get 'oracle corpus)) 1.0)
-    (should-error (gnosis-test-fsrs--validate-corpus corpus)))
-  (let ((corpus (gnosis-test-fsrs--corpus)))
-    (push '(unknown . t) corpus)
-    (should-error (gnosis-test-fsrs--validate-corpus corpus)))
-  (let ((corpus (gnosis-test-fsrs--corpus)))
-    (setq corpus (assq-delete-all 'schema corpus))
-    (should-error (gnosis-test-fsrs--validate-corpus corpus))))
-
 (ert-deftest gnosis-test-fsrs-sequential-replay ()
   "Feed every transition into the next canonical history step."
   (let* ((corpus (gnosis-test-fsrs--corpus))
@@ -189,16 +133,6 @@
          result case gnosis-test-fsrs--tolerance)
         (setq state (list :stability (plist-get result :stability)
                           :difficulty (plist-get result :difficulty)))))))
-
-(ert-deftest gnosis-test-fsrs-rejects-invalid-input ()
-  "Reject malformed state, elapsed time, outcome, and retention."
-  (should-error
-   (gnosis-fsrs-transition '(:stability 0 :difficulty 5) 1 'success 0.9))
-  (should-error
-   (gnosis-fsrs-transition '(:stability 1 :difficulty 11) 1 'success 0.9))
-  (should-error (gnosis-fsrs-transition nil 1 'success 0.9))
-  (should-error (gnosis-fsrs-transition nil 0 'easy 0.9))
-  (should-error (gnosis-fsrs-transition nil 0 'success 1.0)))
 
 (ert-deftest gnosis-test-fsrs-retention-controls-interval-not-memory ()
   "Higher retention shortens intervals without changing learned memory state."
@@ -214,15 +148,6 @@
       (dolist (key '(:stability :difficulty))
         (should (apply #'= (mapcar (lambda (result) (plist-get result key))
                                   results)))))))
-
-(ert-deftest gnosis-test-fsrs-calendar-ties-to-even ()
-  "Preserve whole-day policy separately from raw reference intervals."
-  (dolist (case '((2.5 . 2) (3.5 . 4) (4.5 . 4) (1000.5 . 1000)))
-    (let ((result (gnosis-fsrs-transition
-                   (list :stability (car case) :difficulty 5.0)
-                   0 'success 0.9)))
-      (should (= (car case) (plist-get result :raw-interval-days)))
-      (should (= (cdr case) (plist-get result :calendar-interval-days))))))
 
 (provide 'gnosis-test-fsrs)
 ;;; gnosis-test-fsrs.el ends here

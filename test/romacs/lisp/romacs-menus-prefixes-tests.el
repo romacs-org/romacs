@@ -11,7 +11,7 @@
      ("Layout & Scope" "Window layout ›")
      ("Edit & Macros" "Start macro"))
     ("C-h" "Help"
-     ("Describe" "Describe key") ("Docs & Info" "Emacs manual")
+     ("Describe" "Describe key") ("Docs & Info" "Romacs manual")
      ("Search & Apropos" "Search commands") ("View & Inspect" "Recent messages"))
     ("C-x p" "Project"
      ("Files & Find" "Find file") ("Buffers & Shells" "Switch buffer")

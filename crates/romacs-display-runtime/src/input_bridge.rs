@@ -73,7 +73,7 @@ pub(crate) struct Facts {
     awaiting: Mutex<HashMap<u64, Answer>>,
     rendered: Condvar,
     /// Called when window creation finishes, a presentation draws or
-    /// the renderer lost its images: the evaluator's wait for input wakes.
+    /// the renderer lost images: the evaluator's wait for input wakes.
     wake: OnceLock<Arc<dyn Fn() + Send + Sync>>,
 }
 
@@ -83,9 +83,9 @@ enum Notice {
     Nothing,
     /// A newer presentation of this frame drew.
     Rendered(u64),
-    /// The renderer lost every image: an idle evaluator wakes to repaint,
-    /// and residency sends the images again.
-    Reset,
+    /// The renderer lost an image, or every one: an idle evaluator wakes to
+    /// repaint what draws it, and residency sends it again.
+    Lost,
 }
 
 /// Apply FACT to STATE: what the evaluator's waits must hear of it.
@@ -100,8 +100,8 @@ fn apply(state: &mut State, fact: Fact) -> Notice {
             if presentation > latest { Notice::Rendered(frame) } else { Notice::Nothing }
         }
         Fact::AdapterChosen { software } => { state.software = Some(software); Notice::Nothing }
-        Fact::ImageEvicted(image) => { state.evicted.push(image); Notice::Nothing }
-        Fact::DisplayReset => { state.reset = true; Notice::Reset }
+        Fact::ImageEvicted(image) => { state.evicted.push(image); Notice::Lost }
+        Fact::DisplayReset => { state.reset = true; Notice::Lost }
         Fact::ModelRenderer { live } => { state.model_renderer = live; Notice::Nothing }
         // A window the pointer left forgets it only if it still holds it: a
         // compositor may tell of entering the next window first.
@@ -178,7 +178,7 @@ impl Facts {
         }
         let notice = apply(&mut self.state(), fact);
         if let Notice::Rendered(_) = notice { self.rendered.notify_all(); }
-        if matches!(notice, Notice::Rendered(_) | Notice::Reset)
+        if matches!(notice, Notice::Rendered(_) | Notice::Lost)
             && let Some(wake) = self.wake.get()
         {
             wake();
@@ -227,7 +227,10 @@ impl Facts {
         (std::mem::take(&mut state.evicted), std::mem::take(&mut state.reset))
     }
 
-    pub(crate) fn images_reset_pending(&self) -> bool { self.state().reset }
+    pub(crate) fn lost_images_pending(&self, drawn: &dyn Fn(u32) -> bool) -> bool {
+        let state = self.state();
+        state.reset || state.evicted.iter().any(|&id| drawn(id))
+    }
 
     /// FRAME's latest sample once PRESENTATION or a later one has drawn,
     /// waiting at most TIMEOUT: the renderer draws only its newest frame,
@@ -384,9 +387,11 @@ mod tests {
         assert_eq!(kept.software_adapter(), Some(true));
         assert_eq!(kept.pointer(), Some((1, (3, 4))));
         assert!(kept.model_renderer());
-        assert!(kept.images_reset_pending());
+        assert!(kept.lost_images_pending(&|_| false), "a reset lost them all");
         assert_eq!(kept.take_lost_images(), (vec![7], true));
         assert_eq!(kept.take_lost_images(), (vec![], false), "taken once");
+        kept.take(Fact::ImageEvicted(8));
+        assert!(kept.lost_images_pending(&|id| id == 8) && !kept.lost_images_pending(&|id| id == 7));
         assert_eq!(kept.take_key_repeats().repeats, 1);
     }
 
@@ -427,6 +432,8 @@ mod tests {
         assert_eq!(kept.wait_for_render(2, 0, Duration::ZERO).unwrap().presentation, 5, "samples only move forward");
         kept.take(Fact::DisplayReset);
         assert_eq!(wakes.load(std::sync::atomic::Ordering::Relaxed), 4);
+        kept.take(Fact::ImageEvicted(7));
+        assert_eq!(wakes.load(std::sync::atomic::Ordering::Relaxed), 5, "a scene may draw the image evicted");
         kept.take(Fact::FrameClosed(2));
         assert!(kept.wait_for_render(2, 0, Duration::ZERO).is_err(), "a closed window's sample goes");
     }

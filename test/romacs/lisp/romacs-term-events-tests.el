@@ -82,14 +82,17 @@
   "Resuming types into a running terminal only while its shell is in front."
   (romacs-term-events-tests--with-terminal
     (setq romacs-term-resume-command "vim notes")
-    (let ((pasted nil) (front nil))
+    (let ((pasted nil) (front nil) (alternate t))
       (cl-letf (((symbol-function 'romacs-term-running-p) (lambda () t))
                 ((symbol-function 'romacs-term--snap) (lambda () 7))
-                ((symbol-function 'romacs--term-state) (lambda (_session) (list :running t :shell-foreground front)))
+                ((symbol-function 'romacs--term-state) (lambda (_session) (list :running t :shell-foreground front :alternate alternate)))
                 ((symbol-function 'romacs--term-paste) (lambda (_session text) (setq pasted text))))
         (should-error (romacs-term-resume) :type 'user-error)
         (should-not pasted)
         (setq front t)
+        (should-error (romacs-term-resume) :type 'user-error)
+        (should-not pasted)
+        (setq alternate nil)
         (romacs-term-resume)
         (should (equal pasted "vim notes"))))))
 

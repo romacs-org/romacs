@@ -130,6 +130,22 @@ journals what its harness writes."
                                       "error" (romacs-mcp--object "code" -32602 "message" "unknown session"))))))
     (should (equal events '((:type unstarted :text "Antigravity could not start: unknown session" :failure nil))))))
 
+(ert-deftest romacs-agent-agy-exit-after-a-refused-start-keeps-its-reason ()
+  ;; The refusal ended the launch and told the parent: the exit adds nothing.
+  (romacs-agent-agy-tests--with (:options '(:parent "p"))
+    (let ((start (romacs-agent-agy-tests--handshake session #'last-written #'echo #'out)))
+      (echo)
+      (out "jsonrpc" "2.0" "id" (gethash "id" start)
+           "error" (romacs-mcp--object "code" -32602 "message" "unknown session"))
+      (let ((ends (copy-tree (romacs-agent-ends session))) (done (romacs-agent-done-seq session)))
+        (should (= (length ends) 1))
+        (feed "exit" 0)
+        (should (eq (romacs-agent-state session) 'ended))
+        (should (romacs-agent-failed session))
+        (should (equal (romacs-agent-reply session) "Antigravity could not start: unknown session"))
+        (should (= (romacs-agent-done-seq session) done))
+        (should (equal (romacs-agent-ends session) ends))))))
+
 (ert-deftest romacs-agent-agy-argv-and-mcp-servers ()
   (let ((romacs-agent-providers '(("agy" . "~/.gemini")
                                   ("agy-work" . "/tmp/agy-work")))
@@ -1753,6 +1769,24 @@ a page through `xdg-open' or `gio open'."
         (should (member var env))
         (should-not (cl-find-if (lambda (e) (string-prefix-p (concat var "=") e)) env)))
       (should (member "PATH=/usr/bin" env)))))
+
+;; The poll runs from a timer, in whatever buffer is current: one whose
+;; directory is relative or gone must not fail it.
+(ert-deftest romacs-agent-agy-usage-runs-in-the-users-home ()
+  (let* ((root (make-temp-file "romacs-agy-usage-home-" t))
+         (program (expand-file-name "agy" root))
+         (romacs-agent-agy-program program))
+    (unwind-protect
+        (progn
+          (with-temp-file program (insert "#!/bin/sh\nprintf '{\"error\":\"%s\"}' \"$(pwd -P)\"\n"))
+          (set-file-modes program #o755)
+          (dolist (directory (list "gone/relative/" (expand-file-name "gone/" root)))
+            (let ((default-directory directory) (got nil))
+              (romacs-agent--agy-usage nil (lambda (_report &optional why) (setq got (list why))))
+              (with-timeout (10 (ert-fail "No answer"))
+                (while (not got) (accept-process-output nil 0.05)))
+              (should (equal got (list (directory-file-name (file-truename "~/"))))))))
+      (delete-directory root t))))
 
 (ert-deftest romacs-agent-agy-usage-sign-in-prompt-reports-not-signed-in ()
   "An `agy' that waits on stdin for a sign-in gets its end at once and

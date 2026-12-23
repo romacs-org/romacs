@@ -48,6 +48,8 @@ pub use blocking::{Blocking, Since, Tally, blocked, blocking, blocking_now, set_
 pub(crate) use blocking::tests::as_evaluator;
 #[cfg(test)]
 pub(crate) use fs::listing::tests::{entries_read, entries_read_with};
+#[cfg(all(test, target_os = "linux"))]
+pub(crate) use fs::names::tests::{scratch, settled};
 
 pub use clock::{
     boot_clock, clock, clock_ticks_per_second, collection_clock, collection_time, cpu_sampler, instruction_count, load_average, memory_info,
@@ -67,6 +69,7 @@ pub use fs::{
     read_link, read_to_string, statvfs, symlink_metadata,
 };
 pub use fs::listing::{DirEntry, ReadDir, read_dir};
+pub use fs::names::{DirNames, dir_names, plain_name};
 pub use fs::output::{
     chmod, clone_file, close_file, create_dir, create_dir_all, fchown, hard_link, open_output, remove_dir, remove_file, rename,
     rename_noreplace, set_posix_acl, set_times, symlink, sync_all, sync_dir, temp_file, truncate, write,

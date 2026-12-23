@@ -145,8 +145,8 @@ impl RenderApp {
                 Ok(native) => self.activate_window(frame, native),
                 Err(error) => {
                     tracing::error!("Failed to rebuild surface for frame {frame}: {error}");
-                    self.send_window_close(frame);
                     self.retire_window(frame);
+                    self.send_window_close(frame);
                 }
             }
         }

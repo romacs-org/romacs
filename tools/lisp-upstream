@@ -23,7 +23,7 @@ external JSON file mapping full 40-char GNU commit SHAs to `{"status", "reason"}
 aliases `applicable`; `open` matches `unclassified` + `applicable`). Generated and build files are
 skipped.
 
-Start/resume workflow (see doc/lisp-upstream.md for handoff and seeding):
+Start/resume workflow:
     ROMACS_GNU_UPSTREAM=/path/to/emacs tools/lisp-upstream digest --no-fetch --include-src
     ROMACS_GNU_UPSTREAM=/path/to/emacs tools/lisp-upstream digest --no-fetch --include-src --decisions ~/.local/state/romacs/gnu-upstream/decisions.json --status open
 

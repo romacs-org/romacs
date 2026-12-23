@@ -58,6 +58,9 @@ work, but for the record under way.")
 (defconst romacs-agent-service--transcript-empty-cap 4
   "Maximum consecutive empty transcript pages skipped while reading earlier.")
 
+(defconst romacs-agent-service--transcript-fills 16
+  "Maximum consecutive fills made to read past one long transcript record.")
+
 ;;; Reply and paging
 
 (defun romacs-agent-service-history--reply (rpc ops session upto epoch units reset from)
@@ -360,6 +363,19 @@ Returns (:harness H :start S :files ((PATH . LEN) ...)) or nil."
               (when (>= bytes romacs-agent-service--history-bytes) (setq stop t)))))))
     (nreverse units)))
 
+(defun romacs-agent-service-history--fill-up (handle)
+  "The next page up of HANDLE that has items.
+A record longer than a fill scans gives a page with a hole and no items;
+only HANDLE knows how far into it that read, so it is filled again.
+A record past `romacs-agent-service--transcript-fills' fills ends the
+history of that run."
+  (let ((page nil) (fills 0))
+    (while (progn (setq page (apply #'romacs--harness-log-fill handle 'up romacs-agent-history-page)
+                        fills (1+ fills))
+                  (and (plist-get page :hole) (null (plist-get page :items))
+                       (< fills romacs-agent-service--transcript-fills))))
+    page))
+
 (defun romacs-agent-service-history--read-run-page (ops session slice below max-seq)
   "Read one tail page from SLICE for SESSION, returning (:units :from :next-end)."
   (let* ((harness (plist-get slice :harness))
@@ -369,7 +385,7 @@ Returns (:harness H :start S :files ((PATH . LEN) ...)) or nil."
     (if (not handle)
         (list :units nil :from nil :next-end nil)
       (unwind-protect
-          (let* ((page (apply #'romacs--harness-log-fill handle 'up romacs-agent-history-page))
+          (let* ((page (romacs-agent-service-history--fill-up handle))
                  (items (plist-get page :items))
                  (hole (plist-get page :hole))
                  (first-pos (if items (+ run-start (romacs-agent-service-history--item-offset files (car items))) run-start))

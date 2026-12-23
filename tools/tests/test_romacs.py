@@ -31,7 +31,7 @@ class Launcher(unittest.TestCase):
         for option in ('-q', '-Q', '--no-init', '--no-init-file', '-no-init-file', '--quick', '-quick'):
             args = [option, '+42:3', 'notes file']
             with self.subTest(option=option):
-                self.assertEqual(self.launch(*args, standalone=True), ['--loadup', *args])
+                self.assertEqual(self.launch(*args, standalone=True), args)
 
     def test_standalone_modes_keep_their_default_launch(self):
         self.assertEqual(self.launch('-q', server='off', standalone=True), ['-q'])

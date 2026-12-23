@@ -546,7 +546,9 @@ rest, each once."
   (romacs-agent-service-tests--with
     (dolist (id '("52" "51" "50" "4f" "4e" "4d")) (mk id 'idle :dir (expand-file-name id root)))
     (romacs-agent-service-start socket)
-    (let ((raw (romacs-agent-service-tests--raw socket)))
+    (let ((raw (romacs-agent-service-tests--raw socket))
+          ;; Every row on the first page, however busy the machine is.
+          (romacs-agent-service--page-time 3600))
       (process-send-string raw "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"agents/hello\",\"params\":{\"protocol\":\"romacs-agents\",\"version\":[1,0]}}\n")
       (process-send-string raw "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"agents/sessions.watch\",\"params\":{\"since\":0}}\n")
       (should (wait (= (length (process-get raw 'lines)) 2)))
@@ -2516,6 +2518,34 @@ connected the way a machine is, and the one the board shows."
                                                              "content" (vector (romacs-mcp--object "type" "text"
                                                                                                    "text" (format "reply %d" n))))))
           "\n"))
+
+(ert-deftest romacs-agent-service-history-reads-past-a-long-record ()
+  ;; A last record longer than a fill scans (never under 4 MiB) gives a
+  ;; fill with no items: its row and the turn before it are still read.
+  (let ((log-file (make-temp-file "rsv-long" nil ".jsonl"))
+        (coding-system-for-write 'utf-8-unix))
+    (unwind-protect
+        (progn
+          (write-region (concat (romacs-agent-service-tests--claude-log-turn 1)
+                                (json-serialize
+                                 (romacs-mcp--object "type" "user" "uuid" "u2" "timestamp" "2026-12-06T10:01:00Z"
+                                                     "message" (romacs-mcp--object "role" "user"
+                                                                                   "content" (make-string (* 5 1024 1024) ?x))))
+                                "\n")
+                        nil log-file nil 'silent)
+          (let ((runs (romacs-agent-service-history--indexed-runs
+                       (list (list :kind 'paged :harness 'claude :paths (list log-file)))))
+                (ops (list :bounded (lambda (events _session) (vconcat (mapcar #'prin1-to-string events)))))
+                (session (romacs-agent--make :id "long" :harness 'claude))
+                (end nil) (pages nil))
+            (while (let ((page (romacs-agent-service-history--read-transcript ops session runs end nil -1)))
+                     (push (prin1-to-string (plist-get page :units)) pages)
+                     (and (setq end (plist-get page :next-end)) (< (length pages) 5))))
+            (should-not end)
+            (should (equal (mapcar (lambda (text) (cl-some (lambda (page) (and (string-search text page) t)) pages))
+                                   '("prompt 1" "reply 1" ":type large"))
+                           '(t t t)))))
+      (delete-file log-file))))
 
 (ert-deftest romacs-agent-service-history-reads-native-transcript-and-earlier ()
   ;; A Claude session with no journal.jsonl and no SQLite rows serves its

@@ -11,12 +11,14 @@ use super::{bytes, os, sys};
 /// HOST:PORT's addresses, from the C library's resolver.
 ///
 /// # Errors
-/// A world build returns `EPERM`. Otherwise propagates address resolution
-/// errors.
+/// Returns the world build refusal or the resolver's own message.
 // HOST(block): asks the resolver, which can wait on a DNS server
-pub fn resolve(host: &str, port: u16) -> io::Result<Vec<SocketAddr>> {
-    gate(|| format!("resolve {host}:{port}"))?;
+pub fn resolve(host: &str, port: u16) -> Result<Vec<SocketAddr>, String> {
+    // What std writes before the resolver's message.
+    const STD: &str = "failed to lookup address information: ";
+    gate(|| format!("resolve {host}:{port}")).map_err(|e| e.to_string())?;
     blocking("resolve", "block", || (host, port).to_socket_addrs().map(Iterator::collect))
+        .map_err(|e| e.to_string().trim_start_matches(STD).to_owned())
 }
 
 /// NAME's IP addresses as the C library's resolver gives them, one for each
@@ -61,15 +63,20 @@ pub fn listen_local(path: &Path) -> io::Result<std::os::unix::net::UnixListener>
     std::os::unix::net::UnixListener::bind(path)
 }
 
-/// Open a blocking Unix stream connection to PATH.
+/// Connect to the local socket PATH, waiting up to WAIT for room in its
+/// listener's queue: a close-on-exec stream socket.
 ///
 /// # Errors
-/// A world build returns `EPERM`. Otherwise propagates local socket connection
-/// errors.
+/// A world build returns `EPERM`. A queue still full gives `EAGAIN`.
+/// Propagates address, socket and connect errors.
 // HOST(acquisition): a socket: a listener or a connection
-pub fn connect_local(path: &Path) -> io::Result<std::os::unix::net::UnixStream> {
+pub fn connect_local(path: &Path, wait: std::time::Duration) -> io::Result<OwnedFd> {
     gate(|| format!("connect {}", bytes(path)))?;
-    std::os::unix::net::UnixStream::connect(path)
+    let address = rustix::net::SocketAddrUnix::new(path).map_err(os)?;
+    let socket = super::platform::socket(rustix::net::AddressFamily::UNIX, rustix::net::SocketType::STREAM, false).map_err(os)?;
+    rustix::net::sockopt::set_socket_timeout(&socket, rustix::net::sockopt::Timeout::Send, Some(wait)).map_err(os)?;
+    rustix::net::connect(&socket, &address).map_err(os)?;
+    Ok(socket)
 }
 
 /// `connect_network_socket`'s nonblocking connect to the local socket PATH:

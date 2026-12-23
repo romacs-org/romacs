@@ -180,6 +180,6 @@ selected window when CONCISE."
 (ert-deftest no-gnu-affiliation-landing-tutorial ()
   "`t' on the landing opens the tutorial."
   (require 'romacs-landing)
-  (should (eq (keymap-lookup romacs-landing-map "t") #'help-with-tutorial)))
+  (should (eq (keymap-lookup romacs-landing-map "t") #'romacs-tutorial)))
 
 ;;; no-gnu-affiliation-tests.el ends here

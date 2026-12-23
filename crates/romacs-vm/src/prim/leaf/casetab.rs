@@ -187,11 +187,11 @@ impl Leaf<'_> {
         table.reader(self.vm).character(code, multibyte)
     }
 
-    /// `case_mapping_character` of each of CODES, the table found once.
+    /// `upcase' or `downcase' of each of CODES, characters whatever the
+    /// current buffer holds.
     pub(crate) fn case_mapping_characters(&mut self, codes: &[u32], down: bool) -> std::result::Result<Vec<u32>, Fault> {
-        let (table, multibyte) = (self.case_table(down)?, self.buffer_multibyte()?);
-        let table = table.reader(self.vm);
-        codes.iter().map(|&code| table.character(code, multibyte)).collect()
+        let table = self.case_table(down)?.reader(self.vm);
+        codes.iter().map(|&code| table.character(code, true)).collect()
     }
 
     fn case_set(

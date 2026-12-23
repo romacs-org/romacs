@@ -122,10 +122,10 @@ session is restarted on it instead."
 (defcustom romacs-agent-reply-timeout 3900
   "Seconds a Romacs tool call may take: a session's relay waits that long
 for its answer before it withdraws the call (`not executed' when it had
-not started, `outcome unknown' when it had), and each harness gives the
-call 15 s more, so the relay's answer is the one.  65 minutes, as T3
-Code gives its own tools: a delegated task waited on, or a long
-evaluation, finishes.  A harness's relay takes it at its launch."
+not started, `outcome unknown' when it had).  Claude Code and Codex are
+told to give the call 15 s more, so the relay's answer is the one;
+Antigravity is told no limit.  65 minutes, as T3 Code gives its own tools:
+a delegated task waited on finishes.  A relay takes it at its launch."
   :type 'number :group 'romacs-agent)
 
 (defcustom romacs-agent-extra-mcp-servers nil

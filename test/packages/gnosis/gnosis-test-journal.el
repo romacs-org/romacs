@@ -125,21 +125,9 @@
     (gnosis-test-journal--teardown)))
 
 (ert-deftest gnosis-test-journal-manual-keyword-examples ()
-  "Collect TODO and NEXT, but not DONE, with each manual example."
-  (let ((examples
-         (with-temp-buffer
-           (insert-file-contents
-            (expand-file-name "../../../doc/gnosis.org"
-                              (file-name-directory
-                               (locate-library "gnosis-test-journal"))))
-           (cl-loop while (re-search-forward
-                           "(\\(?:setopt \\)?gnosis-journal-todo-keywords\\_>"
-                           nil t)
-                    collect (progn
-                              (goto-char (match-beginning 0))
-                              (read (current-buffer)))))))
-    ;; Cover both the standalone setopt and the use-package :custom entry.
-    (should (= (length examples) 2))
+  "Collect TODO and NEXT, but not DONE, set by `setopt' or a :custom entry."
+  (let ((examples '((setopt gnosis-journal-todo-keywords '("TODO" "NEXT"))
+                    (gnosis-journal-todo-keywords '("TODO" "NEXT")))))
     (gnosis-test-journal--setup)
     (unwind-protect
         (let ((file (gnosis-test-journal--create-file

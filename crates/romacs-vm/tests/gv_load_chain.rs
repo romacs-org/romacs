@@ -31,7 +31,7 @@ fn real_pcase_allows_real_gv_to_load_completely() {
     assert!(result.is_ok(), "GNU gv.el must load after GNU pcase.el: {result:?}");
     assert_eq!(vm.eval_source("(list (featurep 'pcase) (featurep 'gv) (car (symbol-function 'gv-define-expander)) (car (symbol-function 'pcase-defmacro)))").unwrap().display().unwrap(), "(t t macro macro)");
     let report = vm.load_report();
-    for (name, count) in [("pcase.el", 53), ("gv.el", 176)] {
+    for (name, count) in [("pcase.el", 52), ("gv.el", 176)] {
         let steps: Vec<_> = report["steps"].as_array().unwrap().iter()
             .filter(|s| s["file"].as_str().unwrap().ends_with(&format!("/{name}"))).collect();
         assert_eq!(steps.len(), count, "measured GNU source form count for {name}");
@@ -44,7 +44,7 @@ fn assert_identity_frontier(vm: &mut Vm) {
     let report = vm.load_report();
     for (name, completed, ordinal, head) in [
         ("cl-lib.el", 91, 92, "(unless (load \"cl-loaddefs\""),
-        ("cl-macs.el", 158, 159, "(define-inline cl-typep "),
+        ("cl-macs.el", 157, 158, "(define-inline cl-typep "),
     ] {
         let steps: Vec<_> = report["steps"].as_array().unwrap().iter()
             .filter(|s| s["file"].as_str().unwrap().ends_with(&format!("/{name}"))).collect();

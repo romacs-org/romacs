@@ -1,4 +1,4 @@
-;;; server.el --- Lisp code for GNU Emacs running as server process -*- lexical-binding: t -*-
+;;; server.el --- Lisp code running as a server process -*- lexical-binding: t -*-
 
 ;; Copyright (C) 1986-1987, 1992, 1994-2026 Free Software Foundation,
 ;; Inc.
@@ -165,7 +165,7 @@ space (this means characters from ! to ~; or from code 33 to
 126).  You can use \\[server-generate-key] to get a random key."
   :type '(choice
 	  (const :tag "Random" nil)
-	  (string :tag "Password"))
+	  (string :tag "Password" :secret ?*))
   :version "24.3")
 
 (defcustom server-raise-frame t

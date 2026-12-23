@@ -99,6 +99,25 @@ fn display_takes_the_header_size_and_a_query_waits_once() {
     assert_eq!((log.borrow().begun, log.borrow().waited), (1, 1), "the second query has the final facts");
 }
 
+/// A flush asks the cache alone: it loads nothing it is about to drop.
+#[test]
+fn a_flush_decodes_nothing() {
+    let (mut vm, log) = session(Wait::Finish);
+    eval(&mut vm, "(image-flush im-spec)");
+    assert_eq!((log.borrow().begun, log.borrow().decoded), (0, 0), "not cached");
+    assert_eq!(shown(&mut vm), (40, 24));
+    eval(&mut vm, "(image-flush im-spec)");
+    assert_eq!(log.borrow().begun, 1);
+    assert_eq!(shown(&mut vm), (40, 24));
+    assert_eq!(log.borrow().begun, 2, "the cached entry was dropped");
+    log.borrow_mut().finished.push((2, Err("corrupt after its header".into())));
+    assert!(vm.land_images().unwrap());
+    eval(&mut vm, "(image-flush im-spec t)");
+    assert_eq!((log.borrow().begun, log.borrow().decoded), (2, 0), "a failed one is not tried again");
+    assert_eq!(shown(&mut vm), (40, 24));
+    assert_eq!(log.borrow().begun, 3, "and was dropped too");
+}
+
 #[test]
 fn a_failure_after_the_header_reflows_to_the_placeholder() {
     let (mut vm, log) = session(Wait::Finish);

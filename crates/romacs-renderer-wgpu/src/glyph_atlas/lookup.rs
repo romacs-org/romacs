@@ -289,10 +289,9 @@ impl WgpuGlyphAtlas {
             return Err(GlyphAtlasError::ZeroSize);
         }
 
-        if self.cached_char_width.is_none()
+        if self.cached_font_ascent.is_none()
             && key.is_some_and(|key| key_uses_default_font_metrics(key, self.default_font_size))
         {
-            self.cached_char_width = Some(result.advance_width / self.scale_factor);
             self.cached_font_ascent = Some(result.bearing_y / self.scale_factor);
         }
 

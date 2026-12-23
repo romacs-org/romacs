@@ -261,6 +261,15 @@ systemd reports `state', `invocation', `loaded', `result', `main-code',
       (should (= (length told) 1))
       (should (string-prefix-p (concat "Unit check.service ended: " text) (cdar told))))))
 
+(ert-deftest romacs-agent-watch-reports-with-a-directory-as-output ()
+  (romacs-agent-watch-tests--with
+    (romacs-agent-watch-tests--watch "taskId" "child" "unit" "check" "output" root)
+    (setq state "inactive")
+    (romacs-agent-watch--tick)
+    (should (= (length told) 1))
+    (should (string-suffix-p "cannot be read)" (cdar told)))
+    (should-not (gethash "child" romacs-agent-watch--watches))))
+
 (ert-deftest romacs-agent-watch-retries-a-failed-tell ()
   (romacs-agent-watch-tests--with
     (romacs-agent-watch-tests--watch "taskId" "child" "unit" "check")

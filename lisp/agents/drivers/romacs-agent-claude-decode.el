@@ -454,9 +454,9 @@ the FIRST, the one a turn's overage report names."
     (concat "seven_day_" (replace-regexp-in-string "[^a-z0-9]+" "_" (downcase model)))))
 
 (defun romacs-agent--claude-limits (limits)
-  "LIMITS, the rate_limits `get_usage' answers or the usage endpoint's
-answer (the same keys), as usage windows (`romacs-agent-usage'): a
-window it names as null, or with no number, is not known, never 0%."
+  "LIMITS, the rate_limits `get_usage' answers, as usage windows
+\(`romacs-agent-usage'): a window it names as null, or with no number, is
+not known, never 0%."
   (let ((first t) (windows nil))
     (pcase-dolist (`(,id ,percent ,resets ,model) (romacs-agent--claude-rows limits))
       (let ((id (or id (prog1 (romacs-agent--claude-scoped-id model first) (setq first nil)))))
@@ -472,13 +472,11 @@ window it names as null, or with no number, is not known, never 0%."
             windows))
     (nreverse windows)))
 
-(defun romacs-agent--claude-usage-report (limits time &optional plan)
-  "Return a `rate-limit' snapshot of LIMITS as of TIME, with PLAN when known.
-The usage endpoint and `get_usage' report the same windows.  An empty
-object means no windows apply.  Return nil for a missing answer."
+(defun romacs-agent--claude-usage-report (limits &optional plan)
+  "Return a `rate-limit' snapshot of LIMITS, with PLAN when known.
+An empty object means no windows apply.  Return nil for a missing answer."
   (when (hash-table-p limits)
     (append (list :type 'rate-limit :snapshot t :windows (romacs-agent--claude-limits limits))
-            (and time (list :time time))
             (and (stringp plan) (list :plan plan)))))
 
 (defun romacs-agent--claude-usage-answer (response)
@@ -488,11 +486,18 @@ object means no windows apply.  Return nil for a missing answer."
       (or (when-let* ((answer (gethash "response" response))
                       ((hash-table-p answer))
                       ((eq (gethash "rate_limits_available" answer) t)))
-            (romacs-agent--claude-usage-report (gethash "rate_limits" answer) nil
+            (romacs-agent--claude-usage-report (gethash "rate_limits" answer)
                                                 (romacs-agent--value (gethash "subscription_type" answer))))
           (list :type 'rate-limit :paused "its sign-in has no plan limits"))
     (list :type 'rate-limit :paused (format "its session could not say: %s"
                                             (or (romacs-agent--value (gethash "error" response)) "refused")))))
+
+(defun romacs-agent--claude-probed-usage (line)
+  "What LINE says to the usage probe's `get_usage', or nil."
+  (let ((response (and (equal (gethash "type" line) "control_response") (gethash "response" line))))
+    (when (and (hash-table-p response) (equal (gethash "request_id" response) "romacs-usage-probe"))
+      (let ((answer (romacs-agent--claude-usage-answer response)))
+        (if-let* ((why (plist-get answer :paused))) (list :error why) (list :report answer))))))
 
 (defun romacs-agent--claude-limit-status (status)
   (pcase status ("rejected" 'rejected) ("allowed_warning" 'warning) (_ 'allowed)))

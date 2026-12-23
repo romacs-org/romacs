@@ -1837,11 +1837,6 @@ key, a click, or a menu-item"))
   (interactive)
   (info "eintr"))
 
-(defun search-emacs-glossary ()
-  "Display the Glossary node of the Emacs manual in Info mode."
-  (interactive)
-  (info "(emacs)Glossary"))
-
 (defun emacs-index--prompt ()
   (let* ((default (thing-at-point 'sexp))
          (topic
@@ -1851,12 +1846,6 @@ key, a click, or a menu-item"))
     (list (if (zerop (length topic))
               default
             topic))))
-
-(defun emacs-index-search (topic)
-  "Look up TOPIC in the indices of the Emacs User Manual."
-  (interactive (emacs-index--prompt))
-  (info "emacs")
-  (Info-index topic))
 
 (defun elisp-index-search (topic)
   "Look up TOPIC in the indices of the Emacs Lisp Reference Manual."
@@ -1888,21 +1877,9 @@ key, a click, or a menu-item"))
     (define-key menu [lookup-symbol-in-manual]
       '(menu-item "Look Up Symbol in Manual..." info-lookup-symbol
                   :help "Display manual section that describes a symbol"))
-    (define-key menu [lookup-command-in-manual]
-      '(menu-item "Look Up Command in User Manual..." Info-goto-emacs-command-node
-                  :help "Display manual section that describes a command"))
-    (define-key menu [lookup-key-in-manual]
-      '(menu-item "Look Up Key in User Manual..." Info-goto-emacs-key-command-node
-                  :help "Display manual section that describes a key"))
     (define-key menu [lookup-subject-in-elisp-manual]
       '(menu-item "Look Up Subject in Elisp Manual..." elisp-index-search
                   :help "Find description of a subject in Emacs Lisp manual"))
-    (define-key menu [lookup-subject-in-emacs-manual]
-      '(menu-item "Look Up Subject in User Manual..." emacs-index-search
-                  :help "Find description of a subject in Emacs User manual"))
-    (define-key menu [emacs-terminology]
-      '(menu-item "Emacs Terminology" search-emacs-glossary
-                  :help "Display the Glossary section of the Emacs manual"))
     menu))
 
 (defvar menu-bar-manuals-menu
@@ -1927,11 +1904,6 @@ key, a click, or a menu-item"))
                   :help "Read the Introduction to Emacs Lisp Programming"))
     menu))
 
-(defun help-with-tutorial-spec-language ()
-  "Use the Emacs tutorial, specifying which language you want."
-  (interactive)
-  (help-with-tutorial t))
-
 (defvar menu-bar-help-menu
   (let ((menu (make-sparse-keymap "Help")))
     (define-key menu [describe-no-warranty]
@@ -1951,8 +1923,8 @@ key, a click, or a menu-item"))
     (define-key menu [more-manuals]
       `(menu-item "More Manuals" ,menu-bar-manuals-menu))
     (define-key menu [emacs-manual]
-      '(menu-item "Read the Emacs Manual" info-emacs-manual
-                  :help "Full documentation of Emacs features"))
+      '(menu-item "Romacs Manual" romacs-manual
+                  :help "Read the Romacs manual"))
     (define-key menu [describe]
       `(menu-item "Describe" ,menu-bar-describe-menu))
     (define-key menu [search-documentation]
@@ -1962,13 +1934,9 @@ key, a click, or a menu-item"))
     (define-key menu [send-emacs-bug-report]
       '(menu-item "Report a Bug" report-emacs-bug
                   :help "Open the Romacs issue tracker"))
-    (define-key menu [emacs-tutorial-language-specific]
-      '(menu-item "Emacs Tutorial (choose language)..."
-                  help-with-tutorial-spec-language
-                  :help "Learn how to use Emacs (choose a language)"))
-    (define-key menu [emacs-tutorial]
-      '(menu-item "Emacs Tutorial" help-with-tutorial
-                  :help "Learn how to use Emacs"))
+    (define-key menu [tutorial]
+      '(menu-item "Tutorial" romacs-tutorial
+                  :help "Learn the keys by using them"))
 
     ;; In macOS it's in the app menu already.
     ;; FIXME? There already is an "About Emacs" (sans ...) entry in the Help menu.

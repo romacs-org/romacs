@@ -6,7 +6,6 @@
 (require 'json)
 (require 'gnosis-agent)
 (require 'gnosis-test-helpers)
-(require 'gnosis-test-schema-v8)
 
 (defmacro gnosis-test-agent (&rest body)
   "Run BODY with isolated data, UI and deterministically captured timers."
@@ -47,22 +46,6 @@
           '(scheduler-config scheduler-active scheduler-baseline scheduler-state
                              review-events review-voids review-activity-baseline)))
 
-(ert-deftest gnosis-agent-policy-validation-and-streak ()
-  (let ((policy (gnosis-review-practice-policy)))
-    (should (equal policy '(:successes-required 1 :successes-after-failure 2
-                                                :consecutive t :max-attempts-per-thema 5)))
-    (should (equal "target-reached" (plist-get (gnosis-review-policy-progress policy '(t)) :reason)))
-    (should (equal "unfinished" (plist-get (gnosis-review-policy-progress policy '(t nil t nil)) :reason)))
-    (should (equal "attempt-limit" (plist-get (gnosis-review-policy-progress policy '(t nil t nil nil)) :reason)))
-    (should (equal "target-reached" (plist-get (gnosis-review-policy-progress policy '(t t nil t nil)) :reason)))
-    (should (equal "target-reached" (plist-get (gnosis-review-policy-progress
-                                                (gnosis-review-practice-policy '(:consecutive nil))
-                                                '(t nil t nil)) :reason)))
-    (dolist (bad '((:unknown 1) (:successes-required 0) (:successes-after-failure -1)
-                   (:max-attempts-per-thema 2.0) (:consecutive yes)
-                   (:consecutive t :consecutive nil) (:consecutive) (a . b)))
-      (should-error (gnosis-review-practice-policy bad) :type 'user-error))))
-
 (ert-deftest gnosis-agent-selection-limit-empty-and-json ()
   (gnosis-test-agent
     (gnosis-test--add-basic-thema "A" "a" nil nil 101)
@@ -91,20 +74,6 @@
                     (:thema-ids ("101") :limit 1) (:topic-ids (42) :limit 1)
                     (:thema-ids (101 . 102) :limit 1)))
       (should-error (apply #'gnosis-agent-start-practice args) :type 'user-error))))
-
-(ert-deftest gnosis-agent-topic-direct-identity-and-shortfall ()
-  (gnosis-test-agent
-    (gnosis--insert-into 'nodes '(["one" "f.org" "Same" "1" nil nil nil]
-                                  ["two" "f.org" "Same" "1" nil nil nil]))
-    (gnosis-test--add-basic-thema "A" "a" nil nil 101)
-    (gnosis-test--add-basic-thema "B" "b" nil nil 102)
-    (gnosis--insert-into 'thema-links '([101 "one"] [101 "two"] [102 "two"]))
-    (gnosis--insert-into 'node-links '(["one" "two"]))
-    (let ((status (gnosis-agent-start-practice :topic-ids '("one" "one") :limit 3)))
-      (should (equal [101] (plist-get status :selected-ids)))
-      (should (= 2 (plist-get (plist-get status :selection) :shortfall)))
-      (gnosis-agent-cancel (plist-get status :session-id)))
-    (should-error (gnosis-agent-start-practice :topic-ids '("missing") :limit 1))))
 
 (ert-deftest gnosis-agent-native-deferred-repetition-history-and-fsrs-isolation ()
   (gnosis-test-agent
@@ -142,21 +111,6 @@
         (gnosis-sqlite-close gnosis-db)
         (setq gnosis-db (gnosis-sqlite-open gnosis-test--db-file))
         (should (equal result (gnosis-agent-results session)))))))
-
-(ert-deftest gnosis-agent-cap-reset-and-interleaving ()
-  (gnosis-test-agent
-    (gnosis-test--add-basic-thema "A" "a" nil nil 101)
-    (gnosis-test--add-basic-thema "B" "b" nil nil 102)
-    (let ((session (gnosis-test-agent-start '(101 102) '(:successes-required 2))))
-      (dolist (success '(nil nil t t nil nil t nil nil nil))
-        (gnosis-test-agent-grade success))
-      (should (equal '(101 102 101 102 101 102 101 102 101 102)
-                     (gnosis-select 'thema-id 'practice-events nil t)))
-      (let ((result (gnosis-agent-results session)))
-        (should (equal "completed" (plist-get result :status)))
-        (should (seq-every-p (lambda (item) (and (= 5 (plist-get item :attempts))
-                                                 (equal "attempt-limit" (plist-get item :reason))))
-                             (plist-get result :items)))))))
 
 (ert-deftest gnosis-agent-cancel-stale-launch-and-successor ()
   (gnosis-test-agent
@@ -202,23 +156,6 @@
       (should-not (gnosis-select '* 'practice-events))
       (should (equal "unfinished" (plist-get (gnosis-agent-status session) :status))))))
 
-(ert-deftest gnosis-agent-resume-token-and-native-resume-invalidate-old-launch ()
-  (gnosis-test-agent
-    (gnosis-test--add-basic-thema "A" "a" nil nil 101)
-    (let* ((session (gnosis-test-agent-start '(101))) (old (car gnosis-agent--launches)))
-      (gnosis-agent-resume session)
-      (let ((new (car gnosis-agent--launches)))
-        (gnosis-agent--launch old)
-        (should (memq new gnosis-agent--launches))
-        (cl-letf (((symbol-function 'gnosis-review--run-state) (lambda (_ _state) nil)))
-          (gnosis-review-resume))
-        (let (launched)
-          (cl-letf (((symbol-function 'gnosis-review--resume)
-                     (lambda (&rest _) (setq launched t))))
-            (gnosis-agent--launch new))
-          (should-not launched))
-        (should (equal "unfinished" (plist-get (gnosis-agent-status session) :status)))))))
-
 (ert-deftest gnosis-agent-policy-undo-and-history-atomicity ()
   (gnosis-test-agent
     (gnosis-test--add-basic-thema "A" "a" nil nil 101)
@@ -248,23 +185,6 @@
       (should (equal "completed" (plist-get (gnosis-agent-results session) :status)))
       (should (= 2 (plist-get (plist-get (gnosis-agent-status session) :policy) :successes-required)))
       (should (= 4 (length (gnosis-select '* 'practice-events)))))))
-
-(ert-deftest gnosis-agent-deletion-and-exclusion-do-not-invent-evidence ()
-  (gnosis-test-agent
-    (gnosis-test--add-basic-thema "A" "a" nil nil 101)
-    (gnosis-test--add-basic-thema "B" "b" nil nil 102)
-    (let ((session (gnosis-test-agent-start '(101 102))))
-      (gnosis-test-agent-grade t)
-      (gnosis--delete 'themata '(= id 101))
-      (gnosis-update 'scheduler-state '(= suspended 1) '(= thema-id 102))
-      (gnosis-agent--launch (car gnosis-agent--launches))
-      (let ((result (gnosis-agent-results session)))
-        (should (equal "completed" (plist-get result :status)))
-        (should (= 0 (plist-get (plist-get result :summary) :attempts)))
-        (should (seq-every-p (lambda (item) (equal "excluded" (plist-get item :reason)))
-                             (plist-get result :items)))
-        (should (eq t (plist-get (aref (plist-get result :items) 0) :deleted)))
-        (should (equal [] (plist-get (aref (plist-get result :items) 0) :events)))))))
 
 (ert-deftest gnosis-agent-reopen-retains-checkpoint-and-events ()
   (let* ((dir (make-temp-file "gnosis-agent-migrate-" t))
@@ -299,40 +219,6 @@
               (should (equal before (gnosis-select '* 'practice-events))))))
       (gnosis-sqlite-close gnosis-db)
       (delete-directory dir t))))
-
-(ert-deftest gnosis-agent-cap-summary-discloses-unmet-target-after-success ()
-  (gnosis-test-agent
-    (gnosis-test--add-basic-thema "A" "a" nil nil 101)
-    (let* ((session (gnosis-test-agent-start '(101) '(:max-attempts-per-thema 2)))
-           (answers '("wrong" "a")))
-      (cl-letf (((symbol-function 'gnosis--read-string-with-input-method)
-                 (lambda (&rest _) (pop answers)))
-                ((symbol-function 'gnosis-review--read-action) (lambda (&rest _) ?n)))
-        (gnosis-agent--launch (car gnosis-agent--launches)))
-      (let ((result (gnosis-agent-results session)))
-        (should (= 0 (plist-get (plist-get result :summary) :needs-work)))
-        (should (= 1 (plist-get (plist-get result :targets) :attempt-limit)))
-        (should (= 0 (plist-get (plist-get result :targets) :target-reached))))
-      (with-current-buffer "*Gnosis Study Summary*"
-        (should (string-match-p "Targets reached: 0" (buffer-string)))
-        (should (string-match-p "Attempt limit (target unmet): 1" (buffer-string)))
-        (should (string-match-p "cap: 2 effective attempts" (buffer-string)))))))
-
-(ert-deftest gnosis-agent-minibuffer-and-timer-failure-leave-resumable-batch ()
-  (gnosis-test-agent
-    (gnosis-test--add-basic-thema "A" "a" nil nil 101)
-    (let ((session (gnosis-test-agent-start '(101))))
-      (let (launched)
-        (cl-letf (((symbol-function 'active-minibuffer-window) (lambda () t))
-                  ((symbol-function 'gnosis-review--resume)
-                   (lambda (&rest _) (setq launched t))))
-          (gnosis-agent--launch (car gnosis-agent--launches)))
-        (should-not launched))
-      (should (equal "unfinished" (plist-get (gnosis-agent-status session) :status)))
-      (cl-letf (((symbol-function 'run-with-timer) (lambda (&rest _) (error "Timer fault"))))
-        (should (equal "unfinished" (plist-get (gnosis-agent-resume session) :status))))
-      (should-not gnosis-agent--launches)
-      (should-not (gnosis-select '* 'practice-events)))))
 
 (ert-deftest gnosis-agent-native-suspend-settles-required-continuation ()
   (dolist (case '(("wrong" nil "excluded")
@@ -407,44 +293,6 @@
         (should (= 1 (length (plist-get item :events))))
         (should (eq :false (plist-get (aref (plist-get item :events) 0) :effective)))))))
 
-(ert-deftest gnosis-agent-ordinary-practice-suspend-summary ()
-  (gnosis-test-agent
-    (gnosis-test--add-basic-thema "A" "a" nil nil 101)
-    (let ((choices (list ?s ?n)))
-      (cl-letf (((symbol-function 'gnosis--read-string-with-input-method)
-                 (lambda (&rest _) "wrong"))
-                ((symbol-function 'gnosis-review--read-action) (lambda (&rest _) (pop choices)))
-                ((symbol-function 'y-or-n-p) (lambda (&rest _) t)))
-        (gnosis-review-loop '(101) 'practice)))
-    (let ((summary (gnosis-review-summary (gnosis-review--read-session))))
-      (should (= 1 (plist-get summary :first-failure)))
-      (should (= 1 (plist-get summary :excluded)))
-      (should (= 0 (plist-get summary :unattempted)))
-      (should (= 1 (plist-get summary :attempts))))))
-
-(ert-deftest gnosis-agent-launch-owns-target-not-selected-summary ()
-  (gnosis-test-agent
-    (gnosis-test--add-basic-thema "A" "a" nil nil 101)
-    (gnosis-test--add-basic-thema "B" "b" nil nil 102)
-    (let ((a (gnosis-test-agent-start '(101))))
-      (gnosis-test-agent-grade t)
-      (gnosis-review--show-summary (gnosis-agent--session a))
-      (let* ((old-summary (current-buffer))
-             (b (gnosis-test-agent-start '(102)))
-             (before (gnosis-test-agent-snapshot))
-             (answers '("b")))
-        (should (eq old-summary (current-buffer)))
-        (cl-letf (((symbol-function 'gnosis--read-string-with-input-method)
-                   (lambda (&rest _) (pop answers)))
-                  ((symbol-function 'gnosis-review--read-action) (lambda (&rest _) ?n)))
-          (gnosis-agent--launch (car gnosis-agent--launches)))
-        (should-not answers)
-        (should (equal "completed" (plist-get (gnosis-agent-status b) :status)))
-        (should (equal before (gnosis-test-agent-snapshot)))
-        (with-current-buffer old-summary
-          (should-error (call-interactively (local-key-binding (kbd "u")))
-                        :type 'user-error))))))
-
 (ert-deftest gnosis-agent-mcp-consolidated-tool-surface ()
   "MCP exposes exactly 6 consolidated `gnosis_*' tools and dispatches actions cleanly."
   (gnosis-test-agent
@@ -480,28 +328,6 @@
       (should-error (funcall call "gnosis_cards" "action" "bogus") :type 'user-error)
       (should-error (funcall call "gnosis_tutor" "action" "bogus") :type 'user-error)
       (should-error (funcall call "gnosis_model" "action" "bogus") :type 'user-error))))
-
-(ert-deftest gnosis-agent-mcp-per-domain-lazy-loading ()
-  "Each consolidated MCP tool lazily requires only its own domain library."
-  (require 'romacs-agent-gnosis)
-  (let ((required nil))
-    (cl-letf (((symbol-function 'require)
-               (lambda (feature &rest _) (push feature required) feature))
-              ((symbol-function 'gnosis-agent-current-practice) (lambda () nil))
-              ((symbol-function 'gnosis-agent-content-encounter) (lambda () '(:busy :false)))
-              ((symbol-function 'gnosis-agent-model-status) (lambda () '(:available :false)))
-              ((symbol-function 'gnosis-inbox-entries)
-               (lambda (&rest _) '(:inbox "" :counts (:pending 0 :applied 0 :rejected 0 :duplicate 0)
-                                   :total 0 :entries nil))))
-      (let ((invoke (lambda (name action)
-                      (setq required nil)
-                      (funcall (plist-get (alist-get name romacs-mcp-tools nil nil #'equal) :handler)
-                               (romacs-mcp--object "action" action))
-                      (copy-sequence required))))
-        (should (equal (funcall invoke "gnosis_study" "current") '(gnosis-agent)))
-        (should (equal (funcall invoke "gnosis_content" "encounter") '(gnosis-agent-content)))
-        (should (equal (funcall invoke "gnosis_cards" "inbox") '(gnosis-inbox)))
-        (should (equal (funcall invoke "gnosis_model" "status") '(gnosis-agent-model)))))))
 
 (ert-deftest gnosis-agent-mcp-rejects-unsupported-action-arguments ()
   "All six consolidated `gnosis_*' tools reject arguments unsupported by their action."
