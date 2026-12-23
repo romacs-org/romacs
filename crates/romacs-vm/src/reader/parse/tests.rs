@@ -328,3 +328,13 @@ fn literal_encoding_quits_after_the_closing_quote() {
         assert!(!signal.due());
     }
 }
+
+#[test]
+fn a_string_reads_back_its_many_properties_in_order() {
+    let mut vm = Vm::new();
+    let plist = (0..300).map(|i| format!("key-{i} {i}")).collect::<Vec<_>>().join(" ");
+    let read = format!("(text-properties-at 0 (read {:?}))", format!("#(\"x\" 0 1 ({plist}))"));
+    assert_eq!(evaluated(&mut vm, &read), format!("({plist})"));
+    let circular = r##"(condition-case e (read "#(\"x\" 0 1 #1=(a 1 . #1#))") (error (car (cdr e))))"##;
+    assert_eq!(evaluated(&mut vm, circular), r#""Reader cannot retain duplicate text property keys""#);
+}

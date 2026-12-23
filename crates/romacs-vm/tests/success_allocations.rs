@@ -2,7 +2,7 @@
 use romacs_vm::Vm;
 #[path = "support/counting_alloc.rs"]
 mod counting_alloc;
-use counting_alloc::{Counting, measure};
+use counting_alloc::{Counting, measure, measure_with_bytes};
 #[global_allocator]
 static ALLOCATOR: Counting = Counting;
 
@@ -237,5 +237,68 @@ fn searches_and_scans_allocate_nothing_per_call() {
         let allocations = count_calls(&mut vm, body, expected);
         // The execution frame may be allocated once; a call allocates nothing.
         assert!(allocations <= 8, "{body}: {allocations} allocations for 1000 calls");
+    }
+}
+
+/// Bytes FORM requests once its code and storage are warm.
+fn bytes(vm: &mut Vm, form: &str, expected: &str) -> usize {
+    let f = vm.compile_source(form).unwrap();
+    vm.execute(f).unwrap();
+    let (result, _, _, _, bytes) = measure_with_bytes(|| std::hint::black_box(vm.execute(f)).and_then(romacs_vm::Local::display));
+    assert_eq!(result.as_deref(), Ok(expected), "{form}");
+    bytes
+}
+
+/// A circular form is refused within a turn or two of its circle, however
+/// many conses the session holds.
+#[test]
+fn a_circular_form_costs_its_circle_not_the_heap() {
+    let mut vm = Vm::new();
+    vm.set_collection_floor(usize::MAX / 4);
+    vm.eval_source("(progn (setq form (list 'progn 1 2)) (setcdr (cdr (cdr form)) form))").unwrap();
+    let refused = "(condition-case nil (eval form t) (error 'refused))";
+    let small = bytes(&mut vm, refused, "refused");
+    vm.eval_source("(setq unrelated (make-list 200000 nil))").unwrap();
+    let large = bytes(&mut vm, refused, "refused");
+    assert!(large <= small + 4096, "{small} bytes, then {large} with 200000 unrelated conses");
+}
+
+/// `eval` of a symbol looks its value up in LEXICAL, copying none of it.
+#[test]
+fn eval_of_a_symbol_does_not_copy_its_environment() {
+    let mut vm = Vm::new();
+    vm.set_collection_floor(usize::MAX / 4);
+    vm.eval_source("(progn (setq env nil) (dotimes (i 1000) (setq env (cons (cons (intern (format \"v%d\" i)) i) env))))").unwrap();
+    let first = count_calls(&mut vm, "(eval 'v999 env)", "999");
+    let last = count_calls(&mut vm, "(eval 'v0 env)", "0");
+    assert!(last <= first + 8, "{first} allocations for the first binding, {last} for the last");
+}
+
+/// A clause or a condition list that does not match costs no error text.
+#[test]
+fn handler_clauses_that_do_not_match_allocate_nothing() {
+    let mut vm = Vm::new();
+    vm.set_collection_floor(usize::MAX / 4);
+    let form = |clauses: &str| format!("(condition-case nil (car 1) {clauses} (wrong-type-argument 'caught))");
+    let one = count_calls(&mut vm, &form("(no-such 1)"), "caught");
+    let many = count_calls(&mut vm, &form(&"(no-such 1) ((no-such nor-this) 2) ".repeat(20)), "caught");
+    assert!(many <= one + 8, "{one} allocations with one clause that does not match, {many} with 40");
+}
+
+/// A file name is copied into the name made from it, never to look at it.
+#[test]
+fn file_name_parts_copy_only_what_they_answer() {
+    let mut vm = Vm::new();
+    vm.set_collection_floor(usize::MAX / 4);
+    vm.eval_source("(progn (setq directory (concat \"/\" (make-string 65536 ?d) \"/\")) (setq file (concat directory \"f\")))").unwrap();
+    for (form, expected, copies) in [
+        ("(file-name-nondirectory file)", "\"f\"", 0),
+        ("(length (file-name-directory file))", "65538", 1),
+        ("(length (file-name-as-directory directory))", "65538", 1),
+        ("(length (directory-file-name directory))", "65537", 1),
+        ("(eq file (expand-file-name file))", "t", 2),
+    ] {
+        let bytes = bytes(&mut vm, form, expected);
+        assert!(bytes < (copies + 1) * 65536, "{form}: {bytes} bytes, for {copies} copies of 64 KiB");
     }
 }

@@ -11,9 +11,11 @@
 use super::Value;
 use super::leaf_scalars::number;
 use crate::prim::{Fault, Leaf};
+use crate::worker_jobs::Stop;
 use super::orderless::elements;
-use std::collections::HashMap;
-use ::fsrs::{ComputeParametersInput, FSRSItem, FSRSReview, MemoryState, FSRS};
+use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, Mutex};
+use ::fsrs::{CombinedProgressState, ComputeParametersInput, FSRSError, FSRSItem, FSRSReview, MemoryState, FSRS};
 
 type Result<T> = std::result::Result<T, Fault>;
 
@@ -72,34 +74,63 @@ fn romacs_fsrs_retrievability(cx, parameters: Value, stability: Value, elapsed_d
 // weights recent items more, so their order is the reviews' order.  It
 // drops outliers before its thresholds: with under 8 items left the result
 // is the defaults, and with under 64 only the initial stabilities move.
-// Not pure: the crate reads FSRS_NO_OUTLIER from the environment.
-defsubr! { name = "romacs-fsrs-compute-parameters", gnu = "romacs:fsrs", effect = Reads,
-fn romacs_fsrs_compute_parameters(cx, reviews: Value) {
-    let mut histories: HashMap<i64, Vec<FSRSReview>> = HashMap::new();
-    let mut train_set = vec![];
-    let mut card_ids = vec![];
+// The fit runs on a worker: the calling turn waits parked while others run
+// (so its effect is global), and a C-g ends it.
+defsubr! { name = "romacs-fsrs-compute-parameters", gnu = "romacs:fsrs", effect = Global,
+fn romacs_fsrs_compute_parameters(cx, reviews: Value) -> Next {
+    let mut seen = HashSet::new();
+    let mut decoded = vec![];
     for entry in elements(cx, reviews)? {
         let fields = elements(cx, entry)?;
         let [card, rating, elapsed] = fields[..] else { return Err(Fault::Wrong("listp", entry)) };
         let card = card.integer_value().ok_or_else(|| Fault::Wrong("integerp", card))?;
         let rating = match whole(rating, 4)? { 0 => return Err(Fault::Wrong("natnump", rating)), r => r };
         let delta_t = whole(elapsed, u32::MAX)?;
+        if seen.insert(card) && delta_t != 0 { return Err(Fault::Wrong("zerop", elapsed)); }
+        decoded.push((card, FSRSReview { rating, delta_t }));
+    }
+    cx.fsrs_fit(decoded)
+}}
+
+/// A card and one review of it.
+pub(crate) type Review = (i64, FSRSReview);
+
+/// The weights fitted and the items they were fitted to, or why not.
+pub(crate) struct Fitted(std::result::Result<(Vec<f32>, usize), String>);
+
+impl Fitted {
+    pub(crate) fn panicked() -> Self {
+        Fitted(Err("the optimizer failed".into()))
+    }
+
+    pub(crate) fn value(self, cx: &mut Leaf<'_>) -> Result<Value> {
+        let (weights, count) = self.0.map_err(|why| Fault::Error(format!("FSRS: {why}")))?;
+        let count = i64::try_from(count).ok().and_then(Value::fixnum).ok_or_else(|| Fault::Error("FSRS: too many items".into()))?;
+        let weights: Vec<Value> = weights.into_iter().map(|w| cx.float(f64::from(w))).collect();
+        let items = [cx.intern(":parameters"), cx.vector(&weights), cx.intern(":items"), count];
+        Ok(cx.list(&items))
+    }
+}
+
+/// The optimizer's weights for REVIEWS, oldest first across all cards. It
+/// looks at PROGRESS's `want_abort` once a batch, the histories made for it
+/// at STOP.
+pub(crate) fn fit(reviews: Vec<Review>, progress: Arc<Mutex<CombinedProgressState>>, stop: Stop<'_>) -> Fitted {
+    let mut histories: HashMap<i64, Vec<FSRSReview>> = HashMap::new();
+    let (mut train_set, mut card_ids) = (vec![], vec![]);
+    for (card, review) in reviews {
+        if stop() { return Fitted(Err(format!("{:?}", FSRSError::Interrupted))); }
         let history = histories.entry(card).or_default();
-        if history.is_empty() && delta_t != 0 { return Err(Fault::Wrong("zerop", elapsed)); }
-        history.push(FSRSReview { rating, delta_t });
-        if history.len() > 1 && delta_t > 0 {
+        history.push(review);
+        if history.len() > 1 && review.delta_t > 0 {
             train_set.push(FSRSItem { reviews: history.clone() });
             card_ids.push(card);
         }
     }
-    let count = Value::fixnum(i64::try_from(train_set.len()).unwrap_or(i64::MAX))
-        .ok_or_else(|| Fault::Wrong("fixnump", reviews))?;
-    let input = ComputeParametersInput { train_set, card_ids: Some(card_ids), ..Default::default() };
-    let fitted = ::fsrs::compute_parameters(input).map_err(|e| failed(&e))?;
-    let fitted: Vec<Value> = fitted.into_iter().map(|w| cx.float(f64::from(w))).collect();
-    let items = [cx.intern(":parameters"), cx.vector(&fitted), cx.intern(":items"), count];
-    Ok(cx.list(&items))
-}}
+    let count = train_set.len();
+    let input = ComputeParametersInput { train_set, card_ids: Some(card_ids), progress: Some(progress), ..Default::default() };
+    Fitted(::fsrs::compute_parameters(input).map(|weights| (weights, count)).map_err(|error| format!("{error:?}")))
+}
 
 /// The crate's model for PARAMETERS, nil meaning the defaults.
 fn model(cx: &mut Leaf<'_>, parameters: Value) -> Result<FSRS> {
@@ -179,7 +210,7 @@ fn finite(x: f32) -> Result<f32> {
 }
 
 /// A crate refusal as a Lisp error.
-fn failed(error: &::fsrs::FSRSError) -> Fault {
+fn failed(error: &FSRSError) -> Fault {
     Fault::Error(format!("FSRS: {error:?}"))
 }
 
@@ -325,5 +356,45 @@ mod tests {
                                         high 5.0 (romacs-fsrs-interval high 5.0 0.5))))
                           1e-4))))");
         assert_eq!(shown, "(t t t)");
+    }
+
+    /// 9000 items: far longer to fit than a turn takes to park.
+    const LONG: &str = "(let (reviews)
+         (dolist (step '((0 . 0) (1 . 1) (2 . 3) (3 . 7)) (nreverse reviews))
+           (dotimes (n 3000) (setq reviews (cons (list n (if (= 0 (% (+ n (car step)) 5)) 1 3) (cdr step)) reviews)))))";
+
+    #[test]
+    fn a_fit_lets_peers_run_and_a_quit_ends_it() {
+        use crate::prim::prims::directory::wait_tests::{text, vm};
+        use romacs_core::{Step, TurnId, Wait, Woke};
+        let mut vm = vm();
+        vm.set_host_parking(true);
+        let form = format!("(setq fitted (condition-case nil (romacs-fsrs-compute-parameters {LONG}) (quit 'quit)))");
+        let mut step = vm.run_turn(TurnId(1), &form).unwrap();
+        assert!(matches!(step, Step::Waiting(Wait::Poll { .. })), "the fit ran in place: {step:?}");
+        assert_eq!(vm.run_turn(TurnId(2), "(setq peer 3)").unwrap(), Step::Done, "a peer ran");
+        assert_eq!(text(&mut vm, "(progn (garbage-collect) (list peer (boundp 'fitted)))"), "(3 nil)");
+        while let Step::Waiting(Wait::Poll { fds, .. }) = &step {
+            let woke = crate::subprocess::poll(fds, Some(std::time::Duration::from_mins(1))).unwrap();
+            assert!(woke.iter().any(|&r| r != 0), "the fit answered");
+            step = vm.resume_turn(TurnId(1), Woke::Polled(woke)).unwrap();
+        }
+        assert_eq!(text(&mut vm, "(list (plist-get fitted :items) (length (plist-get fitted :parameters)))"), "(9000 21)");
+        assert!(matches!(vm.run_turn(TurnId(3), &form).unwrap(), Step::Waiting(_)));
+        assert_eq!(vm.resume_turn(TurnId(3), Woke::Quit).unwrap(), Step::Done);
+        assert_eq!(text(&mut vm, "fitted"), "quit");
+        assert!(vm.fsrs_jobs.is_empty(), "no residual ticket");
+    }
+
+    /// What giving up the ticket sets ends a fit at its next batch.
+    #[test]
+    fn an_abandoned_fit_stops() {
+        let review = |rating, delta_t| super::FSRSReview { rating, delta_t };
+        let reviews: Vec<_> = [0, 1, 3, 7].into_iter()
+            .flat_map(|day| (0..60).map(move |card| (card, review(if (card + i64::from(day)) % 5 == 0 { 1 } else { 3 }, day)))).collect();
+        let progress = super::Arc::<super::Mutex<super::CombinedProgressState>>::default();
+        progress.lock().unwrap().want_abort = true;
+        assert_eq!(super::fit(reviews.clone(), progress, &|| false).0, Err("Interrupted".into()));
+        assert_eq!(super::fit(reviews, super::Arc::default(), &|| true).0, Err("Interrupted".into()));
     }
 }

@@ -165,6 +165,7 @@ impl Vm {
         let mut mode = self.datum_list_mode(head, mode);
         let mut values = vec![];
         let mut tail = value;
+        let mut walk = crate::tails::TailWalk::new(value);
         while tail.tag() == 3 {
             let (car, cdr) = self.cons_pair(tail)?;
             values.push(self.datum_form(car, depth + 1, mode)?);
@@ -173,9 +174,7 @@ impl Vm {
                 mode = Datum::Eval(level - 1);
             }
             tail = cdr;
-            if values.len() > self.list_limit() {
-                return Err("circular source list".into());
-            }
+            if walk.cycle(tail) { return Err("circular source list".into()); }
         }
         if tail == Value::NIL {
             Ok(Form::List(values))

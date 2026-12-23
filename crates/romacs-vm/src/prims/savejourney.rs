@@ -167,20 +167,24 @@ pub(super) fn attribute_list(cx: &mut Leaf<'_>, entry: Option<Attributes>, table
     Ok(list)
 }
 
-fn symlink_expanded(cx: &mut Leaf<'_>, filename: Value, _: &[Value]) -> Next {
-    cx.string_bytes(filename)?;
-    let operation = cx.intern("file-symlink-p");
+/// The call of FILENAME's handler for OPERATION, continuing in THEN, or None
+/// when it has none. FILENAME must be a string.
+fn handled(cx: &mut Leaf<'_>, operation: &str, filename: Value, then: super::Then) -> std::result::Result<Option<Step>, Fault> {
+    let operation = cx.intern(operation);
     let handler = super::fileio::find_file_name_handler(cx, filename, operation)?;
-    if handler != Value::NIL {
-        return Ok(Step::Call { f: handler, args: vec![operation, filename], then: super::RETURNED, saved: vec![] });
-    }
+    if handler == Value::NIL { return Ok(None); }
+    Ok(Some(Step::Call { f: handler, args: vec![operation, filename], then, saved: vec![] }))
+}
+
+fn symlink_expanded(cx: &mut Leaf<'_>, filename: Value, _: &[Value]) -> Next {
+    if let Some(call) = handled(cx, "file-symlink-p", filename, super::RETURNED)? { return Ok(call); }
     let path = cx.file_name_path(filename)?;
     Ok(Step::Done(symlink_target(cx, &path).unwrap_or(Value::NIL)))
 }
 
 defsubr! { name = "file-symlink-p", gnu = "fileio.c:3162", effect = Global,
 fn file_symlink_p(cx, filename: Value) -> Next {
-    if cx.string_bytes(filename)?.contains(&0) {
+    if cx.string_view_from(filename, 0)?.bytes.contains(&0) {
         return Err(Fault::Wrong("filenamep", filename));
     }
     super::fileio::expanding(cx, filename, symlink_expanded, vec![])
@@ -188,16 +192,10 @@ fn file_symlink_p(cx, filename: Value) -> Next {
 
 defsubr! { name = "file-name-nondirectory", gnu = "fileio.c:534", effect = Global,
 fn file_name_nondirectory(cx, filename: Value) -> Next {
-    cx.string_bytes(filename)?;
-    let operation = cx.intern("file-name-nondirectory");
-    let handler = super::fileio::find_file_name_handler(cx, filename, operation)?;
-    if handler != Value::NIL {
-        return Ok(Step::Call { f: handler, args: vec![operation, filename], then: directory_file_returned, saved: vec![] });
-    }
-    let multibyte = cx.string_view(filename)?.is_multibyte();
-    let bytes = cx.string_bytes(filename)?;
-    let start = bytes.iter().rposition(|&b| b == b'/').map_or(0, |i| i + 1);
-    let bytes = bytes[start..].to_vec();
+    if let Some(call) = handled(cx, "file-name-nondirectory", filename, directory_file_returned)? { return Ok(call); }
+    let name = cx.string_view_from(filename, 0)?;
+    let start = name.bytes.iter().rposition(|&b| b == b'/').map_or(0, |i| i + 1);
+    let (bytes, multibyte) = (name.bytes[start..].to_vec(), name.multibyte);
     Ok(Step::Done(cx.make_string(bytes, multibyte)))
 }}
 
@@ -234,14 +232,8 @@ fn file_name_concat(cx, directory: Value; rest components) {
 
 defsubr! { name = "file-name-as-directory", gnu = "fileio.c:634", effect = Global,
 fn file_name_as_directory(cx, file: Value) -> Next {
-    cx.string_bytes(file)?;
-    let operation = cx.intern("file-name-as-directory");
-    let handler = super::fileio::find_file_name_handler(cx, file, operation)?;
-    if handler != Value::NIL {
-        return Ok(Step::Call { f: handler, args: vec![operation, file], then: directory_file_returned, saved: vec![] });
-    }
-    let multibyte = cx.string_view(file)?.is_multibyte();
-    let mut bytes = cx.string_bytes(file)?;
+    if let Some(call) = handled(cx, "file-name-as-directory", file, directory_file_returned)? { return Ok(call); }
+    let crate::lstring::OwnedStr { mut bytes, multibyte, .. } = cx.string_view(file)?;
     if bytes.is_empty() { bytes.extend_from_slice(b"./"); }
     else if bytes.last() != Some(&b'/') { bytes.push(b'/'); }
     Ok(Step::Done(cx.make_string(bytes, multibyte)))
@@ -254,14 +246,8 @@ fn directory_file_returned(cx: &mut Leaf<'_>, value: Value, _: &[Value]) -> Next
 
 defsubr! { name = "directory-file-name", gnu = "fileio.c:727", effect = Global,
 fn directory_file_name(cx, directory: Value) -> Next {
-    cx.string_bytes(directory)?;
-    let operation = cx.intern("directory-file-name");
-    let handler = super::fileio::find_file_name_handler(cx, directory, operation)?;
-    if handler != Value::NIL {
-        return Ok(Step::Call { f: handler, args: vec![operation, directory], then: directory_file_returned, saved: vec![] });
-    }
-    let multibyte = cx.string_view(directory)?.is_multibyte();
-    let mut bytes = cx.string_bytes(directory)?;
+    if let Some(call) = handled(cx, "directory-file-name", directory, directory_file_returned)? { return Ok(call); }
+    let crate::lstring::OwnedStr { mut bytes, multibyte, .. } = cx.string_view(directory)?;
     if !(bytes.len() == 2 && bytes[0] == b'/') {
         while bytes.len() > 1 && bytes.last() == Some(&b'/') { bytes.pop(); }
     }
@@ -274,19 +260,10 @@ const DIRECTORY_RETURNED: super::Then = |cx, value, _| {
 
 defsubr! { name = "file-name-directory", gnu = "fileio.c:509", effect = Global,
 fn file_name_directory(cx, filename: Value) -> Next {
-    cx.string_bytes(filename)?;
-    let operation = cx.intern("file-name-directory");
-    let handler = super::fileio::find_file_name_handler(cx, filename, operation)?;
-    if handler != Value::NIL {
-        return Ok(Step::Call { f: handler, args: vec![operation, filename], then: DIRECTORY_RETURNED, saved: vec![] });
-    }
-    let view = cx.string_view(filename)?;
-    let multibyte = view.is_multibyte();
-    let bytes = cx.string_bytes(filename)?;
-    let Some(end) = bytes.iter().rposition(|&b| b == b'/') else {
-        return Ok(Step::Done(Value::NIL));
-    };
-    let bytes = bytes[..=end].to_vec();
+    if let Some(call) = handled(cx, "file-name-directory", filename, DIRECTORY_RETURNED)? { return Ok(call); }
+    let name = cx.string_view_from(filename, 0)?;
+    let Some(end) = name.bytes.iter().rposition(|&b| b == b'/') else { return Ok(Step::Done(Value::NIL)) };
+    let (bytes, multibyte) = (name.bytes[..=end].to_vec(), name.multibyte);
     Ok(Step::Done(cx.make_string(bytes, multibyte)))
 }}
 
@@ -304,17 +281,12 @@ fn decoded_name(cx: &mut Leaf<'_>, name: Value) -> std::result::Result<Value, Fa
 
 defsubr! { name = "file-name-case-insensitive-p", gnu = "fileio.c:2688", effect = Global,
 fn file_name_case_insensitive_p(cx, filename: Value) -> Next {
-    cx.string_bytes(filename)?;
     let filename = decoded_name(cx, filename)?;
     super::fileio::expanding(cx, filename, case_expanded, vec![])
 }}
 
 fn case_expanded(cx: &mut Leaf<'_>, expanded: Value, _: &[Value]) -> Next {
-    let operation = cx.intern("file-name-case-insensitive-p");
-    let handler = super::fileio::find_file_name_handler(cx, expanded, operation)?;
-    if handler != Value::NIL {
-        return Ok(Step::Call { f: handler, args: vec![operation, expanded], then: super::RETURNED, saved: vec![] });
-    }
+    if let Some(call) = handled(cx, "file-name-case-insensitive-p", expanded, super::RETURNED)? { return Ok(call); }
     let path = cx.file_name_path(expanded)?;
     Ok(Step::Done(Value::from_bool(folds_case(&path))))
 }
