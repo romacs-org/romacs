@@ -903,6 +903,16 @@ fn a_colour_in_a_minibuffer_overlay_string_written_in_place_shows() {
 fn a_glyphless_acronym_written_in_place_shows() {
     compare_writes(session, r#"(aset glyphless-char-display ?z (setq acronym (copy-sequence "ZEDS")))"#, &["(aset acronym 1 ?\\u00e9)"]);
 }
+/// An image's file, named by a string its spec holds.
+#[test]
+fn an_image_file_name_written_in_place_shows() {
+    let (first, then) = (scratch("named-a"), scratch("named-b"));
+    std::fs::write(&first, [b'x'; 12]).unwrap();
+    std::fs::write(&then, [b'x'; 40]).unwrap();
+    compare_writes(imaged, &format!("(progn (setq file (copy-sequence {first:?})) (put-text-property 15 18 'display (list 'image :type 'png :file file)))"),
+                   &["(aset file (1- (length file)) ?b)"]);
+    for file in [first, then] { std::fs::remove_file(file).unwrap(); }
+}
 /// So do a row of an XBM's data and a mask's colour, which a vector and a
 /// list in the spec hold. Beside a plain image, unwritten, they leave their
 /// window reused.
