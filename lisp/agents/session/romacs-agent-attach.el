@@ -296,7 +296,7 @@ the lines after it waiting."
     ;; waiting for it takes effect.
     (when (and romacs-agent--settle-function (romacs-agent-pending-selection session))
       (funcall romacs-agent--settle-function session)))
-  (if refused (romacs-agent--notes-again session) (romacs-agent--held-host session)))
+  (if refused (romacs-agent--notes-again session t) (romacs-agent--held-host session)))
 
 (defun romacs-agent--resume-promised (session)
   "Resume SESSION, stopped here with messages waiting for it: stopping it
@@ -681,18 +681,17 @@ it did not write go through another (`romacs-agent--notes-again')."
         (remhash (romacs-agent-id session) romacs-agent--note-hosts)
         (romacs-agent--notes-again session)))))
 
-(defun romacs-agent--notes-again (session)
-  "Retry SESSION's held notes after a refusal or notes host exit."
-  (let ((id (romacs-agent-id session)))
+(defun romacs-agent--notes-again (session &optional refused)
+  "Retry SESSION's held notes.  Keep trying slowly while REFUSED."
+  (let* ((id (romacs-agent-id session)) (tried (gethash id romacs-agent--notes-tried 0))
+         (soon (< tried romacs-agent--notes-tries)))
     (if (null (gethash id romacs-agent--held-notes)) (remhash id romacs-agent--notes-tried)
-      (when (and (< (gethash id romacs-agent--notes-tried 0) romacs-agent--notes-tries)
-                 (not (gethash id romacs-agent--notes-retrying)))
-        (puthash id (1+ (gethash id romacs-agent--notes-tried 0)) romacs-agent--notes-tried)
-        ;; On its way meanwhile: a drain waits for it.
+      (when (and (or soon refused) (not (gethash id romacs-agent--notes-retrying)))
+        (when soon (puthash id (1+ tried) romacs-agent--notes-tried))
         (puthash id t romacs-agent--notes-retrying)
-        (run-at-time 1 nil (lambda ()
-                             (remhash id romacs-agent--notes-retrying)
-                             (romacs-agent--ensure-host session)))))))
+        (run-at-time (if soon 1 5) nil (lambda ()
+                                        (remhash id romacs-agent--notes-retrying)
+                                        (romacs-agent--ensure-host session)))))))
 
 (defun romacs-agent--held-hosts ()
   "Start a host for each session's held notes that none is on its way

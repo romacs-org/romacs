@@ -150,6 +150,21 @@
           (should (= (romacs-agent-held-notes-count) 1)))
       (delete-process host))))
 
+(ert-deftest romacs-agent-held-notes-refusal-keeps-a-slow-retry ()
+  (let ((romacs-agent--held-notes (make-hash-table :test #'equal))
+        (romacs-agent--notes-tried (make-hash-table :test #'equal))
+        (romacs-agent--notes-retrying (make-hash-table :test #'equal))
+        (session (romacs-agent--make :id "t" :state 'ended :harness 'claude))
+        delays)
+    (puthash "t" '(held) romacs-agent--held-notes)
+    (puthash "t" romacs-agent--notes-tries romacs-agent--notes-tried)
+    (cl-letf (((symbol-function 'run-at-time) (lambda (delay &rest _) (push delay delays))))
+      (dotimes (_ 2)
+        (romacs-agent--notes-again session t)
+        (romacs-agent--notes-again session t)
+        (clrhash romacs-agent--notes-retrying))
+      (should (equal delays '(5 5))))))
+
 (ert-deftest romacs-agent-held-notes-a-notes-host-ended-with-notes-held-is-tried-again ()
   ;; A notes-only host gone with notes still held: another is started a
   ;; moment later, a few times in a row; none once they are written.  One
