@@ -258,6 +258,8 @@ started by older builds keep working.
   - =service-relay.sock= beside it, for the relay alone (below).
 
   Both are separate from the MCP endpoint the harness relays use.
+  Without =XDG_RUNTIME_DIR= the relay and service use =/tmp/romacsUID=
+  with the effective numeric user ID.  The fallback directories are private.
 - *Limits*, on the encoded message, envelope included:
   - a message is at most 1 MiB;
   - a reply is at most 1 MiB encoded.  Its units (below) fill at most
@@ -904,7 +906,7 @@ was accepted on and, on =service-relay.sock=, from =agents/transport=.
   opened and no token is made: SSH is the authentication, as it is for a
   shell.  RELAY is the far side's =romacs-relay=, by its path there (no
   login shell is assumed to find it).
-- *On the far side*, =romacs-relay stdio [--service PATH]= connects to
+- *On the far side*, =romacs-relay stdio [--owner | --service PATH]= connects to
   =service-relay.sock= and says first
   ={"jsonrpc":"2.0","method":"agents/transport","params":{"via":"ssh","login":USER,"peer":"ADDR PORT"}}=,
   USER being the account ssh logged into and the peer the client's
@@ -913,7 +915,11 @@ was accepted on and, on =service-relay.sock=, from =agents/transport=.
   line that names the transport, reads every line bounded (1 MiB), gives
   each write a deadline, and exits when either side ends: a dead link
   is EOF to both.
-- *Starting the service.*  When nothing answers at the socket, the relay
+- *Starting the service.*  Both =--owner= (the default address) and
+  =--service PATH= (an explicit address) require an existing service.
+  Catalog clients pass both for compatibility.  New relays use =--owner=,
+  older relays use the path expanded by the remote shell, which needs
+  =XDG_RUNTIME_DIR=.  Without either option, when nothing answers, the relay
   starts the headless service (below) and waits for it, 30 s at most,
   saying on stderr what it waits for and why it gave up.
 - *The client's side.*  The pipe is a process, never a pty.  Its

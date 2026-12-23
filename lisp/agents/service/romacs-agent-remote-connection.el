@@ -141,7 +141,7 @@ temporary name, 17, after it), or when ssh would read its name otherwise
 
 (defconst romacs-agent-remote--owner-socket
   "\"$XDG_RUNTIME_DIR\"/romacs/agents/service/service-relay.sock"
-  "Where the far side's shell finds the relay socket of the agents service
+  "Where an older relay finds the socket of the agents service
 its Romacs serves (`romacs-agent-service-start'): named, `romacs-relay
 stdio' connects there and starts no service of its own.")
 
@@ -159,7 +159,7 @@ that Romacs holds."
                                  '("-o" "ControlMaster=no" "-o" "ControlPath=none"))
                              "--" ,(plist-get place :ssh)
                              ,(or (plist-get place :relay) romacs-agent-remote-relay-command) "stdio"
-                             ,@(and (plist-get place :owner) (list "--service" romacs-agent-remote--owner-socket))))
+                             ,@(and (plist-get place :owner) (list "--owner" "--service" romacs-agent-remote--owner-socket))))
 
 (defun romacs-agent-remote--stderr (source)
   "The buffer of what SOURCE's ssh says on its standard error, emptied."

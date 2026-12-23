@@ -29,9 +29,8 @@ fn ssh_transport(login: &str, connection: Option<&str>) -> Json {
 
 /// This process's account name: what sshd sets, else its uid.
 fn login_name() -> String {
-    std::env::var("USER").or_else(|_| std::env::var("LOGNAME")).ok()
-        .or_else(|| own_uid().ok().map(|uid| uid.to_string()))
-        .unwrap_or_default()
+    std::env::var("USER").or_else(|_| std::env::var("LOGNAME"))
+        .unwrap_or_else(|_| own_uid().to_string())
 }
 
 /// The variables naming where the service's sockets and state are: given
