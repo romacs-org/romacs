@@ -134,8 +134,9 @@ its vertices projects inside the nearer wall triangle."
   "Reviews step through prepared views; the off switch keeps the authored view."
   (gnosis-test-with-db
     (let* ((id (gnosis-test-model--add))
+           (views '((5 -90 1) (-5 -90 1) (0 -85 1)))
            (fields (list :view '(0 -90 1)
-                         :verified (list :views '((5 -90 1) (-5 -90 1) (0 -85 1))
+                         :verified (list :views views
                                          :camera gnosis-model-camera-variation)))
            (first (gnosis-model-review-view fields id))
            (seen (list first)))
@@ -144,8 +145,8 @@ its vertices projects inside the nearer wall triangle."
         (gnosis-scheduler-accept-review (gnosis-scheduler-event-id) id (quote success)
                                         (+ 1780000000000000 n) (gnosis--today-int))
         (push (gnosis-model-review-view fields id) seen))
-      ;; Three reviews step through all three prepared views.
-      (should (= 3 (length (delete-dups seen))))
+      ;; Three reviews step through the three prepared views and no other.
+      (should-not (cl-set-exclusive-or views seen :test #'equal))
       (let ((gnosis-model-camera-variation nil))
         (should (equal (gnosis-model-review-view fields id) '(0 -90 1))))
       (should (equal (gnosis-model-review-view (list :view '(0 -90 1) :verified nil) id)
