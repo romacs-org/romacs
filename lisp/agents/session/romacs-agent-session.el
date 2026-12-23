@@ -248,6 +248,9 @@ own: the task's parent merges the task's.  Return the new session."
 (defun romacs-agent--revoke (session)
   "Withdraw work that would restart SESSION after an explicit Stop."
   (remhash session romacs-agent--relaunching)
+  (when (and (eq (plist-get (romacs-agent-pending-selection session) :state) 'restarting)
+             (plist-get (romacs-agent-limited session) :moving))
+    (romacs-agent--discard-limit-switch session))
   (when (plist-get (romacs-agent-driver-state session) :relaunching)
     (setf (romacs-agent-driver-state session) (plist-put (romacs-agent-driver-state session) :relaunching nil)))
   (romacs-agent-renew--stop session))

@@ -496,8 +496,11 @@ keep counting down TRIES even if the attachment disappears."
       (puthash unit job romacs-agent--unit-stops)
       (cl-labels ((finish (ok)
                     (when (eq job (gethash unit romacs-agent--unit-stops))
-                      (remhash unit romacs-agent--unit-stops)
-                      (dolist (callback (nreverse (cdr job)))
+                      (remhash unit romacs-agent--unit-stops))
+                    ;; A new launch retires the slot but the old callers still need the result.
+                    (let ((callbacks (nreverse (cdr job))))
+                      (setcdr job nil)
+                      (dolist (callback callbacks)
                         (romacs-agent--call-guarded "stopping a unit" callback ok)))))
         (condition-case nil
             (make-process :name "romacs-agent-stop" :noquery t :connection-type 'pipe
