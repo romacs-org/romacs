@@ -214,12 +214,27 @@ Return non-nil when it was answered now, not deferred, held or quit."
 
 ;;; Incoming requests
 
+(defun romacs-mcp--capacity (message)
+  "Reserve space for a relay handshake while other peers fill the queue."
+  (if (and message (member (gethash "method" message)
+                           '("romacs/hello" "initialize" "notifications/initialized")))
+      (+ romacs-mcp--queue-limit 3)
+    romacs-mcp--queue-limit))
+
 (defun romacs-mcp--enqueue (peer message &optional failure)
   "Enqueue validated MESSAGE or framing FAILURE for PEER with bounded quotas."
-  (if (or (>= (length romacs-mcp--queue) romacs-mcp--queue-limit)
+  (if (or (>= (length romacs-mcp--queue) (romacs-mcp--capacity message))
           (>= (cl-count peer romacs-mcp--queue :key (lambda (r) (plist-get r :peer)))
               romacs-mcp--peer-queue-limit))
-      (romacs-mcp--close peer)
+      (if (and message (gethash "id" message) (not failure)
+               (= (romacs-mcp--capacity message) romacs-mcp--queue-limit))
+          ;; An RPC error, never a successful outcome lookup.  Refusing
+          ;; the lookup says nothing about whether the original call ran.
+          (romacs-mcp--send
+           (list :peer peer :generation romacs-mcp--generation)
+           (romacs-agent-rpc-error (gethash "id" message) -32000 "busy"
+                                   "Request not executed: too many calls waiting"))
+        (romacs-mcp--close peer))
     (let ((request (list :peer peer :generation romacs-mcp--generation
                          :message message :error failure :cancelled nil :held nil :quit nil
                          :arrived (float-time))))
@@ -308,8 +323,7 @@ relay answered for it, so it must not act as if its answer were delivered."
   "Handle FRAMES, the lines PEER sent, framed as they were read
 \(`romacs-mcp--accept'); never invoke a tool in this callback.  A loopback
 peer's first line is its token, not a frame.  A line over the frame
-limit, or more than `romacs-mcp--peer-queue-limit' of them in one read,
-closes PEER, the first ones handled."
+limit closes PEER.  Bound queued work independently of read boundaries."
   (when (romacs-mcp--live-p peer (process-get peer 'generation))
     (cond
      ((and (process-get peer 'token) (not (equal (car frames) (process-get peer 'token))))
@@ -319,11 +333,8 @@ closes PEER, the first ones handled."
       (when (process-get peer 'token)
         (process-put peer 'token nil)
         (setq frames (cdr frames)))
-      (let ((handled 0))
-        (while (and frames (process-live-p peer) (< handled romacs-mcp--peer-queue-limit))
-          (romacs-mcp--frame peer (pop frames))
-          (setq handled (1+ handled)))
-        (when (and frames (process-live-p peer)) (romacs-mcp--close peer)))))))
+      (while (and frames (romacs-mcp--live-p peer (process-get peer 'generation)))
+        (romacs-mcp--frame peer (pop frames)))))))
 
 ;;; Listeners
 
