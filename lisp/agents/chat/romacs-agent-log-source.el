@@ -25,7 +25,6 @@
 (require 'romacs-agent-log-ring)
 
 (defvar romacs-agent-event-functions)
-(defvar romacs-agent-log--recalled)
 (declare-function romacs-agent-get "romacs-agent-state" (id &optional row-only))
 (declare-function romacs-agent-interrupt "romacs-agent-attach" (session))
 (declare-function romacs-agent-respond "romacs-agent-actions" (session request-id allow &optional message by))
@@ -542,15 +541,20 @@ Set to `romacs-agent-log-mode' when `romacs-agent-log' is loaded.")
               (gethash (gethash "uuid" entry) index)))
       index)))
 
-(defun romacs-agent-log--recall-follow ()
-  "Move M-p's place to the prompt it shows in a history drawn afresh.
-It stays in the one before while that prompt is not drawn."
-  (let* ((shown (car romacs-agent-log--recalled)) (cells nil)
-         (left (cl-count (car shown) romacs-agent-log--recalled :key #'car :test #'equal)))
-    (unless (cl-tailp shown romacs-agent-log--prompts)
+(defvar romacs-agent-log-prompts-drawn-hook nil
+  "Hook run in a chat whose `romacs-agent-log--prompts' were drawn afresh
+or have those of earlier turns after them.")
+
+(defun romacs-agent-log--recall-moved (recalled)
+  "RECALLED, the cells of the prompts M-p went through, as those of the
+chat's prompts now, up to the same one; as it is while that is not drawn."
+  (let* ((shown (car recalled)) (cells nil)
+         (left (cl-count (car shown) recalled :key #'car :test #'equal)))
+    (if (cl-tailp shown romacs-agent-log--prompts) recalled
       (cl-loop for cell on romacs-agent-log--prompts do (push cell cells)
                when (equal (car cell) (car shown)) do (cl-decf left)
-               when (zerop left) return (setq romacs-agent-log--recalled cells)))))
+               when (zerop left) return cells
+               finally return recalled))))
 
 (defun romacs-agent-log--draw-above (session from draw)
   "Put above what the current chat shows the turns DRAW draws of SESSION,
@@ -581,7 +585,7 @@ FROM, nil at the session's start."
     (when thinking (romacs-agent-log--ensure-thinking-display))
     ;; M-p may hold cells of the chat's own: they stay.
     (setq romacs-agent-log--prompts (nconc romacs-agent-log--prompts prompts))
-    (romacs-agent-log--recall-follow)
+    (run-hooks 'romacs-agent-log-prompts-drawn-hook)
     (save-restriction
       (widen)
       (romacs-agent-log--writing
