@@ -360,7 +360,11 @@ attach."
         (make-directory dir t)
         (dolist (key '("first" "joined" "other"))
           (romacs-agent--keep-item s (romacs-agent-item key :id key :position 1 :held 'sending)))
-        (romacs-agent--confirm-input s (romacs-mcp--object "romacsQueued" "first" "romacsJoined" ["joined"]))
+        (romacs-agent-test-attach s)
+        (setf (romacs-agent-caught-up s) nil)
+        (unwind-protect
+            (romacs-agent--confirm-input s (romacs-mcp--object "romacsQueued" "first" "romacsJoined" ["joined"]))
+          (delete-process (romacs-agent-connection s)))
         (should (equal (mapcar #'car (romacs-agent-store-queued id)) '("other")))))))
 
 (ert-deftest romacs-agent-queue-awaits-host-echo ()

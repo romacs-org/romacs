@@ -149,6 +149,7 @@ take their single row off the queue before launching."
   ;; shares the session ID, but must never change the live queue.
   (when-let* ((id (gethash "romacsQueued" input))
               ((not (or (romacs-agent-caught-up session) (romacs-agent--replay-copy-p session))))
+              ((processp (romacs-agent-connection session)))
               (key (romacs-agent-id session))
               ((file-exists-p (romacs-agent-store--queued-file key)))
               (ids (cons id (append (gethash "romacsJoined" input) nil)))
