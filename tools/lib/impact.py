@@ -809,13 +809,27 @@ def quick_files(root, package, targets, names, bootstrap=False):
     return flags, terms
 
 
+def quick_select(paths, root, metadata):
+    """`select`'s answer for the edit loop, and which of the workspace's own Cargo
+    files it leaves unjudged. They reach every package, but beside a crate's
+    changed manifest the lock file only records that crate's change."""
+    paths = [path for path in paths if path not in BOOTSTRAP_READERS]
+    answer = select(paths, root, metadata, direct=True)
+    unjudged = set(answer['reasons'])
+    if not unjudged or not unjudged <= {'Cargo.toml', 'Cargo.lock'}:
+        return answer, []
+    if any(re.fullmatch(r'crates/[^/]+/Cargo\.toml', path) for path in paths):
+        unjudged.discard('Cargo.lock')
+    return select([path for path in paths if path not in answer['reasons']], root, metadata, direct=True), sorted(unjudged)
+
+
 def quick_runs(paths, root, metadata):
-    """Return (focused runs, packages without a focused target).
+    """Return (focused runs, packages and Cargo files without a focused target).
     Select unit targets of directly changed crates, directly reached test
     files, the named readers of bootstrap Lisp (BOOTSTRAP_READERS) and, when
     romacs-vm or the VM source-rule tests changed, all SOURCE_RULES. No
     downstream expansion."""
-    answer = select([path for path in paths if path not in BOOTSTRAP_READERS], root, metadata, direct=True)
+    answer, unjudged = quick_select(paths, root, metadata)
     if answer['everything']:
         return [], []
     targets = {p['name']: p['targets'] for p in metadata['packages'] if p['id'] in metadata['workspace_members']}
@@ -839,13 +853,13 @@ def quick_runs(paths, root, metadata):
             runs.append((package, units + tests, 'all()' if everything else ' | '.join(unit_terms + test_terms)))
         else:
             missing.append(package)
-    return runs, missing
+    return runs, missing + unjudged
 
 
 def quick_exact(paths, root, metadata, entries):
     """Packages whose directly reached test files hold one of the ENTRIES that
     only a non-incremental build can judge."""
-    answer = select([path for path in paths if path not in BOOTSTRAP_READERS], root, metadata, direct=True)
+    answer, _ = quick_select(paths, root, metadata)
     reached = selected_nonincremental(entries, {**answer, 'everything': False, 'packages': {}})
     return {binary.partition('::')[0] for binary, _ in reached}
 

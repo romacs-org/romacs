@@ -81,6 +81,7 @@
     (limited "🪫" "A session stopped at its usage limit")
     (resume "⏰" "Before when a session resumes")
     (chip-you "◆" "A chip: needs the user")
+    (chip-failed "✘" "A chip: failed")
     (chip-working "●" "A chip: working")
     ;; The board and the answering layer
     (board-threads "▸" "Before a session's thread count on the board")

@@ -186,8 +186,8 @@ impl Vm {
         };
         let radius = radius.map_or(Some(RADIUS), |v| self.block_size(v))?;
         let bleed = match bleed {
-            None => (0.0, 0.0),
-            Some(v) => { let (h, v) = self.cons_pair_if(v)?; (self.block_size(h)?, self.block_size(v)?) }
+            None => (0.0, [0.0; 2]),
+            Some(v) => { let (h, v) = self.cons_pair_if(v)?; (self.block_reach(h)?, self.block_reaches(v)?) }
         };
         let left = self.block_width(left)?;
         let inset_right = self.block_width(inset)?;
@@ -205,6 +205,19 @@ impl Vm {
     /// VALUE as a size in pixels.
     fn block_size(&self, value: Value) -> Option<f32> {
         self.number_value(value).filter(|size| (0.0..=LARGEST).contains(size)).map(px::narrow)
+    }
+
+    /// VALUE as how far a box reaches past its text, or, negative, stands
+    /// inside it.
+    fn block_reach(&self, value: Value) -> Option<f32> {
+        self.number_value(value).filter(|size| (-LARGEST..=LARGEST).contains(size)).map(px::narrow)
+    }
+
+    /// VALUE as how far a box reaches up and down: one number for both, or
+    /// `(UP . DOWN)`.
+    fn block_reaches(&self, value: Value) -> Option<[f32; 2]> {
+        let (up, down) = self.cons_pair_if(value).unwrap_or((value, value));
+        Some([self.block_reach(up)?, self.block_reach(down)?])
     }
 
     /// VALUE as the width a `(space :width VALUE)` has: a number of the
