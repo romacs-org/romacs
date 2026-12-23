@@ -81,5 +81,37 @@ that in its composer; both savers must agree, the composer floating or not."
        session nil (lambda () (romacs-agent-log-draw session '(:type input :text "old")))))
     (should (equal romacs-agent-log--prompts '("old")))))
 
+;; The first press for earlier turns finds the host's ring gone and draws the
+;; chat afresh, the next loads a page: M-p goes on from where it was.
+(ert-deftest romacs-agent-log-recall-goes-on-in-a-chat-drawn-afresh ()
+  (with-temp-buffer
+    (romacs-agent-log-mode)
+    (let ((session (romacs-agent--make :id "s-afresh" :harness 'claude :state 'idle)))
+      (setq romacs-agent-log--session session romacs-agent-log--floating nil
+            romacs-agent-log--end (copy-marker (point-min) t)
+            romacs-agent-log--input (point-min-marker))
+      (romacs-agent-log--separator t)
+      (cl-flet* ((said (&rest prompts)
+                   (dolist (text prompts) (romacs-agent-log-draw session (list :type 'input :text text))))
+                 (shown () (buffer-substring-no-properties romacs-agent-log--input (point-max)))
+                 (older () (romacs-agent-log-history-previous) (shown))
+                 (newer () (romacs-agent-log-history-next) (shown)))
+        (said "again" "again")
+        (goto-char (point-max))
+        (insert "my draft")
+        (should (equal (list (older) (older)) '("again" "again")))
+        ;; Drawn afresh, the two and one sent meanwhile.
+        (romacs-agent-log--redraw (lambda () (said "again" "again" "latest")))
+        (should (eq (car romacs-agent-log--recalled) (cddr romacs-agent-log--prompts)))
+        (romacs-agent-log--draw-above session nil (lambda () (said "old")))
+        (should (equal (older) "old"))
+        ;; Its page not drawn again until asked for.
+        (romacs-agent-log--redraw (lambda () (said "again" "latest")))
+        (should (equal (shown) "old"))
+        (romacs-agent-log--draw-above session nil (lambda () (said "oldest" "old" "again")))
+        (should (equal (older) "oldest"))
+        (should (equal (list (newer) (newer) (newer) (newer) (newer))
+                       '("old" "again" "again" "latest" "my draft")))))))
+
 (provide 'romacs-agent-log-recall-tests)
 ;;; romacs-agent-log-recall-tests.el ends here
