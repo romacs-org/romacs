@@ -36,8 +36,8 @@ fn the_web_store_cannot_prompt_an_install() {
         answer(rustls::StreamOwned::new(tls, stream), |_| http_response("200 OK", "Content-Type: text/html\r\n",
             "<!doctype html><title>Store</title><script>window.first = typeof chrome.webstorePrivate</script>"));
     });
-    // Every name is the loopback server's: the page needs no network.
-    let switches = vec!["--ignore-certificate-errors".into(), format!("--host-resolver-rules=MAP * 127.0.0.1:{port}")];
+    // Every name is the loopback server's, past any system proxy: the page needs no network.
+    let switches = vec!["--ignore-certificate-errors".into(), "--no-proxy-server".into(), format!("--host-resolver-rules=MAP * 127.0.0.1:{port}")];
     let staged = staged(&runtime, &dir.join("staged"));
     let (child, mut session, _) = spawn_with(&staged, &dir.join("profile"), &Launch { switches, ..Launch::default() });
     session.until("Ready", |push| matches!(push, Push::Ready { .. }));
