@@ -46,7 +46,8 @@
 
 (defun gnosis-test-node-deletion--delete (answer &optional file)
   "Delete FILE, or the current buffer's, giving ANSWER to the confirmation.
-Return the signal, such as `user-error' or `quit', that ended it.  ANSWER may be `quit'."
+Return the signal, such as `user-error' or `quit', that ended it.
+ANSWER may be `quit'."
   (cl-letf (((symbol-function 'y-or-n-p)
              (lambda (&rest _) (if (eq answer 'quit) (signal 'quit nil) answer))))
     (condition-case err
