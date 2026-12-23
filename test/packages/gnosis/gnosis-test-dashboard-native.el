@@ -239,11 +239,11 @@ leaving the view's IDs as its chunk is read."
                   (lambda (ids) (push (length ids) read) (funcall build ids))))
         (gnosis-dashboard-output-themata '(1 2 3 99 4 5))
         (should (equal '(2) read))
-        (should (equal '(1 2) (mapcar #'car tabulated-list-entries)))
+        (should (equal '(1 2) (gnosis-dashboard--shown-ids)))
         (should (equal '(3 99 4 5) gnosis-dashboard--pending-entries))
         (gnosis-test-dashboard-native--drain)
         (should (equal '(2 2 2) read))
-        (should (equal '(1 2 3 4 5) (mapcar #'car tabulated-list-entries)))
+        (should (equal '(1 2 3 4 5) (gnosis-dashboard--shown-ids)))
         (should (equal '(1 2 3 4 5) gnosis-dashboard-themata-current-ids))))))
 
 (ert-deftest gnosis-dashboard-native-a-chunk-read-failing-stays-pending ()
@@ -263,7 +263,7 @@ and in the view's, and is read again: its themata are not gone."
         (should (timerp gnosis-dashboard--timer))
         (setq locked nil)
         (gnosis-test-dashboard-native--drain)
-        (should (equal '(1 2 3 4 5) (mapcar #'car tabulated-list-entries)))))))
+        (should (equal '(1 2 3 4 5) (gnosis-dashboard--shown-ids)))))))
 
 (ert-deftest gnosis-dashboard-native-hscroll ()
   "Sort, width and movement keys find their column in a scrolled window."

@@ -62,6 +62,25 @@
             (call-interactively (local-key-binding (kbd "U")))
             (gnosis-test-dashboard--assert-marks nil)))))))
 
+(ert-deftest gnosis-dashboard-marks-tag-sort ()
+  "A marked tag stays marked, and visibly so, through either sort."
+  (gnosis-test-with-db
+    (gnosis-test--add-basic-thema "Question" "Answer" '("z" "a" "b"))
+    (gnosis-test-dashboard--with-view
+      (gnosis-dashboard-output-tags '("z" "a" "b"))
+      (gnosis-dashboard--goto-id "z")
+      (call-interactively (local-key-binding (kbd "m")))
+      (pcase-dolist (`(,sort-command . ,shown) '((tabulated-list-sort "a" "b" "z")
+                                                 (gnosis-dashboard--sort "z" "b" "a")))
+        (let ((current-prefix-arg 0)) (call-interactively sort-command))
+        (should (equal shown (gnosis-test-dashboard--visible-ids)))
+        (should (equal '("z") gnosis-dashboard--selected-ids))
+        (should (equal '("z") (gnosis-test-dashboard--marked-ids))))
+      (gnosis-dashboard--goto-id "z")
+      (call-interactively (local-key-binding (kbd "u")))
+      (should-not gnosis-dashboard--selected-ids)
+      (should-not (gnosis-test-dashboard--marked-ids)))))
+
 (ert-deftest gnosis-dashboard-marks-unsorted-append-and-replace ()
   "Appending and replacing rows cannot move marks onto unselected rows."
   (gnosis-test-with-db
@@ -127,6 +146,11 @@
       (tabulated-list-sort 0)
       (cl-letf (((symbol-function 'y-or-n-p) (lambda (&rest _) nil)))
         (call-interactively (local-key-binding (kbd "d"))))
+      (gnosis-test-dashboard--assert-marks '(1))
+      (cl-letf (((symbol-function 'y-or-n-p) (lambda (&rest _) (signal 'quit nil))))
+        (should (eq 'quit (condition-case nil
+                              (call-interactively (local-key-binding (kbd "d")))
+                            (quit 'quit)))))
       (gnosis-test-dashboard--assert-marks '(1))
       (cl-letf (((symbol-function 'y-or-n-p) (lambda (&rest _) t))
                 ((symbol-function 'gnosis-delete-themata)

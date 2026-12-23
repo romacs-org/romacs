@@ -35,8 +35,8 @@ Timers are kept in `timers', newest last, instead of run."
          (kill-buffer buffer)))))
 
 (defun gnosis-test-dashboard--ids ()
-  "The IDs of the rows in the current view."
-  (mapcar #'car tabulated-list-entries))
+  "The IDs of the rows drawn in the current view."
+  (gnosis-dashboard--shown-ids))
 
 ;;; Statistics
 
@@ -170,6 +170,7 @@ Timers are kept in `timers', newest last, instead of run."
       (gnosis-dashboard-output-tags)
       (tabulated-list-sort 1)
       (should (equal '(("few" ["few" "2"]) ("many" ["many" "10"])) tabulated-list-entries))
+      (should (equal '("few" "many") (gnosis-test-dashboard--ids)))
       (gnosis-dashboard-output-nodes)
       (gnosis-dashboard-nodes-sort-by-themata)
       (should (equal '("a" "b") (gnosis-test-dashboard--ids)))

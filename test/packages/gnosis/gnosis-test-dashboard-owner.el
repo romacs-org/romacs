@@ -261,5 +261,25 @@ Each change comes at the confirmation or, with t, as the node is chosen."
     (ert-info ((format "%s at node %s" change at-node))
       (gnosis-test-dashboard-owner--bulk-link change at-node))))
 
+(ert-deftest gnosis-dashboard-owner-bulk-link-unmarked ()
+  "With nothing marked, bulk linking changes every card shown and no other."
+  (gnosis-test-dashboard-owner--with-databases
+    (gnosis--insert-into 'nodes '(["node-1" "disposable.org" "Target" "0" nil nil nil]))
+    (gnosis-update 'themata '(= keimenon "Original unmarked") '(= id 43))
+    (gnosis-test--add-basic-thema "Original hidden" "Answer" nil nil 44)
+    (gnosis-dashboard-output-themata '(42 43))
+    (let ((before (gnosis-test-dashboard-owner--snapshot original-db)))
+      (cl-letf (((symbol-function 'read-string) (lambda (&rest _) "Original"))
+                ((symbol-function 'gnosis-completing-read) (lambda (&rest _) "Target"))
+                ((symbol-function 'y-or-n-p) (lambda (&rest _) t)))
+        (call-interactively (local-key-binding (kbd "b"))))
+      (should (equal '((42 "[[id:node-1][Original]]") (43 "[[id:node-1][Original]] unmarked")
+                       (44 "Original hidden"))
+                     (gnosis-select '[id keimenon] 'themata)))
+      (should (equal '((42 "node-1") (43 "node-1"))
+                     (gnosis-select '[source dest] 'thema-links)))
+      (should (equal (cdr before)
+                     (cdr (gnosis-test-dashboard-owner--snapshot original-db)))))))
+
 (provide 'gnosis-test-dashboard-owner)
 ;;; gnosis-test-dashboard-owner.el ends here

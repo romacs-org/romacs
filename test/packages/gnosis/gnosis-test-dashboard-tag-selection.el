@@ -97,7 +97,8 @@ SQL takes two parameters at a time, so the marked tags need two statements."
 
 (ert-deftest gnosis-dashboard-tag-selection-interrupted-write ()
   "Errors and quits after a SQL write roll back data and retain all marks."
-  (pcase-dolist (`(,key ,condition) '(("d" quit) ("s" error) ("R" quit)))
+  (pcase-dolist (`(,key ,condition) '(("d" quit) ("d" error) ("s" quit) ("s" error)
+                                      ("R" quit) ("R" error)))
     (ert-info ((format "key=%s condition=%s" key condition))
       (gnosis-test-tag-selection--with-view
         (let ((before (gnosis-test-tag-selection--snapshot))
@@ -153,6 +154,20 @@ SQL takes two parameters at a time, so the marked tags need two statements."
       (call-interactively (local-key-binding (kbd "g")))
       (should-not (nth 2 (gnosis-test-tag-selection--snapshot)))
       (should-not (nth 3 (gnosis-test-tag-selection--snapshot))))))
+
+(ert-deftest gnosis-dashboard-tag-selection-unmarked ()
+  "With nothing marked, suspend takes the tag at point and rename all shown."
+  (gnosis-test-tag-selection--with-view
+    (gnosis-dashboard-output-tags '("a" "b" "c"))
+    (gnosis-dashboard--goto-id "b")
+    (let ((replies '("[a-z]+" "new_\\&")))
+      (cl-letf (((symbol-function 'read-string) (lambda (&rest _) (pop replies)))
+                ((symbol-function 'y-or-n-p) (lambda (&rest _) t)))
+        (call-interactively (local-key-binding (kbd "s")))
+        (should (equal '(42) (gnosis-select 'thema-id 'scheduler-state '(= suspended 1) t)))
+        (call-interactively (local-key-binding (kbd "R")))))
+    (should (equal '((41 "new_a") (42 "new_b") (43 "other") (44 "new_c"))
+                   (car (gnosis-test-tag-selection--snapshot))))))
 
 (provide 'gnosis-test-dashboard-tag-selection)
 ;;; gnosis-test-dashboard-tag-selection.el ends here

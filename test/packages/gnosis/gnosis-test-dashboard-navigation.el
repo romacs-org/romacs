@@ -208,10 +208,10 @@
     (cl-letf (((symbol-function 'y-or-n-p) (lambda (&rest _) t)))
       (call-interactively (local-key-binding (kbd "d"))))
     (should-not gnosis-dashboard-tags-current)
-    (should-not tabulated-list-entries)
+    (should-not (or tabulated-list-entries (gnosis-dashboard--shown-ids)))
     (call-interactively (local-key-binding (kbd "q")))
     (should (equal '("TAG") gnosis-dashboard-tags-current))
-    (should (equal '("TAG") (mapcar #'car tabulated-list-entries)))
+    (should (equal '("TAG") (gnosis-dashboard--shown-ids)))
     (gnosis-dashboard-filter-tags "tag")
     (should (equal '("TAG") gnosis-dashboard-tags-current))))
 
@@ -295,7 +295,7 @@ Finding nothing leaves the view, its marks and its history alone."
           (gnosis-dashboard--goto-id from)
           (gnosis-test-dashboard-navigation--results map key query)
           (should (equal expected
-                         (sort (mapcar #'car tabulated-list-entries)
+                         (sort (gnosis-dashboard--shown-ids)
                                (lambda (a b) (string< (format "%s" a) (format "%s" b))))))
           (call-interactively (key-binding (kbd "q")))
           (should (equal from (tabulated-list-get-id)))

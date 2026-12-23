@@ -14,9 +14,10 @@
 (require 'gnosis-dashboard)
 (require 'gnosis-weak)
 
-(defun gnosis-test-dashboard-home--weak-node ()
-  "Index node \"valves\" with one thema that failed three times."
-  (gnosis--insert-into 'nodes '(["valves" "notes.org" "Valves" "1" nil nil nil]))
+(defun gnosis-test-dashboard-home--weak-node (&optional node)
+  "Index NODE, \"valves\" by default, with one thema that failed three times."
+  (setq node (or node "valves"))
+  (gnosis--insert-into 'nodes (list (vector node "notes.org" (capitalize node) "1" nil nil nil)))
   (let ((id (gnosis-test--add-basic-thema "Which valve fails?" "mitral"))
         (clock 1700000000000000))
     (pcase-dolist (`(,outcome . ,ago) '((failure . 40) (failure . 30) (failure . 20)
@@ -24,7 +25,7 @@
       (setq clock (+ clock 1000000))
       (gnosis-scheduler-accept-review (gnosis-scheduler-event-id) id outcome clock
                                       (gnosis--date-to-int (gnosis-date (- ago)))))
-    (gnosis--insert-into 'thema-links `([,id "valves"]))
+    (gnosis--insert-into 'thema-links `([,id ,node]))
     id))
 
 (defun gnosis-test-dashboard-home--sections ()
@@ -108,7 +109,8 @@
           (kill-buffer buffer))))))
 
 (ert-deftest gnosis-test-dashboard-home-weak-view-launches-batches ()
-  "Practise and review start the weak themata of the note at point."
+  "Practise and review start the weak themata of the note at point, or of
+the marked notes instead."
   (gnosis-test-with-db
     (let ((id (gnosis-test-dashboard-home--weak-node))
           (gnosis-dashboard-buffer-name " *gnosis-home-weak-batch*")
@@ -131,7 +133,17 @@
               (gnosis-update 'scheduler-state `(= due-day ,(gnosis--today-int))
                              `(= thema-id ,id))
               (call-interactively (key-binding "r"))
-              (should (equal (list (list id) 'due) (car launched)))))
+              (should (equal (list (list id) 'due) (car launched)))
+              (let ((marked (gnosis-test-dashboard-home--weak-node "joints")))
+                (gnosis-update 'scheduler-state `(= due-day ,(gnosis--today-int))
+                               `(= thema-id ,marked))
+                (call-interactively (key-binding "g"))
+                (gnosis-dashboard--goto-id "joints")
+                (call-interactively (key-binding "m"))
+                (gnosis-dashboard--goto-id "valves")
+                (dolist (batch '(("p" practice) ("r" due)))
+                  (call-interactively (key-binding (car batch)))
+                  (should (equal (cons (list marked) (cdr batch)) (car launched)))))))
         (when-let* ((buffer (get-buffer gnosis-dashboard-buffer-name)))
           (kill-buffer buffer))))))
 
