@@ -114,6 +114,8 @@
              (romacs-agent-colleagues-tests--git main "commit" "-qm" "first")
              (dolist (root (list one two)) (romacs-agent-colleagues-tests--git main "worktree" "add" "-q" "-b" (file-name-nondirectory root) root))
              ,@body)
+         ;; A round still due would run within the next test's.
+         (cancel-function-timers #'romacs-agent-colleagues--round)
          (delete-directory base t)))))
 
 (defun romacs-agent-colleagues-tests--edit (root file line)
