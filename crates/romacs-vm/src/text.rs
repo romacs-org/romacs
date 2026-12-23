@@ -545,7 +545,6 @@ impl Text {
         };
         let linecols = self.ts_linecols_before(r.start.0..r.end.0);
         let (changed, emptied) = self.body.replace_body(&r, piece, before_markers)?;
-        self.ts_record(r.start.0..r.end.0, ins_len, linecols, r.end.0 - r.start.0 + ins_len);
         self.point = shift(self.point);
         let old = self.restriction.clone();
         self.restriction = (if old.start <= r.start {
@@ -553,6 +552,8 @@ impl Text {
         } else {
             shift(old.start)
         })..shift(old.end);
+        // The line caches end at the narrowing as it is after the edit.
+        self.ts_record(r.start.0..r.end.0, ins_len, linecols, r.end.0 - r.start.0 + ins_len);
         self.state.record_text_change(changed);
         Ok(emptied)
     }
