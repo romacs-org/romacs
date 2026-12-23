@@ -745,12 +745,12 @@ ID (a loop among them ends the walk)."
     (equal id ancestor)))
 
 (defun romacs-agent-tools--check-adoption (child parent steal)
-  "Refuse CHILD going under PARENT, a session id: none is PARENT's, PARENT
-is CHILD or runs under it, or CHILD is another session's and not STEAL."
+  "Check PARENT can adopt CHILD, taking it from another only with STEAL."
   (let ((id (romacs-agent-id child)) (old (plist-get (romacs-agent-options child) :parent)))
     (unless (romacs-agent-get parent t) (user-error "No session %s" parent))
     (when (romacs-agent-tools--under-p parent id)
       (user-error "Cannot adopt self or ancestor: %s is %s or runs under it" parent id))
+    (when (romacs-agent--cancelled-parent-p parent) (user-error "Cancelled task %s cannot adopt" parent))
     (when (and old (not (equal old parent)) (not steal))
       (user-error "Session %s belongs to session %s: pass steal true to take it over" id old))))
 

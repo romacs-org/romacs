@@ -41,6 +41,13 @@ back (`romacs-agent--recovering-ends-p'): what it owes is not known."
   "Whether session directory DIR holds a cancellation marker."
   (and dir (file-exists-p (expand-file-name "cancelled" dir))))
 
+(defun romacs-agent--cancelled-parent-p (parent)
+  "Whether PARENT was cancelled, even if unloaded during preparation."
+  (and parent
+       (if-let* ((session (gethash parent romacs-agent--sessions)))
+           (romacs-agent-cancelled session)
+         (romacs-agent--cancelled-on-disk-p (expand-file-name parent (romacs-agent--state-root))))))
+
 (defun romacs-agent--takes-ends-p (parent)
   "Whether the session PARENT, an id or nil, can still be given its
 tasks' ends: recorded, and not cancelled."

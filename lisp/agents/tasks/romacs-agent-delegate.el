@@ -169,6 +169,8 @@ with resume it goes on with that conversation of the instance's
          ;; A brief is sent: its answer waits for the task to have it.
          (briefed (let ((task (gethash "task" arguments))) (and (stringp task) (not (string-empty-p task))))))
     (cond (known (funcall answer known))
+          ((romacs-agent--cancelled-parent-p parent)
+           (user-error "Cancelled task %s cannot delegate" parent))
           ((gethash "resume" arguments)
            (funcall answer (romacs-agent-tools--adopt arguments pinned start-options)))
           ((equal (gethash "isolation" arguments) "worktree")
@@ -460,8 +462,7 @@ the child START starts in it, whether or not anyone still waits."
                        (cond
                         ((plist-get made :error) made)
                         ;; Its parent cancelled meanwhile: no writer starts under it.
-                        ((when-let* ((parent (and (car key) (romacs-agent-loaded (car key)))))
-                           (romacs-agent-cancelled parent))
+                        ((romacs-agent--cancelled-parent-p (car key))
                          (list :error (format "Worktree %s (branch %s) was made, but the task that asked for it was cancelled"
                                               (plist-get made :path) (plist-get made :branch))))
                         (t

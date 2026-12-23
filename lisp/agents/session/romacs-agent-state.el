@@ -135,14 +135,14 @@ With ROW-ONLY, read just its index row instead."
 
 (defun romacs-agent--reparent (session parent wake)
   "Make session id PARENT SESSION's parent, its ends waking it by WAKE:
-in its options, its manifest (what a restart and the rows read) and the
-lookup tables.  The client request id it was started by was its old
-parent's, and goes."
+in memory and the lookup tables before saving the options.
+The old parent's client request id goes."
   (romacs-agent--unindex session)
-  (romacs-agent--set-options
+  (romacs-agent--take-options
    session (append (list :parent parent :wake wake)
                    (romacs-agent--without (romacs-agent-options session) '(:parent :wake :request))))
-  (romacs-agent--index session))
+  (romacs-agent--index session)
+  (romacs-agent--save-options session))
 
 (defun romacs-agent-requested (parent request)
   "The session PARENT started with client request id REQUEST, or nil;

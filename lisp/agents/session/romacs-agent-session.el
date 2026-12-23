@@ -122,6 +122,9 @@ known, with its private directory."
                          fields)))
     (make-directory (romacs-agent-dir session) t)
     (set-file-modes (romacs-agent-dir session) #o700)
+    ;; Preparation can wait.  From registration on, cancellation sees us.
+    (when (romacs-agent--cancelled-parent-p (plist-get (romacs-agent-options session) :parent))
+      (user-error "Cannot start a task for a cancelled parent"))
     (puthash id session romacs-agent--sessions)
     (romacs-agent--index session)
     session))
