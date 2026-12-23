@@ -445,5 +445,24 @@
               (send key)
               (should (< (window-start board) pos)))))))))
 
+(ert-deftest romacs-agent-board-wheel-keeps-the-drawer-taking-keys ()
+  (romacs-agent-board-update-tests--with
+    (dotimes (n 60)
+      (romacs-agent-board-update-tests--add (number-to-string n) (nth (% n 3) '(codex claude agy)) n))
+    (romacs-agent-board--redraw t)
+    (let ((win (selected-window)) (board (current-buffer)) hidden)
+      (romacs-floater-take-keys board nil (lambda (_) (setq hidden t)))
+      (unwind-protect
+          (dolist (key '(wheel-down wheel-up mouse-5 mouse-4))
+            (let* ((down (memq key '(wheel-down mouse-5)))
+                   (pos (if down 1 (romacs-list-goto "40"))))
+              (set-window-start win pos)
+              (romacs--pointer-name nil 1 (symbol-name key))
+              (execute-kbd-macro (vector (list key (list win pos '(0 . 0) 0 nil pos '(0 . 0) nil '(0 . 0) '(1 . 1)))))
+              (should-not hidden)
+              (should (eq romacs-floater--keys-buffer board))
+              (should (if down (> (window-start win) pos) (< (window-start win) pos)))))
+        (when romacs-floater--keys-exit (funcall romacs-floater--keys-exit))))))
+
 (provide 'romacs-agent-board-update-tests)
 ;;; romacs-agent-board-update-tests.el ends here

@@ -465,7 +465,9 @@ after it."
   "M-RET" #'romacs-agent-board-toggle-settled
   "<escape>" #'romacs-agent-board-close "C-g" #'romacs-agent-board-close
   "C-x C-a a" #'romacs-agent-board-close
-  "<down-mouse-1>" #'ignore "<mouse-1>" #'romacs-agent-board-mouse-open)
+  "<down-mouse-1>" #'ignore "<mouse-1>" #'romacs-agent-board-mouse-open
+  "<wheel-up>" #'mwheel-scroll "<wheel-down>" #'mwheel-scroll
+  "<mouse-4>" #'mwheel-scroll "<mouse-5>" #'mwheel-scroll)
 
 (keymap-popup-annotate romacs-agent-board-mode-map
   :description "Agents" :exit-key "C-g"
