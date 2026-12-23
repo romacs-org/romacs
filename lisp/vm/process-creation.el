@@ -444,8 +444,9 @@ TCP and local stream sockets are supported."
 (defun format-network-address (address &optional omit-port)
   "Convert network ADDRESS from internal format to a string.
 A 4 or 5 element vector is an IPv4 address,
-an 8 or 9 element one IPv6, each with a port unless OMIT-PORT; a string (a local socket's path) is itself; a cons is its
-family; nil for anything else, or for an element out of range."
+an 8 or 9 element one IPv6, each with a port unless OMIT-PORT; a string
+(a local socket's path) is itself; a cons is its family; nil for anything
+else, or for an element out of range."
   (cond ((null address) nil)
         ((stringp address) address)
         ((vectorp address)
