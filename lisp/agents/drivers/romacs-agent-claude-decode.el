@@ -184,9 +184,24 @@ subagent's: no event."
       (list (append (list :type 'task) (if id (list :id id) (list :task task))
                     (romacs-agent--claude-task-says line)))))))
 
+(defun romacs-agent--claude-retry (line)
+  "Describe the attempt and wait reported by Claude's retry LINE."
+  (let ((attempt (gethash "attempt" line))
+        (delay (gethash "retry_delay_ms" line))
+        (reset (or (gethash "resets_at" line)
+                   (cl-loop for detail being the hash-values of line
+                            thereis (and (hash-table-p detail) (gethash "resets_at" detail))))))
+    (concat "Retrying"
+            (when (numberp attempt) (format " (attempt %s)" attempt))
+            (when (numberp delay) (format " in %s ms" delay))
+            (when (numberp reset) (format-time-string " · usage limit resets %F %T UTC" reset t)))))
+
 (defun romacs-agent--claude-system-events (line)
   "Decode a Claude Code system LINE."
   (pcase (gethash "subtype" line)
+    ("api_retry" (list (list :type 'status :text (romacs-agent--claude-retry line))))
+    ("informational" (when (stringp (gethash "content" line))
+                       (list (list :type 'status :text (gethash "content" line)))))
     ("init" (list (list :type 'session :turn-open t :model (gethash "model" line)
                         :harness-session (gethash "session_id" line)
                         :permission-mode (gethash "permissionMode" line)

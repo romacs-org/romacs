@@ -463,4 +463,13 @@ raised: each sent field as it held it, the last of them marked :last."
       (romacs-agent--record session (romacs-mcp--object "seq" 2 "in" reply))
       (should-not (plist-get (romacs-agent-driver-state session) :owed)))))
 
+(ert-deftest romacs-agent-wire-claude-retry ()
+  (let ((session (romacs-agent--make :harness 'claude)))
+    (dolist (fields '(nil ("attempt" 3 "retry_delay_ms" 60000)))
+      (let* ((line (apply #'romacs-mcp--object "type" "system" "subtype" "api_retry" fields))
+             (_ (when fields (puthash "limit" (romacs-mcp--object "resets_at" 3600) line)))
+             (event (car (romacs-agent--decode-driver-record session 'out line))))
+        (should (eq (plist-get event :type) 'status))
+        (should (string-match-p (if fields "3.*60000.*1970" "Retry") (plist-get event :text)))))))
+
 ;;; romacs-agent-wire-tests.el ends here
