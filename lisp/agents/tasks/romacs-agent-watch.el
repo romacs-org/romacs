@@ -139,7 +139,7 @@ when it is omitted or empty."
 (defun romacs-agent-watch--tail (file)
   "FILE's last `romacs-agent-watch--lines' lines, or why there are none.
 A byte that is not UTF-8 (a character cut by the tail too) reads U+FFFD."
-  (if (not (file-readable-p file)) (format "(%s cannot be read)" file)
+  (if (not (and (file-regular-p file) (file-readable-p file))) (format "(%s cannot be read)" file)
     (with-temp-buffer
       (let* ((size (file-attribute-size (file-attributes file)))
              (coding-system-for-read 'utf-8))
