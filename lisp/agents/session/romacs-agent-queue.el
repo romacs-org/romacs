@@ -767,9 +767,13 @@ Signal a storage error before changing the queue."
 (defun romacs-agent--clear-queue (session)
   "Take every message out of SESSION's queue, and every one kept for it,
 loaded or not."
-  ;; One being written goes as it is.
-  (dolist (item (romacs-agent-queue session))
-    (unless (eq (romacs-agent-item-held item) 'sending) (romacs-agent--dequeue session item)))
+  ;; A reserved write belongs to its writer until it returns.  Preparation
+  ;; also marks items sending, but the cancelled gate will refuse them.
+  (let ((reserved (romacs-agent--queued-id-set (romacs-agent--outstanding-ids session))))
+    (dolist (item (romacs-agent-queue session))
+      (unless (and (eq (romacs-agent-item-held item) 'sending)
+                   (or (romacs-agent--per-turn-p session) (and reserved (gethash (romacs-agent-item-id item) reserved))))
+        (romacs-agent--dequeue session item))))
   (romacs-agent-store-queued-clear (romacs-agent-id session))
   (romacs-agent-mark (romacs-agent-id session) 'queued nil))
 

@@ -518,5 +518,31 @@
               (should (string-search "continue" (car writes)))
               (should (equal (gethash "phase" (gethash "checkpoint" (romacs-agent--manifest-of cold))) "sending")))))))))
 
+(ert-deftest romacs-agent-attach-race-cancel-during-preparation ()
+  (require 'romacs-agent-tools)
+  (dolist (harness '(claude codex agy))
+    (romacs-agent-attach-race-tests--replay
+      (setf (romacs-agent-harness session) harness (romacs-agent-caught-up session) t
+            (romacs-agent-harness-session session) "thread")
+      (romacs-agent--apply-driver-state session '(:thread "thread" :session "thread"))
+      (process-put old 'ring-host t)
+      (romacs-agent--enqueue session (romacs-agent-item "cancel me" :user t))
+      (let ((temporary (symbol-function 'romacs-mcp-private-temporary)) writes)
+        (cl-letf (((symbol-function 'romacs-mcp-check-instance) #'ignore)
+                  ((symbol-function 'romacs-agent-tools--caller) #'ignore)
+                  ((symbol-function 'romacs-agent--stop-harness) #'ignore)
+                  ((symbol-function 'process-send-string) (lambda (_ line) (push line writes)))
+                  ((symbol-function 'romacs-mcp-private-temporary)
+                   (lambda (file)
+                     (when (and (not paused) (string-suffix-p "queued.json" file))
+                       (setq paused t)
+                       (romacs-agent-tools--cancel (romacs-mcp--object "taskId" id)))
+                     (funcall temporary file))))
+          (romacs-agent--dispatch session)
+          (should (romacs-agent-cancelled session))
+          (should-not writes)
+          (should-not (romacs-agent-store-queued id))
+          (should-not (romacs-agent-queue session)))))))
+
 (provide 'romacs-agent-attach-race-tests)
 ;;; romacs-agent-attach-race-tests.el ends here
