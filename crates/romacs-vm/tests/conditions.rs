@@ -219,6 +219,18 @@ fn an_error_from_the_signal_hook_is_searched_once() {
         (condition-case nil (car 1) (second 'second) (first 'first)))"), "first");
 }
 
+/// The signal hook receives a positioned name as it was signalled.
+#[test]
+fn the_signal_hook_hears_a_positioned_name() {
+    let mut vm = Vm::new();
+    vm.install_lisp_prelude().unwrap();
+    for (call, expected) in [("(signal (position-symbol 'error 1) nil)", "(t nil)"), ("(signal (list (position-symbol 'error 1) 7))", "(t (7))"), ("(signal 'error '(7))", "(nil (7))")] {
+        let source = format!("(let ((symbols-with-pos-enabled t) got) (condition-case nil
+            (let ((signal-hook-function (lambda (c d) (setq got (list (symbol-with-pos-p c) d))))) {call}) (error got)))");
+        assert_eq!(vm.eval_source(&source).and_then(romacs_vm::Local::display).as_deref(), Ok(expected), "{call}");
+    }
+}
+
 /// `aref` and `aset` check the index's type, the array's, then the range.
 #[test]
 fn array_access_blames_the_index_then_the_array_then_the_range() {

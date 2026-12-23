@@ -131,15 +131,16 @@ pub(super) fn unbind_from<'b>(m: &mut Orch<'_, 'b, '_>, gc: Gc<'_, 'b>, n: usize
 #[inline(never)]
 pub(super) fn signal_hook<'b>(m: &mut Orch<'_, 'b, '_>, gc: Gc<'_, 'b>, failed_depth: Option<usize>) -> bool {
     let form = m.leaf((), |e, ()| {
-        let (condition, data) = match *e.escape.as_ref()? {
-            Escape::Signal(condition, data) => (condition, data),
-            Escape::Error { condition, object, .. } => (condition, e.vm.cons_pair_if(object)?.1),
+        // The hook hears the name as signalled, a positioned one with its place.
+        let (condition, (name, data)) = match *e.escape.as_ref()? {
+            Escape::Signal(condition, data) => (condition, (condition, data)),
+            Escape::Error { condition, object, .. } => (condition, e.vm.cons_pair_if(object)?),
             _ => return None,
         };
         let slot = e.vm.slot("signal-hook-function");
         let hook = e.vm.variable_value(slot).ok()?;
         if hook == Value::NIL || hook == Value::UNBOUND || speculative(e, condition) { return None; }
-        Some(Form::List(vec![Form::Sym("funcall".into()), quoted(e.vm, hook), quoted(e.vm, condition), quoted(e.vm, data)]))
+        Some(Form::List(vec![Form::Sym("funcall".into()), quoted(e.vm, hook), quoted(e.vm, name), quoted(e.vm, data)]))
     });
     form.is_some_and(|form| run_in_signal(m, gc, &form, 20, failed_depth).is_err())
 }
