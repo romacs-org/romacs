@@ -4,21 +4,24 @@
 usage: tools/slow-tests [--top N] [--budget SECONDS] [RECORD ...]
 
 A RECORD is a JUnit file Nextest wrote, a suite record of tools/gate (.jsonl)
-or a directory of either. The default is this checkout's last Nextest run
-and its last dev-check. A test over the budget is listed unless it states why
+or a directory of either. The default is this checkout's last Nextest run,
+target/nextest/default/junit.xml, which each run writes over; the report says
+when. A test over the budget is listed unless it states why
 it is slow: `// SLOW: reason` above it, or its name under a comment in
 .config/nextest.toml. Load stretches wall time, so this never fails a run:
 it exits 0 whatever it lists, 2 when it can read no record.
 """
 import argparse
+import functools
 import json
-import os
 from pathlib import Path
 import re
 import sys
+import time
 import xml.etree.ElementTree as ElementTree
 
 ROOT = Path(__file__).resolve().parent.parent
+LAST_RUN = ROOT / 'target/nextest/default/junit.xml'
 
 
 def junit_tests(text):
@@ -35,21 +38,19 @@ def gate_tests(text):
             for event in events if event.get('type') == 'test' and 'exec_time' in event]
 
 
+@functools.cache
+def sources(package):
+    """The text of each Rust file under the directory PACKAGE."""
+    return [path.read_text(errors='replace') for path in package.glob('**/*.rs')]
+
+
 def states_reason(root, binary, test):
     """Whether TEST says why it is slow, beside it or in Nextest's configuration."""
     function = re.escape(test.rpartition('::')[2])
     if re.search(rf'[(|)]{function}[|)$]', (root / '.config/nextest.toml').read_text()):
         return True
     beside = re.compile(rf'// SLOW: \S.*\n(?:[ \t]*(?://|#\[).*\n)*[ \t]*fn {function}\b')
-    package = root / 'crates' / binary.partition('::')[0]
-    return any(beside.search(path.read_text(errors='replace')) for path in package.glob('**/*.rs'))
-
-
-def default_records(root):
-    """What this checkout's last Nextest run and last dev-check left."""
-    cache = Path(os.environ.get('XDG_CACHE_HOME') or Path.home() / '.cache') / 'romacs/dev-check'
-    return [root / 'target/nextest/default',
-            cache / (re.sub(r'[^A-Za-z0-9_.-]', '-', str(root).strip('/')) + '-tests.junit')]
+    return any(beside.search(text) for text in sources(root / 'crates' / binary.partition('::')[0]))
 
 
 def main():
@@ -58,9 +59,10 @@ def main():
     parser.add_argument('--budget', type=float, default=10)
     parser.add_argument('records', nargs='*', metavar='RECORD', type=Path)
     args = parser.parse_args()
-    files = [file for path in args.records or default_records(ROOT)
-             for file in ([*path.glob('*.xml'), *path.glob('*.jsonl')] if path.is_dir() else [path] if args.records else [])]
+    files = [file for path in args.records or [LAST_RUN]
+             for file in ([*path.glob('*.xml'), *path.glob('*.jsonl')] if path.is_dir() else [path])]
     try:
+        written = [(file, time.strftime('%F %T', time.localtime(file.stat().st_mtime))) for file in files]
         rows = sorted((row for file in files
                        for row in (gate_tests if file.suffix == '.jsonl' else junit_tests)(file.read_text())), reverse=True)
     except (OSError, ValueError, ElementTree.ParseError) as error:
@@ -68,6 +70,8 @@ def main():
     if not rows:
         parser.error('no record of a test run; fix: run cargo nextest, or name a record')
     over = [row for row in rows if row[0] > args.budget and not states_reason(ROOT, *row[1:])]
+    for file, when in written:
+        print(f'{file}, written {when}')
     print(f'{len(rows)} tests, {sum(row[0] for row in rows):.0f} s in all; the slowest:')
     for row in rows[:args.top]:
         print('{:8.1f}  {} {}'.format(*row))

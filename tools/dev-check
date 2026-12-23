@@ -395,24 +395,6 @@ def log_path(root):
     return cache / (re.sub(r'[^A-Za-z0-9_.-]', '-', str(root).strip('/')) + '-tests.log')
 
 
-def timings(root):
-    """Where ROOT's last run keeps its tests' times, for tools/slow-tests."""
-    return log_path(root).with_suffix('.junit')
-
-
-def nextest_record(root):
-    """The JUnit file a Nextest run in ROOT writes (.config/nextest.toml)."""
-    return Path(root) / 'target/nextest/default/junit.xml'
-
-
-def keep_timings(root):
-    """Keep the JUnit file the run just ended left: the next one writes over it."""
-    record = nextest_record(root)
-    if record.is_file():
-        timings(root).mkdir(exist_ok=True)
-        shutil.move(record, timings(root) / f'{len(list(timings(root).iterdir()))}.xml')
-
-
 def tests(root, names, threads, *, focused=False):
     """(STATUS, SUMMARY, FINDINGS) of the tests the change can reach."""
     if not impact.rust_needed(names):
@@ -527,8 +509,6 @@ def run_tests(root, names, threads):
 def execute(root, runs, threads, separate, target, *, nonincremental=False):
     """Run each selection, sharing builds with the same codegen. Return (FAILED, LOG, SPENT)."""
     log, started = log_path(root), time.monotonic()
-    shutil.rmtree(timings(root), ignore_errors=True)
-    nextest_record(root).unlink(missing_ok=True)
     with log.open('w', encoding='utf-8', errors='replace') as sink, \
          tempfile.TemporaryDirectory(prefix='rdc-', dir=log.parent) as scratch:
         env = test_environment(scratch)
@@ -556,7 +536,6 @@ def run_commands(root, commands, env, sink):
         except OSError as exc:
             sink.write(f'error: {exc}\n')
             code = 1
-        keep_timings(root)
         codes.append(code)
     return codes
 

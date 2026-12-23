@@ -54,6 +54,7 @@ class SlowTests(unittest.TestCase):
             done = run()
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertIn('1 over 10 s with no stated reason', done.stdout)
+        self.assertRegex(done.stdout, r'junit\.xml, written \d{4}-\d\d-\d\d \d\d:\d\d')
 
 
 if __name__ == '__main__':
