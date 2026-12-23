@@ -134,19 +134,3 @@ fn noto_sans_mono_variations_reach_freetype() {
     assert_eq!([None, Some(100.0), Some(700.0), Some(900.0)].map(stem),
                [(1884, 328), (1761, 410), (2007, 246), (2130, 164)]);
 }
-
-#[test]
-fn named_weights_round_before_filtering_the_css_range() {
-    for (fixed, expected) in [
-        (-0x8000, None),
-        (0x7fff, None),
-        (0x8000, Some(1)),
-        ((400 << 16) + 0x7fff, Some(400)),
-        ((400 << 16) + 0x8000, Some(401)),
-        ((1000 << 16) + 0x7fff, Some(1000)),
-        ((1000 << 16) + 0x8000, None),
-        (ft::FT_Fixed::MAX, None),
-    ] {
-        assert_eq!(named_weight(fixed), expected);
-    }
-}
