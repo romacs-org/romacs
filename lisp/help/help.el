@@ -68,9 +68,6 @@ buffer.")
   "?"    #'help-for-help
 
   "C-c"  #'describe-copying
-  "C-e"  #'view-external-packages
-  "C-f"  #'view-emacs-FAQ
-  "C-n"  #'view-emacs-news
   "C-o"  #'describe-distribution
   "C-q"  #'help-quick-toggle
   "C-s"  #'search-forward-help-for-help
@@ -102,7 +99,6 @@ buffer.")
   "l"    #'view-lossage
   "m"    #'describe-mode
   "o"    #'describe-symbol
-  "n"    #'view-emacs-news
   "p"    #'finder-by-keyword
   "P"    #'describe-package
   "r"    #'info-emacs-manual
@@ -392,7 +388,7 @@ Do not call this in the scope of `with-help-window'."
 
 (defalias 'help #'help-for-help)
 (make-help-screen help-for-help
-  "Type a help option: [abcCdefFgiIkKlLmnprstvw.] C-[cdefmnoptw] or ?"
+  "Type a help option: [abcCdefFhiIkKlLmopPrRsStuvwx.] C-[coqsw] or ?"
   (concat
    "(Type "
    (help--key-description-fontified (kbd "<PageDown>"))
@@ -429,8 +425,6 @@ Do not call this in the scope of `with-help-window'."
        ("info-display-manual" "Show a specific manual")
        ("info-lookup-symbol" "Show description of symbol in pertinent manual"))
       ("Other Help Commands"
-       ("view-external-packages"
-        "Extending Emacs with external packages")
        ("finder-by-keyword"
         "Search for Emacs packages (see also \\[list-packages])")
        ("describe-package" "Describe a specific Emacs package")
@@ -443,11 +437,8 @@ Do not call this in the scope of `with-help-window'."
                                 (lossage-size)))
        ("display-local-help" "Show local help at point"))
       ("Miscellaneous"
-       ("view-emacs-FAQ" "Emacs FAQ")
-       ("C-n" "News of recent changes")
-       ""
        ("describe-copying"
-        "Emacs copying permission (GNU General Public License)")
+        "Romacs copying permission (GNU General Public License)")
        ("describe-distribution"
         "Where to get Romacs")
        ("describe-no-warranty"
@@ -581,7 +572,7 @@ command."
   (view-help-file "DISTRIB"))
 
 (defun describe-copying ()
-  "Display info on how you may redistribute copies of GNU Emacs."
+  "Display info on how you may redistribute copies of Romacs."
   (interactive)
   (view-help-file "COPYING"))
 
@@ -594,7 +585,7 @@ Lisp; `describe-copying' shows the licence it carries."
            romacs-project-url))
 
 (defun describe-no-warranty ()
-  "Display info on all the kinds of warranty Emacs does NOT have."
+  "Display info on all the kinds of warranty Romacs does NOT have."
   (interactive)
   (describe-copying)
   (let (case-fold-search)
@@ -628,86 +619,6 @@ of the key sequence that ran this command."
 ;; run describe-prefix-bindings.
 (setq prefix-help-command 'describe-prefix-bindings)
 
-(defun view-emacs-news (&optional version)
-  "Display info on recent changes to Emacs.
-With argument, display info only for the selected version."
-  (interactive "P")
-  (unless (directory-files data-directory nil "\\`NEWS\\(?:\\.[0-9][-0-9]*\\)?\\'" nil)
-    (user-error "GNU Emacs NEWS files are not bundled in Romacs"))
-  (unless version
-    (setq version emacs-major-version))
-  (when (consp version)
-    (let* ((all-versions
-	    (let (res)
-	      (mapc
-	       (lambda (file)
-		 (with-temp-buffer
-		   (insert-file-contents
-		    (expand-file-name file data-directory))
-		   (while (re-search-forward
-			   (if (member file '("NEWS.18" "NEWS.1-17"))
-			       "Changes in \\(?:Emacs\\|version\\)?[ \t]*\\([0-9]+\\(?:\\.[0-9]+\\)?\\)"
-			     "^\\* [^0-9\n]*\\([0-9]+\\.[0-9]+\\)") nil t)
-		     (setq res (cons (match-string-no-properties 1) res)))))
-	       (cons "NEWS"
-		     (directory-files data-directory nil
-				      "\\`NEWS\\.[0-9][-0-9]*\\'" nil)))
-	      (sort (delete-dups res) #'string>)))
-	   (current (car all-versions)))
-      (setq version (completing-read
-		     (format-prompt "Read NEWS for the version" current)
-		     all-versions nil nil nil nil current))
-      (if (integerp (string-to-number version))
-	  (setq version (string-to-number version))
-	(unless (or (member version all-versions)
-		    (<= (string-to-number version) (string-to-number current)))
-	  (error "No news about version %s" version)))))
-  (when (integerp version)
-    (cond ((<= version 12)
-	   (setq version (format "1.%d" version)))
-	  ((<= version 18)
-	   (setq version (format "%d" version)))
-	  ((> version emacs-major-version)
-	   (error "No news about Emacs %d (yet)" version))))
-  (let* ((vn (if (stringp version)
-		 (string-to-number version)
-	       version))
-	 (file (cond
-		((>= vn emacs-major-version) "NEWS")
-		((< vn 18) "NEWS.1-17")
-		(t (format "NEWS.%d" vn))))
-	 res)
-    (find-file (expand-file-name file data-directory))
-    (widen)  ; In case we already are visiting that NEWS file
-    (emacs-news-view-mode)
-    (goto-char (point-min))
-    (when (stringp version)
-      (when (re-search-forward
-	     (concat (if (< vn 19)
-			 "Changes in Emacs[ \t]*"
-		       "^\\* [^0-9\n]*") version "$")
-	     nil t)
-	(beginning-of-line)
-	(narrow-to-region
-	 (point)
-	 (save-excursion
-	   (while (and (setq res
-			     (re-search-forward
-			      (if (< vn 19)
-				  "Changes in \\(?:Emacs\\|version\\)?[ \t]*\\([0-9]+\\(?:\\.[0-9]+\\)?\\)"
-				"^\\* [^0-9\n]*\\([0-9]+\\.[0-9]+\\)") nil t))
-		       (equal (match-string-no-properties 1) version)))
-	   (or res (goto-char (point-max)))
-	   (beginning-of-line)
-	   (point)))))))
-
-(defun view-emacs-todo (&optional _arg)
-  "Display the Emacs TODO list."
-  (interactive "P")
-  (unless (file-readable-p (expand-file-name "TODO" data-directory))
-    (user-error "GNU Emacs TODO file is not bundled in Romacs"))
-  (view-help-file "TODO"))
-
 (defun view-echo-area-messages ()
   "View the log of recent echo-area messages: the `*Messages*' buffer.
 The number of messages retained in that buffer is specified by
@@ -720,37 +631,6 @@ the variable `message-log-max'."
       ;; the window point to scroll to the end of the buffer.
       (set-window-point win (point))
       win)))
-
-(defun view-order-manuals ()
-  "Display information on how to buy printed copies of Emacs manuals."
-  (interactive)
-  (info "(emacs)Printed Books"))
-
-(defun view-emacs-FAQ ()
-  "Display the Emacs Frequently Asked Questions (FAQ) file."
-  (interactive)
-  (info "(efaq)"))
-
-(defun view-emacs-problems ()
-  "Display info on known problems with Emacs and possible workarounds."
-  (interactive)
-  (unless (file-readable-p (expand-file-name "PROBLEMS" data-directory))
-    (user-error "GNU Emacs PROBLEMS file is not bundled in Romacs"))
-  (view-help-file "PROBLEMS"))
-
-(defun view-emacs-debugging ()
-  "Display info on how to debug Emacs problems."
-  (interactive)
-  (unless (file-readable-p (expand-file-name "DEBUG" data-directory))
-    (user-error "GNU Emacs DEBUG file is not bundled in Romacs"))
-  (view-help-file "DEBUG"))
-
-;; This used to visit a plain text file etc/MORE.STUFF;
-;; maybe this command should just be removed.
-(defun view-external-packages ()
-  "Display info on where to get more Emacs packages."
-  (interactive)
-  (info "(efaq)Packages that do not come with Emacs"))
 
 (defun view-lossage (&optional auto-refresh)
   "Display last few input keystrokes and the commands run.

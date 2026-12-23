@@ -241,7 +241,7 @@
   "Report invalid attachment of ELEMENT to the root and abort the sync."
   (org-element--cache-warn
    "Added org-data parent to non-headline element: %S
-If this warning appears regularly, please report the warning text to Org mode mailing list (M-x org-submit-bug-report)."
+If this warning appears regularly, please report the warning text with M-x org-submit-bug-report."
    element)
   (org-element-cache-reset)
   (throw 'org-element--cache-quit t))
