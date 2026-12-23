@@ -75,16 +75,14 @@ since, by \\[read-only-mode] or by a package that waits on what was typed,
 is one still when its mode is one text is typed in
 \(`warm-restart--text-mode-p') and no package says it rebuilds it
 \(`warm-restart--view-reason').  Not another read-only view (a mail
-search, the agent board), which its package fills, nor a widget buffer,
-whose text is generated and whose widgets, which make it work, can't be
-carried.  A process's buffer only in a comint mode, whose process mark
-ends the output: when text follows the mark (narrowing aside), input
-typed and not yet sent, or when the mark is not placed."
+search, the agent board), which its package fills.  A process's buffer
+only in a comint mode, whose process mark ends the output: when text
+follows the mark (narrowing aside), input typed and not yet sent, or when
+the mark is not placed."
   (and (buffer-modified-p)
        (or buffer-file-name
            (and (or (not buffer-read-only)
                     (and (warm-restart--text-mode-p) (not (warm-restart--view-reason))))
-                (not (memq 'widget-before-change before-change-functions))
                 (let ((process (get-buffer-process (current-buffer))))
                   (or (not process)
                       (and (derived-mode-p 'comint-mode)

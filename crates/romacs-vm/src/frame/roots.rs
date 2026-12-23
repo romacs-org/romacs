@@ -38,12 +38,6 @@ impl Vm {
             && f.native.width == width && f.native.height == height)
     }
 
-    /// Whether more than one live top-level frame exists, hidden ones
-    /// counted. Allocates nothing.
-    pub fn has_multiple_roots(&self) -> bool {
-        self.frame_list().filter(|&f| self.frame(f).is_ok_and(|f| f.live && f.parent == Value::NIL)).nth(1).is_some()
-    }
-
     /// The bootstrap window is still the only native window Lisp wants.
     pub fn initial_root_only(&self) -> bool {
         let mut roots = self.frame_list().filter_map(|f| self.frame(f).ok())

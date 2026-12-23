@@ -6,6 +6,8 @@
 //! compiled Lisp off, the same function is interpreted.
 // Linux's: world images are written from the world arena, which macOS does not have (src/world/arena.rs).
 #![cfg(target_os = "linux")]
+#[path = "support/compiled_store.rs"]
+mod compiled_store;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -58,6 +60,7 @@ impl Root {
         std::fs::write(root.join("lib/hk.el"), LIBRARY).unwrap();
         // Beside an `.elc', GNU would load compiled code, so Romacs does.
         std::fs::write(root.join("lib/hk.elc"), "").unwrap();
+        compiled_store::seed(&root.join("store"));
         Self(root)
     }
 }
@@ -96,7 +99,7 @@ fn session(root: &Path, name: &str, on: bool) -> (u64, u64, String) {
 fn a_function_from_an_artifact_is_a_compiled_closure() {
     let root = Root::new("on");
     let (_, compiled, cold) = session(&root.0, "cold", true);
-    assert!(compiled >= 1, "the first session compiled nothing: {cold}");
+    assert_eq!(compiled, 1, "the first session compiles the library alone: {cold}");
     assert_eq!(cold, COMPILED, "the session that compiled it");
     let (taken, compiled, warm) = session(&root.0, "warm", true);
     assert_eq!((taken >= 1, compiled), (true, 0), "the second session took no artifact or compiled again: {warm}");

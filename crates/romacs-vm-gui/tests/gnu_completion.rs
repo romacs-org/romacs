@@ -297,7 +297,7 @@ fn toast_replacement(vm: &mut Vm, report: &mut Vec<String>) {
             (let ((host romacs-complete--layer))
               (make-frame-visible host)
               (set-frame-position host (- (frame-native-width) (frame-pixel-width host) 6) 6)
-              (cl-letf (((symbol-function 'romacs--minibuffer-host) (lambda () host)))
+              (cl-letf (((symbol-function 'romacs--minibuffer-host) (lambda (&optional _frame) host)))
                 (romacs-layer-toast \"below\"))
               (push (>= (cdr (frame-position (romacs-layer--frame (caar romacs-layer--toasts))))
                         (+ 6 (frame-pixel-height host)))

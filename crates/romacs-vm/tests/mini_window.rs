@@ -250,3 +250,27 @@ fn leaving_the_minibuffer_shrinks_the_mini_window_at_once() {
     vm.frame_snapshot(800, 400).unwrap();
     assert_eq!(eval(&mut vm, heights), format!("({LINE} 100)"));
 }
+
+/// `read-passwd--hide-password' stars each character by a `display'
+/// property, which the prompt draws in place of what was typed.
+#[test]
+fn a_password_shows_as_its_stars() {
+    let mut vm = vm();
+    let mask = "(let ((old (current-buffer)))
+        (set-buffer (window-buffer (minibuffer-window)))
+        (let ((at 9))
+          (while (< at (point-max)) (put-text-property at (1+ at) 'display (string ?*)) (setq at (1+ at))))
+        (set-window-point (minibuffer-window) (point-max))
+        (set-buffer old))";
+    show(&mut vm, "Secret: xyzzy");
+    assert_eq!(mini(&mut vm).0, "Secret: xyzzy", "shown before it is hidden");
+    eval(&mut vm, mask);
+    let (text, _, point, _, _) = mini(&mut vm);
+    assert_eq!((text.as_str(), point), ("Secret: *****", 13));
+    // Beside an overlay's string too, which shows once.
+    eval(&mut vm, "(let ((old (current-buffer)))
+        (set-buffer (window-buffer (minibuffer-window)))
+        (overlay-put (make-overlay (point-max) (point-max)) 'after-string \" [ok]\")
+        (set-buffer old))");
+    assert_eq!(mini(&mut vm).0, "Secret: ***** [ok]");
+}

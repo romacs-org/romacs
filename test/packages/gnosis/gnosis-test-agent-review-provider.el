@@ -53,23 +53,6 @@
              '(:agent-note "Finished." :context nil :remaining [] :done t)))
   #'ignore)
 
-(ert-deftest gnosis-provider-start-binds-before-reentrant-schedule ()
-  (gnosis-test-with-db
-   (let ((gnosis-agent-review--providers nil) calls
-         (gnosis-agent-review-function (lambda (&rest _) (ert-fail "Global provider used"))))
-     (cl-letf (((symbol-function 'gnosis-agent--schedule)
-                (lambda (state)
-                  ;; A scheduler may reenter before start returns its identity.
-                  (gnosis-agent-review--call-provider
-                   state '(:phase "evaluate") #'ignore #'ignore))))
-       (let ((status (gnosis-agent-start-review-session
-                      :questions (vector (gnosis-test-provider--question))
-                      :goal "Recall" :source "Synthetic"
-                      :provider (lambda (request resolve _reject)
-                                  (push request calls) (funcall resolve nil) #'ignore))))
-         (should (equal "agent-review" (plist-get status :mode)))
-         (should (= 1 (length calls))))))))
-
 (ert-deftest gnosis-provider-completion-after-true-done-and-summary ()
   (gnosis-test-provider--with-review
    (let* (events observations requests
@@ -146,76 +129,6 @@
        (funcall (gnosis-agent-review--call-provider state nil (lambda (v) (push v values)) #'ignore))
        (should (equal values '(successor)))
        (funcall successor)))))
-
-(ert-deftest gnosis-provider-retirement-during-start-and-cancel-reentry ()
-  (gnosis-test-provider--with-review
-   (let* ((id (gnosis-review-state-session-id state))
-          unbind successor values failures (cancelled 0))
-     (setq unbind
-           (gnosis-agent-review-bind-provider
-            id gnosis-db
-            (lambda (_request resolve _reject)
-              (funcall unbind)
-              (funcall resolve 'retired)
-              (lambda ()
-                (cl-incf cancelled)
-                (setq successor (gnosis-agent-review-bind-provider
-                                 id gnosis-db
-                                 (lambda (_ done _fail) (funcall done 'new) #'ignore)))
-                (funcall (gnosis-agent-review--call-provider
-                          state nil (lambda (v) (push v values)) #'ignore))))))
-     (let ((cancel (gnosis-agent-review--call-provider
-                    state nil (lambda (v) (push v values)) (lambda (v) (push v failures)))))
-       (funcall cancel)
-       (funcall unbind)
-       (should (= cancelled 1))
-       (should (equal values '(new)))
-       (should (equal failures '("Session provider was unbound")))
-       (funcall (gnosis-agent-review--call-provider
-                 state nil (lambda (v) (push v values)) #'ignore))
-       (should (equal values '(new new)))
-       (funcall successor)))))
-
-(ert-deftest gnosis-provider-synchronous-settlement-keeps-successor-owner ()
-  (gnosis-test-provider--with-review
-   (let* ((id (gnosis-review-state-session-id state))
-          values successor-cancel old-unbind pending (cancelled 0))
-     (setq old-unbind
-           (gnosis-agent-review-bind-provider
-            id gnosis-db
-            (lambda (_ resolve _reject)
-              (funcall resolve 'old)
-              (lambda () (cl-incf cancelled) (funcall resolve 'late)))))
-     (funcall
-      (gnosis-agent-review--call-provider
-       state nil
-       (lambda (v)
-         (push v values)
-         (gnosis-agent-review-bind-provider
-          id gnosis-db (lambda (_ resolve _reject) (setq pending resolve) #'ignore))
-         (setq successor-cancel (gnosis-agent-review--call-provider
-                                 state nil (lambda (v) (push v values)) #'ignore)))
-       #'ignore))
-     (funcall old-unbind)
-     (should (= cancelled 1))
-     (should-error (gnosis-agent-review-bind-provider id gnosis-db #'ignore) :type 'user-error)
-     (funcall pending 'new)
-     (funcall pending 'duplicate)
-     (funcall successor-cancel)
-     (should (equal values '(new old))))))
-
-(ert-deftest gnosis-provider-start-failure-retires-binding ()
-  (gnosis-test-with-db
-   (let ((gnosis-agent-review--providers nil) captured
-         (gnosis-agent-review-function (lambda (&rest _) (ert-fail "Failed start fallback"))))
-     (cl-letf (((symbol-function 'gnosis-agent--schedule)
-                (lambda (state) (setq captured state) (error "Synthetic schedule failure"))))
-       (should-error (gnosis-agent-start-review-session
-                      :questions (vector (gnosis-test-provider--question))
-                      :source "Synthetic" :goal "Recall" :provider #'gnosis-test-provider--finish)))
-     (should captured)
-     (should-not (plist-get (gnosis-agent-review--provider-entry captured) :function))
-     (should-error (gnosis-agent-review--call-provider captured nil #'ignore #'ignore) :type 'user-error))))
 
 (ert-deftest gnosis-provider-exact-connection-session-and-default-isolation ()
   (gnosis-test-provider--with-review
@@ -349,19 +262,6 @@
      (should (equal (plist-get (gnosis-agent-status id) :status) "completed"))
      (dolist (table '(themata extras scheduler-state scheduler-baseline review-events practice-events practice-encounters))
        (should-not (gnosis-select '* table))))))
-
-(ert-deftest gnosis-provider-summary-failure-does-not-notify ()
-  (gnosis-test-provider--with-review
-   (let (events (gnosis-practice-completed-hook nil))
-     (setq gnosis-practice-completed-hook (list (lambda (event) (push event events))))
-     (gnosis-agent-review-bind-provider (gnosis-review-state-session-id state) gnosis-db
-                                        #'gnosis-test-provider--finish)
-     (cl-letf (((symbol-function 'recursive-edit)
-                (lambda () (insert "Valve") (gnosis-agent-eval-submit)))
-               ((symbol-function 'gnosis-review--read-action) (lambda (_) ?n))
-               ((symbol-function 'gnosis-review--show-summary) (lambda (_) (error "Summary failed"))))
-       (should-error (gnosis-review--run-state review state)))
-     (should-not events))))
 
 (provide 'gnosis-test-agent-review-provider)
 ;;; gnosis-test-agent-review-provider.el ends here

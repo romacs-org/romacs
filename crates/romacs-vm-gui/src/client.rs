@@ -134,18 +134,9 @@ fn verify_private_dirs(socket: &Path) -> Result<(), String> {
 }
 
 fn verify_socket_tree(base: &Path, socket: &Path) -> Result<(), String> {
-    let uid = rustix::process::geteuid().as_raw();
     let leaf = socket.parent().ok_or("missing socket directory")?;
     for (dir, forbidden) in [(base, 0o022), (base.join("romacs").as_path(), 0o022), (leaf, 0o077)] {
-        let st = match rustix::fs::lstat(dir) {
-            Ok(st) => st,
-            Err(rustix::io::Errno::NOENT) => return Ok(()),
-            Err(error) => return Err(format!("{}: {error}", dir.display())),
-        };
-        let directory = rustix::fs::FileType::from_raw_mode(st.st_mode) == rustix::fs::FileType::Directory;
-        if !directory || st.st_uid != uid || st.st_mode & forbidden != 0 {
-            return Err(format!("{} is not a private directory of this user", dir.display()));
-        }
+        if !romacs_keeper::run::private_dir(dir, forbidden)? { return Ok(()) }
     }
     Ok(())
 }

@@ -8,6 +8,11 @@
 //! bytecode does.  The file compiler also keeps a `save-match-data` form
 //! for the compiler's native lowering, as source loading does: neither
 //! calls `match-data`.
+#[path = "support/compiled_store.rs"]
+mod compiled_store;
+#[path = "support/compiled_uses.rs"]
+mod compiled_uses;
+use compiled_uses::uses;
 use std::path::Path;
 use std::process::Command;
 
@@ -52,7 +57,7 @@ const NATIVE: &str = r#";;; -*- lexical-binding: t -*-
 /// evaluates EXPRESSION: what it prints.
 fn session(root: &Path, compiled: bool, expression: &str) -> String {
     let home = root.join(if compiled { "on" } else { "off" });
-    for dir in ["config", "cache/romacs/worlds-2", "tmp"] {
+    for dir in ["config", "cache", "tmp"] {
         std::fs::create_dir_all(home.join(dir)).unwrap();
     }
     let output = Command::new(env!("CARGO_BIN_EXE_romacs-vm-gui"))
@@ -73,7 +78,9 @@ fn session(root: &Path, compiled: bool, expression: &str) -> String {
 #[test]
 fn an_open_coded_defsubst_answers_as_its_source() {
     let root = std::env::temp_dir().join(format!("romacs-compiled-open-code-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(root.join("lib")).unwrap();
+    compiled_store::seed(&root.join("store"));
     std::fs::write(root.join("lib/t-open.el"), CASES).unwrap();
     // A sibling `.elc`: GNU would load compiled code, so Romacs does.
     std::fs::write(root.join("lib/t-open.elc"), "").unwrap();
@@ -83,20 +90,16 @@ fn an_open_coded_defsubst_answers_as_its_source() {
     let expected = "(7 (1 nil) (1 2) (1) (1 2 3) 2 1001 (1 10) (5 10) 4 2 6 (42 9))";
     assert_eq!(session(&root, false, cases), expected);
     assert_eq!(session(&root, true, cases), expected);
-    let artifacts = std::fs::read_dir(root.join("store")).unwrap().flatten()
-        .filter(|g| g.file_name().len() == 16)
-        .flat_map(|g| std::fs::read_dir(g.path()).unwrap().flatten())
-        .flat_map(|key| std::fs::read_dir(key.path()).into_iter().flatten().flatten())
-        .filter(|f| f.path().extension().is_some_and(|e| e == "rlc"))
-        .count();
-    assert!(artifacts >= 1, "no compiled artifact for t-open.el");
+    assert!(uses(&root.join("store"), "/lib/t-open.el") > 0, "t-open.el was not run compiled");
     let _ = std::fs::remove_dir_all(&root);
 }
 
 #[test]
 fn a_compiled_save_match_data_is_lowered_natively_as_its_source() {
     let root = std::env::temp_dir().join(format!("romacs-compiled-native-form-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(root.join("lib")).unwrap();
+    compiled_store::seed(&root.join("store"));
     std::fs::write(root.join("lib/t-native.el"), NATIVE).unwrap();
     std::fs::write(root.join("lib/t-native.elc"), "").unwrap();
     // The match data `save-match-data' saved is restored, and the save
@@ -106,5 +109,9 @@ fn a_compiled_save_match_data_is_lowered_natively_as_its_source() {
                   (prin1 (list (t-native-run) n))))";
     assert_eq!(session(&root, false, native), "(1 0)");
     assert_eq!(session(&root, true, native), "(1 0)");
+    // Where no world image can be made nothing is compiled.
+    if romacs_vm::world::arena::images_possible() {
+        assert!(uses(&root.join("store"), "/lib/t-native.el") > 0, "t-native.el was not run compiled");
+    }
     let _ = std::fs::remove_dir_all(&root);
 }

@@ -143,8 +143,9 @@
        source (lambda (id) (setq surface id))
        (lambda (status) (romacs-media-inline--show overlay surface status))
        (lambda (reason)
-         (when-let* ((buffer (overlay-buffer overlay)))
-           (with-current-buffer buffer (romacs-media-inline--stop))
+         ;; Its kill hook releases the overlay, still in the text or not.
+         (when (buffer-live-p owner)
+           (kill-buffer owner)
            (message "Playback failed: %s" reason)))))))
 
 ;;;###autoload

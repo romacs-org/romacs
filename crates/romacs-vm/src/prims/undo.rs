@@ -19,13 +19,6 @@ fn undo_quietly(cx, list: Value) {
     cx.undo_quietly(list)
 }}
 
-// The command loop's Lisp half (lisp/vm/keyboard.el) notes point before
-// each command, as command_loop_1 does.
-defsubr! { name = "romacs--note-command-point", gnu = "keyboard.c:1536", effect = Global,
-fn note_command_point(cx) {
-    cx.note_command_point()
-}}
-
 // The next buffer `undo-outer-limit-function' is to be asked about, with the
 // size to ask, (BUFFER . SIZE), as things stand now, for
 // `romacs--offer-undo-lists' (lisp/vm/prelude.el). ASKED is the list

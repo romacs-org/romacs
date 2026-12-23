@@ -1,15 +1,18 @@
-;;; button-tests.el --- Tests for button navigation across widgets -*- lexical-binding: t; -*-
+;;; button-tests.el --- Tests for button navigation past other `button' text -*- lexical-binding: t; -*-
 
 (require 'ert)
 (require 'button)
-(require 'wid-edit)
-(require 'tree-widget)
 
-(ert-deftest button-previous-skips-widgets ()
+(defun button-tests--insert-foreign (text)
+  "Insert TEXT under a `button' property that button.el did not make.
+GNU's widgets leave such text, as may a package's own."
+  (overlay-put (make-overlay (point) (progn (insert text) (point))) 'button (list 'foreign)))
+
+(ert-deftest button-previous-skips-foreign-text ()
   (with-temp-buffer
     (let ((b1 (insert-text-button "first")))
       (insert " ")
-      (widget-create 'link "link widget")
+      (button-tests--insert-foreign "link")
       (insert " ")
       (let* ((after-widget (point))
              (b2 (insert-button "second"))
@@ -26,12 +29,12 @@
           (should (equal (button-label moved) "first"))
           (should (= (point) (button-start b1))))))))
 
-(ert-deftest button-navigation-skips-multiple-widgets-and-non-category-button-prop ()
+(ert-deftest button-navigation-skips-foreign-text-and-non-category-button-prop ()
   (with-temp-buffer
     (let ((b1 (insert-button "overlay-first")))
-      (widget-create 'link "w1")
+      (button-tests--insert-foreign "w1")
       (insert " ")
-      (widget-create 'push-button "w2")
+      (button-tests--insert-foreign "w2")
       (insert (propertize "fake" 'button 'non-button))
       (insert " ")
       (let* ((b2 (insert-text-button "text-second"))
@@ -42,9 +45,9 @@
         (should next)
         (should (equal (button-label next) "text-second"))))))
 
-(ert-deftest button-navigation-returns-nil-with-only-widgets ()
+(ert-deftest button-navigation-returns-nil-with-only-foreign-text ()
   (with-temp-buffer
-    (widget-create 'link "only widget")
+    (button-tests--insert-foreign "only this")
     (insert " trailing")
     (dolist (count-current '(nil t))
       (should-not (previous-button (point-max) count-current))
@@ -52,16 +55,16 @@
       (should-not (next-button (point-min) count-current))
       (should-not (next-button (point-max) count-current)))))
 
-(ert-deftest button-navigation-respects-narrowing-past-widgets ()
+(ert-deftest button-navigation-respects-narrowing-past-foreign-text ()
   (with-temp-buffer
     (insert-text-button "hidden-before")
     (insert " ")
     (let ((start (point)))
-      (widget-create 'link "w-before")
+      (button-tests--insert-foreign "w-before")
       (insert " ")
       (let ((visible (insert-text-button "visible")))
         (insert " ")
-        (widget-create 'link "w-after")
+        (button-tests--insert-foreign "w-after")
         (let ((end (point)))
           (insert " ")
           (insert-text-button "hidden-after")
@@ -72,35 +75,12 @@
             (should (equal (button-label (previous-button (point-max))) "visible"))
             (should (equal (button-label (next-button (point-min))) "visible"))))))))
 
-(ert-deftest button-backward-navigates-tree-widget-labels ()
-  (with-temp-buffer
-    (let* ((make-label (lambda (name)
-                         (with-temp-buffer
-                           (insert " o ")
-                           (insert-text-button name)
-                           (buffer-string))))
-           (tree (widget-convert
-                  'tree-widget
-                  :tag (funcall make-label "root")
-                  :open t
-                  :args (list (widget-convert 'tree-widget
-                                              :tag (funcall make-label "child1"))
-                              (widget-convert 'tree-widget
-                                              :tag (funcall make-label "child2"))))))
-      (widget-create tree)
-      (goto-char (point-min))
-      (should (equal (button-label (forward-button 1 nil nil t)) "root"))
-      (should (equal (button-label (forward-button 1 nil nil t)) "child1"))
-      (should (equal (button-label (forward-button 1 nil nil t)) "child2"))
-      (should (equal (button-label (backward-button 1 t nil t)) "child1"))
-      (should (equal (button-label (backward-button 1 t nil t)) "root")))))
-
-(ert-deftest button-navigation-skips-many-widgets-iteratively ()
+(ert-deftest button-navigation-skips-much-foreign-text-iteratively ()
   (with-temp-buffer
     (let ((b1 (insert-text-button "first")))
       (dotimes (_ 2000)
         (insert " ")
-        (widget-create 'link "x"))
+        (button-tests--insert-foreign "x"))
       (insert " ")
       (let* ((gap-before-b2 (point))
              (b2 (insert-text-button "last")))

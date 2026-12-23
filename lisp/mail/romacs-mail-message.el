@@ -15,6 +15,8 @@
 (declare-function mm-dissect-buffer "mm-decode" (&optional no-strict-mime loose-mime from))
 (declare-function mm-destroy-parts "mm-decode" (handles))
 (declare-function mm-get-part "mm-decode" (handle &optional no-cache))
+(declare-function message-remove-header "message" (header &optional is-regexp first reverse))
+(declare-function rfc2047-decode-region "rfc2047" (start end &optional address-mime))
 (declare-function shr-render-region "shr" (begin end &optional buffer))
 
 (defvar mm-verify-option) (defvar mm-decrypt-option)
@@ -160,6 +162,40 @@ Normalizes CRLF to LF and returns (:text :html :sig-status :sig-info)."
   (plist-get (or (romacs-mail-show--message-data msg t)
                  (romacs-mail-show--compute-body-data msg))
              :text))
+
+;;; Original message preparation for a reply or forward
+
+(defun romacs-mail-message--insert-headers (path)
+  "Insert the decoded headers of the message file PATH and a blank line.
+Signal `user-error' when it is not there: a view has not all headers."
+  (condition-case nil
+      (insert-file-contents path)
+    (error (user-error "The message's file is not there: look again")))
+  (goto-char (point-min))
+  (while (search-forward "\r\n" nil t)
+    (replace-match "\n" t t))
+  (goto-char (point-min))
+  (delete-region (if (search-forward "\n\n" nil t) (point) (point-max)) (point-max))
+  (rfc2047-decode-region (point-min) (point-max))
+  (dolist (hdr '("Content-Type" "Content-Transfer-Encoding" "MIME-Version"))
+    (message-remove-header hdr))
+  (goto-char (point-max))
+  (unless (string-suffix-p "\n\n" (buffer-string))
+    (insert "\n\n")))
+
+(defun romacs-mail-message-original (msg)
+  "Create a temporary buffer holding MSG with decoded headers and body."
+  (require 'message)
+  (require 'rfc2047)
+  ;; Headers first: marking the mail read renames its file at any time.
+  (let* ((headers (with-temp-buffer
+                    (romacs-mail-message--insert-headers (gethash "path" msg))
+                    (buffer-string)))
+         (body (replace-regexp-in-string "\r\n?" "\n" (or (romacs-mail-show-resolve-body msg) "") t t)))
+    (with-current-buffer (generate-new-buffer " *romacs-mail-orig*")
+      (insert headers body)
+      (goto-char (point-min))
+      (current-buffer))))
 
 ;;; Quoted text
 

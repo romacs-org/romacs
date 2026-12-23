@@ -209,5 +209,40 @@ changes, keeping point's column and the folded parent's invisibility."
     (romacs-sections-toggle-all)
     (should (equal (romacs-sections-tests--shown) "a\nb\n"))))
 
+(ert-deftest romacs-sections-narrowed-away-from-change-as-ever ()
+  (romacs-sections-tests--with
+    (pcase-let* ((`(,a ,b) (romacs-sections-tests--tree))
+                 (narrow (lambda (section)
+                           (widen)
+                           (goto-char (romacs-section-start section))
+                           (narrow-to-region (point) (pos-eol))))
+                 (whole (lambda () (save-restriction (widen) (romacs-sections-tests--shown)))))
+      (funcall narrow (car (romacs-section-children a)))
+      (should (romacs-sections-live-p b))
+      (romacs-sections-fill b (lambda () (insert "w\n")))
+      (romacs-sections-set-heading b "B")
+      (should (equal (buffer-string) "a1"))
+      (should (equal (funcall whole) "a\na1\nx\na2\ny\nB\nz\nw\n"))
+      (romacs-sections-collapse b)
+      (should (equal (funcall whole) "a\na1\nx\na2\ny\nB\n"))
+      ;; A section whose body is outside folds and unfolds whole.
+      (romacs-sections-collapse a)
+      (funcall narrow a)
+      (romacs-sections-toggle)
+      (should (equal (funcall whole) "a\na1\nx\na2\ny\nB\n"))
+      (romacs-sections-toggle)
+      (should (equal (funcall whole) "a\nB\n"))
+      (should (equal (buffer-string) "a")))))
+
 (provide 'romacs-sections-tests)
+(ert-deftest romacs-sections-backward-reaches-a-heading-at-the-buffer-s-start ()
+  (with-temp-buffer
+    (romacs-sections-mode)
+    (romacs-sections-insert "one" :body (lambda () (romacs-sections-insert "two")))
+    (goto-char (point-min))
+    (romacs-sections-forward)
+    (romacs-sections-backward)
+    (should (bobp))
+    (should-error (romacs-sections-backward) :type 'user-error)))
+
 ;;; romacs-sections-tests.el ends here

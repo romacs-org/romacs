@@ -785,6 +785,8 @@ On the transcript's text:
   (add-hook 'after-change-functions #'romacs-agent-log--draft-emptied nil t))
 
 (setq romacs-agent-log-page-init-function #'romacs-agent-log-mode)
+(setq romacs-agent-log-prompts-drawn-function
+      (lambda () (setq romacs-agent-log--recalled (romacs-agent-log--recall-moved romacs-agent-log--recalled))))
 
 (provide 'romacs-agent-log)
 ;;; romacs-agent-log.el ends here

@@ -13,6 +13,7 @@
 ;;; Code:
 
 (require 'cl-lib)
+(require 'romacs-agent-journal)
 (require 'romacs-agent-record)
 (require 'romacs-agent-transport)
 
@@ -128,8 +129,8 @@ from the bytes before alone, or nil."
              (string-to-number (or (match-string 1) (match-string 2))))))))
 
 ;;; Pure session row projection helpers: 23 columns, then its config
-;;; directory, its harness's own conversation id, its import's path and
-;; whether it owes its parent an end
+;;; directory, its harness's own conversation id, its import's path,
+;; whether it owes its parent an end and its turns
 
 (defun romacs-agent-store-row-parent (row)
   "The id of the session that delegated the one ROW is, or nil."
@@ -140,16 +141,22 @@ from the bytes before alone, or nil."
   (eql (nth 26 row) 1))
 
 (defun romacs-agent-store--row-of (row)
-  "The `romacs-agent' record constructed from session ROW alone."
+  "The `romacs-agent' record constructed from session ROW alone, its turns
+uncounted (`romacs-agent--turns-partial') when ROW says none."
   (pcase-let* ((`(,id ,dir ,harness ,provider ,model ,title ,cwd ,parent ,state ,last ,cost ,input ,done ,seen ,settled
-                  ,effort ,plan ,mode ,used ,window ,resume ,failed ,offer ,config-dir ,native . ,_)
+                  ,effort ,plan ,mode ,used ,window ,resume ,failed ,offer ,config-dir ,native ,_ ,_ ,turns)
                 row)
-               (harness (intern (if (and (stringp harness) (not (string-empty-p harness))) harness "unknown"))))
-    (romacs-agent--make-of-row
-     id dir harness provider model title cwd config-dir
-     (append (and parent (list :parent parent)) (and effort (list :effort effort))
-             (and (eql plan 1) (list :plan t)) (and resume (list :resume-at resume)))
-     (intern (or state "detached")) last cost input (or done 0) seen settled (eql failed 1) mode used window offer native)))
+               (harness (intern (if (and (stringp harness) (not (string-empty-p harness))) harness "unknown")))
+               (session
+                (romacs-agent--make-of-row
+                 id dir harness provider model title cwd config-dir
+                 (append (and parent (list :parent parent)) (and effort (list :effort effort))
+                         (and (eql plan 1) (list :plan t)) (and resume (list :resume-at resume)))
+                 (intern (or state "detached")) last cost input (or done 0) seen settled (eql failed 1) mode used window
+                 offer native)))
+    (if turns (setf (romacs-agent-turns session) turns)
+      (puthash session 0 romacs-agent--turns-partial))
+    session))
 
 ;;; Messages waiting in a session's queue (romacs#287)
 

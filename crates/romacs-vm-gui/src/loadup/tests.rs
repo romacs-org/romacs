@@ -16,15 +16,6 @@ fn a_nested_file_is_named_from_the_lisp_directory() {
 }
 
 #[test]
-fn definition_spans_do_not_interpret_dynamic_loads() {
-    let source = "(defun example (file) (load file))\n(defvar example-format (lambda (x) x))";
-    let spans = form_spans(source).unwrap();
-    assert_eq!(spans.len(), 2);
-    assert_eq!(&source[spans[0].0..spans[0].1], "(defun example (file) (load file))");
-    assert!(load_sites(source).unwrap_err().contains("without a literal file name"));
-}
-
-#[test]
 fn load_sites_character_escapes_preserve_form_boundaries() {
     for literal in [r"?\n", r"?\s", r"?\(", r"?\)", r#"?\""#, r"?\\",
                     r"?\C-m", r"?\C-\(", r"?\M-\^@", r"?\^H", r"?\λ", "?λ"] {

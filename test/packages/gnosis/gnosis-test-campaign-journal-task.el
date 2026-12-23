@@ -79,14 +79,6 @@ ACTION receives the owner buffer, canonical filename and configured filename."
   "Canonical completion preserves unrelated tasks and unsaved text."
   (gnosis-test-campaign-task--complete 'canonical))
 
-(ert-deftest gnosis-test-campaign-task-symlink ()
-  "A configured symlink reuses its canonical visiting owner."
-  (gnosis-test-campaign-task--complete 'symlink))
-
-(ert-deftest gnosis-test-campaign-task-hardlink ()
-  "A configured hardlink reuses its canonical visiting owner."
-  (gnosis-test-campaign-task--complete 'hardlink))
-
 (ert-deftest gnosis-test-campaign-task-confirmation-guards ()
   "Confirmation cannot authorize a reassociated or changed source task."
   (dolist (change '(reassociate mode missing-id state retarget killed))

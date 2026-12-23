@@ -1,12 +1,14 @@
 //! `romacs-compiled-lisp-stats` (crates/romacs-vm/src/prims/compiled_lisp.rs) counts
-//! what a session's loads took: the first session over an empty store
-//! compiles the library it requires, the next takes that artifact and
+//! what a session's loads took: the first session over a store without the
+//! library it requires compiles it, the next takes that artifact and
 //! compiles nothing, and one with compiled Lisp off reads source, with no
 //! store and no identity. A compile process's record has a file of its own
 //! (`compiled_lisp::write_record`), which nothing the compiled file prints
 //! reaches, and which none of its compile-time code can read.
 // Linux's: world images are written from the world arena, which macOS does not have (src/world/arena.rs).
 #![cfg(target_os = "linux")]
+#[path = "support/compiled_store.rs"]
+mod compiled_store;
 use std::path::Path;
 use std::process::Command;
 
@@ -93,6 +95,7 @@ fn library_root(name: &str) -> std::path::PathBuf {
     std::fs::create_dir_all(root.join("lib")).unwrap();
     std::fs::write(root.join("lib/t-stats-u.el"), LIBRARY).unwrap();
     std::fs::write(root.join("lib/t-stats-u.elc"), "").unwrap();
+    compiled_store::seed(&root.join("store"));
     root
 }
 
@@ -108,7 +111,7 @@ fn the_stats_count_what_each_load_took() {
     let root = library_root("count");
     let store = root.join("store").display().to_string();
     let first = session(&root, "a", true, Tmp::Absolute);
-    assert!(first.compiled >= 1 && first.off == 0 && first.identity && first.store == store, "the first session: {first:?}");
+    assert!(first.compiled == 1 && first.off == 0 && first.identity && first.store == store, "the first session: {first:?}");
     assert!(!first.record_seen, "the library's compile saw the record's variable: {first:?}");
     let second = session(&root, "b", true, Tmp::Absolute);
     assert_eq!((second.compiled, second.on_miss, second.off, second.identity, second.store.as_str()),
@@ -132,7 +135,7 @@ fn the_stats_count_what_each_load_took() {
 fn a_relative_tmpdir_still_carries_the_record() {
     let root = library_root("relative");
     let stats = session(&root, "a", true, Tmp::Relative);
-    assert!(stats.compiled >= 1 && stats.on_miss == 0, "the compile's record was lost: {stats:?}");
+    assert!(stats.compiled == 1 && stats.on_miss == 0, "the compile's record was lost: {stats:?}");
     let left = records_left(&root, &["a/tmp", "store/tmp"]);
     assert!(left.is_empty(), "records left behind: {left:?}");
     let _ = std::fs::remove_dir_all(&root);

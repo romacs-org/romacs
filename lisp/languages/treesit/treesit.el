@@ -2054,40 +2054,6 @@ in between them."
                   "Unrecognized value of :override option"
                   override))))))
 
-(defun treesit--set-nonsticky (start end sym &optional remove)
-  "Set `rear-nonsticky' property between START and END.
-Set the property to a list containing SYM.  If there is already a
-list, add SYM to that list.  If REMOVE is non-nil, remove SYM
-instead."
-  (let* ((prop (get-text-property start 'rear-nonsticky))
-         (new-prop
-          (pcase prop
-            ((pred listp) ; PROP is a list or nil.
-             (if remove
-                 (remove sym prop)
-               ;; We should make sure PORP doesn't contain SYM, but
-               ;; whatever.
-               (cons sym prop)))
-            ;; PROP is t.
-            (_ (if remove
-                   nil
-                 (list sym))))))
-    (if (null new-prop)
-        (remove-text-properties start end '(rear-nonsticky nil))
-      (put-text-property start end 'rear-nonsticky new-prop))))
-
-(defun treesit--children-covering-range (node start end)
-  "Return a list of children of NODE covering a range.
-The range is between START and END."
-  (if-let* ((child (treesit-node-first-child-for-pos node start))
-            (result (list child)))
-      (progn
-        (while (and child (< (treesit-node-end child) end)
-                    (setq child (treesit-node-next-sibling child)))
-          (push child result))
-        (nreverse result))
-    (list node)))
-
 (defun treesit--children-covering-range-recurse
     (node start end threshold &optional limit)
   "Return a list of children of NODE covering a range.
@@ -2116,10 +2082,6 @@ LIMIT is the recursion limit, which defaults to 100."
     ;; If NODE has no child, keep NODE.  If LIMIT is exceeded, return
     ;; nil.
     (or result (and (> limit 0) (list node)))))
-
-(defsubst treesit--node-length (node)
-  "Return the length of the text of NODE."
-  (- (treesit-node-end node) (treesit-node-start node)))
 
 (defvar-local treesit--font-lock-fast-mode 'unspecified
   "If this variable is t, change the way we query so it's faster.
@@ -5681,28 +5643,6 @@ nil."
       (string-trim (buffer-string)))
      (t nil))))
 
-(defun treesit--language-git-version-tags (repo-dir)
-  "Return a list of Git version tags in REPO-DIR, sorted latest first.
-
-Return the output of \"git tag --list --sort=-version:refname \\='v*\\='\".
-If anything goes wrong, return nil."
-  (with-temp-buffer
-    (cond
-     ((eq 0 (call-process "git" nil t nil "-C" repo-dir "tag"
-                          "--list" "--sort=-version:refname" "v*"))
-      (split-string (buffer-string)))
-     (t nil))))
-
-(defun treesit--language-git-timestamp (repo-dir)
-  "Return the commit date in REPO-DIR in UNIX epoch.
-
-Return nil if failed to run command."
-  (with-temp-buffer
-    (if (eq 0 (call-process
-               "git" nil t nil "-C" repo-dir "log" "-1" "--format=%ct"))
-        (string-to-number (string-trim (buffer-string)))
-      nil)))
-
 (defun treesit--call-process-signal (&rest args)
   "Run `call-process' with ARGS.
 If it returns anything but 0, signal an error.  Use the buffer
@@ -5983,21 +5923,6 @@ language."
   :version "31.1")
 
 ;;; Shortdocs
-
-(defun treesit--generate-shortdoc-examples ()
-  "Generate examples for shortdoc."
-  (with-temp-buffer
-    (let (node parent)
-      (insert "int c = 0;")
-      (print (treesit-parser-create 'c))
-      (print (treesit-parser-list))
-      (goto-char (point-min))
-      (print (setq node (treesit-node-at (point))))
-      (print (setq parent (treesit-node-parent node)))
-      (print (treesit-node-children parent))
-      (print (treesit-node-next-sibling node))
-      (print (treesit-node-child-by-field-name parent "declarator"))
-      nil)))
 
 (define-short-documentation-group treesit
 

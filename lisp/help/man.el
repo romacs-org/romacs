@@ -1152,6 +1152,14 @@ for the current invocation."
   (Man-getpage-in-background man-args))
 
 ;;;###autoload
+(defun woman (&optional topic _re-cache)
+  "Get the manual page TOPIC with `man', asking for it without one.
+The WoMan reader is gone; this keeps its command for init files and
+packages that call it."
+  (interactive)
+  (if topic (man topic) (call-interactively #'man)))
+
+;;;###autoload
 (defun man-follow (man-args)
   "Get a Un*x manual page of the item under point and put it in a buffer."
   (interactive (list (Man-default-man-entry)) man-common)
@@ -1447,8 +1455,6 @@ header file (#include <foo.h>), and files in FILES.
 If optional argument XREF-MAN-TYPE is non-nil, it used as the
 button type for items in SEE ALSO section.  If it is nil, the
 default type, `Man-xref-man-page' is used for the buttons."
-  ;; `Man-highlight-references' is used from woman.el, too.
-  ;; woman.el doesn't set `Man-arguments'.
   (unless Man-arguments
     (setq Man-arguments ""))
   (if (string-match "-k " Man-arguments)
@@ -1697,7 +1703,7 @@ command."
 (define-derived-mode man-common special-mode "Man Shared"
   "Parent mode for `Man-mode' like modes.
 This mode is here to be inherited by modes that need to use
-commands from `Man-mode'.  Used by `woman'.
+commands from `Man-mode'.
 (In itself, this mode currently does nothing.)"
   :interactive nil)
 
@@ -2093,7 +2099,7 @@ Specify which REFERENCE to use; default is based on word at point."
 (declare-function bookmark-get-bookmark-record "bookmark" (bmk))
 
 (defun Man-default-bookmark-title ()
-  "Default bookmark name for Man or WoMan pages.
+  "Default bookmark name for Man pages.
 Uses `Man-name-local-regexp'."
   (save-excursion
     (goto-char (point-min))

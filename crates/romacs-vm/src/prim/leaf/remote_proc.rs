@@ -17,6 +17,16 @@ fn fixnum(n: i64) -> Value {
     Value::integer(n).unwrap_or(Value::NIL)
 }
 
+/// What a remote process is sent for this system's SIGNO. The agent takes
+/// numbers alone, so stop and continue go out as Linux counts them.
+pub(super) fn sent_number(signo: i32) -> i32 {
+    match signo {
+        libc::SIGTSTP => 20,
+        libc::SIGCONT => 18,
+        signo => signo,
+    }
+}
+
 impl Leaf<'_> {
     pub(crate) fn remote_exec(
         &mut self,
@@ -221,7 +231,7 @@ impl Leaf<'_> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Leaf, Value, sp};
+    use super::{Leaf, Slot, Value, sp};
     use std::time::{Duration, Instant};
 
     fn process(cx: &mut Leaf<'_>, name: &str) -> Value {
@@ -271,6 +281,49 @@ mod tests {
         let result = vm.eval_source(signals).and_then(crate::Local::display);
         assert_eq!(result.as_deref(), Ok("(-1 -1)"));
         Ok(())
+    }
+
+    /// Stop and continue reach a remote process with Linux's numbers,
+    /// whatever this system's own are.
+    #[test]
+    fn a_remote_process_is_stopped_and_continued_by_linux_numbers() {
+        use romacs_remote::client::{Launch, conn::RemoteConn, link::Link};
+        use romacs_remote_proto::frame::{Codec, read_frame, read_handshake, write_frame, write_handshake};
+        use romacs_remote_proto::msg::{Frame, HelloOk, Request, Response};
+        let (ours, mut agent) = std::os::unix::net::UnixStream::pair().unwrap();
+        let (heard, signals) = std::sync::mpsc::channel();
+        let agent = std::thread::spawn(move || {
+            write_handshake(&mut agent, Codec::Postcard).unwrap();
+            let (_, codec) = read_handshake(&mut agent).unwrap();
+            let hello = HelloOk { server_version: 0, uid: 0, gid: 0, user: String::new(), home: String::new(), hostname: String::new(), os: String::new(), arch: String::new(), pid: 0, capabilities: 0, daemon_epoch: 0, backend: String::new() };
+            write_frame(&mut agent, &Frame::Response { id: 0, res: Response::Hello(hello) }, codec).unwrap();
+            while let Ok(frame) = read_frame(&mut agent, codec) {
+                match frame {
+                    Frame::Request { id, op: Request::ProcSpawn { .. } } => {
+                        let res = Response::ProcSpawned { pid: 7, tty_name: None };
+                        write_frame(&mut agent, &Frame::Response { id, res }, codec).unwrap();
+                    }
+                    Frame::Request { op: Request::ProcSignal { signal, .. }, .. } => heard.send(signal).unwrap(),
+                    _ => {}
+                }
+            }
+        });
+        let (reader, link) = (ours.try_clone().unwrap(), Link::socket(&ours).unwrap());
+        let conn = RemoteConn::from_streams("k".into(), "test".into(), reader, ours, link, Duration::from_secs(5), std::sync::Arc::new(|_| {})).unwrap();
+        let launch = Launch { program: "p".into(), args: vec![], cwd: "/".into(), env: vec![], pty: None, separate_stderr: false };
+        let bridge = conn.spawn_process(launch, &mut || false).unwrap();
+        let mut vm = crate::Vm::new();
+        vm.install_lisp_prelude().unwrap();
+        let mut cx = Leaf::new(&mut vm);
+        let remote = process(&mut cx, "far");
+        let real = cx.intern("real");
+        cx.process_mut(remote).set(Slot::Type, real);
+        assert!(cx.attach_remote_bridge(remote, bridge, false, Value::NIL).is_ok());
+        vm.eval_source(r#"(progn (stop-process "far") (continue-process "far"))"#).unwrap();
+        let sent = [(); 2].map(|()| signals.recv_timeout(Duration::from_secs(10)).unwrap());
+        conn.close();
+        agent.join().unwrap();
+        assert_eq!(sent, [20, 18]);
     }
 
     #[test]

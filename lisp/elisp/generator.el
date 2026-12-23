@@ -97,25 +97,12 @@ in CPS context.")
   '(setq setq-default throw interactive)
   "List of special forms treated just like ordinary function applications." )
 
-(defun cps--trace-funcall (func &rest args)
-  (message "%S: args=%S" func args)
-  (let ((result (apply func args)))
-    (message "%S: result=%S" func result)
-    result))
-
-(defun cps--trace (fmt &rest args)
-  (princ (apply #'format (concat fmt "\n") args)))
-
 (defun cps--special-form-p (definition)
   "Non-nil if and only if DEFINITION is a special form."
   ;; Copied from ad-special-form-p
   (if (and (symbolp definition) (fboundp definition))
       (setf definition (indirect-function definition)))
   (and (subrp definition) (eq (cdr (subr-arity definition)) 'unevalled)))
-
-(defmacro cps--define-unsupported (function)
-  `(defun ,(intern (format "cps--transform-%s" function))
-       (error "%s not supported in generators" ,function)))
 
 (defmacro cps--with-value-wrapper (wrapper &rest body)
   "Evaluate BODY with WRAPPER added to the stack of atomic-form wrappers.
@@ -160,11 +147,6 @@ the CPS state machinery."
 (defun cps--add-binding (original-name)
   (car (push (cps--gensym (format "cps-binding-%s-" original-name))
              cps--bindings)))
-
-(defun cps--find-special-form-handler (form)
-  (let* ((handler-name (format "cps--transform-%s" (car-safe form)))
-         (handler (intern-soft handler-name)))
-    (and (fboundp handler) handler)))
 
 (defvar cps-inhibit-atomic-optimization nil
   "When non-nil, always rewrite forms into CPS even when they don't yield.")

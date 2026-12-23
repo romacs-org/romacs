@@ -149,13 +149,6 @@
 
 (require 'dbus)
 
-(autoload 'tree-widget-set-theme "tree-widget")
-(autoload 'widget-create-child-and-convert "wid-edit")
-(autoload 'widget-default-value-set "wid-edit")
-(autoload 'widget-field-end "wid-edit")
-(autoload 'widget-member "wid-edit")
-(defvar tree-widget-after-toggle-functions)
-
 (defvar secrets-enabled nil
   "Whether there is a daemon offering the Secret Service API.")
 
@@ -425,14 +418,15 @@ returned, and it will be stored in `secrets-session-path'."
      :session secrets-service collection-path
      secrets-interface-collection property)))
 
+(defun secrets-collection-label (collection-path)
+  "Return the name of the collection identified by COLLECTION-PATH."
+  (if (string-equal collection-path secrets-session-collection-path)
+      "session"
+    (secrets-get-collection-property collection-path "Label")))
+
 (defun secrets-list-collections ()
   "Return a list of collection names."
-  (mapcar
-   (lambda (collection-path)
-     (if (string-equal collection-path secrets-session-collection-path)
-	 "session"
-       (secrets-get-collection-property collection-path "Label")))
-   (secrets-get-collections)))
+  (mapcar #'secrets-collection-label (secrets-get-collections)))
 
 (defun secrets-collection-path (collection)
   "Return the object path of collection labeled COLLECTION.
@@ -516,17 +510,21 @@ If successful, return the object path of the collection."
 	 "Lock" `(:array :object-path ,collection-path)))))
     collection-path))
 
+(defun secrets-unlock-path (path)
+  "Unlock the collection or item whose object path is PATH.
+If successful, return PATH."
+  (unless (secrets-empty-path path)
+    (secrets-prompt
+     (cadr
+      (dbus-call-method
+       :session secrets-service secrets-path secrets-interface-service
+       "Unlock" `(:array :object-path ,path)))))
+  path)
+
 (defun secrets-unlock-collection (collection)
   "Unlock collection labeled COLLECTION.
 If successful, return the object path of the collection."
-  (let ((collection-path (secrets-collection-path collection)))
-    (unless (secrets-empty-path collection-path)
-      (secrets-prompt
-       (cadr
-	(dbus-call-method
-	 :session secrets-service secrets-path secrets-interface-service
-	 "Unlock" `(:array :object-path ,collection-path)))))
-    collection-path))
+  (secrets-unlock-path (secrets-collection-path collection)))
 
 (defun secrets-delete-collection (collection)
   "Delete collection labeled COLLECTION."
@@ -703,14 +701,16 @@ the collection."
 (defun secrets-unlock-item (collection item)
   "Unlock item labeled ITEM from collection labeled COLLECTION.
 If successful, return the object path of the item."
-  (let ((item-path (secrets-item-path collection item)))
-    (unless (secrets-empty-path item-path)
-      (secrets-prompt
-       (cadr
-        (dbus-call-method
-         :session secrets-service secrets-path secrets-interface-service
-         "Unlock" `(:array :object-path ,item-path)))))
-    item-path))
+  (secrets-unlock-path (secrets-item-path collection item)))
+
+(defun secrets-get-item-secret (item-path)
+  "Return the secret of the item identified by ITEM-PATH, unlocking it."
+  (unless (secrets-empty-path (secrets-unlock-path item-path))
+    (dbus-byte-array-to-string
+     (nth 2
+          (dbus-call-method
+           :session secrets-service item-path secrets-interface-item
+           "GetSecret" :object-path secrets-session-path)))))
 
 (defun secrets-get-secret (collection item)
   "Return the secret of item labeled ITEM in COLLECTION.
@@ -718,13 +718,14 @@ If there are several items labeled ITEM, it is undefined which
 one is returned.  If there is no such item, return nil.
 
 ITEM can also be an object path, which is used if contained in COLLECTION."
-  (let ((item-path (secrets-unlock-item collection item)))
-    (unless (secrets-empty-path item-path)
-      (dbus-byte-array-to-string
-       (nth 2
-	(dbus-call-method
-	 :session secrets-service item-path secrets-interface-item
-	 "GetSecret" :object-path secrets-session-path))))))
+  (secrets-get-item-secret (secrets-item-path collection item)))
+
+(defun secrets-get-item-attributes (item-path)
+  "Return the lookup attributes of the item identified by ITEM-PATH.
+They are an alist by keyword."
+  (mapcar (lambda (attribute)
+            (cons (intern (concat ":" (car attribute))) (cadr attribute)))
+          (secrets-get-item-property item-path "Attributes")))
 
 (defun secrets-get-attributes (collection item)
   "Return the lookup attributes of item labeled ITEM in COLLECTION.
@@ -733,14 +734,7 @@ one is returned.  If there is no such item, or the item has no
 attributes, return nil.
 
 ITEM can also be an object path, which is used if contained in COLLECTION."
-  (let ((item-path (secrets-item-path collection item)))
-    (unless (secrets-empty-path item-path)
-      (mapcar
-       (lambda (attribute)
-	 (cons (intern (concat ":" (car attribute))) (cadr attribute)))
-       (dbus-get-property
-	:session secrets-service item-path
-	secrets-interface-item "Attributes")))))
+  (secrets-get-item-attributes (secrets-item-path collection item)))
 
 (defun secrets-get-attribute (collection item attribute)
   "Return the value of ATTRIBUTE of item labeled ITEM in COLLECTION.
@@ -763,143 +757,6 @@ ITEM can also be an object path, which is used if contained in COLLECTION."
        (dbus-call-method
 	:session secrets-service item-path
 	secrets-interface-item "Delete")))))
-
-;;; Visualization.
-
-(defvar-keymap secrets-mode-map
-  :doc "Keymap used in `secrets-mode' buffers."
-  :parent (make-composed-keymap special-mode-map
-                                widget-keymap)
-  "n" #'next-line
-  "p" #'previous-line
-  "z" #'kill-current-buffer)
-
-(define-derived-mode secrets-mode special-mode "Secrets"
-  "Major mode for presenting password entries retrieved by Security Service.
-In this mode, widgets represent the search results.
-
-\\{secrets-mode-map}"
-  (setq buffer-undo-list t)
-  (setq-local revert-buffer-function
-              #'secrets-show-collections)
-  ;; When we toggle, we must set temporary widgets.
-  (add-hook 'tree-widget-after-toggle-functions
-            #'secrets-tree-widget-after-toggle-function nil t))
-
-;; It doesn't make sense to call it interactively.
-(put 'secrets-mode 'disabled t)
-
-;; We autoload `secrets-show-secrets' only on systems with D-Bus support.
-;;;###autoload(when (featurep 'dbusbind)
-;;;###autoload  (autoload 'secrets-show-secrets "secrets" nil t))
-
-(defun secrets-show-secrets ()
-  "Display a list of collections from the Secret Service API.
-The collections are in tree view, that means they can be expanded
-to the corresponding secret items, which could also be expanded
-to their attributes."
-  (interactive)
-
-  ;; Check, whether the Secret Service API is enabled.
-  (if (null secrets-enabled)
-      (message "Secret Service not available")
-
-    ;; Create the search buffer.
-    (with-current-buffer (get-buffer-create "*Secrets*")
-      (switch-to-buffer-other-window (current-buffer))
-      ;; Initialize buffer with `secrets-mode'.
-      (secrets-mode)
-      (secrets-show-collections))))
-
-(defun secrets-show-collections (&optional _ignore _noconfirm)
-  "Show all available collections."
-  (let ((inhibit-read-only t))
-    (erase-buffer)
-    (tree-widget-set-theme "folder")
-    (dolist (coll (secrets-list-collections))
-      (widget-create
-     `(tree-widget
-       :tag ,coll
-       :collection ,coll
-       :open nil
-       :sample-face bold
-       :expander secrets-expand-collection)))))
-
-(defun secrets-expand-collection (widget)
-  "Expand items of collection shown as WIDGET."
-  (let ((coll (widget-get widget :collection)))
-    (mapcar
-     (lambda (item)
-       `(tree-widget
-	 :tag ,item
-	 :collection ,coll
-	 :item ,item
-	 :open nil
-	 :sample-face bold
-	 :expander secrets-expand-item))
-     (secrets-list-items coll))))
-
-(defun secrets-expand-item (widget)
-  "Expand password and attributes of item shown as WIDGET."
-  (let* ((coll (widget-get widget :collection))
-	 (item (widget-get widget :item))
-	 (attributes (secrets-get-attributes coll item))
-	 ;; padding is needed to format attribute names.
-	 (padding
-	  (apply
-	   #'max
-	   (cons
-	    (1+ (length "password"))
-	    (mapcar
-	     ;; Attribute names have a leading ":", which will be suppressed.
-	     (lambda (attribute) (length (symbol-name (car attribute))))
-	     attributes)))))
-    (cons
-     ;; The password widget.
-     `(editable-field :tag "password"
-		      :secret ?*
-		      :value ,(secrets-get-secret coll item)
-		      :sample-face widget-button-pressed
-		      ;; We specify :size in order to limit the field.
-		      :size 0
-		      :format ,(concat
-				"%{%t%}:"
-				(make-string (- padding (length "password")) ? )
-				"%v\n"))
-     (mapcar
-      (lambda (attribute)
-	(let ((name (substring (symbol-name (car attribute)) 1))
-	      (value (cdr attribute)))
-	  ;; The attribute widget.
-	  `(editable-field :tag ,name
-			   :value ,value
-			   :sample-face widget-documentation
-			   ;; We specify :size in order to limit the field.
-			   :size 0
-			   :format ,(concat
-				     "%{%t%}:"
-				     (make-string (- padding (length name)) ? )
-				     "%v\n"))))
-      attributes))))
-
-(defun secrets-tree-widget-after-toggle-function (widget &rest _ignore)
-  "Add a temporary widget to show the password."
-  (dolist (child (widget-get widget :children))
-    (when (widget-member child :secret)
-      (goto-char (widget-field-end child))
-      (widget-insert " ")
-      (widget-create-child-and-convert
-       child 'push-button
-       :notify 'secrets-tree-widget-show-password
-       "Show password")))
-  (widget-setup))
-
-(defun secrets-tree-widget-show-password (widget &rest _ignore)
-  "Show password, and remove temporary widget."
-  (let ((parent (widget-get widget :parent)))
-    (widget-put parent :secret nil)
-    (widget-default-value-set parent (widget-get parent :value))
-    (widget-setup)))
 
 ;;; Initialization.
 

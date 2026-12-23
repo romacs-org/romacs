@@ -4343,41 +4343,6 @@ FIELD's width.  Otherwise, it's calculated."
 	    suffix
 	    org-table--separator-space-post)))
 
-(defun org-table--compute-column-specs (rows columns-number get-width)
-  "Compute (WIDTHS . ALIGNMENTS) for ROWS with COLUMNS-NUMBER columns.
-GET-WIDTH is a function returning the display width of a cell string."
-  (let ((max-widths (make-vector columns-number 1))
-	(fixed-aligns (make-vector columns-number nil))
-	(numbers (make-vector columns-number 0))
-	(non-empties (make-vector columns-number 0))
-	widths alignments)
-    (dolist (row rows)
-      (let ((i 0))
-	(dolist (cell row)
-	  (let* ((cell (or cell ""))
-		 (w (funcall get-width cell)))
-	    (when (> w (aref max-widths i))
-	      (aset max-widths i w))
-	    (cond ((aref fixed-aligns i) nil)
-		  ((equal cell "") nil)
-		  ((string-match "\\`<\\([lrc]\\)[0-9]*>\\'" cell)
-		   (aset fixed-aligns i (match-string 1 cell)))
-		  (t
-		   (aset non-empties i (1+ (aref non-empties i)))
-		   (when (string-match-p org-table-number-regexp cell)
-		     (aset numbers i (1+ (aref numbers i)))))))
-	  (setq i (1+ i)))))
-    (let ((i (1- columns-number)))
-      (while (>= i 0)
-	(push (aref max-widths i) widths)
-	(push (or (aref fixed-aligns i)
-		  (if (>= (aref numbers i)
-			  (* org-table-number-fraction (aref non-empties i)))
-		      "r" "l"))
-	      alignments)
-	(setq i (1- i))))
-    (cons widths alignments)))
-
 (defun org-table-align ()
   "Align the table at point by aligning all vertical bars."
   (interactive)

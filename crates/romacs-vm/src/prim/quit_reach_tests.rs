@@ -144,6 +144,13 @@ fn leaf_poll_file_name_handler_walk() {
 }
 
 #[test]
+fn the_password_store_walk_quits_at_its_next_file() {
+    let store = tempfile::tempdir().unwrap();
+    std::fs::write(store.path().join("a.gpg"), b"").unwrap();
+    reaches("romacs-pass--entries", "nil", &format!("(list {:?})", store.path()), "t");
+}
+
+#[test]
 fn a_digest_quits_between_chunks() {
     let setup = "(setq big (make-string (* 3 1024 1024) ?a))";
     reaches("romacs--secure-hash", setup, "(list 'sha256 big)", "t");
@@ -230,6 +237,8 @@ fn text_loops_quit_before_they_change_anything() {
     reaches("skip-chars-forward", text, "(list \"a\")", "(= (point) 1)");
     reaches("string-width", "(setq s (make-string 50000 ?a))", "(list s)", "t");
     reaches("upcase", "(setq s (make-string 50000 ?a))", "(list s)", "(string= s (make-string 50000 ?a))");
+    reaches("capitalize", "(setq s (make-string 50000 ?a))", "(list s)", "(string= s (make-string 50000 ?a))");
+    reaches("upcase-initials", "(setq s (make-string 50000 ?a))", "(list s)", "(string= s (make-string 50000 ?a))");
     reaches("subst-char-in-region", text, "(list 1 (point-max) ?a ?b)", "(string= (buffer-string) (make-string 50000 ?a))");
     // A unibyte buffer's scan polls too.
     let bytes = "(progn (set-buffer-multibyte nil) (insert (make-string 200000 ?a)) (goto-char 1))";
@@ -308,6 +317,20 @@ fn coding_conversion_quits_between_chunks() {
     reaches("romacs--decode-output", setup, "(list crlf 'undecided)", "t");
     reaches("decode-coding-string", setup, "(list utf8-bytes 'utf-8-auto)", "t");
     reaches("romacs--decode-output", setup, "(list utf8-bytes 'utf-8-auto)", "t");
+}
+
+/// Coding detection makes nothing until its scans end, and copies a
+/// multibyte string before them.
+#[test]
+fn coding_detection_quits_between_chunks() {
+    let setup = "(progn (detect-coding-string \"a\")
+                   (setq ascii (make-string 50000 ?x)
+                         nulls (make-string 50000 0)
+                         text (make-string 50000 ?é)))";
+    for text in ["ascii", "nulls", "text"] {
+        reaches("detect-coding-string", setup, &format!("(list {text})"), "t");
+        reaches("detect-coding-string", setup, &format!("(list {text} t)"), "t");
+    }
 }
 
 #[test]
