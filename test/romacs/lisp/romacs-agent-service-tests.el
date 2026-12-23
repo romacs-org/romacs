@@ -546,7 +546,9 @@ rest, each once."
   (romacs-agent-service-tests--with
     (dolist (id '("52" "51" "50" "4f" "4e" "4d")) (mk id 'idle :dir (expand-file-name id root)))
     (romacs-agent-service-start socket)
-    (let ((raw (romacs-agent-service-tests--raw socket)))
+    (let ((raw (romacs-agent-service-tests--raw socket))
+          ;; Every row on the first page, however busy the machine is.
+          (romacs-agent-service--page-time 3600))
       (process-send-string raw "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"agents/hello\",\"params\":{\"protocol\":\"romacs-agents\",\"version\":[1,0]}}\n")
       (process-send-string raw "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"agents/sessions.watch\",\"params\":{\"since\":0}}\n")
       (should (wait (= (length (process-get raw 'lines)) 2)))
