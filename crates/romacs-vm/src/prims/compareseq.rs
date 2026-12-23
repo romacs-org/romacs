@@ -184,11 +184,12 @@ impl Context<'_> {
     }
 
     /// After each character `compareseq` marks: `EARLY_ABORT` there reads
-    /// the deadline every time.
+    /// the deadline every time. What `step` found comes first, so that a
+    /// quit is not taken for a deadline passed by then.
     fn filled(&mut self) -> Result<(), Abandoned> {
         self.step();
-        if self.early_abort() { return Err(Abandoned::TooMuch); }
-        self.go_on()
+        self.go_on()?;
+        if self.early_abort() { Err(Abandoned::TooMuch) } else { Ok(()) }
     }
 
     /// `buffer_chars_equal`: what `step` finds here unwinds the whole
@@ -421,6 +422,19 @@ mod tests {
         assert_eq!(compare(&a, &b, 1_000_000, None, &mut stop), Err(Abandoned::Stopped));
         assert_eq!(asked, 2);
         assert_eq!(compare(&a, &[], 1_000_000, None, &mut || true), Err(Abandoned::Stopped));
+    }
+
+    /// The 2^16th step marks a character: the stop is asked for there and
+    /// the deadline read, for the first time each.
+    #[test]
+    fn a_stop_at_a_marked_character_outranks_a_passed_deadline() {
+        let (equal, one_more) = (vec![1; 0xffff], vec![1; 0x1_0000]);
+        let passed = crate::host::monotonic().checked_sub(std::time::Duration::from_millis(1));
+        assert!(passed.is_some());
+        for (a, b) in [(&equal, &one_more), (&one_more, &equal)] {
+            assert_eq!(compare(a, b, 1_000_000, passed, &mut || true), Err(Abandoned::Stopped));
+            assert_eq!(compare(a, b, 1_000_000, passed, &mut || false), Err(Abandoned::TooMuch));
+        }
     }
 
     /// Sequences whose comparison takes far more than 2^16 steps.
