@@ -627,4 +627,20 @@
         (should (= 7 (gethash "exit_code" reply)))
         (should (string-suffix-p "end" (gethash "last_output" reply)))
         (should (string-match-p "romacs_buffer_read" (gethash "note" reply)))))))
+(ert-deftest romacs-agent-term-recent-copy-work ()
+  (dolist (n '(1000 10000))
+    (dolist (suffix '("" "\n" "\n\n"))
+      (with-temp-buffer
+        (insert (apply #'concat (make-list n "old\n")) "joined" (propertize "\n" 'romacs-term-soft-wrap t)
+                "line\nlast" suffix)
+        (dolist (source '("recent" "recent-unwrapped"))
+          (let* ((expected (romacs-agent-term-wait--last-lines
+                            (if (equal source "recent") (buffer-string)
+                              (romacs-agent-term-wait--unwrap-region (point-min) (point-max))) 3))
+                 (copy (symbol-function 'buffer-substring-no-properties)) (chars 0))
+            (cl-letf (((symbol-function 'buffer-substring-no-properties)
+                       (lambda (start end) (cl-incf chars (- end start)) (funcall copy start end))))
+              (should (equal expected (plist-get (romacs-agent-term-read-snapshot (current-buffer) source 3 t) :text)))
+              (should (< chars 40)))))))))
+
 (provide 'romacs-agent-term-tests)

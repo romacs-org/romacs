@@ -196,6 +196,18 @@ Applies native SGR-8 HIDDEN-RANGES and `romacs-term-hidden'/`invisible' spans."
      (lambda (n)
        (romacs-mcp--object "text" (substring text (- end n)))) 4096)))
 
+(defun romacs-agent-term-wait--recent (lines unwrap)
+  "Copy LINES from the end, counting only hard breaks when UNWRAP.
+Keep one extra boundary for the optional trailing newline."
+  (save-excursion
+    (goto-char (point-max))
+    (while (and (>= lines 0) (search-backward "\n" nil t))
+      (unless (and unwrap (get-text-property (point) 'romacs-term-soft-wrap))
+        (cl-decf lines)))
+    (let ((start (if (< lines 0) (1+ (point)) (point-min))))
+      (if unwrap (romacs-agent-term-wait--unwrap-region start (point-max))
+        (buffer-substring-no-properties start (point-max))))))
+
 (defun romacs-agent-term-read-snapshot (buffer source lines &optional matching)
   "Read terminal BUFFER text according to SOURCE and line limit LINES.
 Returns a plist `(:text STR :lines N :note STR-OR-NIL)'."
@@ -207,12 +219,9 @@ Returns a plist `(:text STR :lines N :note STR-OR-NIL)'."
              (text (pcase source
                      ("visible"
                       (romacs-agent-term-wait--visible-text buffer state))
-                     ("recent"
+                     ((or "recent" "recent-unwrapped")
                       (romacs-agent-term-wait--last-lines
-                       (buffer-substring-no-properties (point-min) (point-max)) lines))
-                     ("recent-unwrapped"
-                      (romacs-agent-term-wait--last-lines
-                       (romacs-agent-term-wait--unwrap-region (point-min) (point-max)) lines))
+                       (romacs-agent-term-wait--recent lines (equal source "recent-unwrapped")) lines))
                      ("last-output"
                       (let ((bounds (romacs-term-last-output-bounds)))
                         (if bounds
