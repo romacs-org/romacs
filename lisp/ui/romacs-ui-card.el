@@ -126,20 +126,24 @@ ID is as `romacs-ui-card's.  Ends in a newline."
 
 ;;;; Code, in a buffer
 
-(defun romacs-ui-code-box (left &optional face id)
+(defun romacs-ui-code-box (left &optional face id marked)
   "The `romacs-block' of code whose text starts LEFT columns in, in FACE
-instead of `romacs-ui-code-surface', with ID.  A box with room beside its
-text stands round it there; the text area's edge leaves none."
-  (cons 'romacs-block
-        `(,@(and id (list :id id)) :face ,(or face 'romacs-ui-code-surface) :radius 8
-          ,@(if (zerop left) '(:bleed (0 . 4)) `(:left ,left :inset-right (8) :bleed (8 . 4))))))
+instead of `romacs-ui-code-surface', with ID.  Its text stands in from it
+by `romacs-ui-card--pad', but for code MARKED, with a quote's or an item's
+mark right beside it: there it leaves the mark out."
+  (let ((edge (max 0 (- left (length romacs-ui-card--pad)))))
+    `(romacs-block ,@(and id (list :id id)) :face ,(or face 'romacs-ui-code-surface) :radius 8
+                   ,@(cond (marked `(:left ,left :inset-right (8) :bleed (8 . 4)))
+                           ((zerop edge) '(:bleed (0 . 4)))
+                           (t `(:left ,edge :bleed (0 . 4)))))))
 
-(defun romacs-ui-box-shown-code (beg end left)
+(defun romacs-ui-box-shown-code (beg end left &optional marked)
   "Stand BEG..END of the current buffer, the whole lines of a block of code
 shown and not edited, on a box of its own.  Its text starts LEFT columns
-in; at the left edge it stands in from the box."
+in, MARKED or not (`romacs-ui-code-box'); at the left edge it is moved in
+from the box."
   (let ((pad (and (zerop left) romacs-ui-card--pad)))
-    (add-text-properties beg end `(romacs-block ,(romacs-ui-code-box left) line-prefix ,pad wrap-prefix ,pad))))
+    (add-text-properties beg end `(romacs-block ,(romacs-ui-code-box left nil nil marked) line-prefix ,pad wrap-prefix ,pad))))
 
 (defconst romacs-ui-card--code-pad `(space :width ,(length romacs-ui-card--pad))
   "What code at the left edge stands in from its box in an edited file.
@@ -165,16 +169,16 @@ like this is taken off with the box, a string is someone else's and stays.")
   "Whether the line at POS stands in already, by a prefix not a box's."
   (not (member (or (get-text-property pos 'line-prefix) line-prefix) `(nil "" ,romacs-ui-card--code-pad))))
 
-(defun romacs-ui-box-code (beg end left &optional face)
+(defun romacs-ui-box-code (beg end left &optional face marked)
   "Stand BEG..END of the current buffer, a block of code in an edited file,
 on a box in FACE, writing it only where it is not there.  Its text starts
-LEFT columns in.  At the left edge it is shown standing in from the box,
-unless its lines have a prefix that does so.  END is before the last line
+LEFT columns in, MARKED or not (`romacs-ui-code-box').  At the left edge
+it is shown moved in from the box, unless its lines have a prefix that does so.  END is before the last line
 break: a fold ending there leaves that on its heading's line, and no two
 boxes touch.  So all have one ID, and a box Font Lock's worker hands over
 in pieces is one."
   (when (< beg end)
-    (let ((block (romacs-ui-code-box left face 'code))
+    (let ((block (romacs-ui-code-box left face 'code marked))
           (pad (and (zerop left) (not (romacs-ui-card--prefixed-p beg)) romacs-ui-card--code-pad)))
       (unless pad (romacs-ui-card--unpad beg end))
       (unless (and (romacs-ui-card--same-p beg end 'romacs-block block)
@@ -182,6 +186,14 @@ in pieces is one."
                        (and (romacs-ui-card--same-p beg end 'line-prefix pad)
                             (romacs-ui-card--same-p beg end 'wrap-prefix pad))))
         (add-text-properties beg end `(romacs-block ,block ,@(and pad (list 'line-prefix pad 'wrap-prefix pad))))))))
+
+(defun romacs-ui-join-code (beg end)
+  "Stand the lines BEG..END on the box of the code right above them."
+  (let ((look (cdr (get-text-property (1- beg) 'romacs-block))))
+    (romacs-ui-box-code beg end
+                        (if (equal (get-text-property (1- beg) 'line-prefix) romacs-ui-card--code-pad) 0
+                          (+ (or (plist-get look :left) 0) (length romacs-ui-card--pad)))
+                        (plist-get look :face))))
 
 (defun romacs-ui-unbox-code (beg end &optional shown)
   "Take the boxes of `romacs-ui-box-code' off BEG..END, or with SHOWN those

@@ -135,17 +135,13 @@ instead.  Return the box's (START . END), or nil for none."
       (romacs-ui-box-code beg end (org-presentation-blocks--column beg close) 'org-presentation-blocks-surface)
       (cons beg end))))
 
-(defun org-presentation-blocks--join (beg end block)
-  "Stand the lines BEG..END on BLOCK, the box of the lines above them."
-  (romacs-ui-box-code beg end (or (plist-get (cdr block) :left) 0) (plist-get (cdr block) :face)))
-
 (defun org-presentation-blocks--follow-prefix (pos)
   "Fit the box of the line at POS, its first or a later one, to the prefix
 the line has just been given."
-  (when-let* ((block (get-text-property pos 'romacs-block))
+  (when-let* (((get-text-property pos 'romacs-block))
               (end (next-single-property-change pos 'romacs-block nil (point-max))))
     (if (and (> pos (point-min)) (get-text-property (1- pos) 'romacs-block))
-        (org-presentation-blocks--join pos (min end (save-excursion (goto-char pos) (pos-bol 2))) block)
+        (romacs-ui-join-code pos (min end (save-excursion (goto-char pos) (pos-bol 2))))
       (romacs-ui-box-code pos end (org-presentation-blocks--column pos end)
                           'org-presentation-blocks-surface))))
 
@@ -156,7 +152,7 @@ when SHOWN, else out of it."
     (goto-char start)
     (let* ((bol (pos-bol)) (block (and (> bol (point-min)) (get-text-property (1- bol) 'romacs-block))))
       (cond ((null block))
-            (shown (org-presentation-blocks--join bol (pos-eol) block))
+            (shown (romacs-ui-join-code bol (pos-eol)))
             (t (romacs-ui-unbox-code bol (pos-eol)))))))
 
 (defun org-presentation-blocks--clear (beg end)

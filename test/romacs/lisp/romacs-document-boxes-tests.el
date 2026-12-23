@@ -34,7 +34,7 @@ Stretches side by side whose looks have one `:id' are one box."
   (let ((boxes (romacs-document-boxes-tests--boxes)))
     (cl-loop for at from (point-min) below (point-max)
              for box = (seq-find (pcase-lambda (`(,beg ,end ,_)) (and (<= beg at) (< at end))) boxes)
-             for pad = (and box (not (plist-get (cdr (nth 2 box)) :left)) '(space :width 2))
+             for pad = (and box (save-excursion (goto-char (car box)) (zerop (current-indentation))) '(space :width 2))
              do (ert-info ((format "at %d of %S" at (buffer-string)))
                   (dolist (key '(line-prefix wrap-prefix))
                     (should (equal pad (get-text-property at key))))))))
@@ -237,7 +237,7 @@ its heading keeps not in it; a folded block keeps its first line's."
       (org-indent-indent-buffer)
       (font-lock-ensure)
       (let ((one (left)))
-        (should (= one (string-width (get-text-property (1- (point-max)) 'line-prefix))))
+        (should (= (+ one 2) (string-width (get-text-property (1- (point-max)) 'line-prefix))))
         (goto-char (point-min))
         (insert "**")
         (should (> (left) one))
@@ -272,6 +272,14 @@ prefix, and a level's own elsewhere: neither doubles nor drops the pad."
       (let ((noninteractive nil)) (cl-letf (((symbol-function 'redraw-display) #'ignore)) (org-indent-mode -1)))
       (font-lock-ensure)
       (romacs-document-boxes-tests--check-pads))))
+
+(ert-deftest romacs-document-boxes-code-stands-alike-in-every-box ()
+  "Indented or not, code starts two columns in from its box, and the box
+leaves out a quote's or an item's mark beside it."
+  (romacs-document-boxes-tests--with #'romacs-markdown-mode
+      "```sh\na\n```\n\nx\n\n1. i\n\n   ```sh\n   b\n   ```\n\n> ```sh\n> c\n> ```\n"
+    (should (equal (mapcar (lambda (box) (plist-get (cdr (nth 2 box)) :left)) (romacs-document-boxes-tests--boxes))
+                   '(nil 1 2)))))
 
 (ert-deftest romacs-document-boxes-a-worker-ships-them ()
   "Font Lock's worker hands a box over with the faces of its text, and its

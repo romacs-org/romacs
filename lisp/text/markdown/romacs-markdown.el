@@ -293,14 +293,14 @@ text has changed from since it was last coloured."
       (put-text-property (pos-bol) end 'invisible 'romacs-markdown-markup))))
 
 ;; One box a block: its fences and code are one stretch of it.
-(defun romacs-markdown--box (beg end left &optional hide)
-  "Draw BEG..END, a shown code block's whole lines, on one box LEFT columns
-in.  With HIDE, its marks being hidden, a fence that says nothing takes no
+(defun romacs-markdown--box (beg end left &optional hide marked)
+  "Draw BEG..END, a shown code block's whole lines, on one box, its
+text LEFT columns in, MARKED or not.  With HIDE, its marks being hidden, a fence that says nothing takes no
 line."
   (when hide
     (romacs-markdown--hide-fence-line (save-excursion (goto-char beg) (min end (1+ (pos-eol)))))
     (when (eq (char-before end) ?\n) (romacs-markdown--hide-fence-line end)))
-  (romacs-ui-box-shown-code beg end left))
+  (romacs-ui-box-shown-code beg end left marked))
 
 (defconst romacs-markdown--quote-bar (propertize "▎" 'face 'romacs-markdown-markup)
   "What a quote's `>' is drawn as where marks are hidden.")
@@ -325,20 +325,21 @@ line."
 
 (defun romacs-markdown--code-places (codes end)
   "Where CODES, as `romacs-markdown--fontify' answers them, stand in the
-text faced up to END: each (START END COLUMN), its whole lines and where
-its text starts in them.  Front matter is no such block."
+text faced up to END: each (START END COLUMN MARKED), its whole lines,
+where its text starts in them and whether a mark stands before it there.  Front matter is no such block."
   (save-excursion
     (cl-loop for (_ _ _ _ block) in codes
              when block
              collect (list (progn (goto-char (car block)) (pos-bol))
                            (progn (goto-char (cdr block)) (if (bolp) (point) (min end (1+ (pos-eol)))))
-                           (progn (goto-char (car block)) (current-column))))))
+                           (progn (goto-char (car block)) (current-column))
+                           (progn (skip-chars-backward " \t") (not (bolp)))))))
 
 (defun romacs-markdown--box-codes (codes end hide)
   "Draw each of CODES on its box, END being where the text faced ends.
 HIDE is `romacs-markdown--box''s."
-  (pcase-dolist (`(,start ,stop ,left) (romacs-markdown--code-places codes end))
-    (romacs-markdown--box start stop left hide)))
+  (pcase-dolist (`(,start ,stop ,left ,marked) (romacs-markdown--code-places codes end))
+    (romacs-markdown--box start stop left hide marked)))
 
 (defun romacs-markdown-fontify-region (beg end &optional from hide)
   "Face BEG..END of the current buffer as one Markdown document, in place.
