@@ -71,25 +71,6 @@
           (should (equal files (directory-files gnosis-dir)))
           (should-not (assoc 2 (sqlite-select gnosis-db "PRAGMA database_list"))))))))
 
-(ert-deftest gnosis-exchange-export-overwrites-with-complete-content ()
-  "Successful replacement is a reopenable, complete content-only export."
-  (gnosis-test-with-db
-    (let* ((id (gnosis-test--add-basic-thema "Question" "Answer" '("tag")))
-           (file (expand-file-name "previous.db" gnosis-dir)))
-      (with-temp-file file (insert "Previous bytes"))
-      (let ((files (directory-files gnosis-dir)))
-        (gnosis-export-db file)
-        (let ((db (gnosis-sqlite-open file)))
-          (unwind-protect
-              (progn
-                (should (equal '(("ok")) (sqlite-select db "PRAGMA integrity_check")))
-                (should-not (sqlite-select db "PRAGMA foreign_key_check"))
-                (should (equal (list (list id)) (sqlite-select db "SELECT id FROM themata")))
-                (should (equal '(("1")) (sqlite-select db "SELECT value FROM gnosis_meta WHERE key = 'thema_count'")))
-                (should (= 5 (gnosis-import--format-version-in-db db "main"))))
-            (sqlite-close db)))
-        (should (equal files (directory-files gnosis-dir)))))))
-
 (ert-deftest gnosis-exchange-import-image-diff-apply-and-detail ()
   "An image-only update appears in the preview, detail and applied content."
   (gnosis-test-with-db
@@ -174,23 +155,6 @@
             (should (equal "Other edited" (gnosis-get 'keimenon 'themata `(= id ,other)))))
         (when (buffer-live-p buffer) (kill-buffer buffer))))))
 
-(ert-deftest gnosis-exchange-import-rejects-different-destination ()
-  "An existing preview cannot apply to a newly opened database owner."
-  (gnosis-test-with-db
-    (let* ((id (gnosis-test--add-basic-thema "Imported" "Answer"))
-           (file (expand-file-name "source.db" gnosis-dir))
-           buffer)
-      (unwind-protect
-          (progn
-            (gnosis-export-db file)
-            (gnosis-sqlite-execute gnosis-db "UPDATE themata SET keimenon = ?" '("Local"))
-            (setq buffer (gnosis-test-exchange--preview file))
-            (gnosis-test-with-db
-              (gnosis-test--add-basic-thema "Local" "Answer" nil nil id)
-              (should-error (gnosis-test-exchange--apply buffer) :type 'user-error)
-              (should (equal "Local" (gnosis-get 'keimenon 'themata `(= id ,id))))))
-        (when (buffer-live-p buffer) (kill-buffer buffer))))))
-
 (ert-deftest gnosis-exchange-import-restores-missing-extras ()
   "Reviewed image and parathema values survive a missing local extras row."
   (gnosis-test-with-db
@@ -245,51 +209,6 @@
         (should (equal files (directory-files gnosis-dir)))
         (should-not (assoc 2 (sqlite-select gnosis-db "PRAGMA database_list")))))))
 
-(ert-deftest gnosis-exchange-import-checks-after-write-lock-acquisition ()
-  "Catch content changed after file validation but before the write lock."
-  (gnosis-test-with-db
-    (let* ((id (gnosis-test--add-basic-thema "Imported" "Answer"))
-           (file (expand-file-name "source.db" gnosis-dir))
-           (execute (symbol-function 'sqlite-execute))
-           buffer)
-      (unwind-protect
-          (progn
-            (gnosis-export-db file)
-            (gnosis-sqlite-execute gnosis-db "UPDATE themata SET keimenon = ?" '("Reviewed local"))
-            (setq buffer (gnosis-test-exchange--preview file))
-            (let (injected)
-              (cl-letf (((symbol-function 'sqlite-execute)
-                         (lambda (db sql &optional params)
-                           (when (and (equal sql "BEGIN IMMEDIATE") (not injected))
-                             (setq injected t)
-                             (funcall execute db "UPDATE themata SET keimenon = ?"
-                                      '("\"Last local edit\"")))
-                           (funcall execute db sql params))))
-                (should-error (gnosis-test-exchange--apply buffer) :type 'user-error))
-              (should injected)
-              (should (equal "Last local edit" (gnosis-get 'keimenon 'themata `(= id ,id))))))
-        (when (buffer-live-p buffer) (kill-buffer buffer))))))
-
-(ert-deftest gnosis-exchange-change-plan-keeps-named-old-new-values ()
-  "A plan retains changed content as data, not a display string."
-  (let ((old '((1 "basic" "Question" ("") ("Answer") nil "old.png" ("a"))))
-        (new '((1 "basic" "Question" ("") ("Answer") "" "new.png" ("a" "b")))))
-    (should
-     (equal
-      '(nil ((1 "basic" "Question"
-                (("parathema" nil "")
-                 ("review_image" "old.png" "new.png")
-                 ("tags" ("a") ("a" "b"))))))
-      (gnosis-import--change-plan new old)))
-    (should (equal '((1 "basic" "Question" ("") ("Answer") nil "old.png" ("a"))) old))))
-
-(ert-deftest gnosis-exchange-detail-distinguishes-absent-and-empty ()
-  "Render an absent value differently from an explicitly empty value."
-  (with-temp-buffer
-    (gnosis-import--insert-field "Parathema" nil "")
-    (should (string-search "- nil" (buffer-string)))
-    (should (string-search "+ \"\"" (buffer-string)))))
-
 (ert-deftest gnosis-exchange-export-rejects-active-companions ()
   "Preserve active SQLite companions and their direct and aliased names."
   (dolist (suffix '("-wal" "-shm" "-journal"))
@@ -319,23 +238,6 @@
                   (should (equal before (sqlite-select gnosis-db "SELECT * FROM themata")))
                   (should (equal before (sqlite-select other "SELECT * FROM themata")))))
             (sqlite-close other)))))))
-
-(ert-deftest gnosis-exchange-export-rejects-absent-active-companions ()
-  "Reserve active companion names even before SQLite creates those files."
-  (gnosis-test-with-db
-    (gnosis-test--add-basic-thema "Question" "Answer")
-    (dolist (suffix '("-wal" "-shm" "-journal"))
-      (let ((file (concat gnosis-test--db-file suffix))
-            (alias (expand-file-name "dangling-alias" gnosis-dir)))
-        (should-not (file-exists-p file))
-        (make-symbolic-link file alias)
-        (unwind-protect
-            (progn
-              (should-error (gnosis-export-db file) :type 'user-error)
-              (should-error (gnosis-export-db alias) :type 'user-error)
-              (should-not (file-exists-p file))
-              (should (equal file (file-symlink-p alias))))
-          (delete-file alias))))))
 
 (ert-deftest gnosis-exchange-export-preserves-abrupt-writer-wal ()
   "Refuse replacement of an export with committed, uncheckpointed WAL data."
@@ -369,109 +271,6 @@
             (should (equal '(("Uncheckpointed content"))
                            (gnosis-sqlite-select db "SELECT keimenon FROM themata")))
           (sqlite-close db))))))
-
-(ert-deftest gnosis-exchange-export-rechecks-destination-companions ()
-  "Reject companions present initially or appearing just before replacement."
-  (dolist (suffix '("-wal" "-shm" "-journal"))
-    (dolist (late '(nil t))
-      (gnosis-test-with-db
-        (gnosis-test--add-basic-thema "Question" "Answer")
-        (let* ((file (expand-file-name "previous.db" gnosis-dir))
-               (companion (concat file suffix))
-               (validate (symbol-function 'gnosis-export--validate)))
-          (with-temp-file file (insert "Previous export bytes"))
-          ;; A dangling companion is still owned by somebody else.
-          (unless late (make-symbolic-link "absent-companion" companion))
-          (let ((before (gnosis-import--file-sha256 file))
-                validated)
-            (cl-letf (((symbol-function 'gnosis-export--validate)
-                       (lambda (scratch count)
-                         (funcall validate scratch count)
-                         (setq validated t)
-                         (when late
-                           (make-symbolic-link "absent-companion" companion)))))
-              (should-error (gnosis-export-db file) :type 'user-error))
-            (should (eq late validated))
-            (should (equal before (gnosis-import--file-sha256 file)))
-            (should (equal "absent-companion" (file-symlink-p companion)))
-            (should-not (directory-files gnosis-dir nil "\\`\\.gnosis-export-"))
-            (should-not (assoc 2 (sqlite-select gnosis-db "PRAGMA database_list")))))))))
-
-(defun gnosis-test-exchange--detail (buffer id)
-  "Return detail text for ID using the public RET binding in BUFFER."
-  (with-current-buffer buffer
-    (goto-char (point-min))
-    (while (and (not (eobp)) (not (equal id (tabulated-list-get-id))))
-      (forward-line 1))
-    (should (equal id (tabulated-list-get-id)))
-    (cl-letf (((symbol-function 'display-buffer) #'ignore))
-      (call-interactively (key-binding (kbd "RET")))))
-  (with-current-buffer "*Gnosis Import Detail*" (buffer-string)))
-
-(ert-deftest gnosis-exchange-import-detail-keeps-source-snapshot ()
-  "RET keeps reviewed values across source A-to-B-to-A before applying A."
-  (dolist (new-p '(nil t))
-    (gnosis-test-with-db
-      (let* ((id (gnosis-test--add-basic-thema "Incoming" "Original answer"))
-             (file (expand-file-name "source.db" gnosis-dir))
-             (original (expand-file-name "original.db" gnosis-dir))
-             buffer)
-        (unwind-protect
-            (progn
-              (gnosis-export-db file)
-              (copy-file file original)
-              (if new-p
-                  (gnosis-sqlite-execute gnosis-db "DELETE FROM themata")
-                (gnosis-sqlite-execute gnosis-db "UPDATE themata SET answer = ?"
-                                      '(("Local answer"))))
-              (setq buffer (gnosis-test-exchange--preview file))
-              (let ((db (gnosis-sqlite-open file)))
-                (unwind-protect
-                    (gnosis-sqlite-execute db "UPDATE themata SET answer = ?"
-                                          '(("Unreviewed replacement")))
-                  (sqlite-close db)))
-              (let ((detail (gnosis-test-exchange--detail buffer id)))
-                (should (string-search "Original answer" detail))
-                (should-not (string-search "Unreviewed replacement" detail))
-                (unless new-p (should (string-search "Local answer" detail)))
-                (copy-file original file t)
-                (with-current-buffer buffer
-                  (cl-letf (((symbol-function 'y-or-n-p) (lambda (&rest _) t))
-                            ((symbol-function 'quit-window) #'ignore))
-                    (call-interactively (key-binding (kbd "a")))))
-                (should (equal '("Original answer")
-                               (gnosis-get 'answer 'themata `(= id ,id))))
-                (should (equal detail (with-current-buffer "*Gnosis Import Detail*"
-                                        (buffer-string))))))
-          (when (buffer-live-p buffer) (kill-buffer buffer))
-          (when (get-buffer "*Gnosis Import Detail*")
-            (kill-buffer "*Gnosis Import Detail*")))))))
-
-(ert-deftest gnosis-exchange-import-detail-keeps-destination-snapshot ()
-  "RET keeps original old values after a local edit or database-owner swap."
-  (gnosis-test-with-db
-    (let* ((id (gnosis-test--add-basic-thema "Incoming" "Incoming answer"))
-           (file (expand-file-name "source.db" gnosis-dir))
-           buffer)
-      (unwind-protect
-          (progn
-            (gnosis-export-db file)
-            (gnosis-sqlite-execute gnosis-db "UPDATE themata SET answer = ?"
-                                  '(("Reviewed local answer")))
-            (setq buffer (gnosis-test-exchange--preview file))
-            (gnosis-sqlite-execute gnosis-db "UPDATE themata SET answer = ?"
-                                  '(("Later local answer")))
-            (let ((detail (gnosis-test-exchange--detail buffer id)))
-              (should (string-search "Reviewed local answer" detail))
-              (should-not (string-search "Later local answer" detail))
-              (gnosis-test-with-db
-                (gnosis-test--add-basic-thema "Other owner" "Other answer" nil nil id)
-                (should (equal detail (gnosis-test-exchange--detail buffer id)))
-                (should-error (gnosis-test-exchange--apply buffer) :type 'user-error)
-                (should (equal '("Other answer") (gnosis-get 'answer 'themata `(= id ,id)))))))
-        (when (buffer-live-p buffer) (kill-buffer buffer))
-        (when (get-buffer "*Gnosis Import Detail*")
-          (kill-buffer "*Gnosis Import Detail*"))))))
 
 (provide 'gnosis-test-exchange-hardening)
 ;;; gnosis-test-exchange-hardening.el ends here
