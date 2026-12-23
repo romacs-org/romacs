@@ -16,6 +16,8 @@ Agent sessions, chat, the board and the MCP bridge.
   If a ring lost evidence of a write, keep the item and warn before resending.
 - `lisp/agents/tasks/` handles delegation. `romacs-agent-wake.el` decides
   when to wake the parent and `romacs-agent-tools--flush` batches results.
+  `romacs-agent-colleagues.el` tells sessions which others change the same files.
+  It states facts in answers they asked for. It never wakes, asks or refuses.
 - `lisp/agents/accounts/` selects providers and tracks usage. Each harness in
   `lisp/agents/drivers/` owns its options and its transcript format.
 - `lisp/agents/service/` serves remote clients. Find the request method in
