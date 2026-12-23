@@ -2,7 +2,7 @@
 
 (require 'ert)
 (require 'cl-lib)
-(require 'secrets)
+(require 'secrets-view)
 
 (defconst secrets-view-tests--password "hunter2-the-fake"
   "The only password there is.")
@@ -83,5 +83,18 @@
    (secrets-view-tests--key "RET")
    (should (string-match-p (concat "^      password +" secrets-view-tests--password "\n") (buffer-string)))
    (should-error (progn (goto-char (point-min)) (secrets-view-tests--key "v")) :type 'user-error)))
+
+(ert-deftest secrets-lookup-loads-no-display-code ()
+  "auth-source and the service's API alone bring in no user interface."
+  (with-temp-buffer
+    (call-process (expand-file-name invocation-name invocation-directory) nil t nil "-Q" "--batch" "--eval"
+                  (prin1-to-string
+                   '(let ((before (copy-sequence features)))
+                      (require 'auth-source) (require 'secrets)
+                      (princ (format "NEW %S" (seq-difference features before))))))
+    (goto-char (point-min))
+    (should (re-search-forward "^NEW (.*\\_<secrets\\_>" nil t))
+    (should-not (string-match-p "romacs-\\(ui\\|tree\\|sections\\|key-hint\\)\\|secrets-view"
+                                (buffer-substring (line-beginning-position) (point-max))))))
 
 ;;; secrets-view-tests.el ends here

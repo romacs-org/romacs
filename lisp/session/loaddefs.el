@@ -13840,9 +13840,9 @@ With prefix argument ARG, remove tag from file at point.
 (autoload 'image-dired-dired-comment-files "image-dired-tags"
 "Add comment to current or marked files in Dired." '(dired-mode))
 (autoload 'image-dired-dired-edit-comment-and-tags "image-dired-tags"
-"Edit comment and tags of current or marked image files.
-Edit comment and tags for all marked image files in an
-easy-to-use form." '(dired-mode))
+"Edit the comments and tags of the current or marked image files.
+Each file has a line for its comment and one for its tags, separated by
+commas, to edit as text." '(dired-mode))
 (register-definition-prefixes "image-dired-tags" '("image-dired-"))
 
 
@@ -22125,9 +22125,15 @@ disabled.
 
 ;;; Generated autoloads from ../passwords/secrets.el
 
-(when (featurep 'dbusbind)
- (autoload 'secrets-show-secrets "secrets" nil t))
 (register-definition-prefixes "secrets" '("secrets-"))
+
+
+;;; Generated autoloads from ../passwords/secrets-view.el
+
+(when (featurep 'dbusbind)
+ (autoload 'secrets-show-secrets "secrets-view" nil t)
+ (autoload 'secrets-mode "secrets-view" nil t))
+(register-definition-prefixes "secrets-view" '("secrets-"))
 
 
 ;;; Generated autoloads from ../system/send-to.el
@@ -26330,11 +26336,6 @@ the output buffer or changing the window configuration.
 (register-definition-prefixes "tramp" '("tramp-"))
 
 
-;;; Generated autoloads from ../ui/widgets/tree-widget.el
-
-(register-definition-prefixes "tree-widget" '("tree-widget-"))
-
-
 ;;; Generated autoloads from ../languages/treesit/treesit.el
 
 (autoload 'treesit-install-language-grammar "treesit"
@@ -30168,96 +30169,6 @@ cleaning up these problems.
 
 (fn START END &optional FORCE REPORT-IF-BOGUS)" t)
 (register-definition-prefixes "whitespace" '("whitespace-"))
-
-
-;;; Generated autoloads from ../ui/widgets/wid-browse.el
-
-(autoload 'widget-browse-at "wid-browse"
-"Browse the widget under point.
-
-(fn POS)" t)
-(autoload 'widget-browse "wid-browse"
-"Create a widget browser for WIDGET.
-
-(fn WIDGET)" t)
-(autoload 'widget-browse-other-window "wid-browse"
-"Show widget browser for WIDGET in other window.
-
-(fn &optional WIDGET)" t)
-(autoload 'widget-minor-mode "wid-browse"
-"Minor mode for traversing widgets.
-
-This is a minor mode.  If called interactively, toggle the `Widget minor
-mode' mode.  If the prefix argument is positive, enable the mode, and if
-it is zero or negative, disable the mode.
-
-If called from Lisp, toggle the mode if ARG is `toggle'.  Enable the
-mode if ARG is nil, omitted, or is a positive number.  Disable the mode
-if ARG is a negative number.
-
-To check whether the minor mode is enabled in the current buffer,
-evaluate the variable `widget-minor-mode'.
-
-The mode's hook is called both when the mode is enabled and when it is
-disabled.
-
-(fn &optional ARG)" t)
-(register-definition-prefixes "wid-browse" '("widget-"))
-
-
-;;; Generated autoloads from ../ui/widgets/wid-edit.el
-
-(autoload 'widgetp "wid-edit"
-"Return non-nil if WIDGET is a widget.
-
-(fn WIDGET)")
-(autoload 'widget-put "wid-edit"
-"In WIDGET, set PROPERTY to VALUE.
-The value can later be retrieved with `widget-get'.
-
-(fn WIDGET PROPERTY VALUE)")
-(autoload 'widget-get "wid-edit"
-"In WIDGET, get the value of PROPERTY.
-The value could either be specified when the widget was created, or
-later with `widget-put'.
-
-(fn WIDGET PROPERTY)")
-(autoload 'widget-apply "wid-edit"
-"Apply the value of WIDGET's PROPERTY to the widget itself.
-Return the result of applying the value of PROPERTY to WIDGET.
-ARGS are passed as extra arguments to the function.
-
-(fn WIDGET PROPERTY &rest ARGS)")
-(autoload 'widget-prompt-value "wid-edit"
-"Prompt for a value matching WIDGET, using PROMPT.
-The current value is assumed to be VALUE, unless UNBOUND is non-nil.
-
-(fn WIDGET PROMPT &optional VALUE UNBOUND)")
-(autoload 'widget-create "wid-edit"
-"Create widget of TYPE.
-The optional ARGS are additional keyword arguments.
-
-(fn TYPE &rest ARGS)")
-(autoload 'widget-delete "wid-edit"
-"Delete WIDGET.
-
-(fn WIDGET)")
-(autoload 'widget-convert "wid-edit"
-"Convert TYPE to a widget without inserting it in the buffer.
-The optional ARGS are additional keyword arguments.
-
-(fn TYPE &rest ARGS)")
-(autoload 'widget-insert "wid-edit"
-"Call `insert' with ARGS even if surrounding text is read only.
-
-(fn &rest ARGS)")
-(defvar widget-keymap (let ((map (make-sparse-keymap))) (define-key map (kbd "TAB") 'widget-forward) (define-key map (kbd "ESC TAB") 'widget-backward) (define-key map [(shift tab)] 'widget-backward) (put 'widget-backward :advertised-binding [(shift tab)]) (define-key map [backtab] 'widget-backward) (define-key map [down-mouse-2] 'widget-button-click) (define-key map [down-mouse-1] 'widget-button-click) (define-key map [touchscreen-begin] 'widget-button-click) (define-key map [(control 109)] 'widget-button-press) map)
-"Keymap containing useful binding for buffers containing widgets.
-Recommended as a parent keymap for modes using widgets.
-Note that such modes will need to require wid-edit.")
-(autoload 'widget-setup "wid-edit"
-"Setup current buffer so editing string widgets works.")
-(register-definition-prefixes "wid-edit" '("widget-"))
 
 
 ;;; Generated autoloads from ../ui/windows/windmove.el
