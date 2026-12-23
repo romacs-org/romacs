@@ -440,10 +440,10 @@ clear its stale approvals and mark the turn interrupted so resume ends it."
 (defun romacs-agent--apply-unstarted-event (session event)
   "Record the failure to launch SESSION from EVENT."
   (romacs-agent--finish-selection-resume session)
-  (setf (romacs-agent-state session) 'unstarted (romacs-agent-failed session) t
-        (romacs-agent-reply session) (plist-get event :text)
-        (romacs-agent-done-seq session) (plist-get event :seq))
-  (romacs-agent--note-end session))
+  (let ((new (romacs-agent--take-launch-end session event)))
+    (setf (romacs-agent-state session) 'unstarted (romacs-agent-failed session) t
+          (romacs-agent-reply session) (plist-get event :text))
+    (when new (romacs-agent--note-end session))))
 
 (defun romacs-agent--apply-exit-event (session event)
   "End SESSION's run from EVENT and keep any failed turn for its parent."

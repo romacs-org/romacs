@@ -130,6 +130,22 @@ journals what its harness writes."
                                       "error" (romacs-mcp--object "code" -32602 "message" "unknown session"))))))
     (should (equal events '((:type unstarted :text "Antigravity could not start: unknown session" :failure nil))))))
 
+(ert-deftest romacs-agent-agy-exit-after-a-refused-start-keeps-its-reason ()
+  ;; The refusal ended the launch and told the parent: the exit adds nothing.
+  (romacs-agent-agy-tests--with (:options '(:parent "p"))
+    (let ((start (romacs-agent-agy-tests--handshake session #'last-written #'echo #'out)))
+      (echo)
+      (out "jsonrpc" "2.0" "id" (gethash "id" start)
+           "error" (romacs-mcp--object "code" -32602 "message" "unknown session"))
+      (let ((ends (copy-tree (romacs-agent-ends session))) (done (romacs-agent-done-seq session)))
+        (should (= (length ends) 1))
+        (feed "exit" 0)
+        (should (eq (romacs-agent-state session) 'ended))
+        (should (romacs-agent-failed session))
+        (should (equal (romacs-agent-reply session) "Antigravity could not start: unknown session"))
+        (should (= (romacs-agent-done-seq session) done))
+        (should (equal (romacs-agent-ends session) ends))))))
+
 (ert-deftest romacs-agent-agy-argv-and-mcp-servers ()
   (let ((romacs-agent-providers '(("agy" . "~/.gemini")
                                   ("agy-work" . "/tmp/agy-work")))
