@@ -43,7 +43,7 @@
   :version "29.1"
   :group 'gnus-meta
   :type '(radio (function-item
-                 :doc "Use Emacs standard `completing-read' function."
+                 :doc "Use the standard `completing-read' function."
                  gnus-emacs-completing-read)))
 
 (defcustom gnus-completion-styles
@@ -80,7 +80,7 @@
 If LITERAL is non-nil, insert NEWTEXT literally.  Return a new
 string containing the replacements.
 
-This is a compatibility function for different Emacsen."
+This is a compatibility function."
   (declare (obsolete replace-regexp-in-string "26.1"))
   (replace-regexp-in-string regexp newtext string nil literal))
 
@@ -360,7 +360,7 @@ Symbols are also allowed; their print names are used instead."
        (* (- (string-to-number days) 1) 3600 24))))
 
 (defmacro gnus-date-get-time (date)
-  "Convert DATE string to Emacs time.
+  "Convert DATE string to a time value.
 Cache the result as a text property stored in DATE."
   ;; Either return the cached value...
   `(let ((d ,date))
@@ -1303,7 +1303,7 @@ sequence, this is like `mapcar'.  With several, it is like the Common Lisp
     `(mapcar ,function ,seq1)))
 
 (defun gnus-emacs-version ()
-  "Stringified Emacs version."
+  "Stringified Romacs version."
   (let* ((lst (if (listp gnus-user-agent)
 		  gnus-user-agent
 		'(gnus emacs type)))
@@ -1312,15 +1312,11 @@ sequence, this is like `mapcar'.  With several, it is like the Common Lisp
 			 ((memq 'type lst)
 			  (symbol-name system-type))
                          (t nil))))
-    (cond
-     ((not (memq 'emacs lst))
-      nil)
-     ((string-match "^[.0-9]*\\.[0-9]+$" emacs-version)
-      (concat "Emacs/" emacs-version
+    (when (memq 'emacs lst)
+      (concat "Romacs/" (romacs-version)
 	      (if system-v
 		  (concat " (" system-v ")")
-		"")))
-     (t emacs-version))))
+		"")))))
 
 (defun gnus-rename-file (old-path new-path &optional trim)
   "Rename OLD-PATH as NEW-PATH.

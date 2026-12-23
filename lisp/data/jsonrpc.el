@@ -570,10 +570,10 @@ CONNECTION, METHOD and PARAMS as in `jsonrpc-async-request' (which see)."
    (-autoport-inferior
     :initform nil
     :documentation "Used by `jsonrpc-autoport-bootstrap'."))
-  :documentation "A JSONRPC connection over an Emacs process.
+  :documentation "A JSONRPC connection over a process.
 The following initargs are accepted:
 
-:PROCESS (mandatory), a live running Emacs process object or a
+:PROCESS (mandatory), a live running process object or a
 function producing one such object.  If a function, it is passed
 the `jsonrpc-process-connection' object.  The process represents
 either a pipe connection to locally running process or a stream

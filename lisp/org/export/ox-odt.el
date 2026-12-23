@@ -211,7 +211,7 @@ The default value of this variable varies depending on the
 version of Org in use and is initialized from
 `org-odt-styles-dir-list'.  Note that the user could be using Org
 from one of: Org own private git repository, GNU ELPA tar or
-standard Emacs.")
+the copy shipped with Romacs.")
 
 (defconst org-odt-bookmark-prefix "OrgXref.")
 
@@ -573,7 +573,7 @@ variable, the list of valid values are populated based on
 `org-odt-convert-capabilities'.
 
 You can set this option on per-file basis using file local
-values.  See Info node `(emacs) File Variables'."
+values."
   :version "24.1"
   :type '(choice :convert-widget
 		 (lambda (w)

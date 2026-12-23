@@ -53,7 +53,7 @@
   "Directory navigation involves changing directories, examining the
 current directory, maintaining a directory stack, and also keeping
 track of a history of the last directory locations the user was in.
-Emacs does provide standard Lisp definitions of `pwd' and `cd', but
+Romacs does provide standard Lisp definitions of `pwd' and `cd', but
 they lack somewhat in feel from the typical shell equivalents."
   :tag "Directory navigation"
   :group 'eshell-module))
@@ -79,7 +79,7 @@ form of the list used by `cd ='."
 (defcustom eshell-ask-to-save-last-dir 'always
   "Determine if the last-dir-ring should be automatically saved.
 The last-dir-ring is always preserved when exiting an Eshell buffer.
-However, when Emacs is being shut down, this variable determines
+However, when Romacs is being shut down, this variable determines
 whether to prompt the user, or just save the ring.
 If set to nil, it means never ask whether to save the last-dir-ring.
 If set to t, always ask if any Eshell buffers are open at exit time.
@@ -333,7 +333,7 @@ Thus, this does not include the current directory.")
   "Convert `...' to `../..', `....' to `../../..', etc..
 
 With the following piece of advice, you can make this functionality
-available in most of Emacs, with the exception of filename completion
+available in most of Romacs, with the exception of filename completion
 in the minibuffer:
 
     (advice-add \\='expand-file-name :around #\\='my-expand-multiple-dots)

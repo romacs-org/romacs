@@ -1,4 +1,4 @@
-;;; register.el --- register commands for Emacs      -*- lexical-binding: t; -*-
+;;; register.el --- register commands      -*- lexical-binding: t; -*-
 
 ;; Copyright (C) 1985, 1993-1994, 2001-2026 Free Software Foundation,
 ;; Inc.
@@ -65,7 +65,7 @@ They both receive DATA as argument."
 
 (defvar register-alist nil
   ;; FIXME: This conflates the FRAME-CONFIGURATION and the FRAMESET cases.
-  "Alist of elements (NAME . CONTENTS), one for each Emacs register.
+  "Alist of elements (NAME . CONTENTS), one for each register.
 NAME is a character (a number).  CONTENTS is a string, number, marker, list
 or a struct returned by `registerv-make'.
 A list of strings represents a rectangle.
@@ -118,9 +118,8 @@ use, defaults register to use when setting a new register, confirmation
 and notification when you are about to overwrite a register, and generic
 functions to configure how each existing command behaves.  Use the
 function `register-read-with-preview-fancy' for this.  The other
-provided function, `register-read-with-preview-traditional', behaves
-the same as in Emacs 29 and before: no filtering, no navigation,
-and no defaults.")
+provided function, `register-read-with-preview-traditional', has no
+filtering, no navigation, and no defaults.")
 
 (defvar register-preview-function #'register-preview-default
   "Function to format a register for previewing.
@@ -146,13 +145,13 @@ all; the preview buffer is still accessible with `help-char' (\\`C-h').
 
 When set to `traditional' (the default), provide a more basic preview
 according to `register-preview-delay'; this preserves the traditional
-behavior of Emacs 29 and before."
+behavior."
   :type '(choice
           (const :tag "Use preview" t)
           (const :tag "Use preview and exit by pressing register name" insist)
           (const :tag "Use quick preview" nil)
           (const :tag "Never use preview" never)
-          (const :tag "Basic preview like Emacs-29" traditional))
+          (const :tag "Basic preview" traditional))
   :version "30.1"
   :set (lambda (var val)
          (set var val)
@@ -162,11 +161,11 @@ behavior of Emacs 29 and before."
                  #'register-read-with-preview-fancy))))
 
 (defun get-register (register)
-  "Return contents of Emacs register named REGISTER, or nil if none."
+  "Return contents of register named REGISTER, or nil if none."
   (alist-get register register-alist))
 
 (defun set-register (register value)
-  "Set contents of Emacs register named REGISTER to VALUE, return VALUE.
+  "Set contents of register named REGISTER to VALUE, return VALUE.
 See the documentation of the variable `register-alist' for possible VALUEs."
   (setf (alist-get register register-alist) value))
 

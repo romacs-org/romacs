@@ -1677,12 +1677,12 @@ LOCALE-NAME is the symbol of a CJK locale, such as \\='zh_CN."
 Some of the characters are defined by Unicode as being of \"ambiguous\"
 width: the actual width, either 1 column or 2 columns, should be
 determined at display time, depending on the language context.
-If this variable is non-nil, Emacs will consider these characters as
+If this variable is non-nil, Romacs will consider these characters as
 full-width, i.e. taking 2 columns; otherwise they are narrow characters
 taking 1 column on display.  Which value is correct depends on the
 fonts being used.  In some CJK locales the fonts are set so that
 these characters are displayed as full-width.  This setting is most
-important for text-mode frames, because there Emacs cannot access the
+important for text-mode frames, because there Romacs cannot access the
 metrics of the fonts used by the console or the terminal emulator.
 You should configure the terminal emulator to behave consistently
 with the value of this option, by making sure it displays ambiguous-width

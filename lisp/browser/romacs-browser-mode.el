@@ -650,7 +650,7 @@ last find."
 
 (defun romacs-browser-send-key ()
   "Send the key that ran this command to the page: an ESC before it (a
-meta key typed as ESC KEY) makes it a meta key.  In Insert, Emacs
+meta key typed as ESC KEY) makes it a meta key.  In Insert, Emacs-style
 editing chords carry their Chromium editing commands."
   (interactive nil romacs-browser-mode)
   (let ((keys (this-command-keys-vector)) (event last-command-event))

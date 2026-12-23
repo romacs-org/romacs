@@ -3268,7 +3268,7 @@ with `bibtex-string-file-path'."
 
 (defun bibtex-parse-buffers-stealthily ()
   "Parse buffer in the background during idle time.
-Called by `run-with-idle-timer'.  Whenever Emacs has been idle
+Called by `run-with-idle-timer'.  Whenever Romacs has been idle
 for `bibtex-parse-keys-timeout' seconds, parse all BibTeX buffers
 which have been modified after last parsing.
 Parsing initializes `bibtex-reference-keys' and `bibtex-strings'."

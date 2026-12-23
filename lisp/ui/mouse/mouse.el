@@ -58,7 +58,7 @@ that is less than a half a character, you'd normally get the
 empty string in your kill ring, but with this value, this short
 mouse drag won't affect the kill ring.
 
-This variable applies only to mouse adjustments in Emacs, not
+This variable applies only to mouse adjustments in Romacs, not
 selecting and adjusting regions in other windows."
   :type '(choice (const :tag "No" nil)
                  (const :tag "Yes" t)
@@ -822,7 +822,7 @@ This command must be bound to a mouse click."
     (delete-other-windows (posn-window (event-start click)))))
 
 (defun mouse-split-window-vertically (click)
-  "Select Emacs window mouse is on, then split it vertically in half.
+  "Select the window under the mouse, then split it vertically in half.
 The window is split at the line clicked on.
 This command must be bound to a mouse click."
   (interactive "@e")
@@ -841,7 +841,7 @@ This command must be bound to a mouse click."
            (min (max new-height first-line) last-line)))))))
 
 (defun mouse-split-window-horizontally (click)
-  "Select Emacs window mouse is on, then split it horizontally in half.
+  "Select the window under the mouse, then split it horizontally in half.
 The window is split at the column clicked on.
 This command must be bound to a mouse click."
   (interactive "@e")
@@ -1685,12 +1685,12 @@ command alters the kill ring or not."
 
 (defcustom mouse-scroll-delay 0.25
   "The pause between scroll steps caused by mouse drags, in seconds.
-If you drag the mouse beyond the edge of a window, Emacs scrolls the
+If you drag the mouse beyond the edge of a window, Romacs scrolls the
 window to bring the text beyond that edge into view, with a delay of
 this many seconds between scroll steps.  Scrolling stops when you move
 the mouse back into the window, or release the button.
 This variable's value may be non-integral.
-Setting this to zero causes Emacs to scroll as fast as it can."
+Setting this to zero causes Romacs to scroll as fast as it can."
   :type 'number)
 
 (defcustom mouse-scroll-min-lines 1
@@ -3075,7 +3075,7 @@ and selects that window."
       ("18 bold slant" "-adobe-courier-bold-o-normal--*-180-*-*-m-*-iso8859-1")
       ("24 bold slant" "-adobe-courier-bold-o-normal--*-240-*-*-m-*-iso8859-1")
       )))
-  "X fonts suitable for use in Emacs.")
+  "X fonts suitable for use in Romacs.")
 
 (declare-function generate-fontset-menu "fontset" ())
 

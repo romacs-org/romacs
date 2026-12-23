@@ -1,4 +1,4 @@
-;;; auth-source.el --- authentication sources for Gnus and Emacs -*- lexical-binding: t -*-
+;;; auth-source.el --- authentication sources for Gnus and Romacs -*- lexical-binding: t -*-
 
 ;; Copyright (C) 2008-2026 Free Software Foundation, Inc.
 
@@ -613,7 +613,7 @@ parameters."
 
 This function parses `auth-sources' for matches of the SPEC
 plist.  It can optionally create or update an authentication
-token if requested.  A token is just a standard Emacs property
+token if requested.  A token is just a standard property
 list with a :secret property that can be a function; all the
 other properties will always hold scalar values.
 

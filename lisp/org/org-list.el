@@ -239,7 +239,7 @@ into
 Valid values are ?. and ?\\).  To get both terminators, use t.
 
 This variable needs to be set before org.el is loaded.  If you
-need to make a change while Emacs is running, use the customize
+need to make a change while Romacs is running, use the customize
 interface or run the following code after updating it:
 
   `\\[org-element-update-syntax]'"
@@ -258,7 +258,7 @@ Both uppercase and lowercase are handled.  Lists with more than
 counters like \"[@c]\" will be recognized.
 
 This variable needs to be set before org.el is loaded.  If you
-need to make a change while Emacs is running, use the customize
+need to make a change while Romacs is running, use the customize
 interface or run the following code after updating it:
 
   `\\[org-element-update-syntax]'"

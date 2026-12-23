@@ -16,6 +16,7 @@
 
 (declare-function romacs-agent-tools--wanted-p "romacs-agent-summary" (session seq &optional summary))
 (declare-function romacs-agent-tools--moving-p "romacs-agent-reap" (session))
+(declare-function romacs-agent-live-subagent-p "romacs-agent-reap" (session))
 (declare-function romacs-agent-settle "romacs-agent-queue" (session &optional undo))
 (declare-function romacs-agent-log-settle-recorded "romacs-agent-log" (id &optional undo))
 
@@ -52,7 +53,10 @@
       (romacs-agent-plan-offer-waits session) (romacs-agent-pending-selection session)
       (romacs-agent--held-p session) (romacs-agent-watch-active-p session)
       (romacs-agent-resume-time session) (romacs-agent-tools--moving-p session)
+      ;; Rows include background commands and stored children, but a
+      ;; harness subagent can start before the next batch of rows.
       (romacs-agent-ui--workers-live-p session)
+      (romacs-agent-live-subagent-p session)
       (cl-some (lambda (child)
                  (or (memq (romacs-agent-state child) '(starting running waiting-approval))
                      (romacs-agent-settle--undelivered-p child)

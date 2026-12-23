@@ -356,7 +356,7 @@ the setting refers to the parent face.
 SPEC should be a face spec.  For details, see `defface'.
 
 NOW, if present and non-nil, forces the face settings to take
-immediate effect in the Emacs display; in particular, FACE is
+immediate effect in the display; in particular, FACE is
 initialized as a face if it is not yet one.  If NOW is omitted or
 nil, the caller is responsible for making the settings take
 effect later, by calling `custom-theme-recalc-face' or

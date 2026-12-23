@@ -810,7 +810,7 @@ If FACE is nil, do nothing."
   "Return a face with PROPERTY set to COLOR.
 PROPERTY can be either symbol `foreground' or symbol `background'.
 
-For Emacs, we just return the cons cell (PROPERTY . COLOR)."
+For Romacs, we just return the cons cell (PROPERTY . COLOR)."
   (cond ((eq property 'foreground)
 	 (cons 'foreground-color color))
 	((eq property 'background)

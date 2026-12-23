@@ -34,7 +34,7 @@
 (defvar native-comp-eln-load-path)
 
 (defgroup comp-common nil
-  "Emacs Lisp native compiler common code."
+  "Lisp native compiler common code."
   :group 'lisp)
 
 (defcustom native-comp-verbose 0
@@ -476,12 +476,12 @@ with `message'.  Otherwise, log with `comp-log-to-buffer'."
           (goto-char (point-max)))))))
 
 (defun comp-ensure-native-compiler ()
-  "Make sure Emacs has native compiler support and libgccjit can be loaded.
+  "Make sure Romacs has native compiler support and libgccjit can be loaded.
 Signal an error otherwise.
 To be used by all entry points."
   (cond
    ((null (featurep 'native-compile))
-    (error "Emacs was not compiled with native compiler support (--with-native-compilation)"))
+    (error "Romacs was built without native compiler support"))
    ((null (native-comp-available-p))
     (error "Cannot find libgccjit library"))))
 

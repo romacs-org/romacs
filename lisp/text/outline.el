@@ -1,4 +1,4 @@
-;;; outline.el --- outline mode commands for Emacs  -*- lexical-binding: t; -*-
+;;; outline.el --- outline mode commands  -*- lexical-binding: t; -*-
 
 ;; Copyright (C) 1986-2026 Free Software Foundation, Inc.
 

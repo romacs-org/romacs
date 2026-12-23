@@ -1,4 +1,4 @@
-;;; romacs-site-lisp.el --- The system's site-lisp on load-path, as GNU's  -*- lexical-binding: t; -*-
+;;; romacs-site-lisp.el --- The system's site-lisp on load-path  -*- lexical-binding: t; -*-
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 ;; Maintainer: Thanos Apollo <public@thanosapollo.org>
 
@@ -23,7 +23,7 @@
   "Put DIRECTORIES that exist before `load-path', with their subdirs.el.
 DIRECTORIES defaults to `romacs-site-lisp-directories'.  Each
 directory's subdirs.el adds its subdirectories after it, with
-`default-directory' bound to the directory, as GNU's startup loads one."
+`default-directory' bound to the directory, as startup loads one."
   (let ((present (seq-filter #'file-directory-p
                              (or directories romacs-site-lisp-directories))))
     (setq load-path (append present (seq-difference load-path present)))

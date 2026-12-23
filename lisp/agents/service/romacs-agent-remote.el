@@ -199,11 +199,15 @@ client still CLIENT."
   "SOURCE's session ID waits on REQUESTS, a table of handle id to request:
 its mirror's approvals, each the approval event that asks it."
   (when-let* ((session (gethash id (romacs-agent-remote-sessions source))))
-    (let ((approvals (make-hash-table :test #'equal)))
+    (let ((old (romacs-agent-approvals session)) (approvals (make-hash-table :test #'equal)))
       (maphash (lambda (handle request)
                  (puthash handle (append (list :type 'approval) (romacs-agent-wire--asked request)) approvals))
                requests)
       (setf (romacs-agent-approvals session) approvals)
+      (maphash (lambda (handle event)
+                 (unless (romacs-agent-ask--same-request-p event (gethash handle approvals))
+                   (romacs-agent-ask-close session handle)))
+               old)
       (romacs-agent--summary-stale id))))
 
 (cl-defmethod romacs-agent-log-source-request-event ((_source romacs-agent-remote) _session _id request)
@@ -332,23 +336,14 @@ when it ends."
 
   (add-hook 'after-init-hook #'romacs-agent--machines-at-startup))
 
-(defun romacs-agent-remote--read-host ()
-  "A machine's name of `romacs-agent-machines', read when there are
-several, the board's own offered first."
-  (let ((names (mapcar #'car (romacs-agent-remote--hosts))))
-    (cond ((null names) (user-error "No other machine named: set `romacs-agent-machines'"))
-          ((null (cdr names)) (car names))
-          (t (completing-read "Agents on: " names nil t nil nil
-                              (and romacs-agent-remote--source (romacs-agent-remote-name romacs-agent-remote--source)))))))
-
 (defun romacs-agents-remote (host)
-  "Show the agent board of HOST, a machine of `romacs-agent-remote-hosts',
-read when there are several: its sessions, drawn from its agents
-service, connected unless it is.  Machines connected before stay so."
-  (interactive (list (romacs-agent-remote--read-host)))
-  (let ((source (romacs-agent-remote-source host)))
-    (setq romacs-agent-remote--source source romacs-agent-board-source source))
-  (romacs-agents))
+  "Show HOST's agent board.  Interactively offer this machine too.
+Keep connections to previously viewed machines."
+  (interactive (list (romacs-agent-board--read-machine "Agents on: ")))
+  (let ((source (if (stringp host) (romacs-agent-remote-source host) host)))
+    (setq romacs-agent-remote--source (unless (romacs-agent-log-local-source-p source) source)
+          romacs-agent-board-source source))
+  (romacs-agent-board--show))
 
 (defun romacs-agent-remote-chat (id &optional source)
   "The chat of session ID of SOURCE, another machine (the one the board

@@ -2005,7 +2005,7 @@ Return output file's name."
 (defun org-texinfo-export-to-texinfo-batch ()
   "Export Org file INFILE to Texinfo file OUTFILE, in batch mode.
 Overwrites existing output file.
-Usage: emacs -batch -f org-texinfo-export-to-texinfo-batch INFILE OUTFILE"
+Usage: romacs --batch -f org-texinfo-export-to-texinfo-batch INFILE OUTFILE"
   (or noninteractive (user-error "Batch mode use only"))
   (let ((infile (pop command-line-args-left))
 	(outfile (pop command-line-args-left))

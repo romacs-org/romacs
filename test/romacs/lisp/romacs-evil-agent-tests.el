@@ -65,6 +65,7 @@ Each answer, message and plan proceeded with is pushed to `actions';
 the requests in `pending' wait on the user.  Nothing reaches an agent."
   (declare (indent 0) (debug t))
   `(let ((actions nil)
+         (romacs-agent--sessions (make-hash-table :test #'equal))
          (pending (make-hash-table :test #'equal))
          (evil-repeat-ring (make-ring 10)))
      (cl-letf (((symbol-function 'romacs-agent-log-source-approvals)
@@ -87,6 +88,7 @@ the requests in `pending' wait on the user.  Nothing reaches an agent."
 (defun romacs-evil-agent-tests--ask (chat &rest ids)
   "Add approval blocks IDS to CHAT's transcript."
   (with-current-buffer chat
+    (puthash (romacs-agent-id romacs-agent-log--session) romacs-agent-log--session romacs-agent--sessions)
     (set-marker-insertion-type romacs-agent-log--end t)
     (dolist (id ids)
       (romacs-agent-log--ask-block (list :type 'approval :tool "Open" :request-id id)))))

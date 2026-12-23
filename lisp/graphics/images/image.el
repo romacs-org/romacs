@@ -28,7 +28,6 @@
 (defgroup image ()
   "Image support."
   :prefix "image-"
-  :link '(info-link "(emacs) Image Mode")
   :group 'multimedia)
 
 (declare-function image-flush "image.c" (spec &optional frame))
@@ -150,9 +149,9 @@ either nil or non-nil."
 
 (defcustom image-use-external-converter nil
   "If non-nil, `create-image' will use external converters for exotic formats.
-Emacs handles most of the common image formats (SVG, JPEG, PNG, GIF
+Romacs handles most of the common image formats (SVG, JPEG, PNG, GIF
 and some others) internally, but images that don't have native
-support in Emacs can still be displayed if an external conversion
+support in Romacs can still be displayed if an external conversion
 program (like ImageMagick \"convert\", GraphicsMagick \"gm\"
 or \"ffmpeg\") is installed."
   :type 'boolean
@@ -228,7 +227,7 @@ signal an error.  Instead, return a list of directories as before,
 except that nil appears in place of the image directory.
 
 Here is an example that uses a common idiom to provide
-compatibility with versions of Emacs that lack the variable
+compatibility with versions that lack the variable
 `image-load-path':
 
     ;; Shush compiler.
@@ -309,7 +308,7 @@ compatibility with versions of Emacs that lack the variable
 (defun image-jpeg-p (data)
   "Value is non-nil if DATA, a string, consists of JFIF image data.
 We accept the tag Exif because that is the same format."
-  (declare (obsolete "It is unused inside Emacs and will be removed." "27.1"))
+  (declare (obsolete "It is unused and will be removed." "27.1"))
   (setq data (ignore-errors (string-to-unibyte data)))
   (when (and data (string-match-p "\\`\xff\xd8" data))
     (catch 'jfif
@@ -419,9 +418,9 @@ be determined."
 
 ;;;###autoload
 (defun image-supported-file-p (file)
-  "Return non-nil if Emacs can display the specified image FILE.
+  "Return non-nil if Romacs can display the specified image FILE.
 The returned value is a symbol specifying the image type of FILE,
-or nil if Emacs cannot display that image type or if the type
+or nil if Romacs cannot display that image type or if the type
 cannot be determined."
   (let ((case-fold-search t)
         type)
@@ -623,7 +622,7 @@ If a number, use that.  If it's `auto', compute the factor.
 If nil, use the `image-scaling-factor' variable.
 
 This function is provided for the benefit of Lisp code that
-must compute this factor; it does not affect Emacs's scaling
+must compute this factor; it does not affect how Romacs scales
 of images."
   (unless scaling
     (setq scaling image-scaling-factor))
@@ -1123,11 +1122,11 @@ This function is called at startup, after loading the init file.
 It registers the ImageMagick types returned by `imagemagick-filter-types'.
 
 Registered image types are added to `auto-mode-alist', so that
-Emacs visits them in Image mode.  They are also added to
+Romacs visits them in Image mode.  They are also added to
 `image-type-file-name-regexps', so that the `image-type' function
 recognizes these files as having image type `imagemagick'.
 
-If Emacs is compiled without ImageMagick support, this does nothing."
+If Romacs is built without ImageMagick support, this does nothing."
   (when (fboundp 'imagemagick-types)
     (let* ((types (mapcar (lambda (type) (downcase (symbol-name type)))
 			  (imagemagick-filter-types)))
@@ -1163,7 +1162,7 @@ If the value is t, inhibit the use of ImageMagick for images.
 If you change this without using customize, you must call
 `imagemagick-register-types' afterwards.
 
-If Emacs is compiled without ImageMagick support, this variable
+If Romacs is built without ImageMagick support, this variable
 has no effect."
   :type '(choice (const :tag "Support all ImageMagick types" nil)
 		 (const :tag "Disable all ImageMagick types" t)
@@ -1198,7 +1197,7 @@ The variable `imagemagick-types-inhibit' overrides this variable.
 If you change this without using customize, you must call
 `imagemagick-register-types' afterwards.
 
-If Emacs is compiled without ImageMagick support, this variable
+If Romacs is built without ImageMagick support, this variable
 has no effect."
   :type '(choice (const :tag "Support all ImageMagick types" t)
 		 (const :tag "Disable all ImageMagick types" nil)

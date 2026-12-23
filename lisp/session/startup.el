@@ -1,4 +1,4 @@
-;;; startup.el --- process Emacs shell arguments  -*- lexical-binding: t -*-
+;;; startup.el --- process Romacs shell arguments  -*- lexical-binding: t -*-
 
 ;; Copyright (C) 1985-1986, 1992, 1994-2026 Free Software Foundation,
 ;; Inc.
@@ -36,11 +36,11 @@
   "Non-nil once command line has been processed.")
 
 (defgroup initialization nil
-  "Emacs start-up procedure."
+  "Romacs start-up procedure."
   :group 'environment)
 
 (defcustom initial-buffer-choice nil
-  "Buffer to show after starting Emacs.
+  "Buffer to show after starting Romacs.
 If the value is nil and `inhibit-startup-screen' is nil, show the
 startup screen.  If the value is a string, switch to a buffer
 visiting the file or directory that the string specifies.  If the
@@ -138,7 +138,7 @@ altering `command-line-args-left' to remove them.")
 
 (defvar command-line-default-directory nil
   "Default directory to use for command line arguments.
-This is normally copied from `default-directory' when Emacs starts.")
+This is normally copied from `default-directory' when Romacs starts.")
 
 ;; This is here, rather than in x-win.el, so that we can ignore these
 ;; options when we are not using X.
@@ -278,8 +278,8 @@ and VALUE is the value which is given to that frame parameter
   "Normal hook run after handling urgent options but before loading init files.")
 
 (defvar after-init-hook nil
-  "Normal hook run after initializing the Emacs session.
-It is run after Emacs loads the init file, `default' library, the
+  "Normal hook run after initializing the Romacs session.
+It is run after Romacs loads the init file, `default' library, the
 abbrevs file, and additional Lisp packages (if any), and setting
 the value of `after-init-time'.
 
@@ -346,14 +346,14 @@ In either of the latter cases, `(concat \"~\" init-file-user \"/\")'
 evaluates to the name of the directory where the init file was
 looked for.
 
-Setting `init-file-user' does not prevent Emacs from loading
+Setting `init-file-user' does not prevent Romacs from loading
 `site-start.el'.  The only way to do that is to use `--no-site-file'.")
 
 (defcustom site-run-file "site-start"
   "File containing site-wide run-time initializations.
 This file is loaded at run-time before `user-init-file'.  It contains
 inits that need to be in place for the entire site, but which, due to
-their higher incidence of change, don't make sense to put into Emacs's
+their higher incidence of change, don't make sense to put into Romacs's
 dump file.  Thus, the run-time load order is: 1. file described in
 this variable, if non-nil; 2. `early-init-file', 3. `user-init-file';
 4. `default.el'.
@@ -368,7 +368,7 @@ is less convenient.
 This variable is defined for customization so as to make
 it visible in the relevant context.  However, actually customizing it
 is not allowed, since it would not work anyway.  The only way to set
-this variable usefully is to set it while building and dumping Emacs."
+this variable usefully is to set it while building and dumping Romacs."
   :type '(choice (const :tag "none" nil) string)
   :initialize #'custom-initialize-default
   :set (lambda (_variable _value)
@@ -378,7 +378,7 @@ this variable usefully is to set it while building and dumping Emacs."
 
 (defcustom mail-host-address nil
   "The name of this machine, for use in constructing email addresses.
-If this is nil, Emacs uses `system-name'."
+If this is nil, Romacs uses `system-name'."
   :type '(choice (const nil) string)
   :group 'mail)
 
@@ -401,7 +401,7 @@ user@host, using `user-login-name' and `mail-host-address' (or `system-name')."
 	 (concat user-emacs-directory "auto-save-list/.saves-")))
   "Prefix for generating `auto-save-list-file-name'.
 This is used after reading your init file to initialize
-`auto-save-list-file-name', by appending Emacs's pid and the system name,
+`auto-save-list-file-name', by appending Romacs's pid and the system name,
 if you have not already set `auto-save-list-file-name' yourself.
 Directories in the prefix will be created if necessary.
 Set this to nil if you want to prevent `auto-save-list-file-name'
@@ -550,10 +550,10 @@ which can be either a regexp matching a font name or a font-spec."
 
 (defvar android-fonts-enumerated nil
   "Whether or not fonts have been enumerated already.
-On Android, Emacs uses this variable internally at startup.")
+On Android, this variable is used internally at startup.")
 
 (defun normal-top-level ()
-  "Emacs calls this function when it first starts up.
+  "Romacs calls this function when it first starts up.
 It sets `command-line-processed', processes the command-line,
 reads the initialization files, etc.
 It is the default value of the variable `top-level'."
@@ -1112,15 +1112,14 @@ init-file, or to a default value if loading is not possible."
           (format-message "\
 An error occurred while loading `%s':\n\n%s\n\n\
 To ensure normal operation, you should investigate and remove the
-cause of the error in your initialization file.  Start Emacs with
-the `--debug-init' option to view a complete error backtrace."
+cause of the error in your initialization file."
                           user-init-file
                           (error-message-string error))
           :warning)
          (setq init-file-had-error t))))))
 
 (defvar lisp-directory nil
-  "Directory where Emacs's own *.el and *.elc Lisp files are installed.")
+  "Directory where Romacs's own *.el and *.elc Lisp files are installed.")
 
 (defvar load-path-filter--cache nil
   "A cache used by `load-path-filter-cache-directory-files'.
@@ -1198,7 +1197,7 @@ autoload scraping is lazy, occurring only if the file timestamps
 indicate that it is necessary.  For details on how to override this
 behavior, consult `prepare-user-lisp'.
 
-If you need Emacs to pick up on updates to this directory that occur
+If you need Romacs to pick up on updates to this directory that occur
 after startup, you can also invoke the `prepare-user-lisp' manually.  To
 disable auto-scraping, see `user-lisp-auto-scrape'.
 
@@ -1219,8 +1218,7 @@ of the directory.  This option is most useful to exclude administrative
 directories that do not contain Lisp files.
 
 Note that if `prepare-user-lisp' is called at startup, this variable
-must be set in your early-init file, see Info node `(emacs) User Lisp
-Directory' for details."
+must be set in your early-init file."
   :initialize #'custom-initialize-delay
   :type '(choice (repeat (string :tag "Directory name")))
   :version "31.1")
@@ -1712,7 +1710,7 @@ please check its value")
   ;; for save-some-buffers.
   (setq memory-signal-data
 	(list 'error
-	      (substitute-command-keys "Memory exhausted--use \\[save-some-buffers] then exit and restart Emacs")))
+	      (substitute-command-keys "Memory exhausted--use \\[save-some-buffers] then exit and restart Romacs")))
 
   ;; Reevaluate `user-emacs-directory-warning' before processing
   ;; '--eval' arguments, so that the user could override the default
@@ -1772,9 +1770,9 @@ Consider using a subdirectory instead, e.g.: %s"
 	  (daemon-initialized)
 	(if (stringp dn)
 	    (message
-	     "Unable to start daemon: Emacs server named %S already running"
+	     "Unable to start daemon: Romacs server named %S already running"
 	     server-name)
-	  (message "Unable to start the daemon.\nAnother instance of Emacs is running the server, either as daemon or interactively.\nYou can use emacsclient to connect to that Emacs process."))
+	  (message "Unable to start the daemon.\nAnother instance of Romacs is running the server, either as daemon or interactively.\nYou can use emacsclient to connect to that Romacs process."))
 	(kill-emacs 1))))
 
   ;; Run emacs-session-restore (session management) if started by
@@ -1785,7 +1783,7 @@ Consider using a subdirectory instead, e.g.: %s"
 	(emacs-session-restore x-session-previous-id)))))
 
 (defun x-apply-session-resources ()
-  "Apply X resources which specify initial values for Emacs variables.
+  "Apply X resources which specify initial values for Lisp variables.
 This is called from a window-system initialization function, such
 as `window-system-initialization' for X, either at startup (prior
 to reading the init file), or afterwards when the user first
@@ -2289,7 +2287,7 @@ nil default-directory" name)
                        0)))))))
 
 (defun command-line-normalize-file-name (file)
-  "Collapse multiple slashes to one, to handle non-Emacs file names."
+  "Collapse multiple slashes to one, to handle non-Romacs file names."
   (save-match-data
     ;; Use arg 1 so that we don't collapse // at the start of the file name.
     ;; That is significant on some systems.

@@ -1,4 +1,4 @@
-;;; shadow.el --- locate Emacs Lisp file shadowings  -*- lexical-binding: t; -*-
+;;; shadow.el --- locate Lisp file shadowings  -*- lexical-binding: t; -*-
 
 ;; Copyright (C) 1995, 2001-2026 Free Software Foundation, Inc.
 
@@ -51,7 +51,7 @@
 ;;; Code:
 
 (defgroup lisp-shadow nil
-  "Locate Emacs Lisp file shadowings."
+  "Locate Lisp file shadowings."
   :prefix "load-path-shadows-"
   :group 'lisp)
 
@@ -66,12 +66,12 @@ Two names are `string-equal-ignore-case' when their folds are `equal'."
   (concat (mapcar #'upcase (string-to-multibyte name))))
 
 (defun load-path-shadows-find (&optional path)
-  "Return a list of Emacs Lisp files that create shadows.
+  "Return a list of Lisp files that create shadows.
 This function does the work for `list-load-path-shadows'.
 
 We traverse PATH looking for shadows, and return a \(possibly empty)
 even-length list of files.  A file in this list at position 2i shadows
-the file in position 2i+1.  Emacs Lisp file suffixes \(.el and .elc)
+the file in position 2i+1.  Lisp file suffixes \(.el and .elc)
 are stripped from the file names in the list.
 
 See the documentation for `list-load-path-shadows' for further information."
@@ -206,14 +206,14 @@ See the documentation for `list-load-path-shadows' for further information."
 
 ;;;###autoload
 (defun list-load-path-shadows (&optional stringp)
-  "Display a list of Emacs Lisp files that shadow other files.
+  "Display a list of Lisp files that shadow other files.
 
 If STRINGP is non-nil, returns any shadows as a string.
 Otherwise, if interactive shows any shadows in a `*Shadows*' buffer;
 else prints messages listing any shadows.
 
 This function lists potential load path problems.  Directories in
-the `load-path' variable are searched, in order, for Emacs Lisp
+the `load-path' variable are searched, in order, for Lisp
 files.  When a previously encountered file name is found again, a
 message is displayed indicating that the later file is \"hidden\" by
 the earlier.
@@ -226,17 +226,17 @@ and that each of these directories contains a file called XXX.el.  Then
 XXX.el in the site-lisp directory is referred to by all of:
 \(require \\='XXX), (autoload .... \"XXX\"), (load-library \"XXX\") etc.
 
-The first XXX.el file prevents Emacs from seeing the second (unless
+The first XXX.el file prevents Romacs from seeing the second (unless
 the second is loaded explicitly via `load-file').
 
 When not intended, such shadowings can be the source of subtle
 problems.  For example, the above situation may have arisen because the
-XXX package was not distributed with versions of Emacs prior to
-24.3.  A system administrator downloaded XXX from elsewhere and installed
-it.  Later, XXX was updated and included in the Emacs distribution.
+XXX package was not distributed with old versions of Romacs.  A
+system administrator downloaded XXX from elsewhere and installed it.
+Later, XXX was updated and included in the Romacs distribution.
 Unless the system administrator checks for this, the new version of XXX
 will be hidden behind the old (which may no longer work with the new
-Emacs version).
+Romacs version).
 
 This function performs these checks and flags all possible
 shadowings.  Because a .el file may exist without a corresponding .elc
@@ -249,7 +249,7 @@ function, `load-path-shadows-find'."
   (interactive)
   (let* ((shadows (load-path-shadows-find load-path))
 	 (n (/ (length shadows) 2))
-	 (msg (format "%s Emacs Lisp load-path shadowing%s found"
+	 (msg (format "%s Lisp load-path shadowing%s found"
 		      (if (zerop n) "No" (concat "\n" (number-to-string n)))
 		      (if (= n 1) " was" "s were"))))
     (with-temp-buffer
@@ -282,7 +282,7 @@ function, `load-path-shadows-find'."
 	  ;; We are non-interactive, print shadows via message.
 	  (unless (zerop n)
 	    (message "This site has duplicate Lisp libraries with the same name.
-If a locally-installed Lisp library overrides a library in the Emacs release,
+If a locally-installed Lisp library overrides a library in the Romacs release,
 that can cause trouble, and you should probably remove the locally-installed
 version unless you know what you are doing.\n")
 	    (goto-char (point-min))

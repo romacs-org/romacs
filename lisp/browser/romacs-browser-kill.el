@@ -1,4 +1,4 @@
-;;; romacs-browser-kill.el --- Emacs kill-ring integration for browser pages  -*- lexical-binding: t; -*-
+;;; romacs-browser-kill.el --- Kill-ring integration for browser pages  -*- lexical-binding: t; -*-
 
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 

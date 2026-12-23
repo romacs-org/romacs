@@ -1,4 +1,4 @@
-;;; fill.el --- fill commands for Emacs  -*- lexical-binding: t; -*-
+;;; fill.el --- fill commands  -*- lexical-binding: t; -*-
 
 ;; Copyright (C) 1985-1986, 1992, 1994-1997, 1999, 2001-2026 Free
 ;; Software Foundation, Inc.
@@ -33,7 +33,6 @@
 
 (defgroup fill nil
   "Indenting and filling text."
-  :link '(custom-manual "(emacs)Filling")
   :group 'editing)
 
 (defcustom fill-individual-varying-indent nil

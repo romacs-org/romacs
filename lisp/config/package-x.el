@@ -53,7 +53,6 @@ location.
 This should be an absolute directory name.  If the archive is on
 another machine, you may specify a remote name in the usual way,
 e.g. \"/ssh:foo@example.com:/var/www/packages/\".
-See Info node `(emacs)Remote Files'.
 
 Unlike `package-archives', you can't specify a HTTP URL."
   :type 'directory
@@ -273,7 +272,7 @@ if it exists."
 			      nil nil nil 'ask))))))))
 
 (defun package-upload-buffer ()
-  "Upload the current buffer as a single-file Emacs Lisp package.
+  "Upload the current buffer as a single-file Lisp package.
 If `package-archive-upload-base' does not specify a valid upload
 destination, prompt for one.
 Signal an error if the current buffer is not visiting a simple
@@ -287,7 +286,7 @@ package (a \".el\" file)."
 
 ;;;###autoload
 (defun package-upload-file (file)
-  "Upload the Emacs Lisp package FILE to the package archive.
+  "Upload the Lisp package FILE to the package archive.
 Interactively, prompt for FILE.  The package is considered a
 single-file package if FILE ends in \".el\", and a multi-file
 package if FILE ends in \".tar\".

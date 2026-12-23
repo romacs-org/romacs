@@ -23,7 +23,7 @@
 
 (ert-deftest no-gnu-affiliation-bug-report-opens-tracker ()
   "With no bug address, the bug commands open the issue tracker, asking nothing."
-  (dolist (command '(report-emacs-bug submit-emacs-patch))
+  (dolist (command '(romacs-report-bug romacs-submit-patch))
     (no-gnu-affiliation-tests--opens-tracker (call-interactively command))))
 
 ;; The libraries that keep a bug command of their own, and that command.
@@ -47,8 +47,8 @@
         (mail-user-agent 'message-user-agent)
         (patch (make-temp-file "patch" nil ".diff" "+++ b/lisp/help/help.el\n")))
     (unwind-protect
-        (dolist (compose (list (lambda () (report-emacs-bug "topic"))
-                               (lambda () (submit-emacs-patch "topic" patch))))
+        (dolist (compose (list (lambda () (romacs-report-bug "topic"))
+                               (lambda () (romacs-submit-patch "topic" patch))))
           (save-window-excursion
             (funcall compose)
             (should (derived-mode-p 'message-mode))
@@ -115,15 +115,15 @@
       (should (equal to "B <b@example.org>")))))
 
 (ert-deftest no-gnu-affiliation-help-keys ()
-  "Help keys for GNU's pages and documents are unbound; the help commands
-that say where Romacs lives name its home."
+  "Help keys and commands for GNU's pages and documents are gone."
   (dolist (key '("g" "RET" "C-t" "C-p" "C-d" "n" "C-n" "C-f" "C-e"))
     (should-not (keymap-lookup help-map key)))
   (dolist (command '(view-emacs-news view-emacs-todo view-emacs-problems
                      view-emacs-debugging view-emacs-FAQ view-order-manuals
-                     view-external-packages doc-file-to-man doc-file-to-info))
-    (should-not (fboundp command)))
-  (should (string-search romacs-project-url (describe-gnu-project))))
+                     view-external-packages doc-file-to-man doc-file-to-info
+                     describe-gnu-project info-emacs-manual info-emacs-bug
+                     emacs-news-mode emacs-authors-mode))
+    (should-not (fboundp command))))
 
 (ert-deftest no-gnu-affiliation-help-screen ()
   "The help screen names only commands that exist, and no GNU FAQ or news."
@@ -146,13 +146,22 @@ that say where Romacs lives name its home."
     (should (string-search "Org</a> mode" creator))
     (should-not (string-search "gnu.org" creator))))
 
+(ert-deftest no-gnu-affiliation-org-export-creator ()
+  "Org's export creator and iCalendar product names are Romacs."
+  (require 'ox-icalendar)
+  (should (string-prefix-p
+           (format "Romacs %s " (romacs-version))
+           (eval (car (get 'org-export-creator-string 'standard-value)) t)))
+  (should (string-search
+           "//Romacs with Org mode//EN"
+           (org-icalendar--vcalendar "name" "owner" "UTC" "" nil ""))))
+
 (ert-deftest no-gnu-affiliation-version-string ()
-  "`emacs-version' names the Romacs release and the Emacs version it runs."
+  "The version string names the Romacs release and nothing else."
   (should (string-match-p "\\`[0-9]+\\.[0-9]+\\.[0-9]+" (romacs-version)))
-  (should (string-prefix-p (format "Romacs %s (Emacs %s compatible, "
-                                   (romacs-version) emacs-version)
-                           (emacs-version)))
-  (should-not (string-search "GNU" (emacs-version))))
+  (should (equal (version)
+                 (format "Romacs %s (Lisp %s, %s)" (romacs-version) emacs-version
+                         system-configuration))))
 
 (ert-deftest no-gnu-affiliation-startup-screens ()
   "GNU's splash and About screens, their commands, keymap and help key are
@@ -181,5 +190,32 @@ selected window when CONCISE."
   "`t' on the landing opens the tutorial."
   (require 'romacs-landing)
   (should (eq (keymap-lookup romacs-landing-map "t") #'romacs-tutorial)))
+
+;; Commands whose name says Emacs without naming this program: the editing
+;; style, and Org's links that open inside the session.
+(defconst no-gnu-affiliation-tests--kept-names "\\`evil-\\|\\`org-")
+
+(ert-deftest no-gnu-affiliation-command-names ()
+  "M-x suggests no command named for Emacs or GNU, and the old names still run."
+  (load "romacs-bundled-autoloads" nil t)
+  (let (named)
+    (mapatoms
+     (lambda (symbol)
+       (let ((name (symbol-name symbol)))
+         (when (and (commandp symbol)
+                    (string-match-p "\\(?:\\`\\|-\\)\\(?:emacs\\|gnu\\)\\(?:-\\|\\'\\)" name)
+                    (not (string-match-p no-gnu-affiliation-tests--kept-names name))
+                    (not (get symbol 'completion-predicate)))
+           (push symbol named)))))
+    (should-not named))
+  (pcase-dolist (`(,new . ,old) '((romacs-lisp-mode . emacs-lisp-mode)
+                                  (romacs-quit . save-buffers-kill-emacs)
+                                  (romacs-report-bug . report-emacs-bug)
+                                  (romacs-submit-patch . submit-emacs-patch)))
+    (should (commandp new))
+    (should-not (get new 'completion-predicate))
+    (should (eq (indirect-function new) (indirect-function old)))
+    (let ((shown (car (read-extended-command--affixation (list (symbol-name new))))))
+      (should-not (string-search (symbol-name old) (nth 2 shown))))))
 
 ;;; no-gnu-affiliation-tests.el ends here

@@ -1,4 +1,4 @@
-;;; indent-aux.el --- Autoloaded indentation commands for Emacs  -*- lexical-binding:t -*-
+;;; indent-aux.el --- Autoloaded indentation commands  -*- lexical-binding:t -*-
 
 ;; Copyright (C) 2023-2026 Free Software Foundation, Inc.
 

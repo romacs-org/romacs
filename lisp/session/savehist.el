@@ -58,7 +58,7 @@ to modify the value of `savehist-minibuffer-history-variables'."
 
 (defcustom savehist-additional-variables nil
   "List of additional variables to save.
-Each element is a variable that will be persisted across Emacs
+Each element is a variable that will be persisted across Romacs
 sessions that use Savehist.
 
 An element may be variable name (a symbol) or a cons cell of the form
@@ -74,9 +74,9 @@ User options should be saved with the Customize interface.  This
 list is useful for saving automatically updated variables that are not
 minibuffer histories, such as `compile-command' or `kill-ring'.
 
-NOTE: If this variable is not nil, then Emacs will not try to handle
+NOTE: If this variable is not nil, then Romacs will not try to handle
 gracefully concurrent modifications to the `savehist-file', e.g. by other
-Emacs sessions or other tools like file-synchronization systems."
+Romacs sessions or other tools like file-synchronization systems."
   :type '(repeat variable))
 
 (defcustom savehist-ignored-variables nil ;; '(command-history)
@@ -94,7 +94,7 @@ for more details."
 (defcustom savehist-file-modes #o600
   "Default permissions of the history file.
 This is decimal, not octal.  The default is 384 (0600 in octal).
-Set to nil to use the default permissions that Emacs uses, typically
+Set to nil to use the default permissions that Romacs uses, typically
 mandated by umask.  The default is a bit more restrictive to protect
 the user's privacy."
   :type '(choice (natnum :tag "Specify")
@@ -148,7 +148,7 @@ to save."
 ;; Mule.
 (defvar savehist-coding-system 'utf-8-emacs-unix
   "The coding system Savehist uses for saving the minibuffer history.
-Changing this value while Emacs is running is supported, but considered
+Changing this value while Romacs is running is supported, but considered
 unwise, unless you know what you are doing.")
 
 ;; Internal variables.
@@ -157,7 +157,7 @@ unwise, unless you know what you are doing.")
 
 (defvar savehist-minibuffer-history-variables nil
   "List of minibuffer histories.
-The contents of this variable is built while Emacs is running, and saved
+The contents of this variable is built while Romacs is running, and saved
 along with minibuffer history.  You can change its value off
 `savehist-save-hook' to influence which variables are saved.")
 
@@ -176,8 +176,8 @@ along with minibuffer history.  You can change its value off
   "Toggle saving of minibuffer history (Savehist mode).
 
 When Savehist mode is enabled, minibuffer history is saved
-to `savehist-file' periodically and when exiting Emacs.  When
-Savehist mode is enabled for the first time in an Emacs session,
+to `savehist-file' periodically and when exiting Romacs.  When
+Savehist mode is enabled for the first time in a session,
 it loads the previous minibuffer histories from `savehist-file'.
 The variable `savehist-autosave-interval' controls the
 periodicity of saving minibuffer histories.
@@ -197,7 +197,7 @@ history variables you want to save.
 To ignore some history variables, add their symbols to the list
 in `savehist-ignored-variables'.
 
-This mode should normally be turned on from your Emacs init file.
+This mode should normally be turned on from your init file.
 Calling it at any other time replaces your current minibuffer
 histories, which is probably undesirable."
   :global t
@@ -267,7 +267,7 @@ Be careful to do it while preserving the current history data."
     (delete-dups (nconc (nreverse res) old new))))
 
 (defun savehist-install ()
-  "Hook Savehist into Emacs.
+  "Hook Savehist into Romacs.
 Normally invoked by calling `savehist-mode' to set the minor mode.
 Installs `savehist-autosave' in `kill-emacs-hook' and on a timer.
 To undo this, call `savehist-uninstall'."

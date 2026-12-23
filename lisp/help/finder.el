@@ -43,22 +43,22 @@
     (comm	. "communications, networking, and remote file access")
     (convenience . "convenience features for faster editing")
     (data	. "editing data (non-text) files")
-    (docs	. "Emacs documentation facilities")
+    (docs	. "documentation facilities")
     (emulations	. "emulations of other editors")
-    (extensions	. "Emacs Lisp language extensions")
+    (extensions	. "Lisp language extensions")
     (faces	. "fonts and colors for text")
     (files      . "file editing and manipulation")
-    (frames     . "Emacs frames and window systems")
+    (frames     . "frames and window systems")
     (games	. "games, jokes and amusements")
     (hardware	. "interfacing with system hardware")
-    (help	. "Emacs help systems")
+    (help	. "help systems")
     (hypermedia . "links between text or other media types")
     (i18n	. "internationalization and character-set support")
-    (internal	. "code for Emacs internals, build process, defaults")
+    (internal	. "code for Romacs internals, build process, defaults")
     (languages	. "specialized modes for editing programming languages")
-    (lisp	. "Lisp support, including Emacs Lisp")
+    (lisp	. "Lisp support")
     (local	. "code local to your site")
-    (maint	. "Emacs development tools and aids")
+    (maint	. "development tools and aids")
     (mail	. "email reading and posting")
     (matching	. "searching, matching, and sorting")
     (mouse	. "mouse support")
@@ -162,18 +162,18 @@ would otherwise be.")
   "Alist of built-in package directories.
 Each element should have the form (DIR . PACKAGE), where DIR is a
 directory name and PACKAGE is the name of a package (a symbol).
-When generating `package--builtins', Emacs assumes any file in
+When generating `package--builtins', Romacs assumes any file in
 DIR is part of the package PACKAGE.")
 
 (defconst finder-buffer "*Finder*"
   "Name of the Finder buffer.")
 
 (defun finder-compile-keywords (&rest dirs)
-  "Regenerate list of built-in Emacs packages.
+  "Regenerate list of built-in packages.
 This recomputes `package--builtins' and `finder-keywords-hash',
 and prints them into the file `generated-finder-keywords-file'.
 
-Optional DIRS is a list of Emacs Lisp directories to compile
+Optional DIRS is a list of Lisp directories to compile
 from; the default is `load-path'."
   ;; Allow compressed files also.
   (setq package--builtins nil)
@@ -279,7 +279,7 @@ from; the default is `load-path'."
     (basic-save-buffer)))
 
 (defun finder-compile-keywords-make-dist ()
-  "Regenerate `finder-inf.el' for the Emacs distribution."
+  "Regenerate `finder-inf.el' for the Romacs distribution."
   (apply #'finder-compile-keywords command-line-args-left)
   (kill-emacs))
 

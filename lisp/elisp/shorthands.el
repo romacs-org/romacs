@@ -93,7 +93,7 @@ Obeys `read-symbol-shorthands'."
 
 (defface elisp-shorthand-font-lock-face
   '((t :inherit font-lock-keyword-face :foreground "cyan"))
-  "Face for highlighting shorthands in Emacs Lisp."
+  "Face for highlighting shorthands in Lisp."
   :version "28.1"
   :group 'font-lock-faces)
 

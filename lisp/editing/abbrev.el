@@ -1,4 +1,4 @@
-;;; abbrev.el --- abbrev mode commands for Emacs -*- lexical-binding: t -*-
+;;; abbrev.el --- abbrev mode commands -*- lexical-binding: t -*-
 
 ;; Copyright (C) 1985-2026 Free Software Foundation, Inc.
 
@@ -36,7 +36,6 @@
 
 (defgroup abbrev-mode nil
   "Word abbreviations mode."
-  :link '(custom-manual "(emacs)Abbrevs")
   :group 'abbrev)
 
 (defcustom abbrev-file-name
@@ -911,7 +910,7 @@ took place.")
 
 (defcustom abbrev-suggest nil
   "Non-nil means suggest using abbrevs to save typing.
-When abbrev mode is active and this option is non-nil, Emacs will
+When abbrev mode is active and this option is non-nil, Romacs will
 suggest in the echo area to use an existing abbrev if doing so
 will save enough typing.  See `abbrev-suggest-hint-threshold' for
 the definition of \"enough typing\"."

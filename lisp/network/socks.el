@@ -1,4 +1,4 @@
-;;; socks.el --- A Socks v5 Client for Emacs  -*- lexical-binding:t -*-
+;;; socks.el --- A Socks v5 Client  -*- lexical-binding:t -*-
 
 ;; Copyright (C) 1996-2000, 2002, 2007-2026 Free Software Foundation,
 ;; Inc.
@@ -367,7 +367,7 @@ When ATYPE indicates an IP, param ADDRESS must be given as raw bytes."
      ((equal version 'http)
       (setq request (format (concat
 			     "CONNECT %s:%d HTTP/1.0\r\n"
-			     "User-Agent: Emacs/SOCKS v1.0\r\n"
+			     "User-Agent: Romacs/SOCKS v1.0\r\n"
 			     "\r\n")
 			    (cond
 			     ((equal atype socks-address-type-name) address)

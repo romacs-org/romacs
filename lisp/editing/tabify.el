@@ -1,4 +1,4 @@
-;;; tabify.el --- tab conversion commands for Emacs  -*- lexical-binding: t -*-
+;;; tabify.el --- tab conversion commands  -*- lexical-binding: t -*-
 
 ;; Copyright (C) 1985, 1994, 2001-2026 Free Software Foundation, Inc.
 

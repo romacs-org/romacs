@@ -104,11 +104,11 @@
 (put-charset-property
  'unicode :long-name "Unicode (ISO10646)")
 (put-charset-property
- 'emacs :docstring "Full Emacs charset (excluding eight bit chars)")
+ 'emacs :docstring "Full internal charset (excluding eight bit chars)")
 (put-charset-property
- 'emacs :short-name "Emacs")
+ 'emacs :short-name "Romacs")
 (put-charset-property
- 'emacs :long-name "Emacs")
+ 'emacs :long-name "Romacs")
 
 (put-charset-property 'eight-bit :docstring "Raw bytes 128-255")
 (put-charset-property 'eight-bit :short-name "Raw bytes")
@@ -1373,7 +1373,7 @@ is treated as a character."
 ;; Coding systems not specific to each language environment.
 
 (define-coding-system 'emacs-mule
- "Emacs 21 internal format used in buffer and string."
+ "The `emacs-mule' format of old buffers and strings."
  :coding-type 'emacs-mule
  :charset-list 'emacs-mule
  :mnemonic ?M)
@@ -1407,7 +1407,7 @@ is treated as a character."
 (define-coding-system-alias 'cp65001 'utf-8)
 
 (define-coding-system 'utf-8-emacs
-  "Support for all Emacs characters (including non-Unicode characters)."
+  "Support for all characters (including non-Unicode characters)."
   :coding-type 'utf-8
   :mnemonic ?U
   :charset-list '(emacs))
@@ -1727,7 +1727,7 @@ for decoding and encoding files, process I/O, etc."
     "密碼"		; zh_TW
     )
   "List of words equivalent to \"password\".
-This is used by Shell mode and other parts of Emacs to recognize
+This is used by Shell mode and other parts of Romacs to recognize
 password prompts, including prompts in languages other than
 English.  Different case choices should not be assumed to be
 included; callers should bind `case-fold-search' to t."

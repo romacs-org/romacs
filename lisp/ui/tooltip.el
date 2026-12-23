@@ -43,11 +43,11 @@
 (define-minor-mode tooltip-mode
   "Toggle Tooltip mode.
 
-When this global minor mode is enabled, Emacs displays help
+When this global minor mode is enabled, Romacs displays help
 text (e.g. for buttons and menu items that you put the mouse on)
 in a pop-up window.
 
-When Tooltip mode is disabled, Emacs displays help text in the
+When Tooltip mode is disabled, Romacs displays help text in the
 echo area, instead of making a pop-up window."
   :global t
   ;; Even if we start on a text-only terminal, make this non-nil by
@@ -162,7 +162,7 @@ functions displays the tooltip, it should return non-nil and the
 rest are not called.")
 
 (defvar tooltip-timeout-id nil
-  "The id of the timeout started when Emacs becomes idle.")
+  "The id of the timeout started when Romacs becomes idle.")
 
 (defvar tooltip-last-mouse-motion-event nil
   "A copy of the last mouse motion event seen.")
@@ -248,7 +248,7 @@ the background, foreground and border colors of the tooltip
 frame.
 
 Note that the last two arguments are not respected when
-`use-system-tooltips' is non-nil and Emacs is built with support
+`use-system-tooltips' is non-nil and Romacs is built with support
 for system tooltips, such as on NS, Haiku, and with the GTK
 toolkit."
   (if (or use-echo-area

@@ -121,7 +121,7 @@
 
 (defcustom archive-remote-regexp "^/[^/:]*[^/:.]:"
   "Regexp recognizing archive files names that are not local.
-A non-local file is one whose file name is not proper outside Emacs.
+A non-local file is one whose file name is not proper outside Romacs.
 A local copy of the archive will be used when updating."
   :type 'regexp)
 

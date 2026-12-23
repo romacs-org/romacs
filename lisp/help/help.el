@@ -1,4 +1,4 @@
-;;; help.el --- help commands for Emacs  -*- lexical-binding:t -*-
+;;; help.el --- help commands  -*- lexical-binding:t -*-
 
 ;; Copyright (C) 1985-1986, 1993-1994, 1998-2026 Free Software
 ;; Foundation, Inc.
@@ -572,14 +572,6 @@ command."
   "Display info on how you may redistribute copies of Romacs."
   (interactive)
   (view-help-file "COPYING"))
-
-(defun describe-gnu-project ()
-  "Say that Romacs is not a GNU project, and where its home is.
-The home is `romacs-project-url'.  Romacs runs a fork of GNU Emacs's
-Lisp; `describe-copying' shows the licence it carries."
-  (interactive)
-  (message "Romacs is not a GNU project; its home is %s"
-           romacs-project-url))
 
 (defun describe-no-warranty ()
   "Display info on all the kinds of warranty Romacs does NOT have."
@@ -1898,7 +1890,7 @@ function is called, the window to be resized is selected."
 (define-minor-mode temp-buffer-resize-mode
   "Toggle auto-resizing temporary buffer windows (Temp Buffer Resize Mode).
 
-When Temp Buffer Resize mode is enabled, the windows in which Emacs
+When Temp Buffer Resize mode is enabled, the windows in which Romacs
 shows a temporary buffer are automatically resized in height to
 fit the buffer's contents, but never more than
 `temp-buffer-max-height' nor less than `window-min-height'.

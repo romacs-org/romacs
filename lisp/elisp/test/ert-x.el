@@ -36,7 +36,7 @@
 
 (defun ert-simulate-command (command)
   ;; FIXME: add unread-events
-  "Simulate calling COMMAND the way the Emacs command loop would call it.
+  "Simulate calling COMMAND the way the command loop would call it.
 
 This effectively executes
 

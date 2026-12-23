@@ -97,6 +97,7 @@ out in the middle of a session, Romacs moves the session to the next account
 between turns. Set ~romacs-agent-switch-on-limit~ to nil to turn that off.
 When every account is full, the session waits for the first one to reset.
 
+In a local chat, press =C-c ?= then =N= to move to the next account with room.
 ~romacs-agent-limits~ shows how much of each account is used.
 
 * Browser
@@ -165,13 +166,9 @@ packages.
 If your init file breaks, start with =romacs -q= to skip it. =romacs -Q=
 skips Romacs's own defaults as well.
 
-** Coming from Emacs
-
-Romacs runs Emacs Lisp but isn't a replacement for Emacs, and some packages
-won't work. It doesn't read =~/.emacs.d/= or =~/.emacs=. Copy settings into
-=init.el= a few at a time. Install packages again, because compiled =.elc=
-files don't carry over. There is no terminal version. Scripts can use
-=romacs --batch=.
+Settings and packages from another program's directory aren't read. Install
+packages from Romacs, because compiled =.elc= files don't carry over. Scripts
+can use =romacs --batch=, which opens no window.
 
 * Restarting
 
@@ -215,12 +212,11 @@ them with =romacs_live_test=.
 - ~apropos-command~ finds commands by a word in their name.
 - ~romacs-manual~ opens this manual.
 
-~info~ reads the Info manuals installed on your system. If Emacs is installed,
-that usually includes the Emacs Lisp manual.
+~info~ reads the Info manuals installed on your system.
 
 * Reporting a bug
 
-~report-emacs-bug~ opens the issue tracker. Check whether the problem also
+~romacs-report-bug~ opens the issue tracker. Check whether the problem also
 happens with =romacs -q= and =romacs -Q=. Say what you did, what you expected
 and what happened. Include the output of =romacs --version=, your system, and
 any error from =*Messages*=. Remove passwords and private text first.
