@@ -132,6 +132,40 @@ fn narrowed_char_walks_cross_mirrored_octets_and_skip_hidden_changes() {
     assert_eq!(vm.display(value).unwrap(), "((6 6 2 5 5 3) (6 6 2 5 5 3))");
 }
 
+/// Entries that are no pairs, and a dotted end after the one sought, are
+/// passed over as in the pinned GNU.
+#[test]
+fn sticky_inheritance_passes_over_malformed_defaults() {
+    let mut vm = Vm::new();
+    for (defaults, inherited) in [("(nil (k . t))", "nil"), ("(junk (k . t))", "nil"), ("((k . t) . bad)", "nil"), ("(junk)", "t")] {
+        let value = vm.eval_source_raw(&format!("
+            (with-temp-buffer
+              (set (make-local-variable 'text-property-default-nonsticky) '{defaults})
+              (insert (propertize \"xy\" 'k t))
+              (insert-and-inherit \"A\")
+              (get-text-property 3 'k))")).unwrap();
+        assert_eq!(vm.display(value).unwrap(), inherited, "{defaults}");
+    }
+}
+
+/// Each buffer's `text-property-default-nonsticky` decides what typing in it
+/// inherits; the texts are the pinned GNU's.
+#[test]
+fn sticky_inheritance_follows_the_buffers_own_defaults() {
+    let mut vm = Vm::new();
+    let value = vm.eval_source_raw(r#"
+        (let ((typed (function (lambda (defaults)
+                (with-temp-buffer
+                  (if defaults (set (make-local-variable 'text-property-default-nonsticky) (car defaults)))
+                  (insert (propertize "xy" 'k t))
+                  (goto-char 1) (insert-and-inherit "A")
+                  (goto-char 3) (insert-and-inherit "B")
+                  (goto-char (point-max)) (insert-and-inherit "C")
+                  (list (get-text-property 1 'k) (get-text-property 3 'k) (get-text-property 5 'k)))))))
+          (list (funcall typed nil) (funcall typed '(((k . t)))) (funcall typed '(((k)))) (funcall typed nil)))"#).unwrap();
+    assert_eq!(vm.display(value).unwrap(), "((nil t t) (nil nil nil) (t t t) (nil t t))");
+}
+
 #[test]
 fn sticky_inheritance_keeps_a_left_nil_unless_the_right_supplies_the_key() {
     let mut vm = Vm::new();

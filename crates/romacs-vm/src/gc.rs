@@ -97,8 +97,8 @@ struct MarkState {
     /// Obarrays reached: each drops its removed entries of dead symbols.
     live_obarrays: Vec<usize>,
     obarray_symbols_live: KeptSymbols,
-    /// Frozen regions reached (`frozen.rs`); region 0 is the executable
-    /// image, always live.
+    /// Frozen regions reached (`frozen.rs`); region 0 is reserved and
+    /// always marked.
     region_marks: Vec<bool>,
     /// Buffers reached whose undo list `Vm::undo_round` has yet to look at.
     undo_owners: Vec<usize>,

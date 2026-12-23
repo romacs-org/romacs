@@ -221,11 +221,19 @@ impl Vm {
     #[cold]
     #[inline(never)]
     pub(crate) fn inspect_capture(&self) {
+        self.inspect_capture_waiting(None);
+    }
+    /// Answer the pending inspect request, if any, from inside a wait that
+    /// began at BEGAN.
+    pub(crate) fn inspect_answer_in_wait(&mut self, began: std::time::Instant) {
+        if crate::host::inspect_pending() { self.with_site_leaf(|vm| vm.inspect_capture_waiting(Some(began))); }
+    }
+    fn inspect_capture_waiting(&self, waiting: Option<std::time::Instant>) {
         // A request (SIGUSR2, the listener) is the process's own mutator's
         // to answer: a second one never marks it served.
         if !self.mutator.process_signals { return; }
         let generation = crate::host::inspect_generation();
-        crate::host::inspect_publish(generation, self.inspect_snapshot());
+        crate::host::inspect_publish_waiting(generation, self.inspect_snapshot(), waiting);
     }
 }
 
@@ -284,6 +292,42 @@ pub(crate) mod tests {
         let answer = crate::host::inspect_answer().expect("an answer");
         assert!(answer.contains(r#""fn":"next-single-char-property-change""#), "{answer}");
         assert_eq!((vm.mutator.backtrace.frames.len(), vm.mutator_rest.site_leaf), (depth, (0, 0)));
+    }
+
+    /// A wait answers an inspection asked while it blocks, with the Lisp
+    /// that waits and when it began, and goes on until its press.
+    #[test]
+    fn a_wait_answers_an_inspection_before_it_ends() {
+        let _turn = inspection();
+        let mut vm = Vm::new();
+        vm.install_lisp_prelude().unwrap();
+        let signal = std::sync::Arc::new(QuitSignal::new());
+        vm.share_quit_signal(signal.clone());
+        vm.enter_busy();
+        vm.eval_source("(defun wait-long () (sleep-for 60))").unwrap();
+        crate::host::inspect_target();
+        let asker = std::thread::spawn(move || {
+            let start = std::time::Instant::now();
+            // One answered before the wait began is asked again.
+            let answer = loop {
+                let asked = std::time::Instant::now();
+                let generation = crate::host::inspect_raise();
+                let answer = loop {
+                    if let Some(answer) = crate::host::inspect_answer_since(generation) { break Some(answer); }
+                    if start.elapsed() > std::time::Duration::from_secs(30) { break None; }
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                };
+                match answer {
+                    Some(answer) if answer.waiting.is_none_or(|began| began > asked) => {}
+                    answer => break answer,
+                }
+            };
+            assert!(signal.interrupt(), "a busy evaluator takes the press");
+            answer
+        });
+        assert!(vm.eval_source("(wait-long)").is_err(), "the press ends the wait");
+        let answer = asker.join().unwrap().expect("the wait left the inspection unanswered");
+        assert!(answer.json.contains(r#""fn":"wait-long""#), "{}", answer.json);
     }
 
     /// The matcher answers an inspection without a VM to record on: a search

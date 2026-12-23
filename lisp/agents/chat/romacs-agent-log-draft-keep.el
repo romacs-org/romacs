@@ -22,6 +22,7 @@
 (require 'romacs-agent-log-core)
 (require 'romacs-agent-log-source)
 (require 'romacs-agent-log-draft)
+(require 'warm-restart-kept-out)
 
 (declare-function romacs--agent-draft-write "crates/romacs-vm/src/prims/agent_draft.rs" (file text at))
 (defvar romacs-mcp-serving)
@@ -46,16 +47,26 @@ went, or a queued message is in it to edit.")
   "This chat's draft, untrimmed, \"\" for none.  A queued message in the
 composer to edit is none: it waits where it was, as it was.  Gone from
 the queue meanwhile, the composer's text is all there is of it: a draft.
-Behind an earlier prompt M-p shows as it was sent, the draft it found is.
-What the composer is yet to take back goes after it."
-  (let ((text (romacs-agent-log--draft-raw)) (recalled (car romacs-agent-log--recalled))
+Behind an earlier prompt M-p shows, as it was sent or cleared away, the
+draft it found is; that prompt, edited since, comes after it.
+What the composer is yet to take back goes after it.  A secret in it is
+still marked: only `romacs-agent-log--draft-saved' may reach a disk."
+  (let ((text (romacs-agent-log--draft-text)) (recalled (car romacs-agent-log--recalled))
         (loose (or romacs-agent-log--draft-loose "")))
     (cond ((and romacs-agent-log-queue--editing
                 (memq romacs-agent-log-queue--editing
                       (romacs-agent-log-source-queue romacs-agent-log--source romacs-agent-log--session)))
            loose)
-          ((and recalled (equal text (car recalled))) (concat romacs-agent-log--draft-kept loose))
+          ((null recalled) (concat text loose))
+          ((or (string-blank-p text) (equal text (car recalled))) (concat romacs-agent-log--draft-kept loose))
+          ((not (string-blank-p (or romacs-agent-log--draft-kept "")))
+           (concat romacs-agent-log--draft-kept "\n\n" text loose))
           (t (concat text loose)))))
+
+(defun romacs-agent-log--draft-saved ()
+  "This chat's draft (`romacs-agent-log--draft-unsent') as it may reach a
+disk, its secrets starred."
+  (warm-restart-redacted (romacs-agent-log--draft-unsent)))
 
 ;;; The files
 
@@ -77,7 +88,7 @@ a full disk refused stays, read from here, and is tried again with the next.")
   "Write DRAFT to FILE; whether that is done with: a session deleted
 meanwhile takes none, and a failure is tried again."
   (condition-case err
-      (progn (romacs--agent-draft-write file (car draft) (cdr draft)) t)
+      (progn (romacs--agent-draft-write file (warm-restart-redacted (car draft)) (cdr draft)) t)
     (error (message "Draft not saved: %s" (error-message-string err))
            nil)))
 
@@ -199,6 +210,12 @@ An agent or a timer that kills one is not held up: the draft stays."
       (push (list id romacs-agent-log--session-id file (romacs-agent-log--draft-unsent))
             romacs-agent-log--drafts-sending))))
 
+(defun romacs-agent-log--draft-same-p (sent kept)
+  "Whether KEPT, a draft that may come from its file, is the text SENT, or
+the stars its file has for that.  KEPT is taken as it is: the stars of
+another secret as long are the same."
+  (and kept (or (equal sent kept) (equal (warm-restart-redacted sent) kept))))
+
 (defun romacs-agent-log--draft-answered-closed (answer)
   "Give up the draft ANSWER accepted after its chat closed: the one kept,
 and the one a chat opened since took back, unless edited meanwhile."
@@ -207,9 +224,9 @@ and the one a chat opened since took back, unless edited meanwhile."
     (when (eq (plist-get answer :status) 'accepted)
       (pcase-let* ((`(,_ ,id ,file ,text) sent) (chat (gethash id romacs-agent-log--chats)))
         (cond ((not (buffer-live-p chat))
-               (when (equal text (car (ignore-errors (romacs-agent-log--draft-of file))))
+               (when (romacs-agent-log--draft-same-p text (car (ignore-errors (romacs-agent-log--draft-of file))))
                  (romacs-agent-log--draft-hold file "")))
-              ((equal text (with-current-buffer chat (romacs-agent-log--draft-unsent)))
+              ((romacs-agent-log--draft-same-p text (with-current-buffer chat (romacs-agent-log--draft-unsent)))
                (with-current-buffer chat (romacs-agent-log--sent))))))))
 
 (add-hook 'romacs-agent-log-draft-answered-closed-functions #'romacs-agent-log--draft-answered-closed)

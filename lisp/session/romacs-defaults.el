@@ -117,6 +117,11 @@ GNU's, which `romacs-defaults-mode' off gives back."
 (defconst romacs-defaults--session-options '(savehist-file save-place-file recentf-save-file)
   "Options of the libraries above whose standard value names a per-user file.")
 
+(defconst romacs-defaults--histories '(search-ring regexp-search-ring command-history)
+  "Histories `savehist-mode' saves too, which it lists only once a
+minibuffer reads with them.  Not `savehist-additional-variables': any
+there stops it from merging what another session saved.")
+
 (defgroup romacs-defaults nil
   "Romacs's interactive defaults."
   :group 'environment)
@@ -341,13 +346,16 @@ off the disk (lisp/session/romacs-ram-files.el); a buffer turning
 `auto-save-mode' on gets the auto-save directory made.  Off, each option
 has its GNU standard value again, unless it was given another value while
 the mode was on.  An interactive session turns this on before the user's
-init, unless started with -Q."
+init, unless started with -Q.  `savehist-mode' saves the search rings and
+`command-history' too (`romacs-defaults--histories')."
   :global t
   :group 'romacs-defaults
   (if romacs-defaults-mode
       (progn (romacs-defaults--apply romacs-defaults-settings)
              (when (eq (lookup-key ctl-x-map "m") 'compose-mail)
                (define-key ctl-x-map "m" #'romacs-mail))
+             (setq savehist-minibuffer-history-variables
+                   (seq-union savehist-minibuffer-history-variables romacs-defaults--histories))
              (add-hook 'prog-mode-hook #'romacs-defaults--line-numbers)
              (add-hook 'find-file-hook #'romacs-ram-files-keep-off-disk)
              (add-hook 'after-change-major-mode-hook #'romacs-ram-files-keep-off-disk)

@@ -1097,9 +1097,14 @@ Filtering of L is delegated to the selected filter in the menu."
 
 ;;; Hooks
 ;;
+(defvar recentf-inhibit-tracking nil
+  "Non-nil while Lisp visits files that the user is not opening.")
+
 (defun recentf-track-opened-file ()
-  "Insert the name of the file just opened or written into the recent list."
+  "Insert the name of the file just opened or written into the recent list.
+Do nothing while `recentf-inhibit-tracking' is non-nil."
   (and buffer-file-name
+       (not recentf-inhibit-tracking)
        (recentf-add-file buffer-file-name))
   ;; Must return nil because it is run from `write-file-functions'.
   nil)

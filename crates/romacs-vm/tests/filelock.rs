@@ -81,6 +81,15 @@ fn disabled_locking_still_checks_supersession() {
     assert!(std::fs::symlink_metadata(&lock).is_err());
 }
 #[test]
+fn locking_a_file_another_buffer_visits_checks_supersession() {
+    let p = dir("supersession-elsewhere").join("target"); let q = quoted(&p); let lock = p.with_file_name(".#target");
+    let mut vm = Vm::new(); prepare(&mut vm, &lock);
+    assert_eq!(eval(&mut vm, &format!("(write-region \"\" nil {q} nil t)")), "nil");
+    eval(&mut vm, "(setq fl-threat nil) (defun userlock--ask-user-about-supersession-threat (f) (setq fl-threat f))");
+    let locked = format!("(let ((create-lockfiles nil)) (set-visited-file-modtime -1) (set-buffer (get-buffer-create \"elsewhere\")) (lock-file {q}) (list buffer-file-name (equal fl-threat {q})))");
+    assert_eq!(eval(&mut vm, &locked), "(nil t)");
+}
+#[test]
 fn nil_lockname_and_unlock_error_callback() {
     let p = dir("unlock-error").join("target"); let q = quoted(&p); let lock = p.with_file_name(".#target");
     let mut vm = Vm::new();

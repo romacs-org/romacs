@@ -3,6 +3,9 @@
 (require 'ert)
 (require 'romacs-server)
 
+(defvar warm-restart-directory)
+(defvar romacs-checkpoint--inhibit-recovery)
+
 (ert-deftest romacs-server-stop-asks-only-after-its-window-opens ()
   (let ((id 7) (params (romacs-agent-rpc-object "save" "ask")) held replies questions)
     (cl-letf (((symbol-function 'romacs--native-window)
@@ -152,3 +155,23 @@
       (dolist (proc clients) (when (process-live-p proc) (delete-process proc))))))
 
 ;;; romacs-server-tests.el ends here
+
+(ert-deftest romacs-server-a-record-of-a-claimed-image-is-no-restart-under-way ()
+  ;; A session killed between claiming the image and removing its record
+  ;; leaves the record: agents' relays read it as a restart still coming.
+  (let* ((warm-restart-directory (file-name-as-directory (make-temp-file "romacs-server-wr-" t)))
+         (image (expand-file-name "s.image" warm-restart-directory))
+         (romacs-checkpoint--inhibit-recovery nil) (timers 0))
+    (unwind-protect
+        (cl-letf (((symbol-function 'run-at-time) (lambda (&rest _) (cl-incf timers))))
+          (write-region "" nil image nil 'silent)
+          (warm-restart--publish-pending image "s")
+          (romacs-server--adopt-restart "s")
+          (should (equal (list timers romacs-checkpoint--inhibit-recovery) '(1 t)))
+          (should (file-exists-p (warm-restart-pending-file "s")))
+          (setq romacs-checkpoint--inhibit-recovery nil)
+          (delete-file image)
+          (romacs-server--adopt-restart "s")
+          (should (equal (list timers romacs-checkpoint--inhibit-recovery) '(1 nil)))
+          (should-not (file-exists-p (warm-restart-pending-file "s"))))
+      (delete-directory warm-restart-directory t))))

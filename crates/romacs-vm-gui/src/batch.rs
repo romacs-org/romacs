@@ -161,7 +161,7 @@ fn compiled_store(worlds: Option<&Path>, interactive: bool) -> Option<(PathBuf, 
 /// it is asked for (by default in an INTERACTIVE session) and worlds can
 /// be made ([`worlds_unavailable`]), from the store [`compiled_store`] finds (WORLDS is a
 /// `--world-store` given). A compile process restores the compile world,
-/// the batch world of the compile environment in the store's `worlds/`,
+/// the batch world of the compile environment in the store's `worlds-2/`,
 /// and that world's identity keys every artifact. An interactive session
 /// never waits for a compile: a load with no artifact reads source and the
 /// session compiles the file in the background (lisp/session/romacs-precompile.el).
@@ -228,7 +228,7 @@ fn configure_store(store: PathBuf, writable: bool, defer_misses: bool, compiling
     let runtime = installation_lisp(&dir, &romacs_vm::host::runtime_root());
     let environment = compile_environment(&store);
     let recipe = recipe(&dir);
-    let worlds = store.join("worlds");
+    let worlds = store.join(super::world::STORE_DIR);
     let made = |name| { use std::os::unix::fs::DirBuilderExt; std::fs::DirBuilder::new().recursive(true).mode(0o700).create(store.join(name)).is_ok() };
     let compiler = if writable && made("home") && made("tmp") {
         vec![exe.into(), "--world-store".into(), worlds.clone().into(), "--compile-lisp".into()]
@@ -439,8 +439,8 @@ fn boot(store: Option<PathBuf>, wait: bool) -> Result<Vm, String> {
         }
         Launch::Build => {
             // Room for this world among its family's (its lock file there
-            // makes it the current one), before the build begins; no other
-            // family's world goes.
+            // makes it the current one), before the build begins; of other
+            // families, only the unused worlds of a missing executable go.
             match world.prune_family() {
                 Ok(deleted) if deleted.is_empty() => {}
                 Ok(deleted) => romacs_vm::host::event_line("romacs-world", &serde_json::json!({"event": "pruned", "worlds": deleted})),
@@ -620,8 +620,8 @@ mod tests {
         let world = World { store: store.clone(), key, recipe: vec![] };
         // Each manifest read a file that is not there: it holds as long as
         // that stays so, and the two name different Lisp.
-        let manifest = |name: &str| serde_json::json!({"records": [{"kind": "file-read",
-            "path": store.join(name).to_str().unwrap(), "result": {"errno": libc::ENOENT}}]});
+        let manifest = |name: &str| serde_json::json!({"format": romacs_vm::world::store::FORMAT, "absent": {},
+            "records": [{"kind": "file-read", "path": store.join(name).to_str().unwrap(), "result": {"errno": libc::ENOENT}}]});
         let (v1, v2) = (manifest("v1.el"), manifest("v2.el"));
         let published = store.join(format!("{}.json", crate::world::hex(&key)));
         std::fs::write(&published, v2.to_string()).unwrap();

@@ -233,6 +233,8 @@ fn restore_state_needs_pcase_dolist_in_the_bare_prelude() {
 // The obsolete autoloads' removal takes two, ignore and always as subrs
 // with their five declaration puts add three: 525/525 (581).
 // The compiled-closure-p and string-match-case-matters-p definitions add two: 527/527 (583).
+// print-secrets, romacs-secret-string-p and the mark's nonsticky default add
+// three: 530/530 (586).
 // Sequential macroexp and pcase then complete; files needs custom's defgroup.
 fn subr_cold_frontier_is_pinned() {
     let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
@@ -257,9 +259,9 @@ fn subr_cold_frontier_is_pinned() {
         Err(error) => error.as_str(),
     };
     eprintln!("subr frontier measured: completed={completed}, total={}, failure={failure}", report["completed_forms"]);
-    assert_eq!(completed, 527, "subr frontier moved; re-measure, do not edit blindly: {failure}");
+    assert_eq!(completed, 530, "subr frontier moved; re-measure, do not edit blindly: {failure}");
     assert!(outcome.is_ok(), "{failure}");
-    assert_eq!(report["completed_forms"], 583, "{failure}");
+    assert_eq!(report["completed_forms"], 586, "{failure}");
     assert_eq!(vm.eval_source("(fboundp 'add-hook)").unwrap().display().unwrap(), "t", "SUBR_ADD_HOOK_MISSING");
     for (name, expected) in [("macroexp.el", 50), ("pcase.el", 53), ("files.el", 49)] {
         let path = library(&root, name);

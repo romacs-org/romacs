@@ -34,10 +34,10 @@
 //! after any later one. `reset` forgets both.
 //!
 //! A restored process holds `KEY.use` shared for its life and stamps it
-//! with the time: what `prune` keeps beside the current world. One lock
-//! orders them all: `store.lock`, never deleted, held shared by whoever
-//! opens and locks a world's lock or use file or maps an image, and
-//! exclusive by `prune` and `reset` while they unlink.
+//! with the time: what `prune` keeps beside the current world. The two
+//! locks of a world are all a start takes, and it waits for neither
+//! (`locks`). `store.lock`, never deleted, is held alone by `prune` and
+//! `reset` while they unlink, so one runs at a time.
 use super::{arena, image};
 use crate::digest::{hex, sha256};
 use crate::{Vm, host};
@@ -46,7 +46,9 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 mod directory;
+mod facts;
 mod keyed;
+mod locks;
 mod names;
 mod prune;
 mod publish;
@@ -57,10 +59,11 @@ pub(super) use directory::store_subdir;
 pub use directory::{pinned_dirs, pinned_env};
 use keyed::{file_digest, identity_name};
 pub use keyed::{libraries_identity, lisp_digest};
+use locks::Opened;
 pub use prune::reset;
 
-/// The format written to the manifest.
-pub const FORMAT: &str = "romacs-world 3";
+/// The manifest's format: a manifest of another is no world.
+pub const FORMAT: &str = "romacs-world 4";
 /// Set in a builder: the store it publishes to.
 const BUILD_ENV: &str = "ROMACS_WORLD_BUILD";
 /// Set in a builder: the descriptor of the world's lock, which its
@@ -69,6 +72,8 @@ const LOCK_ENV: &str = "ROMACS_WORLD_LOCK_FD";
 /// How long a launch waits for a builder before it boots from source and
 /// counts the build as failed.
 const BUILD_TIMEOUT: std::time::Duration = std::time::Duration::from_mins(10);
+/// Why a launch waits for no builder: a prune holds the world's locks.
+const DELETING: &str = "another process deletes this world";
 /// A file's identity, as a publication changes it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct FileIdentity { device: u64, inode: u64, modified: (i64, i64) }
@@ -193,8 +198,7 @@ impl World {
         let store = store_path(store).map_err(fail)?;
         checked_store(&store, host::getenv("HOME").map(PathBuf::from).as_deref()).map_err(fail)?;
         let world = Self::in_store(store, recipe, false).map_err(fail)?;
-        let manifest = world.replay_manifest(false, None, |record| replay_all || Self::identity_read(record))
-            .map_err(|reason| world.explained(reason))?;
+        let manifest = world.checked_manifest(false, None, replay_all).map_err(|reason| world.explained(reason))?;
         let image = world.checked_image(&manifest, false)?;
         Ok((world, image))
     }
@@ -243,7 +247,7 @@ impl World {
     /// whatever the environment.
     #[must_use]
     pub fn lisp_files_digest(&self, roots: &[PathBuf], environment: &[(OsString, OsString)]) -> Option<String> {
-        lisp_digest(&self.checked_manifest(true, Some(environment)).ok()?, roots)
+        lisp_digest(&self.checked_manifest(true, Some(environment), true).ok()?, roots)
     }
 
     /// Whether a launch would restore this world now: its manifest holds
@@ -253,58 +257,40 @@ impl World {
         self.usable().is_ok()
     }
 
-    /// The manifest as its build published it.
-    fn published(&self) -> Result<Json, Json> {
-        let text = host::read_store_file(self.file(".json")).map_err(|e| json!({"missing": e.to_string()}))?;
-        serde_json::from_str(&text).map_err(|e| json!({"manifest": e.to_string()}))
-    }
-
-    /// The manifest, when its records still hold: every keyed fact the build
-    /// read, asked again, gives the same answer. A file read is asked by its
-    /// stat first (`held_read`), a path probe directly (`held_probe`), and
-    /// a record the build made twice once.
-    fn valid_manifest(&self) -> Result<Json, Json> {
-        self.checked_manifest(true, None)
-    }
-
-    /// `valid_manifest`, the digest cache filled with each file read asked
+    /// The manifest, when it is of this `FORMAT` and its records still hold:
+    /// ALL, every keyed fact the build read, asked again, gives the same
+    /// answer, or those of the user's identity do (`identity_read`). A file
+    /// read is asked by its stat first (`held_read`), a path probe directly
+    /// (`held_probe`), and the files not found by a listing of their directory
+    /// (`still_absent`). The digest cache is filled with each file read asked
     /// again when REMEMBER, as a store this process may write is (not an
-    /// installation's), and each environment record asked of ENVIRONMENT
-    /// when given (`env_record`), else of this process.
-    fn checked_manifest(&self, remember: bool, environment: Option<&[(OsString, OsString)]>) -> Result<Json, Json> {
-        self.replay_manifest(remember, environment, |_| true)
-    }
-
-    fn replay_manifest(&self, remember: bool, environment: Option<&[(OsString, OsString)]>, select: impl Fn(&Json) -> bool) -> Result<Json, Json> {
-        let manifest = self.published()?;
-        // A build asks many facts more than once: each record, its site
-        // aside, is asked again once.
-        let mut asked = std::collections::HashSet::new();
-        for record in manifest["records"].as_array().map(Vec::as_slice).unwrap_or_default() {
-            if !select(record) { continue; }
-            let mut expected = record.clone();
-            if let Some(fields) = expected.as_object_mut() { fields.remove("site"); }
-            if !asked.insert(expected.to_string())
-                || host::unrecorded(|| Self::held_probe(record) || self.held_read(record, remember)) {
-                continue;
-            }
+    /// installation's), and each environment record asked of ENVIRONMENT when
+    /// given (`env_record`), else of this process.
+    fn checked_manifest(&self, remember: bool, environment: Option<&[(OsString, OsString)]>, all: bool) -> Result<Json, Json> {
+        let text = host::read_store_file(self.file(".json")).map_err(|e| json!({"missing": e.to_string()}))?;
+        let manifest: Json = serde_json::from_str(&text).map_err(|e| json!({"manifest": e.to_string()}))?;
+        if manifest["format"] != FORMAT { return Err(json!({"format": manifest["format"]})); }
+        let records = manifest["records"].as_array().map(Vec::as_slice).unwrap_or_default();
+        for record in records.iter().filter(|record| all || Self::identity_read(record)) {
+            if host::unrecorded(|| Self::held_probe(record) || self.held_read(record, remember)) { continue; }
             let now = match environment {
-                Some(environment) if record["kind"] == "env" => Some(Self::env_record(&expected, environment)),
+                Some(environment) if record["kind"] == "env" => Some(Self::env_record(record, environment)),
                 // A fact asked again validates the store, derived: `cache` (`KEPT`).
                 _ => host::replay(record),
             };
             match now {
-                Some(now) if host::same_fact(&expected, &now) => {}
-                now => return Err(json!({"stale": expected, "now": now})),
+                Some(now) if host::same_fact(record, &now) => {}
+                now => return Err(json!({"stale": record, "now": now})),
             }
         }
+        if all { host::unrecorded(|| facts::still_absent(&manifest["absent"]))?; }
         captured(&manifest)?;
         Ok(manifest)
     }
 
-    /// The environment record EXPECTED, its site aside, as a process whose
-    /// whole environment is ENVIRONMENT makes it: every form of lookup
-    /// records the process's value of the name (`host::lisp_env`).
+    /// The environment record EXPECTED, as a process whose whole
+    /// environment is ENVIRONMENT makes it: every form of lookup records
+    /// the process's value of the name (`host::lisp_env`).
     fn env_record(expected: &Json, environment: &[(OsString, OsString)]) -> Json {
         let value = environment.iter().find(|(name, _)| host::encoded(name.as_encoded_bytes()) == expected["name"])
             .map(|(_, value)| host::encoded(value.as_encoded_bytes()));
@@ -314,9 +300,8 @@ impl World {
     }
 
     /// Whether RECORD is a path probe (existence, file or directory) whose
-    /// answer is the same now, asked directly: a build's load-path search
-    /// asks thousands, mostly of absent files, and the replay a record of
-    /// another kind needs costs more than the probe.
+    /// answer is the same now, asked directly: a build asks hundreds, and the
+    /// replay a record of another kind needs costs more than the probe.
     fn held_probe(record: &Json) -> bool {
         let probe = match record["probe"].as_str() {
             Some("Exists") => host::Probe::Exists,
@@ -398,26 +383,31 @@ impl World {
         if !arena::active() {
             return Launch::Chain { reason: json!("no arena") };
         }
-        let usable = match self.usable() {
-            Ok(usable) => usable,
-            Err(reason) => match self.build_for(reason, builder_args, wait, on_wait) {
-                Ok(usable) => usable,
-                Err(reason) => return Launch::Chain { reason },
-            },
-        };
-        let (image, manifest) = usable;
-        // Mapped and marked in use under the store's lock: `prune` then
-        // finds this world held, or does not find it at all.
-        let _store = self.store_lock(host::Flock::Shared);
-        match arena::adopt(&image) {
-            arena::Restore::Mapped => match image::restore::<T>(&self.key) {
-                Ok((vm, carry)) => {
-                    self.mark_use();
-                    Launch::Restored { vm: Box::new(vm), carry, manifest }
-                }
-                Err(reason) => Launch::Chain { reason: json!({"image": reason}) },
-            },
-            failed => Launch::Chain { reason: arena_reason(failed) },
+        match self.open_or_build(builder_args, wait, on_wait).and_then(|opened| self.restore(opened)) {
+            Ok((vm, carry, manifest)) => Launch::Restored { vm, carry, manifest },
+            Err(reason) => Launch::Chain { reason },
+        }
+    }
+
+    /// The world held: as it is, or once a build made it usable. One that
+    /// is being deleted is not waited for.
+    fn open_or_build(&self, builder_args: impl FnOnce() -> Vec<OsString>, wait: bool, on_wait: impl FnOnce(&Json)) -> Result<Opened, Json> {
+        match self.usable().and_then(|usable| self.hold(usable)) {
+            Err(reason) if reason.get("deleting").is_none() => self.build_for(reason, builder_args, wait, on_wait).and_then(|usable| self.hold(usable)),
+            opened => opened,
+        }
+    }
+
+    /// The VM of the world OPENED, mapped, what the builder carried and the
+    /// manifest. The process holds the world in use from then on.
+    fn restore<T: super::safe::SnapshotSafe + 'static>(&self, opened: Opened) -> Result<(Box<Vm>, T, Json), Json> {
+        match arena::adopt(&opened.image) {
+            arena::Restore::Mapped => {
+                let (vm, carry) = image::restore::<T>(&self.key).map_err(|reason| json!({"image": reason}))?;
+                std::mem::forget(opened.held);
+                Ok((Box::new(vm), carry, opened.manifest))
+            }
+            failed => Err(arena_reason(failed)),
         }
     }
 
@@ -518,24 +508,14 @@ impl World {
         if !arena::active() {
             return Err(json!("no arena"));
         }
-        let (image, _manifest) = self.usable()?;
-        let _store = self.store_lock(host::Flock::Shared);
-        match arena::adopt(&image) {
-            arena::Restore::Mapped => match image::restore::<T>(&self.key) {
-                Ok((vm, carry)) => {
-                    self.mark_use();
-                    Ok((Box::new(vm), carry))
-                }
-                Err(reason) => Err(json!({"image": reason})),
-            },
-            failed => Err(json!({"image": format!("{failed:?}")})),
-        }
+        let opened = self.hold(self.usable()?)?;
+        self.restore(opened).map(|(vm, carry, _)| (vm, carry))
     }
 
     /// The world's image, opened, and its manifest, when both hold: every
     /// record and the image's content.
     fn usable(&self) -> Result<(std::fs::File, Json), Json> {
-        let manifest = self.valid_manifest()?;
+        let manifest = self.checked_manifest(true, None, true)?;
         Ok((self.checked_image(&manifest, true)?, manifest))
     }
 
@@ -559,12 +539,14 @@ impl World {
             }
             match self.try_lock() {
                 Ok(Some(lock)) => break lock,
+                // Its lock is a prune's, not a builder's.
+                Ok(None) if self.being_deleted() => return Err(json!({"world": reason, "builder": DELETING})),
                 Ok(None) if wait => {
                     // Another launch's builder runs: wait for it, then look
                     // at what it left.
                     announce();
-                    if !self.wait_unlocked(BUILD_TIMEOUT) {
-                        return Err(json!({"world": reason, "builder": "another builder still runs"}));
+                    if let Err(why) = self.wait_unlocked() {
+                        return Err(json!({"world": reason, "builder": why}));
                     }
                     match self.usable() {
                         Ok(usable) => return Ok(usable),
@@ -584,7 +566,7 @@ impl World {
         if wait {
             announce();
         }
-        let child = match self.start_builder(builder_args(), lock) {
+        let child = match self.start_builder(builder_args(), lock, wait) {
             Ok(child) => child,
             Err(e) => return Err(json!({"world": reason, "builder": e.to_string()})),
         };
@@ -623,7 +605,7 @@ impl World {
     /// backoff: each retry would find the builder's world and end again.
     fn note_builder_end(&self, ended: Result<String, String>, attempts: Option<u64>, published: Option<FileIdentity>) {
         let recorded = self.failures().map(|f| f.0) != attempts || self.publication() != published
-            || self.usable().is_ok() || self.valid_manifest().is_err_and(|r| r.get("uncaptured").is_some());
+            || self.usable().is_ok() || self.checked_manifest(true, None, true).is_err_and(|r| r.get("uncaptured").is_some());
         if !recorded {
             let _ = match ended {
                 Ok(_) => self.record_failure("another-key", "the builder built its own key's world, not this one's: \
@@ -633,40 +615,8 @@ impl World {
         }
     }
 
-    /// The world's lock, if no builder holds it.
-    fn try_lock(&self) -> std::io::Result<Option<std::fs::File>> {
-        let _store = self.store_lock(host::Flock::Shared)?;
-        // HOST(thread): the world store's launcher side, which runs before any segment (romacs-vm-gui's main.rs, batch.rs)
-        let file = host::open_store_file(self.file(".lock"), host::StoreOpen::Write { create: true, truncate: false })?;
-        pause_for_test();
-        // HOST(thread): the world store's launcher side, which runs before any segment (romacs-vm-gui's main.rs, batch.rs)
-        Ok(host::lock(&file, host::Flock::TryExclusive)?.then_some(file))
-    }
-
-    /// The store-wide lock, `STORE/store.lock`, taken as KIND and held
-    /// while the file lives. Never deleted, so every process locks the same
-    /// one. Every process holds it shared while it opens and locks a
-    /// world's own lock or use file, or maps an image; `prune` and `reset`
-    /// hold it exclusive while they unlink: no process is then between
-    /// opening such a file and locking it.
-    fn store_lock(&self, how: host::Flock) -> std::io::Result<std::fs::File> {
-        lock_store(&self.store, how)
-    }
-
-    /// Wait up to TIMEOUT for the builder holding the lock to end: whether
-    /// it did.
-    fn wait_unlocked(&self, timeout: std::time::Duration) -> bool {
-        let deadline = host::monotonic() + timeout;
-        loop {
-            match self.try_lock() {
-                Ok(Some(_)) => return true,
-                Ok(None) if host::monotonic() < deadline => std::thread::sleep(std::time::Duration::from_millis(50)),
-                _ => return false,
-            }
-        }
-    }
-
-    /// Start a builder with ARGS, handing it LOCK as its standard input: in
+    /// Start a builder with ARGS, handing it LOCK as its standard input. With
+    /// WAIT it ends with this process's group, else it has its own. It runs in
     /// the pinned environment under the store, its output in `KEY.log`.
     ///
     /// The builder is spawned, never forked: a launch forks while its GPU
@@ -675,7 +625,7 @@ impl World {
     /// destructors ran (NVIDIA's then lock a mutex that is gone, at NULL).
     /// With no `pre_exec` the standard library uses `posix_spawn`, which runs
     /// no handlers (`host::spawn_isolate` does the same).
-    fn start_builder(&self, args: Vec<OsString>, lock: std::fs::File) -> std::io::Result<std::process::Child> {
+    fn start_builder(&self, args: Vec<OsString>, lock: std::fs::File, wait: bool) -> std::io::Result<std::process::Child> {
         use std::os::unix::process::CommandExt;
         let pinned = pinned_dirs(&self.store)?;
         // HOST(thread): the world store's launcher side, which runs before any segment (romacs-vm-gui's main.rs, batch.rs)
@@ -690,7 +640,8 @@ impl World {
         command.args(args).env_clear().envs(env).current_dir(pinned.join("cwd"))
             // HOST(acquisition): duplicates the log descriptor for the child's output
             // HOST(thread): the world store's launcher side, which runs before any segment (romacs-vm-gui's main.rs, batch.rs)
-            .stdin(lock).stdout(log.try_clone()?).stderr(log).process_group(0);
+            .stdin(lock).stdout(log.try_clone()?).stderr(log);
+        if !wait { command.process_group(0); }
         // HOST(acquisition): starts the world builder's child
         // HOST(thread): the world store's launcher side, which runs before any segment (romacs-vm-gui's main.rs, batch.rs)
         command.spawn()
@@ -723,39 +674,6 @@ impl World {
         let attempts = self.failures().map_or(0, |f| f.0) + 1;
         let record = json!({"kind": kind, "error": error, "attempts": attempts, "at": now_seconds()});
         self.publish(".failed", &serde_json::to_vec(&record).map_err(std::io::Error::other)?)
-    }
-
-    /// Hold `KEY.use` shared for this process's life, stamped with the time:
-    /// the world is in use, and was just now (`prune`).
-    fn mark_use(&self) {
-        let Ok(_store) = self.store_lock(host::Flock::Shared) else { return };
-        // HOST(thread): the world store's launcher side, which runs before any segment (romacs-vm-gui's main.rs, batch.rs)
-        if let Ok(file) = host::open_store_file(self.file(".use"), host::StoreOpen::Write { create: true, truncate: false }) {
-            // HOST(escape): the usage marker's time, which pruning reads: metadata others see
-            // HOST(thread): the world store's launcher side, which runs before any segment (romacs-vm-gui's main.rs, batch.rs)
-            let _ = file.set_modified(host::clock());
-            // HOST(thread): the world store's launcher side, which runs before any segment (romacs-vm-gui's main.rs, batch.rs)
-            if host::lock(&file, host::Flock::TryShared).unwrap_or(false) {
-                std::mem::forget(file);
-            }
-        }
-    }
-}
-
-/// Shipped binaries never wait for the test driver.
-#[cfg(not(feature = "test-hooks"))]
-fn pause_for_test() {}
-
-/// Between opening and locking the world, signal the test driver in
-/// `DIR/paused` and wait for `DIR/resume` when `ROMACS_WORLD_TEST_PAUSE_LOCK=DIR`.
-#[cfg(feature = "test-hooks")]
-fn pause_for_test() {
-    let Some(dir) = host::getenv("ROMACS_WORLD_TEST_PAUSE_LOCK").map(PathBuf::from) else { return };
-    // HOST(thread): the world store's launcher side, which runs before any segment (romacs-vm-gui's main.rs, batch.rs)
-    let _ = host::write_store_file(dir.join("paused"), b"");
-    let deadline = host::monotonic() + std::time::Duration::from_mins(1);
-    while !host::probe(host::Probe::Exists, dir.join("resume")) && host::monotonic() < deadline {
-        std::thread::sleep(std::time::Duration::from_millis(10));
     }
 }
 

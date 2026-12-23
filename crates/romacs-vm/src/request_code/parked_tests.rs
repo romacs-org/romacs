@@ -1,6 +1,10 @@
 //! Request code whose lifetime overlaps another turn.
 use super::*;
-use romacs_core::{Step, TurnId, Woke};
+use romacs_core::{Step, TurnId, Wait, Woke};
+
+/// A wait that parks its turn until the test quits it. A short sleep can be
+/// over before it parks.
+const WAIT: &str = "(condition-case nil (accept-process-output nil 1000) (quit nil))";
 
 /// A suspended call cannot hold any of the peer definitions compiled
 /// after it went to sleep. Only the last one remains reachable.
@@ -11,7 +15,7 @@ fn a_waiter_does_not_keep_later_peer_definitions_alive() {
     let wait = vm
         .run_turn(
             id,
-            "(setq saved-result (funcall (lambda () (sleep-for 0.001) (+ 39 3))))",
+            &format!("(setq saved-result (funcall (lambda () {WAIT} (+ 39 3))))"),
         )
         .unwrap();
     assert!(matches!(wait, Step::Waiting(_)), "{wait:?}");
@@ -32,7 +36,7 @@ fn a_waiter_does_not_keep_later_peer_definitions_alive() {
         2000
     );
     assert_eq!(
-        vm.resume_turn(id, Woke::Polled(vec![])).unwrap(),
+        vm.resume_turn(id, Woke::Quit).unwrap(),
         Step::Done
     );
     assert_eq!(
@@ -60,13 +64,13 @@ fn two_waiters_keep_their_own_code_and_see_new_callees() {
     let start = vm
         .run_turn(
             a,
-            "(setq a (+ (outer) (progn (sleep-for 0.001) (outer)) 1))",
+            &format!("(setq a (+ (outer) (progn {WAIT} (outer)) 1))"),
         )
         .unwrap();
     assert!(matches!(start, Step::Waiting(_)), "{start:?}");
     vm.eval_source_raw("(defun inner () 13)").unwrap();
     let start = vm
-        .run_turn(b, "(setq b (+ (outer) (progn (sleep-for 0.001) (outer))))")
+        .run_turn(b, &format!("(setq b (+ (outer) (progn {WAIT} (outer))))"))
         .unwrap();
     assert!(matches!(start, Step::Waiting(_)), "{start:?}");
     for (turn, result) in [(b, 100), (a, 500)] {
@@ -74,14 +78,37 @@ fn two_waiters_keep_their_own_code_and_see_new_callees() {
             .unwrap();
         vm.clear_source_cache();
         vm.collect(&mut []);
-        std::thread::sleep(std::time::Duration::from_millis(2));
         assert_eq!(
-            vm.resume_turn(turn, Woke::Polled(vec![])).unwrap(),
+            vm.resume_turn(turn, Woke::Quit).unwrap(),
             Step::Done
         );
     }
     assert_eq!(vm.eval_source_raw("a").unwrap().as_integer().unwrap(), 501);
     assert_eq!(vm.eval_source_raw("b").unwrap().as_integer().unwrap(), 113);
+}
+
+/// The ordinary end of a wait is its deadline: the turn goes on in its own
+/// code and calls what its callee has become.
+#[test]
+fn a_wait_that_ran_out_keeps_its_own_code_and_sees_a_new_callee() {
+    let mut vm = collected_vm();
+    vm.eval_source_raw("(defun inner () 0) (defun outer () (inner))").unwrap();
+    // A loaded host can let a wait run out before it parks: then a longer one.
+    let (id, mut step) = (0_u32..).find_map(|n| {
+        let wait = format!("(setq a (+ (outer) (progn (accept-process-output nil {}) (outer)) 1))", 0.05 * f64::from(1_u32 << n));
+        let id = TurnId(u64::from(n) + 1);
+        Some((id, vm.run_turn(id, &wait).unwrap())).filter(|(_, step)| *step != Step::Done)
+    }).unwrap();
+    vm.eval_source_raw("(defun inner () 500) (outer)").unwrap();
+    vm.clear_source_cache();
+    vm.collect(&mut []);
+    while let Step::Waiting(Wait::Poll { fds, deadline }) = &step {
+        let left = deadline.expect("the wait's end").saturating_duration_since(std::time::Instant::now());
+        let events = crate::subprocess::poll(fds, Some(left)).unwrap();
+        step = vm.resume_turn(id, Woke::Polled(events)).unwrap();
+    }
+    assert_eq!(step, Step::Done);
+    assert_eq!(vm.eval_source_raw("a").unwrap().as_integer().unwrap(), 501);
 }
 
 /// Peers' definitions in the program they share.
@@ -106,14 +133,13 @@ fn collected_vm() -> Vm {
 fn a_rewaking_turn_does_not_keep_peer_definitions_alive() {
     let mut vm = collected_vm();
     let id = TurnId(1);
-    let mut step = vm.run_turn(id, "(dotimes (i 4) (sleep-for 0.001))").unwrap();
+    let mut step = vm.run_turn(id, &format!("(dotimes (i 4) {WAIT})")).unwrap();
     assert!(matches!(step, Step::Waiting(_)), "{step:?}");
     let start = vm.request_code.live_requests();
     let mut live = Vec::new();
     while matches!(step, Step::Waiting(_)) {
         define_peers(&mut vm, 500 * live.len());
-        std::thread::sleep(std::time::Duration::from_millis(2));
-        step = vm.resume_turn(id, Woke::Polled(vec![])).unwrap();
+        step = vm.resume_turn(id, Woke::Quit).unwrap();
         // Waiting again, or done: either way after the peers.
         vm.clear_source_cache();
         vm.collect(&mut []);
@@ -133,14 +159,13 @@ fn a_waiting_eval_keeps_its_request_until_it_returns() {
     let start = vm.request_code.live_requests();
     let id = TurnId(1);
     let wait = vm
-        .run_turn(id, "(setq eval-result (eval '(progn (sleep-for 0.001) (+ 40 2)) t))")
+        .run_turn(id, &format!("(setq eval-result (eval '(progn {WAIT} (+ 40 2)) t))"))
         .unwrap();
     assert!(matches!(wait, Step::Waiting(_)), "{wait:?}");
     define_peers(&mut vm, 0);
     vm.clear_source_cache();
     vm.collect(&mut []);
-    std::thread::sleep(std::time::Duration::from_millis(2));
-    assert_eq!(vm.resume_turn(id, Woke::Polled(vec![])).unwrap(), Step::Done);
+    assert_eq!(vm.resume_turn(id, Woke::Quit).unwrap(), Step::Done);
     assert_eq!(vm.eval_source_raw("eval-result").unwrap().as_integer().unwrap(), 42);
     vm.clear_source_cache();
     vm.collect(&mut []);
@@ -160,8 +185,10 @@ fn a_new_callee_at_every_wake_does_not_accumulate_old_bodies() {
     let mut vm = collected_vm();
     vm.eval_source_raw("(defun changing (i) i)").unwrap();
     let id = TurnId(1);
-    let mut step = vm.run_turn(id, "(progn (setq total 0)
-        (dotimes (i 48) (sleep-for 0.001) (setq total (+ total (changing i)))))").unwrap();
+    let mut step = vm.run_turn(id, &format!("(progn (setq total 0)
+        (dotimes (i 48)
+          {WAIT}
+          (setq total (+ total (changing i)))))")).unwrap();
     let start = vm.request_code.live_requests();
     let mut retained = Vec::new();
     for generation in 1..=48 {
@@ -171,8 +198,7 @@ fn a_new_callee_at_every_wake_does_not_accumulate_old_bodies() {
         assert!(vm.collect_minor(&[]));
         vm.collect(&mut []);
         if generation % 8 == 0 { retained.push(vm.request_code.live_requests().saturating_sub(start)); }
-        std::thread::sleep(std::time::Duration::from_millis(2));
-        step = vm.resume_turn(id, Woke::Polled(vec![])).unwrap();
+        step = vm.resume_turn(id, Woke::Quit).unwrap();
     }
     assert_eq!(step, Step::Done);
     assert_eq!(vm.eval_source_raw("total").unwrap().as_integer().unwrap(), 48 * 48);
@@ -186,7 +212,7 @@ fn a_parked_turn_does_not_repeat_a_collection_at_every_peer_request() {
     let mut vm = Vm::new();
     vm.set_gc_stress(0);
     let id = TurnId(1);
-    let wait = vm.run_turn(id, "(sleep-for 0.001)").unwrap();
+    let wait = vm.run_turn(id, WAIT).unwrap();
     assert!(matches!(wait, Step::Waiting(_)), "{wait:?}");
     let expr = Form::from_json(serde_json::from_str(r#"["+",20,22]"#).unwrap()).unwrap();
     for _ in 0..vm.request_code.budget().1 {
@@ -201,8 +227,7 @@ fn a_parked_turn_does_not_repeat_a_collection_at_every_peer_request() {
     assert!(vm.request_code.live_requests() < 10, "unused peer requests survived");
     assert_eq!(vm.request_code.since_collection, 0);
     assert!(!vm.collection_share_over(1.0, false), "idle would collect for the same code");
-    std::thread::sleep(std::time::Duration::from_millis(2));
-    assert_eq!(vm.resume_turn(id, Woke::Polled(vec![])).unwrap(), Step::Done);
+    assert_eq!(vm.resume_turn(id, Woke::Quit).unwrap(), Step::Done);
     assert_eq!(vm.heap_stats().collections, before + 1);
     assert_eq!(vm.request_code.since_collection, 0);
 }

@@ -36,7 +36,8 @@ Agent sessions, chat, the board and the MCP bridge.
   and text rows with `romacs-agent-rows-define`. Keep bridges out of session code.
 - Run hooks through `romacs-agent--run-hook` so draft admission can defer observers.
 - `romacs-agent-composer.el` owns floating drafts. Use `romacs-agent-log--draft-raw`
-  and `romacs-agent-log--edit-draft` in `romacs-agent-log-draft.el` for either view.
+  and `romacs-agent-log--edit-draft` in `romacs-agent-log-draft.el` for either view,
+  and `romacs-agent-log--draft-saved` for what reaches a disk.
 - A chat opens for what it shows, not its ring (`romacs-agent-ring-page`) or the session list.
 - Preserve reasoning bodies. `romacs-agent-log-faces.el` fits short bold headings
   on one line. `romacs-agent-log-blocks.el` folds text with `buffer-invisibility-spec`.
@@ -56,5 +57,4 @@ Agent sessions, chat, the board and the MCP bridge.
 ## Traps
 - Desktop restore needs `romacs-agent-chat-mode` as an alias of `romacs-agent-log-mode`.
   Use `romacs-agent-chat-permission-mode` to change permission mode.
-- `romacs-agent--restart` commits `pending-selection`. For all other restarts
-  use `romacs-agent--relaunch`.
+- `romacs-agent--restart` commits `pending-selection`. Restart otherwise with `romacs-agent--relaunch`.

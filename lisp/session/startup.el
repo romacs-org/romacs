@@ -1832,8 +1832,8 @@ If this is nil, no message will be displayed."
 
 
 (defun startup-echo-area-message ()
-  "The startup echo-area message: a daemon's start, else none."
-  (and (daemonp) "Starting Emacs daemon."))
+  "The startup echo-area message: none, a session's own text shows there."
+  nil)
 
 (defun display-startup-echo-area-message ()
   (let ((resize-mini-windows t))

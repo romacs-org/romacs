@@ -225,7 +225,7 @@ fn world_build(dir: &Path) {
     let output = Command::new(env!("CARGO_BIN_EXE_romacs-vm-gui")).args(["--loadup", "--world-build"]).current_dir(dir)
         .env("HOME", dir).env("XDG_CONFIG_HOME", dir.join("config")).env("XDG_CACHE_HOME", dir.join("builder-cache"))
         .env("XDG_DATA_HOME", dir.join("data")).env("XDG_STATE_HOME", dir.join("state"))
-        .env("ROMACS_WORLD_STORE", dir.join("cache/romacs/worlds"))
+        .env("ROMACS_WORLD_STORE", dir.join("cache/romacs/worlds-2"))
         .env_remove("WAYLAND_DISPLAY").env_remove("DISPLAY").env_remove("ROMACS_WORLD").output().unwrap();
     assert!(output.status.success(), "--world-build: {}", String::from_utf8_lossy(&output.stderr));
     assert_eq!(stored(dir, "rwi").len(), 2, "--world-build built the GUI's and the batch world");
@@ -233,7 +233,7 @@ fn world_build(dir: &Path) {
 
 /// The files of DIR's default store with SUFFIX, sorted.
 fn stored(dir: &Path, suffix: &str) -> Vec<std::path::PathBuf> {
-    let mut files: Vec<_> = std::fs::read_dir(dir.join("cache/romacs/worlds")).map(|entries| entries.flatten().map(|e| e.path())
+    let mut files: Vec<_> = std::fs::read_dir(dir.join("cache/romacs/worlds-2")).map(|entries| entries.flatten().map(|e| e.path())
         .filter(|path| path.extension().is_some_and(|e| e == suffix)).collect()).unwrap_or_default();
     files.sort();
     files
@@ -276,7 +276,7 @@ fn batch_without_worlds_boots_from_source_as_pinned_gnu_does() {
         std::fs::create_dir_all(&dir).unwrap();
         let expected = run(&gnu, &dir, &args, world);
         let actual = run(romacs, &dir, &args, world);
-        let store = dir.join("cache/romacs/worlds").exists();
+        let store = dir.join("cache/romacs/worlds-2").exists();
         let _ = std::fs::remove_dir_all(&dir);
         assert_eq!((actual.0, actual.1), (expected.0, expected.1), "worlds {world}: Romacs stderr {}", actual.2);
         assert!(!store, "a session (worlds {world}) made a store");
@@ -295,7 +295,7 @@ fn batch_prepares_one_world_for_every_locale_in_an_existing_store() {
     let dir = std::env::temp_dir().join(format!("romacs-batch-locales-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join("cache/romacs")).unwrap();
-    std::os::unix::fs::DirBuilderExt::mode(&mut std::fs::DirBuilder::new(), 0o700).create(dir.join("cache/romacs/worlds")).unwrap();
+    std::os::unix::fs::DirBuilderExt::mode(&mut std::fs::DirBuilder::new(), 0o700).create(dir.join("cache/romacs/worlds-2")).unwrap();
     let form = "(princ (list noninteractive current-language-environment locale-coding-system (terminal-coding-system)))";
     let session = |binary: &str, lang: &str| {
         let output = Command::new(binary).args(["-Q", "--batch", "--eval", form]).current_dir(&dir)
@@ -417,7 +417,7 @@ fn a_batch_world_restores_under_another_processor_affinity() {
         let _ = std::fs::remove_dir_all(&dir);
         let mut store = std::fs::DirBuilder::new();
         std::os::unix::fs::DirBuilderExt::mode(store.recursive(true), 0o700);
-        store.create(dir.join("cache/romacs/worlds")).unwrap();
+        store.create(dir.join("cache/romacs/worlds-2")).unwrap();
         // Booted from source, its builder (under the same affinity) prepares the world.
         let (answer, built_on) = settled(&dir, build, None, &|count| count);
         assert_eq!(answer, expected(built_on, built_on), "from source on {build:?}");

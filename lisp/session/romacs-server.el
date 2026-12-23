@@ -479,6 +479,17 @@ last told of a newer one.")
     (run-hooks 'romacs-server-window-closed-hook)
     nil))
 
+(defun romacs-server--adopt-restart (name)
+  "Restore here, once, the session a restart of server NAME carries, when a
+launcher started this server while it was under way."
+  (if (not (warm-restart--pending-image name))
+      ;; The record of an image already claimed: left, it would tell
+      ;; agents' relays that a restart is still coming.
+      (warm-restart-locally (ignore-errors (delete-file (warm-restart--pending-path name))))
+    ;; Not a crash's session: no crash checkpoint is recovered over it.
+    (setq romacs-checkpoint--inhibit-recovery t)
+    (run-at-time 0 nil (lambda () (require 'warm-restart) (warm-restart-adopt-pending name)))))
+
 ;;;###autoload
 (defun romacs-server-start (name)
   "Serve this session as NAME: the native socket, and GNU's for emacsclient."
@@ -509,12 +520,7 @@ last told of a newer one.")
     ;; Its own session record, as the launcher keeps a session's.
     (require 'romacs-usage-log)
     (romacs-usage-log-server-session name)
-    ;; Started (by a launcher) while a restart of this server was under
-    ;; way: the session it carries is restored here, once.
-    (when (file-exists-p (warm-restart--pending-path name))
-      ;; Not a crash's session: no crash checkpoint is recovered over it.
-      (setq romacs-checkpoint--inhibit-recovery t)
-      (run-at-time 0 nil (lambda () (require 'warm-restart) (warm-restart-adopt-pending name))))
+    (romacs-server--adopt-restart name)
     ;; Agent sessions outlive servers: attach to the ones still running,
     ;; from the command loop, so the socket answers and the window paints
     ;; first, however many sessions are recorded.

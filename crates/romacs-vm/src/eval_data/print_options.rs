@@ -17,11 +17,24 @@ pub(super) enum PrintFlag {
     SymbolsBare = 1 << 7,
 }
 
+/// What `print-secrets` makes of text marked `romacs-secret`.
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
+pub(super) enum Secrets {
+    /// t: printed as any text, its mark too.
+    #[default]
+    Shown,
+    /// `star`: each character a `*`, without the mark.
+    Starred,
+    /// nil: the print signals `print-secret`.
+    Refused,
+}
+
 #[derive(Clone, Copy)]
-pub(super) enum PrintOption { Length, Level, Flag(PrintFlag) }
+pub(super) enum PrintOption { Length, Level, Secrets, Flag(PrintFlag) }
 
 impl PrintOption {
-    pub(super) const VARIABLES: [(Self, Known); 10] = [
+    pub(super) const VARIABLES: [(Self, Known); 11] = [
+        (Self::Secrets, Known::PrintSecrets),
         (Self::Length, Known::PrintLength),
         (Self::Level, Known::PrintLevel),
         (Self::Flag(PrintFlag::Quoted), Known::PrintQuoted),
@@ -49,6 +62,7 @@ impl Default for PrintOptions {
             unreadable: Unreadable::Ignored,
             length: None,
             level: None,
+            secrets: Secrets::Shown,
             flags: PrintFlag::Quoted as u8,
             target: PrintTarget::Stream,
             objects: Cell::new(0),
@@ -68,6 +82,11 @@ impl PrintOptions {
             PrintOption::Length => self.length = value.index_value(),
             // Depth starts at one, so a negative level elides even the first list.
             PrintOption::Level => self.level = value.integer_value().map(|n| usize::try_from(n.max(0)).unwrap_or(usize::MAX)),
+            PrintOption::Secrets => self.secrets = match value {
+                Value::TRUE => Secrets::Shown,
+                Value::NIL => Secrets::Refused,
+                _ => Secrets::Starred,
+            },
             PrintOption::Flag(flag) => self.set_flag(flag, value != Value::NIL),
         }
     }

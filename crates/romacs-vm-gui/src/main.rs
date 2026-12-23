@@ -33,6 +33,7 @@ mod user_init;
 mod defun_census;
 mod timers;
 mod world;
+mod own_code;
 mod isolate_worker;
 mod documents;
 mod exit;
@@ -359,7 +360,8 @@ impl Evaluator {
         let boot = world::boot(store);
         // What both loops share (prompt.rs), the launch screen with it: a
         // startup that fails keeps its screen (`hold_failed_startup`).
-        let host = std::rc::Rc::new(std::cell::RefCell::new(prompt::Shared { presentation: 1, loading, ..Default::default() }));
+        let discard = (loading.is_some() && self.session.restart.restoring).then(prompt::Discard::default);
+        let host = std::rc::Rc::new(std::cell::RefCell::new(prompt::Shared { presentation: 1, loading, discard, ..Default::default() }));
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             session::evaluate(&mut self, &sender, boot, &host)
         }));
@@ -380,7 +382,8 @@ impl Evaluator {
     fn launch_screen(&self, sender: &std::sync::Arc<PaintSender>) -> Option<loading::Loading> {
         if !self.session.live || (self.session.server.name.is_some() && !self.session.server.frame) { return None; }
         let (width, height) = self.size;
-        loading::start(sender.clone(), width, height, world::LaunchFont::session().screen(), loading::profile_path()).ok()
+        let look = loading::Look::new(world::LaunchFont::session().screen(), loading::Colours::given());
+        loading::start(sender.clone(), (width, height), look, loading::profile_path(), self.session.restart.restoring).ok()
     }
 }
 
@@ -710,8 +713,6 @@ fn service_native(vm: &mut Vm) -> Result<Native, String> {
 
 /// END, once the session's processes and window are shut down.
 fn shutdown_editor(vm: &mut Vm, sender: &PaintSender, end: exit::Exit) -> Result<exit::Exit, String> {
-    // A clean end: the session's live images go with it.
-    vm.live_image_forget();
     vm.shutdown_background_processes()?;
     sender.shutdown()?;
     Ok(end)

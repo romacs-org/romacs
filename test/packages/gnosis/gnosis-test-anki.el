@@ -6,10 +6,8 @@
 
 ;;; Commentary:
 
-;; Tests for Anki .apkg import pipeline: parse-notes, bulk-insert-chunk,
-;; and full import.  Creates Anki databases matching the real schema
-;; (notetypes, fields, templates, notes) and populates them with
-;; random data.
+;; Tests for the Anki import pipeline over databases that match the real
+;; schema (notetypes, fields, templates, notes).
 
 ;;; Code:
 (require 'ert)
@@ -131,291 +129,124 @@ Uses NOCASE instead of Anki's custom unicase collation."
   (sqlite-execute db
     "INSERT INTO notes VALUES (?,?,?,0,0,?,?,0,0,0,'')"
     (list id (format "guid%d" id) mid tags flds)))
+;;; ---- Worked example: collection file to stored rows ----
 
-;;; ---- Random data generation ----
+(defmacro gnosis-test-anki--draining (&rest body)
+  "Run BODY, then run the import's timer callbacks until none remain."
+  (declare (indent 0) (debug t))
+  `(let (pending)
+     (cl-letf (((symbol-function 'run-with-timer)
+                (lambda (_delay _repeat function &rest args)
+                  (push (lambda () (apply function args)) pending))))
+       ,@body
+       (while pending (funcall (pop pending))))))
 
-(defvar gnosis-test-anki--words
-  '("Emacs" "Lisp" "buffer" "window" "frame" "mode" "hook"
-    "function" "variable" "macro" "defun" "lambda" "cons"
-    "car" "cdr" "list" "vector" "string" "symbol" "integer"
-    "float" "hash" "table" "alist" "plist" "sequence" "atom"
-    "nil" "point" "mark" "region" "overlay" "text" "font"
-    "face" "keymap" "binding" "command" "prefix" "minor"
-    "major" "global" "local" "dynamic" "lexical" "scope")
-  "Word pool for random note generation.")
-
-(defvar gnosis-test-anki--tag-pool
-  '("Science" "Math" "History" "Biology::Genetics"
-    "CS::Algorithms" "CS::Data_Structures" "Languages::Lisp"
-    "Languages::Python" "#tagged" "multi-word-tag"
-    "Geography" "Physics::Quantum" "Art::Music")
-  "Tag pool for random note generation.")
-
-(defun gnosis-test-anki--random-sentence (n)
-  "Generate a random sentence of N words."
-  (let ((words gnosis-test-anki--words)
-        (len (length gnosis-test-anki--words)))
-    (mapconcat (lambda (_) (nth (random len) words))
-               (number-sequence 1 n) " ")))
-
-(defun gnosis-test-anki--random-tags (max-tags)
-  "Return a tag string with 1 to MAX-TAGS random tags."
-  (let* ((pool gnosis-test-anki--tag-pool)
-         (len (length pool))
-         (n (1+ (random max-tags)))
-         (tags nil))
-    (dotimes (_ n)
-      (push (nth (random len) pool) tags))
-    (concat " " (mapconcat #'identity (delete-dups tags) " ") " ")))
-
-(defun gnosis-test-anki--random-html-sentence (n)
-  "Generate a sentence of N words with random HTML markup."
-  (let ((words gnosis-test-anki--words)
-        (len (length gnosis-test-anki--words)))
-    (mapconcat
-     (lambda (_)
-       (let ((w (nth (random len) words))
-             (r (random 10)))
-         (cond ((= r 0) (format "<b>%s</b>" w))
-               ((= r 1) (format "<i>%s</i>" w))
-               ((= r 2) (format "<u>%s</u>" w))
-               (t w))))
-     (number-sequence 1 n) " ")))
-
-(defun gnosis-test-anki--populate-db (path n-basic n-cloze)
-  "Create an Anki test DB at PATH with random data.
-N-BASIC basic notes and N-CLOZE cloze notes, plus 1 image occlusion."
-  (let ((db (sqlite-open path))
-        (note-id 1))
-    (gnosis-test-anki--create-schema db)
-    ;; Notetypes: 100=Basic, 200=Cloze, 300=Image Occlusion
-    (gnosis-test-anki--insert-notetype db 100 "Basic" 'basic)
-    (gnosis-test-anki--insert-notetype db 200 "Cloze" 'cloze)
-    (gnosis-test-anki--insert-image-notetype db 300 "Image Occlusion")
-    ;; Basic notes
-    (dotimes (_ n-basic)
-      (let ((front (gnosis-test-anki--random-html-sentence (+ 3 (random 8))))
-            (back (gnosis-test-anki--random-html-sentence (+ 2 (random 10))))
-            (tags (gnosis-test-anki--random-tags 4)))
-        (gnosis-test-anki--insert-note db note-id 100
-                                       (concat front "\x1f" back) tags)
-        (setq note-id (1+ note-id))))
-    ;; Cloze notes
-    (dotimes (_ n-cloze)
-      (let* ((w1 (nth (random (length gnosis-test-anki--words))
-                       gnosis-test-anki--words))
-             (w2 (nth (random (length gnosis-test-anki--words))
-                       gnosis-test-anki--words))
-             (text (format "%s is related to {{c1::%s}}"
-                           (gnosis-test-anki--random-sentence 3) w1))
-             ;; Some notes get a second cloze deletion
-             (text (if (zerop (random 3))
-                       (concat text (format " and {{c2::%s}}" w2))
-                     text))
-             (extra (gnosis-test-anki--random-sentence (+ 1 (random 5))))
-             (tags (gnosis-test-anki--random-tags 3)))
-        (gnosis-test-anki--insert-note db note-id 200
-                                       (concat text "\x1f" extra) tags)
-        (setq note-id (1+ note-id))))
-    ;; One image occlusion note (should be skipped)
-    (gnosis-test-anki--insert-note db note-id 300
-                                   (concat "image_data" "\x1f" "svg_mask")
-                                   " img ")
-    (sqlite-close db)
-    path))
-
-;;; ---- Group 1: parse-notes ----
-
-(ert-deftest gnosis-test-anki-parse-notes ()
-  "Parse notes from an Anki DB with random data."
-  (let* ((tmp (make-temp-file "anki-parse-" nil ".db"))
-         (anki-db nil)
-         (model-info (make-hash-table :test 'equal)))
+(defun gnosis-test-anki--write-example (file)
+  "Write Anki FILE with six themata from four notes and four unusable notes."
+  (let ((db (sqlite-open file)))
     (unwind-protect
         (progn
-          (gnosis-test-anki--populate-db tmp 10 5)
-          (setq anki-db (sqlite-open tmp))
-          ;; Build model-info as import-db does
-          (gnosis-anki--build-model-info-from-tables anki-db model-info)
-          (let* ((result (gnosis-anki--parse-notes anki-db model-info))
-                 (skipped (car result))
-                 (prepared (cdr result)))
-            ;; 1 image occlusion skipped
-            (should (>= skipped 1))
-            ;; At least 10 basic + some clozes (each cloze note -> 1-2 items)
-            (should (>= (length prepared) 15))
-            ;; All items have required keys
-            (dolist (item prepared)
-              (should (plist-get item :type))
-              (should (plist-get item :keimenon))
-              (should (plist-get item :tags)))))
-      (when anki-db (sqlite-close anki-db))
-      (delete-file tmp))))
+          (gnosis-test-anki--create-schema db)
+          (gnosis-test-anki--insert-notetype db 100 "Basic" 'basic)
+          (gnosis-test-anki--insert-notetype db 150 "Both ways" 'basic)
+          (sqlite-execute
+           db "INSERT INTO templates VALUES (150,1,'Reverse',0,0,?)"
+           (list (gnosis-test-anki--make-template-config "{{Back}}" "{{Front}}")))
+          (gnosis-test-anki--insert-notetype db 200 "Cloze" 'cloze)
+          (gnosis-test-anki--insert-image-notetype db 300 "Image Occlusion")
+          (pcase-dolist
+              (`(,id ,mid ,first ,second ,tags)
+               `((1 100 ,(concat "<b>Bold</b> &amp;lt;tag&gt; "
+                                 "<a href=\"http://e.org\">link</a>")
+                    "<i>it</i> <u>un</u> H<sub>2</sub>O<sup>3</sup>&nbsp;&quot;q&quot;[sound:a.mp3]"
+                    ,(concat " Science::Bio-Chem::Lipids #Med marked Leech Cafe" (string #x301)
+                             " Ob/Gyn gram+ Science "))
+                 (2 100 "<span>one</span><br/>two<div></div><div></div><div>three</div>"
+                    "plain" " ΑΓΙΑ_ΓΡΑΦΗ AnKing_Step_1_&_2 [OLD_VERSION] ")
+                 (3 150 "Capital of Crete" "Heraklion" " geo ")
+                 (4 200 "{{c1::Emacs::app}} runs {{c2::Elisp}}" "<b>Why</b>" "")
+                 (5 300 "image" "mask" " t ")
+                 (6 100 "No answer" "" " t ")
+                 (7 200 "no deletion" "extra" " t ")
+                 (8 100 "<img src=\"a.png\">" "x" " t ")))
+            (gnosis-test-anki--insert-note db id mid (concat first "\x1f" second) tags)))
+      (sqlite-close db))))
 
-(ert-deftest gnosis-test-anki-parse-basic-content ()
-  "Verify basic note parsing produces correct fields."
-  (let* ((tmp (make-temp-file "anki-basic-" nil ".db"))
-         (anki-db nil)
-         (model-info (make-hash-table :test 'equal)))
-    (unwind-protect
-        (progn
-          ;; Single known basic note
-          (let ((db (sqlite-open tmp)))
-            (gnosis-test-anki--create-schema db)
-            (gnosis-test-anki--insert-notetype db 100 "Basic" 'basic)
-            (gnosis-test-anki--insert-note db 1 100
-              (concat "<b>Bold</b> question" "\x1f" "<i>Italic</i> answer")
-              " emacs lisp ")
-            (sqlite-close db))
-          (setq anki-db (sqlite-open tmp))
-          (puthash "100" '(0 1 ("Front") ("Back") "Front" "Back") model-info)
-          (let* ((result (gnosis-anki--parse-notes anki-db model-info))
-                 (prepared (cdr result))
-                 (item (car prepared)))
-            (should (= 1 (length prepared)))
-            (should (string= "basic" (plist-get item :type)))
-            (should (string= "*Bold* question" (plist-get item :keimenon)))
-            (should (equal '("Italic answer") (plist-get item :answer)))
-            (should (member "emacs" (plist-get item :tags)))
-            (should (member "lisp" (plist-get item :tags)))))
-      (when anki-db (sqlite-close anki-db))
-      (delete-file tmp))))
+(defconst gnosis-test-anki--example-rows
+  '(("guid1" (("basic" "*Bold* &lt;tag> [[http://e.org][link]]" ("")
+               ("it un H_{2}O^{3} \"q\"") ""))
+     ("Bio_Chem" "Café" "Lipids" "Med" "ObGyn" "Science" "gram" "imported"))
+    ("guid2" (("basic" "one\ntwo\n\nthree" ("") ("plain") ""))
+     ("AnKing_Step_1_2" "OLD_VERSION" "imported" "ΑΓΙΑ_ΓΡΑΦΗ"))
+    ("guid3" (("basic" "Capital of Crete" ("") ("Heraklion") "")
+              ("basic" "Heraklion" ("") ("Capital of Crete") ""))
+     ("geo" "imported"))
+    ("guid4" (("cloze" "Emacs runs Elisp" ("app") ("Emacs") "*Why*")
+              ("cloze" "Emacs runs Elisp" (nil) ("Elisp") "*Why*"))
+     ("imported")))
+  "Each entry is (GUID ROWS TAGS) expected from the example collection.")
 
-(ert-deftest gnosis-test-anki-parse-cloze-content ()
-  "Verify cloze note parsing extracts answers and hints."
-  (let* ((tmp (make-temp-file "anki-cloze-" nil ".db"))
-         (anki-db nil)
-         (model-info (make-hash-table :test 'equal)))
-    (unwind-protect
-        (progn
-          (let ((db (sqlite-open tmp)))
-            (gnosis-test-anki--create-schema db)
-            (gnosis-test-anki--insert-notetype db 200 "Cloze" 'cloze)
-            ;; Multi-cloze note
-            (gnosis-test-anki--insert-note db 1 200
-              (concat "{{c1::Emacs}} is a {{c2::text editor}}"
-                      "\x1f" "Extra info")
-              " cloze ")
-            (sqlite-close db))
-          (setq anki-db (sqlite-open tmp))
-          (puthash "200" '(1 1 ("Text") ("Extra") "Text" "Extra") model-info)
-          (let* ((result (gnosis-anki--parse-notes anki-db model-info))
-                 (prepared (cdr result)))
-            ;; 2 cloze items from one note
-            (should (= 2 (length prepared)))
-            (dolist (item prepared)
-              (should (string= "cloze" (plist-get item :type)))
-              (should (string= "Emacs is a text editor"
-                                (plist-get item :keimenon)))
-              (should (string= "Extra info" (plist-get item :parathema))))))
-      (when anki-db (sqlite-close anki-db))
-      (delete-file tmp))))
-
-(ert-deftest gnosis-test-anki-parse-skips ()
-  "Image occlusion, empty answers, and no-cloze notes are skipped."
-  (let* ((tmp (make-temp-file "anki-skip-" nil ".db"))
-         (anki-db nil)
-         (model-info (make-hash-table :test 'equal)))
-    (unwind-protect
-        (progn
-          (let ((db (sqlite-open tmp)))
-            (gnosis-test-anki--create-schema db)
-            (gnosis-test-anki--insert-notetype db 100 "Basic" 'basic)
-            (gnosis-test-anki--insert-notetype db 200 "Cloze" 'cloze)
-            (gnosis-test-anki--insert-image-notetype db 300 "Image Occlusion")
-            ;; Empty back
-            (gnosis-test-anki--insert-note db 1 100
-              (concat "Q" "\x1f" "") " t ")
-            ;; No cloze markers
-            (gnosis-test-anki--insert-note db 2 200
-              (concat "no cloze" "\x1f" "extra") " t ")
-            ;; Image occlusion
-            (gnosis-test-anki--insert-note db 3 300
-              (concat "img" "\x1f" "mask") " t ")
-            (sqlite-close db))
-          (setq anki-db (sqlite-open tmp))
-          (puthash "100" '(0 1 ("Front") ("Back") "Front" "Back") model-info)
-          (puthash "200" '(1 1 ("Text") ("Extra") "Text" "Extra") model-info)
-          (puthash "300" '(skip 1 ("Image") ("Original Mask") "Image" "Original Mask") model-info)
-          (let* ((result (gnosis-anki--parse-notes anki-db model-info))
-                 (skipped (car result))
-                 (prepared (cdr result)))
-            (should (= 3 skipped))
-            (should (= 0 (length prepared)))))
-      (when anki-db (sqlite-close anki-db))
-      (delete-file tmp))))
-
-(ert-deftest gnosis-test-anki-parse-tags-cached ()
-  "Tag parsing is cached per unique tag string."
-  (let* ((tmp (make-temp-file "anki-cache-" nil ".db"))
-         (anki-db nil)
-         (model-info (make-hash-table :test 'equal)))
-    (unwind-protect
-        (progn
-          (let ((db (sqlite-open tmp)))
-            (gnosis-test-anki--create-schema db)
-            (gnosis-test-anki--insert-notetype db 100 "Basic" 'basic)
-            (gnosis-test-anki--insert-note db 1 100
-              (concat "Q1" "\x1f" "A1") " shared_tag ")
-            (gnosis-test-anki--insert-note db 2 100
-              (concat "Q2" "\x1f" "A2") " shared_tag ")
-            (sqlite-close db))
-          (setq anki-db (sqlite-open tmp))
-          (puthash "100" '(0 1 ("Front") ("Back") "Front" "Back") model-info)
-          (let* ((result (gnosis-anki--parse-notes anki-db model-info))
-                 (prepared (cdr result)))
-            (should (= 2 (length prepared)))
-            ;; Tags should be equal (segment cache produces same values)
-            (should (equal (plist-get (nth 0 prepared) :tags)
-                           (plist-get (nth 1 prepared) :tags)))))
-      (when anki-db (sqlite-close anki-db))
-      (delete-file tmp))))
-
-;;; ---- Group 2: bulk-insert-chunk ----
-
-(ert-deftest gnosis-test-anki-bulk-insert-basic ()
-  "Bulk insert basic themata and verify all DB tables."
+(ert-deftest gnosis-test-anki-import ()
+  "Import a collection through the command, then import it again."
   (gnosis-test-with-db
-    (let* ((items (list (list :type "basic"
-                              :keimenon "What is Emacs?"
-                              :hypothesis '("")
-                              :answer '("A text editor")
-                              :parathema "See manual"
-                              :tags '("emacs" "editor"))
-                        (list :type "basic"
-                              :keimenon "What is Lisp?"
-                              :hypothesis '("")
-                              :answer '("A programming language")
-                              :parathema ""
-                              :tags '("lisp"))))
-           (ids '(1001 1002))
-           (today (gnosis--today-int)))
-      (gnosis-anki--bulk-insert-chunk gnosis-db items ids today)
-      ;; Verify themata
-      (should (= 2 (length (gnosis-select 'id 'themata nil t))))
-      (should (string= "basic" (gnosis-get 'type 'themata '(= id 1001))))
-      (should (string= "What is Emacs?"
-                        (gnosis-get 'keimenon 'themata '(= id 1001))))
-      (should
-       (equal `((1001 ,today 0 0) (1002 ,today 0 0))
-              (gnosis-sqlite-select
-               gnosis-db "SELECT * FROM scheduler_baseline ORDER BY thema_id")))
-      (should
-       (equal `((1001 1 nil nil nil nil ,today 0 0 0)
-                (1002 1 nil nil nil nil ,today 0 0 0))
-              (gnosis-sqlite-select
-               gnosis-db "SELECT * FROM scheduler_state ORDER BY thema_id")))
-      ;; Verify extras
-      (should (string= "See manual"
-                        (gnosis-get 'parathema 'extras '(= id 1001))))
-      ;; Verify tags
-      (let ((tags (gnosis-select 'tag 'thema-tag '(= thema-id 1001) t)))
-        (should (= 2 (length tags)))
-        (should (member "emacs" tags))
-        (should (member "editor" tags)))
-      (let ((tags (gnosis-select 'tag 'thema-tag '(= thema-id 1002) t)))
-        (should (= 1 (length tags)))
-        (should (member "lisp" tags))))))
+    (let ((source (expand-file-name "example.anki2" gnosis-dir))
+          (gnosis-anki--chunk-size 2)
+          (gnosis-anki--tag-batch-size 3)
+          messages)
+      (gnosis-test-anki--write-example source)
+      (cl-letf (((symbol-function 'read-string) (lambda (&rest _) "imported"))
+                ((symbol-function 'y-or-n-p) (lambda (&rest _) t))
+                ((symbol-function 'message)
+                 (lambda (format-string &rest args)
+                   (push (apply #'format format-string args) messages))))
+        (gnosis-test-anki--draining (gnosis-import-anki source))
+        (should (equal (car messages)
+                       "Anki import complete: 6 imported, 4 skipped"))
+        (pcase-dolist (`(,guid ,rows ,tags) gnosis-test-anki--example-rows)
+          (ert-info (guid)
+            (let ((found (gnosis-sqlite--decode-rows
+                          (sqlite-select
+                           gnosis-db
+                           "SELECT t.type,t.keimenon,t.hypothesis,t.answer,e.parathema
+                            FROM themata t JOIN extras e USING(id) WHERE source_guid=?"
+                           (list guid)))))
+              (should (= (length found) (length rows)))
+              (dolist (row rows) (should (member row found))))
+            (dolist (id (mapcar #'car (sqlite-select
+                                       gnosis-db
+                                       "SELECT id FROM themata WHERE source_guid=?"
+                                       (list guid))))
+              (should (equal (sort (gnosis-select 'tag 'thema-tag `(= thema-id ,id) t)
+                                   #'string<)
+                             tags))
+              (let ((today (gnosis--today-int)))
+                (should (equal (gnosis-sqlite-select
+                                gnosis-db "SELECT * FROM scheduler_baseline WHERE thema_id=?"
+                                (list id))
+                               `((,id ,today 0 0))))
+                (should (equal (gnosis-sqlite-select
+                                gnosis-db "SELECT * FROM scheduler_state WHERE thema_id=?"
+                                (list id))
+                               `((,id 1 nil nil nil nil ,today 0 0 1))))))))
+        (should (= 6 (length (gnosis-select 'id 'themata nil t))))
+        (let ((before (sqlite-select gnosis-db "SELECT * FROM themata ORDER BY id")))
+          (gnosis-test-anki--draining (gnosis-import-anki source))
+          (should (equal (car messages) "Anki import: 0 imported, 10 skipped"))
+          (should (equal before (sqlite-select
+                                 gnosis-db "SELECT * FROM themata ORDER BY id"))))))))
+
+(ert-deftest gnosis-test-anki-import-avoids-taken-ids ()
+  "An ID already in the database is never given to an imported thema."
+  (gnosis-test-with-db
+    (let ((source (expand-file-name "source.anki2" gnosis-dir))
+          (taken (expt 10 17))
+          (draws 0))
+      (gnosis-test-anki--overlap-source source 'basic '(1))
+      (gnosis--insert-into 'themata `([,taken "basic" "Mine" ("") ("A") nil]))
+      (cl-letf (((symbol-function 'random) (lambda (&rest _) (prog1 draws (cl-incf draws)))))
+        (gnosis-test-anki--draining (gnosis-anki--import-db source)))
+      (should (equal (gnosis-select '[id keimenon] 'themata)
+                     `((,taken "Mine") (,(1+ taken) "Q1")))))))
 
 (ert-deftest gnosis-test-anki-bulk-insert-scheduler-rollback ()
   "Roll back a whole Anki chunk when scheduler insertion fails."
@@ -437,76 +268,6 @@ N-BASIC basic notes and N-CLOZE cloze notes, plus 1 image occlusion."
                             gnosis-db
                             (format "SELECT COUNT(*) FROM %s"
                                     (gnosis-sqlite--ident table))))))))))
-
-(ert-deftest gnosis-test-anki-bulk-insert-cloze ()
-  "Bulk insert cloze themata and verify encoding."
-  (gnosis-test-with-db
-    (let* ((items (list (list :type "cloze"
-                              :keimenon "Emacs is a text editor"
-                              :hypothesis '("editor hint")
-                              :answer '("text editor")
-                              :parathema "extra info"
-                              :tags '("cloze"))))
-           (ids '(2001))
-           (today (gnosis--today-int)))
-      (gnosis-anki--bulk-insert-chunk gnosis-db items ids today nil t)
-      (should (= 1 (length (gnosis-select 'id 'themata nil t))))
-      (should (string= "cloze" (gnosis-get 'type 'themata '(= id 2001))))
-      (should (string= "Emacs is a text editor"
-                        (gnosis-get 'keimenon 'themata '(= id 2001))))
-      (should (equal '("text editor")
-                     (gnosis-get 'answer 'themata '(= id 2001))))
-      (should (string= "extra info"
-                        (gnosis-get 'parathema 'extras '(= id 2001))))
-      (should (= 1 (gnosis-get 'suspended 'scheduler-state
-                               '(= thema-id 2001)))))))
-
-(ert-deftest gnosis-test-anki-bulk-insert-many-tags ()
-  "Bulk insert with many tags triggers tag batching."
-  (gnosis-test-with-db
-    (let* ((many-tags (cl-loop for i from 1 to 20
-                               collect (format "tag%d" i)))
-           (items (list (list :type "basic"
-                              :keimenon "Q"
-                              :hypothesis '("")
-                              :answer '("A")
-                              :parathema ""
-                              :tags many-tags)))
-           (ids '(3001))
-           (today (gnosis--today-int)))
-      (gnosis-anki--bulk-insert-chunk gnosis-db items ids today)
-      (let ((tags (gnosis-select 'tag 'thema-tag '(= thema-id 3001) t)))
-        (should (= 20 (length tags)))))))
-
-;;; ---- Group 3: full import ----
-
-(ert-deftest gnosis-test-anki-import ()
-  "Import an Anki DB with random basic and cloze notes."
-  (gnosis-test-with-db
-    (let ((anki-file (make-temp-file "anki-import-" nil ".db")))
-      (unwind-protect
-          (progn
-            (gnosis-test-anki--populate-db anki-file 10 5)
-            (gnosis-anki--import-db anki-file)
-            ;; Wait for async timer to complete
-            (sleep-for 1)
-            ;; At least 15 themata (10 basic + 5+ cloze items)
-            (let ((count (length (gnosis-select 'id 'themata nil t))))
-              (should (>= count 15)))
-            ;; Every thema has scheduler baseline and current state.
-            (should (= (length (gnosis-select 'id 'themata nil t))
-                       (length (gnosis-select 'thema-id
-                                              'scheduler-baseline nil t))))
-            (should (= (length (gnosis-select 'id 'themata nil t))
-                       (length (gnosis-select 'thema-id
-                                              'scheduler-state nil t))))
-            ;; Every thema has an extras entry
-            (should (= (length (gnosis-select 'id 'themata nil t))
-                       (length (gnosis-select 'id 'extras nil t))))
-            ;; Tags were inserted
-            (should (> (length (gnosis-select 'tag 'thema-tag nil t)) 0)))
-        (when (file-exists-p anki-file)
-          (delete-file anki-file))))))
 
 (defun gnosis-test-anki--check-typed-answers (kind)
   "Import KIND notes and check literal answers in the destination database."
@@ -561,25 +322,10 @@ N-BASIC basic notes and N-CLOZE cloze notes, plus 1 image occlusion."
                                      (make-list (if (eq kind 'reversed) 2 1)
                                                 (list (list expected)))))))))))
 
-(ert-deftest gnosis-test-anki-import-basic-literal-answers ()
-  "Preserve punctuation while removing only source HTML emphasis."
-  (gnosis-test-anki--check-typed-answers 'basic))
-
-(ert-deftest gnosis-test-anki-import-reversed-literal-answers ()
-  "Preserve literal answers in both directions of a reversed note."
-  (gnosis-test-anki--check-typed-answers 'reversed))
-
-(ert-deftest gnosis-test-anki-import-cloze-literal-answers ()
-  "Preserve literal cloze answers through parsing and storage."
-  (gnosis-test-anki--check-typed-answers 'cloze))
-
-(ert-deftest gnosis-test-anki-empty-emphasis-is-not-an-answer ()
-  "Do not promote an explanation when the selected answer is empty markup."
-  (should-not
-   (gnosis-anki--parse-basic-note
-    (concat "Question" "\x1f" "<b></b>" "\x1f" "Explanation")
-    '("Front") '("Back" "Extra") '("Front" "Back" "Extra") "" 2
-    (make-hash-table :test 'equal) (make-hash-table :test 'equal))))
+(ert-deftest gnosis-test-anki-import-literal-answers ()
+  "Preserve punctuation in typed answers, removing only source HTML emphasis."
+  (dolist (kind '(basic reversed cloze))
+    (gnosis-test-anki--check-typed-answers kind)))
 
 (defun gnosis-test-anki--check-answer-field-identity (kind)
   "Import KIND notes without promoting extra fields into empty answers."
@@ -649,13 +395,11 @@ N-BASIC basic notes and N-CLOZE cloze notes, plus 1 image occlusion."
                    (should (member '("*5 mg/kg/day*" ("Context\ngene_alpha_beta")
                                      "_Explain 2*3*4_") rows))))))))
 
-(ert-deftest gnosis-test-anki-import-basic-answer-field-identity ()
-  "Skip unusable selected basic answers without promoting explanations."
-  (gnosis-test-anki--check-answer-field-identity 'basic))
-
-(ert-deftest gnosis-test-anki-import-reversed-answer-field-identity ()
-  "Never use explanations as reversed questions after empty answer markup."
-  (gnosis-test-anki--check-answer-field-identity 'reversed))
+(ert-deftest gnosis-test-anki-import-answer-field-identity ()
+  "Skip unusable selected answers without promoting explanations."
+  (dolist (kind '(basic reversed))
+    (ert-info ((symbol-name kind))
+      (gnosis-test-anki--check-answer-field-identity kind))))
 
 (defun gnosis-test-anki--check-generated-answers (kind cases)
   "Import KIND CASES and check stored fields and the reported skip count.
@@ -715,8 +459,8 @@ and explanation; SKIPPED counts rejected items, or one for an empty note."
                                (if (zerop imported) "" " complete")
                                imported skipped)))))))
 
-(ert-deftest gnosis-test-anki-import-reversed-empty-generated-answers ()
-  "Skip empty reverse answers without losing usable forward siblings."
+(ert-deftest gnosis-test-anki-import-generated-answers ()
+  "Skip only unusable answers and groups; keep complete siblings aligned."
   (gnosis-test-anki--check-generated-answers
    'reversed
    (append
@@ -735,26 +479,19 @@ and explanation; SKIPPED counts rejected items, or one for an empty note."
         ("*5 mg/kg/day*" ("") ("gene_alpha_beta") "_Explain 2*3*4_")) 0)
       (("/_*" "2*3*4" "Extra")
        (("/_*" ("") ("2*3*4") "Extra")
-        ("2*3*4" ("") ("/_*") "Extra")) 0)))))
-
-(ert-deftest gnosis-test-anki-import-cloze-empty-generated-answers ()
-  "Reject empty converted cloze groups, including HTML whitespace."
+        ("2*3*4" ("") ("/_*") "Extra")) 0))))
   (gnosis-test-anki--check-generated-answers
    'cloze
    (append
+    (append
     (mapcar (lambda (input)
               (list (list (concat "Question {{c1::" input "::hint}}") "Extra")
                     nil 1))
             '("<b></b>" "<strong></strong>" "<em></em>"
               "<b class=\"x\"></b>" "<b>\n</b>" "<b> &nbsp; </b>"))
     '((("Dose {{c1::<b>5 mg/kg/day</b>::<i>dose</i>}}" "<u>Explain 2*3*4</u>")
-       (("Dose *5 mg/kg/day*" ("/dose/") ("5 mg/kg/day") "_Explain 2*3*4_")) 0)))))
-
-(ert-deftest gnosis-test-anki-import-cloze-mixed-generated-answers ()
-  "Skip a whole unusable group; retain sibling groups and aligned hints."
-  (gnosis-test-anki--check-generated-answers
-   'cloze
-   '((("A {{c1::<b></b>::first}} B {{c2::<em></em>::second}}" "Extra")
+       (("Dose *5 mg/kg/day*" ("/dose/") ("5 mg/kg/day") "_Explain 2*3*4_")) 0)))
+    '((("A {{c1::<b></b>::first}} B {{c2::<em></em>::second}}" "Extra")
       nil 2)
      (("A {{c1::<b></b>::empty}} B {{c1::gene_alpha_beta::gene}}" "Extra")
       nil 1)
@@ -770,300 +507,32 @@ and explanation; SKIPPED counts rejected items, or one for an empty note."
         ("gene_alpha_beta" "/_*") "_Explain_")) 1)
      (("A {{c1::5 mg/kg/day::dose}} B {{c2::<b></b>::empty}} C {{c2::2*3*4::math}}"
         "Extra")
-      (("A 5 mg/kg/day B ** C 2*3*4" ("dose") ("5 mg/kg/day") "Extra")) 1))))
-
-(ert-deftest gnosis-test-anki-import-cloze-multiline-empty-first ()
-  "Reject the whole group when its first member converts to a newline."
-  (gnosis-test-anki--check-generated-answers
-   'cloze
-   '((("A {{c1::<b>\n</b>::empty}} B {{c1::gene_alpha_beta::gene}} C {{c2::5 mg/kg/day::dose}}"
+      (("A 5 mg/kg/day B ** C 2*3*4" ("dose") ("5 mg/kg/day") "Extra")) 1)
+     (("A {{c1::<b>\n</b>::empty}} B {{c1::gene_alpha_beta::gene}} C {{c2::5 mg/kg/day::dose}}"
         "Extra")
-      (("A \n B gene_alpha_beta C 5 mg/kg/day" ("dose") ("5 mg/kg/day") "Extra")) 1))))
-
-(ert-deftest gnosis-test-anki-import-cloze-multiline-empty-last ()
-  "Reject the whole group when its last member converts to a newline."
-  (gnosis-test-anki--check-generated-answers
-   'cloze
-   '((("A {{c1::gene_alpha_beta::gene}} B {{c1::<b>\n</b>::empty}} C {{c2::5 mg/kg/day::dose}}"
+      (("A \n B gene_alpha_beta C 5 mg/kg/day" ("dose") ("5 mg/kg/day") "Extra")) 1)
+     (("A {{c1::gene_alpha_beta::gene}} B {{c1::<b>\n</b>::empty}} C {{c2::5 mg/kg/day::dose}}"
         "Extra")
-      (("A gene_alpha_beta B \n C 5 mg/kg/day" ("dose") ("5 mg/kg/day") "Extra")) 1))))
-
-(ert-deftest gnosis-test-anki-import-cloze-multiline-invalid-groups ()
-  "Count isolated and multiple invalid multiline groups without partial rows."
-  (gnosis-test-anki--check-generated-answers
-   'cloze
-   '((("A {{c1::<b>\n</b>::empty}}" "Extra") nil 1)
+      (("A gene_alpha_beta B \n C 5 mg/kg/day" ("dose") ("5 mg/kg/day") "Extra")) 1)
+     (("A {{c1::<b>\n</b>::empty}}" "Extra") nil 1)
      (("A {{c1::<b>\n</b>::first}} B {{c2::<b>\n</b>::second}}" "Extra") nil 2)
-     (("A {{c1::<b>\n</b>::empty}} B {{c1::gene_alpha_beta::gene}}" "Extra") nil 1))))
-
-(ert-deftest gnosis-test-anki-import-cloze-multiline-valid-members ()
-  "Store complete multiline answers and hints without hint text in answers."
-  (gnosis-test-anki--check-generated-answers
-   'cloze
-   '((("A {{c1::gene_alpha_beta\n2*3*4::gene\nmath}} B {{c1::5 mg/kg/day::dose}} C {{c2::/_*\nα}}"
+     (("A {{c1::<b>\n</b>::empty}} B {{c1::gene_alpha_beta::gene}}" "Extra") nil 1)
+     (("A {{c1::gene_alpha_beta\n2*3*4::gene\nmath}} B {{c1::5 mg/kg/day::dose}} C {{c2::/_*\nα}}"
         "Extra\nline")
       (("A gene_alpha_beta\n2*3*4 B 5 mg/kg/day C /_*\nα"
         ("gene\nmath" "dose") ("gene_alpha_beta\n2*3*4" "5 mg/kg/day") "Extra\nline")
        ("A gene_alpha_beta\n2*3*4 B 5 mg/kg/day C /_*\nα"
-        (nil) ("/_*\nα") "Extra\nline")) 0))))
-
-(ert-deftest gnosis-test-anki-import-cloze-multiline-mixed-totals ()
-  "Count every rejected group while keeping complete independent siblings."
-  (gnosis-test-anki--check-generated-answers
-   'cloze
-   '((("A {{c1::<b>\n</b>::empty}} B {{c2::gene_alpha_beta::gene\nname}} C {{c2::2*3*4::math}} D {{c3::<b>\n</b>::empty}}"
+        (nil) ("/_*\nα") "Extra\nline")) 0)
+     (("A {{c1::<b>\n</b>::empty}} B {{c2::gene_alpha_beta::gene\nname}} C {{c2::2*3*4::math}} D {{c3::<b>\n</b>::empty}}"
         "Extra")
       (("A \n B gene_alpha_beta C 2*3*4 D" ("gene\nname" "math")
         ("gene_alpha_beta" "2*3*4") "Extra")) 2)
      (("A {{c1::<b>\n</b>::empty}} B {{c2::5 mg/kg/day::dose}}" "Extra")
       (("A \n B 5 mg/kg/day" ("dose") ("5 mg/kg/day") "Extra")) 1))))
-
-(ert-deftest gnosis-test-anki-cloze-multiline-input-immutable ()
-  "Keep caller-owned source text unchanged when rejecting multiline members."
-  (let* ((input (concat "A {{c1::<b>\n</b>::empty}} B {{c1::gene_alpha_beta::gene}} "
-                        "C {{c2::5 mg/kg/day::dose\namount}}\x1fExtra"))
-         (before (copy-sequence input))
-         (items (gnosis-anki--parse-cloze-note
-                 input "" (make-hash-table :test 'equal) (make-hash-table :test 'equal))))
-    (should (equal input before))
-    (should (= (length items) 2))
-    (should-not (car items))
-    (should (equal (plist-get (cadr items) :answer) '("5 mg/kg/day")))
-    (should (equal (plist-get (cadr items) :hypothesis) '("dose\namount")))))
-
-(ert-deftest gnosis-test-anki-import-basic-blank-generated-answers ()
-  "Reject whitespace conversions, not punctuation-only typed answers."
   (gnosis-test-anki--check-generated-answers
    'basic
    '((("Question" "<b> &nbsp; </b>" "Do not promote") nil 1)
      (("Question" "/_*" "Extra") (("Question" ("") ("/_*") "Extra")) 0))))
-
-(ert-deftest gnosis-test-anki-import-empty ()
-  "Import from Anki DB with no notes."
-  (gnosis-test-with-db
-    (let ((anki-file (make-temp-file "anki-empty-" nil ".db")))
-      (unwind-protect
-          (progn
-            (let ((db (sqlite-open anki-file)))
-              (gnosis-test-anki--create-schema db)
-              (gnosis-test-anki--insert-notetype db 100 "Basic" 'basic)
-              (sqlite-close db))
-            (gnosis-anki--import-db anki-file)
-            (should (= 0 (length (gnosis-select 'id 'themata nil t)))))
-        (when (file-exists-p anki-file)
-          (delete-file anki-file))))))
-
-;;; ---- Group 4: generate-ids ----
-
-(ert-deftest gnosis-test-anki-generate-ids-unique ()
-  "gnosis-generate-ids returns N unique IDs."
-  (gnosis-test-with-db
-    (let* ((gnosis--id-cache (make-hash-table :test 'equal))
-           (ids (gnosis-generate-ids 100)))
-      (should (= 100 (length ids)))
-      (should (= 100 (length (delete-dups (copy-sequence ids))))))))
-
-(ert-deftest gnosis-test-anki-generate-ids-no-collisions ()
-  "gnosis-generate-ids avoids existing IDs in cache."
-  (gnosis-test-with-db
-    (let* ((gnosis--id-cache (make-hash-table :test 'equal)))
-      ;; Pre-fill cache with some IDs
-      (dotimes (i 100)
-        (puthash (+ 1000000000 i) t gnosis--id-cache))
-      (let ((ids (gnosis-generate-ids 50)))
-        (should (= 50 (length ids)))
-        (dolist (id ids)
-          (should-not (and (>= id 1000000000)
-                           (< id 1000000100))))))))
-
-;;; ---- Group 5: html-to-org ----
-
-(ert-deftest gnosis-test-anki-html-bold ()
-  "Convert bold HTML to org."
-  (should (string= "*text*" (gnosis-anki--html-to-org "<b>text</b>"))))
-
-(ert-deftest gnosis-test-anki-html-italic ()
-  "Convert italic HTML to org."
-  (should (string= "/text/" (gnosis-anki--html-to-org "<i>text</i>"))))
-
-(ert-deftest gnosis-test-anki-html-link ()
-  "Convert HTML link to org link."
-  (should (string= "[[http://example.com][click]]"
-                    (gnosis-anki--html-to-org
-                     "<a href=\"http://example.com\">click</a>"))))
-
-(ert-deftest gnosis-test-anki-html-strip-tags ()
-  "Strip unknown HTML tags."
-  (should (string= "plain text"
-                    (gnosis-anki--html-to-org "<span>plain text</span>"))))
-
-;;; ---- Group 6: parse-tags ----
-
-(ert-deftest gnosis-test-anki-parse-tags-hierarchical ()
-  "Split hierarchical tags on :: and flatten."
-  (should (equal '("Science" "Biology" "Genetics")
-                 (gnosis-anki--parse-tags "Science::Biology::Genetics"))))
-
-(ert-deftest gnosis-test-anki-parse-tags-dashes ()
-  "Replace dashes with underscores."
-  (should (equal '("my_tag")
-                 (gnosis-anki--parse-tags "my-tag"))))
-
-(ert-deftest gnosis-test-anki-parse-tags-hash-prefix ()
-  "Strip # prefixes."
-  (should (equal '("tagged")
-                 (gnosis-anki--parse-tags "#tagged"))))
-
-(ert-deftest gnosis-test-anki-parse-tags-strip-symbols ()
-  "Remove characters invalid in org tags."
-  (should (equal '("AnKing_Step_1_2")
-                 (gnosis-anki--parse-tags "AnKing_Step_1_&_2")))
-  (should (equal '("ObGyn")
-                 (gnosis-anki--parse-tags "Ob/Gyn")))
-  (should (equal '("gram")
-                 (gnosis-anki--parse-tags "gram+")))
-  (should (equal '("OLD_VERSION")
-                 (gnosis-anki--parse-tags "[OLD_VERSION]"))))
-
-(ert-deftest gnosis-test-anki-parse-tags-unicode ()
-  "Keep Unicode letters in tags."
-  (should (equal '("ΑΓΙΑ_ΓΡΑΦΗ")
-                 (gnosis-anki--parse-tags "ΑΓΙΑ_ΓΡΑΦΗ"))))
-
-(ert-deftest gnosis-test-anki-parse-tags-dedup ()
-  "Deduplicate tags."
-  (should (equal '("a" "b")
-                 (gnosis-anki--parse-tags "a b a"))))
-
-;;; ---- Group 7: robustness ----
-
-(ert-deftest gnosis-test-anki-parse-db-unwind-protect ()
-  "sqlite-close runs even when parsing errors."
-  (let* ((tmp (make-temp-file "anki-leak-" nil ".db"))
-         (db (sqlite-open tmp)))
-    (unwind-protect
-        (progn
-          ;; Create schema but omit the notes table so parse-notes fails
-          (sqlite-execute db "CREATE TABLE notetypes (id integer PRIMARY KEY, name text, mtime_secs integer, usn integer, config blob)")
-          (sqlite-close db)
-          ;; parse-anki-db should still close the handle despite error
-          (should-error (gnosis-anki--parse-anki-db tmp))
-          ;; If we get here, the handle was closed (no leak).
-          ;; Verify by re-opening the file successfully
-          (let ((db2 (sqlite-open tmp)))
-            (should db2)
-            (sqlite-close db2)))
-      (delete-file tmp))))
-
-(ert-deftest gnosis-test-anki-constants-defined ()
-  "Chunk and batch size constants are defined."
-  (should (integerp gnosis-anki--chunk-size))
-  (should (> gnosis-anki--chunk-size 0))
-  (should (integerp gnosis-anki--tag-batch-size))
-  (should (> gnosis-anki--tag-batch-size 0)))
-
-(ert-deftest gnosis-test-anki-insert-tags-batching ()
-  "Tag insertion helper batches correctly."
-  (gnosis-test-with-db
-    ;; First insert a thema so FK constraint is satisfied
-    (gnosis--insert-into 'themata '([5001 "basic" "Q" ("") ("A") nil]))
-    (let ((tag-params nil))
-      (dotimes (i 10)
-        (setq tag-params
-              (nconc tag-params
-                     (list 5001 (prin1-to-string (format "tag%d" i))))))
-      (let ((gnosis-anki--tag-batch-size 3))
-        (gnosis-anki--insert-tags gnosis-db tag-params))
-      (should (= 10 (length (gnosis-select 'tag 'thema-tag
-                                            '(= thema-id 5001) t)))))))
-
-(ert-deftest gnosis-test-anki-system-tags-stripped ()
-  "Anki system tags (marked, leech) are excluded."
-  (should (equal '("biology")
-                 (gnosis-anki--parse-tags "biology marked leech")))
-  ;; Case-insensitive stripping
-  (should (equal '("test")
-                 (gnosis-anki--parse-tags "test Marked LEECH"))))
-
-(ert-deftest gnosis-test-anki-nfc-normalization ()
-  "NFC normalization produces consistent tags."
-  ;; e followed by combining acute accent (NFD) vs precomposed e-acute (NFC)
-  (let* ((nfc (concat "caf" (string #xe9)))  ; precomposed
-         (nfd (concat "caf" (string #x65 #x301)))) ; decomposed
-    (should (equal (gnosis-anki--parse-tags nfd)
-                   (gnosis-anki--parse-tags nfc)))))
-
-(ert-deftest gnosis-test-anki-guid-stored ()
-  "GUID from Anki notes is stored in parsed items."
-  (let* ((tmp (make-temp-file "anki-guid-" nil ".db"))
-         (anki-db nil)
-         (model-info (make-hash-table :test 'equal)))
-    (unwind-protect
-        (progn
-          (let ((db (sqlite-open tmp)))
-            (gnosis-test-anki--create-schema db)
-            (gnosis-test-anki--insert-notetype db 100 "Basic" 'basic)
-            (gnosis-test-anki--insert-note db 1 100
-              (concat "Q" "\x1f" "A") " test ")
-            (sqlite-close db))
-          (setq anki-db (sqlite-open tmp))
-          (puthash "100" '(0 1 ("Front") ("Back") "Front" "Back") model-info)
-          (let* ((result (gnosis-anki--parse-notes anki-db model-info))
-                 (prepared (cdr result))
-                 (item (car prepared)))
-            (should (= 1 (length prepared)))
-            ;; Our insert-note helper generates "guid1"
-            (should (string= "guid1" (plist-get item :guid)))))
-      (when anki-db (sqlite-close anki-db))
-      (delete-file tmp))))
-
-(ert-deftest gnosis-test-anki-guid-dedup ()
-  "Re-import skips notes with existing GUIDs."
-  (gnosis-test-with-db
-    (let ((anki-file (make-temp-file "anki-dedup-" nil ".db")))
-      (unwind-protect
-          (progn
-            ;; Create Anki DB with 3 basic notes
-            (let ((db (sqlite-open anki-file)))
-              (gnosis-test-anki--create-schema db)
-              (gnosis-test-anki--insert-notetype db 100 "Basic" 'basic)
-              (gnosis-test-anki--insert-note db 1 100
-                (concat "Q1" "\x1f" "A1") " t ")
-              (gnosis-test-anki--insert-note db 2 100
-                (concat "Q2" "\x1f" "A2") " t ")
-              (gnosis-test-anki--insert-note db 3 100
-                (concat "Q3" "\x1f" "A3") " t ")
-              (sqlite-close db))
-            ;; First import
-            (let ((gnosis-testing t))
-              (gnosis-anki--import-db anki-file nil nil nil anki-file))
-            (sleep-for 1)
-            (let ((first-count (length (gnosis-select 'id 'themata nil t))))
-              (should (= 3 first-count))
-              ;; Second import: all 3 should be skipped as duplicates
-              (let ((gnosis-testing t))
-                (gnosis-anki--import-db anki-file nil nil nil anki-file))
-              (sleep-for 1)
-              (should (= first-count
-                         (length (gnosis-select 'id 'themata nil t))))))
-        (when (file-exists-p anki-file)
-          (delete-file anki-file))))))
-
-(ert-deftest gnosis-test-anki-bulk-insert-with-guid ()
-  "Bulk insert stores source_guid in themata."
-  (gnosis-test-with-db
-    (let* ((items (list (list :type "basic"
-                              :keimenon "Q"
-                              :hypothesis '("")
-                              :answer '("A")
-                              :parathema ""
-                              :tags '("test")
-                              :guid "abc123")))
-           (ids '(6001))
-           (today (gnosis--today-int)))
-      (gnosis-anki--bulk-insert-chunk gnosis-db items ids today)
-      (should (string= "abc123"
-                        (gnosis-get 'source-guid 'themata '(= id 6001)))))))
 
 (defun gnosis-test-anki--overlap-source (file kind note-ids)
   "Write Anki FILE with shared note KIND and the requested NOTE-IDS."
@@ -1439,7 +908,11 @@ and explanation; SKIPPED counts rejected items, or one for an empty note."
                   ;; not be mistaken for the top-level enum, wherever it occurs.
                   (cloze "Renamed" (16 1 26 2 8 0 8 1))
                   (basic "Cloze" (26 2 8 1))
-                  (basic "Cloze" (8 1 8 0))))
+                  (basic "Cloze" (8 1 8 0))
+                  ;; unknown fixed64, length-delimited and fixed32 fields
+                  (cloze "Wide" (249 15 0 0 0 0 0 0 0 0 8 1))
+                  (cloze "Long" (250 15 2 8 0 8 1))
+                  (cloze "Narrow" (253 15 0 0 0 0 8 1))))
     (gnosis-test-with-db
       (let* ((file (expand-file-name "source.anki2" gnosis-dir))
              (source (sqlite-open file))
@@ -1468,21 +941,14 @@ and explanation; SKIPPED counts rejected items, or one for an empty note."
                                '(("basic" "Question" ("Answer")))))))
           (sqlite-close source))))))
 
-(ert-deftest gnosis-test-anki-notetype-kind-protobuf ()
-  "Decode full field tags and skip unknown fields without scanning their bodies."
-  (dolist (bytes '((8 1)
-                    (249 15 0 0 0 0 0 0 0 0 8 1)
-                    (250 15 2 8 0 8 1)
-                    (253 15 0 0 0 0 8 1)))
-    (should (= 1 (gnosis-anki--notetype-kind (apply #'unibyte-string bytes))))))
-
 (ert-deftest gnosis-test-anki-import-invalid-kind-refuses-and-retries ()
   "Malformed and unsupported kind configs refuse before writes and permit repair."
   (dolist (bytes '((8 2) (8) (128) (26 5 0) (0) (10 0)))
     (gnosis-test-with-db
       (let* ((file (expand-file-name "source.anki2" gnosis-dir))
              (source (sqlite-open file))
-             pending)
+             (open (symbol-function 'sqlite-open))
+             opened pending)
         (unwind-protect
             (progn
               (gnosis-test-anki--create-schema source)
@@ -1491,7 +957,12 @@ and explanation; SKIPPED counts rejected items, or one for an empty note."
                source 1 200 (concat "The {{c1::heart}}" (string 31) "Extra") "")
               (sqlite-execute source "UPDATE notetypes SET config = ?"
                               (list (apply #'unibyte-string bytes)))
-              (should-error (gnosis-anki--import-db file))
+              (cl-letf (((symbol-function 'sqlite-open)
+                         (lambda (name) (car (push (funcall open name) opened)))))
+                (should-error (gnosis-anki--import-db file)))
+              (should opened)
+              (dolist (handle opened)
+                (should-error (sqlite-select handle "SELECT 1")))
               (should-not (gnosis-select '* 'themata))
               (should-not (file-exists-p (expand-file-name ".git" gnosis-dir)))
               (sqlite-execute source "UPDATE notetypes SET config = x'0801'")

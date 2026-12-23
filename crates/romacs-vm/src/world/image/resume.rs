@@ -94,7 +94,6 @@ pub fn cons_slots(vm: &Vm) -> (usize, usize) {
 #[test]
 fn refuses_capture_without_the_arena_allocator() {
     assert!(!arena::serves_heap());
-    let file = tempfile::tempfile().unwrap();
-    let result = capture(&Vm::new(), file, [1; 32], Duration::ZERO, || false);
+    let result = arena::pass_when_free(|| capture(&Vm::new(), tempfile::tempfile().unwrap(), [1; 32], Duration::ZERO, || false));
     assert_eq!(result.unwrap_err(), "session capture requires the arena allocator");
 }

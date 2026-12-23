@@ -56,7 +56,7 @@ pub use clock::{
 pub(crate) use clock::{live_run_time, note_collection_time, thread_instructions};
 
 pub use env::{
-    BUILD_TREES, EnvList, LAUNCH_MARKERS, RUNTIME_RECORD, SOURCE_LINK, env_snapshot, getenv, has_marker, inherited_env, lisp_env,
+    BUILD_TREES, EnvList, LAUNCH_COLOURS, LAUNCH_MARKERS, RUNTIME_RECORD, SOURCE_LINK, env_snapshot, getenv, has_marker, inherited_env, lisp_env,
     one_test_process, own_arguments, per_process_env, runtime_lisp, runtime_root, source_directory, take_marker,
 };
 pub(crate) use env::RUNTIME_EPOCH;
@@ -83,9 +83,9 @@ pub(crate) use notify::vnode;
 
 pub use notify::{inotify_add_watch, inotify_init, inotify_possible, inotify_read, inotify_rm_watch};
 
-pub(crate) use inspect::is_watched_evaluator;
+pub(crate) use inspect::{inspect_wait_began, is_watched_evaluator};
 pub use inspect::{
-    InspectAnswer, inspect_answer_since, inspect_enabled, inspect_generation, inspect_listen, inspect_pending, inspect_publish, inspect_raise,
+    InspectAnswer, inspect_answer_since, inspect_enabled, inspect_generation, inspect_listen, inspect_pending, inspect_publish, inspect_publish_waiting, inspect_raise,
     inspect_stop, inspect_watch, note_ongoing_stall, note_stall, on_stall_take, stall_sample_cpu, stall_sample_state, stall_sample_unwatch,
     stall_sample_watch, take_stalls,
 };

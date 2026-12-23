@@ -282,10 +282,30 @@ Normally invoked by calling `savehist-mode' to unset the minor mode."
   (remove-hook 'kill-emacs-hook #'savehist-autosave)
   (savehist--manage-timer))
 
+(defun savehist--refused-p (entry)
+  "Whether ENTRY cannot be printed, as one holding a secret cannot."
+  (condition-case nil (ignore (prin1-to-string entry)) (error t)))
+
+(defun savehist--writable (value)
+  "A list of what to write for VALUE, or nil to write nothing.
+That is VALUE itself when `savehist-printable'.  Only when it holds text
+marked `romacs-secret' are its entries looked at one by one: a list is
+written without those that hold some, any other value, a property list
+too, is not written.  VALUE stays as it is."
+  (condition-case nil
+      (and (savehist-printable value) (list value))
+    (print-secret
+     (when-let* (((proper-list-p value))
+                 ((not (keywordp (car value))))
+                 (kept (seq-remove #'savehist--refused-p value))
+                 ((savehist-printable kept)))
+       (list kept)))))
+
 (defvar savehist--has-given-file-warning nil)
 (defun savehist-save (&optional auto-save)
   "Save the values of minibuffer history variables.
-Unbound symbols referenced in `savehist-additional-variables' are ignored.
+Unbound symbols referenced in `savehist-additional-variables' are ignored,
+and no entry holding text marked `romacs-secret' is (`print-secrets').
 If AUTO-SAVE is non-nil, compare the saved contents to the one last saved,
  and don't save the buffer if they are the same."
   (interactive)
@@ -311,7 +331,9 @@ If AUTO-SAVE is non-nil, compare the saved contents to the one last saved,
     (let ((print-length nil)
           (print-level nil)
           (print-quoted t)
-          (print-circle t))
+          (print-circle t)
+          (print-continuous-numbering nil)
+          (print-secrets nil))
       ;; Save the minibuffer histories, along with the value of
       ;; savehist-minibuffer-history-variables itself.
       (when savehist-save-minibuffer-history
@@ -342,6 +364,7 @@ If AUTO-SAVE is non-nil, compare the saved contents to the one last saved,
 			  (save-excursion
 			    (goto-char start)
 			    (read (current-buffer))))
+		      (print-secret (delete-region start (point)))
 		      (error
 		       ;; If writing or reading gave an error, comment it out.
 		       (goto-char start)
@@ -359,21 +382,24 @@ If AUTO-SAVE is non-nil, compare the saved contents to the one last saved,
 		(insert "))\n"))))))
       ;; Save the additional variables.
       (dolist (elem savehist-additional-variables)
-        (when (not (memq elem savehist-minibuffer-history-variables))
+        (when (not (and savehist-save-minibuffer-history
+                        (memq elem savehist-minibuffer-history-variables)))
           (let ((symbol (if (consp elem)
                             (car elem)
                           elem)))
 	    (when (boundp symbol)
-	      (let ((value (symbol-value symbol)))
-	        (when (savehist-printable value)
+	      (let* ((writable (savehist--writable (symbol-value symbol)))
+                     (value (car writable)))
+	        (when writable
                   ;; When we have a max-size, chop off the last elements.
                   (when (and (consp elem)
                              (listp value)
                              (length> value (cdr elem)))
                     (setq value (copy-sequence value))
                     (setcdr (nthcdr (cdr elem) value) nil))
-	          (prin1 `(setq ,symbol ',value) (current-buffer))
-	          (insert ?\n))))))))
+	          (ignore-error print-secret
+	            (prin1 `(setq ,symbol ',value) (current-buffer))
+	            (insert ?\n)))))))))
     ;; If autosaving, avoid writing if nothing has changed since the
     ;; last write.
     ;; Note: it may be the case that nothing changed but that the
@@ -436,6 +462,8 @@ Does nothing if Savehist mode is off."
 	    (read (point-min-marker))
 	    ;; The attempt worked: the object is printable.
 	    t)
+	;; Romacs: a secret in it, for a caller that binds `print-secrets' to nil.
+	(print-secret (signal 'print-secret nil))
 	;; The attempt failed: the object is not printable.
 	(error nil))))))
 

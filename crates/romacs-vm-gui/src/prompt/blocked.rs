@@ -65,6 +65,7 @@ impl Shared {
     }
 
     pub(super) fn route(&mut self, event: InputEvent) -> Option<InputEvent> {
+        if self.discard.as_mut().is_some_and(|discard| !discard.passes(&event)) { return None; }
         match &mut self.blocked {
             Some(blocked) => blocked.route(event),
             None => Some(event),

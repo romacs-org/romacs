@@ -28674,6 +28674,11 @@ Interactively, the revision at point in a log, else one read.
 (register-definition-prefixes "vc-change-patch" '("vc-change-"))
 
 
+;;; Generated autoloads from ../vc/vc-change-root.el
+
+(register-definition-prefixes "vc-change-root" '("vc-change-"))
+
+
 ;;; Generated autoloads from ../vc/vc-change-syntax.el
 
 (register-definition-prefixes "vc-change-syntax" '("vc-change-"))
@@ -28834,6 +28839,11 @@ This command shares argument histories with \\[rgrep] and \\[grep].
 ;;; Generated autoloads from ../vc/git/vc-git-visit.el
 
 (register-definition-prefixes "vc-git-visit" '("vc-git-visit-"))
+
+
+;;; Generated autoloads from ../vc/vc-log-bisect.el
+
+(register-definition-prefixes "vc-log-bisect" '("vc-log-graph-"))
 
 
 ;;; Generated autoloads from ../vc/vc-log-filter.el

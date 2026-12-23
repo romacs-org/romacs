@@ -205,6 +205,7 @@ known! {
     SpecialEventMap = "special-event-map",
     RomacsCommandLoopLevel = "romacs--command-loop-level",
     RomacsMinibufLevel = "romacs--minibuf-level",
+    RomacsMinibuffersMade = "romacs--minibuffers-made",
     RomacsFiltering = "romacs--filtering",
     RomacsProcessTurn = "romacs--process-turn",
     BufferLockCycle = "buffer-lock-cycle",
@@ -474,6 +475,8 @@ known! {
     PrintContinuousNumbering = "print-continuous-numbering",
     PrintNumberTable = "print-number-table",
     PrintUnreadableFunction = "print-unreadable-function",
+    PrintSecrets = "print-secrets",
+    SecretAnswers = "romacs--secret-answers",
     // A character's columns (width_rule.rs, prim/leaf/width.rs).
     TabWidth = "tab-width",
     CtlArrow = "ctl-arrow",

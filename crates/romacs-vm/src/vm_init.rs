@@ -82,6 +82,7 @@ impl Vm {
             agent_logs: prim::AgentLogs::default(),
             directory_jobs: crate::worker_jobs::JobTickets::default(),
             temp_file_jobs: crate::worker_jobs::JobTickets::default(),
+            sqlite_open: crate::sqlite::Open::default(),
             agent_draft_jobs: crate::worker_jobs::JobTickets::default(),
             scan_ids: crate::syntax_index::ScanIds::default(),
             variable_redirects: Vec::new(),
@@ -210,6 +211,8 @@ impl Vm {
             self.declare_special_raw(name, Value::NIL);
         }
         self.declare_special_raw("print-quoted", Value::TRUE);
+        self.declare_special_raw("print-secrets", Value::TRUE);
+        self.declare_special_raw("romacs--secret-answers", Value::expect_fixnum(0));
         self.declare_special_raw("standard-output", Value::TRUE);
         // xdisp.c: GNU ERT uses the native log limit when collecting results.
         self.declare_special_raw("message-log-max", Value::expect_fixnum(1000));

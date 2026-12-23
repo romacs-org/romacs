@@ -45,7 +45,7 @@ pub(super) fn subdir(dir: &Path, mode: u32) -> std::io::Result<()> {
 /// with the store's format. `reset` and `prune` touch no directory without
 /// it.
 pub(super) const MARKER: &str = ".romacs-world-store";
-/// The store-wide lock (`store_lock`), never deleted.
+/// The store-wide lock (`lock_store`), never deleted.
 pub(super) const STORE_LOCK: &str = "store.lock";
 pub(super) const MARKER_TEXT: &str = "romacs-world-store 1\n";
 
@@ -185,7 +185,7 @@ pub(super) fn checked_store(store: &Path, home: Option<&Path>) -> std::io::Resul
     }
 }
 
-/// STORE's store-wide lock (`World::store_lock`), taken as KIND.
+/// STORE's store-wide lock, taken as HOW.
 pub(super) fn lock_store(store: &Path, how: host::Flock) -> std::io::Result<std::fs::File> {
     // HOST(thread): the world store's launcher side, which runs before any segment (romacs-vm-gui's main.rs, batch.rs)
     let file = host::open_store_file(store.join(STORE_LOCK), host::StoreOpen::Write { create: true, truncate: false })?;

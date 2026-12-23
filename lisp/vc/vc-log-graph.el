@@ -34,12 +34,14 @@
 (require 'cl-lib)
 (require 'subr-x)
 (require 'vc)
+(require 'romacs-desktop-view)
 (require 'romacs-rows)
 (require 'romacs-list-rows)
 (require 'romacs-key-hint)
 (require 'romacs-icons-roles)
 (require 'vc-change)
 (require 'vc-commit)
+(require 'vc-log-bisect)
 (require 'vc-log-filter)
 (require 'vc-ops)
 
@@ -234,28 +236,6 @@ ref's name, for filters, chips shown or not."
     ("Subject" 2 fill)
     ("Author" 3 ,vc-log-graph-author-width :face vc-log-graph-author)
     ("Age" 4 4 :align right :face vc-log-graph-age)))
-
-(defun vc-log-graph-bisect-refs (state)
-  "STATE, a bisect's (the backend's `ops-bisect-state'), as a table of
-commit ids to the chips a log adds them: a list of (KIND . NAME) each."
-  (let ((table (make-hash-table :test #'equal)))
-    (cl-flet ((add (id kind name) (when id (push (cons kind name) (gethash id table)))))
-      (add (car (plist-get state :first-bad)) 'bisect-first "first bad")
-      (add (plist-get state :expected) 'bisect-current "to test")
-      (add (car (plist-get state :bad)) 'bisect-bad "bad")
-      (dolist (good (plist-get state :good)) (add (car good) 'bisect-good "good"))
-      (dolist (skip (plist-get state :skip)) (add (car skip) 'bisect-skip "skip")))
-    table))
-
-(defun vc-log-graph--bisect-parse (parse refs)
-  "PARSE, a backend's line parser, its commits given their chips of REFS
-\(`vc-log-graph-bisect-refs') too; PARSE itself when REFS has none."
-  (if (zerop (hash-table-count refs)) parse
-    (lambda (line)
-      (let ((record (funcall parse line)))
-        (if-let* ((more (gethash (plist-get record :id) refs)))
-            (plist-put record :refs (append more (plist-get record :refs)))
-          record)))))
 
 ;;; The feed: a stream's lines, made rows as they are asked for
 
@@ -461,11 +441,6 @@ say as they stop goes nowhere."
                         sum (if (numberp (nth 2 column)) (nth 2 column) 0))))
     (max 8 (- (romacs-list-columns (current-buffer)) fixed (1- (length romacs-list-rows-columns))))))
 
-(defun vc-log-graph--ellipsis ()
-  "The ellipsis cut text ends in: one that takes one column's pixels, as
-the columns after it count on."
-  "…")
-
 (defun vc-log-graph--id-width (feed from)
   "The columns the short id of FEED's first commit from line FROM on
 takes, seven at least, or nil while none came."
@@ -488,7 +463,8 @@ then pages land.  A log printed before that commit came is drawn again."
               romacs-list-rows-columns (vc-log-graph--columns width))
         (when (> (or (plist-get romacs-list-rows--ends :rows) 0) 0) (romacs-list-rows-redraw))))
     (vc-log-graph--feed-land feed)
-    (when vc-log-graph--to-end (force-mode-line-update))))
+    (when vc-log-graph--to-end (force-mode-line-update))
+    (romacs-desktop-view-settle)))
 
 (defun vc-log-graph--ended (feed error)
   "FEED, the log's, has all its lines, or failed with ERROR: a log asked
@@ -498,7 +474,8 @@ to go to its end goes."
   (when vc-log-graph--to-end
     (vc-log-graph--stay)
     (romacs-list-rows-show-last))
-  (force-mode-line-update))
+  (force-mode-line-update)
+  (unless error (romacs-desktop-view-settle)))
 
 (defun vc-log-graph--current (buffer feed function)
   "FUNCTION calling FUNCTION with FEED and its arguments in BUFFER, while
@@ -509,8 +486,12 @@ FEED is BUFFER's listing; dropped once it is not."
 
 (defun vc-log-graph-refresh (&optional keep)
   "List the log's commits anew, from one new backend listing; with KEEP,
-each window stays on its commit."
+each window stays on its commit, or goes to KEEP's (`romacs-list-rows-spot')."
   (interactive nil vc-log-graph-mode)
+  (unless (romacs-desktop-view-refill) (vc-log-graph--list keep)))
+
+(defun vc-log-graph--list (keep)
+  "List the log anew for `vc-log-graph-refresh', which says what KEEP does."
   (vc-log-graph--stop)
   (vc-log-graph--stay)
   (let* ((buffer (current-buffer))
@@ -608,6 +589,7 @@ or nil with no commit marked."
   "The repository KEY names changed: list its logs anew, once shown."
   (dolist (buffer (buffer-list))
     (when (and (eq (buffer-local-value 'major-mode buffer) 'vc-log-graph-mode)
+               (buffer-local-value 'vc-log-graph--root buffer)
                (equal (vc-ops-repository (buffer-local-value 'vc-log-graph--root buffer)) key))
       (vc-ops-view-changed buffer))))
 
@@ -711,10 +693,11 @@ without the rows between; any command meanwhile stays where it is."
   :interactive nil
   ;; A row takes some 30 microseconds to read, lay out and print in Lisp:
   ;; a hundred a slice keeps idle growth to a few milliseconds a turn.
-  (setq-local romacs-list-rows-slice 100
+  (setq-local desktop-save-buffer #'romacs-desktop-view-save
+              romacs-list-rows-slice 100
               romacs-list-rows-columns (vc-log-graph--columns 9)
               romacs-list-empty-function #'vc-log-graph--empty
-              truncate-string-ellipsis (vc-log-graph--ellipsis)
+              truncate-string-ellipsis "…" ; One column's pixels: the columns after it count on that.
               header-line-format '((:eval (vc-log-graph--header)))
               revert-buffer-function (lambda (&rest _) (vc-log-graph-refresh))
               vc-ops-revision-function #'vc-log-graph--commit-at-point
@@ -723,8 +706,23 @@ without the rows between; any command meanwhile stays where it is."
               vc-ops-shows-function #'vc-log-graph--shows-p)
   (add-hook 'romacs-list-highlight-hook #'vc-log-graph--show-mark nil t)
   (add-hook 'post-command-hook #'vc-log-graph--schedule-follow nil t)
-  (vc-ops-refresh-when-shown (lambda () (vc-log-graph-refresh t)))
+  (vc-ops-refresh-when-shown (lambda () (unless (romacs-desktop-view-supersede) (vc-log-graph--list t))))
   (dolist (hook '(kill-buffer-hook change-major-mode-hook)) (add-hook hook #'vc-log-graph--stop nil t)))
+
+;; Across a restart: what the log lists and the commit at point.
+(romacs-desktop-view-define 'vc-log-graph-mode
+  :save (lambda ()
+          (when vc-log-graph--root
+            `((,vc-log-graph--root ,vc-log-graph--backend ,vc-log-graph--scope)
+              :base ,vc-log-graph--base-scope :title ,vc-log-graph--title
+              :spot ,(or (romacs-list-rows-spot) (plist-get (cdr (romacs-desktop-view-recipe)) :spot)))))
+  :fill (pcase-lambda (`(,root ,backend ,scope) how)
+          (setq default-directory root vc-log-graph--root root
+                vc-log-graph--backend backend vc-log-graph--scope scope
+                vc-log-graph--base-scope (plist-get how :base) vc-log-graph--title (plist-get how :title))
+          (vc-change-check-root root backend)
+          (vc-log-graph--list (plist-get how :spot)))
+  :refresh #'vc-log-graph-refresh)
 
 ;;; Opening a log
 

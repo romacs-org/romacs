@@ -598,6 +598,22 @@ pub(super) mod wait_tests {
     }
 
     #[test]
+    fn a_key_ends_a_hold() {
+        use std::os::fd::AsRawFd;
+        struct Key;
+        impl crate::HostInput for Key {
+            fn input_pending(&mut self) -> bool { true }
+            fn redisplay(&mut self, _: crate::HostFrame) -> Result<Vec<crate::WindowEnd>, String> { Ok(vec![]) }
+            fn next_event(&mut self, _: Option<Duration>) -> Result<crate::HostEvent, String> { panic!("a hold reads no key") }
+        }
+        let mut vm = vm();
+        vm.set_host_input(Some(Box::new(Key)));
+        let never = crate::host::eventfd().unwrap();
+        crate::prim::Leaf::new(&mut vm).job_hold(never.as_raw_fd());
+        assert!(vm.owner_turns.held < crate::prim::leaf::job_wait::HOLD / 2);
+    }
+
+    #[test]
     fn file_attributes_quits_while_held_then_answers_nil_for_a_missing_file() {
         let tmp = tempfile::TempDir::new().unwrap();
         let path = tmp.path().join("held-stat");

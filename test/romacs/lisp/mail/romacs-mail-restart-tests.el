@@ -118,7 +118,8 @@
      (apply #'message-mail args)
      (romacs-mail-compose-minor-mode 1))
    (lambda ()
-     (should romacs-mail-compose-minor-mode)
+     ;; Turned on by hand, not by the package's compose: not the draft's data.
+     (should-not romacs-mail-compose-minor-mode)
      (should (eq message-send-mail-function (default-value 'message-send-mail-function)))
      (should-not (memq #'romacs-mail-send--capture-draft message-send-hook)))))
 

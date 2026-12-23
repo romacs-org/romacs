@@ -21,7 +21,7 @@ fn world_build_prepares_the_store_once_and_needs_no_display() {
     std::fs::create_dir_all(&home).unwrap();
     let (ok, said) = build(&home);
     assert!(ok && said.contains(r#""mode":"prepared""#) && said.contains(r#""launch":"batch""#), "{said}");
-    let store = home.join("cache/romacs/worlds");
+    let store = home.join("cache/romacs/worlds-2");
     let worlds: Vec<_> = std::fs::read_dir(&store).unwrap().map(|e| e.unwrap().path())
         .filter(|p| p.extension().is_some_and(|x| x == "rwi")).collect();
     assert_eq!(worlds.len(), 2, "{worlds:?}");
@@ -45,6 +45,31 @@ fn world_build_prepares_the_store_once_and_needs_no_display() {
     let (ok, said) = build(&home);
     assert!(ok && said.contains(r#""event":"batch-world","ok":false"#), "{said}");
     let _ = std::fs::remove_dir_all(&home);
+}
+
+/// Whoever ends `--world-build` by its process group, as a session that
+/// ends or `delete-process` does, ends the builder it waits for.
+#[cfg(target_os = "linux")]
+#[test]
+fn world_build_s_builder_ends_with_its_group() {
+    use std::os::unix::process::CommandExt;
+    let home = std::env::temp_dir().canonicalize().unwrap().join(format!("romacs-world-group-{}", std::process::id()));
+    std::fs::create_dir_all(&home).unwrap();
+    let mut waiter = std::process::Command::new(env!("CARGO_BIN_EXE_romacs-vm-gui"))
+        .args(["--loadup", "--world-build"]).env("HOME", &home).env("XDG_CACHE_HOME", home.join("cache"))
+        .stderr(std::process::Stdio::null()).process_group(0).spawn().unwrap();
+    let until = |done: &dyn Fn() -> bool| (0..600).any(|_| done() || { std::thread::sleep(std::time::Duration::from_millis(50)); false });
+    let children = || std::fs::read_to_string(format!("/proc/{0}/task/{0}/children", waiter.id())).unwrap_or_default();
+    assert!(until(&|| !children().trim().is_empty()), "no builder started");
+    let builder = children().trim().to_owned();
+    let ended = std::process::Command::new("kill").args(["-HUP", "--", &format!("-{}", waiter.id())]).status().unwrap();
+    assert!(ended.success());
+    waiter.wait().unwrap();
+    let gone = until(&|| std::fs::read_to_string(format!("/proc/{builder}/stat")).map_or(true, |stat| stat.contains(") Z ")));
+    let world = std::fs::read_dir(home.join("cache/romacs/worlds-2")).unwrap()
+        .any(|entry| entry.unwrap().path().extension().is_some_and(|kind| kind == "rwi"));
+    let _ = std::fs::remove_dir_all(&home);
+    assert!(gone && !world, "the builder went on: gone {gone}, world {world}");
 }
 
 /// A GUI world's key and records come from what a session reads, not from
@@ -104,7 +129,8 @@ fn a_gui_world_serves_a_session_however_it_was_started() {
     // The login name stays bound, as the batch world's does; the rest of the
     // builder's environment does not.
     let personal = |name: &str| ["HOME", "LANG", "LANGUAGE", "SHELL"].contains(&name) || name.starts_with("LC_") || name.starts_with("XDG_");
-    for record in manifest["records"].as_array().unwrap() {
+    let absent = manifest["absent"].as_object().unwrap().keys().map(|dir| serde_json::json!({"kind": "absent", "path": dir}));
+    for record in manifest["records"].as_array().unwrap().iter().cloned().chain(absent) {
         let text = record.to_string();
         // The store's own pinned directory is under this test's HOME.
         let named = text.replace(store.to_str().unwrap(), "STORE");
@@ -222,7 +248,8 @@ fn assert_batch_manifest(installed: &std::path::Path, builder_home: &std::path::
     assert_eq!(manifests.len(), 1, "{manifests:?}");
     let manifest: serde_json::Value = serde_json::from_slice(&std::fs::read(&manifests[0]).unwrap()).unwrap();
     let personal = |name: &str| ["HOME", "USER", "LANG", "LANGUAGE", "SHELL"].contains(&name) || name.starts_with("LC_") || name.starts_with("XDG_");
-    for record in manifest["records"].as_array().unwrap() {
+    let absent = manifest["absent"].as_object().unwrap().keys().map(|dir| serde_json::json!({"kind": "absent", "path": dir}));
+    for record in manifest["records"].as_array().unwrap().iter().cloned().chain(absent) {
         let text = record.to_string();
         assert!(!text.contains(builder_home.to_str().unwrap()), "a record names the builder's HOME: {text}");
         assert!(record["kind"] != "env" || !record["name"].as_str().is_some_and(personal), "a record binds the builder's environment: {text}");
@@ -281,7 +308,7 @@ fn an_installed_batch_world_serves_any_home() {
     assert_batch_startup(&exe, &b);
     assert_batch_identity(&exe, &b);
     assert_eq!(files(&installed), before, "the session wrote in the installation's store");
-    let made = b.join("cache/romacs/worlds");
+    let made = b.join("cache/romacs/worlds-2");
     assert!(!made.exists(), "the session made a store: {:?}", files(&b.join("cache")));
     // `--world-build` for this executable builds the GUI's world and finds
     // the installation's batch world: no second one.
@@ -290,7 +317,7 @@ fn an_installed_batch_world_serves_any_home() {
     let output = installed_batch_command(&exe, &c, "C.UTF-8").args(["--loadup", "--world-build"]).output().unwrap();
     let said = String::from_utf8_lossy(&output.stderr);
     assert!(output.status.success() && said.contains(r#""skipped""#) && !said.contains(r#""launch":"batch""#), "{said}");
-    let built: Vec<_> = files(&c.join("cache/romacs/worlds")).into_iter().filter(|(path, ..)| path.extension().is_some_and(|x| x == "rwi")).collect();
+    let built: Vec<_> = files(&c.join("cache/romacs/worlds-2")).into_iter().filter(|(path, ..)| path.extension().is_some_and(|x| x == "rwi")).collect();
     assert_eq!(built.len(), 1, "{built:?}");
     let _ = std::fs::remove_dir_all(&root);
 }
@@ -326,7 +353,7 @@ fn an_installed_gui_world_serves_any_home_without_replaying_installation_inputs(
     let census = command(&b).env("EMACS_TEST_DIRECTORY", "/elsewhere").args(["--loadup", "--world-census"]).output().unwrap();
     assert!(census.status.success(), "the installed world did not serve: {}", String::from_utf8_lossy(&census.stderr));
     assert_eq!(files(&installed), before, "a launch wrote to the installation's store");
-    assert!(!b.join("cache/romacs/worlds").exists(), "a launch made a store of its own");
+    assert!(!b.join("cache/romacs/worlds-2").exists(), "a launch made a store of its own");
     // The installer asks every record again before it keeps a world: a
     // recorded fact that changed builds the batch world anew, as the GUI's.
     let again = command(&a).env("EMACS_TEST_DIRECTORY", "/elsewhere").arg("--loadup").arg("--world-store").arg(&installed)
@@ -339,7 +366,7 @@ fn an_installed_gui_world_serves_any_home_without_replaying_installation_inputs(
     // An installation's store without this launch's world: the census, as a
     // launch, goes on to the user's store.
     let c = root.join("home-c");
-    let user = c.join("cache/romacs/worlds");
+    let user = c.join("cache/romacs/worlds-2");
     std::fs::create_dir_all(&user).unwrap();
     std::fs::set_permissions(&user, std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
     let built = command(&c).arg("--loadup").arg("--world-store").arg(&user).arg("--world-build").output().unwrap();

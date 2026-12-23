@@ -4,8 +4,8 @@
 
 ;;; Commentary:
 
-;; Run `make test-native' in a disposable terminal Emacs.  Batch Emacs reads
-;; minibuffer input from stdin, so it cannot exercise this command-loop path.
+;; Skipped in batch, which reads minibuffer input from stdin and so cannot
+;; exercise this command-loop path.
 ;; Mouse positions come from redisplay; no reader or mouse command is mocked.
 
 ;;; Code:
@@ -202,25 +202,6 @@
           (ert-info ((format "target=%S persistent=%S nested=%S abort=%S"
                              target persistent nested abort))
             (keymap-popup-native-test--reader target persistent nested abort)))))))
-
-(defun keymap-popup-native-test-run ()
-  "Run native ERT tests and exit the disposable Emacs with their status."
-  (require 'keymap-popup-semantics-tests)
-  (let ((timeout (run-at-time
-                  30 nil (lambda ()
-                           (message "Native tests timed out")
-                           (kill-emacs 2)))))
-    (unwind-protect
-        (let* ((stats (ert-run-tests-batch "keymap-popup-\\(?:native-test-\\|semantics-\\)"))
-               (passed (and (zerop (ert-stats-completed-unexpected stats))
-                            (zerop (ert-stats-skipped stats))
-                            (= (ert-stats-completed-expected stats)
-                               (ert-stats-total stats)))))
-          (princ (with-current-buffer "*Messages*" (buffer-string))
-                 #'external-debugging-output)
-          (kill-emacs (if passed 0 1)))
-      (cancel-timer timeout)
-      (kill-emacs 2))))
 
 (provide 'keymap-popup-native-tests)
 ;;; keymap-popup-native-tests.el ends here

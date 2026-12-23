@@ -36,37 +36,35 @@ fn a_worlds_file_reads_are_asked_by_their_stat_first() {
                                                   "result": {"len": 17, "sha256": sha}});
     let sha = hex(&sha256(b"(defmacro m () 1)"));
     let world = World { store: store.clone(), key: [0x5a; 32], recipe: vec![] };
-    std::fs::write(world.file(".json"), serde_json::json!({"records": [record(sha.clone())]}).to_string()).unwrap();
+    std::fs::write(world.file(".json"), serde_json::json!({"format": FORMAT, "absent": {}, "records": [record(sha.clone())]}).to_string()).unwrap();
     let entry = || world.read_entry(&std::fs::metadata(&file).unwrap());
-    assert!(world.checked_manifest(false, None).is_ok());
+    assert!(world.checked_manifest(false, None, true).is_ok());
     assert!(!entry().exists(), "an installation's store is not written");
-    assert!(world.valid_manifest().is_ok());
+    assert!(world.checked_manifest(true, None, true).is_ok());
     assert_eq!(std::fs::read_to_string(entry()).unwrap(), sha);
     assert!(identity_entry(&entry().file_name().unwrap().to_string_lossy()), "prune and reset know the entry");
     // The entry vouches for the file while its stat stands: a manifest
     // naming other content holds, which only a read would contradict.
-    std::fs::write(world.file(".json"), serde_json::json!({"records": [record("00".repeat(32))]}).to_string()).unwrap();
+    std::fs::write(world.file(".json"), serde_json::json!({"format": FORMAT, "absent": {}, "records": [record("00".repeat(32))]}).to_string()).unwrap();
     std::fs::write(entry(), "00".repeat(32)).unwrap();
-    assert!(world.valid_manifest().is_ok());
+    assert!(world.checked_manifest(true, None, true).is_ok());
     // A changed file changes its stat: it is read, and the world is stale.
-    std::fs::write(world.file(".json"), serde_json::json!({"records": [record(sha)]}).to_string()).unwrap();
+    std::fs::write(world.file(".json"), serde_json::json!({"format": FORMAT, "absent": {}, "records": [record(sha)]}).to_string()).unwrap();
     std::fs::write(&file, "(defmacro m () 2)").unwrap();
-    assert!(world.valid_manifest().is_err_and(|why| why.get("stale").is_some()));
+    assert!(world.checked_manifest(true, None, true).is_err_and(|why| why.get("stale").is_some()));
     // A file read and holding, but changed within RACY_SECONDS, is not
     // vouched for: its stat is not trusted yet.
-    std::fs::write(world.file(".json"), serde_json::json!({"records": [record(hex(&sha256(b"(defmacro m () 2)")))]}).to_string()).unwrap();
-    assert!(world.valid_manifest().is_ok());
+    std::fs::write(world.file(".json"), serde_json::json!({"format": FORMAT, "absent": {}, "records": [record(hex(&sha256(b"(defmacro m () 2)")))]}).to_string()).unwrap();
+    assert!(world.checked_manifest(true, None, true).is_ok());
     assert!(!entry().exists(), "a file changed within RACY_SECONDS is not vouched for");
-    // A probe is asked directly, once however often the build asked it:
-    // an absent file made since is a stale world.
+    // A probe is asked directly: an absent file made since is a stale world.
     let absent = store.join("absent.el");
     let probe = serde_json::json!({"kind": "probe", "probe": "IsFile", "path": absent.to_str().unwrap(), "result": false});
-    let site = |line: u32| { let mut p = probe.clone(); p["site"] = serde_json::json!({"line": line}); p };
     std::fs::write(&file, "(defmacro m () 1)").unwrap();
-    std::fs::write(world.file(".json"), serde_json::json!({"records": [site(1), site(2)]}).to_string()).unwrap();
-    assert!(world.valid_manifest().is_ok());
+    std::fs::write(world.file(".json"), serde_json::json!({"format": FORMAT, "absent": {}, "records": [probe]}).to_string()).unwrap();
+    assert!(world.checked_manifest(true, None, true).is_ok());
     std::fs::write(&absent, "").unwrap();
-    assert!(world.valid_manifest().is_err_and(|why| why.get("stale").is_some()));
+    assert!(world.checked_manifest(true, None, true).is_err_and(|why| why.get("stale").is_some()));
     let _ = std::fs::remove_dir_all(&store);
 }
 
@@ -82,7 +80,7 @@ fn a_worlds_digest_is_its_own_checked_manifest_or_the_restored_one() {
     let (a, b) = (marked_store("digest-a"), marked_store("digest-b"));
     let file = b.join("subr.el");
     std::fs::write(&file, "x").unwrap();
-    let manifest = |sha: String| serde_json::json!({"records": [{"kind": "file-read", "path": file.to_str().unwrap(),
+    let manifest = |sha: String| serde_json::json!({"format": FORMAT, "absent": {}, "records": [{"kind": "file-read", "path": file.to_str().unwrap(),
                                                                 "result": {"len": 1, "sha256": sha}}]});
     let publish = |world: &World, text: String| {
         let staged = world.store.join("staged.json");
@@ -121,16 +119,16 @@ fn a_worlds_digest_asks_its_environment_records_of_the_given_environment() {
     // A name no test process has, recorded with a value.
     let name = "ROMACS_TEST_DIGEST_ENV_NAME";
     let world = World { store: store.clone(), key: [0x5e; 32], recipe: vec![] };
-    std::fs::write(world.file(".json"), serde_json::json!({"records": [
+    std::fs::write(world.file(".json"), serde_json::json!({"format": FORMAT, "absent": {}, "records": [
         {"kind": "file-read", "path": file.to_str().unwrap(), "result": {"len": 1, "sha256": hex(&sha256(b"x"))}},
-        {"kind": "env", "form": "initial", "name": name, "value": "compile", "site": "x.el:1"}]}).to_string()).unwrap();
+        {"kind": "env", "form": "initial", "name": name, "value": "compile"}]}).to_string()).unwrap();
     let roots = [store.clone()];
     let compile = [(OsString::from("LANG"), OsString::from("C.UTF-8")), (OsString::from(name), OsString::from("compile"))];
     assert!(world.lisp_files_digest(&roots, &compile).is_some(), "the compile environment's value holds");
     assert!(world.lisp_files_digest(&roots, &compile[..1]).is_none(), "the name unset there: stale");
     let other = [(OsString::from(name), OsString::from("session"))];
     assert!(world.lisp_files_digest(&roots, &other).is_none(), "another value: stale");
-    assert!(world.valid_manifest().is_err_and(|why| why.get("stale").is_some()), "a launch asks its own environment");
+    assert!(world.checked_manifest(true, None, true).is_err_and(|why| why.get("stale").is_some()), "a launch asks its own environment");
     let _ = std::fs::remove_dir_all(&store);
 }
 
@@ -146,7 +144,7 @@ fn an_installed_world_replays_initial_but_not_process_environment_reads() {
                          "value": changed(&current("EMACS_TEST_DIRECTORY"))});
     let initial = |value: &Json| json!({"kind": "env", "form": "initial", "name": "LOGNAME", "value": value});
     let publish = |value: &Json| {
-        let manifest = json!({"image": hex(&tree_digest(b"image")), "records": [process, initial(value)]});
+        let manifest = json!({"format": FORMAT, "absent": {}, "image": hex(&tree_digest(b"image")), "records": [process, initial(value)]});
         std::fs::write(world.file(".json"), manifest.to_string()).unwrap();
     };
 
@@ -166,7 +164,7 @@ fn an_installed_world_checks_the_account_and_the_ids_that_selected_it() {
     let world = World::new(store.clone(), vec![]).unwrap();
     std::fs::write(world.file(".rwi"), b"image").unwrap();
     let publish = |record: &Json| {
-        let manifest = json!({"image": hex(&tree_digest(b"image")), "records": [
+        let manifest = json!({"format": FORMAT, "absent": {}, "image": hex(&tree_digest(b"image")), "records": [
             {"kind": "host", "fact": "system-name", "value": null},
             {"kind": "user-db", "key": "users", "result": null},
             {"kind": "user-db", "key": {"gid": 0}, "result": null},
@@ -208,11 +206,11 @@ fn a_world_holds_over_a_copy_of_the_files_it_stat() {
         "result": {"mode": meta.mode(), "len": meta.len(), "mtime": [mtime, meta.mtime_nsec()], "dev": meta.dev(), "ino": ino,
                    "nlink": meta.nlink(), "uid": meta.uid(), "gid": meta.gid()}});
     let world = World { store: store.clone(), key: [0x3c; 32], recipe: vec![] };
-    let publish = |record: serde_json::Value| std::fs::write(world.file(".json"), serde_json::json!({"records": [record]}).to_string()).unwrap();
+    let publish = |record: serde_json::Value| std::fs::write(world.file(".json"), serde_json::json!({"format": FORMAT, "absent": {}, "records": [record]}).to_string()).unwrap();
     publish(stat(meta.ino() + 1, meta.mtime()));
-    assert!(world.valid_manifest().is_ok(), "another inode: the same file, copied");
+    assert!(world.checked_manifest(true, None, true).is_ok(), "another inode: the same file, copied");
     publish(stat(meta.ino(), meta.mtime() + 1));
-    assert!(world.valid_manifest().is_err_and(|why| why.get("stale").is_some()), "another mtime: stale");
+    assert!(world.checked_manifest(true, None, true).is_err_and(|why| why.get("stale").is_some()), "another mtime: stale");
     let _ = std::fs::remove_dir_all(&store);
 }
 
@@ -228,11 +226,11 @@ fn two_listings_of_a_directory_are_each_asked() {
     let listing = |names: Vec<&str>, terminal: &str| serde_json::json!({"kind": "dir-list", "path": dir.to_str().unwrap(),
                                                                       "open": "ok", "names": names, "terminal": terminal});
     let world = World { store: store.clone(), key: [0x7c; 32], recipe: vec![] };
-    std::fs::write(world.file(".json"), serde_json::json!({"records": [listing(vec![], "stopped"), listing(vec!["a.el"], "end")]})
+    std::fs::write(world.file(".json"), serde_json::json!({"format": FORMAT, "absent": {}, "records": [listing(vec![], "stopped"), listing(vec!["a.el"], "end")]})
                    .to_string()).unwrap();
-    assert!(world.valid_manifest().is_ok());
+    assert!(world.checked_manifest(true, None, true).is_ok());
     std::fs::write(dir.join("b.el"), "").unwrap();
-    assert!(world.valid_manifest().is_err_and(|why| why.get("stale").is_some()));
+    assert!(world.checked_manifest(true, None, true).is_err_and(|why| why.get("stale").is_some()));
     let _ = std::fs::remove_dir_all(&store);
 }
 
@@ -501,7 +499,7 @@ fn a_fifo_in_place_of_a_store_file_is_refused_without_blocking() {
         fifo(&world.file(&format!(".{suffix}")));
     }
     let w = world.clone();
-    assert!(bounded("the manifest", move || w.valid_manifest()).is_err());
+    assert!(bounded("the manifest", move || w.checked_manifest(true, None, true)).is_err());
     let w = world.clone();
     assert!(bounded("the image", move || w.checked_image(&json!({"image": "00"}), true)).is_err());
     // As the digest cache's entry for a real file: not read, and the
@@ -517,11 +515,11 @@ fn a_fifo_in_place_of_a_store_file_is_refused_without_blocking() {
     let w = world.clone();
     assert!(bounded("the world's lock", move || w.try_lock()).is_err());
     let w = world.clone();
-    bounded("the use file", move || w.mark_use());
+    assert!(bounded("the use file", move || w.hold_use()).is_err());
     let w = world.clone();
     assert!(bounded("the failure record", move || w.failures()).is_none());
     let w = world.clone();
-    assert!(bounded("the builder's log", move || w.start_builder(vec![], tempfile_lock(&w))).is_err());
+    assert!(bounded("the builder's log", move || w.start_builder(vec![], tempfile_lock(&w), true)).is_err());
     let w = world.clone();
     bounded("pruning", move || w.prune_in(None, false, MOST_WORLDS)).unwrap();
     let store = dir.clone();
@@ -537,6 +535,21 @@ fn a_fifo_in_place_of_a_store_file_is_refused_without_blocking() {
 /// A lock file to hand `start_builder`, which never gets to use it.
 fn tempfile_lock(world: &World) -> std::fs::File {
     std::fs::File::create(world.store.join("handed.lock")).unwrap()
+}
+
+/// PRUNE deletes the worlds of KEYS, which are in order, and no other. A child
+/// that another test's thread forks holds, until it runs its program, every
+/// lock this process has open, one a prune just took among them: that
+/// world's lock then reads as held, so it stays for the next prune.
+fn assert_prunes(prune: impl Fn() -> std::io::Result<Vec<String>>, keys: &[String]) {
+    let start = std::time::Instant::now();
+    let mut deleted = prune().unwrap();
+    while deleted.len() < keys.len() && start.elapsed() < std::time::Duration::from_secs(10) {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        deleted.extend(prune().unwrap());
+    }
+    deleted.sort();
+    assert_eq!(deleted, keys);
 }
 
 #[test]
@@ -561,7 +574,7 @@ fn pruning_deletes_an_old_worlds_files_and_spares_one_in_use() {
     // A restored process maps HELD: it holds its use lock shared.
     let in_use = std::fs::File::open(dir.join(format!("{held}.use"))).unwrap();
     assert!(host::lock(&in_use, host::Flock::Shared).unwrap());
-    assert_eq!(current.prune().unwrap(), std::slice::from_ref(&old));
+    assert_prunes(|| current.prune(), std::slice::from_ref(&old));
     let names: Vec<String> = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
     assert!(!names.iter().any(|n| n.starts_with(&old)), "{names:?}");
     assert_eq!(names.iter().filter(|n| n.starts_with(&held)).count(), 6);
@@ -590,9 +603,91 @@ fn a_world_being_built_counts_in_its_familys_bound() {
     }
     // A batch builder's prune leaves the GUI's family alone, even a
     // world of it unused for over a week, which `prune` deletes.
-    assert_eq!(current.prune_family().unwrap(), ["b".repeat(64)]);
-    assert_eq!(current.prune().unwrap(), ["f".repeat(64)]);
+    assert_prunes(|| current.prune_family(), &["b".repeat(64)]);
+    assert_prunes(|| current.prune(), &["f".repeat(64)]);
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A store with a world of each of WORLDS, a key's digit, its executable and
+/// the hours since its last use, and a batch builder's world of another
+/// family, which has published nothing.
+fn store_of(name: &str, worlds: &[(&str, &Path, u64)]) -> World {
+    let store = marked_store(name);
+    for (key, exe, hours) in worlds {
+        let recipe = ["consumer t".to_owned(), "launch gui".to_owned(), format!("exe {}", exe.display())];
+        let used = host::clock() - std::time::Duration::from_secs(hours * 3600);
+        for (suffix, text) in [("json", json!({"recipe": recipe}).to_string()), ("rwi", String::new()), ("use", String::new()), ("lock", String::new())] {
+            let path = store.join(format!("{}.{suffix}", key.repeat(64)));
+            std::fs::write(&path, text).unwrap();
+            std::fs::File::options().write(true).open(&path).unwrap().set_modified(used).unwrap();
+        }
+    }
+    World { store, key: [0xaa; 32], recipe: vec!["consumer t".into(), "launch batch".into()] }
+}
+
+/// A world whose executable is missing goes at any launch's prune, whichever
+/// family it is of, once a day passed since its last use. One in use or
+/// being built stays, and one whose executable cannot be looked for.
+#[test]
+fn pruning_deletes_the_unused_worlds_of_a_missing_executable_only() {
+    use std::os::unix::fs::PermissionsExt;
+    let builds = std::env::temp_dir().join(format!("romacs-prune-missing-builds-{}", std::process::id()));
+    std::fs::create_dir_all(builds.join("locked")).unwrap();
+    std::fs::write(builds.join("romacs"), "").unwrap();
+    std::fs::write(builds.join("locked/romacs"), "").unwrap();
+    std::fs::set_permissions(builds.join("locked"), PermissionsExt::from_mode(0o000)).unwrap();
+    let (there, locked, missing) = (builds.join("romacs"), builds.join("locked/romacs"), builds.join("removed/target/romacs"));
+    let current = store_of("prune-missing", &[
+        ("b", &missing, 25), ("c", &missing, 23), // unused for a day, and not yet
+        ("d", &missing, 25), ("e", &missing, 25), // in use, and being built
+        ("f", &there, 25), ("0", &locked, 25), ("3", Path::new("removed/romacs"), 25), // no absolute name
+    ]);
+    let lock = |key: &str, suffix: &str, how| {
+        let file = std::fs::File::open(current.store.join(format!("{}.{suffix}", key.repeat(64)))).unwrap();
+        assert!(host::lock(&file, how).unwrap());
+        file
+    };
+    let busy = (lock("d", "use", host::Flock::Shared), lock("e", "lock", host::Flock::Exclusive));
+    assert_prunes(|| current.prune_family(), &["b".repeat(64)]);
+    drop(busy);
+    assert_prunes(|| current.prune_family(), &["d".repeat(64), "e".repeat(64)]); // once no process holds them
+    std::fs::set_permissions(builds.join("locked"), PermissionsExt::from_mode(0o700)).unwrap();
+    let _ = std::fs::remove_dir_all(&builds);
+    let _ = std::fs::remove_dir_all(&current.store);
+}
+
+/// An executable linked again between the look for it and the store's lock
+/// keeps its world, as a world used meanwhile is kept.
+#[test]
+fn pruning_looks_again_before_it_deletes() {
+    let builds = std::env::temp_dir().join(format!("romacs-prune-again-builds-{}", std::process::id()));
+    std::fs::create_dir_all(builds.join("other")).unwrap();
+    let (linked, gone) = (builds.join("linked"), builds.join("gone"));
+    let current = store_of("prune-again", &[("b", &linked, 25), ("c", &gone, 25), ("d", &gone, 25)]);
+    let described = current.described().unwrap();
+    std::fs::write(&linked, "").unwrap();
+    let mark = std::fs::File::options().write(true).open(current.store.join(format!("{}.use", "c".repeat(64)))).unwrap();
+    mark.set_modified(host::clock()).unwrap();
+    assert_prunes(|| current.prune_described(&described, true, MOST_WORLDS), &["d".repeat(64)]);
+    let _ = std::fs::remove_dir_all(&builds);
+    let _ = std::fs::remove_dir_all(&current.store);
+}
+
+/// A lock that cannot be opened may be held: its world stays.
+#[test]
+fn pruning_keeps_a_world_whose_lock_it_cannot_open() {
+    use std::os::unix::fs::PermissionsExt;
+    let missing = std::env::temp_dir().join("romacs-prune-locked-removed");
+    let current = store_of("prune-locked", &[("b", &missing, 25), ("c", &missing, 25)]);
+    let mark = current.store.join(format!("{}.use", "b".repeat(64)));
+    let in_use = std::fs::File::open(&mark).unwrap();
+    assert!(host::lock(&in_use, host::Flock::Shared).unwrap());
+    std::fs::set_permissions(&mark, PermissionsExt::from_mode(0o400)).unwrap();
+    // The other has no lock at all: no process ever held it.
+    for suffix in ["use", "lock"] { std::fs::remove_file(current.store.join(format!("{}.{suffix}", "c".repeat(64)))).unwrap(); }
+    assert_prunes(|| current.prune_family(), &["c".repeat(64)]);
+    assert!(mark.exists());
+    let _ = std::fs::remove_dir_all(&current.store);
 }
 
 /// A builder that published a world has not failed, even when the world
@@ -605,7 +700,7 @@ fn a_world_published_stale_is_no_builder_failure() {
     let dir = marked_store("published-stale");
     let world = World { store: dir.clone(), key: [0xab; 32], recipe: vec!["consumer t".into()] };
     // A record that no longer holds: a variable the build saw set, unset now.
-    let manifest = json!({"records": [{"kind": "env", "form": "process", "name": "ROMACS_TEST_PUBLISHED_STALE", "value": "built"}],
+    let manifest = json!({"format": FORMAT, "absent": {}, "records": [{"kind": "env", "form": "process", "name": "ROMACS_TEST_PUBLISHED_STALE", "value": "built"}],
                           "uncaptured": []});
     let before = world.publication();
     world.publish(".json", manifest.to_string().as_bytes()).unwrap();

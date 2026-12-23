@@ -14,11 +14,14 @@
 //! clock in between.  It never passes an event before that event happens,
 //! and an event the last launch did not have holds it still.  Nothing is
 //! hidden or refused: the screen only shows what startup says it does.
+//! A planned restart's bar gives startup its first half and the buffers
+//! that are back, as Lisp counts them, the second.
+mod look;
 mod screen;
 
 use romacs_display_protocol::px;
 use romacs_display_runtime::paint_host::{INITIAL_FRAME, PaintSender};
-use romacs_layout_input::Face;
+pub use look::{Colours, Look};
 use screen::{Shown, snapshot};
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -30,6 +33,10 @@ pub const FIRST_START: &str = "Preparing Romacs (first start)...";
 
 /// How often the painter checks for new progress or a resize.
 const PERIOD: Duration = Duration::from_millis(40);
+/// How often it looks for the window's size before its first frame, and
+/// for how long: a window none sizes shows the frame as asked for.
+const SIZE_LOOK: Duration = Duration::from_millis(2);
+const SIZE_WAIT: Duration = Duration::from_secs(10);
 /// The bar's end until the session's first frame takes over.
 const CAP: f64 = 0.97;
 /// With no launch measured yet, the seconds at which the bar is half full:
@@ -77,13 +84,14 @@ impl Profile {
 }
 
 /// Where the bar is, 0 to [`CAP`], ELAPSED seconds into a launch that saw
-/// SEEN, paced by EXPECTED (the last launch's events).
+/// SEEN, paced by EXPECTED (the last launch's events): from the furthest
+/// of them seen, so that two which change places do not take it back.
 #[must_use]
 pub fn fraction(expected: &Profile, seen: &[(String, f64)], elapsed: f64) -> f64 {
     let Some(total) = expected.events.last().map(|event| event.1.max(0.1)) else {
         return (elapsed / (elapsed + FIRST_GUESS)).min(CAP);
     };
-    let reached = seen.iter().rev().find_map(|(key, _)| expected.events.iter().position(|(k, _)| k == key));
+    let reached = seen.iter().filter_map(|(key, _)| expected.events.iter().position(|(k, _)| k == key)).max();
     let (low, high) = match reached {
         Some(i) => (expected.events[i].1, expected.events.get(i + 1).map_or(total, |event| event.1)),
         None => (0.0, expected.events.first().map_or(total, |event| event.1)),
@@ -91,15 +99,11 @@ pub fn fraction(expected: &Profile, seen: &[(String, f64)], elapsed: f64) -> f64
     (elapsed.clamp(low, high.max(low)) / total).min(CAP)
 }
 
-/// A step that counts how far it is (`romacs-progress-functions`: a
-/// restore's buffers, the agent sessions), as it last said.
+/// A step that failed, which keeps a line of its own under the bar.
 #[derive(Clone, Debug, PartialEq)]
 struct Step {
     stage: String,
     label: String,
-    /// Done of how many.
-    count: Option<(u64, u64)>,
-    failed: bool,
 }
 
 /// What startup reported so far, while the screen shows.
@@ -110,8 +114,12 @@ struct Report {
     seen: Vec<(String, f64)>,
     counts: HashMap<String, u32>,
     label: String,
-    /// The steps that count, in the order they first spoke.
+    /// The steps that failed, in that order.
     steps: Vec<Step>,
+    /// The share of a planned restart's buffers that is back.
+    restored: Option<f64>,
+    /// Wakes the painter for one of them.
+    painter: Wake,
     /// When startup failed, in seconds since the screen began, and why.
     failed: Option<(f64, String)>,
 }
@@ -124,35 +132,39 @@ fn report() -> std::sync::MutexGuard<'static, Option<Report>> {
 
 impl Report {
     fn new(expected: Profile) -> Self {
-        Self { began: Instant::now(), reduced: false, expected, seen: vec![], counts: HashMap::new(), label: "Opening the world".to_owned(), steps: vec![], failed: None }
+        Self { began: Instant::now(), reduced: false, expected, seen: vec![], counts: HashMap::new(), label: "Loading Lisp".to_owned(), steps: vec![], restored: None, painter: Wake::default(), failed: None }
     }
 
-    /// STAGE reached, now at LABEL (empty: the words stay); a step that
-    /// counts or failed (COUNT, FAILED) says LABEL on its own line.
-    fn step(&mut self, stage: &str, label: &str, count: Option<(u64, u64)>, failed: bool) {
+    /// STAGE reached, now at LABEL (empty: the words stay); one that FAILED
+    /// says LABEL on its own line.  COUNT is how many it did, and of how many.
+    fn step(&mut self, stage: &str, label: &str, failed: bool, count: Option<(u32, u32)>) {
+        if stage == "restore" && let (Some(share), Some((done, of))) = (&mut self.restored, count) {
+            *share = share.max(if done >= of { 1.0 } else { f64::from(done) / f64::from(of) });
+            // The last one is back a few milliseconds before the session's
+            // first frame: the painter cannot leave it to its next look.
+            self.painter.signal(Signal::Look);
+        }
         let n = self.counts.entry(stage.to_owned()).or_insert(0);
         *n += 1;
         let key = if *n == 1 { stage.to_owned() } else { format!("{stage}#{n}") };
         self.seen.push((key, self.began.elapsed().as_secs_f64()));
-        let own_line = count.is_some() || failed;
-        if !label.is_empty() && !own_line { label.clone_into(&mut self.label); }
-        if own_line {
-            let line = Step { stage: stage.to_owned(), label: if label.is_empty() { stage.to_owned() } else { label.to_owned() }, count, failed };
+        if failed {
+            let line = Step { stage: stage.to_owned(), label: if label.is_empty() { stage.to_owned() } else { label.to_owned() } };
             match self.steps.iter_mut().find(|s| s.stage == stage) {
                 Some(known) => *known = line,
                 None => self.steps.push(line),
             }
+        } else if !label.is_empty() {
+            label.clone_into(&mut self.label);
         }
     }
 
-    /// Startup failed with ERROR: the step it was at fails, and the bar
-    /// stops where it was.
     /// Startup failed with ERROR: the step it was at fails, FIRST (the
     /// first error of Romacs's Lisp startup went on past, often its cause)
     /// shows above ERROR, and the bar stops where it was.
     fn fail(&mut self, error: &str, first: Option<&str>) {
         let at = std::mem::replace(&mut self.label, FAILED.to_owned());
-        self.step(FAILED_STAGE, &at, None, true);
+        self.step(FAILED_STAGE, &at, true, None);
         let shown = if let Some(first) = first.filter(|first| *first != error) {
             format!("{first}\n\nThen: {error}")
         } else {
@@ -164,7 +176,9 @@ impl Report {
     /// What the screen says now.
     fn now(&self) -> Now {
         let elapsed = self.failed.as_ref().map_or_else(|| self.began.elapsed().as_secs_f64(), |(at, _)| *at);
-        Now { reduced: self.reduced, label: self.label.clone(), filled: fraction(&self.expected, &self.seen, elapsed), steps: self.steps.clone(),
+        let paced = fraction(&self.expected, &self.seen, elapsed);
+        let filled = self.restored.map_or(paced, |share| paced / 2.0 + share * (1.0 - paced / 2.0));
+        Now { reduced: self.reduced, label: self.label.clone(), filled, steps: self.steps.clone(),
               error: self.failed.as_ref().map(|(_, error)| error.clone()) }
     }
 }
@@ -177,13 +191,13 @@ pub(crate) fn motion_reduced(reduced: bool) {
 
 /// Startup reached STAGE, now at LABEL (empty: the words stay).  Nothing
 /// once the screen has gone, or when none shows.
-pub fn step(stage: &str, label: &str) { let _ = step_counted(stage, label, None, false); }
+pub fn step(stage: &str, label: &str) { let _ = step_ended(stage, label, false, None); }
 
-/// [`step`], for a step that counts (COUNT: done of how many) or FAILED:
+/// [`step`], for a step that may have FAILED or has a COUNT (done, of):
 /// whether a screen showed it.
 #[must_use]
-pub fn step_counted(stage: &str, label: &str, count: Option<(u64, u64)>, failed: bool) -> bool {
-    report().as_mut().map(|report| report.step(stage, label, count, failed)).is_some()
+pub fn step_ended(stage: &str, label: &str, failed: bool, count: Option<(u32, u32)>) -> bool {
+    report().as_mut().map(|report| report.step(stage, label, failed, count)).is_some()
 }
 
 /// Startup failed with ERROR: the screen shows the step it was at failed,
@@ -198,12 +212,11 @@ pub fn fail(error: &str, first: Option<&str>) {
 /// in the user's words; None keeps the words.
 fn after(phase: &str) -> Option<&'static str> {
     Some(match phase {
-        "world-open" => "Restoring the world",
         "world-restored" | "world-none" => "Starting Lisp",
         "session-lisp" => "Loading your init",
-        "user-init" => "Finishing startup",
+        "user-init" => "Finishing your init",
         "finish-loadup" => "Starting the session",
-        "server" => "Drawing",
+        "server" => "Opening windows",
         _ => return None,
     })
 }
@@ -214,7 +227,7 @@ pub fn phase(phase: &str) {
 }
 
 impl Report {
-    fn phase(&mut self, phase: &str) { self.step(phase, after(phase).unwrap_or(""), None, false); }
+    fn phase(&mut self, phase: &str) { self.step(phase, after(phase).unwrap_or(""), false, None); }
 }
 
 /// What the screen says at one moment.
@@ -237,7 +250,7 @@ impl Now {
     }
 }
 
-/// The words, the bar, the counting steps and a failure's error now.
+/// The words, the bar, the failed steps and a failure's error now.
 fn view() -> Option<Now> {
     report().as_ref().map(Report::now)
 }
@@ -249,37 +262,41 @@ pub fn profile_path() -> Option<PathBuf> {
         .map(|state| state.join("romacs/launch-profile.json"))
 }
 
-/// Interruptible stop signal shared between [`Loading`] and the painter thread,
-/// so [`Loading::finish`] wakes the painter immediately instead of blocking up
-/// to [`PERIOD`] in `thread::sleep`.
-#[derive(Clone, Default)]
-struct Stop(Arc<(Mutex<bool>, Condvar)>);
+/// What the painter is to do before its [`PERIOD`] is over.
+#[derive(Clone, Copy, Default, PartialEq)]
+enum Signal { #[default] Wait, Look, Stop }
 
-impl Stop {
-    fn is_stopped(&self) -> bool {
-        *self.0.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+/// The painter's signal, shared with [`Loading`] and [`Report`]: it wakes at
+/// once, to look for news or for good, instead of at the end of a sleep.
+#[derive(Clone, Default)]
+struct Wake(Arc<(Mutex<Signal>, Condvar)>);
+
+impl Wake {
+    fn lock(&self) -> std::sync::MutexGuard<'_, Signal> {
+        self.0.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
-    fn signal(&self) {
-        *self.0.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = true;
+    fn is_stopped(&self) -> bool { *self.lock() == Signal::Stop }
+
+    fn signal(&self, signal: Signal) {
+        let mut now = self.lock();
+        if *now != Signal::Stop { *now = signal; }
         self.0.1.notify_all();
     }
 
+    /// Wait for a signal, DURATION at most: whether it is to stop.
     fn wait_timeout(&self, duration: Duration) -> bool {
-        let guard = self.0.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        if *guard || duration.is_zero() {
-            return *guard;
-        }
-        let (guard, _) = self.0.1.wait_timeout_while(guard, duration, |stopped| !*stopped)
+        let (mut now, _) = self.0.1.wait_timeout_while(self.lock(), duration, |now| *now == Signal::Wait)
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        *guard
+        if *now == Signal::Look { *now = Signal::Wait; }
+        *now == Signal::Stop
     }
 }
 
 /// The screen: [`Loading::finish`] hands its window to the session;
 /// dropped unfinished (startup failed first) it stops, and keeps no pace.
 pub struct Loading {
-    stop: Stop,
+    stop: Wake,
     thread: Option<std::thread::JoinHandle<u64>>,
     profile: Option<PathBuf>,
     /// Whether the first frame painted, once asked: the painter's answer.
@@ -300,7 +317,7 @@ impl Loading {
     /// at, after every one this screen may have submitted.  This launch's
     /// events become the next one's pace.
     pub fn finish(mut self) -> u64 {
-        self.stop.signal();
+        self.stop.signal(Signal::Stop);
         let joined = self.thread.take().map(std::thread::JoinHandle::join);
         // After the join the painter's answer is in, or it never will be.
         let shown = self.shown();
@@ -332,25 +349,9 @@ impl Drop for Loading {
     /// Unfinished: the painter stops and lets the window go, and what was
     /// reported is dropped.  After `finish`, nothing is left to do.
     fn drop(&mut self) {
-        self.stop.signal();
+        self.stop.signal(Signal::Stop);
         if let Some(thread) = self.thread.take() { let _ = thread.join(); }
         report().take();
-    }
-}
-
-/// The screen's face: the bare VM's default face in FAMILY at SIZE pixels
-/// (white on black, normal weight/slant/width, no decorations), constructed
-/// directly without building a throwaway `Vm` before the world is adopted.
-fn screen_face(family: String, size: f32) -> Face {
-    Face {
-        foreground: [0xff, 0xff, 0xff],
-        background: [0x00, 0x00, 0x00],
-        family,
-        pixel_size: size,
-        weight: 400,
-        italic: false,
-        width: 5,
-        decor: romacs_layout_input::Decor::default(),
     }
 }
 
@@ -369,9 +370,12 @@ fn first_frame(painted: &Result<(), String>, tx: &std::sync::mpsc::Sender<bool>)
     if painted.is_err() { report().take(); }
 }
 
+/// A frame laid out, and what moves over it.
+type Scene = (romacs_display_protocol::frame_glyphs::FrameGlyphBuffer, Vec<(u64, romacs_display_protocol::text_animation::TextAnimation)>);
+
 struct Painter<'a> {
     sender: &'a PaintSender,
-    face: &'a Face,
+    look: &'a Look,
     engine: Option<romacs_layout::LayoutEngine>,
     // Braille can be taller than a face's cell. Retain the logo scale that
     // left room for the words and bar at each window size.
@@ -380,11 +384,16 @@ struct Painter<'a> {
 
 impl Painter<'_> {
     fn paint(&mut self, presentation: u64, size: (u32, u32), now: &Now) -> Result<(), String> {
+        let (frame, animations) = self.lay_out(presentation, size, now)?;
+        self.sender.submit_scene(frame, vec![], animations, false)
+    }
+
+    fn lay_out(&mut self, presentation: u64, size: (u32, u32), now: &Now) -> Result<Scene, String> {
         let engine = match &mut self.engine {
             Some(engine) => engine,
             None => self.engine.insert(crate::bundled_fonts::layout_engine()?),
         };
-        let cell = engine.frame_metrics(self.face)?;
+        let cell = engine.frame_metrics(&self.look.face)?;
         let scale = self.scales.entry(size).or_insert(1.0);
         let mut tries = 0;
         loop {
@@ -392,27 +401,33 @@ impl Painter<'_> {
                 reduced: now.reduced, scale: *scale, label: &now.label, filled: now.filled, steps: &now.steps,
                 error: now.error.as_deref(),
             };
-            let (screen, logo) = snapshot(self.face, size, cell, &shown);
+            let (screen, logo) = snapshot(self.look, size, cell, &shown);
             let length = screen.windows[0].snapshot.text.utf8.len();
             let (frame, ends) = engine.layout_frame(&std::rc::Rc::new(screen), presentation, None)?;
             tries += 1;
             if tries > 5 || ends.first().is_none_or(|end| end.visible_end > length) {
                 // Animation keys for Lisp windows include the window id.
                 // The host's own logo uses zero until the first session paint.
-                let animations = logo.into_iter().map(|logo| (0, logo)).collect();
-                return self.sender.submit_scene(frame, vec![], animations, false);
+                return Ok((frame, logo.into_iter().map(|logo| (0, logo)).collect()));
             }
             *scale *= 0.88;
         }
     }
 
-    fn run(&mut self, initial: (u32, u32), stopped: &Stop, submitted: &std::sync::atomic::AtomicU64,
+    fn run(&mut self, initial: (u32, u32), stopped: &Wake, submitted: &std::sync::atomic::AtomicU64,
            first_tx: &std::sync::mpsc::Sender<bool>) -> u64 {
         let sender = self.sender;
-        // The window's size as the compositor made it, once it says.
+        let mut now = view().unwrap_or_default();
+        // Nothing shows before the GPU has the window, and only then is its
+        // size known: a frame laid out for a guess would jump at the next.
+        // This layout finds the fonts meanwhile.
+        if sender.window_size(INITIAL_FRAME).is_none() && self.lay_out(1, initial, &now).is_ok() {
+            let end = Instant::now() + SIZE_WAIT;
+            while sender.window_size(INITIAL_FRAME).is_none() && Instant::now() < end && !stopped.wait_timeout(SIZE_LOOK) {}
+            now = view().unwrap_or_default();
+        }
         let size = || sender.window_size(INITIAL_FRAME).unwrap_or(initial);
         let (mut presentation, mut shown) = (1, size());
-        let mut now = view().unwrap_or_default();
         let painted = self.paint(presentation, shown, &now);
         first_frame(&painted, first_tx);
         // A first frame that failed may still have been submitted.
@@ -440,30 +455,28 @@ impl Painter<'_> {
 }
 
 /// Show the screen as presentation 1, before any VM can, laid out by an
-/// engine of its own on a thread of its own in FAMILY at SIZE pixels
-/// (`screen_face`), once the bundled fonts are registered; it keeps
-/// reporting until [`Loading::finish`].  The caller goes on meanwhile; the
-/// painter says whether the first frame painted (`romacs-world`'s
-/// `loading-frame`, [`Loading::shown`]).  Painted means submitted: the
-/// first frame never waits for the GPU to start.
+/// engine of its own on a thread of its own in LOOK, once the bundled fonts
+/// are registered; it keeps reporting until [`Loading::finish`].  The
+/// caller goes on meanwhile; the painter says whether the first frame
+/// painted (`romacs-world`'s `loading-frame`, [`Loading::shown`]).
+/// Painted means submitted: the first frame waits for the window's size, which the GPU's start gives.
 /// PROFILE paces the bar, and this launch's events are written there when
-/// it ends.
+/// it ends.  RESTORING: a planned restart, whose buffers have a share.
 ///
 /// # Errors
 /// Returns an error if the loading thread cannot start. A failure painting its
 /// first frame is reported separately through [`Loading::shown`].
-pub fn start(sender: Arc<PaintSender>, width: u32, height: u32, (family, size): (String, f32), profile: Option<PathBuf>) -> Result<Loading, String> {
-    let face = screen_face(family, size);
+pub fn start(sender: Arc<PaintSender>, size: (u32, u32), look: Look, profile: Option<PathBuf>, restoring: bool) -> Result<Loading, String> {
     let expected = profile.as_deref().map(Profile::read).unwrap_or_default();
-    *report() = Some(Report::new(expected));
-    let stop = Stop::default();
+    let stop = Wake::default();
+    *report() = Some(Report { restored: restoring.then_some(0.0), painter: stop.clone(), ..Report::new(expected) });
     let stopped = stop.clone();
     let next = Arc::new(std::sync::atomic::AtomicU64::new(2));
     let submitted = next.clone();
     let (first_tx, first) = std::sync::mpsc::channel();
     let thread = std::thread::Builder::new().name("romacs-loading".into()).spawn(move || {
-        Painter { sender: &sender, face: &face, engine: None, scales: HashMap::new() }
-            .run((width, height), &stopped, &submitted, &first_tx)
+        Painter { sender: &sender, look: &look, engine: None, scales: HashMap::new() }
+            .run(size, &stopped, &submitted, &first_tx)
     }).map_err(|e| {
         let error = e.to_string();
         frame_event(Some(&error));

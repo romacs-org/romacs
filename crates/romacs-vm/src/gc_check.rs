@@ -147,7 +147,7 @@ impl Vm {
         values.extend_from_slice(self.standard_cases.roots());
         values.push(self.mutator.command_point.1);
         self.charsets.trace(values);
-        assert!(self.external_store_roots(values, |_| false, |_| false, || false).is_some());
+        assert!(self.external_store_roots(values, |_| false, |_| false, &[], || false).is_some());
         // HOST(dynamic:saved): verify's reference marker: the saved values are roots it reads again
         for &(slot, old, buffer, _) in &self.mutator.dynamic {
             values.extend([old, self.var(slot), buffer, Value::reference(slot + 1, 7)]);
