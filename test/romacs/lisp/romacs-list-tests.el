@@ -293,7 +293,7 @@ level, that colour's alone."
   (with-temp-buffer
     (romacs-list-mode)
     (setq-local romacs-list-multiline t
-                romacs-list-selection-bar (propertize "▎" 'face 'bold)
+                romacs-list-selection-box (lambda (row) (list 'romacs-block :id (plist-get row :id)))
                 romacs-list-banner t
                 romacs-list-line-function (lambda (row _w)
                                             (format "%s\n  sub-%s" (plist-get row :id) (plist-get row :id))))
@@ -303,13 +303,10 @@ level, that colour's alone."
           (should (equal (mapcar (lambda (r) (plist-get r :id)) (romacs-list-shown-rows)) '(first second)))
           (should (eq (plist-get (romacs-list-row) :id) 'first))
           (should (overlayp romacs-list--selection-ov))
-          (should (= (length romacs-list--bar-ovs) 2))
-          ;; The bar overlays only the list-owned gutter space, never caller text.
-          (dolist (ov romacs-list--bar-ovs)
-            (should (equal (buffer-substring-no-properties (overlay-start ov) (overlay-end ov)) " ")))
           (romacs-list-next 1)
           (should (eq (plist-get (romacs-list-row) :id) 'second))
           (romacs-list-highlight)
+          (should (equal (overlay-get romacs-list--selection-ov 'romacs-block) '(romacs-block :id second)))
           (should (string-search "sub-second"
                                  (buffer-substring-no-properties (overlay-start romacs-list--selection-ov)
                                                                  (overlay-end romacs-list--selection-ov))))
@@ -324,7 +321,6 @@ level, that colour's alone."
           (before '((:id a) (:id b) (:id c) (:id d)))
           (after '((:id d :changed t) (:id b) (:id e) (:id c))))
       (setq-local romacs-list-multiline t
-                  romacs-list-selection-bar "|"
                   romacs-list-line-function
                   (lambda (row width)
                     (push (plist-get row :id) drawn)
@@ -337,8 +333,8 @@ level, that colour's alone."
         (should (equal (nreverse drawn) '(d e)))
         (should (equal (romacs-list-shown-rows) after))
         (should (eq (romacs-list-tests--at) 'b))
-        (should (eq (char-after inside) ?b))
-        (should (equal (romacs-list-tests--lines) '(" d" " 19" " b" " 19" " e" " 19" " c" " 19" "")))
+        (should (equal (char-before inside) ?b))
+        (should (equal (romacs-list-tests--lines) '("d" "20" "b" "20" "e" "20" "c" "20" "")))
         (let ((tick (buffer-chars-modified-tick)))
           (romacs-list-render (current-buffer) after 20 t)
           (should (= tick (buffer-chars-modified-tick))))

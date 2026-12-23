@@ -130,6 +130,6 @@ directory recorded, which the abbreviation shown may not expand back to."
 (ert-deftest romacs-agent-board-project-lead-keeps-a-wide-mark ()
   (let ((romacs-agent-glyphs t) (mark (romacs-agent-glyph 'limited)))
     (should (= (string-width mark) 2))
-    (should (string-prefix-p mark (romacs-agent-board--lead mark '(:key limited))))))
+    (should (string-prefix-p (concat " " mark) (romacs-agent-board--lead mark)))))
 
 ;;; romacs-agent-board-project-tests.el ends here

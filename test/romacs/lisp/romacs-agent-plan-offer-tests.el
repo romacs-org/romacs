@@ -70,7 +70,7 @@
     (with-temp-buffer
       (romacs-agent-board-mode)
       (romacs-agent-board--render (current-buffer) 100)
-      (should (string-match-p "Asks you +▌Plan fixture" (buffer-string))))
+      (should (string-match-p "Asks you +Plan fixture" (buffer-string))))
     (should (= 0 (hash-table-count romacs-agent-log--chats)))))
 
 (ert-deftest romacs-agent-plan-offer-menu-waits-on-user ()

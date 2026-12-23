@@ -426,7 +426,9 @@ after it."
       (delq nil
             (list (when (plist-get row :worker-asks) '(romacs-agent-board-open-worker . "waiting worker"))
                   (when romacs-agent-board--project '(romacs-agent-board-narrow-project . "all"))
-                  (when (memq key '(approval question)) '(romacs-agent-board-approve . "approve"))
+                  (pcase key
+                    ('approval '(romacs-agent-board-approve . "approve"))
+                    ('question '(romacs-agent-board-approve . "answer")))
                   (when row '(romacs-agent-board-open . "open"))
                   (when (eq kind 'thread) '(romacs-agent-board-settle . "settle"))
                   (unless romacs-agent-board--project '(romacs-agent-board-narrow-project . "project"))
@@ -442,7 +444,7 @@ after it."
   (let* ((close (romacs-key-hints '((quit-window . "close")) 'romacs-popup-also))
          (limit (max 8 (- width (string-width close) 3)))
          (left (romacs-key-hints (romacs-agent-board--footer-specs row) 'romacs-popup-also limit "  ")))
-    (romacs-agent-board--align-right (concat " " left) close width 1)))
+    (romacs-agent-board--align-right (concat " " left) close width)))
 
 (defun romacs-agent-board--footer ()
   "Cached pinned bottom footer for the board's `mode-line-format'."
@@ -498,10 +500,9 @@ after it."
   (setq-local cursor-type nil
               desktop-save-buffer #'romacs-desktop-view-save
               revert-buffer-function #'romacs-agent-board--revert
-              hl-line-face 'romacs-agent-board-row
               mode-line-format '((:eval (romacs-agent-board--footer)))
               romacs-list-multiline t
-              romacs-list-selection-bar (romacs-ui-rail 'romacs-agent-board-bar)
+              romacs-list-selection-box #'romacs-agent-board--selected-box
               romacs-list-redraw-function #'romacs-agent-board--redraw
               romacs-list-line-function #'romacs-agent-board--line
               romacs-list-rule-face 'romacs-agent-rule
