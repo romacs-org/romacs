@@ -10,6 +10,7 @@
 
 (require 'cl-lib)
 (require 'subr-x)
+(require 'xdg)
 (require 'romacs-agent-rpc)
 (require 'romacs-icons-roles)
 (require 'romacs-key-hint)
@@ -322,7 +323,7 @@ RETIRING is t for one that ends: what is queued goes to the next."
   rpc ready refused retiring hello index-path db
   (next 0)
   (pending (make-hash-table :test #'eql))
-  queued retry-timer (retry-left 0))
+  queued retry-timer (attempts 0) spawned)
 
 (defvar romacs-mail--reconnect-timer nil
   "Timer scheduling async daemon reconnect/respawn after an unexpected drop.")
@@ -347,11 +348,19 @@ Nothing was done: ask again when it is finished"
   "Non-nil once a daemon of another program retired for this session.
 Only one does: two editors with different programs would take turns.")
 
-(defconst romacs-mail--retry-interval 0.05
-  "Seconds between async socket reconnect attempts after starting the daemon.")
-
-(defconst romacs-mail--retry-max 200
-  "Maximum async reconnect attempts (~10 s) before failing queued requests.")
+(defun romacs-mail--schedule-retry (conn)
+  "Schedule another socket attempt for CONN while startup is pending."
+  ;; Poll quickly for ten seconds.  The daemon before can take minutes to
+  ;; send its last message and leave, so allow five more at 1 Hz.
+  (let* ((attempt (cl-incf (romacs-mail--conn-attempts conn)))
+         (delay (cond ((<= attempt 200) 0.05)
+                      ((and (romacs-mail--conn-spawned conn) (<= attempt 500)) 1))))
+    (when delay
+      (setf (romacs-mail--conn-retry-timer conn)
+            (run-at-time delay nil #'romacs-mail--retry-connect))
+      (when (= attempt 201)
+        (romacs-mail--notify "Waiting for the mail daemon to start"))
+      t)))
 
 (defun romacs-mail-socket-path ()
   "Return the Unix socket path of the `romacs-mail' daemon."
@@ -362,6 +371,11 @@ Only one does: two editors with different programs would take turns.")
   "Return the spool directory for outgoing messages."
   (let ((runtime (or (getenv "XDG_RUNTIME_DIR") temporary-file-directory)))
     (expand-file-name "romacs/mail/outbox" runtime)))
+
+(defun romacs-mail-unsaved-dir ()
+  "Return the directory for sent messages that have no Sent copy.
+It is beside the index and, unlike the outbox, outlasts the login."
+  (expand-file-name "romacs/mail/unsaved" (xdg-data-home)))
 
 (defun romacs-mail--program ()
   "Locate the `romacs-mail' executable, or nil when not found."
@@ -439,9 +453,10 @@ Only one does: two editors with different programs would take turns.")
     (clrhash (romacs-mail--conn-pending conn))
     (when-let* ((rpc (romacs-mail--conn-rpc conn)))
       (romacs-agent-rpc-close rpc))
+    ;; What was pending may be done; what was queued never went out.
     (romacs-mail--fail-callbacks
-     (append pending queued)
-     (romacs-mail--error "disconnected" "Mail daemon left before it answered: it may have done this"))))
+     pending (romacs-mail--error "disconnected" "Mail daemon left before it answered: it may have done this"))
+    (romacs-mail--fail-callbacks queued (romacs-mail--error "unavailable" "Mail daemon disconnected"))))
 
 (defun romacs-mail-disconnect ()
   "Close the daemon connection explicitly without scheduling auto-reconnect."
@@ -481,8 +496,8 @@ process this one starts and does not keep."
           (make-process :name "romacs-mail-serve" :command (list "setsid" "--fork" program "serve")
                         :connection-type 'pipe :noquery t
                         :buffer nil :sentinel #'ignore)
-        (call-process program nil 0 nil "serve")))
-    t))
+        (call-process program nil 0 nil "serve"))
+      t)))
 
 (defun romacs-mail--try-socket (conn)
   "Attempt a non-blocking local socket connection for CONN; non-nil on success."
@@ -502,22 +517,15 @@ process this one starts and does not keep."
   "Timer callback retrying socket connection after spawning the daemon."
   (when-let* ((conn romacs-mail--conn))
     (setf (romacs-mail--conn-retry-timer conn) nil)
-    (cond
-     ((romacs-mail--try-socket conn) nil)
-     ((> (romacs-mail--conn-retry-left conn) 0)
-      (cl-decf (romacs-mail--conn-retry-left conn))
-      (setf (romacs-mail--conn-retry-timer conn)
-            (run-at-time romacs-mail--retry-interval nil #'romacs-mail--retry-connect)))
-     (t
+    (unless (or (romacs-mail--try-socket conn)
+                (romacs-mail--schedule-retry conn))
       (let ((queued (mapcar #'caddr (romacs-mail--take-queued conn))))
-        (setq romacs-mail--conn nil
-              ;; One that retires can take longer to send its last message.
-              romacs-mail--was-connected (or romacs-mail--was-connected romacs-mail--replaced))
+        (setq romacs-mail--conn nil)
         (romacs-mail--notify "Mail daemon did not answer" 'error)
         (romacs-mail--fail-callbacks
          queued (romacs-mail--error "unavailable" "Mail daemon did not answer"))
         (when romacs-mail--was-connected
-          (romacs-mail--schedule-reconnect)))))))
+          (romacs-mail--schedule-reconnect))))))
 
 (defun romacs-mail-connect ()
   "Ensure a non-blocking connection to the `romacs-mail' daemon is active."
@@ -528,31 +536,39 @@ process this one starts and does not keep."
     (let ((conn (romacs-mail--conn-make)))
       (setq romacs-mail--conn conn)
       (unless (romacs-mail--try-socket conn)
-        (setf (romacs-mail--conn-retry-left conn) (if (romacs-mail--spawn-daemon) romacs-mail--retry-max 0)
-              (romacs-mail--conn-retry-timer conn)
-              (run-at-time romacs-mail--retry-interval nil #'romacs-mail--retry-connect)))
+        (setf (romacs-mail--conn-spawned conn) (romacs-mail--spawn-daemon))
+        (romacs-mail--schedule-retry conn))
       conn)))
 
-(defun romacs-mail--dispatch-request (conn method params callback)
-  "Write JSON-RPC request METHOD with PARAMS on CONN and record CALLBACK."
-  (let ((id (cl-incf (romacs-mail--conn-next conn))))
-    (when callback
-      (puthash id callback (romacs-mail--conn-pending conn)))
-    (romacs-agent-rpc-send
-     (romacs-mail--conn-rpc conn)
-     (romacs-agent-rpc-request id method (or params (romacs-agent-rpc-object))))
-    id))
+(defun romacs-mail--dispatch-request (conn method params callback &optional admit)
+  "Write JSON-RPC request METHOD with PARAMS on CONN and record CALLBACK.
+ADMIT is as in `romacs-mail-request': nothing waits between it and the write."
+  (if (and admit (not (funcall admit)))
+      ;; Later: what CALLBACK does must not hold up the requests after this one.
+      (progn (run-at-time 0 nil #'romacs-mail--fail-callbacks (list callback)
+                          (romacs-mail--error "withdrawn" "The request was withdrawn before it was sent"))
+             nil)
+    (let ((id (cl-incf (romacs-mail--conn-next conn))))
+      (when callback
+        (puthash id callback (romacs-mail--conn-pending conn)))
+      (romacs-agent-rpc-send
+       (romacs-mail--conn-rpc conn)
+       (romacs-agent-rpc-request id method (or params (romacs-agent-rpc-object))))
+      id)))
 
-(defun romacs-mail-request (method params &optional callback)
+(defun romacs-mail-request (method params &optional callback admit)
   "Send async RPC METHOD with PARAMS; call CALLBACK with (RESULT ERROR).
-Connects and queues the request if the handshake has not finished yet."
+Connects and queues the request if the handshake has not finished yet.
+ADMIT, a function of no arguments, is asked once, as the request is about
+to be written: when it returns nil the request is not, and CALLBACK gets
+an error of kind `withdrawn'."
   (let ((conn (romacs-mail-connect)))
     (cond
-     ((romacs-mail-connected-p) (romacs-mail--dispatch-request conn method params callback))
+     ((romacs-mail-connected-p) (romacs-mail--dispatch-request conn method params callback admit))
      ((romacs-mail--conn-refused conn)
       (when callback (funcall callback nil (romacs-mail--conn-refused conn)))
       nil)
-     (t (push (list method params callback) (romacs-mail--conn-queued conn))
+     (t (push (list method params callback admit) (romacs-mail--conn-queued conn))
         nil))))
 
 ;;;###autoload

@@ -6,7 +6,7 @@ use romacs_mail::db::index::index_maildir;
 use romacs_mail::db::name::name;
 use romacs_mail::db::schema::open_writer;
 use romacs_mail::db::search::execute_search;
-use romacs_mail::db::threads::rebuild_all_threads;
+use romacs_mail::db::threads::rebuild_all_threads_in;
 use romacs_mail::model::MailConfig;
 use romacs_mail::spam::{SpamClass, retrain_messages};
 use rusqlite::Connection;
@@ -102,7 +102,7 @@ fn the_replies_to_a_mail_that_went_still_ask_for_it() {
         mail.index();
 
         let is = mail.threads();
-        rebuild_all_threads(&mut mail.conn).expect("rebuild");
+        rebuild_all_threads_in(&mail.conn).expect("rebuild");
         assert_eq!(is, mail.threads(), "{parent} {child}");
         assert_eq!(is.1, ["elder@x", "parent@x"]);
 
@@ -110,7 +110,7 @@ fn the_replies_to_a_mail_that_went_still_ask_for_it() {
         mail.put("C/5", "elder@x", "eli", "", "text");
         mail.index();
         let is = mail.threads();
-        rebuild_all_threads(&mut mail.conn).expect("rebuild");
+        rebuild_all_threads_in(&mail.conn).expect("rebuild");
         assert_eq!(is.0, mail.threads().0, "{parent} {child}");
         assert_eq!(is.0[1].1, is.0[2].1, "late with second: {is:?}");
     }
@@ -141,7 +141,7 @@ fn index_of_before(mail: &mut Mail) {
              DELETE FROM messages WHERE id NOT IN (SELECT message_id FROM files);",
         )
         .expect("undo");
-    rebuild_all_threads(&mut mail.conn).expect("threads");
+    rebuild_all_threads_in(&mail.conn).expect("threads");
     mail.conn.execute("UPDATE messages SET name = NULL", []).expect("unname");
 }
 
@@ -274,8 +274,8 @@ fn an_upgrade_that_breaks_off_changed_nothing() {
     assert!(open_writer(&path).is_err());
     assert_eq!(mail.conn.query_row(count, [], |r| r.get::<_, i64>(0)).expect("count"), 0);
     mail.conn.execute_batch("DROP TRIGGER broken").expect("drop");
-    let mut mail = mail.open_again();
-    rebuild_all_threads(&mut mail.conn).expect("threads");
+    let mail = mail.open_again();
+    rebuild_all_threads_in(&mail.conn).expect("threads");
     assert_eq!(all(&mail), made);
 }
 
@@ -628,7 +628,7 @@ fn a_search_finds_the_thread_of_a_name() {
     mail.put("A/3", "reply@x", "bob", "In-Reply-To: <start@x>\r\n", "text");
     mail.index();
     mail.conn.execute_batch("INSERT INTO tags SELECT id, 'held' FROM messages").expect("tag");
-    rebuild_all_threads(&mut mail.conn).expect("threads");
+    rebuild_all_threads_in(&mail.conn).expect("threads");
     let thread: i64 = mail.conn.query_row("SELECT thread_id FROM messages WHERE message_id = 'start@x'", [], |r| r.get(0)).expect("thread");
     for query in ["*", "tag:held", "from:bob"] {
         let clock = Clock { now: 1_796_300_000, utc_offset: 0 };

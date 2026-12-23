@@ -51,8 +51,8 @@ chat) is carried either way: what it shows lives outside the session.")
 
 (defvar warm-restart-blocker-functions nil
   "Abnormal hook naming why the current buffer cannot be handed over now.
-Each function runs in a buffer and returns nil or a string.  May be set
-buffer-locally.")
+Each function runs in a buffer, returns nil or a string and never waits (a
+restart's last look calls it).  May be set buffer-locally.")
 
 (defvar-local warm-restart-regenerable nil
   "Non-nil when this buffer is a view its package rebuilds.
@@ -61,11 +61,11 @@ carried anyway.")
 
 (defvar-local warm-restart-unsaved-data-function nil
   "A function returning the text typed in this buffer and saved nowhere else.
-It returns nil or a blank string when there is none, and stars its secrets
-before it strips their properties (`warm-restart-redacted').  For a buffer
-its package carries as data (`desktop-save-buffer'), which no
-`buffer-modified-p' speaks for: a crash of the session restoring it gives
-this text back.")
+It returns nil or a blank string when there is none, never waits (a
+restart's last look calls it), and stars its secrets before it strips
+their properties (`warm-restart-redacted').  For a buffer its package
+carries as data (`desktop-save-buffer'), which no `buffer-modified-p'
+speaks for: a crash of the session restoring it gives this text back.")
 
 (defvar-local warm-restart-buffer-id nil
   "This buffer's identity in session images, made at its first image:
@@ -100,20 +100,24 @@ what the image did not carry (:lost), problems, and timings.")
 
 ;;;; Records and their names
 
+(defvar warm-restart--id-owners (make-hash-table :test #'equal :weakness 'value)
+  "The buffer each id was last given to (`warm-restart--take-id').")
+
+(defun warm-restart--has-id-p (id buffer)
+  "Whether BUFFER is live and ID its own, no clone's copy."
+  (and (buffer-live-p buffer) (equal (buffer-local-value 'warm-restart-buffer-id buffer) (cons id buffer))))
+
 (defun warm-restart--buffer-id ()
   "The current buffer's id, made on first use."
-  (if (eq (cdr-safe warm-restart-buffer-id) (current-buffer))
-      (car warm-restart-buffer-id)
-    (let ((id (format "%d-%s-%d" (emacs-pid) (format-time-string "%s%N") (random 1000000))))
-      (setq warm-restart-buffer-id (cons id (current-buffer)))
-      id)))
+  (unless (eq (cdr-safe warm-restart-buffer-id) (current-buffer))
+    (warm-restart--take-id (format "%d-%s-%d" (emacs-pid) (format-time-string "%s%N") (random 1000000))))
+  (car warm-restart-buffer-id))
 
 (defun warm-restart--take-id (id)
   "Give the current buffer, which holds the text of image record ID, that
 ID, unless a live buffer has it: a later image then names it the same."
-  (unless (cl-some (lambda (buffer)
-                     (equal (buffer-local-value 'warm-restart-buffer-id buffer) (cons id buffer)))
-                   (buffer-list))
+  (unless (warm-restart--has-id-p id (gethash id warm-restart--id-owners))
+    (puthash id (current-buffer) warm-restart--id-owners)
     (setq warm-restart-buffer-id (cons id (current-buffer)))))
 
 (defconst warm-restart--shell-modes
@@ -167,7 +171,8 @@ The rest are settings, which only an older image carries."
 ;;;; Portable data
 
 (defun warm-restart--portable-p (object)
-  "Non-nil when OBJECT prints as data that reads back equal.
+  "Non-nil when OBJECT prints as data that reads back equal, but for its
+secrets: a string with one prints as stars, its properties left out.
 Markers, buffers, windows, frames, processes, records, compiled code and
 the like are not; nor is a hash table of a test other than the built-in
 three.  Shared and circular structure is walked once."
@@ -177,7 +182,7 @@ three.  Shared and circular structure is walked once."
            (cond ((or (numberp x) (symbolp x) (bool-vector-p x)) t)
                  ((gethash x seen) t)
                  (t (puthash x t seen)
-                    (cond ((stringp x) (cl-every #'ok (object-intervals x)))
+                    (cond ((stringp x) (or (warm-restart--secret-p x) (cl-every #'ok (object-intervals x))))
                           ((consp x) (chain x))
                           ((and (vectorp x) (not (recordp x))) (cl-every #'ok x))
                           ((hash-table-p x)
@@ -195,19 +200,8 @@ three.  Shared and circular structure is walked once."
       (ok object))))
 
 (defun warm-restart--holds-secret-p (object)
-  "Whether OBJECT is a secret (`warm-restart--secret-p') or holds one in any
-container `warm-restart--portable-p' admits: a list, a vector, a hash
-table's keys and values, a string's properties.  Each is walked once."
-  (let ((todo (list object)) (seen nil) (found nil))
-    (while (and todo (not found))
-      (let ((x (pop todo)))
-        (unless (or (symbolp x) (numberp x) (and seen (gethash x seen)))
-          (puthash x t (or seen (setq seen (make-hash-table :test #'eq))))
-          (cond ((stringp x) (setq found (warm-restart--secret-p x)) (push (object-intervals x) todo))
-                ((consp x) (push (cdr x) todo) (push (car x) todo))
-                ((and (vectorp x) (not (recordp x))) (mapc (lambda (o) (push o todo)) x))
-                ((hash-table-p x) (maphash (lambda (k v) (push k todo) (push v todo)) x))))))
-    found))
+  "Whether OBJECT is a secret or holds one: `print-secrets' nil refuses it."
+  (condition-case nil (ignore (warm-restart--print object t)) (error t)))
 
 (defun warm-restart--strip (object &optional keep)
   "OBJECT with each string in it starred where it holds a secret
@@ -250,31 +244,31 @@ what needs a change is copied, shared and circular structure as such."
   "Whether VALUE is a string holding a secret, which no image holds: text
 with the `romacs-secret' property anywhere, as the password manager
 marks its secrets."
-  (and (stringp value) (text-property-not-all 0 (length value) 'romacs-secret nil value) t))
+  (and (stringp value) (romacs-secret-string-p value) t))
 
 (defun warm-restart--parts ()
   "The parts `warm-restart-image-part-functions' give, as printable data:
-a part that is not data is left out, and its secrets are starred."
+a part that is not data is left out."
   (let ((parts nil))
     (run-hook-wrapped 'warm-restart-image-part-functions
                       (lambda (function)
                         (when-let* ((part (condition-case nil (funcall function) (error nil))))
                           (when (and (symbolp (car-safe part)) (warm-restart--portable-p (cdr part)))
-                            (push (cons (car part) (warm-restart--strip (cdr part) t)) parts)))
+                            (push part parts)))
                         nil))
     (nreverse parts)))
 
 ;;;; Reading and writing
 
-(defun warm-restart--print (form)
+(defun warm-restart--print (form &optional refuse)
   "FORM printed under fixed bindings, so ambient printer settings never
-reach an image."
+reach an image, and each secret in it starred, or, with REFUSE, refused."
   (let ((print-length nil) (print-level nil) (print-circle t) (print-gensym t)
         (print-escape-newlines nil) (print-escape-nonascii nil)
         (print-escape-multibyte nil) (print-escape-control-characters nil)
         (print-continuous-numbering nil) (print-number-table nil)
         (float-output-format nil) (print-integers-as-characters nil)
-        (print-charset-text-property nil) (print-quoted t))
+        (print-charset-text-property nil) (print-quoted t) (print-secrets (if refuse nil 'star)))
     (prin1-to-string form)))
 
 (defun warm-restart--invalid (form blobs)

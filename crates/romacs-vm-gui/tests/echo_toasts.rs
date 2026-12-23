@@ -87,7 +87,7 @@ fn session() -> Session {
     vm.set_frame_geometry(1280, 800, LINE, 10).unwrap();
     vm.set_display_host(Some(Box::new(fonts::Display::new().unwrap())));
     home::private_home(&mut vm, "echo-toasts");
-    startup::initialize_loadup(&mut vm, startup::Launch::Loadup, None).unwrap();
+    startup::initialize_loadup(&mut vm, None).unwrap();
     let engine: Engine = Rc::new(RefCell::new(romacs_layout::LayoutEngine::new().unwrap()));
     vm.set_layout_host(Some(Box::new(measure::Host { engine: engine.clone() })));
     vm.set_echo_area_host(true);

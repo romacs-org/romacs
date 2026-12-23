@@ -1,5 +1,5 @@
-//! Session libraries and the GNU forms needed even without a complete loadup.
-use super::{Launch, bundled_load_path, load_lisp, mark_phase, runtime_load_path};
+//! Romacs's libraries a launch loads around the GNU-loadup chain.
+use super::{bundled_load_path, load_lisp, mark_phase};
 use romacs_vm::Vm;
 
 /// Romacs's Lisp a `--loadup` launch takes from its runtime tree before the
@@ -73,12 +73,9 @@ pub(super) fn launch_lisp() -> impl Iterator<Item = &'static str> {
 /// the chain (world.rs); a source boot takes them after it.
 ///
 /// # Errors
-/// Returns an error if a library predicate signals, a missing GNU definition
-/// cannot be recovered, or the VM cannot record a library error.
-pub fn install_session_definitions(vm: &mut Vm, launch: Launch, dir: &std::path::Path) -> Result<(), String> {
-    if launch != Launch::Loadup {
-        return Ok(());
-    }
+/// Returns an error if a library predicate signals or the VM cannot record
+/// a library error.
+pub fn install_session_definitions(vm: &mut Vm, dir: &std::path::Path) -> Result<(), String> {
     let own = bundled_load_path(dir)?;
     for (test, names) in SESSION_DEFINITIONS {
         let held = match test { None => true, Some(test) => vm.eval_source(test)? != romacs_vm::Fixed::NIL };
@@ -87,10 +84,6 @@ pub fn install_session_definitions(vm: &mut Vm, launch: Launch, dir: &std::path:
         }
     }
     for name in EDITING_LISP.into_iter().chain(FONTIFY_LISP) { load_lisp(vm, &own, name)?; }
-    // A chain that stopped short leaves GNU editing functions romacs-editing.el
-    // calls undefined: each comes from the GNU file on the session's load
-    // path that defines it, GNU's original tree's first.
-    define_gnu_editing(vm, &runtime_load_path(dir)?)?;
     // Preload GUI startup definitions into the world (`romacs--dumping' skips
     // running `romacs-gui-loadup-start') so restored launches skip parsing them.
     if vm.eval_source("(and (fboundp 'romacs--dumping) (romacs--dumping) (fboundp 'normal-top-level))")? != romacs_vm::Fixed::NIL {
@@ -98,77 +91,4 @@ pub fn install_session_definitions(vm: &mut Vm, launch: Launch, dir: &std::path:
     }
     mark_phase("session-definitions");
     Ok(())
-}
-
-/// GNU's editing functions romacs-editing.el calls, by the GNU library that
-/// defines each.
-pub(super) const GNU_EDITING: [(&str, &[&str]); 3] = [
-    ("subr", &["plusp", "add-to-history", "ignore", "string=", "undefined"]),
-    ("files", &["files--ensure-directory", "make-directory"]),
-    ("simple", &["mark", "set-mark", "push-mark", "pop-mark", "push-mark-command", "pop-to-mark-command",
-                    "set-mark-command", "beginning-of-buffer", "kill-new", "current-kill", "backward-word",
-                    "kill-word", "backward-kill-word"]),
-];
-
-/// Spans of top-level forms, as `crate::loadup::form_spans` gives them.
-type Spans = std::rc::Rc<Vec<crate::loadup::Span>>;
-
-fn unique_form<'a>(
-    source: &'a str, spans: &[crate::loadup::Span], heads: &[impl AsRef<str>],
-) -> Option<&'a str> {
-    let mut matching = spans.iter().map(|&(start, end, _)| &source[start..end]).filter(|form| {
-        heads.iter().any(|head| form.strip_prefix(head.as_ref())
-            .is_some_and(|tail| tail.starts_with(char::is_whitespace)))
-    });
-    let form = matching.next()?;
-    matching.next().is_none().then_some(form)
-}
-
-/// Define each function of [`GNU_EDITING`] this VM lacks from its library
-/// on SEARCH ([`gnu_source`]), read only for a library one is missing from.
-/// A function is missing when unbound; the kill ring's also while it is
-/// still the VM's native function, which GNU's replace, and `undefined'
-/// while it is keyboard.el's stand-in (`romacs--undefined-stand-in').
-pub(super) fn define_gnu_editing(vm: &mut Vm, search: &[std::path::PathBuf]) -> Result<(), String> {
-    for (library, names) in GNU_EDITING {
-        let mut missing = Vec::new();
-        for name in names {
-            let test = if matches!(*name, "kill-new" | "current-kill") {
-                format!("(or (not (fboundp '{name})) (subrp (symbol-function '{name})))")
-            } else if *name == "undefined" {
-                "(or (not (fboundp 'undefined)) (eq (symbol-function 'undefined) romacs--undefined-stand-in))".to_owned()
-            } else {
-                format!("(not (fboundp '{name}))")
-            };
-            if vm.eval_source(&test)? != romacs_vm::Fixed::NIL { missing.push(*name); }
-        }
-        if missing.is_empty() { continue; }
-        let (source, spans) = gnu_source(search, library)?;
-        for name in missing {
-            let prefixes = [format!("(defun {name}"), format!("(defvar {name}"), format!("(defalias '{name}")];
-            let definition = unique_form(&source, &spans, &prefixes)
-                .ok_or_else(|| format!("Expected one GNU editing definition: {name}"))?;
-            vm.eval_source(definition)?;
-        }
-    }
-    Ok(())
-}
-
-/// The GNU library LIBRARY where `load` finds it on SEARCH, as the file
-/// holds it now, read through the host (a world built with it goes stale
-/// when it changes), with its
-/// top-level forms' spans (`crate::loadup::form_spans`): scanned again only
-/// when its text differs from the last scan's on this thread, as each
-/// boot takes its forms from the same large files (subr.el, simple.el).
-pub(super) fn gnu_source(search: &[std::path::PathBuf], library: &str) -> Result<(std::rc::Rc<String>, Spans), String> {
-    type Scans = std::collections::HashMap<std::path::PathBuf, (std::rc::Rc<String>, Spans)>;
-    thread_local! { static SCANS: std::cell::RefCell<Scans> = std::cell::RefCell::default(); }
-    let path = crate::lisp_layout::locate(search, library).ok_or_else(|| format!("{library}: no such library on the load path"))?;
-    let source = romacs_vm::host::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-    let scanned = SCANS.with(|scans| scans.borrow().get(&path).filter(|(text, _)| **text == source).cloned());
-    if let Some(scanned) = scanned { return Ok(scanned); }
-    let source = std::rc::Rc::new(source);
-    let spans = std::rc::Rc::new(crate::loadup::form_spans(&source)?);
-    SCANS.with(|scans| scans.borrow_mut().insert(path, (source.clone(), spans.clone())));
-    Ok((source, spans))
 }

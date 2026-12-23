@@ -521,6 +521,16 @@ def suite_readers(path):
     yield from parents(path)
 
 
+def owner_of(path, by_dir):
+    return next(((name, d) for name, d in by_dir if path.startswith(d + '/')), (None, None))
+
+
+def live_test_targets(metadata):
+    members = set(metadata['workspace_members'])
+    return {p['name']: {t['name'] for t in p.get('targets', ()) if 'test' in t['kind']}
+            for p in metadata['packages'] if p['id'] in members}
+
+
 def select(paths, root, metadata, landing=False, *, direct=False):
     """What a change to PATHS (relative to ROOT) can reach. A dict:
     everything (bool) and reasons; packages and files ({name: why}: every
@@ -532,15 +542,13 @@ def select(paths, root, metadata, landing=False, *, direct=False):
     root = pathlib.Path(root)
     dirs, reach = workspace(metadata)
     by_dir = sorted(dirs.items(), key=lambda kv: -len(kv[1]))
+    test_targets = live_test_targets(metadata)
     sources = None
     packages, files, harnesses, reasons, lisp = {}, {}, {}, [], []
 
     def whole(package, why):
         for name in (package,) if landing or direct else sorted(reach[package]):
             packages.setdefault(name, why if name == package else f'depends on {package} ({why})')
-
-    def owner(path):
-        return next(((name, d) for name, d in by_dir if path.startswith(d + '/')), (None, None))
 
     @functools.cache
     def readers():
@@ -550,7 +558,7 @@ def select(paths, root, metadata, landing=False, *, direct=False):
         for source, text in sources.items():
             keys = set(data_paths(text))
             if keys:
-                package = owner(source)[0]
+                package = owner_of(source, by_dir)[0]
                 for key in keys:
                     index.setdefault(key, set()).add(package)
         return index
@@ -570,7 +578,7 @@ def select(paths, root, metadata, landing=False, *, direct=False):
             if rx.match(path):
                 harnesses.setdefault(name, path)
                 matched_rule = True
-        package, pdir = owner(path)
+        package, pdir = owner_of(path, by_dir)
         top = path.split('/', 1)[0]
         if package:
             rest = path[len(pdir) + 1:]
@@ -578,7 +586,9 @@ def select(paths, root, metadata, landing=False, *, direct=False):
                     (rest.endswith('.rs') and not re.fullmatch(r'tests/(?:support/)?[^/]+\.rs', rest)):
                 whole(package, f'{rest} changed')
             elif re.fullmatch(r'tests/[^/]+\.rs', rest):
-                files.setdefault(f'{package}::{pathlib.PurePosixPath(rest).stem}', f'{rest} changed')
+                stem = pathlib.PurePosixPath(rest).stem
+                if stem in test_targets.get(package, ()) or (root / path).is_file():
+                    files.setdefault(f'{package}::{stem}', f'{rest} changed')
             elif re.fullmatch(r'tests/support/[^/]+\.rs', rest):
                 sources = sources or rust_sources(root, dirs)
                 users = includers(path, sources, f'{pdir}/tests/')
@@ -598,7 +608,7 @@ def select(paths, root, metadata, landing=False, *, direct=False):
                 for harness in sorted(used):
                     harnesses.setdefault(harness, f'{path} changed')
                 for user in named:
-                    user_package, user_dir = owner(user)
+                    user_package, user_dir = owner_of(user, by_dir)
                     test = re.fullmatch(r'tests/([^/]+)\.rs', user[len(user_dir) + 1:])
                     if test:
                         files.setdefault(f'{user_package}::{test[1]}', f'names {name}')
@@ -748,6 +758,14 @@ def quick_runs(paths, root, metadata):
     for key in [*answer['files'], *rules]:
         package, name = key.split('::')
         files.setdefault(package, set()).add(name)
+    by_dir = sorted(workspace(metadata)[0].items(), key=lambda kv: -len(kv[1]))
+    live_targets = live_test_targets(metadata)
+    for path in quick_paths([p for p in paths if p not in BOOTSTRAP_READERS]):
+        package, pdir = owner_of(path, by_dir)
+        if package and re.fullmatch(r'tests/[^/]+\.rs', path[len(pdir) + 1:]):
+            stem = pathlib.PurePosixPath(path).stem
+            if stem not in live_targets.get(package, ()) and not (pathlib.Path(root) / path).is_file():
+                files.setdefault(package, set())
     runs, missing = [], []
     for package in sorted(answer['packages'].keys() | files.keys() | readers.keys()):
         units, unit_terms = quick_units(targets[package], package in answer['packages'], readers.get(package))

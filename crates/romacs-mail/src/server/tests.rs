@@ -167,3 +167,40 @@ fn sync_commit_waits_for_its_writer_and_reports_a_lost_reply() {
     assert_eq!(error.to_string(), "writer dropped reply");
     assert!(host.upgrade().is_none());
 }
+
+/// Mail the server took is never answered with an error, which offers to
+/// send it again, and stays in its spool until it has its Sent copy.
+#[test]
+fn accepted_mail_without_its_sent_copy_is_sent_and_kept() {
+    let tmp = tempfile::tempdir().unwrap();
+    let handle = serve(tmp.path());
+    let account: crate::net::AccountConfig = serde_json::from_value(json!({
+        "name": "Work", "address": "a@example.test", "maildir": "Work", "sent": "Sent",
+    }))
+    .unwrap();
+    let config = MailConfig { root: tmp.path().to_string_lossy().into_owned(), ..MailConfig::default() };
+    let raw = b"Message-ID: <sent@example.test>\nFrom: a@example.test\nSubject: S\n\nbody\n";
+    let spool = tmp.path().join("spool.eml");
+    std::fs::write(&spool, raw).unwrap();
+    std::fs::create_dir(tmp.path().join("Work")).unwrap();
+    // A file where the folder goes.
+    let folder = tmp.path().join("Work/Sent");
+    std::fs::write(&folder, "").unwrap();
+    let send = || {
+        let copied = super::keep_sent_copy(&config, &account, raw, &handle.shared);
+        super::accepted(Some("sent@example.test".into()), copied, &spool)
+    };
+
+    // What Lisp trusts the errors of `send` by.
+    assert!(crate::proto::CAPABILITIES.contains(&"sent_copy_error"));
+    let reply = send();
+    assert_eq!(reply["message_id"], "sent@example.test");
+    assert!(!reply["sent_copy_error"].as_str().unwrap().is_empty());
+    assert_eq!(std::fs::read(&spool).unwrap(), raw);
+
+    std::fs::remove_file(&folder).unwrap();
+    assert_eq!(send(), json!({"message_id": "sent@example.test"}));
+    assert!(!spool.exists());
+    assert_eq!(std::fs::read_dir(folder.join("cur")).unwrap().count(), 1);
+    handle.stop();
+}

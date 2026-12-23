@@ -224,7 +224,7 @@ file or of a buffer without one."
     (let ((image (expand-file-name "older.image" dir)) (stage (get-buffer-create " wr-older-stage"))
           (minibuffer-history '("new")) (warm-restart-records-tests--setting "new"))
       (with-current-buffer stage (insert "text"))
-      (romacs--session-image-write
+      (romacs--session-image-settle (romacs--session-image-write
        image
        (warm-restart--print
         (list :schema warm-restart--schema :transcripts t
@@ -234,7 +234,7 @@ file or of a buffer without one."
                                    :minor-modes '(visual-line-mode) :locals '((fill-column . 99) (truncate-lines . t)
                                                                             (buffer-file-coding-system . utf-8-dos))))
               :histories '((minibuffer-history "old")) :globals '((warm-restart-records-tests--setting . "old"))))
-       (list stage))
+       (list stage)) 30)
       (kill-buffer stage)
       (should-not (plist-get (warm-restart-restore-image image) :problems))
       (should (equal minibuffer-history '("new")))
@@ -276,6 +276,29 @@ file or of a buffer without one."
           (should (equal warm-restart-records-tests--setting "for whom"))
           (should-not visual-line-mode)
           (should-not (local-variable-p 'fill-column)))))))
+
+;; Both files are missing at the restart.  One was read, its directory renamed
+;; (which clears its time) and then deleted: its buffer holds the one copy.
+;; The other was never saved, its text its package's elsewhere.
+(ert-deftest warm-restart-records-a-file-gone-is-unsaved-unless-kept-elsewhere ()
+  (dolist (unseen '(nil t))
+    (warm-restart-records-tests--with '("gone.wr" "wr-done")
+      (let ((gone (expand-file-name "gone.wr" dir)))
+        (write-region "read\n" nil gone nil 'silent)
+        (with-current-buffer (find-file-noselect gone) (clear-visited-file-modtime))
+        (delete-file gone))
+      (with-current-buffer (find-file-noselect (expand-file-name "never.wr" dir))
+        (insert "done")
+        (set-buffer-modified-p nil)
+        (setq-local desktop-locals-to-save (cons 'warm-restart-text-elsewhere desktop-locals-to-save)
+                    warm-restart-text-elsewhere (buffer-hash))
+        (rename-buffer "wr-done" t))
+      (dotimes (_ 2)
+        (should-not (plist-get (warm-restart-records-tests--restart '("gone.wr" "wr-done") unseen) :problems))
+        (dolist (want '(("gone.wr" "gone.wr" "read\n" t) ("wr-done" "never.wr" "done" nil)))
+          (with-current-buffer (car want)
+            (should (equal (cdr want) (list (file-name-nondirectory buffer-file-name)
+                                            (buffer-string) (buffer-modified-p))))))))))
 
 (provide 'warm-restart-records-tests)
 ;;; warm-restart-records-tests.el ends here

@@ -20,6 +20,7 @@
 (require 'romacs-term)
 (require 'romacs-term-compat)
 (require 'romacs-remote)
+(require 'romacs-service-socket)
 (require 'tabulated-list)
 
 (declare-function romacs-term-run-command "romacs-term-compat" (name program &rest args))
@@ -60,10 +61,16 @@ TARGET is the PTY's name, or its id as a string.")
 A fetch's answer fills the buffer only while it is still the latest.")
 
 (defun romacs-remote--ssh-control-path ()
-  "Return the shared ControlPath used by `romacs-remote' SSH transports."
-  (let ((dir (expand-file-name "romacs" (or (getenv "XDG_RUNTIME_DIR") "/tmp"))))
-    (make-directory dir t)
-    (format "ControlPath=%s/ssh-%%C" dir)))
+  "Return the ControlPath shared with `romacs-remote' SSH transports.
+Its directory is this user's own, as theirs is (`runtime_dir' in daemon.rs)."
+  (format "ControlPath=%s/ssh-%%C"
+          (romacs-service-ensure-private-dir
+           (if-let* ((runtime (getenv "XDG_RUNTIME_DIR")))
+               (expand-file-name "romacs" runtime)
+             (format "%s/romacs-remote-%d"
+                     ;; Darwin's /tmp is a symlink, which the check refuses.
+                     (if (eq system-type 'darwin) "/private/tmp" "/tmp")
+                     (user-uid))))))
 
 (defun romacs-remote--term-command (shell directory)
   "Build (PROGRAM . ARGS) launching remote interactive SHELL in DIRECTORY.

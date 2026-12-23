@@ -11540,8 +11540,6 @@ found by the provided context."
 (defvar window-point-context-use-function 'window-point-context-use-default-function)
 
 
-;; Some of these are in tutorial--default-keys, so update that if you
-;; change these.
 (define-key ctl-x-map "0" 'delete-window)
 (define-key ctl-x-map "1" 'delete-other-windows)
 (define-key ctl-x-map "2" 'split-window-below)

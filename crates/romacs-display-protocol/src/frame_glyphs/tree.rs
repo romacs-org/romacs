@@ -7,7 +7,7 @@
 use crate::types::Color;
 
 /// The mark at a row's node.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize, romacs_snapshot::Snapshot)]
 pub enum TreeNodeKind {
     #[default]
     None,
@@ -51,9 +51,10 @@ impl TreeConnector {
     }
 }
 
-/// The rule a stretch draws along its middle, in its face's foreground:
-/// one pixel, two, two hairlines three pixels apart, or a dashed hairline.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+/// The rule a `(space ... :rule STYLE)` stretch draws along its middle, in
+/// its face's foreground: one pixel, two, two hairlines three pixels apart,
+/// or a dashed hairline.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize, romacs_snapshot::Snapshot)]
 pub enum RuleStyle {
     Hairline,
     Accent,
@@ -62,4 +63,20 @@ pub enum RuleStyle {
     /// A 3px vertical bar along the stretch's left edge, the row's full
     /// height: rails on adjacent rows meet without a gap.
     Rail,
+}
+
+impl RuleStyle {
+    /// The style a `:rule` value's symbol NAME asks for; None for nil or
+    /// anything else, which draws no rule.
+    #[must_use]
+    pub fn from_name(name: &str) -> Option<Self> {
+        match name {
+            "t" | "hairline" => Some(Self::Hairline),
+            "accent" => Some(Self::Accent),
+            "double" => Some(Self::Double),
+            "dashed" => Some(Self::Dashed),
+            "rail" => Some(Self::Rail),
+            _ => None,
+        }
+    }
 }

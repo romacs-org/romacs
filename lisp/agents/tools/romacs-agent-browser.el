@@ -656,16 +656,6 @@ unless all are there."
 
 ;;;; The tools
 
-(defun romacs-agent-browser--schema (properties required)
-  "A closed object schema of PROPERTIES, each (NAME . TYPE), TYPE a JSON
-type's name or a schema, and REQUIRED, their names."
-  (romacs-mcp--object
-   "type" "object"
-   "properties" (apply #'romacs-mcp--object
-                       (cl-loop for (name . type) in properties
-                                append (list name (if (hash-table-p type) type (romacs-mcp--object "type" type)))))
-   "required" (vconcat required) "additionalProperties" :false))
-
 (defconst romacs-agent-browser--fill-schema
   (romacs-mcp--object
    "type" "array"
@@ -675,15 +665,6 @@ type's name or a schema, and REQUIRED, their names."
                                                         (romacs-mcp--object "type" "string")
                                                         (romacs-mcp--object "type" "boolean")))))
   "The schema of an act's fill: [ref, value] pairs.")
-
-(defmacro romacs-agent-browser--tool (name description properties required function &rest annotations)
-  "Register browser tool NAME, which FUNCTION answers."
-  (declare (indent 1))
-  `(romacs-mcp-register-tool
-    ,name ,description
-    (romacs-agent-browser--schema (append '(("instance" . "string")) ,properties) ,required)
-    (lambda (arguments) (romacs-mcp-check-instance arguments) (,function arguments))
-    ,@annotations))
 
 (defconst romacs-agent-browser--which
   "page: its id (browser_pages); none: the page the user looks at."
@@ -700,7 +681,7 @@ type's name or a schema, and REQUIRED, their names."
 first; dialog names the dialog open. Anything a page did after an earlier answer comes as earlier: what it did, after which answer. "
   "How a tool's description says its answer reads the page.")
 
-(romacs-agent-browser--tool "browser_open"
+(romacs-mcp-register-instance-tool "browser_open"
   (concat "Open a web page in the user's browser, logged in as the user is, and answer its page id, url and title once \
 it loaded and settled. Give preview a stable name and show true to present work beside the chat. Repeat with the \
 same preview in this session to reload or change its URL in place. Check shown for visibility. url: a URL (data: and about: too), \
@@ -714,15 +695,15 @@ and its downloads are saved in the user's download directory. " romacs-agent-bro
             ("preview" . ,(romacs-mcp--object "type" "string" "description"
                                               "Reuse this name in the session to reload or change URL. Set show true to display it.")))
           romacs-agent-browser--reading)
-  '("url") romacs-agent-browser--open)
+  '("url") #'romacs-agent-browser--open)
 
-(romacs-agent-browser--tool "browser_pages"
+(romacs-mcp-register-instance-tool "browser_pages"
   "The web pages there are: the user's browser buffers and agents' pages, each with its id (a page another page \
 opened has a large one), url, title, whether a window shows it, whether it is an agent's hidden page, and whether \
 you opened it (mine)."
-  nil nil romacs-agent-browser--pages (romacs-mcp--object "readOnlyHint" t))
+  nil nil #'romacs-agent-browser--pages (romacs-mcp--object "readOnlyHint" t))
 
-(romacs-agent-browser--tool "browser_snapshot"
+(romacs-mcp-register-instance-tool "browser_snapshot"
   (concat "Read a page, as little as you need. include: both (default: a first page of elements and of text), \
 outline (its headings, each `INDEX @OFFSET # HEADING', and how many elements), elements, or text. section: a \
 heading's index or name, for its section's text alone (no heading of that name: the stretch where its words occur \
@@ -742,9 +723,9 @@ button in a dialog or with a context, the page drew again is found again when it
 from (next_from: a position in the list, not a ref, where the rest start, of elementCount) and offset (next: where the rest of the text starts, of textLength); null at the end. Headings in the text are marked # as in Markdown. "
           romacs-agent-browser--which)
   (append '(("page" . "integer") ("waitMs" . "integer")) romacs-agent-browser--reading)
-  nil romacs-agent-browser--snapshot (romacs-mcp--object "readOnlyHint" t))
+  nil #'romacs-agent-browser--snapshot (romacs-mcp--object "readOnlyHint" t))
 
-(romacs-agent-browser--tool "browser_act"
+(romacs-mcp-register-instance-tool "browser_act"
   (concat "Act on a page's elements by their snapshot refs, as the user would, and answer once what the act loads \
 is in and the page settled: its url and title, changed (url, content, fields or nothing), the fields' lines after \
 (fields), pages it opened (opened), the dialogs it answered (dialogs), the files it downloaded (downloads), its mail links (mailto), and after \
@@ -762,39 +743,39 @@ rest dismissed); a click's text is what an accepted prompt answers. " romacs-age
             ("files" . ,(romacs-mcp--object "type" "array" "minItems" 1 "items" (romacs-mcp--object "type" "string")))
             ("fill" . ,romacs-agent-browser--fill-schema) ("dialog" . "string"))
           romacs-agent-browser--reading)
-  nil romacs-agent-browser--act)
+  nil #'romacs-agent-browser--act)
 
-(romacs-agent-browser--tool "browser_navigate"
+(romacs-mcp-register-instance-tool "browser_navigate"
   (concat "Load url in a page, or go back, forward or reload, and answer its url and title once loaded and settled. "
           romacs-agent-browser--inline romacs-agent-browser--which)
   (append `(("page" . "integer") ("url" . "string")
             ("go" . ,(romacs-mcp--object "type" "string" "enum" (vconcat romacs-agent-browser--moves))))
           romacs-agent-browser--reading)
-  nil romacs-agent-browser--navigate)
+  nil #'romacs-agent-browser--navigate)
 
-(romacs-agent-browser--tool "browser_show"
+(romacs-mcp-register-instance-tool "browser_show"
   (concat "Show a page to the user beside what they do, without taking their focus: for them to watch, or to \
 take over (a captcha, a login). Once shown it is theirs, as any browser buffer. " romacs-agent-browser--which)
-  '(("page" . "integer")) nil romacs-agent-browser--show-tool)
+  '(("page" . "integer")) nil #'romacs-agent-browser--show-tool)
 
-(romacs-agent-browser--tool "browser_screenshot"
+(romacs-mcp-register-instance-tool "browser_screenshot"
   (concat "Make a PNG of what a page shows and answer its path, for you to look at. " romacs-agent-browser--which)
-  '(("page" . "integer")) nil romacs-agent-browser--screenshot (romacs-mcp--object "readOnlyHint" t))
+  '(("page" . "integer")) nil #'romacs-agent-browser--screenshot (romacs-mcp--object "readOnlyHint" t))
 
-(romacs-agent-browser--tool "browser_eval"
+(romacs-mcp-register-instance-tool "browser_eval"
   (concat "The JSON value of a JavaScript expression in a page, a promise's once it settles; NaN, Infinity, -0 \
 and big integers as their text. " romacs-agent-browser--which)
-  '(("page" . "integer") ("expression" . "string")) '("expression") romacs-agent-browser--eval)
+  '(("page" . "integer") ("expression" . "string")) '("expression") #'romacs-agent-browser--eval)
 
-(romacs-agent-browser--tool "browser_cdp"
+(romacs-mcp-register-instance-tool "browser_cdp"
   (concat "Call a Chrome DevTools Protocol method on a page with params, and answer its result. "
           romacs-agent-browser--which)
-  '(("page" . "integer") ("method" . "string") ("params" . "object")) '("method") romacs-agent-browser--cdp)
+  '(("page" . "integer") ("method" . "string") ("params" . "object")) '("method") #'romacs-agent-browser--cdp)
 
-(romacs-agent-browser--tool "browser_close"
+(romacs-mcp-register-instance-tool "browser_close"
   "Close a page, dead or alive, and its buffer; pages: several at once, none unless all are there."
   `(("page" . "integer") ("pages" . ,(romacs-mcp--object "type" "array" "items" (romacs-mcp--object "type" "integer"))))
-  nil romacs-agent-browser--close)
+  nil #'romacs-agent-browser--close)
 
 (provide 'romacs-agent-browser)
 ;;; romacs-agent-browser.el ends here

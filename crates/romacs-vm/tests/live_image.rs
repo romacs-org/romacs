@@ -255,6 +255,7 @@ fn a_live_image_holds_the_vm_and_a_worker_adopts_it() {
     assert_eq!(eval(&mut vm, "(progn (set-time-zone-rule 19800) (car (current-time-zone 0)))"), "19800");
     ask(&mut vm);
     let before = counts(&vm);
+    assert!(vm.live_image_begin(Vm::live_image_clock()), "a pass begun again goes on");
     // A budget that ends each step at its first look at the clock: many steps.
     let (steps, image) = pass(&mut vm, Duration::ZERO);
     assert!(steps > 10, "a pass in steps: {steps}");

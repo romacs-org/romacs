@@ -375,10 +375,6 @@ impl SemanticImageDecoded {
     pub fn metadata(&self) -> &ImageMetadata {
         &self.metadata
     }
-    #[must_use]
-    pub fn size_bytes(&self) -> usize {
-        self.data.len()
-    }
 }
 
 /// Decoder-owned sequence state for synchronous semantic queries. Its lifetime

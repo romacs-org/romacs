@@ -22,6 +22,7 @@
 (require 'romacs-agent-glyphs)
 (require 'romacs-agent-core)
 (require 'romacs-agent-drivers)
+(require 'romacs-agent-ui-marks)
 (require 'romacs-agent-log-core)
 (require 'romacs-attach)
 (require 'romacs-agent-log-attach)
@@ -91,19 +92,13 @@ opens a floating glass child frame anchored at the chat window's bottom."
 (defun romacs-agent-composer--mode-kind (session)
   "Non-default permission-mode symbol for SESSION, or nil."
   (when-let* ((session)
-              (mode (plist-get (romacs-agent-options session) :mode))
-              (kind (romacs-agent-mode-kind-of (romacs-agent-harness session) mode))
+              (kind (romacs-agent-ui--mode-kind session))
               ((not (eq kind 'ask))))
     kind))
 
 (defun romacs-agent-composer--mode-face (kind)
   "Face for non-default permission-mode KIND."
-  (pcase kind
-    ('bypass 'romacs-agent-mode-bypass)
-    ('auto 'romacs-agent-mode-auto)
-    ('edits 'romacs-agent-mode-edits)
-    ('plan 'romacs-agent-composer-mode-plan)
-    (_ 'romacs-agent-mode-unknown)))
+  (if (eq kind 'plan) 'romacs-agent-composer-mode-plan (romacs-agent-ui--mode-face kind)))
 
 (defun romacs-agent-composer--mode-badge (session)
   "Short permission-mode pill for SESSION when non-default, or nil."
@@ -390,8 +385,7 @@ what is typed after it is no part of it."
     (let ((inhibit-modification-hooks t) (inhibit-read-only t))
       (while (< beg end)
         (let ((next (next-single-property-change beg 'romacs-secret nil end)))
-          (set-text-properties beg next (and (get-text-property beg 'romacs-secret)
-                                             '(romacs-secret t rear-nonsticky (romacs-secret))))
+          (set-text-properties beg next (and (romacs-secret-in beg next) '(romacs-secret t)))
           (setq beg next))))))
 
 (defun romacs-agent-composer--open-p ()

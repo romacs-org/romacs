@@ -24,24 +24,28 @@ use std::sync::{Arc, OnceLock};
 // CELL(Plain): caches unset span offsets and generation only; holds no Lisp Value.
 type UnsetCell = std::cell::Cell<(u64, usize, usize)>;
 
-const CHUNK_SHIFT: u32 = 10;
-const CHUNK_LEN: usize = 1 << CHUNK_SHIFT;
-const CHUNK_MASK: usize = CHUNK_LEN - 1;
-const MAX_CHUNKS: usize = 2048;
+/// The slots of the first chunk, as a power of two; each later chunk holds
+/// twice the one before.
+const FIRST_SHIFT: u32 = 10;
+/// Enough chunks for every `u32` slot.
+const CHUNKS: usize = 23;
 
-/// Append-only backing chunks for `CountPool`; fresh copies start empty so
-/// copied handles recount themselves into the snapshot's pool.
-#[derive(Debug, romacs_snapshot::Snapshot)]
+/// Append-only backing chunks for `CountPool`: a chunk never moves, so a
+/// handle on another thread reaches its count while the pool grows. Fresh
+/// copies start empty so copied handles recount themselves into the
+/// snapshot's pool.
+#[derive(Debug, Default, romacs_snapshot::Snapshot)]
 struct CountChunks {
     // CELL(Plain): atomic refcounts only, holds no Lisp Value.
-    chunks: Box<[OnceLock<Box<[AtomicU32; CHUNK_LEN]>>]>,
+    chunks: [OnceLock<Box<[AtomicU32]>>; CHUNKS],
 }
 
-impl Default for CountChunks {
-    fn default() -> Self {
-        let chunks = (0..MAX_CHUNKS).map(|_| OnceLock::new()).collect::<Vec<_>>().into_boxed_slice();
-        Self { chunks }
-    }
+/// The chunk holding slot IDX's count, and where in it.
+#[inline]
+fn chunk_of(idx: u32) -> (usize, usize) {
+    let at = idx as usize + (1 << FIRST_SHIFT);
+    let shift = at.ilog2();
+    ((shift - FIRST_SHIFT) as usize, at - (1 << shift))
 }
 
 /// Append-only atomic reference counts shared by all `StoreVal::Handle`s of one VM.
@@ -55,23 +59,22 @@ pub(crate) struct CountPool {
 }
 
 impl CountPool {
-    fn chunk(&self, idx: u32) -> &[AtomicU32; CHUNK_LEN] {
-        let c = (idx as usize) >> CHUNK_SHIFT;
-        self.inner.chunks[c].get_or_init(|| Box::new(std::array::from_fn(|_| AtomicU32::new(0))))
+    fn count(&self, idx: u32) -> &AtomicU32 {
+        let (chunk, at) = chunk_of(idx);
+        &self.inner.chunks[chunk].get_or_init(|| (0..1_usize << (FIRST_SHIFT as usize + chunk)).map(|_| AtomicU32::new(0)).collect())[at]
     }
 
     fn inc(&self, idx: u32) -> u32 {
-        self.chunk(idx)[(idx as usize) & CHUNK_MASK].fetch_add(1, Ordering::Relaxed)
+        self.count(idx).fetch_add(1, Ordering::Relaxed)
     }
 
     fn dec(&self, idx: u32) {
-        self.chunk(idx)[(idx as usize) & CHUNK_MASK].fetch_sub(1, Ordering::Release);
+        self.count(idx).fetch_sub(1, Ordering::Release);
     }
 
     pub(crate) fn load(&self, idx: u32) -> u32 {
-        self.inner.chunks[(idx as usize) >> CHUNK_SHIFT]
-            .get()
-            .map_or(0, |c| c[(idx as usize) & CHUNK_MASK].load(Ordering::Acquire))
+        let (chunk, at) = chunk_of(idx);
+        self.inner.chunks[chunk].get().map_or(0, |counts| counts[at].load(Ordering::Acquire))
     }
 }
 
@@ -150,10 +153,8 @@ impl StorePool {
             self.values[idx as usize] = value;
             return idx;
         }
-        let max_slots = MAX_CHUNKS * CHUNK_LEN;
-        let idx = match u32::try_from(self.values.len()) {
-            Ok(idx) if self.values.len() < max_slots => idx,
-            _ => panic!("StorePool capacity exceeded ({max_slots} distinct objects)"),
+        let Ok(idx) = u32::try_from(self.values.len()) else {
+            unreachable!("2^32 distinct values take more memory than their objects leave");
         };
         self.values.push(value);
         idx

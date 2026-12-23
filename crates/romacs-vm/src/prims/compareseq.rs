@@ -7,26 +7,36 @@
 /// diffseq.h `SNAKE_LIMIT`: snakes longer than this are "big".
 const SNAKE_LIMIT: isize = 20;
 
-/// The characters each sequence loses (A) and gains (B), or None when the
-/// comparison passed DEADLINE or the diagonal tables could not be reserved.
-pub(crate) fn compare(a: &[u32], b: &[u32], too_expensive: isize, deadline: Option<std::time::Instant>) -> Option<(Vec<bool>, Vec<bool>)> {
+/// Why a comparison made no edit script.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Abandoned {
+    /// It passed its deadline, or the diagonal tables could not be reserved:
+    /// editfns.c replaces the whole region.
+    TooMuch,
+    /// The quit probe said to stop.
+    Stopped,
+}
+
+/// The characters each sequence loses (A) and gains (B).
+pub(crate) fn compare(a: &[u32], b: &[u32], too_expensive: isize, deadline: Option<std::time::Instant>, stop: &mut dyn FnMut() -> bool)
+    -> Result<(Vec<bool>, Vec<bool>), Abandoned> {
     let diags = a.len() + b.len() + 3;
     let mut forward = Vec::new();
     let mut backward = Vec::new();
     // editfns.c falls back to a plain replacement when this cannot be had.
-    forward.try_reserve_exact(diags).ok()?;
-    backward.try_reserve_exact(diags).ok()?;
+    forward.try_reserve_exact(diags).map_err(|_| Abandoned::TooMuch)?;
+    backward.try_reserve_exact(diags).map_err(|_| Abandoned::TooMuch)?;
     forward.resize(diags, 0);
     backward.resize(diags, 0);
     let end = Point { x: a.len().cast_signed(), y: b.len().cast_signed() };
     let frontier = |xs| Frontier { xs, zero: end.y + 1, low: 0, high: 0 };
     let mut cx = Context {
-        a, b, forward: frontier(forward), backward: frontier(backward), too_expensive, deadline,
-        quit: 0, aborted: false,
+        a, b, forward: frontier(forward), backward: frontier(backward), too_expensive, deadline, stop,
+        quit: 0, abandoned: None,
         deletions: vec![false; a.len()], insertions: vec![false; b.len()],
     };
     cx.compareseq(Region { start: Point { x: 0, y: 0 }, end, minimal: false })?;
-    Some((cx.deletions, cx.insertions))
+    Ok((cx.deletions, cx.insertions))
 }
 
 /// The change runs of an edit script, as editfns.c walks them: from the
@@ -55,9 +65,11 @@ struct Context<'a> {
     backward: Frontier,
     too_expensive: isize,
     deadline: Option<std::time::Instant>,
-    /// `buffer_chars_equal`'s quit counter: the deadline is read when it wraps.
+    stop: &'a mut dyn FnMut() -> bool,
+    /// `buffer_chars_equal`'s quit counter: a quit and the deadline are
+    /// looked for when it wraps.
     quit: u16,
-    aborted: bool,
+    abandoned: Option<Abandoned>,
     deletions: Vec<bool>,
     insertions: Vec<bool>,
 }
@@ -153,12 +165,36 @@ impl Context<'_> {
         self.deadline.is_some_and(|d| d < crate::host::monotonic())
     }
 
-    /// `buffer_chars_equal`: an abort found here unwinds the whole comparison,
-    /// as GNU's longjmp does.
-    fn equal(&mut self, x: isize, y: isize) -> bool {
+    /// Count a step, looking for a quit and the deadline every 2^16 of them.
+    fn step(&mut self) {
         self.quit = self.quit.wrapping_add(1);
-        if self.quit == 0 && self.early_abort() { self.aborted = true; }
-        !self.aborted && self.a[x.cast_unsigned()] == self.b[y.cast_unsigned()]
+        if self.quit != 0 || self.abandoned.is_some() { return; }
+        self.abandoned = if (self.stop)() {
+            Some(Abandoned::Stopped)
+        } else {
+            self.early_abort().then_some(Abandoned::TooMuch)
+        };
+    }
+
+    /// The comparison goes on, unless [`Self::step`] found why it may not.
+    fn go_on(&mut self) -> Result<(), Abandoned> {
+        self.abandoned.take().map_or(Ok(()), Err)
+    }
+
+    /// After each character `compareseq` marks: `EARLY_ABORT` there reads
+    /// the deadline every time. What `step` found comes first, so that a
+    /// quit is not taken for a deadline passed by then.
+    fn filled(&mut self) -> Result<(), Abandoned> {
+        self.step();
+        self.go_on()?;
+        if self.early_abort() { Err(Abandoned::TooMuch) } else { Ok(()) }
+    }
+
+    /// `buffer_chars_equal`: what `step` finds here unwinds the whole
+    /// comparison, as GNU's longjmp does.
+    fn equal(&mut self, x: isize, y: isize) -> bool {
+        self.step();
+        self.abandoned.is_none() && self.a[x.cast_unsigned()] == self.b[y.cast_unsigned()]
     }
 
     fn skip_prefix(&mut self, mut start: Point, end: Point) -> Point {
@@ -180,7 +216,7 @@ impl Context<'_> {
     /// diffseq.h `diag`: grow the two searches by one edit each. On an odd
     /// path length they can first meet in the forward pass, on an even
     /// length in the backward pass.
-    fn diag(&mut self, region: Region) -> Option<(Region, Region)> {
+    fn diag(&mut self, region: Region) -> Result<(Region, Region), Abandoned> {
         let odd = (region.start.diagonal() - region.end.diagonal()) & 1 != 0;
         self.forward.start(region.start);
         self.backward.start(region.end);
@@ -192,7 +228,7 @@ impl Context<'_> {
             {
                 break region.split(at, Minimal::Both);
             }
-            if self.aborted { return None; }
+            self.go_on()?;
             if !region.minimal {
                 if cost > 200 && big_snake {
                     if let Some(at) = self.forward_snake(region, cost) {
@@ -208,7 +244,8 @@ impl Context<'_> {
             }
             cost += 1;
         };
-        (!self.aborted).then_some(halves)
+        self.go_on()?;
+        Ok(halves)
     }
 
     fn advance_forward(&mut self, region: Region, check_overlap: bool, big_snake: &mut bool) -> Option<Point> {
@@ -306,25 +343,25 @@ impl Context<'_> {
     }
 
     /// diffseq.h `compareseq` recurses into the smaller half only, so its
-    /// depth stays logarithmic. A deadline abort discards the entire script.
-    fn compareseq(&mut self, mut region: Region) -> Option<()> {
+    /// depth stays logarithmic. A comparison abandoned discards the entire script.
+    fn compareseq(&mut self, mut region: Region) -> Result<(), Abandoned> {
         loop {
             region.start = self.skip_prefix(region.start, region.end);
             region.end = self.skip_suffix(region.start, region.end);
-            if self.aborted { return None; }
+            self.go_on()?;
             if region.start.x == region.end.x {
                 for y in region.start.y..region.end.y {
                     self.insertions[y.cast_unsigned()] = true;
-                    if self.early_abort() { return None; }
+                    self.filled()?;
                 }
-                return Some(());
+                return Ok(());
             }
             if region.start.y == region.end.y {
                 for x in region.start.x..region.end.x {
                     self.deletions[x.cast_unsigned()] = true;
-                    if self.early_abort() { return None; }
+                    self.filled()?;
                 }
-                return Some(());
+                return Ok(());
             }
             let (first, second) = self.diag(region)?;
             self.compareseq(first)?;
@@ -343,7 +380,7 @@ mod tests {
 
     fn script_at_cost(a: &str, b: &str, cost: isize) -> Vec<(usize, usize, usize, usize)> {
         let (a, b): (Vec<u32>, Vec<u32>) = (a.chars().map(u32::from).collect(), b.chars().map(u32::from).collect());
-        let (deletions, insertions) = compare(&a, &b, cost, None).unwrap();
+        let (deletions, insertions) = compare(&a, &b, cost, None, &mut || false).unwrap();
         runs(&deletions, &insertions)
     }
 
@@ -367,8 +404,39 @@ mod tests {
 
     #[test]
     fn a_passed_deadline_abandons_the_comparison() {
-        let a: Vec<u32> = (0..200_000).map(|i| i % 7).collect();
-        let b: Vec<u32> = (0..200_000).map(|i| i % 11).collect();
-        assert!(compare(&a, &b, 1_000_000, Some(crate::host::monotonic())).is_none());
+        let (a, b) = far_apart();
+        let passed = crate::host::monotonic().checked_sub(std::time::Duration::from_millis(1));
+        assert!(passed.is_some());
+        assert_eq!(compare(&a, &b, 1_000_000, passed, &mut || false), Err(Abandoned::TooMuch));
+        // GNU reads the deadline at each character it marks.
+        assert_eq!(compare(&[], &[1], 1_000_000, passed, &mut || false), Err(Abandoned::TooMuch));
+    }
+
+    #[test]
+    fn a_stop_is_not_taken_for_the_deadline() {
+        let (a, b) = far_apart();
+        let mut asked = 0;
+        let mut stop = || { asked += 1; asked == 2 };
+        assert_eq!(compare(&a, &b, 1_000_000, None, &mut stop), Err(Abandoned::Stopped));
+        assert_eq!(asked, 2);
+        assert_eq!(compare(&a, &[], 1_000_000, None, &mut || true), Err(Abandoned::Stopped));
+    }
+
+    /// The 2^16th step marks a character: the stop is asked for there and
+    /// the deadline read, for the first time each.
+    #[test]
+    fn a_stop_at_a_marked_character_outranks_a_passed_deadline() {
+        let (equal, one_more) = (vec![1; 0xffff], vec![1; 0x1_0000]);
+        let passed = crate::host::monotonic().checked_sub(std::time::Duration::from_millis(1));
+        assert!(passed.is_some());
+        for (a, b) in [(&equal, &one_more), (&one_more, &equal)] {
+            assert_eq!(compare(a, b, 1_000_000, passed, &mut || true), Err(Abandoned::Stopped));
+            assert_eq!(compare(a, b, 1_000_000, passed, &mut || false), Err(Abandoned::TooMuch));
+        }
+    }
+
+    /// Sequences whose comparison takes far more than 2^16 steps.
+    fn far_apart() -> (Vec<u32>, Vec<u32>) {
+        ((0..200_000).map(|i| i % 7).collect(), (0..200_000).map(|i| i % 11).collect())
     }
 }

@@ -170,6 +170,16 @@ LIMIT of them; return how many."
   "Non-nil in an agent's call, for its own turn alone: bound, never set,
 unlike `romacs-mcp--active', which every turn sees while the call waits.")
 
+(defun romacs-mcp-call-wanted-function ()
+  "Return a function telling whether the agent call running now is wanted.
+It returns nil once the client cancelled the call or went away, also
+before the call is deferred, and always non-nil when made outside a call."
+  (let ((request (and romacs-mcp-serving romacs-mcp--active)))
+    (lambda ()
+      (or (null request)
+          (and (not (plist-get request :cancelled))
+               (romacs-mcp--live-p (plist-get request :peer) (plist-get request :generation)))))))
+
 (defun romacs-mcp--run (request)
   "Run REQUEST, the active one, and answer it unless it answers later.
 Return non-nil when it was answered now, not deferred, held or quit."
@@ -567,8 +577,9 @@ The printed value is bounded; effects are not rolled back on failure."
  (romacs-mcp--schema nil nil) (lambda (_) (romacs-mcp-identity))
  (romacs-mcp--object "readOnlyHint" t))
 (romacs-mcp-register-tool
- "romacs_help" "Every tool, by group, with one line each."
- (romacs-mcp--schema nil nil) #'romacs-mcp--help
+ "romacs_help" "Every tool, by group, with one line each. With query (a topic or question, as \"restart\" \
+or \"mail accounts\"): what the Romacs manual says of it, with the commands' current keys and the options' values."
+ (romacs-mcp--schema '(("query" . "string")) nil) #'romacs-mcp--help
  (romacs-mcp--object "readOnlyHint" t))
 ;; The editor's own, until a layer registers a richer one (romacs-agent-tools's,
 ;; with a budget): loading this file again keeps that one.

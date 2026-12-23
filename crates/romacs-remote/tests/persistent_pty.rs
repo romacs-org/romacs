@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 
 use crossbeam_channel::{Receiver, unbounded};
 use romacs_remote::client::conn::RemoteConn;
+use romacs_remote::client::link::Link;
 use romacs_remote::server::{daemon, serve_stream};
 use romacs_remote_proto::msg::{CAP_PERSISTENT_PTY, ErrorCode, Event, PtyInfo, Request, Response};
 
@@ -33,7 +34,8 @@ impl Client {
         let sink = Arc::new(move |ev: Event| {
             let _ = tx.send(ev);
         });
-        let conn = RemoteConn::from_streams("t".into(), "unix".into(), reader, writer, Duration::from_secs(5), sink, None)
+        let link = Link::socket(&sock).expect("link");
+        let conn = RemoteConn::from_streams("t".into(), "unix".into(), reader, writer, link, Duration::from_secs(5), sink)
             .expect("handshake");
         Self { conn, sock, events, output: Vec::new() }
     }
@@ -382,10 +384,11 @@ fn session_process_still_dies_with_its_client() {
 
 #[test]
 fn stdio_session_does_not_offer_persistent_ptys() {
-    let (c2s_r, c2s_w) = std::io::pipe().expect("pipe");
-    let (s2c_r, s2c_w) = std::io::pipe().expect("pipe");
-    thread::spawn(move || serve_stream(c2s_r, s2c_w, 1));
-    let conn = RemoteConn::from_streams("s".into(), "pipe".into(), s2c_r, c2s_w, Duration::from_secs(5), Arc::new(|_| {}), None)
+    let (ours, theirs) = UnixStream::pair().expect("socket pair");
+    let (reader, writer) = (theirs.try_clone().expect("clone"), theirs);
+    thread::spawn(move || serve_stream(reader, writer, 1));
+    let (reader, link) = (ours.try_clone().expect("clone"), Link::socket(&ours).expect("link"));
+    let conn = RemoteConn::from_streams("s".into(), "pair".into(), reader, ours, link, Duration::from_secs(5), Arc::new(|_| {}))
         .expect("handshake");
     assert_eq!(conn.hello.capabilities & CAP_PERSISTENT_PTY, 0);
     let err = conn.call(Request::PtyList).expect_err("unsupported");

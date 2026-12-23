@@ -1,8 +1,8 @@
 //! The body of a printed Lisp value. Recursive elements go back through
 //! `print_object` for graph labels, nesting and quit checks.
-use super::{PrintFlag, PrintOptions, Unreadable};
-use crate::{Result, Value, Vm, data, lstring};
-use std::fmt::Write;
+use super::{PRINT_SECRET, PrintFlag, PrintOptions, Secrets, Unreadable};
+use crate::{Result, Value, Vm, data, lstring, properties::{Interval, Key}};
+use std::{fmt::Write, ops::Range};
 
 impl Vm {
     pub(super) fn print_body(&self, value: Value, quoted: bool, options: &PrintOptions, depth: usize) -> Result<String> {
@@ -30,8 +30,22 @@ impl Vm {
     }
 
     fn print_string_body(&self, value: Value, view: lstring::StrView<'_>, quoted: bool, options: &PrintOptions, depth: usize) -> Result<String> {
-        let properties = if quoted { self.print_string_properties(value) } else { Vec::new() };
-        let mut out = self.print_string_text(view, quoted, options)?;
+        let hides = options.secrets != Secrets::Shown;
+        let mut properties = if quoted || hides { self.print_string_properties(value) } else { Vec::new() };
+        let marked = if hides && !properties.is_empty() { self.take_secrets(value, &mut properties)? } else { Vec::new() };
+        if !quoted { properties.clear(); }
+        let mut out = if marked.is_empty() {
+            self.print_string_text(view, view.chars(), quoted, options)?
+        } else if options.secrets == Secrets::Refused {
+            return Err(PRINT_SECRET.into());
+        } else {
+            let mut runs = marked.into_iter().peekable();
+            let starred = |(i, code)| {
+                while runs.next_if(|run| run.end <= i).is_some() {}
+                if runs.peek().is_some_and(|run| run.start <= i) { u32::from(b'*') } else { code }
+            };
+            self.print_string_text(view, view.chars().enumerate().map(starred), quoted, options)?
+        };
         if !properties.is_empty() {
             out.insert_str(0, "#(");
             for (start, end, plist) in properties {
@@ -55,6 +69,18 @@ impl Vm {
             out.push(')');
         }
         Ok(out)
+    }
+
+    /// The characters of string VALUE marked `romacs-secret`. With some, its
+    /// PROPERTIES go too: a checksum of the secret, say, tells of it.
+    pub(super) fn take_secrets(&self, value: Value, properties: &mut Vec<Interval>) -> Result<Vec<Range<usize>>> {
+        let decides = |&(key, _): &(Key, Value)| key == Key::ROMACS_SECRET || key == Key::CATEGORY;
+        if !properties.iter().any(|(_, _, plist)| plist.iter().any(decides)) {
+            return Ok(Vec::new());
+        }
+        let marked = self.string_property_ranges(value, Key::ROMACS_SECRET)?;
+        if !marked.is_empty() { properties.clear(); }
+        Ok(marked)
     }
 
     fn print_list_body(&self, value: Value, quoted: bool, options: &PrintOptions, depth: usize) -> Result<String> {

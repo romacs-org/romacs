@@ -121,22 +121,25 @@ impl PreparedSurface {
     }
 }
 
-/// Each surface's content revision, stamped from a clock when its texture is
-/// installed or written outside the glyph pass (a retained raster records
-/// the revisions it composited), and the surfaces installed, written or
-/// freed since the last `take_written`.
+/// The surfaces whose texture is installed or written outside the glyph
+/// pass, and those of them installed, written or freed since the last
+/// `take_written`.
 #[derive(Default)]
-struct SurfaceRevisions {
-    stamps: HashMap<u32, u64>,
-    clock: u64,
-    written: std::collections::HashSet<u32>,
+struct WrittenSurfaces {
+    tracked: std::collections::HashSet<u32>,
+    pending: std::collections::HashSet<u32>,
 }
 
-impl SurfaceRevisions {
-    fn note_written(&mut self, id: u32) {
-        self.clock += 1;
-        self.stamps.insert(id, self.clock);
-        self.written.insert(id);
+impl WrittenSurfaces {
+    fn note(&mut self, id: u32) {
+        self.tracked.insert(id);
+        self.pending.insert(id);
+    }
+
+    fn free(&mut self, id: u32) {
+        if self.tracked.remove(&id) {
+            self.pending.insert(id);
+        }
     }
 }
 
@@ -165,8 +168,7 @@ pub struct ShaderSurfaceCache {
     /// `collect_referenced` and its `take_referenced`, so no reference
     /// history outlives the frame (SOL-REVIEW-3 SHOULD 1).
     collecting_referenced: bool,
-    /// What was written to which surface, and when.
-    revisions: SurfaceRevisions,
+    written: WrittenSurfaces,
     pub(crate) charges: charges::SurfaceCharges,
 }
 
@@ -217,7 +219,7 @@ impl ShaderSurfaceCache {
             referenced: std::collections::HashSet::new(),
             collecting_referenced: false,
             composited: false,
-            revisions: SurfaceRevisions::default(),
+            written: WrittenSurfaces::default(),
             charges: charges::SurfaceCharges::default(),
         }
     }
@@ -355,7 +357,9 @@ impl ShaderSurfaceCache {
             texture, view, composite_bind_group, (width, height), (width_px, height_px),
         );
         surface.scale = usable_scale(scale);
-        surface.program = Some(Program::new(device, pipeline, channel0, uniforms, animate, fps));
+        let mut program = Program::new(device, pipeline, channel0, uniforms, animate, fps);
+        self.bind_unchanneled(device, &mut program);
+        surface.program = Some(program);
         self.surfaces.insert(id, surface);
         tracing::info!(
             "shader surface {id} created: {width_px}x{height_px}px animate={animate} channel0={channel0:?}"
@@ -451,19 +455,14 @@ impl ShaderSurfaceCache {
     }
 
     /// Surface `id`'s texture was written outside the glyph pass (a page
-    /// painted, a document drawn): a raster that composited it is stale.
+    /// painted, a document drawn): the windows showing it need a frame.
     pub(crate) fn note_written(&mut self, id: u32) {
-        self.revisions.note_written(id);
-    }
-
-    /// Surface `id`'s content revision; `None` for a surface never written.
-    pub(crate) fn revision(&self, id: u32) -> Option<u64> {
-        self.revisions.stamps.get(&id).copied()
+        self.written.note(id);
     }
 
     /// The surfaces installed, written or freed since the last call.
     pub(crate) fn take_written(&mut self) -> std::collections::HashSet<u32> {
-        std::mem::take(&mut self.revisions.written)
+        std::mem::take(&mut self.written.pending)
     }
 
     pub(crate) fn pin_scene_input(&mut self, id: u32) {
@@ -633,9 +632,7 @@ impl ShaderSurfaceCache {
             tracing::info!("shader surface {id} freed");
         }
         self.charges.uncharge(id);
-        if self.revisions.stamps.remove(&id).is_some() {
-            self.revisions.written.insert(id);
-        }
+        self.written.free(id);
     }
 
     /// Stamp a surface as composited this frame; animation demand and the

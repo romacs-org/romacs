@@ -11,6 +11,10 @@ use super::Value;
 // :size, :ssize, :float, :double, :pointer (an address, nil the null one),
 // :string (a C string), :bytes (a string's bytes, for the call alone) or
 // (:struct TYPE...), a list.  A wrong signature can end Romacs.
+//
+// C gets a copy of each string argument, freed once the call returns, so
+// an address it gives back into one is dead: a :string result is read
+// before that, a :pointer or :bytes one is not to be used.
 defsubr! { name = "foreign-call", gnu = "romacs:foreign", effect = Global,
 fn foreign_call(cx, function: Value, result: Value, types: Value; rest arguments) {
     let (value, errno) = cx.foreign_call(function, result, types, arguments)?;

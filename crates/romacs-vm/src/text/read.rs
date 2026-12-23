@@ -121,7 +121,7 @@ impl TextBody {
     }
     /// What a parse on another thread reads of this text (O(1) snapshot).
     pub(crate) fn frozen(&self) -> FrozenText {
-        FrozenText(self.store.text().clone())
+        FrozenText::of(self.store.text())
     }
     /// Whether byte AT holds a newline (`\n`).
     #[inline]

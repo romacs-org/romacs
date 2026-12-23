@@ -210,6 +210,31 @@ impl SharedState {
         messages
     }
 
+    /// Take the committed changes of `threads` into the index in memory.
+    /// Each thread costs four lookups, so with many of them reading every
+    /// table once is cheaper, and holds up no reader.  What is committed is
+    /// so whatever goes wrong here: an index half refreshed is read anew.
+    fn refresh_index(&self, conn: &Connection, threads: &[i64]) {
+        let all = usize::try_from(self.thread_count.load(Ordering::Relaxed)).unwrap_or(0);
+        if threads.len() > all / 4 {
+            self.reload_index(conn);
+        } else if !threads.is_empty()
+            && let Ok(mut index) = self.fast_index.write()
+            && index.refresh_threads(conn, threads).is_err()
+            && let Ok(read) = FastIndex::load(conn)
+        {
+            *index = read;
+        }
+    }
+
+    fn reload_index(&self, conn: &Connection) {
+        if let Ok(read) = FastIndex::load(conn)
+            && let Ok(mut index) = self.fast_index.write()
+        {
+            *index = read;
+        }
+    }
+
     /// Queue at most one incremental local Maildir rescan pass on the writer thread.
     fn queue_index(&self) {
         if !self.index_queued.swap(true, Ordering::SeqCst) {
@@ -623,17 +648,31 @@ fn handle_send(params: &Value, shared: &SharedState) -> Result<Value, MailError>
     let from = req_str(params, "from")?;
     let cfg = shared.config()?;
     let account = cfg.find_account_by_from(from)?;
-    let spool_path = Path::new(path_str);
-    let receipt = send_message(&account, spool_path)?;
-    handle_sent_copy(&cfg, &account, spool_path, shared)?;
-    let _ = std::fs::remove_file(spool_path);
-    Ok(json!({ "message_id": receipt.message_id.unwrap_or_default() }))
+    let spool = Path::new(path_str);
+    let raw = std::fs::read(spool)
+        .map_err(|e| MailError::Invalid(format!("cannot read message {}: {e}", spool.display())))?;
+    let receipt = send_message(&account, &raw)?;
+    let copied = keep_sent_copy(&cfg, &account, &raw, shared);
+    Ok(accepted(receipt.message_id, copied, spool))
 }
 
-fn handle_sent_copy(
+/// The reply once the server took the message: never an error, whose
+/// remedy is to send again.  Mail without its Sent copy stays at `spool`.
+fn accepted(message_id: Option<String>, copied: Result<(), MailError>, spool: &Path) -> Value {
+    let mut reply = json!({ "message_id": message_id.unwrap_or_default() });
+    match copied {
+        Ok(()) => {
+            let _ = std::fs::remove_file(spool);
+        }
+        Err(err) => reply["sent_copy_error"] = err.to_string().into(),
+    }
+    reply
+}
+
+fn keep_sent_copy(
     cfg: &MailConfig,
     account: &AccountConfig,
-    spool_path: &Path,
+    raw: &[u8],
     shared: &SharedState,
 ) -> Result<(), MailError> {
     if cfg.readonly {
@@ -646,15 +685,14 @@ fn handle_sent_copy(
     if cfg.root.is_empty() {
         return Ok(());
     }
-    let raw = std::fs::read(spool_path)?;
     let root = expand_tilde(&cfg.root);
     let (sent_dir, folder) = resolve_sent_folder(&root, &account.maildir, account.sent_folder());
-    let cur_path = write_sent_maildir_copy(&sent_dir, &raw)?;
-    shared.write(|reply| WriteCmd::IndexSentFile {
-        path: cur_path,
-        folder,
-        reply,
-    })
+    let path = write_sent_maildir_copy(&sent_dir, raw)?;
+    // The copy is kept: what the index misses now, a rescan finds.
+    if shared.write(|reply| WriteCmd::IndexSentFile { path, folder, reply }).is_err() {
+        shared.queue_index();
+    }
+    Ok(())
 }
 
 fn handle_search(query: &str, params: &Value, shared: &SharedState) -> Result<Value, MailError> {

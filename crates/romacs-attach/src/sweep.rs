@@ -20,10 +20,17 @@ fn alive(pid: i32) -> bool {
     })
 }
 
+/// What directory DIR holds: nothing when it is not there.
+fn entries(dir: &Path) -> std::io::Result<Vec<std::fs::DirEntry>> {
+    match std::fs::read_dir(dir) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(vec![]),
+        read => read?.collect(),
+    }
+}
+
 /// ROOT's `staging/<pid>` directories whose process is gone, removed.
 fn sweep_staging(root: &Path) -> std::io::Result<()> {
-    let Ok(entries) = std::fs::read_dir(root.join("staging")) else { return Ok(()) };
-    for entry in entries.flatten() {
+    for entry in entries(&root.join("staging"))? {
         let dead = entry.file_name().to_str().and_then(|n| n.parse::<i32>().ok()).is_some_and(|pid| pid > 0 && !alive(pid));
         if dead && entry.file_type()?.is_dir() {
             std::fs::remove_dir_all(entry.path())?;
@@ -57,17 +64,15 @@ pub fn evictions<P: Clone>(mut files: Vec<(std::time::SystemTime, u64, P)>, budg
 /// Sweep ROOT (`$XDG_CACHE_HOME/romacs/attach`): its totals after.
 ///
 /// # Errors
-/// Returns an error if inspecting an entry or removing a stale directory
+/// Returns an error if reading a directory that is there, inspecting an entry or removing a stale directory
 /// or evicted file fails.
 pub fn sweep(root: &Path, budget: u64, max_files: u64) -> std::io::Result<Totals> {
     sweep_staging(root)?;
     let mut files = vec![];
-    if let Ok(entries) = std::fs::read_dir(root.join("received")) {
-        for entry in entries.flatten() {
-            let meta = entry.metadata()?;
-            if meta.is_file() {
-                files.push((meta.modified()?, meta.len(), entry.path()));
-            }
+    for entry in entries(&root.join("received"))? {
+        let meta = entry.metadata()?;
+        if meta.is_file() {
+            files.push((meta.modified()?, meta.len(), entry.path()));
         }
     }
     let total = Totals { bytes: files.iter().map(|f| f.1).sum(), files: files.len() as u64 };

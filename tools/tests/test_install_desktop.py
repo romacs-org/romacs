@@ -38,7 +38,7 @@ class DesktopInstallTests(unittest.TestCase):
             self.assertTrue(original.decode().startswith(base))
             entries = [line for line in original.decode().splitlines() if line.startswith("Exec=")]
             command = "Exec=" + installer.exec_quote(launcher)
-            self.assertEqual(entries, [command + " %F", command + " --gnu-lisp", command + " --trace-latency"])
+            self.assertEqual(entries, [command + " %F", command + " --trace-latency"])
             with self.assertRaises(FileExistsError):
                 installer.install(prefix, applications)
             self.assertEqual(desktop.read_bytes(), original)

@@ -91,11 +91,13 @@ pub(super) fn detect_utf_16(bytes: &[u8], info: &mut DetectInfo, pass: &mut Pass
 
 /// coding.c `detect_coding_sjis`; `MAX_FIRST` is 0xEF for a system of at most
 /// three charsets, else 0xFC.
-pub(super) fn detect_sjis(bytes: &[u8], head_ascii: usize, max_first: u8, info: &mut DetectInfo) -> bool {
+pub(super) fn detect_sjis(bytes: &[u8], head_ascii: usize, max_first: u8, info: &mut DetectInfo, pass: &mut Pass) -> bool {
     info.checked |= 1 << CATEGORY_SJIS;
     let mut found = 0;
     let mut at = head_ascii;
+    let mut next = at + CHUNK;
     while let Some(&c) = bytes.get(at) {
+        if !pass.goes_on(at, &mut next) { return false }
         at += 1;
         if c < 0x80 { continue }
         if (0x81..=0x9F).contains(&c) || (0xE0..=max_first).contains(&c) {
@@ -116,11 +118,13 @@ pub(super) fn detect_sjis(bytes: &[u8], head_ascii: usize, max_first: u8, info: 
 
 /// coding.c `detect_coding_big5`. As GNU's, a bad second byte returns
 /// without rejecting the category.
-pub(super) fn detect_big5(bytes: &[u8], head_ascii: usize, info: &mut DetectInfo) -> bool {
+pub(super) fn detect_big5(bytes: &[u8], head_ascii: usize, info: &mut DetectInfo, pass: &mut Pass) -> bool {
     info.checked |= 1 << CATEGORY_BIG5;
     let mut found = 0;
     let mut at = head_ascii;
+    let mut next = at + CHUNK;
     while let Some(&c) = bytes.get(at) {
+        if !pass.goes_on(at, &mut next) { return false }
         at += 1;
         if c < 0x80 { continue }
         if c >= 0xA1 {
@@ -138,12 +142,14 @@ pub(super) fn detect_big5(bytes: &[u8], head_ascii: usize, info: &mut DetectInfo
 }
 
 /// coding.c `detect_coding_emacs_mule`; `MULE_BYTES` is `emacs_mule_bytes`.
-pub(super) fn detect_emacs_mule(bytes: &[u8], head_ascii: usize, mule_bytes: &[u8; 256], info: &mut DetectInfo) -> bool {
+pub(super) fn detect_emacs_mule(bytes: &[u8], head_ascii: usize, mule_bytes: &[u8; 256], info: &mut DetectInfo, pass: &mut Pass) -> bool {
     info.checked |= 1 << CATEGORY_EMACS_MULE;
     let mut found = 0;
     let mut at = head_ascii;
+    let mut next = at + CHUNK;
     let reject = |info: &mut DetectInfo| { info.rejected |= 1 << CATEGORY_EMACS_MULE; false };
     'scan: while let Some(&c) = bytes.get(at) {
+        if !pass.goes_on(at, &mut next) { return false }
         at += 1;
         let mut c = c;
         if c == 0x80 {
@@ -152,6 +158,7 @@ pub(super) fn detect_emacs_mule(bytes: &[u8], head_ascii: usize, mule_bytes: &[u
                 let start = at;
                 loop {
                     let Some(&b) = bytes.get(at) else { break 'scan };
+                    if !pass.goes_on(at, &mut next) { return false }
                     at += 1;
                     c = b;
                     if c < 0xA0 { break }
@@ -206,17 +213,14 @@ pub(super) fn detect_head_scan(
     let (mut head_ascii, mut null_byte, mut eight_bit, mut eol_seen) = (0, false, false, 0u8);
     let (mut at, mut next) = (0, CHUNK);
     while at < bytes.len() {
-        if at >= next {
-            next = at + CHUNK;
-            if !pass.check() { break; }
-        }
+        if !pass.goes_on(at, &mut next) { break; }
         let c = bytes[at];
         if c & 0x80 != 0 {
             eight_bit = true;
             if null_byte { break }
         } else if c < 0x20 {
             if matches!(c, 0x1B | 0x0E | 0x0F) && !inhibit_ied && info.checked == 0 {
-                if detect_iso_2022(bytes, head_ascii, iso, info) {
+                if detect_iso_2022(bytes, head_ascii, iso, info, pass) {
                     if info.rejected & MASK_ISO_7_ELSE == 0 { head_ascii = bytes.len(); }
                     info.rejected |= !MASK_ISO_ESCAPE;
                     break;
@@ -259,10 +263,7 @@ pub(super) fn detect_utf_8(bytes: &[u8], head_ascii: usize, info: &mut DetectInf
     }
     let mut next = at + CHUNK;
     'chars: loop {
-        if at >= next {
-            next = at + CHUNK;
-            if !pass.check() { return false; }
-        }
+        if !pass.goes_on(at, &mut next) { return false; }
         let Some(&c) = bytes.get(at) else { break };
         at += 1;
         if c < 0x80 {

@@ -60,34 +60,12 @@ In `anyOf' the handler sees a number, and can say what to do.")
     ("headers" . ,romacs-agent-mail--headers-schema))
   "Shared compose/reply/forward properties for `mail_draft' and `mail_send'.")
 
-(defun romacs-agent-mail--schema (properties &optional required)
-  "Build a closed object JSON schema from PROPERTIES alist and REQUIRED list."
-  (romacs-mcp--object
-   "type" "object"
-   "properties" (apply #'romacs-mcp--object
-                       "instance" (romacs-mcp--object "type" "string")
-                       (cl-loop for (name . spec) in properties
-                                append (list name (if (hash-table-p spec) spec
-                                                    (romacs-mcp--object "type" spec)))))
-   "required" (vconcat required)
-   "additionalProperties" :false))
-
-(defmacro romacs-agent-mail--tool (name description properties required fn &rest annotations)
-  "Register mail MCP tool NAME with DESCRIPTION, PROPERTIES, REQUIRED, and FN.
-Optional ANNOTATIONS are descriptive MCP tool hints."
-  (declare (indent 1))
-  `(romacs-mcp-register-tool
-    ,name ,description
-    (romacs-agent-mail--schema ,properties ,required)
-    (lambda (arguments) (romacs-mcp-check-instance arguments) (,fn arguments))
-    ,@annotations))
-
-(romacs-agent-mail--tool "mail_status"
+(romacs-mcp-register-instance-tool "mail_status"
   "Overview of Romacs mail: configured accounts (name, address, can_send, sync state), index counts, \
 all tags with thread counts, folders, saved searches, and the active mail buffer if any."
-  nil nil romacs-agent-mail--status (romacs-mcp--object "readOnlyHint" t))
+  nil nil #'romacs-agent-mail--status (romacs-mcp--object "readOnlyHint" t))
 
-(romacs-agent-mail--tool "mail_search"
+(romacs-mcp-register-instance-tool "mail_search"
   "Search, filter, or count mail threads (newest first). Combine raw notmuch query syntax \
 (tag:, is:, from:, to:, subject:, date:today|7d..|YYYY-MM-DD..YYYY-MM-DD, folder:, id:NAME or id:\"<Message-ID>\", \
 thread: likewise, and/or/not, \
@@ -98,9 +76,9 @@ returns only total. Paginate with limit (default 20, max 100) and offset. show t
   (append romacs-agent-mail--filter-props
           '(("has_attachment" . "boolean") ("hits" . "boolean") ("count_only" . "boolean")
             ("limit" . "integer") ("offset" . "integer") ("show" . "boolean")))
-  nil romacs-agent-mail--search (romacs-mcp--object "readOnlyHint" t))
+  nil #'romacs-agent-mail--search (romacs-mcp--object "readOnlyHint" t))
 
-(romacs-agent-mail--tool "mail_read"
+(romacs-mcp-register-instance-tool "mail_read"
   "Read a mail thread or single message (thread or message as mail_search gave it, or the user's visible mail view). \
 thread is any message in it; message_id is the same as message. \
 mode \"messages\" (default) returns decoded headers, bodies (bounded by max_body_chars), crypto verification, and \
@@ -112,9 +90,9 @@ paginate with limit and offset. show true opens the view beside the user. Read-o
     ("filter" . "string") ("query" . "string") ("unread_only" . "boolean")
     ("decrypt" . "boolean") ("max_body_chars" . "integer")
     ("limit" . "integer") ("offset" . "integer") ("show" . "boolean"))
-  nil romacs-agent-mail--read (romacs-mcp--object "readOnlyHint" t))
+  nil #'romacs-agent-mail--read (romacs-mcp--object "readOnlyHint" t))
 
-(romacs-agent-mail--tool "mail_attachment"
+(romacs-mcp-register-instance-tool "mail_attachment"
   "Extract a MIME attachment from a message (requires message) into a local file and \
 return its path. For text/JSON/XML attachments, also returns inline text (capped at max_chars, default 16000; set \
 include_text false to omit or true to force). Pick by 1-based part number or filename name (optional when the \
@@ -122,15 +100,15 @@ message has only one attachment). save_to copies it to a chosen destination file
   `(("message" . ,romacs-agent-mail--name) ("message_id" . "string") ("part" . "integer")
     ("name" . "string") ("save_to" . "string")
     ("include_text" . "boolean") ("max_chars" . "integer"))
-  nil romacs-agent-mail--attachment)
+  nil #'romacs-agent-mail--attachment)
 
-(romacs-agent-mail--tool "mail_contacts"
+(romacs-mcp-register-instance-tool "mail_contacts"
   "Find people in the mail index by name or email address (case and accent folded), ranked by message count. \
 Useful for resolving recipient addresses before composing or filtering."
   '(("query" . "string") ("limit" . "integer"))
-  nil romacs-agent-mail--contacts (romacs-mcp--object "readOnlyHint" t))
+  nil #'romacs-agent-mail--contacts (romacs-mcp--object "readOnlyHint" t))
 
-(romacs-agent-mail--tool "mail_tag"
+(romacs-mcp-register-instance-tool "mail_tag"
   "Organize and filter mail by adding/removing tags or running a preset action (archive [+archived -inbox -unread], \
 mark_read [-unread], mark_unread [+unread], flag [+flagged], unflag [-flagged], spam [+spam -inbox], not_spam [-spam], \
 delete [+deleted -inbox], undelete [-deleted], mute [+muted -inbox], unmute [-muted]). Requires one target (thread \
@@ -147,9 +125,9 @@ threads without changing anything."
             ("remove" . ,romacs-agent-mail--str-or-list)
             ("shown" . "boolean") ("dry_run" . "boolean"))
           romacs-agent-mail--filter-props)
-  nil romacs-agent-mail--tag)
+  nil #'romacs-agent-mail--tag)
 
-(romacs-agent-mail--tool "mail_draft"
+(romacs-mcp-register-instance-tool "mail_draft"
   "Manage editable Romacs mail draft buffers without sending. action: \"create\" (default), \"list\" (all open \
 drafts), \"get\" (requires draft), \"update\" (requires draft; edits headers/body/attachments in place, preserving \
 existing attachments unless attachments is passed, and clearing Cc/Bcc when passed as \"\" or []), or \"discard\" \
@@ -159,22 +137,22 @@ attachments you pass; quote false omits the cited original). Displays new drafts
   (append `(("action" . ,(romacs-mcp--object "type" "string" "enum" ["create" "list" "get" "update" "discard"]))
             ("draft" . "string") ("show" . "boolean"))
           romacs-agent-mail--compose-props)
-  nil romacs-agent-mail--draft)
+  nil #'romacs-agent-mail--draft)
 
-(romacs-agent-mail--tool "mail_send"
+(romacs-mcp-register-instance-tool "mail_send"
   "Send an email via the romacs-mail daemon over SMTP and wait for delivery confirmation (message_id). \
 Pass either draft (buffer name from mail_draft or an open compose buffer) OR compose/reply/reply_all/forward \
 directly (compose/forward require to/cc/bcc; reply/reply_all require message or thread and infer \
 recipients from it unless overridden). Automatically tags replied messages +replied on success. dry_run true \
 validates headers, account, MIME encoding, and ROMACS_MAIL_ALLOW_RCPT recipient_policy without connecting to SMTP."
   (append '(("draft" . "string") ("dry_run" . "boolean")) romacs-agent-mail--compose-props)
-  nil romacs-agent-mail--send)
+  nil #'romacs-agent-mail--send)
 
-(romacs-agent-mail--tool "mail_sync"
+(romacs-mcp-register-instance-tool "mail_sync"
   "Start a background IMAP sync for one account or all accounts (returns status \"noop\" when no accounts have IMAP \
 configured). With dry_run true, plans every folder against the server and returns the sync report without writing."
   '(("account" . "string") ("dry_run" . "boolean"))
-  nil romacs-agent-mail--sync)
+  nil #'romacs-agent-mail--sync)
 
 (provide 'romacs-agent-mail)
 ;;; romacs-agent-mail.el ends here

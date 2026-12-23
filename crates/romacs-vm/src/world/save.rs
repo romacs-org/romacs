@@ -417,7 +417,7 @@ impl Vm {
                     saver.abandon(&why);
                 }
             }
-        } else {
+        } else if saver.pass.is_none() {
             saver.asked = None;
         }
         self.live_image = saver;

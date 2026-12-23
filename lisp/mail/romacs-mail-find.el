@@ -47,7 +47,7 @@
 ;;; Daemon capabilities
 
 (defun romacs-mail-find-capable-p (method)
-  "Non-nil when the connected daemon serves request METHOD."
+  "Non-nil when the connected daemon serves request METHOD, or says so of it."
   (let* ((conn romacs-mail--conn)
          (hello (and conn (romacs-mail--conn-hello conn)))
          (caps (and (hash-table-p hello) (gethash "capabilities" hello))))
@@ -346,12 +346,14 @@ or \"...\" while that is asked."
   (min avail (cond ((and filter only) 15) (only 10) ((or filter query) 8) (t 0))))
 
 (defun romacs-mail-find-header-badges (filter only query matches budget)
-  "Format tree filter badges for FILTER, ONLY, QUERY and MATCHES within BUDGET."
+  "Format tree filter badges for FILTER, ONLY, QUERY and MATCHES within BUDGET.
+MATCHES is how many messages match, or a string to say in its place."
   (let* ((budget (max 0 (or budget 48)))
          (add-count (lambda (text)
                       (if matches
-                          (let ((cnt (propertize (concat " " (romacs-mail-find-count matches "match" "matches"))
-                                                 'face 'romacs-mail-count)))
+                          (let ((cnt (if (stringp matches) (concat " " matches)
+                                     (propertize (concat " " (romacs-mail-find-count matches "match" "matches"))
+                                                 'face 'romacs-mail-count))))
                             (if (<= (+ (string-width text) (string-width cnt)) budget)
                                 (concat text cnt)
                               text))

@@ -52,7 +52,7 @@ fn popup_menus_read_gnus_text_menus_with_gnus_contract() {
         vm.set_frame_geometry(1280, 800, 20, 10).unwrap();
         vm.set_display_host(Some(Box::new(fonts::Display::new().unwrap())));
         let root = home::private_home(&mut vm, "popup-menu");
-        startup::initialize_loadup(&mut vm, startup::Launch::Loadup, None).unwrap();
+        startup::initialize_loadup(&mut vm, None).unwrap();
         // A plain buffer, whose position `popup-menu' takes for F10.
         printed(&mut vm, &format!("(progn (switch-to-buffer (get-buffer-create \"plain\")) (insert \"plain text\")
             (defvar menu-probe-map {MENU}) (defvar menu-probe-result nil) (defvar menu-probe-ran nil)

@@ -20,7 +20,7 @@
 (declare-function romacs--remote-disconnect "remote.rs" (key))
 (declare-function romacs--remote-disconnect-all "remote.rs" ())
 (declare-function romacs--remote-ping "remote.rs" (filename))
-(declare-function romacs--remote-tailscale-peers "remote.rs" ())
+(declare-function romacs--remote-tailscale-peers "remote.rs" (status))
 (declare-function romacs--remote-ssh-hosts "remote.rs" ())
 (declare-function romacs--remote-deploy "remote.rs" (filename &optional local-bin))
 (declare-function romacs--remote-grep "remote.rs" (dir pattern &optional case-insensitive max-matches))
@@ -103,26 +103,48 @@
                              (romacs-remote--format-cache (plist-get c :cache-hits) (plist-get c :cache-misses)))))
           (romacs-remote--insert-row line (list :path path :key key)))))))
 
-(defun romacs-remote--render-tailscale ()
-  "Insert discovered Tailscale peers into the current buffer."
+(defvar romacs-remote--tailscale-timeout 5
+  "Seconds to wait for `tailscale status'.")
+
+(defun romacs-remote--tailscale-peers ()
+  "Return the peers the local Tailscale daemon knows, as plists.
+None when it does not answer within `romacs-remote--tailscale-timeout'.
+Other turns run during the wait, and \\[keyboard-quit] ends it."
+  (with-temp-buffer
+    (let* ((default-directory "/")
+           (ended nil)
+           (process (make-process
+                     :name "tailscale-status" :buffer (current-buffer) :noquery t
+                     :connection-type 'pipe :coding 'utf-8
+                     :command '("/bin/sh" "-c" "exec tailscale status --json 2>/dev/null")
+                     :sentinel (lambda (_process _event) (setq ended t)))))
+      (unwind-protect
+          (with-timeout (romacs-remote--tailscale-timeout)
+            (while (not ended) (accept-process-output process 0.1)))
+        (delete-process process))
+      (romacs--remote-tailscale-peers (buffer-string)))))
+
+(put 'romacs-remote--tailscale-peers 'romacs-lint-cost '(wait . "waits for tailscale"))
+
+(defun romacs-remote--render-tailscale (peers)
+  "Insert the Tailscale PEERS into the current buffer."
   (insert "\n" (propertize "Tailscale Peers\n" 'face 'romacs-remote-heading))
-  (let ((peers (romacs--remote-tailscale-peers)))
-    (if (null peers)
-        (insert (propertize "  (tailscale unavailable or no peers)\n" 'face 'romacs-remote-dim))
-      (dolist (p peers)
-        (let* ((name (plist-get p :name))
-               (online (plist-get p :online))
-               (badge (propertize (if online "●" "○") 'face (if online 'romacs-remote-online 'romacs-remote-offline)))
-               (path (format "/tailscale:%s:~/" name))
-               (line (format "  %s %-22s %-16s %-8s %s"
-                             badge
-                             (propertize name 'face 'romacs-remote-host)
-                             (plist-get p :ip)
-                             (plist-get p :os)
-                             (propertize (if (string-empty-p (plist-get p :relay)) "direct"
-                                           (format "relay:%s" (plist-get p :relay)))
-                                         'face 'romacs-remote-dim))))
-          (romacs-remote--insert-row line (list :path path :key (format "tailscale:%s" name))))))))
+  (if (null peers)
+      (insert (propertize "  (tailscale unavailable or no peers)\n" 'face 'romacs-remote-dim))
+    (dolist (p peers)
+      (let* ((name (plist-get p :name))
+             (online (plist-get p :online))
+             (badge (propertize (if online "●" "○") 'face (if online 'romacs-remote-online 'romacs-remote-offline)))
+             (path (format "/tailscale:%s:~/" name))
+             (line (format "  %s %-22s %-16s %-8s %s"
+                           badge
+                           (propertize name 'face 'romacs-remote-host)
+                           (plist-get p :ip)
+                           (plist-get p :os)
+                           (propertize (if (string-empty-p (plist-get p :relay)) "direct"
+                                         (format "relay:%s" (plist-get p :relay)))
+                                       'face 'romacs-remote-dim))))
+        (romacs-remote--insert-row line (list :path path :key (format "tailscale:%s" name)))))))
 
 (defun romacs-remote--render-ssh-hosts ()
   "Insert discovered `~/.ssh/config' host aliases into the current buffer."
@@ -139,6 +161,14 @@
 (defun romacs-remote-refresh ()
   "Refresh the `*romacs-remote*' dashboard buffer."
   (interactive nil romacs-remote-mode)
+  ;; Asking waits, in which the dashboard may be killed.
+  (let ((dashboard (current-buffer))
+        (peers (romacs-remote--tailscale-peers)))
+    (when (buffer-live-p dashboard)
+      (with-current-buffer dashboard (romacs-remote--render peers)))))
+
+(defun romacs-remote--render (peers)
+  "Fill the current dashboard buffer anew, with the Tailscale PEERS."
   (let ((inhibit-read-only t)
         (line (line-number-at-pos)))
     (erase-buffer)
@@ -152,7 +182,7 @@
              'romacs-remote-dim nil "  ")
             "\n\n")
     (romacs-remote--render-connections)
-    (romacs-remote--render-tailscale)
+    (romacs-remote--render-tailscale peers)
     (romacs-remote--render-ssh-hosts)
     (goto-char (point-min))
     (forward-line (max 0 (1- line)))))
@@ -201,17 +231,19 @@
       (romacs-remote-refresh))
     (pop-to-buffer buf)))
 
+(defun romacs-remote--read-host ()
+  "Read a Tailscale peer or SSH host, and return its home directory's name."
+  (let ((ts (mapcar (lambda (p) (format "/tailscale:%s:~/" (plist-get p :name)))
+                    (romacs-remote--tailscale-peers)))
+        (ssh (mapcar (lambda (h) (format "/ssh:%s:~/" h)) (romacs--remote-ssh-hosts))))
+    (completing-read "Remote host: " (delete-dups (append ts ssh)) nil nil)))
+
 ;;;###autoload
 (defun romacs-remote-find-file ()
   "Pick a Tailscale peer or SSH host and open `find-file' there."
   (interactive)
-  (let* ((ts (mapcar (lambda (p) (format "/tailscale:%s:~/" (plist-get p :name)))
-                     (romacs--remote-tailscale-peers)))
-         (ssh (mapcar (lambda (h) (format "/ssh:%s:~/" h)) (romacs--remote-ssh-hosts)))
-         (cands (delete-dups (append ts ssh)))
-         (choice (completing-read "Remote host: " cands nil nil)))
-    (let ((default-directory choice))
-      (call-interactively #'find-file))))
+  (let ((default-directory (romacs-remote--read-host)))
+    (call-interactively #'find-file)))
 
 ;;;###autoload
 (defun romacs-remote-grep (pattern &optional directory)
@@ -240,9 +272,13 @@
 
 ;;;###autoload
 (defun romacs-remote-deploy (&optional directory)
-  "Deploy the native `romacs-remote' binary to the remote host of DIRECTORY."
-  (interactive)
-  (let ((res (romacs--remote-deploy (expand-file-name (or directory default-directory)))))
+  "Deploy the native `romacs-remote' binary to the remote host of DIRECTORY.
+Interactively, that is `default-directory', or a host read outside a
+remote one."
+  (interactive (list (if (file-remote-p default-directory) default-directory
+                       (romacs-remote--read-host))))
+  ;; Unexpanded: expanding "~" asks the agent that this may have to replace.
+  (let ((res (romacs--remote-deploy (or directory default-directory))))
     (message "Deployed native agent: %s" res)))
 
 (provide 'romacs-remote-ui)

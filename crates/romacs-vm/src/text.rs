@@ -132,6 +132,9 @@ pub struct TextBody {
     syntax_changes: Option<Box<crate::properties::SyntaxChanges>>,
     /// Generation bumped on every text edit or `syntax-table` property change.
     syntax_prop_gen: u64,
+    /// Generation bumped where a `syntax-table` value may enter the text:
+    /// what the conses watched for it answer to (`watch_syntax_properties`).
+    pub(crate) syntax_value_gen: u64,
     /// Cached `syntax-table`-absent byte span `(gen, start, end)` across syntax scans.
     #[snapshot(fresh)]
     // CELL(Plain)
@@ -175,6 +178,7 @@ impl TextBody {
             has_uninterned_key: false,
             syntax_changes: None,
             syntax_prop_gen: 1,
+            syntax_value_gen: 1,
             syntax_unset_cache: std::cell::Cell::new((0, 0, 0)),
             column_prefix: std::cell::Cell::new(None),
             treesit: crate::treesit::Registry::default(),
@@ -186,7 +190,7 @@ impl TextBody {
         }
     }
     fn empty() -> Self {
-        Self::from_store(StoreBuf::new(&Piece::default(), true))
+        Self::from_store(StoreBuf::unlogged(&Piece::default(), true))
     }
     pub(crate) fn visit_values(&mut self, visit: &mut impl FnMut(&mut Value)) {
         self.treesit.visit_values(visit);
@@ -231,9 +235,17 @@ pub(crate) fn store_chunk_before(text: &romacs_store::Text, end: usize) -> (&[u8
 pub(crate) struct FrozenText(romacs_store::Text);
 
 impl FrozenText {
+    pub(crate) fn of(text: &romacs_store::Text) -> Self { Self(text.clone()) }
     /// Underlying store text.
     pub(crate) fn store_text(&self) -> &romacs_store::Text {
         &self.0
+    }
+    pub(crate) fn multibyte(&self) -> bool { self.0.is_multibyte() }
+    /// The whole text in GNU's internal form, a unibyte one's as it is, a
+    /// block at a time.
+    pub(crate) fn internal_blocks(&self) -> impl Iterator<Item = std::borrow::Cow<'_, [u8]>> {
+        const BLOCK: usize = 64 * 1024;
+        (0..self.0.len_bytes()).step_by(BLOCK).map(|start| self.0.bytes(start..start + BLOCK))
     }
 }
 
@@ -298,7 +310,7 @@ impl Text {
     }
     /// A new multibyte text from a store PIECE.
     pub(crate) fn from_piece(piece: &Piece) -> Self {
-        Self::of(TextBody::from_store(StoreBuffer::new(piece, true)))
+        Self::of(TextBody::from_store(StoreBuffer::unlogged(piece, true)))
     }
     /// An empty text, a new buffer's.
     pub(crate) fn empty() -> Self {

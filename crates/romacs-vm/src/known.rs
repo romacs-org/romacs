@@ -475,6 +475,8 @@ known! {
     PrintContinuousNumbering = "print-continuous-numbering",
     PrintNumberTable = "print-number-table",
     PrintUnreadableFunction = "print-unreadable-function",
+    PrintSecrets = "print-secrets",
+    SecretAnswers = "romacs--secret-answers",
     // A character's columns (width_rule.rs, prim/leaf/width.rs).
     TabWidth = "tab-width",
     CtlArrow = "ctl-arrow",
@@ -579,7 +581,6 @@ known! {
     AnimateElements = "romacs-animate--elements",
     FontifyAfterFrame = "romacs-fontify-after-frame",
     FontificationFunctions = "fontification-functions",
-    SelfInsertCommand = "self-insert-command",
     // Startup-captured core slots (previously ad-hoc `*_slot` fields on `Vm`).
     CurrentBuffer = "#:vm2-current-buffer",
     ChangeHold = crate::change_hold::HOLD,

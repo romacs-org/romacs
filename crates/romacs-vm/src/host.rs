@@ -98,8 +98,8 @@ pub(crate) use isolate::{end_with_parent, fork_threaded, forks_possible, passabl
 pub use isolate::{
     USER_SIGNAL_NAMES, await_gate, catch_isolate_signals, catch_user_signals, clear_user_signal_arrival, drain_isolate_wake, exit_at_once,
     fork_isolate, forked_child, forked_child_reset, interrupt_pending, isolate_wake_fd, limit_termination, open_gate, other_threads, parent_pid,
-    packet_region, pidfd_send_signal, process_pss, read_packet_region, recv_packet, safepoint_pending, send_packet, set_nonblocking,
-    socketpair, spawn_isolate, take_interrupt, take_terminate_quit, take_user_signal, take_user_signals, terminate_pending, thread_affinity,
+    packet_region, pidfd_send_signal, process_pss, queued_bytes, read_packet_region, recv_packet, safepoint_pending, send_packet, set_nonblocking,
+    socketpair, spawn_isolate, take_control_socket, take_interrupt, take_terminate_quit, take_user_signal, take_user_signals, terminate_pending, thread_affinity,
     thread_id, user_signal_waiting, workers_possible,
 };
 
@@ -117,7 +117,7 @@ pub use process::{
 };
 pub(crate) use socket::LOCAL_SOCKET_PATH_MAX;
 pub use socket::{
-    accept, connect, connect_local, connect_local_nonblocking, connect_nonblocking, keeper_attach, keeper_exec, keeper_heal,
+    accept, connect_local, connect_local_nonblocking, connect_nonblocking, keeper_attach, keeper_exec, keeper_heal,
     keeper_reconnect, listen, listen_local, lookup_addresses, resolve,
 };
 

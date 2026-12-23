@@ -95,7 +95,7 @@ echo "smoke-release: the bundled Iosevka is in $prefix/share/romacs/assets/fonts
 if [[ $OSTYPE == darwin* ]]; then
     python3 "$repo/crates/romacs-vm-gui/tests/fixtures/macos-smoke.py" "$prefix/bin/romacs-vm-gui" --installed
 else
-    "$prefix/bin/romacs" -Q --loadup --world-build
+    "$prefix/bin/romacs" -Q --world-build
     if [ -z "$(ls -A "$XDG_CACHE_HOME/romacs/worlds-2")" ]; then
         echo "smoke-release: FAIL --world-build left no world in $XDG_CACHE_HOME/romacs/worlds-2" >&2
         exit 1

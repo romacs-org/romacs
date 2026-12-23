@@ -407,3 +407,41 @@ fn a_warm_reader_reads_what_the_runs_hold() {
         }
     }
 }
+
+#[test]
+fn the_pool_grows_past_two_million_values_under_another_threads_handles() {
+    const OLD_LIMIT: usize = 2_097_152;
+    let mut pool = StorePool::default();
+    let first = pool.intern(Value::reference(0, 3));
+    let held = first.clone();
+    let reader = std::thread::spawn(move || {
+        for _ in 0..100_000 { drop(held.clone()); }
+        held
+    });
+    // Slots taken, without the time to intern a value into each.
+    pool.values.resize(OLD_LIMIT - 1, Value::NIL);
+    let handles: Vec<StoreVal> = (1..5_000).map(|i| pool.intern(Value::reference(i, 3))).collect();
+    let held = reader.join().unwrap();
+    assert_eq!(held, first);
+    assert_eq!(pool.values.len(), OLD_LIMIT - 1 + handles.len());
+    for (i, handle) in (1..).zip(&handles) {
+        assert_eq!(pool.resolve(handle), Value::reference(i, 3));
+        let StoreVal::Handle(handle) = handle else { panic!("an object is held by handle") };
+        assert_eq!(pool.counts.load(handle.slot()), 1);
+    }
+    assert_eq!(pool.counts.load(0), 2);
+    drop((handles, held, first));
+    pool.reclaim_dead();
+    assert_eq!(pool.allocated_slots(), 0);
+}
+
+#[test]
+fn the_count_chunks_partition_every_slot() {
+    assert_eq!(chunk_of(0), (0, 0));
+    for chunk in 1..CHUNKS {
+        let first = u32::try_from((1_u64 << (FIRST_SHIFT as usize + chunk)) - (1 << FIRST_SHIFT)).unwrap();
+        assert_eq!(chunk_of(first), (chunk, 0));
+        assert_eq!(chunk_of(first - 1), (chunk - 1, (1 << (FIRST_SHIFT as usize + chunk - 1)) - 1));
+    }
+    assert_eq!(chunk_of(u32::MAX).0, CHUNKS - 1);
+}

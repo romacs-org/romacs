@@ -162,6 +162,57 @@ fn a_pathological_regexp_quits() {
     assert_eq!(eval(&mut vm, "quit-flag"), "nil");
 }
 
+/// A loop that never fails, on one line so that no line plan's budget ends
+/// first: about a second's work, a hundred tests a character.
+#[test]
+fn a_search_that_only_succeeds_quits() {
+    let (mut vm, signal) = busy_vm();
+    eval(&mut vm, r#"(progn (switch-to-buffer (get-buffer-create "quit-async-one"))
+                       (insert (make-string 4000000 ?a) "z") (goto-char 1)
+                       (defvar quit-async-p (concat "\\(?:" (apply #'concat (make-list 200 "x?")) "a\\)+z"))
+                       (setq case-fold-search nil))"#);
+    for source in [
+        "(re-search-forward quit-async-p nil t)", "(looking-at quit-async-p)", "(string-match quit-async-p (buffer-string))",
+        "(romacs--line-events quit-async-p 'keep 1 1 (point-max))", "(romacs--line-events quit-async-p 'flush 1 nil (point-max))",
+    ] {
+        assert_eq!(quit_into(&mut vm, &signal, &format!("(condition-case nil (progn {source} 'done) (quit 'quit))")), "quit", "{source}");
+        assert_eq!(eval(&mut vm, "quit-flag"), "nil");
+    }
+}
+
+/// Every repetition matches at once, so no matcher runs long enough to look.
+#[test]
+fn a_search_repeated_many_times_quits() {
+    let (mut vm, signal) = busy_vm();
+    for source in [
+        r#"(re-search-forward "a*" nil t most-positive-fixnum)"#,
+        r#"(re-search-backward "a*" nil t most-positive-fixnum)"#,
+    ] {
+        assert_eq!(quit_into(&mut vm, &signal, &format!(
+            "(with-temp-buffer (insert \"x\") (goto-char (point-min)) (condition-case nil {source} (quit 'quit)))")), "quit", "{source}");
+    }
+}
+
+/// So does one bracket expression: a second and more of folding wide ranges.
+#[test]
+fn compiling_a_long_set_quits() {
+    let (mut vm, signal) = busy_vm();
+    eval(&mut vm, "(defvar quit-async-set (concat \"[\" (apply #'concat (make-list 1000 \"é-\\U0010ffff\")) \"]\"))");
+    assert_eq!(quit_into(&mut vm, &signal,
+        "(let ((case-fold-search t)) (condition-case nil (progn (string-match quit-async-set \"é\") 'done) (quit 'quit)))"), "quit");
+}
+
+/// Patterns that take seconds together, none of them twice.
+#[test]
+fn compiling_patterns_quits() {
+    let (mut vm, signal) = busy_vm();
+    assert_eq!(quit_into(&mut vm, &signal,
+        r#"(let ((n 0)) (condition-case nil
+             (while t (setq n (1+ n))
+               (string-match (concat (mapconcat #'identity (make-list 5000 "\\(?:a\\|b*\\)") "") (number-to-string n)) ""))
+             (quit 'quit)))"#), "quit");
+}
+
 #[test]
 fn a_buffer_completion_regexp_quits() {
     let (mut vm, signal) = busy_vm();

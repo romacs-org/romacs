@@ -285,10 +285,6 @@ Reject malformed, oversized or ambiguous output instead of guessing a grade."
                    (gnosis-agent-romacs--read-provider-selection)))
         (list :provider provider :model model :effort effort))))))
 
-(defun gnosis-agent-romacs--resolve-provider ()
-  "Return the configured provider name, or prompt the user to select one."
-  (plist-get (gnosis-agent-romacs--resolve-selection) :provider))
-
 ;;;###autoload
 (defun gnosis-agent-romacs-select-provider (provider &optional model effort)
   "Select PROVIDER, optional MODEL, and optional EFFORT for Gnosis agents.

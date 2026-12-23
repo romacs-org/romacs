@@ -134,10 +134,12 @@ Recent commits exclude commits already listed in Unpushed."
 (defun vc-status--insert-worktrees (spec now width)
   "Insert the Worktrees section using SPEC at NOW within WIDTH columns."
   (when-let* ((wt (vc-status-worktrees-summary))
-              (shown (plist-get wt :shown)))
-    (let* ((total (plist-get wt :total))
-           (agents (plist-get wt :agents))
-           (more (plist-get wt :more))
+              ((or (plist-get wt :shown) (plist-get wt :error))))
+    (let* ((shown (plist-get wt :shown))
+           (failure (plist-get wt :error))
+           (total (or (plist-get wt :total) 0))
+           (agents (or (plist-get wt :agents) 0))
+           (more (or (plist-get wt :more) 0))
            (extra (string-join
                    (delq nil
                          (list (when (> more 0)
@@ -148,9 +150,10 @@ Recent commits exclude commits already listed in Unpushed."
                    " "))
            (cols (vc-status-render-worktree-widths shown width)))
       (romacs-sections-insert
-       (vc-status-render-heading (nth 1 spec) (nth 2 spec) (length shown) extra)
-       :data (list :kind 'worktrees :total total :agents agents :more more)
+       (vc-status-render-heading (nth 1 spec) (nth 2 spec) (and shown (length shown)) extra)
+       :data (list :kind 'worktrees :total total :agents agents :more more :error failure)
        :body (lambda ()
+               (when failure (insert (vc-status-render-worktrees-error failure width) "\n"))
                (dolist (row shown)
                  (romacs-sections-insert
                   (vc-status-render-worktree row now width cols)
@@ -290,9 +293,10 @@ its rows have come, else what shows."
 (defun vc-status--worktrees-changed ()
   "Reflect updated worktree data without discarding expanded file patches."
   (when (and vc-status--data (not vc-change--writing))
-    (let ((section (vc-status--find 'worktrees)))
+    (let ((section (vc-status--find 'worktrees))
+          (wt (vc-status-worktrees-summary)))
       (cond
-       ((not (or section (plist-get (vc-status-worktrees-summary) :shown))) (force-mode-line-update))
+       ((not (or section (plist-get wt :shown) (plist-get wt :error))) (force-mode-line-update))
        ((vc-status-worktrees-redraw section (vc-status--window-width)))
        ((not vc-status--reading)
         (let ((state (vc-status--kept)) (goal vc-status--goal))

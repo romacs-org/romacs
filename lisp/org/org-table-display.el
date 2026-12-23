@@ -442,22 +442,27 @@ previous one."
       (setq romacs-org-table--active-row cur)
       (romacs-org-table--set-row-active cur t))))
 
-(defun romacs-org-table--block-bounds-at (pos)
-  "Return (BEG . END) of the contiguous Org table block at POS, or nil.
-Narrowing never cuts it short."
+(defun romacs-org-table--widen-bounds (beg end)
+  "Return the lines of BEG..END, with the table lines that run on from either
+end when that end is a table line itself.  Narrowing never cuts it short."
   (save-excursion
     (save-restriction
       (widen)
-      (goto-char pos)
+      (goto-char beg)
       (beginning-of-line)
-      (when (romacs-org-table--line-p)
-        (let ((beg (point)) (end (line-end-position)))
-          (while (and (not (bobp)) (save-excursion (forward-line -1) (looking-at-p "^[ \t]*|")))
-            (forward-line -1) (setq beg (line-beginning-position)))
-          (goto-char pos)
-          (while (and (zerop (forward-line 1)) (looking-at-p "^[ \t]*|"))
-            (setq end (line-end-position)))
-          (cons beg end))))))
+      (setq beg (point))
+      (while (and (looking-at-p "[ \t]*|") (setq beg (point)) (zerop (forward-line -1))))
+      (goto-char end)
+      (setq end (line-end-position))
+      (beginning-of-line)
+      (while (and (looking-at-p "[ \t]*|") (setq end (line-end-position)) (zerop (forward-line 1))))
+      (cons beg end))))
+
+(defun romacs-org-table--block-bounds-at (pos)
+  "Return (BEG . END) of the contiguous Org table block at POS, or nil."
+  (save-excursion
+    (goto-char pos)
+    (when (romacs-org-table--line-p) (romacs-org-table--widen-bounds pos pos))))
 
 (defun romacs-org-table--transition-flash (beg end &optional duration-ms)
   "Wash BEG..END with a subtle one-shot GPU flash when motion is active."
@@ -474,14 +479,21 @@ Narrowing never cuts it short."
     (set-marker (cdr romacs-org-table--editing) nil)
     (setq romacs-org-table--editing nil)))
 
-(defun romacs-org-table--grow-editing (bounds)
-  "Grow the raw-editing range to cover BOUNDS too.  It never shrinks, so
-every fragment of a table split while raw renders when point leaves.
-A table merged into it goes raw too."
-  (pcase-let ((`(,beg . ,end) romacs-org-table--editing))
-    (set-marker beg (min beg (car bounds)))
-    (set-marker end (max end (cdr bounds)))
-    (romacs-org-table--clear (car bounds) (cdr bounds))))
+(defun romacs-org-table--grow-editing ()
+  "Grow the raw-editing range over the rows that now run on from it.
+Its own rows hold no overlay and are not read again, however many.  It
+never shrinks, so every fragment of a table split while raw renders when
+point leaves.  A table merged into it goes raw too."
+  (pcase-let* ((`(,beg . ,end) romacs-org-table--editing)
+               (`(,from . ,to) (romacs-org-table--widen-bounds beg end)))
+    ;; Point is on a row beside an end that is no row now.
+    (unless (<= from (point) to)
+      (pcase-let ((`(,first . ,last) (romacs-org-table--block-bounds-at (point))))
+        (setq from (min from first) to (max to last))))
+    (when (< from beg) (romacs-org-table--clear from beg))
+    (when (> to end) (romacs-org-table--clear end to))
+    (set-marker beg from)
+    (set-marker end to)))
 
 (defun romacs-org-table--enter-editing (beg end &optional flash)
   "Mark table BEG..END as raw-editing and clear its overlays in every window."
@@ -554,8 +566,7 @@ rows in BEG..END."
           (end (cdr romacs-org-table--editing)))
       (if (romacs-org-table--point-in-editing-p)
           ;; Keep editing range covering rows the user inserts.
-          (when-let* ((bounds (romacs-org-table--block-bounds-at (point))))
-            (romacs-org-table--grow-editing bounds))
+          (romacs-org-table--grow-editing)
         (let ((flash-beg (and (marker-buffer beg) (marker-position beg)))
               (flash-end (and (marker-buffer end) (marker-position end))))
           (romacs-org-table--clear-editing)
@@ -602,17 +613,21 @@ Prose typing arms nothing: only an edit that may change a table does.
 Buffers sharing this one's text also re-fit after any deletion, which
 may have taken a table's only `|'."
   (when (bound-and-true-p org-display--active)
-    (let ((bounds (and (eq (window-buffer) (current-buffer))
-                       (<= (line-beginning-position) beg (1+ (line-end-position)))
-                       (romacs-org-table--block-bounds-at (point))))
+    (let ((here (and (eq (window-buffer) (current-buffer))
+                     (<= (line-beginning-position) beg (1+ (line-end-position)))
+                     (romacs-org-table--line-p)))
           (may (romacs-org-table--may-change-tables-p beg end old-len)))
       (when (or may (> old-len 0))
         (mapc #'romacs-org-table--arm-refresh (romacs-org-table--siblings)))
       (cond
        ;; Typing a new or existing table: keep it raw until point leaves
        ;; so overlays never jump under the cursor.
-       ((and bounds romacs-org-table--editing) (romacs-org-table--grow-editing bounds))
-       (bounds (romacs-org-table--enter-editing (car bounds) (cdr bounds) nil))
+       ((and here (romacs-org-table--point-in-editing-p)) (romacs-org-table--grow-editing))
+       (here
+        ;; The table left raw elsewhere renders again.
+        (when romacs-org-table--editing (romacs-org-table--arm-refresh (current-buffer)))
+        (pcase-let ((`(,first . ,last) (romacs-org-table--block-bounds-at (point))))
+          (romacs-org-table--enter-editing first last nil)))
        (may (romacs-org-table--arm-refresh (current-buffer)))))))
 
 ;;;###autoload

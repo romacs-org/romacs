@@ -38,6 +38,9 @@ What is asked for since does not count until it is drawn.")
 (defvar-local romacs-mail-tree--only nil "Sender (`from') whose messages alone match, or nil.")
 (defvar-local romacs-mail-tree--filter nil "Filter text the messages match, or nil.")
 (defvar-local romacs-mail-tree--found nil "Daemon matches for the filter's words (id -> match), or nil to match locally.")
+(defvar-local romacs-mail-tree--filter-failed nil
+  "Non-nil when the daemon could not say what matches the filter.
+Every message shows then, as none is known not to match.")
 (defvar-local romacs-mail-tree--query-matches nil "Hash table of message ids the search matches, or nil.")
 (defvar-local romacs-mail-tree--query-terms nil "The search's text terms.")
 
@@ -337,7 +340,9 @@ its graph drawn at its one of PLACES."
 (defun romacs-mail-tree--redisplay (&optional keep)
   "Rebuild visible rows, from the first; with KEEP, each window on its own."
   (pcase-let* ((match (if (or romacs-mail-tree--filter romacs-mail-tree--only)
-                          (romacs-mail-tree--matcher romacs-mail-tree--filter romacs-mail-tree--only
+                          (romacs-mail-tree--matcher (and (not romacs-mail-tree--filter-failed)
+                                                          romacs-mail-tree--filter)
+                                                     romacs-mail-tree--only
                                                      romacs-mail-tree--found)
                         romacs-mail-tree--query-matches))
                (`(,visible . ,context) (romacs-mail-tree--shown

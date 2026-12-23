@@ -12,7 +12,7 @@ use num_enum::{IntoPrimitive, TryFromPrimitive};
 /// once here rather than respelled at each boundary.  The hasher is `Fx`, not
 /// the default `SipHash`: the keys are engine-minted dense ids, never
 /// attacker-supplied, and redisplay probes this table once per glyph.
-pub type FrameFaceMap = rustc_hash::FxHashMap<FaceId, Face>;
+pub type FrameFaceMap = crate::shared::Shared<rustc_hash::FxHashMap<FaceId, Face>>;
 
 bitflags! {
     /// Face attributes flags

@@ -35,8 +35,7 @@
 ;;; Code:
 
 (set-language-info-alist
- "English" '((tutorial . "TUTORIAL")
-	     (charset ascii)
+ "English" '((charset ascii)
 	     (sample-text . "Hello!, Hi!, How are you?")
 	     (documentation . "\
 Nothing special is needed to handle English.")

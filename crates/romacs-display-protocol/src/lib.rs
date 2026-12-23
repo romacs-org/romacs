@@ -30,6 +30,7 @@ pub mod present_trace;
 pub mod presentation_point;
 pub(crate) mod presented_frame;
 pub mod px;
+pub mod shared;
 pub mod submission;
 pub mod surface_fit;
 pub mod surface_stream;

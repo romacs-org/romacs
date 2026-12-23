@@ -765,9 +765,6 @@ command after them sets out from there."
       (should-not romacs-search--suspended)
       (should (equal (list keys 3 5 nil) (list keys (point) (mark t) mark-ring))))))
 
-(defconst romacs-search-tests--overflow (concat "xac\nx" (make-string 400000 ?a) "\n")
-  "Text whose second line overflows the stack of \"x\\\\(?:a\\\\|b\\\\)*c\".")
-
 (defmacro romacs-search-tests--broken (&rest body)
   "BODY in a search with one match, whose next read signals an error."
   `(romacs-search-tests--live "foo a\nfoo a\n"
@@ -802,16 +799,7 @@ command after them sets out from there."
   (romacs-search-tests--broken (romacs-search-tests--busy (romacs-search-narrow))
                                (romacs-search-narrow-char ?a))
   (romacs-search-tests--broken (romacs-search-tests--busy (romacs-search-narrow) (romacs-search-narrow-char ?a))
-                               (should-error (romacs-search-tests--key "\r") :type 'user-error))
-  (romacs-search-tests--live romacs-search-tests--overflow
-    (let ((regexp "x\\(?:a\\|b\\)*c"))
-      (call-interactively #'isearch-forward-regexp)
-      (romacs-search-tests--busy (isearch-process-search-string regexp regexp))
-      (should isearch-success)
-      (romacs-search-tests--slice romacs-search--session)
-      (should isearch-mode)
-      (should (= 4 (point)))
-      (should-not (romacs-search-session-set romacs-search--session)))))
+                               (should-error (romacs-search-tests--key "\r") :type 'user-error)))
 
 (ert-deftest romacs-search-timers-leave-match-data ()
   (romacs-search-tests--live "foo\nfoo b\n"
@@ -1388,6 +1376,18 @@ command after them sets out from there."
       (romacs-search-tests--session "foo"
         (romacs-search--pause session)
         (should (romacs-search-session-active session))))))
+
+(ert-deftest romacs-search-a-regexp-that-gives-up-retires-the-set ()
+  "Its first match is found; at the next `x' its back reference takes too
+many tries, which the matcher answers with an error."
+  (romacs-search-tests--live (concat "xac\nx" (make-string 60 ?a) "\n")
+    (let ((regexp "x\\(?:ac\\|\\(a*\\)*\\1b\\)"))
+      (should-error (string-match-p regexp (concat "x" (make-string 60 ?a))))
+      (call-interactively #'isearch-forward-regexp)
+      (romacs-search-tests--busy (isearch-process-search-string regexp regexp))
+      (romacs-search-tests--slice romacs-search--session)
+      (should (equal '(t t 4 nil) (list (and isearch-mode t) (and isearch-success t) (point)
+                                        (romacs-search-session-set romacs-search--session)))))))
 
 (provide 'romacs-search-tests)
 ;;; romacs-search-tests.el ends here

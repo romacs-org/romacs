@@ -60,6 +60,9 @@ pub enum MailError {
     /// SMTP protocol rejection (`kind: "smtp"`).
     #[error("{0}")]
     Smtp(String),
+    /// Mail the server may have taken, without its answer (`kind: "unconfirmed"`).
+    #[error("{0}")]
+    Unconfirmed(String),
     /// Filesystem I/O failure (`kind: "io"`).
     #[error("I/O error: {0}")]
     Io(#[from] std::io::Error),
@@ -81,6 +84,7 @@ impl From<crate::net::NetError> for MailError {
             crate::net::ErrorKind::Auth => Self::Auth(err.message),
             crate::net::ErrorKind::Network => Self::Network(err.message),
             crate::net::ErrorKind::Smtp => Self::Smtp(err.message),
+            crate::net::ErrorKind::Unconfirmed => Self::Unconfirmed(err.message),
             crate::net::ErrorKind::Config => Self::Invalid(err.message),
             crate::net::ErrorKind::Imap => Self::Internal(err.message),
         }
@@ -100,6 +104,7 @@ impl MailError {
             Self::Auth(_) => "auth",
             Self::Network(_) => "network",
             Self::Smtp(_) => "smtp",
+            Self::Unconfirmed(_) => "unconfirmed",
             Self::Io(_) => "io",
             Self::Db(_) => "db",
             Self::Internal(_) => "internal",
@@ -115,7 +120,7 @@ impl MailError {
             Self::NotFound(_) => -32004,
             Self::Refused(_) => -32003,
             Self::Auth(_) => -32001,
-            Self::Network(_) => -32002,
+            Self::Network(_) | Self::Unconfirmed(_) => -32002,
             Self::Smtp(_) => -32005,
             Self::Io(_) | Self::Db(_) | Self::Internal(_) => -32000,
         }

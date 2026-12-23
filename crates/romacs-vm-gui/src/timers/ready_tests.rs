@@ -8,9 +8,9 @@ use super::*;
 /// allocated (a tenth of a 16 MB trigger), no delay, no message waiting.
 /// Its value is `gcs-done` then.
 fn due_collection(name: &str, setup: &str) -> (Vm, i64) {
-    let (mut vm, loadup) = crate::test_world::chain(crate::test_world::Boot { echo_area: true, ..crate::test_world::Boot::GNU_ONLY });
+    let (mut vm, loadup) = crate::test_world::chain(crate::test_world::Boot { echo_area: true, ..crate::test_world::Boot::LOADUP });
     crate::test_home::private_home(&mut vm, name);
-    crate::startup::resume_loadup(&mut vm, crate::startup::Launch::GnuOnly, loadup).unwrap();
+    crate::startup::resume_loadup(&mut vm, loadup).unwrap();
     vm.set_gc_stress(0);
     vm.set_host_parking(true);
     // The command loop's Lisp half, as a session's first key installs it.

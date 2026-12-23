@@ -10,7 +10,7 @@ use zeroize::Zeroizing;
 defsubr! { name = "romacs-pass--entries", gnu = "romacs:pass", effect = Reads,
 fn romacs_pass_entries(cx, directory: Value) {
     let root = cx.string_text(directory)?;
-    let names = crate::pass::store::entries(std::path::Path::new(&root))
+    let names = crate::pass::store::entries(std::path::Path::new(&root), || cx.native_poll())?
         .map_err(|e| Fault::Error(format!("Password store is not readable: {root}: {e}")))?;
     let names: Vec<Value> = names.iter().map(|name| cx.string(name)).collect();
     Ok(cx.list(&names))

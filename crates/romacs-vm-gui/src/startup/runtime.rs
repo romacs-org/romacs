@@ -61,13 +61,13 @@ pub fn runtime_of(dir: &std::path::Path) -> Option<&std::path::Path> {
 /// package runner.
 pub const LOADUP_BOOTSTRAP: &str = "romacs-loadup-bootstrap";
 
-/// [`LOADUP_BOOTSTRAP`] in the runtime tree of the Lisp directory `dir`.
+/// [`LOADUP_BOOTSTRAP`] in the runtime tree of the Lisp directory `dir`, whose
+/// [`bundled_load_path`] is `own`.
 ///
 /// # Errors
-/// When the layout cannot be read or its load path has no such library.
-pub fn loadup_bootstrap(dir: &std::path::Path) -> Result<std::path::PathBuf, String> {
-    let path = bundled_load_path(dir)?;
-    lisp_layout::locate(&path, LOADUP_BOOTSTRAP)
+/// When `own` has no such library.
+pub fn loadup_bootstrap(dir: &std::path::Path, own: &[std::path::PathBuf]) -> Result<std::path::PathBuf, String> {
+    lisp_layout::locate(own, LOADUP_BOOTSTRAP)
         .ok_or_else(|| format!("{}: no {LOADUP_BOOTSTRAP} on its load path", own_lisp(dir).display()))
 }
 
@@ -100,8 +100,13 @@ pub fn bundled_autoloads(dir: &std::path::Path) -> Result<Option<std::path::Path
 /// # Errors
 /// Returns an error if the runtime layout or a directory listing is unavailable.
 pub fn runtime_load_path(dir: &std::path::Path) -> Result<Vec<std::path::PathBuf>, String> {
+    load_path_after_gnu(dir, &bundled_load_path(dir)?)
+}
+
+/// [`runtime_load_path`] of `dir`, whose [`bundled_load_path`] is `own`.
+pub(super) fn load_path_after_gnu(dir: &std::path::Path, own: &[std::path::PathBuf]) -> Result<Vec<std::path::PathBuf>, String> {
     let mut path = crate::loadup::installed_load_path(dir)?;
-    path.extend(bundled_load_path(dir)?);
+    path.extend_from_slice(own);
     Ok(path)
 }
 
@@ -145,7 +150,7 @@ const GUI_EXTENSIONS: &str = "session/romacs-gui-extensions";
 /// Lisp directory `dir`. Both checkouts and installed `share/romacs` use
 /// `lisp/session/romacs-gui-extensions`; a missing directory is optional.
 /// Modules call `romacs-gui-install-command` with a key and quoted definition.
-/// Errors abort startup with the module path; GNU-only startup does not load them.
+/// Errors abort startup with the module path.
 ///
 /// # Errors
 /// Returns the path and cause of a directory, file read or evaluation failure.

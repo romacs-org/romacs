@@ -48,29 +48,31 @@ impl Vm {
         Ok(())
     }
 
-    /// A single ordinary let can return without lending the engine even if
-    /// unrelated variables have watchers. Recheck the live redirect: the body
-    /// may have added a watcher, localized the symbol or changed buffers.
+    /// An ordinary let can return without lending the engine even if unrelated
+    /// variables have watchers. Recheck the live redirects of its N bindings
+    /// before the first is popped: the body may have added a watcher,
+    /// localized a symbol or changed buffers.
     #[inline]
-    pub(crate) fn unbind_direct(&mut self) -> bool {
-        // HOST(dynamic:saved): unbind: restore only an ordinary, unwatched binding
-        let Some(&(slot, old, owner, kind)) = self.mutator.dynamic.last() else { return false };
-        match kind {
-            Let::Plain if slot != self.known_captured(known::Known::CurrentBuffer) => {
-                if !self.try_set_plain_var(slot, old) { return false; }
+    pub(crate) fn unbind_direct(&mut self, n: usize) -> bool {
+        let depth = self.mutator.dynamic.len() - n;
+        // HOST(dynamic:saved): unbind: restore only ordinary, unwatched bindings
+        let direct = self.mutator.dynamic[depth..].iter().all(|&(slot, _, _, kind)| match (kind, self.variable_redirects.get(slot)) {
+            (Let::Plain, Some(Some(crate::VariableRedirect::PlainWritable))) => slot != self.known_captured(known::Known::CurrentBuffer),
+            (Let::Local, Some(Some(crate::VariableRedirect::Localized))) => !self.variable_trapped(slot),
+            _ => false,
+        });
+        if !direct { return false; }
+        for _ in 0..n {
+            // HOST(dynamic:saved): unbind: the saved value is restored
+            let Some((slot, old, owner, kind)) = self.mutator.dynamic.pop() else { break };
+            if kind == Let::Plain {
+                self.set_var(slot, old);
+            } else if let Some(local) = self.owner_local(slot, owner) {
+                self.set_local(local, slot, old);
             }
-            Let::Local if matches!(self.variable_redirects.get(slot), Some(Some(crate::VariableRedirect::Localized)))
-                && !self.variable_trapped(slot) => {
-                if let Some(local) = self.owner_local(slot, owner) {
-                    self.set_local(local, slot, old);
-                }
-            }
-            _ => return false,
         }
-        // HOST(dynamic:saved): unbind: the saved value is restored
-        self.mutator.dynamic.pop();
         // REENTRY(unbind, clean): backtrace bookkeeping, runs no Lisp
-        self.mutator.backtrace.unbind(self.mutator.dynamic.len());
+        self.mutator.backtrace.unbind(depth);
         true
     }
 

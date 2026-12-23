@@ -1,7 +1,5 @@
 use std::env;
-use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
-use std::path::Path;
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64;
@@ -50,36 +48,16 @@ pub struct SmtpClient<S: Read + Write = TlsStream> {
     caps: SmtpCapabilities,
 }
 
-/// Send an RFC 5322 message file using the given account.
+/// Send the RFC 5322 message `raw` using the given account.
 ///
 /// Checks `ROMACS_MAIL_ALLOW_RCPT` before reading credentials or connecting.
 ///
 /// # Errors
 ///
 /// Returns `Refused`, `Config`, `Auth`, `Network`, or `Smtp` errors.
-pub fn send_message(account: &AccountConfig, path: &Path) -> Result<SendReceipt, NetError> {
+pub fn send_message(account: &AccountConfig, raw: &[u8]) -> Result<SendReceipt, NetError> {
     let allow_env = env::var(ALLOW_RCPT_ENV).ok();
-    send_message_with_allowlist(account, path, allow_env.as_deref(), NetTimeouts::default())
-}
-
-/// Send an RFC 5322 message file with an explicit allowlist and timeout policy.
-///
-/// # Errors
-///
-/// Returns `Refused`, `Config`, `Auth`, `Network`, or `Smtp` errors.
-pub fn send_message_with_allowlist(
-    account: &AccountConfig,
-    path: &Path,
-    allow_rcpt: Option<&str>,
-    timeouts: NetTimeouts,
-) -> Result<SendReceipt, NetError> {
-    let raw = fs::read(path).map_err(|e| {
-        NetError::new(
-            ErrorKind::Config,
-            format!("cannot read message {}: {e}", path.display()),
-        )
-    })?;
-    send_raw_message(account, &raw, allow_rcpt, timeouts)
+    send_raw_message(account, raw, allow_env.as_deref(), NetTimeouts::default())
 }
 
 /// Send raw RFC 5322 message bytes, enforcing the recipient allowlist before any network I/O.
@@ -205,7 +183,8 @@ impl<S: Read + Write> SmtpClient<S> {
     ///
     /// # Errors
     ///
-    /// Returns `Network`, `Auth`, or `Smtp` errors if the server rejects the transaction.
+    /// Returns `Network`, `Auth`, or `Smtp` errors if the server rejects the
+    /// transaction, `Unconfirmed` when it does not answer the whole message.
     pub fn submit(
         &mut self,
         sender: &str,
@@ -221,7 +200,10 @@ impl<S: Read + Write> SmtpClient<S> {
         let data_reply = self.command("DATA")?;
         expect_code(&data_reply, &[354], ErrorKind::Smtp, "DATA")?;
         self.write_all_bytes(dot_stuffed_crlf)?;
-        let done_reply = self.read_reply()?;
+        let done_reply = self.read_reply().map_err(|e| {
+            let why = format!("no answer to the message, which may have been sent: {}", e.message);
+            NetError::new(ErrorKind::Unconfirmed, why)
+        })?;
         expect_code(&done_reply, &[250], ErrorKind::Smtp, "DATA end")?;
         Ok(())
     }
@@ -473,6 +455,30 @@ mod tests {
         client.quit();
         let received = server.join().expect("server thread");
         assert!(received.iter().all(|l| !l.contains("Bcc:")));
+    }
+
+    /// Only a server that answers says that it did not take the message.
+    #[test]
+    fn a_message_without_an_answer_is_unconfirmed_not_refused() {
+        for (answer, kind) in [("", ErrorKind::Unconfirmed), ("25", ErrorKind::Unconfirmed), ("554 no\r\n", ErrorKind::Smtp)] {
+            let (port, server) = spawn_mock_smtp(vec![
+                (None, "220 mock.example.org ESMTP\r\n"),
+                (Some("EHLO "), "250 mock.example.org\r\n"),
+                (Some("MAIL FROM:"), "250 OK\r\n"),
+                (Some("RCPT TO:"), "250 OK\r\n"),
+                (Some("DATA"), "354 go on\r\n"),
+                (Some("Subject: s"), ""),
+                (Some(""), ""),
+                (Some("body"), ""),
+                (Some("."), answer),
+            ]);
+            let stream = TcpStream::connect(("127.0.0.1", port)).expect("connect");
+            let mut client = SmtpClient::from_connected_stream(stream).expect("greeting");
+            let wire = prepare_smtp_data(b"Subject: s\n\nbody\n");
+            let err = client.submit("a@example.org", &["b@example.net".into()], &wire).unwrap_err();
+            assert_eq!(err.kind, kind, "{answer:?}: {}", err.message);
+            server.join().expect("server");
+        }
     }
 
     #[test]

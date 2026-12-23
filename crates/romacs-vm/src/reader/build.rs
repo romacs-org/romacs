@@ -386,7 +386,7 @@ pub(super) fn property_string(vm: &mut Vm, roots: &[usize]) -> Built {
         let pairs = property_pairs(vm, plist)?;
         let uninterned = pairs.iter().any(|(key, _)| vm.is_uninterned_key(*key));
         let stored: Vec<_> = pairs.into_iter().map(|(key, v)| {
-            (crate::store_val::store_key(key), vm.intern_store_val(v), romacs_store::Typed::None)
+            romacs_store::props::Prop { key: crate::store_val::store_key(key), value: vm.intern_store_val(v), typed: romacs_store::Typed::None }
         }).collect();
         // Promote a byte string once. Later runs use the same string and its cursors.
         let object = vm.object_mut(value).map_err(|e| (e, None))?;
@@ -395,7 +395,7 @@ pub(super) fn property_string(vm: &mut Vm, roots: &[usize]) -> Built {
             *object = crate::data::string_object(string);
         }
         let (Object::String(string) | Object::RawString(string)) = object else { return Err(syntax(vm, "#")) };
-        string.properties.set_props(string.bytes().len(), range, romacs_store::PropSet::from_pairs(&stored), uninterned);
+        string.properties.set_props(string.bytes().len(), range, romacs_store::PropSet::from_distinct(stored), uninterned);
     }
     Ok(root)
 }
@@ -424,9 +424,11 @@ fn property_range(vm: &mut Vm, value: Value, start: Value, end: Value) -> Built<
     Ok(a.min(b)..a.max(b))
 }
 
+/// PLIST's pairs in order, no key twice: a circular one repeats its first key.
 fn property_pairs(vm: &mut Vm, plist: Value) -> Built<Vec<(crate::properties::Key, Value)>> {
     let plain = |e: String| (e, None);
     let mut pairs = Vec::new();
+    let mut keys = std::collections::BTreeSet::new();
     let mut cursor = plist;
     while cursor != Value::NIL {
         let (key, tail) = vm.cons_pair(cursor).map_err(plain)?;
@@ -437,14 +439,11 @@ fn property_pairs(vm: &mut Vm, plist: Value) -> Built<Vec<(crate::properties::Ke
         let Some(key) = crate::properties::Key::of(key) else {
             return Err(plain("reader properties require symbol keys".into()));
         };
-        if pairs.iter().any(|(previous, _)| *previous == key) {
+        if !keys.insert(key) {
             return Err(error(vm, "Reader cannot retain duplicate text property keys".into(), false));
         }
         pairs.push((key, val));
         cursor = tail;
-        if pairs.len() > vm.list_limit() {
-            return Err(plain("circular property list".into()));
-        }
     }
     Ok(pairs)
 }

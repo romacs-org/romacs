@@ -223,14 +223,6 @@ impl WgpuRenderer {
         self.caches.surface.take_referenced()
     }
 
-    /// Surface `id`'s content revision, stamped whenever its texture is
-    /// installed or written outside the glyph pass; `None` when it has
-    /// none (never written, or freed).
-    #[must_use]
-    pub fn surface_revision(&self, id: u32) -> Option<u64> {
-        self.caches.surface.revision(id)
-    }
-
     /// The surfaces installed, written or freed since the last call: the
     /// windows showing them need a frame.
     pub fn take_written_surfaces(&mut self) -> std::collections::HashSet<u32> {

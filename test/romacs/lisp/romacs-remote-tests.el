@@ -5,6 +5,7 @@
 ;;; Code:
 
 (require 'ert)
+(require 'ert-x)
 (require 'cl-lib)
 (require 'dired)
 (require 'dired-aux)
@@ -377,6 +378,127 @@ nil fills *Shell Command Output*, and a trailing `&' starts a process."
       (should (string-match-p "Active Connections" (buffer-string))))
     (kill-buffer "*romacs-remote*")))
 
+(defmacro romacs-remote-tests--with-tailscale (script &rest body)
+  "Run BODY where the program `tailscale' is the shell SCRIPT."
+  (declare (indent 1))
+  `(let* ((bin (make-temp-file "romacs-remote-bin-" t))
+          (tailscale (expand-file-name "tailscale" bin))
+          (process-environment (cons (concat "PATH=" bin ":" (getenv "PATH")) process-environment)))
+     (unwind-protect
+         (progn (write-region (concat "#!/bin/sh\n" ,script) nil tailscale nil 'silent)
+                (set-file-modes tailscale #o700)
+                ,@body)
+       (delete-directory bin t))))
+
+(ert-deftest romacs-remote-test-dashboard-lists-tailscale-peers ()
+  "The dashboard shows the peers in what `tailscale status --json' prints."
+  (romacs-remote-tests--with-tailscale
+      "echo warning >&2
+[ \"$*\" = 'status --json' ] || exit 1
+echo '{\"Peer\": {\"k\": {\"HostName\": \"far\", \"TailscaleIPs\": [\"100.64.0.7\"], \"OS\": \"linux\", \"Online\": true}}}'\n"
+    (save-window-excursion
+      (unwind-protect
+          (progn
+            (romacs-remote)
+            (should (string-match-p "● far +100\\.64\\.0\\.7 +linux" (buffer-string))))
+        (kill-buffer "*romacs-remote*")))))
+
+(ert-deftest romacs-remote-test-tailscale-that-hangs-holds-up-nothing ()
+  "While `tailscale' does not answer, others run, and the wait has an end."
+  (romacs-remote-tests--with-tailscale "exec sleep 60\n"
+    (let* ((ran 0)
+           (romacs-remote--tailscale-timeout 0.5)
+           (timer (run-with-timer 0.05 0.05 (lambda () (setq ran (1+ ran)))))
+           (start (float-time)))
+      (unwind-protect (should-not (romacs-remote--tailscale-peers))
+        (cancel-timer timer))
+      (should (> ran 1))
+      (should (< (- (float-time) start) 10))
+      (should-not (get-process "tailscale-status")))))
+
+(ert-deftest romacs-remote-test-process-attributes-come-with-the-list ()
+  "Reading the attributes of each listed process asks the host once."
+  (let ((default-directory "/mock:local:/")
+        (fetch (symbol-function 'romacs--remote-system-processes))
+        (asked 0))
+    (cl-letf (((symbol-function 'romacs--remote-system-processes)
+               (lambda (dir) (setq asked (1+ asked)) (funcall fetch dir))))
+      (let ((pids (seq-take (list-system-processes) 20)))
+        (should pids)
+        (dolist (pid pids) (should (process-attributes pid)))
+        (should (= asked 1))
+        ;; Nothing is known of another host, nor of a process since started.
+        (let ((default-directory "/mock:other:/"))
+          (should (process-attributes (car pids))))
+        (should (= asked 2))
+        (should-not (process-attributes -1))
+        (should (= asked 3))))))
+
+(ert-deftest romacs-remote-test-watch-callback-errors-are-reported ()
+  "A watch callback's error reaches the user and stops no other event."
+  (let ((romacs-remote--watches (make-hash-table :test #'equal))
+        (inhibit-message t)
+        (message-log-max t)
+        got)
+    (puthash '("c" . 1) (cons "/mock:c:" (lambda (_event) (error "Broken watcher"))) romacs-remote--watches)
+    (puthash '("c" . 2) (cons "/mock:c:" (lambda (event) (push event got))) romacs-remote--watches)
+    (cl-letf (((symbol-function 'romacs--remote-drain-watches)
+               (lambda () '(("c" 1 "/a" changed nil) ("c" 2 "/b" changed nil)))))
+      (let ((debug-on-error nil)) (romacs-remote--drain-watches)))
+    (should (equal got '((("c" . 2) changed "/mock:c:/b"))))
+    (should (with-current-buffer (messages-buffer)
+              (save-excursion (goto-char (point-max))
+                              (search-backward "Remote file watch: (error \"Broken watcher\")" nil t))))))
+
+(ert-deftest romacs-remote-test-a-host-that-cannot-answer ()
+  "Completion takes only a missing directory for none, and signals a failure.
+VC says that it failed and takes the file for unregistered."
+  (let* ((tmp (make-temp-file "romacs-remote-dir-" t))
+         (dir (concat "/mock:local:" tmp "/")))
+    (unwind-protect
+        (progn
+          (should-not (file-name-all-completions "" (concat dir "missing/")))
+          (should-not (vc-registered (concat dir "missing")))
+          (cl-letf* ((refuse (lambda (&rest _) (signal 'file-error '("Listing" "Connection lost"))))
+                     ((symbol-function 'romacs--remote-read-dir) refuse)
+                     ((symbol-function 'romacs--remote-open-probe) refuse))
+            (should-error (file-name-all-completions "" dir) :type 'file-error)
+            (ert-with-message-capture said
+              (should-not (vc-backend (concat dir "f")))
+              (should (string-search "Connection lost" said)))))
+      (delete-directory tmp t))))
+
+(ert-deftest romacs-remote-test-a-save-outlives-a-failing-vc-probe ()
+  "A host lost right after the write does not cost the save its hooks."
+  (let* ((tmp (make-temp-file "romacs-remote-save-"))
+         (buffer (find-file-noselect (concat "/mock:local:" tmp)))
+         (ran nil))
+    (unwind-protect
+        (with-current-buffer buffer
+          (add-hook 'after-save-hook (lambda () (setq ran t)) nil t)
+          (let ((inhibit-read-only t)) (insert "text"))
+          (cl-letf (((symbol-function 'romacs--remote-open-probe)
+                     (lambda (&rest _) (signal 'file-error '("Probing" "Connection lost")))))
+            (save-buffer))
+          (should ran)
+          (should-not (buffer-modified-p)))
+      (with-current-buffer buffer (set-buffer-modified-p nil))
+      (kill-buffer buffer)
+      (delete-file tmp))))
+
+(ert-deftest romacs-remote-test-a-process-that-never-started-leaves-nothing ()
+  "Neither a missing program nor a quit leaves a process or its stderr pipe."
+  (let ((default-directory "/mock:local:/") (before (process-list)))
+    (cl-flet ((start (program)
+                (make-process :name "unstarted" :command (list program) :file-handler t
+                              :stderr " *unstarted stderr*")))
+      (should-error (start "romacs-no-such-program") :type 'file-error)
+      (should (equal (process-list) before))
+      (cl-letf (((symbol-function 'romacs--remote-proc-spawn) (lambda (&rest _) (signal 'quit nil))))
+        (should (eq (condition-case nil (start "sleep") (quit 'quit)) 'quit)))
+      (should (equal (process-list) before)))
+    (kill-buffer " *unstarted stderr*")))
+
 (ert-deftest romacs-remote-test-q-batch-loads-at-first-remote-name ()
   "`emacs -Q --batch' knows remote file names, as GNU's TRAMP autoloads do.
 Local names leave `romacs-remote' unloaded; the first remote one loads it,
@@ -391,6 +513,51 @@ and the regexp registered beforehand is the library's own."
                                    "-Q" "--batch" "--eval" form)))
       (should (equal (car (read-from-string (buffer-string)))
                      '(nil "/tmp/x" nil "/ssh:example:" t t))))))
+
+(defun romacs-remote-test--script (file &rest lines)
+  "Make FILE a shell script of LINES."
+  (make-directory (file-name-directory file) t)
+  (write-region (string-join (cons "#!/bin/sh" lines) "\n") nil file nil 'silent)
+  (set-file-modes file #o755))
+
+(ert-deftest romacs-remote-test-deploying-replaces-an-agent-that-refuses ()
+  "The command reads a host and upgrades it, though its agent speaks version 1.
+An `ssh' of the test's own runs what it is given here, with a home of its own."
+  (let* ((home (file-name-as-directory (make-temp-file "romacs-remote-host-" t)))
+         (agent (expand-file-name "../../../crates/romacs-remote/src/fallback_agent.py"
+                                  (file-name-directory (symbol-file 'romacs-remote-test--script))))
+         (deployed (concat home "deployed"))
+         (form `(progn
+                  (require 'romacs-remote-ui)
+                  (fset 'romacs-remote--tailscale-peers #'ignore)
+                  (fset 'completing-read (lambda (_prompt names &rest _) (car names)))
+                  (advice-add 'romacs--remote-deploy :filter-args
+                              (lambda (args) (list (car args) ,deployed)))
+                  (princ (condition-case err (expand-file-name "/ssh:old:~/")
+                           (error (error-message-string err))))
+                  (call-interactively #'romacs-remote-deploy)
+                  (princ (concat "\nThen " (expand-file-name "/ssh:old:~/")))))
+         (process-environment
+          (append (list (concat "HOME=" home) (concat "XDG_RUNTIME_DIR=" home)
+                        (concat "XDG_CACHE_HOME=" home "cache")
+                        (concat "PATH=" home "bin:" (getenv "PATH")))
+                  process-environment))
+         (default-directory "/"))
+    (unwind-protect
+        (with-temp-buffer
+          (make-directory (concat home ".ssh"))
+          (write-region "Host old\n" nil (concat home ".ssh/config") nil 'silent)
+          (romacs-remote-test--script (concat home "bin/ssh")
+                                      "while [ \"$1\" != -- ]; do shift; done; shift"
+                                      "exec sh -c \"$*\"")
+          (romacs-remote-test--script (concat home "bin/romacs-remote")
+                                      "printf 'RMTR\\001\\000\\000'; exec cat")
+          (romacs-remote-test--script deployed (concat "exec python3 -u " (shell-quote-argument agent)))
+          (should (zerop (call-process (expand-file-name invocation-name invocation-directory) nil t nil
+                                       "-Q" "--batch" "--eval" (prin1-to-string form))))
+          (should (string-search "speaks protocol version 1" (buffer-string)))
+          (should (string-search "Then /ssh:old:/" (buffer-string))))
+      (delete-directory home t))))
 
 (provide 'romacs-remote-tests)
 ;;; romacs-remote-tests.el ends here

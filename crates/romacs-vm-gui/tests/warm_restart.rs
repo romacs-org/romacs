@@ -592,3 +592,22 @@ fn a_rollback_restores_the_kept_copy_and_clears_what_the_target_left() {
         assert_eq!(tagged(&out, "STALE"), "0", "{step}");
     }
 }
+
+/// The old session's hooks wait while it ends, and others type meanwhile:
+/// what the image does not have, its successor has beside what it does.
+#[test]
+fn what_a_restarting_session_was_typed_at_its_end_comes_back() {
+    let dir = dir("late");
+    std::fs::write(dir.join("files/a.txt"), "disk\n").unwrap();
+    batch(&dir, &format!("(setq romacs-server-name \"srv\")
+        {} (add-hook 'kill-emacs-hook (lambda () (with-current-buffer \"*notes*\" (insert \" late\"))) t)
+        (cl-letf (((symbol-function 'romacs-restart--spawn) #'ignore)) (romacs-restart t))",
+        EDIT_AND_HAND_OVER.split("\n    (warm-restart--publish").next().unwrap()));
+    let left = checkpoints(&dir).len();
+    let out = batch(&dir, &format!("(setq romacs-server-name \"srv\")
+        (warm-restart-adopt-pending \"srv\") (sit-for 0.5) {START}"));
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(left, 1, "its end kept a checkpoint");
+    assert_eq!(tagged(&out, "HELD"), r#"(("*notes*" "notes typed" t) ("*notes* (recovered)" "notes typed late" t) ("a.txt" "disk\ntyped\n" t))"#);
+    assert_eq!(tagged(&out, "STALE"), "0");
+}

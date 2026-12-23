@@ -96,6 +96,11 @@ fn a_failed_reader_stops_every_watch_and_cannot_reach_the_next() {
     stopped.sort_unstable_by_key(|&(id, _)| id);
     assert_eq!(stopped, ids.map(|id| (id, Action::Stopped)));
     assert!(watch.is_empty());
+    // Main waits for it only where a fork could follow (`stop_worker`).
+    let limit = Instant::now() + Duration::from_secs(5);
+    while !crate::host::forks_possible() && Arc::strong_count(&state) > 1 && Instant::now() < limit {
+        std::thread::sleep(Duration::from_millis(1));
+    }
     assert_eq!(Arc::strong_count(&state), 1, "the old thread has ended");
 
     let again = subscribe(&mut watch, two.path(), Some(b"f"));

@@ -49,7 +49,7 @@ impl Walk<'_> {
                 if (tab || width > 0.0) && let Some(ops) = ops {
                     let stretch = if tab { None } else { self.line.stretch_at(item.byte) };
                     let tree = stretch.and_then(|s| s.tree).map(|tree| Box::new(crate::tree::connector(&tree)));
-                    let rule = stretch.and_then(|s| s.rule).map(crate::tree::rule);
+                    let rule = stretch.and_then(|s| s.rule);
                     let edges = if item.step.boxed { edges(item.opening, item.step.ends) } else { Edges::Both };
                     ops.push(Op::Stretch { x, y: 0.0, dy: 0.0, width, height, fill, ink, edges, tree, rule });
                 }

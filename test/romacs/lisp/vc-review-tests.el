@@ -492,7 +492,10 @@ dirty, an even one clean."
               (let ((end (+ (float-time) 20)))
                 (while (and (buffer-local-value 'vc-review--loading buffer) (< (float-time) end))
                   (accept-process-output nil 0.05)))
-              (should (equal (buffer-local-value 'vc-review--trunk buffer) "main")))
+              (should (equal (buffer-local-value 'vc-review--trunk buffer) "main"))
+              ;; Neither names one, the option does.
+              (cl-letf (((default-value 'vc-review-trunk) "release") (default-directory repo)) (vc-review))
+              (should (equal (buffer-local-value 'vc-review-trunk buffer) "release")))
           (when buffer (kill-buffer buffer)))))))
 
 (ert-deftest vc-review-header-tallies-and-point-lands-on-a-row ()
@@ -536,9 +539,8 @@ dirty, an even one clean."
       (vc-review-toggle-settled)
       ;; Its state came back; its counts were queued as it scrolled away.
       (puthash "/w/loose" '(:counts pending :dirty clean) vc-review--probes)
-      (setq vc-review--queue (list '(counts "/w/loose" "ccc")))
       (cl-letf (((symbol-function 'vc-review--shown-paths) #'ignore))
-        (vc-review--pump))
+        (vc-review-probe-add vc-review--queue '((counts "/w/loose" "ccc"))))
       (should-not (member '("beta" "ccc") vc-review-tests--asked))
       (should (equal (gethash "/w/loose" vc-review--probes) '(:dirty clean)))
       ;; Shown again: the counts alone are asked.
@@ -599,11 +601,31 @@ dirty, an even one clean."
 (ert-deftest vc-review-probe-out-of-view-is-dropped ()
   (vc-review-tests--with-list
     (puthash "/w/59" '(:dirty pending) vc-review--probes)
-    (setq vc-review--queue (list '(dirty "/w/59")))
-    (vc-review--pump)
+    (vc-review-probe-add vc-review--queue '((dirty "/w/59")))
     (should-not (member "/w/59" vc-review-tests--asked))
     ;; Not kept pending: asked once it shows.
     (should-not (gethash "/w/59" vc-review--probes))))
+
+(ert-deftest vc-review-probe-that-cannot-start-holds-no-place ()
+  (let ((vc-review-probe-limit 1) (tried 0))
+    (cl-letf (((symbol-function 'vc-fake-review-dirty)
+               (lambda (&rest _) (cl-incf tried) (error "No process"))))
+      (vc-review-tests--with-list
+        (vc-review--probe-shown (current-buffer))
+        (should (> tried 1))
+        (should-not (vc-review-probe-busy-p vc-review--queue))
+        (should (eq (plist-get (gethash "/w/00" vc-review--probes) :dirty) 'unknown))))))
+
+(ert-deftest vc-review-probe-quit-leaves-the-others-running ()
+  (let ((asked nil) (vc-review-probe-limit 1))
+    (cl-letf (((symbol-function 'vc-fake-review-dirty)
+               (lambda (_root path callback)
+                 (push path asked)
+                 (if (cdr asked) (funcall callback nil) (signal 'quit nil)))))
+      (vc-review-tests--with-list
+        (should (eq (condition-case nil (vc-review--probe-shown (current-buffer)) (quit 'quit)) 'quit))
+        (should (> (length asked) 1))
+        (should-not (vc-review-probe-busy-p vc-review--queue))))))
 
 (ert-deftest vc-review-refresh-keeps-rows-until-new-ones-come ()
   (let (pending)

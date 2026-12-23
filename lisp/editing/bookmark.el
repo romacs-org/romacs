@@ -693,6 +693,13 @@ old one."
     (setq bookmark-current-bookmark stripped-name)
     (bookmark-bmenu-surreptitiously-rebuild-list)))
 
+(defun bookmark--context (beg end)
+  "The text from BEG to END as a bookmark's context, nil when it may be secret.
+Romacs: the bookmark file is no place for text marked `romacs-secret', nor
+for any of a buffer that holds decrypted text."
+  (unless (or (romacs-decrypted-buffer-p) (romacs-secret-in beg end))
+    (buffer-substring-no-properties beg end)))
+
 (defun bookmark-make-record-default (&optional no-file no-context posn)
   "Return the record describing the location of a new bookmark.
 Point should be at the buffer in which the bookmark is being set,
@@ -711,16 +718,16 @@ If POSN is non-nil, record POSN as the point instead of `(point)'."
     ,@(unless no-context `((front-context-string
                            . ,(if (>= (- (point-max) (point))
                                       bookmark-search-size)
-                                  (buffer-substring-no-properties
+                                  (bookmark--context
                                    (point)
                                    (+ (point) bookmark-search-size))
                                   nil))))
     ,@(unless no-context `((rear-context-string
                            . ,(if (>= (- (point) (point-min))
                                       bookmark-search-size)
-                                  (buffer-substring-no-properties
-                                   (point)
-                                   (- (point) bookmark-search-size))
+                                  (bookmark--context
+                                   (- (point) bookmark-search-size)
+                                   (point))
                                   nil))))
     (position . ,(or posn (point)))
     (last-modified . ,(current-time))))

@@ -979,6 +979,7 @@ Not all types of values are supported."
 	 (print-length nil)
 	 (print-level nil)
 	 (float-output-format nil)
+	 (print-secrets 'star)		; Romacs
 	 (quote.sexp (desktop--v2s value))
 	 (quote (car quote.sexp))
 	 (print-quoted t)

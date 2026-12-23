@@ -116,5 +116,36 @@ HEAD is text before it."
                       "elisp" "(defun f () \"text\")\n" 20 "> ```elisp\n> (list 1)\n> ```\n"))))
     (should (<= (plist-get work :runs) 24))))
 
+(defun romacs-agent-markdown-fence-cost-tests--read (head lines)
+  "Characters read as Markdown while LINES lines of code stream after HEAD."
+  (with-current-buffer (generate-new-buffer " *markdown cost*")
+    (unwind-protect
+        (let ((read 0)
+              (fontify (symbol-function 'romacs-markdown--fontify))
+              (blocks (symbol-function 'romacs-markdown--blocks)))
+          (cl-letf (((symbol-function 'romacs-markdown--fontify)
+                     (lambda (beg end &rest args) (cl-incf read (- end beg)) (apply fontify beg end args)))
+                    ((symbol-function 'romacs-markdown--blocks)
+                     (lambda (beg end &rest args) (cl-incf read (- end beg)) (apply blocks beg end args))))
+            (dolist (opening (list head "```elisp\n" "(list\n"))
+              (goto-char (point-max))
+              (insert opening)
+              (romacs-agent-log-faces--reface (point-min) (point-max)))
+            (dotimes (n lines)
+              (goto-char (point-max))
+              (insert (format "  a || %d\n" n))
+              (romacs-agent-log-faces--reface (point-min) (point-max))))
+          (should-not romacs-agent-log-faces--failed)
+          read)
+      (kill-buffer (current-buffer)))))
+
+(ert-deftest romacs-agent-markdown-fence-cost-open-fence-is-not-read-again ()
+  "Code that comes in an open fence is read as Markdown at no length, in
+a reply that defines a link and is read whole too."
+  (dolist (head '("" "[r]: /u\n\nSee [it][r].\n\n"))
+    (let ((few (romacs-agent-markdown-fence-cost-tests--read head 20)))
+      (should (> few 0))
+      (should (= few (romacs-agent-markdown-fence-cost-tests--read head 80))))))
+
 (provide 'romacs-agent-markdown-fence-cost-tests)
 ;;; romacs-agent-markdown-fence-cost-tests.el ends here

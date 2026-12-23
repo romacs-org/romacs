@@ -111,9 +111,13 @@ out of a decrypted buffer (Romacs)."
 (defun epa-file--protect-copies ()
   "In a buffer EPA decrypted text into, mark each copy taken out of it a
 secret (`epa-file--mark-secret'), so no kill ring or register entry made
-from it reaches a session image (Romacs).  Also on
-`after-change-major-mode-hook', since a mode clears the buffer's locals."
+from it reaches a session image (Romacs).  Text typed in it is as secret
+as the text around it, so a copy the filter does not see is marked too.
+Also on `after-change-major-mode-hook', since a mode clears the buffer's
+locals."
   (when epa-file--decrypted
+    (setq-local text-property-default-nonsticky
+                (cons '(romacs-secret) (assq-delete-all 'romacs-secret (copy-sequence text-property-default-nonsticky))))
     (add-function :filter-return (local 'filter-buffer-substring-function) #'epa-file--mark-secret)))
 
 (add-hook 'after-change-major-mode-hook #'epa-file--protect-copies)

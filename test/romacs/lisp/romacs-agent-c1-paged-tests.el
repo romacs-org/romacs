@@ -471,6 +471,8 @@ all of its turns."
           (let ((session (romacs-agent-get id)))
             (should (= 1 (romacs-agent-turns session)))
             (should (romacs-agent-tools--ask-owner id))
+            (should (= 1 (romacs-agent-turns session)))
+            (romacs-agent-tools--count-turns id)
             (should (= 60 (romacs-agent-turns session)))))
       (delete-directory root t))))
 

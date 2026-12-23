@@ -5,13 +5,15 @@
 //! descendants, not the node). An edit visits only the subtrees holding an
 //! overlay it moves: one whose limit passes it, or, for an insert at that
 //! limit, whose `rear` is there. It shifts the rest in one tag, so it costs
-//! O((1 + k) log o) for the k overlays it moves, and writes only them; the
-//! search for overlays a delete empties is a query of its own, meeting the
-//! empty overlays at its start. Queries prune by start and limit alike.
+//! O((1 + k) log o) for the k overlays it moves, and writes only them.
+//! Deletions made together share one walk. The search for the overlays they
+//! empty is a query of its own, which skips subtrees whose smallest end
+//! (`least`) is past the place. Queries prune by start and limit alike.
 //! Nodes live in a chunked arena and ids in a hash trie (`persist`), so a
 //! snapshot shares them. Positions are below 4 GiB, as the anchors'.
 
 use crate::anchors::{AnchorId, narrow};
+use crate::cuts::{Cut, alike, moved};
 use crate::overlays::Overlay;
 use crate::persist::{PMap, PVec};
 use crate::tree::slot_priority;
@@ -30,6 +32,8 @@ struct Node {
     begin: u32,
     end: u32,
     limit: u32,
+    /// The smallest end in the subtree.
+    least: u32,
     /// The largest end of the rear-advancing overlays in the subtree: an
     /// insert at a subtree's limit moves it only when this is there.
     rear: u32,
@@ -96,6 +100,7 @@ impl Itree {
             n.begin = n.begin.wrapping_add(d);
             n.end = n.end.wrapping_add(d);
             n.limit = n.limit.wrapping_add(d);
+            n.least = n.least.wrapping_add(d);
             if n.rear != NO_REAR {
                 n.rear = n.rear.wrapping_add(d);
             }
@@ -112,10 +117,11 @@ impl Itree {
         }
     }
 
-    /// T's limit, rear and subtree property mask from its own and its children's (T pushed).
+    /// T's limit, least, rear and subtree property mask from its own and its children's (T pushed).
     fn fix(&mut self, t: u32) {
         let Node { l, r, end, ov, prop_mask, .. } = *self.n(t);
-        let (mut limit, mut rear, mut sub) = (
+        let (mut limit, mut least, mut rear, mut sub) = (
+            end,
             end,
             if ov.rear_advance { end } else { NO_REAR },
             prop_mask,
@@ -124,6 +130,7 @@ impl Itree {
             if c != NIL {
                 let n = self.n(c);
                 limit = limit.max(n.limit);
+                least = least.min(n.least);
                 sub |= n.subtree_prop_mask;
                 if n.rear != NO_REAR {
                     rear = if rear == NO_REAR {
@@ -135,9 +142,9 @@ impl Itree {
             }
         }
         let cur = self.n(t);
-        if (cur.limit, cur.rear, cur.subtree_prop_mask) != (limit, rear, sub) {
+        if (cur.limit, cur.least, cur.rear, cur.subtree_prop_mask) != (limit, least, rear, sub) {
             let n = self.n_mut(t);
-            (n.limit, n.rear, n.subtree_prop_mask) = (limit, rear, sub);
+            (n.limit, n.least, n.rear, n.subtree_prop_mask) = (limit, least, rear, sub);
         }
     }
 
@@ -331,8 +338,7 @@ impl Itree {
         if let Some(slot) = self.slot(id) {
             self.detach(slot);
             let n = self.n_mut(slot);
-            (n.begin, n.end, n.limit, n.rear, n.subtree_prop_mask, n.ov) =
-                (begin, end, end, NO_REAR, n.prop_mask, ov);
+            (n.begin, n.end, n.ov) = (begin, end, ov);
             self.place(slot);
             return;
         }
@@ -343,6 +349,7 @@ impl Itree {
             begin,
             end,
             limit: end,
+            least: end,
             rear: NO_REAR,
             lazy: 0,
             prop_mask: mask,
@@ -395,7 +402,6 @@ impl Itree {
             let n = self.n_mut(slot);
             n.begin = n.begin.wrapping_add(len);
             n.end = n.end.wrapping_add(len);
-            (n.limit, n.rear) = (n.end, NO_REAR);
             self.place(slot);
         }
     }
@@ -472,67 +478,67 @@ impl Itree {
         self.fix(t);
     }
 
-    /// POS..POS+LEN deleted (GNU's `itree_delete_gap`); returns `(evaporated, emptied)`:
-    /// the zero-sized overlays at POS whose store `evaporate` flag is set, and the
-    /// remaining zero-sized overlays at POS (for callers like the VM that resolve
-    /// `evaporate` dynamically through Lisp categories).
-    pub(crate) fn delete_gap(&mut self, pos: usize, len: usize) -> (Vec<AnchorId>, Vec<AnchorId>) {
-        self.del_in(self.root, narrow(pos), narrow(len));
-        let (mut evaporated, mut emptied) = (Vec::new(), Vec::new());
-        self.walk(pos, pos..=pos, &mut |h| {
-            if h.begin == pos && h.end == pos {
-                if h.ov.evaporate {
-                    evaporated.push(h.id);
-                } else {
-                    emptied.push(h.id);
-                }
+    /// CUTS deleted together (one is GNU's `itree_delete_gap`); returns
+    /// `(evaporated, emptied)`: the zero-sized overlays where a cut was whose
+    /// store `evaporate` flag is set, and the others there (for callers like
+    /// the VM that resolve `evaporate` dynamically through Lisp categories).
+    pub(crate) fn delete_cuts(&mut self, cuts: &[Cut]) -> (Vec<AnchorId>, Vec<AnchorId>) {
+        self.cut_in(self.root, 0, cuts);
+        let mut empty = (Vec::new(), Vec::new());
+        for (i, cut) in cuts.iter().enumerate() {
+            if i == 0 || cuts[i - 1].to != cut.to {
+                self.empties_at(self.root, 0, cut.to, &mut empty);
             }
-        });
-        (evaporated, emptied)
+        }
+        empty
     }
 
-    /// POS..POS+LEN deleted for subtree T. One that ends at or before POS
-    /// holds nothing that moves.
-    fn del_in(&mut self, t: u32, pos: u32, len: u32) {
+    /// CUTS deleted for subtree T, whose overlays start at or after LOW.
+    /// One that no cut reaches into moves as a whole: it is left unread
+    /// past its root.
+    fn cut_in(&mut self, t: u32, low: u32, cuts: &[Cut]) {
         if t == NIL {
             return;
         }
         visit();
-        let Node {
-            l,
-            r,
-            begin,
-            end,
-            limit,
-            ..
-        } = *self.n(t);
-        if limit <= pos {
+        let Node { l, r, begin, end, limit, .. } = *self.n(t);
+        if alike(cuts, low, limit) {
+            self.apply(t, moved(cuts, low).wrapping_sub(low));
             return;
         }
         self.push(t);
-        if begin > pos.saturating_add(len) {
-            self.apply(r, len.wrapping_neg());
-        } else {
-            self.del_in(r, pos, len);
-        }
-        self.del_in(l, pos, len);
-        let after = (
-            if pos < begin {
-                pos.max(begin.saturating_sub(len))
-            } else {
-                begin
-            },
-            if end > pos {
-                pos.max(end.saturating_sub(len))
-            } else {
-                end
-            },
-        );
+        self.cut_in(l, low, cuts);
+        self.cut_in(r, begin, cuts);
+        let after = (moved(cuts, begin), moved(cuts, end));
         if after != (begin, end) {
             let n = self.n_mut(t);
             (n.begin, n.end) = after;
         }
         self.fix(t);
+    }
+
+    /// The empty overlays at AT in subtree T, those that evaporate and the
+    /// rest: O(log o) for each, however many others start or end there.
+    fn empties_at(&self, t: u32, off: u32, at: u32, out: &mut (Vec<AnchorId>, Vec<AnchorId>)) {
+        if t == NIL {
+            return;
+        }
+        visit();
+        let n = self.n(t);
+        if n.limit.wrapping_add(off) < at || n.least.wrapping_add(off) > at {
+            return;
+        }
+        let (begin, end, child) = (n.begin.wrapping_add(off), n.end.wrapping_add(off), off.wrapping_add(n.lazy));
+        if begin >= at {
+            self.empties_at(n.l, child, at, out);
+        }
+        if begin == at && end == at {
+            let side = if n.ov.evaporate { &mut out.0 } else { &mut out.1 };
+            side.extend(n.id);
+        }
+        if begin <= at {
+            self.empties_at(n.r, child, at, out);
+        }
     }
 
     /// Moves every start and end to F of it; F keeps their order, so the
@@ -697,7 +703,7 @@ impl Itree {
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use super::{Itree, NIL};
+    use super::{Cut, Itree, NIL};
     use crate::anchors::AnchorId;
     use crate::overlays::Overlay;
     use std::cell::{Cell, RefCell};
@@ -710,23 +716,47 @@ pub(crate) mod tests {
         pub(super) static WRITES: RefCell<Option<Vec<u32>>> = const { RefCell::new(None) };
     }
 
+    const PLAIN: Overlay = Overlay {
+        front_advance: false,
+        rear_advance: false,
+        inserted: 0,
+        evaporate: false,
+        invisible: None,
+        face: None,
+        display: None,
+        owner: 0,
+    };
+
+    /// N overlays over 9..19. Deleting 8..9 moves them all by one tag, and
+    /// none of them is empty: O(log N) nodes read, and as few chunks
+    /// copied. So too when K empty ones sit at 9.
+    #[test]
+    fn a_delete_at_a_shared_start_moves_it_as_a_whole() {
+        let id = |serial| AnchorId { origin: 0, serial };
+        for (n, k) in [(1_000_u32, 0), (10_000, 0), (100_000, 0), (1_000, 3), (100_000, 3)] {
+            let mut t = Itree::default();
+            for serial in 0..n + k {
+                t.set(id(serial), 9, if serial < n { 19 } else { 9 }, PLAIN);
+            }
+            let snap = t.clone();
+            VISITS.with(|v| v.set(0));
+            let (evaporated, emptied) = t.delete_cuts(&[Cut::one(8, 9)]);
+            let (visits, copied) = (VISITS.with(Cell::get), unshared(&t, &snap));
+            assert_eq!((evaporated.len(), emptied.len()), (0, k as usize));
+            assert_eq!((t.range(id(n / 2)), t.range(id(n + k - 1))), (Some((8, 18)), Some((8, if k == 0 { 18 } else { 8 }))));
+            let bound = 12 * (1 + k as usize) * n.ilog2() as usize;
+            assert!(visits <= bound, "{n} and {k} empty: visited {visits}");
+            assert!(copied <= bound, "{n} and {k} empty: copied {copied} chunks");
+        }
+    }
+
     /// N overlays over 5..10, shifted by an insert before them so pending
     /// offsets sit below, and one more at 100..110. An insert at 50 moves
     /// only that one: it writes it, its ancestors and their children (an
     /// ancestor's offset pushed), never inside a subtree it leaves.
     #[test]
     fn an_edit_writes_only_the_paths_to_what_moves() {
-        let id = |serial| AnchorId { origin: 0, serial };
-        let ov = Overlay {
-            front_advance: false,
-            rear_advance: false,
-            inserted: 0,
-            evaporate: false,
-            invisible: None,
-            face: None,
-            display: None,
-            owner: 0,
-        };
+        let (id, ov) = (|serial| AnchorId { origin: 0, serial }, PLAIN);
         let mut t = Itree::default();
         let n = 10_000;
         for i in 0..n {

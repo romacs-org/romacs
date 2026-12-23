@@ -239,7 +239,7 @@
   :group 'help)
 
 (defgroup alloc nil
-  "Storage allocation and gc for GNU Emacs Lisp interpreter."
+  "Storage allocation and gc for the Lisp interpreter."
   :tag "Storage Allocation"
   :group 'internal)
 

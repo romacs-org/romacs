@@ -291,14 +291,18 @@ impl RomacsIndexCache {
     }
     /// Look up `uuids` (`None` for all entries) in `path`, keeping at most `limit`
     /// raw answer lines per turn UUID. Returns `Ok(None)` when `path` is absent or empty.
+    ///
+    /// # Errors
+    /// `path` is there and cannot be read, or POLL's quit, which keeps what
+    /// was scanned for the next lookup.
     pub(crate) fn lookup<E>(
         &mut self,
         path: &Path,
         uuids: Option<&[String]>,
         limit: usize,
         poll: impl FnMut() -> Result<(), E>,
-    ) -> Result<Option<LookupResult>, E> {
-        let Some(stamp) = stat_file(path) else {
+    ) -> Result<Option<LookupResult>, ScanErr<E>> {
+        let Some(stamp) = present(stat_file(path))?.flatten() else {
             self.remove_entry(path);
             return Ok(None);
         };
@@ -321,43 +325,26 @@ impl RomacsIndexCache {
         limit: usize,
         tick: u64,
         mut poll: impl FnMut() -> Result<(), E>,
-    ) -> Result<Option<LookupResult>, E> {
+    ) -> Result<Option<LookupResult>, ScanErr<E>> {
         // HOST(File::open, block): open session romacs.jsonl for bounded chunk reads
-        let Ok(file) = File::open(path) else {
+        let Some(file) = present(File::open(path))? else {
             self.remove_entry(path);
             return Ok(None);
         };
         // HOST(metadata, pure): confirm opened file size and identity match stat
-        let Ok(open_meta) = file.metadata() else {
-            self.remove_entry(path);
-            return Ok(None);
-        };
-        let stamp = FileStamp::from_meta(&open_meta);
+        let stamp = FileStamp::from_meta(&file.metadata().map_err(ScanErr::Io)?);
         if stamp.size == 0 {
             self.remove_entry(path);
             return Ok(None);
         }
         let mut entry = self.take_or_fresh(path, stamp, limit, tick);
-        let mut scanned = 0u64;
-        if stamp.size > entry.scanned_to
-            && let Err(err) = scan_forward(&file, &mut entry, stamp.size, &mut scanned, &mut poll)
-        {
-            return handle_scan_err(err);
+        let found = scan_for(&file, &mut entry, stamp, uuids, self.max_total_bytes, &mut poll)
+            .map(|scanned| Some(entry.project(uuids, limit, scanned)));
+        // A failed read is no index; what a quit cut short is, once begun.
+        if !matches!(found, Err(ScanErr::Io(_))) && entry.scanned_from < entry.scanned_to {
+            self.put_entry(path.to_path_buf(), entry);
         }
-        entry.stamp = stamp;
-        while !entry.has_all(uuids) {
-            if let Err(err) = scan_backward_step(&file, &mut entry, &mut scanned, &mut poll) {
-                return handle_scan_err(err);
-            }
-            if entry.approx_bytes > self.max_total_bytes
-                && let Some(targets) = uuids
-            {
-                entry.prune_non_targets(targets);
-            }
-        }
-        let result = entry.project(uuids, limit, scanned);
-        self.put_entry(path.to_path_buf(), entry);
-        Ok(Some(result))
+        found
     }
 
     fn take_or_fresh(
@@ -406,26 +393,53 @@ impl RomacsIndexCache {
     }
 }
 
-enum ScanErr<E> {
-    Io,
+/// Why a lookup has no answer: the file could not be read, or a quit.
+#[derive(Debug)]
+pub(crate) enum ScanErr<E> {
+    Io(io::Error),
     Quit(E),
 }
 
-fn stat_file(path: &Path) -> Option<FileStamp> {
-    // HOST(std::fs, metadata, pure): check romacs.jsonl inode, size, and mtime for cache validation
-    let meta = std::fs::metadata(path).ok()?;
-    // HOST(Path::is_dir, pure): reject directory path
-    if meta.is_dir() || meta.len() == 0 {
-        return None;
+/// FOUND, or none for a file that is not there.
+fn present<T, E>(found: io::Result<T>) -> Result<Option<T>, ScanErr<E>> {
+    match found {
+        Ok(found) => Ok(Some(found)),
+        Err(error) if matches!(error.kind(), io::ErrorKind::NotFound | io::ErrorKind::NotADirectory) => Ok(None),
+        Err(error) => Err(ScanErr::Io(error)),
     }
-    Some(FileStamp::from_meta(&meta))
 }
 
-fn handle_scan_err<E>(err: ScanErr<E>) -> Result<Option<LookupResult>, E> {
-    match err {
-        ScanErr::Quit(q) => Err(q),
-        ScanErr::Io => Ok(None),
+/// The stamp of the file at PATH, none for a directory or an empty file.
+fn stat_file(path: &Path) -> io::Result<Option<FileStamp>> {
+    // HOST(std::fs, metadata, pure): check romacs.jsonl inode, size, and mtime for cache validation
+    let meta = std::fs::metadata(path)?;
+    // HOST(Path::is_dir, pure): reject directory path
+    Ok((!meta.is_dir() && meta.len() > 0).then(|| FileStamp::from_meta(&meta)))
+}
+
+/// Bring ENTRY up to STAMP, then back until it holds UUIDS: the bytes read.
+fn scan_for<E>(
+    file: &File,
+    entry: &mut CachedIndex,
+    stamp: FileStamp,
+    uuids: Option<&[String]>,
+    max_bytes: usize,
+    poll: &mut impl FnMut() -> Result<(), E>,
+) -> Result<u64, ScanErr<E>> {
+    let mut scanned = 0u64;
+    if stamp.size > entry.scanned_to {
+        scan_forward(file, entry, stamp.size, &mut scanned, poll)?;
     }
+    entry.stamp = stamp;
+    while !entry.has_all(uuids) {
+        scan_backward_step(file, entry, &mut scanned, poll)?;
+        if entry.approx_bytes > max_bytes
+            && let Some(targets) = uuids
+        {
+            entry.prune_non_targets(targets);
+        }
+    }
+    Ok(scanned)
 }
 
 fn read_chunk(file: &File, offset: u64, len: u64, scanned: &mut u64) -> io::Result<Vec<u8>> {
@@ -449,7 +463,7 @@ fn scan_forward<E>(
     while pos < target_end {
         poll().map_err(ScanErr::Quit)?;
         let take = (target_end - pos).min(CHUNK);
-        let buf = read_chunk(file, pos, take, scanned).map_err(|_| ScanErr::Io)?;
+        let buf = read_chunk(file, pos, take, scanned).map_err(ScanErr::Io)?;
         pos += take;
         if carry.is_empty() {
             if let Some(last_nl) = memchr::memrchr(b'\n', &buf) {
@@ -465,6 +479,8 @@ fn scan_forward<E>(
                 carry.drain(..=last_nl);
             }
         }
+        // Whole lines so far: a quit goes on from here.
+        entry.scanned_to = pos - carry.len() as u64;
     }
     entry.tail_complete = carry.is_empty();
     if !carry.is_empty() {
@@ -487,7 +503,7 @@ fn scan_backward_step<E>(
     let new_from = loop {
         poll().map_err(ScanErr::Quit)?;
         let start = cursor.saturating_sub(CHUNK);
-        let buf = read_chunk(file, start, cursor - start, scanned).map_err(|_| ScanErr::Io)?;
+        let buf = read_chunk(file, start, cursor - start, scanned).map_err(ScanErr::Io)?;
         cursor = start;
         if start == 0 {
             pieces.push(buf);
@@ -735,6 +751,55 @@ mod tests {
             .unwrap();
         assert_eq!(res.requests, vec![("u7".to_owned(), RequestVal::Int(7))]);
         assert_eq!(res.answers[0].1.total, 1);
+    }
+
+    /// Look UUID up, quitting at poll QUIT (none for 0).
+    fn lookup(cache: &mut RomacsIndexCache, path: &Path, uuid: &str, quit: usize) -> Result<Option<LookupResult>, ScanErr<()>> {
+        let mut polls = 0;
+        cache.lookup(path, Some(&[uuid.to_owned()]), 20, || {
+            polls += 1;
+            if polls == quit { Err(()) } else { Ok(()) }
+        })
+    }
+
+    #[test]
+    fn a_quit_keeps_what_was_scanned() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("romacs.jsonl");
+        write_turns(&path, 4000);
+        let size = std::fs::metadata(&path).unwrap().len();
+        let mut cache = RomacsIndexCache::default();
+        assert!(matches!(lookup(&mut cache, &path, "u1", 3), Err(ScanErr::Quit(()))));
+        let rest = lookup(&mut cache, &path, "u1", 0).unwrap().unwrap();
+        assert_eq!((rest.requests.len(), rest.answers[0].1.total), (1, 1));
+        assert!(rest.scanned <= size - CHUNK, "scanned {} of {size}", rest.scanned);
+        // Appended to, and quit again on the way forward.
+        let turns = std::fs::read(&path).unwrap();
+        std::fs::OpenOptions::new().append(true).open(&path).unwrap()
+            .write_all(&String::from_utf8(turns).unwrap().replace(":\"u", ":\"v").into_bytes()).unwrap();
+        assert!(matches!(lookup(&mut cache, &path, "v4000", 3), Err(ScanErr::Quit(()))));
+        let rest = lookup(&mut cache, &path, "v4000", 0).unwrap().unwrap();
+        assert!(rest.scanned < size - CHUNK, "scanned {} of {size}", rest.scanned);
+        for uuid in ["u1", "u4000", "v1", "v700", "v4000"] {
+            let found = lookup(&mut cache, &path, uuid, 0).unwrap().unwrap();
+            assert_eq!((found.requests.len(), found.answers[0].1.total), (1, 1), "{uuid}");
+        }
+    }
+
+    #[test]
+    fn a_failed_read_is_an_error_and_an_absent_file_none() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("romacs.jsonl");
+        let mut cache = RomacsIndexCache::default();
+        assert!(lookup(&mut cache, &path, "u1", 0).unwrap().is_none());
+        write_turns(&path, 4000);
+        // Truncated while it is scanned.
+        let cut = cache.lookup::<()>(&path, Some(&["u1".to_owned()]), 20, || {
+            File::options().write(true).open(&path).unwrap().set_len(10).unwrap();
+            Ok(())
+        });
+        assert!(matches!(cut, Err(ScanErr::Io(_))));
+        assert!(cache.entries.is_empty() && cache.total_bytes == 0);
     }
 
     #[test]

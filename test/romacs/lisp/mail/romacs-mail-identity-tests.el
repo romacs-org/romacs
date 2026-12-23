@@ -706,7 +706,7 @@ The editor has asked for its mail, by `romacs-mail-connect'."
     (should (sqlite-select writer "select 1 from messages where name is null"))
     (go)))
 
-(ert-deftest romacs-mail-identity-a-daemon-that-cannot-start-is-told-at-once ()
+(ert-deftest romacs-mail-identity-a-daemon-that-cannot-start-is-given-up-soon ()
   (romacs-mail-identity-tests--with romacs-mail-identity-tests--mine
     (romacs-mail-disconnect)
     (delete-process daemon-proc)
@@ -714,6 +714,7 @@ The editor has asked for its mail, by `romacs-mail-connect'."
     (cl-letf (((symbol-function 'romacs-mail--spawn-daemon) #'ignore))
       (let ((error nil) (start (float-time)))
         (romacs-mail-request "status" nil (lambda (_ err) (setq error err)))
+        (setf (romacs-mail--conn-attempts romacs-mail--conn) 190) ; Of 200, in ten seconds.
         (should (romacs-mail-e2e--wait (lambda () error)))
         (should (< (- (float-time) start) 5))))))
 

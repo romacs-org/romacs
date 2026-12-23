@@ -137,7 +137,7 @@ Each top-level entry, and what it holds:
 - `flake.nix` and `flake.lock`: the toolchain and packages.
 - `Makefile`: the gates and Lisp checks; `.github/`: CI.
 - `.dir-locals.el`: the repository's Emacs directory-local settings.
-- `.gitattributes`, `.gitignore`, `README.md`, `AGENTS.md`,
+- `.gitattributes`, `.gitignore`, `README.md`, `CONTRIBUTING.org`, `AGENTS.md`,
   `ARCHITECTURE.md`, `CONTRACT.md` (the service boundary contract),
   `COPYING`, `NOTICE`.
 
@@ -150,8 +150,9 @@ not.
   the snapshot types of `romacs-layout-input` and the host traits; it depends
   on no renderer, layout engine, font, video or webview crate.
 - `romacs-display-protocol`, `romacs-layout-input`, `romacs-layout`,
-  `romacs-face`, `romacs-font`, `romacs-model` and `romacs-regex` hold no
-  evaluator and are tested without a VM.
+  `romacs-face`, `romacs-font`, `romacs-model` and `romacs-regex` depend on
+  no evaluator. Only `romacs-layout` has one among its dev-dependencies, for
+  tests that lay out what a real VM publishes.
 - `test/gnu/test/` is byte-identical to GNU's test suite at the pin, less
   its declared exclusions; `tools/check-derived` verifies it.
 - A deliberate difference from GNU is one file in `ledger/divergences/`.

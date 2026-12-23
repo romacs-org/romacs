@@ -2,9 +2,9 @@
 
 ;; One new character at the visible end of one continued line.  The
 ;; mode line must find the column without walking the offscreen prefix.
-;; Three runs stayed below 0.069 instructions per added byte per edit.
-;; Allow 0.01 for variation, rounded up to the next hundredth.
-(scaling-probe display-wrapped-ascii :gui t :n 32768 :k 32 :steps 20 :slope 0.08
+;; Every pairing of four runs a size, on a loaded host, stayed below 0.063
+;; instructions per added byte per edit.
+(scaling-probe display-wrapped-ascii :gui t :work-only t :n 32768 :k 32 :steps 20 :slope 0.08
   :setup (let ((buffer (switch-to-buffer (get-buffer-create "scaling-wrapped-ascii"))))
            (erase-buffer)
            (customize-set-variable 'romacs-pane-header-style 'none)

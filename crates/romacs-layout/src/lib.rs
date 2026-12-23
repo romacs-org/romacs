@@ -28,9 +28,9 @@ mod frozen;
 mod glyphless;
 mod ink;
 mod line;
+mod placed;
 mod query;
 mod rows;
-mod shape;
 mod shaping;
 mod tree;
 mod whole;
@@ -45,7 +45,7 @@ mod test_fonts;
 pub use rows::Counts;
 pub use bars::tab_bar_extents;
 use frame::{Laid, panes};
-use shape::placed_windows;
+use placed::placed_windows;
 use catalog::new_frame;
 use glyphless::Glyphless;
 use romacs_display_protocol::{
@@ -70,14 +70,14 @@ fn metrics_snapshot(face: &Face) -> WindowSnapshot {
         id: 1, width: 1, height: 1, start_byte: 0, point_byte: 0, bidi: romacs_layout_input::BidiPolicy::default(), buffer_version: 0,
         text: TextSlice { extends: vec![], utf8: String::new(), face_runs: vec![], raw: vec![] }, mode_line: None,
         mode_line_face: FaceHandle(0), header_line: None, header_line_face: FaceHandle(0),
-        vscroll_px: 0, hscroll: Hscroll::default(), tab_width: 8, wrap: LineWrap::default(), cursor_off: false, cursor: CursorKinds::default(), stretches: vec![], images: vec![], wrap_flips: vec![], prefixes: vec![], line_numbers: None, chrome: WindowChrome::default(), faces: vec![face.clone()],
+        vscroll_px: 0, hscroll: Hscroll::default(), tab_width: 8, wrap: LineWrap::default(), cursor_off: false, cursor: CursorKinds::default(), stretches: vec![], images: vec![], wrap_flips: vec![], prefixes: vec![], line_numbers: None, chrome: WindowChrome::default(), faces: vec![face.clone()].into(),
     }
 }
 
 /// Stateful font discovery cache, the faces realised and the lines laid
-/// out so far, and the last frame laid out. Contains only owned font and
+/// out so far, and the last frame laid out with its child frames. Contains only owned font and
 /// glyph data, never VM values.
-pub struct LayoutEngine { store: Store, last: Option<Laid> }
+pub struct LayoutEngine { store: Store, last: Option<Laid>, children: Vec<Laid> }
 
 /// What layouts keep: the fonts, the faces realised under the font rules
 /// the resolver last retired its answers for (RETIRED), and the lines.
@@ -241,7 +241,7 @@ impl LayoutEngine {
     /// # Errors
     /// Returns an error if the font resolver cannot be initialised.
     pub fn new() -> Result<Self, String> {
-        Ok(Self { store: Store::new()?, last: None })
+        Ok(Self { store: Store::new()?, last: None, children: vec![] })
     }
     /// An engine that lays out in character cells LINE tall and COL wide,
     /// as a batch session's frame counts them: each character takes the
@@ -249,7 +249,7 @@ impl LayoutEngine {
     /// no font, and paints nothing.
     #[must_use]
     pub fn cells(line: u32, col: u32) -> Self {
-        Self { store: Store::cells(px::of(line.max(1)), px::of(col.max(1))), last: None }
+        Self { store: Store::cells(px::of(line.max(1)), px::of(col.max(1))), last: None, children: vec![] }
     }
     /// What laying SNAPSHOT out reports, presenting nothing and leaving the
     /// last painted frame, which a cursor-only repaint reuses, in place.
@@ -377,13 +377,9 @@ fn is_icon(ch: char) -> bool {
 /// the codepoint still rules both.
 fn resolve_icon<'r>(resolver: &'r mut FontResolver, request: &FontRequest, ch: char)
                     -> Result<&'r romacs_font::CharResolution, romacs_font::FontResolveError> {
-    if request.family != romacs_icon_font::FAMILY {
-        let own = FontRequest { family: romacs_icon_font::FAMILY.to_owned(), ..request.clone() };
-        if resolver.resolve_sole(&own, ch).is_ok_and(|found| found.font.family == romacs_icon_font::FAMILY) {
-            return resolver.resolve_sole(&own, ch);
-        }
-    }
-    resolver.resolve_sole(request, ch)
+    let own = romacs_icon_font::FAMILY;
+    let drawn = resolver.resolve_sole(own, request, ch).is_ok_and(|found| found.font.family == own);
+    resolver.resolve_sole(if drawn { own } else { &request.family }, request, ch)
 }
 
 fn validate_runs(slice: &TextSlice, face_count: usize) -> Result<(), String> {

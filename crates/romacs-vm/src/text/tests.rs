@@ -18,6 +18,20 @@ fn str_of(t: &crate::text::Text) -> String {
         .into_owned()
 }
 
+/// Nothing in the VM reads a text's ops back, so it keeps none: the bytes
+/// an edit erases are freed with it.
+#[test]
+fn an_erased_insertion_is_freed() {
+    let mut text = crate::text::Text::new(b"ab").unwrap();
+    let long = "x".repeat(1 << 20);
+    text.replace(ByteOffset(0)..ByteOffset(0), long.as_bytes()).unwrap();
+    let held = text.body().store().text().to_piece().weak_backings();
+    text.replace(ByteOffset(0)..ByteOffset(long.len()), b"").unwrap();
+    let alive = held.iter().filter(|buf| buf.strong_count() > 0).count();
+    // The rest may have joined the last chunk.
+    assert!(held.len() > 8 && alive <= 1, "{alive} of {} alive", held.len());
+}
+
 #[test]
 fn modification_tracks_edits_noops_failures_and_representation_changes() {
     let mut text = crate::text::Text::new(b"").unwrap();

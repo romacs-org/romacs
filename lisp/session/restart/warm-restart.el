@@ -13,7 +13,8 @@
 ;; one, reads it after its own init and recreates that state; all code
 ;; comes from the new build.  Unsaved text always travels in the image, so
 ;; a restart never loses it: a restore that fails keeps the image and says
-;; where it is.
+;; where it is.  An image is made first and the session looked at again
+;; before it is written, so what other turns did meanwhile is in it.
 ;;
 ;; How a buffer behaves is not in it: the new session's init and mode hooks
 ;; decide that, so a restarted session is the one its init makes.  A file
@@ -35,6 +36,8 @@
 ;; - `warm-restart-left-out' (buffer-local) keeps a buffer out of every
 ;;   image, unsaved edits and all; the restored session names it.  So
 ;;   are decrypted and memory-only files (warm-restart-kept-out.el).
+;; - `warm-restart-text-elsewhere' (buffer-local) is the hash of a text
+;;   not lost with its file (a sent message's draft never saved).
 ;; - desktop.el's `desktop-save-buffer' and `desktop-buffer-mode-handlers'
 ;;   carry a buffer as its package's own data instead of its text;
 ;;   `warm-restart-unsaved-data-function' (buffer-local) says what of it a
@@ -107,7 +110,7 @@ nil when it cannot be carried, or is a secret."
         ((markerp value)
          (let ((buffer (marker-buffer value)))
            (cond ((null buffer) nil)
-                 ((buffer-file-name buffer) (list 'file-query (buffer-file-name buffer) (marker-position value)))
+                 ((buffer-file-name buffer) (list 'file-query (warm-restart--file-name buffer) (marker-position value)))
                  (t (list 'warm-restart-position (with-current-buffer buffer (warm-restart--buffer-id))
                           (marker-position value))))))
         (t (let ((value (warm-restart--strip value))) (and (warm-restart--portable-p value) value)))))
@@ -161,24 +164,51 @@ file on disk its buffer read, as a checkpoint's does."
         (with-current-buffer (plist-get entry :buffer) (romacs-checkpoint--disk-meta record))
       record)))
 
-;;;###autoload
-(defun warm-restart-write (&optional plan file)
-  "Write a session image of PLAN (default: `warm-restart-plan') to FILE.
-Return FILE.  Signal `warm-restart-blocked' during restore or when a
-buffer is blocked."
+(defun warm-restart--refuse-blocked (plan)
+  "Signal `warm-restart-blocked' when a buffer of PLAN is."
+  (when-let* ((blocked (warm-restart--entries plan 'blocked)))
+    (signal 'warm-restart-blocked
+            (mapcar (lambda (e) (format "%s: %s" (plist-get e :name) (plist-get e :reason))) blocked))))
+
+(defun warm-restart--write-true (file planner)
+  "Write FILE of the plan PLANNER makes: (TICKET . HELD), HELD what it holds
+\(`warm-restart--held-in').
+Packages are asked for their data meanwhile, and one that waits lets other
+turns run.  So the image is made first and the session looked at again
+\(`warm-restart--look'); when that differs it is all made anew, at most
+four times.  Signal an error then, naming the buffers that kept changing."
+  (pcase-let ((`(,plan . ,seen) (warm-restart--look planner)) (moved nil))
+    (or (cl-loop repeat 4 do (warm-restart--refuse-blocked plan)
+                 thereis (pcase (warm-restart--write-records
+                                 file (cl-remove 'dropped (plist-get plan :buffers) :key (lambda (e) (plist-get e :strategy)))
+                                 #'warm-restart--session-record
+                                 (lambda (records renames) (warm-restart--session-form plan records renames))
+                                 (lambda ()
+                                   (pcase-let ((`(,again . ,now) (warm-restart--look planner)))
+                                     (setq moved (cl-set-exclusive-or seen now :test #'equal) plan again seen now)
+                                     (null moved))))
+                           (`(,form . ,ticket) (cons ticket (warm-restart--held-in form seen)))))
+        (error "What an image would hold keeps changing: %s"
+               (string-join (delete-dups (mapcar (lambda (e) (plist-get (car e) :name)) moved)) ", ")))))
+
+(defun warm-restart--write (&optional plan file)
+  "Write FILE of PLAN as `warm-restart-write' does: (FILE . HELD), HELD what
+it holds (`warm-restart--held-in')."
   (when (eq warm-restart--operation 'restore)
     (signal 'warm-restart-blocked (list (warm-restart--obstacle))))
-  (let* ((plan (warm-restart--fresh-plan (or plan (warm-restart-plan))))
-         (blocked (warm-restart--entries plan 'blocked))
-         (file (or file (warm-restart--image-name))))
-    (when blocked
-      (signal 'warm-restart-blocked
-              (mapcar (lambda (e) (format "%s: %s" (plist-get e :name) (plist-get e :reason))) blocked)))
-    (warm-restart--write-records
-     file (cl-remove-if (lambda (e) (memq (plist-get e :strategy) '(blocked dropped))) (plist-get plan :buffers))
-     #'warm-restart--session-record
-     (lambda (records renames) (warm-restart--session-form plan records renames)))
-    file))
+  (let* ((file (or file (warm-restart--image-name))) (landed nil)
+         (written (warm-restart--write-true file (lambda () (warm-restart--fresh-plan (or plan (warm-restart-plan)))))))
+    ;; Late, after a C-g or the time-out, it would be a restart's nobody made.
+    (unwind-protect (setq landed (romacs-checkpoint--landed (car written) t))
+      (unless landed (romacs--session-image-remove file)))
+    (if landed (cons file (cdr written)) (error "The disk has not taken the session image: %s" file))))
+
+;;;###autoload
+(defun warm-restart-write (&optional plan file)
+  "Write a session image to FILE: of every buffer, or of PLAN's (a
+`warm-restart-plan').  Return FILE once it is on the disk.  Signal
+`warm-restart-blocked' during restore or when a buffer is blocked."
+  (car (warm-restart--write plan file)))
 
 ;;;; Immediate restore
 
@@ -369,7 +399,7 @@ is gone.  Refuse the restart when it cannot be one, no copy left behind."
 (defun warm-restart--start-successor (written server)
   "Start the successor restoring WRITTEN, this session's image, SERVER's
 when it is one.  An error or a C-g before it is started takes everything
-back, and this session goes on.  Once it is, the restart is: its
+back, the image too, and this session goes on.  Once it is, the restart is: its
 supervisor waits for this session's end, and ends it past a deadline, so
 `inhibit-quit', which the caller binds, holds off a C-g from there on."
   (let ((image written))
@@ -384,15 +414,19 @@ supervisor waits for this session's end, and ends it past a deadline, so
           (setq inhibit-quit t))
       ((error quit)
        (let ((inhibit-quit t))
-         (if server (warm-restart--withdraw-pending image server)
-           (unless (equal image written) (rename-file image written t)))
-         (romacs-restart--withdraw image))
-       (user-error "Restart failed, this session goes on: %s (image %s)" (error-message-string err) written)))))
+         (when server (warm-restart--withdraw-pending image server))
+         (romacs-restart--withdraw image)
+         ;; Every text it holds is in a buffer here.
+         (ignore-errors (delete-file image)))
+       (user-error "Restart failed, this session goes on: %s" (error-message-string err))))))
 
-(defun warm-restart--end-session ()
-  "End this session, whose successor is started.  Its hooks run each alone,
-and asking nothing, since nobody may be there to answer: one that fails,
-or that a C-g cuts short, is said, and the others run."
+(defun warm-restart--end-session (held)
+  "End this session, whose successor, started, has HELD (`warm-restart--write').
+Its hooks run each alone, and asking nothing, since nobody may be there
+to answer: one that fails, or that a C-g cuts short, is said, and the
+others run.  Other turns run while a hook waits, as they did while the
+successor started, and may edit: what they left unsaved is looked at last
+\(`romacs-checkpoint--at-handover')."
   ;; A restart, not a quit: what the keeper holds for this session stays
   ;; for the successor (romacs-keeper.el).
   (let ((romacs-keeper-restarting t) (inhibit-interaction t))
@@ -403,16 +437,25 @@ or that a C-g cuts short, is said, and the others run."
                         (condition-case err (let ((inhibit-quit nil)) (funcall function))
                           ((error quit) (message "Restart: %s failed: %s" function (error-message-string err))))
                         nil)))
-  ;; The new process locks these files again; this one's locks would
-  ;; name a pid that is about to end.
+  ;; `kill-emacs' auto-saves and unlocks past its hook.  Both are done
+  ;; here, before the last look, which leaves it neither.  And the new
+  ;; process locks these files again; this one's locks would name a pid
+  ;; that is about to end.
+  (with-demoted-errors "Restart: auto-save failed: %S" (do-auto-save t))
   (dolist (buffer (buffer-list))
-    (with-current-buffer buffer (when (and buffer-file-name (buffer-modified-p)) (ignore-errors (unlock-buffer)))))
+    (with-current-buffer buffer
+      (when (and buffer-file-name (buffer-modified-p)) (ignore-errors (unlock-buffer)))
+      (setq buffer-auto-save-file-name nil)))
   (dolist (process (process-list)) (set-process-query-on-exit-flag process nil))
-  (let ((kill-emacs-hook nil)) (kill-emacs 0)))
+  ;; A turn holding a window configuration waits in place
+  ;; (`Vm::turn_blocks_at'): from here to the end no other turn runs.
+  (save-window-excursion
+    (let ((inhibit-interaction t)) (romacs-checkpoint--at-handover held))
+    (let ((kill-emacs-hook nil) (auto-save-hook nil) (file-name-handler-alist nil)) (kill-emacs 0))))
 
 (defun warm-restart--handover (force)
   "Hand this session to the supervisor, skipping process questions if FORCE."
-  (let ((asked (warm-restart--confirm (warm-restart-plan) force (plist-get warm-restart--running :approved))) plan)
+  (let ((asked (warm-restart--confirm (warm-restart-plan) force (plist-get warm-restart--running :approved))))
     (warm-restart--check-first force asked)
     ;; What the successor reads is on disk before it starts, and before
     ;; its supervisor's deadline runs.
@@ -422,13 +465,13 @@ or that a C-g cuts short, is said, and the others run."
     ;; needs no question, so what they made is carried, refused or asked
     ;; about.
     (while (let ((before asked))
-             (setq plan (warm-restart-plan) asked (warm-restart--confirm plan force asked))
+             (setq asked (warm-restart--confirm (warm-restart-plan) force asked))
              (not (eq asked before))))
     ;; The successor's start first: from there nothing a hook does can hold
     ;; the restart.
-    (let ((written (warm-restart-write plan)) (inhibit-quit inhibit-quit))
-      (warm-restart--start-successor written (bound-and-true-p romacs-server-name))
-      (warm-restart--end-session))))
+    (let ((written (warm-restart--write)) (inhibit-quit inhibit-quit))
+      (warm-restart--start-successor (car written) (bound-and-true-p romacs-server-name))
+      (warm-restart--end-session (cdr written)))))
 
 ;;;; Requests
 

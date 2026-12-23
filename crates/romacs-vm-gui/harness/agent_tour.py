@@ -97,6 +97,7 @@ def tour(work, delegate_target):
         ('romacs_identity', {}, lambda t: '"instance"' in t),
         ('romacs_eval', {'code': '(+ 1 2)'}, lambda t: t.strip() == '3'),
         ('romacs_help', {}, lambda t: t.startswith('core:') and 'romacs_delegate_task' in t),
+        ('romacs_help', {'query': 'restart'}, lambda t: t.startswith('* Restarting') and 'romacs-restart' in t),
         ('romacs_buffer_list', {'offset': 0, 'limit': 32}, lambda t: '"notes"' in t),
         ('romacs_buffer_read', {'name': 'notes', 'start': 1, 'maxChars': 100}, lambda t: 'alpha beta' in t),
         ('romacs_buffer_edit', {'name': 'notes', 'edits': [{'start': 1, 'end': 6, 'text': 'ALPHA'}]}, lambda t: '"tick"' in t),

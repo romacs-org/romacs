@@ -27,8 +27,10 @@ pub(crate) use blocks::{blocks, Block, BlockKind};
 pub(crate) use runs::{runs_in, RunSet};
 #[cfg(test)]
 pub(crate) use runs::runs;
-pub(crate) use index::Index;
-pub(crate) use spans::{label_key, spans, spans_with, Code, Parsed, Span};
+pub(crate) use index::{char_starts, Index, Slice};
+pub(crate) use spans::{label_key, spans, spans_until, Code, Parsed, Span};
+#[cfg(test)]
+pub(crate) use spans::{spans_with, PARSES};
 pub(crate) use table::{align, grid};
 
 /// YAML front matter belongs to the start of a document. An unmatched

@@ -121,7 +121,7 @@ impl Leaf<'_> {
     }
 
     /// `DECODE_FILE` keeps ASCII unibyte and preserves invalid bytes as raw characters.
-    pub(in crate::prim) fn file_name_value<'a>(&mut self, bytes: impl Into<std::borrow::Cow<'a, [u8]>>) -> Value {
+    pub(crate) fn file_name_value<'a>(&mut self, bytes: impl Into<std::borrow::Cow<'a, [u8]>>) -> Value {
         let bytes = bytes.into();
         if bytes.is_ascii() {
             return self.make_string(bytes.into_owned(), false);
@@ -704,9 +704,9 @@ impl Leaf<'_> {
         self.file_job(POOL.get_or_init(|| Pool::new("agent-draft", 1)).as_ref(), work, Kept::failed, &[])
     }
 
-    fn file_job<T: super::job_wait::Parked>(&mut self, pool: Option<&Pool>,
-                                            work: impl FnOnce(Stop<'_>) -> T + Send + 'static,
-                                            failed: fn() -> T, args: &[Value]) -> crate::prim::Next {
+    pub(super) fn file_job<T: super::job_wait::Parked>(&mut self, pool: Option<&Pool>,
+                                                       work: impl FnOnce(Stop<'_>) -> T + Send + 'static,
+                                                       failed: fn() -> T, args: &[Value]) -> crate::prim::Next {
         let pool = pool.ok_or_else(|| Fault::Error(format!("{}: worker unavailable", T::WAITING)))?;
         let ticket = pool.start(work, failed).map_err(|error| Fault::Error(format!("{}: {error}", T::WAITING)))?;
         if T::HOLDS { self.job_hold(ticket.fd()); }

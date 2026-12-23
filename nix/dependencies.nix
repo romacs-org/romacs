@@ -65,5 +65,8 @@ in
   developmentBuildInputs =
     baseBuildInputs
     ++ [ pkgs.mpv-unwrapped ]
-    ++ lib.optionals pkgs.stdenv.hostPlatform.isLinux [ pkgs.weston pkgs.libva ];
+    ++ lib.optionals pkgs.stdenv.hostPlatform.isLinux [
+      pkgs.weston
+      pkgs.libva
+    ];
 }

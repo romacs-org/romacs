@@ -141,6 +141,38 @@ fn a_secondary_root_draws_and_frees_its_own_placements() {
     assert!(!app.renderer.as_ref().unwrap().has_shader_surfaces(), "running scene and its inputs freed");
 }
 
+/// Motion draws from the layout solved for the block; a block of another
+/// size, or a new start in it, is solved again.
+#[test]
+fn a_scene_is_laid_out_when_its_block_changes_not_as_it_moves() {
+    let mut gpu = romacs_renderer_wgpu::gpu_policy::test_gpu::renderer(1000, 832).unwrap();
+    let mut scene = PageScene::new();
+    let fresh = |scene: &PageScene| {
+        let size = scene.built.unwrap().geometry.placement.size();
+        layout::solve(&scene.scene, size, &BTreeMap::new(), &mut NoImages)
+    };
+    let mut at = |scene: &mut PageScene, (cols, rows), epoch, moved: f64| {
+        let kind = TextAnimationKind::Logo { cell_aspect: 0.4, epoch, colours: LogoColours::default() };
+        let animation = TextAnimation { cols, rows, kind, ..logo(7, 0) };
+        scene.prepare(&frame(7, 36, 110), &animation, moved, None, 1.0, &mut gpu);
+        assert!(!scene.failed && scene.shown.is_some());
+    };
+    at(&mut scene, (110, 36), 0, 0.1);
+    let first = scene.solved.clone();
+    assert_eq!(first, fresh(&scene));
+    // A layout no scene has stays: nothing was solved over it.
+    scene.solved.size = Size::new(1.0, 1.0);
+    for step in 2..6 {
+        at(&mut scene, (110, 36), 0, f64::from(step) / 10.0);
+    }
+    assert_eq!(scene.solved.size, Size::new(1.0, 1.0));
+    at(&mut scene, (80, 18), 0, 2.0);
+    assert_eq!(scene.solved, fresh(&scene), "refitted");
+    assert_ne!(scene.solved, first, "a smaller block");
+    at(&mut scene, (110, 36), 1, 2.1);
+    assert_eq!(scene.solved, first, "a new start");
+}
+
 #[test]
 fn scene_inputs_survive_peer_rescaling_and_rebuild_after_device_loss() {
     let renderer = || romacs_renderer_wgpu::gpu_policy::test_gpu::renderer(1000, 832).unwrap();

@@ -269,7 +269,7 @@ fn a_restart_s_screen_is_in_the_colours_it_was_given() {
     assert!(faces.iter().any(|face| face.foreground == mark), "the bar's and the still mark's");
     // The words, the bar's track, its fill and a failed step stand off a
     // light ground.
-    for face in &faces {
+    for face in faces.iter() {
         let far = face.foreground.iter().zip(ground).map(|(ink, ground)| u32::from(ground.abs_diff(*ink))).sum::<u32>();
         assert!(far > 200, "{:?} on {ground:?}", face.foreground);
     }

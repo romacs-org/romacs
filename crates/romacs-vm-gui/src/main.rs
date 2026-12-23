@@ -480,11 +480,12 @@ fn reply(value: &Json) -> Result<(), String> {
 fn queue(host: &std::cell::RefCell<prompt::Shared>) -> std::cell::RefMut<'_, std::collections::VecDeque<InputEvent>> {
     std::cell::RefMut::map(host.borrow_mut(), |shared| &mut shared.pending)
 }
-/// EVENT as the command loop's input: the event to queue for the Lisp
+/// EVENT, whose translation is KEY where the caller made it, as the command
+/// loop's input: the event to queue for the Lisp
 /// reader, if LIVE, and the key or pointer it stands for. A pointer's is
 /// nothing without a host keyboard, or outside the windows of PAINTED, where
 /// the loop's own clicks have run; but a release ends a PRESSED one anywhere.
-fn command_input(event: InputEvent, live: bool, painted: &romacs_layout_input::FrameSnapshot, pressed: bool) -> (Option<InputEvent>, Option<romacs_vm::CommandEvent>) {
+fn command_input(event: InputEvent, key: Option<romacs_vm::CommandEvent>, live: bool, painted: &romacs_layout_input::FrameSnapshot, pressed: bool) -> (Option<InputEvent>, Option<romacs_vm::CommandEvent>) {
     let read = native::reaches_reader(&event, Some(painted), pressed);
     if matches!(event, InputEvent::PositionedPointer(_)) && !(live && read) { return (None, None); }
     let raw = match &event {
@@ -493,7 +494,7 @@ fn command_input(event: InputEvent, live: bool, painted: &romacs_layout_input::F
         InputEvent::PositionedPointer(_) => Some(event.clone()),
         _ => None,
     };
-    (raw, native::translate(event))
+    (raw, key.or_else(|| native::translate(event)))
 }
 
 /// A mouse button event over the root frame's tab bar as the Lisp that
@@ -512,8 +513,9 @@ fn tab_bar_click(shown: &Shown, event: &InputEvent) -> Option<String> {
 
 /// Keep a native key's delivery until the command loop reads it, which
 /// takes its receipt, with the instant the platform delivered it.
+/// The key EVENT presses is translated here, once for the command loop.
 fn native_admission(event: InputEvent)
-    -> (InputEvent, Option<romacs_display_protocol::input_progress::InputDelivery>, Option<romacs_display_protocol::frame_time::EventTime>) {
+    -> (InputEvent, Option<romacs_vm::CommandEvent>, Option<romacs_display_protocol::input_progress::InputDelivery>, Option<romacs_display_protocol::frame_time::EventTime>) {
     let (event, delivery) = match event {
         InputEvent::Tracked { event, delivery } => (command::unwrap_event(*event), Some(delivery)),
         event => (event, None),
@@ -524,7 +526,8 @@ fn native_admission(event: InputEvent)
     if tracing() && matches!(event, InputEvent::Key { .. }) && let Some(at) = ingress {
         crate::diagnostic_line(&json!({"diagnostic":"key-ingress","monotonic_ns":latency::monotonic_ns(at.into_instant())}));
     }
-    (event, delivery, ingress)
+    let key = matches!(event, InputEvent::Key { pressed: true, .. }).then(|| native::translate(event.clone())).flatten();
+    (event, key, delivery, ingress)
 }
 
 /// EVENT as the command loop reads it: tracked by DELIVERY when it has one.
@@ -617,7 +620,7 @@ fn close_window(vm: &mut Vm, host: &std::rc::Rc<std::cell::RefCell<prompt::Share
     if host.borrow().server.is_some() {
         return lent.run(host, |live| {
             live.changed();
-            vm.eval_source("(romacs-server-window-closed)").map(|end| !end.is_nil())
+            presentation::close_answer(vm, "(romacs-server-window-closed)")
         }).0;
     }
     lent.run(host, |live| live.window_close(vm)).0

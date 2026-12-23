@@ -10,6 +10,7 @@
 ;;; Code:
 (require 'cl-lib)
 (require 'romacs-agent-ui-marks)
+(require 'romacs-animate)
 (require 'romacs-list)
 (require 'romacs-ui-motion)
 
@@ -49,7 +50,8 @@
       'romacs-agent-board-wash)))
 
 (defvar-local romacs-agent-board--washed nil
-  "The thread whose card is washed and the marker of its title, (ID . MARKER).")
+  "The wash under way, (ID MARKER ANIMATION): its thread, the marker of
+that card's title and its animation (`romacs-ui-flash').")
 
 (defun romacs-agent-board--title-of (id)
   "Where the title of the thread named ID starts, or nil."
@@ -61,17 +63,22 @@
   "Wash the card of the thread named ID, right of its rail, in KEY's colour."
   (when-let* ((title (romacs-agent-board--title-of id))
               (marker (copy-marker title)))
-    (setq romacs-agent-board--washed (cons id marker))
-    (romacs-ui-flash marker (save-excursion (goto-char title) (pos-eol 2)) :duration-ms 700
-                     :cols (- (1+ romacs-list-drawn-width)
-                              (string-width (buffer-substring (save-excursion (goto-char title) (pos-bol)) title)))
-                     :face (romacs-agent-board--wash-face key))))
+    (setq romacs-agent-board--washed
+          (list id marker
+                (romacs-ui-flash marker (save-excursion (goto-char title) (pos-eol 2)) :duration-ms 700
+                                 :cols (- (1+ romacs-list-drawn-width)
+                                          (string-width (buffer-substring (save-excursion (goto-char title) (pos-bol)) title)))
+                                 :face (romacs-agent-board--wash-face key))))))
 
 (defun romacs-agent-board--show-news (rows)
   "Wash the card of what is new in ROWS, drawn, since this board's last draw.
 A wash under way stays on its thread, wherever the draw put it."
-  (when-let* ((washed romacs-agent-board--washed))
-    (set-marker (cdr washed) (romacs-agent-board--title-of (car washed))))
+  (pcase romacs-agent-board--washed
+    (`(,id ,marker ,animation)
+     (if (romacs-animate-buffer animation)
+         (set-marker marker (romacs-agent-board--title-of id))
+       (set-marker marker nil)
+       (setq romacs-agent-board--washed nil))))
   (let ((news (and romacs-agent-board-flash romacs-agent-board--states
                    (romacs-list-windows (current-buffer))
                    (romacs-agent-board--news rows romacs-agent-board--states))))

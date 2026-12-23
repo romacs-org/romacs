@@ -253,6 +253,10 @@ pub(crate) enum SlotFault {
 #[snapshot(copied = Table::copied)]
 pub(crate) struct Table<T> {
     entries: Storage<T>,
+    /// A copy's entries until it has their colours (`color_copied`): no
+    /// index reaches them, as no entry is without its colour (`store_parts`).
+    #[snapshot(fresh)]
+    uncolored: Storage<T>,
     // A copy's are made anew (`copied`), as are its cards, open cards,
     // barrier and image.
     #[snapshot(fresh)]
@@ -311,9 +315,11 @@ impl<T> Table<T> {
     /// its tombstone, as the sweep left it, owns nothing, and a restore
     /// makes it permanent with the rest (`Table::make_permanent`). Its
     /// colours, cards, open cards, barrier and image are new
-    /// (`#[snapshot(fresh)]`); its writer colours it (`color_copied`).
+    /// (`#[snapshot(fresh)]`); it is empty until its writer colours it
+    /// (`color_copied`).
     fn copied(mut self) -> Self {
         let len = self.entries.len();
+        self.uncolored = std::mem::take(&mut self.entries);
         (self.cursor, self.free, self.quarantined, self.reserved, self.high) = (len, 0, 0, false, len);
         (self.marking, self.sticky, self.image_reached) = (false, 0, false);
         self
@@ -323,9 +329,10 @@ impl<T> Table<T> {
     /// base entries.  Rebuild allocation cards from the copied colours.
     #[cfg(all(feature = "test-hooks", target_os = "linux"))]
     pub(crate) fn resume_from(&mut self, source: &Self) {
+        self.cards = Storage::from(vec![0; self.uncolored.len().div_ceil(CARD)]);
         self.colors = source.colors.clone();
         self.image = source.image.clone();
-        self.cards = Storage::from(vec![0; self.entries.len().div_ceil(CARD)]);
+        self.entries = std::mem::take(&mut self.uncolored);
         self.clear_marks();
     }
 
@@ -333,16 +340,17 @@ impl<T> Table<T> {
     /// made by its writer (`Vm::rest_copy`), not in a step of the copy, as
     /// they take a byte an entry.
     pub(crate) fn color_copied(&mut self) {
-        let len = self.entries.len();
-        self.colors = Storage::from(vec![OLD | IN_USE; len]);
+        let len = self.uncolored.len();
         self.cards = Storage::from(vec![0; len.div_ceil(CARD)]);
+        self.colors = Storage::from(vec![OLD | IN_USE; len]);
+        self.entries = std::mem::take(&mut self.uncolored);
     }
 }
 
 impl<T> Default for Table<T> {
     fn default() -> Self {
         Self {
-            entries: Storage::default(), colors: Storage::default(), cursor: 0, free: 0, quarantined: 0, reserved: false, high: 0, marking: false, sticky: 0, generation: 0, barrier: Barrier::default(), image: ImageSet::default(), image_reached: false, cards: Storage::default(), open: Vec::new(), watch: watch::Watch::default(),
+            entries: Storage::default(), uncolored: Storage::default(), colors: Storage::default(), cursor: 0, free: 0, quarantined: 0, reserved: false, high: 0, marking: false, sticky: 0, generation: 0, barrier: Barrier::default(), image: ImageSet::default(), image_reached: false, cards: Storage::default(), open: Vec::new(), watch: watch::Watch::default(),
             #[cfg(test)]
             reused: 0,
         }

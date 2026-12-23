@@ -116,3 +116,94 @@ fn an_octal_escape_sees_the_digit_after_a_poll_boundary() {
                (equal (prin1-to-string text)
                       (concat "\"" prefix "\\0017\\18\\1\"")))"#, "t");
 }
+/// Text marked `romacs-secret` prints as `print-secrets` says, wherever in
+/// the value it is; what is not marked prints as ever.
+#[test]
+fn print_secrets_hides_marked_text_wherever_it_is() {
+ let bound = "(let* ((s (propertize \"λ\\\"x\" 'romacs-secret t)) (mixed (concat \"ab\" s \"c\")) (print-secrets 'star)) ";
+ check(&format!("{bound}(list (prin1-to-string s) (prin1-to-string s t) (prin1-to-string mixed) (format \"%S\" mixed)))"),
+       "(\"\\\"***\\\"\" \"***\" \"\\\"ab***c\\\"\" \"\\\"ab***c\\\"\")");
+ // No property of a string holding one is printed, of its other text neither:
+ // a checksum of the secret beside its stars tells of it.
+ check(&format!("{bound}(put-text-property 0 1 'sum \"c0ffee\" s) (list (prin1-to-string s) (prin1-to-string (concat (propertize \"a\" 'face 'bold) s)) \
+        (prin1-to-string (propertize \"a\" 'k s 'face 'bold))))"),
+       "(\"\\\"***\\\"\" \"\\\"a***\\\"\" \"#(\\\"a\\\" 0 1 (k \\\"***\\\" face bold))\")");
+ // Every container the printer enters, a char-table and shared structure too;
+ // a closure prints as `#<interpreted-function>`, without what it captured.
+ let held = "(let* ((s (propertize \"hunter2\" 'romacs-secret t)) (h (make-hash-table)) (c (make-char-table 'x)) (l (list s))) \
+             (puthash 1 s h) (aset c ?a s) (setcdr l l) ";
+ let each = "(let ((print-circle t) (seen nil) \
+                       (todo (list s (concat \"a\" s) (cons 1 s) (vector s) h c l (record 'r s) (propertize \"a\" 'k s) \
+                                   (make-interpreted-closure nil '(k) (list (cons 'k s))) '(1 \"a\")))) \
+                   (while todo \
+                     (setq seen (cons (condition-case e (string-search \"hunter2\" (prin1-to-string (car todo))) (print-secret (if (cdr e) e 'refused)) (error e)) seen) \
+                           todo (cdr todo))) \
+                   (nreverse seen)))";
+ check(&format!("{held}(let ((print-secrets nil)) {each})"), "(refused refused refused refused refused refused refused refused refused nil nil)");
+ check(&format!("{held}(let ((print-secrets 'star)) {each})"), "(nil nil nil nil nil nil nil nil nil nil nil)");
+ // `princ` to a buffer, whose plain strings are inserted as they are.
+ check(&format!("{held}(let ((print-secrets nil)) (with-temp-buffer (list (condition-case nil (princ s (current-buffer)) (print-secret 'refused)) (buffer-size)))))"),
+       "(refused 0)");
+ check(&format!("{held}(let ((print-secrets nil)) (list (condition-case e (format \"%S\" s) (print-secret e)) (condition-case e (format-message \"%S\" s) (print-secret e)))))"),
+       "((print-secret) (print-secret))");
+ // Unbound: printed with its mark, as any property.
+ check("(prin1-to-string (propertize \"a\" 'romacs-secret t))", "\"#(\\\"a\\\" 0 1 (romacs-secret t))\"");
+}
+/// A star next to characters that are printed escaped: read back, the text is
+/// as long as it was, and the rest of it the same.
+#[test]
+fn a_starred_text_reads_back_with_its_length() {
+ check("(let* ((secret (propertize \"\\\"\\\\\\n\\0é\" 'romacs-secret t)) (text (concat \"\\\"\\\\\" secret \"7\\\\\\\"\\n\" secret \"\\0\")) \
+        (print-escape-newlines t) (print-escape-control-characters t) (print-secrets 'star)) \
+        (equal (read (prin1-to-string text)) \"\\\"\\\\*****7\\\\\\\"\\n*****\\0\"))", "t");
+}
+/// The mark is the text's own `romacs-secret`, or its `category`'s. What an
+/// alias or a default of the current buffer says of it does not count.
+#[test]
+fn print_secrets_goes_by_the_text_not_by_the_buffer() {
+ let each = "(progn (put 'sealed 'romacs-secret t) (put 'open 'romacs-secret nil) \
+   (let ((seen nil) (loop (list 'a 1))) \
+     (setcdr (cdr loop) loop) (setplist 'looped loop) \
+     (dolist (s (list (propertize \"ab\" 'category 'sealed) (propertize \"ab\" 'hidden t) (concat \"a\" (propertize \"b\" 'category 'sealed)) \
+                      (propertize \"ab\" 'category 'sealed 'romacs-secret nil) (propertize \"ab\" 'category 'open) (propertize \"ab\" 'category 5) \
+                      (propertize \"ab\" 'category 'looped) (propertize \"ab\" 'face 'bold) (propertize \"ab\" 'romacs-secret nil) \"ab\") (nreverse seen)) \
+       (setq seen (cons (list (let ((print-secrets 'star)) (substring-no-properties (car (read-from-string (prin1-to-string s))))) \
+                              (let ((print-secrets nil)) (condition-case nil (progn (prin1-to-string s) 'printed) (print-secret 'refused)))) seen)))))";
+ let read = "((\"**\" refused) (\"ab\" printed) (\"a*\" refused) (\"ab\" printed) (\"ab\" printed) (\"ab\" printed) \
+   (\"ab\" printed) (\"ab\" printed) (\"ab\" printed) (\"ab\" printed))";
+ check(each, read);
+ for local in ["char-property-alias-alist '((romacs-secret hidden))", "default-text-properties '(romacs-secret t)", "default-text-properties '(romacs-secret nil)"] {
+  check(&format!("(with-temp-buffer (make-local-variable (car '({local}))) (setq {local}) {each})"), read);
+ }
+}
+/// What only the properties of a starred string share is no shared structure
+/// of the print: nothing prints it, and no label tells of it.
+#[test]
+fn a_starred_text_s_properties_take_no_label() {
+ check("(let* ((shared (list 1)) (s (propertize \"ab\" 'romacs-secret t 'k shared)) (print-circle t) (print-secrets 'star)) \
+         (prin1-to-string (list s shared (copy-sequence s))))", "\"(\\\"**\\\" (1) \\\"**\\\")\"");
+}
+/// `print-secrets` t is GNU's print, the mark a property as any: what the
+/// pinned GNU prints for each.
+#[test]
+fn print_secrets_t_prints_as_gnu() {
+ for bind in ["", "(print-secrets t)"] {
+  let marked = r#"#("a\"b" 0 3 (romacs-secret t))"#;
+  for (value, printed) in [
+   ("(list s)", format!("({marked})")),
+   ("(vector (concat \"x\" s))", r#"[#("xa\"b" 1 4 (romacs-secret t))]"#.into()),
+   ("(record 'r s)", format!("#s(r {marked})")),
+   ("(let ((h (make-hash-table))) (puthash 1 s h) h)", format!("#s(hash-table data (1 {marked}))")),
+   ("(propertize \"k\" 'p s)", format!("#(\"k\" 0 1 (p {marked}))")),
+   ("(propertize \"k\" 'category 'print-secrets-sealed)", r#"#("k" 0 1 (category print-secrets-sealed))"#.into()),
+  ] {
+   check(&format!("(let ((s (propertize \"a\\\"b\" 'romacs-secret t)) {bind}) (put 'print-secrets-sealed 'romacs-secret t) (string= (prin1-to-string {value}) {printed:?}))"), "t");
+  }
+ }
+}
+/// A print that failed gives its labels back.
+#[test]
+fn a_refused_print_leaves_no_labels() {
+ check("(let* ((s (propertize \"hunter2\" 'romacs-secret t)) (print-circle t) (print-continuous-numbering t) (print-number-table nil) (print-secrets nil) (shared (list 1))) \
+        (list (condition-case nil (prin1-to-string (list shared shared s)) (print-secret 'refused)) (prin1-to-string (list shared shared))))", "(refused \"(#1=(1) #1#)\")");
+}

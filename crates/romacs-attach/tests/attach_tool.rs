@@ -437,3 +437,16 @@ fn an_oversized_textual_image_is_refused() {
     let out = prepare(&src, &dir.path().join("store"), &Options::default()).unwrap();
     assert_eq!((out.mime, out.size), (Some("image/png"), Some((2, 1))));
 }
+
+#[test]
+fn sweep_of_a_cache_it_cannot_read_is_no_empty_cache() {
+    let dir = tempfile::tempdir().unwrap();
+    assert_eq!(sweep::sweep(dir.path(), 100, 1).unwrap(), sweep::Totals { bytes: 0, files: 0 });
+    for name in ["staging", "received"] {
+        // A file is no directory to read, whoever asks.
+        let path = dir.path().join(name);
+        std::fs::write(&path, b"").unwrap();
+        assert_eq!(sweep::sweep(dir.path(), 100, 1).unwrap_err().kind(), std::io::ErrorKind::NotADirectory);
+        std::fs::remove_file(&path).unwrap();
+    }
+}

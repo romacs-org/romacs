@@ -15,6 +15,7 @@ pub(crate) enum Wake {
     Connect,
     /// A non-blocking client's TLS handshake can go on.
     Handshake,
+    /// The process's local child has exited (`Table::children`).
     Child,
 }
 
@@ -45,10 +46,6 @@ pub(crate) struct Channel {
     pub child_stdin: Option<OwnedFd>,
     /// `open_fd[SUBPROCESS_STDOUT]`: write end lent to a child as stderr.
     pub child_stdout: Option<OwnedFd>,
-    /// A Linux pidfd: readable when the child exits (GNU's SIGCHLD wakeup).
-    pub pidfd: Option<OwnedFd>,
-    /// The local child's PID and process group, zero for bridges and other non-children.
-    pub pid: i32,
     /// GNU `decoding_buf`: undecoded bytes held over to the next read.
     pub carryover: Vec<u8>,
     /// Per-channel UTF-16 streaming decoder state across reads.
@@ -57,6 +54,9 @@ pub(crate) struct Channel {
     pub pending: std::collections::VecDeque<u8>,
     /// Who writes `pending` and the records behind it (`Channel::settle`).
     pub writer: Writer,
+    /// `process-send-eof` waits for `pending` to be written: what then
+    /// takes the output end's place, and whether a socket is shut down.
+    pub ending: Option<(OwnedFd, bool)>,
     /// `set-process-framing`: output split into frames before Lisp sees it.
     pub framer: Option<Framer>,
     /// `add_process_read_fd`: the wait polls `infd`.
@@ -69,7 +69,7 @@ pub(crate) struct Channel {
     pub tls: Option<Box<crate::tls::Session>>,
     /// `gnutls-deinit` stage while no session is attached.
     pub tls_stage: u8,
-    pub remote_proc: Option<(String, u64)>,
+    pub remote_proc: Option<romacs_remote::client::RemoteProcess>,
 }
 
 impl Channel {
@@ -107,8 +107,7 @@ impl Channel {
             let wake = if sending { Wake::Writable } else if self.writer == Writer::Waits { Wake::Write } else { return None };
             self.unwritten().then_some(((fd.as_raw_fd(), libc::POLLOUT), wake))
         });
-        let exit = self.pidfd.as_ref().map(|fd| ((fd.as_raw_fd(), libc::POLLIN), Wake::Child));
-        [self.input_interest(explicit), output, exit].into_iter().flatten()
+        [self.input_interest(explicit), output].into_iter().flatten()
     }
 
     pub(crate) fn plaintext_pending(&mut self) -> bool {
@@ -167,7 +166,9 @@ impl Channel {
     }
 
     /// Take a sender's bytes, reusing their allocation on an empty queue.
+    /// After the end of input they go nowhere.
     pub(crate) fn send(&mut self, bytes: Vec<u8>, writer: Writer) -> io::Result<bool> {
+        if self.ending.is_some() { return Ok(true); }
         if self.pending.is_empty() && !bytes.is_empty() {
             self.pending = bytes.into();
         } else {
@@ -177,9 +178,34 @@ impl Channel {
         Ok(self.settle(writer))
     }
 
+    /// The peer sees the end of input after what any wait still writes
+    /// (`Writer::Waits`); a send that quit loses its rest, as in GNU. NULL
+    /// takes later output; SHUTDOWN for a socket, whose input stays open.
+    pub(crate) fn end_input(&mut self, null: OwnedFd, shutdown: bool) {
+        if self.writer == Writer::Send { self.pending.clear(); }
+        self.writer = Writer::Waits;
+        self.ending = Some((null, shutdown));
+        // A failed write drops what is left, and the input ends there.
+        let _ = self.process_flush();
+    }
+
+    /// Write what the peer takes now, then end its input if that was all.
+    pub(crate) fn process_flush(&mut self) -> io::Result<()> {
+        let flushed = self.flush_pending();
+        if (self.outfd.is_none() || !self.unwritten()) && let Some((null, shutdown)) = self.ending.take() {
+            if shutdown && let Some(fd) = &self.outfd {
+                // HOST(escape): the peer sees the end of input (`process-send-eof`)
+                let _ = rustix::net::shutdown(fd, rustix::net::Shutdown::Write);
+            }
+            self.pending.clear();
+            self.outfd = Some(null);
+        }
+        flushed
+    }
+
     /// Stop at backpressure. A broken pipe closes the output immediately.
     /// A wait has no caller to signal, so it closes on any write error.
-    pub(crate) fn process_flush(&mut self) -> io::Result<()> {
+    fn flush_pending(&mut self) -> io::Result<()> {
         let Some(fd) = self.outfd.as_ref().map(AsFd::as_fd) else { return Ok(()) };
         let result = if let Some(session) = self.tls.as_deref_mut().filter(|s| s.active) {
             // The session keeps records the socket has yet to take. Before
@@ -267,6 +293,35 @@ mod tests {
         assert!(partial.is_err_and(|e| e.kind() == std::io::ErrorKind::WouldBlock));
         assert_eq!(sp::write(child.stdout.as_fd(), &[0xbb])?, 1);
         assert_eq!(channel.read_output(&mut buf, 1)?, "λ".as_bytes());
+        Ok(())
+    }
+
+    /// What the peer reads of 1 MB sent for the waits to write (or by a send
+    /// that quit), the end of input asked at once and a late send after it.
+    fn read_to_end(writer: Writer) -> std::io::Result<usize> {
+        let (mut channel, child) = Channel::child_pipes(None, None, None)?;
+        assert!(!channel.send(vec![b'x'; 1 << 20], writer)?, "a pipe holds less");
+        channel.end_input(std::fs::File::create("/dev/null")?.into(), false);
+        assert!(channel.send(b"late".to_vec(), Writer::Send)?);
+        sp::set_nonblocking(child.stdin.as_fd())?;
+        let (mut total, mut buf) = (0, vec![0; 1 << 16]);
+        loop {
+            match sp::read(child.stdin.as_fd(), &mut buf) {
+                Ok(0) => return Ok(total),
+                Ok(n) => total += n,
+                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                    assert!(channel.interests(false, false).any(|(_, wake)| matches!(wake, Wake::Write)), "no wait writes the rest");
+                    channel.process_flush()?;
+                }
+                Err(error) => return Err(error),
+            }
+        }
+    }
+
+    #[test]
+    fn the_end_of_input_comes_after_what_the_waits_still_write() -> std::io::Result<()> {
+        assert_eq!(read_to_end(Writer::Waits)?, 1 << 20);
+        assert!(read_to_end(Writer::Send)? < 1 << 20, "a send that quit keeps GNU's drop");
         Ok(())
     }
 

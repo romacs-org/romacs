@@ -1,0 +1,1 @@
+romacs--session-image-write returns a ticket at once, not the file's size; romacs--session-image-settle says what became of one and romacs--session-image-remove removes an image in the same order.

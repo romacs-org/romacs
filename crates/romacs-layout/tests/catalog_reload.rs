@@ -15,7 +15,7 @@ pub mod support;
 
 use romacs_display_protocol::FrameGlyphBuffer;
 use romacs_layout::LayoutEngine;
-use romacs_layout_input::WindowSnapshot;
+use romacs_layout_input::{ChildFrameSnapshot, FrameSnapshot, WindowSnapshot};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -26,6 +26,20 @@ fn bundled(style: &str) -> PathBuf {
 /// "M" in a regular Iosevka face.
 fn window() -> WindowSnapshot {
     support::window(200, 100, support::slice("M"), vec![support::face("Iosevka", 20.0)])
+}
+
+/// The window's frame with a child frame showing the same.
+fn layered() -> std::rc::Rc<FrameSnapshot> {
+    let windows = || vec![support::placed(0, 0, window())];
+    let child = ChildFrameSnapshot { id: 9, x: 0, y: 0, width: 200, height: 100, border: 0, border_color: [0; 3], background: [20; 3],
+        background_alpha: 1.0, windows: windows(), selection: None, radius: 0, glow: None, shadow: false, pointer_passthrough: false, outline: None, cursor_color: None };
+    std::rc::Rc::new(FrameSnapshot { children: vec![child], ..support::frame(200, 100, windows()) })
+}
+
+/// The layered frame's child, laid out after its root at PRESENTATION.
+fn layer(engine: &mut LayoutEngine, presentation: u64) -> FrameGlyphBuffer {
+    engine.layout_frame(&layered(), presentation, None).unwrap();
+    engine.layout_children(&layered(), presentation, None).unwrap().0.remove(0)
 }
 
 /// The weights of the fonts FRAME was drawn in.
@@ -63,9 +77,12 @@ fn a_font_replaced_in_place_is_read_again_under_a_new_catalog() {
     let before = engine.layout(&window(), 1).unwrap();
     assert_eq!(weights(&before), [400], "the regular face is drawn");
     assert_eq!(engine.layout(&window(), 2).unwrap().font_catalog_generation, before.font_catalog_generation, "no change, no new catalog");
+    assert_eq!(weights(&layer(&mut engine, 3)), [400]);
 
     replace_and_wait(&bundled("Bold"), &root.join("fonts/Iosevka.ttf"));
-    let after = engine.layout(&window(), 3).unwrap();
+    let after = engine.layout(&window(), 4).unwrap();
     assert_ne!(after.font_catalog_generation, before.font_catalog_generation, "the replaced file moves the catalog");
     assert_eq!(weights(&after), [700], "the font is read from the file's new bytes");
+    let child = layer(&mut engine, 5);
+    assert_eq!((weights(&child), child.font_catalog_generation), (vec![700], after.font_catalog_generation), "a kept child frame is laid out again");
 }

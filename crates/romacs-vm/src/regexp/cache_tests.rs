@@ -1,8 +1,7 @@
-//! The compiled-pattern cache across `modify-syntax-entry`: a pattern whose
-//! compilation read no table keeps its compilation; one whose compilation
-//! read a table's content, a syntax table's (`used_syntax`) or a case
-//! table's through a completion translation, is compiled again, against the
-//! tables as they are now.
+//! The compiled-pattern cache across `modify-syntax-entry`: a pattern reads
+//! a syntax table only while it matches, so it keeps its compilation; one
+//! with a completion translation, which reads a case table's content, is
+//! compiled again, against the tables as they are now.
 use super::{PatternId, Translation};
 use crate::Vm;
 
@@ -27,18 +26,18 @@ fn eval(vm: &mut Vm, source: &str) -> String {
 }
 
 #[test]
-fn an_unrelated_modify_syntax_entry_keeps_patterns_that_read_no_syntax_table() {
+fn an_unrelated_modify_syntax_entry_keeps_every_pattern() {
     let mut vm = Vm::new();
     eval(&mut vm, r#"(progn (string-match "foo[0-9]+" "x foo12") (string-match "\\sw+" "ab") (string-match "[[:word:]]+x" "abx"))"#);
     let plain = compiled(&vm, "foo[0-9]+").expect("compiled and cached");
     let syntax_at_match = compiled(&vm, "\\sw+").expect("compiled and cached");
-    assert!(compiled(&vm, "[[:word:]]+x").is_some(), "the word class is cached under its syntax table");
+    let word_class = compiled(&vm, "[[:word:]]+x").expect("compiled and cached");
 
     eval(&mut vm, &format!(r#"(modify-syntax-entry ?_ "w" {NEW_TABLE})"#));
 
     assert!(same(compiled(&vm, "foo[0-9]+").as_ref(), &plain), "a pattern that read no syntax table keeps its compilation");
     assert!(same(compiled(&vm, "\\sw+").as_ref(), &syntax_at_match), "`\\sw' reads the table only while it matches");
-    assert!(compiled(&vm, "[[:word:]]+x").is_none(), "a pattern whose fastmap read the table is dropped");
+    assert!(same(compiled(&vm, "[[:word:]]+x").as_ref(), &word_class), "and so does a word class");
     assert_eq!(eval(&mut vm, r#"(string-match "foo[0-9]+" "x foo12")"#), "2");
 }
 
@@ -54,6 +53,19 @@ fn kept_and_recompiled_patterns_match_by_the_table_as_modified() {
 
     assert_eq!(eval(&mut vm, ends), "(3 3)", "`_' is word syntax now, for both");
     assert!(same(compiled(&vm, "\\sw+").as_ref(), &kept), "the match-time pattern was not compiled again");
+}
+
+/// A kept pattern also answers by the table of the buffer it now searches.
+#[test]
+fn a_kept_pattern_matches_by_another_table() {
+    let mut vm = Vm::new();
+    let end = r#"(progn (string-match "\\sw+" "a_b") (match-end 0))"#;
+    eval(&mut vm, &format!("(setq probe-plain {NEW_TABLE} probe-word {NEW_TABLE})"));
+    eval(&mut vm, r#"(modify-syntax-entry ?_ "w" probe-word)"#);
+    for (table, expected) in [("probe-plain", "1"), ("probe-word", "3"), ("probe-plain", "1")] {
+        eval(&mut vm, &format!("(set-syntax-table {table})"));
+        assert_eq!(eval(&mut vm, end), expected, "{table}");
+    }
 }
 
 /// A completion translation folds by the canon table's effective ranges, its

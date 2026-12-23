@@ -5,7 +5,7 @@ use super::{HashMap, Known, Result, Value, Vm, char_table, coordinates, data, ha
 mod print_body;
 mod print_options;
 mod print_shorthand;
-use print_options::{PrintFlag, PrintOption};
+use print_options::{PrintFlag, PrintOption, Secrets};
 use std::fmt::Write as _;
 
 impl Vm {
@@ -145,7 +145,9 @@ impl Vm {
         for setting in settings {
             if setting == Value::TRUE {
                 let unreadable = std::mem::replace(&mut options.unreadable, Unreadable::Ignored);
-                (options, continuous, bound_table) = (PrintOptions { unreadable, ..PrintOptions::default() }, false, Some(Value::NIL));
+                // Not a secret's treatment, which whoever writes a file binds
+                // around prints that are not its own.
+                (options, continuous, bound_table) = (PrintOptions { unreadable, secrets: options.secrets, ..PrintOptions::default() }, false, Some(Value::NIL));
                 continue;
             }
             let (key, v) = self.cons_pair(setting)?;
@@ -173,21 +175,18 @@ impl Vm {
         }
         if !options.enabled(PrintFlag::Circle) { return Ok((self.print_object(value, quoted, &options, 0)?, options.unreadable)); }
         let index = self.print_number_index;
-        self.print_preprocess(value, quoted, &mut options, continuous, table)?;
-        let printed = self.print_object(value, quoted, &options, 0);
-        // A render stopped for a quit poll returned no text, so it publishes
-        // none of its labels: the numbering is as it was, for the render that
-        // follows or for none.
-        if printed.as_ref().is_err_and(|error| error == PRINT_STOPPED) {
-            self.print_number_index = index;
-            return Err(PRINT_STOPPED.into());
-        }
+        // A render that failed returned no text, so it publishes none of its
+        // labels: the numbering is as it was, for the render that follows or
+        // for none.
+        let printed = self.print_preprocess(value, quoted, &mut options, continuous, table)
+            .and_then(|()| self.print_object(value, quoted, &options, 0))
+            .inspect_err(|_| self.print_number_index = index)?;
         // Listing the unreadable objects is not the print itself.
         if !matches!(options.unreadable, Unreadable::Met(_)) {
             let slot = if bound_table.is_none() { Some(table_slot) } else { None };
             self.publish_print_number_table(slot, table, options.graph.get_mut(), false)?;
         }
-        Ok((printed?, options.unreadable))
+        Ok((printed, options.unreadable))
     }
 
     /// `Fprint_preprocess`: under print-circle, fill print-number-table with
@@ -284,14 +283,14 @@ impl Vm {
             }
             graph.marks.insert(key, CircleMark::Once);
             graph.inserted.push(v);
-            self.push_print_children(v, quoted, &mut pending)?;
+            self.push_print_children(v, quoted, options.secrets, &mut pending)?;
         }
         // Objects seen once never take a label.
         graph.marks.retain(|_, mark| *mark != CircleMark::Once);
         Ok(())
     }
 
-    fn push_print_children(&self, v: Value, quoted: bool, pending: &mut Vec<char_table::CharTableSlot>) -> Result<()> {
+    fn push_print_children(&self, v: Value, quoted: bool, secrets: Secrets, pending: &mut Vec<char_table::CharTableSlot>) -> Result<()> {
         use char_table::CharTableSlot;
         // The stack pops children left to right, as print.c's does.
         if v.tag() == 3 { let (a, d) = self.cons_pair(v)?; pending.extend([CharTableSlot::value(d), CharTableSlot::value(a)]); }
@@ -304,7 +303,9 @@ impl Vm {
             pending.extend(entries.into_iter().rev().map(CharTableSlot::value));
         }
         else if quoted {
-            for (_, _, properties) in self.print_string_properties(v).into_iter().rev() {
+            let mut properties = self.print_string_properties(v);
+            if secrets != Secrets::Shown && !properties.is_empty() { self.take_secrets(v, &mut properties)?; }
+            for (_, _, properties) in properties.into_iter().rev() {
                 pending.extend(properties.into_iter().rev().map(|(_, value)| CharTableSlot::value(value)));
             }
         }
@@ -456,9 +457,10 @@ impl Vm {
         if prefix.is_empty() { body } else { body.map(|body| prefix + &body) }
     }
 
-    fn print_string_text(&self, view: lstring::StrView<'_>, quoted: bool, options: &PrintOptions) -> Result<String> {
+    /// VIEW's text printed, its characters CODES.
+    fn print_string_text(&self, view: lstring::StrView<'_>, codes: impl Iterator<Item = u32>, quoted: bool, options: &PrintOptions) -> Result<String> {
         let mut out = if quoted { String::from("\"") } else { String::new() };
-        let mut codes = view.chars().peekable();
+        let mut codes = codes.peekable();
         let mut hex = false;
         // Only an octal escape needs the next code, even across a poll.
         for start in (0..view.len()).step_by(KERNEL_CHUNK) {
@@ -649,6 +651,7 @@ struct PrintOptions {
     unreadable: Unreadable,
     length: Option<usize>,
     level: Option<usize>,
+    secrets: Secrets,
     flags: u8,
     /// Where the output goes (`print_string_1`'s cases).
     target: PrintTarget,
@@ -661,6 +664,9 @@ use crate::quit::KERNEL_CHUNK;
 
 /// A print a quit probe stopped (`print_object`): its caller polls.
 pub(crate) const PRINT_STOPPED: &str = "print stopped for a quit poll";
+/// A print that met text marked `romacs-secret` while `print-secrets` is
+/// nil: its caller signals `print-secret`.
+pub(crate) const PRINT_SECRET: &str = "text marked secret";
 
 /// Objects printed between two looks at the quit probe; GNU's
 /// `print_object` looks at each (`maybe_quit` at `print_obj`).

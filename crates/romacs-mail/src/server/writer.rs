@@ -1,7 +1,6 @@
 //! The daemon's only writable connection, search slots and Maildir rescan schedule.
 
 use super::{Reply, SearchCmd, SharedState, TagCmd, WriteCmd, rescan};
-use crate::db::fast_index::FastIndex;
 use crate::db::index::index_sent_file;
 use crate::db::schema::save_config;
 use crate::db::search::{drop_search_result, execute_search};
@@ -137,7 +136,7 @@ impl Writer {
         );
         match result {
             Ok(tags) => {
-                self.refresh_threads(&tags.changed_threads);
+                self.shared.refresh_index(&self.conn, &tags.changed_threads);
                 let _ = cmd.reply.send(Ok(tags.messages_changed));
                 if !tags.changed_threads.is_empty() {
                     self.shared.emit_changed(&tags.changed_threads);
@@ -160,7 +159,7 @@ impl Writer {
             if !commit.new_files.is_empty() || !commit.staged_files.is_empty() {
                 self.shared.find.refresh_book(&self.shared.paths.index_path);
             }
-            self.refresh_threads(&out.changed_threads);
+            self.shared.refresh_index(&self.conn, &out.changed_threads);
             self.shared.refresh_counts(&self.conn);
             self.shared.emit_status(false);
             self.shared.emit_changed(&out.changed_threads);
@@ -173,7 +172,7 @@ impl Writer {
             Ok(threads) => {
                 self.shared.refresh_counts(&self.conn);
                 if !threads.is_empty() {
-                    self.refresh_threads(&threads);
+                    self.shared.refresh_index(&self.conn, &threads);
                     self.shared.find.refresh_book(&self.shared.paths.index_path);
                 }
                 let _ = reply.send(Ok(()));
@@ -185,18 +184,6 @@ impl Writer {
             Err(err) => {
                 let _ = reply.send(Err(err));
             }
-        }
-    }
-
-    /// What is committed is so whatever goes wrong here: an index half
-    /// refreshed is read anew.
-    fn refresh_threads(&self, threads: &[i64]) {
-        if !threads.is_empty()
-            && let Ok(mut index) = self.shared.fast_index.write()
-            && index.refresh_threads(&self.conn, threads).is_err()
-            && let Ok(read) = FastIndex::load(&self.conn)
-        {
-            *index = read;
         }
     }
 }

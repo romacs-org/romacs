@@ -1,6 +1,6 @@
 //! Request code whose lifetime overlaps another turn.
 use super::*;
-use romacs_core::{Step, TurnId, Woke};
+use romacs_core::{Step, TurnId, Wait, Woke};
 
 /// A wait that parks its turn until the test quits it. A short sleep can be
 /// over before it parks.
@@ -85,6 +85,30 @@ fn two_waiters_keep_their_own_code_and_see_new_callees() {
     }
     assert_eq!(vm.eval_source_raw("a").unwrap().as_integer().unwrap(), 501);
     assert_eq!(vm.eval_source_raw("b").unwrap().as_integer().unwrap(), 113);
+}
+
+/// The ordinary end of a wait is its deadline: the turn goes on in its own
+/// code and calls what its callee has become.
+#[test]
+fn a_wait_that_ran_out_keeps_its_own_code_and_sees_a_new_callee() {
+    let mut vm = collected_vm();
+    vm.eval_source_raw("(defun inner () 0) (defun outer () (inner))").unwrap();
+    // A loaded host can let a wait run out before it parks: then a longer one.
+    let (id, mut step) = (0_u32..).find_map(|n| {
+        let wait = format!("(setq a (+ (outer) (progn (accept-process-output nil {}) (outer)) 1))", 0.05 * f64::from(1_u32 << n));
+        let id = TurnId(u64::from(n) + 1);
+        Some((id, vm.run_turn(id, &wait).unwrap())).filter(|(_, step)| *step != Step::Done)
+    }).unwrap();
+    vm.eval_source_raw("(defun inner () 500) (outer)").unwrap();
+    vm.clear_source_cache();
+    vm.collect(&mut []);
+    while let Step::Waiting(Wait::Poll { fds, deadline }) = &step {
+        let left = deadline.expect("the wait's end").saturating_duration_since(std::time::Instant::now());
+        let events = crate::subprocess::poll(fds, Some(left)).unwrap();
+        step = vm.resume_turn(id, Woke::Polled(events)).unwrap();
+    }
+    assert_eq!(step, Step::Done);
+    assert_eq!(vm.eval_source_raw("a").unwrap().as_integer().unwrap(), 501);
 }
 
 /// Peers' definitions in the program they share.

@@ -212,18 +212,18 @@ impl Leaf<'_> {
                 continue;
             }
             let complete = match category {
-                CATEGORY_ISO_7..=CATEGORY_ISO_8_ELSE => detect_iso_2022(bytes, head_ascii, iso, info),
+                CATEGORY_ISO_7..=CATEGORY_ISO_8_ELSE => detect_iso_2022(bytes, head_ascii, iso, info, pass),
                 CATEGORY_UTF_8_AUTO..=CATEGORY_UTF_8_SIG => detect_utf_8(bytes, head_ascii, info, pass),
                 CATEGORY_UTF_16_AUTO..=CATEGORY_UTF_16_LE_NOSIG => detect_utf_16(bytes, info, pass),
-                CATEGORY_CHARSET => self.detect_charset(system, bytes, head_ascii, info)?,
+                CATEGORY_CHARSET => self.detect_charset(system, bytes, head_ascii, info, pass)?,
                 CATEGORY_SJIS => {
                     let spec = self.coding_required(system)?;
                     let attrs = self.vector_get(spec, Value::expect_fixnum(0))?;
                     let charsets = self.coding_items(self.vector_get(attrs, Value::expect_fixnum(4))?)?.len();
-                    detect_sjis(bytes, head_ascii, if charsets <= 3 { 0xEF } else { 0xFC }, info)
+                    detect_sjis(bytes, head_ascii, if charsets <= 3 { 0xEF } else { 0xFC }, info, pass)
                 }
-                CATEGORY_BIG5 => detect_big5(bytes, head_ascii, info),
-                CATEGORY_EMACS_MULE => detect_emacs_mule(bytes, head_ascii, &self.emacs_mule_bytes(), info),
+                CATEGORY_BIG5 => detect_big5(bytes, head_ascii, info, pass),
+                CATEGORY_EMACS_MULE => detect_emacs_mule(bytes, head_ascii, &self.emacs_mule_bytes(), info, pass),
                 _ => return Err(Fault::Error(format!("Romacs VM coding detection of the {} category is unsupported", CATEGORIES[category]))),
             };
             if highest && complete && info.found & bit != 0 { return Ok(Some((category, system))) }
@@ -378,7 +378,7 @@ impl Leaf<'_> {
     /// charset-valids entry accepts and fit the code space of one of the
     /// entry's charsets; an 8-bit byte makes it found. For an `iso-8859-` or
     /// `iso-latin-` system a C1 byte also needs `latin-extra-code-table`.
-    fn detect_charset(&mut self, system: Value, bytes: &[u8], head_ascii: usize, info: &mut DetectInfo) -> R<bool> {
+    fn detect_charset(&mut self, system: Value, bytes: &[u8], head_ascii: usize, info: &mut DetectInfo, pass: &mut Pass) -> R<bool> {
         info.checked |= 1 << CATEGORY_CHARSET;
         let spec = self.coding_required(system)?;
         let attrs = self.vector_get(spec, Value::expect_fixnum(0))?;
@@ -389,7 +389,9 @@ impl Leaf<'_> {
         let table = self.variable_value(symbol)?.filter(|&table| self.kind(table) == Kind::Vector);
         let mut at = if self.vector_get(attrs, Value::expect_fixnum(5))? == Value::NIL { 0 } else { head_ascii };
         let mut found = false;
+        let mut next = at + CHUNK;
         let accepted = 'codes: loop {
+            if !pass.goes_on(at, &mut next) { return Ok(false) }
             let Some(&c) = bytes.get(at) else { break true };
             at += 1;
             let entry = self.vector_get(valids, Value::expect_fixnum(c))?;
@@ -423,5 +425,46 @@ impl Leaf<'_> {
         let bit = 1 << CATEGORY_CHARSET;
         if accepted { info.found |= if found { bit } else { 0 }; } else { info.rejected |= bit; }
         Ok(accepted)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::quit::{NativeStop, query_polls};
+
+    type Detect<'a> = &'a mut dyn FnMut(&mut DetectInfo, &mut Pass) -> bool;
+
+    #[test]
+    fn a_stopped_detector_decides_nothing() {
+        let mut vm = crate::Vm::new();
+        vm.eval_source("(progn
+            (define-charset-internal 'probe-high 1 [128 255 0 0 0 0 0 0] 128 255 nil nil nil nil nil nil 256 nil nil nil nil nil)
+            (define-coding-system-internal 'probe-charset ?C 'charset '(ascii probe-high) t nil nil nil nil ?? nil nil 'unix))").unwrap();
+        let mut leaf = Leaf::new(&mut vm);
+        let system = leaf.intern("probe-charset");
+        let iso = IsoContext { systems: Default::default(), iso: Vec::new(), latin_extra: None, inhibit_ied: false };
+        // Big5 and Shift-JIS characters, and one run of ISO-8 codes.
+        let bytes = vec![0xE1; 4 * CHUNK];
+        // One composite character, which ends before a lead of two bytes.
+        let mut composite = vec![0xE1; 4 * CHUNK];
+        composite[0] = 0x80;
+        let mut mule_bytes = [1; 256];
+        mule_bytes[0xE1] = 2;
+        let check = |name: &str, detect: Detect<'_>| {
+            for stop in [Some(1), None] {
+                let (mut info, pass) = (DetectInfo::default(), &mut Pass::new(NativeStop::never()));
+                let (complete, asked) = query_polls::count(stop, || detect(&mut info, pass));
+                assert_eq!((complete, pass.stopped), (stop.is_none(), stop.is_some()), "{name}");
+                assert!(if stop.is_some() { asked == 1 } else { asked >= 3 }, "{name} asked {asked} times");
+                if stop.is_some() { assert_eq!((info.found, info.rejected), (0, 0), "{name}"); }
+            }
+        };
+        check("iso-2022", &mut |info, pass| detect_iso_2022(&bytes, 0, &iso, info, pass));
+        check("shift-jis", &mut |info, pass| detect_sjis(&bytes, 0, 0xEF, info, pass));
+        check("big5", &mut |info, pass| detect_big5(&bytes, 0, info, pass));
+        check("emacs-mule", &mut |info, pass| detect_emacs_mule(&bytes, 0, &mule_bytes, info, pass));
+        check("emacs-mule composite", &mut |info, pass| detect_emacs_mule(&composite, 0, &mule_bytes, info, pass));
+        check("charset", &mut |info, pass| matches!(leaf.detect_charset(system, &bytes, 0, info, pass), Ok(true)));
     }
 }

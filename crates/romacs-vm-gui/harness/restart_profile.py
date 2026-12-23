@@ -90,7 +90,7 @@ POSTLUDE = '''
 '''
 
 SAMPLES = [  # (a library for kind el, else a source relative to the repository; kind)
-    ('doc/agent-protocol.org', 'org'), ('doc/gnosis.org', 'org'),
+    ('doc/agent-protocol.org', 'org'), ('doc/ui.org', 'org'),
     ('warm-restart', 'el'), ('simple', 'el'), ('window', 'el'),
     ('romacs-gui-loadup', 'el'), ('files', 'el'),
     ('crates/vendor/tree-sitter/src/parser.c', 'c'), ('crates/vendor/tree-sitter/src/subtree.c', 'c'),

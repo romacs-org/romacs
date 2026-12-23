@@ -156,7 +156,8 @@ impl Leaf<'_> {
         let milliseconds = milliseconds.integer_value().filter(|&m| m >= 0)
             .ok_or_else(|| crate::prim::Fault::Wrong("natnump", milliseconds))?;
         crate::host::call_deadline::arm(self.vm.mutator.quit.clone(), generation.cast_unsigned(),
-                                   std::time::Duration::from_millis(milliseconds.cast_unsigned()));
+                                   std::time::Duration::from_millis(milliseconds.cast_unsigned()))
+            .map_err(|e| self.file_errno("Starting the deadline's thread", &e))?;
         Ok(Value::TRUE)
     }
 }

@@ -36,7 +36,7 @@ fn loadup_file_arguments_visit_through_gnus_find_file() {
         let mut vm = Vm::new();
         vm.set_frame_geometry(1200, 800, 20, 10).unwrap();
         home::private_home(&mut vm, "file-args");
-        let mut started = startup::initialize_loadup(&mut vm, startup::Launch::Loadup, None).unwrap();
+        let mut started = startup::initialize_loadup(&mut vm, None).unwrap();
         started.files = files;
         startup::finish_loadup(&mut vm, &started).unwrap();
         vm.eval_source(&report).unwrap().display().unwrap()

@@ -9,21 +9,134 @@
 (require 'emacsbug)
 (require 'cl-lib)
 
-(ert-deftest no-gnu-affiliation-bug-report-says-where ()
-  "With no bug address, the bug commands name the Romacs home and mail nothing."
-  (let ((report-emacs-bug-address ""))
-    (dolist (call (list (lambda () (report-emacs-bug "topic"))
-                        (lambda () (submit-emacs-patch "subject" "file"))))
-      (let ((err (should-error (funcall call) :type 'user-error)))
-        (should (string-search romacs-project-url (cadr err)))))))
+(defmacro no-gnu-affiliation-tests--opens-tracker (&rest body)
+  "Check that BODY opens the Romacs issue tracker, asks nothing, mails nothing."
+  `(let ((report-emacs-bug-address "") opened)
+     (cl-letf (((symbol-function 'compose-mail)
+                (lambda (&rest _) (ert-fail "composed mail")))
+               ((symbol-function 'read-string)
+                (lambda (&rest _) (ert-fail "asked for a subject")))
+               ((symbol-function 'browse-url)
+                (lambda (url &rest _) (push url opened))))
+       ,@body
+       (should (equal opened (list romacs-bug-url))))))
+
+(ert-deftest no-gnu-affiliation-bug-report-opens-tracker ()
+  "With no bug address, the bug commands open the issue tracker, asking nothing."
+  (dolist (command '(report-emacs-bug submit-emacs-patch))
+    (no-gnu-affiliation-tests--opens-tracker (call-interactively command))))
+
+;; The libraries that keep a bug command of their own, and that command.
+(defconst no-gnu-affiliation-tests--mode-commands
+  '((cc-mode . c-submit-bug-report) (ps-mode . ps-mode-submit-bug-report)
+    (vera-mode . vera-submit-bug-report) (reftex . reftex-report-bug)
+    (ediff-util . ediff-submit-report) (org . org-submit-bug-report)
+    (simula . simula-submit-bug-report) (octave . octave-submit-bug-report)))
+
+(ert-deftest no-gnu-affiliation-mode-bug-commands ()
+  "A bundled mode's bug command is Romacs's, not mail to a GNU list."
+  (pcase-dolist (`(,library . ,command) no-gnu-affiliation-tests--mode-commands)
+    (ert-info ((symbol-name command))
+      (require library)
+      (should (commandp command))
+      (no-gnu-affiliation-tests--opens-tracker (call-interactively command)))))
+
+(ert-deftest no-gnu-affiliation-bug-mail-to-own-address ()
+  "With an address set, the bug commands compose mail to it, and only it."
+  (let ((report-emacs-bug-address "bugs@example.org")
+        (mail-user-agent 'message-user-agent)
+        (patch (make-temp-file "patch" nil ".diff" "+++ b/lisp/help/help.el\n")))
+    (unwind-protect
+        (dolist (compose (list (lambda () (report-emacs-bug "topic"))
+                               (lambda () (submit-emacs-patch "topic" patch))))
+          (save-window-excursion
+            (funcall compose)
+            (should (derived-mode-p 'message-mode))
+            (should (equal (message-fetch-field "To") "bugs@example.org"))
+            (should (string-search "topic" (message-fetch-field "Subject")))
+            (should-not (string-search "gnu.org" (buffer-string)))
+            (set-buffer-modified-p nil)
+            (kill-buffer)))
+      (delete-file patch))))
+
+(ert-deftest no-gnu-affiliation-built-in-package-bug ()
+  "A built-in package is Romacs's own; an installed one has its maintainer."
+  (require 'package)
+  (no-gnu-affiliation-tests--opens-tracker
+   (package-report-bug (package-desc-create :name 'org :dir 'builtin)))
+  (let (to cc)
+    (cl-letf (((symbol-function 'mail-position-on-field)
+               (lambda (field &rest _) (should (equal field "CC"))))
+              ((symbol-function 'reporter-submit-bug-report)
+               (lambda (address _name _vars hook)
+                 (setq to address)
+                 (with-temp-buffer
+                   (funcall hook)
+                   (setq cc (buffer-string))))))
+      (package-report-bug
+       (package-desc-create
+        :name 'other :dir nil
+        :extras '((:maintainers ("A" . "a@example.org") ("B" . "b@example.org")))))
+      (should (equal to "a@example.org"))
+      (should (string-search "b@example.org" cc))
+      (package-report-bug
+       (package-desc-create
+        :name 'one :dir nil :extras '((:maintainer "A" . "a@example.org"))))
+      (should (equal to "a@example.org"))
+      (should (equal cc "")))))
+
+(ert-deftest no-gnu-affiliation-org-autoload ()
+  "Romacs's Org bug command is an autoload, which an installed Org's replaces."
+  (with-temp-buffer
+    (insert-file-contents (locate-library "loaddefs.el" t))
+    (should (search-forward "(autoload 'org-submit-bug-report \"org\"" nil t))
+    (should-not (search-forward "(defalias 'org-submit-bug-report" nil t))))
+
+(ert-deftest no-gnu-affiliation-library-bug ()
+  "`lm-report-bug' mails a package's maintainer, never a Romacs file's upstream."
+  (with-temp-buffer
+    (insert ";;; a.el --- a\n;; Maintainer: emacs-devel@gnu.org\n"
+            ";; This file is part of Romacs.\n;;; Code:\n")
+    (no-gnu-affiliation-tests--opens-tracker (call-interactively #'lm-report-bug)))
+  (with-temp-buffer
+    (insert ";;; c.el --- c\n;; Maintainer: C <c@example.org>\n;;; Code:\n")
+    (setq buffer-file-name (expand-file-name "c.el" lisp-directory))
+    (unwind-protect
+        (no-gnu-affiliation-tests--opens-tracker
+         (call-interactively #'lm-report-bug))
+      (setq buffer-file-name nil)
+      (set-buffer-modified-p nil)))
+  (with-temp-buffer
+    (insert ";;; b.el --- b\n;; Maintainer: B <b@example.org>\n;;; Code:\n")
+    (let (to)
+      (cl-letf (((symbol-function 'compose-mail)
+                 (lambda (address &rest _) (setq to address))))
+        (lm-report-bug "topic"))
+      (should (equal to "B <b@example.org>")))))
 
 (ert-deftest no-gnu-affiliation-help-keys ()
   "Help keys for GNU's pages and documents are unbound; the help commands
 that say where Romacs lives name its home."
-  (dolist (key '("g" "RET" "C-t" "C-p" "C-d"))
+  (dolist (key '("g" "RET" "C-t" "C-p" "C-d" "n" "C-n" "C-f" "C-e"))
     (should-not (keymap-lookup help-map key)))
-  (should (string-search romacs-project-url (describe-gnu-project)))
-  (should (string-search romacs-project-url (report-emacs-bug-where))))
+  (dolist (command '(view-emacs-news view-emacs-todo view-emacs-problems
+                     view-emacs-debugging view-emacs-FAQ view-order-manuals
+                     view-external-packages doc-file-to-man doc-file-to-info))
+    (should-not (fboundp command)))
+  (should (string-search romacs-project-url (describe-gnu-project))))
+
+(ert-deftest no-gnu-affiliation-help-screen ()
+  "The help screen names only commands that exist, and no GNU FAQ or news."
+  (let (text (start 0))
+    (cl-letf (((symbol-function 'help--help-screen)
+               (lambda (_line help-text &rest _) (setq text help-text))))
+      (help-for-help))
+    (should (string-search "Where to get Romacs" text))
+    (should-not (string-match-p "FAQ\\|News" text))
+    (while (string-match "\\\\\\[\\([^]]+\\)\\]" text start)
+      (setq start (match-end 0))
+      (should (commandp (intern (match-string 1 text)))))
+    (should (> start 0))))
 
 (ert-deftest no-gnu-affiliation-org-html-creator ()
   "Org's HTML creator credit names Romacs and keeps Org mode's."
@@ -67,6 +180,6 @@ selected window when CONCISE."
 (ert-deftest no-gnu-affiliation-landing-tutorial ()
   "`t' on the landing opens the tutorial."
   (require 'romacs-landing)
-  (should (eq (keymap-lookup romacs-landing-map "t") #'help-with-tutorial)))
+  (should (eq (keymap-lookup romacs-landing-map "t") #'romacs-tutorial)))
 
 ;;; no-gnu-affiliation-tests.el ends here

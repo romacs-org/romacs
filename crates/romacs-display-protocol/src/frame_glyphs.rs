@@ -124,10 +124,10 @@ impl FrameGlyphBuffer {
     /// font tables and their cursors is equal. The fields are destructured
     /// whole, so one added to the frame is placed here on purpose: compared
     /// (lengths bit for bit), or named with why a pass's pixels do not
-    /// depend on it. A field
-    /// compared here is one [`Self::glyph_pass_copy`] keeps.
+    /// depend on it. The renderer keeps the compared fields of the frame it
+    /// last drew (`setting_of` in its row cache).
     // SMELL(long-function): the exhaustive field list forces each new field
-    // to declare whether it affects the glyph pass and its retained copy.
+    // to declare whether it affects the glyph pass.
     #[must_use]
     pub fn sets_glyphs_like(&self, other: &Self) -> bool {
         let Self {
@@ -179,39 +179,6 @@ impl FrameGlyphBuffer {
             && *rounded_fills == other.rounded_fills
             && *fringe_bitmaps == other.fringe_bitmaps
             && *font_catalog_generation == other.font_catalog_generation
-    }
-
-    /// What a pass over this frame's glyphs reads of it: the fields
-    /// [`Self::sets_glyphs_like`] compares, the glyphs, their tables, the
-    /// cursors and the presentation they show; the rest (hit testing,
-    /// scrolling, input, child-frame placement) empty. A copy kept to
-    /// compare with the next frame and to draw from need not carry those.
-    #[must_use]
-    pub fn glyph_pass_copy(&self) -> Self {
-        Self {
-            width: self.width,
-            height: self.height,
-            char_width: self.char_width,
-            char_height: self.char_height,
-            font_pixel_size: self.font_pixel_size,
-            background: self.background,
-            background_alpha: self.background_alpha,
-            panes: self.panes.clone(),
-            rounded_fills: self.rounded_fills.clone(),
-            fringe_bitmaps: self.fringe_bitmaps.clone(),
-            font_catalog_generation: self.font_catalog_generation,
-            rows: self.rows.clone(),
-            faces: self.faces.clone(),
-            fonts: self.fonts.clone(),
-            char_fonts: self.char_fonts.clone(),
-            shaped_clusters: self.shaped_clusters.clone(),
-            window_cursors: self.window_cursors.clone(),
-            cursor_blinked_off: self.cursor_blinked_off,
-            presentation_id: self.presentation_id,
-            frame_placement: self.frame_placement,
-            layout_identity: self.layout_identity,
-            ..Self::default()
-        }
     }
 
     /// Borrow every font binding for this exact frame as one coherent value.
