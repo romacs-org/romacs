@@ -261,6 +261,28 @@ fn an_ancestry_that_is_no_list_is_the_error() {
     }
 }
 
+/// An internal window is valid but not live, a deleted one neither, and a
+/// setter blames the window before the argument after it.
+#[test]
+fn a_window_setter_blames_the_internal_or_deleted_window() {
+    let mut vm = Vm::new();
+    vm.install_lisp_prelude().unwrap();
+    vm.set_frame_geometry(80, 25, 1, 1).unwrap();
+    vm.eval_source("(let ((h (window-pixel-height (setq a (selected-window)))))
+        (set-window-new-pixel a (- h (/ h 2))) (setq other (split-window-internal a (/ h 2) nil 0.5) w (window-parent other)))").unwrap();
+    let live = ["set-window-start w X", "set-window-point w X", "set-window-margins w X"].map(|call| (call, "window-live-p"));
+    let blames = |vm: &mut Vm, calls: &[(&str, &str)]| for (call, predicate) in calls {
+        for value in ["1", "'bad"] {
+            let form = format!("(condition-case e ({}) (error (list (car e) (nth 1 e) (eq (nth 2 e) w))))", call.replace('X', value));
+            assert_eq!(vm.eval_source(&form).and_then(romacs_vm::Local::display), Ok(format!("(wrong-type-argument {predicate} t)")), "{form}");
+        }
+    };
+    blames(&mut vm, &live);
+    vm.eval_source("(let ((h (window-pixel-height w))) (set-window-new-pixel a h) (set-window-new-pixel w h) (delete-window-internal other) (setq w other))").unwrap();
+    blames(&mut vm, &live);
+    blames(&mut vm, &["set-window-new-pixel w X", "split-window-internal w X nil nil"].map(|call| (call, "window-valid-p")));
+}
+
 /// `aref` and `aset` check the index's type, the array's, then the range.
 #[test]
 fn array_access_blames_the_index_then_the_array_then_the_range() {
@@ -304,7 +326,7 @@ fn a_wrong_type_names_the_predicate_and_argument_gnu_does() {
         ("integer-or-marker-p", &["position-bytes X", "buffer-substring X 1", "buffer-substring 1 X", "buffer-substring-no-properties X X",
             "get-text-property X 'p", "text-properties-at X", "get-char-property X 'p", "get-char-property X 'p 5", "set-marker (make-marker) X",
             "make-overlay X 1", "make-overlay 1 X", "move-overlay (make-overlay 1 1) X 1", "move-overlay (make-overlay 1 1) 1 X",
-            "set-window-start nil X"]),
+            "set-window-start nil X", "set-window-point nil X"]),
         ("buffer-or-string-p", &["get-text-property 1 'p X", "get-text-property 'a 'p X", "text-properties-at 1 X", "get-char-property 1 'p X"]),
         ("bufferp", &["set-marker (make-marker) 1 X", "set-marker 5 1 X", "make-overlay 1 1 X", "make-overlay 'a 1 X", "move-overlay (make-overlay 1 1) 'a 1 X"]),
         ("windowp", &["window-buffer X", "window-parameter X 'p", "set-window-parameter X 'p 1", "delete-window-internal X"]),
