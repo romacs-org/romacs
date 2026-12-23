@@ -708,6 +708,7 @@ done from it."
 full (`romacs-agent-renew--full'), once a conversation; else nil."
   (or (gethash session romacs-agent-renew--wanted)
       (when-let* (((romacs-agent--work-turn-p (romacs-agent-own-turn session)))
+                  ((not (romacs-agent-limited session)))
                   ((romacs-agent-renew-threshold session))
                   (full (romacs-agent-renew--full session))
                   ((romacs-agent--harness-quiet-p session)))

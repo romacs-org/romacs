@@ -149,7 +149,7 @@ Both encodings use the same request id and turn uuid."
          (id (romacs-agent-request-id session))
          (record (funcall encode session text id))
          (prompt (romacs-agent--prepare-prompt text messages (float-time) session))
-         (brief (and (or (not own) (equal own romacs-agent--renew-continuation))
+         (brief (and (romacs-agent--work-turn-p own)
                      (romacs-agent-brief session)))
          (request (list :id id :own own :queued queued :joined joined :images images :messages (cdr prompt) :brief brief))
          ;; Resolve the parent before handing the request to the transport.
