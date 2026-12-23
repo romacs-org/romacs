@@ -638,9 +638,12 @@ command after them sets out from there."
         (should (romacs-search-tests--quits-p (romacs-search-abort)))
         (should (= 1 (point)))))))
 
-(ert-deftest romacs-search-a-regexp-that-overflows-retires-the-set ()
-  (romacs-search-tests--live (concat "xac\nx" (make-string 400000 ?a) "\n")
-    (let ((regexp "x\\(?:a\\|b\\)*c"))
+(ert-deftest romacs-search-a-regexp-that-gives-up-retires-the-set ()
+  "Its first match is found; at the next `x' its back reference takes too
+many tries, which the matcher answers with an error."
+  (romacs-search-tests--live (concat "xac\nx" (make-string 60 ?a) "\n")
+    (let ((regexp "x\\(?:ac\\|\\(a*\\)*\\1b\\)"))
+      (should-error (string-match-p regexp (concat "x" (make-string 60 ?a))))
       (call-interactively #'isearch-forward-regexp)
       (romacs-search-tests--busy (isearch-process-search-string regexp regexp))
       (romacs-search-tests--slice)
