@@ -471,8 +471,8 @@ keep counting down TRIES even if the attachment disappears."
 (defvar romacs-agent--settle-function nil
   "Function called with (SESSION) at points where a waiting selection may apply.")
 
-(defvar romacs-agent--stop-error-function nil
-  "Report a supervisor failure to the session.")
+(defvar romacs-agent--stop-event-function nil
+  "Report supervisor stop status or failure to the session.")
 
 (defun romacs-agent--finish-reap (session)
   "Finish a shared reap of SESSION unless already stopping this attachment."
@@ -485,13 +485,26 @@ keep counting down TRIES even if the attachment disappears."
 
 (add-hook 'romacs-agent-caught-up-functions #'romacs-agent--finish-reap -95)
 
+(defvar romacs-agent--unit-stops (make-hash-table :test #'equal)
+  "Each unit's in-flight stop, with its callbacks in reverse order.")
+
 (defun romacs-agent--systemctl-stop (unit then)
-  "Stop UNIT asynchronously and call THEN with whether systemctl succeeded."
-  (make-process :name "romacs-agent-stop" :noquery t :connection-type 'pipe
-                :command (list "systemctl" "--user" "stop" unit)
-                :sentinel (lambda (process _event)
-                            (unless (process-live-p process)
-                              (funcall then (zerop (process-exit-status process)))))))
+  "Start or join UNIT's stop.  Call THEN with success in registration order."
+  (if-let* ((job (gethash unit romacs-agent--unit-stops)))
+      (push then (cdr job))
+    (let ((job (list unit then)))
+      (puthash unit job romacs-agent--unit-stops)
+      (cl-labels ((finish (ok)
+                    (when (eq job (gethash unit romacs-agent--unit-stops))
+                      (remhash unit romacs-agent--unit-stops)
+                      (dolist (callback (nreverse (cdr job)))
+                        (romacs-agent--call-guarded "stopping a unit" callback ok)))))
+        (condition-case nil
+            (make-process :name "romacs-agent-stop" :noquery t :connection-type 'pipe
+                          :command (list "systemctl" "--user" "stop" unit)
+                          :sentinel (lambda (process _event)
+                                      (unless (process-live-p process) (finish (zerop (process-exit-status process))))))
+          ((error quit) (finish nil)))))))
 
 (defun romacs-agent--stop-unit (session unit target tries)
   "Stop UNIT for SESSION's TARGET with TRIES retries."
@@ -501,7 +514,7 @@ keep counting down TRIES even if the attachment disappears."
                      (run-at-time 0.3 nil #'romacs-agent--stop-when-ready session request (if ok 'success t))
                    (romacs-agent--stop-when-ready session request t)))))
     (puthash session request romacs-agent--pending-stops)
-    (condition-case nil (romacs-agent--systemctl-stop unit done) (error (funcall done nil)))))
+    (romacs-agent--systemctl-stop unit done)))
 
 (defun romacs-agent--schedule-stop (session target tries expected relaunch)
   "Retry SESSION's stop for TARGET with TRIES left if a host is EXPECTED.
@@ -515,8 +528,8 @@ Keep RELAUNCH distinct from a Stop that requires a shared marker."
                    (process-live-p (romacs-agent-connection session)) (romacs-agent-reaped-p session))
               (when (and (romacs-agent--set-stopped session nil) romacs-agent--settle-function)
                 (funcall romacs-agent--settle-function session)))
-             ((and (romacs-agent-dir session) romacs-agent--stop-error-function)
-              (funcall romacs-agent--stop-error-function session (list :type 'error :text text))))))
+             ((and (romacs-agent-dir session) romacs-agent--stop-event-function)
+              (funcall romacs-agent--stop-event-function session (list :type 'error :text text))))))
     ((and (pred integerp) next)
      (let ((request (cons (cons target relaunch) next)))
        (puthash session request romacs-agent--pending-stops)
@@ -571,9 +584,12 @@ failed and marked the session ended before its supervisor listened."
   "Stop SESSION's unit or detached supervisor and everything it started.
 RELAUNCH requests an internal restart without a stop marker."
   (if-let* ((unit (romacs-agent-unit session)))
-      (let ((conn (romacs-agent-connection session)))
-        (romacs-agent--stop-unit session unit (if (and (eq (romacs-agent-state session) 'starting)
-                                                      (not (process-live-p conn))) 'wait conn) 2))
+      (let* ((conn (romacs-agent-connection session))
+             (target (if (and (eq (romacs-agent-state session) 'starting) (not (process-live-p conn))) 'wait conn))
+             (pending (gethash session romacs-agent--pending-stops)))
+        (unless (and pending (memq (caar pending) (list 'wait target)))
+          (when (and (romacs-agent--stop-unit session unit target 2) romacs-agent--stop-event-function)
+            (funcall romacs-agent--stop-event-function session '(:type status :text "stopping")))))
     ;; A restored service session can have a verified host before attachment.
     (unless (and (eq (romacs-agent--session-host-tracking session) 'supervisor)
                  (not (process-live-p (romacs-agent-connection session)))

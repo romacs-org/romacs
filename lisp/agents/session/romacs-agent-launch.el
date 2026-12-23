@@ -694,6 +694,13 @@ that turn, or a /compact waits, which goes with no word before it."
 (defvar romacs-agent--resume-target-function nil
   "Function of a renewing session to apply its journaled harness before launch.")
 
+(defun romacs-agent--rearm-switch (session)
+  "Leave SESSION's choice for its next harness, retiring the old restart."
+  (let ((switch (romacs-agent-pending-selection session)))
+    (when (eq (plist-get switch :state) 'restarting)
+      (setf (romacs-agent-pending-selection session)
+            (append '(:state armed) (romacs-agent--without switch '(:state :stopped :restart :awaiting :waiting)))))))
+
 (defun romacs-agent--resume-now (session message)
   "Resume SESSION for MESSAGE (`romacs-agent-resume'), its launch once it
 is moved."
@@ -701,6 +708,7 @@ is moved."
     (funcall romacs-agent--resume-target-function session))
   (romacs-agent--check-resume session)
   (remhash session romacs-agent--relaunching)
+  (romacs-agent--rearm-switch session)
   (romacs-agent--rehome session)
   (romacs-agent--refork session)
   ;; A lost host may have left no exit record before this reset.
