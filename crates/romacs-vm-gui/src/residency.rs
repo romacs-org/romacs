@@ -78,7 +78,7 @@ pub struct Images {
     resident: HashMap<u32, u64>,
     /// The last attempt sent for each image the VM still holds.
     attempts: HashMap<u32, u64>,
-    released: Vec<u32>,
+    released: VecDeque<u32>,
     /// A publication left retirements unsent: the next one sends them.
     retiring: bool,
     /// Native surfaces Lisp freed, still to retire in the renderer.
@@ -110,7 +110,7 @@ impl Images {
     pub fn release(&mut self, id: u32) {
         self.decoded.remove(&id);
         self.attempts.remove(&id);
-        if self.resident.remove(&id).is_some() { self.released.push(id); }
+        if self.resident.remove(&id).is_some() { self.released.push_back(id); }
     }
 
     /// Retire native surface ID at the next publication: the loop paints
@@ -210,12 +210,9 @@ impl Images {
     /// Retire the released images in SINK, spending BUDGET: false when the
     /// budget or a full channel left some, kept in order for later.
     fn retire_released(&mut self, sink: &impl Sink, budget: &mut usize) -> Result<bool, String> {
-        let released = std::mem::take(&mut self.released);
-        for (i, &id) in released.iter().enumerate() {
-            if *budget == 0 || !sink.retire(id)? {
-                self.released.extend_from_slice(&released[i..]);
-                return Ok(false);
-            }
+        while let Some(&id) = self.released.front() {
+            if *budget == 0 || !sink.retire(id)? { return Ok(false); }
+            self.released.pop_front();
             *budget -= 1;
         }
         Ok(true)
@@ -416,6 +413,21 @@ mod tests {
         assert_eq!((publications, renderer.sent.borrow().len()), (3, 43 + 39));
     }
 
+    /// Thousands released at once go in order, each once, though every other
+    /// publication finds the channel full part way.
+    #[test]
+    fn many_retirements_keep_their_order_through_a_full_channel() {
+        let (mut images, renderer) = (Images::default(), Renderer::default());
+        let pixels = Arc::new(decoded());
+        for id in 0..2000 { images.decoded.insert(id, pixels.clone()); images.resident.insert(id, 1); }
+        for id in 0..2000 { images.release(id); }
+        for turn in 0..400 {
+            renderer.room.set((turn % 2 == 0).then_some(turn % 16));
+            images.publish(&renderer, [&drawing(&[])]).unwrap();
+        }
+        assert_eq!(*renderer.sent.borrow(), (0..2000).map(|id| format!("retire {id}")).collect::<Vec<_>>());
+        assert!(!images.must_repaint(&renderer, 0));
+    }
 
     /// A freed surface the full channel refused stays to retire: the frame
     /// goes again, and the next publication with room frees it once.
