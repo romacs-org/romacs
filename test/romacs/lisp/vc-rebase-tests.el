@@ -407,6 +407,18 @@ the echo area said last."
       (should (buffer-live-p plan))
       (should (eq (buffer-local-value 'vc-rebase--rows plan) rows)))))
 
+(ert-deftest vc-rebase-reopening-leaves-a-plan-that-will-not-die ()
+  (vc-rebase-tests--with-repo
+    (let* ((plan (vc-rebase-tests--plan root base)) (rows (buffer-local-value 'vc-rebase--rows plan)) (said nil))
+      (with-current-buffer plan (add-hook 'kill-buffer-query-functions #'ignore nil t))
+      (cl-letf (((symbol-function 'message) (lambda (format &rest args) (setq said (apply #'format-message format args)))))
+        (vc-rebase-interactive "HEAD~2")
+        (let ((deadline (+ (float-time) 5)))
+          (while (and (not said) (eq rows (buffer-local-value 'vc-rebase--rows plan)) (< (float-time) deadline))
+            (accept-process-output nil 0.05))))
+      (should (eq (buffer-local-value 'vc-rebase--rows plan) rows))
+      (should (string-match-p "was kept" said)))))
+
 (ert-deftest vc-rebase-a-message-never-submits-another-plan ()
   (vc-rebase-tests--with-repo
     (vc-rebase-tests--commit root "f5.txt" "x\n" "squash! c4")

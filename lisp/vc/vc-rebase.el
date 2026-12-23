@@ -433,7 +433,7 @@ in a new buffer: a message still written for that one is not this one's."
          (last (get-buffer name)))
     (unless commits (user-error "No commit after %s to rewrite" (vc-change-short base)))
     (when (and last (buffer-modified-p last)) (user-error "Submit or cancel the edited rebase plan first"))
-    (when last (kill-buffer last))
+    (when (and last (not (kill-buffer last))) (user-error "The last rebase plan was kept"))
     (with-current-buffer (get-buffer-create name)
       (vc-rebase-mode)
       (let ((rows (mapcar (lambda (c) (append (list :action 'pick) c)) commits)))
