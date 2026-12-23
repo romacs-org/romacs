@@ -315,20 +315,21 @@ its :chosen too, ((QUESTION . LABELS) ...), each label as picked."
     (romacs-popup-hide buffer)
     (kill-buffer buffer)))
 
-(defun romacs-agent-ask-close-all (session)
-  "Put away and forget every layer of SESSION's: its turn is over, or
-its chat gone, and nothing waits for their answers."
+(defun romacs-agent-ask-close-all (session &optional keep)
+  "Close SESSION's layers except requests still in the approvals table KEEP."
   (dolist (buffer (buffer-list))
-    (when (and session (eq (buffer-local-value 'romacs-agent-ask--session buffer) session))
+    (when (and session (eq (buffer-local-value 'romacs-agent-ask--session buffer) session)
+               (not (and keep (gethash (buffer-local-value 'romacs-agent-ask--id buffer) keep))))
       (romacs-popup-hide buffer)
       (kill-buffer buffer))))
 
 (defun romacs-agent-ask--on-event (session event)
-  "Close SESSION's layers when EVENT ends its turn or its harness, live.
-A replayed event is skipped (`romacs-agent--replaying-p')."
-  (when (and (memq (plist-get event :type) '(done exit))
-             (not (romacs-agent--replaying-p session)))
-    (romacs-agent-ask-close-all session)))
+  "Close layers that EVENT ends, preserving questions detached from a turn.
+A new run retires the previous run's requests even without an exit."
+  (when (or (eq (plist-get event :type) 'run)
+            (and (memq (plist-get event :type) '(done exit))
+                 (not (romacs-agent--replaying-p session))))
+    (romacs-agent-ask-close-all session (and (plist-get event :keep-asks) (romacs-agent-approvals session)))))
 
 (add-hook 'romacs-agent-event-functions #'romacs-agent-ask--on-event)
 

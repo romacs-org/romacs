@@ -397,12 +397,12 @@ instance and credentials stamp (`romacs-agent--run-note'), else nothing."
 (defun romacs-agent--apply-run-event (session event)
   "Start SESSION's run from EVENT on the currently defined driver: its
 harness's, the one EVENT names when it does (`romacs-agent-switch-harness').
-A new run starting while an earlier turn never finished means the prior
-supervisor died without journaling an `exit' record (e.g. SIGKILL/OOM):
-clear its stale approvals and mark the turn interrupted so resume ends it."
+Approvals belong to one run, even on a turn the harness started itself.
+A prompt left unfinished without an `exit' record means the prior supervisor
+died.  Mark that turn interrupted so resume ends it."
+  (romacs-agent--clear-approvals session)
   (when (and (not (romacs-agent--per-turn-p session))
              (> (or (romacs-agent-input-seq session) 0) (romacs-agent-completed-seq session)))
-    (romacs-agent--clear-approvals session)
     (setf (romacs-agent-interrupted session) t))
   (when-let* ((harness (plist-get event :harness))) (setf (romacs-agent-harness session) harness))
   (setf (romacs-agent-driver session) nil
