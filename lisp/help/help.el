@@ -60,7 +60,8 @@ buffer.")
   (key-description (vector help-char)))
 
 (autoload 'romacs-manual "romacs-manual" "Read the Romacs manual." t)
-(autoload 'romacs-manual-first-steps "romacs-manual" "Read the manual's first steps." t)
+(autoload 'romacs-tutorial "romacs-tutorial" "Learn the keys of Romacs by using them." t)
+(defalias 'help-with-tutorial #'romacs-tutorial)
 
 (defvar-keymap help-map
   :doc "Keymap for characters following the Help key."
@@ -105,7 +106,7 @@ buffer.")
   "P"    #'describe-package
   "R"    #'info-display-manual
   "s"    #'describe-syntax
-  "t"    #'romacs-manual-first-steps
+  "t"    #'romacs-tutorial
   "4 s"  #'help-find-source
   "v"    #'describe-variable
   "w"    #'where-is
@@ -418,7 +419,7 @@ Do not call this in the scope of `with-help-window'."
        ("describe-symbol" "Show help for function or variable"))
       ("Manuals"
        ("romacs-manual" "Read the Romacs manual")
-       ("romacs-manual-first-steps" "Learn the first steps")
+       ("romacs-tutorial" "Learn the keys by using them")
        ("info-display-manual" "Show an Info manual installed on your system")
        ("info-lookup-symbol" "Show description of symbol in pertinent manual"))
       ("Other Help Commands"

@@ -69,10 +69,10 @@ each its body has once or more often."
 
 ;;;; What the machine adds
 
-(defun romacs-manual--text ()
-  "The manual as it is written."
+(defun romacs-manual--text (&optional file)
+  "The manual as it is written, or etc/FILE."
   (with-temp-buffer
-    (insert-file-contents (expand-file-name "manual.org" data-directory))
+    (insert-file-contents (expand-file-name (or file "manual.org") data-directory))
     (buffer-string)))
 
 (defun romacs-manual--command (name)
@@ -81,18 +81,23 @@ each its body has once or more often."
       (format "=%s= (~%s~)" (key-description key) name)
     (format "=M-x %s=" name)))
 
-(defun romacs-manual--with-keys (text)
-  "TEXT with each command it names shown with the key that runs it.
-The keys are those of a plain buffer in the reader's editing style,
-whichever buffer is current."
+(defun romacs-manual--in-plain-buffer (function)
+  "Call FUNCTION where keys are those of a plain buffer.
+They are the reader's editing style's, whichever buffer is current."
   (with-temp-buffer
     (when (bound-and-true-p evil-mode) (evil-local-mode 1))
-    (replace-regexp-in-string
-     romacs-manual--symbol
-     (lambda (match)
-       (let ((name (substring match 1 -1)))
-         (if (commandp (intern-soft name)) (romacs-manual--command name) match)))
-     text t t)))
+    (funcall function)))
+
+(defun romacs-manual--with-keys (text)
+  "TEXT with each command it names shown with the key that runs it."
+  (romacs-manual--in-plain-buffer
+   (lambda ()
+     (replace-regexp-in-string
+      romacs-manual--symbol
+      (lambda (match)
+        (let ((name (substring match 1 -1)))
+          (if (commandp (intern-soft name)) (romacs-manual--command name) match)))
+      text t t))))
 
 (defun romacs-manual--fact (name)
   "One line on the command or option NAME.
@@ -157,11 +162,6 @@ Each command is shown with the key that runs it now."
              (re-search-forward (format "^\\*+ %s$" (regexp-quote section)) nil t))
     (forward-line 0)
     (recenter 0)))
-
-(defun romacs-manual-first-steps ()
-  "Read the manual's first steps: open, edit and save a file."
-  (interactive)
-  (romacs-manual "First steps"))
 
 (provide 'romacs-manual)
 ;;; romacs-manual.el ends here

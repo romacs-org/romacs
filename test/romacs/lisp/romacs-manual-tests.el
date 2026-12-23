@@ -85,14 +85,14 @@
                                 (or (commandp symbol) (boundp symbol))))
                             names))))
 
-(ert-deftest romacs-manual-shows-first-steps ()
+(ert-deftest romacs-manual-opens-at-a-section ()
   "The manual opens read-only, at the section asked for.
 It is read-only when its mode's hooks run, so none treats it as writing."
   (save-window-excursion
     (unwind-protect
         (let (writable)
           (let ((org-mode-hook (list (lambda () (setq writable (not buffer-read-only))))))
-            (romacs-manual-first-steps))
+            (romacs-manual "First steps"))
           (should-not writable)
           (should (equal (buffer-name) "*Romacs manual*"))
           (should buffer-read-only)
@@ -103,7 +103,7 @@ It is read-only when its mode's hooks run, so none treats it as writing."
 (ert-deftest romacs-manual-help-keys ()
   (should (eq (keymap-lookup help-map "i") #'romacs-manual))
   (should (eq (keymap-lookup help-map "r") #'romacs-manual))
-  (should (eq (keymap-lookup help-map "t") #'romacs-manual-first-steps))
+  (should (eq (keymap-lookup help-map "t") #'romacs-tutorial))
   (should-not (keymap-lookup help-map "F"))
   (should-not (keymap-lookup help-map "K")))
 

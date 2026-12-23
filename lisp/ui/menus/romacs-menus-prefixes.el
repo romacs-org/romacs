@@ -75,7 +75,7 @@
   describe-bindings "List bindings"
   :group "Docs & Info"
   romacs-manual "Romacs manual"
-  romacs-manual-first-steps "First steps"
+  romacs-tutorial "Tutorial"
   info-display-manual "Info manuals"
   :group "Search & Apropos"
   apropos-command "Search commands"

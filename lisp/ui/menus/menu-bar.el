@@ -1934,9 +1934,9 @@ key, a click, or a menu-item"))
     (define-key menu [send-emacs-bug-report]
       '(menu-item "Report a Bug" report-emacs-bug
                   :help "Open the Romacs issue tracker"))
-    (define-key menu [first-steps]
-      '(menu-item "First Steps" romacs-manual-first-steps
-                  :help "Learn to open, edit and save a file"))
+    (define-key menu [tutorial]
+      '(menu-item "Tutorial" romacs-tutorial
+                  :help "Learn the keys by using them"))
 
     ;; In macOS it's in the app menu already.
     ;; FIXME? There already is an "About Emacs" (sans ...) entry in the Help menu.

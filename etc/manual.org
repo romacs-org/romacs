@@ -7,6 +7,8 @@ Help on a single command, key or option comes from Romacs itself. See
 
 * First steps
 
+~romacs-tutorial~ teaches the keys below by having you use them.
+
 =C-x= means hold Control and press x. =M-x= means hold Alt and press x.
 Keys written one after another, like =C-x C-s=, are pressed in turn.
 
