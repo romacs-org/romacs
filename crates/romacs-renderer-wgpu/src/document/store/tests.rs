@@ -231,6 +231,55 @@ fn a_scroll_eases_to_its_target_and_then_tells_where_it_is() {
     assert!(matches!(events.as_slice(), [(1, DocumentEvent::Moved(place))] if place.page == 4));
 }
 
+/// View 1's place after scrolling five screens for 48 ms, each 8 ms ticked
+/// at TICKS instants TWICE over, scrolled on by a line half way.
+fn scrolled(ticks: u32, twice: bool) -> f32 {
+    let (mut store, _, mut host, now) = opened(10);
+    store.update(1, DocumentChange::Scroll { lines: 0.0, pages: 5.0 });
+    store.tick(now, &mut host);
+    for step in 1..=6 * ticks {
+        let at = now + Duration::from_micros(8000) * step / ticks;
+        for _ in 0..=u32::from(twice) { store.tick(at, &mut host); }
+        if step == 3 * ticks { store.update(1, DocumentChange::Scroll { lines: 1.0, pages: 0.0 }); }
+    }
+    store.docs[&1].top
+}
+
+#[test]
+fn a_scroll_goes_as_far_however_often_it_is_ticked() {
+    let once = scrolled(1, false);
+    // 3640 px on, 48 ms at a time constant of 55 ms.
+    assert!((1900.0..2300.0).contains(&once), "{once}");
+    for (ticks, twice) in [(1, true), (10, false), (80, true)] {
+        let often = scrolled(ticks, twice);
+        assert!((once - often).abs() < 1.0, "{ticks} ticks a frame, twice {twice}: {often}, not {once}");
+    }
+}
+
+#[test]
+fn a_scroll_ticked_again_at_one_instant_draws_nothing_more() {
+    let (mut store, _, mut host, now) = opened(10);
+    store.update(1, DocumentChange::Scroll { lines: 0.0, pages: 5.0 });
+    for at in [now, now + Duration::from_millis(8)] {
+        // The pages it comes to are asked for, taken and drawn.
+        for _ in 0..3 { store.tick(at, &mut host); }
+        let (top, draws) = (store.docs[&1].top, host.draws.len());
+        for _ in 0..10 { assert!(store.tick(at, &mut host).moving); }
+        assert_eq!((store.docs[&1].top.to_bits(), host.draws.len()), (top.to_bits(), draws));
+    }
+}
+
+/// A loop held up past the whole scroll still tells where the view is.
+#[test]
+fn a_scroll_one_late_tick_ends_tells_its_place() {
+    let (mut store, _, mut host, now) = opened(10);
+    store.take_events();
+    store.update(1, DocumentChange::Scroll { lines: 0.0, pages: 3.0 });
+    store.tick(now, &mut host);
+    for late in [5, 6] { store.tick(now + Duration::from_secs(late), &mut host); }
+    assert!(matches!(store.take_events().as_slice(), [(1, DocumentEvent::Moved(place))] if place.page == 4));
+}
+
 #[test]
 fn goto_before_opening_lands_once_open() {
     let mut store = DocumentStore::default();
