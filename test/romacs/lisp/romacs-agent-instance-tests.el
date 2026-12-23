@@ -341,7 +341,6 @@ conversation is in `one'; `told' collects what a task is told."
         (should-error (romacs-agent-tools--switch (romacs-mcp--object "taskId" romacs-agent-instance-tests--id "provider" "claude2"))
                       :type 'user-error)))))
 
-(provide 'romacs-agent-instance-tests)
 (defun romacs-agent-instance-tests--refuse (session seq)
   "End SESSION's turn at SEQ with a driver refusal outside general usage."
   (let ((out (pcase (romacs-agent-harness session)
@@ -527,4 +526,33 @@ conversation is in `one'; `told' collects what a task is told."
               (should (equal resumed (list model)))
               (should-not (romacs-agent-resume-time session)))))))))
 
+(ert-deftest romacs-agent-instance-stalled-move-releases-parent ()
+  (dolist (state '(armed restarting retargeted))
+    (romacs-agent-instance-tests--with
+      (let ((romacs-agent-room-check-interval nil) timers late (wakes 0))
+        (cl-letf (((symbol-function 'romacs-agent-tools--hand-on) (lambda (_) (cl-incf wakes)))
+                  ((symbol-function 'romacs-agent--selection-attachment) (lambda (_) 'attached))
+                  ((symbol-function 'romacs-agent--stop-then) (lambda (_ then) (setq late then)))
+                  ((symbol-function 'run-at-time)
+                   (lambda (_ _ fn &rest args) (when (eq fn #'romacs-agent-tools--hand-over) (push args timers)))))
+          (romacs-agent-instance-tests--refuse session 9)
+          (apply #'romacs-agent-tools--hand-over (pop timers))
+          (should late)
+          (should timers)
+          (pcase state
+            ('armed (setf (plist-get (romacs-agent-pending-selection session) :state) 'armed))
+            ('retargeted (romacs-agent-select session "sonnet" nil "claude")))
+          (setf (plist-get (romacs-agent-limited session) :moving-since) 0)
+          (apply #'romacs-agent-tools--hand-over (pop timers))
+          (should-not (romacs-agent-tools--moving-p session))
+          (should (= wakes 1))
+          (if (eq state 'retargeted)
+              (should (equal (plist-get (romacs-agent-pending-selection session) :model) "sonnet"))
+            (should-not (romacs-agent-pending-selection session))
+            (funcall late)
+            (should (equal (romacs-agent-provider session) "claude"))
+            (should-not (romacs-agent-queue session))
+            (should (= wakes 1))))))))
+
+(provide 'romacs-agent-instance-tests)
 ;;; romacs-agent-instance-tests.el ends here

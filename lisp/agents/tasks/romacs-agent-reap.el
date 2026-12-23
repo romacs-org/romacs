@@ -481,7 +481,7 @@ it does its messages wait (`romacs-agent--open-p') and so do its ends
   (let ((seq (romacs-agent-done-seq session)))
     (setf (romacs-agent-limited session)
           (append (list :moving seq :moving-since (float-time))
-                  (romacs-agent--without (romacs-agent-limited session) '(:moving :moving-since))))
+                  (romacs-agent--without (romacs-agent-limited session) '(:moving :moving-since :moving-to))))
     (run-at-time romacs-agent-switch-delay nil #'romacs-agent-tools--hand-over session seq)))
 
 (defun romacs-agent-tools--at-limit (session)
@@ -514,6 +514,8 @@ say so: its end then goes to its parent as it would have."
   (when (and (eql (romacs-agent-tools--moving-p session) seq)
              (eq (romacs-agent-loaded (romacs-agent-id session)) session))
     (cond ((not (romacs-agent--limit-allowed-p session))
+           (when (plist-get (romacs-agent-limited session) :moving-to)
+             (romacs-agent-tools--withdraw-move session))
            (romacs-agent-tools--not-moved session nil))
           ;; One asked meanwhile (romacs_task_switch, or a move a restart
           ;; cut): it decides first, unless it never comes to it.
@@ -527,17 +529,15 @@ say so: its end then goes to its parent as it would have."
            (romacs-agent-tools--spent session)
            (romacs-agent-tools--schedule-resume session)
            (romacs-agent-tools--not-moved session nil))
-          (t (condition-case err (romacs-agent-move-on session "usage limit")
+          (t (condition-case err
+                 (let* ((selection (romacs-agent--selection session))
+                        (target (romacs-agent-move-on session "usage limit")))
+                   (when (and (eql (romacs-agent-tools--moving-p session) seq)
+                              (romacs-agent-pending-selection session))
+                     (setf (romacs-agent-limited session)
+                           (plist-put (romacs-agent-limited session) :moving-to (plist-put selection :provider target)))
+                     (run-at-time romacs-agent-switch-delay nil #'romacs-agent-tools--hand-over session seq)))
                (error (romacs-agent-tools--not-moved session (error-message-string err))))))))
-
-(defun romacs-agent-tools--withdraw-move (session)
-  "Take back the selection SESSION waits on: selected as it runs now, as
-a user would (`romacs-agent-select'), a stop under way for it ends on the
-account it has, so no late commit moves it after its parent was told."
-  (let ((now (romacs-agent--selection session)))
-    (condition-case err
-        (romacs-agent-select session (plist-get now :model) (plist-get now :effort) (plist-get now :provider))
-      (error (romacs-agent--raise session (list :type 'error :text (error-message-string err)))))))
 
 (defun romacs-agent-tools--moves-again-p (limited idle asked room)
   "Whether a session its replay leaves at its usage limit waits there
@@ -727,7 +727,7 @@ each waiting for it resumes now.  SCOPED checks only model recoveries."
   "SESSION stays where its limit stopped it, WHY when said: no longer
 `:moving', its messages go, and its end goes to its parent."
   (when-let* ((limited (romacs-agent-limited session)))
-    (setf (romacs-agent-limited session) (romacs-agent--without limited '(:moving :moving-since))))
+    (setf (romacs-agent-limited session) (romacs-agent--without limited '(:moving :moving-since :moving-to))))
   (when why (romacs-agent--raise session (list :type 'status :text why)))
   (romacs-agent-tools--wake session)
   (romacs-agent--dispatch-soon session))

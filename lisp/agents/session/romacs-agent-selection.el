@@ -308,6 +308,24 @@ Expired, the selection waits armed again, as one restored does."
          (romacs-agent--changed session)
          (romacs-agent--raise session (list :type 'error :text "Its harness did not stop for the selection: stop it, then resume it")))))))
 
+(defun romacs-agent-tools--withdraw-move (session)
+  "Withdraw SESSION's stalled automatic selection unless the user retargeted it.
+Removing the switch invalidates its restart callback.  For a selection
+already pending when the wait began, take back just a provider change."
+  (let ((now (romacs-agent--selection session))
+        (wanted (romacs-agent--wanted session))
+        (move (plist-get (romacs-agent-limited session) :moving-to)))
+    (condition-case err
+        (cond (move
+               (when (equal move wanted)
+                 (romacs-agent--cancel-select session)
+                 (setf (romacs-agent-pending-selection session) nil)
+                 (romacs-agent--keep-switch session)
+                 (romacs-agent--changed session)))
+              ((equal now (plist-put wanted :provider (romacs-agent-provider session)))
+               (romacs-agent-select session (plist-get now :model) (plist-get now :effort) (plist-get now :provider))))
+      (error (romacs-agent--raise session (list :type 'error :text (error-message-string err)))))))
+
 (defun romacs-agent--limit-allowed-p (session)
   "Whether SESSION may continue automatically after a usage limit.
 Sleeping is reversible.  A user's explicit Stop is final for this retry."
