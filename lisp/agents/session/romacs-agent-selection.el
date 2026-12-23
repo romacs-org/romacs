@@ -208,6 +208,18 @@ Return nil to commit it, or `wait', `restart' or `driver'."
       ('restart (romacs-agent--restart session))
       (_ (romacs-agent--write-switch session switch how)))))
 
+(defun romacs-agent--selection-ack (session event)
+  "Confirm EVENT's selection using any corrected effort the model reported."
+  (let ((id (plist-get event :request-id))
+        (switch (romacs-agent-pending-selection session))
+        (effort (plist-get event :effort)))
+    (when (plist-member event :effort)
+      (cond ((member id (plist-get switch :waiting))
+             (setf (romacs-agent-pending-selection session) (plist-put switch :effort effort)))
+            ((and (not switch) (romacs-agent--live-p session))
+             (romacs-agent--set-options session (plist-put (copy-sequence (romacs-agent-options session)) :effort effort)))))
+    (romacs-agent--select-answered session id (plist-get event :ok))))
+
 (defun romacs-agent--select-answered (session id ok)
   "The harness answered ID of SESSION's selection, confirming it when OK;
 return whether ID was one.  A refusal restarts SESSION on the selection."
@@ -416,7 +428,7 @@ continuation is kept (`romacs-agent--enqueue-kept'), nil when none is made."
          (prog1 (romacs-agent--enqueue-kept session item)
            (run-at-time 0 nil #'romacs-agent--go-on session)))))))
 
-(setq romacs-agent--selection-ack-function #'romacs-agent--select-answered
+(setq romacs-agent--selection-ack-function #'romacs-agent--selection-ack
       romacs-agent--settle-function #'romacs-agent--settle)
 
 (provide 'romacs-agent-selection)

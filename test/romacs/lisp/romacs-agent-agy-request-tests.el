@@ -148,7 +148,8 @@
       (let* ((requests (romacs-agent--agy-select session "gemini-3.8-flash" "high"))
              (model (cdar requests))
              (acks nil)
-             (romacs-agent--selection-ack-function (lambda (_ id ok) (push (cons id ok) acks))))
+             (romacs-agent--selection-ack-function
+              (lambda (_ event) (push (cons (plist-get event :request-id) (plist-get event :ok)) acks))))
         (should (= (length requests) 1))
         (unwind-protect
             (progn
@@ -227,6 +228,47 @@
     (let ((models (romacs-agent--agy-models (romacs-agent-agy-tests--session-result "s" "gemini-4-neon" level))))
       (should (equal level (plist-get (cdr (assoc "gemini-4-neon" models)) :default-effort)))
       (should-not (plist-get (cdr (assoc "gemini-3.8-flash" models)) :default-effort)))))
+
+(defun romacs-agent-agy-request-tests--limited (absent)
+  (let* ((result (romacs-agent-agy-tests--session-result "s" "gemini-pro-orchestrator-neon" "medium"))
+         (configs (gethash "configOptions" result))
+         (option (romacs-agent--agy-config-option configs "thought_level")))
+    (if absent (puthash "configOptions" (vconcat (delq option (append configs nil))) result)
+      (puthash "options" (vector (romacs-mcp--object "value" "medium")) option))
+    result))
+
+(ert-deftest romacs-agent-agy-unavailable-effort-keeps-model ()
+  (dolist (absent '(t nil))
+    (dolist (startup '(nil t))
+      (romacs-agent-agy-tests--with (:harness-session "s")
+        (let* ((target "gemini-pro-orchestrator-neon")
+               (switch (list :model target :effort "high"))
+               (warnings nil)
+               (romacs-agent-event-functions
+                (list (lambda (_ event)
+                        (when (eq (plist-get event :type) 'status) (push (plist-get event :text) warnings))))))
+          (cl-letf (((symbol-function 'romacs-agent--restart) (lambda (_) (ert-fail "unexpected restart")))
+                    ((symbol-function 'romacs-agent--note) #'ignore))
+            (if startup
+                (progn
+                  (setf (romacs-agent-options session) switch)
+                  (let ((start (romacs-agent-agy-tests--handshake session #'last-written #'echo #'out)))
+                    (echo)
+                    (out "id" (gethash "id" start) "result" (romacs-agent-agy-tests--session-result "s"))))
+              (setf (romacs-agent-options session) '(:model "gemini-4-neon" :effort "high")
+                    (romacs-agent-state session) 'idle
+                    (romacs-agent-driver-state session) (list :ready t :session "s"))
+              (romacs-agent--write-switch session switch (romacs-agent--agy-select session target "high")))
+            (unwind-protect
+                (let ((request (last-written)))
+                  (echo)
+                  (out "id" (gethash "id" request) "result" (romacs-agent-agy-request-tests--limited absent))
+                  (should (eq request (last-written)))
+                  (should-not (romacs-agent-pending-selection session))
+                  (should (equal (plist-get (romacs-agent-options session) :model) target))
+                  (should (equal (plist-get (romacs-agent-options session) :effort) (unless absent "medium")))
+                  (should (cl-some (lambda (text) (string-match-p "high.*not applied" text)) warnings)))
+              (romacs-agent--cancel-select session))))))))
 
 (provide 'romacs-agent-agy-request-tests)
 ;;; romacs-agent-agy-request-tests.el ends here

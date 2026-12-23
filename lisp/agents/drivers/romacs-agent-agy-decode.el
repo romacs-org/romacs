@@ -249,12 +249,19 @@ any non-plan mode under bypass is reported as `bypass'."
                      (list :type 'done :error t :interrupted t :reason "Cut short when Antigravity stopped")))))))
 
 (defun romacs-agent--agy-effort-supported-p (configs effort)
-  "Whether CONFIGS leaves EFFORT available, including replies with no choice list."
+  "Whether CONFIGS explicitly offers EFFORT."
   (let* ((option (romacs-agent--agy-config-option configs "thought_level"))
          (choices (and option (gethash "options" option))))
-    (or (not (vectorp choices))
-        (cl-loop for choice across choices
-                 thereis (and (hash-table-p choice) (equal (gethash "value" choice) effort))))))
+    (and (vectorp choices)
+         (cl-loop for choice across choices
+                  thereis (and (hash-table-p choice) (equal (gethash "value" choice) effort))))))
+
+(defun romacs-agent--agy-config-ack (id ok unavailable current)
+  "Confirm ID with OK, explaining an UNAVAILABLE effort and its CURRENT value."
+  (append (when unavailable
+            (list (list :type 'status :text (format "Effort %s was not applied for this model" unavailable))))
+          (list (append (list :type 'selection-ack :request-id id :ok ok)
+                        (when unavailable (list :effort current))))))
 
 (defun romacs-agent--agy-answer-config (context id result err)
   "Decode ACP `session/set_config_option' RESULT or ERR for ID."
@@ -273,8 +280,8 @@ any non-plan mode under bypass is reported as `bypass'."
          (raw-mode (romacs-agent--agy-config-value config-options "mode"))
          (mode (and raw-mode (romacs-agent--agy-effective-mode raw-mode (plist-get state :bypass))))
          (mismatch (and was-model new-model (not (equal new-model (cdr model)))))
-         (needed (and effort (not err) (not mismatch)
-                      (not (equal effort (romacs-agent--agy-config-value config-options "thought_level")))))
+         (current (romacs-agent--agy-config-value config-options "thought_level"))
+         (needed (and effort (not err) (not mismatch) (not (equal effort current))))
          (retry (and needed (romacs-agent--agy-effort-supported-p config-options effort)))
          (state-clear (append (when owed '(:config-inflight nil :effort-for nil))
                               (when was-model '(:model-inflight nil))
@@ -294,7 +301,7 @@ any non-plan mode under bypass is reported as `bypass'."
                (list :type 'mode-refused :mode asked-mode))))
      (when mode (list (list :type 'mode :permission-mode mode)))
      (unless retry
-       (list (list :type 'selection-ack :request-id (or selection id) :ok (not (or err mismatch needed))))))))
+       (romacs-agent--agy-config-ack (or selection id) (not (or err mismatch)) (and needed effort) current)))))
 
 (defun romacs-agent--agy-prompt-outcome (context state stop err object)
   "Resolve prompt completion outcome as (:limit :is-error :reason)."

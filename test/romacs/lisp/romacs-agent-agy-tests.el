@@ -190,8 +190,8 @@ journals what its harness writes."
         (should (equal (gethash "value" (gethash "params" req1)) "gemini-3.8-flash"))
         (echo)
         (out "jsonrpc" "2.0" "id" (gethash "id" req1)
-             "result" (romacs-mcp--object "configOptions"
-                                          (vector (romacs-mcp--object "id" "model" "currentValue" "gemini-3.8-flash")))))
+             "result" (romacs-agent-agy-tests--session-result
+                       "11111111-1111-1111-1111-111111111111" "gemini-3.8-flash" "high")))
       (should-not (romacs-agent--ready-p session))
       (let ((req2 (last-written)))
         (should (equal (gethash "configId" (gethash "params" req2)) "thought_level"))

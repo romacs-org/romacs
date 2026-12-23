@@ -37,7 +37,7 @@
 `attached' when replay finishes.  Nil for standalone replay.")
 
 (defvar romacs-agent--selection-ack-function nil
-  "Function called with (SESSION REQUEST-ID OK) on a `selection-ack' record event.")
+  "Function called with SESSION and a `selection-ack' record event.")
 
 (defvar romacs-agent--settle-function nil
   "Function called with (SESSION) at points where a waiting selection may apply.")
@@ -669,7 +669,7 @@ SESSION owns the bookkeeping.  NEXT names the parent of a streamed delta."
     ('cwd (romacs-agent--apply-cwd-event session event))
     ('selection-ack
      (when romacs-agent--selection-ack-function
-       (funcall romacs-agent--selection-ack-function session (plist-get event :request-id) (plist-get event :ok)))
+       (funcall romacs-agent--selection-ack-function session event))
      nil)
     ((or 'skills-changed 'model-inventory)
      (romacs-agent--update-inventory session event)
