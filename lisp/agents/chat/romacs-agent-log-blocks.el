@@ -526,91 +526,63 @@ a call that ended well is its row (while a command runs, its last lines
 show)."
   (romacs-agent-log--output (romacs-agent-log--failure (romacs-agent-rows-clip output)) 'romacs-agent-log-denied full))
 
-(defun romacs-agent-log--live-clip (str)
-  "Keep at most the trailing 64K of STR."
-  (if (> (length str) 65536) (substring str (- (length str) 65536)) str))
+(defun romacs-agent-log--live-line (line)
+  "Fit the latest progress update in LINE, retaining a pending CRLF's text."
+  (when (string-search "\r" line)
+    (setq line (string-trim-right line "\r+")
+          line (substring line (string-match-p "[^\r]*\\'" line))))
+  (truncate-string-to-width line romacs-agent-log-output-width nil nil (truncate-string-ellipsis)))
 
-(defun romacs-agent-log--live-state (block limit)
-  "Return BLOCK's rolling-tail state vector sized for at least LIMIT lines.
-State is [RING WRITE FILL PARTIAL ENDS-NL OFFS]."
-  (let ((cur (romacs-agent-log-call-streamed block)) (cap (max 64 limit)))
-    (cond
-     ((and (vectorp cur) (>= (length (aref cur 0)) cap)) cur)
-     ((vectorp cur)
-      (let* ((old (aref cur 0)) (ocap (length old)) (w (aref cur 1)) (fill (aref cur 2))
-             (ring (make-vector cap nil)))
-        (dotimes (k fill) (aset ring k (aref old (% (+ w (- ocap fill) k) ocap))))
-        (aset cur 0 ring) (aset cur 1 (% fill cap)) (aset cur 5 (make-vector (1+ cap) nil))
-        cur))
-     (t (let ((st (vector (make-vector cap nil) 0 0 "" nil (make-vector (1+ cap) nil))))
-          (when (stringp cur) (romacs-agent-log--live-push st cur))
-          (setf (romacs-agent-log-call-streamed block) st))))))
+(defun romacs-agent-log--live-place (pos live under growth)
+  "Where POS in LIVE..UNDER will be after GROWTH more lines, from the end."
+  (when (and pos (< live pos under))
+    (save-excursion
+      (goto-char pos)
+      (cons (+ growth (count-lines (pos-bol) under)) (- pos (pos-bol))))))
 
-(defun romacs-agent-log--live-push (st text)
-  "Advance rolling-tail state ST by TEXT; return the newline count in TEXT."
-  (let* ((ring (aref st 0)) (cap (length ring)) (offs (aref st 5)) (cap1 (1+ cap))
-         (n 0) (pos 0) (nl nil))
-    (while (setq nl (string-search "\n" text pos))
-      (aset offs (% n cap1) nl) (setq n (1+ n) pos (1+ nl)))
-    (if (zerop n)
-        (when (> (length text) 0)
-          (aset st 3 (romacs-agent-log--live-clip (concat (aref st 3) text)))
-          (aset st 4 nil))
-      (let ((w (if (> n cap) 0 (aref st 1))) (fill (if (> n cap) 0 (aref st 2)))
-            (start (max 0 (- n cap))))
-        (cl-loop for i from start below n
-                 for end = (aref offs (% i cap1))
-                 for line = (if (zerop i) (concat (aref st 3) (substring text 0 end))
-                              (substring text (1+ (aref offs (% (1- i) cap1))) end))
-                 do (aset ring w (romacs-agent-log--live-clip line))
-                    (setq w (% (1+ w) cap) fill (min cap (1+ fill))))
-        (let* ((tail-beg (1+ (aref offs (% (1- n) cap1)))) (ends-nl (= tail-beg (length text))))
-          (aset st 1 w) (aset st 2 fill)
-          (aset st 3 (if ends-nl "" (romacs-agent-log--live-clip (substring text tail-beg))))
-          (aset st 4 ends-nl))))
-    n))
+(defun romacs-agent-log--live-position (place under lines)
+  "Return the position of PLACE if still among the LINES above UNDER."
+  (when (and place (<= (car place) lines))
+    (save-excursion
+      (goto-char under)
+      (forward-line (- (car place)))
+      (min (pos-eol) (+ (point) (cdr place))))))
 
-(defun romacs-agent-log--live-shown (st limit)
-  "Return up to LIMIT most recent lines from ST within a 64K total char cap."
-  (when (> limit 0)
-    (let* ((ring (aref st 0)) (cap (length ring)) (w (aref st 1)) (fill (aref st 2))
-           (ends-nl (aref st 4)) (take (min fill (if ends-nl limit (1- limit))))
-           (out (unless ends-nl (list (aref st 3))))
-           (budget (if ends-nl 65535 (- 65536 (length (aref st 3))))) (k 0))
-      (while (and (< k take) (> budget 0))
-        (when out (setq budget (1- budget)))
-        (let* ((line (aref ring (% (+ w cap -1 (- k)) cap))) (len (length line)))
-          (if (<= len budget) (progn (push line out) (setq budget (- budget len)))
-            (push (substring line (- len budget)) out) (setq budget 0)))
-        (setq k (1+ k)))
-      out)))
+(defun romacs-agent-log--live-text (shown total depth)
+  "The running command's SHOWN lines out of TOTAL, indented to DEPTH."
+  (let* ((prefix (concat romacs-agent-log--tool-indent "  " (romacs-agent-glyph 'running) " "))
+         (hang (romacs-agent-glyph-hang prefix))
+         (header (if (> total (length shown))
+                     (format "running: %d lines so far, the last %d\n" total (length shown))
+                   (format "running: %d line%s so far\n" total (if (= total 1) "" "s")))))
+    (romacs-agent-log--indent
+     (concat (propertize (concat prefix header) 'face 'romacs-agent-log-note)
+             (propertize (concat hang (string-join shown (concat "\n" hang)) "\n") 'face 'romacs-agent-log-output))
+     depth)))
 
 (defun romacs-agent-log--live (block text)
   "BLOCK's output streamed so far grows by TEXT: its last lines show under
 its call, in place of those shown before."
   (let* ((limit romacs-agent-log-output-lines)
          (st (romacs-agent-log--live-state block limit))
+         (before (+ (romacs-agent-log-call-count block) (if (aref st 4) 0 1)))
          (count (+ (romacs-agent-log-call-count block)
                    (romacs-agent-log--live-push st text)))
          ;; Lines whole and the one under way.
          (total (+ count (if (aref st 4) 0 1)))
-         (shown (romacs-agent-log--live-shown st limit))
-         (prefix (concat romacs-agent-log--tool-indent "  " (romacs-agent-glyph 'running) " "))
-         (hang (romacs-agent-glyph-hang prefix))
+         (shown (mapcar #'romacs-agent-log--live-line (romacs-agent-log--live-shown st limit)))
          (under (romacs-agent-log-call-under block))
          (live (or (romacs-agent-log-call-live block) (copy-marker under))))
     (setf (romacs-agent-log-call-live block) live
           (romacs-agent-log-call-count block) count)
-    (romacs-agent-log--writing (delete-region live under))
-    (romacs-agent-log--put (romacs-agent-log--indent
-                            (concat (propertize (concat prefix
-                                                        (if (> total (length shown))
-                                                            (format "running: %d lines so far, the last %d\n" total (length shown))
-                                                          (format "running: %d line%s so far\n" total (if (= total 1) "" "s"))))
-                                                'face 'romacs-agent-log-note)
-                                    (propertize (concat hang (string-join shown (concat "\n" hang)) "\n") 'face 'romacs-agent-log-output))
-                            (romacs-agent-log-call-depth block))
-                           block)))
+    (romacs-agent-log--writing
+      (let ((cursor (romacs-agent-log--live-place (point) live under (- total before)))
+            (selection (romacs-agent-log--live-place (mark t) live under (- total before))))
+        (delete-region live under)
+        (romacs-agent-log--put (romacs-agent-log--live-text shown total (romacs-agent-log-call-depth block)) block)
+        (when-let* ((pos (romacs-agent-log--live-position cursor under (length shown)))) (goto-char pos))
+        (when-let* ((pos (romacs-agent-log--live-position selection under (length shown))))
+          (set-marker (mark-marker) pos))))))
 
 (defun romacs-agent-log--tool (event)
   "Draw tool EVENT: its call as it starts, its output under it as it ends."
