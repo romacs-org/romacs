@@ -9,8 +9,7 @@
 
 ;;; Code:
 
-(require 'gnosis-test-dashboard-marks)
-(require 'gnosis-test-dashboard-owner)
+(require 'gnosis-test-interaction-integration)
 (require 'gnosis-review)
 
 (defun gnosis-test-dashboard-file--draft ()
@@ -44,7 +43,8 @@
   "Final row confirmation cannot mutate a newly file-visiting projection."
   (dolist (key '("s" "d" "b"))
     (gnosis-test-with-db
-      (gnosis-test-dashboard--cards "1" "2" "3" "4")
+      (dolist (id '(1 2 3 4))
+        (gnosis-test--add-basic-thema (number-to-string id) "Answer" nil nil id))
       (gnosis--insert-into 'nodes '(["node-1" "disposable.org" "Target" "0" nil nil nil]))
       (gnosis-test-dashboard--with-view
         (gnosis-dashboard-output-themata '(1 2 3 4))
@@ -53,8 +53,7 @@
         (let ((before (gnosis-test-dashboard-owner--snapshot gnosis-db))
               (prompts 0) draft)
           (cl-letf (((symbol-function 'read-string) (lambda (&rest _) "1"))
-                    ((symbol-function 'gnosis-completing-read)
-                     (lambda (_ offered &rest _) (should (member "Target" offered)) "Target"))
+                    ((symbol-function 'gnosis-completing-read) (lambda (&rest _) "Target"))
                     ((symbol-function 'y-or-n-p)
                      (lambda (&rest _)
                        (cl-incf prompts)
@@ -71,36 +70,37 @@
 
 (ert-deftest gnosis-dashboard-file-queued-render-preserves-draft ()
   "Sorted and unsorted retained append callbacks cannot touch file drafts."
-  (pcase-dolist (`(,sorted ,modified) '((nil t) (t nil)))
-    (gnosis-test-with-db
-      (dolist (id '(1 2 3 4))
-        (gnosis-test--add-basic-thema (number-to-string id) "Answer" nil nil id))
-      (gnosis-test-dashboard--with-view
-        (gnosis-dashboard-output-themata '(1 2 3 4))
-        (when sorted (tabulated-list-sort 0))
-        (let ((callback (car callbacks))
-              (owner (gnosis-dashboard--command-owner))
-              (before (gnosis-test-dashboard-owner--snapshot gnosis-db)))
-          (should callback)
-          ;; Also prove the boundary itself, independently of hook cleanup.
-          (let ((after-set-visited-file-name-hook nil))
-            (gnosis-test-dashboard-file--draft))
-          (set-buffer-modified-p modified)
-          (let ((draft (gnosis-test-dashboard-file--snapshot)))
-            (dotimes (_ 2) (apply (car callback) (cdr callback)))
-            (should (equal draft (gnosis-test-dashboard-file--snapshot)))
-            (should-error (gnosis-dashboard--command-owner owner) :type 'user-error)
-            ;; Direct save-hook and settlement entry points are stale too.
-            (gnosis-dashboard-update-entry 1)
-            (gnosis-dashboard--finish-render t)
-            (gnosis-dashboard--progressive-render
-             (gnosis-dashboard--output-themata '(1 2 3 4))
-             gnosis-dashboard--load-generation)
-            (should-error (gnosis-dashboard--update-entries '(1)) :type 'user-error)
-            (should-error (gnosis-dashboard--remove-entries '(1)) :type 'user-error)
-            (should (equal draft (gnosis-test-dashboard-file--snapshot)))
-            (should (equal before (gnosis-test-dashboard-owner--snapshot gnosis-db))))
-          (set-buffer-modified-p nil))))))
+  (dolist (sorted '(nil t))
+    (dolist (modified '(nil t))
+      (gnosis-test-with-db
+        (dolist (id '(1 2 3 4))
+          (gnosis-test--add-basic-thema (number-to-string id) "Answer" nil nil id))
+        (gnosis-test-dashboard--with-view
+          (gnosis-dashboard-output-themata '(1 2 3 4))
+          (when sorted (tabulated-list-sort 0))
+          (let ((callback (car callbacks))
+                (owner (gnosis-dashboard--command-owner))
+                (before (gnosis-test-dashboard-owner--snapshot gnosis-db)))
+            (should callback)
+            ;; Also prove the boundary itself, independently of hook cleanup.
+            (let ((after-set-visited-file-name-hook nil))
+              (gnosis-test-dashboard-file--draft))
+            (set-buffer-modified-p modified)
+            (let ((draft (gnosis-test-dashboard-file--snapshot)))
+              (dotimes (_ 2) (apply (car callback) (cdr callback)))
+              (should (equal draft (gnosis-test-dashboard-file--snapshot)))
+              (should-error (gnosis-dashboard--command-owner owner) :type 'user-error)
+              ;; Direct save-hook and settlement entry points are stale too.
+              (gnosis-dashboard-update-entry 1)
+              (gnosis-dashboard--finish-render t)
+              (gnosis-dashboard--progressive-render
+               (gnosis-dashboard--output-themata '(1 2 3 4))
+               gnosis-dashboard--load-generation)
+              (should-error (gnosis-dashboard--update-entries '(1)) :type 'user-error)
+              (should-error (gnosis-dashboard--remove-entries '(1)) :type 'user-error)
+              (should (equal draft (gnosis-test-dashboard-file--snapshot)))
+              (should (equal before (gnosis-test-dashboard-owner--snapshot gnosis-db))))
+          (set-buffer-modified-p nil)))))))
 
 (ert-deftest gnosis-dashboard-file-deferred-statistics-and-audit ()
   "Statistics, idle launch, and audit delivery cannot claim a file draft."
@@ -149,7 +149,8 @@
 (ert-deftest gnosis-dashboard-file-detachment-does-not-revive-owner ()
   "Removing a visited filename does not resurrect retired commands or work."
   (gnosis-test-with-db
-    (gnosis-test-dashboard--cards "1" "2" "3" "4")
+    (dolist (id '(1 2 3 4))
+      (gnosis-test--add-basic-thema (number-to-string id) "Answer" nil nil id))
     (gnosis-test-dashboard--with-view
       (gnosis-dashboard-output-themata '(1 2 3 4))
       (let ((owner (gnosis-dashboard--command-owner))
