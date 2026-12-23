@@ -157,13 +157,23 @@ loaded if a start left it a row."
     (when-let* ((id (or (gethash key romacs-agent--requests) disk)))
       (romacs-agent-get id))))
 
-(defun romacs-agent--set-options (session options)
-  "Make OPTIONS SESSION's, in its manifest too.  Out of plan mode, it
-offers no plan to proceed with."
+(defun romacs-agent--take-options (session options)
+  "Apply OPTIONS to SESSION in memory without waiting."
   (setf (romacs-agent-options session) options)
-  (unless (plist-get options :plan) (setf (romacs-agent-plan-offer session) nil))
-  (romacs-agent--manifest-put session "options" (romacs-agent--options-object options))
+  (unless (plist-get options :plan) (setf (romacs-agent-plan-offer session) nil)))
+
+(defun romacs-agent--save-options (session)
+  "Save SESSION's current options and announce the change."
+  ;; The write can wait while the harness refuses the mode: save until current.
+  (let ((saved 'none))
+    (while (not (eq saved (setq saved (romacs-agent-options session))))
+      (romacs-agent--manifest-put session "options" (romacs-agent--options-object saved))))
   (romacs-agent--changed session))
+
+(defun romacs-agent--set-options (session options)
+  "Make OPTIONS SESSION's, in its manifest too."
+  (romacs-agent--take-options session options)
+  (romacs-agent--save-options session))
 
 (defun romacs-agent--mode-seen (session mode)
   "SESSION's harness says it is in permission MODE.  Live only (on a

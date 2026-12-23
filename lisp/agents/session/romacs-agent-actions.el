@@ -28,6 +28,29 @@
   (unless (romacs-agent--harness-free-p session)
     (user-error "Session %s is busy: switch to %s once this turn ends" (romacs-agent-title session) mode)))
 
+(defun romacs-agent--change-mode (session options action note)
+  "Apply OPTIONS and ACTION to SESSION, journal NOTE and save the result.
+ACTION is a live mode line, `restart', or nil for a change by options alone."
+  (let* ((connection (romacs-agent-connection session))
+         (live (process-live-p connection))
+         (line (and live (hash-table-p action) action))
+         (restart (and live (eq action 'restart))))
+    (when restart (romacs-agent--check-mode-relaunch session (plist-get options :mode)))
+    ;; A mode report during the send can fill in :plan-from.  The manifest
+    ;; write can wait for a reattachment, so save the current options last.
+    (romacs-agent--take-options session options)
+    (unwind-protect
+        (progn
+          (when line (romacs-agent--line session line))
+          (if (and line (not (eq connection (romacs-agent-connection session))))
+              (message "Connection changed while sending the mode. Check the running harness")
+            (romacs-agent--note session note))
+          (when restart
+            (if (eq connection (romacs-agent-connection session))
+                (romacs-agent--relaunch session)
+              (message "Mode saved, not applied to the running harness"))))
+      (romacs-agent--save-options session))))
+
 (defun romacs-agent-set-mode (session mode)
   "Switch SESSION to harness permission MODE (one of `romacs-agent-modes').
 Switching to \"plan\" delegates to `romacs-agent-set-plan' so the prior
@@ -48,17 +71,12 @@ effect on the next turn."
           (romacs-agent--check-note session)
           (let* ((setter (romacs-agent--harness-get session :set-mode))
                  (plan-fn (and was-plan (not setter) (romacs-agent--harness-get session :plan)))
-                 (live (process-live-p (romacs-agent-connection session)))
                  (action (cond (setter (funcall setter session mode))
                                (plan-fn (funcall plan-fn session nil mode))))
-                 (relaunch (and live (eq action 'restart))))
-            (when relaunch (romacs-agent--check-mode-relaunch session mode))
-            (romacs-agent--set-options
-             session (append (list :mode mode) (romacs-agent--without options '(:plan :plan-from :mode))))
-            (when (and live (hash-table-p action)) (romacs-agent--line session action))
-            (let ((label (or (and entry (plist-get (cdr entry) :label)) mode)))
-              (romacs-agent--note session (romacs-mcp--object "type" "mode" "mode" mode "label" label)))
-            (when relaunch (romacs-agent--relaunch session))))))))
+                 (label (or (plist-get (cdr entry) :label) mode)))
+            (romacs-agent--change-mode
+             session (append (list :mode mode) (romacs-agent--without options '(:plan :plan-from :mode)))
+             action (romacs-mcp--object "type" "mode" "mode" mode "label" label))))))))
 
 (defun romacs-agent-set-plan (session on)
   "Put SESSION in its harness's own plan mode when ON, else back in the
@@ -73,16 +91,14 @@ launch."
          (from (or (plist-get options :plan-from) (and now (not (equal now "plan")) now)
                    (plist-get options :mode))))
     (unless (eq (and (plist-get options :plan) t) (and on t))
-      ;; Its note able to go first: never the option changed and its note lost.
       (romacs-agent--check-note session)
-      (romacs-agent--set-options
+      (romacs-agent--change-mode
        session (append (and on (list :plan t)) (and on from (list :plan-from from))
-                       (romacs-agent--without options '(:plan :plan-from))))
-      (when-let* ((line (romacs-agent--harness-get session :plan))
-                  ((process-live-p (romacs-agent-connection session)))
-                  (object (funcall line session on from)))
-        (romacs-agent--line session object))
-      (romacs-agent--note session (romacs-mcp--object "type" "plan" "on" (if on t :false))))))
+                       (romacs-agent--without options '(:plan :plan-from)))
+       (when-let* ((line (romacs-agent--harness-get session :plan))
+                   ((process-live-p (romacs-agent-connection session))))
+         (funcall line session on from))
+       (romacs-mcp--object "type" "plan" "on" (if on t :false))))))
 
 (defun romacs-agent-proceed (id seq)
   "Proceed with the plan session ID offers, its event's SEQ: it leaves
