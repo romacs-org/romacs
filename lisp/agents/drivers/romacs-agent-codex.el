@@ -332,7 +332,7 @@ steers): each (TEXT IMAGES), oldest first."
 (defun romacs-agent--codex-notification-context (session method params)
   "Read the values needed for Codex notification METHOD with PARAMS."
   (pcase method
-    ((or "turn/started" "thread/tokenUsage/updated") (list :state (romacs-agent-driver-state session)))
+    ((or "turn/started" "thread/tokenUsage/updated" "account/rateLimits/updated") (list :state (romacs-agent-driver-state session)))
     ("turn/completed" (list :state (romacs-agent-driver-state session) :reply (romacs-agent-reply session)))
     ("item/reasoning/summaryTextDelta"
      (list :shown (romacs-agent--codex-shown session "reasoning" (gethash "itemId" params))))
@@ -374,11 +374,36 @@ steers): each (TEXT IMAGES), oldest first."
           ((not method)
            (let ((options (romacs-agent-options session)))
              (list :state state :model (plist-get options :model) :mode (plist-get options :mode)
+                   :provider (romacs-agent-provider session) :thread (romacs-agent-harness-session session)
                    :interrupted (romacs-agent-interrupted session))))
           (t (let ((own (romacs-agent-harness-session session)) (params (gethash "params" line)))
                (nconc (list :thread own :candidate (plist-get state :codex-candidate))
                       (unless (romacs-agent--codex-other-thread-p own method params)
                         (romacs-agent--codex-notification-context session method params))))))))
+
+;;; Account usage
+
+(defun romacs-agent--codex-usage-timeout (session id)
+  "Expire SESSION's usage read ID without disturbing later reports."
+  (let ((read (plist-get (romacs-agent-driver-state session) :usage-read)))
+    (when (equal id (car read))
+      (romacs-agent--apply-driver-state session '(:usage-read nil))
+      (when (and (romacs-agent--live-p session)
+                 (equal read (list id (romacs-agent-provider session) (romacs-agent-harness-session session))))
+        (romacs-agent--raise session '(:type rate-limit :paused "Codex usage read timed out"))))))
+
+(defun romacs-agent--codex-usage-request (session)
+  "Ask the live thread's provider for a snapshot without starting a turn."
+  (when-let* (((romacs-agent--live-p session)) ((romacs-agent--harness-live-p session))
+              ((romacs-agent--ready-p session))
+              (thread (plist-get (romacs-agent-driver-state session) :thread))
+              ((equal thread (romacs-agent-harness-session session)))
+              (params (romacs-mcp--object "threadId" thread "excludeResetCreditDetails" t))
+              (line (romacs-agent-driver-rpc-request "account/rateLimits/read" (romacs-agent-request-id session) params))
+              (id (gethash "id" line)))
+    (romacs-agent--apply-driver-state session (list :usage-read (list id (romacs-agent-provider session) thread)))
+    (run-at-time 30 nil #'romacs-agent--codex-usage-timeout session id)
+    line))
 
 ;;; Files and registration
 
@@ -424,6 +449,7 @@ thread: its rollout, wherever its day put it, compressed or not."
   :renew #'ignore
   :manual-renew-only t
   :credentials-stamp #'romacs-agent--codex-credentials-stamp
+  :usage-request #'romacs-agent--codex-usage-request
   :select #'romacs-agent--codex-select
   :skills-probe #'romacs-agent--codex-skills-probe
   :models-probe #'romacs-agent--codex-models-probe

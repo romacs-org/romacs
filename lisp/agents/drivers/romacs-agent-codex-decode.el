@@ -47,6 +47,8 @@
            (romacs-agent--codex-maintenance-events direction line state id))
           ((eq direction 'in) (romacs-agent--codex-decode-input line context))
           ((gethash "type" line) (romacs-agent--codex-exec-events context line))
+          ((and (not method) (equal (romacs-agent-driver-rpc-method id) "account/rateLimits/read"))
+           (romacs-agent--codex-usage-answer context id line))
           ((not method)
            (romacs-agent--codex-answer state (plist-get context :model) (plist-get context :interrupted)
                                        id line (plist-get context :mode)))
@@ -354,7 +356,12 @@ A failed RESULT or ERROR leaves the turn and its prompt title alone."
          (list (list :type 'tool-output :id (gethash "itemId" params) :text (concat message "\n")))))
       ("turn/plan/updated" (list (list :type 'status :text (romacs-agent--codex-plan params (plist-get context :marks)))))
       ("skills/changed" '((:type skills-changed)))
-      ("account/rateLimits/updated" (romacs-agent--codex-rate-limits-events params))
+      ("account/updated" '((:type handshake :state (:usage-read nil :usage-account nil))))
+      ("account/rateLimits/updated"
+       (when-let* ((events (romacs-agent--codex-rate-limits-events params)))
+         (if (plist-get state :usage-read)
+             (cons '(:type handshake :state (:usage-read nil)) events)
+           events)))
       ("thread/tokenUsage/updated" (romacs-agent--codex-token-usage-events state params))
       ((or "thread/name/updated" "thread/started") (romacs-agent--codex-title-events params))
       ((and (or "thread/goal/updated" "thread/goal/cleared") (guard (hash-table-p params)))
@@ -363,18 +370,23 @@ A failed RESULT or ERROR leaves the turn and its prompt title alone."
        (let ((text (romacs-agent-driver-rpc-error params)))
          (if (eq (gethash "willRetry" params) t) (list (list :type 'status :text (format "Retrying: %s" text)))
            (list (list :type 'error :text text)))))
-      ("serverRequest/resolved"
-       (when-let* ((id (plist-get context :resolved))) (list (list :type 'answered :request-id id :how 'harness))))
-      ("model/rerouted" (list (list :type 'status :text (format "Model rerouted to %s" (gethash "toModel" params)))))
-      ((or "warning" "configWarning" "deprecationNotice")
-       (list (list :type 'status :text (or (gethash "message" params) (gethash "summary" params)))))
-      ("thread/settings/updated"
-       (when-let* ((patch (romacs-agent--codex-settings-patch (gethash "threadSettings" params))))
-         (list (list :type 'handshake :state patch))))
-      ("thread/compacted" (romacs-agent--compaction-events nil))
-      ((and "item/commandExecution/terminalInteraction" (guard (equal (gethash "stdin" params) ""))) nil)
-      ((guard (or (string-prefix-p "account/" method) (member method romacs-agent--codex-ignored-notifications))) nil)
-      (_ (list (list :type 'unknown :raw params :method method))))))
+      (_ (romacs-agent--codex-notice context method params)))))
+
+(defun romacs-agent--codex-notice (context method params)
+  "Decode Codex settings, approvals and warnings outside the turn stream."
+  (pcase method
+    ("serverRequest/resolved"
+     (when-let* ((id (plist-get context :resolved))) (list (list :type 'answered :request-id id :how 'harness))))
+    ("model/rerouted" (list (list :type 'status :text (format "Model rerouted to %s" (gethash "toModel" params)))))
+    ((or "warning" "configWarning" "deprecationNotice")
+     (list (list :type 'status :text (or (gethash "message" params) (gethash "summary" params)))))
+    ("thread/settings/updated"
+     (when-let* ((patch (romacs-agent--codex-settings-patch (gethash "threadSettings" params))))
+       (list (list :type 'handshake :state patch))))
+    ("thread/compacted" (romacs-agent--compaction-events nil))
+    ((and "item/commandExecution/terminalInteraction" (guard (equal (gethash "stdin" params) ""))) nil)
+    ((guard (or (string-prefix-p "account/" method) (member method romacs-agent--codex-ignored-notifications))) nil)
+    (_ (list (list :type 'unknown :raw params :method method)))))
 
 (defun romacs-agent--codex-turn-ack (state params)
   "Accept a turn ID from a reply or notification in PARAMS unless STATE saw it end."
@@ -436,6 +448,23 @@ A failed RESULT or ERROR leaves the turn and its prompt title alone."
     (append (list (list :type 'usage :context-used (gethash "totalTokens" (gethash "last" usage))))
             (when (and window (not (eql window (plist-get state :window))))
               (list (list :type 'handshake :state (list :window window)))))))
+
+(defun romacs-agent--codex-usage-answer (context id line)
+  "Decode LINE only for the pending read ID on the same thread and account."
+  (let* ((state (plist-get context :state))
+         (result (gethash "result" line))
+         (account (and (hash-table-p result) (romacs-agent--value (gethash "accountId" result))))
+         (known (plist-get state :usage-account)))
+    (when (equal (plist-get state :usage-read)
+                 (list id (plist-get context :provider) (plist-get context :thread)))
+      (let* ((error (or (romacs-agent-driver-rpc-error line)
+                        (and known (not (equal account known)) "Codex usage account changed")
+                        (unless (and (hash-table-p result) (eq (gethash "ordinaryUsageAllowed" result) t))
+                          "Codex did not confirm ordinary usage")))
+             (report (and (not error) (car (romacs-agent--codex-rate-limits-events result)))))
+        (list (list :type 'handshake :state (list :usage-read nil :usage-account (or known account)))
+              (if report (append report '(:snapshot t))
+                (list :type 'rate-limit :paused (or error "No Codex usage windows"))))))))
 
 (defun romacs-agent--codex-rate-limits-events (params)
   "Decode Codex account usage PARAMS into a `rate-limit' patch of its
