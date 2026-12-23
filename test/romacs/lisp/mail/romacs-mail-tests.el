@@ -627,12 +627,14 @@ the one that took its number has its own.")
                                (string-match-p "flagged" (buffer-string))))))
                   ;; Toggle msg 10 expands it.
                   (goto-char (point-min))
+                  (romacs-mail-point-seen)
                   (romacs-mail-show-toggle)
                   (should (string-match-p "First collapsed body" (buffer-string)))
                   ;; RET on attachment asks `part' and visits returned path.
                   (let ((pos (text-property-not-all (point-min) (point-max) 'romacs-mail-attachment nil)))
                     (should pos)
                     (goto-char pos)
+                    (romacs-mail-point-seen)
                     (romacs-mail-show-open-or-toggle)
                     (should (romacs-mail-tests--wait
                              (lambda () (get-file-buffer att-file))))
@@ -1772,8 +1774,10 @@ clean Cc, and point on a dedicated blank reply line."
           (should (romacs-mail-tree--unread-p (gethash "m4@example.org" romacs-mail-tree--by-id)))
           ;; Moving in the tree never opens or fetches a message.
           (romacs-mail-tree-next-unread)
+          (romacs-mail-point-seen)
           (should (equal (romacs-mail-tree--id-at-point) "m3@example.org"))
           (romacs-mail-tree-previous-unread)
+          (romacs-mail-point-seen)
           (should (equal (romacs-mail-tree--id-at-point) "m4@example.org"))
           (should-not (assoc "show" fake-requests))
           (should-not (get-buffer "*romacs-mail-message: m1@example.org*"))
@@ -1823,8 +1827,10 @@ clean Cc, and point on a dedicated blank reply line."
                 (set-window-buffer right tree)
                 (select-window left)
                 (romacs-mail-tree--goto "m4@example.org" t)
+                (romacs-mail-point-seen)
                 (select-window right)
                 (romacs-mail-tree--goto "m5@example.org" t)
+                (romacs-mail-point-seen)
                 (setq romacs-mail-tree--width (1+ (or romacs-mail-tree--width 80)))
                 (romacs-mail-tree--resized right)
                 (should (equal (save-excursion (goto-char (window-point left)) (romacs-mail-tree--id-at-point)) "m4@example.org"))
@@ -1848,16 +1854,19 @@ clean Cc, and point on a dedicated blank reply line."
                     (romacs-mail-tree--redisplay)
                     (select-window right)
                     (romacs-mail-tree--goto 80 t)
+                    (romacs-mail-point-seen)
                     (forward-char 2)
                     (select-window left)
                     (romacs-mail-tree--goto 4 t)
+                    (romacs-mail-point-seen)
                     (select-window right)
                     (setq romacs-mail-tree--width (1+ (or romacs-mail-tree--width 80)))
                     (romacs-mail-tree--resized right)
                     (should (eql (save-excursion (goto-char (window-point left)) (romacs-mail-tree--id-at-point)) 4))
                     (should (eql (save-excursion (goto-char (window-point right)) (romacs-mail-tree--id-at-point)) 80))))))
             (romacs-mail-tree--goto "m3@example.org" t)
-            (romacs-mail-point-reset)   ; From here on by Lisp alone, not by keys.
+            (romacs-mail-point-seen)
+            (romacs-mail-point-seen)
             ;; Shown read at once, without waiting for the daemon: the
             ;; `changed' that tag causes is not refetched, the next one is.
             (should-not (romacs-mail-tree--unread-p (gethash "m4@example.org" romacs-mail-tree--by-id)))
@@ -1871,6 +1880,7 @@ clean Cc, and point on a dedicated blank reply line."
               (fake-send-event "changed" (romacs-agent-rpc-object "threads" [7]))
               (should (romacs-mail-tests--wait (lambda () (= (funcall trees) 2)))))
             (romacs-mail-tree-previous-sibling)
+            (romacs-mail-point-seen)
             (should (equal (romacs-mail-tree--id-at-point) "m2@example.org"))
             (romacs-mail-tree-toggle-subtree)
             (should (equal (mapcar (lambda (r) (gethash "id" r)) romacs-mail-tree--visible) '("m1@example.org" "m2@example.org" "m3@example.org" "m5@example.org")))
@@ -1886,6 +1896,7 @@ clean Cc, and point on a dedicated blank reply line."
               (should (string-match-p "▸ 1 " (aref (funcall romacs-mail-tree--format 1) 4)))
               (should (equal (romacs-mail-tree--id-at-point) "m2@example.org")))
             (romacs-mail-tree-parent)
+            (romacs-mail-point-seen)
             (should (equal (romacs-mail-tree--id-at-point) "m1@example.org"))
             (romacs-mail-tree-only-author)
             ;; Ann's reply under the folded message stays folded; its parent is context.
@@ -1897,15 +1908,18 @@ clean Cc, and point on a dedicated blank reply line."
             (should (equal (mapcar (lambda (r) (gethash "id" r)) romacs-mail-tree--visible) '("m1@example.org" "m3@example.org" "m5@example.org")))
             (should (equal (romacs-mail-tree--id-at-point) "m3@example.org"))
             (romacs-mail-tree-next-matching)
+            (romacs-mail-point-seen)
             (should (equal (romacs-mail-tree--id-at-point) "m5@example.org"))
             (romacs-mail-tree-previous-matching)
             (romacs-mail-tree-previous-matching)
+            (romacs-mail-point-seen)
             (should (equal (romacs-mail-tree--id-at-point) "m3@example.org"))
             (should (string-match-p "/ side" (romacs-mail-tree--header-line)))
             (romacs-mail-tree--set-filter nil)
             (should (= (length romacs-mail-tree--visible) 4))
             ;; Tags at point go to the message, `*' to the thread.
             (romacs-mail-tree--goto "m3@example.org")
+            (romacs-mail-point-seen)
             (romacs-mail-toggle-flag)
             (romacs-mail-tag-all '(("seen-all") . nil))
             (should (romacs-mail-tests--wait
@@ -1921,6 +1935,7 @@ clean Cc, and point on a dedicated blank reply line."
             ;; A killed viewer comes back on the next RET; a leaf has nothing to fold.
             (kill-buffer viewer)
             (romacs-mail-tree--goto "m5@example.org")
+            (romacs-mail-point-seen)
             (should-error (romacs-mail-tree-toggle-subtree) :type 'user-error)
             (romacs-mail-tree-show-message)
             (setq viewer (with-current-buffer tree romacs-mail-tree--viewer))
@@ -2105,6 +2120,7 @@ restore on \\[keyboard-quit]."
           (should (romacs-mail-tests--wait
                    (lambda () (equal romacs-mail-search--query "(tag:emacs-devel) and (vibe)"))))
           (romacs-list-next 1)
+          (romacs-mail-point-seen)
           (should (equal (plist-get (romacs-mail-search--current-meta) :thread) "m2@example.org"))
           (cl-letf (((symbol-function 'romacs-mail-read-query)
                      (lambda (_prompt initial on-change allow-empty)
@@ -2882,9 +2898,11 @@ search again, as for changed mail, keeps the row at point."
             (with-current-buffer show-buf
               ;; Plain message (20) has no HTML row and errors on H.
               (goto-char (point-min))
+              (romacs-mail-point-seen)
               (should-error (romacs-mail-html-open) :type 'user-error)
               ;; TAB lands on the HTML row of message 21; it has mouse bindings and RET opens it.
               (romacs-mail-show-next-button)
+              (romacs-mail-point-seen)
               (should (get-text-property (point) 'romacs-mail-html))
               (let ((km (get-text-property (point) 'keymap)))
                 (should (keymapp km))
@@ -3383,6 +3401,7 @@ multi-message threads and explicit tree commands still open tree view."
           ;; Single-message thread 2 opens directly and clears stale search terms.
           (should (eq (current-buffer) inbox-buf))
           (romacs-list-next 1)
+          (romacs-mail-point-seen)
           (should (equal (plist-get (romacs-mail-search--current-meta) :thread) "m2@example.org"))
           (romacs-mail-search-show-thread)
           (should (derived-mode-p 'romacs-mail-show-mode))

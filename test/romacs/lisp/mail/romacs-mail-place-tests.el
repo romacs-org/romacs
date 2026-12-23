@@ -4,8 +4,8 @@
 ;;; Commentary:
 ;; A view that is drawn again, restored or left for a prompt has each
 ;; window's point on the mail it was on, while that is drawn.  A command acts
-;; on the mail its user went to, or says that point is on another.  On a real
-;; daemon, as romacs-mail-identity-tests.el; what a command did is read
+;; on the mail its user saw at point, or says that point is on another.  On a
+;; real daemon, as romacs-mail-identity-tests.el; what a command did is read
 ;; from the index.
 
 ;;; Code:
@@ -49,6 +49,7 @@
   (let ((windows (list (selected-window) (split-window))))
     (set-window-buffer (cadr windows) buffer)
     (cl-mapc #'romacs-mail-place-tests--put windows (list one two))
+    (dolist (window windows) (with-selected-window window (romacs-mail-point-seen)))
     windows))
 
 (defmacro romacs-mail-place-tests--said-p (text)
@@ -248,44 +249,24 @@ both ways round."
            (switch-to-buffer buffer)
            ,@body)))))
 
-(ert-deftest romacs-mail-place-a-search-given-up-deletes-no-other-mail ()
-  "Another window shows the same view, at another mail."
-  (romacs-mail-place-tests--each (buffer id other)
-    (romacs-mail-place-tests--type "C-x 2")
-    (romacs-mail-place-tests--go other)
-    (romacs-mail-place-tests--type "C-x o")
-    (romacs-mail-place-tests--go id)
-    (let ((romacs-mail-place-tests--do #'redraw)) (romacs-mail-place-tests--type "s a n n <f8> C-g"))
-    (should (eq buffer (window-buffer)))
-    (romacs-mail-place-tests--deletes-only id)))
+;; Coming back to a view is a command of the user's, and shows where point is.
 
-(ert-deftest romacs-mail-place-a-view-come-back-to-deletes-no-other-mail ()
-  "Its mail went, or it was drawn again, while the window showed another buffer."
-  (dolist (gone '(nil t))
+(ert-deftest romacs-mail-place-a-command-that-comes-back-shows-its-mail ()
+  "What is at point as a search given up, a buffer shown again or a window
+configuration ends is what goes, unasked, also when it is another mail."
+  (dolist (back '("s a n n <f8> C-g" "C-x b * o t h e r * RET <f8> C-x b RET" "C-x r w q <f8> C-x r j q"))
     (romacs-mail-place-tests--each (buffer id other)
+      (ignore other)
       (romacs-mail-place-tests--go id)
-      (romacs-mail-place-tests--type "C-x b * o t h e r * RET")
-      (should-not (eq buffer (window-buffer)))
-      (if gone (lose id) (redraw))
-      (let ((romacs-mail-place-tests--do (lambda () (switch-to-buffer buffer)))) (romacs-mail-place-tests--type "<f8>"))
-      (when (and gone list) (romacs-mail-place-tests--drawn (lambda () (equal other (romacs-mail-place-tests--here)))))
-      (let ((said (romacs-mail-place-tests--deletes-only id)))
-        (when gone (should said) (should (equal (list other) (romacs-mail-identity-tests--tagged "deleted"))))))))
-
-(ert-deftest romacs-mail-place-a-window-configuration-deletes-no-other-mail ()
-  "One saved before the view was drawn again, whose windows moved since."
-  (dolist (moved '(nil t))
-    (romacs-mail-place-tests--each (buffer id other)
-      (ignore buffer)
-      (romacs-mail-place-tests--type "C-x 2")
-      (romacs-mail-place-tests--go other)
-      (romacs-mail-place-tests--type "C-x o")
-      (romacs-mail-place-tests--go id)
-      (romacs-mail-place-tests--type "C-x o C-x r w q")
-      (redraw)
-      (romacs-mail-place-tests--type "C-x r j q C-x o")
-      (when moved (romacs-mail-place-tests--type "C-u 1 C-x o C-x o"))
-      (romacs-mail-place-tests--deletes-only id))))
+      (let ((romacs-mail-place-tests--do #'redraw)) (romacs-mail-place-tests--type back))
+      (should (eq buffer (window-buffer)))
+      (set-buffer buffer)
+      (when list (romacs-list-rows--freshen t))
+      (romacs-mail-point-seen)
+      (let ((shown (romacs-mail-place-tests--here)))
+        (should shown)
+        (should-not (romacs-mail-place-tests--type "d"))
+        (should (equal (list shown) (romacs-mail-identity-tests--tagged "deleted")))))))
 
 (ert-deftest romacs-mail-place-a-far-window-deletes-no-other-mail ()
   "Its row is far below what a new index has drawn."
@@ -304,8 +285,7 @@ both ways round."
           (romacs-mail-place-tests--type "C-x o M-<")
           (rebuild (reverse threads))
           (should (romacs-mail-e2e--wait (lambda () (with-current-buffer list (and romacs-mail-search--shown (not romacs-mail-search--pending))))))
-          (romacs-mail-place-tests--type "C-x o")
-          (romacs-mail-place-tests--deletes-only far))))))
+          (should (member (romacs-mail-place-tests--act #'romacs-mail-delete (next-window)) `(asked (,far)))))))))
 
 (ert-deftest romacs-mail-place-a-far-window-of-a-tree-deletes-no-other-mail ()
   "Its row is far below what a tree drawn again has."
@@ -322,8 +302,7 @@ both ways round."
         (romacs-mail-place-tests--type "C-x o M-<")
         (index '(("099" "early" "Plans" "In-Reply-To: <m100@example.org>")))
         (romacs-mail-place-tests--settled tree 361)
-        (romacs-mail-place-tests--type "C-x o")
-        (romacs-mail-place-tests--deletes-only far)))))
+        (should (member (romacs-mail-place-tests--act #'romacs-mail-delete (next-window)) `(asked (,far))))))))
 
 (ert-deftest romacs-mail-place-a-mail-that-left-lends-its-place-to-the-next-alone ()
   "Not to the one before it, where a window configuration can put point."
@@ -340,37 +319,18 @@ both ways round."
         (should (string-search "another mail" (romacs-mail-place-tests--type "d")))
         (should (equal '("m104") (romacs-mail-identity-tests--tagged "deleted")))))))
 
-(ert-deftest romacs-mail-place-a-restored-view-deletes-no-other-mail ()
-  "The mail point was on is not in the index any more."
-  (dolist (view romacs-mail-place-tests--views)
-    (romacs-mail-place-tests--with-view view
-      (let ((warm-restart-activate-functions nil))
-        (romacs-mail-place-tests--go two)
-        (let ((buffer (romacs-mail-desktop-tests--restart buffer)))
-          (rebuild (list (car (if list romacs-mail-place-tests--twins romacs-mail-identity-tests--mine))))
-          (romacs-mail-desktop-tests--show buffer)
-          (romacs-mail-desktop-tests--settled buffer)
-          (should (romacs-mail-place-tests--deletes-only two)))))))
-
-(ert-deftest romacs-mail-place-only-going-to-a-mail-confirms-it ()
-  "Not a prefix argument, a redraw or a prompt that is quit."
-  (dolist (keys '("C-u 3" "C-l" "s a C-g"))
-    (romacs-mail-place-tests--with-view 'thread
-      (romacs-mail-place-tests--go two)
-      (goto-char (point-min))           ; As a redraw does.
-      (romacs-mail-place-tests--type keys)
-      (should (romacs-mail-place-tests--deletes-only two)))))
-
-(ert-deftest romacs-mail-place-a-redraw-in-a-prompt-confirms-nothing ()
-  "Tags read for a mail go to that; the one now at point is not gone to."
+(ert-deftest romacs-mail-place-a-redraw-in-a-prompt-changes-no-target ()
+  "Tags read for a mail go to that one, which the prompt names."
   (romacs-mail-place-tests--with-view 'thread
     (romacs-mail-place-tests--go two)
-    (let ((romacs-mail-place-tests--do
-           (lambda () (with-selected-window (minibuffer-selected-window) (goto-char (point-min))))))
-      (romacs-mail-place-tests--type "+ h e l d <f8> RET"))
-    (should (equal (list two) (romacs-mail-identity-tests--tagged "held")))
-    (should (equal one (romacs-mail-place-tests--here)))
-    (should (romacs-mail-place-tests--deletes-only two))))
+    (let ((prompt nil))
+      (let ((romacs-mail-place-tests--do
+             (lambda ()
+               (setq prompt (minibuffer-prompt))
+               (with-selected-window (minibuffer-selected-window) (goto-char (point-min))))))
+        (should-not (romacs-mail-place-tests--type "+ h e l d <f8> RET")))
+      (should (string-suffix-p "Add tags (Re: Plans): " prompt)))
+    (should (equal (list two) (romacs-mail-identity-tests--tagged "held")))))
 
 (defun romacs-mail-place-tests--click (window id &optional command)
   "Click the first line of the mail ID in WINDOW, by COMMAND if given."
@@ -404,20 +364,259 @@ same view or in another buffer."
     (should-not (romacs-mail-place-tests--type "d"))
     (should (equal (list id) (romacs-mail-identity-tests--tagged "deleted")))))
 
-(ert-deftest romacs-mail-place-a-click-that-only-selects-goes-to-no-mail ()
-  "Point is on another mail since a redraw, and stays there."
-  (romacs-mail-place-tests--beside
-    (romacs-mail-place-tests--put window id)
-    (romacs-mail-place-tests--click window other (lambda (event) (interactive "e") (select-window (posn-window (event-end event)))))
-    (should (string-search "another mail" (romacs-mail-place-tests--type "d")))
-    (should-not (romacs-mail-identity-tests--tagged "deleted"))))
-
 (ert-deftest romacs-mail-place-a-redraw-after-a-click-is-still-asked-about ()
   (romacs-mail-place-tests--beside
     (romacs-mail-place-tests--click window id)
     (romacs-mail-place-tests--put window other) ; As a redraw does.
     (should (string-search "another mail" (romacs-mail-place-tests--type "d")))
     (should-not (romacs-mail-identity-tests--tagged "deleted"))))
+
+;;; The rule: a command acts on the mail that was seen, or asks
+
+(defconst romacs-mail-place-tests--acts
+  '((list romacs-mail-delete romacs-mail-archive romacs-mail-toggle-unread romacs-mail-add-tag
+          romacs-mail-search-show-thread romacs-mail-search-tree romacs-mail-search-reply)
+    (tree romacs-mail-delete romacs-mail-archive romacs-mail-toggle-unread romacs-mail-add-tag
+          romacs-mail-tree-show-message romacs-mail-tree-reply)
+    (thread romacs-mail-delete romacs-mail-archive romacs-mail-toggle-unread romacs-mail-add-tag romacs-mail-show-reply))
+  "Commands that act on the mail at point, by view.")
+
+(defun romacs-mail-place-tests--act (command window)
+  "Do COMMAND by key in WINDOW as it is, and undo what it did here.
+Return `asked', nil when it acted on nothing, or the mails it named to the
+daemon or a reply."
+  (with-current-buffer (window-buffer window)
+    (let ((seen romacs-mail-point--seen) (at (window-point window)) (named nil)
+          (romacs-mail-place-tests--do (lambda () (call-interactively command))))
+      (setq romacs-mail-point--seen (copy-hash-table seen))
+      (unwind-protect
+          (save-window-excursion
+            (cl-letf (((symbol-function 'romacs-mail-request) (lambda (_ params &rest _) (push (json-serialize params) named)))
+                      ((symbol-function 'romacs-mail-reply) (lambda (mail &rest _) (push (romacs-mail-name mail) named)))
+                      ((symbol-function 'romacs-mail-read-tags) (lambda (&rest _) '("held"))))
+              (select-window window)
+              (let ((said (romacs-mail-place-tests--type "<f8>")))
+                (cond ((null said)
+                       (delete-dups (mapcan (lambda (text) (cl-loop with at = 0 while (string-match "\\([a-z0-9]+\\)@example.org~" text at)
+                                                                    do (setq at (match-end 0)) collect (match-string 1 text)))
+                                            named)))
+                      ((string-search "another mail" said) (should-not named) 'asked)
+                      (t (should (string-search "No message" said)) (should-not named) nil)))))
+        (with-current-buffer (window-buffer window)
+          (setq romacs-mail-point--seen seen)
+          (set-window-point window at))))))
+
+(defun romacs-mail-place-tests--unmarked (command window)
+  "What COMMAND does in WINDOW when any mail at point passes for the one seen."
+  (cl-letf (((symbol-function 'romacs-mail-point--same-p) #'always)) (romacs-mail-place-tests--act command window)))
+
+(defun romacs-mail-place-tests--check (view saw)
+  "Check every command of VIEW in each window of SAW, (WINDOW . MAIL)...:
+it is for MAIL alone, or asks.  Return, for each, what it did, and what it
+does with no mail marked."
+  (cl-loop for (window . id) in saw append
+           (cl-loop for command in (cdr (assq view romacs-mail-place-tests--acts))
+                    for did = (romacs-mail-place-tests--act command window)
+                    do (ert-info ((format "%s for %s in %s did %s" command id window did))
+                         (should (member did `(asked nil (,id)))))
+                    collect (cons did (romacs-mail-place-tests--unmarked command window)))))
+
+(defconst romacs-mail-place-tests--draws '(above elsewhere gone rebuilt filled restored)
+  "What draws a view again: mail that comes, the other mail or the one at
+point removed, a new index, one that has the mail at point no more and was
+empty first, and a restart with the mail gone.")
+
+(defun romacs-mail-place-tests--missing (view id)
+  "The mails of VIEW less ID, as `romacs-mail-identity-tests--with' has them."
+  (cl-remove id (if (eq view 'list) romacs-mail-place-tests--twins romacs-mail-identity-tests--mine) :key #'cadr :test #'equal))
+
+(defun romacs-mail-place-tests--drawn-by (draw)
+  "Check each view and command after DRAW, in one window and in two.
+Where a mail goes, the same commands hit another one with nothing marked."
+  (let ((did nil))
+    (dolist (beside '(nil t))
+      (romacs-mail-place-tests--each (buffer id other)
+        (ert-info ((format "%s %s at %s, beside %s" draw view id beside))
+          (romacs-mail-place-tests--go other)
+          (when beside (romacs-mail-place-tests--type "C-x 2"))
+          (romacs-mail-place-tests--go id)
+          (pcase draw
+            ('above (if (not list) (redraw)
+                      (index '(("200" "new" "New")))
+                      (romacs-mail-place-tests--drawn (lambda () (string-search "New" (buffer-string))))))
+            ('elsewhere (lose other))
+            ('gone (lose id))
+            ('rebuilt (redraw))
+            ('filled (replace)
+                       (should (romacs-mail-e2e--wait (lambda () (with-current-buffer buffer (null (romacs-mail-point-name))))))
+                       (index (romacs-mail-place-tests--missing view id))
+                       (should (romacs-mail-e2e--wait
+                                (lambda ()
+                                  (set-buffer buffer)
+                                  (when list (romacs-list-rows--freshen t))
+                                  (or (romacs-mail-point-name) ; As below.
+                                      (and (equal id "start") (string-search "not found" (buffer-string))))))))
+            ('restored (let ((warm-restart-activate-functions nil))
+                         (delete-other-windows)
+                         (setq buffer (romacs-mail-desktop-tests--restart buffer))
+                         (rebuild (romacs-mail-place-tests--missing view id))
+                         (romacs-mail-desktop-tests--show buffer)
+                         ;; A thread kept by the mail that went is found no more.
+                         (should (romacs-mail-e2e--wait
+                                  (lambda () (with-current-buffer buffer (or (not (romacs-desktop-view-recipe))
+                                                                             (string-search "not found" (buffer-string))))))))))
+          (when (memq draw '(gone elsewhere)) (romacs-mail-place-tests--settled buffer 1))
+          (set-buffer buffer)
+          (unless (eq view 'thread) (romacs-list-rows--freshen t))
+          (setq did (append (romacs-mail-place-tests--check
+                             view (cons (cons (selected-window) id)
+                                        (and (cdr (window-list)) (list (cons (next-window) other)))))
+                            did)))))
+    (ert-info ((format "%s" draw))
+      (when (memq draw '(elsewhere gone filled restored))
+        (should (cl-some (lambda (one) (and (eq (car one) 'asked) (consp (cdr one)))) did))))))
+
+(dolist (draw romacs-mail-place-tests--draws)
+  (eval `(ert-deftest ,(intern (format "romacs-mail-place-no-command-hits-a-mail-not-seen-%s" draw)) ()
+           (romacs-mail-place-tests--drawn-by ',draw))
+        t))
+
+(defmacro romacs-mail-place-tests--holding (&rest body)
+  "Run BODY in a list of two threads, point on the one of Subject One.
+In it (filter TEXT) filters by key, and its search waits; (answer N) sends
+the Nth that waits, and takes the answer; (acts) is what each command does."
+  (declare (indent 0) (debug t))
+  `(romacs-mail-place-tests--with-view 'list
+     (let ((held nil) (request (symbol-function 'romacs-mail-request)) (holding nil))
+       (delete-other-windows)
+       (switch-to-buffer buffer)
+       (romacs-mail-place-tests--go one)
+       (cl-letf (((symbol-function 'romacs-mail-request)
+                  (lambda (method params &optional callback &rest rest)
+                    (if (and holding (equal method "search")) (setq held (append held (list (list params callback))))
+                      (apply request method params callback rest)))))
+         (cl-flet ((filter (text)
+                     (let ((holding-was holding)
+                           (romacs-mail-place-tests--do (lambda () (romacs-mail-search-filter text))))
+                       (setq holding t)
+                       (should-not (romacs-mail-place-tests--type "<f8>"))
+                       (setq holding holding-was)))
+                   (answer (n)
+                     (let ((done nil))
+                       (pcase-let ((`(,params ,callback) (nth n held)))
+                         (funcall request "search" params (lambda (&rest reply) (apply callback reply) (setq done t))))
+                       (should (romacs-mail-e2e--wait (lambda () done)))
+                       (set-buffer buffer)
+                       (romacs-list-rows--freshen t)))
+                   (acts ()
+                     (delete-dups (mapcar (lambda (command) (romacs-mail-place-tests--act command (selected-window)))
+                                          (cdr (assq 'list romacs-mail-place-tests--acts))))))
+           (ignore #'filter #'answer #'acts)
+           ,@body)))))
+
+(ert-deftest romacs-mail-place-a-filter-s-answer-is-what-its-user-asked-for ()
+  "It may put another mail at point: the one answer, once."
+  (romacs-mail-place-tests--holding     ; It has the mail.
+    (filter "subject:one") (answer 0)
+    (should (equal '(("one")) (acts))))
+  (romacs-mail-place-tests--holding     ; It has another.
+    (filter "subject:two")
+    (should (equal '(("one")) (acts)))
+    (answer 0)
+    (should (equal '(("two")) (acts)))
+    (rebuild (list (car romacs-mail-place-tests--twins)) nil) ; A later draw has no leave.
+    (should-not (member '("one") (acts))))
+  (romacs-mail-place-tests--holding     ; None, then one comes.
+    (filter "subject:zzz") (answer 0)
+    (should (equal '(nil) (acts)))
+    (index '(("200" "zzz" "zzz")))
+    (romacs-mail-place-tests--drawn (lambda () (string-search "zzz" (buffer-string))))
+    (should (equal '(asked) (acts))))
+  (romacs-mail-place-tests--holding     ; None, and cleared.
+    (filter "subject:zzz") (answer 0)
+    (filter nil) (answer 1)
+    (should (equal (list (list (romacs-mail-place-tests--here))) (acts)))))
+
+(ert-deftest romacs-mail-place-only-the-newest-filter-s-answer-has-leave ()
+  (dolist (order '((0 1) (1 0)))
+    (romacs-mail-place-tests--holding
+      (filter "subject:zzz")
+      (filter "subject:two")
+      (dolist (n order)
+        (answer n)
+        (should (equal (if (or (= n 1) (equal order '(1 0))) '(("two")) '(("one"))) (acts)))))))
+
+(ert-deftest romacs-mail-place-another-draw-or-command-has-not-a-filter-s-leave ()
+  (romacs-mail-place-tests--holding     ; A draw before the answer.
+    (filter "subject:two")
+    (romacs-mail-place-tests--put (selected-window) two)
+    (romacs-mail-point-drawn)
+    (should (equal '(asked) (acts))))
+  (romacs-mail-place-tests--holding     ; A command before it.
+    (filter "subject:two")
+    (should-not (romacs-mail-place-tests--type "C-l"))
+    (answer 0)
+    (should (equal '(asked) (acts)))))
+
+(ert-deftest romacs-mail-place-a-draw-between-two-keys-is-asked-about ()
+  "The second was typed ahead, for the mail that was there."
+  (romacs-mail-place-tests--with-view 'tree
+    (delete-other-windows)
+    (switch-to-buffer buffer)
+    (romacs-mail-place-tests--go one)
+    (letrec ((draw (lambda ()           ; Once the first command is over.
+                     (when (equal two (romacs-mail-place-tests--here))
+                       (remove-hook 'post-command-hook draw)
+                       (romacs-mail-place-tests--put (selected-window) one)))))
+      (add-hook 'post-command-hook draw 90)
+      (unwind-protect (should (string-search "another mail" (romacs-mail-place-tests--type "<down> d")))
+        (remove-hook 'post-command-hook draw)))
+    (should-not (romacs-mail-identity-tests--tagged "deleted"))))
+
+(ert-deftest romacs-mail-place-a-window-no-command-was-in-is-guarded ()
+  "Just opened, split off, or shown by Lisp and drawn: it is held to what it
+had first."
+  (dolist (view romacs-mail-place-tests--views)
+    (romacs-mail-place-tests--with-view view
+      (let* ((here (romacs-mail-place-tests--here)) (other (if (equal here one) two one)))
+        (should here)
+        (romacs-mail-place-tests--put (selected-window) other) ; As a redraw does.
+        (should (eq 'asked (romacs-mail-place-tests--act #'romacs-mail-delete (selected-window)))))))
+  (dolist (how '(split shown))
+    (romacs-mail-place-tests--with-view 'thread
+      (delete-other-windows)
+      (switch-to-buffer buffer)
+      (romacs-mail-place-tests--go one)
+      (if (eq how 'split) (romacs-mail-place-tests--type "C-x 2")
+        (set-window-buffer (split-window) buffer)
+        (romacs-mail-show--render))
+      (romacs-mail-place-tests--put (next-window) two) ; As a redraw does.
+      (should (eq 'asked (romacs-mail-place-tests--act #'romacs-mail-delete (next-window)))))))
+
+(ert-deftest romacs-mail-place-a-tagged-mail-that-stays-lends-no-place ()
+  "Only one that left does, and not after another command."
+  (dolist (stays '(t nil))
+    (romacs-mail-place-tests--with-view 'tree
+      (delete-other-windows)
+      (switch-to-buffer buffer)
+      (romacs-mail-place-tests--go one)
+      (let ((romacs-mail-place-tests--do #'romacs-mail-toggle-flag)) (should-not (romacs-mail-place-tests--type "<f8>")))
+      (unless stays (romacs-mail-place-tests--type "C-l") (lose one))
+      (romacs-mail-place-tests--put (selected-window) two)
+      (romacs-mail-point-drawn)
+      (should (eq 'asked (romacs-mail-place-tests--act #'romacs-mail-delete (selected-window)))))))
+
+(ert-deftest romacs-mail-place-the-end-of-a-thread-is-in-no-message ()
+  "Nor does a thread's length matter there."
+  (romacs-mail-place-tests--with-view 'thread
+    (delete-other-windows)
+    (switch-to-buffer buffer)
+    (should-not (romacs-mail-place-tests--type "M->"))
+    (should (equal "No message here" (romacs-mail-place-tests--type "d")))
+    (should-not (romacs-mail-identity-tests--tagged "deleted"))
+    (cl-letf (((symbol-function 'last) (lambda (&rest _) (error "Walks every message"))))
+      (should-not (romacs-mail-point-name)))))
+
 
 ;;; Ordinary use is never refused
 
@@ -518,7 +717,7 @@ same view or in another buffer."
     (delete-dups found)))
 
 (ert-deftest romacs-mail-place-every-command-on-a-mail-asks-which ()
-  "A command not in the list above refuses a mail its user did not go to.
+  "A command not in the list above refuses a mail its user did not see.
 A new command is one of these, or goes there with its reason."
   (dolist (spec `((list ,romacs-mail-search-mode-map) (tree ,romacs-mail-tree-mode-map) (thread ,romacs-mail-show-mode-map)))
     (romacs-mail-place-tests--with-view (car spec)
@@ -545,6 +744,7 @@ A new command is one of these, or goes there with its reason."
     (romacs-mail-identity-tests--with romacs-mail-place-tests--twins
       (if (eq view 'list) (romacs-mail-identity-tests--search "*" 2) (romacs-mail-identity-tests--open "subject:two" (eq view 'tree)))
       (romacs-mail-place-tests--put (selected-window) "two")
+      (romacs-mail-point-seen)
       (cl-letf (((symbol-function 'romacs-mail-read-tags)
                  (lambda (&rest _)
                    (rebuild (list (car romacs-mail-place-tests--twins)))

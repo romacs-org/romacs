@@ -16,7 +16,6 @@
 (require 'keymap-popup)
 (require 'romacs-mail)
 (require 'romacs-mail-find)
-(require 'romacs-mail-point)
 
 (declare-function romacs-mail-search "romacs-mail-search" (query))
 
@@ -128,17 +127,22 @@ Return (ADD . REMOVE)."
       (romacs-mail--tag-target nil (list tag))
     (romacs-mail--tag-target (list tag) nil)))
 
+(defun romacs-mail--prompt (what target)
+  "A prompt for WHAT, naming the mail TARGET is: point can leave it meanwhile."
+  (let ((subject (plist-get (plist-get target :stash) :subject)))
+    (concat what (and (stringp subject) (format " (%s)" (truncate-string-to-width subject 40 nil nil t))) ": ")))
+
 (defun romacs-mail-add-tag (tags &optional target)
   "Add TAGS, read with completion over every tag, to TARGET, what is at point."
   (interactive (let ((target (romacs-mail--target)))
-                 (list (romacs-mail-read-tags "Add tags: " (romacs-mail-known-tags)) target)))
+                 (list (romacs-mail-read-tags (romacs-mail--prompt "Add tags" target) (romacs-mail-known-tags)) target)))
   (unless tags (user-error "No tag given"))
   (romacs-mail--tag-target tags nil target))
 
 (defun romacs-mail-remove-tag (tags &optional target)
   "Remove TAGS, read with completion over its own, from TARGET, what is at point."
   (interactive (let ((target (romacs-mail--target)))
-                 (list (romacs-mail-read-tags "Remove tags: " (plist-get target :tags)) target)))
+                 (list (romacs-mail-read-tags (romacs-mail--prompt "Remove tags" target) (plist-get target :tags)) target)))
   (unless tags (user-error "No tag given"))
   (romacs-mail--tag-target nil tags target))
 
@@ -313,7 +317,7 @@ headers a view has are not all of them."
 (defun romacs-mail-pipe-message (command &optional target)
   "Pipe the file of TARGET, the message at point, to shell COMMAND."
   (interactive (let ((target (romacs-mail--target)))
-                 (list (read-shell-command "Pipe message to: ") target)))
+                 (list (read-shell-command (romacs-mail--prompt "Pipe message to" target)) target)))
   (romacs-mail--with-message
    (lambda (msg)
      (with-temp-buffer

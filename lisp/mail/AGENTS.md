@@ -33,7 +33,7 @@ Mail UI for the `romacs-mail` daemon (NDJSON, `doc/mail-protocol.org`); thread l
 - Never block on the daemon: async RPCs; startup is detached `make-process` + retry. One from another install retires (`client`).
 - Mail is named as `doc/mail-protocol.org` says, in queries through `romacs-mail-term` alone; the index's numbers only match events and list rows.
   A view draws first, then becomes what it drew in one step: a quit leaves the old view or the new one. Commands at point send `change`, bulk ones `query`.
-- Commands get the mail at point from `romacs-mail-point` alone: it refuses one the user did not go to, as after a redraw. One that shows other mail calls `romacs-mail-point-reset`. Limits: a list drawn from a new index, or whose filter is given up, keeps only the selected window's thread, so another window can be asked once; so can Lisp that moves point and acts in one command.
+- Commands get the mail at point from `romacs-mail-point` alone: it asks when that is not the one its window had as a command last finished there. A view calls `romacs-mail-point-drawn` once drawn; a command whose answer moves point calls `romacs-mail-view-await`. Limits: coming back to a view (register, window configuration, a search given up) counts as seeing where point is; Lisp that moves point and then acts calls `romacs-mail-point-seen` between.
 - Pass `search`'s SQL (`from`, `where`, `args`, `thread`) on unchanged: no SQL in Lisp.
 - `lisp/session/romacs-defaults.el`: `C-x m` and `read-mail-command` run `romacs-mail`,
   `mail-user-agent` is `romacs-mail-user-agent`; accounts are `romacs-mail-account` forms in user init.

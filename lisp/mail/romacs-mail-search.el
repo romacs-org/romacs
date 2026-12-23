@@ -21,7 +21,6 @@
 (require 'romacs-mail)
 (require 'romacs-mail-commands)
 (require 'romacs-mail-desktop)
-(require 'romacs-mail-point)
 (require 'romacs-desktop-view)
 (require 'romacs-mail-find)
 (require 'romacs-working)
@@ -331,6 +330,7 @@ list's filter stay.  The list is QUERY's once its rows show."
             romacs-mail-search--terms terms romacs-mail-search--hits hits
             romacs-mail-search--slot (and (integerp slot) (cons conn slot)) romacs-mail-search--slot-dirty nil
             romacs-mail-search--partial (and (integerp total) (> total romacs-mail-search-live-limit)))
+      (romacs-mail-point-drawn)
       (force-mode-line-update))
     (when romacs-mail-search--on-reply (funcall romacs-mail-search--on-reply total))
     (romacs-desktop-view-settle)))
@@ -448,12 +448,12 @@ but those that have just asked."
   (when-let* ((meta (romacs-mail-search--current-meta)))
     (list (plist-get meta :thread) meta (plist-get meta :subject))))
 
-(defun romacs-mail-search--same-p (name at-point)
-  "Whether the mail NAME is in the thread at point, of the mail AT-POINT.
+(defun romacs-mail-search--row (name)
+  "The number of the row whose thread the mail NAME is in, nil without one.
 An older mail that comes gives a thread another name."
-  (or (equal name at-point)
-      (when-let* ((shown romacs-mail-search--shown) (number (romacs-mail-search--number (car shown) (nth 6 shown) name)))
-        (eql number (get-text-property (pos-bol) 'romacs-list-id)))))
+  (when-let* ((shown romacs-mail-search--shown) (number (romacs-mail-search--number (car shown) (nth 6 shown) name))
+              (rows (plist-get (romacs-rows-ask romacs-mail-search--source nil `(at ,number) 1 #'ignore) :rows)))
+    (and (length> rows 0) (eql number (aref (elt rows 0) 0)) number)))
 
 (defun romacs-mail-search--target ()
   "What the shared mail commands act on: the thread at point."
@@ -474,7 +474,6 @@ An older mail that comes gives a thread another name."
 A single-message thread opens directly in `romacs-mail-show-mode'."
   (interactive nil romacs-mail-search-mode)
   (let ((meta (romacs-mail-point)))
-    (romacs-mail-point-changed)         ; It is read.
     (romacs-mail-show (plist-get meta :thread) romacs-mail-search--query
                       (eql (plist-get meta :total) 1) romacs-mail-search--terms)))
 
@@ -505,7 +504,8 @@ A single-message thread opens directly in `romacs-mail-show-mode'."
              (not (or romacs-mail-search--before romacs-mail-search--partial
                       romacs-mail-search--pending romacs-mail-search--slot-dirty)))
         (force-mode-line-update)
-      (romacs-mail-search--run effective nil filter))))
+      (romacs-mail-search--run effective nil filter))
+    (romacs-mail-view-await "search")))
 
 (defun romacs-mail-search--live-reply (buf minibuffer)
   "Return an `--on-reply' callback updating MINIBUFFER and BUF's point."
@@ -549,7 +549,6 @@ A single-message thread opens directly in `romacs-mail-show-mode'."
 (defun romacs-mail-search-filter (filter)
   "Filter this search buffer in place by FILTER; empty input clears the filter."
   (interactive (list (romacs-mail-search--read-filter)) romacs-mail-search-mode)
-  (romacs-mail-point-reset)
   (romacs-mail-search--set-filter filter))
 
 (defun romacs-mail-search-clear-filter ()
@@ -557,7 +556,6 @@ A single-message thread opens directly in `romacs-mail-show-mode'."
   (interactive nil romacs-mail-search-mode)
   (if (not (romacs-mail-search-filtered-p))
       (message "No filter active")
-    (romacs-mail-point-reset)
     (romacs-mail-search--set-filter nil)))
 
 (defun romacs-mail-search-filter-by-tag (tag)
@@ -565,7 +563,6 @@ A single-message thread opens directly in `romacs-mail-show-mode'."
   (interactive (list (completing-read "Filter by tag: " (romacs-mail-known-tags) nil nil nil
                                       'romacs-mail-tag-history))
                romacs-mail-search-mode)
-  (romacs-mail-point-reset)
   (let ((tag (string-trim (or tag ""))))
     (romacs-mail-search--set-filter (and (not (string-empty-p tag)) (concat "tag:" tag)))))
 
@@ -690,9 +687,10 @@ It persists in the image, as `romacs-option-save' does."
               romacs-mail-target-function #'romacs-mail-search--target
               header-line-format '(:eval (romacs-mail-search--header-line))
               romacs-list-empty-function (lambda () (propertize "No matching threads." 'face 'romacs-mail-muted))
-              romacs-mail-point-same-function #'romacs-mail-search--same-p
+              romacs-mail-point-row-function #'romacs-mail-search--row
               revert-buffer-function (lambda (&rest _) (romacs-mail-search-refresh)))
-  (romacs-mail-point-follow #'romacs-mail-search--at-point)
+  (romacs-mail-point-guard #'romacs-mail-search--at-point)
+  (add-hook 'romacs-list-highlight-hook (lambda () (when romacs-mail-search--shown (romacs-mail-point-drawn))) nil t)
   (add-hook 'window-size-change-functions #'romacs-mail-search--resized nil t)
   (romacs-mail-find-track-row))
 
@@ -720,7 +718,7 @@ It persists in the image, as `romacs-option-save' does."
       (list romacs-mail-search--base-query
             :filter (if romacs-mail-search--pending romacs-mail-search--pending-filter romacs-mail-search--filter)
             :spot (or spot (plist-get how :spot))
-            :thread (if spot (romacs-mail-point-name (get-buffer-window nil t)) (plist-get how :thread))))))
+            :thread (or (romacs-mail-point-saved) (plist-get how :thread))))))
 (defun romacs-mail-search--fill (query how)
   "Search QUERY again in this restored list, narrowed as HOW says."
   (let ((filter (plist-get how :filter)))

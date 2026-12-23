@@ -18,7 +18,6 @@
 (require 'romacs-mail)
 (require 'romacs-mail-commands)
 (require 'romacs-mail-desktop)
-(require 'romacs-mail-point)
 (require 'romacs-mail-find)
 (require 'romacs-mail-html)
 (require 'romacs-mail-message)
@@ -338,7 +337,8 @@ stay where they were in their own message while it is there."
       (pcase-dolist (`(,w ,start ,at) windows)
         (set-window-start w (find start) t)
         (set-window-point w (find at))))
-    (when romacs-mail-show-terms (romacs-mail-show-mark-terms romacs-mail-show-terms))))
+    (when romacs-mail-show-terms (romacs-mail-show-mark-terms romacs-mail-show-terms))
+    (romacs-mail-point-drawn)))
 
 ;;; Loading and live refresh
 
@@ -396,6 +396,7 @@ When MARK-READ is non-nil, remove `unread' if any message shown is unread."
   "Show MSGS, a reply, or say ERR.  MARK-READ is `romacs-mail-show--fetch''s."
   (let ((how (when-let* ((recipe (romacs-desktop-view-recipe)))
                (romacs-mail-desktop-now (cdr recipe) (mapcar #'romacs-mail-name msgs)))))
+    (when how (romacs-mail-point-reset (plist-get how :row)))
     (cond
      (err (let ((inhibit-quit t))
             (when (romacs-mail-desktop-failed err romacs-mail-show--messages)
@@ -551,9 +552,10 @@ With a prefix argument PLAY, play the attachment as audio or video."
      (t (romacs-mail-show-toggle)))))
 
 (defun romacs-mail-show--at-point ()
-  "The message at point, as `romacs-mail-point-function' gives it: before
-its body comes, the one this buffer is of."
-  (if-let* ((msg (or (get-text-property (point) 'romacs-mail-message) (car (last romacs-mail-show--messages)))))
+  "The message at point, as `romacs-mail-point-function' gives it, or the one
+this buffer is of, also before its body comes.  A thread's end has none."
+  (if-let* ((msg (or (get-text-property (point) 'romacs-mail-message)
+                     (and romacs-mail-show--message-id (car romacs-mail-show--messages)))))
       (list (romacs-mail-name msg) msg (gethash "subject" msg))
     (and romacs-mail-show--message-id (list romacs-mail-show--message-id nil nil))))
 
@@ -741,7 +743,8 @@ With prefix argument REMOTE-MEDIA, allow remote images, styles, and media."
               romacs-mail-show--body-cache (make-hash-table :test #'equal)
               revert-buffer-function (lambda (&rest _) (romacs-mail-show-refresh)))
   (add-hook 'window-size-change-functions #'romacs-mail-show--resized nil t)
-  (romacs-mail-point-follow #'romacs-mail-show--at-point))
+  (setq-local romacs-mail-point-row-function #'romacs-mail-desktop-start)
+  (romacs-mail-point-guard #'romacs-mail-show--at-point))
 
 ;; Across a restart: `romacs-mail-show--take' takes the reply.
 (romacs-desktop-view-define 'romacs-mail-show-mode

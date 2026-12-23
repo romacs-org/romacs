@@ -30,7 +30,6 @@
 (require 'romacs-mail-desktop)
 (require 'romacs-mail-find)
 (require 'romacs-mail-message)
-(require 'romacs-mail-point)
 (require 'romacs-mail-show)
 (require 'romacs-mail-tree-format)
 (require 'romacs-mail-tree-rows)
@@ -548,7 +547,8 @@ Its words go to the daemon, the tree following its answer."
                             nil t))
               (romacs-mail-find-over-window
                (lambda () (completing-read "Filter: " cands nil nil old 'romacs-mail-tree--filter-history))))
-          (quit (with-current-buffer tree (romacs-mail-tree--set-filter old)) (signal 'quit nil)))
+          (quit (with-current-buffer tree (romacs-mail-tree--set-filter old) (romacs-mail-view-await "filter"))
+                (signal 'quit nil)))
       (when (buffer-live-p tree)
         (with-current-buffer tree (setq romacs-mail-tree--reader nil))))))
 
@@ -557,8 +557,8 @@ Its words go to the daemon, the tree following its answer."
 and `tag:T', their ancestors dim for context.  Empty TEXT shows all."
   (interactive (list (romacs-mail-tree--read-filter)) romacs-mail-tree-mode)
   (romacs-mail-tree--thread)
-  (romacs-mail-point-reset)
-  (romacs-mail-tree--set-filter text))
+  (romacs-mail-tree--set-filter text)
+  (romacs-mail-view-await "filter"))
 
 (defun romacs-mail-tree-filter-by-tag (tag)
   "Show the messages tagged TAG, read from this thread's tags; empty clears."
@@ -566,7 +566,6 @@ and `tag:T', their ancestors dim for context.  Empty TEXT shows all."
                                       (delete-dups (mapcan #'romacs-mail-message-tags (append romacs-mail-tree--rows nil)))
                                       nil nil nil 'romacs-mail-tag-history))
                romacs-mail-tree-mode)
-  (romacs-mail-point-reset)
   (let ((tag (string-trim (or tag ""))))
     (romacs-mail-tree--set-filter (and (not (string-empty-p tag)) (concat "tag:" tag)))))
 
@@ -722,7 +721,10 @@ and `tag:T', their ancestors dim for context.  Empty TEXT shows all."
               header-line-format '(:eval (romacs-mail-tree--header-line))
               romacs-list-empty-function (lambda () (propertize "Loading thread..." 'face 'romacs-mail-muted))
               revert-buffer-function (lambda (&rest _) (romacs-mail-tree-refresh)))
-  (romacs-mail-point-follow #'romacs-mail-tree--at-point)
+  (setq-local romacs-mail-point-row-function
+              (lambda (name) (and romacs-mail-tree--index (gethash name romacs-mail-tree--index))))
+  (romacs-mail-point-guard #'romacs-mail-tree--at-point)
+  (add-hook 'romacs-list-highlight-hook #'romacs-mail-point-drawn nil t)
   (add-hook 'window-size-change-functions #'romacs-mail-tree--resized nil t)
   (romacs-mail-find-track-row)
   (add-hook 'post-command-hook #'romacs-mail-tree--mark-ancestors nil t)
@@ -735,7 +737,7 @@ and `tag:T', their ancestors dim for context.  Empty TEXT shows all."
   (when romacs-mail-tree--thread-id
     (list (list romacs-mail-tree--thread-id)
           :query romacs-mail-tree--query :filter romacs-mail-tree--filter :only romacs-mail-tree--only
-          :row (romacs-mail-tree--id-at-point))))
+          :row (romacs-mail-point-saved))))
 
 (defun romacs-mail-tree--fill (thread how)
   "Fetch this restored tree of THREAD, HOW's search marked."
@@ -747,7 +749,7 @@ and `tag:T', their ancestors dim for context.  Empty TEXT shows all."
   "Go to the row HOW was left on, and filter as HOW was."
   (when-let* ((id (plist-get how :row)))
     (romacs-mail-tree--goto id t)
-    (romacs-mail-point-restore id))
+    (romacs-mail-point-reset id))
   (romacs-desktop-view-goto (point))
   (romacs-mail-tree--set-filter (plist-get how :filter)))
 
@@ -772,7 +774,6 @@ QUERY, the search it was found by, marks the messages it matches."
                  (get-buffer-create (format "*romacs-mail-tree: %s*" thread)))))
     (with-current-buffer buf
       (romacs-mail-desktop-enter 'romacs-mail-tree-mode)
-      (romacs-mail-point-reset)
       (setq romacs-mail-tree--thread-id thread
             romacs-mail-tree--query (and query (not (member (string-trim query) '("" "*"))) query)
             romacs-mail-tree--query-matches nil
@@ -788,7 +789,8 @@ QUERY, the search it was found by, marks the messages it matches."
       (romacs-mail-view-forget "filter"))
     (pop-to-buffer-same-window buf)
     (with-current-buffer buf
-      (romacs-mail-tree--fetch t))
+      (romacs-mail-tree--fetch t)
+      (romacs-mail-view-await "tree"))
     buf))
 
 ;; A mode hook: `romacs-list-mode' turns `hl-line-mode' on after the mode's body.

@@ -16,7 +16,6 @@
 
 (require 'cl-lib)
 (require 'romacs-mail)
-(require 'romacs-mail-point)
 (require 'romacs-desktop-view)
 (require 'romacs-list-rows)
 
@@ -76,8 +75,8 @@ name: NUMBER gives the number it has in SOURCE, or nil, and point goes
 where the saved date puts it."
   (pcase-let* ((`(,_ (,date ,was) . ,rest) (plist-get how :spot)) (name (plist-get how :thread))
                (now (and name (funcall number name))))
-    (romacs-list-rows-show source nil (and date `(,(or now -1) (,date ,(or now was)) . ,rest)))
-    (romacs-mail-point-restore name)))
+    (when (romacs-desktop-view-recipe) (romacs-mail-point-reset name))
+    (romacs-list-rows-show source nil (and date `(,(or now -1) (,date ,(or now was)) . ,rest)))))
 
 ;;; Messages in a buffer that shows several
 
@@ -91,7 +90,7 @@ With PROPERTY, where text starts that has a value of it `equal' to NAME."
 
 (defun romacs-mail-desktop-at (position)
   "Where POSITION is: (NAME LINE COLUMN), its message and where in that; nil
-in none.  Past the text is in the last message, as for a command there."
+in none.  Past the text is in the last message."
   (save-excursion
     (goto-char position)
     (when-let* ((name (get-text-property (if (and (eobp) (not (bobp))) (1- (point)) (point)) 'romacs-mail-message-id)))
@@ -111,10 +110,10 @@ message, or nil when its own is gone."
 
 (defun romacs-mail-desktop-place (messages expanded)
   "How MESSAGES show here: (:open NAMES :row NAME :line N), those
-the table EXPANDED has open, then point's message and its line there."
-  (pcase-let ((`(,name ,line . ,_) (romacs-mail-desktop-at (point))))
+the table EXPANDED has open, then the message seen at point and its line there."
+  (pcase-let ((`(,at ,line . ,_) (romacs-mail-desktop-at (point))) (name (romacs-mail-point-saved)))
     (list :open (and expanded (seq-filter (lambda (name) (gethash name expanded)) (mapcar #'romacs-mail-name messages)))
-          :row name :line line)))
+          :row name :line (and (equal at name) line))))
 
 (defun romacs-mail-desktop-expanded (place)
   "The table of the messages PLACE (`romacs-mail-desktop-place') has open."
@@ -124,8 +123,7 @@ the table EXPANDED has open, then point's message and its line there."
 (defun romacs-mail-desktop-goto (place)
   "Move to PLACE while its message is there."
   (when-let* ((at (romacs-mail-desktop-find (list (plist-get place :row) (or (plist-get place :line) 0) 0))))
-    (romacs-desktop-view-goto at))
-  (romacs-mail-point-restore (plist-get place :row)))
+    (romacs-desktop-view-goto at)))
 
 (provide 'romacs-mail-desktop)
 ;;; romacs-mail-desktop.el ends here

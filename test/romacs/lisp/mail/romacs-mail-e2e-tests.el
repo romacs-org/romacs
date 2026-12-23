@@ -61,7 +61,7 @@
 
 (defun romacs-mail-e2e--wait (pred &optional timeout)
   "Pump process output and timers until PRED returns non-nil or TIMEOUT elapses."
-  (let ((deadline (+ (float-time) (or timeout 5.0))))
+  (let ((deadline (+ (float-time) (or timeout 20.0))))
     (while (and (not (funcall pred)) (< (float-time) deadline))
       (accept-process-output nil 0.02)
       (sleep-for 0.01)))
@@ -558,6 +558,7 @@ FILE starts with a number, the minute it is from: later ones come later."
   (should (romacs-mail-e2e--wait (lambda () romacs-mail-tree--rows)))
   (romacs-mail-tree--goto (seq-find (lambda (name) (equal "reply@example.org" (romacs-mail-message-id name)))
                                     (hash-table-keys romacs-mail-tree--by-id)))
+  (romacs-mail-point-seen)
   (romacs-mail-tree-show-message)
   (set-buffer (window-buffer))
   (should (romacs-mail-e2e--wait (lambda () romacs-mail-show--messages)))

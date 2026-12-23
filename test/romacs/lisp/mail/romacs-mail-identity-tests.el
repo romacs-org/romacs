@@ -125,7 +125,8 @@ a daemon with an empty index that the editor finds by itself."
   "Put point on the line of TEXT here."
   (goto-char (point-min))
   (should (search-forward text nil t))
-  (beginning-of-line))
+  (beginning-of-line)
+  (romacs-mail-point-seen))
 
 ;;; An interrupted reply
 
@@ -233,6 +234,7 @@ a daemon with an empty index that the editor finds by itself."
       (let ((tree (romacs-mail-identity-tests--open "from:ann" t)))
         (goto-char (point-max))
         (while (not (get-text-property (pos-bol) 'romacs-list-id)) (forward-line -1))
+        (romacs-mail-point-seen)
         (romacs-mail-tree-show-message)
         (let ((viewer (window-buffer)))
           (with-current-buffer viewer
@@ -362,6 +364,7 @@ shown as the second's."
                 (tree (current-buffer)))
             (should (equal (string-search "eve" who) (and (equal "Evewords." (gethash "snippet" row)) 0)))
             (romacs-mail-tree--goto (romacs-mail-name row))
+            (romacs-mail-point-seen)
             (should (string-search who (romacs-mail-identity-tests--replied-to #'romacs-mail-tree-reply-sender)))
             (romacs-mail-tree-show-message)
             (with-current-buffer (window-buffer)
@@ -459,6 +462,7 @@ a search leaves out what it does not list."
       (should (romacs-mail-e2e--wait
                (lambda () (member "x" (romacs-mail-message-tags (gethash (romacs-mail-identity-tests--name "reply") romacs-mail-tree--by-id))))))
       (romacs-mail-tree-filter "tag:x")
+      (romacs-mail-point-seen)
       ;; Opened again, its rows are asked for and not there yet.
       (romacs-mail-tree (romacs-mail-identity-tests--name "start"))
       (romacs-mail-tag-all '(("asked")))
@@ -475,6 +479,7 @@ a search leaves out what it does not list."
       (should (equal '("reply" "start") (romacs-mail-identity-tests--tagged "whole")))
       ;; One message opened from it shows that one.
       (romacs-mail-tree--goto (romacs-mail-identity-tests--name "start"))
+      (romacs-mail-point-seen)
       (romacs-mail-tree-show-message)
       (with-current-buffer (window-buffer)
         (should (romacs-mail-e2e--wait (lambda () romacs-mail-show--messages)))

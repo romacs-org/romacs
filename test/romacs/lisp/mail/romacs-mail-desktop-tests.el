@@ -210,6 +210,7 @@ message left so."
              (view (current-buffer)))
         (goto-char (point-max))
         (while (not (funcall id-here)) (forward-line -1))
+        (romacs-mail-point-seen)
         (when (and show (= 3 (length romacs-mail-show--messages))) (romacs-mail-show-toggle))
         (let ((id (funcall id-here)) (shown (buffer-string)) (restored (romacs-mail-desktop-tests--restart view)))
           (dolist (mail (append romacs-mail-desktop-tests--messages romacs-mail-desktop-tests--rows nil))
@@ -364,6 +365,7 @@ message left so."
   "Message 1 alone, opened from thread 7's tree."
   (romacs-mail-desktop-tests--tree)
   (romacs-mail-tree--goto "m1@example.org")
+  (romacs-mail-point-seen)
   (romacs-mail-tree-show-message)
   (let ((buffer (window-buffer)))
     (should (romacs-mail-tests--wait (lambda () (buffer-local-value 'romacs-mail-show--messages buffer))))
@@ -432,6 +434,7 @@ message left so."
   (romacs-mail-desktop-tests--with
     (let ((buffers (list (romacs-mail-desktop-tests--viewer) (romacs-mail-desktop-tests--tree))))
       (romacs-mail-tree--goto "m1@example.org")
+      (romacs-mail-point-seen)
       (romacs-mail-desktop-tests--dropped
         (romacs-mail-desktop-tests--index-anew)
         (setq fake-requests nil)
@@ -486,6 +489,7 @@ the shown file's, by Message-ID and digest."
                                                   "total" 3 "search" slot))))))
         (let ((buffer (romacs-mail-desktop-tests--search "*")))
           (romacs-desktop-view-goto (romacs-list-goto 3))
+          (romacs-mail-point-seen)
           (romacs-mail-desktop-tests--dropped (setq slot 2))
           (set-buffer buffer)
           (should (romacs-mail-tests--wait (lambda () romacs-mail-search--source)))
@@ -497,6 +501,7 @@ the shown file's, by Message-ID and digest."
     (let ((buffer (romacs-mail-desktop-tests--thread)))
       (goto-char (romacs-mail-desktop-start "m3@example.org"))
       (romacs-desktop-view-goto (point))
+      (romacs-mail-point-seen)
       (romacs-mail-desktop-tests--dropped
         (setq romacs-mail-desktop-tests--messages
               (cl-loop for (id name . tags) in '((3 "m1@example.org" "inbox") (1 "m2@example.org" "inbox" "unread")
@@ -506,6 +511,7 @@ the shown file's, by Message-ID and digest."
       (should (equal (gethash "mail" (romacs-mail-show--current-message)) "m3@example.org"))
       (dolist (message romacs-mail-show--messages)
         (goto-char (romacs-mail-desktop-start (gethash "mail" message)))
+        (romacs-mail-point-seen)
         (unless (gethash (gethash "mail" message) romacs-mail-show--expanded) (romacs-mail-show-toggle))
         (should (search-forward (format "body of %s" (gethash "mail" message)) nil t))
         (should (equal (gethash "mail" (romacs-mail-show--current-message)) (gethash "mail" message)))))))
@@ -535,6 +541,7 @@ the shown file's, by Message-ID and digest."
   (romacs-mail-desktop-tests--with
     (let ((buffer (romacs-mail-desktop-tests--search "*")))
       (romacs-desktop-view-goto (romacs-list-goto 3))
+      (romacs-mail-point-seen)
       (romacs-mail-desktop-tests--dropped
         (mapc (lambda (suffix) (ignore-errors (delete-file (concat fake-db suffix)))) '("" "-wal" "-shm"))
         (romacs-mail-tests--make-db fake-db)
@@ -590,6 +597,7 @@ the shown file's, by Message-ID and digest."
     (romacs-mail-search-filter "tag:any")
     (should (romacs-mail-tests--wait (lambda () (equal romacs-mail-search--filter "tag:any"))))
     (romacs-desktop-view-goto (romacs-list-goto 3))
+    (romacs-mail-point-seen)
     (let ((buffer (romacs-mail-desktop-tests--restart (current-buffer))))
       (romacs-mail-desktop-tests--asks 1 "search"
         (romacs-mail-desktop-tests--show buffer)
@@ -600,12 +608,14 @@ the shown file's, by Message-ID and digest."
       (should (= (window-point) (point)))
       ;; Settled, it is saved as it stands now.
       (romacs-desktop-view-goto (romacs-list-goto 2))
+      (romacs-mail-point-seen)
       (should (equal (car (plist-get (cdr (romacs-desktop-view-save nil)) :spot)) 2)))))
 
 (ert-deftest romacs-mail-desktop-search-row-gone-lands-beside-it ()
   (romacs-mail-desktop-tests--with
     (romacs-mail-desktop-tests--search "*")
     (romacs-desktop-view-goto (romacs-list-goto 2))
+    (romacs-mail-point-seen)
     (let ((buffer (romacs-mail-desktop-tests--restart (current-buffer))) (db (sqlite-open fake-db)))
       (sqlite-execute db "delete from threads where id = 2")
       (sqlite-close db)
@@ -654,6 +664,7 @@ the shown file's, by Message-ID and digest."
   (romacs-mail-desktop-tests--with
     (romacs-mail-desktop-tests--search "*")
     (romacs-desktop-view-goto (romacs-list-goto 3))
+    (romacs-mail-point-seen)
     (let ((buffer (romacs-mail-desktop-tests--restart (current-buffer))) (db (sqlite-open fake-db)))
       ;; The index was built again: 3 is another thread now.
       (sqlite-execute db "update threads set id = 30 where id = 3")
@@ -676,6 +687,7 @@ the shown file's, by Message-ID and digest."
     (romacs-mail-desktop-tests--tree)
     (romacs-mail-tree-filter "tag:unread")
     (romacs-mail-tree--goto "m3@example.org")
+    (romacs-mail-point-seen)
     (let ((buffer (romacs-mail-desktop-tests--restart (current-buffer))))
       (should (string-prefix-p "*Mail: Topic" (buffer-name buffer)))
       (romacs-mail-desktop-tests--asks 1 "tree"
@@ -690,6 +702,7 @@ the shown file's, by Message-ID and digest."
   (romacs-mail-desktop-tests--with
     (romacs-mail-desktop-tests--tree)
     (romacs-mail-tree--goto "m5@example.org")
+    (romacs-mail-point-seen)
     (let ((buffer (romacs-mail-desktop-tests--restart (current-buffer))))
       (seq-doseq (row romacs-mail-desktop-tests--rows)
         (puthash "id" (+ 10 (gethash "id" row)) row)
@@ -753,12 +766,15 @@ the shown file's, by Message-ID and digest."
         (romacs-mail-desktop-tests--thread '("body"))
         ;; The first message opened, the unread one closed, point two lines into the third.
         (goto-char (romacs-mail-desktop-start "m1@example.org"))
+        (romacs-mail-point-seen)
         (romacs-mail-show-toggle)
         (goto-char (romacs-mail-desktop-start "m2@example.org"))
+        (romacs-mail-point-seen)
         (romacs-mail-show-toggle)
         (romacs-desktop-view-goto (romacs-mail-desktop-start "m3@example.org"))
         (forward-line 2)
         (romacs-desktop-view-goto (point))
+        (romacs-mail-point-seen)
         (let* ((line (buffer-substring-no-properties (pos-bol) (pos-eol)))
                (text (buffer-substring-no-properties (point-min) (point-max)))
                (buffer (romacs-mail-desktop-tests--restart (current-buffer))))
