@@ -445,4 +445,133 @@
       (should (equal (romacs-agent-model session) "new"))
       (romacs-agent-session-tests--send-once))))
 
+(defun romacs-agent-session-tests--unit-stop (session outcome attempt finish)
+  "Fake systemctl for SESSION, calling FINISH around OUTCOME on ATTEMPT."
+  (pcase outcome
+    ('success (romacs-agent-session-tests--close session))
+    ('retry (when (> attempt 1) (romacs-agent-session-tests--close session)))
+    ('replace
+     (let ((old (romacs-agent-connection session)))
+       (romacs-agent-test-attach session t)
+       (delete-process old)
+       (romacs-agent--run-hook 'romacs-agent-caught-up-functions session)
+       (romacs-agent--dispatch session))))
+  (funcall finish (or (memq outcome '(fail replace)) (and (eq outcome 'retry) (= attempt 1))))
+  (when (eq outcome 'late) (romacs-agent-session-tests--close session)))
+
+(defun romacs-agent-session-tests--check-stop (session kind outcome queued calls starts written)
+  "Check SESSION after KIND of stop with OUTCOME and QUEUED work."
+  (let* ((closed (memq outcome '(success retry late)))
+         (resume (and closed queued (not (eq kind 'cancel))))
+         (released (and (not closed) (eq kind 'reaped))))
+    (should (= calls (pcase outcome ((or 'fail 'missing 'linger) 3) ('retry 2) (_ 1))))
+    (should (= starts (if resume 1 0)))
+    (when written (should (string-search "words" (json-serialize (caar written)))))
+    (should (= (length written) (if (or resume (and released queued)) 1 0)))
+    (should (eq (romacs-agent--stopped-state (romacs-agent-dir session))
+                (cond ((or resume released) nil) ((eq kind 'reaped) 'idle) (t 'ended))))
+    (should (eq (romacs-agent-state session)
+                (cond (written 'running) ((and closed (not (eq kind 'reaped))) 'ended) (t 'idle))))))
+
+(defun romacs-agent-session-tests--finish-stop (session outcome calls done)
+  "Finish fake systemctl DONE, then drive the scheduled check without sleeping."
+  (romacs-agent-session-tests--unit-stop
+   session outcome calls
+   (lambda (failed)
+     (delete-process (car done))
+     (cl-letf (((symbol-function 'process-exit-status) (lambda (_) (if failed 1 0))))
+       (funcall (cdr done) (car done) "finished"))
+     (unless failed (should (gethash session romacs-agent--pending-stops)))))
+  (when (or (memq outcome '(success late linger)) (and (eq outcome 'retry) (> calls 1)))
+    (when-let* ((request (gethash session romacs-agent--pending-stops)))
+      (romacs-agent--check-stop session request))))
+
+(defun romacs-agent-session-tests--stop-case (driver kind outcome queued)
+  "Run one DRIVER stop case for KIND, OUTCOME and QUEUED work."
+  (romacs-agent-session-tests--with driver
+    (let* ((calls 0) (starts 0) pending
+           (spawn (symbol-function 'make-process))
+           (romacs-agent--resume-function
+            (lambda (s &optional _)
+              (cl-incf starts)
+              (romacs-agent--set-stopped s nil)
+              (romacs-agent-session-tests--ran s))))
+      (romacs-agent-test-attach session t)
+      (setf (romacs-agent-unit session) "fixture.service")
+      (cl-letf (((symbol-function 'call-process) (lambda (&rest _) (ert-fail "unobserved stop")))
+                ((symbol-function 'make-process)
+                 (lambda (&rest args)
+                   (if (not (equal (car (plist-get args :command)) "systemctl")) (apply spawn args)
+                     (should (equal (plist-get args :command) '("systemctl" "--user" "stop" "fixture.service")))
+                     (cl-incf calls)
+                     (when (eq outcome 'missing) (signal 'file-missing '("systemctl")))
+                     (let ((pipe (make-pipe-process :name "fake-stop" :noquery t)))
+                       (setq pending (cons pipe (plist-get args :sentinel)))
+                       pipe)))))
+        (when (eq kind 'cancel) (setf (romacs-agent-cancelled session) t))
+        (romacs-agent-stop session (eq kind 'reaped))
+        (when queued (romacs-agent-send session "words" nil nil nil nil t))
+        (should-not written)
+        (while (gethash session romacs-agent--pending-stops)
+          (should (<= calls 3))
+          (if pending
+              (romacs-agent-session-tests--finish-stop session outcome calls (prog1 pending (setq pending nil)))
+            (romacs-agent--stop-when-ready session (gethash session romacs-agent--pending-stops))))
+        (romacs-agent-session-tests--check-stop session kind outcome queued calls starts written)))))
+
+(ert-deftest romacs-agent-session-verify-stop ()
+  (dolist (driver '(claude codex agy))
+    (dolist (kind '(reaped stop cancel))
+      (dolist (outcome '(success late retry fail missing replace linger))
+        (dolist (queued '(nil t))
+          (ert-info ((format "%S" (list driver kind outcome queued)))
+            (romacs-agent-session-tests--stop-case driver kind outcome queued)))))))
+
+(ert-deftest romacs-agent-session-tracked-stop-awaits-supervisor ()
+  (dolist (driver '(claude codex agy))
+    (romacs-agent-session-tests--with driver
+      (let* ((system-type 'darwin) (host (make-hash-table)) starts
+             (romacs-agent--resume-function (lambda (_ &optional _) (push host starts))))
+        (setf (romacs-agent-options session) '(:tracked t))
+        (romacs-agent-test-attach session t)
+        (cl-letf (((symbol-function 'romacs-agent--verified-host) (lambda (_) host))
+                  ((symbol-function 'romacs-agent--term-detached) #'always))
+          (romacs-agent-stop session t)
+          (romacs-agent-send session "words" nil nil nil nil t)
+          (romacs-agent-session-tests--close session)
+          (should-not starts)
+          (setq host nil)
+          (romacs-agent-session-tests--wait (lambda () starts))
+          (should (equal starts '(nil))))))))
+
+(ert-deftest romacs-agent-session-detached-reap-still-live ()
+  (dolist (driver '(claude codex agy))
+    (romacs-agent-session-tests--with driver
+      (let ((calls 0))
+        (romacs-agent-test-attach session t)
+        (cl-letf (((symbol-function 'romacs-agent--verified-host)
+                   (lambda (_)
+                     (when (zerop calls) (romacs-agent-send session "words" nil nil nil nil t))
+                     (make-hash-table)))
+                  ((symbol-function 'romacs-agent--term-detached) (lambda (&rest _) (cl-incf calls))))
+          (romacs-agent-stop session t)
+          (should-not written)
+          (romacs-agent-session-tests--wait (lambda () written))
+          (romacs-agent-session-tests--check-stop session 'reaped 'linger t calls 0 written))))))
+
+(ert-deftest romacs-agent-session-detached-cancel-spares-replacement ()
+  (dolist (driver '(claude codex agy))
+    (romacs-agent-session-tests--with driver
+      (romacs-agent-test-attach session t)
+      (let ((old (romacs-agent-connection session)) targets)
+        (setf (romacs-agent-cancelled session) t)
+        (cl-letf (((symbol-function 'romacs-agent--verified-host) (lambda (_) (make-hash-table)))
+                  ((symbol-function 'romacs-agent--term-detached)
+                   (lambda (&rest _) (push (romacs-agent-connection session) targets) nil)))
+          (romacs-agent-stop session)
+          (romacs-agent-test-attach session t)
+          (delete-process old)
+          (romacs-agent--stop-when-ready session (gethash session romacs-agent--pending-stops))
+          (should (equal targets (list old))))))))
+
 ;;; romacs-agent-session-tests.el ends here

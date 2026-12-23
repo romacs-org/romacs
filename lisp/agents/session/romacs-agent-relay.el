@@ -442,9 +442,11 @@ over, and nothing more runs."
   "Stop SESSION's verified supervisor for Stop, cancellation or RELAUNCH.
 Recheck the marker after reading the host, since another editor clears
 it before publishing a replacement."
-  (when-let* ((host (romacs-agent--verified-host session)))
-    (or (not (romacs-agent--stop-current-p session relaunch))
-        (romacs-agent--term-detached (gethash "pid" host) (gethash "harness" host)))))
+  (let ((connection (romacs-agent-connection session)))
+    (when-let* ((host (romacs-agent--verified-host session)))
+      (or (not (eq connection (romacs-agent-connection session)))
+          (not (romacs-agent--stop-current-p session relaunch))
+          (romacs-agent--term-detached (gethash "pid" host) (gethash "harness" host))))))
 
 (defun romacs-agent--stop-action (cancelled attached state tries)
   "Choose how to stop a supervisor in STATE, or nil to let the request expire.
@@ -466,12 +468,58 @@ keep counting down TRIES even if the attachment disappears."
   (cond ((eql tries 0) 'exhausted)
         ((or tries expected) (1- (or tries limit)))))
 
+(defvar romacs-agent--settle-function nil
+  "Function called with (SESSION) at points where a waiting selection may apply.")
+
+(defun romacs-agent--release-reap (session)
+  "Withdraw a stale sleep marker on SESSION's live attachment."
+  (let ((target (caar (gethash session romacs-agent--pending-stops)))
+        (connection (romacs-agent-connection session)))
+    (when (and (process-live-p connection) (not (memq target (list 'wait connection)))
+               (not (romacs-agent-cancelled session)) (romacs-agent-reaped-p session)
+               (eq connection (romacs-agent-connection session)) (process-live-p connection))
+      (romacs-agent--set-stopped session nil))))
+
+(add-hook 'romacs-agent-caught-up-functions #'romacs-agent--release-reap -95)
+
+(defun romacs-agent--check-stop (session request)
+  "Retry REQUEST only while its original connection is still live."
+  (when (eq request (gethash session romacs-agent--pending-stops))
+    (remhash session romacs-agent--pending-stops)
+    (let ((target (caar request)))
+      (when (and (eq target (romacs-agent-connection session)) (process-live-p target)
+                 (romacs-agent--stop-current-p session nil))
+        (romacs-agent--schedule-stop session target (cdr request) t nil)))))
+
+(defun romacs-agent--stop-unit (session unit connection tries)
+  "Stop UNIT asynchronously for SESSION's CONNECTION with TRIES retries."
+  (let ((request (cons (cons connection nil) tries)) timer)
+    (puthash session request romacs-agent--pending-stops)
+    (condition-case nil
+        (let ((process
+               (make-process
+                :name "romacs-agent-stop" :noquery t :connection-type 'pipe
+                :command (list "systemctl" "--user" "stop" unit)
+                :sentinel
+                (lambda (process _event)
+                  (unless (process-live-p process)
+                    (when timer (cancel-timer timer))
+                    (if (zerop (process-exit-status process))
+                        (run-at-time 0.3 nil #'romacs-agent--check-stop session request)
+                      (romacs-agent--check-stop session request)))))))
+          (setq timer (run-at-time 5 nil (lambda () (when (process-live-p process) (delete-process process))))))
+      (error (romacs-agent--check-stop session request)))))
+
 (defun romacs-agent--schedule-stop (session target tries expected relaunch)
   "Retry SESSION's stop for TARGET with TRIES left if a host is EXPECTED.
 Keep RELAUNCH distinct from a Stop that requires a shared marker."
   (pcase (romacs-agent--next-stop-retry tries expected romacs-agent--launch-tries)
     ('exhausted
-     (message "Could not verify or stop supervisor for session %s" (romacs-agent-id session)))
+     (remhash session romacs-agent--pending-stops)
+     (message "Could not verify or stop supervisor for session %s" (romacs-agent-id session))
+     (when (and (not relaunch) (eq target (romacs-agent-connection session))
+                (romacs-agent--release-reap session) romacs-agent--settle-function)
+       (funcall romacs-agent--settle-function session)))
     ((and (pred integerp) next)
      (let ((request (cons (cons target relaunch) next)))
        (puthash session request romacs-agent--pending-stops)
@@ -485,7 +533,13 @@ directly until the first attachment pins the request to its connection."
     (remhash session romacs-agent--pending-stops)
     (pcase-let ((`((,target . ,relaunch) . ,tries) request))
       (when (romacs-agent--stop-current-p session relaunch)
-        (cond ((not (eq target 'wait)) (romacs-agent--try-stop session target tries relaunch))
+        (cond ((romacs-agent-unit session)
+               (when (and (eq target (romacs-agent-connection session)) (process-live-p target))
+                 (romacs-agent--stop-unit session (romacs-agent-unit session) target tries)))
+              ((not (eq target 'wait))
+               (unless (and target (not (eq target (romacs-agent-connection session)))
+                            (process-live-p (romacs-agent-connection session)))
+                 (romacs-agent--try-stop session target tries relaunch)))
               ((process-live-p (romacs-agent-connection session))
                (romacs-agent--stop-harness session relaunch))
               ((not (romacs-agent--stop-detached session relaunch))
@@ -502,23 +556,28 @@ failed and marked the session ended before its supervisor listened."
     (pcase (romacs-agent--stop-action (romacs-agent-cancelled session) attached state tries)
       ('wait (romacs-agent--schedule-stop session 'wait nil t relaunch))
       ('stop
-       (remhash session romacs-agent--pending-stops)
-       (unless (romacs-agent--stop-detached session relaunch)
-         (romacs-agent--schedule-stop
-          session connection tries
-          (and (null tries)
-               (or pending attached (eq state 'starting)
-                   (when-let* ((socket (romacs-agent-host-socket session)))
-                     (romacs-agent--listening-p socket))))
-          relaunch))))))
+       (let ((request (and attached (not relaunch) (romacs-agent-stopped session)
+                           (cons (cons connection nil) (min (or tries 2) 2)))))
+         (if request (puthash session request romacs-agent--pending-stops)
+           (remhash session romacs-agent--pending-stops))
+         (cond ((romacs-agent--stop-detached session relaunch)
+                (when request (run-at-time 0.3 nil #'romacs-agent--check-stop session request)))
+               ((eq request (gethash session romacs-agent--pending-stops))
+                (romacs-agent--schedule-stop
+                 session connection tries
+                 (and (null tries)
+                      (or pending attached (eq state 'starting)
+                          (when-let* ((socket (romacs-agent-host-socket session)))
+                            (romacs-agent--listening-p socket))))
+                 relaunch))))))))
 
 (defun romacs-agent--stop-harness (session &optional relaunch)
-  "Stop SESSION's current harness without changing its stop or watch
-records: its unit (its cgroup, everything in it), or, run detached, its
+  "Stop SESSION's current harness, releasing a failed reap.
+Stop its unit (its cgroup, everything in it), or, run detached, its
 supervisor and what it started (`romacs-agent--term-detached').
 RELAUNCH requests an internal restart without a stop marker."
   (if-let* ((unit (romacs-agent-unit session)))
-      (call-process "systemctl" nil 0 nil "--user" "stop" unit)
+      (romacs-agent--stop-unit session unit (romacs-agent-connection session) 2)
     ;; A restored service session can have a verified host before attachment.
     (unless (and (eq (romacs-agent--session-host-tracking session) 'supervisor)
                  (not (process-live-p (romacs-agent-connection session)))

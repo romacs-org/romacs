@@ -39,9 +39,6 @@
 (defvar romacs-agent--selection-ack-function nil
   "Function called with SESSION and a `selection-ack' record event.")
 
-(defvar romacs-agent--settle-function nil
-  "Function called with (SESSION) at points where a waiting selection may apply.")
-
 (defvar romacs-agent--auto-answer-function nil
   "Function called with (SESSION REQUEST-ID) to answer an unasked approval.")
 
