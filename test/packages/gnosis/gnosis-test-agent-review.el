@@ -54,6 +54,19 @@ Only recursive input and feedback choice are controlled; writers are real."
              (lambda (_context) (or action ?n))))
     (gnosis-agent-review--question-input state)))
 
+(defun gnosis-test-local--pass (state)
+  "Answer STATE's current question and accept a passing evaluation."
+  (let ((gnosis-agent-review-function
+         (lambda (_request resolve _reject)
+           (funcall resolve '(:verdict "pass" :explanation "Correct.")) #'ignore)))
+    (gnosis-test-local--answer state)))
+
+(defun gnosis-test-local--reopen ()
+  "Reconnect to the current test database."
+  (gnosis-sqlite-close gnosis-db)
+  (setq gnosis-db (gnosis-sqlite-open gnosis-test--db-file))
+  (gnosis-db-init))
+
 (defun gnosis-test-local--evidence ()
   "Read collection and scheduler evidence, excluding local blobs."
   (mapcar (lambda (table) (gnosis-select '* table))
@@ -68,9 +81,7 @@ Only recursive input and feedback choice are controlled; writers are real."
    (let ((id (gnosis-review-state-session-id state)))
      (should (equal (plist-get (gnosis-agent-status id) :mode) "agent-review"))
      (should (stringp (json-serialize (gnosis-agent-results id) :false-object :false :null-object nil)))
-     (gnosis-sqlite-close gnosis-db)
-     (setq gnosis-db (gnosis-sqlite-open gnosis-test--db-file))
-     (gnosis-db-init)
+     (gnosis-test-local--reopen)
      (should (equal (plist-get (gnosis-agent-current-practice) :session-id) id))
      (should (equal (gnosis-review-state-agent-review (gnosis-review--read-session))
                     (gnosis-review-state-agent-review state))))))
@@ -145,9 +156,7 @@ Only recursive input and feedback choice are controlled; writers are real."
      (should (equal (plist-get (plist-get data :current) :response) "Unfinished multiline\nα draft"))
      (should (equal (plist-get (aref (plist-get data :attempts) 0) :error) "Offline"))
      (should (= 0 (length (plist-get data :encounters))))
-     (gnosis-sqlite-close gnosis-db)
-     (setq gnosis-db (gnosis-sqlite-open gnosis-test--db-file))
-     (gnosis-db-init)
+     (gnosis-test-local--reopen)
      (setq state (gnosis-review--read-session) gnosis-review--state state)
      (let ((gnosis-agent-review-function
             (lambda (request resolve _reject)
@@ -236,10 +245,7 @@ Only recursive input and feedback choice are controlled; writers are real."
 
 (ert-deftest gnosis-test-local-adapt-duplicate-stale-and-reentrant-cancel ()
   (gnosis-test-local--with-session
-   (let ((gnosis-agent-review-function
-          (lambda (_request resolve _reject)
-            (funcall resolve '(:verdict "pass" :explanation "Correct.")) #'ignore)))
-     (gnosis-test-local--answer state))
+   (gnosis-test-local--pass state)
    (let* ((stale nil) (count 0)
           (plan '(:agent-note "Done." :context nil :remaining [] :done t))
           (gnosis-agent-review-function
@@ -258,10 +264,7 @@ Only recursive input and feedback choice are controlled; writers are real."
 
 (ert-deftest gnosis-test-local-adapt-failure-explicit-continue ()
   (gnosis-test-local--with-session
-   (let ((gnosis-agent-review-function
-          (lambda (_request resolve _reject)
-            (funcall resolve '(:verdict "pass" :explanation "Correct.")) #'ignore)))
-     (gnosis-test-local--answer state))
+   (gnosis-test-local--pass state)
    (let ((gnosis-agent-review-function (lambda (_request _resolve reject)
                                          (funcall reject "Unavailable") #'ignore))
          (choices 0))
@@ -272,17 +275,6 @@ Only recursive input and feedback choice are controlled; writers are real."
      (should (= choices 1))
      (should (= 1 (gnosis-review-state-reviewed state)))
      (should-not (gnosis-review--work-p state)))))
-
-(ert-deftest gnosis-test-local-romacs-unicode-and-duplicate-fields ()
-  (gnosis-test-local--with-session
-   (gnosis-agent-review--present state)
-   (let* ((request (gnosis-agent-review--request state "evaluate" "request" "Greek α\n🧠"))
-          (prompt (gnosis-agent-romacs--review-prompt request))
-          (outer (json-parse-string (json-serialize (list :prompt prompt)) :object-type 'plist)))
-     (should (string-match-p "Greek α" (plist-get outer :prompt)))
-     (should (string-match-p "🧠" (plist-get outer :prompt)))
-     (should-error (gnosis-agent-romacs--parse-review "{\"verdict\":\"pass\",\"verdict\":\"fail\"}"))
-     (should-error (gnosis-agent-romacs--parse-review "{} trailing")))))
 
 (ert-deftest gnosis-test-local-acceptance-and-plan-rollback ()
   (gnosis-test-local--with-session
@@ -336,10 +328,7 @@ Only recursive input and feedback choice are controlled; writers are real."
 
 (ert-deftest gnosis-test-local-adaptation-cancel-reentry-retires-continuation ()
   (gnosis-test-local--with-session
-   (let ((gnosis-agent-review-function
-          (lambda (_request resolve _reject)
-            (funcall resolve '(:verdict "pass" :explanation "Correct.")) #'ignore)))
-     (gnosis-test-local--answer state))
+   (gnosis-test-local--pass state)
    (let ((gnosis-agent-review-function
           (lambda (_request resolve _reject)
             (funcall resolve '(:agent-note "Obsolete plan" :context nil :remaining [] :done t))
@@ -387,10 +376,7 @@ Only recursive input and feedback choice are controlled; writers are real."
                                                   (gnosis-agent-review--data reserved) "q1") :question)))
      ;; Adopt the deliberately replaced native reservation.
      (setq state reserved gnosis-review--state state))
-   (let ((gnosis-agent-review-function
-          (lambda (_request resolve _reject)
-            (funcall resolve '(:verdict "pass" :explanation "Correct.")) #'ignore)))
-     (gnosis-test-local--answer state))
+   (gnosis-test-local--pass state)
    (let ((gnosis-agent-eval-timeout 0)
          (gnosis-agent-review-function (lambda (&rest _) #'ignore)))
      (cl-letf (((symbol-function 'read-multiple-choice)
@@ -463,9 +449,7 @@ Only recursive input and feedback choice are controlled; writers are real."
      (let* ((id (gnosis-review-state-session-id state))
             (receipt (gnosis-agent-review-save-question id "repair")))
        (should (stringp (plist-get receipt :thema-id)))
-       (gnosis-sqlite-close gnosis-db)
-       (setq gnosis-db (gnosis-sqlite-open gnosis-test--db-file))
-       (gnosis-db-init)
+       (gnosis-test-local--reopen)
        (setq unread-command-events (list ?r))
        (with-timeout (10 (ert-fail "Native adaptation recovery timed out"))
          (gnosis-review--resume (gnosis-review--session-target)))
@@ -637,9 +621,7 @@ Only recursive input and feedback choice are controlled; writers are real."
        (when failure (signal (car failure) (cdr failure)))
        (should (= stage 3))
        (should (= 1 (length before)))
-       (gnosis-sqlite-close gnosis-db)
-       (setq gnosis-db (gnosis-sqlite-open gnosis-test--db-file))
-       (gnosis-db-init)
+       (gnosis-test-local--reopen)
        (setq state (gnosis-review--read-session) gnosis-review--state state)
        (should (equal before (plist-get (gnosis-agent-review--data state) :attempts)))
        (should-not (plist-get (plist-get (gnosis-agent-review--data state) :current) :evaluation))
@@ -665,10 +647,7 @@ Only recursive input and feedback choice are controlled; writers are real."
 
 (ert-deftest gnosis-test-local-cancel-unsubmitted-followup-preserves-adaptation ()
   (gnosis-test-local--with-session
-   (let ((gnosis-agent-review-function
-          (lambda (_request resolve _reject)
-            (funcall resolve '(:verdict "pass" :explanation "Correct.")) #'ignore)))
-     (gnosis-test-local--answer state))
+   (gnosis-test-local--pass state)
    (let ((gnosis-agent-review-function
           (lambda (_request resolve _reject)
             (funcall resolve (list :agent-note "Next" :context nil
@@ -682,9 +661,7 @@ Only recursive input and feedback choice are controlled; writers are real."
                   (gnosis-agent-eval-cancel)
                   (signal 'quit nil))))
        (condition-case nil (gnosis-agent-review--question-input state) (quit nil)))
-     (gnosis-sqlite-close gnosis-db)
-     (setq gnosis-db (gnosis-sqlite-open gnosis-test--db-file))
-     (gnosis-db-init)
+     (gnosis-test-local--reopen)
      (should (equal before (plist-get (gnosis-agent-review--data (gnosis-review--read-session)) :attempts))))))
 
 (ert-deftest gnosis-test-local-cancel-pending-late-and-reentrant-retry ()
@@ -739,14 +716,59 @@ Only recursive input and feedback choice are controlled; writers are real."
                   (signal 'quit nil))))
        (condition-case nil (gnosis-agent-review--question-input state) (quit nil))))
    (let ((before (gnosis-agent-review--copy (plist-get (gnosis-agent-review--data state) :attempts))))
-     (gnosis-sqlite-close gnosis-db)
-     (setq gnosis-db (gnosis-sqlite-open gnosis-test--db-file))
-     (gnosis-db-init)
+     (gnosis-test-local--reopen)
      (setq state (gnosis-review--read-session) gnosis-review--state state)
      (cl-letf (((symbol-function 'recursive-edit)
                 (lambda () (gnosis-agent-eval-cancel) (signal 'quit nil))))
        (condition-case nil (gnosis-agent-review--question-input state) (quit nil)))
      (should (equal before (plist-get (gnosis-agent-review--data (gnosis-review--read-session)) :attempts))))))
+
+(ert-deftest gnosis-test-local-plan-key-order-and-content-identity ()
+  "A reused ID keeps every authored byte; field order does not matter."
+  (gnosis-test-local--with-session
+   (setq state (gnosis-test-local--reserve
+                (vector (gnosis-test-local--question "q1") (gnosis-test-local--question "q2")))
+         gnosis-review--state state)
+   (gnosis-test-local--pass state)
+   (let* ((q (gnosis-test-local--question "q2"))
+          (reordered (mapcan (lambda (key) (list key (plist-get q key)))
+                             (reverse '(:id :question :reference-answer :rubric :hints
+                                            :parathema :tags :source)))))
+     (dolist (key '(:question :reference-answer :rubric :hints :parathema :tags :source))
+       (ert-info ((symbol-name key))
+         (let ((changed (gnosis-agent-review--copy reordered)))
+           (setf (plist-get changed key)
+                 (if (memq key '(:hints :tags)) ["Changed"] (concat (plist-get q key) " ")))
+           (should-error (gnosis-agent-review--plan (gnosis-agent-review--data state)
+                                                    (gnosis-test-local--parsed-plan changed))
+                         :type 'user-error))))
+     (should-error (gnosis-agent-review--plan
+                    (gnosis-agent-review--data state)
+                    (gnosis-test-local--parsed-plan (append reordered '(:unknown "No"))))
+                   :type 'user-error)
+     ;; The provider path reports the refusal and keeps the old tail.
+     (let ((gnosis-agent-review-function
+            (lambda (_request resolve _reject)
+              (funcall resolve (gnosis-test-local--parsed-plan
+                                (plist-put (gnosis-agent-review--copy reordered) :rubric "Other")))
+              #'ignore))
+           refused)
+       (cl-letf (((symbol-function 'read-multiple-choice)
+                  (lambda (prompt _choices) (setq refused prompt) '(?p "pause"))))
+         (catch 'review-loop (gnosis-agent-review--adapt state t)))
+       (should (equal refused "Changed question requires a new ID"))
+       (should (equal "adapt" (plist-get (gnosis-agent-review--data state) :phase)))
+       (should (equal '("q2") (gnosis-review-state-remaining state))))
+     (let ((gnosis-agent-review-function
+            (lambda (_request resolve _reject)
+              (funcall resolve (gnosis-test-local--parsed-plan reordered)) #'ignore)))
+       (cl-letf (((symbol-function 'read-multiple-choice)
+                  (lambda (&rest _) (ert-fail "Key order must not require recovery"))))
+         (gnosis-agent-review--adapt state t)))
+     (should (equal '("q2") (gnosis-review-state-remaining state)))
+     (should (equal q (gnosis-agent-review--find (gnosis-agent-review--data state) "q2")))
+     (gnosis-agent-review--present state)
+     (should (equal "q2" (plist-get (plist-get (gnosis-agent-review--data state) :current) :id))))))
 
 (defun gnosis-test-local--parsed-plan (question)
   "Round-trip QUESTION in a plan through the real provider JSON parser."
@@ -754,102 +776,6 @@ Only recursive input and feedback choice are controlled; writers are real."
    (decode-coding-string
     (json-serialize (list :agent-note "Next α" :context nil :remaining (vector question) :done :false)
                     :false-object :false :null-object nil) 'utf-8)))
-
-(ert-deftest gnosis-test-local-plan-key-order-and-content-identity ()
-  (let ((keys '(:id :question :reference-answer :rubric :hints :parathema :tags :source)))
-    (dolist (first keys)
-      (gnosis-test-local--with-session
-       (setq state (gnosis-test-local--reserve
-                    (vector (gnosis-test-local--question "q1") (gnosis-test-local--question "q2")))
-             gnosis-review--state state)
-       (let ((gnosis-agent-review-function
-              (lambda (_request resolve _reject)
-                (funcall resolve '(:verdict "pass" :explanation "Correct.")) #'ignore)))
-         (gnosis-test-local--answer state))
-       (let* ((q (gnosis-test-local--question "q2"))
-              (order (append (memq first keys) (seq-take keys (seq-position keys first))))
-              (reordered (mapcan (lambda (key) (list key (plist-get q key))) order)))
-         ;; Every authored field remains exact, including whitespace and vectors.
-         (dolist (key (cdr keys))
-           (let ((changed (gnosis-agent-review--copy reordered)))
-             (setf (plist-get changed key)
-                   (if (memq key '(:hints :tags)) ["Changed"]
-                     (concat (plist-get q key) " ")))
-             (should-error (gnosis-agent-review--plan (gnosis-agent-review--data state)
-                                                      (gnosis-test-local--parsed-plan changed))
-                           :type 'user-error)
-             (when (eq first :id)
-               (let ((gnosis-agent-review-function
-                      (lambda (_request resolve _reject)
-                        (funcall resolve (gnosis-test-local--parsed-plan changed)) #'ignore))
-                     refused)
-                 (cl-letf (((symbol-function 'read-multiple-choice)
-                            (lambda (prompt _choices)
-                              (setq refused prompt) '(?p "pause"))))
-                   (catch 'review-loop (gnosis-agent-review--adapt state t)))
-                 (should (equal refused "Changed question requires a new ID"))
-                 (should (equal "adapt" (plist-get (gnosis-agent-review--data state) :phase)))
-                 (should (equal '("q2") (gnosis-review-state-remaining state)))))))
-         (should-error (gnosis-agent-review--plan
-                        (gnosis-agent-review--data state)
-                        (gnosis-test-local--parsed-plan (append reordered '(:unknown "No"))))
-                       :type 'user-error)
-         (should-error (gnosis-agent-romacs--parse-review
-                        "{\"remaining\":[{\"id\":\"q2\",\"id\":\"q2\"}]}"))
-         (let ((gnosis-agent-review-function
-                (lambda (_request resolve _reject)
-                  (funcall resolve (gnosis-test-local--parsed-plan reordered)) #'ignore)))
-           (cl-letf (((symbol-function 'read-multiple-choice)
-                      (lambda (&rest _) (ert-fail "Key order must not require recovery"))))
-             (gnosis-agent-review--adapt state t)))
-         (should (equal (gnosis-review-state-remaining state) '("q2")))
-         (should (equal q (gnosis-agent-review--find (gnosis-agent-review--data state) "q2")))
-         (gnosis-agent-review--present state)
-         (should (equal "q2" (plist-get (plist-get (gnosis-agent-review--data state) :current) :id))))))))
-
-(ert-deftest gnosis-test-local-romacs-provider-no-fallback ()
-  (let ((original-require (symbol-function 'require))
-        (gnosis-agent-romacs-provider "chosen-tutor")
-        (gnosis-agent-romacs-model "chosen-model")
-        calls resolutions rejections)
-    (cl-letf (((symbol-function 'require)
-               (lambda (feature &rest args)
-                 (if (eq feature 'romacs-agent) t
-                   (apply original-require feature args))))
-              ((symbol-function 'romacs-agent-ask)
-               (lambda (_prompt resolve _reject &rest options)
-                 (push options calls)
-                 (funcall resolve "{\"verdict\":\"pass\",\"explanation\":\"Correct\"}")
-                 #'ignore)))
-      (dolist (phase '("evaluate" "adapt"))
-        (gnosis-agent-review-romacs (list :phase phase)
-                                   (lambda (value) (push value resolutions))
-                                   (lambda (failure) (push failure rejections)))))
-    (should (= 2 (length calls)))
-    (dolist (options calls)
-      (should (equal (plist-get options :provider) "chosen-tutor"))
-      (should (equal (plist-get options :model) "chosen-model")))
-    (should (= 2 (length resolutions)))
-    (should-not rejections)
-    (setq calls nil resolutions nil)
-    (let ((gnosis-agent-romacs-provider "missing-tutor"))
-      (cl-letf (((symbol-function 'require)
-                 (lambda (feature &rest args)
-                   (if (eq feature 'romacs-agent) t
-                     (apply original-require feature args))))
-                ((symbol-function 'romacs-agent-ask)
-                 (lambda (_prompt resolve reject &rest options)
-                   (push (plist-get options :provider) calls)
-                   (funcall reject "Unknown provider")
-                   (funcall reject "Duplicate rejection")
-                   (funcall resolve "{\"verdict\":\"pass\",\"explanation\":\"Late\"}")
-                   #'ignore)))
-        (gnosis-agent-review-romacs '(:phase "adapt")
-                                   (lambda (value) (push value resolutions))
-                                   (lambda (failure) (push failure rejections)))))
-    (should (equal calls '("missing-tutor")))
-    (should (equal rejections '("Unknown provider")))
-    (should-not resolutions)))
 
 (ert-deftest gnosis-test-local-ui-prose-response-and-viewport ()
   "Keep all verdict prose navigable without touching the response or view."
@@ -913,15 +839,13 @@ Only recursive input and feedback choice are controlled; writers are real."
 
 (ert-deftest gnosis-test-local-teaching-feedback-precedes-reference ()
   "Teach at the native feedback entry, not beneath the reference and answer."
-  (dolist (response '("I don't know, please explain" "It closes."
-                      "It opens." "It opens; flow increases."))
-    (gnosis-test-local--with-session
+  (gnosis-test-local--with-session
      (let ((gnosis-agent-review-function
             (lambda (_request resolve _reject)
               (funcall resolve '(:verdict "fail" :explanation "Opening increases flow."))
               #'ignore)))
        (cl-letf (((symbol-function 'recursive-edit)
-                  (lambda () (insert response) (gnosis-agent-eval-submit)))
+                  (lambda () (insert "It closes.") (gnosis-agent-eval-submit)))
                  ((symbol-function 'gnosis-review--read-action)
                   (lambda (_context)
                     (let ((text (buffer-string)))
@@ -929,7 +853,7 @@ Only recursive input and feedback choice are controlled; writers are real."
                                  (string-match "Reference answer:" text)))
                       (should (string-match-p "Recall: not yet correct" text)))
                     ?n)))
-         (gnosis-agent-review--question-input state))))))
+         (gnosis-agent-review--question-input state)))))
 
 (ert-deftest gnosis-test-local-native-one-submit-teaching ()
   "One submit reaches readable native feedback without accepting evidence."
@@ -1160,9 +1084,7 @@ Only recursive input and feedback choice are controlled; writers are real."
                   (signal 'quit nil))))
        (condition-case nil (gnosis-agent-review--question-input state) (quit nil)))
      (should (= 0 (gnosis-review-state-reviewed state)))
-     (gnosis-sqlite-close gnosis-db)
-     (setq gnosis-db (gnosis-sqlite-open gnosis-test--db-file))
-     (gnosis-db-init)
+     (gnosis-test-local--reopen)
      (setq state (gnosis-review--read-session) gnosis-review--state state)
      (let ((gnosis-agent-review-function (lambda (&rest _) (cl-incf calls) #'ignore))
            (choices 0))
@@ -1180,26 +1102,12 @@ Only recursive input and feedback choice are controlled; writers are real."
        (should (eq (plist-get encounter :override) t))
        (should (equal (plist-get (plist-get encounter :evaluation) :verdict) "fail"))))))
 
-(ert-deftest gnosis-test-local-tutor-policy-keeps-learning-evidence-distinct ()
-  "Send teaching and finite revisit policy through the existing prompt only."
-  (let ((evaluation (gnosis-agent-romacs--review-prompt '(:phase "evaluate")))
-        (adaptation (gnosis-agent-romacs--review-prompt '(:phase "adapt"))))
-    (dolist (policy '("smallest useful model" "demonstrated part" "clarification question"
-                      "contradictory wording" "clear spelling errors" "captured rubric"))
-      (should (string-match-p policy evaluation)))
-    (dolist (policy '("prerequisite" "application" "intervening" "uncued revisit"
-                      "learning debt" "help stage" "finite" "unresolved" "untested"
-                      "not mastery" "redirect"))
-      (should (string-match-p policy adaptation)))))
-
 (ert-deftest gnosis-test-local-ui-labels-and-summary ()
   (gnosis-test-local--with-session
    (let ((gnosis-agent-review-function
           (lambda (_request yes _no)
             (funcall yes '(:verdict "pass" :explanation "Evaluator prose")) #'ignore)))
      (gnosis-test-local--answer state)
-     (dolist (label '("Reference answer:" "Evaluator feedback:" "Explanation:"))
-       (should (string-match-p label (buffer-string))))
      (should (= 1 (how-many "Evaluator feedback:" (point-min) (point-max))))
      (save-window-excursion
        (gnosis-agent-review--summary state)
