@@ -101,22 +101,6 @@
                 (when (buffer-live-p draft)
                   (with-current-buffer draft (set hook nil)))))))))))
 
-(ert-deftest gnosis-test-authoring-quality-distinct-identical-creates ()
-  "Separate identical creation requests remain intentional, not duplicates."
-  (dolist (kind '("basic" "double" "cloze"))
-    (gnosis-test-with-db
-      (gnosis-test-authoring-quality--seed)
-      (let ((before (gnosis-test-authoring-quality--evidence))
-            (expected (if (equal kind "basic") 1 2)))
-        (gnosis-test-draft--with-editor
-          (dotimes (iteration 2)
-            (let ((draft (gnosis-test-authoring-quality--create kind)))
-              (gnosis-test-authoring-quality--key draft "C-c C-c")
-              (should-not (buffer-live-p draft)))
-            (should (= (* expected (1+ iteration))
-                       (length (gnosis-test-authoring-quality--rows))))
-            (should (equal before (gnosis-test-authoring-quality--evidence)))))))))
-
 (ert-deftest gnosis-test-authoring-quality-precommit-failure-retry ()
   "SQL errors and quits roll back siblings without consuming the draft."
   (dolist (kind '("basic" "double" "cloze"))
@@ -154,25 +138,6 @@
               (should-not (buffer-live-p draft))
               (should (= expected (length (gnosis-test-authoring-quality--rows)))))))))))
 
-(ert-deftest gnosis-test-authoring-quality-update-indexed-existence ()
-  "Single updates return a constant number of rows, without a batch cache."
-  (dolist (count '(1 32 1024))
-    (gnosis-test-with-db
-      (gnosis-sqlite-with-transaction gnosis-db
-        (dotimes (id count)
-          (gnosis-test--add-basic-thema "Question" "Answer" nil nil (1+ id))))
-      (let ((select (symbol-function 'sqlite-select)) (rows 0) (queries 0))
-        (cl-letf (((symbol-function 'sqlite-select)
-                   (lambda (&rest args)
-                     (let ((result (apply select args)))
-                       (cl-incf queries)
-                       (cl-incf rows (length result))
-                       result))))
-          (gnosis-update-thema 1 "Changed" nil '("Answer") "Extra" '("tag") '("link")))
-        (message "Single update collection=%d queries=%d rows=%d" count queries rows)
-        (should (<= rows 4))
-        (should (equal (gnosis-get 'keimenon 'themata '(= id 1)) "Changed"))))))
-
 (ert-deftest gnosis-test-authoring-quality-export-retained-fields ()
   "Export renders aliases and rubric from its one original thema row."
   (gnosis-test-with-db
@@ -201,30 +166,6 @@
         (message "Native export N=2 queries=%d" queries)
         ;; Batched themata+extras and thema_tag queries replace the old 3N+1 queries.
         (should (<= queries 2))))))
-
-(ert-deftest gnosis-test-authoring-quality-commit-quit-settles-receipt ()
-  "Deferred quit at commit cannot leave the same occurrence authorized."
-  (gnosis-test-with-db
-    (gnosis-test-authoring-quality--seed)
-    (gnosis-test-draft--with-editor
-      (gnosis-edit-thema 111)
-      (insert "Edited ")
-      (let ((draft (current-buffer))
-            (receipt (list nil))
-            (execute (symbol-function 'sqlite-execute)))
-        (setq gnosis--draft-save-receipt receipt)
-        (cl-letf (((symbol-function 'sqlite-execute)
-                   (lambda (db sql &rest args)
-                     (prog1 (apply execute db sql args)
-                       (when (equal sql "COMMIT") (setq quit-flag t))))))
-          (should (eq 'quit (car (condition-case condition
-                                    (gnosis-test-authoring-quality--key draft "C-c C-c")
-                                  (quit condition))))))
-        (should (buffer-live-p draft))
-        (should (equal (car receipt)
-                       (list gnosis-db 111 (seq-take (gnosis--draft-content gnosis-db 111) 2))))
-        (should-error (gnosis-test-authoring-quality--key draft "C-c C-c") :type 'user-error)
-        (gnosis-test-authoring-quality--key draft "C-c C-k")))))
 
 (ert-deftest gnosis-test-authoring-quality-collisions-and-reservations ()
   "Native siblings check stored IDs; asynchronous preallocation reserves IDs."

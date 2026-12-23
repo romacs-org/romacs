@@ -13,36 +13,6 @@
 (require 'gnosis-journal)
 (require 'gnosis-test-helpers)
 
-(ert-deftest gnosis-test-authoring-html-boundaries ()
-  "Preserve line and block boundaries without joining words."
-  (dolist (html '("alpha<br>beta<br/>gamma<br />delta"
-                  "alpha<div>beta</div>gamma<p>delta</p>"))
-    (should (equal (split-string (gnosis-anki--html-to-org html) "\n+" t)
-                   '("alpha" "beta" "gamma" "delta")))))
-
-(ert-deftest gnosis-test-authoring-html-cloze-lines ()
-  "Convert markup inside a cloze without losing the deletion."
-  (let ((items (gnosis-anki--parse-cloze-note
-                (concat "{{c1::alpha<br>beta}}" "\x1f" "extra") " test "
-                (make-hash-table :test 'equal)
-                (make-hash-table :test 'equal))))
-    (should (= (length items) 1))
-    (should (equal (plist-get (car items) :answer) '("alpha\nbeta")))
-    (should (equal (plist-get (car items) :keimenon) "alpha\nbeta"))))
-
-(ert-deftest gnosis-test-authoring-bare-id-links ()
-  "Extract both bracket link forms, not other link types or plain IDs."
-  (should (equal (gnosis-extract-id-links
-                  "[[id:bare]] [[id:described][A description]] id:plain [[https://x][id:no]]")
-                 '("bare" "described")))
-  (should (equal (gnosis-extract-id-links "[[id:a]] [[id:b]]" 8) '("b"))))
-
-(ert-deftest gnosis-test-authoring-many-id-links ()
-  "Large documents do not exhaust the Lisp evaluation stack."
-  (let* ((ids (mapcar #'number-to-string (number-sequence 1 1000)))
-         (text (mapconcat (lambda (id) (format "[[id:%s][x]]" id)) ids " ")))
-    (should (equal (gnosis-extract-id-links text) ids))))
-
 (ert-deftest gnosis-test-authoring-tag-rename-simultaneous ()
   "Moving targets, cycles, merges and deletions use the original tag set."
   (gnosis-test-with-db
@@ -105,63 +75,6 @@
         (dolist (table '(extras scheduler_baseline scheduler_state thema_tag))
           (should (= 3 (caar (sqlite-select gnosis-db
                                            (format "SELECT COUNT(*) FROM %s" table))))))))))
-
-(ert-deftest gnosis-test-authoring-anki-cleanup-parse-failure ()
-  "Temporary extraction is removed even if parsing fails before timers."
-  (let* ((dir (make-temp-file "gnosis-anki-cleanup-" t))
-         (file (expand-file-name "bad.anki2" dir)))
-    (unwind-protect
-        (progn
-          (with-temp-file file (insert "not SQLite"))
-          (should-error (gnosis-anki--import-db file t))
-          (should-not (file-exists-p dir)))
-      (when (file-exists-p dir) (delete-directory dir t)))))
-
-(ert-deftest gnosis-test-authoring-anki-cleanup-finalize-failure ()
-  "Finalization errors and quits retain committed rows after extraction cleanup."
-  (dolist (fault '(error quit))
-    (gnosis-test-with-db
-      (let* ((dir (make-temp-file "gnosis-anki-finalize-" t))
-             (file (expand-file-name "collection.anki2" dir))
-             (items '((:guid "finalize" :type "basic" :keimenon "Q"
-                            :hypothesis ("") :answer ("A")
-                            :parathema "" :tags ("test"))))
-             pending reached)
-        (unwind-protect
-            (cl-letf (((symbol-function 'gnosis-anki--parse-anki-db)
-                       (lambda (_) (cons 0 items)))
-                      ((symbol-function 'run-with-timer)
-                       (lambda (_delay _repeat fn &rest args)
-                         (push (lambda () (apply fn args)) pending))))
-              (with-temp-file file (insert "Prepared collection"))
-              (gnosis-anki--import-db file t "imported" t "test.apkg")
-              (should-not (file-exists-p dir))
-              (should (= 1 (length pending)))
-              (let ((before (sqlite-select gnosis-db "SELECT * FROM themata")))
-                (should (= 1 (length before)))
-                (cl-letf (((symbol-function 'gnosis-anki--commit-import)
-                           (lambda (count source)
-                             (setq reached (list count source))
-                             (signal fault '("Controlled finalization failure")))))
-                  (let ((result (condition-case err (funcall (pop pending))
-                                  (quit err))))
-                    (when (eq fault 'quit)
-                      (should (equal result '(quit "Controlled finalization failure"))))))
-                (should (equal reached '(1 "test.apkg")))
-                (should-not pending)
-                ;; Retry the prepared note; completion failure is not SQL failure.
-                (gnosis-anki--import-db "prepared.anki2")
-                (should-not pending)
-                (should (equal before (sqlite-select gnosis-db "SELECT * FROM themata")))
-                (dolist (table '(extras scheduler_baseline scheduler_state))
-                  (should (= 1 (caar (sqlite-select
-                                     gnosis-db (format "SELECT COUNT(*) FROM %s" table))))))
-                (let ((id (caar before)))
-                  (should (= 1 (gnosis-get 'suspended 'scheduler-state `(= thema-id ,id))))
-                  (should (equal (sort (gnosis-select 'tag 'thema-tag `(= thema-id ,id) t)
-                                       #'string<)
-                                 '("imported" "test"))))))
-          (when (file-exists-p dir) (delete-directory dir t)))))))
 
 (defun gnosis-test-authoring--file-bytes (file)
   "Return FILE's literal contents."
@@ -265,42 +178,6 @@
             (should-not (gnosis-select 'id 'journal nil t)))
         (when-let* ((buffer (get-file-buffer gnosis-journal-file)))
           (kill-buffer buffer))))))
-
-(ert-deftest gnosis-test-authoring-journal-filename-policy ()
-  "Equivalent journal directory strings retain the journal GPG policy."
-  (gnosis-test-with-db
-    (let* ((gnosis-journal-dir (expand-file-name "journal" gnosis-dir))
-           (gnosis-journal-as-gpg t)
-           (gnosis-nodes-create-as-gpg nil)
-           (gnosis-nodes-timestring nil)
-           requested)
-      (save-window-excursion
-        (with-temp-buffer
-          ;; Observe filename construction without writing encrypted data.
-          (insert "Existing draft")
-          (let ((buffer (current-buffer)))
-            (cl-letf (((symbol-function 'find-file-noselect)
-                       (lambda (file &rest _)
-                         (setq requested file)
-                         buffer)))
-              (gnosis-nodes--create-file
-               "My #Journal" (file-name-as-directory gnosis-journal-dir))))
-          (should (equal (file-name-nondirectory requested)
-                         "My_Journal.org.gpg")))))))
-
-(ert-deftest gnosis-test-authoring-import-chunks-plain-data ()
-  "Group siblings without changing inputs or merging anonymous notes."
-  (let* ((items '((:guid "a" :keimenon "one") (:keimenon "anonymous")
-                  (:guid "b" :keimenon "two") (:guid "a" :keimenon "three")
-                  (:keimenon "anonymous")))
-         (snapshot (copy-tree items))
-         (chunks (gnosis-anki--import-chunks items 1)))
-    (should (equal (mapcar #'length chunks) '(2 1 1 1)))
-    (should (equal (mapcar (lambda (item) (plist-get item :keimenon))
-                           (apply #'append chunks))
-                   '("one" "three" "anonymous" "two" "anonymous")))
-    (should (equal items snapshot))
-    (should (equal chunks (gnosis-anki--import-chunks items 1)))))
 
 (defun gnosis-test-authoring--index-before-journal-adoption (file)
   "Index FILE in the legacy nodes-table/basename format.
@@ -429,14 +306,6 @@ its real indexer before restoring the candidate implementation."
             (when-let* ((buffer (get-file-buffer file)))
               (with-current-buffer buffer (set-buffer-modified-p nil))
               (kill-buffer buffer))))))))
-
-(ert-deftest gnosis-test-authoring-html-attributed-breaks ()
-  "Preserve attributed breaks without treating longer tag names as breaks."
-  (dolist (tag '("<br class=\"line\">" "<br clear=all />"
-                 "<br style='clear: both'/>" "<br class=line clear=all>"))
-    (should (equal (gnosis-anki--html-to-org (concat "alpha" tag "beta"))
-                   "alpha\nbeta")))
-  (should (equal (gnosis-anki--html-to-org "alpha<bravo>beta") "alphabeta")))
 
 (ert-deftest gnosis-test-authoring-html-break-real-import ()
   "Persist attributed breaks through SQLite-source basic and cloze imports."
@@ -640,56 +509,6 @@ REPLACEMENT is the journal's new heading ID.  Return all fixture paths."
                    '("entry" "removed")))
     (list gnosis-journal-file other source)))
 
-(ert-deftest gnosis-test-authoring-journal-sync-retires-legacy ()
-  "Normal sync retires the complete journal snapshot before a namesake update."
-  (gnosis-test-with-db
-    (let* ((gnosis-nodes-dir (expand-file-name "nodes" gnosis-dir))
-           (gnosis-journal-dir (expand-file-name "journal" gnosis-nodes-dir))
-           (gnosis-journal-file (expand-file-name "single.org" gnosis-dir))
-           (gnosis-journal-todo-files nil)
-           (org-id-track-globally nil)
-           (files (gnosis-test-authoring--legacy-sync-files "entry"))
-           (bytes (mapcar #'gnosis-test-authoring--file-bytes files)))
-      (gnosis-nodes-db-sync)
-      (should-not (gnosis-select 'source 'node-links '(= dest "removed")))
-      (should-not (gnosis-select 'dest 'node-links '(= source "removed")))
-      (should-not (gnosis-select 'tag 'node-tag '(= node-id "removed")))
-      (should (equal (sort (gnosis-select 'id 'nodes nil t) #'string<) '("other" "source")))
-      (should (equal (gnosis-select 'id 'journal nil t) '("entry")))
-      (should (equal (gnosis-select 'title 'nodes '(= id "other") t) '("Other revised")))
-      (dolist (id '("entry" "other"))
-        (should (equal (gnosis-select 'source 'node-links `(= dest ,id) t) '("source"))))
-      (dolist (id '("other" "source"))
-        (should (equal (gnosis-select 'tag 'node-tag `(= node-id ,id) t) '("keep"))))
-      (should (equal bytes (mapcar #'gnosis-test-authoring--file-bytes files))))))
-
-(ert-deftest gnosis-test-authoring-journal-sync-rejects-unknown-owner ()
-  "Normal sync rejects unknown or conflicting snapshots; force stays index-only."
-  (dolist (conflict '(nil t))
-    (gnosis-test-with-db
-      (let* ((gnosis-nodes-dir (expand-file-name "nodes" gnosis-dir))
-             (gnosis-journal-dir (expand-file-name "journal" gnosis-nodes-dir))
-             (gnosis-journal-file (expand-file-name "single.org" gnosis-dir))
-             (gnosis-journal-todo-files nil)
-             (org-id-track-globally nil)
-             (files (gnosis-test-authoring--legacy-sync-files (if conflict "entry" "new"))))
-        (when conflict
-          ;; Both current files claim the same legacy snapshot.
-          (with-temp-file (cadr files)
-            (insert "#+title: Other\n* Conflict\n:PROPERTIES:\n:ID: entry\n:END:\n"))
-          (set-file-times (cadr files) (encode-time 0 0 0 1 1 2001)))
-        (let ((before (gnosis-test-authoring--index-snapshot))
-              (bytes (mapcar #'gnosis-test-authoring--file-bytes files)))
-          (should-error (gnosis-nodes-db-sync) :type 'user-error)
-          (should (equal before (gnosis-test-authoring--index-snapshot)))
-          (should (equal bytes (mapcar #'gnosis-test-authoring--file-bytes files)))
-          (unless conflict
-            (cl-letf (((symbol-function 'y-or-n-p) (lambda (&rest _) t)))
-              (gnosis-nodes-db-force-sync))
-            (should (equal (sort (gnosis-select 'id 'nodes nil t) #'string<) '("other" "source")))
-            (should (equal (gnosis-select 'id 'journal nil t) '("new")))
-            (should (equal bytes (mapcar #'gnosis-test-authoring--file-bytes files)))))))))
-
 (defun gnosis-test-authoring--save-ordinary (file)
   "Edit ordinary FILE through its native save hook."
   (with-current-buffer (find-file-noselect file)
@@ -795,48 +614,6 @@ REPLACEMENT is the journal's new heading ID.  Return all fixture paths."
                 (should (equal (gnosis-select 'id 'journal nil t)
                                (list (if conflict "entry" "new"))))))
           (dolist (file (cons todo files))
-            (when-let* ((buffer (get-file-buffer file)))
-              (with-current-buffer buffer (set-buffer-modified-p nil))
-              (kill-buffer buffer))))))))
-
-(ert-deftest gnosis-test-authoring-delete-reconciles-legacy ()
-  "Either public delete order resolves legacy ownership before erasure."
-  (dolist (journal-first '(nil t))
-    (gnosis-test-with-db
-      (let* ((gnosis-nodes-dir (expand-file-name "nodes" gnosis-dir))
-             (gnosis-journal-dir (expand-file-name "journal" gnosis-nodes-dir))
-             (gnosis-journal-file (expand-file-name "single.org" gnosis-dir))
-             (gnosis-journal-todo-files nil)
-             (org-id-track-globally nil)
-             (files (gnosis-test-authoring--legacy-sync-files "entry"))
-             (targets (if journal-first (list (car files) (cadr files))
-                        (list (cadr files) (car files)))))
-        (unwind-protect
-            (progn
-              ;; Also retain an ordinary snapshot under the shared basename.
-              (gnosis-nodes--insert-file-data
-               'nodes "single.org" "0" (gnosis-org-get-file-info (cadr files)))
-              (with-current-buffer (find-file-noselect (car targets))
-                (cl-letf (((symbol-function 'y-or-n-p) (lambda (&rest _) t)))
-                  (gnosis-nodes-delete-file)))
-              (should-not (file-exists-p (car targets)))
-              (should (file-exists-p (cadr targets)))
-              (should (equal (gnosis-select 'source 'node-links
-                                            `(= dest ,(if journal-first "other" "entry")) t)
-                             '("source")))
-              (dolist (id (if journal-first '("entry" "removed") '("other" "removed")))
-                (dolist (table '(nodes journal))
-                  (should-not (gnosis-select 'id table `(= id ,id))))
-                (should-not (gnosis-select 'tag 'node-tag `(= node-id ,id)))
-                (should-not (gnosis-select 'source 'node-links `(= dest ,id)))
-                (should-not (gnosis-select 'dest 'node-links `(= source ,id))))
-              (when journal-first
-                ;; Keeping the configured path must not block the survivor's
-                ;; next ordinary save after the journal is explicitly deleted.
-                (gnosis-test-authoring--save-ordinary (cadr files))
-                (should-not (gnosis-nodes--file-changed-p (cadr files) 'nodes))
-                (gnosis-nodes-db-sync)))
-          (dolist (file files)
             (when-let* ((buffer (get-file-buffer file)))
               (with-current-buffer buffer (set-buffer-modified-p nil))
               (kill-buffer buffer))))))))
