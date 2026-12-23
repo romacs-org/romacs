@@ -33,7 +33,7 @@ fn startup_progress(cx, stage: Value; optional label: Value, state: Value) -> Ne
     if (shown != Value::NIL && !running) || state == Value::NIL || !cx.fboundp(view) { return Ok(Step::Done(shown)); }
     Ok(Step::Call { f: view, args: vec![shown], then: super::RETURN_SAVED, saved: vec![shown] })
 }}
-// Where the pointer is over the host frame, in pixels: (X . Y), as GNU's
+// Where the pointer is over the host frame, in pixels: (X . Y), as
 // `mouse_position_hook' finds it; nil with no pointer over the frame, or no display.
 defsubr! { name = "romacs--pointer", gnu = "romacs:display", effect = Reads,
 fn pointer(cx) -> Value { cx.pointer() }}

@@ -128,9 +128,10 @@ struct MarkState {
 /// index no table has, which no operation accepts.
 pub(crate) const POISON: Value = Value(((u32::MAX as u64) << 3) | 6);
 
-/// alloc.c:7508, the C initializer of `memory-signal-data`. Romacs has no such
-/// variable, so GNU's startup.el:1738 rewrite is not observable (VM2-FR5-2).
-pub(crate) const MEMORY_FULL: &str = "Memory exhausted--use M-x save-some-buffers then exit and restart Emacs";
+/// alloc.c:7508, the C initializer of `memory-signal-data`, naming Romacs
+/// (LISP-OWN-NAME-BUILTINS). Romacs has no such variable, so GNU's
+/// startup.el:1738 rewrite is not observable (VM2-FR5-2).
+pub(crate) const MEMORY_FULL: &str = "Memory exhausted--use M-x save-some-buffers then exit and restart Romacs";
 /// Whether the mark must visit V: a heap reference, or a symbol interned in
 /// an obarray of its own, the only symbols a collection reclaims. Anything
 /// else the mark would pop and discard.

@@ -475,7 +475,7 @@ fn romacs_make_frame_fontset(cx, name: Value, aliases: Value, font_name: Value) 
 }}
 
 // Put the fontsets made so far aside: the loadup chain makes the default
-// rules once, and a batch session starts without them, as GNU's.
+// rules once, and a batch session starts without them.
 defsubr! { name = "romacs--stage-fontsets", gnu = "romacs:fontset", effect = Global,
 fn romacs_stage_fontsets(cx) {
     let aliases = cx.variable_or_nil("fontset-alias-alist")?;

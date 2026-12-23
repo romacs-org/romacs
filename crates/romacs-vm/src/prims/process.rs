@@ -513,13 +513,14 @@ fn proc_changed(cx, process: Value; optional reader: Value) {
     Ok(Value::from_bool(cx.process_changed(process, reader)))
 }}
 
-// Mark PROCESS's status as changed, as GNU's `p->tick = ++process_tick' does: the next
-// status notification reports it.  With PROCESS nil, raise the global tick alone,
+// Mark PROCESS's status as changed: the next status notification reports
+// it.  With PROCESS nil, raise the global tick alone,
 // no process's own moved: the next notification visits every process whose status
 // it has not notified (a worker's bounded pass, `romacs--process-status-row').
 // Returns nil.
 defsubr! { name = "romacs--proc-tick", gnu = "romacs:process", effect = Global,
 fn proc_tick(cx, process: Value) {
+    // GNU's `p->tick = ++process_tick`.
     if process == Value::NIL {
         cx.process_ticks_raise();
     } else {
