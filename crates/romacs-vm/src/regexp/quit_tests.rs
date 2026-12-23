@@ -1,7 +1,8 @@
 //! Native searches hear a C-g pressed before them: each one asks as it
 //! starts, so a press made first needs no clock.
-use crate::{QuitSignal, Value, Vm, prim::Fault, quit::ESCAPED};
+use crate::{HostEvent, HostFrame, HostInput, QuitSignal, Value, Vm, WindowEnd, prim::Fault, quit::ESCAPED};
 use std::sync::Arc;
+use std::time::Duration;
 
 fn busy_vm() -> (Vm, Arc<QuitSignal>) {
     let mut vm = Vm::new();
@@ -68,4 +69,56 @@ fn layout_quits_only_inside_a_scope() {
     let fault: Result<Value, Fault> = Err(vm.rows_fault(ESCAPED.to_owned()));
     assert!(is_quit(&mut vm, &fault));
     assert_eq!(vm.inside_quit_scope(direction), Ok(Some(true)));
+}
+
+/// A keyboard whose input is there from its asks'th ask on.
+struct Typed {
+    asks: usize,
+}
+impl HostInput for Typed {
+    fn input_pending(&mut self) -> bool {
+        self.asks = self.asks.saturating_sub(1);
+        self.asks == 0
+    }
+    fn redisplay(&mut self, _: HostFrame) -> Result<Vec<WindowEnd>, String> { Ok(Vec::new()) }
+    fn next_event(&mut self, _: Option<Duration>) -> Result<HostEvent, String> { Ok(HostEvent::Timeout) }
+}
+
+/// `throw-on-input` throws whenever the input comes: before a search or a
+/// compilation, at any look of its matcher, or as it ends. It never turns
+/// into a quit or an error, nor is it lost.
+#[test]
+fn input_throws_out_of_a_search() {
+    let (mut vm, _signal) = busy_vm();
+    vm.set_frame_geometry(800, 600, 20, 10).unwrap();
+    let long = r#"(string-match "\\(a*\\)*\\1b" (make-string 40 ?a))"#;
+    let quick = r#"(while t (string-match "b" "aab") (looking-at "x") (re-search-forward "b" nil t))"#;
+    let compiling = r#"(let ((n 0)) (while t (string-match (concat (make-string 5000 ?.) (number-to-string (setq n (1+ n)))) "")))"#;
+    for body in [long, quick, compiling] {
+        for asks in 1..60 {
+            vm.set_host_input(Some(Box::new(Typed { asks })));
+            let source = format!("(condition-case e (catch 'typed (let ((throw-on-input 'typed)) {body}) 'ended) ((quit error) e))");
+            let value = vm.eval_source_raw(&source).unwrap();
+            assert!(value != Value::NIL && value == vm.eval_source_raw("t").unwrap(), "{body} at ask {asks}");
+            assert_eq!(vm.eval_source_raw("quit-flag").unwrap(), Value::NIL);
+        }
+    }
+}
+
+/// Under `inhibit-quit` a press waits, and the one that forces a quit stops
+/// a search as it does every native loop.
+#[test]
+fn a_forced_quit_stops_a_search_that_inhibits_quits() {
+    let (mut vm, signal) = busy_vm();
+    let [pattern, string] = [r#""\\(a*\\)*\\1b""#, "(make-string 40 ?a)"].map(|source| vm.eval_source_raw(source).unwrap());
+    vm.eval_source_raw("(setq inhibit-quit t)").unwrap();
+    vm.enter_non_command_busy();
+    signal.interrupt();
+    let search = |vm: &mut Vm| vm.string_looking_at(string, pattern, 1, 1);
+    let held = search(&mut vm);
+    assert!(!is_quit(&mut vm, &held));
+    assert!(signal.interrupt(), "the second press forces");
+    let stopped = search(&mut vm);
+    assert!(is_quit(&mut vm, &stopped));
+    vm.leave_busy();
 }

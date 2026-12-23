@@ -111,7 +111,7 @@ impl Vm {
         crate::prim::Fault::Error(error)
     }
 
-    fn quit_as_fault(&mut self, escape: Escape) -> crate::prim::Fault {
+    pub(crate) fn quit_as_fault(&mut self, escape: Escape) -> crate::prim::Fault {
         match escape {
             Escape::Signal(condition, data) => crate::prim::Fault::Signal(condition, data),
             other => {
@@ -158,14 +158,32 @@ impl Vm {
     /// without the VM: armed only where the poll would act, so a stop it
     /// asks for always ends in `quit`.
     pub(crate) fn native_stop(&self) -> NativeStop {
+        self.stop_if(self.mutator.native_quit && self.native_quit_reached())
+    }
+
+    /// [`Self::native_stop`] for a regexp search or compilation, whose
+    /// caller raises whatever [`Self::maybe_quit`] answers: no scope need be
+    /// granted, and input stops it under `throw-on-input`, as GNU's keyboard
+    /// signal sets `quit-flag` for its matcher.
+    pub(crate) fn search_stop(&self) -> NativeStop {
+        let mut stop = self.stop_if(self.native_quit_reached());
+        let [_, inhibit, throw_on_input] = self.quit_variables();
+        if throw_on_input != Value::NIL && inhibit == Value::NIL && stop.quit.is_some() {
+            stop.latched |= self.ui.deferred_key.is_some();
+            stop.input = self.ui.watch_input();
+        }
+        stop
+    }
+
+    fn stop_if(&self, armed: bool) -> NativeStop {
         let [flag, inhibit, _] = self.quit_variables();
-        let armed = self.mutator.quit.busy() && self.mutator.native_quit;
         let inhibited = inhibit != Value::NIL;
         NativeStop {
             quit: (armed && (!inhibited || self.mutator.quit.non_command())).then(|| self.mutator.quit.clone()),
             inhibited,
             latched: armed && !inhibited && flag != Value::NIL,
             debug_events: if armed { self.debug_event_mask() } else { 0 },
+            input: None,
         }
     }
     /// Whether a quit raised in a native loop would be acted on: the

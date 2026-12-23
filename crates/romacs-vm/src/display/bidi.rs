@@ -113,6 +113,7 @@ impl Vm {
                 self.leave_escape(Escape::Signal(condition, data));
                 crate::quit::ESCAPED.into()
             }
+            Fault::Escape if self.mutator.native_quit => crate::quit::ESCAPED.into(),
             _ => "invalid bidi paragraph regexp".into(),
         })?
     }

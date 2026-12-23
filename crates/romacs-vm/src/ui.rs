@@ -230,6 +230,11 @@ impl Ui {
         self.deferred_key.is_some() || self.with_input(HostInput::input_pending).unwrap_or(false)
     }
 
+    /// The keyboard attached, if any, to ask without the VM.
+    pub(crate) fn watch_input(&self) -> Option<InputWatch> {
+        self.key.as_ref().map(|key| InputWatch(key.0))
+    }
+
     pub(crate) fn top_level_frames(&mut self) -> bool {
         self.with_input(HostInput::top_level_frames).unwrap_or(false)
     }
@@ -249,6 +254,20 @@ impl Ui {
     pub(crate) fn with_browser<R>(&mut self, f: impl FnOnce(&mut (dyn BrowserHost + 'static)) -> R) -> Result<R, String> {
         self.with(|ui| ui.browser.as_mut().map(|browser| f(browser.host.as_mut()))).flatten()
             .ok_or_else(|| "No browser service in this session".into())
+    }
+}
+
+/// The keyboard of a VM a native loop holds borrowed.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct InputWatch(u64);
+
+impl InputWatch {
+    /// Whether the host has input queued. No while its hosts are in use
+    /// further up, as a layout's are.
+    pub(crate) fn pending(self) -> bool {
+        let entry = UIS.with(|uis| uis.borrow().get(&self.0).cloned());
+        entry.is_some_and(|entry| entry.try_borrow_mut()
+            .is_ok_and(|mut ui| ui.host_input.as_mut().is_some_and(|host| host.input_pending())))
     }
 }
 

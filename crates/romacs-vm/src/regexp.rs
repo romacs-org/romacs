@@ -1,5 +1,5 @@
 //! Lisp search boundary. The engine borrows text and returns byte offsets.
-use crate::{coordinates::ByteOffset, data::Object, lstring::{OwnedStr, StrView}, variable_runtime::Places, HashMap, Primitive, Result, Value, Vm, data, prim};
+use crate::{coordinates::ByteOffset, data::Object, lstring::{OwnedStr, StrView}, threaded::Escape, variable_runtime::Places, HashMap, Primitive, Result, Value, Vm, data, prim};
 use search::{BufferSearch, Outcome, Subject};
 use romacs_regex::{self as regex, EmacsStr, EmacsText};
 use std::ops::Range;
@@ -86,6 +86,8 @@ pub(super) fn is_regexp_primitive(p: Primitive) -> bool {
 pub(crate) const SEARCH_MARGIN: usize = 16;
 
 enum Fault {
+    /// What a quit poll raises: a quit, or `throw-on-input`'s throw.
+    Escape(Escape),
     Signal(&'static str, Vec<Value>),
     Text(&'static str, String),
     Wrong(&'static str, Value),
@@ -286,6 +288,7 @@ const STALE: &str = "a cached regexp left the cache before its search";
 impl Vm {
     fn regexp_fault(&mut self, fault: Fault) -> prim::Fault {
         match fault {
+            Fault::Escape(escape) => self.quit_as_fault(escape),
             Fault::Wrong(predicate, value) => prim::Fault::Wrong(predicate, value),
             Fault::Internal(text) => prim::Fault::Error(text),
             Fault::Text(name, text) => {
@@ -491,13 +494,18 @@ impl Vm {
         start: usize,
         n: usize,
         error: &mut Option<String>,
-        signal: &mut Option<(Value, Value)>,
+        escape: &mut Option<Escape>,
     ) -> Option<Value> {
         let fault = match self.regexp_primitive(p, start, n) {
             Ok(v) => return Some(v),
             Err(e) => e,
         };
         let (name, values) = match fault {
+            Fault::Escape(raised) => {
+                *error = Some(crate::quit::ESCAPED.into());
+                *escape = Some(raised);
+                return None;
+            }
             Fault::Signal(name, values) => (name, values),
             Fault::Wrong(predicate, value) => {
                 ("wrong-type-argument", vec![self.intern(predicate), value])
@@ -515,7 +523,7 @@ impl Vm {
         *error = Some(name.into());
         let condition = self.intern(name);
         let data = self.list_value(&values);
-        *signal = Some((condition, data));
+        *escape = Some(Escape::Signal(condition, data));
         None
     }
     pub(super) fn regexp_primitive_result(
@@ -524,8 +532,10 @@ impl Vm {
         start: usize,
         n: usize,
     ) -> Result<Value> {
-        let (mut error, mut signal) = (None, None);
-        self.regexp_call(p, start, n, &mut error, &mut signal)
-            .ok_or_else(|| error.unwrap_or_else(|| "regexp error".into()))
+        let (mut error, mut escape) = (None, None);
+        if let Some(value) = self.regexp_call(p, start, n, &mut error, &mut escape) { return Ok(value); }
+        let error = error.unwrap_or_else(|| "regexp error".into());
+        if error == crate::quit::ESCAPED && let Some(escape) = escape { self.leave_escape(escape); }
+        Err(error)
     }
 }
