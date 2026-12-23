@@ -34,6 +34,11 @@ impl World {
         std::mem::forget(lock);
         self.remove_abandoned()?;
         let seed = std::array::from_fn(|i| self.key[i]);
+        // The runtime tree is searched for once, here, before the record starts:
+        // the world then holds the tree's true name (`runtime-root`) and not how
+        // this builder's environment spelled it, which another session may not.
+        // HOST(thread): the world store's launcher side, which runs before any segment (romacs-vm-gui's main.rs, batch.rs)
+        let _ = host::found_runtime();
         host::enter_build(host::Pinned { clock: host::clock(), pid: 4242, seed });
         Ok(())
     }
