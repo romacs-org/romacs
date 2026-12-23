@@ -51,8 +51,8 @@ chat) is carried either way: what it shows lives outside the session.")
 
 (defvar warm-restart-blocker-functions nil
   "Abnormal hook naming why the current buffer cannot be handed over now.
-Each function runs in a buffer and returns nil or a string.  May be set
-buffer-locally.")
+Each function runs in a buffer, returns nil or a string and never waits (a
+restart's last look calls it).  May be set buffer-locally.")
 
 (defvar-local warm-restart-regenerable nil
   "Non-nil when this buffer is a view its package rebuilds.
@@ -61,11 +61,11 @@ carried anyway.")
 
 (defvar-local warm-restart-unsaved-data-function nil
   "A function returning the text typed in this buffer and saved nowhere else.
-It returns nil or a blank string when there is none, and stars its secrets
-before it strips their properties (`warm-restart-redacted').  For a buffer
-its package carries as data (`desktop-save-buffer'), which no
-`buffer-modified-p' speaks for: a crash of the session restoring it gives
-this text back.")
+It returns nil or a blank string when there is none, never waits (a
+restart's last look calls it), and stars its secrets before it strips
+their properties (`warm-restart-redacted').  For a buffer its package
+carries as data (`desktop-save-buffer'), which no `buffer-modified-p'
+speaks for: a crash of the session restoring it gives this text back.")
 
 (defvar-local warm-restart-buffer-id nil
   "This buffer's identity in session images, made at its first image:
@@ -100,20 +100,24 @@ what the image did not carry (:lost), problems, and timings.")
 
 ;;;; Records and their names
 
+(defvar warm-restart--id-owners (make-hash-table :test #'equal :weakness 'value)
+  "The buffer each id was last given to (`warm-restart--take-id').")
+
+(defun warm-restart--has-id-p (id buffer)
+  "Whether BUFFER is live and ID its own, no clone's copy."
+  (and (buffer-live-p buffer) (equal (buffer-local-value 'warm-restart-buffer-id buffer) (cons id buffer))))
+
 (defun warm-restart--buffer-id ()
   "The current buffer's id, made on first use."
-  (if (eq (cdr-safe warm-restart-buffer-id) (current-buffer))
-      (car warm-restart-buffer-id)
-    (let ((id (format "%d-%s-%d" (emacs-pid) (format-time-string "%s%N") (random 1000000))))
-      (setq warm-restart-buffer-id (cons id (current-buffer)))
-      id)))
+  (unless (eq (cdr-safe warm-restart-buffer-id) (current-buffer))
+    (warm-restart--take-id (format "%d-%s-%d" (emacs-pid) (format-time-string "%s%N") (random 1000000))))
+  (car warm-restart-buffer-id))
 
 (defun warm-restart--take-id (id)
   "Give the current buffer, which holds the text of image record ID, that
 ID, unless a live buffer has it: a later image then names it the same."
-  (unless (cl-some (lambda (buffer)
-                     (equal (buffer-local-value 'warm-restart-buffer-id buffer) (cons id buffer)))
-                   (buffer-list))
+  (unless (warm-restart--has-id-p id (gethash id warm-restart--id-owners))
+    (puthash id (current-buffer) warm-restart--id-owners)
     (setq warm-restart-buffer-id (cons id (current-buffer)))))
 
 (defconst warm-restart--shell-modes

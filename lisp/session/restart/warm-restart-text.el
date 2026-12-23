@@ -11,6 +11,11 @@
 
 (require 'cl-lib)
 
+(defvar warm-restart-buffer-id)
+(declare-function warm-restart--handler-data "warm-restart-capture" ())
+(declare-function warm-restart--unsaved-data "warm-restart-capture" ())
+(declare-function warm-restart--has-id-p "warm-restart-image" (id buffer))
+
 (defun warm-restart--put-text (text unibyte)
   "Replace the current buffer's text with TEXT, recording no change."
   (let ((inhibit-read-only t) (inhibit-modification-hooks t) (buffer-undo-list t))
@@ -39,18 +44,72 @@ it was dropped instead."
   "RECORD's carried text from BLOBS, or nil when the file holds it."
   (and (plist-get record :blob) (aref blobs (plist-get record :blob))))
 
-(defun warm-restart--verify (records buffers)
-  "Problems where a restored buffer's text or flag differs from RECORDS."
+(defun warm-restart--verify (records buffers &optional text)
+  "Problems where a buffer restored from RECORDS is gone again, or, with
+TEXT, no longer has the text it came back with."
   (cl-loop for record in records
            for buffer = (gethash (plist-get record :id) buffers)
-           when (and buffer (not (buffer-live-p buffer)))
+           if (and buffer (not (buffer-live-p buffer)))
            collect (list :buffer (plist-get record :name) :reason "buffer was killed during restore" :text t)
-           when (and (buffer-live-p buffer) (plist-get record :blob))
-           nconc (with-current-buffer buffer
-                   (append (unless (equal (buffer-hash) (plist-get record :hash))
-                             (list (list :buffer (buffer-name) :reason "text differs from the image" :text t)))
-                           (unless (eq (and (buffer-modified-p) t) (plist-get record :modified))
-                             (list (list :buffer (buffer-name) :reason "modified flag differs from the image")))))))
+           else if (and text buffer (plist-get record :blob)
+                        (not (equal (buffer-hash buffer) (plist-get record :hash))))
+           collect (list :buffer (buffer-name buffer) :reason "text differs from the image" :text t)))
+
+;;;; Which buffer holds a carried text
+
+(defvar-local warm-restart--held nil
+  "The texts (`warm-restart--text-of') this buffer was proved to hold as
+they came back.  It holds them still once its user went on with them, and
+no more once it is killed.")
+(put 'warm-restart--held 'permanent-local t)
+
+(defun warm-restart--unproven-p (record)
+  "Whether RECORD is a view's of an older image, which does not say what of
+its package's data is unsaved."
+  (and (eq (plist-get record :strategy) 'handler) (not (plist-member record :unsaved))))
+
+(defun warm-restart--text-of (record)
+  "The text RECORD carries, nil when none, as (ID . TEXT): TEXT its hash and
+byte mode, or what a view's package gave."
+  (when-let* ((text (cond ((warm-restart--unproven-p record) (plist-get record :misc))
+                          ((eq (plist-get record :strategy) 'handler) (plist-get record :unsaved))
+                          ((and (plist-get record :blob) (plist-get record :hash))
+                           (concat (plist-get record :hash) (and (plist-get record :unibyte) "-bytes"))))))
+    (cons (plist-get record :id) text)))
+
+(defun warm-restart--hold (record)
+  "Note that the current buffer holds the text RECORD carries."
+  (when-let* ((text (warm-restart--text-of record))) (cl-pushnew text warm-restart--held :test #'equal)))
+
+(defun warm-restart--holds-p (record)
+  "Whether the current buffer has exactly the text RECORD carries."
+  ;; No proof alone that it is RECORD's: another buffer may have the same.
+  (cond ((warm-restart--unproven-p record)
+         (equal (ignore-errors (warm-restart--handler-data)) (plist-get record :misc)))
+        ((eq (plist-get record :strategy) 'handler)
+         (member (plist-get record :unsaved)
+                 (list (ignore-errors (warm-restart--unsaved-data)) (save-restriction (widen) (buffer-string)))))
+        (t (and (equal (buffer-hash) (plist-get record :hash))
+                (eq (not enable-multibyte-characters) (plist-get record :unibyte))))))
+
+(defun warm-restart--holders ()
+  "Each id's live buffers: those that have it, or were proved to hold a text
+of it (`warm-restart--held'), in a table for `warm-restart--holder'."
+  (let ((holders (make-hash-table :test #'equal)))
+    (dolist (buffer (buffer-list) holders)
+      (dolist (id (delete-dups (cons (car (buffer-local-value 'warm-restart-buffer-id buffer))
+                                     (mapcar #'car (buffer-local-value 'warm-restart--held buffer)))))
+        (when id (push buffer (gethash id holders)))))))
+
+(defun warm-restart--holder (record holders)
+  "The one of HOLDERS (`warm-restart--holders') with the text RECORD carries:
+it was proved to hold it when it came back, or has RECORD's id and it now."
+  (when-let* ((text (warm-restart--text-of record)))
+    (cl-find-if (lambda (buffer)
+                  (with-current-buffer buffer
+                    (or (member text warm-restart--held)
+                        (and (warm-restart--has-id-p (car text) buffer) (warm-restart--holds-p record)))))
+                (gethash (car text) holders))))
 
 (defun warm-restart--preserve-edits (text properties function)
   "Protect TEXT during FUNCTION, or the live base text of an indirect view.

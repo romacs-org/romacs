@@ -50,8 +50,8 @@ was told."
                    ((symbol-function 'warm-restart-plan)
                     (lambda () (list :processes (warm-restart--processes))))
                    ;; A session that is no server claims its image: a real file.
-                   ((symbol-function 'warm-restart-write)
-                    (lambda (&rest _) (warm-restart-check-test--image target)))
+                   ((symbol-function 'warm-restart--write)
+                    (lambda (&rest _) (list (warm-restart-check-test--image target))))
                    ((symbol-function 'romacs-restart--start)
                     (lambda (command &rest _)
                       (setq restarted command launched-in process-environment)
@@ -261,11 +261,11 @@ esac\n"
 (ert-deftest warm-restart-check-is-of-the-build-that-is-launched ()
   ;; Replaced once its check was read, while the image is written.
   (warm-restart-check-test--with "exit 0\n"
-    (cl-letf (((symbol-function 'warm-restart-write)
+    (cl-letf (((symbol-function 'warm-restart--write)
                (lambda (&rest _)
                  (delete-file (expand-file-name "romacs-vm-gui" target))
                  (warm-restart-check-test--write target warm-restart-check-test--broken)
-                 (warm-restart-check-test--image target))))
+                 (list (warm-restart-check-test--image target)))))
       (warm-restart-request :target target :delay 0 :force t :failed (lambda (why) (push why told)))
       (warm-restart-check-test--until (lambda () told)))
     (should-not restarted)
@@ -277,11 +277,11 @@ esac\n"
   (warm-restart-check-test--with "exit 0\n"
     (let ((romacs-restart-command (list (expand-file-name "romacs-vm-gui" target) "--loadup")))
       (cl-letf (((symbol-function 'romacs-restart--own-side-p) #'always)
-                ((symbol-function 'warm-restart-write)
+                ((symbol-function 'warm-restart--write)
                  (lambda (&rest _)
                    (delete-file (car romacs-restart-command))
                    (warm-restart-check-test--write target warm-restart-check-test--broken)
-                   (warm-restart-check-test--image target))))
+                   (list (warm-restart-check-test--image target)))))
         (should (string-match-p "replaced" (cadr (should-error (romacs-restart t) :type 'user-error)))))
       (should-not (or restarted warm-restart--request)))))
 
@@ -330,7 +330,7 @@ esac\n"
   (warm-restart-check-test--with warm-restart-check-test--broken
     (let ((romacs-restart-command (list (expand-file-name "romacs-vm-gui" target) "--loadup"))
           (written nil))
-      (cl-letf (((symbol-function 'warm-restart-write) (lambda (&rest _) (setq written t) "image")))
+      (cl-letf (((symbol-function 'warm-restart--write) (lambda (&rest _) (setq written t) (list "image"))))
         (should-error (romacs-restart t) :type 'user-error)
         (warm-restart-check-test--until (lambda () (eq 'failed (warm-restart-check-test--status)))))
       (should (string-match-p "this build cannot start" (plist-get warm-restart-last-result :error)))

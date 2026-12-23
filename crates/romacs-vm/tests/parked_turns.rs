@@ -11,6 +11,8 @@ mod fifo_write;
 mod prompt_waits;
 #[path = "parked_turns/restore.rs"]
 mod restore;
+#[path = "parked_turns/restart_end.rs"]
+mod restart_end;
 #[path = "parked_turns/other_window.rs"]
 mod other_window;
 #[cfg(target_os = "linux")]
