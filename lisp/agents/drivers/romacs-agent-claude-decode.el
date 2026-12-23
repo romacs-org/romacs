@@ -98,10 +98,9 @@ UNNAMED: LINE's prompt is the first to name the session."
               ("user" (romacs-agent--claude-user-events line parent compacting))
               ("result" (let ((api-error (plist-get context :api-error))
                               (refused (plist-get context :refused)))
-                          ;; Its turn's error and refusal end with it.
-                          (append (and api-error (list (list :type 'handshake :state (list :api-error nil))))
-                                  (and refused (list (list :type 'handshake :state (list :refused nil))))
-                                  (romacs-agent--claude-result-events line api-error refused))))
+                          ;; A cold replay can retain the result without the user line.
+                          (cons (list :type 'handshake :state '(:spoken t :api-error nil :refused nil))
+                                (romacs-agent--claude-result-events line api-error refused))))
               ("control_request"
                (romacs-agent--claude-control-request (plist-get context :owed)
                                                    (gethash "request_id" line) (gethash "request" line)))

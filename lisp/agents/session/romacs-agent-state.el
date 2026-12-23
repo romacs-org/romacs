@@ -301,8 +301,11 @@ through, a refusal of that login is kept no more
         (opens (plist-get event :turn-open)))
     (setf (romacs-agent-model session) (or (plist-get event :model) (romacs-agent-model session))
           (romacs-agent-harness-session session) native)
-    ;; Claude also sends init at startup, before this run has had a prompt.
-    (when (or (not opens) (plist-get (romacs-agent-driver-state session) :spoken))
+    ;; Claude can send init before the first prompt.  A resumed interrupted
+    ;; turn already has work even when this run has received no prompt.
+    (when (or (not opens)
+              (plist-get (romacs-agent-driver-state session) :spoken)
+              (romacs-agent-interrupted session))
       (setf (romacs-agent-state session) 'running)
       (when opens (romacs-agent--apply-driver-state session '(:turn-open t))))
     (when (and native (not (equal native before)))
