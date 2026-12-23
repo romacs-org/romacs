@@ -701,6 +701,7 @@
                     ((symbol-function 'romacs-agent--host-command) #'ignore)
                     ((symbol-function 'romacs-agent--launch-unit) #'always)
                     ((symbol-function 'make-process) (lambda (&rest args) (push (plist-get args :sentinel) calls)))
+                    ((symbol-function 'process-status) (lambda (_) 'exit))
                     ((symbol-function 'process-exit-status) (lambda (_) 0)))
             (funcall launch session '("fake"))
             (romacs-agent--stop-then session (lambda () (push 'old told)))
