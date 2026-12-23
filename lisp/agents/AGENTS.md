@@ -42,7 +42,7 @@ Agent sessions, chat, the board and the MCP bridge.
 - Preserve reasoning bodies. `romacs-agent-log-faces.el` fits short bold headings
   on one line. `romacs-agent-log-blocks.el` folds text with `buffer-invisibility-spec`.
 - Read harness logs through their drivers. Keep the old SQLite store read-only.
-  Romacs owns the answers, messages, queue and titles.
+  Romacs owns the answers, messages, queue, titles and objectives.
 
 ## Tests
 - For every new or changed agent feature, test every supported harness
