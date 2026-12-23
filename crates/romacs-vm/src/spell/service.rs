@@ -21,19 +21,11 @@ pub struct Job {
 }
 
 /// A check's answer: for each span, its misspelled character ranges, and
-/// why any of it was not checked: a language that failed to load, or the
-/// check itself (no spans then).
+/// the languages that failed to load, with why.
 #[derive(Debug, Default, PartialEq, Eq, romacs_snapshot::Snapshot)]
 pub struct Checked {
     pub errors: Vec<Vec<Range<usize>>>,
     pub problems: Vec<String>,
-}
-
-impl Checked {
-    /// The answer of a check that did not happen, for WHY.
-    fn failed(why: &str) -> Self {
-        Self { errors: Vec::new(), problems: vec![why.into()] }
-    }
 }
 
 /// Where a check's answer is put, once: plain data, so a text holding the
@@ -96,18 +88,17 @@ impl Worker {
         match request {
             Request::Check { job, answer, wake } => {
                 // A check always answers, so no text waits for ever: a
-                // panic in a dictionary answers with a problem.
+                // panic in a dictionary answers with nothing flagged.
                 let checked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                     let (dicts, problems) = self.dictionaries(&job.languages);
                     Checked { errors: job.spans.iter().map(|text| misspelled(&dicts, text)).collect(), problems }
-                })).unwrap_or_else(|_| Checked::failed("the spell checker crashed"));
+                })).unwrap_or_default();
                 put(&answer, checked);
                 if let Some(wake) = wake { wake(); }
             }
             Request::Suggest { languages, word, reply } => {
-                // A panic must not end the thread every later check needs.
-                let found = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| suggest(&self.dictionaries(&languages).0, &word)));
-                let _ = reply.send(found.unwrap_or_default());
+                let (dicts, _) = self.dictionaries(&languages);
+                let _ = reply.send(suggest(&dicts, &word));
             }
             Request::Accept { word } => {
                 let script = script_of(&word);
@@ -130,25 +121,21 @@ fn requests() -> &'static Sender<Request> {
                 worker.serve(request);
             }
         });
-        // A thread that cannot start drops the receiver: every check is
-        // then answered with a problem.
+        // A thread that cannot start drops the receiver: every request
+        // then finds its answer channel closed, and nothing is flagged.
         drop(spawned);
         sender
     })
 }
 
 /// Check JOB on the thread; WAKE, if any, is called once the answer is in
-/// the slot returned. With the thread gone, it answers at once, with that
-/// as its problem.
+/// the slot returned. With the thread gone, it answers at once, flagging
+/// nothing.
 #[must_use]
 pub fn check(job: Job, wake: Option<Wake>) -> SpellAnswer {
-    ask(requests(), job, wake)
-}
-
-fn ask(requests: &Sender<Request>, job: Job, wake: Option<Wake>) -> SpellAnswer {
     let answer = SpellAnswer::default();
     let request = Request::Check { job, answer: answer.clone(), wake };
-    if requests.send(request).is_err() { put(&answer, Checked::failed("the spell checker is not running")); }
+    if requests().send(request).is_err() { put(&answer, Checked::default()); }
     answer
 }
 
@@ -215,13 +202,6 @@ mod tests {
         let first = suggestions(vec![language], "helo".into()).recv().expect("suggestions");
         assert_eq!(first.first().map(String::as_str), Some("hello"));
         std::fs::remove_dir_all(dir).expect("cleanup");
-    }
-
-    #[test]
-    fn a_check_without_the_thread_is_a_problem() {
-        let (requests, _) = mpsc::channel();
-        let answer = take(&ask(&requests, Job { languages: Vec::new(), spans: vec!["wrld".into()] }, None)).expect("an answer at once");
-        assert_eq!(answer.problems, ["the spell checker is not running"]);
     }
 
     #[test]
