@@ -174,20 +174,18 @@ fn prepare<'b>(m: &mut Orch<'_, 'b, '_>, mut gc: Gc<'_, 'b>, hooked: bool, faile
         return false;
     }
     let mut replaced = !hooked && signal_hook(m, gc.by_ref(), failed_depth);
+    if m.leaf((), ancestry_fault) {
+        prepare(m, gc, false, failed_depth, debugger);
+        return true;
+    }
     let signalled = m.leaf((), |e, ()| {
-        let (mut condition, mut object) = match e.escape {
+        let (condition, object) = match e.escape {
             Some(Escape::Signal(condition, data)) => (condition, e.vm.alloc_cons(condition, data)),
             // The hook's own error arrives searched: its handlers have run.
             Some(Escape::Error { condition, object, conditions: Value::NIL, .. }) => (condition, object),
             _ => return false,
         };
-        let mut conditions = e.vm.signal_conditions(condition);
-        // GNU's search takes `memq` of the ancestry, which an atom fails.
-        if conditions != Value::NIL && !conditions.tag_is(3) {
-            let (wrong, data) = e.vm.fault(crate::prim::Fault::Wrong("listp", conditions));
-            (condition, object) = (wrong, e.vm.alloc_cons(wrong, data));
-            conditions = e.vm.signal_conditions(wrong);
-        }
+        let conditions = e.vm.signal_conditions(condition);
         e.escape = Some(Escape::Error { condition, object, conditions, target: None });
         true
     });
@@ -199,6 +197,32 @@ fn prepare<'b>(m: &mut Orch<'_, 'b, '_>, mut gc: Gc<'_, 'b>, hooked: bool, faile
         }
     }
     replaced
+}
+
+/// Replace the pending signal by the error its ancestry is, read after the
+/// hook, which may define it: none for an error object's name, or no list
+/// (GNU's search takes `memq` of it). Whether it did, never twice for one
+/// condition: a plain signal needs no ancestry, nor its own error a list.
+fn ancestry_fault(e: &mut Engine<'_>, (): ()) -> bool {
+    let (condition, name) = match e.escape {
+        Some(Escape::Signal(condition, _)) => (condition, None),
+        Some(Escape::Error { condition, object, conditions: Value::NIL, .. }) => (condition, e.vm.cons_pair_if(object).map(|(name, _)| name)),
+        _ => return false,
+    };
+    let conditions = e.vm.condition_property(condition, crate::known::Known::ErrorConditions);
+    let (fault, data) = match name {
+        _ if conditions.tag_is(3) => return false,
+        Some(name) if conditions == Value::NIL => {
+            let message = e.vm.make_lisp_string(b"Invalid error symbol".to_vec(), true);
+            let data = if name == Value::NIL { e.vm.list_value(&[message]) } else { e.vm.list_value(&[message, name]) };
+            (e.vm.intern("error"), data)
+        }
+        None if conditions == Value::NIL => return false,
+        _ => e.vm.fault(crate::prim::Fault::Wrong("listp", conditions)),
+    };
+    if name.is_none() && fault == condition { return false; }
+    e.escape = Some(Escape::Signal(fault, data));
+    true
 }
 
 /// Whether CONDITION's handler search ends at a compile-time expansion's

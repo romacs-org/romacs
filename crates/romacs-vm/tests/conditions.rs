@@ -171,6 +171,22 @@ fn an_error_object_must_name_a_condition() {
     assert_eq!(signalled(&mut vm, "(signal nil '(made-here 1))"), "(made-here 1)");
 }
 
+/// The object's name is checked after the signal hook, which may leave or
+/// define it, and the hook hears of the error the check raises.
+#[test]
+fn an_error_object_is_checked_after_the_signal_hook() {
+    let mut vm = Vm::new();
+    vm.install_lisp_prelude().unwrap();
+    let cases = [
+        ("(catch 'seen (condition-case e (let ((signal-hook-function (lambda (c d) (if (eq c 'plugin-failure) (throw 'seen d))))) (signal '(plugin-failure 42))) (error e)))", "(42)"),
+        ("(condition-case e (let ((signal-hook-function (lambda (&rest _) (put 'plugin-late 'error-conditions '(plugin-late error))))) (signal '(plugin-late 7))) (error e))", "(plugin-late 7)"),
+        ("(condition-case e (signal '(plugin-none 7)) (error e) (t (list 'other e)))", r#"(error "Invalid error symbol" plugin-none)"#),
+        ("(let (heard) (condition-case nil (let ((signal-hook-function (lambda (c _) (setq heard (cons c heard))))) (signal '(plugin-none 7))) (error heard)))", "(error plugin-none)"),
+    ];
+    let answers = cases.map(|(source, _)| vm.eval_source(source).and_then(romacs_vm::Local::display).unwrap_or_else(|error| error));
+    assert_eq!(answers, cases.map(|(_, expected)| expected));
+}
+
 /// An error object signalled again is the one every handler receives, past
 /// a collection, the hook, a `handler-bind` and a cleanup.
 #[test]
