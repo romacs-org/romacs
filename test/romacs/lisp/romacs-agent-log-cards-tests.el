@@ -62,6 +62,9 @@
                   (get-text-property (text-property-not-all (point-min) (point-max) 'romacs-block nil) 'romacs-block)))
       (should-not (memq 'romacs-agent-log-note (ensure-list (get-text-property at 'face)))))
     (should (string-match-p "allowed by you\n\nMeanwhile" (shown)))
+    ;; It asks nothing any more, nor warns.
+    (should (string-match-p "^· The agent asked to run Bash:$" (shown)))
+    (should-not (string-search "wants to run" (shown)))
     (should-not (string-search "not recorded" (shown)))))
 
 (ert-deftest romacs-agent-log-cards-say-who-and-what-went-wrong ()
