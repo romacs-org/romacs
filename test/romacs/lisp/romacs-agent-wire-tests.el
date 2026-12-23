@@ -450,4 +450,17 @@ raised: each sent field as it held it, the last of them marked :last."
               (should-error (romacs-agent--claude-respond session "id" '(:always t) nil) :type 'user-error)
             (should (romacs-agent--claude-respond session "id" '(:always t) nil))))))))
 
+(ert-deftest romacs-agent-wire-claude-elicitation ()
+  (let* ((session (romacs-agent--make :id "mcp" :harness 'claude))
+         (line (romacs-mcp--object "type" "control_request" "request_id" "e"
+                                   "request" (romacs-mcp--object "subtype" "elicitation"))))
+    (romacs-agent--record session (romacs-mcp--object "seq" 1 "out" line))
+    (let* ((reply (romacs-agent--claude-next session))
+           (response (gethash "response" reply)))
+      (should (equal (gethash "request_id" response) "e"))
+      (should (equal (gethash "subtype" response) "error"))
+      (should (stringp (gethash "error" response)))
+      (romacs-agent--record session (romacs-mcp--object "seq" 2 "in" reply))
+      (should-not (plist-get (romacs-agent-driver-state session) :owed)))))
+
 ;;; romacs-agent-wire-tests.el ends here

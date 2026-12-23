@@ -311,6 +311,8 @@ its account refused a request of the turn
 (defun romacs-agent--claude-control-request (owed id request)
   "Decode Claude Code's control REQUEST with ID and the currently OWED lines."
   (pcase (gethash "subtype" request)
+    ("elicitation"
+     (list (list :type 'handshake :state (list :owed (append owed (list (list :elicitation id)))))))
     ("hook_callback"
      (list (list :type 'handshake
                  :state (list :owed (append owed (list (list :hook id request)))))))

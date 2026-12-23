@@ -409,8 +409,13 @@ else nothing to say.  Judged as it is written, on the file as it is then."
 
 (defun romacs-agent--claude-reply (_session owed)
   "The line OWED asks for, written live only: (:hook ID REQUEST), the
-answer to a hook; (:line ID MODE), a switch to permission mode MODE."
+answer to a hook; (:elicitation ID), an unsupported form; (:line ID MODE),
+a switch to permission mode MODE."
   (pcase (car owed)
+    (:elicitation
+     (romacs-mcp--object "type" "control_response"
+                         "response" (romacs-mcp--object "subtype" "error" "request_id" (cadr owed)
+                                                        "error" "Romacs does not support MCP elicitation in Claude Code")))
     (:line (romacs-agent--claude-request (cadr owed) "set_permission_mode" "mode" (nth 2 owed)))
     (_ (romacs-mcp--object "type" "control_response"
                            "response" (romacs-mcp--object "subtype" "success" "request_id" (cadr owed)
