@@ -295,12 +295,6 @@ It is the default value of `show-paren-data-function'."
 
 (defvar show-paren--context-child-frame nil)
 
-(defun show-paren--context-child-frame-redirect-focus ()
-  "Redirect focus from child frame."
-  (redirect-frame-focus
-   show-paren--context-child-frame
-   (frame-parent show-paren--context-child-frame)))
-
 (defun show-paren--context-child-frame-buffer (text)
   (with-current-buffer
       (get-buffer-create " *show-paren context*")

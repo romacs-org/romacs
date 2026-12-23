@@ -2736,7 +2736,7 @@ by doing (clear-string STRING)."
 		  (read-hide-char (or read-hide-char ?*))
                   (overriding-text-conversion-style 'password))
               (prog1 (read-string prompt nil t default) ; t = "no history"
-                ;; Nor is a command given it recorded.
+                ;; Nor in `command-history', as a command's argument.
                 (setq romacs--secret-answers (1+ romacs--secret-answers))))
           (when (buffer-live-p minibuf)
             (with-current-buffer minibuf

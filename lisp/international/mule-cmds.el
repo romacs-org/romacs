@@ -33,8 +33,6 @@
 (eval-when-compile (require 'cl-lib))
 
 (defvar dos-codepage)
-(autoload 'widget-put "wid-edit")
-(autoload 'widget-value "wid-edit")
 
 ;;; MULE related key bindings and menus.
 
@@ -1983,17 +1981,7 @@ the new language environment, it runs `set-language-environment-hook'."
 (define-widget 'charset 'symbol
   "A Romacs charset."
   :tag "Charset"
-  :completions
-  (lambda (string pred action)
-    (let ((completion-ignore-case t))
-      (completion-table-with-predicate
-       obarray #'charsetp 'strict string pred action)))
-  :value 'ascii
-  :validate (lambda (widget)
-	      (unless (charsetp (widget-value widget))
-		(widget-put widget :error (format "Invalid charset: %S"
-						  (widget-value widget)))
-		widget))
+  :prompt-match #'charsetp
   :prompt-history 'charset-history)
 
 (defcustom language-info-custom-alist nil

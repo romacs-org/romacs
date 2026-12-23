@@ -35,7 +35,7 @@
 ;;     displayed in the "File" menu.
 ;;
 ;; (3) `M-x recentf-open-files' lists recently visited files in a
-;;     buffer.
+;;     buffer, to open one or remove some from the list.
 
 ;; You can customize the number of recent files displayed, the
 ;; location of the menu and other options.  Type:
@@ -48,7 +48,8 @@
 
 ;;; Code:
 
-(require 'tree-widget)
+(require 'cl-lib)
+(require 'romacs-list)
 (require 'timer)
 
 ;;; Internal data
@@ -342,9 +343,8 @@ They are successively passed a file name to transform it."
   :version "29.1")
 
 (defcustom recentf-show-file-shortcuts-flag t
-  "Non-nil means to show \"[N]\" for the Nth item up to 10.
-If non-nil, `recentf-open-files' will show labels for keys that can be
-used as shortcuts to open the Nth file."
+  "Non-nil means to list the ten most recent files first, with their keys.
+If non-nil, `recentf-open-files' shows beside each the digit that opens it."
   :group 'recentf
   :type 'boolean)
 
@@ -356,15 +356,6 @@ t means show those messages."
   :type 'boolean
   :version "31.1")
 
-(defcustom recentf-suppress-open-file-help nil
-  "If non-nil, suppress help messages in recentf open file dialogs.
-By default, opening the dialog interactively and tabbing between items
-shows help messages.  (In any case, a tooltip displays the help text
-when the mouse pointer hovers over an item)."
-  :group 'recentf
-  :type 'boolean
-  :version "31.1")
-
 ;;; Utilities
 ;;
 (defconst recentf-case-fold-search
@@ -691,11 +682,11 @@ This is a menu filter function which ignores the MENU argument."
             :active nil]))
      (if recentf-menu-open-all-flag
          '(["All..." recentf-open-files
-            :help "Open recent files through a dialog"
+            :help "Open recent files from a list"
             :active t])
        (and (< recentf-max-menu-items (length recentf-list))
             '(["More..." recentf-open-more-files
-               :help "Open files not in the menu through a dialog"
+               :help "Open files not in the menu from a list"
                :active t])))
      (and recentf-menu-filter-commands '("---"))
      recentf-menu-filter-commands
@@ -1127,242 +1118,233 @@ That is, remove a non kept file from the recent list."
 ;;; Commands
 ;;
 
-;;; Common dialog stuff
+;;; The list of recent files
 ;;
-(defun recentf-cancel-dialog (&rest _ignore)
-  "Cancel the current dialog.
-IGNORE arguments."
+(declare-function romacs-key-hint-key "romacs-key-hint" (command))
+(declare-function romacs-key-hint-description "romacs-key-hint" (key))
+(declare-function romacs-key-hints-after "romacs-key-hint" (prefix commands &optional face))
+(declare-function romacs-icons-for-file "romacs-icons" (file))
+
+(defface recentf-directory '((t :inherit romacs-ui-row-muted))
+  "The directory of a file in the list of recent files.")
+
+(defcustom recentf-mark-glyph "•"
+  "The mark, one column wide, before a file marked in the list of recent files."
+  :group 'recentf
+  :type 'string)
+
+(defvar recentf--files-with-key nil
+  "The files the digit shortcuts open in a list of recent files.")
+(defvar-local recentf--files nil
+  "The files the list was opened with, or nil for the whole recent list.")
+(defvar-local recentf--marked nil "The files marked in the list.")
+(defvar-local recentf--folded nil "The ids of the sub-menus folded in the list.")
+(defvar-local recentf--filter "" "The words a file must hold to be listed.")
+
+(defun recentf--matches (files filter)
+  "Those of FILES whose names hold every word of FILTER, in any case."
+  (let ((words (split-string (downcase filter))))
+    (if (null words) files
+      (seq-filter (lambda (file)
+                    (let ((name (downcase file)))
+                      (seq-every-p (lambda (word) (string-search word name)) words)))
+                  files))))
+
+(defun recentf--elements (files filter)
+  "The menu elements a list of FILES shows, those matching FILTER.
+With `recentf-show-file-shortcuts-flag' the files with a digit come first,
+as they are; `recentf-menu-filter' arranges the others."
+  (let ((keyed (and recentf-show-file-shortcuts-flag (seq-take files 10)))
+        (default #'recentf-make-default-menu-element))
+    (append (mapcar default (recentf--matches keyed filter))
+            (recentf-apply-menu-filter
+             recentf-menu-filter
+             (mapcar default (recentf--matches (nthcdr (length keyed) files) filter))))))
+
+(defun recentf--rows (elements folded &optional parents)
+  "ELEMENTS as list rows, a sub-menu's files under it unless FOLDED has it.
+A sub-menu's :id is its title before PARENTS, those of the ones it is in.
+A file's :marked and :digit are what its line shows, so that a row equal to
+the one drawn needs no drawing."
+  (mapcan (lambda (element)
+            (let ((item (recentf-menu-element-item element))
+                  (value (recentf-menu-element-value element)))
+              (if (not (recentf-sub-menu-element-p element))
+                  (list (list :id value :kind 'file :name item :depth (length parents)
+                              :marked (and (member value recentf--marked) t) :digit (recentf--digit value)))
+                (let* ((id (cons item parents)) (open (not (member id folded))))
+                  (cons (list :id id :kind 'group :open open :depth (length parents))
+                        (and open (recentf--rows value folded id)))))))
+          elements))
+
+(defun recentf--digit (file)
+  "The key that opens FILE by its place in the list, as a hint, or nil."
+  (when-let* ((place (and recentf-show-file-shortcuts-flag (seq-position recentf--files-with-key file)))
+              (key (romacs-key-hint-key (recentf-digit-shortcut-command-name (% (1+ place) 10)))))
+    (propertize (romacs-key-hint-description key) 'face 'help-key-binding)))
+
+(defun recentf--file-head (row)
+  "What goes before the name of ROW's file: its mark, its digit and its icon."
+  (concat (if (plist-get row :marked)
+              (propertize recentf-mark-glyph 'face 'romacs-ui-row-marked-indicator)
+            " ")
+          " " (or (plist-get row :digit) " ") " "
+          (if-let* ((icon (romacs-icons-for-file (plist-get row :id)))) (concat icon " ") "")))
+
+(defun recentf--line (row width)
+  "ROW of the list of recent files as a line WIDTH columns wide."
+  (let* ((id (plist-get row :id)) (name (plist-get row :name))
+         (indent (make-string (* 2 (plist-get row :depth)) ?\s)))
+    (propertize
+     (if (eq (plist-get row :kind) 'group)
+         (concat "  " indent (romacs-ui-section-heading (car id) :open (plist-get row :open)))
+       (romacs-list-cells
+        `((,(lambda (_) (if (equal name id) (file-name-nondirectory (directory-file-name id)) name))
+           . ,(max 12 (min 40 (/ width 2))))
+          (,(lambda (_) (propertize (abbreviate-file-name (or (file-name-directory id) "")) 'face 'recentf-directory))
+           . fill))
+        row width (concat indent (recentf--file-head row))))
+     'mouse-face 'highlight)))
+
+(defun recentf--header ()
+  "The header line: how many files the list has, then hints."
+  (romacs-key-hints-after
+   (concat " " (propertize (if recentf--marked (format "%d marked" (length recentf--marked))
+                             (format "%d recent files" (length (or recentf--files recentf-list))))
+                           'face 'bold)
+           "   ")
+   `((recentf-list-open . "open") (recentf-list-mark . "mark") (recentf-list-unmark . "unmark")
+     (recentf-list-remove . "remove from list") (recentf-list-filter . "filter")
+     ,@(and recentf-menu-filter '((recentf-list-toggle . "fold"))) (quit-window . "quit"))
+   'shadow))
+
+(defun recentf--empty ()
+  "What the list says with no file."
+  (propertize (if (string-empty-p recentf--filter) "  No recent files." "  No recent file matches the filter.")
+              'face 'shadow))
+
+(defun recentf--redraw (&optional _reread)
+  "Draw the list of recent files anew."
+  (let ((files (or recentf--files recentf-list)) (rows nil))
+    (setq-local recentf--files-with-key (seq-take files 10))
+    (setq rows (recentf--rows (recentf--elements files recentf--filter) recentf--folded))
+    (setq romacs-list-group-kind (and (seq-some (lambda (row) (eq (plist-get row :kind) 'group)) rows) 'group))
+    (setq mode-line-process (romacs-list-filter-lighter (and (not (string-empty-p recentf--filter)) recentf--filter)))
+    (romacs-list-render (current-buffer) rows nil t)))
+
+(defun recentf--row (kind)
+  "The :id of the row at point when it is of KIND, else nil."
+  (let ((row (romacs-list-row)))
+    (and (eq (plist-get row :kind) kind) (plist-get row :id))))
+
+(defun recentf--file ()
+  "The file at point, or a `user-error'."
+  (or (recentf--row 'file) (user-error "No file on this line")))
+
+(defun recentf-list-open (&optional event)
+  "Open the file at point, or at mouse EVENT, and close the list.
+On a sub-menu's heading, fold or unfold it."
+  (interactive (list last-nonmenu-event) recentf-dialog-mode)
+  (when (mouse-event-p event) (posn-set-point (event-end event)))
+  (if (recentf--row 'group) (recentf-list-toggle)
+    (let ((file (recentf--file)))
+      (kill-buffer (current-buffer))
+      (funcall recentf-menu-action file))))
+
+(defun recentf-list-toggle ()
+  "Fold or unfold the sub-menu at point."
   (interactive nil recentf-dialog-mode)
-  (kill-buffer (current-buffer))
-  (message "Dialog canceled"))
+  (let ((id (or (recentf--row 'group) (user-error "No sub-menu on this line"))))
+    (setq recentf--folded (if (member id recentf--folded) (remove id recentf--folded) (cons id recentf--folded)))
+    (recentf--redraw)))
 
-(defun recentf-dialog-goto-first (widget-type)
-  "Move the cursor to the first WIDGET-TYPE in current dialog.
-Go to the beginning of buffer if not found."
-  (goto-char (point-min))
-  (condition-case nil
-      (let ((no-echo (or recentf-suppress-open-file-help
-                         ;; Show help messages by default only when
-                         ;; invoking these interactively (bug#78666).
-                         (not (memq this-command '(recentf-open-files
-                                                   recentf-open-more-files
-                                                   recentf-forward
-                                                   recentf-backward)))))
-            done)
-        (widget-move 1 no-echo)
-        (while (not done)
-          (if (eq widget-type (widget-type (widget-at (point))))
-              (setq done t)
-            (widget-move 1 no-echo))))
-    (error
-     (goto-char (point-min)))))
+(defun recentf-list-mark ()
+  "Mark the file at point and go to the next."
+  (interactive nil recentf-dialog-mode)
+  (cl-pushnew (recentf--file) recentf--marked :test #'equal)
+  (recentf--redraw)
+  (romacs-list-next))
 
-(defun recentf-forward (arg)
-  "Move the cursor to the next widget in the current dialog.
-With prefix argument ARG, move to the ARGth next widget.  If
-`recentf-suppress-open-file-help' is non-nil, suppress help messages in
-the echo area in the open recentf dialog."
-  (interactive "p")
-  (widget-forward arg recentf-suppress-open-file-help))
+(defun recentf-list-unmark ()
+  "Unmark the file at point and go to the next."
+  (interactive nil recentf-dialog-mode)
+  (setq recentf--marked (remove (recentf--file) recentf--marked))
+  (recentf--redraw)
+  (romacs-list-next))
 
-(defun recentf-backward (arg)
-  "Move the cursor to the previous widget in the current dialog.
-With prefix argument ARG, move to the ARGth previous widget.  If
-`recentf-suppress-open-file-help' is non-nil, suppress help messages in
-the echo area in the open recentf dialog."
-  (interactive "p")
-  (widget-backward arg recentf-suppress-open-file-help))
+(defun recentf-list-remove ()
+  "Remove the marked files, or the one at point, from the recent list.
+The files themselves stay."
+  (interactive nil recentf-dialog-mode)
+  (let* ((gone (or recentf--marked (list (recentf--file))))
+         (keep (lambda (files) (seq-remove (lambda (file) (member file gone)) files)))
+         (left (funcall keep recentf--files)))
+    (setq recentf-list (funcall keep recentf-list)
+          recentf--marked nil)
+    (if (and recentf--files (null left)) (quit-window t)
+      (setq recentf--files left)
+      (recentf--redraw))
+    (message "%d file(s) removed from the recent list" (length gone))))
+
+(defun recentf-list-filter ()
+  "Read words and list only the files whose names hold them all, as typed."
+  (interactive nil recentf-dialog-mode)
+  (let ((buffer (current-buffer)))
+    (romacs-list-read-filter
+     recentf--filter
+     (lambda (text)
+       (when (buffer-live-p buffer)
+         (with-current-buffer buffer
+           (setq recentf--filter text)
+           (recentf--redraw)))))))
 
 (defvar-keymap recentf-dialog-mode-map
-  :doc "Keymap used in recentf dialogs."
-  :parent (make-composed-keymap recentf--shortcuts-keymap widget-keymap)
-  "q"       #'recentf-cancel-dialog
-  "n"       #'next-line
-  "p"       #'previous-line
-  "C-c C-c" #'recentf-edit-list-validate
-  "C-c C-k" #'recentf-cancel-dialog)
+  :doc "Keys of the list of recent files, besides a list's."
+  :parent (make-composed-keymap recentf--shortcuts-keymap romacs-list-mode-map)
+  "RET" #'recentf-list-open
+  "<mouse-2>" #'recentf-list-open
+  "<follow-link>" 'mouse-face
+  "TAB" #'recentf-list-toggle
+  "m" #'recentf-list-mark
+  "u" #'recentf-list-unmark
+  "d" #'recentf-list-remove
+  "/" #'recentf-list-filter)
 
-(define-derived-mode recentf-dialog-mode nil "recentf-dialog"
-  "Major mode of recentf dialogs.
-
+(define-derived-mode recentf-dialog-mode romacs-list-mode "Recent files"
+  "The recent files, most recent first.
 \\{recentf-dialog-mode-map}"
   :interactive nil
-  :syntax-table nil
-  :abbrev-table nil
-  (setq truncate-lines t))
-
-(defmacro recentf-dialog (name &rest forms)
-  "Show a dialog buffer with NAME, setup with FORMS."
-  (declare (indent 1) (debug t))
-  `(with-current-buffer (get-buffer-create ,name)
-    ;; Cleanup buffer
-    (let ((inhibit-read-only t)
-          (ol (overlay-lists)))
-      (mapc #'delete-overlay (car ol))
-      (mapc #'delete-overlay (cdr ol))
-      (erase-buffer))
-    (recentf-dialog-mode)
-    ,@forms
-    (widget-setup)
-    (keymap-local-set "<remap> <widget-forward>" #'recentf-forward)
-    (keymap-local-set "<remap> <widget-backward>" #'recentf-backward)
-    (switch-to-buffer (current-buffer))))
-
-;;; Edit list dialog
-;;
-(defvar recentf-edit-list nil)
-
-(defun recentf-edit-list-select (widget &rest _ignore)
-  "Toggle a file selection based on the checkbox WIDGET state.
-IGNORE other arguments."
-  (let ((value (widget-get widget :tag))
-        (check (widget-value widget)))
-    (if check
-        (add-to-list 'recentf-edit-list value)
-      (setq recentf-edit-list (delq value recentf-edit-list)))
-    (message "%s %sselected" value (if check "" "un"))))
-
-(defun recentf-edit-list-validate (&rest _ignore)
-  "Process the recent list when the edit list dialog is committed.
-IGNORE arguments."
-  (interactive nil recentf-dialog-mode)
-  (if recentf-edit-list
-      (let ((i 0))
-        (dolist (e recentf-edit-list)
-          (setq recentf-list (delq e recentf-list)
-                i (1+ i)))
-        (kill-buffer (current-buffer))
-        (message "%S file(s) removed from the list" i))
-    (message "No file selected")))
-
-(defun recentf-edit-list ()
-  "Show a dialog to delete selected files from the recent list."
-  (interactive)
-  (unless recentf-list
-    (error "The list of recent files is empty"))
-  (recentf-dialog (format "*%s - Edit list*" recentf-menu-title)
-    (setq-local recentf-edit-list nil)
-    (widget-insert
-     (format-message
-      (substitute-command-keys
-       "Click on \"OK\" or type \\[recentf-edit-list-validate] to delete selected files from the recent list.
-Click on \"Cancel\" or type \\[recentf-cancel-dialog] to cancel.\n")))
-    ;; Insert the list of files as checkboxes
-    (dolist (item recentf-list)
-      (widget-create 'checkbox
-                     :value nil         ; unselected checkbox
-                     :format "\n %[%v%]  %t"
-                     :tag item
-                     :notify 'recentf-edit-list-select))
-    (widget-insert "\n\n")
-    (widget-create
-     'push-button
-     :notify 'recentf-edit-list-validate
-     :help-echo "Delete selected files from the recent list"
-     "Ok")
-    (widget-insert " ")
-    (widget-create
-     'push-button
-     :notify 'recentf-cancel-dialog
-     "Cancel")
-    (recentf-dialog-goto-first 'checkbox)))
-
-;;; Open file dialog
-;;
-(defun recentf-open-files-action (widget &rest _ignore)
-  "Open the file stored in WIDGET's value when notified.
-IGNORE other arguments."
-  (kill-buffer (current-buffer))
-  (funcall recentf-menu-action (widget-value widget)))
-
-;; List of files associated to a digit shortcut key.
-(defvar recentf--files-with-key nil)
-
-(defun recentf-show-digit-shortcut-filter (l)
-  "Filter the list of menu-elements L to show digit shortcuts."
-  (let ((i 0))
-    (dolist (e l)
-      (setq i (1+ i))
-      (recentf-set-menu-element-item
-       e (format "[%d] %s" (% i 10) (recentf-menu-element-item e))))
-    l))
-
-(defun recentf-open-files-item (menu-element)
-  "Return a widget to display MENU-ELEMENT in a dialog buffer."
-  (if (consp (cdr menu-element))
-      ;; Represent a sub-menu with a tree widget
-      `(tree-widget
-        :open t
-        :match ignore
-        :node (item :tag ,(car menu-element)
-                    :sample-face bold
-                    :format "%{%t%}:\n")
-        ,@(mapcar #'recentf-open-files-item
-                  (cdr menu-element)))
-    ;; Represent a single file with a link widget
-    `(link :tag ,(car menu-element)
-           :button-prefix ""
-           :button-suffix ""
-           :button-face default
-           :format "%[%t\n%]"
-           :help-echo ,(concat "Open " (cdr menu-element))
-           :action recentf-open-files-action
-           ,(cdr menu-element))))
-
-(defun recentf-open-files-items (files)
-  "Return a list of widgets to display FILES in a dialog buffer."
-  (setq-local recentf--files-with-key
-              (seq-take files 10))
-  (mapcar #'recentf-open-files-item
-          (append
-           ;; When requested group the files with shortcuts together
-           ;; at the top of the list.
-           (when recentf-show-file-shortcuts-flag
-             (setq files (nthcdr 10 files))
-             (recentf-apply-menu-filter
-              'recentf-show-digit-shortcut-filter
-              (mapcar #'recentf-make-default-menu-element
-                      recentf--files-with-key)))
-           ;; Then the other files.
-           (recentf-apply-menu-filter
-            recentf-menu-filter
-            (mapcar #'recentf-make-default-menu-element
-                    files)))))
+  (require 'romacs-key-hint)
+  (require 'romacs-icons)
+  (setq-local romacs-list-redraw-function #'recentf--redraw
+              romacs-list-line-function #'recentf--line
+              romacs-list-empty-function #'recentf--empty
+              header-line-format '((:eval (recentf--header)))))
 
 (defun recentf-open-files (&optional files buffer-name)
-  "Show a dialog to open a recent file.
+  "List the recent files, to open one, or to remove some from the list.
 If optional argument FILES is non-nil, it is a list of recently-opened
 files to choose from.  It defaults to the whole recent list.
 If optional argument BUFFER-NAME is non-nil, it is a buffer name to
-use for the dialog.  It defaults to \"*`recentf-menu-title'*\"."
+use for the list.  It defaults to \"*`recentf-menu-title'*\"."
   (interactive)
   (unless (or files recentf-list)
-    (error "There is no recent file to open"))
-  (recentf-dialog (or buffer-name (format "*%s*" recentf-menu-title))
-    (widget-insert "Click on a file"
-                   (if recentf-show-file-shortcuts-flag
-                       ", or type the corresponding digit key,"
-                     "")
-                   " to open it.\n"
-                   (substitute-command-keys
-                    "Click on Cancel or type \\[recentf-cancel-dialog] to cancel.\n"))
-    ;; Use a L&F that looks like the recentf menu.
-    (tree-widget-set-theme "folder")
-    (apply #'widget-create
-           `(group
-             :indent 2
-             :format "\n%v\n"
-             ,@(recentf-open-files-items (or files recentf-list))))
-    (widget-create
-     'push-button
-     :notify 'recentf-cancel-dialog
-     "Cancel")
-    (recentf-dialog-goto-first 'link)))
+    (user-error "There is no recent file to open"))
+  (pop-to-buffer-same-window (get-buffer-create (or buffer-name (format "*%s*" recentf-menu-title))))
+  (recentf-dialog-mode)
+  (setq recentf--files files)
+  (recentf--redraw))
+
+(defun recentf-edit-list ()
+  "List the recent files, to mark some and remove them from the list."
+  (interactive)
+  (recentf-open-files nil (format "*%s - Edit list*" recentf-menu-title)))
 
 (defun recentf-open-more-files ()
-  "Show a dialog to open a recent file that is not in the menu."
+  "List the recent files that are not in the menu, to open one."
   (interactive)
-  (recentf-open-files (nthcdr recentf-max-menu-items recentf-list)
+  (recentf-open-files (or (nthcdr recentf-max-menu-items recentf-list)
+                          (user-error "Every recent file is in the menu"))
                       (format "*%s - More*" recentf-menu-title)))
 
 (defun recentf-open-most-recent-file (&optional n)
@@ -1377,7 +1359,7 @@ Optional argument N must be a valid digit number.  It defaults to 1.
    ((error "Recent file number out of range [0-9], %d" n)))
   (let ((file (nth (1- n) (or recentf--files-with-key recentf-list))))
     (unless file (error "Not that many recent files"))
-    ;; Close the open files dialog.
+    ;; Close the list of recent files.
     (when recentf--files-with-key
       (kill-buffer (current-buffer)))
     (funcall recentf-menu-action file)))

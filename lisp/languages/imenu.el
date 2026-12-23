@@ -384,15 +384,6 @@ position."
       (< (cadr item1) (cadr item2))
     (< (cdr item1) (cdr item2))))
 
-(defun imenu--relative-position (&optional reverse)
-  "Support function to calculate relative position in buffer.
-Beginning of buffer is 0 and end of buffer is 100
-If REVERSE is non-nil then the beginning is 100 and the end is 0."
-  (let ((pos (point))
-	(total (buffer-size)))
-    (and reverse (setq pos (- total pos)))
-    (floor (* 100.0 (1- pos)) (max total 1))))
-
 (defun imenu--split (list n)
   "Split LIST into sublists of max length N.
 Example (imenu--split \\='(1 2 3 4 5 6 7 8) 3) => ((1 2 3) (4 5 6) (7 8))

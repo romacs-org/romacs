@@ -5785,11 +5785,8 @@ lock machinery calls us again."
 
 ;;; Call and type hierarchies
 (require 'button)
-(require 'tree-widget)
-
-(define-button-type 'eglot--hierarchy-item
-  'follow-link t
-  'face 'font-lock-function-name-face)
+(require 'romacs-tree)
+(require 'romacs-key-hint)
 
 (defun eglot--hierarchy-interactive (specs)
   (let ((ans
@@ -5827,98 +5824,85 @@ lock machinery calls us again."
  "type"
  :typeHierarchyProvider
  :textDocument/prepareTypeHierarchy
- ((:typeHierarchy/supertypes " ↑ " derived "supertypes" "derives from")
-  (:typeHierarchy/subtypes " ↓ " base "subtypes" "base of")))
+ ((:typeHierarchy/supertypes "↑ " derived "supertypes" "derives from")
+  (:typeHierarchy/subtypes "↓ " base "subtypes" "base of")))
 
 (eglot--define-hierarchy-command
  eglot-show-call-hierarchy
  "call"
  :callHierarchyProvider
  :textDocument/prepareCallHierarchy
- ((:callHierarchy/incomingCalls " ← " incoming "incoming calls" "called by"
+ ((:callHierarchy/incomingCalls "← " incoming "incoming calls" "called by"
                                 :from :fromRanges)
-  (:callHierarchy/outgoingCalls " → " base "outgoing calls" "calls"
+  (:callHierarchy/outgoingCalls "→ " base "outgoing calls" "calls"
                                 :to :fromRanges)))
 
 (defvar-local eglot--hierarchy-roots nil)
 (defvar-local eglot--hierarchy-specs nil)
 (defvar-local eglot--hierarchy-source-major-mode nil)
 
-(defun eglot--hierarchy-children (node)
-  (cl-flet ((get-them (method node)
-              (eglot--dbind ((HierarchyItem) name) node
-                (let* ((sym (intern (format "eglot--%s" method)))
-                       (plist (text-properties-at 0 name))
-                       (probe (cl-getf plist sym :none)))
-                  (cond ((eq probe :none)
-                         (let ((v (ignore-errors (jsonrpc-request
-                                                  (eglot--current-server-or-lose) method
-                                                  `(:item ,node)))))
-                           (put-text-property 0 1 sym v name)
-                           v))
-                        (t probe))))))
-    (cl-loop
-     with specs = eglot--hierarchy-specs
-     for (method bullet _ _ hint key ranges) in specs
-     for resp = (get-them method node)
-     for items =
-     (cl-loop for r across resp
-              for item = (if key (plist-get r key) r)
-              collect item
-              do (eglot--dbind ((HierarchyItem) name) item
-                   (put-text-property 0 1 'eglot--hierarchy-method
-                                      method name)
-                   (put-text-property 0 1 'eglot--hierarchy-bullet
-                                      (propertize bullet
-                                                  'help-echo hint)
-                                      name)
-                   (when ranges
-                     (put-text-property 0 1 'eglot--hierarchy-call-sites
-                                        (plist-get r ranges)
-                                        name))))
-     append items)))
+(defun eglot--hierarchy-insert (item depth)
+  "Insert the hierarchy ITEM as a tree node at DEPTH.
+ITEM is a plist: :node, the server's item, and of a child also :spec, its
+element of `eglot--hierarchy-specs', :parent-uri and :sites, its call sites."
+  (pcase-let ((`(,_ ,bullet ,_ ,_ ,hint) (plist-get item :spec)))
+    (romacs-tree-insert
+     (concat (propertize (or bullet "∘ ") 'face 'shadow 'help-echo hint)
+             (propertize (plist-get (plist-get item :node) :name)
+                         'face 'font-lock-function-name-face 'mouse-face 'highlight))
+     depth item (lambda (section) (eglot--hierarchy-ask section (1+ depth))))))
 
-(defvar eglot-hierarchy-label-map
-  (let ((map (make-sparse-keymap)))
-    (set-keymap-parent map button-map)
-    (define-key map [mouse-3] (eglot--mouse-call
-                               #'eglot-hierarchy-center-on-node))
-    map)
-  "Keymap active in labels Eglot hierarchy buffers.")
+(defun eglot--hierarchy-children (spec answer parent-uri)
+  "The items in ANSWER to SPEC's request about a node of PARENT-URI."
+  (pcase-let ((`(,_ ,_ ,_ ,_ ,_ ,key ,ranges) spec))
+    (mapcar (lambda (child)
+              (list :node (if key (plist-get child key) child) :spec spec
+                    :parent-uri parent-uri :sites (and ranges (plist-get child ranges))))
+            answer)))
 
-(defun eglot--hierarchy-label (node parent-uri)
-  (eglot--dbind ((HierarchyItem) name uri _detail ((:range item-range))) node
-    (with-temp-buffer
-      (insert (propertize
-               (or (get-text-property
-                    0 'eglot--hierarchy-bullet name)
-                   " ∘ ")
-               'face 'shadow))
-      (insert-text-button
-       name
-       :type 'eglot--hierarchy-item
-       'eglot--hierarchy-node node
-       'help-echo "mouse-1, RET: goto definition, mouse-3: center on node"
-       'keymap eglot-hierarchy-label-map
-       'action
-       (lambda (_btn)
-         (let* ((method
-                 (get-text-property 0 'eglot--hierarchy-method name))
-                (target-uri
-                 (if (eq method :callHierarchy/outgoingCalls)
-                     ;; We probably want `parent-uri' for this edge case
-                     ;; because that's where the call site we want
-                     ;; lives.  (bug#78250, bug#78367).
-                     (or parent-uri uri)
-                   uri)))
-           (pop-to-buffer (find-file-noselect (eglot-uri-to-path target-uri)))
-           (eglot--goto
-            (or
-             (elt
-              (get-text-property 0 'eglot--hierarchy-call-sites name)
-              0)
-             item-range)))))
-      (buffer-string))))
+(defun eglot--hierarchy-ask (section depth)
+  "Ask the server what is under SECTION; insert it at DEPTH once all came."
+  (let* ((node (plist-get (romacs-section-data section) :node))
+         (specs eglot--hierarchy-specs)
+         (left (length specs)) (answers (make-vector left nil)) (failed nil))
+    (cl-flet ((came ()
+                (when (zerop (cl-decf left))
+                  (romacs-tree-fill
+                   section
+                   (lambda ()
+                     (cl-loop for spec in specs for answer across answers
+                              do (dolist (item (eglot--hierarchy-children spec answer (plist-get node :uri)))
+                                   (eglot--hierarchy-insert item depth)))
+                     (when failed
+                       (insert (make-string (* 2 depth) ?\s) (propertize failed 'face 'error) "\n")))))))
+      (cl-loop
+       for (method) in specs for i from 0
+       do (let ((i i) (method method))
+            (cl-flet ((fail (why)
+                        (setq failed (format "%s: %s" method why))
+                        (came)))
+              (jsonrpc-async-request
+               (eglot--current-server-or-lose) method `(:item ,node)
+               :success-fn (lambda (answer) (aset answers i answer) (came))
+               :error-fn (lambda (err) (fail (plist-get err :message)))
+               :timeout-fn (lambda () (fail "timed out")))))))))
+
+(defun eglot--hierarchy-visit (section)
+  "Go to where SECTION's item is defined, or called from."
+  (eglot--dbind ((HierarchyItem) uri ((:range item-range))) (plist-get (romacs-section-data section) :node)
+    (let* ((item (romacs-section-data section)) (sites (plist-get item :sites))
+           (site (and (cl-plusp (length sites)) (elt sites 0)))
+           ;; An outgoing call's sites are in its caller (bug#78250, bug#78367).
+           (caller (and site
+                        (eq (car (plist-get item :spec)) :callHierarchy/outgoingCalls)
+                        (plist-get item :parent-uri))))
+      (pop-to-buffer (find-file-noselect (eglot-uri-to-path (or caller uri))))
+      (eglot--goto (or site item-range)))))
+
+(defun eglot--hierarchy-node ()
+  "The server's item at point, or nil."
+  (when-let* ((section (romacs-sections-at)))
+    (plist-get (romacs-section-data section) :node)))
 
 (defun eglot--hierarchy-1 (name provider preparer specs)
   (eglot-server-capable-or-lose provider)
@@ -5936,51 +5920,34 @@ lock machinery calls us again."
       (setq-local eglot--hierarchy-specs specs)
       (setq-local eglot--cached-server server)
       (setq-local eglot--hierarchy-source-major-mode mode)
-      (setq-local buffer-read-only t)
-      (setq-local revert-buffer-function
-                  (lambda (&rest _ignore)
-                    ;; flush cache, would defeat purpose of a revert
-                    (mapc (lambda (r)
-                            (eglot--dbind ((HierarchyItem) name) r
-                              (set-text-properties 0 1 nil name)))
-                          eglot--hierarchy-roots)
-                    (eglot--hierarchy-2)))
       (eglot--hierarchy-2))))
 
-(defun eglot--hierarchy-2 ()
-  (cl-labels ((expander-for (node)
-                (lambda (_widget)
-                  (mapcar
-                   (lambda (child)
-                     (convert child (plist-get node :uri)))
-                   (eglot--hierarchy-children node))))
-              (convert (node parent-uri)
-                (let ((w (apply
-                          #'widget-convert
-                          'tree-widget
-                          :tag (eglot--hierarchy-label node parent-uri)
-                          :expander (expander-for node)
-                          (when (char-displayable-p ?│)
-                            '(:guide          (item :tag " ├" :format "%t")
-                              :nohandle-guide (item :tag " │" :format "%t")
-                              :end-guide      (item :tag " └" :format "%t")
-                              :handle         (item :tag "─"  :format "%t"))))))
-                  (widget-put w :empty-icon
-                              (widget-get w :leaf-icon))
-                  w)))
-    (let ((inhibit-read-only t))
-      (erase-buffer)
-      (mapc (lambda (root)
-              (let ((w (widget-create (convert root nil))))
-                (widget-apply-action w)))
-            eglot--hierarchy-roots)
-      (goto-char (point-min))))
-    (pop-to-buffer (current-buffer)))
+(defun eglot--hierarchy-2 (&rest _)
+  "Draw the hierarchy anew, asking the server again, its roots open."
+  (romacs-tree-draw
+   (lambda ()
+     (mapc (lambda (root) (eglot--hierarchy-insert (list :node root) 0)) eglot--hierarchy-roots)))
+  (pop-to-buffer (current-buffer))
+  (romacs-sections-expand-all (romacs-sections-roots)))
 
-(define-derived-mode eglot-hierarchy-mode special-mode
+(defvar-keymap eglot-hierarchy-mode-map
+  :doc "Keys of a call or type hierarchy, besides a tree's."
+  :parent romacs-tree-mode-map
+  "c" #'eglot-hierarchy-center-on-node
+  "<mouse-3>" (eglot--mouse-call #'eglot-hierarchy-center-on-node))
+
+(define-derived-mode eglot-hierarchy-mode romacs-tree-mode
   "Eglot special" "Eglot mode for viewing hierarchies.
 \\{eglot-hierarchy-mode-map}"
   :interactive nil
+  (setq-local romacs-tree-open-function #'eglot--hierarchy-visit
+              revert-buffer-function #'eglot--hierarchy-2
+              header-line-format
+              '((:eval (romacs-key-hints-after
+                        " " '((romacs-tree-open . "go to") (romacs-sections-toggle . "unfold")
+                              (eglot-hierarchy-center-on-node . "center") (revert-buffer . "ask again")
+                              (quit-window . "quit"))
+                        'shadow))))
   (setq eldoc-documentation-strategy
         #'eldoc-documentation-compose)
   (add-hook 'eldoc-documentation-functions
@@ -5992,20 +5959,17 @@ lock machinery calls us again."
 
 (defun eglot-hierarchy-center-on-node ()
   "Refresh hierarchy, centering on node at point."
-  (interactive)
+  (interactive nil eglot-hierarchy-mode)
   (setq-local eglot--hierarchy-roots
-              (list (get-text-property (point)
-                                       'eglot--hierarchy-node)))
+              (list (or (eglot--hierarchy-node) (user-error "No node here"))))
   (eglot--hierarchy-2))
 
 (defun eglot-hierarchy-detail-eldoc-function (_cb &rest _ignored)
-  (when-let* ((detail
-               (plist-get (get-text-property (point) 'eglot--hierarchy-node)
-                          :detail)))
+  (when-let* ((detail (plist-get (eglot--hierarchy-node) :detail)))
     (eglot--format-markup detail eglot--hierarchy-source-major-mode)))
 
 (defun eglot-hierarchy-locus-eldoc-function (_cb &rest _ignored)
-  (let* ((node (get-text-property (point) 'eglot--hierarchy-node))
+  (let* ((node (eglot--hierarchy-node))
          (uri (plist-get node :uri))
          (loc (plist-get (plist-get node :range) :start)))
     (and uri loc

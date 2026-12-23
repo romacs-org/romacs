@@ -442,7 +442,7 @@ impl Vm {
     }
 
     /// Resolve a `StoreVal` back to a Lisp `Value`, allocating a list for `KeyList`.
-    #[cfg_attr(not(test), expect(dead_code, reason = "Allocating fallback for store-synthesized KeyList"))]
+    #[cfg(test)]
     pub(crate) fn resolve_store_val(&mut self, val: &StoreVal) -> Value {
         if let Some(v) = self.store_pool.resolve_immediate(val) {
             return v;

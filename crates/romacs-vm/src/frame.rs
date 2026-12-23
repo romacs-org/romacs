@@ -544,7 +544,6 @@ impl crate::window::Windows<'_> {
         let slot = self.vm.slot(UNREAD_SWITCH_FRAME);
         self.vm.unread_switch_frame_waits_at(slot)
     }
-    pub(crate) fn set_unread_switch_frame(&mut self, event: Value) { self.vm.set_unread_switch_frame(event) }
     /// Whether the host shows top-level frames beyond the first.
     pub(crate) fn host_top_level_frames(&mut self) -> bool {
         self.vm.ui.top_level_frames()

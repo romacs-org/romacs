@@ -1314,7 +1314,6 @@ from a different message."
 
 (defmacro compilation--make-file-struct (file-spec formats &optional loc-tree)
   `(cons ,file-spec (cons ,formats ,loc-tree)))
-(defmacro compilation--file-struct->file-spec (fs) `(car ,fs))
 (defmacro compilation--file-struct->formats (fs) `(cadr ,fs))
 ;; The FORMATS field plays the role of ANCHOR in the loc-tree.
 (defmacro compilation--file-struct->loc-tree (fs) `(cdr ,fs))

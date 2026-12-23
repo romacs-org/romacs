@@ -306,9 +306,6 @@ symmetric encryption will be used."
 (defun plstore--get-merged-alist (arg)
   (aref arg 4))
 
-(defun plstore--set-buffer (arg buffer)
-  (aset arg 0 buffer))
-
 (defun plstore--set-alist (arg plist)
   (aset arg 1 plist))
 

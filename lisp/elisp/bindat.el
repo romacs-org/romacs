@@ -418,10 +418,6 @@ e.g. corresponding to STRUCT.FIELD1[INDEX2].FIELD3..."
   (bindat--pack-u16 (ash v -16))
   (bindat--pack-u16 v))
 
-(defun bindat--pack-u64 (v)
-  (bindat--pack-u32 (ash v -32))
-  (bindat--pack-u32 v))
-
 (defun bindat--pack-u16r (v)
   (aset bindat-raw (1+ bindat-idx) (logand (ash v -8) 255))
   (aset bindat-raw bindat-idx (logand v 255))
@@ -434,10 +430,6 @@ e.g. corresponding to STRUCT.FIELD1[INDEX2].FIELD3..."
 (defun bindat--pack-u32r (v)
   (bindat--pack-u16r v)
   (bindat--pack-u16r (ash v -16)))
-
-(defun bindat--pack-u64r (v)
-  (bindat--pack-u32r v)
-  (bindat--pack-u32r (ash v -32)))
 
 (defun bindat--pack-str (len v)
   (let ((v (string-to-unibyte v)))

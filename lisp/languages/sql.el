@@ -254,7 +254,7 @@
   "Default password.
 If you customize this, the value will be stored in your init
 file.  Since that is a plaintext file, this could be dangerous."
-  :type 'string
+  :type '(string :secret ?*)
   :risky t)
 
 (defcustom sql-database ""
@@ -1696,33 +1696,6 @@ regular expressions are created during compilation by calling the
 function `regexp-opt'.  Therefore, take a look at the source before
 you define your own `sql-mode-ansi-font-lock-keywords'.  You may want
 to add functions and PL/SQL keywords.")
-
-(defun sql--oracle-show-reserved-words ()
-  ;; This function is for use by the maintainer of SQL.EL only.
-  (if (or (and (not (derived-mode-p 'sql-mode))
-               (not (derived-mode-p 'sql-interactive-mode)))
-          (not sql-buffer)
-          (not (eq sql-product 'oracle)))
-      (user-error "Not an Oracle buffer")
-
-    (let ((b "*RESERVED WORDS*"))
-      (sql-execute sql-buffer b
-                   (concat "SELECT "
-                           "  keyword "
-                           ", reserved AS \"Res\" "
-                           ", res_type AS \"Type\" "
-                           ", res_attr AS \"Attr\" "
-                           ", res_semi AS \"Semi\" "
-                           ", duplicate AS \"Dup\" "
-                           "FROM V$RESERVED_WORDS "
-                           "WHERE length > 1 "
-                           "AND SUBSTR(keyword, 1, 1) BETWEEN 'A' AND 'Z' "
-                           "ORDER BY 2 DESC, 3 DESC, 4 DESC, 5 DESC, 6 DESC, 1;")
-                   nil nil)
-      (with-current-buffer b
-        (setq-local sql-product 'oracle)
-        (sql-product-font-lock t nil)
-        (font-lock-mode +1)))))
 
 (defvar sql-mode-oracle-font-lock-keywords
   (eval-when-compile

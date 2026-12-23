@@ -612,12 +612,6 @@ defsubr! { name = "romacs--unread-switch-frame-p", gnu = "keyboard.c:2683", effe
 fn romacs_unread_switch_frame_p(cx) -> Value {
     if cx.windows().unread_switch_frame_pending() { Value::TRUE } else { Value::NIL }
 }}
-// read_key_sequence's `delayed_switch_frame', left for read_char.
-defsubr! { name = "romacs--set-unread-switch-frame", gnu = "keyboard.c:11874", effect = Global,
-fn romacs_set_unread_switch_frame(cx, event: Value) -> Value {
-    cx.windows().set_unread_switch_frame(event);
-    event
-}}
 defsubr! { name = "internal-show-cursor", gnu = "dispnew.c:7428", effect = Global,
 fn internal_show_cursor(cx, window: Value, show: Value) {
     cx.windows().set_cursor_off(window, show == Value::NIL)?;

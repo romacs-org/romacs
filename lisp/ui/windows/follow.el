@@ -241,9 +241,6 @@ After that, changing the prefix key requires manipulating keymaps."
   :group 'follow
   :version "31.1")
 
-(defun follow--prefix-key (key)
-  (concat follow-mode-prefix-key " " key))
-
 (defvar-keymap follow-mode-submap
   "C-v" #'follow-scroll-up
   "M-v" #'follow-scroll-down

@@ -128,7 +128,7 @@ this variable empty - Org will then ask for the password once per
 session."
   :group 'org-mobile
   :version "24.1"
-  :type '(string :tag "Password"))
+  :type '(string :tag "Password" :secret ?*))
 
 (defvar org-mobile-encryption-password-session nil)
 

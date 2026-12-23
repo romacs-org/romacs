@@ -1182,17 +1182,6 @@ The return result is a `package-desc'."
   (let ((buffer-file-coding-system 'no-conversion))
     (write-region (point-min) (point-max) file-name nil 'silent)))
 
-(declare-function url-http-file-exists-p "url-http" (url))
-
-(defun package--archive-file-exists-p (location file)
-  "Return t if FILE exists in remote LOCATION."
-  (let ((http (string-match "\\`https?:" location)))
-    (if http
-        (progn
-          (require 'url-http)
-          (url-http-file-exists-p (concat location file)))
-      (file-exists-p (expand-file-name file location)))))
-
 (declare-function epg-make-context "epg"
                   (&optional protocol armor textmode include-certs
                              cipher-algorithm
@@ -1217,26 +1206,6 @@ The details are shown in a new buffer called \"*Error\"."
                                "\n"))
           (insert (format "Error while verifying signature %s:\n" sig-file)))
         (insert "\nCommand output:\n" (epg-context-error-output context))))))
-
-(defmacro package--with-work-buffer (location file &rest body)
-  "Run BODY in a buffer containing the contents of FILE at LOCATION.
-LOCATION is the base location of a package archive, and should be
-one of the URLs (or file names) specified in `package-archives'.
-FILE is the name of a file relative to that base location.
-
-This macro retrieves FILE from LOCATION into a temporary buffer,
-and evaluates BODY while that buffer is current.  This work
-buffer is killed afterwards.  Return the last value in BODY."
-  (declare (indent 2) (debug t)
-           (obsolete package--with-response-buffer "25.1"))
-  `(with-temp-buffer
-     (if (string-match-p "\\`https?:" ,location)
-         (url-insert-file-contents (concat ,location ,file))
-       (unless (file-name-absolute-p ,location)
-         (error "Archive location %s is not an absolute file name"
-           ,location))
-       (insert-file-contents (expand-file-name ,file ,location)))
-     ,@body))
 
 (cl-defmacro package--with-response-buffer (url &rest body &key async file error-form noerror &allow-other-keys)
   "Access URL and run BODY in a buffer containing the response.
@@ -3343,15 +3312,6 @@ The most useful commands here are:
         #'package--imenu-prev-index-position-function)
   (setf imenu-extract-index-name-function
         #'package--imenu-extract-index-name-function))
-
-(defmacro package--push (pkg-desc status listname)
-  "Convenience macro for `package-menu--generate'.
-If the alist stored in the symbol LISTNAME lacks an entry for a
-package PKG-DESC, add one.  The alist is keyed with PKG-DESC."
-  (declare (obsolete nil "27.1"))
-  `(unless (assoc ,pkg-desc ,listname)
-     ;; FIXME: Should we move status into pkg-desc?
-     (push (cons ,pkg-desc ,status) ,listname)))
 
 (defvar package-list-unversioned nil
   "If non-nil, include packages that don't have a version in `list-packages'.")

@@ -5,8 +5,8 @@
 ;;; Commentary:
 ;; A thin registry over what `defcustom' keeps on symbols: search,
 ;; describe, check and set a user option.  It stores nothing of its own
-;; but one cache.  A value is checked by GNU's own `:match', the check
-;; `setopt' makes, and set by `customize-set-variable', so a `:set'
+;; but one cache.  A value is checked against its `:type' by custom-type.el, the
+;; check `setopt' makes, and set by `customize-set-variable', so a `:set'
 ;; function runs as it would in GNU.  Unlike `setopt',
 ;; `romacs-option-set' and `romacs-option-save' refuse a value that does
 ;; not fit `:type'.
@@ -25,6 +25,7 @@
 
 (require 'cl-lib)
 (require 'cus-edit)
+(require 'custom-type)
 
 (defconst romacs-option--value-limit 8192
   "Bytes of a printed value or documentation a record carries.
@@ -177,19 +178,20 @@ loaded are not known.  A list of (SYMBOL KIND SUMMARY)."
     (nreverse found)))
 
 (defun romacs-option-check (symbol value)
-  "Whether VALUE fits SYMBOL's `:type', by its `:match', as `setopt' asks.
+  "Whether VALUE fits SYMBOL's `:type', as `setopt' asks.
 An option with no `:type' takes anything."
-  (let ((type (get (indirect-variable symbol) 'custom-type)))
-    (or (null type) (and (widget-apply (widget-convert type) :match value) t))))
+  (custom-type-match-p (get (indirect-variable symbol) 'custom-type) value))
 
 (defun romacs-option--writable (symbol value)
   "SYMBOL's base option, its library loaded, if VALUE may be given to it."
   (let ((option (indirect-variable symbol)))
     (custom-load-symbol option)
     (cond ((get option 'standard-value)
-           (unless (romacs-option-check option value)
-             (user-error "Value %s does not fit %s's :type %s" (romacs-option--print value) option
-                         (romacs-option--print (get option 'custom-type))))
+           (when-let* ((type (get option 'custom-type))
+                       (reason (custom-type-mismatch type value)))
+             (let ((print-secrets 'star))
+               (user-error "Value %s does not fit %s's :type %s: %s" (romacs-option--print value)
+                           option (romacs-option--print type) reason)))
            option)
           ((facep symbol) (user-error "Faces are read-only here: %s" symbol))
           (t (user-error "Unknown option: %s" symbol)))))

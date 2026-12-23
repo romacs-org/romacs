@@ -739,9 +739,6 @@ exact and fuzzy text search.")
 
 ;;; Internal Variables
 
-(defconst org-link--forbidden-chars "]\t\n\r<>"
-  "Characters forbidden within a link, as a string.")
-
 (defvar org-link--history nil
   "History for inserted links.")
 
@@ -930,13 +927,6 @@ syntax around the string."
 		    (setq string (substring string (match-end 0))))
 		   (t nil))))
     string))
-
-(defun org-link--reveal-maybe (region _)
-  "Reveal folded link in REGION when needed.
-This function is intended to be used as :fragile property of a folding
-spec."
-  (org-with-point-at (car region)
-    (not (org-in-regexp org-link-any-re))))
 
 (defun org-link--try-link-store-functions (interactive?)
   "Try storing external links, prompting if more than one is possible.

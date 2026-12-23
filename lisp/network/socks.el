@@ -36,56 +36,6 @@
 
 (eval-when-compile (require 'cl-lib))
 
-;; ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
-;; ;;; Custom widgets
-;; ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
-
-;; (eval-when-compile
-;;   (require 'wid-edit))
-
-;; (define-widget 'dynamic-choice 'menu-choice
-;;   "A pretty simple dynamic dropdown list"
-;;   :format "%[%t%]: %v"
-;;   :tag "Network"
-;;   :case-fold t
-;;   :void '(item :format "invalid (%t)\n")
-;;   :value-create 's5-widget-value-create
-;;   :value-delete 'widget-children-value-delete
-;;   :value-get 'widget-choice-value-get
-;;   :value-inline 'widget-choice-value-inline
-;;   :mouse-down-action 'widget-choice-mouse-down-action
-;;   :action 'widget-choice-action
-;;   :error "Make a choice"
-;;   :validate 'widget-choice-validate
-;;   :match 's5-dynamic-choice-match
-;;   :match-inline 's5-dynamic-choice-match-inline)
-;;
-;; (defun s5-dynamic-choice-match (widget value)
-;;   (let ((choices (funcall (widget-get widget :choice-function)))
-;; 	current found)
-;;     (while (and choices (not found))
-;;       (setq current (car choices)
-;; 	    choices (cdr choices)
-;; 	    found (widget-apply current :match value)))
-;;     found))
-;;
-;; (defun s5-dynamic-choice-match-inline (widget value)
-;;   (let ((choices (funcall (widget-get widget :choice-function)))
-;; 	current found)
-;;     (while (and choices (not found))
-;;       (setq current (car choices)
-;; 	    choices (cdr choices)
-;; 	    found (widget-match-inline current value)))
-;;     found))
-;;
-;; (defun s5-widget-value-create (widget)
-;;   (let ((choices (funcall (widget-get widget :choice-function)))
-;; 	(value (widget-get widget :value)))
-;;     (if (not value)
-;; 	(widget-put widget :value (widget-value (car choices))))
-;;     (widget-put widget :args choices)
-;;     (widget-choice-value-create widget)))
-
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 ;;; Customization support
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;

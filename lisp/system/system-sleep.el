@@ -468,8 +468,6 @@ The default is \"sleep\" which is compatible with the other supported
 (declare-function w32-unblock-system-sleep "w32fns.c")
 (declare-function w32-system-sleep-block-count "w32fns.c")
 
-(defvar system-sleep--w32-sleep-block-count 0)
-
 (cl-defmethod system-sleep--enable (&context
                                     (system-sleep--back-end (eql 'w32)))
   t)

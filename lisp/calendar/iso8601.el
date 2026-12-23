@@ -108,11 +108,6 @@
   "P\\([0-9]+\\)W")
 (defconst iso8601--duration-combined-match
   (concat "P" iso8601--combined-match))
-(defconst iso8601--duration-match
-  (iso8601--concat-regexps
-   (list iso8601--duration-full-match
-         iso8601--duration-week-match
-         iso8601--duration-combined-match)))
 
 ;; "Z" dnd "z" are standard time; nil and [-+][0-9][0-9]... are local time
 ;; with unknown DST.

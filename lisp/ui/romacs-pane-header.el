@@ -572,7 +572,7 @@ or nil (never show a pane header).")
 \(PIECE COMMAND [focused]); with `focused', only when the pane was
 already selected.  A piece is a segment's name, or in the tab
 `buffer-name' or `mode-name'."
-  :type '(alist :key-type symbol :value-type (list function (set (const focused)))))
+  :type '(alist :key-type symbol :value-type (list function (set :inline t (const focused)))))
 
 (defun romacs-pane-header-vc-status ()
   "Show the version control status of the current buffer's repository:

@@ -1671,7 +1671,6 @@ Alter DATA by side effect."
    t #'org-element--get-global-node-properties)
   "Constant holding `:deferred' property for org-data.")
 
-(defvar org-element-org-data-parser--recurse nil)
 (defun org-element-org-data-parser (&optional _)
   "Parse org-data.
 
