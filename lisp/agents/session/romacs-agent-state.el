@@ -164,7 +164,10 @@ loaded if a start left it a row."
 
 (defun romacs-agent--save-options (session)
   "Save SESSION's current options and announce the change."
-  (romacs-agent--manifest-put session "options" (romacs-agent--options-object (romacs-agent-options session)))
+  ;; The write can wait while the harness refuses the mode: save until current.
+  (let ((saved 'none))
+    (while (not (eq saved (setq saved (romacs-agent-options session))))
+      (romacs-agent--manifest-put session "options" (romacs-agent--options-object saved))))
   (romacs-agent--changed session))
 
 (defun romacs-agent--set-options (session options)
