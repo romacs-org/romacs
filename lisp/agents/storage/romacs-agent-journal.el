@@ -87,7 +87,7 @@ and why."
                                    :text (or reply (plist-get event :reason))
                                    :window (plist-get room :window) :resets (plist-get room :resets))
                              (when-let* ((time (plist-get event :time))) (list :time time))
-                             (cl-loop for key in '(:moving :moving-since)
+                             (cl-loop for key in '(:moving :moving-since :moving-to :spent :below-full)
                                       for value = (plist-get (plist-get before :limited) key)
                                       when value append (list key value))))
           :context-window (or (plist-get event :context-window) (plist-get before :context-window))

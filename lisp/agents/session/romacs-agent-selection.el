@@ -308,9 +308,42 @@ Expired, the selection waits armed again, as one restored does."
          (romacs-agent--changed session)
          (romacs-agent--raise session (list :type 'error :text "Its harness did not stop for the selection: stop it, then resume it")))))))
 
+(defun romacs-agent-tools--withdraw-move (session)
+  "Withdraw SESSION's stalled target unless the user retargeted it.
+An outstanding stop still owns the restart, so messages wait until
+the harness comes back on the current account."
+  (let ((now (romacs-agent--selection session))
+        (wanted (romacs-agent--wanted session))
+        (move (plist-get (romacs-agent-limited session) :moving-to)))
+    (when (if move (equal move wanted)
+            (equal now (plist-put wanted :provider (romacs-agent-provider session))))
+      (condition-case err
+          (romacs-agent-select session (plist-get now :model) (plist-get now :effort) (plist-get now :provider))
+        (error (romacs-agent--raise session (list :type 'error :text (error-message-string err))))))))
+
+(defun romacs-agent--limit-allowed-p (session)
+  "Whether SESSION may continue automatically after a usage limit.
+Sleeping is reversible.  A user's explicit Stop is final for this retry."
+  (and (romacs-agent--goes-on-p session)
+       (not (eq (romacs-agent--stopped-state (romacs-agent-dir session)) 'ended))))
+
+(defun romacs-agent--discard-limit-switch (session)
+  "Cancel SESSION's selection and release its held turn after Stop."
+  (romacs-agent--cancel-select session)
+  (setf (romacs-agent-pending-selection session) nil)
+  (romacs-agent--keep-switch session)
+  (romacs-agent--changed session)
+  (when (plist-get (romacs-agent-limited session) :moving)
+    (let ((from (romacs-agent-provider session)))
+      (romacs-agent--moved session from from (romacs-agent-limited session))))
+  ;; The attachment may have closed while this selection still held the queue.
+  (romacs-agent--resume-promised session))
+
 (defun romacs-agent--restarted (session)
   "Resume SESSION on its selection, once its harness and its unit are gone
 \(`romacs-agent--relaunch-gone-p'); not one cancelled or settled meanwhile."
+  (when (and (romacs-agent-limited session) (not (romacs-agent--limit-allowed-p session)))
+    (romacs-agent--discard-limit-switch session))
   (when (and (plist-get (romacs-agent-pending-selection session) :stopped)
              (not (process-live-p (romacs-agent-connection session)))
              (romacs-agent--goes-on-p session)
@@ -406,15 +439,18 @@ goes on there first, before anything waiting, as its harness comes back
 \=(`romacs-agent--go-on').  Those are told at once, with when that
 continuation is kept (`romacs-agent--enqueue-kept'), nil when none is made."
   (when limited
-    (let ((item (romacs-agent--limit-continuation from to (romacs-agent-done-seq session))))
+    (let* ((to (if (romacs-agent--limit-allowed-p session) to from))
+           (item (romacs-agent--limit-continuation from to (romacs-agent-done-seq session))))
       (romacs-agent--run-hook
        'romacs-agent-moved-functions session from to limited
-       (unless (or (equal to from) (not (romacs-agent--goes-on-p session))
+       (unless (or (equal to from)
                    ;; Made already, a move a stop cut done again: the same one.
                    (cl-find (romacs-agent-item-id item) (romacs-agent-queue session)
                             :key #'romacs-agent-item-id :test #'equal))
          (prog1 (romacs-agent--enqueue-kept session item)
-           (run-at-time 0 nil #'romacs-agent--go-on session)))))))
+           (run-at-time 0 nil (lambda ()
+                                (when (romacs-agent--limit-allowed-p session)
+                                  (romacs-agent--go-on session))))))))))
 
 (setq romacs-agent--selection-ack-function #'romacs-agent--select-answered
       romacs-agent--settle-function #'romacs-agent--settle)
