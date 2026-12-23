@@ -480,6 +480,10 @@ pub struct Vm {
     #[snapshot(at_rest)]
     // GC_CLASS(Free)
     sqlite_open: sqlite::Open,
+    #[snapshot(at_rest)]
+    // GC_CLASS(Free)
+    // CELL(Plain)
+    agent_draft_jobs: worker_jobs::JobTickets<prim::prims::agent_draft::Kept>,
     // GC_CLASS(Free)
     scan_ids: syntax_index::ScanIds,
     // An alias names a symbol slot, a Value in all but type.

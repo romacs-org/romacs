@@ -230,11 +230,13 @@ Signal an error when it is not this user's private one."
 
 (defun romacs-checkpoint--candidate-p (buffer)
   "Non-nil when BUFFER may hold unsaved typed text, checked in memory only:
-modified, not internal, and visiting a file or writable."
+modified, not internal, and visiting a file, writable, or made read-only
+in a mode that is no view's (`warm-restart-unsaved-p' then decides)."
   (and (buffer-modified-p buffer)
        (not (string-prefix-p " " (buffer-name buffer)))
        (or (buffer-local-value 'buffer-file-name buffer)
-           (not (buffer-local-value 'buffer-read-only buffer)))))
+           (not (buffer-local-value 'buffer-read-only buffer))
+           (not (provided-mode-derived-p (buffer-local-value 'major-mode buffer) 'special-mode)))))
 
 (defun romacs-checkpoint--blocked (buffer)
   "Why a `warm-restart-blocker-functions' entry blocks BUFFER, or nil."
@@ -306,7 +308,7 @@ file's would): asked without calling one."
 
 (defun romacs-checkpoint--visited-attributes (file)
   "Return local FILE's attributes, following links as the visit did."
-  (warm-restart--locally
+  (warm-restart-locally
     (let ((attributes (file-attributes file)))
       (if (stringp (file-attribute-type attributes))
           (let ((file-name-handler-alist nil))
@@ -358,7 +360,7 @@ buffers it holds."
 
 (defun romacs-checkpoint--clear ()
   "Delete this session's checkpoint, if it has one."
-  (warm-restart--locally
+  (warm-restart-locally
     (romacs-checkpoint--own)
     (when romacs-checkpoint--file
       (ignore-error file-missing (delete-file romacs-checkpoint--file))
@@ -374,7 +376,7 @@ otherwise.  Return (:status written, cleared or skipped :file FILE
 :buffers COUNT :ids IDS), IDS those of the buffers the checkpoint on
 disk holds."
   (interactive)
-  (warm-restart--locally
+  (warm-restart-locally
     (romacs-checkpoint--own)
     (let* ((scan (romacs-checkpoint--scan))
            (signature (and (plist-get scan :entries) (romacs-checkpoint--keys (plist-get scan :entries))))

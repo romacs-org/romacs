@@ -218,7 +218,7 @@
 
 (defun romacs-agent-summary-readers--with-trap (read)
   (let ((registry romacs-agent--sessions)
-        (summary (symbol-function 'romacs-agent-summary))
+        (summary (symbol-function 'romacs-agent-summary)) (window (symbol-function 'romacs-agent-summary-window))
         (originals (mapcar (lambda (name) (cons name (symbol-function name)))
                            (romacs-agent-summary-readers--trapped-functions))))
     (unwind-protect
@@ -232,7 +232,12 @@
                      (lambda (&rest args)
                        (let ((romacs-agent--sessions registry)
                              (romacs-agent-summary-readers--inside-summary t))
-                         (apply summary args)))))
+                         (apply summary args))))
+                    ((symbol-function 'romacs-agent-summary-window)
+                     (lambda (&rest args)
+                       (let ((romacs-agent--sessions registry)
+                             (romacs-agent-summary-readers--inside-summary t))
+                         (apply window args)))))
             (makunbound 'romacs-agent--sessions)
             (funcall read)))
       (set 'romacs-agent--sessions registry)

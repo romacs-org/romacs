@@ -6,11 +6,11 @@
 //! input-only requestor window per operation, so an abandoned transfer (a
 //! limit passed mid-INCR, a stalled owner) leaves nothing behind for the next.
 
-use super::image::{BoundedBytes, ClipboardOffer, ImageRead, ImageRequest, selection_target_mime};
+use super::bounded_read::{BoundedBytes, readable_before};
+use super::image::{ClipboardOffer, ImageRead, ImageRequest, Transfer};
 
 use std::time::Instant;
 
-use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use x11rb::connection::Connection;
 use x11rb::protocol::Event;
 use x11rb::protocol::xproto::{
@@ -63,10 +63,7 @@ impl X11SelectionReader {
     /// an owner.
     pub(super) fn offer(&self, deadline: Instant) -> Result<ClipboardOffer, String> {
         let names = self.with_requestor(|window| self.target_names(window, deadline))?;
-        Ok(ClipboardOffer::from_names(
-            names.iter().map(String::as_str),
-            selection_target_mime,
-        ))
+        Ok(ClipboardOffer::from_targets(&names))
     }
 
     /// REQUEST's image type from the CLIPBOARD owner, bounded by its limit
@@ -77,26 +74,31 @@ impl X11SelectionReader {
         deadline: Instant,
     ) -> Result<ImageRead, String> {
         self.with_requestor(|window| {
-            // Ask with the owner's own spelling of the target.
-            let Some(name) = self
-                .target_names(window, deadline)?
-                .into_iter()
-                .find(|name| request.matches(name))
-            else {
-                return Ok(ImageRead::NotOffered);
-            };
-            let target = self
-                .connection
-                .intern_atom(false, name.as_bytes())
-                .map_err(x11_error)?
-                .reply()
-                .map_err(x11_error)?
-                .atom;
-            if !self.convert(window, target, deadline)? {
-                return Ok(ImageRead::NotOffered);
-            }
-            self.take_property(window, request, &name, deadline)
+            request.read_offered(self.target_names(window, deadline)?, |name| {
+                self.transfer(window, name, request.limit(), deadline)
+            })
         })
+    }
+
+    /// The owner's bytes for the target NAME, converted onto WINDOW.
+    fn transfer(
+        &self,
+        window: Window,
+        name: &str,
+        limit: usize,
+        deadline: Instant,
+    ) -> Result<Transfer, String> {
+        let target = self
+            .connection
+            .intern_atom(false, name.as_bytes())
+            .map_err(x11_error)?
+            .reply()
+            .map_err(x11_error)?
+            .atom;
+        if !self.convert(window, target, deadline)? {
+            return Ok(Transfer::Refused);
+        }
+        self.take_property(window, limit, deadline)
     }
 
     /// Run OPERATION with a fresh requestor window, destroyed afterwards.
@@ -178,19 +180,14 @@ impl X11SelectionReader {
         Ok(notify != x11rb::NONE)
     }
 
-    /// The converted bytes (target NAME) on WINDOW's property, read whole or
-    /// by INCR.
+    /// The converted bytes on WINDOW's property, read whole or by INCR.
     fn take_property(
         &self,
         window: Window,
-        request: &ImageRequest,
-        name: &str,
+        limit: usize,
         deadline: Instant,
-    ) -> Result<ImageRead, String> {
-        let too_large = ImageRead::TooLarge {
-            limit: request.limit(),
-        };
-        let words = limit_words(request.limit());
+    ) -> Result<Transfer, String> {
+        let words = limit_words(limit);
         let reply = self
             .connection
             .get_property(false, window, self.atoms.property, AtomEnum::ANY, 0, words)
@@ -199,18 +196,19 @@ impl X11SelectionReader {
             .map_err(x11_error)?;
         if reply.type_ != self.atoms.incr {
             let _ = self.connection.delete_property(window, self.atoms.property);
-            if reply.bytes_after > 0 {
-                return Ok(too_large);
-            }
-            return Ok(request.answer(name, reply.value));
+            return Ok(if reply.bytes_after > 0 {
+                Transfer::TooLarge
+            } else {
+                Transfer::Complete(reply.value)
+            });
         }
         // INCR: the value is a lower bound on the size.  Deleting the
         // property asks for the first chunk; an empty chunk ends it.
         let announced = reply.value32().and_then(|mut size| size.next()).unwrap_or(0);
-        if !usize::try_from(announced).is_ok_and(|size| size <= request.limit()) {
-            return Ok(too_large);
+        if !usize::try_from(announced).is_ok_and(|size| size <= limit) {
+            return Ok(Transfer::TooLarge);
         }
-        let mut bytes = BoundedBytes::new(request.limit());
+        let mut bytes = BoundedBytes::new(limit);
         self.connection
             .delete_property(window, self.atoms.property)
             .map_err(x11_error)?;
@@ -233,10 +231,10 @@ impl X11SelectionReader {
                 .reply()
                 .map_err(x11_error)?;
             if chunk.bytes_after > 0 || bytes.extend(&chunk.value).is_err() {
-                return Ok(too_large);
+                return Ok(Transfer::TooLarge);
             }
             if chunk.value.is_empty() {
-                return Ok(request.answer(name, bytes.into_bytes()));
+                return Ok(Transfer::Complete(bytes.into_bytes()));
             }
         }
     }
@@ -253,15 +251,10 @@ impl X11SelectionReader {
                     return Ok(found);
                 }
             }
-            let remaining = deadline.saturating_duration_since(Instant::now());
-            if remaining.is_zero() {
+            if !readable_before(self.connection.stream(), deadline)
+                .map_err(|err| format!("X11 clipboard poll: {err}"))?
+            {
                 return Err("X11 clipboard owner did not answer in time".to_owned());
-            }
-            let timeout = Timespec::try_from(remaining).map_err(|err| err.to_string())?;
-            let mut fds = [PollFd::new(self.connection.stream(), PollFlags::IN)];
-            match poll(&mut fds, Some(&timeout)) {
-                Ok(_) | Err(rustix::io::Errno::INTR) => {}
-                Err(err) => return Err(format!("X11 clipboard poll: {err}")),
             }
         }
     }

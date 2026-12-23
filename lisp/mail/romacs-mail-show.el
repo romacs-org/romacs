@@ -558,7 +558,7 @@ message opened from a tree, that message from the tree before its body comes."
     (list :query (format "id:%S" (gethash "message_id" msg))
           :tags (romacs-mail-message-tags msg)
           :all thread
-          :with-message (lambda (fn) (funcall fn msg))
+          :with-message (lambda (fn) (romacs-mail-with-file msg fn))
           :stash (list :id (gethash "message_id" msg) :from (gethash "from" msg)
                        :to (gethash "to" msg) :subject (gethash "subject" msg)
                        :path (gethash "path" msg) :tags (romacs-mail-message-tags msg)
@@ -599,19 +599,19 @@ message opened from a tree, that message from the tree before its body comes."
   "Reply to the message at point."
   (interactive nil romacs-mail-show-mode)
   (require 'romacs-mail-send)
-  (romacs-mail-reply (romacs-mail-show--current-message) nil))
+  (romacs-mail-with-file (romacs-mail-show--current-message) #'romacs-mail-reply))
 
 (defun romacs-mail-show-reply-all ()
   "Reply to all recipients of the message at point."
   (interactive nil romacs-mail-show-mode)
   (require 'romacs-mail-send)
-  (romacs-mail-reply (romacs-mail-show--current-message) t))
+  (romacs-mail-with-file (romacs-mail-show--current-message) (lambda (msg) (romacs-mail-reply msg t))))
 
 (defun romacs-mail-show-forward ()
   "Forward the message at point."
   (interactive nil romacs-mail-show-mode)
   (require 'romacs-mail-send)
-  (romacs-mail-forward (romacs-mail-show--current-message)))
+  (romacs-mail-with-file (romacs-mail-show--current-message) #'romacs-mail-forward))
 
 (defun romacs-mail-html-open (&optional remote-media)
   "Open the message at point's HTML part in `romacs-browser'.

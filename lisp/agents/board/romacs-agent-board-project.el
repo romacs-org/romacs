@@ -24,6 +24,9 @@ and an amber near what waits for the user.")
 (defvar-local romacs-agent-board--project nil
   "The abbreviated directory of the only project shown, or nil for all.")
 
+(defvar-local romacs-agent-board--project-row nil
+  "The row the only project shown was chosen on, among those of the others.")
+
 (defun romacs-agent-board--with-hues (rows)
   "Return ROWS, those of a project carrying its face as :hue.
 A project keeps its hue while the board lives, wherever its rows move.
@@ -62,19 +65,19 @@ The board puts what waits for the user first, so its projects lead."
 Those that do not fit are a `+N'.  Empty when no project fits, or when
 ROWS are all one project's, which the total counts already."
   (let* ((several (cdr (delete-dups (delq nil (mapcar (lambda (row) (plist-get row :cwd)) rows)))))
-         (left (and several (romacs-agent-board--project-counts rows)))
-         (shown "") (best ""))
-    (while (and left (<= (string-width shown) room))
-      (setq shown (concat shown (if (string-empty-p shown) "" "  ") (romacs-agent-board--project-chip (pop left))))
-      (let ((line (if left (concat shown (propertize (format " +%d" (length left)) 'face 'romacs-popup-also)) shown)))
-        (when (<= (string-width line) room) (setq best line))))
-    best))
+         (chips (and several (mapcar #'romacs-agent-board--project-chip (romacs-agent-board--project-counts rows))))
+         (left (length chips)) (used -2) (n 0) (fit 0) (more ""))
+    (dolist (chip chips)
+      (setq used (+ used 2 (string-width chip)) n (1+ n) left (1- left))
+      (let ((rest (if (zerop left) "" (format " +%d" left))))
+        (when (<= (+ used (string-width rest)) room) (setq fit n more rest))))
+    (concat (string-join (take fit chips) "  ") (propertize more 'face 'romacs-popup-also))))
 
-(defun romacs-agent-board--project-heading (rows)
-  "The narrowed project of ROWS, in its hue, or the empty string."
+(defun romacs-agent-board--project-heading ()
+  "The only project shown, in its hue, or the empty string.  Its label is
+the one it had beside the others: alone, nothing tells it from a namesake."
   (if-let* ((cwd romacs-agent-board--project))
-      (propertize (or (plist-get (cl-find cwd rows :key (lambda (row) (plist-get row :cwd)) :test #'equal) :project)
-                      (file-name-nondirectory cwd))
+      (propertize (or (plist-get romacs-agent-board--project-row :project) (file-name-nondirectory cwd))
                   'face (gethash cwd romacs-agent-board--project-hues) 'help-echo cwd)
     ""))
 

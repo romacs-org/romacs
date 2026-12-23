@@ -8,6 +8,11 @@ const ENTRANCE_MILLIS: u16 = 2800;
 /// Length of the entrance on both renderers, in milliseconds.
 pub const ENTRANCE_MS: u64 = ENTRANCE_MILLIS as u64;
 
+/// Length of the whole landing on both renderers, in milliseconds: the
+/// entrance, one pass of light and the turn into its pose. It then stands
+/// as its still frame.
+pub const MOTION_MS: u64 = 13_000;
+
 /// The moving landing at SECONDS of animation time in a valid VIEW.
 #[must_use]
 pub fn moving_frame(view: View, seconds: f64) -> Vec<Cell> {

@@ -26,9 +26,6 @@
 (declare-function romacs-keeper-attached-p "romacs-keeper")
 (declare-function romacs-keeper-close-orphans "romacs-keeper")
 
-(defvar warm-restart--operation nil
-  "The session handover in progress, `restore' or `restart', across turns.")
-
 (defvar warm-restart-windows-awaited nil
   "Non-nil from a start's `--restore' until its windows are laid out or the
 restore ends.  The host (romacs-vm-gui prompt/discard.rs) keeps the launch
@@ -101,7 +98,7 @@ What FORM does not carry stays as it is here."
 
 (defun warm-restart--restore-registers (form buffers)
   "Restore FORM's registers, positions in BUFFERS."
-  (warm-restart--locally
+  (warm-restart-locally
     (pcase-dolist (`(,char . ,value) (plist-get form :registers))
       (set-register char (pcase value
                            (`(warm-restart-position ,id ,pos) (warm-restart--marker (gethash id buffers) pos))
@@ -166,17 +163,17 @@ BUFFERS, first in the buffer list, and its kill ring; its registers wait
 for every buffer.  A terminal or a view shown takes up its work now, not
 after the buffers no window shows.  The problems: an error or a quit here
 is one, which keeps the image, and the other buffers still come back."
-  (let ((warm-restart--problems nil))
+  (let ((problems nil))
     (setq warm-restart--histories nil warm-restart--history-names nil)
     (condition-case err
         (progn
           (let ((warm-restart-passive t)) (warm-restart--restore-globals form buffers 'early))
-          (warm-restart--show-windows form records buffers)
+          (setq problems (warm-restart--show-windows form records buffers))
           (setq warm-restart-windows-awaited nil)
-          (setq warm-restart--problems (append (warm-restart--activate) warm-restart--problems)))
-      ((error quit) (push (list :activate 'windows :text t :reason (error-message-string err)) warm-restart--problems)))
+          (setq problems (append (warm-restart--activate) problems)))
+      ((error quit) (push (list :activate 'windows :text t :reason (error-message-string err)) problems)))
     (setq warm-restart-windows-awaited nil)
-    warm-restart--problems))
+    problems))
 
 ;;;; Claiming the image
 
@@ -253,10 +250,10 @@ until the layout, which the launch screen waits for, then every buffer's."
   (let ((start (float-time)) (image (romacs-checkpoint--image file)))
     (setq warm-restart--steps nil warm-restart--step-end start)
     (condition-case err
-        (pcase-let* ((`(,form . ,blobs) (warm-restart--locally (warm-restart--read (warm-restart--claim image))))
+        (pcase-let* ((`(,form . ,blobs) (warm-restart-locally (warm-restart--read (warm-restart--claim image))))
                      (records (warm-restart--prepare form))
                      (`(,shown . ,unseen) (warm-restart--split form records)))
-          (romacs-startup-progress 'restore (if shown (format "Restoring windows 0/%d" (length shown)) "Restoring windows")
+          (romacs-startup-progress 'restore "Restoring windows"
                                    (list :status 'running :done 0 :of (length shown) :seconds 0))
           ;; Every part first: a reader that changes a mode's code does
           ;; so before a restored buffer takes the mode.
@@ -306,7 +303,7 @@ it to be shown; with none left, finish the restore."
 say how far the restore begun at START is, after DONE of OF, and call
 NEXT with the count done and the problems.  The launch screen may still
 stand when one no window shows is back: its words stay."
-  (warm-restart--locally
+  (warm-restart-locally
     (let* ((begun (float-time))
            (problems (nconc (let ((warm-restart--defer defer)) (warm-restart--restore-one record blobs buffers)) problems)))
       (warm-restart--timed (list :name (plist-get record :name) :mode (plist-get record :mode)) begun)
@@ -343,23 +340,24 @@ the report."
          (records (plist-get state :records))
          (buffers (plist-get state :buffers))
          (skipped 0)
-         (warm-restart--problems nil))
+         (problems nil))
     (if (plist-get state :laid-out)
         ;; Laid out before every buffer was back: their windows' histories
         ;; now, and at any layout put again.
-        (progn (setq warm-restart--history-names (warm-restart--names records buffers))
-               (warm-restart--restore-histories warm-restart--history-names))
+        (let ((names (warm-restart--names records buffers)))
+          (warm-restart--restore-histories names)
+          (setq warm-restart--history-names (and warm-restart--layouts names)))
       (setq warm-restart--history-names nil)
-      (warm-restart--show-windows form records buffers))
+      (setq problems (warm-restart--show-windows form records buffers)))
     (setq warm-restart--histories nil)
-    (setq warm-restart--problems (append (warm-restart--activate) warm-restart--problems))
+    (setq problems (append (warm-restart--activate) problems))
     ;; The adopters have claimed what they restore.  What the previous
     ;; session left in the keeper and nobody claimed ends here, as it
     ;; would have ended with that session; what is marked kept stays, and
     ;; all of it when a quit kept an adopter from its claim.
     (when (and (fboundp 'romacs-keeper-attached-p) (romacs-keeper-attached-p)
                (cl-notany (lambda (problem) (and (plist-get problem :activate) (plist-get problem :text)))
-                          (append warm-restart--problems (plist-get state :problems))))
+                          (append problems (plist-get state :problems))))
       (ignore-errors (romacs-keeper-close-orphans)))
     (let ((modified (cl-loop for buffer being the hash-values of buffers
                              if (null buffer) do (cl-incf skipped)
@@ -370,8 +368,9 @@ the report."
           :companions (cl-loop for record in records
                                for buffer = (gethash (plist-get record :id) buffers)
                                when (and (plist-get record :companion) (buffer-live-p buffer))
-                               collect (list :buffer (plist-get record :companion) :carried-in (buffer-name buffer)))
-          :problems (append (plist-get state :problems) (nreverse warm-restart--problems)))))
+                               collect (append (list :buffer (plist-get record :companion) :carried-in (buffer-name buffer))
+                                               (and (plist-get record :transcript-of) '(:transcript t))))
+          :problems (append (plist-get state :problems) (nreverse problems)))))
 
 (defun warm-restart--accounted (report)
   "How many of REPORT's records were restored or explicitly declined."
@@ -383,37 +382,49 @@ the report."
       (cl-some (lambda (p) (plist-get p :text)) (plist-get report :problems))
       (< (warm-restart--accounted report) (plist-get report :records))))
 
+(defun warm-restart--unrestored (report)
+  "Lines naming the user's text REPORT's image did not carry, or \"\"."
+  (let ((named (lambda (key words)
+                 (when-let* ((names (cl-loop for entry in (plist-get report :lost)
+                                             when (plist-get entry key) collect (format "%s" (plist-get entry :buffer)))))
+                   (format "\n%s: %s" words (string-join names ", "))))))
+    (concat (funcall named :unsaved "Unsaved text not restored")
+            (funcall named :failed "Not restored, could not be saved"))))
+
+(defun warm-restart--moved (report)
+  "Lines saying where the text REPORT's restore moved is, and which
+registers did not come back, or \"\".  A shell's transcript is one at
+every restart: only the report lists it."
+  (concat (cl-loop for c in (plist-get report :companions)
+                   unless (plist-get c :transcript)
+                   concat (format "\nThe text of %s carried in %s" (plist-get c :buffer) (plist-get c :carried-in)))
+          (when-let* ((registers (cl-loop for entry in (plist-get report :lost)
+                                          when (plist-get entry :register)
+                                          collect (format "%s" (plist-get entry :register)))))
+            (format "\nRegisters not carried: %s" (string-join registers ", ")))))
+
 (defun warm-restart--announce (report)
-  "Say what REPORT's restore did; a failure is a warning, which shows.
-Either way it names each buffer whose unsaved text the image left out."
-  (let* ((lost (length (plist-get report :lost)))
-         (unsaved (cl-loop for entry in (plist-get report :lost)
-                           when (plist-get entry :unsaved) collect (plist-get entry :buffer)))
-         (unsaved (if unsaved (format "\nUnsaved text not carried: %s" (string-join unsaved ", ")) ""))
-         (failed (cl-loop for entry in (plist-get report :lost)
-                          when (plist-get entry :failed) collect (plist-get entry :buffer)))
-         (unsaved (concat unsaved
-                          (mapconcat (lambda (c) (format "\nThe text of %s carried in %s" (plist-get c :buffer) (plist-get c :carried-in)))
-                                     (plist-get report :companions) "")
-                          (if failed (format "\nSome could not be saved: %s" (string-join failed ", ")) "")))
-         (problems (length (plist-get report :problems)))
-         ;; One of them: a toast's row has 39 columns.  Buffers are left out
-         ;; of most restarts; a problem is news.
-         (news (cond ((> problems 0) (format (ngettext "%d problem" "%d problems" problems) problems))
-                     ((> lost 0) (format "%d not restored" lost))))
+  "Say what REPORT's restore did.  A failure, or text of the user's that is
+not back, is a warning, which stays; the rest is a message.  What is left
+out by design, at every restart, only the report lists."
+  (let* ((lost (warm-restart--unrestored report)) (moved (warm-restart--moved report))
+         (count (length (plist-get report :problems)))
+         (problems (and (> count 0) (format (ngettext "%d problem" "%d problems" count) count)))
          (report-key (substitute-command-keys "\\[warm-restart-report]"))
-         (error (plist-get report :error)) (buffers (or (plist-get report :buffers) 0)))
-    (if (warm-restart--keep-p report)
-        (display-warning 'warm-restart
-                         (format "Session %s: %s.\n%s%s%s"
-                                 (if (and error (= buffers 0)) "not restored" "restored in part")
-                                 (string-remove-suffix "." (or error news "not every buffer is back"))
-                                 (if (file-exists-p (plist-get report :file)) "Your saved session is kept: " "See ") report-key unsaved))
-      ;; Unsaved text first: a toast shows two rows.
-      (message "Session restored: %d %s%s%s" buffers (ngettext "buffer" "buffers" buffers)
-               unsaved
-               ;; From ten not restored on, the colon does not fit the row.
-               (if news (concat "\n" news (if (length< news 15) ": " " ") report-key) "")))))
+         (error (plist-get report :error)) (buffers (or (plist-get report :buffers) 0))
+         (failed (and (warm-restart--keep-p report)
+                      (format "Session %s: %s.\n%s%s%s%s"
+                              (if (and error (= buffers 0)) "not restored" "restored in part")
+                              (string-remove-suffix "." (or error problems "not every buffer is back"))
+                              (if (file-exists-p (plist-get report :file)) "Your saved session is kept: " "See ")
+                              report-key lost moved))))
+    (when-let* ((text (or failed (and (not (string-empty-p lost)) (concat (substring lost 1) "\nSee " report-key)))))
+      (display-warning 'warm-restart text))
+    (unless failed
+      (message "Session restored: %d %s%s%s" buffers (ngettext "buffer" "buffers" buffers) moved
+               (cond (problems (concat "\n" problems ": " report-key))
+                     ((string-empty-p moved) "")
+                     (t (concat "\nSee " report-key)))))))
 
 (defun warm-restart-typed-dropped (n)
   "Say, once the user pauses, that N keys typed during the restart did
@@ -423,7 +434,7 @@ nothing: the restart's own messages come first.  The host calls this
 
 (defun warm-restart--report (image start state)
   "Finish STATE's restore of IMAGE begun at START; return the report."
-  (warm-restart--locally
+  (warm-restart-locally
     (let ((report (append (list :file (or (romacs-checkpoint--image-file image) (romacs-checkpoint--image-source image)))
                           (if (plist-get state :error) state
                             (condition-case err (warm-restart--finish state)
@@ -434,6 +445,9 @@ nothing: the restart's own messages come first.  The host calls this
         (when-let* ((problem (warm-restart--settle image state)))
           (setq report (plist-put report :problems (cons problem (plist-get report :problems))))))
       (setq warm-restart-last-report report)
+      ;; No buffer is being restored now: a size that came meanwhile counts,
+      ;; before a warning takes a window.
+      (with-demoted-errors "warm-restart: %S" (warm-restart--put-again))
       (warm-restart--announce report)
       report)))
 

@@ -105,14 +105,14 @@ program asked for, which tells it itself."
   (when id (puthash id t romacs-browser-downloads--quiet)))
 
 (defun romacs-browser-downloads-release (id &optional path)
-  "Release any file reservation held for download ID and PATH, and forget
-that it is quiet."
+  "Release the files download ID holds, PATH too when it is ID's, and
+forget that it is quiet.  A file the user gave to a later download stays
+that one's."
   (when id (remhash id romacs-browser-downloads--quiet))
-  (when-let* ((reserved (and id (gethash id romacs-browser-downloads--taken-by-id))))
-    (remhash reserved romacs-browser-downloads--taken)
-    (remhash id romacs-browser-downloads--taken-by-id))
-  (when (and path (not (string-empty-p path)))
-    (remhash path romacs-browser-downloads--taken)))
+  (dolist (file (list (and id (gethash id romacs-browser-downloads--taken-by-id)) path))
+    (when (memql (gethash file romacs-browser-downloads--taken) (list id t))
+      (remhash file romacs-browser-downloads--taken)))
+  (when id (remhash id romacs-browser-downloads--taken-by-id)))
 
 ;;;###autoload
 (defun romacs-browser-downloads-destination (plist)

@@ -38,7 +38,7 @@ Agent sessions, chat, the board and the MCP bridge.
 - `romacs-agent-composer.el` owns floating drafts. Use `romacs-agent-log--draft-raw`
   and `romacs-agent-log--edit-draft` in `romacs-agent-log-draft.el` for either view,
   and `romacs-agent-log--draft-saved` for what reaches a disk.
-- Opening a chat costs what it shows, however long its live ring or the session list.
+- A chat opens for what it shows, not its ring (`romacs-agent-ring-page`) or the session list.
 - Preserve reasoning bodies. `romacs-agent-log-faces.el` fits short bold headings
   on one line. `romacs-agent-log-blocks.el` folds text with `buffer-invisibility-spec`.
 - Read harness logs through their drivers. Keep the old SQLite store read-only.

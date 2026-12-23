@@ -116,7 +116,7 @@ fn buffer_order_survives_a_world_image() {
         let (mut vm, freed) = if world {
             let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
             let store = Path::new(env!("CARGO_TARGET_TMPDIR")).join("buffer-order-worlds");
-            World::for_test(store, &[format!("buffer order in {}", root.display())], || {
+            World::for_test(store, &[format!("buffer order in {}", root.display())], romacs_vm::host::own_arguments, || {
                 romacs_vm::host::end_at_dump_point();
                 let mut vm = gnu_lisp::booted(&root, true);
                 let freed = prepare(&mut vm)?;

@@ -395,7 +395,7 @@
        (cl-letf (((symbol-function 'romacs-agent--route-here) #'ignore))
          (romacs-agent--launch session '("/bin/sh" "-c" "echo run >> runs"))
          (romacs-agent-relay-tests--wait
-          (lambda () (and (file-exists-p runs) (romacs-agent--host-pid-gone-p session))))
+          (lambda () (and (file-exists-p runs) (romacs-agent--host-dead-p session))))
          (should-not (romacs-agent-unit session))
          (should-not (romacs-agent--verified-host session))
          (with-temp-buffer

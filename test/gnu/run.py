@@ -277,10 +277,9 @@ def blob_of(rel: str) -> str:
 
 
 def suite_files() -> list[str]:
-    """Every file of the import that defines a test: the 565 that hold GNU's
-    6987 textual `ert-deftest' forms.  Five of them (test/manual/*, and
-    erc-d-tests.el under a resources directory) are outside `make check';
-    in_make_check() says which, and the summary counts both scopes."""
+    """Every file of the import holding an `(ert-deftest': those under test/manual/*
+    and resources directories are outside `make check'; in_make_check()
+    says which, and the summary counts both scopes."""
     return sorted(str(path.relative_to(TESTS)) for path in TESTS.rglob('*.el')
                   if '(ert-deftest' in path.read_text(errors='replace'))
 

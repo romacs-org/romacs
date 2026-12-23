@@ -166,6 +166,10 @@ LIMIT of them; return how many."
       (cl-incf retired))
     retired))
 
+(defvar romacs-mcp-serving nil
+  "Non-nil in an agent's call, for its own turn alone: bound, never set,
+unlike `romacs-mcp--active', which every turn sees while the call waits.")
+
 (defun romacs-mcp--run (request)
   "Run REQUEST, the active one, and answer it unless it answers later.
 Return non-nil when it was answered now, not deferred, held or quit."
@@ -177,7 +181,7 @@ Return non-nil when it was answered now, not deferred, held or quit."
     (condition-case failure
         (if (plist-get request :error)
             (signal 'romacs-mcp-protocol-error (plist-get request :error))
-          (let ((result (romacs-mcp--dispatch peer message)))
+          (let ((result (let ((romacs-mcp-serving t)) (romacs-mcp--dispatch peer message))))
             (setq deferred (eq (car-safe result) 'romacs-mcp--deferred))
             (if deferred
                 (romacs-mcp--defer-request request id (nth 1 result) (nth 3 result)
@@ -334,12 +338,19 @@ relays as run never crowd out one."
     (set-process-filter peer #'romacs-mcp--filter)
     (set-process-sentinel peer #'romacs-mcp--sentinel)))
 
-(defun romacs-mcp-write-private (file insert)
+(defun romacs-mcp-private-temporary (file)
+  "Make an empty file beside FILE for `romacs-mcp-write-private'."
+  (make-temp-file (concat file ".") nil ".tmp"))
+
+(defun romacs-mcp-write-private (file insert &optional temporary)
   "Write FILE, readable only by the user, atomically: what INSERT, called
 in an empty buffer, puts there, through a temporary file of this write's
 own beside FILE, so two processes writing FILE at once never take each
-other's.  An error leaves FILE as it was, and no temporary behind."
-  (let ((temporary (make-temp-file (concat file ".") nil ".tmp")))
+other's.  An error leaves FILE as it was, and no temporary behind.
+Making the temporary file can let another turn run, nothing after it: a
+caller that reads FILE to change it makes TEMPORARY first
+(`romacs-mcp-private-temporary')."
+  (let ((temporary (or temporary (romacs-mcp-private-temporary file))))
     (condition-case err
         (progn
           (with-temp-file temporary (funcall insert))

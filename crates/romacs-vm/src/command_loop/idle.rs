@@ -396,7 +396,7 @@ fn pointer_input<'b>(m: &mut M<'_, 'b>, mut gc: Gc<'_, 'b>, own: &RootFrame, sec
     // Under a host that parks turns, a read that waits is a fallback block:
     // a timed one is `sit-for''s (`read-event' with SECONDS).
     m.leaf(seconds, |vm, seconds| if seconds.is_none_or(|seconds| seconds > 0.0) && !input_waits(vm) && !vm.reads.peer_suffix() {
-        vm.owner_turns.count_block(vm.turn_claims.running(), if seconds.is_some() { "read-timed" } else { "read" });
+        vm.owner_turns.count_block(vm.turn_claims.running(), if seconds.is_some() { "read-timed" } else { "read" }, None);
     });
     let end = seconds.map(|seconds| crate::host::monotonic() + duration(seconds));
     loop {
@@ -461,6 +461,25 @@ fn hand_off_prompt(vm: &mut Vm) -> bool {
     true
 }
 
+/// Whether a wait reads the input there is before it runs a timer, as GNU's
+/// `kbd_buffer_get_event`: a timer run here cannot park, so its slow file
+/// call would hold the key up. Only a command's keys: the host loop gives
+/// the timer a turn after that command, and no other read ends for it. For
+/// one round, and one more after a special event: what waits may be no input.
+fn key_before_timers(vm: &mut Vm) -> bool {
+    vm.host_parks() && vm.may_park() && host_loop_reads(vm) && input_waits(vm)
+}
+
+/// Whether the keys read are those of a command the host loop runs: not in
+/// a recursive edit or a prompt, nor for a callback's own read meanwhile.
+/// A peer's prompt counts in the depth.
+fn host_loop_reads(vm: &mut Vm) -> bool {
+    use super::stream::Prompt::{Peer, Prefix};
+    vm.reads.outermost() && var(vm, Known::RomacsReadingCommandKeys) != Value::NIL
+        && var(vm, Known::RomacsCommandLoopLevel).integer_value() == Some(0)
+        && (vm.minibuffer_level() == 0 || matches!(vm.reads.prompt, Peer | Prefix))
+}
+
 /// The rounds of `host_char`, `inhibit-quit` bound to t.
 fn wait<'b>(m: &mut M<'_, 'b>, mut gc: Gc<'_, 'b>, own: &RootFrame, seconds: Option<f64>, auto_save: Option<f64>, timers: bool) -> Done<()> {
     let start = crate::host::monotonic();
@@ -468,7 +487,7 @@ fn wait<'b>(m: &mut M<'_, 'b>, mut gc: Gc<'_, 'b>, own: &RootFrame, seconds: Opt
     let mut save_at = auto_save.map(|seconds| start + duration(seconds));
     // The timers' run count when the host last redisplayed for this wait.
     let mut shown: Option<i64> = None;
-    let mut collect_ok = true;
+    let (mut collect_ok, mut fresh) = (true, true);
     loop {
         if seconds.is_none() && m.leaf((), |vm, ()| hand_off_prompt(vm)) { return Ok(()); }
         // Each round, as wait_reading_process_output's: completed background
@@ -476,7 +495,7 @@ fn wait<'b>(m: &mut M<'_, 'b>, mut gc: Gc<'_, 'b>, own: &RootFrame, seconds: Opt
         // the workers' messages, then one timer_check pass, which runs each
         // ripe timer at most once.
         let output = dispatch(m, gc.by_ref(), own, true, timers)?;
-        if timers { timers_pass(m, gc.by_ref(), own)?; }
+        if timers && !(std::mem::take(&mut fresh) && m.leaf((), |vm, ()| key_before_timers(vm))) { timers_pass(m, gc.by_ref(), own)?; }
         if let Some(at) = save_at
             && crate::host::monotonic() >= at
             && !m.leaf((), |vm, ()| input_waits(vm)) {
@@ -525,7 +544,7 @@ fn wait<'b>(m: &mut M<'_, 'b>, mut gc: Gc<'_, 'b>, own: &RootFrame, seconds: Opt
         // once and is never input; the read goes on, and redisplays first
         // what the binding changed. It quits as the read's caller does, as
         // GNU runs it outside the wait.
-        if dispatch_host_special(m, gc.by_ref(), own)? { shown = None; }
+        if dispatch_host_special(m, gc.by_ref(), own)? { (shown, fresh) = (None, true); }
         if m.leaf(own, |vm, own| vm.rooted(own, EVENT) != Value::NIL) { return Ok(()); }
     }
 }
@@ -740,6 +759,7 @@ mod tests {
         fn go(&mut self, _: u64, _: crate::BrowserGo) -> Result<(), String> { Err("none".into()) }
         fn resize(&mut self, _: u64, _: u32, _: u32, _: f32) -> Result<(), String> { Err("none".into()) }
         fn set_hidden(&mut self, _: u64, _: bool) -> Result<(), String> { Err("none".into()) }
+        fn set_watched(&mut self, _: u64, _: bool) -> Result<(), String> { Err("none".into()) }
         fn focus(&mut self, _: u64, _: bool) -> Result<(), String> { Err("none".into()) }
         fn key(&mut self, _: u64, _: &crate::BrowserKey) -> Result<(), String> { Err("none".into()) }
         fn mouse(&mut self, _: u64, _: &crate::BrowserMouse) -> Result<(), String> { Err("none".into()) }

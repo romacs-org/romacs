@@ -7,7 +7,7 @@
 //! a handler back from inside one, and the handler borrows it too.
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::sync::atomic::AtomicU64;
 
@@ -17,9 +17,16 @@ use romacs_browser::adblock::fetch::Blocker;
 use romacs_browser::control::Sender;
 use romacs_browser::frames::Frames;
 use romacs_browser::hold::{Hold, Offer};
+use romacs_browser::pace::Upkeep;
 use romacs_browser_proto::{PageEvent, PageState, Push, Request, Viewport};
 
 use crate::adblock_cef::{InternalCall, PageCosmetics};
+
+enum Target {
+    Unnamed,
+    Address(String),
+    History(String),
+}
 
 /// One page the session opened, or a page opened (`popups.rs`).
 pub struct Page {
@@ -33,8 +40,8 @@ pub struct Page {
     pub observer: Option<Registration>,
     /// The loads the session asked for whose main frame has not started
     /// yet, oldest first: each serial, and its URL when the request named
-    /// one (a move in history names none).
-    pub requested: Vec<(u32, Option<String>)>,
+    /// one or CEF identified a destination in history.
+    requested: Vec<(u32, Target)>,
     /// The serial of the session's latest request, and of the load the
     /// main frame started last: the one its end event echoes.
     pub latest: u32,
@@ -73,6 +80,11 @@ pub struct Page {
     /// The page's popup widget (an open `<select>` list), while it shows:
     /// where in the view, in device pixels.
     pub popup: Option<romacs_browser::view::DeviceRect>,
+    /// Whether a surface shows its paints (`watch.rs`), how its display
+    /// keeps up, and whether its repaint is posted (`paint.rs`).
+    pub upkeep: Upkeep,
+    /// Keep diagnostics deduplicated across changes of surface.
+    pub oversized: HashSet<(u32, u32)>,
     /// A page a page opened, from CEF's word that it will be made until
     /// it was: nothing of it is pushed before the session hears of it.
     pub opening: Option<crate::popups::Opening>,
@@ -84,12 +96,13 @@ impl Page {
     /// VIEWPORT, HIDDEN or not, whose main frame's host and blocked
     /// subresources HOST and BLOCKED count for its requests.
     pub fn new(url: &str, load: u32, viewport: Viewport, hidden: bool, host: Arc<ArcSwap<String>>, blocked_count: Arc<AtomicU64>) -> Self {
+        let target = if url.is_empty() { Target::Unnamed } else { Target::Address(url.to_owned()) };
         Page {
             browser: None, viewport, state: PageState { url: url.to_owned(), loading: true, ..PageState::default() }, dirty: true, observer: None,
-            requested: vec![(load, (!url.is_empty()).then(|| url.to_owned()))], latest: load, started: 0, error_end: None,
+            requested: vec![(load, target)], latest: load, started: 0, error_end: None,
             started_url: None, failed: None, hold: Hold::new(hidden), buttons: 0, host, blocked_count,
             cosmetics: PageCosmetics::default(), bootstrap_blank: false, bootstrap_url: None, bootstrap_pending: 0,
-            closing: false, prompts: Vec::new(), popup: None, opening: None,
+            closing: false, prompts: Vec::new(), popup: None, upkeep: Upkeep::default(), oversized: HashSet::new(), opening: None,
         }
     }
 
@@ -161,7 +174,7 @@ pub fn with<R>(f: impl FnOnce(&mut Helper) -> R) -> Option<R> {
 }
 
 /// Only the accelerated sink accepts a borrowed GPU texture. Both
-/// visible modes request the display frame rate from CEF.
+/// visible modes ask CEF for a frame rate (`watch.rs`).
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Painting {
     Headless,
@@ -191,6 +204,11 @@ impl Helper {
         }
         self.control.send(push)
     }
+
+    /// Tell the session this helper is of no more use: it reads the end
+    /// of the control socket, marks every page dead, so each can be loaded
+    /// again in a new helper, and asks this one to end.
+    pub fn hang_up(&self) { self.control.hang_up(); }
 
     /// A fresh CDP message id.
     pub fn call_id(&mut self) -> i32 {
@@ -258,7 +276,7 @@ impl Helper {
         let Some(entry) = self.pages.get_mut(&page) else { return };
         if entry.is_bootstrap_blank(url) || url.starts_with("chrome-error:") { return }
         entry.bootstrap_blank = false;
-        let by_url = entry.requested.iter().position(|(_, asked)| asked.as_deref() == Some(url));
+        let by_url = entry.requested.iter().position(|(_, asked)| matches!(asked, Target::Address(address) if address == url));
         let replaced = entry.requested.len() > 1;
         let Some(at) = by_url.or_else(|| (!entry.requested.is_empty() && (!aborted || replaced)).then_some(0)) else { return };
         let (load, _) = entry.requested.remove(at);
@@ -301,21 +319,40 @@ impl Helper {
         self.event(page, PageEvent::LoadFinished, status);
     }
 
-    /// PAGE's main frame moved to URL, which its state now says (the
-    /// caller posts the flush). A move within the document (URL is
-    /// the page's own but for its fragment) loads nothing and CEF reports
-    /// no start for it: when it is the oldest waiting request's, that
-    /// request ends here.
+    /// Remember CEF's destination only while LOAD is still waiting for a start.
+    pub fn history_destination(&mut self, page: u64, load: u32, url: String) {
+        let Some(entry) = self.pages.get_mut(&page) else { return };
+        if let Some((_, target @ Target::Unnamed)) = entry.requested.iter_mut().find(|(serial, _)| *serial == load) {
+            *target = Target::History(url);
+        }
+    }
+
+    /// The departing document can change its own address to the exact
+    /// history target during beforeunload. Wait until CEF stops loading.
+    /// A document start or failure would already have taken the request.
+    pub fn loading_stopped(&mut self, page: u64) {
+        let Some(entry) = self.pages.get(&page) else { return };
+        if !entry.bootstrap_blank && matches!(entry.requested.first(), Some((_, Target::History(url))) if *url == entry.state.url) {
+            self.finish_move(page);
+        }
+    }
+
+    /// A session navigation directly to a fragment has no document start.
     pub fn address_changed(&mut self, page: u64, url: &str) {
         let Some(entry) = self.pages.get_mut(&page) else { return };
         if entry.is_bootstrap_blank(url) { return }
-        let document = |url: &str| url.split_once('#').map_or(url, |(document, _)| document).to_owned();
-        let within = url.contains('#') && document(url) == document(&entry.state.url);
+        let within = url.contains('#') && url.split('#').next() == entry.state.url.split('#').next();
         entry.dirty |= entry.state.url != url;
         url.clone_into(&mut entry.state.url);
-        if !within || entry.requested.first().is_none_or(|(_, asked)| asked.as_deref() != Some(url)) { return }
+        if within && matches!(entry.requested.first(), Some((_, Target::Address(asked))) if asked == url) {
+            self.finish_move(page);
+        }
+    }
+
+    fn finish_move(&mut self, page: u64) {
+        let Some(entry) = self.pages.get_mut(&page) else { return };
         entry.started = entry.requested.remove(0).0;
-        entry.started_url = Some(url.to_owned());
+        entry.started_url = Some(entry.state.url.clone());
         if entry.requested.is_empty() {
             let before = entry.state.clone();
             (entry.state.loading, entry.state.progress) = (false, 1.0);
@@ -344,7 +381,7 @@ impl Helper {
                 entry.requested.clear();
                 entry.latest = load;
                 entry.failed = None;
-                entry.requested.push((load, Some(url.to_owned())));
+                entry.requested.push((load, Target::Address(url.to_owned())));
             }
             entry.bootstrap_url = Some(url.to_owned());
             entry.dirty |= entry.state.url != url;
@@ -369,7 +406,7 @@ impl Helper {
                     entry.requested.clear();
                     entry.latest = load;
                     entry.failed = None;
-                    entry.requested.push((load, entry.bootstrap_url.clone()));
+                    entry.requested.push((load, entry.bootstrap_url.clone().map_or(Target::Unnamed, Target::Address)));
                 }
                 true
             }
@@ -397,14 +434,14 @@ impl Helper {
     /// The session asked PAGE for a load with serial LOAD, of URL when it
     /// named one; the last failure is behind it. A request that keeps the
     /// serial (a stop) starts none.
-    pub fn load_requested(&mut self, page: u64, load: u32, url: Option<&str>) {
+    fn load_requested(&mut self, page: u64, load: u32, url: Option<&str>) {
         let Some(entry) = self.pages.get_mut(&page).filter(|entry| entry.latest != load) else { return };
         if url == Some("about:blank") {
             entry.bootstrap_blank = false;
         }
         entry.latest = load;
         entry.failed = None;
-        entry.requested.push((load, url.map(str::to_owned)));
+        entry.requested.push((load, url.map_or(Target::Unnamed, |url| Target::Address(url.to_owned()))));
     }
 
     /// PAGE stays where it is: its leave-page question was refused, so

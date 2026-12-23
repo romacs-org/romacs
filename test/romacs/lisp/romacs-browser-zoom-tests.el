@@ -11,16 +11,9 @@
 ;;; Code:
 
 (require 'ert)
+(require 'romacs-test-cef)
 (require 'cl-lib)
 (require 'romacs-browser-mode)
-
-(defun romacs-browser-zoom-tests--cef-helper ()
-  "Return the real `romacs-browser' helper path if present, else nil."
-  (let* ((named (getenv "ROMACS_BROWSER_TEST_HELPER"))
-         (helper (if (member named '(nil ""))
-                     (expand-file-name "romacs-browser" invocation-directory)
-                   named)))
-    (and (file-regular-p helper) (file-executable-p helper) helper)))
 
 (defun romacs-browser-zoom-tests--eval (page expr)
   "Evaluate JavaScript EXPR in PAGE and return its value."
@@ -79,14 +72,12 @@
 
 (ert-deftest romacs-browser-zoom-in-out-reset-cef ()
   "Zoom commands update CEF's native zoom level, follow external level changes, and update badge."
-  (let ((helper (romacs-browser-zoom-tests--cef-helper)))
-    (unless (file-exists-p "/usr/lib/cef/libcef.so") (ert-skip "no CEF at /usr/lib/cef"))
-    (unless helper (ert-skip "no browser helper (ROMACS_BROWSER_TEST_HELPER)"))
+  (let ((helper (romacs-test-cef-required)))
     (let* ((dir (make-temp-file "romacs-zoom-test" t))
            (file (expand-file-name "zoom.html" dir))
            (url (concat "file://" file))
            (romacs-browser-helper-program helper)
-           (romacs-browser-cef-path '("/usr/lib/cef"))
+           (romacs-browser-cef-path (list (romacs-test-cef-directory)))
            (romacs-browser-adblock-lists nil)
            (romacs-browser-adblock--synced t))
       (write-region "<!doctype html><title>Zoom</title><body><p>Hello zoom</p></body>"

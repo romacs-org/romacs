@@ -398,23 +398,59 @@ prompt a cold summary may not hold."
       (when (stringp failed) (setf (romacs-agent-failed session) failed))
       state)))
 
-(defun romacs-agent--parse-ring-snapshot (text)
-  "Parse a host's ring reply TEXT into `(:meta HASH :records LIST)', or nil."
-  (let ((parsed nil))
-    (dolist (line (split-string text "\n" t))
-      (when-let* ((obj (ignore-errors
-                         (json-parse-string line :object-type 'hash-table
-                                            :null-object :null :false-object :false)))
-                  ((hash-table-p obj)))
-        (push obj parsed)))
-    (let ((meta (car parsed)))
-      (when (and (hash-table-p meta) (eq (gethash "ring" meta) t))
-        (list :meta meta :records (nreverse (cdr parsed)))))))
+(defun romacs-agent--parse-ring-line (line)
+  "The record LINE, a line of a host's ring reply as bytes, holds, or nil."
+  (let ((record (ignore-errors
+                  (json-parse-string (decode-coding-string line 'utf-8 t) :object-type 'hash-table
+                                     :null-object :null :false-object :false))))
+    (and (hash-table-p record) record)))
+
+(defun romacs-agent--ring-reader (bytes)
+  "A function giving the next record of BYTES, lines of JSON, each parsed as
+it is asked for, and nil after the last."
+  (let ((at 0))
+    (lambda ()
+      (let ((record nil))
+        (while (and (null record) (< at (length bytes)))
+          (let ((end (or (string-search "\n" bytes at) (length bytes))))
+            (setq record (romacs-agent--parse-ring-line (substring bytes at end))
+                  at (1+ end))))
+        record))))
+
+(defun romacs-agent--ring-last-line (bytes)
+  "Where the last line of BYTES starts, looked for from its end."
+  (let ((end (length bytes)) (span 1024) (start nil))
+    (while (and (> end 0) (eq (aref bytes (1- end)) ?\n)) (setq end (1- end)))
+    (while (null start)
+      (let* ((from (max 0 (- end span)))
+             (last (car (last (split-string (substring bytes from end) "\n")))))
+        (setq span (* 8 span))
+        (when (or (zerop from) (< (length last) (- end from)))
+          (setq start (- end (length last))))))
+    start))
+
+(defun romacs-agent--ring-reply (bytes)
+  "A host's ring reply BYTES as `(:meta HASH :next FUNCTION)', or nil: the
+meta is its last line, FUNCTION gives its records
+\(`romacs-agent--ring-reader')."
+  (let* ((at (romacs-agent--ring-last-line bytes))
+         (meta (romacs-agent--parse-ring-line (substring bytes at))))
+    (when (and meta (eq (gethash "ring" meta) t))
+      (list :meta meta :next (romacs-agent--ring-reader (substring bytes 0 at))))))
+
+(defun romacs-agent--ring-snapshot (reply)
+  "Read all of a host's ring REPLY (`romacs-agent--ring-reply'), nil for
+none, into `(:meta HASH :records LIST)'."
+  (when reply
+    (list :meta (plist-get reply :meta)
+          :records (cl-loop for record = (funcall (plist-get reply :next))
+                            while record collect record))))
 
 (defun romacs-agent--ring-request (query)
   "Encode ring snapshot QUERY plist as a newline-terminated JSON line.
 QUERY is nil (full snapshot), `(:meta-only t)', `(:upto U)', or
-`(:after A :upto U)'."
+`(:after A :upto U)', with :page t for one that begins with an entry, its
+metadata's `after' saying where, and has a message's deltas joined."
   (let ((req (romacs-mcp--object "ring" t))
         (after (plist-get query :after))
         (upto (plist-get query :upto)))
@@ -423,35 +459,75 @@ QUERY is nil (full snapshot), `(:meta-only t)', `(:upto U)', or
       (puthash "metaOnly" t req))
      ((and (integerp after) (>= after 0) (integerp upto) (>= upto 0))
       (puthash "after" after req)
-      (puthash "upto" upto req))
+      (puthash "upto" upto req)
+      (when (plist-get query :page) (puthash "page" t req)))
      ((and (integerp upto) (>= upto 0))
       (puthash "upto" upto req)))
     (concat (json-serialize req) "\n")))
 
-(defun romacs-agent--fetch-ring (session &optional query)
-  "Request a read-only ring snapshot from SESSION's live ring host socket.
+(defconst romacs-agent--ring-silence 5.0
+  "How long, in seconds, a host may send nothing, of a ring reply or of its
+session's records, before `romacs-agent--request-ring' takes it for one
+that sends none: replaying records to an attachment, it answers after.")
+
+(defun romacs-agent--ask-ring (session query filter sentinel)
+  "Ask SESSION's live ring host for the snapshot QUERY bounds
+\(`romacs-agent--ring-request').  Return the process reading it, with
+FILTER and SENTINEL, which ends once the host has sent it all; or nil,
+neither called, unless SESSION's `host.json' declares `\"ring\": true'."
+  (let ((socket (romacs-agent-host-socket session)) (process nil))
+    (when (and (romacs-agent--ring-host-p session) socket (file-exists-p socket))
+      (condition-case nil
+          (progn
+            (setq process (make-network-process
+                           :name "romacs-agent-ring" :family 'local :service socket
+                           :coding 'no-conversion :noquery t :filter filter :sentinel #'ignore))
+            (process-send-string process (romacs-agent--ring-request query))
+            (set-process-sentinel process sentinel)
+            process)
+        (error (when process (delete-process process))
+               nil)))))
+
+(defun romacs-agent--request-ring (session query then)
+  "Read the ring snapshot QUERY bounds from SESSION's host, not waiting for
+it: THEN is called once, with it, `(:meta HASH :next FUNCTION)'
+\(`romacs-agent--ring-reply'), or with nil when the host gave none, or
+nothing for `romacs-agent--ring-silence'.  Return the process reading
+it, or nil when there is no such host, THEN then never called; deleting
+the process calls THEN with nil."
+  (let* ((chunks nil) (heard nil) (watch nil) (seq (romacs-agent-seq session))
+         (process (romacs-agent--ask-ring
+                   session query
+                   (lambda (_process chunk) (setq heard t) (push chunk chunks))
+                   (lambda (process _event)
+                     (unless (or (process-live-p process) (eq watch 'over))
+                       (when watch (cancel-timer watch))
+                       (setq watch 'over)
+                       (funcall then (romacs-agent--ring-reply (apply #'concat (nreverse chunks)))))))))
+    (when process
+      (unless watch
+        (setq watch (run-at-time romacs-agent--ring-silence romacs-agent--ring-silence
+                                 (lambda ()
+                                   (if (or heard (not (eql seq (romacs-agent-seq session))))
+                                       (setq heard nil seq (romacs-agent-seq session))
+                                     (delete-process process))))))
+      process)))
+
+(defun romacs-agent--fetch-ring (session &optional query wait)
+  "Request a read-only ring snapshot from SESSION's live ring host socket,
+waiting for it, WAIT seconds at most, 2 by default: only for a QUERY
+whose reply is small, or a ring known to be (`romacs-agent--request-ring'
+reads one of any size).
 Optional QUERY bounds the snapshot (`romacs-agent--ring-request').
 Sends nothing unless SESSION's `host.json' declares `\"ring\": true'.
 Return `(:meta HASH :records LIST)' for a ring host, or nil otherwise."
-  (let ((socket (romacs-agent-host-socket session)))
-    (when (and (romacs-agent--ring-host-p session) socket (file-exists-p socket))
-      (condition-case nil
-          (let* ((chunks nil) (done nil)
-                 (proc (make-network-process
-                        :name "romacs-agent-ring" :family 'local :service socket
-                        :coding 'no-conversion :noquery t
-                        :filter (lambda (_p chunk) (push chunk chunks))
-                        :sentinel (lambda (_p _ev) (setq done t)))))
-            (unwind-protect
-                (progn
-                  (process-send-string proc (romacs-agent--ring-request query))
-                  (let ((deadline (+ (float-time) 2.0)))
-                    (while (and (not done) (process-live-p proc) (< (float-time) deadline))
-                      (accept-process-output proc 0.05 nil 1)))
-                  (romacs-agent--parse-ring-snapshot
-                   (decode-coding-string (apply #'concat (nreverse chunks)) 'utf-8)))
-              (when (process-live-p proc) (delete-process proc))))
-        (error nil)))))
+  (let ((chunks nil) (deadline (+ (float-time) (or wait 2.0))))
+    (when-let* ((process (romacs-agent--ask-ring session query (lambda (_process chunk) (push chunk chunks)) #'ignore)))
+      (unwind-protect
+          (while (and (process-live-p process) (< (float-time) deadline))
+            (accept-process-output process 0.05 nil 1))
+        (when (process-live-p process) (delete-process process)))
+      (romacs-agent--ring-snapshot (romacs-agent--ring-reply (apply #'concat (nreverse chunks)))))))
 
 (defun romacs-agent--attachment-record-kind (record notes-only)
   "Classify RECORD received by an attachment.
@@ -619,12 +695,6 @@ when clientRequestId is absent."
   (let ((host (romacs-agent--read-json (expand-file-name "host.json" (romacs-agent-dir session)))))
     (and host (gethash "pid" host))))
 
-(defun romacs-agent--host-pid-gone-p (session)
-  "Whether SESSION's `host.json' names a supervisor pid that is no longer alive."
-  (when-let* ((pid (romacs-agent--host-pid session))
-              ((integerp pid)))
-    (not (eql (signal-process pid 0) 0))))
-
 (defun romacs-agent-harness-pid (session)
   "The pid of SESSION's harness, from its supervisor's record."
   (let ((host (romacs-agent--read-json (expand-file-name "host.json" (romacs-agent-dir session)))))
@@ -649,7 +719,8 @@ Return non-nil when an existing stop marker was removed."
   (when-let* ((dir (romacs-agent-dir session)))
     (let ((file (expand-file-name "stopped" dir)))
       (if stopped
-          (with-temp-file file (when (eq stopped 'reaped) (insert "reaped")))
+          ;; Replaced whole, as every file of a session is: none reads half of it.
+          (romacs-mcp-write-private file (lambda () (when (eq stopped 'reaped) (insert "reaped"))))
         (when (file-exists-p file)
           (delete-file file)
           t)))))

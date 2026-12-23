@@ -239,6 +239,36 @@ Returns (OK . PARSED-OR-ERROR-STRING)."
 
 ;;; Real-daemon end-to-end tests
 
+;; A tag change needs a filter that names some mail: an agent never means all.
+(ert-deftest romacs-agent-mail-a-tag-change-names-its-mail ()
+  (let ((mail-root (make-temp-file "rmail-agent-root-" t)))
+    (unwind-protect
+        (cl-flet ((files () (sort (mapcar #'file-name-nondirectory (directory-files-recursively mail-root "")) #'string<)))
+          (romacs-agent-mail-tests--seed-maildir mail-root)
+          (let ((before (files)))
+            (romacs-agent-mail-tests--with-daemon mail-root "allowed@example.org"
+              (dolist (args '(("query" "*") ("query" " (*) ") ("query" "not not *") ("query" "tag:x or *")
+                              ("query" "tag:x or\n*") ("query" "tag:x or\r*") ("query" "tag:x or\t*\n") ("text" "x or\n*")
+                              ("query" "not date:2026-12-03..2026-11-30") ("query" "not thread:0")
+                              ("query" "*\"x\"") ("query" "") ("query" "  ") ("text" "*") ("from" " ") ("tags" [])
+                              ("tags" [""]) ("query" "" "include_excluded" t) ("from" " " "include_excluded" t)
+                              ("query" "not id:\"<>\"") ("query" "not folder:") ("message_id" "<>") ("threads" [])
+                              ("query" "\"\"")))
+                (dolist (dry '(nil t))
+                  (ert-info ((format "%S" args))
+                    ;; What is blank is not the current buffer's to say.
+                    (should-not (car (with-syntax-table emacs-lisp-mode-syntax-table
+                                       (romacs-agent-mail-tests--call
+                                        "mail_tag" (apply #'romacs-mcp--object "action" "delete"
+                                                          (append args (and dry '("dry_run" t)))))))))))
+              (should (equal before (files)))
+              ;; Mail that is named, also by what it is not, and a `*' in quotes.
+              (dolist (args '(("query" "not tag:x and subject:invoice*") ("query" "\"a * b\"") ("unread" :false)))
+                (ert-info ((format "%S" args))
+                  (should (car (romacs-agent-mail-tests--call
+                                "mail_tag" (apply #'romacs-mcp--object "add" "kept" args)))))))))
+      (delete-directory mail-root t))))
+
 (ert-deftest romacs-agent-mail-e2e-status-search-read-attachment-contacts-tag ()
   (let ((mail-root (make-temp-file "rmail-agent-root-" t)))
     (unwind-protect

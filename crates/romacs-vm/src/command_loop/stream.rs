@@ -299,8 +299,10 @@ impl Reads {
     pub(crate) fn exchange_prefix(&mut self, input: &mut CommandKeys) {
         std::mem::swap(&mut self.prefix, &mut input.prefix);
     }
+    /// Whether one read is in progress, none nested in it.
+    pub(super) fn outermost(&self) -> bool { self.acts.len() == 1 }
     pub(super) fn peer_suffix(&self) -> bool {
-        self.prompt == Prompt::Prefix && self.acts.len() == 1
+        self.prompt == Prompt::Prefix && self.outermost()
     }
     pub(crate) fn first_prompt_key(&self) -> bool {
         self.prompt == Prompt::First && matches!(self.acts.as_slice(), [act] if act.keyseq.as_ref().is_some_and(KeyseqFrame::untouched))

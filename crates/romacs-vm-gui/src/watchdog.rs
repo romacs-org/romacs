@@ -59,7 +59,7 @@
 //! not count.
 //! `span` is the input epoch tick in ns, shared by ongoing and final
 //! records. `sample_requests` and `sample_answers` count cooperative
-//! requests and accepted replies. Direct observations need neither.
+//! requests and accepted replies. A `native` observation needs neither.
 //! `sample_missing` describes why a record has no observations.
 //!
 //! Each sample is the stack's functions, innermost first, a quarter second
@@ -69,7 +69,14 @@
 //! `ACTIVE_NATIVE`), `lisp` (cooperative inspection answered while running
 //! Lisp), `waiting` (blocked in a call, with S its scheduler state and W its
 //! kernel `wchan`), or `polled` (cooperative inspection fallback); C the
-//! evaluator's CPU ms since the sample before.
+//! evaluator's CPU ms since the sample before.  A `waiting` sample asks for
+//! the stack too, which the evaluator gives at its next poll.  A turn's
+//! wait that looks for a quit (`Vm::block`) answers from inside, and the
+//! sample is that stack if that wait had begun when the sample was taken.
+//! Any other wait (a slow file call, a page read from the disk, a wait no
+//! quit ends) names at most the primitive that
+//! waits; the stack that came later is the sample's `next`, `next_ms` into
+//! the span, which need not be what waited.
 //! BN and BMS are the blocking host calls the evaluator made in the span
 //! and the milliseconds they took (`romacs_vm::host::blocking`: the
 //! process waits, file reads and name lookups host.rs names `block`); F
@@ -442,15 +449,13 @@ struct Stall {
     /// Per sample, parallel to `samples`: offset in span, where the evaluator
     /// was (`lisp`, `native`, `waiting`, `polled`), and CPU ms since previous.
     sample_info: Vec<serde_json::Value>,
-    /// `"in"` label for an in-flight cooperative inspection (`"lisp"` or `"polled"`).
-    asked_in: Option<&'static str>,
     /// Evaluator CPU time at the last committed sample.
     cpu_last: Option<Duration>,
     buffer: Option<String>,
     requests: u64,
     answers: u64,
     rejected: Option<&'static str>,
-    asked: Option<u64>,
+    asked: Option<(u64, Want)>,
     last: Option<Instant>,
     /// How many times it was said while it went on ([`said_due`]).
     said: u32,
@@ -459,6 +464,15 @@ struct Stall {
     /// Each second, the blocking host call in progress: its API, its
     /// class and the milliseconds it had run.
     calls: Vec<Option<(&'static str, &'static str, u128)>>,
+}
+
+/// What an inspection was asked for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Want {
+    /// A sample of its own, with this `"in"` label (`"lisp"` or `"polled"`).
+    Sample(&'static str),
+    /// The stack of the `waiting` sample at this index, seen then.
+    Stack(usize, Instant),
 }
 
 impl Stall {
@@ -486,10 +500,9 @@ impl Stall {
     /// Take the answer to the inspection asked, if it came and was captured
     /// inside this stall's own span.
     fn collect(&mut self) {
-        let Some(generation) = self.asked else { return; };
+        let Some((generation, want)) = self.asked else { return; };
         let Some(answer) = romacs_vm::host::inspect_answer_since(generation) else { return; };
         self.asked = None;
-        let label = self.asked_in.take().unwrap_or("polled");
         if answer.span != self.since {
             self.rejected = Some("other-span");
             return;
@@ -501,8 +514,33 @@ impl Stall {
         self.answers += 1;
         let (frames, buffer) = stack(&parsed);
         let at_ms = EPOCH.get().map_or(0, |epoch| tick(answer.at, *epoch).saturating_sub(self.since) / 1_000_000);
-        self.commit(frames, serde_json::json!({"at_ms": at_ms, "in": label}), answer.cpu);
+        match want {
+            Want::Sample(label) => {
+                let place = if answer.waiting.is_some() { "waiting" } else { label };
+                self.commit(frames, serde_json::json!({"at_ms": at_ms, "in": place}), answer.cpu);
+            }
+            // One wait held the evaluator from before the sample until now.
+            Want::Stack(sample, seen) if answer.waiting.is_some_and(|began| began <= seen) => self.name_wait(sample, frames),
+            Want::Stack(sample, _) => {
+                self.sample_info[sample]["next"] = frames.into();
+                self.sample_info[sample]["next_ms"] = at_ms.into();
+            }
+        }
         self.buffer = self.buffer.take().or(buffer);
+    }
+
+    /// Give the `waiting` sample at index SAMPLE its stack FRAMES, below the
+    /// primitive it was seen in.
+    fn name_wait(&mut self, sample: usize, mut frames: Vec<String>) {
+        let seen = std::mem::take(&mut self.samples[sample]);
+        if frames.first() != seen.first() { frames.splice(..0, seen); }
+        self.samples[sample] = frames;
+    }
+
+    /// Ask the evaluator for its stack, for WANT.
+    fn ask(&mut self, want: Want) {
+        self.requests += 1;
+        self.asked = Some((romacs_vm::host::inspect_raise(), want));
     }
 
     /// Take a sample RAN ns into the span using `/proc` state, the static
@@ -519,20 +557,22 @@ impl Stall {
     }
 
     /// Keep GLANCE, taken when the evaluator's CPU time was CPU: a sample
-    /// at once, else an inspection asked for its Lisp stack, unless one is
-    /// asked already.
+    /// at once, and where it waits or runs Lisp an inspection asked for its
+    /// stack, unless one is asked already.
     fn take(&mut self, glance: busy::Glance, cpu: Option<Duration>) {
         match glance {
             busy::Glance::Now(frames, info) => {
                 self.commit(frames, info, cpu);
                 self.asked = None;
-                self.asked_in = None;
             }
-            busy::Glance::Ask(label) => if self.asked.is_none() {
-                self.requests += 1;
-                self.asked = Some(romacs_vm::host::inspect_raise());
-                self.asked_in = Some(label);
-            },
+            busy::Glance::Waiting(frames, info, seen) => {
+                self.commit(frames, info, cpu);
+                // An earlier sample still kept has asked, and is answered
+                // first; past [`SAMPLES`], this may have taken its place.
+                let last = self.samples.len() - 1;
+                if !matches!(self.asked, Some((_, Want::Stack(sample, _))) if sample != last) { self.ask(Want::Stack(last, seen)); }
+            }
+            busy::Glance::Ask(label) => if self.asked.is_none() { self.ask(Want::Sample(label)); },
         }
     }
 }

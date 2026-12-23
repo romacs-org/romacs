@@ -3,7 +3,7 @@
 //!
 //! What needs a real CEF runs on the runtime `support/runtime.rs` chooses:
 //! `ROMACS_TEST_CEF` names, and so requires, one; unset, Linux's
-//! `/usr/lib/cef` or `skipped:`. The framed journeys are Linux's
+//! `/usr/lib/cef` or `skipped:`. Only the DMA-BUF journeys need Linux
 //! (`support/framed.rs`). The ABI and loader refusals run on Linux: their
 //! libcef is the build's ELF stub, or none.
 
@@ -15,12 +15,18 @@ mod formats;
 mod framed;
 #[path = "support/http.rs"]
 mod http;
+#[path = "support/mailto.rs"]
+mod mailto;
+#[path = "support/paint.rs"]
+mod paint;
 #[path = "support/processes.rs"]
 mod processes;
 #[path = "support/runtime.rs"]
 mod runtime;
 #[path = "support/session.rs"]
 mod session;
+#[path = "support/software.rs"]
+mod software;
 
 use std::io::Write;
 use std::sync::atomic::Ordering;
@@ -263,6 +269,78 @@ fn close_during_bootstrap_keeps_helper_alive() {
     let (code, stderr) = wait(&mut child);
     stop.store(true, Ordering::Release);
     assert_eq!(code, Some(0), "{stderr}");
+}
+
+#[test]
+fn cross_document_history_waits_for_the_document() {
+    let Some(runtime) = cef() else { return };
+    let dir = scratch("history-document");
+    let (child, mut session) = page_with(&dir, &runtime, "<p>First</p>");
+    let other = fixture(&dir, "other.html", "Other");
+    session.send(&Request::Navigate { page: 1, url: other, load: 2 });
+    session.wait_for_load(1, 2);
+    for (load, go) in [(3, Go::Back), (4, Go::Forward)] {
+        let script = "onbeforeunload = () => {
+            history.replaceState(null, '', '#replace');
+            history.pushState(null, '', '#push');
+            location.hash = 'click';
+        }; true";
+        assert_eq!(session.evaluate(1, script), Some(true.into()));
+        session.send(&Request::Go { page: 1, go, load });
+        let end = session.until("history load", |push| matches!(push, Push::Event { load: serial, .. } if *serial == load));
+        assert!(matches!(end, Push::Event { event: PageEvent::LoadFinished, status: 200, .. }), "{end:?}");
+    }
+    shut(child, session);
+}
+
+/// The outgoing document can even claim the target's exact URL.
+#[test]
+fn history_waits_through_a_matching_replace_state() {
+    let Some(runtime) = cef() else { return };
+    let dir = scratch("history-replace");
+    let staged = staged(&runtime, &dir.join("staged"));
+    let (url, _, stop) = http_server("<!doctype html><title>History</title>");
+    let (child, mut session) = spawn(&staged, &dir.join("profile"));
+    session.until("Ready", |push| matches!(push, Push::Ready { .. }));
+    session.send(&Request::Open { page: 1, url: url.clone(), viewport: viewport(), hidden: false, load: 1 });
+    session.wait_for_load(1, 1);
+    session.send(&Request::Navigate { page: 1, url: format!("{url}other"), load: 2 });
+    session.wait_for_load(1, 2);
+    let script = "history.replaceState(null, '', '/#here');
+                  onbeforeunload = () => { history.replaceState(null, '', '/') }; true";
+    assert_eq!(session.evaluate(11, script), Some(true.into()));
+    session.send(&Request::Go { page: 1, go: Go::Back, load: 3 });
+    // Restoring a cached document can also have status zero. Count
+    // through CEF's final loading-state update, after the document end.
+    let mut ends = Vec::new();
+    session.until("Back finished", |push| {
+        if let Push::Event { event: PageEvent::LoadFinished, load, .. } = push {
+            ends.push(*load);
+        }
+        matches!(push, Push::State { state, .. } if !state.loading && state.can_go_forward)
+    });
+    shut(child, session);
+    stop.store(true, Ordering::Release);
+    assert_eq!(ends, [3]);
+}
+
+#[test]
+fn fragment_history_finishes_each_requested_load() {
+    let Some(runtime) = cef() else { return };
+    let dir = scratch("fragment-history");
+    let (child, mut session) = page_with(&dir, &runtime, "<p id=there>There</p>");
+    let url = format!("file://{}", dir.join("page.html").display());
+    for (load, fragment) in [(2, "#there"), (3, "#here")] {
+        session.send(&Request::Navigate { page: 1, url: format!("{url}{fragment}"), load });
+        session.wait_for_load(1, load);
+    }
+    for (load, go, fragment) in [(4, Go::Back, "#there"), (5, Go::Back, ""), (6, Go::Forward, "#there")] {
+        session.send(&Request::Go { page: 1, go, load });
+        let expected = format!("{url}{fragment}");
+        session.until("the destination", |push| matches!(push, Push::State { state, .. } if state.url == expected));
+        session.wait_for_load(1, load);
+    }
+    shut(child, session);
 }
 
 #[test]

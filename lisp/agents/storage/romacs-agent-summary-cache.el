@@ -54,10 +54,18 @@
   plan-offer-waits turns reply cancelled role worktree branch conversation
   requested-model wake-rule limited undelivered messages watches queued)
 
+;; Expanded where it is called, as `romacs-agent-summary--make' would look
+;; for each of its keywords at every call.
+(defmacro romacs-agent-summary--new (&rest slots)
+  "A `romacs-agent-summary' of SLOTS, a plist of its slots' keywords and values."
+  (let ((names (mapcar (lambda (slot) (intern (format ":%s" (car slot)))) (cdr (cl-struct-slot-info 'romacs-agent-summary)))))
+    (cl-loop for (key) on slots by #'cddr unless (memq key names) do (error "No slot %s of a summary" key))
+    `(list 'romacs-agent-summary ,@(mapcar (lambda (name) (plist-get slots name)) names))))
+
 (defvar romacs-agent--summaries (make-hash-table :test #'equal)
   "Each session's summary as last made (`romacs-agent-summary'), by id:
-\(STAMP KNOWN . SUMMARY), STAMP what it was made from, KNOWN whether its
-parent was known.  Dropped when a fact of
+\(STAMP KNOWN . SUMMARY), STAMP what it was made from, KNOWN what was
+known of its parent.  Dropped when a fact of
 the session changes (`romacs-agent--summary-stale'), and made again when
 next read.")
 

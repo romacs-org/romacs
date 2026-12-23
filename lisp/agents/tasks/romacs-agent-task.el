@@ -67,11 +67,13 @@ do next, and one whose plan offer waits on its user says so (planOffered)."
 taskId (`romacs-agent-tools--task'), with sentMessages, what became of
 the caller's messages to it (`romacs-agent-sent-messages')."
   (romacs-mcp-check-instance arguments)
-  (let* ((caller (romacs-agent-tools--caller))
-         (mine (and-let* ((caller) (own (romacs-agent-summary caller))) (romacs-agent-summary-messages own))))
+  (let ((caller (romacs-agent-tools--caller)))
     (romacs-agent-tools--told (romacs-agent-tools--resolve (gethash "taskId" arguments))
                               (lambda (id)
-                                (let* ((summary (romacs-agent-summary id)) (task (romacs-agent-tools--task summary)))
+                                ;; Both read after the lookup, which may wait.
+                                (let* ((mine (and-let* ((caller) (own (romacs-agent-summary caller)))
+                                               (romacs-agent-summary-messages own)))
+                                       (summary (romacs-agent-summary id)) (task (romacs-agent-tools--task summary)))
                                   (puthash "sentMessages"
                                            (romacs-agent-sent-messages id (romacs-agent-summary-messages summary) caller mine)
                                            task)
@@ -245,7 +247,7 @@ dispatch.  DELIVERY is the expected route, VALID and MESSAGES as in
   (let (item)
     (let ((romacs-agent-tools--replacing (if replaced child romacs-agent-tools--replacing)))
       ;; Attaching a starting child again would take its supervisor.
-      (unless (eq (romacs-agent-state child) 'starting) (romacs-agent--continue child))
+      (unless (eq (romacs-agent-state child) 'starting) (romacs-agent--continue child t))
       (when (eq delivery 'queued) (romacs-agent-issues-told child))
       (setq item (romacs-agent-send-later child text nil nil valid messages))
       (dolist (old replaced)

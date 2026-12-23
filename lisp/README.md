@@ -22,7 +22,7 @@ do that job, wherever the code first came from.
 | Start, configure or restore the editor | [session](session/) and [config](config/) |
 | Use the OS, external services or the network | [system](system/), [services](services/) and [network](network/) |
 
-For example, [dired.el](files/dired.el) and [romacs-dired.el](files/romacs-dired.el)
+For example, [dired.el](files/dired.el) and [romacs-dired-media.el](files/romacs-dired-media.el)
 both live in [files](files/). Use `M-x find-library` to open a library by name.
 
 Two directories have special loading rules. [packages](packages/) holds
@@ -44,8 +44,8 @@ The command reads local UTF-8 files as data. It never visits the files,
 loads the package or expands its macros. It uses `romacs-lint-sources`,
 including the direct dependency lookup described below.
 
-Each diagnostic gives the path and starting line of the enclosing
-top-level form. Repeated advice lists additional lines. Unknown calls
+Each diagnostic gives the path and the line of the call it is about, or
+the starting line of the enclosing top-level form. Repeated advice lists additional lines. Unknown calls
 with specific guidance, such as `make-thread`, get that guidance in full.
 The summary counts other undefined references and unexpanded macro uses
 separately. Either can leave code unchecked.
@@ -93,11 +93,15 @@ defaults, specializers and arbitrary macro bodies can escape inspection.
 Generic methods can accept different arguments, so a generic declaration
 alone imposes no arity. A bound variable can also have a function in a
 separate library. File reviews flag this ambiguity as a warning.
+A finding about a call gives the line of that call, any other the line of
+its top-level form. From Lisp, `(romacs-lint-places PATH TEXT)` also gives
+the positions of the function's name.
 An undefined warning means the inputs and worker lack a known definition.
 It never loads the targets or expands their macros. For definitions changed
 since the worker image, run the Lisp check above in the defining VM.
-Reader labels and named character escapes are unsupported. A file read
-finding marks where analysis stopped. Trusted `tools/romacs-lint` loads
+Reader labels and named character escapes are unsupported: a form with
+one is skipped, with a hint. A form that does not read is reported, and
+checking goes on at the next line that starts with a paren. Trusted `tools/romacs-lint` loads
 and expands code for deeper checking.
 
 For a function you just evaluated, include `image` in a full-access request

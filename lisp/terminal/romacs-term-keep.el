@@ -11,6 +11,7 @@
 ;;; Code:
 
 (require 'romacs-keeper)
+(require 'warm-restart-paths)
 
 (defvar romacs-term-session)
 (defvar romacs-term-open-function)
@@ -290,10 +291,15 @@ It keeps the program's resume command (OSC 7577) to offer, never to run."
   "Cached successor build helper protocol versions: (PROGRAM MODIFIED LOW . HIGH).")
 
 (defun romacs-term--successor-versions ()
-  "Return the helper version range (LOW . HIGH) supported by the restart target."
-  (let* ((program (with-current-buffer (window-buffer (selected-window))
-                    (car (car (romacs-restart--command)))))
-         (modified (file-attribute-modification-time (file-attributes program))))
+  "Return the helper version range (LOW . HIGH) supported by the restart target.
+A terminal's own directory may be a remote host's: the program is not."
+  (let ((program (with-current-buffer (window-buffer (selected-window))
+                   (car (car (romacs-restart--command))))))
+    (warm-restart-locally (romacs-term--program-versions program))))
+
+(defun romacs-term--program-versions (program)
+  "The helper version range PROGRAM reads, kept until it is another file."
+  (let ((modified (file-attribute-modification-time (file-attributes program))))
     (unless (and (equal (car romacs-term--successor-versions) program)
                  (equal (cadr romacs-term--successor-versions) modified))
       (setq romacs-term--successor-versions

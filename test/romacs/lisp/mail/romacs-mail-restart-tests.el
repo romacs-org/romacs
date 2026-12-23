@@ -2,6 +2,7 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 
 (require 'ert)
+(require 'ert-x)
 (require 'romacs-mail-send)
 (require 'warm-restart)
 
@@ -91,10 +92,11 @@
 (ert-deftest romacs-mail-restart-keeps-reply-target ()
   (romacs-mail-restart-tests--roundtrip
    (lambda (&rest _)
-     (romacs-mail-reply
-      (romacs-agent-rpc-object "message_id" "original@example.invalid"
-                              "from" "reader@example.invalid" "to" user-mail-address
-                              "subject" "Example" "body" "Original text")))
+     (ert-with-temp-file original
+       :text "Message-ID: <original@example.invalid>\nFrom: reader@example.invalid\nSubject: Example\n\n"
+       (romacs-mail-reply
+        (romacs-agent-rpc-object "message_id" "original@example.invalid" "path" original
+                                "body" "Original text"))))
    (lambda ()
      (let ((context (romacs-mail-send-context)))
        (should (equal (plist-get context :mode) "reply"))

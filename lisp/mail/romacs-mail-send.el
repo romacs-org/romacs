@@ -143,46 +143,35 @@ Prompts when PROMPT-P is non-nil and more than one account is configured."
 
 ;;; Original message preparation for message.el reply/forward
 
-(defun romacs-mail-send--insert-synthetic-headers (msg)
-  "Insert RFC 5322 headers into current buffer from JSON hash table MSG."
-  (dolist (pair `(("From" . ,(gethash "from" msg))
-                  ("To" . ,(gethash "to" msg))
-                  ("Cc" . ,(gethash "cc" msg))
-                  ("Subject" . ,(gethash "subject" msg))
-                  ("Message-ID" . ,(let ((id (gethash "message_id" msg)))
-                                     (when (and (stringp id) (not (string-empty-p id)))
-                                       (if (string-prefix-p "<" id) id (concat "<" id ">")))))))
-    (when (and (stringp (cdr pair)) (not (string-empty-p (cdr pair))))
-      (insert (car pair) ": " (cdr pair) "\n"))))
+(defun romacs-mail-send--insert-headers (path)
+  "Insert the decoded headers of the message file PATH and a blank line.
+Signal `user-error' when it is not there: a view has not all headers."
+  (condition-case nil
+      (insert-file-contents path)
+    (error (user-error "The message's file is not there: look again")))
+  (goto-char (point-min))
+  (while (search-forward "\r\n" nil t)
+    (replace-match "\n" t t))
+  (goto-char (point-min))
+  (delete-region (if (search-forward "\n\n" nil t) (point) (point-max)) (point-max))
+  (rfc2047-decode-region (point-min) (point-max))
+  (dolist (hdr '("Content-Type" "Content-Transfer-Encoding" "MIME-Version"))
+    (message-remove-header hdr))
+  (goto-char (point-max))
+  (unless (string-suffix-p "\n\n" (buffer-string))
+    (insert "\n\n")))
 
 (defun romacs-mail-send--prepare-original (msg)
   "Create a temporary buffer holding MSG with decoded headers and body."
-  (let* ((path (gethash "path" msg))
-         (body (replace-regexp-in-string "\r\n?" "\n" (or (romacs-mail-show-resolve-body msg) "") t t))
-         (buf (generate-new-buffer " *romacs-mail-orig*")))
-    (with-current-buffer buf
-      (if (and (stringp path) (not (string-empty-p path)) (file-regular-p path) (file-readable-p path))
-          (progn
-            (insert-file-contents path)
-            (goto-char (point-min))
-            (while (search-forward "\r\n" nil t)
-              (replace-match "\n" t t))
-            (goto-char (point-min))
-            (let ((sep (if (search-forward "\n\n" nil t) (point) (point-max))))
-              (rfc2047-decode-region (point-min) sep)
-              (delete-region sep (point-max))
-              (save-restriction
-                (narrow-to-region (point-min) (point-max))
-                (dolist (hdr '("Content-Type" "Content-Transfer-Encoding" "MIME-Version"))
-                  (message-remove-header hdr)))
-              (goto-char (point-max))
-              (unless (string-suffix-p "\n\n" (buffer-substring-no-properties (max (point-min) (- (point-max) 2)) (point-max)))
-                (insert "\n\n"))
-              (insert body)))
-        (romacs-mail-send--insert-synthetic-headers msg)
-        (insert "\n" body))
-      (goto-char (point-min)))
-    buf))
+  ;; Headers first: marking the mail read renames its file at any time.
+  (let* ((headers (with-temp-buffer
+                    (romacs-mail-send--insert-headers (gethash "path" msg))
+                    (buffer-string)))
+         (body (replace-regexp-in-string "\r\n?" "\n" (or (romacs-mail-show-resolve-body msg) "") t t)))
+    (with-current-buffer (generate-new-buffer " *romacs-mail-orig*")
+      (insert headers body)
+      (goto-char (point-min))
+      (current-buffer))))
 
 (defun romacs-mail-send--buffer-account (orig-buf)
   "Match an account in `romacs-mail-accounts' from ORIG-BUF's headers."

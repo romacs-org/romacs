@@ -13,6 +13,7 @@ use std::ptr::NonNull;
 
 use super::path_c_string;
 use crate::host::bytes;
+use crate::host::blocking::host_call;
 use crate::host::record::{building, encoded, errno, gate, probed};
 use serde_json::json;
 
@@ -138,18 +139,18 @@ fn present(acl: io::Result<Acl>) -> io::Result<Option<Acl>> {
 /// Returns path conversion, `acl_get_file` or `acl_to_text` errors.
 // HOST(pure): a stat, a listing or a path query
 pub fn extended_acl_text(path: &Path) -> io::Result<Option<Vec<u8>>> {
-    let result = (|| {
+    let result = host_call("acl", "pure", || {
         let name = path_c_string(path)?;
         // UNSAFE(no crate in Cargo.lock binds Darwin's sys/acl.h)
         // SAFETY: NAME is NUL-terminated and outlives the call.
         let acl = present(owned(unsafe { acl_get_file(name.as_ptr(), ACL_TYPE_EXTENDED) }))?;
         acl.map(|acl| acl.text()).transpose()
-    })();
+    });
     if building() {
         let observed = match &result { Ok(Some(text)) => encoded(text), Ok(None) => json!(null), Err(e) => errno(e) };
         probed("acl", path, observed);
     }
-    crate::host_calls::counted("acl", || result)
+    result
 }
 
 /// The extended ACL of the open FILE (`acl_get_fd`), None when it has none.
@@ -160,7 +161,7 @@ pub fn extended_acl_text(path: &Path) -> io::Result<Option<Vec<u8>>> {
 pub fn descriptor_acl(file: &File) -> io::Result<Option<Acl>> {
     // UNSAFE(no crate in Cargo.lock binds Darwin's sys/acl.h)
     // SAFETY: FILE's descriptor is open for the call.
-    crate::host_calls::counted("acl-fd", || present(owned(unsafe { acl_get_fd(file.as_raw_fd()) })))
+    host_call("acl-fd", "pure", || present(owned(unsafe { acl_get_fd(file.as_raw_fd()) })))
 }
 
 /// Set the extended ACL of the file PATH names to ACL, as GNU's
@@ -174,7 +175,7 @@ pub fn descriptor_acl(file: &File) -> io::Result<Option<Acl>> {
 pub fn set_extended_acl(path: &Path, acl: &Acl) -> io::Result<()> {
     gate(|| format!("set ACL of {}", bytes(path)))?;
     let name = path_c_string(path)?;
-    crate::host_calls::counted("set-acl", || {
+    host_call("set-acl", "escape", || {
         // UNSAFE(no crate in Cargo.lock binds Darwin's sys/acl.h)
         // SAFETY: NAME is NUL-terminated and ACL is live for the call.
         let status = unsafe { acl_set_file(name.as_ptr(), ACL_TYPE_ACCESS, acl.0.as_ptr()) };
@@ -189,7 +190,7 @@ pub fn set_extended_acl(path: &Path, acl: &Acl) -> io::Result<()> {
 /// Returns the `acl_set_fd` errno.
 // HOST(escape): changes a file's metadata others see
 pub fn set_descriptor_acl(file: &File, acl: &Acl) -> io::Result<()> {
-    crate::host_calls::counted("set-acl-fd", || {
+    host_call("set-acl-fd", "escape", || {
         // UNSAFE(no crate in Cargo.lock binds Darwin's sys/acl.h)
         // SAFETY: FILE's descriptor is open and ACL is live for the call.
         let status = unsafe { acl_set_fd(file.as_raw_fd(), acl.0.as_ptr()) };

@@ -161,8 +161,16 @@ impl Leaf<'_> {
         self.browser_do(|host| host.mouse(page, &mouse))
     }
 
+    /// Tell the browser whether a surface shows PAGE's paints. A browser or
+    /// a page that is gone has none to show: the surface is bound or freed
+    /// all the same.
+    fn browser_watched(&mut self, page: u64, watched: bool) {
+        let _ = self.vm.ui.with_browser(|host| host.set_watched(page, watched));
+    }
+
     /// `romacs-browser--bind-surface` ID: a fresh surface on the open
-    /// display that page ID's paints draw as, or nil with no display.
+    /// display that page ID's paints draw as, or nil with no display. The
+    /// browser hears of it once it is bound: the paint that brings finds it.
     pub(crate) fn browser_bind_surface(&mut self, id: Value) -> Out {
         let page = natural_number(id)?;
         let surface = self.vm.ui.with_display(|display| -> R<Option<u32>> {
@@ -172,20 +180,23 @@ impl Leaf<'_> {
             display.surfaces.insert(surface, 0);
             Ok(Some(surface))
         }).transpose()?.flatten();
-        surface.map_or(Ok(Value::NIL), |surface| Value::integer(surface).map_err(Fault::Error))
+        let Some(surface) = surface else { return Ok(Value::NIL) };
+        self.browser_watched(page, true);
+        Value::integer(surface).map_err(Fault::Error)
     }
 
     /// `romacs-browser--unbind-surface` ID SURFACE: SURFACE, which page
     /// ID's paints draw as, is freed after the next frame, and what it
-    /// showed unbound with it.
+    /// showed unbound with it. One freed already changes nothing.
     pub(crate) fn browser_unbind_surface(&mut self, id: Value, surface: Value) -> Out {
-        natural_number(id)?;
+        let page = natural_number(id)?;
         let surface = surface.integer_value().and_then(|n| u32::try_from(n).ok()).ok_or_else(|| Fault::Wrong("natnump", surface))?;
-        self.vm.ui.with_display(|display| {
-            if display.surfaces.remove(surface) {
-                display.host.free_surface(surface);
-            }
+        let freed = self.vm.ui.with_display(|display| {
+            let live = display.surfaces.remove(surface);
+            if live { display.host.free_surface(surface); }
+            live
         });
+        if freed == Some(true) { self.browser_watched(page, false); }
         Ok(Value::NIL)
     }
 

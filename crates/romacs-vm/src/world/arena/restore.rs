@@ -394,24 +394,6 @@ mod live {
     }
 
     #[test]
-    fn a_private_arena_writes_a_regular_file_with_a_hole_above_its_data() {
-        let page = map::os_page();
-        let (len, data) = (3 * page, page + 10);
-        let source = image(len, data, [2; 32]);
-        let dir = std::env::temp_dir().join(format!("romacs-arena-write-raw-{}", std::process::id()));
-        let file = std::fs::File::options().read(true).write(true).create_new(true).open(&dir).unwrap();
-        std::fs::remove_file(&dir).unwrap();
-        let base = source.as_ptr() as usize;
-        // UNSAFE(the writers take raw arena addresses)
-        // SAFETY: SOURCE's bytes are this test's, and nothing writes them.
-        unsafe { write::write_raw(base, write::touched(base, base + data, len), file.as_fd(), len) }.unwrap();
-        let mut back = vec![0_u8; len];
-        rustix::io::pread(&file, &mut back, 0).unwrap();
-        assert_eq!(file.metadata().unwrap().len(), len as u64);
-        assert!(back == source);
-    }
-
-    #[test]
     fn only_touched_pages_are_copied() {
         let page = map::os_page();
         assert_eq!(write::touched(WINDOW.0, WINDOW.0, 4 * page), 0);

@@ -50,7 +50,7 @@
 
 (cl-defstruct (romacs-rows-source (:constructor romacs-rows--make) (:copier nil))
   "A source of rows (romacs-rows.el)."
-  ask (id 0) key cancel listeners filters)
+  ask (id 0) key cancel listeners filters current)
 
 (define-error 'romacs-rows-unsupported "This source of rows can't show that")
 
@@ -58,8 +58,10 @@
   "A source whose pages ASK gives (romacs-rows.el).
 PROPS: :id, the index in a row of what names it (0), :key, a function of a
 row, the KEY of the first one shown and how many rows after it, to the row's
-KEY when it was read, :cancel, called with a ticket no longer wanted, and
-:filters, non-nil when ASK filters by VIEW's :filter itself."
+KEY when it was read, :cancel, called with a ticket no longer wanted,
+:filters, non-nil when ASK filters by VIEW's :filter itself, and :current, a
+function of a page's :stamp and the time it was read, whether its rows would
+be the same read now.  A source without one can't tell."
   (apply #'romacs-rows--make :ask ask props))
 
 (defconst romacs-rows--budget 0.002 "The seconds one ask looks for rows that match.")
@@ -114,6 +116,11 @@ looked for until there are N or for `romacs-rows--budget' seconds."
   "Give SOURCE back TICKET, whose page is no longer wanted."
   (when-let* ((cancel (romacs-rows-source-cancel source))) (funcall cancel ticket)))
 
+(defun romacs-rows-current-p (source stamp read)
+  "Whether SOURCE's rows, read at the time READ and stamped STAMP, would be
+the same read now; nil when it can't tell."
+  (when-let* ((current (romacs-rows-source-current source))) (funcall current stamp read)))
+
 (defun romacs-rows-id (source row)
   "What names ROW of SOURCE."
   (elt row (romacs-rows-source-id source)))
@@ -127,8 +134,8 @@ looked for until there are N or for `romacs-rows--budget' seconds."
   (setf (alist-get who (romacs-rows-source-listeners source) nil t) nil))
 
 (defun romacs-rows-changed (source &optional ids)
-  "Tell the lists showing SOURCE its rows changed: those named IDS, or any.
-Whoever changes a vector's rows says so."
+  "Tell the lists showing SOURCE its rows changed: those named IDS, every
+one that did, or any.  Whoever changes a vector's rows says so."
   (pcase-dolist (`(,_ . ,listener) (romacs-rows-source-listeners source)) (funcall listener ids)))
 
 ;;; A Lisp sequence
@@ -140,7 +147,7 @@ Whoever changes a vector's rows says so."
 (defun romacs-rows-sequence (rows &rest props)
   "A source over the vector ROWS, in its order.
 PROPS are `romacs-rows-source''s.  A row's KEY is its index."
-  (let* ((source (apply #'romacs-rows-source nil props))
+  (let* ((source (apply #'romacs-rows-source nil :current #'always props))
          (size (length rows))
          (find (lambda (id) (cl-position id rows :test #'equal :key (lambda (row) (romacs-rows-id source row))))))
     ;; Of filtered rows it is only near: an id there is finds its own.
@@ -238,7 +245,8 @@ itself is made to do besides is not: whoever rolls back what the rows were
 read in, defines FROM anew, or attaches or detaches what it reads, says so
 \(`romacs-rows-changed')."
   (let* ((key-of (lambda (row) (nthcdr (1+ (length columns)) row)))
-         (source (romacs-rows-source nil :key (lambda (row &rest _) (funcall key-of row)))))
+         (source (romacs-rows-source nil :key (lambda (row &rest _) (funcall key-of row))
+                                     :current (lambda (stamp _read) (equal stamp (romacs-rows--sql-stamp db))))))
     (setf (romacs-rows-source-ask source)
           (lambda (view anchor n _land)
             (let* ((order (romacs-rows--sql-order (or (plist-get view :order) order) id))

@@ -138,6 +138,7 @@ impl Mirror {
             }
             Push::Download { page, download } => self.download(page, download),
             Push::PopupOpened { opener, page, url, disposition } => self.popup(opener, page, &url, disposition),
+            Push::Mailto { page, url } => self.push_fields(page, BrowserEventKind::Mailto, vec![(":url", BrowserField::Text(url))]),
         }
     }
 

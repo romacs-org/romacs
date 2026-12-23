@@ -2,10 +2,10 @@
 use romacs_vm::Vm;
 
 /// Files named on the command line (`romacs FILE...`, the desktop entry's
-/// `%F`), visited in order once the workspace exists; the last one is shown.
+/// `%F`), visited in order once the session exists; the last one is shown.
 static FILES: std::sync::Mutex<Vec<std::path::PathBuf>> = std::sync::Mutex::new(Vec::new());
 
-/// Queue FILE for the next workspace or session. Relative names stay relative: the
+/// Queue FILE for the next session. Relative names stay relative: the
 /// evaluator expands them against the current buffer's `default-directory`,
 /// which starts as the process directory, where `romacs FILE` was typed.
 ///
@@ -20,31 +20,17 @@ pub(super) fn take_queued() -> Vec<std::path::PathBuf> {
     std::mem::take(&mut *FILES.lock().unwrap())
 }
 
-/// Visit FILES in order into the selected window with
-/// `romacs-gui-visit-file` (startup.el). A file the evaluator refuses
-/// (VM2-FILEIO1: not UTF-8, CRLF, ...) is reported in `*romacs visit errors*`
-/// and the session continues; a missing file becomes an empty buffer visiting
-/// it, as GNU's find-file does.
+/// Visit FILES, with their `+LINE[:COLUMN]` positions, as startup.el's
+/// `process-file-arg` visits: `romacs-gui-visit-file-noselect` puts each
+/// buffer onto `romacs-gui-displayable-buffers`, current, and
+/// `romacs-gui-loadup-command-line-1` shows them. The switches between
+/// them run in their place. A file that cannot be visited is reported and
+/// the session continues; a missing one becomes an empty buffer visiting it.
 ///
 /// # Errors
 /// Returns an error for an invalid switch argument, an unrepresentable
 /// path, or a Lisp signal from a command, visit or position change.
-pub fn visit_files(vm: &mut Vm, files: &[std::path::PathBuf]) -> Result<(), String> {
-    visit_each(vm, files, true)
-}
-
-/// [`visit_files`] as startup.el's `process-file-arg` visits, for
-/// --loadup: each buffer goes onto `romacs-gui-displayable-buffers` and
-/// becomes current, and `romacs-gui-loadup-command-line-1` shows them.
 pub(super) fn visit_startup_files(vm: &mut Vm, files: &[std::path::PathBuf]) -> Result<(), String> {
-    visit_each(vm, files, false)
-}
-
-/// Visit FILES with their `+LINE[:COLUMN]` positions: into the selected
-/// window when SELECT, by their true names, else with
-/// `romacs-gui-visit-file-noselect`, which expands each name as GNU's
-/// `process-file-arg' does and leaves the true name to `find-file-noselect'.
-fn visit_each(vm: &mut Vm, files: &[std::path::PathBuf], select: bool) -> Result<(), String> {
     let mut position = None;
     let mut literal = false;
     let mut files = files.iter();
@@ -70,24 +56,10 @@ fn visit_each(vm: &mut Vm, files: &[std::path::PathBuf], select: bool) -> Result
                 }
             }
         }
-        if !select {
-            let file = if file.is_absolute() { file.clone() } else { std::env::current_dir().map_err(|e| e.to_string())?.join(file) };
-            let path = file.to_str().ok_or_else(|| format!("{}: file name is not UTF-8", file.display()))?;
-            vm.eval_source(&format!("(romacs-gui-visit-file-noselect {})", lisp_string(path)))?;
-            visit_position(vm, position.take(), false)?;
-            continue;
-        }
-        let normalized = file.canonicalize().or_else(|_| {
-            let absolute = if file.is_absolute() { file.clone() } else { std::env::current_dir()?.join(file) };
-            Ok::<_, std::io::Error>(absolute.parent().and_then(|p| p.canonicalize().ok())
-                .zip(absolute.file_name()).map(|(p, n)| p.join(n)).unwrap_or(absolute))
-        }).map_err(|e| e.to_string())?;
-        let file = &normalized;
-        let name = file.file_name().map(|n| n.to_string_lossy().into_owned())
-            .filter(|n| !n.is_empty()).unwrap_or_else(|| file.to_string_lossy().into_owned());
+        let file = if file.is_absolute() { file.clone() } else { std::env::current_dir().map_err(|e| e.to_string())?.join(file) };
         let path = file.to_str().ok_or_else(|| format!("{}: file name is not UTF-8", file.display()))?;
-        vm.eval_source(&format!("(romacs-gui-visit-file {} {})", lisp_string(path), lisp_string(&name)))?;
-        visit_position(vm, position.take(), true)?;
+        vm.eval_source(&format!("(romacs-gui-visit-file-noselect {})", lisp_string(path)))?;
+        visit_position(vm, position.take())?;
     }
     Ok(())
 }
@@ -159,15 +131,13 @@ impl StartupOption {
     }
 }
 
-/// Point to a `+LINE[:COLUMN]` POSITION in the visited buffer, and the
-/// selected window's point with it when SELECT.
-fn visit_position(vm: &mut Vm, position: Option<(u64, u64)>, select: bool) -> Result<(), String> {
+/// Point to a `+LINE[:COLUMN]` POSITION in the visited buffer.
+fn visit_position(vm: &mut Vm, position: Option<(u64, u64)>) -> Result<(), String> {
     let Some((line, column)) = position else { return Ok(()) };
     if line > 0 {
         vm.eval_source(&format!("(goto-char (point-min)) (forward-line {})", line - 1))?;
     }
     if column > 0 { visit_column(vm, column - 1)?; }
-    if select { vm.eval_source("(set-window-point (selected-window) (point))")?; }
     Ok(())
 }
 

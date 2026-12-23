@@ -26,6 +26,8 @@ parent's harness takes them in order."
     ;; Its summary says whether an end waits to be delivered.
     (romacs-agent--summary-stale (romacs-agent-id session))))
 
+(setq romacs-agent--delivered-seq-function #'romacs-agent-tools--woken)
+
 (defun romacs-agent-tools--owed-paid (session)
   "SESSION's `owed' mark goes once none of its ends is still to be given
 to its parent (`romacs-agent-tools--hand-on'), or it has none to give

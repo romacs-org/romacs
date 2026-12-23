@@ -165,8 +165,7 @@ A numeric ARG selects tenths from the end; a universal prefix suppresses mark pu
                (point-max)))
   (when (and arg (not (consp arg))) (forward-line 1)))
 
-;; The prompt state M-: and the workspace's readers
-;; (romacs-workspace-completion.el) bind while they read.
+;; The prompt state M-: binds while it reads.
 (defvar romacs-prompt--input-start nil)
 (defvar romacs-prompt--history-position nil)
 (defvar romacs-prompt--history-input nil)
@@ -424,8 +423,8 @@ Read-only text is copied before deletion signals its ordinary read-only error."
       (goto-char position)))
   nil)
 
-;; The workspace's keys for these commands, which GNU's bindings.el and
-;; simple.el bind the same way once they load.
+;; Keys for these commands where simple.el did not load; GNU's bindings.el
+;; and simple.el bind the same way.
 (unless (featurep 'simple)
   (global-set-key [134217855] 'backward-kill-word)
   (global-set-key [27 127] 'backward-kill-word)

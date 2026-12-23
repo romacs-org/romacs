@@ -339,11 +339,10 @@
       (should (= (romacs-mail-tree--fold-count rows 999) 0))
       (let ((other (vconcat (list (perf-ui-tests--mail-row 1 0) (perf-ui-tests--mail-row 2 1)))))
         (should (= (romacs-mail-tree--fold-count other 1) 1)))
-      ;; Indexed refresh-in-place formats only the requested visible IDs.
+      ;; Indexed refresh-in-place forgets only the requested visible IDs.
       (let ((by-id (make-hash-table :test #'eql))
             (index (make-hash-table :test #'eql))
-            (formatted (make-vector (length rows) 'cached))
-            (reformatted nil))
+            (formatted (make-vector (length rows) 'cached)))
         (dotimes (i (length rows))
           (let ((id (gethash "id" (aref rows i))))
             (puthash id (aref rows i) by-id)
@@ -353,13 +352,10 @@
         (setq-local romacs-mail-tree--index index)
         (setq-local romacs-mail-tree--formatted formatted)
         (setq-local romacs-mail-tree--source nil)
-        (setq-local romacs-mail-tree--format (lambda (i) (push i reformatted) (list 'fresh i)))
         (cl-letf (((symbol-function 'romacs-rows-changed) #'ignore))
           (romacs-mail-tree--refresh-in-place '(12 999 16)))
-        (should (equal (nreverse reformatted) '(2 6)))
-        (should (equal (aref formatted 2) '(fresh 2)))
-        (should (equal (aref formatted 6) '(fresh 6)))
-        (should (eq (aref formatted 0) 'cached))))))
+        (dotimes (i (length rows))
+          (should (eq (aref formatted i) (if (memq i '(2 6)) nil 'cached))))))))
 
 ;;;; isolate-worker
 

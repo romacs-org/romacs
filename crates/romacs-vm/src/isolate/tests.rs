@@ -298,3 +298,121 @@ fn a_handed_live_image_is_taken_whole_or_refused() {
     assert!(refused(&packet(Kind::Job, 1, 0, b"x"), None).contains("generation 7"), "a frame of the spawner's");
     assert!(refused(&[b'x'; 64], None).contains("larger"), "a packet past the bound");
 }
+
+/// A pool with one worker: a child that sleeps, WATCHED or known by its pid
+/// alone, whose own end of the socket is closed.
+fn sleeping_worker(watched: bool) -> (Isolates, u64, std::process::Child) {
+    let child = std::process::Command::new("sleep").arg("30").spawn().unwrap();
+    let pid = child.id().cast_signed();
+    let watch = watched.then(|| crate::host::pidfd_open(pid).unwrap());
+    let (ours, _) = crate::host::socketpair().unwrap();
+    let mut pool = Isolates::default();
+    let id = pool.add_worker(ours, pid, watch, None);
+    (pool, id, child)
+}
+
+/// The watch is a pidfd on Linux and a kqueue on macOS, which no signal
+/// goes through: either way, and without one, the signal arrives.
+#[test]
+fn a_worker_is_signalled_with_its_watch_or_without() {
+    use std::os::unix::process::ExitStatusExt;
+    for watched in [true, false] {
+        let (mut pool, id, mut child) = sleeping_worker(watched);
+        pool.signal(id, libc::SIGTERM).unwrap();
+        assert_eq!(child.wait().unwrap().signal(), Some(libc::SIGTERM), "watched: {watched}");
+    }
+}
+
+/// On Linux the pidfd alone names a watched worker: beside a number no
+/// process has (past the kernel's highest, 2^22), the signal still arrives.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_watched_worker_is_signalled_through_its_pidfd_and_never_its_number() {
+    use std::os::unix::process::ExitStatusExt;
+    let (mut pool, id, mut child) = sleeping_worker(true);
+    pool.workers.get_mut(&id).unwrap().pid = i32::MAX;
+    let sent = pool.signal(id, libc::SIGTERM);
+    if sent.is_err() { child.kill().unwrap(); }
+    let ended = child.wait().unwrap();
+    assert_eq!(sent, Ok(()));
+    assert_eq!(ended.signal(), Some(libc::SIGTERM));
+}
+
+/// Once its death is published, a wait polls nothing of the worker's,
+/// whether or not its socket reads its end.
+#[test]
+fn a_dead_worker_is_published_once_and_polled_no_more() {
+    let (mut pool, id, mut child) = sleeping_worker(true);
+    pool.signal(id, libc::SIGKILL).unwrap();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while pool.reap(id).unwrap().is_none() {
+        assert!(std::time::Instant::now() < deadline, "the killed worker was not reaped");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert_eq!(pool.reap(id).unwrap(), Some(Exit::Status(libc::SIGKILL)));
+    assert_eq!(pool.inbox_len(id), 1);
+    assert!(pool.fds(None).is_empty());
+    assert!(child.wait().is_err(), "the pool reaped it");
+}
+
+/// The part a process of `a_worker_ends_with_its_spawner` plays.
+const ROLE: &str = "ROMACS_TEST_PARENT_END";
+
+/// `a_worker_ends_with_its_spawner` run again in a process of its own, as ROLE.
+fn playing(role: &str) -> std::process::Command {
+    let mut command = std::process::Command::new(std::env::current_exe().unwrap());
+    command.args(["--exact", "isolate::tests::a_worker_ends_with_its_spawner", "--nocapture", "--test-threads=1"]).env(ROLE, role);
+    command
+}
+
+/// Start the worker, and exit with it running once stdin ends. One that
+/// ends first ends this process too, so its silence is heard. This thread
+/// starts it: Linux's death signal follows the thread.
+fn play_spawner() -> ! {
+    use std::io::Read;
+    let mut worker = playing("worker").stdin(std::process::Stdio::null()).spawn().unwrap();
+    std::thread::spawn(move || {
+        let _ = worker.wait();
+        std::process::exit(1);
+    });
+    std::io::stdin().read_to_end(&mut Vec::new()).unwrap();
+    std::process::exit(0);
+}
+
+/// Say when bound to the parent, then whether its end came as a termination.
+fn play_worker() -> ! {
+    use std::os::fd::IntoRawFd;
+    assert!(!crate::host::end_with_parent(crate::host::pid().cast_signed()).unwrap(), "no process is its own parent");
+    let (_spawner, socket) = crate::host::socketpair().unwrap();
+    let _socket = worker_socket(socket.into_raw_fd(), Some(crate::host::parent_pid())).unwrap();
+    println!("bound");
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while !crate::host::terminate_pending() && std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    println!("{}", if crate::host::terminate_pending() { "terminated" } else { "outlived" });
+    std::process::exit(0);
+}
+
+/// A spawner that ends without a word, its socket's end held elsewhere,
+/// still ends its worker: the worker's signal says so, never the socket.
+#[test]
+fn a_worker_ends_with_its_spawner() {
+    use std::io::{BufRead, Read};
+    match std::env::var(ROLE).as_deref() {
+        Ok("spawner") => play_spawner(),
+        Ok("worker") => play_worker(),
+        _ => {}
+    }
+    let piped = std::process::Stdio::piped;
+    let mut spawner = playing("spawner").stdin(piped()).stdout(piped()).spawn().unwrap();
+    let mut said = std::io::BufReader::new(spawner.stdout.take().unwrap());
+    let mut text = String::new();
+    while !text.contains("bound") {
+        assert_ne!(said.read_line(&mut text).unwrap(), 0, "no worker was bound: {text}");
+    }
+    drop(spawner.stdin.take());
+    said.read_to_string(&mut text).unwrap();
+    assert!(spawner.wait().unwrap().success());
+    assert!(text.contains("terminated"), "{text}");
+}

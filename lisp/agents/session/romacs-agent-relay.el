@@ -333,14 +333,35 @@ cheap enough for a redraw (`M-x romacs-services')."
 \(`romacs-agent--sentinel').")
 
 (defun romacs-agent-tools--start-time (pid)
-  "When process PID started, in clock ticks since boot: field 22 of its
-`/proc/PID/stat', as its supervisor keeps its own (`startTime'), or nil."
+  "When process PID started, as its supervisor keeps its own (`startTime'), or nil.
+Clock ticks since boot, field 22 of `/proc/PID/stat'; where there is no
+/proc (macOS), microseconds since the epoch
+\(crates/romacs-keeper/src/process.rs)."
   (ignore-errors
-    (with-temp-buffer
-      (insert-file-contents (format "/proc/%d/stat" pid))
-      (goto-char (point-max))
-      (search-backward ")")
-      (string-to-number (nth 19 (split-string (buffer-substring (1+ (point)) (point-max))))))))
+    (if (not (file-exists-p "/proc/self/stat"))
+        (car (time-convert (alist-get 'start (process-attributes pid)) 1000000))
+      (with-temp-buffer
+        (insert-file-contents (format "/proc/%d/stat" pid))
+        (goto-char (point-max))
+        (search-backward ")")
+        (string-to-number (nth 19 (split-string (buffer-substring (1+ (point)) (point-max)))))))))
+
+(defun romacs-agent--host-dead-p (session)
+  "Whether SESSION's last supervisor has died, by its record (`host.json'):
+its pid is gone, a zombie's, or another process's, which started at
+another time.  What cannot be told is no death, nor is a supervisor slow
+or stopped (SIGSTOP).  A notes-only host's record is written with the
+session's lock held, which the supervisor before it held for its life."
+  (when-let* ((dir (romacs-agent-dir session))
+              (host (ignore-error file-missing (romacs-agent--read-json (expand-file-name "host.json" dir))))
+              ((hash-table-p host)))
+    (let ((pid (gethash "pid" host)) (kept (gethash "startTime" host)))
+      (or (eq (gethash "notesOnly" host) t)
+          (and (integerp pid) (> pid 0)
+               (or (not (eql (signal-process pid 0) 0))
+                   (equal (alist-get 'state (process-attributes pid)) "Z")
+                   (when-let* (((integerp kept)) (started (romacs-agent-tools--start-time pid)))
+                     (/= started kept))))))))
 
 (defun romacs-agent-tools--host-pid-p (pid host socket)
   "Whether PID is still the supervisor its HOST record (`host.json') names,

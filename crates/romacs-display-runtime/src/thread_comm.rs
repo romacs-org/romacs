@@ -656,7 +656,10 @@ impl RenderComms {
     /// evaluator's wait backend.
     pub(crate) fn send_input(&self, event: InputEvent) {
         if let InputEvent::WindowResize { width, height, emacs_frame_id, .. } = event {
-            self.tell(Fact::WindowSize { frame: emacs_frame_id, width, height });
+            // As `ingest_paint` has it: a primary window no scene has named
+            // yet is the initial frame's.
+            let frame = if emacs_frame_id == 0 { crate::paint_host::INITIAL_FRAME } else { emacs_frame_id };
+            self.tell(Fact::WindowSize { frame, width, height });
         }
         let delivery = pointer_delivery(&event);
         let terminal = matches!(event, InputEvent::WindowClose { emacs_frame_id: 0 });

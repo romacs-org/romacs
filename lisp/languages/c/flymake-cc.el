@@ -102,23 +102,12 @@ SOURCE."
 
 (defvar-local flymake-cc--proc nil "Internal variable for `flymake-cc'.")
 
-;; forward declare this to shoosh compiler (instead of requiring
-;; flymake-proc)
-;;
-(defvar flymake-proc-allowed-file-name-masks)
-
 ;;;###autoload
 (defun flymake-cc (report-fn &rest _args)
   "Flymake backend for GNU-style C compilers.
 This backend uses `flymake-cc-command' (which see) to launch a
 process that is passed the current buffer's contents via stdin.
 REPORT-FN is Flymake's callback."
-  ;; HACK: XXX: Assuming this backend function is run before it in
-  ;; `flymake-diagnostic-functions', very hackingly convince the other
-  ;; backend `flymake-proc-legacy-flymake', which is on by default, to
-  ;; disable itself.
-  ;;
-  (setq-local flymake-proc-allowed-file-name-masks nil)
   (when (process-live-p flymake-cc--proc)
     (kill-process flymake-cc--proc))
   (let ((source (current-buffer)))

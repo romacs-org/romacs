@@ -56,22 +56,28 @@ no longer there.  A remote CWD is CWD, never touched."
 
 (defvar romacs-agent-service--project-of (make-hash-table :test #'equal)
   "Each working directory's project (`romacs-agent-service--project-of'),
-made once: `agents/projects.list' asks of every directory sessions ran in.")
+or `gone', kept by `romacs-agent-service--project-kept':
+`agents/projects.list' asks of every directory sessions ran in.")
 
-(defun romacs-agent-service-catalog-projects (rows)
-  "Build the `agents/projects.list' payload from session ROWS hash-table."
+(defun romacs-agent-service--project-kept (cwd)
+  "CWD's project (`romacs-agent-service--project-of'), found once; for one
+gone, just whether it is back is asked again."
+  (let ((kept (gethash cwd romacs-agent-service--project-of)))
+    (when (or (null kept) (and (eq kept 'gone) (file-directory-p cwd)))
+      (setq kept (or (condition-case nil (romacs-agent-service--project-of cwd) (error cwd)) 'gone))
+      (puthash cwd kept romacs-agent-service--project-of))
+    (unless (eq kept 'gone) kept)))
+
+(defun romacs-agent-service-catalog-projects (worked)
+  "Build the `agents/projects.list' payload from WORKED, (CWD . LAST-TIME)
+of the sessions, a directory's latest or each one's."
   (let ((cwds (make-hash-table :test #'equal)) (latest (make-hash-table :test #'equal)))
-    (maphash (lambda (_ row)
-               (let ((cwd (gethash "cwd" row)) (time (gethash "last_time" row)))
-                 (when (stringp cwd)
-                   (puthash cwd (max (or (gethash cwd cwds) 0) (if (numberp time) time 0)) cwds))))
-             rows)
+    (pcase-dolist (`(,cwd . ,time) worked)
+      (when (stringp cwd)
+        (puthash cwd (max (or (gethash cwd cwds) 0) (if (numberp time) time 0)) cwds)))
     (maphash (lambda (cwd time)
-               (let ((project (with-memoization (gethash cwd romacs-agent-service--project-of)
-                                (condition-case nil (romacs-agent-service--project-of cwd)
-                                  (error cwd)))))
-                 (when project
-                   (puthash project (max (or (gethash project latest) 0) time) latest))))
+               (when-let* ((project (romacs-agent-service--project-kept cwd)))
+                 (puthash project (max (or (gethash project latest) 0) time) latest)))
              cwds)
     (romacs-agent-rpc-object
      "projects" (vconcat (mapcar (lambda (pair) (romacs-agent-rpc-object "cwd" (car pair) "last_time" (cdr pair)))

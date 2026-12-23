@@ -28,6 +28,7 @@
 (require 'romacs-agent-reap)
 (require 'romacs-agent-delegate)
 (require 'romacs-agent-diagnose)
+(require 'warm-restart-paths)
 
 (setq romacs-mcp-call-function #'romacs-agent-tools--call)
 
@@ -245,10 +246,12 @@ editor is between commands; tell the calling session its verdict."
                             (setq romacs-restart-requester id)
                             (romacs-agent-mark id 'wake t)
                             (write-region "verdict" nil (romacs-agent-tools--restart-wake-file session) nil 'silent)))
+     ;; Else the next restart, somebody else's, would be told this session.
+     :undo (and session (lambda ()
+                          (setq romacs-restart-requester nil)
+                          (ignore-errors (delete-file (romacs-agent-tools--restart-wake-file session)))
+                          (romacs-agent-mark id 'wake nil)))
      :failed (and session (lambda (why)
-                            (setq romacs-restart-requester nil)
-                            (ignore-errors (delete-file (romacs-agent-tools--restart-wake-file session)))
-                            (romacs-agent-mark id 'wake nil)
                             (romacs-agent-tools--deliver session (format "Romacs restart did not start, this session goes on: %s" why)
                                                          #'ignore))))
     (let ((state (warm-restart-request-state)))
@@ -302,12 +305,13 @@ wake file says `verdict' is told by the restart's supervisor instead
   (let ((text nil))
     (dolist (session (romacs-agent-sessions))
       (let ((file (romacs-agent-tools--restart-wake-file session)))
-        (when (and (file-exists-p file)
-                   (not (equal (with-temp-buffer (insert-file-contents file) (buffer-string)) "verdict")))
-          (romacs-agent-tools--deliver session (or text (setq text (romacs-agent-tools--build-text)))
-                                       (lambda () (ignore-errors (delete-file file))
+        (when (warm-restart-locally
+                (and (file-exists-p file)
+                     (not (equal (with-temp-buffer (insert-file-contents file) (buffer-string)) "verdict"))))
+          (romacs-agent-tools--deliver session (or text (setq text (warm-restart-locally (romacs-agent-tools--build-text))))
+                                       (lambda () (warm-restart-locally (ignore-errors (delete-file file)))
                                          (romacs-agent-mark (romacs-agent-id session) 'wake nil))
-                                       (lambda () (file-exists-p file))))))))
+                                       (lambda () (warm-restart-locally (file-exists-p file)))))))))
 
 (add-hook 'romacs-agent-restored-hook #'romacs-agent-tools--restart-wakes)
 ;; A session that asked to be told of a restart is loaded as a restore
@@ -692,7 +696,7 @@ romacs_restart_status reads the record."
 (romacs-mcp-register-tool
  "romacs_restart_status"
  "A restart's record, the newest when restart (its id) is omitted: its plan, each phase with its time, the \
-checks that failed and the verdict (verified, rolled-back, rollback-failed). With restart omitted, request is \
+checks that failed and the verdict (verified, rolled-back, rollback-failed, superseded by another session). With restart omitted, request is \
 this process's last request, null when it made none: its status (scheduled, deferred, expired, restarting, \
 cancelled, failed), target (null: the session's own restart command), what it waits for (obstacles), error (null \
 unless failed) and check, null once it ended for another reason: checking, building (its world), rechecking, ready \

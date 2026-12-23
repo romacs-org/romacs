@@ -43,7 +43,6 @@ leim/MISC-DIC/CTLau* -diff
 leim/MISC-DIC/cangjie-table.* -diff
 leim/MISC-DIC/pinyin.map -diff
 leim/MISC-DIC/ziranma.cin -diff
-leim/SKK-DIC/SKK-JISYO.L -diff
 src/msdos.c -diff
 test/gnu/test/lisp/gnus/mm-decode-resources/win1252-multipart.bin -diff
 

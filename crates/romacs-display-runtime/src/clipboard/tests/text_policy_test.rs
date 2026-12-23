@@ -2,8 +2,9 @@
 //!
 //! Every row here is behaviour the backends must agree on: the MIME preference
 //! and decode rules mirror smithay-clipboard 0.7.3 (`mime.rs::find_allowed`,
-//! `state.rs` post-processing), and the classifiers are the only place its and
-//! arboard's native errors become clipboard state.
+//! `state.rs` post-processing), and the classifier is the only place its
+//! native errors become clipboard state.  arboard's, which every platform
+//! reads through, are pinned in `clipboard_test.rs`.
 
 use super::*;
 use std::cell::Cell;
@@ -95,23 +96,6 @@ fn smithay_failures_are_not_absences() {
             None,
             "{message} is a failure, not an absence"
         );
-    }
-}
-
-#[test]
-fn arboard_content_not_available_is_an_indeterminate_absence() {
-    // arboard reports empty and unreadable-format with one error, so the
-    // policy must not claim to know which one it was.
-    assert_eq!(
-        classify_arboard(&arboard::Error::ContentNotAvailable),
-        Some(TextAbsence::Indeterminate)
-    );
-    for err in [
-        arboard::Error::ClipboardNotSupported,
-        arboard::Error::ClipboardOccupied,
-        arboard::Error::ConversionFailure,
-    ] {
-        assert_eq!(classify_arboard(&err), None, "{err:?} is a failure");
     }
 }
 

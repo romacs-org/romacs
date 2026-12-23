@@ -10,16 +10,9 @@
 ;;; Code:
 
 (require 'ert)
+(require 'romacs-test-cef)
 (require 'cl-lib)
 (require 'romacs-browser-mode)
-
-(defun romacs-browser-dark-tests--cef-helper ()
-  "Return the real `romacs-browser' helper path if present, else nil."
-  (let* ((named (getenv "ROMACS_BROWSER_TEST_HELPER"))
-         (helper (if (member named '(nil ""))
-                     (expand-file-name "romacs-browser" invocation-directory)
-                   named)))
-    (and (file-regular-p helper) (file-executable-p helper) helper)))
 
 (defun romacs-browser-dark-tests--eval (page expr)
   "Evaluate JavaScript EXPR in PAGE and return its value."
@@ -98,15 +91,14 @@ print(f'{total / max(count, 1):.2f}')")
 (defmacro romacs-browser-dark-tests--with-cef (&rest body)
   "Run BODY with a fresh real-CEF helper and temp directory `dir'."
   (declare (indent 0))
-  `(let* ((helper (romacs-browser-dark-tests--cef-helper))
+  `(let* ((helper (romacs-test-cef-helper))
           (dir (make-temp-file "romacs-dark-test" t))
           (romacs-browser-helper-program helper)
-          (romacs-browser-cef-path '("/usr/lib/cef"))
+          (romacs-browser-cef-path (list (romacs-test-cef-directory)))
           (romacs-browser-adblock-lists nil)
           (romacs-browser-adblock--synced t)
           (romacs-browser-dark-mode 'theme))
-     (unless (file-exists-p "/usr/lib/cef/libcef.so") (ert-skip "no CEF at /usr/lib/cef"))
-     (unless helper (ert-skip "no browser helper (ROMACS_BROWSER_TEST_HELPER)"))
+     (romacs-test-cef-required)
      (romacs-browser-shutdown)
      (unwind-protect
          (progn ,@body)

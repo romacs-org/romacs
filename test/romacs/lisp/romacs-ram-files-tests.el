@@ -68,19 +68,20 @@ whose true name is outside /dev/shm."
 
 (ert-deftest romacs-ram-files-tests-a-restore-names-unsaved-text-it-did-not-carry ()
   (let ((shown nil))
-    (cl-letf (((symbol-function 'message) (lambda (format &rest args) (setq shown (apply #'format format args)))))
+    (cl-letf (((symbol-function 'message) #'ignore)
+              ((symbol-function 'display-warning) (lambda (_type text &rest _) (setq shown text))))
       (warm-restart--announce
-       (list :buffers 3 :records 3 :seconds 0.1
+       (list :buffers 3 :records 3 :seconds 0.1 :file "/tmp/x.image"
              :lost (list (list :buffer "entry.txt" :reason "a memory-only file, kept off the disk" :unsaved t)
                          (list :buffer "*Help*" :reason "generated buffer")))))
-    (should (string-match-p "unsaved text not carried: entry\\.txt" shown))
+    (should (string-match-p "unsaved text not restored: entry\\.txt" shown))
     (should-not (string-match-p "\\*Help\\*" shown))
     ;; A restore in part warns, and names it too.
     (cl-letf (((symbol-function 'display-warning) (lambda (_type text &rest _) (setq shown text))))
       (warm-restart--announce
        (list :buffers 2 :records 3 :seconds 0.1 :file "/tmp/x.image"
              :lost (list (list :buffer "entry.txt" :reason "a memory-only file, kept off the disk" :unsaved t)))))
-    (should (string-match-p "restored in part.*\n.*\nunsaved text not carried: entry\\.txt" shown))))
+    (should (string-match-p "restored in part.*\n.*\nunsaved text not restored: entry\\.txt" shown))))
 
 (ert-deftest romacs-ram-files-tests-an-image-leaves-out-unsaved-ram-text-and-says-so ()
   (romacs-ram-files-tests--isolated
@@ -104,6 +105,24 @@ whose true name is outside /dev/shm."
        (kill-buffer secret)
        (delete-directory runtime t)
        (delete-directory (file-name-directory image) t)))))
+
+;; Saved, then its file deleted: the buffer held the only copy, so a restart
+;; that leaves it out must not pass it off as left out by design.
+(ert-deftest romacs-ram-files-tests-a-left-out-text-whose-file-is-gone-is-at-risk ()
+  (romacs-ram-files-tests--isolated
+   (let* ((runtime (make-temp-file "romacs-ram-files-" t))
+          (process-environment (cons (concat "XDG_RUNTIME_DIR=" runtime) process-environment))
+          (file (expand-file-name "entry.txt" runtime))
+          (secret (progn (write-region "text" nil file nil 'silent) (find-file-noselect file)))
+          (unsaved (lambda () (plist-get (seq-find (lambda (e) (equal (plist-get e :buffer) "entry.txt"))
+                                                   (warm-restart--omissions (warm-restart-plan) nil nil))
+                                         :unsaved))))
+     (unwind-protect
+         (progn (should-not (funcall unsaved))
+                (delete-file file)
+                (should (funcall unsaved)))
+       (kill-buffer secret)
+       (delete-directory runtime t)))))
 
 ;; The memory-only directories are named by $XDG_RUNTIME_DIR and /dev/shm,
 ;; and a file under either, through links or not, stays off the disk.  Each

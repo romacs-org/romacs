@@ -240,6 +240,8 @@ fn run() -> Result<Option<exit::Exit>, String> {
     if client::selected(&argv) { std::process::exit(client::main(&argv)); }
     if argv.first().map(String::as_str) == Some("--server-exited") { std::process::exit(client::exited(&argv)); }
     if argv.first().map(String::as_str) == Some("--restart-supervise") { std::process::exit(restart::supervise(&argv)); }
+    // Before anything here opens a file or starts a child.
+    romacs_vm::host::raise_descriptor_limit();
     romacs_vm::host::catch_user_signals().map_err(|e| format!("user signals: {e}"))?;
     grammars::register();
     // Fontconfig's configuration loads and the bundled fonts register on a
@@ -303,10 +305,6 @@ fn open_session(session: cli::Session, store: cli::Store, mut phases: Option<sta
     exit::install();
     let display = DisplaySelection::from_env(session.socket.as_deref().map(std::ffi::OsStr::new))?;
     if serving && !live { return Err("--serve needs a live session".into()); }
-    // A server runs GNU's server.el and its own Lisp on GNU's (romacs-server.el).
-    if serving && session.launch == startup::Launch::Workspace {
-        return Err("--serve needs GNU's Lisp: --loadup or --gnu-lisp".into());
-    }
     let title = if live { "romacs — VM" } else { "VM G1a" };
     let input_epoch = Instant::now();
     let (mut host, sender) = PaintHost::new(&display, width, height, title.into(), serving)?;

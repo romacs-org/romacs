@@ -17,7 +17,8 @@
                     (romacs-agent--index s)))
                 (let ((list (romacs-agent-service--list-make))
                       (warm (mapcar (lambda (i) (format "%08d-service" i)) (number-sequence 0 18 2))))
-                  (romacs-agent-service--apply list (romacs-agent-service--whole-updates list))
+                  (cl-letf (((symbol-function 'romacs-agent-index-outline) #'ignore)) (romacs-agent-service--begin list))
+                  (maphash (lambda (id _) (romacs-agent-service--row list id)) romacs-agent--sessions)
                   ;; One round of the body's work on other sessions: what a
                   ;; first round pays once is not counted as the body's.
                   (dolist (id warm)

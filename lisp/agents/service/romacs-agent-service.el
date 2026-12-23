@@ -30,7 +30,7 @@
 clients' and the relay's; a socket is deleted only while it is ours.")
 
 (defconst romacs-agent-service--whole-every 60
-  "Seconds between checks for session ids and stale summaries.")
+  "Seconds between checks for stale summaries.")
 
 (defvar romacs-agent-service--poll-timer nil "Looks at the store, prunes tokens, every few seconds.")
 
@@ -123,14 +123,14 @@ session's fold."
     (error (message "romacs-agent-service: %s" (error-message-string err)))))
 
 (defun romacs-agent-service--whole-when-idle ()
-  "Check stored ids and stale summaries with a reader after two idle seconds."
+  "Check the sessions loaded with a reader after two idle seconds."
   (when (and (romacs-agent-service--listening-p)
              (not (timerp romacs-agent-service--idle-timer)))
     (setq romacs-agent-service--idle-timer
           (run-with-idle-timer 2 nil (lambda ()
                                        (setq romacs-agent-service--idle-timer nil)
                                        (when (romacs-agent-service--listening-p)
-                                         (romacs-agent-service--reconcile-ids))
+                                         (romacs-agent-service--reconcile))
                                        (when (> (- (float-time) romacs-agent-service--pruned-at) 3600)
                                          (setq romacs-agent-service--pruned-at (float-time))
                                          (romacs-agent-service--commands-prune)))))))
@@ -271,8 +271,10 @@ from a client, of which none is defined, is ignored."
 
 (defun romacs-agent-service--projects-list (_rpc _params)
   "`agents/projects.list': each project sessions worked in, newest first."
-  (romacs-agent-service--catch-up)
-  (romacs-agent-service-catalog-projects (romacs-agent-service--list-rows romacs-agent-service--list)))
+  (romacs-agent-service-catalog-projects
+   (nconc (cl-loop for session being the hash-values of romacs-agent--sessions
+                   collect (cons (romacs-agent-cwd session) (romacs-agent-last-time session)))
+          (romacs-agent-index-directories))))
 
 (defun romacs-agent-service--providers-list (_rpc _params)
   "`agents/providers.list': enabled instances and the models they offer."
@@ -285,7 +287,7 @@ from a client, of which none is defined, is ignored."
          (session (romacs-agent-service--read-session id))
          (seq (romacs-agent-service--last-seq session))
          (cursor (romacs-agent-service--cursor session seq))
-         (row (gethash id (romacs-agent-service--list-rows romacs-agent-service--list)))
+         (row (romacs-agent-service--row romacs-agent-service--list id))
          (requests (romacs-agent-service--requests session))
          (pending (cl-loop for request being the hash-values of requests
                            collect (romacs-agent-service--request-wire request)))

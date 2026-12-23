@@ -251,7 +251,6 @@ def main():
     parser.add_argument('--timeout', type=float, default=120)
     parser.add_argument('--settle', type=float, default=1.0)
     parser.add_argument('--tools', default='')
-    parser.add_argument('--regime', default='loadup')
     parser.add_argument('--lines', type=int, default=20)
     parser.add_argument('--variant', action='append', choices=('session', 'isolate'))
     parser.add_argument('--counted-only', action='store_true', help='only perf-counted sessions')

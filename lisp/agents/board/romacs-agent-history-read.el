@@ -211,37 +211,44 @@ nil when its head names no prompt; nil when no transcript has it."
         (append (list :path path :size size :mtime mtime :harness harness :id id :config-dir config-dir)
                 (romacs-agent-history--describe path size mtime harness))))))
 
-(defun romacs-agent-history-items (&optional rows)
-  "The listed transcripts no Romacs session continues, loaded or a row,
-newest first.  Optional ROWS supplies already-read unloaded session rows
-from `romacs-agent-index-unloaded' to avoid a second manifest scan."
+(defun romacs-agent-history--loaded ()
+  "A table of the conversations and transcripts the loaded sessions continue."
+  (let ((known (make-hash-table :test #'equal)))
+    ;; A conversation by its identity: two configuration directories can
+    ;; hold the same id.
+    (maphash (lambda (_id session)
+               (puthash (romacs-agent--native-key (romacs-agent-harness session) (romacs-agent-config-dir session)
+                                                  (romacs-agent--native-id session))
+                        t known)
+               (when-let* ((imported (romacs-agent-imported session))) (puthash (plist-get imported :path) t known)))
+             romacs-agent--sessions)
+    known))
+
+(defun romacs-agent-history--recorded-p (item key)
+  "Whether a recorded session was imported from transcript ITEM or
+continues its conversation, KEY its identity (`romacs-agent--native-key')."
+  (or (romacs-agent-index-named 'import (plist-get item :path))
+      (and (stringp (plist-get item :id))
+           (cl-some (lambda (id)
+                      (when-let* ((session (romacs-agent-index-session id)))
+                        (equal key (romacs-agent--native-key (romacs-agent-harness session) (romacs-agent-config-dir session)
+                                                             (romacs-agent-harness-session session)))))
+                    (romacs-agent-index-named 'conversation (plist-get item :id))))))
+
+(defun romacs-agent-history-items ()
+  "The listed transcripts no Romacs session continues, loaded or recorded,
+newest first."
   (when romacs-agent-history--listing
-    (let ((known (make-hash-table :test #'equal))
-          ;; Read before the loaded, as its scan may wait.
-          (unloaded (or rows (and (file-directory-p (romacs-agent--state-root))
-                                  (romacs-agent-index-unloaded)))))
-      ;; A conversation by its identity: two configuration directories can
-      ;; hold the same id.
-      (maphash (lambda (_id session)
-                 (puthash (romacs-agent--native-key (romacs-agent-harness session) (romacs-agent-config-dir session)
-                                                    (romacs-agent--native-id session))
-                          t known)
-                 (when-let* ((imported (romacs-agent-imported session))) (puthash (plist-get imported :path) t known)))
-               romacs-agent--sessions)
-      ;; And unloaded sessions kept on disk, from their manifest row projection.
-      (dolist (row unloaded)
-        (when-let* ((path (nth 25 row)))
-          (puthash path t known))
-        (when-let* ((native (nth 24 row))
-                    (harness (nth 2 row))
-                    ((and (stringp harness) (not (string-empty-p harness)))))
-          (puthash (romacs-agent--native-key (intern harness) (nth 23 row) native) t known)))
-      (sort (cl-remove-if (lambda (item)
-                            (or (gethash (romacs-agent--native-key (plist-get item :harness) (plist-get item :config-dir)
-                                                                   (plist-get item :id))
-                                         known)
-                                (gethash (plist-get item :path) known)))
-                          romacs-agent-history--listing)
+    (let* ((keyed (mapcar (lambda (item)
+                            (cons (romacs-agent--native-key (plist-get item :harness) (plist-get item :config-dir)
+                                                            (plist-get item :id))
+                                  item))
+                          romacs-agent-history--listing))
+           (left (cl-remove-if (lambda (entry) (romacs-agent-history--recorded-p (cdr entry) (car entry))) keyed))
+           ;; Read after the recorded, which may wait.
+           (loaded (romacs-agent-history--loaded)))
+      (sort (cl-loop for (key . item) in left
+                     unless (or (gethash key loaded) (gethash (plist-get item :path) loaded)) collect item)
             (lambda (a b) (> (plist-get a :mtime) (plist-get b :mtime)))))))
 
 ;;; Reading transcripts

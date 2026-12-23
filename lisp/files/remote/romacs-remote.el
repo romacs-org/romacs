@@ -380,7 +380,7 @@ The local name is FILE's tail and keeps its text properties."
     (file-regular-p . romacs-remote--file-regular-p)
     (file-remote-p . romacs-remote--file-remote-p)
     (file-symlink-p . romacs-remote--file-symlink-p)
-    (file-system-info . ,(lambda (f) (romacs--remote-statvfs (expand-file-name f))))
+    (file-system-info . ,(lambda (f) (condition-case nil (romacs--remote-statvfs (expand-file-name f)) (file-error nil))))
     (file-truename . ,(lambda (f) (romacs--remote-truename (expand-file-name f))))
     (file-writable-p . ,(lambda (f) (let ((e (expand-file-name f))) (if (romacs--remote-stat e t) (romacs--remote-access e 2) (romacs--remote-access (file-name-directory e) 2)))))
     (insert-directory . romacs-remote--insert-directory)

@@ -12,11 +12,11 @@
 (require 'cl-lib)
 (require 'subr-x)
 (require 'romacs-agent-composer)
+(require 'romacs-agent-log-ahead)
 (require 'romacs-agent-log-core)
 (require 'romacs-agent-log-blocks)
 (require 'romacs-agent-log-render)
 (require 'romacs-agent-log-source)
-(require 'warm-restart-kept-out)
 
 (declare-function romacs-agent--uuid "romacs-agent-rpc" ())
 (declare-function romacs-agent--per-turn-p "romacs-agent-drivers" (session))
@@ -67,10 +67,6 @@ its properties: a secret in it is still marked `romacs-secret'."
 (defun romacs-agent-log--draft-raw ()
   "The composer's text as it is sent: `romacs-agent-log--draft-text' alone."
   (substring-no-properties (romacs-agent-log--draft-text)))
-
-(defun romacs-agent-log--draft-saved ()
-  "The composer's text as it may reach a disk, its secrets starred."
-  (warm-restart-redacted (romacs-agent-log--draft-text)))
 
 (defun romacs-agent-log--draft ()
   "The composer's text, trimmed, all of it however the chat is narrowed."
@@ -132,10 +128,9 @@ turn under way."
     (unless (or (plist-get answer :queued) (plist-get answer :command) slash-name
                 (not (romacs-agent-log--commands-p)) (romacs-agent--per-turn-p session)
                 (and steer (romacs-agent--steer-deferred-p session)))
-      (let ((start (copy-marker romacs-agent-log--end)))
-        (romacs-agent-log--prompt-own (list :text (romacs-agent-log--draft) :steer steer))
-        (push (cons (plist-get answer :draft-id) (cons start (copy-marker romacs-agent-log--end)))
-              romacs-agent-log--drawn-ahead)))))
+      (let ((text (romacs-agent-log--draft)))
+        (romacs-agent-log-ahead-draw (plist-get answer :draft-id) text
+                                     (lambda () (romacs-agent-log--prompt-own (list :text text :steer steer))))))))
 
 (defun romacs-agent-log--draft-answered (chat answer &optional slash-name steer)
   "CHAT's draft has ANSWER (`romacs-agent-submit'), when it is still the
@@ -145,7 +140,8 @@ It keeps its id, so a retry is the same draft, but
 for a `conflict': its id's earlier text was sent, so this text takes a
 new one.  SLASH-NAME names a recognized slash command sent directly;
 STEER, that it was sent into a turn under way."
-  (when (buffer-live-p chat)
+  (if (not (buffer-live-p chat))
+      (romacs-agent--run-hook 'romacs-agent-log-draft-answered-closed-functions answer)
     (with-current-buffer chat
       (when (and romacs-agent-log--sending (equal romacs-agent-log--sending (plist-get answer :draft-id)))
         (romacs-agent-log--sending-ended)

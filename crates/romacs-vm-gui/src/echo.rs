@@ -192,6 +192,7 @@ pub fn text(vm: &mut Vm) -> Result<String, String> {
 
 #[cfg(test)]
 mod tests {
+    use crate::test_world::{Boot, editor};
     use super::*;
     use romacs_vm::{CommandEvent, HostEvent, HostFrame, HostInput, WindowEnd};
     use std::{cell::RefCell, collections::VecDeque, rc::Rc};
@@ -320,18 +321,15 @@ mod tests {
     }
 
     fn workspace() -> (Vm, crate::command::Commands, crate::presentation::Presentation) {
-        let mut vm = Vm::new();
+        let mut vm = editor(Boot::LOADUP.frame, "echo");
         vm.set_collection_floor(1);
-        vm.set_frame_geometry(1200, 800, 20, 10).unwrap();
-        crate::startup::initialize(&mut vm).unwrap();
-        crate::eval_last_sexp::install(&mut vm).unwrap();
         (vm, crate::command::Commands::default(), crate::presentation::Presentation::default())
     }
 
-    /// The workspace takes subr.el's `undefined` over keyboard.el's
+    /// The full session takes subr.el's `undefined` over keyboard.el's
     /// stand-in: while a macro is defined, an undefined key signals.
     #[test]
-    fn the_workspace_takes_gnu_undefined() {
+    fn the_session_takes_gnu_undefined() {
         let (mut vm, _, _) = workspace();
         let got = vm.eval_source("(let ((defining-kbd-macro t)) (condition-case nil (progn (undefined) 'messaged) (error 'signalled)))").unwrap();
         assert_eq!(got.display().unwrap(), "signalled");
@@ -469,7 +467,7 @@ mod tests {
         let (mut vm, loadup) = crate::test_world::chain(crate::test_world::Boot { floor: Some(1), ..crate::test_world::Boot::GNU_ONLY });
         crate::test_home::private_home(&mut vm, "echo-keymap");
         let started = crate::startup::resume_loadup(&mut vm, crate::startup::Launch::GnuOnly, loadup).unwrap();
-        let loadup = started.loadup.as_ref().unwrap();
+        let loadup = &started.loadup;
         assert!(loadup.rows.iter().any(|r| std::path::Path::new(&r.site.name).file_name().is_some_and(|name| name == "backquote")
             && matches!(r.outcome, crate::loadup::Outcome::Complete { .. })), "{}", loadup.table());
         assert!(loadup.rows.iter().flat_map(|r| &r.nested).any(|n| n.0 == "elisp/pcase.el"), "{}", loadup.table());

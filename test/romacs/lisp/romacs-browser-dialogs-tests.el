@@ -198,6 +198,22 @@ to replace it; else the question is asked again."
           (should (equal (romacs-browser-downloads-destination '(:name "old.bin")) (expand-file-name "new.bin" dir))))
       (delete-directory dir t))))
 
+(ert-deftest romacs-browser-downloads-replaced-file-stays-the-later-ones ()
+  "Two downloads the user saves as one file: the first one's end leaves
+the file the second's, whose own end releases it."
+  (romacs-browser-dialogs-tests--downloads
+    (let* ((file (expand-file-name "same.bin" temporary-file-directory))
+           (romacs-browser-download-directory temporary-file-directory)
+           (romacs-browser-download-prompt t)
+           (romacs-browser-downloads--taken-by-id (make-hash-table)))
+      (cl-letf (((symbol-function 'read-file-name) (lambda (&rest _) file))
+                ((symbol-function 'y-or-n-p) #'always))
+        (dolist (id '(1 2)) (romacs-browser-downloads-destination (list :name "same.bin" :download id))))
+      (romacs-browser-downloads-release 1 file)
+      (should (eql (gethash file romacs-browser-downloads--taken) 2))
+      (romacs-browser-downloads-release 2)
+      (should-not (gethash file romacs-browser-downloads--taken)))))
+
 (ert-deftest romacs-browser-downloads-are-recorded-and-said ()
   "A download's changes replace its record, newest first; its start and
 end are said, its progress shows in the badge while it runs."

@@ -48,10 +48,10 @@ This is a temporary GUI adapter, not GNU command loading."
     name))
 
 (defvar romacs-gui--before-loadup nil)
-(defun romacs-gui--bind-journey-keys (specs after-loadup)
+(defun romacs-gui--bind-journey-keys (specs)
   "Bind each (KEY GNU ROMACS) in SPECS in the global map.
-When AFTER-LOADUP is non-nil, bind GNU if loadup redefined it compared to
-`romacs-gui--before-loadup', else ROMACS.  Return a string of \"1\"/\"0\"
+Bind GNU if loadup redefined it compared to `romacs-gui--before-loadup',
+else ROMACS.  Return a string of \"1\"/\"0\"
 flags recording which entries took GNU's command."
   (let ((map (current-global-map)) (bits ""))
     (while specs
@@ -59,13 +59,11 @@ flags recording which entries took GNU's command."
              (key (car spec))
              (gnu (car (cdr spec)))
              (romacs (car (cdr (cdr spec))))
-             (defined (and after-loadup
-                           (fboundp gnu)
+             (defined (and (fboundp gnu)
                            (not (eq (symbol-function gnu)
                                     (cdr (assq gnu romacs-gui--before-loadup)))))))
         (define-key map key (if defined gnu romacs))
-        (when after-loadup
-          (setq bits (concat bits (if defined "1" "0")))))
+        (setq bits (concat bits (if defined "1" "0"))))
       (setq specs (cdr specs)))
     bits))
 

@@ -438,19 +438,20 @@ impl World {
     /// arena and which maps no image yet may map one: under libtest's
     /// threads, which run many tests in one process, the mapping would be
     /// raced, and a process maps one image. A missing or stale world is built
-    /// first by a builder that runs the same test again (this process's own
-    /// arguments); BUILD gives it the VM and the carry, in build mode. The
-    /// builder first deletes the worlds of this executable before it was
-    /// rebuilt, and exits once it has built, or failed to; the test then
-    /// boots from source.
+    /// first by a builder, this executable run with `BUILDER_ARGS`, which must
+    /// ask for the same world; BUILD gives it the VM and the carry, in build
+    /// mode. The builder first deletes the worlds of this executable before
+    /// it was rebuilt, and exits once it has built, or failed to; the test
+    /// then boots from source.
     ///
     /// # Panics
     ///
     /// When the restored VM's `romacs-world-restart` fails: the world is
     /// the test's to answer for.
     #[must_use]
-    pub fn for_test<T: super::safe::SnapshotSafe + super::safe::Schema + 'static>(store: PathBuf, recipe: &[String],
-                                                            build: impl FnOnce() -> Result<(Vm, T), String>) -> Option<(Vm, T)> {
+    pub fn for_test<T: super::safe::SnapshotSafe + super::safe::Schema + 'static>(
+        store: PathBuf, recipe: &[String], builder_args: impl FnOnce() -> Vec<OsString>, build: impl FnOnce() -> Result<(Vm, T), String>,
+    ) -> Option<(Vm, T)> {
         // Before the key, which reads this executable.
         if !host::one_test_process() || !arena::serves_heap() || arena::mapped_image().is_some() {
             return None;
@@ -460,7 +461,7 @@ impl World {
         // executable before it was rebuilt, never another boot's.
         let exe = host::current_exe().ok()?;
         let world = World::new(store, vec![format!("consumer test: {}", recipe.join("; ")), format!("exe {}", exe.display())]).ok()?;
-        match world.launch::<T>(host::own_arguments, true, |_| {}) {
+        match world.launch::<T>(builder_args, true, |_| {}) {
             Launch::Restored { mut vm, carry, .. } => {
                 vm.world_reinit();
                 if let Err(error) = vm.eval_source("(romacs-world-restart)") {

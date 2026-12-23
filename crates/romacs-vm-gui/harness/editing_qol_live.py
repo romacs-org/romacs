@@ -61,8 +61,8 @@ def run(args, output: Path, report: dict) -> None:
     children = dict.fromkeys(('binary', 'clipboard_fixture', 'keyboard', 'compositor'))
     induced = {}
     try:
-        with live.session(args.binary, output, prefix='eq-', init='(setq romacs-qol-init-proof "PRIVATE_INIT_LOADED")\n',
-                          args=('--trace-scene', 'ordinary.txt'), rc_xml=rc_xml, env=extra, size='2532x1347', tools=TOOLS,
+        with live.session(args.binary, output, prefix='eq-', init='(setq inhibit-startup-screen t mode-require-final-newline nil romacs-qol-init-proof "PRIVATE_INIT_LOADED")\n',
+                          args=('--loadup', '--trace-scene', 'ordinary.txt'), rc_xml=rc_xml, env=extra, size='2532x1347', tools=TOOLS,
                           prepare=prepare) as s, (output / 'clipboard-fixture.log').open('w') as clipboard_log:
             root, env, work, process, log_path = s.root, s.env, s.work, s.process, s.log
             children.update(binary=process, compositor=s.processes[0], keyboard=s.processes[1])
@@ -96,7 +96,7 @@ def run(args, output: Path, report: dict) -> None:
                     keys('(progn ' + expression + ' (message "' + marker + '"))')
                     start = len(trace())
                     keys('-k', 'Return')
-                    scenes.wait(lambda: any(row == marker or row == '"' + marker + '"'
+                    scenes.wait(lambda: any(row in (marker, '⇒ "' + marker + '"')
                                          for row in scenes.current_rows(trace()[start:])),
                              args.timeout, marker, process)
 
@@ -207,7 +207,9 @@ def run(args, output: Path, report: dict) -> None:
                     meta('>')
                     keys('-M', modifier, '-k', 'BackSpace', '-m', modifier)
                     save(work / name, WORD_PREFIX, modifier + '-backspace-killed-four')
-                    require('(and (= (length kill-ring) 1) (equal (car kill-ring) "four"))',
+                    # Another program's clipboard is kept too, below the kill
+                    # (`save-interprogram-paste-before-kill').
+                    require('(equal kill-ring (list "four" "external word fixture; not the killed word"))',
                             'QOL_' + modifier.upper() + '_BACKSPACE_IS_WORD_KILL')
                     scenes.wait(lambda: clipboard_bytes() == b'four', args.timeout,
                              'word kill exported four', process)

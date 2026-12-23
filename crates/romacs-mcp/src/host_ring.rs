@@ -16,12 +16,15 @@
 
 mod classify;
 mod log;
+mod page;
 mod snapshot;
+mod thread;
 #[cfg(test)]
 mod tests;
 
 pub use snapshot::SnapshotQuery;
 use snapshot::{TurnAnchors, insert_slice, push_entry};
+use thread::OwnThread;
 
 use classify::{
     Handshake, answer_id, ask_id, handshake_model, handshake_out, is_agy_prompt_reply, is_claude_task_event,
@@ -355,6 +358,7 @@ pub struct RingStore {
     pending_notes: VecDeque<RingEntry>,
     native_selections: VecDeque<Json>,
     settings: [Option<RingEntry>; 2],
+    own_thread: OwnThread,
 }
 
 /// A borrowed host record. Only retained records need an owned copy.
@@ -389,6 +393,7 @@ impl RingStore {
             pending_notes: VecDeque::new(),
             native_selections: VecDeque::new(),
             settings: [None, None],
+            own_thread: OwnThread::default(),
         }
     }
 
@@ -532,6 +537,7 @@ impl RingStore {
             self.push_turn(rec);
             return false;
         };
+        self.own_thread.note_renewed(&note);
         let dirty = self.status.apply_note(&note);
         match note.get("type").and_then(Json::as_str) {
             Some("run") => self.push_handshake(rec),
@@ -549,6 +555,7 @@ impl RingStore {
         let mut user_input = false;
         let mut steer_id = None;
         if let Some(payload) = parse_field(rec.text, "in") {
+            self.own_thread.note_input(&payload);
             let (d, ask) = self.status.apply_in(rec.seq, &payload);
             dirty = d;
             resolved_ask = ask;
@@ -596,7 +603,12 @@ impl RingStore {
     fn apply_out_payload(&mut self, rec: &RingRecord<'_>, payload: &Json) -> bool {
         let idle = !self.status.in_turn;
         let kind = payload.get("type").and_then(Json::as_str);
-        let method = payload.get("method").and_then(Json::as_str);
+        self.own_thread.note_output(payload);
+        // What a subagent asks waits on the session's user; its turns and
+        // items are none of the session's.
+        let others = self.own_thread.is_not_of(rec.text);
+        let method = payload.get("method").and_then(Json::as_str)
+            .filter(|&method| !others || method == "serverRequest/resolved");
         let end = is_turn_end(kind, method, payload, !idle);
         let handshake = handshake_out(kind, method, payload, idle, self.status.saw_init);
         let (dirty, resolved_ask) = if self.status.consume_agy_prompt_reply(payload) {
@@ -661,6 +673,7 @@ impl RingStore {
         } else if method == Some("item/completed") {
             if let Some(id) = payload.pointer("/params/item/id").and_then(Json::as_str) {
                 active.anchors.note_item_end(id, seq);
+                active.anchors.streams.note_codex_end(id, seq);
             }
             if payload.pointer("/params/item/type").and_then(Json::as_str) == Some("agentMessage") {
                 active.anchors.note_completed_agent_message(seq);
@@ -680,6 +693,7 @@ impl RingStore {
         {
             active.end_uuid = None;
             active.anchors.note_message_start(seq);
+            active.anchors.streams.note_claude(seq, payload);
         }
         if (kind == Some("assistant") && payload.get("error").is_some_and(|v| !v.is_null()))
             || (kind == Some("system") && payload.get("status").and_then(Json::as_str) == Some("compacting"))
@@ -729,19 +743,10 @@ impl RingStore {
     }
 
     fn push_turn(&mut self, rec: &RingRecord<'_>) {
+        let others = self.own_thread.is_not_of(rec.text);
         if let Some(active) = self.active_turn_mut() {
-            active.anchors.note_stream_delta_if_first(rec.seq, rec.text);
-            if rec.text.contains("\"item/started\"")
-                && let Some(out) = parse_field(rec.text, "out")
-                && let Some(id) = out.pointer("/params/item/id").and_then(Json::as_str)
-            {
-                active.anchors.note_item_start(id.to_owned(), rec.seq);
-            } else if rec.text.contains("\"item/reasoning/summaryTextDelta\"")
-                && let Some(out) = parse_field(rec.text, "out")
-                && let Some(id) = out.pointer("/params/itemId").and_then(Json::as_str)
-                && out.pointer("/params/delta").and_then(Json::as_str).is_some_and(|s| !s.is_empty())
-            {
-                active.anchors.note_reasoning_delta(id.to_owned(), rec.seq);
+            if !others {
+                active.anchors.note_record(rec.seq, rec.text);
             }
             push_entry(&mut active.records, rec.into());
         }

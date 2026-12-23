@@ -5,7 +5,7 @@ use super::{Fwd, per_buffer::{FILE_NAME, FILE_TRUENAME}};
 use crate::{Value, Vm, list_index::Kind, prim::Fault, table::watch::Watch};
 use std::collections::{BTreeSet, HashMap};
 use std::os::unix::ffi::OsStrExt;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 type Position = (i64, u32);
 type Identity = (u64, u64);
@@ -15,7 +15,6 @@ type Result<T> = std::result::Result<T, Fault>;
 pub(crate) enum Key {
     Name(Vec<u8>),
     Saved(PathBuf),
-    Identity(Identity),
     Truename(Vec<u8>, usize),
     Number(Identity),
     VoidNumber,
@@ -34,23 +33,26 @@ pub(crate) struct Visits {
 impl Visits {
     pub(crate) fn remove(&mut self, node: u32) {
         if self.pending == Some(node) { self.pending = None; }
-        let Some((rank, keys)) = self.keys.remove(&node) else { return };
-        for key in keys {
-            self.truenames -= usize::from(matches!(key, Key::Truename(..)));
-            if let std::collections::hash_map::Entry::Occupied(mut entry) = self.by_key.entry(key) {
-                entry.get_mut().remove(&(rank, node));
-                if entry.get().is_empty() { entry.remove(); }
-            }
-        }
+        self.replace(node, 0, Vec::new());
     }
 
-    fn insert(&mut self, node: u32, rank: i64, keys: Vec<Key>) {
-        if keys.is_empty() { return; }
-        for key in &keys {
+    /// NODE holds exactly KEYS at RANK. Each kind of key occurs at most once.
+    /// A key it already holds at this rank keeps its place.
+    fn replace(&mut self, node: u32, rank: i64, keys: Vec<Key>) {
+        let (old_rank, old) = self.keys.remove(&node).unwrap_or_default();
+        let moved = old_rank != rank;
+        for key in keys.iter().filter(|&key| moved || !old.contains(key)) {
             self.truenames += usize::from(matches!(key, Key::Truename(..)));
             self.by_key.entry(key.clone()).or_default().insert((rank, node));
         }
-        self.keys.insert(node, (rank, keys));
+        for key in old.into_iter().filter(|key| moved || !keys.contains(key)) {
+            self.truenames -= usize::from(matches!(key, Key::Truename(..)));
+            if let std::collections::hash_map::Entry::Occupied(mut entry) = self.by_key.entry(key) {
+                entry.get_mut().remove(&(old_rank, node));
+                if entry.get().is_empty() { entry.remove(); }
+            }
+        }
+        if !keys.is_empty() { self.keys.insert(node, (rank, keys)); }
     }
 
     fn first(&self, key: &Key) -> Option<u32> {
@@ -90,11 +92,11 @@ impl Vm {
         self.list_indexes.visits = Some(visits);
     }
 
+    /// On an error the caller drops VISITS, which still has the old keys.
     fn finish_visit(&mut self, visits: &mut Visits) -> Result<()> {
         if let Some(node) = visits.pending.take() {
-            visits.remove(node);
             let (rank, buffer) = self.buffer_order.entry(node);
-            visits.insert(node, rank, self.visit_keys(buffer, visits.number_slot)?);
+            visits.replace(node, rank, self.visit_keys(buffer, visits.number_slot)?);
         }
         Ok(())
     }
@@ -124,7 +126,6 @@ impl Vm {
             if let Some(saved) = &fields.truename {
                 keys.push(Key::Saved(PathBuf::from(std::ffi::OsStr::from_bytes(saved))));
             }
-            if let Some(id) = fields.file_identity { keys.push(Key::Identity(id)); }
         }
         if let Some(text) = self.str_view(truename) {
             keys.push(Key::Truename(text.bytes.to_vec(), text.chars));
@@ -143,11 +144,6 @@ impl Vm {
     }
 
     fn visits(&mut self) -> Result<&Visits> {
-        let index = self.take_visits()?;
-        Ok(self.list_indexes.visits.insert(index))
-    }
-
-    fn take_visits(&mut self) -> Result<Box<Visits>> {
         let kind = Kind::Visit as usize;
         let stores = [self.objects.watch.stores(kind), self.conses.watch.stores(kind)];
         let number_slot = self.names.get("buffer-file-number").copied();
@@ -159,17 +155,17 @@ impl Vm {
             v
         } else {
             let mut v = Box::new(Visits { number_slot, stores, ..Visits::default() });
-            if !self.buffer_order.has_visits { return Ok(v); }
+            if !self.buffer_order.has_visits { return Ok(self.list_indexes.visits.insert(v)); }
             let mut walk = self.buffer_order.walk();
             while let Some(buffer) = self.buffer_order.advance(&mut walk) {
                 if steps.tick() { self.native_poll()?; }
                 let node = self.order_node(buffer).ok_or_else(|| Fault::Error("Missing buffer order node".into()))?;
                 let (rank, _) = self.buffer_order.entry(node);
-                v.insert(node, rank, self.visit_keys(buffer, number_slot)?);
+                v.replace(node, rank, self.visit_keys(buffer, number_slot)?);
             }
             v
         };
-        Ok(visits)
+        Ok(self.list_indexes.visits.insert(visits))
     }
 
     pub(crate) fn file_buffer(&mut self, key: &Key) -> Result<Value> {
@@ -177,44 +173,16 @@ impl Vm {
             return Ok(self.buffer_order.entry(node).1);
         }
         let current = self.buffer_cell();
-        if self.order_node(current).is_none() && self.matches_visit(current, key) {
+        if let Key::Name(name) = key && self.order_node(current).is_none() && self.visits_name(current, name) {
             return Ok(current);
         }
         Ok(Value::NIL)
     }
 
-    fn matches_visit(&self, buffer: Value, key: &Key) -> bool {
-        let Some(fields) = buffer.object_index_if().and_then(|i| self.objects.per_buffer(i)) else { return false; };
-        let Some(name) = fields.get(FILE_NAME).and_then(|v| self.str_view(v)) else { return false; };
-        match key {
-            Key::Name(bytes) => name.external_bytes().as_ref() == bytes,
-            Key::Saved(path) => fields.truename.as_deref().map(std::ffi::OsStr::from_bytes).map(Path::new) == Some(path),
-            Key::Identity(id) => fields.file_identity == Some(*id),
-            _ => false,
-        }
-    }
-
-    pub(crate) fn visit_candidates(&mut self, key: &Key) -> Result<Vec<Value>> {
-        let index = self.take_visits()?;
-        let mut buffers = Vec::new();
-        let mut steps = crate::quit::Steps::default();
-        if let Some(positions) = index.by_key.get(key) {
-            for &(_, node) in positions {
-                if steps.tick() { self.native_poll()?; }
-                buffers.push(self.buffer_order.entry(node).1);
-            }
-        }
-        self.list_indexes.visits = Some(index);
-        let current = self.buffer_cell();
-        if self.order_node(current).is_none() && self.matches_visit(current, key) {
-            buffers.push(current);
-        }
-        Ok(buffers)
-    }
-
-    pub(crate) fn visit_name(&self, buffer: Value) -> Option<Vec<u8>> {
-        let fields = self.objects.per_buffer(buffer.object_index_if()?)?;
-        self.file_name_bytes(fields.get(FILE_NAME)?)
+    fn visits_name(&self, buffer: Value, name: &[u8]) -> bool {
+        buffer.object_index_if().and_then(|i| self.objects.per_buffer(i))
+            .and_then(|fields| self.str_view(fields.get(FILE_NAME)?))
+            .is_some_and(|visited| visited.external_bytes().as_ref() == name)
     }
 
     pub(crate) fn truename_indexed(&mut self, slot: usize) -> bool {

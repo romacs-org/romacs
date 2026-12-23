@@ -323,12 +323,6 @@ session, also invoke `notifications-notify'."
   (let ((romacs-term-attention--dying-buffer (current-buffer)))
     (romacs-term-attention--redraw-if-open)))
 
-(defun romacs-term-attention--on-kill-buffer ()
-  "Refresh the attention list when any terminal buffer is killed."
-  (when (or romacs-term-session (derived-mode-p 'romacs-term-mode))
-    (let ((romacs-term-attention--dying-buffer (current-buffer)))
-      (romacs-term-attention--redraw-if-open))))
-
 ;;;; Attention list UI (`romacs-list-mode')
 
 (defun romacs-term-attention--make-row (entry)
@@ -497,7 +491,6 @@ attention."
 (add-hook 'romacs-term-mode-hook #'romacs-term-attention--redraw-if-open)
 (add-hook 'romacs-term-exit-hook #'romacs-term-attention--redraw-if-open)
 (add-hook 'romacs-term-close-hook #'romacs-term-attention--on-close)
-(add-hook 'kill-buffer-hook #'romacs-term-attention--on-kill-buffer)
 (add-hook 'window-selection-change-functions #'romacs-term-attention--on-window-change)
 (add-hook 'window-buffer-change-functions #'romacs-term-attention--on-window-change)
 
