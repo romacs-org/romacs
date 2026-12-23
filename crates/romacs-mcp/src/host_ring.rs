@@ -637,13 +637,16 @@ impl RingStore {
                 self.begin_turn_ring(None);
             }
             self.finish_turn_ring(rec, method, payload);
+        } else if let Some(ask) = resolved_ask {
+            // A cancellation can follow the result, even after the turn reached the log.
+            if let Some(turn) = self.turns.back_mut().or(self.last_finished.as_mut()) {
+                turn.anchors.note_resolved_ask(rec.seq, ask);
+                push_entry(&mut turn.records, rec.into());
+            } else {
+                push_pending(&mut self.pending_notes, rec);
+            }
         } else {
             self.track_turn(rec.seq, kind, method, payload);
-            if let Some(ask) = resolved_ask
-                && let Some(active) = self.active_turn_mut()
-            {
-                active.anchors.note_resolved_ask(rec.seq, ask);
-            }
             let startup = matches!(handshake, Handshake::FirstInit | Handshake::Reply)
                 || (idle && (is_handshake_error(payload) || rpc_id_prefix(payload, "initialize:")));
             self.retain_output(rec, kind, payload, startup);

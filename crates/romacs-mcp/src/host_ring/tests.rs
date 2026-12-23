@@ -703,3 +703,27 @@ fn claude_hooks_survive_replay_without_attention() {
     assert_eq!(read_status(&dir)["state"], "idle");
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn claude_late_cancel_reaches_cold_and_warm_replay() {
+    for held in [false, true] {
+        let dir = temp_dir("late-cancel");
+        let log = held.then(|| dir.join("unflushed"));
+        let mut ring = RingStore::open(&dir, log, 0, "claude".into(), "run".into()).unwrap();
+        let ask = json!({"type":"control_request","request_id":"q","request":{"subtype":"can_use_tool"}});
+        keep_one(&mut ring, 1, "in", &json!({"type":"user","uuid":"u"}));
+        keep_one(&mut ring, 2, "out", &ask);
+        keep_one(&mut ring, 3, "out", &json!({"type":"result"}));
+        keep_one(&mut ring, 4, "note", &json!({"type":"title","title":"new"}));
+        let cancel = json!({"type":"control_cancel_request","request_id":"q"});
+        keep_one(&mut ring, 5, "out", &cancel);
+        assert_eq!(read_status(&dir)["attention"], 0);
+        for from in [0, 5] {
+            assert_eq!(replay_vec(&mut ring, from).last().map(|line| &line["out"]), Some(&cancel));
+        }
+        if held {
+            assert_eq!(ring.chat_snapshot().0.last(), Some(&rec(5, "out", &cancel).2));
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}
