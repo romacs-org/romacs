@@ -64,7 +64,8 @@
           (kill-buffer buffer))))))
 
 (defun gnosis-test-node-fidelity--sync (journal same-time)
-  "Check external sync for JOURNAL or nodes with SAME-TIME timestamps."
+  "Check that sync reads an external edit of a node, or of a JOURNAL file.
+With SAME-TIME the edit keeps the exact old timestamp, else only its second."
   (gnosis-test-with-db
     (let* ((gnosis-nodes-dir (expand-file-name "nodes" gnosis-dir))
            (gnosis-journal-dir (expand-file-name "journal" gnosis-dir))
@@ -96,18 +97,12 @@
           (gnosis-nodes-db-sync))
         (should (equal before (gnosis-select '* table)))))))
 
-(ert-deftest gnosis-test-node-fidelity-node-same-second ()
-  "Node sync observes subsecond external edits and leaves unchanged rows alone."
-  (gnosis-test-node-fidelity--sync nil nil))
-
-(ert-deftest gnosis-test-node-fidelity-journal-same-second ()
-  "Public sync also observes journal edits within a retained timestamp second."
-  (gnosis-test-node-fidelity--sync t nil))
-
-(ert-deftest gnosis-test-node-fidelity-coarse-timestamps ()
-  "Coarse or preserved filesystem timestamps cannot hide changed contents."
-  (gnosis-test-node-fidelity--sync nil t)
-  (gnosis-test-node-fidelity--sync t t))
+(ert-deftest gnosis-test-node-fidelity-sync-compares-contents ()
+  "Neither an equal second nor an equal timestamp hides changed contents."
+  (dolist (journal '(nil t))
+    (dolist (same-time '(nil t))
+      (ert-info ((format "Journal %s, same time %s" journal same-time))
+        (gnosis-test-node-fidelity--sync journal same-time)))))
 
 (ert-deftest gnosis-test-node-fidelity-visited-sync ()
   "External sync indexes disk, preserving clean or modified visiting buffers."

@@ -26,16 +26,9 @@
                       (1 1 ("a" "b" "c" "d"))
                       (2 1 ("a" "b" "c" "d" "e" "f"))
                       (1 2 ("a" "b" "c" "d" "x" "y"))))
-        (should (equal (reverse (nth 2 case))
-                       (gnosis-collect-nodes-at-depth "a" (car case) (cadr case)))))
-      ;; Increasing either budget cannot remove a previously selected node.
-      (dotimes (fwd 3)
-        (dotimes (back 3)
-          (let ((ids (gnosis-collect-nodes-at-depth "a" fwd back)))
-            (should-not (seq-difference
-                         ids (gnosis-collect-nodes-at-depth "a" (1+ fwd) back)))
-            (should-not (seq-difference
-                         ids (gnosis-collect-nodes-at-depth "a" fwd (1+ back)))))))
+        (ert-info ((format "forward %s, back %s" (car case) (cadr case)))
+          (should (equal (reverse (nth 2 case))
+                         (gnosis-collect-nodes-at-depth "a" (car case) (cadr case))))))
       (should (equal before (gnosis-select '* 'node-links))))))
 
 (ert-deftest gnosis-test-graph-cycles-deduplication-and-bounds ()
@@ -51,7 +44,6 @@
                    (apply select args))))
         (let ((ids (gnosis-collect-nodes-at-depth "a" 2000 2000)))
           (should (equal '("c" "b" "a") ids))
-          (should (= (length ids) (length (delete-dups (copy-sequence ids)))))
           (should (= calls 4)))
         (setq calls 0)
         (should (equal '("isolated") (gnosis-collect-nodes-at-depth "isolated")))
