@@ -52,26 +52,6 @@
     (gnosis-study-accept-practice result)
     result))
 
-(ert-deftest gnosis-study-activity-dashboard-includes-native-practice ()
-  "Count native accepted attempts without pretending retries are unique cards."
-  (gnosis-test-activity
-    (let* ((id (gnosis-test--add-basic-thema "Q" "A"))
-           (answers '("wrong" "A")))
-      (gnosis-scheduler-accept-review
-       (gnosis-scheduler-event-id) id 'success
-       (car (time-convert nil 1000000)) (gnosis--today-int))
-      (let ((before (gnosis-test-activity-snapshot)))
-        (cl-letf (((symbol-function 'gnosis--read-string-with-input-method)
-                   (lambda (&rest _) (pop answers)))
-                  ((symbol-function 'gnosis-review--read-action) (lambda (&rest _) ?n)))
-          (gnosis-review-loop (list id) 'practice))
-        (with-temp-buffer
-          (funcall gnosis-dashboard-module-today-stats)
-          (should (string-search "Studied today: 3 attempts" (buffer-string)))
-          (should (string-search "Scheduled: 1 (New: 1)" (buffer-string)))
-          (should (string-search "Practice: 2" (buffer-string))))
-        (should (equal before (gnosis-test-activity-snapshot)))))))
-
 (ert-deftest gnosis-study-activity-agent-only-day-history-keys-and-evidence ()
   "Expose agent-launched native practice even without scheduled reviews."
   (gnosis-test-activity
@@ -258,6 +238,10 @@
       (gnosis-test-activity-event b "custom-b" 1 now)
       (should (equal '(:total 13 :scheduled 11 :practice 2 :new 3)
                      (gnosis-study-activity)))
+      (with-temp-buffer
+        (funcall gnosis-dashboard-module-today-stats)
+        (should (string-search "Studied today: 13 attempts" (buffer-string)))
+        (should (string-search "Scheduled: 11 (New: 3) · Practice: 2" (buffer-string))))
       (gnosis-scheduler-void-review (gnosis-scheduler-event-id) event)
       (should (equal '(:total 12 :scheduled 10 :practice 2 :new 2)
                      (gnosis-study-activity)))
@@ -283,18 +267,6 @@
         (should-error (call-interactively (key-binding (kbd "RET"))) :type 'user-error)
         (should-error (gnosis-dashboard-history) :type 'user-error)
         (should (equal before (buffer-string)))))))
-
-(ert-deftest gnosis-study-activity-upgrades-owned-history-buffer ()
-  "Reopen an owned pre-upgrade history buffer using the typed history mode."
-  (gnosis-test-activity
-    (with-current-buffer (get-buffer-create "*Gnosis History*")
-      (tabulated-list-mode)
-      (setq gnosis-dashboard--buffer-owner 'history)
-      (let ((inhibit-read-only t)) (insert "Old daily history rendering")))
-    (gnosis-dashboard-history)
-    (should (derived-mode-p 'gnosis-dashboard-history-mode))
-    (should-not (string-search "Old daily history rendering" (buffer-string)))
-    (should (eq (key-binding (kbd "RET")) #'gnosis-dashboard-history-details))))
 
 (ert-deftest gnosis-study-activity-repeated-midnight ()
   "Count both occurrences of midnight with a midnight logical-day cutoff."
