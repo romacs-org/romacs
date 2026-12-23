@@ -652,7 +652,7 @@ BODY sees `written', the methods of the requests written, newest first,
 
 ;; Signing waits inside the call, before MCP can retire it as deferred.
 (ert-deftest romacs-agent-mail-send-unwanted-while-encoding-sends-nothing ()
-  (dolist (how '(nil cancel close timeout))
+  (dolist (how '(nil cancel withdraw close timeout))
     (let* ((peer (make-pipe-process :name "agent-mail-peer" :noquery t))
            (romacs-mcp--generation 7) (romacs-mcp--peers (list peer))
            (romacs-mcp--active nil) (romacs-mcp--queue nil) (romacs-mcp--deferred nil)
@@ -669,6 +669,9 @@ BODY sees `written', the methods of the requests written, newest first,
                            (prog1 (funcall encode buf)
                              (pcase how
                                ('cancel (romacs-mcp--cancel peer 1))
+                               ;; Another call's withdrawal is not this one's.
+                               ('nil (romacs-mcp--withdraw peer 9 2))
+                               ('withdraw (romacs-mcp--withdraw peer 9 1))
                                ('close (romacs-mcp--close peer))
                                ('timeout (setq late 3600)))))))
                 (romacs-mcp--run
