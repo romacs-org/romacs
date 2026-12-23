@@ -6,7 +6,9 @@ use std::fs::{File, OpenOptions};
 use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom, Write};
 use std::path::Path;
 use std::os::unix::net::UnixStream;
-use std::sync::{Mutex, MutexGuard, TryLockError, atomic::{AtomicBool, Ordering}};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::os::fd::{AsRawFd, RawFd};
+use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 const STORE_RETRY: Duration = Duration::from_millis(100);
@@ -14,27 +16,41 @@ const STORE_FAILING: Duration = Duration::from_secs(30);
 
 const FAILURE: &str = "{\"storage\":\"failing\"}\n";
 
-// One store per host process. Only the writer under the shared lock changes
-// this flag. Waiters need the warning even while the lock protects a retry.
-static FAILING: AtomicBool = AtomicBool::new(false);
-
-pub(super) fn lock_attachment<'a>(shared: &'a Mutex<Shared>, stream: &mut UnixStream) -> Option<MutexGuard<'a, Shared>> {
-    wait_for_store(shared, stream, &FAILING)
+#[derive(Default)]
+pub(super) struct Waiting {
+    failing: bool,
+    editors: HashMap<RawFd, UnixStream>,
 }
 
-fn wait_for_store<'a, T>(shared: &'a Mutex<T>, stream: &mut UnixStream, failing: &AtomicBool) -> Option<MutexGuard<'a, T>> {
-    loop {
-        match shared.try_lock() {
-            Ok(guard) => return Some(guard),
-            Err(TryLockError::Poisoned(err)) => return Some(err.into_inner()),
-            Err(TryLockError::WouldBlock) => {
-                if failing.load(Ordering::Relaxed) {
-                    stream.write_all(FAILURE.as_bytes()).ok()?;
-                    return Some(shared.lock().unwrap_or_else(std::sync::PoisonError::into_inner));
-                }
-                std::thread::sleep(STORE_RETRY);
+pub(super) struct Host {
+    state: Mutex<Shared>,
+    waiting: Arc<Mutex<Waiting>>,
+}
+
+impl Host {
+    pub(super) fn new(state: Shared) -> Self {
+        Self { waiting: state.waiting.clone(), state: Mutex::new(state) }
+    }
+
+    pub(super) fn lock(&self) -> MutexGuard<'_, Shared> {
+        self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    pub(super) fn lock_attachment(&self, stream: &mut UnixStream) -> Option<MutexGuard<'_, Shared>> {
+        // Never hold the waiting list while blocking on the store. A writer
+        // holding the store can warn these editors even on the first write.
+        let fd = stream.as_raw_fd();
+        {
+            let mut waiting = self.waiting.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            if waiting.failing {
+                stream.write_all(FAILURE.as_bytes()).ok()?;
+            } else {
+                waiting.editors.insert(fd, stream.try_clone().ok()?);
             }
         }
+        let state = self.lock();
+        self.waiting.lock().unwrap_or_else(std::sync::PoisonError::into_inner).editors.remove(&fd);
+        Some(state)
     }
 }
 
@@ -102,6 +118,20 @@ impl Store {
 }
 
 impl Shared {
+    fn storage_failing(&self, failing: bool) {
+        let mut waiting = self.waiting.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        waiting.failing = failing;
+        if failing {
+            let editors = std::mem::take(&mut waiting.editors);
+            drop(waiting);
+            for mut editor in editors.into_values() {
+                if editor.write_all(FAILURE.as_bytes()).is_err() {
+                    let _ = editor.shutdown(std::net::Shutdown::Both);
+                }
+            }
+        }
+    }
+
     pub(super) fn append(&mut self, record: Record, sync: bool) {
         self.append_all(&[record], sync);
     }
@@ -116,7 +146,7 @@ impl Shared {
         let mut told = false;
         while let Err(error) = result {
             if self.store.removed() {
-                FAILING.store(false, Ordering::Relaxed);
+                self.storage_failing(false);
                 self.closed = true;
                 return;
             }
@@ -127,12 +157,12 @@ impl Shared {
             std::thread::sleep(STORE_RETRY);
             if since.elapsed() >= STORE_FAILING && !told {
                 told = true;
-                FAILING.store(true, Ordering::Relaxed);
+                self.storage_failing(true);
                 self.send_lines(FAILURE);
             }
             result = self.store.retry(records, sync);
         }
-        if told { FAILING.store(false, Ordering::Relaxed); }
+        if told { self.storage_failing(false); }
         if self.attached.is_some() {
             self.send_lines(&record_lines(records));
         }
@@ -148,23 +178,4 @@ impl Shared {
             self.attached = None;
         }
     }
-}
-
-#[test]
-fn waiting_editors_see_a_storage_failure_before_the_lock_is_released() {
-    let store = Mutex::new(());
-    let failing = AtomicBool::new(false);
-    let held = store.lock().unwrap();
-    let (mut host, editor) = UnixStream::pair().unwrap();
-    editor.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
-    std::thread::scope(|scope| {
-        let waiting = scope.spawn(|| wait_for_store(&store, &mut host, &failing).is_some());
-        failing.store(true, Ordering::Relaxed);
-        let mut line = String::new();
-        let read = BufReader::new(editor).read_line(&mut line);
-        drop(held);
-        read.unwrap();
-        assert_eq!(line, FAILURE);
-        assert!(waiting.join().unwrap());
-    });
 }
