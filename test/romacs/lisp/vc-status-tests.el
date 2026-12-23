@@ -745,6 +745,24 @@ that holds the git whose command line has the word `hold' names, until
     (should (equal (vc-status-tests--git root "show" ":b.txt") "staged elsewhere\n"))
     (should (equal (vc-status-tests--read root "b.txt") "bee\nhive\n"))))
 
+(ert-deftest vc-status-discard-refused-when-a-deleted-file-was-staged-again ()
+  (vc-status-tests--with-repo
+    (vc-status-tests--git root "rm" "-q" "b.txt")
+    (vc-status-tests--open root)
+    (vc-status-tests--write root "b.txt" "precious\n")
+    (vc-status-tests--git root "add" "b.txt")
+    (goto-char (romacs-section-start (vc-status-tests--file 'staged "b.txt")))
+    (should (string-match-p "changed since" (vc-status-tests--do #'vc-status-discard)))
+    (should (equal (vc-status-tests--git root "show" ":b.txt") "precious\n"))
+    (should (equal (vc-status-tests--read root "b.txt") "precious\n"))
+    ;; Deleted as listed: brought back.
+    (vc-status-tests--git root "rm" "-qf" "b.txt")
+    (vc-status-refresh)
+    (vc-status-tests--settle)
+    (goto-char (romacs-section-start (vc-status-tests--file 'staged "b.txt")))
+    (should-not (vc-status-tests--do #'vc-status-discard))
+    (should (equal (vc-status-tests--read root "b.txt") "bee\n"))))
+
 (ert-deftest vc-status-partial-staging-keeps-the-last-newline ()
   (vc-status-tests--with-repo
     (vc-status-tests--write root "e.txt" "old")

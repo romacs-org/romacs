@@ -609,8 +609,7 @@ out instead."
     (unless (and (or (not (plist-member entry :fingerprint))
                      (equal (plist-get entry :fingerprint) (vc-change--disk-print entry root)))
                  (or (null hunk)
-                     (vc-change--lines-at-p (vc-change-path (plist-get entry :file) root)
-                                            (plist-get (romacs-section-data hunk) :new)
+                     (vc-change--lines-at-p (vc-change-path (plist-get entry :file) root) (plist-get (romacs-section-data hunk) :new)
                                             (vc-change--hunk-new-lines hunk))))
       (user-error "%s changed since; refresh the view" (plist-get entry :file)))))
 
@@ -709,7 +708,7 @@ of nil is not known, and matches."
 (defun vc-change--moved-on (entry patch)
   "Why ENTRY's file moved on from what the view listed, PATCH (a buffer)
 its patch fetched now, or nil: the file on disk changed, or the patch's
-object names are not ENTRY's."
+object names are not ENTRY's, a deleted file having none now."
   (or (and (plist-member entry :fingerprint)
            (not (equal (plist-get entry :fingerprint)
                        (vc-change--disk-print entry (vc-change-root (vc-change--entry-change entry)))))
@@ -719,7 +718,8 @@ object names are not ENTRY's."
           (goto-char (point-min))
           (and (re-search-forward "^index \\([0-9a-f]+\\)\\.\\.\\([0-9a-f]+\\)" nil t)
                (not (and (vc-change--oid-like-p (plist-get entry :old-oid) (match-string 1))
-                         (vc-change--oid-like-p (plist-get entry :new-oid) (match-string 2))))
+                         (if (eq (plist-get entry :status) 'deleted) (string-match-p "\\`0+\\'" (match-string 2))
+                           (vc-change--oid-like-p (plist-get entry :new-oid) (match-string 2)))))
                (format "%s changed since it was listed; refresh" (plist-get entry :file)))))))
 
 (defun vc-change-apply-hunk (entry hunk verb &rest keys)
