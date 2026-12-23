@@ -223,13 +223,17 @@ while IFS= read -r line; do
   printf '%s\\n' \"$line\" >> \"$log\"
   case $line in
     *'\"initialize\"'*)
+      if [ \"$CLAUDE_CODE_RESUME_INTERRUPTED_TURN\" = 1 ]; then
+        echo '{\"type\":\"system\",\"subtype\":\"init\",\"session_id\":\"native\",\"model\":\"m\"}'
+      fi
       id=${line#*'\"request_id\":\"'}
       printf '{\"type\":\"control_response\",\"response\":{\"subtype\":\"success\",\"request_id\":\"%s\",\"response\":{}}}\\n' \"${id%%'\"'*}\" ;;
+    *'\"type\":\"finish\"'*) echo '{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"result\":\"finished\"}' ;;
     *'\"type\":\"user\"'*) echo '{\"type\":\"system\",\"subtype\":\"init\",\"session_id\":\"native\",\"model\":\"m\"}' ;;
   esac
 done
 "
-  "A Claude Code that keeps what it reads and ends no turn.")
+  "A Claude Code that keeps what it reads and ends a turn on request.")
 
 (defun romacs-agent-dead-host-tests--read (run)
   "What the harness RUN was resumed with read: how it goes on, then its messages."
@@ -296,10 +300,17 @@ The next goes into the turn it began.  The death was seen, or not yet."
         (romacs-agent-dead-host-tests--prompt run 'claude)
         (romacs-agent-dead-host-tests--kill run)
         (romacs-agent-dead-host-tests--wait "wake" (lambda () (romacs-agent-dead-host-tests--wakes run)))
+        (setf (romacs-agent-dead-host-tests--wakes run) nil)
         (romacs-agent-resume session)
         (romacs-agent-dead-host-tests--wait "start" (lambda () (romacs-agent--ready-p session)))
         (should (equal (romacs-agent-dead-host-tests--read run) '("goes on: 1")))
-        (should (romacs-agent-interrupted session)))))))
+        (should (romacs-agent-interrupted session))
+        (romacs-agent--attempt-due session (car (gethash session romacs-agent--attempts)))
+        (should (eq (romacs-agent-state session) 'running))
+        (romacs-agent--line session (romacs-mcp--object "type" "finish"))
+        (romacs-agent-dead-host-tests--wait "completion" (lambda () (romacs-agent-dead-host-tests--wakes run)))
+        (should (string-search "[completed" (car (romacs-agent-dead-host-tests--wakes run))))
+        (should-not (romacs-agent-failed session)))))))
 
 (ert-deftest romacs-agent-dead-host-every-harness-is-told-its-turn-was-cut ()
   "Resumed for a message, each harness is told before it that its turn was

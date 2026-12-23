@@ -54,6 +54,23 @@
         (prompt 11)
         (should (romacs-agent--agy-steerable-p session))))))
 
+(ert-deftest romacs-agent-agy-turn-end-keeps-only-detached-question-layer ()
+  (dolist (stop '("cancelled" "end_turn"))
+    (romacs-agent-agy-request-tests--with
+      (let* ((romacs-agent-event-functions '(romacs-agent-ask--on-event))
+             (questions (romacs-agent--agy-elicitation-questions (romacs-agent-agy-request-tests--form)))
+             (kept (romacs-agent-ask-open session (ask "detached") questions))
+             (p (prompt 10))
+             (active (romacs-agent-ask-open session (ask "active") questions)))
+        (unwind-protect
+            (progn
+              (out "id" p "result" (romacs-mcp--object "stopReason" stop))
+              (should-not (buffer-live-p active))
+              (should (buffer-live-p kept))
+              (feed "note" (romacs-mcp--object "type" "run" "harness" "agy"))
+              (should-not (buffer-live-p kept)))
+          (romacs-agent-ask-close-all session))))))
+
 (ert-deftest romacs-agent-agy-cancel-keeps-detached-and-later-requests ()
   (romacs-agent-agy-request-tests--with
     (let* ((detached (ask "detached"))
