@@ -126,7 +126,12 @@
             (progn
               (cl-letf (((symbol-function 'read-file-name) (lambda (&rest _) file))
                         ((symbol-function 'y-or-n-p) (lambda (&rest _) nil))
-                        ((symbol-function 'read-string) (lambda (&rest _) (pop answers)))
+                        ((symbol-function 'read-string)
+                         (lambda (prompt &optional initial &rest _)
+                           ;; The object label defaults to the file's name.
+                           (when (string-prefix-p "Label for " prompt)
+                             (should (equal "triangle" initial)))
+                           (pop answers)))
                         ((symbol-function 'gnosis-model--read-visual)
                          (lambda (hypothesis answer _context)
                            (let* ((path (car (gnosis-model-resolve hypothesis answer)))

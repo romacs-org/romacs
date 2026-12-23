@@ -70,8 +70,8 @@
              ((symbol-function 'gnosis-image-edit-regions)
               (lambda (scene) (copy-tree (alist-get 'regions scene))))
              ((symbol-function 'completing-read)
-              (lambda (prompt choices &rest _)
-                (if (string-prefix-p "Label visibility" prompt) "hide-all" (caar choices)))))
+              (lambda (_ choices &optional _predicate _require _initial _history default &rest _)
+                (or default (caar choices)))))
      ,@body))
 
 ;; An 8 by 6 grayscale JPEG.
@@ -195,9 +195,10 @@
        (setq major-mode 'gnosis-edit-mode)
        (goto-char (point-min))
        (cl-letf (((symbol-function 'gnosis-image--read-resource) (lambda (&rest _) reference))
+                 ;; RET on every other prompt: the card's own policy must be offered.
                  ((symbol-function 'completing-read)
-                  (lambda (prompt &rest _)
-                    (if (string-prefix-p "Expected" prompt) "2: Vein" "hide-all")))
+                  (lambda (prompt _choices &optional _predicate _require _initial _history default &rest _)
+                    (if (string-prefix-p "Expected" prompt) "2: Vein" default)))
                  ((symbol-function 'y-or-n-p) (lambda (&rest _) t)))
          (gnosis-image-attach))
        (let ((row (car (gnosis-export-parse-themata))))
@@ -307,6 +308,7 @@
                          (new-scene (gnosis-image-resolve new-reference)))
                     (should-not (equal reference new-reference))
                     (should (equal "Updated source" (alist-get 'source new-scene)))
+                    (should (equal "Author" (alist-get 'attribution new-scene)))
                     (should (equal raster-hash (gnosis-assets-hash (alist-get 'path new-scene))))
                     (dolist (index '(0 1 2 4 5 6 8)) (should (equal (nth index before) (nth index after))))
                     (gnosis-test-image-authoring-key "C-c C-c" 'gnosis-save)

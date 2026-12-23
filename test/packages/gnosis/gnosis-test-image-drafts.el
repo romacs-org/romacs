@@ -46,8 +46,8 @@
 (defmacro gnosis-test-image-drafts-input (&rest body)
   `(cl-letf (((symbol-function 'read-number) (lambda (_ initial) initial))
              ((symbol-function 'completing-read)
-              (lambda (prompt choices &rest _)
-                (if (string-prefix-p "Label visibility" prompt) "hide-all" (caar choices))))
+              (lambda (_ choices &optional _predicate _require _initial _history default &rest _)
+                (or default (caar choices))))
              ((symbol-function 'gnosis-image-edit-regions)
               (lambda (_) (copy-tree gnosis-test-image--regions))))
      ,@body))
@@ -254,8 +254,8 @@
                                    (if (string-prefix-p "Target label" prompt)
                                        (apply read-text prompt args) (car args))))
                                 ((symbol-function 'completing-read)
-                                 (lambda (prompt choices &rest _)
-                                   (if (string-prefix-p "Label visibility" prompt) "hide-all" (caar choices)))))
+                                 (lambda (_ choices &optional _predicate _require _initial _history default &rest _)
+                                   (or default (caar choices)))))
                         (should (eq (key-binding (kbd "C-c C-a")) #'gnosis-image-attach))
                         (if cancel
                             (progn

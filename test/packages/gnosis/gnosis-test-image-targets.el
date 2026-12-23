@@ -58,7 +58,11 @@
     (let ((before (copy-tree gnosis-image--regions)))
       (cl-letf (((symbol-function 'y-or-n-p) (lambda (&rest _) nil))) (execute-kbd-macro "D"))
       (should (equal before gnosis-image--regions)))
-    (cl-letf (((symbol-function 'read-string) (lambda (&rest _) "Renamed"))) (execute-kbd-macro "l"))
+    (cl-letf (((symbol-function 'read-string)
+               (lambda (_ &optional initial &rest _)
+                 (should (equal "Vein" initial))
+                 "Renamed")))
+      (execute-kbd-macro "l"))
     (should (equal "vein" (alist-get 'id (cadr gnosis-image--regions))))
     (should (equal "Renamed" (alist-get 'label (cadr gnosis-image--regions))))))
 
