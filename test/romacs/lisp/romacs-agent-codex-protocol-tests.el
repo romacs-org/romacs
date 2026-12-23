@@ -512,18 +512,34 @@ When given, pick and drop MODEL before resuming."
     (should-not (equal (romacs-agent-ui--current-effort session) "low"))))
 
 (ert-deftest romacs-agent-codex-sandbox-same-editor-reattach ()
-  (romacs-agent-codex-tests--with (:options '(:mode "on-request workspaceWrite user"))
-    (romacs-agent-codex-tests--ready session)
-    (notify "thread/settings/updated" "threadId" "th"
-            "threadSettings" (romacs-mcp--object "sandboxPolicy" (romacs-mcp--object "type" "workspaceWrite")))
-    (cl-flet ((policy () (gethash "sandboxPolicy" (gethash "params" (romacs-agent--codex-turn session 9 [])))))
-      (should-not (policy))
-      (setf (romacs-agent-caught-up session) nil)
-      ;; This attachment has no new settings to replay.
-      (setf (romacs-agent-caught-up session) t)
-      (romacs-agent--run-hook 'romacs-agent-caught-up-functions session)
-      (should (policy))
-      (should (equal (gethash "type" (policy)) "workspaceWrite")))))
+  (dolist (held '(nil t))
+    (romacs-agent-codex-tests--with (:options '(:mode "on-request workspaceWrite user"))
+      (romacs-agent-codex-tests--ready session)
+      (cl-flet ((report ()
+                  (notify "thread/settings/updated" "threadId" "th" "threadSettings"
+                          (romacs-mcp--object "sandboxPolicy" (romacs-mcp--object "type" "workspaceWrite"))))
+                (policy (turn) (gethash "sandboxPolicy" (gethash "params" turn))))
+        (report)
+        (should-not (policy (romacs-agent--codex-turn session 9 [])))
+        ;; No sandbox report in the replay.  Dispatch can precede observer release.
+        (let ((process (make-pipe-process :name "codex-reattach" :noquery t))
+              (romacs-agent--held (and held (romacs-agent--hold-make))))
+          (unwind-protect
+              (progn
+                (setf (romacs-agent-connection session) process
+                      (romacs-agent-state session) 'detached (romacs-agent-caught-up session) nil)
+                (romacs-agent-send session "after reattach")
+                (should (romacs-agent-queue session))
+                (should-not (last-written))
+                (romacs-agent--supervisor-attached session process)
+                (should (equal (gethash "method" (last-written)) "turn/start"))
+                (should (policy (last-written)))
+                (should (equal (gethash "type" (policy (last-written))) "workspaceWrite"))
+                (echo)
+                (report)
+                (romacs-agent--release)
+                (should-not (policy (romacs-agent--codex-turn session 10 []))))
+            (delete-process process)))))))
 
 (provide 'romacs-agent-codex-protocol-tests)
 ;;; romacs-agent-codex-protocol-tests.el ends here

@@ -159,14 +159,6 @@ harness's (`romacs-agent-mode-kind')."
           ((equal sandbox "workspaceWrite") 'edits)
           ((member approval '("untrusted" "on-request" "granular")) 'ask))))
 
-(defun romacs-agent--codex-forget-sandbox (session)
-  "Trust only sandbox reports since SESSION attached.
-The ring can keep the handshake and omit a later settings change."
-  (when (eq (romacs-agent-harness session) 'codex)
-    (romacs-agent--apply-driver-state session '(:sandbox nil))))
-
-(add-hook 'romacs-agent-caught-up-functions #'romacs-agent--codex-forget-sandbox -100)
-
 (defun romacs-agent--codex-apply-mode (mode params current)
   "Apply MODE to PARAMS, keeping CURRENT sandbox details on a type match."
   (pcase (split-string mode " ")
@@ -492,6 +484,8 @@ thread: its rollout, wherever its day put it, compressed or not."
   :skills-probe #'romacs-agent--codex-skills-probe
   :models-probe #'romacs-agent--codex-models-probe
   :argv #'romacs-agent--codex-argv
+  ;; The ring can omit a settings change since the last live report.
+  :reset-on-attach '(:sandbox nil)
   :next #'romacs-agent--codex-next
   :input #'romacs-agent--codex-input :compact-input #'romacs-agent--codex-compact
   :steerable (lambda (session)

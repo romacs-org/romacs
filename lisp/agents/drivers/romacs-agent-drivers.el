@@ -159,6 +159,8 @@ instances) is derived again when it changes.")
       `approval' carries :approval-wire, the pending request to keep
       before delivery.  `answered' removes it; `approval-withdrawn'
       removes it silently.  Both identify it with :request-id;
+  :reset-on-attach PLIST   optional: driver state updates applied after
+      replay, before observers run or queued messages can be sent;
   :next (SESSION)   its next object to write (from
       `romacs-agent-driver-state'): a startup step, or once ready a line
       it owes (an answer to its harness's request); :ready once started
