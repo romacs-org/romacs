@@ -159,6 +159,14 @@ harness's (`romacs-agent-mode-kind')."
           ((equal sandbox "workspaceWrite") 'edits)
           ((member approval '("untrusted" "on-request" "granular")) 'ask))))
 
+(defun romacs-agent--codex-forget-sandbox (session)
+  "Trust only sandbox reports since SESSION attached.
+The ring can keep the handshake and omit a later settings change."
+  (when (eq (romacs-agent-harness session) 'codex)
+    (romacs-agent--apply-driver-state session '(:sandbox nil))))
+
+(add-hook 'romacs-agent-caught-up-functions #'romacs-agent--codex-forget-sandbox -100)
+
 (defun romacs-agent--codex-apply-mode (mode params current)
   "Apply MODE to PARAMS, keeping CURRENT sandbox details on a type match."
   (pcase (split-string mode " ")

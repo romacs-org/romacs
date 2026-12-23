@@ -281,5 +281,40 @@
     (puthash "failure" (romacs-mcp--object "type" "usageLimitExceeded") item)
     (should (string-match-p "usageLimitExceeded" (romacs-agent--codex-output item)))))
 
+(ert-deftest romacs-agent-codex-sandbox-after-attachment ()
+  (dolist (initial '("workspaceWrite" "readOnly"))
+    (romacs-agent-codex-tests--with (:options '(:mode "never dangerFullAccess user"))
+      (let ((record (symbol-function 'romacs-agent--record)) records handshake)
+        (cl-letf (((symbol-function 'romacs-agent--record)
+                   (lambda (s r) (push r records) (funcall record s r))))
+          (let ((start (romacs-agent-codex-tests--handshake session #'last-written #'echo #'out)))
+            (echo)
+            (out "id" (gethash "id" start) "result"
+                 (romacs-mcp--object "thread" (romacs-mcp--object "id" "th")
+                                     "sandbox" (romacs-mcp--object "type" initial))))
+          (setq handshake (reverse records))
+          (dolist (turn '("first" "second" "last"))
+            (romacs-agent-send session turn)
+            (let ((policy (gethash "sandboxPolicy" (gethash "params" (last-written)))))
+              (should (equal (and policy (gethash "type" policy)) (and (equal turn "first") "dangerFullAccess"))))
+            (echo)
+            (notify "turn/started" "turn" (romacs-mcp--object "id" turn))
+            (when (equal turn "first")
+              (notify "thread/settings/updated" "threadId" "th"
+                      "threadSettings" (romacs-mcp--object "sandboxPolicy" (romacs-mcp--object "type" "dangerFullAccess"))))
+            (notify "turn/completed" "turn" (romacs-mcp--object "id" turn "status" "completed"))))
+        ;; The ring omitted the first turn and its only settings change.
+        (let ((copy (romacs-agent--make :id "c" :harness 'codex :provider "codex" :cwd dir :dir dir
+                                        :title "t" :state 'detached)))
+          (dolist (r (append handshake (last (reverse records) 3))) (funcall record copy r))
+          (setf (romacs-agent-caught-up copy) t)
+          (romacs-agent--run-hook 'romacs-agent-caught-up-functions copy)
+          (dolist (mode (if (equal initial "readOnly") '("untrusted readOnly user")
+                          '("on-request workspaceWrite user" "on-request workspaceWrite auto_review")))
+            (setf (romacs-agent-options copy) (list :mode mode))
+            (let ((params (gethash "params" (romacs-agent--codex-turn copy 9 []))))
+              (should (gethash "sandboxPolicy" params))
+              (should (equal (gethash "type" (gethash "sandboxPolicy" params)) initial)))))))))
+
 (provide 'romacs-agent-codex-protocol-tests)
 ;;; romacs-agent-codex-protocol-tests.el ends here
