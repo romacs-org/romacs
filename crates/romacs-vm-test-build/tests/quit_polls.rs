@@ -17,7 +17,9 @@
 
 #[path = "support/source_files.rs"]
 mod source_files;
-use std::path::{Path, PathBuf};
+#[path = "support/vm_root.rs"]
+mod vm_root;
+use std::path::PathBuf;
 
 /// The long loops: a file under `crates/romacs-vm/src` and the text that
 /// opens the function holding the loop.
@@ -126,7 +128,7 @@ const POLLS: &[&str] = &["native_poll", "kernel_poll", ".due()", "stop_due()", "
 const MARK: &str = "// NOPOLL:";
 
 fn src() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("src")
+    vm_root::vm_root().join("src")
 }
 
 /// The body of the function SOURCE opens at OPENER: from its first `{` to

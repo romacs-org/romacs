@@ -15,9 +15,9 @@ VM_SOURCE = 'crates/romacs-vm/src/gc.rs'
 
 
 def metadata():
-    """The checkout's two folded packages as `cargo metadata` gives them, without asking Cargo."""
+    """The checkout's folded packages and VM source-rule crate, without asking Cargo."""
     packages = []
-    for name in ('romacs-vm', 'romacs-vm-gui'):
+    for name in ('romacs-vm', 'romacs-vm-gui', 'romacs-vm-test-build'):
         home = ROOT / 'crates' / name
         targets = [{'name': name, 'kind': ['lib'], 'test': True}]
         targets += [{'name': path.stem, 'kind': ['test'], 'test': True} for path in sorted((home / 'tests').glob('*.rs'))]
@@ -99,19 +99,20 @@ class BootstrapReaders(unittest.TestCase):
 
 
 class SourceRules(unittest.TestCase):
-    def test_a_vm_source_edit_runs_each_rule_in_its_own_target(self):
-        flags, rule = quick_runs(VM_SOURCE)['romacs-vm']
+    def test_a_vm_source_edit_runs_each_rule_without_romacs_vm(self):
+        runs = quick_runs(VM_SOURCE)
+        self.assertEqual(runs['romacs-vm'], (['--lib'], 'all()'))
+        flags, rule = runs['romacs-vm-test-build']
         named = [name.partition('::')[2] for name in impact.SOURCE_RULES]
         self.assertTrue({'host_boundary_lint', 'no_remote_references'} <= set(named))
-        self.assertEqual(flags, ['--lib', *(flag for name in sorted(named) for flag in ('--test', name))])
+        self.assertEqual(flags, [flag for name in sorted(named) for flag in ('--test', name)])
         for name in named:
-            self.assertIn(f'binary_id(=romacs-vm::{name})', rule)
-        # `all' holds every integration test of the crate: too broad to build here.
+            self.assertIn(f'binary_id(=romacs-vm-test-build::{name})', rule)
         self.assertNotIn('romacs-vm::all', rule)
 
     def test_an_edited_rule_runs_alone_too(self):
-        self.assertEqual(quick_runs('crates/romacs-vm/tests/no_remote_references.rs'), {
-            'romacs-vm': (['--test', 'no_remote_references'], 'binary_id(=romacs-vm::no_remote_references)')})
+        self.assertEqual(quick_runs('crates/romacs-vm-test-build/tests/no_remote_references.rs'), {
+            'romacs-vm-test-build': (['--test', 'no_remote_references'], 'binary_id(=romacs-vm-test-build::no_remote_references)')})
 
     def test_other_edits_run_no_rule(self):
         self.assertNotIn('host_boundary_lint', str(quick_runs('crates/romacs-vm/tests/quit_async.rs', SUBR)))
@@ -120,8 +121,19 @@ class SourceRules(unittest.TestCase):
     def test_the_rules_are_structural_and_need_no_vm(self):
         self.assertTrue(set(impact.SOURCE_RULES) <= set(impact.STRUCTURAL) - set(impact.SLOW_RULES))
         for name in impact.SOURCE_RULES:
-            text = (ROOT / 'crates/romacs-vm/tests' / f'{name.partition("::")[2]}.rs').read_text()
+            package, target = name.split('::')
+            self.assertEqual(package, 'romacs-vm-test-build')
+            text = (ROOT / 'crates' / package / 'tests' / f'{target}.rs').read_text()
             self.assertNotRegex(text, r'(?m)^\s*use romacs_vm\b', name)
+
+    def test_check_source_rules_command_runs_every_rule_without_romacs_vm(self):
+        import subprocess
+        out = subprocess.check_output([sys.executable, '-B', str(ROOT / 'tools/check-source-rules'), '--list'],
+                                      cwd=ROOT, text=True).strip()
+        self.assertIn('-p romacs-vm-test-build', out)
+        self.assertNotIn('romacs-vm ', out)
+        for name in impact.SOURCE_RULES:
+            self.assertIn(f'--test {name.partition("::")[2]}', out)
 
 
 class Inventories(unittest.TestCase):
