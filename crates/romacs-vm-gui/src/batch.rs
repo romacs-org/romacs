@@ -53,7 +53,8 @@ pub(super) fn attach_cells(vm: &mut Vm) {
 /// the chain's end is the batch world's ([`boot`]).
 pub fn run_emacs(args: Vec<String>, quick: bool, store: Option<PathBuf>) -> Result<(), String> {
     // [`STORE_ENV`] places the worlds alone, never the compiled Lisp.
-    configure_compiled_lisp(store.as_deref(), false, None);
+    // A builder makes one world from source, whoever placed it.
+    if !romacs_vm::world::store::building() { configure_compiled_lisp(store.as_deref(), false, None); }
     let store = store.or_else(environment_store);
     super::spawn_evaluator(move || -> Result<(), String> {
         let mut vm = boot(store, false)?;

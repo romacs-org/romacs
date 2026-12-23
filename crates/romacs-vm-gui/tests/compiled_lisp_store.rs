@@ -124,6 +124,29 @@ fn only_the_command_line_places_compiled_lisp_beside_the_worlds() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// The builder of a cold store that `ROMACS_WORLD_STORE` names is started
+/// with `--world-store`, and still places no compiled Lisp beside it.
+#[test]
+fn a_world_builder_places_no_compiled_lisp_beside_the_worlds() {
+    let root = std::env::temp_dir().join(format!("romacs-compiled-builder-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let (home, worlds) = (root.join("home"), root.join("stores/worlds"));
+    std::fs::create_dir_all(home.join("tmp")).unwrap();
+    std::fs::create_dir_all(&worlds).unwrap();
+    // Waits for the builder, which a session would leave running.
+    let output = Command::new(env!("CARGO_BIN_EXE_romacs-vm-gui")).args(["--world-build", "--batch"])
+        .env_clear().env("PATH", "/usr/bin:/bin").env("HOME", &home).env("XDG_CONFIG_HOME", home.join("config"))
+        .env("XDG_CACHE_HOME", home.join("cache")).env("TMPDIR", home.join("tmp")).env("LANG", "C.UTF-8")
+        .env("ROMACS_COMPILED_LISP", "on").env("ROMACS_WORLD_STORE", &worlds)
+        .envs(["ROMACS_RUNTIME_ROOT", "ROMACS_LISP_DIR", "LD_LIBRARY_PATH"].iter()
+              .filter_map(|name| Some((name, std::env::var_os(name)?))))
+        .output().unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    assert!(std::fs::read_dir(&worlds).unwrap().next().is_some(), "the world was built there");
+    assert!(!root.join("stores/lisp").exists());
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// A user's library on `load-path` with no `.elc` compiles into the store
 /// (ledger/divergences VM2-LOADCOMPILED) whatever the entry's spelling: a `~`
 /// entry, a relative one and nil each name a directory under the session's
