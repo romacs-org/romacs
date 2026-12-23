@@ -176,6 +176,8 @@ const EXPANSION_MAX: usize = 1 << 15;
 pub(crate) fn expand_spaces(pattern: &[u8], spaces: &[u8]) -> Result<Option<Vec<u8>>, &'static str> {
     let spliced = splice(&spaces[..spaces.iter().position(|&b| b == 0).unwrap_or(spaces.len())]);
     let (mut out, mut copied, mut i) = (Vec::new(), 0, 0);
+    // Whether a `:]` may lie ahead: one look to the end finds none for all.
+    let mut named = true;
     while i < pattern.len() {
         i = match pattern[i] {
             b' ' => {
@@ -193,7 +195,7 @@ pub(crate) fn expand_spaces(pattern: &[u8], spaces: &[u8]) -> Result<Option<Vec<
                 }
                 end
             }
-            b'[' => bracket_end(pattern, i + 1),
+            b'[' => bracket_end(pattern, i + 1, &mut named),
             b'\\' => escape_end(pattern, i + 1),
             _ => i + 1,
         };
@@ -255,20 +257,44 @@ fn escape_end(pattern: &[u8], at: usize) -> usize {
 
 /// The end of the bracket expression whose `[` ends before AT, as GNU's
 /// compiler reads one: a leading `^`, a first `]` taken as itself, a
-/// `[:class:]` skipped whole, a range's end taken as itself.
-fn bracket_end(pattern: &[u8], at: usize) -> usize {
+/// `[:class:]` skipped whole, a range's end taken as itself. NAMED is
+/// cleared once no `:]` lies ahead, so that no later `[:` looks again.
+fn bracket_end(pattern: &[u8], at: usize, named: &mut bool) -> usize {
     let len = pattern.len();
     let mut i = at + usize::from(pattern.get(at) == Some(&b'^'));
     let first = i;
     while i < len {
-        if pattern[i..].starts_with(b"[:")
-            && let Some(close) = pattern[i + 2..].windows(2).position(|w| w == b":]") {
-            i += 2 + close + 2;
-            continue;
+        if *named && pattern[i..].starts_with(b"[:") {
+            if let Some(close) = pattern[i + 2..].windows(2).position(|w| w == b":]") {
+                i += 2 + close + 2;
+                continue;
+            }
+            *named = false;
         }
         if pattern[i] == b']' && i != first { return i + 1; }
         i += 1;
         if pattern.get(i) == Some(&b'-') && pattern.get(i + 1) != Some(&b']') { i += 2; }
     }
     len
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{bracket_end, expand_spaces};
+
+    /// One `[:` finds that no `:]` follows it for all after it.
+    #[test]
+    fn an_unclosed_class_is_looked_for_once() {
+        let mut named = true;
+        assert_eq!(bracket_end(b"[[:a] [[:b]", 1, &mut named), 5);
+        assert!(!named);
+        assert_eq!(bracket_end(b"[[:a]", 1, &mut named), 5);
+        let mut named = true;
+        assert_eq!(bracket_end(b"[[:a] b:] c]", 1, &mut named), 12);
+        assert!(named);
+        // Looked for each time, this takes minutes.
+        let many = "[[:".repeat(300_000) + "x]";
+        assert_eq!(expand_spaces(many.as_bytes(), b"\\s-+"), Ok(None));
+        assert_eq!(expand_spaces((many + " a").as_bytes(), b"\\s-+"), Err("Regular expression too big"));
+    }
 }
