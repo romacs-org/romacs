@@ -199,11 +199,15 @@ client still CLIENT."
   "SOURCE's session ID waits on REQUESTS, a table of handle id to request:
 its mirror's approvals, each the approval event that asks it."
   (when-let* ((session (gethash id (romacs-agent-remote-sessions source))))
-    (let ((approvals (make-hash-table :test #'equal)))
+    (let ((old (romacs-agent-approvals session)) (approvals (make-hash-table :test #'equal)))
       (maphash (lambda (handle request)
                  (puthash handle (append (list :type 'approval) (romacs-agent-wire--asked request)) approvals))
                requests)
       (setf (romacs-agent-approvals session) approvals)
+      (maphash (lambda (handle event)
+                 (unless (romacs-agent-ask--same-request-p event (gethash handle approvals))
+                   (romacs-agent-ask-close session handle)))
+               old)
       (romacs-agent--summary-stale id))))
 
 (cl-defmethod romacs-agent-log-source-request-event ((_source romacs-agent-remote) _session _id request)
