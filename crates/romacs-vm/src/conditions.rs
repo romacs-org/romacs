@@ -191,9 +191,6 @@ impl Vm {
             && let Some(condition) = self.forwarded_condition(error, y) {
             return Some(condition);
         }
-        if error == "integer overflow" {
-            return Some((self.intern("overflow-error"), Value::NIL));
-        }
         if error == "arithmetic error" {
             return Some((self.intern("arith-error"), Value::NIL));
         }
