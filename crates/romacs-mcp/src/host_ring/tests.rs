@@ -398,6 +398,32 @@ fn a_refused_codex_start_is_unstarted() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
+#[test]
+fn a_refused_claude_initialize_is_unstarted() {
+    let answer = |id: &str, subtype: &str| {
+        json!({"type": "control_response", "response": {"subtype": subtype, "request_id": id, "error": "bad hooks"}})
+    };
+    let dir = temp_dir("claude-refused");
+    let mut claude = RingStore::open(&dir, None, 0, "claude".into(), "run-c".into()).unwrap();
+    keep_one(&mut claude, 2, "out", &answer("romacs-init-1", "error"));
+    let refused = read_status(&dir);
+    assert_eq!(refused["state"], "unstarted");
+    assert_eq!(refused["failed"], "bad hooks");
+    assert_eq!(refused["doneSeq"], 2);
+    assert!(replay_vec(&mut claude, 0).iter().any(|v| v["seq"] == 2));
+    std::fs::remove_dir_all(dir).unwrap();
+
+    // A mode refused later fails no start.
+    let dir = temp_dir("claude-mode-refused");
+    let mut claude = RingStore::open(&dir, None, 0, "claude".into(), "run-m".into()).unwrap();
+    keep_one(&mut claude, 2, "out", &answer("romacs-init-1", "success"));
+    keep_one(&mut claude, 3, "out", &answer("romacs-mode-2", "error"));
+    let status = read_status(&dir);
+    assert_eq!(status["state"], "idle");
+    assert!(status["failed"].is_null());
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 /// Codex begins a goal's next turn unasked: its log can hold the start
 /// before the host hears of the turn.
 #[test]

@@ -344,6 +344,9 @@ INTERRUPTED says a prior turn was cut."
       (cond
        (selection
         (list (list :type 'selection-ack :request-id id :ok (equal subtype "success"))))
+       ((and (equal id (plist-get state :initialize)) (equal subtype "error"))
+        (list (list :type 'unstarted :text (format "Claude Code could not start: %s"
+                                                   (or (romacs-agent--value (gethash "error" response)) "refused")))))
        ((equal id (plist-get state :initialize))
         (romacs-agent--claude-started (gethash "response" response) (and interrupted (plist-get state :for-message))))
        (approval

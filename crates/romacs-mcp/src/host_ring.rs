@@ -27,9 +27,9 @@ use snapshot::{TurnAnchors, insert_slice, push_entry};
 use thread::OwnThread;
 
 use classify::{
-    Handshake, answer_id, ask_id, handshake_model, handshake_out, is_agy_prompt_reply, is_claude_task_event,
-    is_claude_turn_start, is_codex_plan_offer, is_handshake_error, is_input_turn_start, is_turn_end, output,
-    parse_field, resolved_ask_id, result_error, rpc_error_message, rpc_id_prefix,
+    Handshake, answer_id, ask_id, handshake_error, handshake_model, handshake_out, is_agy_prompt_reply,
+    is_claude_task_event, is_claude_turn_start, is_codex_plan_offer, is_input_turn_start, is_turn_end, output, parse_field,
+    resolved_ask_id, result_error, rpc_error_message, rpc_id_prefix,
 };
 use serde_json::{Value as Json, json};
 use std::collections::{BTreeMap, HashMap, VecDeque};
@@ -261,8 +261,7 @@ impl StatusTracker {
             return false;
         }
         if !self.in_turn
-            && is_handshake_error(payload)
-            && let Some(msg) = payload.get("error").and_then(rpc_error_message)
+            && let Some(msg) = handshake_error(payload).and_then(rpc_error_message)
         {
             self.failed = Some(msg);
             self.state = HostState::Unstarted;
@@ -632,7 +631,7 @@ impl RingStore {
                 active.anchors.note_resolved_ask(rec.seq, ask);
             }
             let startup = matches!(handshake, Handshake::FirstInit | Handshake::Reply)
-                || (idle && (is_handshake_error(payload) || rpc_id_prefix(payload, "initialize:")));
+                || (idle && (handshake_error(payload).is_some() || rpc_id_prefix(payload, "initialize:")));
             self.retain_output(rec, kind, payload, startup);
         }
         dirty
