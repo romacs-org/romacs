@@ -139,9 +139,10 @@ fn exit_of(process: &RemoteProcess) -> Exit {
 }
 
 /// A process whose output nobody reads delays no call, and none of its
-/// output is lost once somebody does.
+/// output is lost once somebody does. BSD seq prints a million as 1e+06, so
+/// the count stops short of it.
 fn unread_output_delays_nobody(conn: &Arc<RemoteConn>) {
-    let bridge = conn.spawn_process(launch("seq", &["1", "1000000"]), &mut || false).expect("seq");
+    let bridge = conn.spawn_process(launch("seq", &["1", "999999"]), &mut || false).expect("seq");
     thread::sleep(Duration::from_millis(300));
     let start = Instant::now();
     assert_eq!(conn.call(Request::Ping), Ok(Response::Pong));
@@ -149,7 +150,7 @@ fn unread_output_delays_nobody(conn: &Arc<RemoteConn>) {
     assert_eq!(bridge.process.exit(), None, "its output is still to come");
     let mut text = String::new();
     fs::File::from(bridge.stdout_read).read_to_string(&mut text).expect("output");
-    assert!(text.lines().map(|line| line.parse().ok()).eq((1..=1_000_000).map(Some)), "each line once, in order");
+    assert!(text.lines().map(|line| line.parse().ok()).eq((1..=999_999).map(Some)), "each line once, in order");
     assert_eq!(bridge.process.exit(), Some(Exit::Code(0)));
 }
 

@@ -370,6 +370,7 @@ pub(crate) fn build_render_event_loop(display: &super::DisplaySelection) -> Resu
 #[cfg(target_os = "macos")]
 pub(crate) fn build_render_event_loop(_display: &super::DisplaySelection) -> Result<EventLoop, String> {
     use winit::platform::macos::{ActivationPolicy, EventLoopBuilderExtMacOS};
+    crate::macos_app::name_application();
     let mut builder = EventLoop::builder();
     builder.with_activation_policy(ActivationPolicy::Regular).with_default_menu(true);
     builder.build().map_err(|error| format!("Cannot open the macOS window server: {error}"))
