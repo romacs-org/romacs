@@ -7,7 +7,7 @@ use rustc_hash::FxHashSet;
 use romacs_display_protocol::font::{ResolvedFontId, ResolvedGlyphId};
 use romacs_display_protocol::frame_glyphs::{FrameGlyph, MaterializedFaceData};
 use romacs_display_protocol::present_trace::{self, Stage};
-use romacs_display_protocol::types::{FaceId, Rect};
+use romacs_display_protocol::types::{Color, DisplayWindowId, FaceId, Rect};
 
 use super::super::super::glyph_atlas::{
     AnyAtlasEntry, ComposedGlyphKey, GlyphAtlasHandle, GlyphKey, SubpixelRequest, WgpuGlyphAtlas,
@@ -122,6 +122,8 @@ struct CharPaint<'g> {
     ink_clip: Option<Rect>,
     fg: [f32; 4],
     bg: [f32; 4],
+    /// Its window and that window's background, where a box shows behind it.
+    boxed: Option<(DisplayWindowId, Color)>,
 }
 
 /// The per-glyph atlas tessellation of one text pass.
@@ -211,6 +213,7 @@ impl TextTessellator<'_, '_> {
             }
             _ => (rf.fg, rf.bg),
         };
+        let boxed = glyph.window_id().filter(|_| super::super::blocks::behind(self.params.frame_glyphs, glyph, bg)).map(|window| (window, bg));
         Some(CharPaint {
             index,
             glyph,
@@ -221,6 +224,7 @@ impl TextTessellator<'_, '_> {
             ink_clip: moved(glyph.ink_clip(), offset),
             fg: coverage_foreground_color(fg, fg.a),
             bg: coverage_background_color(bg),
+            boxed,
         })
     }
 
@@ -365,7 +369,15 @@ impl TextTessellator<'_, '_> {
             return;
         }
         let opaque = if matches!(entry, AnyAtlasEntry::Subpixel(_)) { &mut out.subpixel } else { &mut out.mask };
-        push_coverage((entry, quad), (paint.strict, paint.ink_clip), opaque, &mut out.overhang);
+        let Some((window, base)) = paint.boxed else {
+            push_coverage((entry, quad), (paint.strict, paint.ink_clip), opaque, &mut out.overhang);
+            return;
+        };
+        for (piece, color) in super::super::blocks::pieces(self.params, window, base, ink) {
+            let Some(part) = clip_coverage(quad, Some(&piece)) else { continue };
+            let part = CoverageGlyphInstance { bg_color: coverage_background_color(color), ..part };
+            push_coverage((entry, part), (paint.strict, paint.ink_clip), opaque, &mut out.overhang);
+        }
     }
 }
 

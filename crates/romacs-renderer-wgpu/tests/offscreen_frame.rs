@@ -11,6 +11,8 @@ mod offscreen;
 
 use offscreen::{W, H, blank_frame, mapping_for, mapping_for_scale, px, read_bgra, render_target};
 use romacs_display_protocol::face::BoxVerticalEdges;
+#[path = "offscreen_frame/blocks_test.rs"]
+mod blocks_test;
 #[path = "offscreen_frame/boxes_test.rs"]
 mod boxes_test;
 #[path = "offscreen_frame/cursor_test.rs"]

@@ -41,7 +41,7 @@ when the server may have the message.  Gone once either is sent again.")
   "Composition kind: `compose', `reply', `reply-all', or `forward'.")
 
 (defvar-local message-romacs-mail-replied-id nil
-  "Message-ID to tag as replied after successful delivery.
+  "Name of the mail to tag as replied after successful delivery.
 The `message-' prefix lets `message-clone-locals' carry it to the send buffer.")
 
 (defvar-local romacs-mail-send--sep-overlay nil
@@ -508,7 +508,7 @@ When ALL is non-nil, compose a wide reply."
             (let ((inhibit-message t)) (message-yank-original))
             (romacs-mail-send--pad-reply-body)
             (romacs-mail-send--setup-buffer (if all 'reply-all 'reply))
-            (let ((mid (gethash "message_id" msg)))
+            (let ((mid (romacs-mail-name msg)))
               (when (and (stringp mid) (not (string-empty-p mid)))
                 (setq-local message-romacs-mail-replied-id mid)))
             (set-buffer-modified-p nil)))
@@ -631,8 +631,8 @@ still runs without, also fails a send whose Sent copy alone failed."
   (let* ((data (gethash "data" err))
          (kind (and (hash-table-p data) (gethash "kind" data))))
     (when (or (member kind '("unconfirmed" "disconnected"))
-              ;; The first two never reached the daemon.
-              (not (or (member kind '("unavailable" "withdrawn"))
+              ;; The first four never reached a daemon that takes them.
+              (not (or (member kind '("unavailable" "withdrawn" "outdated" "upgrading"))
                        (romacs-mail-find-capable-p "sent_copy_error"))))
       (romacs-mail-send-unconfirmed-text (gethash "message" err)))))
 
@@ -668,7 +668,7 @@ The draft is sent anew, so its first message is not to be resent."
 
 (defun romacs-mail-send--dispatch-spool (spool from draft-text &optional replied-id)
   "Send spooled file SPOOL from FROM via daemon, reopening DRAFT-TEXT on failure.
-When REPLIED-ID is a nonempty Message-ID, tag it `replied' once sent."
+When REPLIED-ID is a nonempty name of a mail, tag it `replied' once sent."
   (romacs-mail--notify "Sending...")
   (when (equal (plist-get romacs-mail-send--last-failed :spool) spool)
     (setq romacs-mail-send--last-failed nil))

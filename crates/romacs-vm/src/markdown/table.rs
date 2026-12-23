@@ -1,110 +1,182 @@
-//! A pipe table drawn as a grid within a width: its columns share the
-//! width by what they hold, cells wrap at spaces, and a table too wide for
-//! its narrowest columns is drawn as panels of columns, each with its
-//! header. The cells read as they render: their own Markdown's faces,
-//! without the marks around inline elements, a link as its label.
+//! A pipe table drawn within a width: its header, a rule, its rows. The
+//! columns share the width by what they hold, cells wrap at spaces, and a
+//! table too wide for its narrowest columns is drawn as panels of columns,
+//! each with its header. The cells read as they render: their own
+//! Markdown's faces, without the marks around inline elements, a link as
+//! its label.
 use super::spans::spans_with;
 use super::runs::{runs, Run};
 use super::{Kind, Span};
-use pulldown_cmark::{Event, Parser, Tag};
+use pulldown_cmark::{Alignment, Event, Parser, Tag};
 use std::ops::Range;
 
-/// A grid's text and runs, and its width with room for every column.
-#[derive(Debug, PartialEq, Eq)]
+/// A table as drawn. Its text ends in a newline if its source does.
+#[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct Grid {
     pub text: String,
     pub runs: Vec<Run>,
+    /// Its width with room for every column.
     pub natural_width: usize,
+    /// Each line ruled below, a panel's whole width: its header's last, and
+    /// every row's but the last when one takes more lines than one.
+    pub rules: Vec<Range<usize>>,
+    /// Each stretch of a link, and where in the source the link starts.
+    pub links: Vec<(Range<usize>, usize)>,
+    /// Each stretch of the source's own text, and where in the source it is.
+    pub pieces: Vec<(Range<usize>, usize)>,
 }
 
-/// One cell: its text (tabs as spaces), its runs, and its hideable link
-/// syntax ranges, relative to it.
+/// The table read: its columns' alignments, and its rows, header first.
+struct Table {
+    aligns: Vec<Alignment>,
+    rows: Vec<Vec<Cell>>,
+}
+
+/// One cell: its text (tabs as spaces), its runs, its hideable link syntax
+/// ranges, and its links and the stretches it has of the source, each where
+/// it starts in the source and its range. Runs and ranges are relative to
+/// the cell.
 struct Cell {
     text: String,
     runs: Vec<Run>,
     link_hide: Vec<Range<usize>>,
+    links: Vec<(usize, Range<usize>)>,
+    pieces: Vec<(usize, Range<usize>)>,
 }
 
-/// Borders above every element, and cells' own kinds above the row's.
-const BORDER: u32 = u32::MAX;
+/// Cells' own kinds above the row's.
 const HEADER: u32 = 1;
 const INLINE: u32 = 16;
 
-/// SOURCE, a pipe table, as a grid at most WIDTH columns wide (at least
+/// The columns before a line and after a rule, and between two cells.
+const INSET: usize = 2;
+const GAP: usize = 3;
+
+/// SOURCE, a pipe table, drawn at most WIDTH columns wide (at least
 /// 6), each character as many columns as COLUMNS says. When
 /// `DESCRIPTIVE_LINKS` is true, labelled links show their label alone; KNOWN
 /// tells whether a reference label is defined outside SOURCE.
 /// None when SOURCE holds no table.
 pub(crate) fn grid(source: &str, width: usize, descriptive_links: bool, known: &dyn Fn(&str) -> bool, columns: &dyn Fn(char) -> usize) -> Option<Grid> {
-    let source = &source[super::FrontMatter::read(source).end()..];
-    let rows: Vec<Vec<Cell>> = rows(source, known)
-        .into_iter()
-        .map(|row| row.into_iter().map(|cell| shown(cell, descriptive_links)).collect())
-        .collect();
-    if rows.is_empty() {
+    let body_start = super::FrontMatter::read(source).end();
+    let mut table = read(&source[body_start..], known);
+    if table.rows.is_empty() {
         return None;
     }
+    table.rows = table.rows.into_iter().map(|row| row.into_iter().map(|cell| shown(cell, descriptive_links)).collect()).collect();
+    let rows = &table.rows;
     let width = width.max(6);
     let count = rows.iter().map(Vec::len).max().unwrap_or(0).max(1);
     let minimum = rows.iter().flatten().flat_map(|c| c.text.chars().map(columns)).max().unwrap_or(0).max(2);
     let natural: Vec<usize> = (0..count).map(|i| rows.iter().filter_map(|r| r.get(i))
-        .map(|cell| cell.text.chars().map(columns).sum()).max().unwrap_or(0).max(minimum)).collect();
-    let natural_width = 1 + natural.iter().map(|n| n + 3).sum::<usize>();
-    let panel = ((width - 1) / (minimum + 3)).max(1);
-    let mut out = Out { text: String::new(), spans: Vec::new() };
+        .map(|cell| text_width(&cell.text, columns)).max().unwrap_or(0).max(minimum)).collect();
+    let panel = ((width + GAP - 2 * INSET) / (minimum + GAP)).max(1);
+    let mut out = Out::default();
     for (n, wants) in natural.chunks(panel).enumerate() {
         if n > 0 {
-            out.text.push('\n');
+            out.grid.text.push('\n');
         }
-        draw(&mut out, &rows, n * panel, &share(wants, width, minimum), columns);
+        draw(&mut out, &table, n * panel, &share(wants, width, minimum), columns);
     }
-    out.spans.push(Span { start: 0, end: out.text.len(), kind: Kind::Table, depth: 0 });
-    Some(Grid { runs: runs(&out.spans), text: out.text, natural_width })
+    let Out { mut grid, mut spans } = out;
+    if !source.ends_with('\n') {
+        grid.text.pop();
+    }
+    spans.push(Span { start: 0, end: grid.text.len(), kind: Kind::Table, depth: 0 });
+    grid.runs = runs(&spans);
+    grid.natural_width = drawn_width(&natural);
+    for (_, start) in grid.links.iter_mut().chain(&mut grid.pieces) {
+        *start += body_start;
+    }
+    Some(grid)
 }
 
+fn text_width(text: &str, columns: &dyn Fn(char) -> usize) -> usize {
+    text.chars().map(columns).sum()
+}
+
+/// The columns a panel with columns of WIDTHS takes, its insets included.
+fn drawn_width(widths: &[usize]) -> usize {
+    2 * INSET + widths.iter().sum::<usize>() + GAP * widths.len().saturating_sub(1)
+}
+
+/// A grid being drawn, and the spans its runs come from.
+#[derive(Default)]
 struct Out {
-    text: String,
+    grid: Grid,
     spans: Vec<Span>,
 }
 
 impl Out {
-    fn border(&mut self, s: &str) {
-        let start = self.text.len();
-        self.text.push_str(s);
-        self.spans.push(Span { start, end: self.text.len(), kind: Kind::Markup, depth: BORDER });
+    fn blanks(&mut self, columns: usize) {
+        self.grid.text.extend(std::iter::repeat_n(' ', columns));
+    }
+
+    /// The line from START, BLANKS short of its panel's edge, ruled below:
+    /// no other line has blanks at its end.
+    fn rule(&mut self, start: usize, blanks: usize) {
+        self.blanks(blanks);
+        self.grid.rules.push(start..self.grid.text.len());
+    }
+
+    /// PIECE of CELL, a HEADER's or not, with its runs and links.
+    fn piece(&mut self, cell: &Cell, piece: &Range<usize>, header: bool) {
+        let at = self.grid.text.len();
+        self.grid.text.push_str(&cell.text[piece.clone()]);
+        let placed = |start: usize, end: usize| {
+            let (start, end) = (start.max(piece.start), end.min(piece.end));
+            (start < end).then(|| start - piece.start + at..end - piece.start + at)
+        };
+        for run in &cell.runs {
+            let Some(Range { start, end }) = placed(run.start, run.end) else { continue };
+            // Innermost first: the first kind deepest.
+            self.spans.extend((INLINE..).zip(run.kinds.iter().rev()).map(|(depth, &kind)| Span { start, end, kind, depth }));
+        }
+        if header {
+            self.spans.push(Span { start: at, end: self.grid.text.len(), kind: Kind::TableHeader, depth: HEADER });
+        }
+        self.grid.links.extend(cell.links.iter().filter_map(|(source, r)| Some((placed(r.start, r.end)?, *source))));
+        self.grid.pieces.extend(cell.pieces.iter().filter_map(|(source, r)| {
+            Some((placed(r.start, r.end)?, source + piece.start.saturating_sub(r.start)))
+        }));
     }
 }
 
-/// The columns of ROWS from FIRST with WIDTHS, as one grid.
-fn draw(out: &mut Out, rows: &[Vec<Cell>], first: usize, widths: &[usize], columns: &dyn Fn(char) -> usize) {
-    let cols = first..first + widths.len();
-    let text_width = |s: &str| s.chars().map(columns).sum::<usize>();
-    let blank = Cell { text: String::new(), runs: Vec::new(), link_hide: Vec::new() };
-    let rule = format!("+-{}-+\n", widths.iter().map(|&w| "-".repeat(w)).collect::<Vec<_>>().join("-+-"));
-    out.border(&rule);
-    for (r, row) in rows.iter().enumerate() {
-        let lines: Vec<Vec<Range<usize>>> = cols.clone().zip(widths).map(|(i, &w)| wrap(&cell_at(row, i, &blank).text, w, columns)).collect();
-        let height = lines.iter().map(Vec::len).max().unwrap_or(1);
-        for l in 0..height {
-            out.border("| ");
-            for (k, (i, &w)) in cols.clone().zip(widths).enumerate() {
-                if k > 0 {
-                    out.border(" | ");
+/// The columns of TABLE from FIRST with WIDTHS, as one panel. When a body
+/// cell takes more lines than one, a rule parts each row from the next.
+fn draw(out: &mut Out, table: &Table, first: usize, widths: &[usize], columns: &dyn Fn(char) -> usize) {
+    let cells = |row: &[Cell]| -> Vec<Vec<Range<usize>>> {
+        widths.iter().enumerate().map(|(k, &w)| row.get(first + k).map_or_else(Vec::new, |cell| wrap(&cell.text, w, columns))).collect()
+    };
+    let wrapped: Vec<_> = table.rows.iter().map(|row| cells(row)).collect();
+    let height = |lines: &[Vec<Range<usize>>]| lines.iter().map(Vec::len).max().unwrap_or(0).max(1);
+    let ruled = wrapped.iter().skip(1).any(|lines| height(lines) > 1);
+    for (r, (row, lines)) in table.rows.iter().zip(&wrapped).enumerate() {
+        let last = height(lines) - 1;
+        for l in 0..=last {
+            let start = out.grid.text.len();
+            // Blanks wait for the text after them.
+            let mut blanks = INSET;
+            for (k, &w) in widths.iter().enumerate() {
+                let (cell, piece) = (row.get(first + k), lines[k].get(l));
+                let room = w.saturating_sub(cell.zip(piece).map_or(0, |(cell, piece)| text_width(&cell.text[piece.clone()], columns)));
+                let before = match table.aligns.get(first + k) {
+                    Some(Alignment::Right) => room,
+                    Some(Alignment::Center) => room / 2,
+                    _ => 0,
+                };
+                blanks += before;
+                if let Some((cell, piece)) = cell.zip(piece).filter(|(_, piece)| !piece.is_empty()) {
+                    out.blanks(std::mem::take(&mut blanks));
+                    out.piece(cell, piece, r == 0);
                 }
-                let c = cell_at(row, i, &blank);
-                let piece = lines[k].get(l).cloned().unwrap_or(0..0);
-                let start = out.text.len();
-                out.text.push_str(&c.text[piece.clone()]);
-                carry(&mut out.spans, &c.runs, piece.clone(), start);
-                if r == 0 && !piece.is_empty() {
-                    out.spans.push(Span { start, end: out.text.len(), kind: Kind::TableHeader, depth: HEADER });
-                }
-                let pad = w.saturating_sub(text_width(&c.text[piece]));
-                out.text.extend(std::iter::repeat_n(' ', pad));
+                blanks += room - before + GAP;
             }
-            out.border(" |\n");
+            if l == last && (r == 0 || (ruled && r + 1 < table.rows.len())) {
+                out.rule(start, blanks - GAP + INSET);
+            }
+            out.grid.text.push('\n');
         }
-        out.border(&rule);
     }
 }
 
@@ -131,32 +203,37 @@ fn shown(cell: Cell, descriptive_links: bool) -> Cell {
     let mut text = String::with_capacity(cell.text.len());
     let mut moved = vec![0; cell.text.len() + 1];
     let mut drop_idx = 0;
+    let source = cell.pieces.first().map_or(0, |(source, _)| *source);
+    let mut pieces: Vec<(usize, Range<usize>)> = Vec::new();
     for (at, c) in cell.text.char_indices() {
         moved[at] = text.len();
         while drop_idx < drops.len() && drops[drop_idx].end <= at {
             drop_idx += 1;
         }
         if drops.get(drop_idx).is_none_or(|d| d.start > at) {
+            let start = text.len();
             text.push(c);
+            match pieces.last_mut() {
+                Some((from, piece)) if *from + piece.len() == source + at => piece.end = text.len(),
+                _ => pieces.push((source + at, start..text.len())),
+            }
         }
     }
     moved[cell.text.len()] = text.len();
     let runs = cell.runs.into_iter().filter(|r| !hidden(r))
         .filter_map(|r| (moved[r.start] < moved[r.end]).then(|| Run { start: moved[r.start], end: moved[r.end], kinds: r.kinds }))
         .collect();
-    Cell { text, runs, link_hide: Vec::new() }
-}
-
-/// ROW's cell I, or BLANK past its end (a ragged row).
-fn cell_at<'a>(row: &'a [Cell], i: usize, blank: &'a Cell) -> &'a Cell {
-    row.get(i).unwrap_or(blank)
+    let links = cell.links.into_iter().filter_map(|(source, r)| {
+        (moved[r.start] < moved[r.end]).then(|| (source, moved[r.start]..moved[r.end]))
+    }).collect();
+    Cell { text, runs, link_hide: Vec::new(), links, pieces }
 }
 
 /// Widths for columns wanting NATURAL within WIDTH: each MINIMUM, then a
 /// column at a time one more while room is left and it wants more.
 fn share(natural: &[usize], width: usize, minimum: usize) -> Vec<usize> {
     let mut widths = vec![minimum; natural.len()];
-    let mut room = width.saturating_sub(1 + natural.len() * (minimum + 3));
+    let mut room = width.saturating_sub(drawn_width(&widths));
     while room > 0 && widths != natural {
         for (w, &n) in widths.iter_mut().zip(natural) {
             if room > 0 && *w < n {
@@ -170,13 +247,14 @@ fn share(natural: &[usize], width: usize, minimum: usize) -> Vec<usize> {
 
 /// TEXT cut into lines of at most WIDTH columns, as byte ranges: a cut
 /// goes after the last space that fits, else where the line is full; a
-/// character wider than a line has one to itself.
+/// character wider than a line has one to itself. No line ends in the
+/// spaces it is cut at, nor do they need room in it.
 fn wrap(text: &str, width: usize, columns: &dyn Fn(char) -> usize) -> Vec<Range<usize>> {
     let mut lines = Vec::new();
     let (mut start, mut used, mut space) = (0usize, 0usize, None::<usize>);
     for (at, c) in text.char_indices() {
         let w = columns(c);
-        if used > 0 && used + w > width {
+        if c != ' ' && used > 0 && used + w > width {
             let cut = space.filter(|&s| s > start).unwrap_or(at);
             lines.push(start..cut);
             used = text[cut..at].chars().map(columns).sum();
@@ -195,18 +273,10 @@ fn wrap(text: &str, width: usize, columns: &dyn Fn(char) -> usize) -> Vec<Range<
         }
     }
     lines.push(start..text.len());
-    lines
-}
-
-/// RUNS of a cell, those over PIECE of it, as spans of the grid from AT.
-fn carry(spans: &mut Vec<Span>, runs: &[Run], piece: Range<usize>, at: usize) {
-    for run in runs.iter().filter(|r| r.start < piece.end && r.end > piece.start) {
-        let (start, end) = (run.start.max(piece.start) - piece.start + at, run.end.min(piece.end) - piece.start + at);
-        // Innermost first: the first kind deepest.
-        for (depth, &kind) in (INLINE..).zip(run.kinds.iter().rev()) {
-            spans.push(Span { start, end, kind, depth });
-        }
+    for line in &mut lines {
+        line.end = line.start + text[line.clone()].trim_end_matches(' ').len();
     }
+    lines
 }
 
 /// SOURCE, a pipe table, with its columns aligned: each cell padded to its
@@ -228,9 +298,9 @@ pub(crate) fn align(source: &str, columns: &dyn Fn(char) -> usize) -> Option<Str
             .map(|i| {
                 let text = row.get(i).map_or("", String::as_str);
                 let pad = widths[i].saturating_sub(width(text));
-                match aligns.get(i).copied().unwrap_or(pulldown_cmark::Alignment::None) {
-                    pulldown_cmark::Alignment::Right => format!("{}{text}", " ".repeat(pad)),
-                    pulldown_cmark::Alignment::Center => format!("{}{text}{}", " ".repeat(pad / 2), " ".repeat(pad - pad / 2)),
+                match aligns.get(i).copied().unwrap_or(Alignment::None) {
+                    Alignment::Right => format!("{}{text}", " ".repeat(pad)),
+                    Alignment::Center => format!("{}{text}{}", " ".repeat(pad / 2), " ".repeat(pad - pad / 2)),
                     _ => format!("{text}{}", " ".repeat(pad)),
                 }
             })
@@ -240,11 +310,11 @@ pub(crate) fn align(source: &str, columns: &dyn Fn(char) -> usize) -> Option<Str
             let rule = widths
                 .iter()
                 .enumerate()
-                .map(|(i, &w)| match aligns.get(i).copied().unwrap_or(pulldown_cmark::Alignment::None) {
-                    pulldown_cmark::Alignment::Left => format!(":{}", "-".repeat(w - 1)),
-                    pulldown_cmark::Alignment::Right => format!("{}:", "-".repeat(w - 1)),
-                    pulldown_cmark::Alignment::Center => format!(":{}:", "-".repeat(w - 2)),
-                    pulldown_cmark::Alignment::None => "-".repeat(w),
+                .map(|(i, &w)| match aligns.get(i).copied().unwrap_or(Alignment::None) {
+                    Alignment::Left => format!(":{}", "-".repeat(w - 1)),
+                    Alignment::Right => format!("{}:", "-".repeat(w - 1)),
+                    Alignment::Center => format!(":{}:", "-".repeat(w - 2)),
+                    Alignment::None => "-".repeat(w),
                 })
                 .collect();
             out.push_str(&line(rule));
@@ -254,7 +324,7 @@ pub(crate) fn align(source: &str, columns: &dyn Fn(char) -> usize) -> Option<Str
 }
 
 /// Alignments and trimmed cell texts of SOURCE's first table, in one parse.
-fn align_rows(source: &str) -> Option<(Vec<pulldown_cmark::Alignment>, Vec<Vec<String>>)> {
+fn align_rows(source: &str) -> Option<(Vec<Alignment>, Vec<Vec<String>>)> {
     let mut aligns = None;
     let mut rows: Vec<Vec<String>> = Vec::new();
     let mut in_table = false;
@@ -277,33 +347,31 @@ fn align_rows(source: &str) -> Option<(Vec<pulldown_cmark::Alignment>, Vec<Vec<S
     Some((aligns?, rows))
 }
 
-/// SOURCE's table rows, header first: each cell's text and inline runs.
-fn rows(source: &str, known: &dyn Fn(&str) -> bool) -> Vec<Vec<Cell>> {
+/// SOURCE's first table, each cell with its inline runs and links; without
+/// rows when SOURCE holds none.
+fn read(source: &str, known: &dyn Fn(&str) -> bool) -> Table {
     let parsed = spans_with(source, false, known);
-    let all = runs(&parsed.spans);
-    let mut rows: Vec<Vec<Cell>> = Vec::new();
+    let links = parsed.links.into_iter().map(|(range, _)| range).collect();
+    let mut cells = Cells { source, runs: runs(&parsed.spans), link_hide: parsed.link_hide, links, cursors: [0; 3] };
+    let mut table = Table { aligns: Vec::new(), rows: Vec::new() };
     let mut in_table = false;
-    let mut run_cursor = 0;
-    let mut hide_cursor = 0;
     for (event, range) in Parser::new_ext(source, super::spans::options()).into_offset_iter() {
         match event {
-            Event::Start(Tag::Table(_)) if rows.is_empty() => in_table = true,
-            Event::End(pulldown_cmark::TagEnd::Table) if in_table => {
-                in_table = false;
-                if !rows.is_empty() {
-                    break;
-                }
+            Event::Start(Tag::Table(aligns)) => {
+                table.aligns = aligns;
+                in_table = true;
             }
-            Event::Start(Tag::TableHead | Tag::TableRow) if in_table => rows.push(Vec::new()),
+            Event::End(pulldown_cmark::TagEnd::Table) => break,
+            Event::Start(Tag::TableHead | Tag::TableRow) if in_table => table.rows.push(Vec::new()),
             Event::Start(Tag::TableCell) if in_table => {
-                if let Some(row) = rows.last_mut() {
-                    row.push(cell(source, range, &all, &mut run_cursor, &parsed.link_hide, &mut hide_cursor));
+                if let Some(row) = table.rows.last_mut() {
+                    row.push(cells.cell(range));
                 }
             }
             _ => {}
         }
     }
-    rows
+    table
 }
 
 /// Trimmed body range and tab-expanded text of a table cell at RANGE.
@@ -314,20 +382,29 @@ fn cell_text(source: &str, range: Range<usize>) -> (Range<usize>, String) {
     (body.clone(), source[body].replace('\t', " "))
 }
 
-/// The cell at RANGE of SOURCE, trimmed, with the inline kinds of ALL
-/// (the source's runs) and link-hide spans over it.
-fn cell(
-    source: &str,
-    range: Range<usize>,
-    all: &[Run],
-    run_cursor: &mut usize,
-    link_hide: &[Range<usize>],
-    hide_cursor: &mut usize,
-) -> Cell {
-    let (body, text) = cell_text(source, range);
-    let runs = slice_runs(all, run_cursor, &body);
-    let link_hide = slice_ranges(link_hide, hide_cursor, &body);
-    Cell { text, runs, link_hide }
+/// A source's runs, link syntax and links, each ascending, and how far the
+/// cells read so far reach into them.
+struct Cells<'a> {
+    source: &'a str,
+    runs: Vec<Run>,
+    link_hide: Vec<Range<usize>>,
+    links: Vec<Range<usize>>,
+    cursors: [usize; 3],
+}
+
+impl Cells<'_> {
+    /// The cell at RANGE of the source, trimmed.
+    fn cell(&mut self, range: Range<usize>) -> Cell {
+        let (body, text) = cell_text(self.source, range);
+        let [runs, hide, links] = &mut self.cursors;
+        Cell {
+            pieces: vec![(body.start, 0..text.len())],
+            text,
+            runs: slice_runs(&self.runs, runs, &body),
+            link_hide: slice_ranges(&self.link_hide, hide, &body),
+            links: slice_ranges(&self.links, links, &body).into_iter().map(|r| (body.start + r.start, r)).collect(),
+        }
+    }
 }
 
 /// Inline runs from sorted disjoint ALL intersecting BODY, advancing CURSOR.
@@ -400,9 +477,10 @@ mod tests {
             let _ = writeln!(src, "| **b{i}** | `c{i}\\|x` | [l{i}](https://e.org/{i}) | ~~s{i}~~ |");
         }
         let g = grid(&src, 120, true, &|_| false, &narrow).expect("grid");
-        assert!(g.text.contains("| b0 "));
-        assert!(g.text.contains("| b199 "));
+        assert!(g.text.contains("\n  b0 "));
+        assert!(g.text.contains("\n  b199 "));
         assert!(g.text.contains(" l199 "));
+        assert_eq!(g.links.len(), 200);
         assert!(!g.text.contains("https://e.org/199"));
         let a = align(&src, &narrow).expect("align");
         assert!(a.contains("**b199**"));

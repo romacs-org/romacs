@@ -175,6 +175,19 @@ impl Vm {
         stop
     }
 
+    /// Whether [`Self::search_stop`] could say to stop now: false where it
+    /// could not, for a few loads.
+    #[inline]
+    pub(crate) fn search_stop_possible(&self) -> bool {
+        #[cfg(test)]
+        if super::query_polls::counting() { return true; }
+        let word = self.mutator.quit.poll_word();
+        let [flag, _, throw_on_input] = self.quit_variables();
+        word & super::BUSY != 0
+            && (word & (super::PRESSES | super::DEADLINE | super::FORCE_QUIT) != 0 || flag != Value::NIL || throw_on_input != Value::NIL
+                || crate::host::user_signal_waiting(u8::MAX))
+    }
+
     fn stop_if(&self, armed: bool) -> NativeStop {
         let [flag, inhibit, _] = self.quit_variables();
         let inhibited = inhibit != Value::NIL;

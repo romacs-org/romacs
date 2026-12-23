@@ -263,7 +263,7 @@ Signals `user-error' if BUFFER is not running."
                                     (plist-get entry :last-exit-code)
                                   :null))))
     (when (plist-get snap :note) (puthash "note" (plist-get snap :note) obj))
-    obj))
+    (romacs-agent-term-wait--fit obj)))
 
 (defun romacs-agent-term--send (arguments)
   "Send validated text and/or logical keys to ARGUMENTS' terminal."

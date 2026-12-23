@@ -41,6 +41,11 @@ fn count_with<T>(stops: Option<(usize, usize)>, walk: impl FnOnce() -> T) -> (T,
     })
 }
 
+/// Whether a walk's polls are counted here.
+pub(super) fn counting() -> bool {
+    POLLS.with(|polls| polls.get().is_some())
+}
+
 pub(super) fn record() -> Option<bool> {
     POLLS.with(|polls| {
         let mut current = polls.get()?;

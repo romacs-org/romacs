@@ -117,8 +117,8 @@
       (cl-letf (((symbol-function 'browse-url) (lambda (url &rest _) (setq opened url))))
         ;; Exact match beats substring ([a] must open two.example, not one.example).
         (goto-char (point-min))
-        (search-forward "| a ")
-        (goto-char (+ (match-beginning 0) 2))
+        (search-forward "\n  a ")
+        (goto-char (+ (match-beginning 0) 3))
         (romacs-agent-log-open)
         (should (equal opened "https://two.example"))
         ;; Repeated identical labels match by occurrence index.
@@ -242,8 +242,8 @@
         (should (equal opened "https://long.example"))
         ;; Adjacent links [a](...)[b](...) remain distinct.
         (goto-char (point-min))
-        (search-forward "| ab ")
-        (goto-char (+ (match-beginning 0) 2))
+        (search-forward "\n  ab ")
+        (goto-char (+ (match-beginning 0) 3))
         (romacs-agent-log-open)
         (should (equal opened "https://a.example"))
         (forward-char 1)

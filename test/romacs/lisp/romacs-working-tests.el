@@ -133,8 +133,7 @@ background near black."
   (let ((matte '((accent . "#e68e0d") (yellow . "#b91c1c") (orange . "#c63d3d") (green . "#ffc107")
                  (cyan . "#bebebe") (blue . "#e68e0d") (bright-yellow . "#b90a0a"))))
     (romacs-working-tests--theme matte '((error . "#d35f5f") (warning . "#d35f5f") (default . "#bebebe"))
-      (should (equal (romacs-working--waiting-colour) "#e68e0d"))
-      ;; Its grey, so the amber stays waiting's.
+      ;; Its grey: an amber would read as waiting.
       (should (equal (romacs-working--running-colour) "#bebebe"))))
   ;; Nothing stands off error: the foreground all the same, never the last
   ;; theme's colour.

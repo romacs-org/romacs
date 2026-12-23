@@ -27,7 +27,9 @@ tests explicitly or expect their form counts to be checked at the full gate.
 For a stacked branch pass `BASE=REV` to quick
 or gate-small. [The impact map](../tools/lib/impact.py) decides what a path
 can reach. An unmapped path can require the full gate. No matches give no
-evidence.
+evidence. After an edit to the root `Cargo.toml`, or to `Cargo.lock` without a
+crate's manifest, quick still tests the changed crates but ends incomplete:
+other crates may be affected.
 
 ## Rust
 
@@ -129,7 +131,8 @@ Check new lint findings with
   `make check-MODULE`. The selectors are `SELECTOR=` and `TEST_FILES=`.
   Set `JOBS=` and `EMACS_TEST_TIMEOUT=` (seconds per file) to bound work.
   Each file starts a fresh process with a private HOME. Pass `--logs DIR`
-  to `tools/test-ert` to keep individual logs. The broader targets are
+  to `tools/test-ert` to keep individual logs. Its summary names each test
+  that used over a second of CPU in its own process. The broader targets are
   `make check`, `make check-expensive` and `make check-all`.
 - Check the runner with `make check-runner` and the GNU report parser with
   `python3 -m unittest discover -s test/gnu/tests -p test_ert_report.py`.
@@ -152,7 +155,8 @@ selection and cost before a broad run. Separate build time, bootstrap and
 body execution before raising limits or adding workers or caches.
 
 In `tools/dev-check`, `--threads` controls VM and support tests (default 8).
-Display packages run one test at a time, including in `--quick`. Use
+Display packages run one test at a time, but `--quick` runs the unit tests of
+`romacs-vm-gui`, which open no display, with those workers too. Use
 `--threads 1` to serialize every package. The batch scaling test still has
 its own internal workers.
 

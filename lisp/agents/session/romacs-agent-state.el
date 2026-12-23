@@ -39,9 +39,6 @@
 (defvar romacs-agent--selection-ack-function nil
   "Function called with SESSION and a `selection-ack' record event.")
 
-(defvar romacs-agent--settle-function nil
-  "Function called with (SESSION) at points where a waiting selection may apply.")
-
 (defvar romacs-agent--auto-answer-function nil
   "Function called with (SESSION REQUEST-ID) to answer an unasked approval.")
 
@@ -205,15 +202,6 @@ separator says it (`romacs-agent-log--doing')."
           ((and (eq state 'idle) (romacs-agent-failed session)) 'failed)
           (t 'idle))))
 
-(defun romacs-agent--allow-tool-calls (session)
-  "Answer every request SESSION's harness waits on that no user is asked
-\(`romacs-agent--auto-answer-function'), when its records are the live
-ones: what came while no editor was attached, or an answer lost with its
-connection, is answered on catching up."
-  (when (and romacs-agent--auto-answer-function (romacs-agent--live-p session))
-    (dolist (id (hash-table-keys (romacs-agent-approvals session)))
-      (funcall romacs-agent--auto-answer-function session id))))
-
 ;;; Event application
 
 (defun romacs-agent--apply-input-event (session event)
@@ -355,12 +343,15 @@ conversation, segments and title as the replay left them; each field
 only when it changed (`romacs-agent--manifest-put').  A failed write is
 said, and owed still: written at its next catching up."
   (when (gethash session romacs-agent--manifest-owed)
-    (let ((kept (romacs-agent--keep-harness-session session))
-          (titled (condition-case err (progn (romacs-agent--update-manifest session) t)
-                    (file-error (message "Could not update the manifest for %s: %s"
-                                         (romacs-agent-id session) (error-message-string err))
-                                nil))))
-      (when (and kept titled) (remhash session romacs-agent--manifest-owed)))))
+    (let* ((connection (romacs-agent-connection session))
+           (kept (romacs-agent--keep-harness-session session))
+           (titled (and (romacs-agent--same-attachment-p session connection)
+                        (condition-case err (progn (romacs-agent--update-manifest session) t)
+                          (file-error (message "Could not update the manifest for %s: %s"
+                                               (romacs-agent-id session) (error-message-string err))
+                                      nil)))))
+      (when (and kept titled (romacs-agent--same-attachment-p session connection))
+        (remhash session romacs-agent--manifest-owed)))))
 
 (add-hook 'romacs-agent-caught-up-functions #'romacs-agent--manifest-caught-up)
 (add-hook 'romacs-agent-replay-aborted-functions #'romacs-agent--manifest-caught-up)
@@ -410,7 +401,7 @@ instance and credentials stamp (`romacs-agent--run-note'), else nothing."
 harness's, the one EVENT names when it does (`romacs-agent-switch-harness').
 Approvals belong to one run, even on a turn the harness started itself.
 A new run can be the first evidence that the earlier supervisor died."
-  (when (romacs-agent--run-cut-p session)
+  (when (or (plist-get event :resume-turn) (romacs-agent--run-cut-p session))
     (setf (romacs-agent-interrupted session) t))
   (romacs-agent--clear-approvals session)
   (when (eq (romacs-agent-state session) 'waiting-approval)
@@ -603,6 +594,8 @@ stream's increment (`romacs-agent--increments'), which only retimes it."
       (romacs-agent--hold-event session event)
     (romacs-agent--run-hook 'romacs-agent-event-functions session event)))
 
+(setq romacs-agent--stop-event-function #'romacs-agent--raise)
+
 (defun romacs-agent--title-from (session text)
   "Name SESSION, whose title was generated, after its first prompt TEXT."
   (let ((line (romacs-agent--task-line text)))
@@ -681,16 +674,16 @@ SESSION owns the bookkeeping.  NEXT names the parent of a streamed delta."
            (puthash (plist-get event :request-id) wire (romacs-agent-approvals session))
            (romacs-agent--without event '(:approval-wire)))
        event))
-    ('approval-withdrawn
-     (let ((id (plist-get event :request-id)))
+    ((or 'approval-withdrawn 'answered)
+     (let ((id (plist-get event :request-id)) (silent (eq (plist-get event :type) 'approval-withdrawn))
+           (claims (plist-get (romacs-agent-driver-state session) :answered)))
        (remhash id (romacs-agent-approvals session))
-       (romacs-agent--apply-answered-event session id)
-       (when romacs-agent--forget-ask-function
-         (funcall romacs-agent--forget-ask-function session id)))
-     nil)
-    ('answered
-     (remhash (plist-get event :request-id) (romacs-agent-approvals session))
-     event)
+       (when (or silent (eq (plist-get event :how) 'harness))
+         (romacs-agent--apply-driver-state session (list :answered (remove id claims))))
+       (if (not silent) event
+         (romacs-agent--apply-answered-event session id)
+         (when romacs-agent--forget-ask-function (funcall romacs-agent--forget-ask-function session id))
+         nil)))
     ('tool
      (when (eq (plist-get event :state) 'started)
        (puthash (plist-get event :id) (or (plist-get event :parent) t) (romacs-agent-tools session)))

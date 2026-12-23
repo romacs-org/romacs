@@ -216,7 +216,7 @@ fn tree_rows_depths_snippets_and_single_message_show() {
     let shape: Vec<(&str, usize, &str, bool)> = tree
         .rows
         .iter()
-        .map(|r| (r.name.as_str(), r.depth, snippets[&r.id.to_string()].as_str().unwrap(), r.subject_changed))
+        .map(|r| (r.name.as_str(), r.depth, snippets[&r.mail].as_str().unwrap(), r.subject_changed))
         .collect();
     assert_eq!(
         shape,
@@ -230,9 +230,9 @@ fn tree_rows_depths_snippets_and_single_message_show() {
     assert_eq!(rows[1].parent, Some(rows[0].id));
     assert!(rows[2].tags.iter().any(|t| t == "unread"));
 
-    let one = romacs_mail::db::show::show_message(&conn, rows[2].id, &tmp.path().join("tmp")).expect("show");
+    let one = romacs_mail::db::show::show_message(&conn, rows[2].id).expect("show").into_reply(&tmp.path().join("tmp")).expect("reply");
     assert_eq!(one.len(), 1);
-    assert_eq!(one[0].id, rows[2].id);
+    assert_eq!((one[0].id, one[0].thread), (rows[2].id, thread));
 }
 
 #[test]

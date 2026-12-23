@@ -697,9 +697,8 @@ be its last, after the reply."
          (should (with-current-buffer chat (string-search draft (buffer-string)))))))))
 
 (ert-deftest romacs-agent-ring-kept-prompt-not-replayed-after-delete-fails ()
-  "A ring has no durable journal to prove a message was already sent."
-  (romacs-agent-ring-tests--with-live
-   nil
+  "A ring echo on cold replay proves delivery after a failed deletion."
+  (romacs-agent-ring-tests--with-live nil
    (lambda (ctx)
      (let* ((session (plist-get ctx :session)) (id (plist-get ctx :id))
             (dir (plist-get ctx :dir)) (control (plist-get ctx :control))
@@ -707,7 +706,6 @@ be its last, after the reply."
             (writes 0) warnings
             (romacs-agent-input-functions (cons (lambda (&rest _) (cl-incf writes)) romacs-agent-input-functions)))
        (should (process-get (romacs-agent-connection session) 'ring-host))
-       ;; This harness speaks after its first prompt.
        (romacs-agent-ring-tests--send-prompt session "prime")
        (romacs-agent-ring-tests--wait (lambda () (romacs-agent-ring-tests--snap-has session "reply-prime")) 5 "prime")
        (romacs-agent-ring-tests--action control "result")
@@ -717,7 +715,9 @@ be its last, after the reply."
                   (lambda (path items &rest more)
                     (if items (apply save path items more) (error "Disk full")))))
          (romacs-agent-send-later session "first")
-         (romacs-agent-ring-tests--wait (lambda () (romacs-agent-ring-tests--snap-has session "reply-first")) 5 "reply"))
+         (romacs-agent-ring-tests--wait
+          (lambda () (and (romacs-agent-ring-tests--snap-has session "reply-first")
+                          (not (gethash session romacs-agent--unconfirmed)))) 5 "reply and input echo"))
        (should (= writes 1))
        (should (equal (mapcar #'car (romacs-agent-store-queued id)) '("first")))
        (romacs-agent-ring-tests--action control "result")
@@ -734,8 +734,8 @@ be its last, after the reply."
            (romacs-agent-ring-tests--wait (lambda () (romacs-agent-caught-up session)) 5 "reattach")
            (should (= writes 1))
            (should-not (romacs-agent-queue session))
-           (should (equal (mapcar #'car (romacs-agent-store-queued id)) '("first")))))
-       (should (= (length warnings) 2))))))
+           (should-not (romacs-agent-store-queued id))))
+       (should (= (length warnings) 1))))))
 
 (ert-deftest romacs-agent-ring-cold-attach-and-exit-preserve-resume ()
   "LR-07: Cold-attaching to an idle ring host preserves --resume after exit via the non-empty log."
@@ -1538,7 +1538,7 @@ records before it."
                          (romacs-agent-ring-tests--wait (lambda () (null (funcall pending))) 5 "answered")
                          (with-current-buffer chat (romacs-agent-log--show-asks session))))))
        (should-not (buffer-local-value 'romacs-agent-log--asks chat))
-       (should (= 1 (romacs-agent-ring-tests--count "wants to run" (romacs-agent-ring-tests--said chat))))
+       (should (= 1 (romacs-agent-ring-tests--count "asked to run" (romacs-agent-ring-tests--said chat))))
        (should (equal (romacs-agent-ring-tests--said chat) (romacs-agent-ring-tests--whole (plist-get ctx :id))))))))
 
 (ert-deftest romacs-agent-ring-chat-keeps-its-pages-under-a-sent-prompt ()

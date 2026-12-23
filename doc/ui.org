@@ -599,7 +599,6 @@ returns a propertized string in theme-derived faces
 | =romacs-ui-hue-face=        | A stable hue of the 8-hue Oklch wheel for a key (authors, tags)      |
 | =romacs-ui-kv-block=        | Aligned key-value header lines (VC's header block)                   |
 | =romacs-ui-section-heading= | =▾=/=▸= chevron, icon, title, count pill, meta, trailing hairline       |
-| =romacs-ui-callout=         | A continuous GPU rail in the tone's colour over a tinted band        |
 | =romacs-ui-state-slots=     | Fixed two-column state glyphs (Mail's row marks)                     |
 
 ** Rules
@@ -615,9 +614,58 @@ foreground only: an underline or strike-through would draw a second line.
 
 =STYLE= =rail= is vertical: a crisp 3px bar down the stretch's left edge,
 the row's full height, its top and bottom snapped to device pixels each on
-its own, so the rails of lines one under another meet with no notch.  A
-callout's rail is =(space :width 1 :rule rail)= over =▌= on a graphic
+its own, so the rails of lines one under another meet with no notch.
+=romacs-ui-rail= is =(space :width 1 :rule rail)= over =▌= on a graphic
 display; batch keeps the =▌=.
+
+** Cards and bubbles
+
+=lisp/ui/romacs-ui-card.el= puts text on a rounded box the GPU draws behind
+it.  The box is one =romacs-block= text property over the whole stretch, so
+a card of a hundred lines costs what one of two does: no face marks its
+lines and no character draws its edge.  Copying, searching and agents get
+the words alone.
+
+- =romacs-ui-card= takes a body and =:look=, a tone of
+  =romacs-ui-surface-tones= or a hue face of the wheel.  =:head= is a
+  =romacs-ui-card-head= (icon, title, state pill, meta at the right) and
+  =:footer= a muted last line.  =:outline= draws the edge alone.
+- =romacs-ui-bubble= is a short message on a box as wide as its words.
+- =romacs-ui-block= is the box by itself, for text a view already draws.
+- =romacs-ui-tag= is a small one within a line of buffer text.  Header and
+  mode lines draw no boxes: a badge there is a pill or a chip.
+
+A box inside another is drawn on it.  Leave a blank line above and below a
+card: it grows a few pixels into each.
+
+What a look says is the same everywhere.  The user's words are an accent
+bubble.  A message that came in is a card in its sender's hue, one that went
+out is an outline.  A question that waits is a warning card, a plan an
+accent one, code a plain one.
+
+** Blocks
+
+The =romacs-block= property, on text or an overlay, draws a rounded box
+behind the text it covers: a card, a chat bubble, a chip.  It paints only;
+widths, wrapping, motion, clicks and copying are as without it, and
+=--batch= ignores it.  Its value is =(romacs-block . PLIST)=, or a list of
+these, the outermost first and at most four, for a box inside a box.
+
+| Key            | Meaning                                                                      |
+|----------------+------------------------------------------------------------------------------|
+| =:id=          | Adjacent text with an =equal= id is one box (without one, with the =eq= value) |
+| =:face=        | Its background fills the box                                                 |
+| =:edge=        | Non-nil draws a one device pixel outline in =:face='s foreground              |
+| =:rail=        | A face whose foreground draws a 3px bar down the left side                   |
+| =:radius=      | Corner radius in logical pixels, 8 by default                                |
+| =:extent=      | =full= (default) to the text area's right side, =fit= to the widest line, =inline= per row, behind the characters alone |
+| =:left=        | Where a =full= or =fit= box starts: columns, or =(PIXELS)=                    |
+| =:inset-right= | How far short of the right side a =full= box ends, in the same units          |
+| =:bleed=       | =(H . V)=, logical pixels the box reaches past its text, or stands inside it when negative; =V= is a number or =(UP . DOWN)= |
+
+A background in the text's own faces, the region for one, draws over the
+box.  The colours are read from the faces at each redisplay, so a theme
+switch recolours the boxes.  A malformed value draws nothing.
 
 ** Faces
 
@@ -655,12 +703,20 @@ red.
   hue the gamut leaves under chroma 0.1 at 5.5:1 (teal) reads at 4.5:1,
   lighter, so lightness keeps it from its neighbours.
 - Structure: =romacs-ui-kv-label=, =romacs-ui-section-heading=,
-  =romacs-ui-callout-rail=, =romacs-ui-callout-{info,warning,note,error}=
-  and their rails.  A band is one fixed Oklch lightness step off the
-  background (+0.045 on a dark theme, at least to L 0.2 near black; -0.035
-  on a light one) at chroma 0.03 in its tone's hue, so callouts weigh the
-  same on every theme; the step shrinks only where the text would fall
-  under 7:1 (or 85% of a low-contrast theme's own).
+  =romacs-ui-band= (the row at point in a table).
+- Surfaces: =romacs-ui-surface= (plain) and =romacs-ui-surface-LOOK= for
+  each tone and hue.  A surface is what a box is drawn in, never text's
+  face: its background fills the box, its foreground is the box's hairline.
+  A tint is one fixed Oklch lightness step: +0.045 on a dark theme, off
+  the lighter of background and floating glass and at least to L 0.25 near
+  black; -0.035 off the background on a light one.  Its chroma is 0.03 in
+  its tone's hue, so cards weigh the same on every theme.  The step shrinks
+  only where the text would fall under 7:1 (or 85% of a low-contrast
+  theme's own).
+- Selected surfaces: =romacs-ui-surface-selected=, and
+  =romacs-ui-surface-selected-TONE= for =romacs-ui-selected-tones=
+  (=romacs-ui-selected-face= picks by tone): a plain box lifted, a tone's
+  card as it is, both under a bright neutral outline.  For the box point is on in a list of them.
 - Motion: =romacs-ui-mark=, =romacs-ui-mark-accent=, =romacs-ui-beacon=,
   =romacs-ui-flash=.
 
@@ -733,6 +789,9 @@ a leaf.
   - Move onto a block label to edit the original directive.  Arguments
     stay visible.  Incomplete blocks keep their literal syntax.  Entries
     in =org-block-faces= take precedence.
+  - A source, example or export block stands on the rounded surface that
+    code has in chats and Markdown files (=romacs-ui-box-code=).  To have
+    your own band instead, give =org-block= a background.
   - A checkbox replaces its unordered bullet.  Progress, dates and tags
     stay as text.  The agenda highlights today and the current time.
     Turning presentation off preserves remote undo and columns.
@@ -751,8 +810,12 @@ a leaf.
   =─= text; =romacs-list-rule= and =romacs-agent-rule= inherit =romacs-ui-rule=.
   =romacs-list-empty-mark=, an animation ID, puts a compact Romacs mark before
   a list's empty text: the agents board's "All settled" carries it.  On
-  the board a project keeps one hue: a rail down each of its cards, its name
-  and its active sessions counted in the header.  Rows change in
+  the board a session stands on a card only when it needs you: the warning
+  surface while it waits, the error surface when it failed or never started.
+  Every other session is plain text.  The selected one has an outline, the
+  only outline there is, so a fill always means state.  A project keeps one
+  hue: a rail beside each of its sessions, its name and its active sessions
+  counted in the header.  Rows change in
   place and move only when their thread needs you, fails, ends or starts work,
   together, and never within =romacs-agent-board-still-seconds= of a key.  Live
   session state keeps =romacs-working='s spinners, its one indication.

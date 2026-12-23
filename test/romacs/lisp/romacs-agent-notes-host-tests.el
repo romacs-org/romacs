@@ -164,7 +164,6 @@ state and runtime directories its own."
        (should (zerop (romacs-agent-held-notes-count)))
        (romacs-agent-notes-host-tests--check session '("plan"))))))
 
-;;; romacs-agent-notes-host-tests.el ends here
 
 (ert-deftest romacs-agent-notes-host-a-batch-process-writes-its-notes-before-ending ()
   ;; A batch process (a turns' fill, a script) noting a session with no
@@ -203,3 +202,41 @@ state and runtime directories its own."
        (delete-process thief))
      (should (romacs-agent-notes-host-tests--until (lambda () (romacs-agent-notes-host-tests--written session)) "its notes written and its host gone"))
      (romacs-agent-notes-host-tests--check session '("plan")))))
+
+(ert-deftest romacs-agent-notes-host-refused-editor-backs-off ()
+  (romacs-agent-notes-host-tests--with
+   (lambda (session)
+     (let* ((sock (romacs-agent-host-socket session))
+            (romacs-agent--notes-tried (make-hash-table :test #'equal))
+            (romacs-agent--notes-retrying (make-hash-table :test #'equal))
+            (refusals 0) host other accepted
+            (romacs-agent-event-functions
+             (list (lambda (_ event)
+                     (when (equal (plist-get event :text) "another server is attached")
+                       (cl-incf refusals))))))
+       (make-directory (file-name-directory sock) t)
+       (setf (romacs-agent-state session) 'ended)
+       (unwind-protect
+           (progn
+             (setq host (start-process "notes-test" nil (romacs-agent-notes-host-tests--host)
+                                       "--dir" (romacs-agent-dir session) "--socket" sock "--" "cat"))
+             (romacs-agent-notes-host-tests--until (lambda () (file-exists-p sock)))
+             (setq other (make-network-process :name "other" :family 'local :service sock :noquery t
+                                               :filter (lambda (_ text) (setq accepted (concat accepted text)))))
+             (process-send-string other "{\"attach\":{\"from\":1,\"steal\":false}}\n")
+             (romacs-agent-notes-host-tests--until (lambda () (string-search "attached" (or accepted ""))))
+             (romacs-agent-set-plan session t)
+             (romacs-agent-notes-host-tests--until (lambda () (> refusals 0)))
+             (let ((end (+ (float-time) 0.3)))
+               (romacs-agent-notes-host-tests--until (lambda () (or (> refusals 1) (>= (float-time) end)))))
+             (should (= refusals 1))
+             (should (= (romacs-agent-held-notes-count) 1))
+             (should (process-live-p other))
+             (delete-process other)
+             (romacs-agent-notes-host-tests--until (lambda () (zerop (romacs-agent-held-notes-count))))
+             (romacs-agent-notes-host-tests--check session '("plan")))
+         (clrhash romacs-agent--held-notes)
+         (when other (delete-process other))
+         (when host (delete-process host)))))))
+
+;;; romacs-agent-notes-host-tests.el ends here

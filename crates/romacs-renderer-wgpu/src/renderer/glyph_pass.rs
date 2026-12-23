@@ -68,6 +68,8 @@ pub(super) use walk::{Tessellated, count_text};
 pub(super) struct GlyphLayers {
     /// Window, stretch, character and image backgrounds of the text rows.
     backgrounds: Vec<RectInstance>,
+    /// How many of them, the first, are the windows' own.
+    windows: u32,
     /// Fringe bitmaps, over the backgrounds and under the text.
     fringes: Vec<RectInstance>,
     /// Chrome rows' backgrounds, drawn before their text.
@@ -113,7 +115,8 @@ pub(super) fn begin_glyph_pass<'e>(
 
 impl WgpuRenderer {
     /// Draw LAYERS into CTX's pass in z-order, the glyphs through ATLAS:
-    ///   1. backgrounds of the text rows, fringes, box fills
+    ///   1. windows' backgrounds, text blocks, backgrounds of the text
+    ///      rows, fringes, box fills
     ///   2. filled-box cursor bodies, under the inverse-video text, then a
     ///      child's selection band (which, as before, covers such a body)
     ///   3. text rows' boxes, vectors, text and lines, then their media
@@ -136,7 +139,7 @@ impl WgpuRenderer {
             &fresh
         };
         let chrome = self.chrome_layers(ctx.params, layers.borders.clone());
-        super::layer_backgrounds::draw_background_quads(ctx, uploads.backgrounds.as_ref(), opacity);
+        self.draw_backgrounds(ctx, uploads.backgrounds.as_ref(), layers.windows);
         if let Some(fringes) = &uploads.fringes {
             fringes.draw_quads(&mut ctx.pass, ctx.pipes.quad());
         }

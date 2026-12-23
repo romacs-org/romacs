@@ -84,8 +84,7 @@ are its own checkpoints, not something it waits on."
                              "prompt" (plist-get w :prompt) "nextAt" (plist-get w :next-at)
                              "ticks" (plist-get w :ticks) "maxTicks" (or (plist-get w :max-ticks) :null)))
         (t (romacs-mcp--object "unit" (plist-get w :unit) "output" (or (plist-get w :output) :null)
-                               "invocation" (or (plist-get w :invocation) :null)
-                               "collect" (or (plist-get w :collect) :null)))))
+                               "invocation" (or (plist-get w :invocation) :null)))))
 
 (defun romacs-agent-watch--decode (w now)
   "The watch JSON object W keeps.  An interval tick due before NOW, missed
@@ -95,8 +94,7 @@ while Romacs was down, comes a little after NOW: not all at once."
                :seen (append (gethash "seen" w) nil) :version nil))
         ((gethash "interval" w) (romacs-agent-watch--decode-interval w now))
         (t (list :unit (gethash "unit" w) :output (romacs-agent--value (gethash "output" w))
-                 :invocation (romacs-agent--value (gethash "invocation" w))
-                 :collect (romacs-agent--value (gethash "collect" w))))))
+                 :invocation (romacs-agent--value (gethash "invocation" w))))))
 
 (defconst romacs-agent-watch--fewest-seconds 60
   "The shortest period of an interval watch.")
@@ -230,16 +228,14 @@ REQUEST is as `romacs-agent-watch--again' returns it."
   "Return the fresh unit watch for WATCH and STATUS replacing KNOWN, or nil
 when KNOWN already holds that exact running invocation and metadata."
   (let* ((invocation (plist-get status :invocation))
-         (collect (plist-get status :collect))
          (same (and invocation
                     (cl-find invocation known :test #'equal
                              :key (lambda (w) (plist-get w :invocation)))))
          (output (or (plist-get watch :output) (and same (plist-get same :output)))))
     (unless (and same (= (length known) 1)
-                 (equal output (plist-get same :output))
-                 (equal collect (plist-get same :collect)))
+                 (equal output (plist-get same :output)))
       (list :unit (plist-get watch :unit) :output output
-            :invocation invocation :collect collect))))
+            :invocation invocation))))
 
 (defun romacs-agent-watch--same-p (a b)
   "Whether watches A and B watch the same: a unit, or a file's section."

@@ -442,9 +442,11 @@ over, and nothing more runs."
   "Stop SESSION's verified supervisor for Stop, cancellation or RELAUNCH.
 Recheck the marker after reading the host, since another editor clears
 it before publishing a replacement."
-  (when-let* ((host (romacs-agent--verified-host session)))
-    (or (not (romacs-agent--stop-current-p session relaunch))
-        (romacs-agent--term-detached (gethash "pid" host) (gethash "harness" host)))))
+  (let ((connection (romacs-agent-connection session)))
+    (when-let* ((host (romacs-agent--verified-host session)))
+      (or (not (eq connection (romacs-agent-connection session)))
+          (not (romacs-agent--stop-current-p session relaunch))
+          (romacs-agent--term-detached (gethash "pid" host) (gethash "harness" host))))))
 
 (defun romacs-agent--stop-action (cancelled attached state tries)
   "Choose how to stop a supervisor in STATE, or nil to let the request expire.
@@ -466,28 +468,116 @@ keep counting down TRIES even if the attachment disappears."
   (cond ((eql tries 0) 'exhausted)
         ((or tries expected) (1- (or tries limit)))))
 
+(defvar romacs-agent--settle-function nil
+  "Function called with (SESSION) at points where a waiting selection may apply.")
+
+(defvar romacs-agent--stop-event-function nil
+  "Report supervisor stop status or failure to the session.")
+
+(defun romacs-agent--current-connection-p (session connection)
+  "Whether CONNECTION still serves SESSION after a wait."
+  (and (eq connection (romacs-agent-connection session)) (process-live-p connection)))
+
+(defun romacs-agent--same-attachment-p (session connection)
+  "Whether SESSION still has CONNECTION, or is still offline if nil."
+  (if connection (romacs-agent--current-connection-p session connection)
+    (null (romacs-agent-connection session))))
+
+(defun romacs-agent--finish-reap (session &optional asked)
+  "Finish a shared reap of SESSION once per attachment.
+When ASKED by a message, retry even a refused user stop."
+  (let ((request (gethash session romacs-agent--pending-stops))
+        (connection (romacs-agent-connection session)))
+    (when (process-live-p connection)
+      (cond ((eq (caar request) 'wait) (setcar (car request) connection))
+            ((and (not (eq (caar request) connection)) (or asked (romacs-agent-reaped-p session))
+                  (romacs-agent--current-connection-p session connection))
+             (romacs-agent--stop-harness session))))))
+
+(add-hook 'romacs-agent-caught-up-functions #'romacs-agent--finish-reap -95)
+
+(defvar romacs-agent--unit-stops (make-hash-table :test #'equal)
+  "Each unit's stop: its client or retry timer, then callbacks in reverse order.")
+
+(defun romacs-agent--end-unit-stop (unit ok)
+  "End UNIT's stop before reuse or on completion.  Tell its callers OK."
+  (when-let* ((job (gethash unit romacs-agent--unit-stops)))
+    (remhash unit romacs-agent--unit-stops)
+    (let ((owner (car job)))
+      (cond ((timerp owner) (cancel-timer owner))
+            ((and (processp owner) (process-live-p owner)) (delete-process owner))))
+    (dolist (callback (nreverse (cdr job)))
+      (romacs-agent--call-guarded "stopping a unit" callback ok))))
+
+(defun romacs-agent--systemctl-stop (unit then)
+  "Start or join UNIT's stop.  Call THEN with success in registration order.
+A killed client says nothing about the manager's job.  Keep the slot
+and retry after a pause unless a new launch has retired it."
+  (if-let* ((job (gethash unit romacs-agent--unit-stops)))
+      (push then (cdr job))
+    (let ((job (list nil then)))
+      (puthash unit job romacs-agent--unit-stops)
+      (cl-labels
+          ((current () (eq job (gethash unit romacs-agent--unit-stops)))
+           (sentinel (process _event)
+             (when (and (current) (not (process-live-p process)))
+               (if (eq (process-status process) 'signal)
+                   (setcar job (run-at-time 5 nil #'start))
+                 (romacs-agent--end-unit-stop unit (zerop (process-exit-status process))))))
+           (start ()
+             (when (current)
+               (condition-case nil
+                   (setcar job (make-process :name "romacs-agent-stop" :noquery t :connection-type 'pipe
+                                             :command (list "systemctl" "--user" "stop" unit)
+                                             :sentinel #'sentinel))
+                 ((error quit) (when (current) (romacs-agent--end-unit-stop unit nil)))))))
+        (start)))))
+
+(defun romacs-agent--stop-unit (session unit target tries)
+  "Stop UNIT for SESSION's TARGET with TRIES retries."
+  (let* ((request (cons (cons target nil) tries))
+         (done (lambda (ok)
+                 (if (or ok (eq target 'wait))
+                     (run-at-time 0.3 nil #'romacs-agent--stop-when-ready session request (if ok 'success t))
+                   (romacs-agent--stop-when-ready session request t)))))
+    (puthash session request romacs-agent--pending-stops)
+    (romacs-agent--systemctl-stop unit done)))
+
 (defun romacs-agent--schedule-stop (session target tries expected relaunch)
   "Retry SESSION's stop for TARGET with TRIES left if a host is EXPECTED.
 Keep RELAUNCH distinct from a Stop that requires a shared marker."
   (pcase (romacs-agent--next-stop-retry tries expected romacs-agent--launch-tries)
     ('exhausted
-     (message "Could not verify or stop supervisor for session %s" (romacs-agent-id session)))
+     (remhash session romacs-agent--pending-stops)
+     (let ((text (format "Could not verify or stop supervisor for session %s" (romacs-agent-id session))))
+       (message "%s" text)
+       (cond ((and (not relaunch) (not (romacs-agent-cancelled session))
+                   (process-live-p (romacs-agent-connection session)) (romacs-agent-reaped-p session))
+              (when (and (romacs-agent--set-stopped session nil) romacs-agent--settle-function)
+                (funcall romacs-agent--settle-function session)))
+             ((and (romacs-agent-dir session) romacs-agent--stop-event-function)
+              (funcall romacs-agent--stop-event-function session (list :type 'error :text text))))))
     ((and (pred integerp) next)
      (let ((request (cons (cons target relaunch) next)))
        (puthash session request romacs-agent--pending-stops)
        (run-at-time 0.1 nil #'romacs-agent--stop-when-ready session request)))))
 
-(defun romacs-agent--stop-when-ready (session request)
-  "Continue REQUEST only if it still belongs to SESSION's current launch.
-A failed attachment stops retrying after Stop, so check the supervisor
-directly until the first attachment pins the request to its connection."
+(defun romacs-agent--stop-when-ready (session request &optional check)
+  "Continue REQUEST only for SESSION's original launch.
+CHECK schedules a retry after an attempt, allowing time for attachment."
   (when (eq request (gethash session romacs-agent--pending-stops))
     (remhash session romacs-agent--pending-stops)
-    (pcase-let ((`((,target . ,relaunch) . ,tries) request))
-      (when (romacs-agent--stop-current-p session relaunch)
-        (cond ((not (eq target 'wait)) (romacs-agent--try-stop session target tries relaunch))
-              ((process-live-p (romacs-agent-connection session))
-               (romacs-agent--stop-harness session relaunch))
+    (pcase-let ((`((,target . ,relaunch) . ,tries) request)
+                (live (and (process-live-p (romacs-agent-connection session)) (romacs-agent-connection session))))
+      (when (and (romacs-agent--stop-current-p session relaunch)
+                 (if live (or (eq target 'wait) (eq target live))
+                   (or (and (eq target 'wait) (not (eq check 'success)))
+                       (and (not check) (not (romacs-agent-unit session))))))
+        (cond (check (romacs-agent--schedule-stop session (or live target) tries t relaunch))
+              ((romacs-agent-unit session)
+               (romacs-agent--stop-unit session (romacs-agent-unit session) (or live target) tries))
+              ((not (eq target 'wait)) (romacs-agent--try-stop session target tries relaunch))
+              (live (romacs-agent--stop-harness session relaunch))
               ((not (romacs-agent--stop-detached session relaunch))
                (romacs-agent--schedule-stop session 'wait tries t relaunch)))))))
 
@@ -502,23 +592,31 @@ failed and marked the session ended before its supervisor listened."
     (pcase (romacs-agent--stop-action (romacs-agent-cancelled session) attached state tries)
       ('wait (romacs-agent--schedule-stop session 'wait nil t relaunch))
       ('stop
-       (remhash session romacs-agent--pending-stops)
-       (unless (romacs-agent--stop-detached session relaunch)
-         (romacs-agent--schedule-stop
-          session connection tries
-          (and (null tries)
-               (or pending attached (eq state 'starting)
-                   (when-let* ((socket (romacs-agent-host-socket session)))
-                     (romacs-agent--listening-p socket))))
-          relaunch))))))
+       (let ((request (and attached (not relaunch) (romacs-agent-stopped session)
+                           (cons (cons connection nil) (min (or tries 2) 2)))))
+         (if request (puthash session request romacs-agent--pending-stops)
+           (remhash session romacs-agent--pending-stops))
+         (cond ((romacs-agent--stop-detached session relaunch)
+                (when request (run-at-time 0.3 nil #'romacs-agent--stop-when-ready session request t)))
+               ((eq request (gethash session romacs-agent--pending-stops))
+                (romacs-agent--schedule-stop
+                 session connection tries
+                 (and (null tries)
+                      (or pending attached (eq state 'starting)
+                          (when-let* ((socket (romacs-agent-host-socket session)))
+                            (romacs-agent--listening-p socket))))
+                 relaunch))))))))
 
 (defun romacs-agent--stop-harness (session &optional relaunch)
-  "Stop SESSION's current harness without changing its stop or watch
-records: its unit (its cgroup, everything in it), or, run detached, its
-supervisor and what it started (`romacs-agent--term-detached').
+  "Stop SESSION's unit or detached supervisor and everything it started.
 RELAUNCH requests an internal restart without a stop marker."
   (if-let* ((unit (romacs-agent-unit session)))
-      (call-process "systemctl" nil 0 nil "--user" "stop" unit)
+      (let* ((conn (romacs-agent-connection session))
+             (target (if (and (eq (romacs-agent-state session) 'starting) (not (process-live-p conn))) 'wait conn))
+             (pending (gethash session romacs-agent--pending-stops)))
+        (unless (and pending (memq (caar pending) (list 'wait target)))
+          (when (and (romacs-agent--stop-unit session unit target 2) romacs-agent--stop-event-function)
+            (funcall romacs-agent--stop-event-function session '(:type status :text "stopping")))))
     ;; A restored service session can have a verified host before attachment.
     (unless (and (eq (romacs-agent--session-host-tracking session) 'supervisor)
                  (not (process-live-p (romacs-agent-connection session)))
@@ -529,9 +627,7 @@ RELAUNCH requests an internal restart without a stop marker."
   "Stop SESSION's harness, then call THEN: once its unit is gone, as the
 next run takes the unit's name; at once when it ran detached."
   (if-let* ((unit (romacs-agent-unit session)))
-      (make-process :name "romacs-agent-restart" :noquery t :connection-type 'pipe
-                    :command (list "systemctl" "--user" "stop" unit)
-                    :sentinel (lambda (process _event) (unless (process-live-p process) (funcall then))))
+      (romacs-agent--systemctl-stop unit (lambda (_ok) (funcall then)))
     (romacs-agent--stop-harness session t)
     (funcall then)))
 
@@ -566,29 +662,36 @@ lost its conversation on rehome, or has a `renew' note with a null id."
 (defun romacs-agent--seed-segments (session)
   "Seed SESSION's segments from on-disk `manifest.json' or exact `renew' notes."
   (unless (romacs-agent-segments session)
-    (when-let* ((manifest (romacs-agent--manifest-of session)))
-      (if-let* ((existing (romacs-agent--segments-of (gethash "segments" manifest))))
-          (romacs-agent--set-segments session existing)
-        (when-let* ((derived (romacs-agent--derive-legacy-segments session)))
-          (romacs-agent--set-segments session derived))))))
+    (when-let* ((manifest (romacs-agent--manifest-of session))
+                (seed (or (romacs-agent--segments-of (gethash "segments" manifest))
+                          (romacs-agent--derive-legacy-segments session)))
+                ((not (romacs-agent-segments session))))
+      (romacs-agent--set-segments session seed))))
 
 (defun romacs-agent--note-segment (session native)
   "Record NATIVE, SESSION's harness conversation now, in its segments in
 memory, under its harness now, seeding its exact legacy segments first."
-  (romacs-agent--seed-segments session)
-  (when (and native (not (romacs-agent--legacy-incomplete-p session)))
-    (romacs-agent--record-segment session (romacs-agent-harness session)
-                                  (romacs-agent-config-dir session) native)))
+  (let ((before (romacs-agent-harness-session session)))
+    (romacs-agent--seed-segments session)
+    (when (and native (not (romacs-agent--legacy-incomplete-p session))
+               (equal before (romacs-agent-harness-session session)))
+      (romacs-agent--record-segment session (romacs-agent-harness session)
+                                    (romacs-agent-config-dir session) native))))
 
 (defun romacs-agent--put-harness-session (session native &rest extra)
   "Write NATIVE as SESSION's `harnessSession' (and any EXTRA manifest fields),
 seeding exact legacy segments and recording NATIVE in `segments'."
-  (romacs-agent--note-segment session native)
-  (apply #'romacs-agent--manifest-put session
-         "harnessSession" (or native :null)
-         (append (when (romacs-agent-segments session)
-                   (list "segments" (romacs-agent--segments-object (romacs-agent-segments session))))
-                 extra)))
+  ;; Rollback can name a new conversation before installing it in memory.
+  (let ((before (romacs-agent-harness-session session)))
+    (romacs-agent--note-segment session native)
+    (romacs-agent--manifest-put
+     session
+     (lambda ()
+       (let ((now (romacs-agent-harness-session session))
+             (segments (romacs-agent-segments session)))
+         (append (list "harnessSession" (or (if (equal before now) native now) :null))
+                 (when segments (list "segments" (romacs-agent--segments-object segments)))
+                 extra))))))
 
 (defun romacs-agent--seq-floor (session)
   "`--seq-floor' and SESSION's last seq, for a host to number on from, or
