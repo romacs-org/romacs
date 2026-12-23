@@ -212,76 +212,54 @@ all transcripts."
     (romacs-agent-board--redraw t)
     (romacs-agent-board--acknowledge nil (list id))))
 
-(defun romacs-agent-board--family (id children)
-  "Direct children of ID including those outside the board window.
-Use the drawn CHILDREN for loaded sessions, or read all anew for a write."
-  (cond
-   ((not children) (romacs-agent-summaries-under id))
-   ;; Filtered windows already include the open descendants of each match.
-   ((or romacs-agent-board--words romacs-agent-board--project) (gethash id children))
-   (t
-    (let* ((romacs-agent-index-held t)
-           (stored (romacs-agent-index-unloaded id))
-           (shown (gethash id children)))
-      (if (not stored) shown
-        (append (seq-filter (lambda (s) (romacs-agent-loaded (romacs-agent-summary-id s))) shown)
-                (romacs-agent-summary--listed nil stored)))))))
-
-(defun romacs-agent-board--eligible-p (now key parent)
-  "Whether NOW with state KEY is ready to settle, or settled under PARENT."
-  (and (or (and parent (eq key 'settled))
-           (and (memq key '(completed idle ended detached))
-                (not (or (romacs-agent-tools--settled-p now) (romacs-agent-summary-limited now)))))
-       (not (or (romacs-agent-tools--waits now) (romacs-agent-tools--asks-user-p now)
-                (romacs-agent-summary-resume-at now) (romacs-agent-summary-pending-selection now)
-                (romacs-agent-summary-undelivered now)
-                (> (or (romacs-agent-summary-waiting-count now) 0) 0)
-                (if-let* ((live (romacs-agent-loaded (romacs-agent-summary-id now))))
-                    (or (not (romacs-agent--read-through-p live))
-                        ;; Both checks descend through every loaded child.
-                        (and (not (and parent (romacs-agent-loaded parent)))
-                             (or (romacs-agent-settle--work-p live)
-                                 (romacs-agent-settle--pending-requests-p live))))
-                  (and (romacs-agent-summary-parent now)
-                       (romacs-agent-store-row-owed-p (romacs-agent-index-one (romacs-agent-summary-id now)))))))))
-
-(defun romacs-agent-board--finished-p (shown &optional children keys parents)
-  "Can SHOWN and its descendants retire?  Check the row before its
-CHILDREN when drawing with cached KEYS.  For a write check the same
-turn after any waits.  PARENTS guards against a malformed cycle."
+(defun romacs-agent-board--finished-p (shown &optional above)
+  "Whether SHOWN and its descendants can retire now.
+Check the same turn after reading the children, which can wait.
+ABOVE holds ancestor IDs to guard against cycles."
   (let ((id (romacs-agent-summary-id shown)))
-    (and (not (member id parents))
-         (or (not children)
-             (romacs-agent-board--eligible-p
-              shown (or (gethash shown keys) (romacs-agent-summary-state-key shown)) (car parents)))
-         (cl-every (lambda (child)
-                     (romacs-agent-board--finished-p child children keys (cons id parents)))
-                   (romacs-agent-board--family id children))
-         (or (and children t)
-             (when-let* ((now (romacs-agent-summary id)))
-               (and (equal (romacs-agent-summary-parent now) (romacs-agent-summary-parent shown))
-                    (eql (romacs-agent-summary-input-seq now) (romacs-agent-summary-input-seq shown))
-                    (eql (romacs-agent-summary-done-seq now) (romacs-agent-summary-done-seq shown))
-                    (romacs-agent-board--eligible-p now (romacs-agent-summary-state-key now) (car parents))))))))
+    (ignore-error romacs-agent-store-unread
+      (and (not (member id above))
+           (cl-every (lambda (child) (romacs-agent-board--finished-p child (cons id above)))
+                     (romacs-agent-summaries-under id))
+           (when-let* ((now (romacs-agent-summary id))
+                       (key (romacs-agent-summary-state-key now)))
+             (and (equal (romacs-agent-summary-parent now) (romacs-agent-summary-parent shown))
+                  (eql (romacs-agent-summary-input-seq now) (romacs-agent-summary-input-seq shown))
+                  (eql (romacs-agent-summary-done-seq now) (romacs-agent-summary-done-seq shown))
+                  (or (memq key romacs-agent-board--over-keys) (and above (eq key 'settled)))
+                  (not (memq (romacs-agent-summary-state now) '(unstarted starting running waiting-approval)))
+                  (not (romacs-agent-summary-limited now))
+                  (not (romacs-agent-summary-undelivered now))
+                  (if-let* ((live (romacs-agent-loaded id)))
+                      (and (romacs-agent--read-through-p live)
+                           (not (romacs-agent-settle--work-p live))
+                           (not (romacs-agent-settle--pending-requests-p live)))
+                    (not (or (romacs-agent-summary-resume-at now) (romacs-agent-summary-pending-selection now)
+                             (romacs-agent-tools--waits now) (romacs-agent-tools--asks-user-p now)
+                             (and (romacs-agent-summary-parent now)
+                                  (romacs-agent-store-row-owed-p (romacs-agent-index-one id))))))))))))
 
 (defun romacs-agent-board-settle-finished ()
   "Settle the finished threads shown that are still done after confirmation."
   (interactive nil romacs-agent-board-mode)
   (romacs-agent-board--acting)
   (let ((finished (cl-loop for row in (romacs-list-shown-rows)
-                           when (plist-get row :finished) collect (plist-get row :summary)))
+                           for summary = (plist-get row :summary)
+                           when (and (romacs-agent-board--looks-finished-p row)
+                                     (romacs-agent-board--finished-p summary))
+                           collect summary))
         changed)
-    (unless finished (user-error "No finished threads"))
-    (when (y-or-n-p (format "Settle %d finished thread%s? " (length finished) (if (cdr finished) "s" "")))
+    (when (or (null finished)
+              (y-or-n-p (format "Settle %d finished thread%s? " (length finished) (if (cdr finished) "s" ""))))
       (unwind-protect
           (dolist (summary finished)
             (let ((id (romacs-agent-summary-id summary)))
-              (when (and (ignore-error romacs-agent-store-unread (romacs-agent-board--finished-p summary))
+              (when (and (romacs-agent-board--finished-p summary)
                          (romacs-agent-log-settle-recorded id))
                 (push id changed))))
         (when changed (push (reverse changed) romacs-agent-board--settled-undo)))
       (romacs-agent-board--redraw t)
-      (if (not changed) (message "No threads still finished")
+      (if (not changed) (message "No finished threads to settle")
         (romacs-agent-board--acknowledge nil changed)
         (message "%s" (romacs-key-hint
                        (format "Settled %d thread%s (\\[romacs-agent-board-undo-settle] to undo)"
@@ -433,8 +411,8 @@ after it."
 
 ;;; Command hints
 
-(defun romacs-agent-board--footer-specs (row &optional finished)
-  "Prioritized (COMMAND . LABEL) hints for ROW and FINISHED count."
+(defun romacs-agent-board--footer-specs (row)
+  "Prioritized (COMMAND . LABEL) hints for ROW."
   (let ((kind (plist-get row :kind))
         (key (plist-get row :key))
         (hist-label (if romacs-agent-board--all-history "recent" "all")))
@@ -452,18 +430,18 @@ after it."
                   (when row '(romacs-agent-board-open . "open"))
                   (when (eq kind 'thread) '(romacs-agent-board-settle . "settle"))
                   (unless romacs-agent-board--project '(romacs-agent-board-narrow-project . "project"))
-                  (when (and finished (> finished 0))
-                    (cons 'romacs-agent-board-settle-finished (format "settle %d" finished)))
+                  (when romacs-agent-board--has-finished
+                    '(romacs-agent-board-settle-finished . "settle finished"))
                   '(romacs-agent-board-toggle-settled . "settled")
                   (when romacs-agent-board--settled-undo '(romacs-agent-board-undo-settle . "undo"))
                   '(romacs-agent-board-filter . "filter")
                   '(romacs-agent-board-new . "new"))))))
 
-(defun romacs-agent-board--footer-string (width row finished)
-  "Pinned 1-line footer WIDTH columns wide for ROW and FINISHED count."
+(defun romacs-agent-board--footer-string (width row)
+  "Pinned 1-line footer WIDTH columns wide for ROW."
   (let* ((close (romacs-key-hints '((quit-window . "close")) 'romacs-popup-also))
          (limit (max 8 (- width (string-width close) 3)))
-         (left (romacs-key-hints (romacs-agent-board--footer-specs row finished) 'romacs-popup-also limit "  ")))
+         (left (romacs-key-hints (romacs-agent-board--footer-specs row) 'romacs-popup-also limit "  ")))
     (romacs-agent-board--align-right (concat " " left) close width 1)))
 
 (defun romacs-agent-board--footer ()
@@ -476,7 +454,7 @@ after it."
                     (and (plist-get row :worker-asks) t) width)))
     (unless (equal key (car romacs-agent-board--footer-cache))
       (setq romacs-agent-board--footer-cache
-            (cons key (romacs-agent-board--footer-string width row romacs-agent-board--finished-count))))
+            (cons key (romacs-agent-board--footer-string width row))))
     (cdr romacs-agent-board--footer-cache)))
 
 ;;; Mode and drawer
@@ -528,8 +506,7 @@ after it."
               romacs-list-empty-mark 'romacs-agent-board-mark
               romacs-list-banner t
               romacs-list-live-function #'romacs-agent-board--live-p
-              romacs-list-fresh-function #'romacs-agent-board--fresh
-              romacs-agent-board--finished-function #'romacs-agent-board--finished-p)
+              romacs-list-fresh-function #'romacs-agent-board--fresh)
   (add-hook 'pre-command-hook #'romacs-agent-board--key-pressed nil t)
   (add-hook 'post-command-hook #'romacs-agent-board--select nil t)
   (add-hook 'post-command-hook #'romacs-agent-board--maybe-grow nil t)

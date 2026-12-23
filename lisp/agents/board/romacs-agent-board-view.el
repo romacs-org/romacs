@@ -85,10 +85,7 @@ always takes precedence."
 (defvar-local romacs-agent-board--all-history nil "Every transcript shows in Settled, not only the newest slice.")
 (defvar-local romacs-agent-board--window-size nil "Current unloaded root window size, growing as the user scrolls.")
 (defvar-local romacs-agent-board--more-sessions 0 "How many threads of the view lie beyond the current board window.")
-(defvar-local romacs-agent-board--finished-function nil
-  "Test a summary with its children and state keys for batch settlement.")
-
-(defvar-local romacs-agent-board--finished-count 0 "Number of finished threads on the drawn board.")
+(defvar-local romacs-agent-board--has-finished nil "Whether any displayed thread looks finished.")
 (defvar-local romacs-agent-board--drawn-source nil
   "The source whose sessions the board shows, drawn whole; `drawing' mid-draw.")
 
@@ -242,10 +239,6 @@ When DISAMBIGUATE is non-nil, prepend its parent directory name."
         (key (gethash session keys)))
     (list :kind 'thread :id (romacs-agent-summary-id session) :summary session
           :worker-asks (gethash (romacs-agent-summary-id session) asks)
-          :finished (and romacs-agent-board--finished-function
-                         (romacs-agent-log-source-commands-p romacs-agent-board-source)
-                         (ignore-error romacs-agent-store-unread
-                           (funcall romacs-agent-board--finished-function session children keys)))
           :key key :cwd (car project) :project (cdr project)
           :age (unless (eq key 'working) (romacs-agent-board--age (romacs-agent-summary-last-time session) now))
           :children (romacs-agent-board--child-keys session children keys))))
@@ -348,6 +341,14 @@ Each row is a plist of :kind (`thread', `history', `more', or `reading'),
                (romacs-truncate (concat "  " (romacs-agent-glyph 'board-history) " Reading sessions...")
                                 (max 1 width))
                'face 'romacs-agent-dim))))
+
+(defconst romacs-agent-board--over-keys '(completed idle ended detached)
+  "Displayed states of a turn that is over.")
+
+(defun romacs-agent-board--looks-finished-p (row)
+  "Whether ROW and its displayed workers look finished, without reading the store."
+  (and (memq (plist-get row :key) romacs-agent-board--over-keys)
+       (cl-every (lambda (key) (memq key romacs-agent-board--over-keys)) (plist-get row :children))))
 
 (defun romacs-agent-board--keys-of (rows)
   "The states of every thread ROWS show."
@@ -556,8 +557,9 @@ On REFRESH keep unchanged rows of the same source and layout."
            (reuse (and refresh (eq source romacs-agent-board--drawn-source)
                        (equal-including-properties glyphs romacs-agent-board--drawn-glyphs))))
       (setq romacs-agent-board--drawn-source 'drawing
-            romacs-agent-board--finished-count
-            (if romacs-agent-board--settled 0 (cl-count-if (lambda (row) (plist-get row :finished)) rows))
+            romacs-agent-board--has-finished
+            (and (not romacs-agent-board--settled) (romacs-agent-log-source-commands-p source)
+                 (cl-some #'romacs-agent-board--looks-finished-p rows))
             romacs-list-banner (not romacs-agent-board--settled)
             romacs-agent-board--footer-cache nil)
       (romacs-agent-board--paint buffer rows width reuse)
