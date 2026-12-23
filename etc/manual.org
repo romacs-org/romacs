@@ -97,6 +97,7 @@ out in the middle of a session, Romacs moves the session to the next account
 between turns. Set ~romacs-agent-switch-on-limit~ to nil to turn that off.
 When every account is full, the session waits for the first one to reset.
 
+In a local chat, press =C-c ?= then =N= to move to the next account with room.
 ~romacs-agent-limits~ shows how much of each account is used.
 
 * Browser
