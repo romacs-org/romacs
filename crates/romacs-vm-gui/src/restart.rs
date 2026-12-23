@@ -124,6 +124,9 @@ struct Record {
     begun: Instant,
     /// Why the file lacks what `json` holds: its last write failed.
     unwritten: Option<String>,
+    /// The processes this restart was to end and could not (`remains`):
+    /// what they answer is no start's.
+    left: Vec<u32>,
 }
 
 impl Record {
@@ -137,7 +140,7 @@ impl Record {
         let start = Instant::now();
         let mut json = json!({"phases": [], "state": "begun", "begun": begun});
         json["plan"] = plan;
-        Record { path, json, begun: start, unwritten: None }
+        Record { path, json, begun: start, unwritten: None, left: Vec::new() }
     }
 
     fn note(&mut self, phase: &str, detail: Json) {
@@ -429,7 +432,7 @@ fn attempt(plan: &Plan, side: &Side, image: &Path, label: &str, record: &mut Rec
     let Some(why) = failed else { return Outcome::Up { own: answered.is_some_and(|pid| started(pid, &plan.server, image)) } };
     // One that answered, or one that does not yet, or no more, in the unit.
     let other = answered.into_iter().chain(unit::main_pid(&plan.server))
-        .find(|&pid| alive(pid) && !started(pid, &plan.server, image) && !leftover(pid, plan, image));
+        .find(|&pid| alive(pid) && !started(pid, &plan.server, image) && !record.left.contains(&pid));
     match other {
         Some(pid) => Outcome::Elsewhere(format!("process {pid}, which this restart did not start, serves {}: {why}", plan.server)),
         None => Outcome::Failed(why),
@@ -438,13 +441,6 @@ fn attempt(plan: &Plan, side: &Side, image: &Path, label: &str, record: &mut Rec
 
 /// The process whose HEALTH this is.
 fn pid_of(health: &Json) -> Option<u32> { health["pid"].as_u64().and_then(|pid| u32::try_from(pid).ok()) }
-
-/// Whether PID is a session this restart was to end before the attempt
-/// restoring IMAGE, and could not: the old one, or, as it rolls back, the
-/// target. By what it runs too, as a number can be given again.
-fn leftover(pid: u32, plan: &Plan, image: &Path) -> bool {
-    !started(pid, &plan.server, image) && (pid == plan.old_pid || started(pid, &plan.server, &plan.image))
-}
 
 /// Whether HEALTH is what another session answers once its init is done: a
 /// build other than SIDE's, in a process the attempt restoring IMAGE did not start.
@@ -472,7 +468,7 @@ fn start(plan: &Plan, side: &Side, image: &Path, label: &str, record: &mut Recor
 
 /// What failed of SIDE, started as the server restoring IMAGE, None when it
 /// is up; and the process that answered last, which may be another's: that
-/// one, once its init is done, or a `leftover`, is waited for no longer.
+/// one, once its init is done, or one of RECORD's `left`, is waited for no longer.
 fn judge(plan: &Plan, side: &Side, image: &Path, label: &str, record: &mut Record) -> (Option<String>, Option<u32>) {
     if let Err(why) = start(plan, side, image, label, record) { return (Some(format!("start: {why}")), None); }
     let deadline = Instant::now() + plan.ready;
@@ -488,7 +484,7 @@ fn judge(plan: &Plan, side: &Side, image: &Path, label: &str, record: &mut Recor
         let took = asked.elapsed();
         let (health, why) = assess(answer, took, side);
         let answering = health.as_ref().and_then(pid_of);
-        let left = answering.filter(|&pid| leftover(pid, plan, image));
+        let left = answering.filter(|pid| record.left.contains(pid));
         let why = left.map(|pid| format!("identity: process {pid}, which was to end, still answers")).or(why);
         pid = answering.or(pid);
         match why {
@@ -634,12 +630,13 @@ fn inspection(reply: &str) -> Json {
 }
 
 /// Have the session that serves SERVER read the verdict in RECORD; that it
-/// did not is said in the journal and the record.
+/// did not, a build without the command among them, is said in the journal
+/// and the record.
 fn tell(side: &Side, server: &str, record: &mut Record) {
     let form = format!("(when (fboundp 'romacs-restart-verdict) (romacs-restart-verdict {}) t)",
                        romacs_vm_gui::startup::lisp_string(&record.path.display().to_string()));
     let why = match run(command(side, server, &["--no-start", "-e", &form]), Duration::from_secs(30)) {
-        Ok((0, _)) => return,
+        Ok((0, out)) if out.lines().any(|line| line == "t") => return,
         Ok((code, out)) => format!("the client ended with {code}: {}", tail(&out)),
         Err(why) => why.to_string(),
     };
@@ -680,6 +677,7 @@ fn notify(record: &mut Record, title: &str, body: &str) {
 fn remains(record: &mut Record, who: &str, pid: u32) {
     let what = format!("{who}, process {pid}, did not end");
     say(&what);
+    record.left.push(pid);
     record.note("not-ended", json!({"pid": pid, "why": what}));
     notify(record, "Romacs restart goes on beside a session that did not end", &what);
 }

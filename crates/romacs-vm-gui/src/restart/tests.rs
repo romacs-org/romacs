@@ -492,34 +492,54 @@ fn the_kept_image_stays_when_another_session_serves() {
     assert_eq!(staged.read("r1.keep"), "text", "the text may be nowhere else");
 }
 
-/// The old session that would not end, still answering, is not the target,
-/// even as the same build: the target failed, and is waited for no longer.
+/// What a session that did not end answers is no start's, even as the same
+/// build: neither the old one's for the target, nor the target's for its
+/// rollback. That start failed, and is waited for no longer.
 #[test]
-fn the_old_sessions_answer_is_not_the_targets() {
-    let mut old = Running::new();
-    let staged = Staged::new("old-answers", "exit 0", old.0.id());
-    staged.answers(old.0.id(), staged.dir.join("client").to_str().unwrap());
+fn a_session_that_did_not_end_answers_for_no_start() {
+    let mut left = Running::new();
+    let staged = Staged::new("left", "exit 0", Running::ended());
+    staged.answers(left.0.id(), staged.dir.join("client").to_str().unwrap());
     let mut plan = plan(&staged.plan).unwrap();
     plan.ready = Duration::from_mins(1);
     let mut record = Record::begin(staged.dir.join("r1.json"), json!({}));
+    record.left.push(left.0.id());
     let begun = Instant::now();
-    let Outcome::Failed(why) = attempt(&plan, &plan.target, &plan.image, "target", &mut record) else { panic!("not failed") };
-    assert!(why.starts_with("identity") && why.contains(&old.0.id().to_string()), "{why}");
+    for (side, image) in [(&plan.target, &plan.image), (&plan.old, &plan.keep)] {
+        let Outcome::Failed(why) = attempt(&plan, side, image, "start", &mut record) else { panic!("not failed") };
+        assert!(why.starts_with("identity") && why.contains(&left.0.id().to_string()), "{why}");
+    }
     assert!(begun.elapsed() < Duration::from_secs(30), "took {:?}", begun.elapsed());
-    assert!(old.goes_on(), "an attempt ends no process");
+    assert!(left.goes_on(), "an attempt ends no process");
 }
 
-/// A target that did not end is no answer to its rollback either, while
-/// the attempt that started it takes it, whatever number it has.
+/// The old session ended, and another's server was given its number: that
+/// one serves, as any other session does.
 #[test]
-fn a_target_left_running_is_not_its_rollback() {
-    let staged = Staged::new("left", "exit 0", 0);
-    let mut plan = plan(&staged.plan).unwrap();
-    let target = Running::speaking("echo ready; read line", &["x", "--serve", &plan.server, "--restore", plan.image.to_str().unwrap()]);
-    let pid = target.0.id();
-    assert!(leftover(pid, &plan, &plan.keep));
-    plan.old_pid = pid;
-    assert!(!leftover(pid, &plan, &plan.image), "the old session's number, given again");
+fn a_server_given_the_old_sessions_number_is_not_the_old_session() {
+    let other = Running::new();
+    let staged = Staged::new("number", "exit 0", other.0.id());
+    let plan = plan(&staged.plan).unwrap();
+    let mut record = Record::begin(staged.dir.join("r1.json"), json!({}));
+    staged.answers(other.0.id(), staged.dir.join("client").to_str().unwrap());
+    assert_eq!(attempt(&plan, &plan.target, &plan.image, "target", &mut record), Outcome::Up { own: false });
+    staged.answers(other.0.id(), "/newer/romacs-vm-gui");
+    assert!(matches!(attempt(&plan, &plan.target, &plan.image, "target", &mut record), Outcome::Elsewhere(_)));
+}
+
+/// A session is told once it says so: a build without the command answers
+/// nil, and its client ends well.
+#[test]
+fn a_session_without_the_verdict_command_is_not_told() {
+    let staged = Staged::new("told", "exit 0", 0);
+    let plan = plan(&staged.plan).unwrap();
+    let mut record = Record::begin(staged.dir.join("r1.json"), json!({}));
+    std::fs::write(staged.dir.join("health"), "a warning\nt\n").unwrap();
+    tell(&plan.old, &plan.server, &mut record);
+    assert!(record.json.get("untold").is_none(), "{}", record.json);
+    std::fs::write(staged.dir.join("health"), "nil\n").unwrap();
+    tell(&plan.old, &plan.server, &mut record);
+    assert_eq!(staged.record()["untold"], "the client ended with 0: nil");
 }
 
 /// A process that takes no TERM is killed, and gone when that is said.
