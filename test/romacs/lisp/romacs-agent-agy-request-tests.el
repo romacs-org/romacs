@@ -4,6 +4,8 @@
 (let ((load-path (cons (file-name-directory load-file-name) load-path)))
   (require 'romacs-agent-agy-tests))
 (require 'romacs-agent-log)
+(require 'romacs-agent-ask)
+(require 'romacs-agent-service-commands)
 
 (defun romacs-agent-agy-request-tests--form ()
   (romacs-mcp--object
@@ -77,6 +79,39 @@
           (cancel next)
           (should (= (romacs-agent-turns session) turns)))
         (should (equal (hash-table-keys pending) (list detached)))))))
+
+(defun romacs-agent-agy-request-tests--check-answer (reply)
+  (let ((content (gethash "content" (gethash "result" reply))))
+    (should (equal (gethash "q1" content) ["Lint, format" "Tests"]))
+    (should (equal (gethash "q1_other" content) "Also, docs"))))
+
+(ert-deftest romacs-agent-agy-local-choice-boundaries ()
+  (romacs-agent-agy-request-tests--with
+    (with-temp-buffer
+      (setq-local romacs-agent-ask--session session
+                  romacs-agent-ask--id (ask "question")
+                  romacs-agent-ask--questions (romacs-agent--agy-elicitation-questions
+                                               (romacs-agent-agy-request-tests--form))
+                  romacs-agent-ask--picks '((0 "Lint, format" "Tests" "Also, docs")))
+      (romacs-agent-ask--send))
+    (romacs-agent-agy-request-tests--check-answer (last-written))
+    (echo)
+    (should (eq (romacs-agent-state session) 'idle))))
+
+(ert-deftest romacs-agent-agy-service-choice-boundaries ()
+  (romacs-agent-agy-request-tests--with
+    (let* ((id (ask "question"))
+           (questions (romacs-agent--agy-elicitation-questions (romacs-agent-agy-request-tests--form)))
+           (given (romacs-mcp--object "options" ["o1" "o2"] "text" "Also, docs"))
+           (params (romacs-mcp--object "decision" "allow" "handle" (romacs-mcp--object)
+                                       "answers" (romacs-mcp--object "q1" given))))
+      (cl-letf (((symbol-function 'romacs-agent-service--command)
+                 (lambda (_rpc _method _params run) (funcall run)))
+                ((symbol-function 'romacs-agent-service--live-session) (lambda (_) session))
+                ((symbol-function 'romacs-agent-service--asked-by) (lambda (_s _h) (list id :questions questions)))
+                ((symbol-function 'romacs-agent-service--actor) (lambda (_) nil)))
+        (romacs-agent-service--answer-request nil params))
+      (romacs-agent-agy-request-tests--check-answer (last-written)))))
 
 (provide 'romacs-agent-agy-request-tests)
 ;;; romacs-agent-agy-request-tests.el ends here

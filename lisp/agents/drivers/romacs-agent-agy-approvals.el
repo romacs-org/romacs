@@ -135,10 +135,10 @@
                     :multi (plist-get f :multi)))
             fields)))
 
-(defun romacs-agent--agy-split-multi-answer (answer values)
-  "Split comma-joined ANSWER against VALUES into (SELECTED . EXTRA).
+(defun romacs-agent--agy-split-multi-answer (answer values &optional chosen)
+  "Split CHOSEN labels or legacy comma-joined ANSWER into (SELECTED . EXTRA).
 VALUES is an alist of (LABEL . WIRE-VALUE)."
-  (let ((parts (cl-remove-if #'string-empty-p (mapcar #'string-trim (split-string answer ","))))
+  (let ((parts (or chosen (cl-remove-if #'string-empty-p (mapcar #'string-trim (split-string answer ",")))))
         (selected nil) (extra nil))
     (dolist (p parts)
       (if-let* ((hit (or (assoc p values) (rassoc p values))))
@@ -146,8 +146,8 @@ VALUES is an alist of (LABEL . WIRE-VALUE)."
         (push p extra)))
     (cons (nreverse selected) (nreverse extra))))
 
-(defun romacs-agent--agy-elicitation-content (params answers)
-  "Encode ANSWERS alist into an `elicitation/create' response content table."
+(defun romacs-agent--agy-elicitation-content (params answers &optional chosen)
+  "Encode ANSWERS for PARAMS using CHOSEN for multi-select boundaries."
   (let ((content (romacs-mcp--object)))
     (dolist (f (romacs-agent--agy-elicitation-fields params) content)
       (let* ((raw (string-trim (or (cdr (assoc (plist-get f :question) answers)) "")))
@@ -156,7 +156,8 @@ VALUES is an alist of (LABEL . WIRE-VALUE)."
              (values (plist-get f :values)))
         (unless (string-empty-p raw)
           (if (plist-get f :multi)
-              (pcase-let ((`(,sel . ,extra) (romacs-agent--agy-split-multi-answer raw values)))
+              (pcase-let ((`(,sel . ,extra) (romacs-agent--agy-split-multi-answer
+                                                raw values (cdr (assoc (plist-get f :question) chosen)))))
                 (when sel (puthash id (vconcat sel) content))
                 (when extra
                   (if other-key (puthash other-key (string-join extra "\n") content)
@@ -223,7 +224,8 @@ VALUES is an alist of (LABEL . WIRE-VALUE)."
     (romacs-agent-rpc-result
      wire
      (if (equal method "elicitation/create")
-         (let ((content (and allow (romacs-agent--agy-elicitation-content params answers))))
+         (let ((content (and allow (romacs-agent--agy-elicitation-content
+                                   params answers (and (consp allow) (plist-get allow :chosen))))))
            (if (and content (> (hash-table-count content) 0))
                (romacs-mcp--object "action" "accept" "content" content)
              (romacs-mcp--object "action" "cancel")))

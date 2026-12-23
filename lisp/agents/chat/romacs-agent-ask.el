@@ -81,6 +81,10 @@ while one has none."
 ((QUESTION . ANSWER) ...), several labels comma-separated."
   (mapcar (lambda (pair) (cons (car pair) (string-join (cdr pair) ", "))) chosen))
 
+(defun romacs-agent-ask-response (chosen)
+  "Return CHOSEN labels and the corresponding text answers."
+  (list :answers (romacs-agent-ask-answers chosen) :chosen chosen))
+
 (defun romacs-agent-ask-text (title questions picks)
   "The layer's text for TITLE's QUESTIONS with PICKS so far: a row per
 question, its options and an Other row under it, then a Send row when
@@ -363,9 +367,9 @@ them.")
         (session romacs-agent-ask--session) (id romacs-agent-ask--id))
     (unless chosen (user-error "Answer each question first"))
     (run-hook-with-args 'romacs-agent-ask-sent-functions session id chosen)
-    (if romacs-agent-ask--respond
-        (funcall romacs-agent-ask--respond (list :answers (romacs-agent-ask-answers chosen) :chosen chosen))
-      (romacs-agent-respond session id (list :answers (romacs-agent-ask-answers chosen)) nil 'user))
+    (let ((response (romacs-agent-ask-response chosen)))
+      (if romacs-agent-ask--respond (funcall romacs-agent-ask--respond response)
+        (romacs-agent-respond session id response nil 'user)))
     (romacs-agent-ask-close session id)))
 
 (defun romacs-agent-ask--choose (index label)
