@@ -3,10 +3,11 @@
 
 use crate::CaseTable;
 use crate::SyntaxClass;
-use crate::engine::pattern::regex_compile;
+use crate::engine::pattern::{CompiledPattern, regex_compile};
 use crate::engine::syntax::{DefaultSyntaxLookup, SyntaxLookup, default_char_has_category};
 use crate::engine::translate::CaseTranslation;
 use crate::engine::run::Stop;
+use crate::engine::search::{Search, Window};
 use crate::test_utils::{find, lab, re_search};
 use std::cell::Cell;
 
@@ -63,6 +64,55 @@ fn long_scans_stop_at_a_quit() {
     }
 }
 
+/// A short search ends without a look, and a run of them looks as often as
+/// one long search does.
+#[test]
+fn short_searches_together_look_for_a_quit() {
+    let pattern = regex_compile("b", false, false).unwrap();
+    let looks = Cell::new(0);
+    let quit = || { looks.set(looks.get() + 1); false };
+    let window = Window { text: b"aab", stop: 3, more: false, syntax: &DefaultSyntaxLookup, point: 0, quit: &quit };
+    let mut search = Search::default();
+    let mut repeat = |times| for _ in 0..times {
+        search.renew();
+        assert!(search.find(&pattern, window, 0, 3).is_ok_and(|found| found.is_some()));
+    };
+    repeat(10);
+    assert_eq!(looks.get(), 0);
+    repeat(100_000);
+    assert!((25..=250).contains(&looks.get()), "{}", looks.get());
+}
+
+/// What a search answers and spends does not depend on the searches before
+/// it: neither when it starts its record nor when it gives up.
+#[test]
+fn a_search_does_the_same_after_any_other() {
+    let before = regex_compile("a*", false, false).unwrap();
+    let expensive = [(r"\(?:a*\)*b", 5000), (r"\(\(a*\)*\)*b", 300), (r"\(?:\(?:a\|aa\)\{1,64\}\)\{1,63\}b", 1000)];
+    let mut gave_up = 0;
+    for (source, size) in expensive {
+        let pattern = regex_compile(source, false, false).unwrap();
+        let text = "a".repeat(size);
+        let run = |search: &mut Search, pattern: &CompiledPattern, text: &str| {
+            let window = Window { text: text.as_bytes(), stop: text.len(), more: false, syntax: &DefaultSyntaxLookup, point: 0, quit: &|| false };
+            (search.find(pattern, window, 0, text.len()), search.work())
+        };
+        let answers: Vec<_> = [None, Some(0), Some(1), Some(500), Some(1024), Some(3000), Some(4090), Some(4097), Some(9000)].into_iter().flat_map(|size| {
+            [false, true].map(|fresh| {
+                let mut search = Search::default();
+                if let Some(size) = size { assert!(run(&mut search, &before, &"a".repeat(size)).0.is_ok()); }
+                // Another search of the same host, or a host's first.
+                if fresh { drop(search); search = Search::default(); } else { search.renew(); }
+                run(&mut search, &pattern, &text)
+            })
+        }).collect();
+        assert!(answers[0].1 > 4096, "{source}: it spends more than a stretch");
+        assert!(answers.iter().all(|answer| *answer == answers[0]), "{source}: {answers:?}");
+        gave_up += usize::from(matches!(answers[0].0, Err(Stop::GaveUp(_))));
+    }
+    assert_eq!(gave_up, 1, "one of them reaches its limit");
+}
+
 /// So does a loop that only succeeds, whatever instruction ends its body.
 #[test]
 fn a_loop_that_only_succeeds_stops_at_a_quit() {
@@ -82,7 +132,7 @@ fn a_loop_that_only_succeeds_stops_at_a_quit() {
 fn a_long_compilation_stops_at_a_quit() {
     for (source, left) in [(r"\(?:ab\)\{2\}".repeat(3000), 100), ("[é-\u{10ffff}]".to_owned(), 20), (format!("[{}]", "É".repeat(80_000)), 1000)] {
         let text = crate::EmacsStr::multibyte(source.as_bytes());
-        let compiled = crate::regex_compile_lisp_with_translation(&text, false, Some(CaseTranslation::standard()), quits_after(left));
+        let compiled = crate::regex_compile_lisp_with_translation(&text, false, Some(CaseTranslation::standard()), &quits_after(left));
         assert!(compiled.is_err_and(|error| error.is_quit()), "{} bytes", source.len());
     }
 }
@@ -137,7 +187,7 @@ fn a_host_case_table_is_what_folds() {
     }
     let table = CaseTranslation::from_case_table(std::sync::Arc::new(Swapped));
     let source = crate::EmacsStr::multibyte("\u{436} e".as_bytes());
-    let compiled = crate::regex_compile_lisp_with_translation(&source, false, Some(table), || false).unwrap();
+    let compiled = crate::regex_compile_lisp_with_translation(&source, false, Some(table), &|| false).unwrap();
     for (text, at) in [("x\u{416}~\u{e9}", Some(1)), ("\u{436} e", Some(0)), ("\u{436} E", None)] {
         let found = re_search(&compiled, text.as_bytes(), 0, text.len().cast_signed(), &DefaultSyntaxLookup, 0);
         assert_eq!(found.map(|(at, _)| at), at, "{text:?}");
@@ -160,7 +210,7 @@ fn an_ascii_letter_folding_out_of_ascii() {
     let hits = |source: &str, multibyte: bool| {
         let source = crate::EmacsStr::new(source.as_bytes(), multibyte);
         let table = CaseTranslation::from_case_table(std::sync::Arc::new(Turkish));
-        let mut compiled = crate::regex_compile_lisp_with_translation(&source, false, Some(table), || false).unwrap();
+        let mut compiled = crate::regex_compile_lisp_with_translation(&source, false, Some(table), &|| false).unwrap();
         texts.map(|(text, multibyte)| {
             compiled.set_target_multibyte(multibyte);
             // Behind a character, for what a search and a match begin with.

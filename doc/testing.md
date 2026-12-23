@@ -155,7 +155,8 @@ selection and cost before a broad run. Separate build time, bootstrap and
 body execution before raising limits or adding workers or caches.
 
 In `tools/dev-check`, `--threads` controls VM and support tests (default 8).
-Display packages run one test at a time, including in `--quick`. Use
+Display packages run one test at a time, but `--quick` runs the unit tests of
+`romacs-vm-gui`, which open no display, with those workers too. Use
 `--threads 1` to serialize every package. The batch scaling test still has
 its own internal workers.
 

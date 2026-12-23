@@ -147,6 +147,7 @@ def tour(work, delegate_target):
          lambda t: '"completed"' in t and 'APPROVE' in t),
         ('romacs_task_status', {'taskId': '<the taskId romacs_delegate_task returned>'}, lambda t: '"completed"' in t),
         ('romacs_task_read', {'taskId': '<the same taskId>', 'view': 'activity'}, lambda t: '"items"' in t),
+        ('romacs_task_objective', {'objective': 'Tour the tools'}, lambda t: '"objective":"Tour the tools"' in t),
         ('romacs_task_list', {}, lambda t: '"tasks"' in t),
         ('romacs_task_watch', {'taskId': '<the same taskId>', 'file': 'tour.txt', 'stop': True}, lambda t: '"watching":[]' in t),
         ('romacs_task_switch', {'taskId': '<the same taskId>', 'effort': 'low'}, lambda t: '"taskId"' in t),

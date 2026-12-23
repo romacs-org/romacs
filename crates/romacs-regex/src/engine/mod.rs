@@ -38,7 +38,7 @@ mod program;
 mod required;
 pub(crate) mod run;
 pub(crate) mod search;
-mod subject;
+pub(crate) mod subject;
 pub(crate) mod syntax;
 mod syntax_lead;
 pub(crate) mod translate;
