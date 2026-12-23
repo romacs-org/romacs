@@ -638,8 +638,11 @@ impl RingStore {
             }
             self.finish_turn_ring(rec, method, payload);
         } else if let Some(ask) = resolved_ask {
-            // A cancellation can follow the result, even after the turn reached the log.
-            if let Some(turn) = self.turns.back_mut().or(self.last_finished.as_mut()) {
+            // Idle requests never entered the turn. Only warm clients need their
+            // cancellations, in the bounded stream of records between turns.
+            if (!idle || ask.seq <= self.status.done_seq)
+                && let Some(turn) = self.turns.back_mut().or(self.last_finished.as_mut())
+            {
                 turn.anchors.note_resolved_ask(rec.seq, ask);
                 push_entry(&mut turn.records, rec.into());
             } else {

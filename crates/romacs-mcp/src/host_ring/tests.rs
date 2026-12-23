@@ -727,3 +727,21 @@ fn claude_late_cancel_reaches_cold_and_warm_replay() {
         std::fs::remove_dir_all(dir).unwrap();
     }
 }
+
+#[test]
+fn idle_cancellations_do_not_extend_the_finished_turn() {
+    let dir = temp_dir("idle-cancellations");
+    let mut ring = RingStore::open(&dir, None, 0, "claude".into(), "run".into()).unwrap();
+    keep_one(&mut ring, 1, "in", &json!({"type":"user","uuid":"u"}));
+    keep_one(&mut ring, 2, "out", &json!({"type":"result"}));
+    let before = ring.last_finished.as_ref().unwrap().records.len();
+    for i in 0..1024 {
+        let id = format!("e{i}");
+        let ask = json!({"type":"control_request","request_id":id,"request":{"subtype":"elicitation"}});
+        keep_one(&mut ring, 3 + 2 * i, "out", &ask);
+        keep_one(&mut ring, 4 + 2 * i, "out", &json!({"type":"control_cancel_request","request_id":id}));
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+    assert_eq!(ring.last_finished.as_ref().unwrap().records.len(), before);
+    assert!(replay_vec(&mut ring, 3).len() <= PENDING_CAP);
+}
