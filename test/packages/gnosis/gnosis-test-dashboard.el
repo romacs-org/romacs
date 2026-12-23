@@ -184,6 +184,14 @@ Timers are kept in `timers', newest last, instead of run."
       (pcase-dolist (`(,limit . ,expected) '((0 101 104) (3 101 102 104) (5 101 102 103 104)))
         (gnosis-dashboard-themata-show-new limit)
         (should (equal expected (sort (gnosis-test-dashboard--ids) #'<))))
+      ;; RET at either prompt keeps the new cards alone.
+      (cl-letf (((symbol-function 'read-number) (lambda (_ default &rest _) default))
+                (current-prefix-arg '(4)))
+        (dolist (command '(gnosis-dashboard-themata-show-new
+                           gnosis-dashboard-filter-themata-by-reviews))
+          (gnosis-dashboard-output-themata '(101 102 103 104))
+          (call-interactively command)
+          (should (equal '(101 104) (sort (gnosis-test-dashboard--ids) #'<)))))
       (gnosis-dashboard-output-themata '(101 102 103))
       (gnosis-dashboard-filter-themata-by-reviews 3)
       (should (equal '(101 102) (sort (gnosis-test-dashboard--ids) #'<))))))

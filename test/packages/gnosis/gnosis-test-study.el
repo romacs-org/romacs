@@ -54,6 +54,15 @@
   "Insert node ID with TITLE into the disposable index."
   (gnosis--insert-into 'nodes `([,id "fixture.org" ,(or title "Same title") "1" nil nil nil])))
 
+(defun gnosis-test-study-seasoned (&rest ids)
+  "Give each of IDS a past of its own, so that a reset schedule shows."
+  (cl-loop for id in ids for n from 2 do
+           (gnosis-sqlite-execute
+            gnosis-db "UPDATE scheduler_state SET stability = ?, difficulty = ?, reps = ?,
+                       lapses = ?, last_reviewed_at_us = ?, last_review_day = ?
+                       WHERE thema_id = ?"
+            (list (+ n 0.5) (+ n 1.25) (+ n 5) n (* n 1000000) (gnosis--date-to-int (gnosis-date (- n))) id))))
+
 (defun gnosis-test-study-state (ids mode)
   "Create a persisted session for IDS in MODE, returning its buffer."
   (let ((buf (gnosis-review--setup-buffer ids mode)))
@@ -126,6 +135,26 @@ CONDITION defaults to `user-error'."
                        (car (rassoc "unique-id" candidates))))))
       (should (equal '("second-id" "unique-id") (gnosis-study-read-topics))))))
 
+(ert-deftest gnosis-study-depth-prompts-default ()
+  "With a prefix, RET follows links only where the prompt offers to."
+  (pcase-dolist (`(,command . ,expected) '((gnosis-practice-topic 101) (gnosis-review-due-topic 101)
+                                           (gnosis-review-topic 101 102)))
+    (ert-info ((format "%s" command))
+      (gnosis-test-study
+        (cl-loop for (node . id) in '(("start" . 101) ("ahead" . 102) ("behind" . 103)) do
+                 (gnosis-test-study-node node node)
+                 (gnosis-test--add-basic-thema node "A" nil nil id)
+                 (gnosis--insert-into 'thema-links `([,id ,node])))
+        (gnosis--insert-into 'node-links '(["start" "ahead"] ["behind" "start"]))
+        (let ((current-prefix-arg '(4)) launched)
+          (cl-letf (((symbol-function 'read-number) (lambda (_ default &rest _) default))
+                    ((symbol-function 'gnosis-study-read-topics) (lambda (&rest _) '("start")))
+                    ((symbol-function 'gnosis-review--select-topic) (lambda (&rest _) "start"))
+                    ((symbol-function 'y-or-n-p) #'always)
+                    ((symbol-function 'gnosis-review-loop) (lambda (ids &rest _) (setq launched ids))))
+            (call-interactively command))
+          (should (equal expected (sort (copy-sequence launched) #'<))))))))
+
 (ert-deftest gnosis-study-preview-counts-and-declining-writes-nothing ()
   (gnosis-test-study
     (gnosis-test-study-node "one")
@@ -168,7 +197,7 @@ CONDITION defaults to `user-error'."
   (gnosis-test-study
     (let* ((a (gnosis-test--add-basic-thema "Q1" "A1"))
            (b (gnosis-test--add-basic-thema "Q2" "A2"))
-           (before (gnosis-test-study-snapshot))
+           (before (progn (gnosis-test-study-seasoned a b) (gnosis-test-study-snapshot)))
            (calls 0)
            (state (gnosis-test-study-typing
                    '("wrong" "A2" "wrong") ?n
@@ -445,6 +474,24 @@ CONDITION defaults to `user-error'."
       (should (equal '(:selected 1 :unique 1 :attempts 2 :first-success 0 :first-failure 1
                        :retry-success 1 :retry-failure 0 :needs-work 0 :excluded 0 :unattempted 0)
                      (gnosis-review-summary (gnosis-review--read-session)))))))
+
+(ert-deftest gnosis-study-saved-batch-keeps-every-field ()
+  "Each part of a batch survives closing the database."
+  (gnosis-test-study
+    (let ((data `(:version 1 :session-id "batch" :mode practice :initial 5 :total 7 :reviewed 3
+                  :remaining (42 43) :requeued (45) :outcomes ((45) (46 . t)) :skipped (44)
+                  :event-id "next" :undo (:event-id "undone") :last-event "last"
+                  :last-correction "voided" :basic-input self-grade
+                  :policy ,(gnosis-review-practice-policy '(:max-attempts-per-thema 2))
+                  :selected (42 43 44 45 46) :selection (:limit 9) :cancelled-p t
+                  :launch-token "launch")))
+      (gnosis-sqlite-with-transaction gnosis-db
+        (gnosis-review--save-session
+         (apply #'gnosis-review-state-create (cddr data))))
+      (gnosis-test-study-reopen)
+      (should (equal data (gnosis-get 'data 'study-session '(= id 1))))
+      (should (equal data (gnosis-get 'data 'study-history '(= session-id "batch"))))
+      (should (equal data (gnosis-review--state-data (gnosis-review--read-session)))))))
 
 (ert-deftest gnosis-study-resume-freezes-membership-and-input-style ()
   (gnosis-test-study
@@ -879,7 +926,8 @@ Require both databases to keep their evidence."
                        ("All themata of tag(s)" "T" (101 102 103))))
         (ert-info (choice)
           (let (typing review)
-            (cl-letf (((symbol-function 'gnosis-completing-read) (lambda (&rest _) choice))
+            (cl-letf (((symbol-function 'gnosis-completing-read)
+                       (lambda (_ offered &rest _) (should (member choice offered)) choice))
                       ((symbol-function 'gnosis-tags-filter-prompt)
                        (lambda (&rest _) '(("chosen"))))
                       ((symbol-function 'gnosis-monkeytype-thema)
@@ -905,7 +953,8 @@ Require both databases to keep their evidence."
     (gnosis-test-study-node "topic" label)
     (gnosis-test--add-basic-thema label "Answer" '("needs_work") nil 42)
     (gnosis-test--add-basic-thema "Unrelated" "Other" '("other") nil 43)
-    (gnosis--insert-into 'thema-links '([42 "topic"]))))
+    (gnosis--insert-into 'thema-links '([42 "topic"]))
+    (gnosis-test-study-seasoned 42 43)))
 
 (defun gnosis-test-study-open-view (kind)
   "Open KIND of collection and select its first row."
@@ -1165,21 +1214,24 @@ PROMPT defaults to `y-or-n-p'.  The command must be refused and write nothing."
   (pcase-dolist (`(,key ,answer ,marks ,selected)
                  '(("p" nil ("topic")) ("p" quit ("topic"))
                    ("p" t ("topic" "second") (42 43)) ("r" t ("topic" "second") (42 43))
-                   ("a" t ("topic") (42)) ("R" t ("topic") (42))))
+                   ("a" t ("topic") (42)) ("R" t ("topic") (42 43))))
     (ert-info ((format "%s answered %s" key answer))
       (gnosis-test-study
         (let ((gnosis-dashboard-buffer-name " *Gnosis node ownership*")
               (original (copy-sequence marks)))
           (gnosis-test-study-view-fixture "Displayed")
           (gnosis-test-study-node "second" "Second")
-          (gnosis--insert-into 'thema-links '([43 "second"]))
+          (gnosis-test-study-node "back" "Back")
+          (gnosis-test--add-basic-thema "Behind" "Other" nil nil 44)
+          (gnosis--insert-into 'thema-links '([43 "second"] [44 "back"]))
+          (gnosis--insert-into 'node-links '(["topic" "second"] ["back" "topic"]))
           (gnosis-test-study-summary '(43 42) 'practice)
           (gnosis-test-study-nodes-open)
           (setq gnosis-dashboard--selected-ids marks)
           (let ((before (gnosis-test-study-view-snapshot))
                 (old (gnosis-review-state-session-id (gnosis-review--read-session)))
                 (press (lambda () (call-interactively (key-binding (kbd key))))))
-            (cl-letf (((symbol-function 'read-number) (lambda (&rest _) 0))
+            (cl-letf (((symbol-function 'read-number) (lambda (_ default &rest _) default))
                       ((symbol-function 'y-or-n-p)
                        (lambda (&rest _) (if (eq answer 'quit) (signal 'quit nil) answer)))
                       ((symbol-function 'gnosis-review--run-state) (lambda (_ state) state)))

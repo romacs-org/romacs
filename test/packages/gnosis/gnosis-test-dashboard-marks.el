@@ -88,6 +88,8 @@
     (ert-info ((format "%s %s" action selection))
       (gnosis-test-with-db
         (gnosis-test-dashboard--cards "Zulu" "Alpha" "Charlie" "Bravo")
+        (gnosis-sqlite-execute gnosis-db "UPDATE scheduler_state SET reps = thema_id + 4,
+                                          lapses = thema_id, stability = thema_id + 0.5")
         (gnosis-test-dashboard--with-view
           (gnosis-dashboard-output-themata '(1 2 3 4))
           (if (eq selection 'all)
@@ -108,6 +110,10 @@
                            (if (equal action "d") (sort (gnosis-select 'id 'themata nil t) #'<)
                              (sort (gnosis-select 'thema-id 'scheduler-state '(= suspended 1) t)
                                    #'<))))
+            ;; The cards that stay keep the rest of their schedules.
+            (pcase-dolist (`(,id . ,schedule) (gnosis-select '[thema-id reps lapses stability]
+                                                             'scheduler-state))
+              (should (equal schedule (list (+ id 4) id (+ id 0.5)))))
             (gnosis-test-dashboard--assert-marks nil)))))))
 
 (ert-deftest gnosis-dashboard-marks-canceled-delete ()
