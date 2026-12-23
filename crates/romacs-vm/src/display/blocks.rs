@@ -188,7 +188,7 @@ impl Vm {
         self.number_value(value).filter(|size| size.is_finite() && *size >= 0.0).map(px::narrow)
     }
 
-    /// VALUE as the width a `(space :width VALUE)' has: a number of the
+    /// VALUE as the width a `(space :width VALUE)` has: a number of the
     /// frame's columns, or one of pixels in a list.
     fn block_width(&self, value: Option<Value>) -> Option<f32> {
         let Some(value) = value else { return Some(0.0) };

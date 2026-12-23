@@ -55,11 +55,11 @@ fn a_full_box_spans_the_text_area_over_its_rows() {
     let made = boxes(&window(text, 6, vec![block(3..9, Extent::Full)]));
     assert_eq!(made.len(), 1);
     assert_eq!(cells(made[0].bounds), at([0.0, 20.0, 1.0, 3.0]));
-    assert_eq!((made[0].fill, made[0].base, made[0].edge), (Some(Color::from_pixel(0x28_3c_5a)), Color::from_pixel(0), None));
+    assert_eq!((made[0].fill, made[0].base, made[0].edge), (Some(Color::from_pixel(0x0028_3c5a)), Color::from_pixel(0), None));
     let inset = Block { left: column, inset_right: 2.0 * column, bleed: (column, cell().0), edge: true, rail: Some(FaceHandle(1)), ..block(3..9, Extent::Full) };
     let made = boxes(&window(text, 6, vec![inset]));
     assert_eq!(cells(made[0].bounds), at([0.0, 19.0, 0.0, 4.0]));
-    let ink = Some(Color::from_pixel(0xc8_64_32));
+    let ink = Some(Color::from_pixel(0x00c8_6432));
     assert_eq!((made[0].edge, made[0].rail), (ink, ink));
 }
 
