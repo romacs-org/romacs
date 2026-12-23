@@ -349,7 +349,7 @@ the list `ogonek-name-encoding-alist'."
 ;; ---- An auxiliary function building a one-to-one recoding table -----
 
 (defun ogonek-build-table (recoding-pairs)
-  "Build a table required by Emacs's `translate-region' function.
+  "Build a table required by the `translate-region' function.
 RECODING-PAIRS is a list of character pairs for which recoding
 is not an identity.
 By using the built-in `translate-region' function

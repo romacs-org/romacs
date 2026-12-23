@@ -1,4 +1,4 @@
-;;; trace.el --- tracing facility for Emacs Lisp functions  -*- lexical-binding: t -*-
+;;; trace.el --- tracing facility for Lisp functions  -*- lexical-binding: t -*-
 
 ;; Copyright (C) 1993-2026 Free Software Foundation, Inc.
 
@@ -131,7 +131,7 @@
 (require 'cl-print)
 
 (defgroup trace nil
-  "Tracing facility for Emacs Lisp functions."
+  "Tracing facility for Lisp functions."
   :prefix "trace-"
   :group 'lisp)
 

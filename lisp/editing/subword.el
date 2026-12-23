@@ -96,7 +96,7 @@
 Subword mode is a buffer-local minor mode.  Enabling it changes
 the definition of a word so that word-based commands stop inside
 symbols with mixed uppercase and lowercase letters,
-e.g. \"GtkWidget\", \"EmacsFrameClass\", \"NSGraphicsContext\".
+e.g. \"GtkWidget\", \"RomacsFrameClass\", \"NSGraphicsContext\".
 
 Here we call these mixed case symbols `nomenclatures'.  Each
 capitalized (or completely uppercase) part of a nomenclature is
@@ -105,7 +105,7 @@ called a `subword'.  Here are some examples:
   Nomenclature           Subwords
   ===========================================================
   GtkWindow          =>  \"Gtk\" and \"Window\"
-  EmacsFrameClass    =>  \"Emacs\", \"Frame\" and \"Class\"
+  RomacsFrameClass   =>  \"Romacs\", \"Frame\" and \"Class\"
   NSGraphicsContext  =>  \"NS\", \"Graphics\" and \"Context\"
 
 This mode changes the definition of a word so that word commands

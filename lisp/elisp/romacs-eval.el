@@ -1,4 +1,4 @@
-;;; romacs-eval.el --- GNU's eval.c primitives in Lisp -*- lexical-binding: t; -*-
+;;; romacs-eval.el --- evaluator primitives in Lisp -*- lexical-binding: t; -*-
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 ;; Maintainer: Thanos Apollo <public@thanosapollo.org>
 

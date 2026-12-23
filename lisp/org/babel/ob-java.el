@@ -468,7 +468,7 @@ VAL may be
 (defun org-babel-java-table-or-string (results)
   "Convert RESULTS into an appropriate elisp value.
 If the results look like a list or vector, then convert them into an
-Emacs-lisp table, otherwise return the results as a string."
+Lisp table, otherwise return the results as a string."
   (let ((res (org-babel-script-escape results)))
     (if (listp res)
         (mapcar (lambda (el) (if (eq 'null el)

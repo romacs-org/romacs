@@ -26,9 +26,9 @@ anything but a vector, string or bool-vector (a record) is mapcar1's
         ((char-table-p sequence) (signal 'wrong-type-argument (list 'listp sequence)))
         (t (signal 'wrong-type-argument (list 'sequencep sequence)))))
 
+;; GNU fns.c `Fmapcar'.
 (defun mapcar (function sequence)
-  "Apply FUNCTION to each element of SEQUENCE, and make a list of the results.
-GNU fns.c `Fmapcar'."
+  "Apply FUNCTION to each element of SEQUENCE, and make a list of the results."
   (let ((n (length sequence))
         (i 0)
         (acc nil))
@@ -42,9 +42,10 @@ GNU fns.c `Fmapcar'."
         (setq i (1+ i))))
     (nreverse acc)))
 
+;; GNU fns.c `Fmapc'.
 (defun mapc (function sequence)
   "Apply FUNCTION to each element of SEQUENCE for side effects only.
-Return SEQUENCE.  GNU fns.c `Fmapc'."
+Return SEQUENCE."
   (let ((n (length sequence))
         (i 0))
     (if (listp sequence)
@@ -66,9 +67,9 @@ Return SEQUENCE.  GNU fns.c `Fmapc'."
 (put 'buffer-lock-cycle 'error-message "Buffers claimed in a cycle")
 (put 'mapc 'romacs--definition (symbol-function 'mapc))
 
+;; GNU fns.c `Fmapcan'.
 (defun mapcan (function sequence)
-  "Apply FUNCTION to each element of SEQUENCE, and `nconc' the results.
-GNU fns.c `Fmapcan'."
+  "Apply FUNCTION to each element of SEQUENCE, and `nconc' the results."
   (let ((n (length sequence))
         (i 0)
         (acc nil))
@@ -82,10 +83,11 @@ GNU fns.c `Fmapcan'."
         (setq i (1+ i))))
     (romacs--nconc-list (nreverse acc))))
 
+;; GNU fns.c `Fmapconcat'.
 (defun mapconcat (function sequence &optional separator)
   "Apply FUNCTION to each element of SEQUENCE, and concat the results.
-SEPARATOR goes between each pair of results.  GNU fns.c `Fmapconcat':
-the symbol `identity' over a list or vector concatenates the elements
+SEPARATOR goes between each pair of results.
+The symbol `identity' over a list or vector concatenates the elements
 without calling it, and a nil or empty SEPARATOR inserts nothing.  The
 join, separator included, is one call of `romacs--concat-list'."
   (let ((n (length sequence))
@@ -389,10 +391,11 @@ A unibyte file buffer without a local coding still consults
         (noerror 'raw-text)
         (t (signal 'coding-system-error (list coding)))))
 
+;; GNU fns.c `extract_data_from_object'.
 (defun romacs--hash-data (object start end coding-system noerror)
   "Return encoded bytes of OBJECT from START to END for a digest.
-GNU fns.c extract_data_from_object slices strings after encoding,
-but reads buffer text before encoding it in the caller's buffer."
+Strings are sliced after encoding, but buffer text is read before it
+is encoded in the caller's buffer."
   (cond
    ((stringp object)
     (let* ((multibyte (multibyte-string-p object))
@@ -468,7 +471,7 @@ guesswork fails."
 
 (defun romacs--muted-call (log function args)
   "Apply FUNCTION to ARGS with redisplay inhibited; a signal returns nil.
-The signal is logged, after LOG, to *Messages* only, as GNU's add_to_log."
+The signal is logged, after LOG, to *Messages* only."
   (let ((inhibit-redisplay t))
     (condition-case err (apply function args)
       (t (let ((inhibit-message t))
@@ -530,7 +533,7 @@ CONDITIONS or has a regexp matching ERROR's message."
 
 (defvar romacs--undo-offering nil
   "Non-nil while `romacs--offer-undo-lists' asks: a collection inside the
-function, which GNU's has inhibited, asks nothing more of it.")
+function, where collection is inhibited, asks nothing more of it.")
 
 (defun romacs--offer-undo-lists ()
   "undo.c truncate_undo_list's call of `undo-outer-limit-function', for each

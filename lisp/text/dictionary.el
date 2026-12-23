@@ -95,7 +95,7 @@ This port is probably always 2628 so there should be no need to modify it."
   :version "28.1")
 
 (defcustom dictionary-identification
-  "dictionary.el emacs lisp dictionary client"
+  "Romacs dictionary client"
   "This is the identification string that will be sent to the server."
   :group 'dictionary
   :type 'string
@@ -1645,7 +1645,7 @@ which usually includes the languages it supports."
                             dictionary))))))
 
 (defvar dictionary-color-support (display-color-p)
-  "Determines if the Emacs has support to display color.")
+  "Determines if Romacs can display color.")
 (make-obsolete-variable 'dictionary-color-support 'display-color-p "30.1")
 
 (provide 'dictionary)

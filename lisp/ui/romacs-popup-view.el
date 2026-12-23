@@ -438,7 +438,7 @@ first non-nil binding wins.  KEY is a vector, SOURCE `global' or `mode'."
           :key #'cadddr :in-place t)))
 
 (defun romacs-popup--humanise (name)
-  "NAME, a command's or a map's, without GNU's naming noise."
+  "NAME, a command's or a map's, without naming noise."
   (let ((name (replace-regexp-in-string "\\`ctl-x-" "" name)))
     ;; Stacked suffixes too: `vc-prefix-map' is `vc'.
     (replace-regexp-in-string "\\(?:-\\(?:prefix\\|command\\|map\\)\\)+\\'" "" name)))

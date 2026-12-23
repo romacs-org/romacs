@@ -39,7 +39,7 @@
 (defconst notifications-specification-version "1.2"
   "The version of the Desktop Notifications Specification implemented.")
 
-(defconst notifications-application-name "Emacs"
+(defconst notifications-application-name "Romacs"
   "Default application name.")
 
 (defconst notifications-application-icon

@@ -14,6 +14,22 @@
 (require 'gnosis-agent-model)
 (require 'gnosis-model-test-support)
 
+(ert-deftest gnosis-agent-model-scenes-and-describe ()
+  (gnosis-test-with-db
+    (let ((resource (gnosis-model-import (gnosis-test-model--scene))))
+      (gnosis-add-thema-fields "model" "Select triangle" (list resource "0" "-90" "1")
+                               '("triangle") "" '("test") 0 nil)
+      (let ((scene (aref (plist-get (gnosis-agent-model-scenes) :scenes) 0)))
+        (should (equal (plist-get scene :resource) resource))
+        (should (equal (plist-get scene :label) "Triangle"))
+        (should (equal (list (plist-get scene :objects) (plist-get scene :targets) (plist-get scene :themata))
+                       '(2 2 1))))
+      (let ((described (gnosis-agent-model-describe resource)))
+        (should (equal (plist-get described :initial-view) [0 -90 1]))
+        (should (equal (mapcar (lambda (target) (plist-get target :id)) (plist-get described :targets))
+                       '("triangle" "other"))))
+      (should-error (gnosis-agent-model-describe "../scene.json") :type 'user-error))))
+
 (ert-deftest gnosis-agent-model-preview-writes-nothing-and-save-is-explicit ()
   (gnosis-test-with-db
     (let* ((resource (gnosis-model-import (gnosis-test-model--scene)))
@@ -55,6 +71,39 @@
                        (plist-put (copy-sequence plan) :question "Edited after preview"))
                       :type 'user-error)
         (should-not (gnosis-select 'id 'themata nil t))))))
+
+(ert-deftest gnosis-agent-model-viewer-needs-the-native-renderer ()
+  (gnosis-test-with-db
+    (let ((resource (gnosis-model-import (gnosis-test-model--scene))))
+      (should (eq (plist-get (gnosis-agent-model-status) :available) :false))
+      (should (string-match-p "no GPU renderer\\|no native model"
+                              (plist-get (gnosis-agent-model-status) :reason)))
+      (should (string-match-p "unavailable"
+                              (condition-case err (gnosis-agent-model-show resource)
+                                (user-error (error-message-string err)))))
+      ;; Showing is display only: a review session refuses it no more,
+      ;; so the renderer's absence is what stops it.
+      (let ((gnosis-review--running "session"))
+        (should (string-match-p "unavailable"
+                                (condition-case err (gnosis-agent-model-show resource)
+                                  (user-error (error-message-string err))))))
+      (should (string-match-p "closed or replaced"
+                              (condition-case err (gnosis-agent-model-observe "model-viewer-0")
+                                (user-error (error-message-string err))))))))
+
+(ert-deftest gnosis-agent-model-hit-targets-name-every-containing-target ()
+  (gnosis-test-with-db
+    (let* ((file (gnosis-test-model-targets--fixture))
+           (validated (gnosis-model--scene file nil nil t))
+           (scene (plist-get validated :manifest))
+           (points (plist-get validated :points)))
+      (should (equal (mapcar (lambda (target) (alist-get 'id target))
+                             (gnosis-model-hit-targets scene '(:mesh "mesh" :face 0 :point (8 4 0)) points))
+                     '("tip" "whole")))
+      (should (equal (mapcar (lambda (target) (alist-get 'id target))
+                             (gnosis-model-hit-targets scene '(:mesh "mesh" :face 1 :point (2 8 0)) points))
+                     '("patch" "whole")))
+      (should-not (gnosis-model-hit-targets scene '(:mesh "elsewhere" :face 0 :point (0 0 0)) points)))))
 
 (ert-deftest gnosis-agent-model-tools-preview-then-save-by-token ()
   (gnosis-test-with-db

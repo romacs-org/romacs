@@ -21,6 +21,7 @@
 
 (defconst romacs-browser-adblock-tests--server-script
   "import http.server, socket, sys
+socket.getfqdn = lambda name='': name  # no slow lookup of the host's name
 log_path = sys.argv[1]
 class DualServer(http.server.ThreadingHTTPServer):
     address_family = socket.AF_INET6

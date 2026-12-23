@@ -192,9 +192,9 @@ Custom handlers own additional constraints, including nested JSON Schema."
   arguments)
 
 (defconst romacs-mcp-instructions
-  "Romacs, a running programmable environment: any language, Emacs Lisp as glue. Start with romacs_identity \
+  "Romacs, a running programmable environment: any language, Elisp as glue. Start with romacs_identity \
 (the instance a fenced call names), romacs_observe (what the frame shows) and \
-romacs_eval (Emacs Lisp in the session). Others: buffers and files \
+romacs_eval (Elisp in the session). Others: buffers and files \
 (romacs_buffer_list/read/edit, romacs_file_write, romacs_visit); input \
 (romacs_send_keys, romacs_wait_idle); options (romacs_option_*); agents \
 (romacs_delegate_task, romacs_task_*, romacs_orchestrator_capabilities); restart \

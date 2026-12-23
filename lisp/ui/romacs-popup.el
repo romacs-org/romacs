@@ -69,7 +69,7 @@ hints do.  A panel's hiding or its buffer's death removes it.")
 so what depends on one being shown (transient-map hints) can follow.")
 
 (defun romacs-popup--parameters (kind face &optional buffer)
-  "The frame parameters of a KIND menu in FACE: its glass, or GNU's square
+  "The frame parameters of a KIND menu in FACE: its glass, or a plain square
 child frame while `romacs-layer-glass' is nil, and its interaction
 \(`romacs-floater-interaction-parameters', BUFFER's while it takes keys)."
   (let ((look (alist-get kind romacs-popup-look)))
@@ -314,7 +314,7 @@ segment; MAP nil, the repeat over, clears that."
 
 (defun romacs-popup--repeat-echo-install ()
   "As `repeat-mode' turns on, show its pending repeats through
-`romacs-popup-repeat-echo' where `repeat-echo-function' is still GNU's
+`romacs-popup-repeat-echo' where `repeat-echo-function' is still
 `repeat-echo-message' (a message, a toast after every repeat); a user's
 own choice stays."
   (when (and repeat-mode (eq repeat-echo-function #'repeat-echo-message))
@@ -356,14 +356,14 @@ as hints at the bottom of the selected window, after a pause."
     (romacs-browser-prefix-map . "web")
     (kmacro-keymap . "kmacro") (mule-keymap . "coding") (iso-transl-ctl-x-8-map . "char")
     (abbrev-map . "abbrev"))
-  "Names of GNU's own prefix maps in a key-hint card, (VARIABLE . NAME).
+  "Names of the built-in prefix maps in a key-hint card, (VARIABLE . NAME).
 A prefix key bound to VARIABLE's value is `+NAME' where no which-key
 replacement names it; a key bound to anything else never is."
   :type '(alist :key-type symbol :value-type string)
   :group 'romacs-popup)
 
 (defcustom romacs-popup-prefix-keys '(("C-x 8" . "char"))
-  "Names of GNU's own anonymous prefix maps in a key-hint card, (KEY .
+  "Names of the built-in anonymous prefix maps in a key-hint card, (KEY .
 NAME), KEY the whole sequence: used only while KEY holds a keymap no
 variable names (a key rebound to a command or a named map is not)."
   :type '(alist :key-type string :value-type string)
@@ -391,7 +391,7 @@ one of which-key's explicit panels.")
 (defun romacs-popup--prefix-name (binding map key full)
   "A prefix's name when no which-key replacement gives one: BINDING (a
 keymap, or a symbol whose function is MAP) as KEY, the whole sequence
-FULL.  GNU's own maps by `romacs-popup-prefix-names'; an ESC map `meta';
+FULL.  Built-in maps by `romacs-popup-prefix-names'; an ESC map `meta';
 MAP's own prompt; the variable holding it, humanised; the prefix
 command's name; `romacs-popup-prefix-keys' for an anonymous one; else
 `prefix'."

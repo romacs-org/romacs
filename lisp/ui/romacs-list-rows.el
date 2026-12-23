@@ -251,7 +251,7 @@ is added, and CHANGED called, by default to draw the list again."
           (unless (eq rest t) (romacs-list-rows--schedule)))))))
 
 (defun romacs-list-rows--schedule ()
-  "Arrange the next turn, once Emacs is idle."
+  "Arrange the next turn, once Romacs is idle."
   (when (and (not romacs-list-rows--timer) (not (eq romacs-list-rows--rests t))
              (or (romacs-list-rows--drawable-p) (romacs-list-rows--growable-p)))
     (let ((rests (- (or romacs-list-rows--rests 0) (float-time))) (idle (current-idle-time)))

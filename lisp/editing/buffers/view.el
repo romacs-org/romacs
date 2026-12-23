@@ -48,7 +48,6 @@
 (defgroup view nil
   "Peruse file or buffer without editing."
   :link '(function-link view-mode)
-  :link '(custom-manual "(emacs)Misc File Ops")
   :group 'text)
 
 (defcustom view-highlight-face 'highlight
@@ -201,7 +200,7 @@ This is local in each buffer, once it is used.")
 ;;;###autoload
 (defun view-file (file)
   "View FILE in View mode, returning to previous buffer when done.
-Emacs commands editing the buffer contents are not available; instead, a
+Commands that edit the buffer contents are not available; instead, a
 special set of commands (mostly letters and punctuation) are defined for
 moving around in the buffer.
 Space scrolls forward, Delete scrolls backward.
@@ -220,7 +219,7 @@ This command runs the normal hook `view-mode-hook'."
 When done, return that window to its previous buffer, and kill the
 buffer visiting FILE if unmodified and if it wasn't visited before.
 
-Emacs commands editing the buffer contents are not available; instead,
+Commands that edit the buffer contents are not available; instead,
 a special set of commands (mostly letters and punctuation)
 are defined for moving around in the buffer.
 Space scrolls forward, Delete scrolls backward.
@@ -246,7 +245,7 @@ When done, kill the buffer visiting FILE if unmodified and if it wasn't
 visited before; also, maybe delete other frame and/or return to previous
 buffer.
 
-Emacs commands editing the buffer contents are not available; instead,
+Commands that edit the buffer contents are not available; instead,
 a special set of commands (mostly letters and punctuation)
 are defined for moving around in the buffer.
 Space scrolls forward, Delete scrolls backward.
@@ -265,7 +264,7 @@ This command runs the normal hook `view-mode-hook'."
 ;;;###autoload
 (defun view-buffer (buffer &optional exit-action)
   "View BUFFER in View mode, returning to previous buffer when done.
-Emacs commands editing the buffer contents are not available; instead, a
+Commands that edit the buffer contents are not available; instead, a
 special set of commands (mostly letters and punctuation) are defined for
 moving around in the buffer.
 Space scrolls forward, Delete scrolls backward.
@@ -294,7 +293,7 @@ own View-like bindings."
 ;;;###autoload
 (defun view-buffer-other-window (buffer &optional _not-return exit-action)
   "View BUFFER in View mode in another window.
-Emacs commands editing the buffer contents are not available;
+Commands that edit the buffer contents are not available;
 instead, a special set of commands (mostly letters and
 punctuation) are defined for moving around in the buffer.
 Space scrolls forward, Delete scrolls backward.
@@ -325,7 +324,7 @@ when it decides whether to split the window horizontally or vertically."
 ;;;###autoload
 (defun view-buffer-other-frame (buffer &optional _not-return exit-action)
   "View BUFFER in View mode in another frame.
-Emacs commands editing the buffer contents are not available;
+Commands that edit the buffer contents are not available;
 instead, a special set of commands (mostly letters and
 punctuation) are defined for moving around in the buffer.
 Space scrolls forward, Delete scrolls backward.

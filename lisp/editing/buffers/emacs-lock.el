@@ -33,26 +33,26 @@
 ;;; Code:
 
 (defgroup emacs-lock nil
-  "Emacs-Lock mode."
+  "Lock buffers against being killed or against exit."
   :version "24.1"
   :group 'convenience)
 
 (defcustom emacs-lock-default-locking-mode 'all
-  "Default locking mode of Emacs-Locked buffers.
+  "Default locking mode of locked buffers.
 
 Its value is used as the default for `emacs-lock-mode' (which
-see) the first time that Emacs Lock mode is turned on in a buffer
+see) the first time that `emacs-lock-mode' is turned on in a buffer
 without passing an explicit locking mode.
 
 Possible values are:
- exit   -- Emacs cannot exit while the buffer is locked
- kill   -- the buffer cannot be killed, but Emacs can exit as usual
+ exit   -- Romacs cannot exit while the buffer is locked
+ kill   -- the buffer cannot be killed, but Romacs can exit as usual
  all    -- the buffer is locked against both actions
  nil    -- the buffer is not locked"
   :type '(choice
-          (const :tag "Do not allow Emacs to exit" exit)
+          (const :tag "Do not allow Romacs to exit" exit)
           (const :tag "Do not allow killing the buffer" kill)
-          (const :tag "Do not allow killing the buffer or exiting Emacs" all)
+          (const :tag "Do not allow killing the buffer or exiting Romacs" all)
           (const :tag "Do not lock the buffer" nil))
   :group 'emacs-lock
   :version "24.1")
@@ -82,8 +82,8 @@ are auto-unlockable for all actions (NOT RECOMMENDED)."
   :version "24.1")
 
 (defcustom emacs-lock-locked-buffer-functions nil
-  "Abnormal hook run when exiting Emacs or killing a buffer.
-When exiting Emacs, the hook is run from `kill-emacs-query-functions'
+  "Abnormal hook run when exiting Romacs or killing a buffer.
+When exiting Romacs, the hook is run from `kill-emacs-query-functions'
 and from `kill-emacs-hook' if any buffer has `emacs-lock-mode' turned on.
 When killing a buffer, the hook is run if the buffer has `emacs-lock-mode'
 turned on.
@@ -96,8 +96,8 @@ only) locked buffer that is found."
 (defvar-local emacs-lock-mode nil
   "If non-nil, the current buffer is locked.
 The value can be one of the following:
- exit   -- Emacs cannot exit while the buffer is locked
- kill   -- the buffer cannot be killed, but Emacs can exit as usual
+ exit   -- Romacs cannot exit while the buffer is locked
+ kill   -- the buffer cannot be killed, but Romacs can exit as usual
  all    -- the buffer is locked against both actions
  nil    -- the buffer is not locked
 
@@ -141,22 +141,22 @@ See `emacs-lock-unlockable-modes'."
       nil)))
 
 (defun emacs-lock--kill-emacs-hook ()
-  "Signal an error if any buffer is exit-locked to prevent Emacs from exiting.
+  "Signal an error if any buffer is exit-locked to prevent Romacs from exiting.
 Used from `kill-emacs-hook' (which see)."
   (let ((locked (emacs-lock--exit-locked-buffer)))
     (when locked
       (run-hook-with-args 'emacs-lock-locked-buffer-functions locked)
-      (user-error "Emacs cannot exit because buffer %S is locked"
+      (user-error "Romacs cannot exit because buffer %S is locked"
              (buffer-name locked)))))
 
 (defun emacs-lock--kill-emacs-query-functions ()
-  "Display a message if any buffer is exit-locked and prevent Emacs exiting.
+  "Display a message if any buffer is exit-locked and prevent Romacs exiting.
 Return a value appropriate for `kill-emacs-query-functions' (which see)."
   (let ((locked (emacs-lock--exit-locked-buffer)))
     (if (not locked)
         t
       (run-hook-with-args 'emacs-lock-locked-buffer-functions locked)
-      (message "Emacs cannot exit because buffer %S is locked"
+      (message "Romacs cannot exit because buffer %S is locked"
                (buffer-name locked))
       nil)))
 
@@ -194,8 +194,8 @@ Return a value appropriate for `kill-buffer-query-functions' (which see)."
 
 ;;;###autoload
 (define-minor-mode emacs-lock-mode
-  "Toggle Emacs Lock mode in the current buffer.
-When a buffer is locked, it cannot be killed and/or Emacs cannot exit
+  "Toggle locking of the current buffer.
+When a buffer is locked, it cannot be killed and/or Romacs cannot exit
 unless the buffer is unlocked first.  This protects buffers from
 being accidentally killed or lost.
 
@@ -209,8 +209,8 @@ used as the default instead.
 
 When called from Elisp code, ARG can be any locking mode:
 
- exit   -- Emacs cannot exit while the buffer is locked
- kill   -- the buffer cannot be killed, but Emacs can exit as usual
+ exit   -- Romacs cannot exit while the buffer is locked
+ kill   -- the buffer cannot be killed, but Romacs can exit as usual
  all    -- the buffer is locked against both actions
 
 Other values are interpreted as usual for turning modes on/off.
@@ -242,7 +242,7 @@ some major modes from being locked under some circumstances."
   (add-hook 'kill-emacs-query-functions 'emacs-lock--kill-emacs-query-functions))
 
 (defun emacs-lock-unload-function ()
-  "Unload the Emacs Lock library.
+  "Unload the `emacs-lock' library.
 This is called from `unload-feature', which see."
   (catch :continue
     (dolist (buffer (buffer-list))

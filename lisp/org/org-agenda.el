@@ -1122,8 +1122,8 @@ reorganize-frame  Show only two windows on the current frame, the current
 other-frame       Use `switch-to-buffer-other-frame' to display agenda.
                   Also, when exiting the agenda, kill that frame.
 other-tab         Use `switch-to-buffer-other-tab' to display the
-                  agenda, making use of the `tab-bar-mode' introduced
-                  in Emacs version 27.1.  Also, kill that tab when
+                  agenda, making use of `tab-bar-mode'.
+                  Also, kill that tab when
                   exiting the agenda view.
 
 See also the variable `org-agenda-restore-windows-after-quit'."
@@ -1299,7 +1299,7 @@ Romacs has no diary file: while this is the symbol `diary-file', `i'
 asks for an Org file to be set here."
   :group 'org-agenda
   :type '(choice
-	  (const :tag "The standard Emacs diary file" diary-file)
+	  (const :tag "The standard diary file" diary-file)
 	  (file :tag "Special Org file diary entries")))
 
 (defcustom org-agenda-include-diary nil
@@ -2070,10 +2070,10 @@ list as second element:
 
   (CATEGORY-REGEXP (MY PROPERTY LIST))
 
-For example, to display a 16px horizontal space for Emacs
+For example, to display a 16px horizontal space for Lisp
 category, you can use:
 
-  (\"Emacs\" \\='(space . (:width (16))))"
+  (\"Lisp\" \\='(space . (:width (16))))"
   :group 'org-agenda-line-format
   :version "24.1"
   :type '(alist :key-type (regexp :tag "Regexp matching category")
@@ -3906,7 +3906,7 @@ FILTER-ALIST is an alist of filters we need to apply when
      ((eq org-agenda-window-setup 'other-tab)
       (if (fboundp 'switch-to-buffer-other-tab)
 	  (switch-to-buffer-other-tab abuf)
-	(user-error "Your version of Emacs does not have tab bar support")))
+	(user-error "Tab bar support is not available")))
      ((eq org-agenda-window-setup 'only-window)
       (pop-to-buffer abuf '(org-display-buffer-full-frame)))
      ((eq org-agenda-window-setup 'reorganize-frame)
@@ -5334,7 +5334,7 @@ of what a project is and how to check if it stuck, customize the variable
 ;;;###autoload
 (defun org-diary (&rest args)
   "Return diary information from org files.
-This function can be used in a \"sexp\" diary entry in the Emacs calendar.
+This function can be used in a \"sexp\" diary entry in the calendar.
 It accesses org files and extracts information from those files to be
 listed in the diary.  The function accepts arguments specifying what
 items should be listed.  For a list of arguments allowed here, see the
@@ -5940,7 +5940,7 @@ displayed in agenda view."
 DAYNAME is a number between 0 (Sunday) and 6 (Saturday).
 SKIP-WEEKS is any number of ISO weeks in the block period for which the
 item should be skipped.  If any of the SKIP-WEEKS arguments is the symbol
-`holidays', then any date that is known by the Emacs calendar to be a
+`holidays', then any date that is known by the calendar to be a
 holiday will also be skipped.  If SKIP-WEEKS arguments are holiday strings,
 then those holidays will be skipped."
   (with-no-warnings (defvar date) (defvar entry))
@@ -7747,7 +7747,7 @@ agenda."
        ((eq org-agenda-window-setup 'other-tab)
 	(if (fboundp 'tab-bar-close-tab)
 	    (tab-bar-close-tab)
-	  (user-error "Your version of Emacs does not have tab bar mode support")))
+	  (user-error "Tab bar mode is not available")))
        ((and org-agenda-restore-windows-after-quit
 	     wconf)
 	;; Maybe restore the pre-agenda window configuration.  Reset
@@ -10454,7 +10454,7 @@ say so."
                            (mapconcat #'identity (cdr h) "; ")))))))))
 
 (defun org-agenda-goto-calendar ()
-  "Open the Emacs calendar with the date at the cursor."
+  "Open the calendar with the date at the cursor."
   (interactive)
   (org-agenda-check-type t 'agenda)
   (let* ((day (or (get-text-property (min (1- (point-max)) (point)) 'day)

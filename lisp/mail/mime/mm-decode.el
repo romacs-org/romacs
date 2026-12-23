@@ -1585,7 +1585,7 @@ be determined."
 		   (<= w (window-width))))))))
 
 (defun mm-valid-image-format-p (format)
-  "Say whether FORMAT can be displayed natively by Emacs."
+  "Say whether FORMAT can be displayed natively by Romacs."
   (and (display-graphic-p)
        (image-type-available-p format)))
 

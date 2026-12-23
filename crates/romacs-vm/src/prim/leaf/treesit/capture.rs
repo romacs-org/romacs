@@ -274,7 +274,7 @@ impl Leaf<'_> {
             }
             name => {
                 let name = self.ts_text_value(name);
-                let data = [self.string("Invalid predicate"), name, self.string("Currently Emacs only supports `equal', `match', and `pred' predicates")];
+                let data = [self.string("Invalid predicate"), name, self.string("Only `equal', `match', and `pred' predicates are supported")];
                 Err(self.ts_signal("treesit-query-error", &data))
             }
         }

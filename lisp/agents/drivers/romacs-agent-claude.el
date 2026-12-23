@@ -241,6 +241,7 @@ as LEADING when there is text before that invocation."
   "Read the values needed to decode Claude's LINE in DIRECTION."
   (if (eq direction 'in)
       (list :owed (plist-get (romacs-agent-driver-state session) :owed)
+            :sent (plist-get (romacs-agent-driver-state session) :sent)
             ;; Romacs's own turns name no session (`romacs-agent--apply-input-event').
             :unnamed (and (eq (romacs-agent-title-auto session) t)
                           (not (romacs-agent--value (gethash "romacsOwn" line)))))
@@ -248,6 +249,7 @@ as LEADING when there is text before that invocation."
      (list :compacting (romacs-agent-compacting session))
      (pcase (gethash "type" line)
        ("stream_event" (list :message (romacs-agent-message session)))
+       ("command_lifecycle" (list :sent (plist-get (romacs-agent-driver-state session) :sent)))
        ("result" (let ((state (romacs-agent-driver-state session)))
                    (list :api-error (plist-get state :api-error) :refused (plist-get state :refused))))
        ("assistant"
@@ -412,6 +414,11 @@ answer to a hook; (:line ID MODE), a switch to permission mode MODE."
     (_ (romacs-mcp--object "type" "control_response"
                            "response" (romacs-mcp--object "subtype" "success" "request_id" (cadr owed)
                                                           "response" (romacs-agent--claude-hook (nth 2 owed)))))))
+
+(defun romacs-agent--claude-held-messages (session)
+  "The texts Claude Code said it queued of SESSION's, and has not started."
+  (cl-loop for (_ text held) in (plist-get (romacs-agent-driver-state session) :sent)
+           when held collect text))
 
 (defun romacs-agent--claude-interrupt (session)
   "Build the control request interrupting SESSION's current turn."
@@ -584,6 +591,7 @@ name is longer than Claude Code keeps."
   :argv #'romacs-agent--claude-argv
   :input #'romacs-agent--claude-user :compact-input 'prompt
   :interrupt #'romacs-agent--claude-interrupt
+  :held-messages #'romacs-agent--claude-held-messages
   :respond #'romacs-agent--claude-respond
   :denial-reason t
   :request-event #'romacs-agent--claude-request-event

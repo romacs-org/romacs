@@ -397,7 +397,7 @@ and its usage after it).  RET still shows all of it."
 ;;; Lisp
 
 (defun romacs-agent-rows-lisp (code)
-  "CODE coloured by its lexical classes, as Emacs Lisp (romacs-lexical.el)."
+  "CODE coloured by its lexical classes, as Elisp (romacs-lexical.el)."
   (romacs-lexical-string 'emacs-lisp code))
 
 (romacs-agent-rows-define

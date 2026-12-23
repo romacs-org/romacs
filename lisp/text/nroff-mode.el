@@ -284,7 +284,7 @@ automatically inserts the matching closing request after point."
   "Toggle automatic nroff request pairing (Nroff Electric mode).
 
 Nroff Electric mode is a buffer-local minor mode, for use with
-`nroff-mode'.  When enabled, Emacs checks for an nroff request at
+`nroff-mode'.  When enabled, Romacs checks for an nroff request at
 the beginning of the line, and inserts the matching closing
 request if necessary.  This command toggles that mode (off->on,
 on->off), with an argument, turns it on if arg is positive,

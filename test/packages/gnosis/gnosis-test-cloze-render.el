@@ -33,5 +33,14 @@
                      (should (equal-including-properties original snapshot)))
                    (list text (car clozes) mask) snapshots))))))
 
+(ert-deftest gnosis-test-cloze-render-invalid-clozes-do-not-render ()
+  "Reject invalid clozes before invoking Org or LaTeX rendering."
+  ;; Compiled assertions in Emacs 29 can enter the debugger before a handler.
+  (let ((debug-on-error nil) rendered)
+    (cl-letf (((symbol-function 'gnosis-org-format-string)
+               (lambda (str) (setq rendered t) str)))
+      (should-error (gnosis-cloze-create "text" "not a list") :type 'error)
+      (should-not rendered))))
+
 (provide 'gnosis-test-cloze-render)
 ;;; gnosis-test-cloze-render.el ends here

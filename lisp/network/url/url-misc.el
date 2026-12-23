@@ -38,7 +38,7 @@
 
 ;;;###autoload
 (defun url-info (url)
-  "Fetch a GNU Info URL."
+  "Fetch an Info URL."
   ;; Fetch an info node
   (let* ((fname (url-filename url))
 	 (node (url-unhex-string (or (url-target url) "Top"))))

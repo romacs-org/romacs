@@ -1,4 +1,4 @@
-;;; find-func.el --- find the definition of the Emacs Lisp function near point  -*- lexical-binding:t -*-
+;;; find-func.el --- find the definition of the Lisp function near point  -*- lexical-binding:t -*-
 
 ;; Copyright (C) 1997, 1999, 2001-2026 Free Software Foundation, Inc.
 
@@ -45,7 +45,7 @@
 ;;; User variables:
 
 (defgroup find-function nil
-  "Finds the definition of the Emacs Lisp symbol near point."
+  "Finds the definition of the Lisp symbol near point."
 ;;   :prefix "find-function"
   :group 'lisp)
 
@@ -220,7 +220,7 @@ for completion."
 (defvar comp-eln-to-el-h)
 
 (defun find-library-name (library)
-  "Return the absolute file name of the Emacs Lisp source of LIBRARY.
+  "Return the absolute file name of the Lisp source of LIBRARY.
 LIBRARY should be a string (the name of the library)."
   ;; If the library is byte-compiled, try to find a source library by
   ;; the same name.
@@ -271,7 +271,7 @@ LIBRARY should be a string (the name of the library)."
 (defvar find-function-C-source-directory
   (let ((dir (expand-file-name "src" source-directory)))
     (if (file-accessible-directory-p dir) dir))
-  "Directory where the C source files of Emacs can be found.
+  "Directory where the C source files can be found.
 If nil, do not try to find the source code of functions and variables
 defined in C.")
 
@@ -289,7 +289,7 @@ return the symbol's function definition."
   "Find the source location where FUN-OR-VAR is defined in FILE.
 TYPE should be nil to find a function, or `defvar' to find a variable."
   (let ((dir (or find-function-C-source-directory
-                 (read-directory-name "Emacs C source dir: " nil nil t))))
+                 (read-directory-name "C source dir: " nil nil t))))
     (setq file (expand-file-name file dir))
     (if (file-readable-p file)
         (if (null find-function-C-source-directory)
@@ -318,7 +318,7 @@ TYPE should be nil to find a function, or `defvar' to find a variable."
 
 ;;;###autoload
 (defun find-library (library)
-  "Find the Emacs Lisp source of LIBRARY.
+  "Find the Lisp source of LIBRARY.
 
 Interactively, prompt for LIBRARY using the one at or near point.
 
@@ -338,7 +338,7 @@ customizing the candidate completions."
 (defun read-library-name ()
   "Read and return a library name, defaulting to the one near point.
 
-A library name is the filename of an Emacs Lisp library located
+A library name is the filename of a Lisp library located
 in a directory under `load-path' (or `find-library-source-path',
 if non-nil)."
   (let* ((dirs (or find-library-source-path load-path))
@@ -383,7 +383,7 @@ if non-nil)."
 
 ;;;###autoload
 (defun find-library-other-window (library)
-  "Find the Emacs Lisp source of LIBRARY in another window.
+  "Find the Lisp source of LIBRARY in another window.
 
 See `find-library' for more details."
   (interactive (list (read-library-name)))
@@ -394,7 +394,7 @@ See `find-library' for more details."
 
 ;;;###autoload
 (defun find-library-other-frame (library)
-  "Find the Emacs Lisp source of LIBRARY in another frame.
+  "Find the Lisp source of LIBRARY in another frame.
 
 See `find-library' for more details."
   (interactive (list (read-library-name)))
@@ -618,7 +618,7 @@ not selected.  If the function definition can't be found in
 the buffer, returns (BUFFER).
 
 If FUNCTION is a built-in function, this function normally
-attempts to find it in the Emacs C sources; however, if LISP-ONLY
+attempts to find it in the C sources; however, if LISP-ONLY
 is non-nil, signal an error instead."
   (if (not function)
     (error "You didn't specify a function"))
@@ -656,7 +656,7 @@ otherwise uses `variable-at-point'."
                    (and symb (symbol-name symb)))))))
 
 (defun find-function-do-it (symbol type switch-fn)
-  "Find Emacs Lisp SYMBOL in a buffer and display it.
+  "Find Lisp SYMBOL in a buffer and display it.
 TYPE is nil to search for a function definition,
 or else `defvar' or `defface'.
 
@@ -682,7 +682,7 @@ Set mark before moving, if the buffer already existed."
 
 ;;;###autoload
 (defun find-function (function)
-  "Find the definition of the Emacs Lisp FUNCTION near point.
+  "Find the definition of the Lisp FUNCTION near point.
 
 Finds the source file containing the definition of the function
 near point (selected by `function-called-at-point') in a buffer and
@@ -692,7 +692,7 @@ Set mark before moving, if the buffer already existed.
 See also `find-function-recenter-line' and `find-function-after-hook'.
 
 Use \\[xref-find-definitions] to find definitions of functions and variables
-that are not part of Emacs."
+that are not part of Romacs."
   (interactive (find-function-read))
   (find-function-do-it function nil #'switch-to-buffer))
 
@@ -780,7 +780,7 @@ buffer nor display it."
 (defun find-face-definition (face)
   "Find the definition of FACE.  FACE defaults to the name near point.
 
-Finds the Emacs Lisp library containing the definition of the face
+Finds the Lisp library containing the definition of the face
 near point (selected by `variable-at-point') in a buffer and
 places point before the definition.
 

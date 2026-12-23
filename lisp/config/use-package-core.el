@@ -1752,7 +1752,7 @@ Also see the Info node `(use-package) Creating an extension'."
   '( :url :branch :lisp-dir :main-file :vc-backend :rev
      :shell-command :make :ignored-files)
   "Valid keywords for the `:vc' keyword.
-See Info node `(emacs)Fetching Package Sources'.")
+See `package-vc-selected-packages'.")
 
 (defun use-package-normalize--vc-arg (arg)
   "Normalize possible arguments to the `:vc' keyword.
@@ -1849,7 +1849,7 @@ node `(use-package) Creating an extension'."
 
 ;;;###autoload
 (defmacro use-package (name &rest args)
-  "Declare an Emacs package by specifying a group of configuration options.
+  "Declare a Lisp package by specifying a group of configuration options.
 
 For the full documentation, see Info node `(use-package) top'.
 Usage:
@@ -1906,7 +1906,7 @@ Usage:
 :diminish        Support for diminish.el (if installed).
 :delight         Support for delight.el (if installed).
 :custom          Call `customize-set-variable' on each variable
-                 definition without modifying the Emacs `custom-file'.
+                 definition without modifying the `custom-file'.
                  (compare with `custom-set-variables').
 :custom-face     Call `face-spec-set' with each face definition.
 :ensure          Loads the package using package.el if necessary.

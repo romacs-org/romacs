@@ -53,8 +53,8 @@
 (defconst romacs-idioms-test--literal-keys
   '(("romacs-shader-playground.el" "mouse-2, RET: jump to this line in the playground"
      "GNU's own wording for a button's help-echo, shown in a tooltip, which has no faces")
-    ("romacs-agent-browser.el" "the keys, as Emacs writes them (RET, TAB, <down>)"
-     "MCP browser_act tool validation message illustrating Emacs key syntax"))
+    ("romacs-agent-browser.el" "the keys, in `kbd' notation (RET, TAB, <down>)"
+     "MCP browser_act tool validation message showing the key syntax"))
   "Key names kept as text, each (FILE TEXT REASON).")
 
 (defconst romacs-idioms-test--showing

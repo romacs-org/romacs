@@ -32,7 +32,7 @@
 
 (defun url-domsuf--public-suffix-file ()
   "Look for and return a  file name for a recent \"public_suffix_list.dat\".
-Emacs ships with a copy of this file, but some systems might have
+Romacs ships with a copy of this file, but some systems might have
 a newer version available.  Look for it in some standard
 locations, and if a newer file was found, then return that."
   (car (sort

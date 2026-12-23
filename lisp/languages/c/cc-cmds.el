@@ -477,11 +477,7 @@ See also \\[c-hungry-delete-backwards]."
 This function either deletes forward as `c-electric-delete-forward' or
 backward as `c-electric-backspace', depending on the configuration: If
 the function `delete-forward-p' is defined and returns non-nil, it
-deletes forward.  Otherwise it deletes backward.
-
-Note: This is the way in XEmacs to choose the correct action for the
-[delete] key, whichever key that means.  Other flavors don't use this
-function to control that."
+deletes forward.  Otherwise it deletes backward."
   (interactive "*P")
   (if (and (fboundp 'delete-forward-p)
 	   (delete-forward-p))
@@ -494,11 +490,7 @@ function to control that."
 The direction of deletion depends on the configuration: If the
 function `delete-forward-p' is defined and returns non-nil, it deletes
 forward using `c-hungry-delete-forward'.  Otherwise it deletes
-backward using `c-hungry-backspace'.
-
-Note: This is the way in XEmacs to choose the correct action for the
-[delete] key, whichever key that means.  Other flavors don't use this
-function to control that."
+backward using `c-hungry-backspace'."
   (interactive)
   (if (and (fboundp 'delete-forward-p)
 	   (delete-forward-p))

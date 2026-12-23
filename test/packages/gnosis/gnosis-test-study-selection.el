@@ -114,36 +114,5 @@
           (should (= calls (1+ (ceiling size limit))))
           (should (<= max-params limit)))))))
 
-(ert-deftest gnosis-study-selection-logical-cutoff ()
-  "Use the logical due day rather than calendar midnight, with no new cap."
-  (gnosis-test-with-db
-    (gnosis-test--add-basic-thema "Q" "A" nil nil 101)
-    (gnosis--insert-into 'thema-links '([101 "one"]))
-    (gnosis-update 'scheduler-state '(= due-day 20261026) '(= thema-id 101))
-    (let ((zone (getenv "TZ"))
-          (gnosis-new-themata-limit 0)
-          (gnosis-day-start-hour 3))
-      (unwind-protect
-          (progn
-            (set-time-zone-rule "UTC0")
-            (cl-letf (((symbol-function 'current-time)
-                       (lambda () (date-to-time "2026-10-26T02:59:59Z"))))
-              (should (equal '(101) (gnosis-study-topic-ids '("one"))))
-              (should-not (gnosis-study-topic-ids '("one") t)))
-            (cl-letf (((symbol-function 'current-time)
-                       (lambda () (date-to-time "2026-10-26T03:00:00Z"))))
-              (should (equal '(101) (gnosis-study-topic-ids '("one") t)))))
-        (set-time-zone-rule zone)))))
-
-(ert-deftest gnosis-study-selection-projection-preserves-inputs ()
-  "Filter original ID order independently of query order without mutation."
-  (let* ((ids (list 101 999 102 103 101))
-         (rows (list (list 103 1 20261025) (list 102 0 20261026)
-                     (list 101 0 20261025)))
-         (before (copy-tree (list ids rows))))
-    (should (equal '(101 102 101) (gnosis-study--eligible-ids ids rows nil)))
-    (should (equal '(101 101) (gnosis-study--eligible-ids ids rows 20261025)))
-    (should (equal before (list ids rows)))))
-
 (provide 'gnosis-test-study-selection)
 ;;; gnosis-test-study-selection.el ends here

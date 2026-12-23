@@ -1,4 +1,4 @@
-;;; elp.el --- Emacs Lisp Profiler  -*- lexical-binding: t -*-
+;;; elp.el --- Lisp Profiler  -*- lexical-binding: t -*-
 
 ;; Copyright (C) 1994-2026 Free Software Foundation, Inc.
 
@@ -128,7 +128,7 @@
 ;; vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv
 
 (defgroup elp nil
-  "Emacs Lisp Profiler."
+  "Lisp Profiler."
   :group 'lisp)
 
 (defcustom elp-function-list nil
@@ -297,7 +297,7 @@ instrumented automatically."
    (list (completing-read "Prefix of package to instrument: "
                           obarray 'elp-profilable-p)))
   (if (zerop (length prefix))
-      (error "Instrumenting all Emacs functions would render Emacs unusable"))
+      (error "Instrumenting all functions would render Romacs unusable"))
   (elp-instrument-list
    (mapcar
     'intern
@@ -377,7 +377,7 @@ Use optional LIST if provided instead."
   "Make the piece of advice that instruments FUNSYM."
   (lambda (func &rest args)
     "This function has been instrumented for profiling by the ELP.
-ELP is the Emacs Lisp Profiler.  To restore the function to its
+ELP is the Lisp Profiler.  To restore the function to its
 original definition, use \\[elp-restore-function] or \\[elp-restore-all]."
     ;; turn on recording if this is the master function
     (if (and elp-master
@@ -589,7 +589,7 @@ displayed."
 	 (elp-reset-all))))
 
 (defun elp-unload-function ()
-  "Unload the Emacs Lisp Profiler."
+  "Unload the Lisp Profiler."
   (elp-restore-all)
   ;; continue standard unloading
   nil)

@@ -65,7 +65,7 @@ as `backward-word', `previous-line', etc."
 
 (defcustom eshell-confine-point-to-input t
   "If non-nil, do not allow the point to leave the current input.
-This is more difficult to do nicely in Emacs than one might think.
+This is more difficult to do nicely in Romacs than one might think.
 Basically, the `point-left' attribute is added to the input text, and
 a function is placed on that hook to take the point back to
 `eshell-last-output-end' every time the user tries to move away.  But

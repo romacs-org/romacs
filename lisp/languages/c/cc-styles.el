@@ -262,7 +262,7 @@ Elements of this alist are of the form:
   (STYLE-STRING [BASE-STYLE] (VARIABLE . VALUE) [(VARIABLE . VALUE) ...])
 
 where STYLE-STRING is a short descriptive string used to select a
-style, VARIABLE is any Emacs variable, and VALUE is the intended value
+style, VARIABLE is any Romacs variable, and VALUE is the intended value
 for that variable when using the selected style.
 
 Optional BASE-STYLE if present, is a string and must follow

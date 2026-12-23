@@ -228,7 +228,7 @@ specifying a variable of the same value."
 (defun org-babel-python-table-or-string (results)
   "Convert RESULTS into an appropriate elisp value.
 If the results look like a list or tuple (but not a dict), then
-convert them into an Emacs-lisp table.  Otherwise return the
+convert them into a Lisp table.  Otherwise return the
 results as a string."
   (let ((res (if (and (> (length results) 0)
                       (string-equal "{" (substring results 0 1)))

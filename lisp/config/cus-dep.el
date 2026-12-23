@@ -72,7 +72,7 @@ ldefs-boot\\|cus-load\\|finder-inf\\|esh-groups\\|subdirs\\)\\.el$\\)"
 
 (defun custom-make-dependencies ()
   "Batch function to extract custom dependencies from .el files.
-Usage: emacs -batch -l ./cus-dep.el -f custom-make-dependencies DIRS"
+Usage: romacs --batch -l ./cus-dep.el -f custom-make-dependencies DIRS"
   (let* ((enable-local-eval nil)
 	 (enable-local-variables :safe)
          (preloaded (concat "\\`\\(\\./+\\)?"

@@ -515,9 +515,7 @@ This string is fed into `substitute-command-keys'")
 (defcustom which-key-hide-alt-key-translations t
   "Hide key translations using Alt key if non nil.
 These translations are not relevant most of the times since a lot
-of terminals issue META modifier for the Alt key.
-
-See Info node `(emacs)Modifier Keys'."
+of terminals issue META modifier for the Alt key."
   :type 'boolean
   :package-version '(which-key . "1.0") :version "30.1")
 
@@ -808,7 +806,7 @@ KEY should be formatted as an input for `kbd'."
   "Function used to retrieve current key sequence.
 The purpose of allowing this variable to be customized is to
 allow which-key to support packages that insert non-standard
-`keys' into the key sequence being read by Emacs."
+`keys' into the key sequence being read by Romacs."
   :group 'which-key
   :type 'function
   :package-version '(which-key . "1.0") :version "30.1")
@@ -1277,7 +1275,7 @@ is shown, or if there is no need to start the closing timer."
     (&optional window &rest params)
   "Slightly modified version of `fit-buffer-to-window'.
 Use &rest params because `fit-buffer-to-window' has a different
-call signature in different Emacs versions"
+call signature in different versions"
   (let ((fit-window-to-buffer-horizontally t)
         (window-min-height 1))
     (apply #'fit-window-to-buffer window params)))

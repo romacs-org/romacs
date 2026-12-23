@@ -1,4 +1,4 @@
-;;; romacs-package.el --- GNU's package.el, off the main VM  -*- lexical-binding: t -*-
+;;; romacs-package.el --- package.el, off the main VM  -*- lexical-binding: t -*-
 
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 ;; Maintainer: Thanos Apollo <public@thanosapollo.org>
@@ -59,7 +59,7 @@ VALUE nil is valid after startup: the last package was deleted."
 
 (defun romacs-package--reload (old desc)
   "Reload libraries from OLD in the newly activated package DESC.
-Activation already loaded its autoloads.  GNU's own reload looks for
+Activation already loaded its autoloads.  package.el's own reload looks for
 the old files, which a worker has deleted by now."
   (let ((old (file-name-as-directory (expand-file-name old)))
         (new (package-desc-dir desc))
@@ -133,7 +133,7 @@ loaded; a directory gone leaves `load-path'."
         (t argument)))
 
 (defun romacs-package--job (command args)
-  "In a worker: run GNU's COMMAND on ARGS; what it changed in the selected
+  "In a worker: run COMMAND on ARGS; what it changed in the selected
 packages, as (ADDED . REMOVED): the session's list may have moved meanwhile."
   (package-initialize)
   (let ((seed package-selected-packages))
@@ -214,7 +214,7 @@ left, and say how it went."
   (and after-init-time (not noninteractive) (fboundp 'isolate-main-p) (isolate-main-p)))
 
 (defun romacs-package--dispatch (command original &rest args)
-  "The user running COMMAND in a session gets a worker, else GNU's call."
+  "The user running COMMAND in a session gets a worker, else ORIGINAL runs."
   (if (not (and (romacs-package--session-p)
                 (or (eq this-command command)
                     (eq command 'package-menu--perform-transaction))))
