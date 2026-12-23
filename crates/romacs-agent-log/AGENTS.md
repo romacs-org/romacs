@@ -42,7 +42,8 @@ reads files. The VM lends it clocks, a liveness check and a worker (`System`).
 ## Tests
 - `cargo test -p romacs-agent-log` covers lines, records, pages, read bounds by `rchar`, every cut and random
   fill orders against hand-specified rows; every log is built by the test.
-- `cargo test -p romacs-vm --lib leaf::agent_log` covers the adapter.
+- `cargo test -p romacs-vm --lib leaf::agent_log` covers the adapter (`ADAPTED`
+  in `tools/lib/impact.py`).
 - `crates/romacs-agent-log/examples/first_page.rs` times a log's first page.
 
 ## Traps

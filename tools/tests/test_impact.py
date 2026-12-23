@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -427,6 +428,52 @@ class Select(unittest.TestCase):
         found = self.select('crates/romacs-vm-test-build/src/lib.rs')
         self.assertEqual(set(found['packages']), {'romacs-vm-test-build'})
         self.assertEqual(found['harnesses'], {})
+
+    def test_an_adapted_crates_sources_reach_only_its_boundary(self):
+        metadata, crate = impact.metadata_of(ROOT), 'crates/romacs-agent-log/'
+        def found(*paths, **options):
+            return impact.select(paths, ROOT, metadata, **options)
+        for path in ('src/rows.rs', 'src/rows/index/store.rs'):
+            answer = found(crate + path)
+            self.assertEqual(set(answer['packages']), {'romacs-agent-log'})
+            self.assertEqual(answer['units'], {'romacs-vm': ['prim::leaf::agent_log']})
+            self.assertEqual([rule.split('::')[1] for rule in answer['structural']], ['host_boundary_lint'])
+            self.assertFalse(answer['harnesses'])
+            self.assertIn('test/romacs/lisp/romacs-agent-index-tests.el', answer['ert'])
+            runs = {package: (flags, rule) for package, flags, rule in impact.runs(answer, ROOT)}
+            self.assertIn('--lib', runs['romacs-vm'][0])
+            self.assertIn('test(/^prim::leaf::agent_log::/)', runs['romacs-vm'][1])
+        for path in ('src/lib.rs', 'Cargo.toml', 'build.rs', 'src/data.json', 'examples/first_page.rs'):
+            with self.subTest(path):
+                answer = found(crate + path)
+                self.assertTrue({'romacs-vm', 'romacs-vm-gui'} <= answer['packages'].keys())
+                self.assertFalse(answer.keys() & {'units', 'structural', 'ert'})
+        adapter = 'crates/romacs-vm/src/prim/leaf/agent_log.rs'
+        both = found(crate + 'src/rows.rs', adapter)
+        self.assertIn('romacs-vm-gui', both['packages'])
+        self.assertFalse(both.keys() & {'units', 'structural'})
+        self.assertTrue(set(impact.STRUCTURAL) <= {rule for rule in impact.structural_rules(both)})
+        self.assertTrue(found(crate + 'src/rows.rs', 'unmapped')['everything'])
+
+    def test_a_landing_or_an_edit_of_an_adapted_crate_stays_in_it(self):
+        metadata, path = impact.metadata_of(ROOT), 'crates/romacs-agent-log/src/rows.rs'
+        for options in ({'landing': True}, {'direct': True}):
+            answer = impact.select([path], ROOT, metadata, **options)
+            self.assertEqual(set(answer['packages']), {'romacs-agent-log'})
+            self.assertFalse(answer.keys() & {'units', 'ert'})
+        self.assertEqual(impact.quick_runs([path], ROOT, metadata)[0],
+                         [('romacs-agent-log', ['--lib'], 'all()')])
+
+    def test_an_adapted_crates_boundary_is_whole(self):
+        """The adapter's module is there, and every suite that names one of its primitives is listed."""
+        suites = {str(p.relative_to(ROOT)): p.read_text() for p in (ROOT / 'test/romacs/lisp').glob('*-tests.el')}
+        primitives = re.findall(r'name = "([^"]+)"', (ROOT / 'crates/romacs-vm/src/prims/agent_log.rs').read_text())
+        self.assertTrue(primitives)
+        named = {p for p, text in suites.items() if any(re.search(re.escape(name) + r'(?![\w-])', text) for name in primitives)}
+        for crate in impact.ADAPTED.values():
+            self.assertTrue((ROOT / 'crates/romacs-vm/src' / (crate['module'].replace('::', '/') + '.rs')).is_file())
+            self.assertTrue(named <= set(crate['ert']) <= suites.keys(), named - set(crate['ert']))
+            self.assertTrue(set(crate['rules']) <= {rule.split('::')[1] for rule in impact.STRUCTURAL})
 
     def test_a_changed_crate_runs_its_structural_rule(self):
         found = self.select('crates/romacs-display-runtime/src/lib.rs')

@@ -339,7 +339,9 @@ def gate_runs(answer):
     """What tools/gate runs of ANSWER that this check does not, as text."""
     slow = ', '.join(name.split('::')[1] for name in impact.SLOW_RULES)
     harnesses = ', '.join(sorted(answer['harnesses']))
-    return f'the gate runs {slow}' + (f' and the harnesses {harnesses}' if harnesses else '')
+    suites = ' '.join(f'--file {path}' for path in answer.get('ert', ()))
+    return f'the gate runs {slow}' + (f' and the harnesses {harnesses}' if harnesses else '') + \
+        (f'; run `tools/test-ert {suites}` for the Lisp that calls it' if suites else '')
 
 
 def toolchain_path(env):

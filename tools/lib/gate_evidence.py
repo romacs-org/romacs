@@ -85,9 +85,10 @@ def covered(root, passed, metadata, answer):
     and of each package's normal run, less what that run leaves."""
     targets = {p['name']: p['targets'] for p in metadata['packages'] if p['id'] in metadata['workspace_members']}
     packages, left = set(answer['packages']), set(answer['leave']) | set(impact.SLOW_RULES)
-    structural = set(impact.STRUCTURAL) if answer['everything'] or packages or answer['files'] else set()
+    structural = set(impact.structural_rules(answer))
+    units = answer.get('units', {})
     files = ({f for f in answer['files'] if f.split('::')[0] not in packages} | structural) - left
-    runs = packages | {f.split('::')[0] for f in files}
+    runs = packages | {f.split('::')[0] for f in files} | units.keys()
     if runs - targets.keys():
         raise ValueError(f'the selection names packages outside the workspace: {sorted(runs - targets.keys())}')
     checked = targets.keys() if answer['everything'] else runs
@@ -110,6 +111,12 @@ def covered(root, passed, metadata, answer):
         prefixes[file.partition('::')[0]].append(prefix)
         if not any(n.startswith(prefix) for n in passed):
             missing.append(file)
+    for package, names in sorted(units.items()):
+        for module in names:
+            prefix = identity(targets, package, module + '::')
+            prefixes[package].append(prefix)
+            if not any(n.startswith(prefix) for n in passed):
+                missing.append(f'{package} {module}')
     for crate, module in sorted(impact.CRATE_TEST_MODULES.items()):
         rule = re.compile(rf'{re.escape(crate)}::[\w-]+\$(?:\S*::)?{re.escape(module)}::')
         if (crate in packages or (answer['everything'] and crate in targets)) and not any(rule.match(n) for n in passed):

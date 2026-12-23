@@ -91,6 +91,20 @@ SOURCE_RULES = tuple(f'romacs-vm::{name}' for name in (
 
 NONINCREMENTAL_TESTS = 'tools/lib/nonincremental_tests.txt'
 
+# A crate the VM reaches through one adapter. A change inside its sources is
+# proved by its own tests, the adapter's unit tests (a romacs-vm module), the
+# ERT suites that call the adapter's primitives, and the structural rules that
+# scan the crate. Building the adapter's tests checks its interface. Its
+# lib.rs, manifest and unknown files still reach every dependent.
+ADAPTED = {
+    'romacs-agent-log': {
+        'module': 'prim::leaf::agent_log',
+        'rules': ('host_boundary_lint',),
+        'ert': tuple(f'test/romacs/lisp/romacs-agent-{name}-tests.el' for name in (
+            'board', 'children', 'events', 'history', 'index', 'index-window', 'marks-reap', 'service')),
+    },
+}
+
 
 def nonincremental_tests(root):
     """Read the exact Nextest (binary ID, test name) pairs the non-incremental build runs."""
@@ -116,6 +130,8 @@ def selected_nonincremental(entries, answer):
         file = f'{package}::{target}'
         if file in answer.get('leave', ()):
             return False
+        if any(name.startswith(module + '::') for module in answer.get('units', {}).get(binary, ())):
+            return True
         return answer['everything'] or package in answer['packages'] or (bool(target) and file in answer['files'])
 
     return tuple(entry for entry in entries if reached(*entry))
@@ -537,7 +553,9 @@ def select(paths, root, metadata, landing=False, *, direct=False):
     test of a package, the tests of a file `PACKAGE::FILE`); harnesses
     ({name: why}); lisp (the runtime Lisp paths, the Lisp tier's); filter, a
     nextest expression, '' when no Rust test is reached, None when everything
-    runs; packages_to_build. DIRECT limits source changes to the owning
+    runs; packages_to_build. When only ADAPTED crates' sources reach Rust, also
+    units ({package: unit test modules}), ert (their suites) and structural
+    (the rules that can see the change). DIRECT limits source changes to the owning
     package for the edit loop."""
     root = pathlib.Path(root)
     dirs, reach = workspace(metadata)
@@ -545,6 +563,8 @@ def select(paths, root, metadata, landing=False, *, direct=False):
     test_targets = live_test_targets(metadata)
     sources = None
     packages, files, harnesses, reasons, lisp = {}, {}, {}, [], []
+
+    adapted = {}
 
     def whole(package, why):
         for name in (package,) if landing or direct else sorted(reach[package]):
@@ -582,7 +602,10 @@ def select(paths, root, metadata, landing=False, *, direct=False):
         top = path.split('/', 1)[0]
         if package:
             rest = path[len(pdir) + 1:]
-            if rest.startswith('src/') or rest in ('build.rs', 'Cargo.toml') or \
+            if package in ADAPTED and re.fullmatch(r'src/(?!lib\.rs$).+\.rs', rest):
+                packages.setdefault(package, f'{rest} changed')
+                adapted[package] = path
+            elif rest.startswith('src/') or rest in ('build.rs', 'Cargo.toml') or \
                     (rest.endswith('.rs') and not re.fullmatch(r'tests/(?:support/)?[^/]+\.rs', rest)):
                 whole(package, f'{rest} changed')
             elif re.fullmatch(r'tests/[^/]+\.rs', rest):
@@ -651,17 +674,48 @@ def select(paths, root, metadata, landing=False, *, direct=False):
         for name in HARNESSES:
             harnesses.setdefault(name, f'{EDITOR}: {packages[EDITOR]}')
     has_rust = bool(packages or files)
-    rules = ([test_file(binary) for binary in STRUCTURAL] if has_rust else []) + \
+    narrow = narrowed(adapted, packages, files, landing or direct)
+    extra |= narrow
+    scans = narrow.get('structural', STRUCTURAL if has_rust else ())
+    units = [unit_module(p, m) for p, modules in narrow.get('units', {}).items() for m in modules]
+    rules = units + [test_file(binary) for binary in scans] + \
             [rule for crate, rule in sorted(CRATE_RULES.items()) if crate in packages]
     terms = [f'package({name})' for name in sorted(packages)] + \
             [test_file(f) for f in sorted(files) if f.split('::')[0] not in packages] + rules
     left = ' | '.join(test_file(test) for test in leave)
     build = ({name for name in packages} | {f.split('::')[0] for f in files} |
-             ({b.split('::')[0] for b in STRUCTURAL} if has_rust else set()))
+             set(narrow.get('units', ())) | {b.split('::')[0] for b in scans})
     joined = ' | '.join(terms)
     return {**extra, 'everything': False, 'reasons': [], 'packages': packages, 'files': files, 'harnesses': harnesses,
             'lisp': lisp, 'filter': f'({joined}) & not ({left})' if leave else joined,
             'packages_to_build': sorted(build), 'leave': leave}
+
+
+def narrowed(adapted, packages, files, alone):
+    """The answer's fields for the ADAPTED crates changed: their adapters'
+    unit test modules and ERT suites, unless ALONE, and the structural rules
+    that scan them when no other Rust is reached."""
+    if not adapted:
+        return {}
+    crates = [ADAPTED[name] for name in sorted(adapted)]
+    found = {} if alone else {'ert': sorted({suite for crate in crates for suite in crate['ert']})}
+    if not alone and 'romacs-vm' not in packages:
+        found['units'] = {'romacs-vm': [crate['module'] for crate in crates]}
+    if not files and packages.keys() <= adapted.keys():
+        rules = {rule for crate in crates for rule in crate['rules']}
+        found['structural'] = [binary for binary in STRUCTURAL if binary.split('::')[1] in rules]
+    return found
+
+
+def unit_module(package, module):
+    """Nextest filter for PACKAGE's unit tests in MODULE."""
+    return f'(binary_id({package}) & test(/^{module}::/))'
+
+
+def structural_rules(answer):
+    """The structural rules a run of ANSWER takes."""
+    reached = answer['everything'] or answer['packages'] or answer['files']
+    return answer.get('structural', STRUCTURAL) if reached else ()
 
 
 def runs(answer, root, leave=(), structural=None):
@@ -674,13 +728,14 @@ def runs(answer, root, leave=(), structural=None):
     ANSWER reaches any Rust package or test file."""
     if answer['everything']:
         return None
-    if structural is None:
-        structural = bool(answer['packages'] or answer['files'])
     leave = set(leave) | set(answer.get('leave', []))
     terms = {}
     for name in answer['packages']:
         terms.setdefault(name, []).append(f'package({name})')
-    extra = set(STRUCTURAL) if structural else set()
+    units = answer.get('units', {})
+    for package, modules in units.items():
+        terms.setdefault(package, []).extend(unit_module(package, module) for module in modules)
+    extra = set(structural_rules(answer) if structural is None else STRUCTURAL if structural else ())
     selected = (set(answer['files']) | extra) - leave
     for name in sorted(selected):
         package = name.split('::')[0]
@@ -697,7 +752,8 @@ def runs(answer, root, leave=(), structural=None):
         if package in test_modules.PACKAGES:
             if package not in answer['packages']:
                 names = {key.split('::')[1] for key in selected if key.startswith(package + '::')}
-                return test_modules.targets(root, package, names)
+                library = ['--lib'] if package in units else []
+                return library + (test_modules.targets(root, package, names) if names else [])
             return test_modules.targets(root, package)
         # Every target that has tests, the library and binaries among them
         # where the package has them: --lib refuses a package with none.
