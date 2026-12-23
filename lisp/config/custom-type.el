@@ -20,6 +20,8 @@
 ;;                    and returns (TAKEN . REST), or nil when it cannot.
 ;;   :prompt-value    FUNCTION of the type, a prompt, the current value and
 ;;                    whether there is none: read a value.
+;;   :secret          Non-nil for a string that is a password: it is read
+;;                    unseen, and the current one is not offered.
 ;;   :noun            What a value is called when one does not fit.
 ;;   :mismatch        FUNCTION of the type and a value that does not fit: why.
 ;;
@@ -274,8 +276,8 @@ Stop at the first element that fits none, or with :greedy leave it and go on."
 ;;; Why a value does not match.
 
 (defun custom-type--print (value)
-  "VALUE printed, cut short if it is large."
-  (let ((print-length 6) (print-level 3) (print-circle t))
+  "VALUE printed, cut short if it is large, text marked as a secret in stars."
+  (let ((print-length 6) (print-level 3) (print-circle t) (print-secrets 'star))
     (truncate-string-to-width (prin1-to-string value) 80 nil nil t)))
 
 (defun custom-type--label (widget)
@@ -354,28 +356,36 @@ Start from VALUE unless UNBOUND."
 
 (defun custom-type--read-string (widget prompt value unbound)
   "Read a string for WIDGET with PROMPT, starting from VALUE unless UNBOUND.
-Complete it from the type's :completions if it has some."
+Complete it from the type's :completions if it has some.  Read a :secret
+one as a password, with no VALUE and no history."
   (let ((prompt (custom-type--prompt prompt))
         (initial (and (not unbound) (stringp value) value))
         (history (widget-get widget :prompt-history)))
-    (if-let* ((table (widget-get widget :completions)))
-        (completing-read prompt table nil nil initial history)
-      (read-string prompt initial history))))
+    (cond ((widget-get widget :secret) (read-passwd prompt))
+          ((widget-get widget :completions)
+           (completing-read prompt (widget-get widget :completions) nil nil initial history))
+          (t (read-string prompt initial history)))))
 
-(defun custom-type--read-symbol (widget prompt value _unbound)
-  "Read a symbol for WIDGET with PROMPT, VALUE by default.
+(defun custom-type--read-name (widget prompt predicate default)
+  "Read the name of a symbol PREDICATE accepts for WIDGET with PROMPT.
+With no input return DEFAULT, or signal a `user-error' if that is nil."
+  (let ((name (completing-read (custom-type--prompt prompt default) obarray predicate
+                               nil nil (widget-get widget :prompt-history) default)))
+    (when (and (string-empty-p name) (null default)) (user-error "Nothing entered"))
+    name))
+
+(defun custom-type--read-symbol (widget prompt value unbound)
+  "Read a symbol for WIDGET with PROMPT, VALUE by default unless UNBOUND.
 Complete among those the type's :prompt-match accepts."
-  (let ((default (and value (symbolp value) (symbol-name value))))
-    (intern (completing-read (custom-type--prompt prompt default) obarray
-                             (widget-get widget :prompt-match)
-                             nil nil (widget-get widget :prompt-history) default))))
+  (intern (custom-type--read-name widget prompt (widget-get widget :prompt-match)
+                                  (and (not unbound) (symbolp value) (symbol-name value)))))
 
-(defun custom-type--read-function (widget prompt value _unbound)
-  "Read a function's name or a lambda for WIDGET with PROMPT, VALUE by default."
-  (let ((default (and value (prin1-to-string value))))
-    (car (read-from-string
-          (completing-read (custom-type--prompt prompt default) obarray #'fboundp
-                           nil nil (widget-get widget :prompt-history) default)))))
+(defun custom-type--read-function (widget prompt value unbound)
+  "Read a function's name or a lambda for WIDGET with PROMPT.
+VALUE is the default, unless it is nil or UNBOUND."
+  (car (read-from-string
+        (custom-type--read-name widget prompt #'fboundp
+                                (and value (not unbound) (prin1-to-string value))))))
 
 (defun custom-type--read-file (widget prompt value _unbound)
   "Read a file name for WIDGET with PROMPT, VALUE by default."
@@ -414,11 +424,19 @@ Start from VALUE unless UNBOUND."
   "Read a value of the type WIDGET stands for, with PROMPT, VALUE and UNBOUND."
   (widget-apply (custom-type--lazy-type widget) :prompt-value prompt value unbound))
 
+(defun custom-type--choices (types)
+  "An alist of TYPES by label, one with a label taken as \"LABEL<2>\" and so on."
+  (let ((choices nil))
+    (dolist (type types (nreverse choices))
+      (let* ((label (custom-type--label type)) (name label) (n 1))
+        (while (assoc-string name choices t)
+          (setq name (format "%s<%d>" label (cl-incf n))))
+        (push (cons name type) choices)))))
+
 (defun custom-type--read-choice (widget prompt value unbound)
   "Read which of WIDGET's members to use with PROMPT, and then its value.
 The one VALUE fits, unless UNBOUND, is the default."
-  (let* ((types (mapcar (lambda (type) (cons (custom-type--label type) type))
-                        (widget-get widget :args)))
+  (let* ((types (custom-type--choices (widget-get widget :args)))
          (current (and (not unbound)
                        (cl-find-if (lambda (type) (custom-type--fits-p (cdr type) value)) types)))
          (completion-ignore-case t)
@@ -429,6 +447,15 @@ The one VALUE fits, unless UNBOUND, is the default."
                    (car types))))
     (unless chosen (user-error "Nothing chosen"))
     (widget-apply (cdr chosen) :prompt-value prompt value (not (eq chosen current)))))
+
+;;;###autoload
+(defun custom-type-secret-p (type)
+  "Whether a value of TYPE, a `defcustom' :type, may be a password.
+It is one of a :secret type, or of a choice with such a member."
+  (let ((secret-p (lambda (widget) (widget-get widget :secret))) (widget (widget-convert type)))
+    (or (funcall secret-p widget)
+        (and (eq (widget-get widget :prompt-value) #'custom-type--read-choice)
+             (cl-some secret-p (widget-get widget :args))))))
 
 ;;;###autoload
 (defun custom-type-read (type prompt &optional value unbound)

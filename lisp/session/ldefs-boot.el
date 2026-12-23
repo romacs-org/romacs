@@ -4688,7 +4688,7 @@ GROUP is a symbol or its name; it defaults to `emacs'.
 (fn &optional FILENAME)" t)
 (defalias 'customize-changed-options #'customize-changed)
 (defalias 'customize-customized #'customize-unsaved)
-(register-definition-prefixes "cus-edit" '("custom" "help-customize-group" "setopt--local-accept-p"))
+(register-definition-prefixes "cus-edit" '("custom" "help-customize-group" "setopt--"))
 
 
 ;;; Generated autoloads from cus-start.el
@@ -4734,6 +4734,11 @@ replace TYPE's.
 "Why VALUE does not fit TYPE, a `defcustom' :type, or nil if it does.
 
 (fn TYPE VALUE)")
+(autoload 'custom-type-secret-p "custom-type"
+"Whether a value of TYPE, a `defcustom' :type, may be a password.
+It is one of a :secret type, or of a choice with such a member.
+
+(fn TYPE)")
 (autoload 'custom-type-read "custom-type"
 "Read a value of TYPE, a `defcustom' :type, in the minibuffer with PROMPT.
 VALUE is the current one, unless UNBOUND.  Signal a `user-error' that

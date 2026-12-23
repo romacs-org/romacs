@@ -9855,24 +9855,27 @@ makes it easier to edit it."
                                     (if (symbolp obsolete) "use `%S' instead" "%s"))
                             var obsolete)
                    (sit-for 3))
-                 (if prop
-                     ;; Use VAR's `variable-interactive' property
-                     ;; as an interactive spec for prompting.
-                     (call-interactively `(lambda (arg)
-                                            (interactive ,prop)
-                                            arg))
-                   (read-from-minibuffer
-                    prompt nil
-                    read-expression-map t
-                    'set-variable-value-history
-                    (when (boundp var)
-                      (format "%S" (symbol-value var))))))))
+                 (custom-load-symbol var)
+                 (cond
+                  ;; Use VAR's `variable-interactive' property
+                  ;; as an interactive spec for prompting.
+                  (prop (call-interactively `(lambda (arg)
+                                               (interactive ,prop)
+                                               arg)))
+                  ((custom-type-secret-p (get var 'custom-type))
+                   (custom-type-read (get var 'custom-type) prompt nil t))
+                  (t (read-from-minibuffer
+                      prompt nil
+                      read-expression-map t
+                      'set-variable-value-history
+                      (when (boundp var)
+                        (format "%S" (symbol-value var)))))))))
      (list var val current-prefix-arg)))
 
   (and (custom-variable-p variable)
        (not (get variable 'custom-type))
        (custom-load-symbol variable))
-  (let ((type (get variable 'custom-type)))
+  (let ((type (get variable 'custom-type)) (print-secrets 'star))
     (when-let* ((reason (custom-type-mismatch type value)))
       (user-error "Value `%S' does not match type %S of %S: %s"
 		  value (car (ensure-list type)) variable reason)))

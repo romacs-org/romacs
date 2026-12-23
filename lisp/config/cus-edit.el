@@ -409,17 +409,23 @@ If given a prefix (or a COMMENT argument), also prompt for a comment."
  	 (put variable 'customized-variable-comment comment)))
   value)
 
+(defun setopt--mismatch (variable value)
+  "Say that VALUE does not fit VARIABLE's `:type', and why, or nil if it does.
+Text in VALUE marked as a secret is in stars."
+  (let ((type (get variable 'custom-type)) (print-secrets 'star))
+    (when-let* ((reason (custom-type-mismatch type value)))
+      (format-message "Value does not match %S's type `%S': %S\n%s" variable type value reason))))
+
 ;;;###autoload
 (defun setopt--set (variable value)
   "Set VARIABLE to VALUE through its `:set'.
 Warn when VALUE does not fit its `:type'."
   (custom-load-symbol variable)
-  (let* ((type (get variable 'custom-type)))
-    (if (not (or type (get variable 'standard-value)))
-        ;; `custom-declare-variable' has not run yet.  Postpone the check.
-        (push value (get variable 'custom-check-values))
-      (when-let* ((reason (custom-type-mismatch type value)))
-        (warn "Value does not match %S's type `%S': %S\n%s" variable type value reason))))
+  (if (not (or (get variable 'custom-type) (get variable 'standard-value)))
+      ;; `custom-declare-variable' has not run yet.  Postpone the check.
+      (push value (get variable 'custom-check-values))
+    (when-let* ((mismatch (setopt--mismatch variable value)))
+      (warn "%s" mismatch)))
   (funcall (or (get variable 'custom-set) #'set-default) variable value))
 
 ;;;###autoload
@@ -469,17 +475,14 @@ Signal an error if a `custom-set' form does not support the
 
 (defun setopt--local-accept-p (variable value)
   "Whether VALUE may go to VARIABLE's local value, by `setopt-local-type-mismatch'."
-  (let* ((type (get variable 'custom-type))
-         (reason (custom-type-mismatch type value)))
-    (or (null reason)
-        (let ((msg (format-message "Value does not match %S's type `%S': %S\n%s"
-                                   variable type value reason)))
-          (pcase setopt-local-type-mismatch
-            ('accept t)
-            ('discard nil)
-            ('nil (warn "%s" msg) t)
-            (_ (eq ?a (car (read-multiple-choice
-                            msg '((?a "accept" "Accept") (?d "discard" "Discard")))))))))))
+  (let ((mismatch (setopt--mismatch variable value)))
+    (or (null mismatch)
+        (pcase setopt-local-type-mismatch
+          ('accept t)
+          ('discard nil)
+          ('nil (warn "%s" mismatch) t)
+          (_ (eq ?a (car (read-multiple-choice
+                          mismatch '((?a "accept" "Accept") (?d "discard" "Discard"))))))))))
 
 ;;;###autoload
 (defun setopt--set-local (variable value)
