@@ -520,7 +520,7 @@ impl Walk<'_> {
         let look = StretchLook {
             edges: if item.step.boxed { edges(item.opening, item.step.ends) } else { Edges::Both },
             tree: item.stretch.and_then(|s| s.tree.as_ref()).map(|t| Box::new(tree::connector(t))),
-            rule: item.stretch.and_then(|s| s.rule).map(tree::rule),
+            rule: item.stretch.and_then(|s| s.rule),
         };
         frame.add_stretch((x, y, frame.slot_row(y)), (width, item.height), fill, item.id, look);
     }

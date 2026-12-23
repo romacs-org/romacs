@@ -104,6 +104,7 @@ drew forgotten, its markers let go, its composer kept."
     (set-marker (romacs-agent-log-ask-end ask) nil))
   (dolist (owed romacs-agent-log--ended-asks) (set-marker (romacs-agent-log-owed-at owed) nil))
   (romacs-agent-log-ahead-forget)
+  (romacs-agent-log-turns-forget)
   (romacs-agent-log--writing
     (delete-region (point-min) romacs-agent-log--end))
   (setq romacs-agent-log--current nil romacs-agent-log--early nil romacs-agent-log--asks nil

@@ -54,14 +54,23 @@ not filled yet while SESSION replays (`romacs-agent--replaying-p')."
             ;; is replayed into names the same chat, and says nothing here;
             ;; nor a replay, whose end's batch draws headers once.
             ((and (eq romacs-agent-log--session session) (not (romacs-agent--replaying-p session)))
-             (romacs-agent-log--header-show))))))
+             (unless (memq (plist-get event :type) romacs-agent--increments)
+               (romacs-agent-log--header-show)))))))
+
+(defun romacs-agent-log--only-text-p (session event)
+  "Whether SESSION's EVENT, applied, brought the chat no more than text: a
+stream's increment (`romacs-agent--increments') that leaves what the
+separator says SESSION does.  What else the header and the queue's rows
+show comes with an event of its own, or by the clock."
+  (and (memq (plist-get event :type) romacs-agent--increments)
+       (equal (romacs-agent-log--doing session) romacs-agent-log--state)))
 
 (defun romacs-agent-log--draw-live (session event)
   "Draw SESSION's live EVENT in the current chat, once: a record drawn
 already is not.  Each source's live events come here, and the header
 says what the chat's session says after each."
-  (let ((seq (plist-get event :seq)))
-    (when (or (null seq) (> seq romacs-agent-log--seq))
+  (let* ((seq (plist-get event :seq)) (new (or (null seq) (> seq romacs-agent-log--seq))))
+    (when new
       (unless (and (eq session romacs-agent-log--session)
                    (equal (romacs-agent-title session) romacs-agent-log--title))
         (setq romacs-agent-log--title (romacs-agent-title session))
@@ -76,10 +85,11 @@ says what the chat's session says after each."
                  ;; that say nothing at its end too.
                  ((and (null seq) (eq (romacs-agent-state session) 'detached) (eq romacs-agent-log--source romacs-agent-log-local))
                   (setq romacs-agent-log--seq (max romacs-agent-log--seq (romacs-agent-seq session)))))))
-      (romacs-agent-composer-observe-event (current-buffer) session event)
-      (romacs-agent-log--separator)
-      (when (eq (car romacs-agent-log--state) 'working) (romacs-agent-log--tick-start)))
-    (romacs-agent-log--header-show)))
+      (romacs-agent-composer-observe-event (current-buffer) session event))
+    (unless (romacs-agent-log--only-text-p session event)
+      (when new (romacs-agent-log--separator))
+      (romacs-agent-log--header-show))
+    (when (and new (eq (car romacs-agent-log--state) 'working)) (romacs-agent-log--tick-start))))
 
 (add-hook 'romacs-agent-event-functions #'romacs-agent-log--on-event)
 

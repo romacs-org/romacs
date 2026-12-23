@@ -92,7 +92,8 @@ pub struct Buffer<V> {
     pub(crate) props: Runs<PropSet<V>>,
     pub(crate) markers: Arc<Anchors>,
     pub(crate) overlays: Arc<Overlays>,
-    pub(crate) log: OpLog<(u64, Op<V>)>,
+    /// None when nobody reads it (`unlogged`).
+    pub(crate) log: Option<OpLog<(u64, Op<V>)>>,
     /// What the trimmed ops touched, as steps (version, low), oldest first,
     /// `low` rising: no trimmed op after the version before a step touched
     /// a position below its `low`. Steps whose lows share a power of two
@@ -108,6 +109,14 @@ impl<V: Value> Buffer<V> {
     /// the VM refuses a longer file before it makes one.
     #[must_use]
     pub fn new(piece: &Piece, multibyte: bool) -> Self {
+        Self { log: Some(OpLog::default()), dropped: Arc::default(), ..Self::unlogged(piece, multibyte) }
+    }
+
+    /// As `new`, for a text whose ops nobody reads back: it counts versions
+    /// and keeps no op, so an erased insertion's bytes are freed at once.
+    /// `since` reaches back to no earlier version.
+    #[must_use]
+    pub fn unlogged(piece: &Piece, multibyte: bool) -> Self {
         let text = Text::new(piece, multibyte);
         let len = text.len_bytes();
         Self {
@@ -115,8 +124,9 @@ impl<V: Value> Buffer<V> {
             props: Runs::new(len, PropSet::default()),
             markers: Arc::default(),
             overlays: Arc::default(),
-            log: OpLog::default(),
-            dropped: Arc::new(Vec::new()),
+            log: None,
+            // Any position may have moved in the ops it dropped.
+            dropped: Arc::new(vec![(u64::MAX, 0)]),
             dropped_upto: 0,
             version: 0,
         }
@@ -312,7 +322,7 @@ impl<V: Value> Buffer<V> {
             return None;
         }
         let wanted = usize::try_from(self.version - v).ok()?;
-        let ops: Vec<&Op<V>> = self.log.iter().take(wanted).map(|(_, op)| op).collect();
+        let ops: Vec<&Op<V>> = self.log.iter().flat_map(OpLog::iter).take(wanted).map(|(_, op)| op).collect();
         (ops.len() == wanted).then(|| ops.into_iter().rev().collect())
     }
 
@@ -508,9 +518,14 @@ impl<V: Value> Buffer<V> {
     /// OP, applied, as the next version.
     pub(crate) fn log_op(&mut self, op: Op<V>) {
         self.version += 1;
-        if let Some(gone) = self.log.push((self.version, op), LOG_KEEP) {
-            self.fold_dropped(&gone);
-            self.log.recycle(gone);
+        let Some(log) = &mut self.log else {
+            self.dropped_upto = self.version;
+            return;
+        };
+        let Some(gone) = log.push((self.version, op), LOG_KEEP) else { return };
+        self.fold_dropped(&gone);
+        if let Some(log) = &mut self.log {
+            log.recycle(gone);
         }
     }
 }

@@ -42,6 +42,22 @@ fn keyboard_focus_belongs_to_the_adopted_window_until_retirement() {
     assert!(emacs.input_rx.is_empty());
 }
 
+/// A window hidden while focused takes its frame's inactive opacity, and
+/// keeps its setting for when Lisp shows the frame again: `DestroyWindow`
+/// is also how a live frame is made invisible.
+#[test]
+fn a_hidden_frame_is_inactive_and_keeps_its_alpha() {
+    let mut app = make_test_app();
+    let window = winit::window::WindowId::from_raw(2);
+    app.frame_windows.primary_winit_id = Some(window);
+    app.handle_window(WindowCommand::AdoptPrimaryFrame { frame: FrameRef::Frame(1) });
+    app.handle_window(WindowCommand::SetFrameAlpha { frame: 1, alpha: [0.75, 0.5], limit: 0.0 });
+    app.handle_native_focus(window, true);
+    assert_eq!(app.frame_opacity.applied(1), Some(0.75));
+    app.handle_window(WindowCommand::DestroyWindow { frame: FrameRef::Frame(1) });
+    assert_eq!(app.frame_opacity.applied(1), Some(0.5));
+}
+
 #[test]
 fn keyboard_focus_tracks_the_current_window_only_while_connected() {
     let (emacs, mut render) = ThreadComms::new().split();

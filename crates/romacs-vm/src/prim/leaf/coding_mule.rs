@@ -6,7 +6,7 @@
 //! `consume_chars` do. Composition sequences signal (ledger/divergences
 //! VM2-CODING-COMPOSITION).
 use super::{Fault, Leaf, Value};
-use super::coding::{CodingToken, Decoded, Runs};
+use super::coding::{CHUNK, CodingToken, Decoded, Pass, Runs};
 
 mod encode;
 
@@ -373,7 +373,7 @@ impl Leaf<'_> {
     }
 
     /// coding.c `decode_coding_iso_2022` over EOL-decoded TOKENS.
-    pub(super) fn coding_decode_iso_2022(&mut self, attrs: Value, tokens: &[CodingToken]) -> std::result::Result<Decoded, Fault> {
+    pub(super) fn coding_decode_iso_2022(&mut self, attrs: Value, tokens: &[CodingToken], pass: &mut Pass) -> std::result::Result<Decoded, Fault> {
         let mut decoder = IsoDecoder {
             iso: self.iso_state(attrs)?,
             ascii: self.named_charset_id("ascii")?,
@@ -382,8 +382,10 @@ impl Leaf<'_> {
             out: Vec::with_capacity(tokens.len()),
             runs: Runs::default(),
         };
+        let mut next = CHUNK;
         while decoder.src.at < tokens.len() {
             let base = decoder.src.at;
+            if !pass.goes_on(base, &mut next) { break; }
             let step = decoder.src.read().and_then(|first| self.iso_code(&mut decoder, first));
             match step {
                 Ok(None) => {}
@@ -454,7 +456,7 @@ impl Leaf<'_> {
     }
 
     /// coding.c `decode_coding_emacs_mule` over EOL-decoded TOKENS.
-    pub(super) fn coding_decode_emacs_mule(&mut self, tokens: &[CodingToken]) -> std::result::Result<Decoded, Fault> {
+    pub(super) fn coding_decode_emacs_mule(&mut self, tokens: &[CodingToken], pass: &mut Pass) -> std::result::Result<Decoded, Fault> {
         let ascii = self.named_charset_id("ascii")?;
         let eight_bit = self.named_charset_id("eight-bit")?;
         let bytes = self.emacs_mule_bytes();
@@ -465,8 +467,10 @@ impl Leaf<'_> {
         let mut src = Source { tokens, at: 0 };
         let mut out = Vec::with_capacity(tokens.len());
         let mut runs = Runs::default();
+        let mut next = CHUNK;
         while src.at < tokens.len() {
             let base = src.at;
+            if !pass.goes_on(base, &mut next) { break; }
             src.at += 1;
             let CodingToken::Byte(first) = tokens[base] else {
                 out.push(tokens[base]);
@@ -501,8 +505,43 @@ impl Leaf<'_> {
 
 #[cfg(test)]
 mod tests {
-    use super::{DESIGNATION, Designation, Incomplete, Invalid, IsoDecoder, IsoState, Runs, Segment, Source};
+    use super::{CHUNK, DESIGNATION, Designation, Incomplete, Invalid, IsoDecoder, IsoState, Pass, Runs, Segment, Source};
     use super::CodingToken::{Byte, Character};
+    use crate::quit::{NativeStop, query_polls};
+
+    type Codec<'a> = &'a mut dyn FnMut(&mut Pass) -> Result<usize, super::Fault>;
+
+    #[test]
+    fn every_codec_stops_at_its_first_ask() {
+        let mut vm = crate::Vm::new();
+        vm.eval_source("(progn
+            (define-charset-internal 'probe-double 2 [64 254 161 254 0 0 0 0] 41280 65278 nil nil nil nil nil nil 12288 nil nil nil nil nil)
+            (define-coding-system-internal 'probe-big5 ?B 'big5 '(ascii probe-double) t nil nil nil nil ?? nil nil 'unix)
+            (define-coding-system-internal 'probe-mule ?M 'emacs-mule '(ascii) t nil nil nil nil ?? nil nil 'unix)
+            (define-coding-system-internal 'probe-iso ?I 'iso-2022 '(ascii) nil nil nil nil nil ?? nil nil 'unix
+              [ascii nil nil nil] '(0 . 1) '((ascii . 0)) 1024))").unwrap();
+        let mut leaf = super::Leaf::new(&mut vm);
+        let [iso, mule, big5] = ["probe-iso", "probe-mule", "probe-big5"].map(|name| {
+            let name = leaf.intern(name);
+            leaf.string_coding(name, super::Value::NIL).unwrap_or_else(|_| panic!("a coding system")).attrs
+        });
+        let (chars, bytes) = (vec![Character(97); 3 * CHUNK], vec![Byte(97); 3 * CHUNK]);
+        let check = |name: &str, asks: usize, codec: Codec<'_>| {
+            for (stop, asked) in [(Some(1), 1), (None, asks)] {
+                let pass = &mut Pass::new(NativeStop::never());
+                let (made, count) = query_polls::count(stop, || codec(pass));
+                assert_eq!(count, asked, "{name}, stopping at {stop:?}");
+                assert_eq!(pass.check(), stop.is_none(), "{name}");
+                assert!(made.is_ok_and(|made| stop.is_some() || made >= 3 * CHUNK), "{name}");
+            }
+        };
+        // A line is read once for its designations and once for its characters.
+        check("iso-2022 encoder", 4, &mut |pass| Ok(leaf.coding_encode_iso_2022(iso, &chars, false, pass)?.len()));
+        check("emacs-mule encoder", 2, &mut |pass| Ok(leaf.coding_encode_emacs_mule(mule, &chars, pass)?.len()));
+        check("big5 encoder", 2, &mut |pass| Ok(leaf.coding_encode_double(big5, &chars, false, pass)?.len()));
+        check("iso-2022 decoder", 2, &mut |pass| Ok(leaf.coding_decode_iso_2022(iso, &bytes, pass)?.0.len()));
+        check("emacs-mule decoder", 2, &mut |pass| Ok(leaf.coding_decode_emacs_mule(&bytes, pass)?.0.len()));
+    }
 
     #[test]
     fn iso_payload_checks_plane_and_consumes_but_does_not_use_the_third_byte() {
@@ -525,7 +564,7 @@ mod tests {
         }
         let mut leaf = super::Leaf::new(&mut vm);
         let tokens = [129, 161, 130, 161].map(Byte);
-        let result = leaf.coding_decode_emacs_mule(&tokens);
+        let result = leaf.coding_decode_emacs_mule(&tokens, &mut Pass::new(NativeStop::never()));
         assert!(matches!(result, Ok((codes, _)) if matches!(codes.as_slice(), [Character(400), Character(400)])));
     }
 

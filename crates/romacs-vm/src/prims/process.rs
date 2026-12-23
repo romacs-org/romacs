@@ -317,11 +317,10 @@ impl SignalTarget {
         let pid = match self {
             Self::Pid(pid) => pid,
             Self::Child(proc) => {
-                let child = cx.process(proc)?;
-                // Once deactivated this may be a remote or reused PID.
-                if !child.alive { return Ok(false); }
+                if !cx.process(proc)?.alive { return Ok(false); }
                 if let Some(sent) = cx.remote_try_signal(proc, signo) { return Ok(sent); }
-                super::system_process::process_id(cx, Value::expect_fixnum(child.pid))?
+                let Some(pid) = cx.local_child(proc) else { return Ok(false); };
+                pid
             }
         };
         Ok(crate::host::kill(pid, signo).is_ok())
@@ -406,7 +405,7 @@ fn proc_pipe(cx, process: Value) { cx.process_pipe(process) }}
 // path for FAMILY `local'.
 defsubr! { name = "romacs--proc-network", gnu = "process.c:3827", effect = Global,
 #[expect(clippy::too_many_arguments, reason = "a fixed-arity primitive: its parameters are its Lisp arguments")]
-fn proc_network(cx, process: Value, server: Value, nowait: Value, host: Value, service: Value, family: Value, contact: Value) {
+fn proc_network(cx, process: Value, server: Value, nowait: Value, host: Value, service: Value, family: Value, contact: Value) -> Next {
     use crate::prim::Target;
     let target = if family == cx.intern("local") {
         Target::Local(cx.string_bytes(service)?)
@@ -417,7 +416,7 @@ fn proc_network(cx, process: Value, server: Value, nowait: Value, host: Value, s
             .ok_or_else(|| Fault::Error("Invalid service port".into()))?;
         Target::Inet { host, port, family }
     };
-    cx.process_network(process, server != Value::NIL, nowait != Value::NIL, target, contact)
+    cx.process_network(target, [process, server, nowait, contact])
 }}
 
 defsubr! { name = "romacs--proc-accept", gnu = "process.c:5000", effect = Global,
@@ -670,7 +669,7 @@ fn signal_names(cx) -> Value {
 }}
 
 // Fnetwork_lookup_address_info: NAME's addresses, as `make-network-process'
-// takes them, from the resolver (host::lookup_addresses).  FAMILY nil, ipv4
+// takes them, from the resolver (`Leaf::lookup_hosts').  FAMILY nil, ipv4
 // or ipv6; HINT nil or numeric (no DNS).  A failed lookup says why in the
 // echo area, as GNU's does, and gives nil.
 defsubr! { name = "network-lookup-address-info", gnu = "process.c:4767", effect = Global,
@@ -689,17 +688,7 @@ fn network_lookup_address_info(cx, name: Value; optional family: Value, hint: Va
     let numeric = if hint == Value::NIL { false }
         else if hint == cx.intern("numeric") { true }
         else { return Err(Fault::Error("Unsupported hints value".into())) };
-    match crate::host::lookup_addresses(&text, family, numeric) {
-        Ok(addresses) => {
-            let items: Vec<Value> = addresses.into_iter().map(|a| cx.ip_address(a, 0)).collect();
-            Ok(Step::Done(cx.list(&items)))
-        }
-        Err(reason) => {
-            let format = cx.string("%s");
-            let report = cx.string(&format!("{text}/0 {reason}"));
-            Ok(Step::Call { f: cx.intern("message"), args: vec![format, report], then: super::RETURN_NIL, saved: vec![] })
-        }
-    }
+    cx.lookup_hosts(text, family, numeric)
 }}
 
 #[cfg(test)]

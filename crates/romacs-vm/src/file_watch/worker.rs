@@ -236,7 +236,11 @@ impl FileWatch {
         let Some(mut worker) = self.worker.take() else { return };
         worker.state.stop.store(true, Ordering::Release);
         signal_eventfd(&worker.ctrl_wake);
-        if let Some(thread) = worker.thread.take() {
+        // A fork must find the thread gone. Only kqueue's reads directories,
+        // where no fork is made: one on a dead volume ends without main.
+        if let Some(thread) = worker.thread.take()
+            && crate::host::forks_possible()
+        {
             let _ = thread.join();
         }
     }

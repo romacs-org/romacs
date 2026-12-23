@@ -23,7 +23,7 @@
 //! engine's safepoints turn into `quit` (`threaded/poll.rs`).
 use super::{HashMap, Result, Value, Vm};
 use crate::frozen::{Backing, FreezeError};
-use std::os::fd::{AsFd, AsRawFd, BorrowedFd, FromRawFd, OwnedFd, RawFd};
+use std::os::fd::{AsFd, AsRawFd, BorrowedFd, OwnedFd, RawFd};
 
 mod memory;
 mod peer;
@@ -579,13 +579,14 @@ impl Vm {
 }
 
 /// Bind this worker's end to its parent's (`host::end_with_parent`), install
-/// the worker signals and take descriptor FD as the control socket. PARENT
+/// the worker signals and take the control socket its spawner made its
+/// standard input (`host::take_control_socket`). PARENT
 /// is the spawner's pid, or None for whichever process is the parent now.
 ///
 /// # Errors
 ///
-/// Fails if the parent is gone or signal setup fails.
-pub fn worker_socket(fd: i32, parent: Option<i32>) -> std::result::Result<OwnedFd, String> {
+/// Fails if the parent is gone, signal setup fails or the socket cannot be taken.
+pub fn worker_socket(parent: Option<i32>) -> std::result::Result<OwnedFd, String> {
     // Before any VM: a zygote must hold no thread, and an isolate inherits
     // whatever asks for them.
     crate::gc_mark::forbid_threads();
@@ -597,10 +598,8 @@ pub fn worker_socket(fd: i32, parent: Option<i32>) -> std::result::Result<OwnedF
     // HOST(thread): the isolate worker's own startup, before its VM serves
     crate::host::catch_isolate_signals().map_err(|e| e.to_string())?;
     crate::host::limit_termination(TERMINATION_SECONDS);
-    // UNSAFE(a descriptor inherited by number has no safe owner: from_raw_fd is unsafe)
-    // SAFETY: the launcher put the socket at FD and nothing else owns it, so
-    // this one owner closes it once.
-    Ok(unsafe { OwnedFd::from_raw_fd(fd) })
+    // HOST(thread): the isolate worker's own startup, before its VM serves
+    crate::host::take_control_socket().map_err(|e| format!("Cannot take the isolate control socket: {e}"))
 }
 
 /// The worker argument that names the generation of the live image queued

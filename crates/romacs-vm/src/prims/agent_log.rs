@@ -38,11 +38,13 @@ fn agent_log_close(cx, handle: Integer) -> Value {
     Value::NIL
 }}
 
-// (romacs--journal-turn-count PATH): count completed turns in `journal.jsonl'
-// at PATH by scanning wire turn-end markers.
+// (romacs--journal-turn-count PATH UPTO): count the turns `journal.jsonl' at
+// PATH saw end up to seq UPTO, by scanning wire turn-end markers. The scan
+// runs on a worker while the caller's turn waits parked; C-g gives it up. A
+// turn that cannot park gets nil.
 defsubr! { name = "romacs--journal-turn-count", gnu = "romacs:agent-log", effect = Global,
-fn agent_journal_turns(cx, path: Value) {
-    cx.agent_journal_turns(path)
+fn agent_journal_turns(cx, path: Value, upto: Integer) -> Next {
+    cx.agent_journal_turns(path, upto.0)
 }}
 
 // (romacs--journal-inputs PATH IDS): find queued or joined input IDs in
@@ -196,6 +198,7 @@ fn agent_transcripts_scan(cx, places: Value, limit: Integer, cache: Value) -> Ne
 // of strings, or nil for all) in session `romacs.jsonl' at PATH, retaining up
 // to LIMIT raw answer JSON lines per turn. Uses a per-VM incremental cache.
 // Return (:requests ALIST :answers ALIST :scanned BYTES), or nil when absent.
+// A file that is there and cannot be read signals `error'.
 defsubr! { name = "romacs--agent-romacs-lookup", gnu = "romacs:agent-log", effect = Global,
 fn agent_romacs_lookup(cx, path: Value, uuids: Value, limit: Integer) {
     cx.quittable(|cx| cx.agent_romacs_lookup(path, uuids, limit.0))

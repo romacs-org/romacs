@@ -10,7 +10,8 @@
 ;; as a document from a top-level block before where it last ended, and
 ;; the blocks from there written again (`romacs-markdown-fontify-region'
 ;; with FROM): a batch costs what its last blocks hold, however long the
-;; reply.  Plain words after plain text need no batch.  Its end refaces
+;; reply.  Plain words after plain text need no batch, and code in an open
+;; fence is faced as such, unread, until a line may close it.  Its end refaces
 ;; what is left.  Should faces fail, the reply keeps its text and says so
 ;; under it; it is not faced again.  A table is drawn as a grid once
 ;; it has ended, a whole line and text after it
@@ -35,6 +36,15 @@ nil.")
 (defvar-local romacs-agent-log-faces--whole nil
   "Whether the streaming reply defines a link reference, so it is read
 whole each time: a reference anywhere in it may name that definition.")
+
+(defvar-local romacs-agent-log-faces--fence nil
+  "The open fence, in no list or quote, that the reply ended in when last
+faced, (MARKER . LANGUAGE): where its code starts and its language's
+name; or nil.")
+
+(defconst romacs-agent-log-faces--fence-mark "^ \\{0,3\\}\\(?:```\\|~~~\\)"
+  "What a line that opens or closes a fence outside lists and quotes
+starts with.")
 
 (defconst romacs-agent-log-faces--label
   "^[ \t]*\\(?:\\(?:>\\|[-*+]\\|[0-9]+[.)]\\)[ \t]*\\)*\\(\\[\\(?:[^]\\\\]\\|\\\\.\\)+\\]\\):"
@@ -61,39 +71,83 @@ none in code or inline; with no URL face, one outside code."
   "Non-nil while text streamed into the reply waits for its faces, given
 just before the next redisplay of a window showing it.")
 
+(defun romacs-agent-log-faces--line-end (end)
+  "END, a reply's, or after the newline there, which is faced with it."
+  (if (eq (char-after end) ?\n) (1+ end) end))
+
+(defun romacs-agent-log-faces--read (start end)
+  "Face START..END, read as a document from the top-level block its faces
+may change from, the blocks from the one before where it last ended
+written again."
+  (let* ((read-from (or romacs-agent-log-faces--current start))
+         (face-end (romacs-agent-log-faces--line-end end))
+         (from (if romacs-agent-log-faces--whole
+                   ;; Read whole: a definition reaches back as well.
+                   (progn (romacs-markdown-fontify-region start face-end nil (or romacs-agent-log-faces--end t)) start)
+                 (romacs-markdown-fontify-region read-from face-end romacs-agent-log-faces--end t))))
+    ;; A definition just read: whole from now on, and now.
+    (when (and (not romacs-agent-log-faces--whole)
+               (romacs-agent-log-faces--defines-p read-from face-end))
+      (setq romacs-agent-log-faces--whole t
+            ;; Its grids back to their Markdown, read with the rest.
+            end (romacs-agent-log-tables-restore start end))
+      (romacs-markdown-fontify-region start (romacs-agent-log-faces--line-end end) nil t)
+      (setq from start))
+    (setq romacs-agent-log-faces--current (set-marker (or romacs-agent-log-faces--current (make-marker)) from)
+          romacs-agent-log-faces--end (set-marker (or romacs-agent-log-faces--end (make-marker)) end))))
+
+(defun romacs-agent-log-faces--front-matter-open-p (blocks)
+  "Whether the reply just faced, BLOCKS read from it, opens with front
+matter not closed yet: a line that closes it makes all before it YAML."
+  (pcase (car blocks)
+    (`(rule ,start . ,_)
+     (and (= start romacs-agent-log-faces--current)
+          (save-excursion (goto-char start) (looking-at-p "---[ \t\r]*\n[ \t\r]*[^ \t\r\n]"))))))
+
+(defun romacs-agent-log-faces--open-fence ()
+  "The fence the reply, just faced, ends in (`romacs-agent-log-faces--fence')."
+  (let* ((end (romacs-agent-log-faces--line-end (marker-position romacs-agent-log-faces--end)))
+         (blocks (romacs-markdown-blocks romacs-agent-log-faces--current end)))
+    (pcase (car (last blocks))
+      (`(code ,start ,_ . ,plist)
+       (let ((body (plist-get plist :body)))
+         (and (eql (plist-get plist :depth) 0) (= (cdr body) end)
+              (not (romacs-agent-log-faces--front-matter-open-p blocks))
+              ;; Without its face, code already coloured is not known.
+              (alist-get 'code-block romacs-markdown-faces)
+              (save-excursion (goto-char start) (forward-line 0) (looking-at-p romacs-agent-log-faces--fence-mark))
+              (cons (copy-marker (car body)) (plist-get plist :language))))))))
+
 (defun romacs-agent-log-faces--reface (start end)
   "Face START..END, the streaming reply, from where its faces may change:
-read as a document from the top-level block there, the blocks from the
-one before where it last ended written again; keep why, should it fail."
+in an open fence only the code that came, else read as Markdown
+\(`romacs-agent-log-faces--read'); keep why, should it fail."
   (unless romacs-agent-log-faces--failed
-    (condition-case err
-        (romacs-agent-log--writing
-          (let* ((read-from (or romacs-agent-log-faces--current start))
-                 (face-end (if (eq (char-after end) ?\n) (1+ end) end))
-                 (from (if romacs-agent-log-faces--whole
-                           ;; Read whole: a definition reaches back as well.
-                           (progn (romacs-markdown-fontify-region start face-end nil (or romacs-agent-log-faces--end t)) start)
-                         (romacs-markdown-fontify-region read-from face-end romacs-agent-log-faces--end t))))
-            ;; A definition just read: whole from now on, and now.
-            (when (and (not romacs-agent-log-faces--whole)
-                       (romacs-agent-log-faces--defines-p read-from face-end))
-              (setq romacs-agent-log-faces--whole t
-                    ;; Its grids back to their Markdown, read with the rest.
-                    end (romacs-agent-log-tables-restore start end)
-                    face-end (if (eq (char-after end) ?\n) (1+ end) end))
-              (romacs-markdown-fontify-region start face-end nil t)
-              (setq from start))
-            (setq romacs-agent-log-faces--current (set-marker (or romacs-agent-log-faces--current (make-marker)) from)
-                  romacs-agent-log-faces--end (set-marker (or romacs-agent-log-faces--end (make-marker)) end))))
-      (error (setq romacs-agent-log-faces--failed (error-message-string err))
-             (message "The chat's reply is shown without its faces: %s" romacs-agent-log-faces--failed)))
-    ;; A table that has ended is whole: drawn now, never read as Markdown
-    ;; again.  Not in a reply read whole, faced again from its start as
-    ;; Markdown: its tables are drawn at its end.
-    (unless (or romacs-agent-log-faces--failed romacs-agent-log-faces--whole)
-      (when-let* ((drawn (with-demoted-errors "The chat's table is shown as written: %S"
-                           (romacs-agent-log-tables-draw romacs-agent-log-faces--current end t))))
-        (set-marker romacs-agent-log-faces--current drawn)))))
+    ;; Its last line may have grown into a fence's.
+    (let* ((marks (save-excursion (goto-char (or romacs-agent-log-faces--end start)) (forward-line 0)
+                                  (re-search-forward romacs-agent-log-faces--fence-mark end t)))
+           (fence (and (not marks) romacs-agent-log-faces--fence)))
+      (condition-case err
+          (romacs-agent-log--writing
+            (if (not fence) (romacs-agent-log-faces--read start end)
+              (romacs-markdown-fontify-open-fence (cdr fence) (marker-position (car fence))
+                                                  (romacs-agent-log-faces--line-end end) romacs-agent-log-faces--end)
+              (set-marker romacs-agent-log-faces--end end)))
+        (error (setq romacs-agent-log-faces--failed (error-message-string err))
+               (message "The chat's reply is shown without its faces: %s" romacs-agent-log-faces--failed)))
+      (unless (or fence romacs-agent-log-faces--failed)
+        (romacs-agent-log-faces--draw-tables)
+        (setq romacs-agent-log-faces--fence (and marks (romacs-agent-log-faces--open-fence)))))))
+
+(defun romacs-agent-log-faces--draw-tables ()
+  "Draw the tables that have ended in the reply just faced.
+Such a table is whole: never read as Markdown again.  Not in a reply
+read whole, faced again from its start as Markdown: its tables are drawn
+at its end."
+  (unless romacs-agent-log-faces--whole
+    (when-let* ((drawn (with-demoted-errors "The chat's table is shown as written: %S"
+                         (romacs-agent-log-tables-draw romacs-agent-log-faces--current romacs-agent-log-faces--end t))))
+      (set-marker romacs-agent-log-faces--current drawn))))
 
 (defun romacs-agent-log-faces--batch (buffer)
   "Face what streamed into BUFFER's reply since its last batch."
@@ -170,6 +224,7 @@ have failed, a line under it that says why."
   (when romacs-agent-log-faces--current (set-marker romacs-agent-log-faces--current nil))
   (when romacs-agent-log-faces--end (set-marker romacs-agent-log-faces--end nil))
   (setq romacs-agent-log-faces--current nil romacs-agent-log-faces--end nil
+        romacs-agent-log-faces--fence nil
         romacs-agent-log-faces--failed nil romacs-agent-log-faces--whole nil))
 
 (defun romacs-agent-log--heading-line (text mark)

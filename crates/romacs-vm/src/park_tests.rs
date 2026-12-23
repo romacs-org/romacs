@@ -136,7 +136,7 @@ fn expired_claim_wait(holder: TurnId, waiter: TurnId, next: TurnId) -> (Vm, roma
 
     // Make the suspended budget due without racing the evaluator against a timer.
     let signal = vm.quit_signal();
-    call_deadline::arm(signal.clone(), 17, std::time::Duration::ZERO);
+    call_deadline::arm(signal.clone(), 17, std::time::Duration::ZERO).unwrap();
     vm.owner_turns.waiting.get_mut(&waiter).unwrap().call_deadline = call_deadline::suspend(&signal);
     (vm, key)
 }

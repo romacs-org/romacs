@@ -639,30 +639,84 @@ Shows SHORT-ERROR in the header line and keeps FULL-ERROR in `help-echo'."
       (pop-to-buffer buf)
       buf)))
 
+(defun romacs-mail-send-unconfirmed-text (reason)
+  "Return what to say of a send that may have gone through, given REASON."
+  (format "The mail may have been sent, check before sending again: %s" reason))
+
+(defun romacs-mail-send-unconfirmed (err)
+  "Return what to say of a send that failed with daemon error ERR, or nil.
+Non-nil when the server may have taken the message all the same: no
+answer came to it, or the daemon went away before its reply.  A daemon
+without the capability `sent_copy_error', which one from before an upgrade
+still runs without, also fails a send whose Sent copy alone failed."
+  (let* ((data (gethash "data" err))
+         (kind (and (hash-table-p data) (gethash "kind" data))))
+    (when (or (member kind '("unconfirmed" "disconnected"))
+              ;; The first two never reached the daemon.
+              (not (or (member kind '("unavailable" "withdrawn"))
+                       (romacs-mail-find-capable-p "sent_copy_error"))))
+      (romacs-mail-send-unconfirmed-text (gethash "message" err)))))
+
+(defun romacs-mail-send--failed (failed err)
+  "Reopen the draft of FAILED, a `romacs-mail-send--last-failed', saying ERR."
+  (let* ((reason (or (gethash "message" err) "unknown error"))
+         (unconfirmed (romacs-mail-send-unconfirmed err))
+         (replied-id (plist-get failed :replied-id)))
+    (setq romacs-mail-send--last-failed failed)
+    (let ((inhibit-message t))
+      (message "%s" (or unconfirmed (concat "Send failed: " reason))))
+    (romacs-mail--notify (if unconfirmed "May have been sent · draft kept" "Send failed · draft kept") 'error)
+    (let ((buf (romacs-mail-send--reopen-draft
+                (plist-get failed :draft) (plist-get failed :spool)
+                (if unconfirmed "May have been sent · check before sending again"
+                  (romacs-mail-send--format-error reason))
+                (or unconfirmed reason))))
+      (when (and buf replied-id)
+        (with-current-buffer buf
+          (setq-local message-romacs-mail-replied-id replied-id))))))
+
 (defun romacs-mail-send--dispatch-spool (spool from draft-text &optional replied-id)
   "Send spooled file SPOOL from FROM via daemon, reopening DRAFT-TEXT on failure.
 When REPLIED-ID is a nonempty Message-ID, tag it `replied' once sent."
   (romacs-mail--notify "Sending...")
   (romacs-mail-request
    "send" (romacs-agent-rpc-object "path" spool "from" from)
-   (lambda (_result err)
+   (lambda (result err)
      (if err
-         (let* ((reason (or (gethash "message" err) "unknown error"))
-                (short (romacs-mail-send--format-error reason)))
-           (setq romacs-mail-send--last-failed
-                 (list :spool spool :from from :draft draft-text :replied-id replied-id))
-           (let ((inhibit-message t))
-             (message "Send failed: %s" reason))
-           (romacs-mail--notify "Send failed · draft kept" 'error)
-           (let ((buf (romacs-mail-send--reopen-draft draft-text spool short reason)))
-             (when (and buf replied-id)
-               (with-current-buffer buf
-                 (setq-local message-romacs-mail-replied-id replied-id)))))
+         (romacs-mail-send--failed
+          (list :spool spool :from from :draft draft-text :replied-id replied-id) err)
        (when (equal (plist-get romacs-mail-send--last-failed :spool) spool)
          (setq romacs-mail-send--last-failed nil))
+       ;; First, as it may keep the only copy.
+       (romacs-mail-send--notify-sent spool (gethash "sent_copy_error" result))
        (when (and (stringp replied-id) (not (string-empty-p replied-id)))
-         (romacs-mail-tag-message replied-id '("replied") nil))
-       (romacs-mail--notify "Sent" nil 'mail-sent 'success)))))
+         (romacs-mail-tag-message replied-id '("replied") nil))))))
+
+(defun romacs-mail-send-keep-unsaved (spool why)
+  "Keep the message at SPOOL, maybe its only copy, and return its file.
+The file goes from the outbox, which goes with the login, to
+`romacs-mail-unsaved-dir', or stays when it cannot.  Return nil when there
+is none: the daemon removes it once the message has its Sent copy.
+*Messages* says WHY, a sentence without its period, and names the file."
+  (let ((file (condition-case nil
+                  (let* ((dir (romacs-mail-unsaved-dir))
+                         (kept (expand-file-name (file-name-nondirectory spool) dir)))
+                    (with-file-modes #o700 (make-directory dir t))
+                    (rename-file spool kept)
+                    kept)
+                ((error quit) spool)))
+        (inhibit-message t))
+    (if (file-exists-p file)
+        (progn (message "%s.  The message is in %s" why file) file)
+      (message "%s" why)
+      nil)))
+
+(defun romacs-mail-send--notify-sent (spool copy-error)
+  "Tell that the message at SPOOL was sent, but has no Sent copy for COPY-ERROR."
+  (if (not copy-error)
+      (romacs-mail--notify "Sent" nil 'mail-sent 'success)
+    (romacs-mail-send-keep-unsaved spool (concat "Sent, but no copy saved: " copy-error))
+    (romacs-mail--notify "Sent, but no copy saved · see *Messages*" 'warning)))
 
 (defun romacs-mail-send-it ()
   "Spool the prepared message buffer and ask the daemon to send it asynchronously.

@@ -67,9 +67,17 @@ struct WorkerJob<T> {
 pub(crate) struct Ticket<T> {
     // CELL(Generic)
     job: Arc<WorkerJob<T>>,
+    abort: Option<Box<dyn Fn() + Send>>,
 }
 
 impl<T> Ticket<T> {
+    /// The same job, giving which up also calls ABORT: for work that polls a
+    /// library's own flag and never its `Stop`.
+    pub(crate) fn aborting(mut self, abort: impl Fn() + Send + 'static) -> Self {
+        self.abort = Some(Box::new(abort));
+        self
+    }
+
     /// Readable once the answer is in.
     pub(crate) fn fd(&self) -> RawFd {
         self.job.ready.as_raw_fd()
@@ -100,6 +108,7 @@ impl<T> Ticket<T> {
 impl<T> Drop for Ticket<T> {
     fn drop(&mut self) {
         self.job.cancelled.store(true, Ordering::Release);
+        if let Some(abort) = &self.abort { abort(); }
     }
 }
 
@@ -130,7 +139,7 @@ impl Pool {
         let job = Arc::new(WorkerJob { cancelled: AtomicBool::new(false), progress: Mutex::new(Progress::Queued), ready });
         let mine = Arc::clone(&job);
         self.threads.spawn_fifo(move || run(&mine, work, panicked));
-        Ok(Ticket { job })
+        Ok(Ticket { job, abort: None })
     }
 }
 

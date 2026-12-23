@@ -120,10 +120,8 @@
   "How full ROW's context is when it meets the display threshold.
 Returns nil below `romacs-agent-board--context-threshold' percent."
   (when-let* ((summary (plist-get row :summary))
-              (used (romacs-agent-summary-context-used summary))
-              (window (romacs-agent-summary-context-window summary))
-              ((and (numberp used) (numberp window) (> window 0)))
-              (pct (round (* 100.0 (/ used (float window)))))
+              (pct (romacs-agent-context-share (romacs-agent-summary-context-used summary)
+                                               (romacs-agent-summary-context-window summary)))
               ((>= pct romacs-agent-board--context-threshold)))
     (propertize (format "%d%%" pct)
                 'face (if (>= pct 85) 'romacs-ui-warning 'romacs-agent-board-meta))))
@@ -134,11 +132,11 @@ Returns nil below `romacs-agent-board--context-threshold' percent."
          (harness (romacs-agent-summary-harness summary))
          (model (or (romacs-agent-summary-model summary)
                     (romacs-agent-summary-selected-model summary)))
-         (short (if (and model harness) (string-remove-prefix (concat (symbol-name harness) "-") model) model))
+         (short (romacs-agent-ui--instance nil harness model nil))
          (icon (and romacs-agent-glyphs (fboundp 'romacs-agent-ui--harness-icon)
                     (romacs-agent-ui--harness-icon harness)))
          (text (if icon
-                   (concat icon (if (and short (not (string-empty-p short))) (concat " " short) ""))
+                   (concat icon (if (string-empty-p short) "" (concat " " short)))
                  (romacs-agent-ui--instance (and harness (symbol-name harness)) harness model nil))))
     (propertize text 'face 'romacs-agent-board-meta
                 'help-echo (format "account %s" (romacs-agent-summary-provider summary)))))

@@ -284,13 +284,18 @@ impl Peer {
         deliver(self.socket.as_fd(), &bytes, None, Delivery::Reply)
     }
 
-    /// Read every packet the socket holds now (`receive` each): how many.
+    /// Read every packet the socket holds now (`receive` each), and the one
+    /// after or the close: how many. A busy peer refills the socket as it is
+    /// read, so what comes later waits, ready, for the next drain.
     pub(super) fn drain(&mut self, mut report: impl FnMut(Report)) -> io::Result<usize> {
-        let mut read = 0;
-        while !self.closed && matches!(self.receive(&mut report)?, Received::Frame) {
-            read += 1;
+        if self.closed { return Ok(0); }
+        let queued = crate::host::queued_bytes(self.socket.as_fd())?;
+        let (mut packets, mut bytes) = (0, 0);
+        while bytes <= queued && let Received::Frame(size) = self.receive(&mut report)? {
+            packets += 1;
+            bytes += size;
         }
-        Ok(read)
+        Ok(packets)
     }
 
     /// Read one packet into the inbox: the frame, or a process report,
@@ -311,15 +316,17 @@ impl Peer {
             Err(e) if e.kind() == io::ErrorKind::WouldBlock => return Ok(Received::Nothing),
             Err(e) => return Err(e),
         };
+        let size = bytes.len();
         match decode(&bytes, &mut fds)? {
             Incoming::Report(event) => report(event),
             Incoming::Frame(frame) => self.inbox.push_back(frame),
         }
-        Ok(Received::Frame)
+        Ok(Received::Frame(size))
     }
 }
 
-pub(super) enum Received { Frame, Nothing, Closed }
+/// What `Peer::receive` read: a packet, by its bytes, or none.
+pub(super) enum Received { Frame(usize), Nothing, Closed }
 
 /// The worker's parent socket, for what runs off the VM: the reports of the
 /// commands it starts (`process_jobs.rs`, `subprocess.rs`) and a job's

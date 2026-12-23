@@ -5,7 +5,7 @@ use romacs_scene::layout;
 use romacs_scene::lower;
 use romacs_scene::motion::Policy;
 use romacs_scene::node::SceneId;
-use super::super::{Marks, NoText};
+use super::super::{Marks, NoImages};
 use romacs_scene::scene::Scene;
 
 fn view() -> romacs_logo::View {
@@ -51,7 +51,7 @@ const MARK_SURFACE: u32 = 70;
 const FIELD_SURFACE: u32 = 71;
 
 fn list_at(g: &Geometry, scene: &Scene) -> romacs_scene::draw::DrawList {
-    let solved = layout::solve(scene, g.placement.size(), &std::collections::BTreeMap::new(), &mut NoText);
+    let solved = layout::solve(scene, g.placement.size(), &std::collections::BTreeMap::new(), &mut NoImages);
     lower::lower(scene, &solved, &mut Marks(MARK_SURFACE))
 }
 

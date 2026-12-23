@@ -1,0 +1,131 @@
+//! What the client's cache may keep: an answer outlives its time only while
+//! the agent tells of every change to it. Entries expire at once here, so
+//! whatever the cache still serves, it serves on the agent's promise.
+use std::fs;
+use std::os::unix::fs::{PermissionsExt, symlink};
+use std::path::Path;
+use std::thread;
+use std::time::{Duration, Instant};
+
+use romacs_remote::client::RemoteManager;
+use romacs_remote_proto::path::{RemotePath, parse_remote_path};
+
+fn remote(path: &Path) -> RemotePath {
+    parse_remote_path(&format!("/mock:cache:{}", path.display())).expect("remote name")
+}
+
+fn size(mgr: &RemoteManager, path: &Path) -> Option<u64> {
+    mgr.stat(&remote(path), false, &mut || false).expect("stat").map(|attr| attr.size)
+}
+
+/// Wait for a push: a change made here takes a moment to be told.
+fn soon(what: &str, mut holds: impl FnMut() -> bool) {
+    let end = Instant::now() + Duration::from_secs(5);
+    while !holds() {
+        assert!(Instant::now() < end, "{what}");
+        thread::sleep(Duration::from_millis(10));
+    }
+}
+
+/// Let the pushes of earlier changes arrive, as only a quiet call is kept.
+fn settle() {
+    thread::sleep(Duration::from_millis(250));
+}
+
+#[test]
+fn a_watched_file_costs_one_call_until_it_changes() {
+    let (mgr, dir) = (RemoteManager::new(Duration::ZERO), tempfile::tempdir().expect("tempdir"));
+    let file = dir.path().join("f");
+    fs::write(&file, "1").expect("write");
+    let sent = |mgr: &RemoteManager| mgr.summaries()[0].rpcs_sent;
+    assert_eq!(size(&mgr, &file), Some(1));
+    let once = sent(&mgr);
+    assert_eq!(size(&mgr, &file), Some(1));
+    assert_eq!(sent(&mgr) == once, cfg!(target_os = "linux"), "only an agent that watches makes a promise");
+    fs::write(&file, "12").expect("write");
+    soon("the change is told", || size(&mgr, &file) == Some(2));
+}
+
+#[test]
+fn a_directory_past_the_watch_limit_is_not_trusted() {
+    let (mgr, dir) = (RemoteManager::new(Duration::ZERO), tempfile::tempdir().expect("tempdir"));
+    let files: Vec<_> = (0..300).map(|i| dir.path().join(i.to_string()).join("f")).collect();
+    for file in &files {
+        fs::create_dir(file.parent().expect("parent")).expect("mkdir");
+        fs::write(file, "1").expect("write");
+    }
+    for file in &files {
+        assert_eq!(size(&mgr, file), Some(1));
+    }
+    fs::write(&files[299], "12").expect("write");
+    soon("a change nobody watches is seen", || size(&mgr, &files[299]) == Some(2));
+}
+
+#[test]
+fn a_directory_made_anew_is_watched_anew() {
+    let (mgr, dir) = (RemoteManager::new(Duration::ZERO), tempfile::tempdir().expect("tempdir"));
+    let (sub, moved) = (dir.path().join("sub"), dir.path().join("moved"));
+    let file = sub.join("f");
+    for remake in [&(|| fs::remove_dir_all(&sub)) as &dyn Fn() -> _, &|| fs::rename(&sub, &moved)] {
+        fs::create_dir_all(&sub).expect("mkdir");
+        fs::write(&file, "1").expect("write");
+        soon("the first one is seen", || size(&mgr, &file) == Some(1));
+        remake().expect("replace");
+        fs::create_dir(&sub).expect("mkdir");
+        fs::write(&file, "12").expect("write");
+        soon("the new one is seen", || size(&mgr, &file) == Some(2));
+        settle();
+        assert_eq!(size(&mgr, &file), Some(2));
+        fs::write(&file, "123").expect("write");
+        soon("a change in the new one is told", || size(&mgr, &file) == Some(3));
+        fs::write(&file, "1").expect("write");
+    }
+}
+
+#[test]
+fn a_file_behind_a_link_is_not_trusted() {
+    let (mgr, dir) = (RemoteManager::new(Duration::ZERO), tempfile::tempdir().expect("tempdir"));
+    let (real, link) = (dir.path().join("real"), dir.path().join("links/link"));
+    fs::create_dir(dir.path().join("links")).expect("mkdir");
+    fs::write(&real, "old").expect("write");
+    symlink(&real, &link).expect("symlink");
+    let text = || mgr.read_file(&remote(&link), 0, None, &mut || false).expect("read").0;
+    assert_eq!(text(), b"old");
+    fs::write(&real, "new!").expect("write");
+    soon("the target's change is seen", || text() == b"new!");
+    let followed = mgr.stat(&remote(&link), true, &mut || false).expect("stat").expect("attributes");
+    assert_eq!(followed.size, 4);
+}
+
+#[test]
+fn a_directorys_own_attributes_are_not_trusted_from_above() {
+    let (mgr, dir) = (RemoteManager::new(Duration::ZERO), tempfile::tempdir().expect("tempdir"));
+    let sub = dir.path().join("sub");
+    fs::create_dir(&sub).expect("mkdir");
+    let changed = |mgr: &RemoteManager| {
+        let attr = mgr.stat(&remote(&sub), false, &mut || false).expect("stat").expect("attributes");
+        (attr.mtime_sec, attr.mtime_nsec)
+    };
+    mgr.read_dir(&remote(dir.path()), true, &mut || false).expect("listing");
+    let before = changed(&mgr);
+    settle();
+    fs::write(sub.join("new"), "").expect("write");
+    soon("its new time is seen", || changed(&mgr) != before);
+}
+
+#[test]
+fn a_watch_of_the_clients_own_leaves_the_cache_its_events() {
+    let (mgr, dir) = (RemoteManager::new(Duration::ZERO), tempfile::tempdir().expect("tempdir"));
+    let file = dir.path().join("f");
+    fs::write(&file, "1").expect("write");
+    let mode = |mgr: &RemoteManager| mgr.stat(&remote(&file), false, &mut || false).expect("stat").expect("attributes").mode & 0o777;
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o644)).expect("chmod");
+    assert_eq!(mode(&mgr), 0o644);
+    if mgr.watch_add(&remote(dir.path()), false, &mut || false).is_err() {
+        return; // No file watcher on this system (`server/watch_none.rs`).
+    }
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o600)).expect("chmod");
+    soon("the mode change is told", || mode(&mgr) == 0o600);
+    settle();
+    assert!(mgr.drain_watch_events().is_empty(), "the client asked for no attribute changes");
+}

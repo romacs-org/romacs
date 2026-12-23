@@ -1,19 +1,19 @@
-# Zero-dependency Python 3 fallback remote agent speaking RMTR v1 (Codec::Json).
-import base64, errno, fcntl, grp, hashlib, json, os, platform, pty, pwd
+# Zero-dependency Python 3 fallback remote agent speaking RMTR v2 (Codec::Json).
+import base64, errno, fcntl, grp, hashlib, json, os, platform, pty, pwd, queue
 import shutil, signal, socket, stat, struct, subprocess, sys, termios, threading, time, zlib
 
 MAGIC = b"RMTR"
-PROTO_VER = 1
+PROTO_VER = 2
 CODEC_JSON = 1
 FLAG_DEFLATE = 1
 MAX_FRAME = 16 * 1024 * 1024
+PROC_WINDOW = 1024 * 1024
 COMPRESS_THRESH = 65536
 VC_MARKERS = ((".git", "Git"), (".hg", "Hg"), (".svn", "SVN"), (".bzr", "Bzr"))
 
 _write_lock = threading.Lock()
 _procs = {}
 _procs_lock = threading.Lock()
-_next_proc_id = 1
 _in_flight = {}
 _in_flight_lock = threading.Lock()
 _uid_cache = {}
@@ -50,8 +50,16 @@ def _read_exact(stream, n):
     return b"".join(chunks)
 
 
+def _error(code, message, number=None):
+    return {"Error": {"code": code, "errno": number, "message": message}}
+
+
 def _send_frame(out, obj):
     raw = json.dumps(obj, separators=(",", ":")).encode("utf-8")
+    if len(raw) > MAX_FRAME and "Response" in obj:
+        message = f"{len(raw)} bytes exceed the remote link's limit of {MAX_FRAME} per message"
+        obj = {"Response": {"id": obj["Response"]["id"], "res": _error("Io", message)}}
+        raw = json.dumps(obj, separators=(",", ":")).encode("utf-8")
     flags = 0
     if len(raw) >= COMPRESS_THRESH:
         comp = zlib.compress(raw, 1)
@@ -87,7 +95,7 @@ def _err_from_os(exc):
         errno.EINVAL: "InvalidInput",
     }
     en = getattr(exc, "errno", None)
-    return {"Error": {"code": code_map.get(en, "Io"), "errno": en, "message": str(exc)}}
+    return _error(code_map.get(en, "Io"), str(exc), en)
 
 
 def _file_kind(mode):
@@ -189,7 +197,8 @@ def _handle_read_file(path, offset, max_bytes, if_hash):
         st = os.fstat(f.fileno())
         if offset:
             f.seek(offset)
-        data = f.read() if max_bytes is None else f.read(max_bytes)
+        # A longer reply could not be sent; one this long already cannot.
+        data = f.read(MAX_FRAME if max_bytes is None else min(max_bytes, MAX_FRAME))
     digest = hashlib.sha256(data).digest()
     want = base64.b64decode(if_hash) if if_hash is not None else None
     unchanged = want is not None and want == digest
@@ -201,6 +210,7 @@ def _handle_read_file(path, offset, max_bytes, if_hash):
             "mtime_nsec": int(st.st_mtime_ns % 1_000_000_000),
             "sha256": base64.b64encode(digest).decode("ascii"),
             "unchanged": unchanged,
+            "watched": False,
         }
     }
 
@@ -260,6 +270,8 @@ def _handle_exec(p, cancel_ev):
         stdout=subprocess.PIPE if p["capture_stdout"] else subprocess.DEVNULL,
         stderr=subprocess.PIPE if p["capture_stderr"] else subprocess.DEVNULL,
     )
+    # The main loop kills it on a cancel, which may have come already.
+    cancel_ev.proc = proc
     if stdin_bytes is not None and proc.stdin is not None:
         def _feed():
             try:
@@ -281,12 +293,12 @@ def _handle_exec(p, cancel_ev):
     if cancel_ev.is_set():
         proc.kill()
         proc.wait()
-        return {"Error": {"code": "Cancelled", "errno": None, "message": "Remote command cancelled"}}
+        return _error("Cancelled", "Remote command cancelled")
     proc.wait()
     for t in threads:
         t.join()
     if cancel_ev.is_set():
-        return {"Error": {"code": "Cancelled", "errno": None, "message": "Remote command cancelled"}}
+        return _error("Cancelled", "Remote command cancelled")
     rc = proc.returncode
     return {
         "Exec": {
@@ -298,8 +310,73 @@ def _handle_exec(p, cancel_ev):
     }
 
 
-def _handle_proc_spawn(out, p):
-    global _next_proc_id
+class _Window:
+    """How much of a process's output the client has yet to acknowledge."""
+
+    def __init__(self):
+        self._owed = 0
+        self._closed = False
+        self._changed = threading.Condition()
+
+    def wait(self):
+        """Wait for room. False once nobody will make any."""
+        with self._changed:
+            self._changed.wait_for(lambda: self._closed or self._owed < PROC_WINDOW)
+            return not self._closed
+
+    def add(self, count):
+        with self._changed:
+            self._owed = max(0, self._owed + count)
+            self._changed.notify_all()
+
+    def close(self):
+        with self._changed:
+            self._closed = True
+            self._changed.notify_all()
+
+
+def _write_input(out, entry):
+    """Write a process's queued input, answering each call once it is taken."""
+    master, stdin = entry["master"], entry["proc"].stdin
+    while True:
+        item = entry["input"].get()
+        if item is None:
+            # The process ended. Nothing else writes here, so the number of a
+            # closed descriptor cannot come to mean another.
+            try:
+                stdin.close() if master is None else os.close(master)
+            except OSError:
+                pass
+            return
+        rid, data, eof = item
+        try:
+            if master is None:
+                stdin.write(data)
+                stdin.flush()
+                if eof:
+                    stdin.close()
+            else:
+                data += b"\x04" if eof else b""
+                while data:
+                    data = data[os.write(master, data):]
+            res = "Ok"
+        except ValueError:
+            res = _error("Io", "Process stdin already closed")
+        except OSError as e:
+            res = _err_from_os(e)
+        _send_frame(out, {"Response": {"id": rid, "res": res}})
+
+
+def _queue_input(out, rid, p):
+    with _procs_lock:
+        entry = _procs.get(p["proc_id"])
+        if entry:
+            entry["input"].put((rid, base64.b64decode(p["data"]), p["eof"]))
+            return
+    _send_frame(out, {"Response": {"id": rid, "res": _error("NotFound", "Unknown remote process")}})
+
+
+def _handle_proc_spawn(out, rid, p):
     env = os.environ.copy()
     for k, v in p["env"]:
         env[k] = v
@@ -339,17 +416,19 @@ def _handle_proc_spawn(out, p):
             start_new_session=True,
         )
     with _procs_lock:
-        pid_id = _next_proc_id
-        _next_proc_id += 1
-        _procs[pid_id] = {"proc": proc, "master": master_fd}
+        entry = {"proc": proc, "master": master_fd, "input": queue.Queue(), "window": _Window()}
+        _procs[rid] = entry
+    window = entry["window"]
+    threading.Thread(target=_write_input, args=(out, entry), daemon=True).start()
 
     def _pump_fd(fd, is_err):
         try:
-            while True:
+            while window.wait():
                 data = os.read(fd, 16384)
                 if not data:
                     break
-                _send_frame(out, {"Event": {"ProcOutput": {"proc_id": pid_id, "stderr": is_err, "data": base64.b64encode(data).decode("ascii")}}})
+                window.add(len(data))
+                _send_frame(out, {"Event": {"ProcOutput": {"proc_id": rid, "stderr": is_err, "data": base64.b64encode(data).decode("ascii")}}})
         except OSError:
             pass
 
@@ -373,22 +452,28 @@ def _handle_proc_spawn(out, p):
             t.join()
         rc = proc.wait()
         with _procs_lock:
-            entry = _procs.pop(pid_id, None)
-        if entry and entry["master"] is not None:
-            try:
-                os.close(entry["master"])
-            except OSError:
-                pass
-        _send_frame(out, {"Event": {"ProcExit": {"proc_id": pid_id, "exit_code": rc if rc >= 0 else None, "signal": -rc if rc < 0 else None}}})
+            del _procs[rid]
+            entry["input"].put(None)
+        _send_frame(out, {"Event": {"ProcExit": {"proc_id": rid, "exit_code": rc if rc >= 0 else None, "signal": -rc if rc < 0 else None}}})
 
     threading.Thread(target=_reaper, daemon=True).start()
-    return {"ProcSpawned": {"proc_id": pid_id, "pid": proc.pid, "tty_name": tty_name}}
+    return {"ProcSpawned": {"pid": proc.pid, "tty_name": tty_name}}
 
 
-def _handle_project_files(root, ignores, max_entries):
+class _Cancelled(Exception):
+    """The caller of a walk gave up on it."""
+
+
+def _go_on(cancel_ev):
+    if cancel_ev.is_set():
+        raise _Cancelled
+
+
+def _handle_project_files(root, ignores, max_entries, cancel_ev):
     skip = {".git", "target", "node_modules"} | set(ignores)
     out = []
     for dp, dns, fns in os.walk(root):
+        _go_on(cancel_ev)
         dns[:] = [d for d in dns if d not in skip]
         for fn in fns:
             rel = os.path.relpath(os.path.join(dp, fn), root)
@@ -400,12 +485,14 @@ def _handle_project_files(root, ignores, max_entries):
     return {"TextList": out}
 
 
-def _handle_grep(root, pattern, ci, max_matches):
+def _handle_grep(root, pattern, ci, max_matches, cancel_ev):
     needle = pattern.lower() if ci else pattern
     matches = []
     for dp, dns, fns in os.walk(root):
+        _go_on(cancel_ev)
         dns[:] = [d for d in dns if d not in (".git", "target", "node_modules")]
         for fn in fns:
+            _go_on(cancel_ev)
             full = os.path.join(dp, fn)
             try:
                 if os.path.getsize(full) > 4 * 1024 * 1024:
@@ -428,14 +515,14 @@ def _handle_grep(root, pattern, ci, max_matches):
     return {"GrepMatches": matches}
 
 
-def _dispatch(out, op, cancel_ev):
+def _dispatch(out, rid, op, cancel_ev):
     try:
         if op == "Ping":
             return "Pong"
         if op == "SystemProcesses":
             return {"SysProcs": []}
         if not isinstance(op, dict) or len(op) != 1:
-            return {"Error": {"code": "InvalidInput", "errno": None, "message": "bad request"}}
+            return _error("InvalidInput", "bad request")
         kind, p = next(iter(op.items()))
         if kind == "Hello":
             u = os.getuid()
@@ -448,7 +535,7 @@ def _dispatch(out, op, cancel_ev):
                 "capabilities": 1 | 8 | 16, "daemon_epoch": 1, "backend": "python3-fallback",
             }}
         if kind == "Stat":
-            return {"Stat": _stat_attr(p["path"], p["follow_links"])}
+            return {"Stat": {"attr": _stat_attr(p["path"], p["follow_links"]), "watched": False}}
         if kind == "Access":
             m = p["mode"]
             flags = os.F_OK | (os.R_OK if m & 4 else 0) | (os.W_OK if m & 2 else 0) | (os.X_OK if m & 1 else 0)
@@ -467,7 +554,8 @@ def _dispatch(out, op, cancel_ev):
             readable = os.access(path, os.R_OK)
             writable = os.access(path, os.W_OK) if attr is not None else os.access(os.path.dirname(path) or "/", os.W_OK)
             vc_root, vc_kind = _find_vc(canon) if p["find_vc"] else (None, None)
-            return {"OpenProbe": {"attr": attr, "truename": canon, "readable": readable, "writable": writable, "vc_root": vc_root, "vc_kind": vc_kind}}
+            probe = {"attr": attr, "truename": canon, "readable": readable, "writable": writable, "vc_root": vc_root, "vc_kind": vc_kind}
+            return {"OpenProbe": {"probe": probe, "watched": False}}
         if kind == "ReadDir":
             return _handle_read_dir(p["path"], p["with_attrs"])
         if kind == "ReadFile":
@@ -492,12 +580,12 @@ def _dispatch(out, op, cancel_ev):
             return "Ok"
         if kind == "Rename":
             if not p["replace"] and os.path.exists(p["to"]):
-                return {"Error": {"code": "AlreadyExists", "errno": errno.EEXIST, "message": "File already exists"}}
+                return _error("AlreadyExists", "File already exists", errno.EEXIST)
             os.replace(p["from"], p["to"])
             return "Ok"
         if kind == "Copy":
             if not p["replace"] and os.path.exists(p["to"]):
-                return {"Error": {"code": "AlreadyExists", "errno": errno.EEXIST, "message": "File already exists"}}
+                return _error("AlreadyExists", "File already exists", errno.EEXIST)
             if p["preserve_time"]:
                 shutil.copy2(p["from"], p["to"])
             else:
@@ -531,22 +619,12 @@ def _dispatch(out, op, cancel_ev):
         if kind == "Exec":
             return _handle_exec(p, cancel_ev)
         if kind == "ProcSpawn":
-            return _handle_proc_spawn(out, p)
-        if kind == "ProcInput":
+            return _handle_proc_spawn(out, rid, p)
+        if kind == "ProcAck":
             with _procs_lock:
                 entry = _procs.get(p["proc_id"])
-            if not entry:
-                return {"Error": {"code": "NotFound", "errno": None, "message": "Unknown remote process"}}
-            data = base64.b64decode(p["data"])
-            if entry["master"] is not None:
-                if data: os.write(entry["master"], data)
-                if p["eof"]: os.write(entry["master"], b"\x04")
-            elif entry["proc"].stdin:
-                if data:
-                    entry["proc"].stdin.write(data)
-                    entry["proc"].stdin.flush()
-                if p["eof"]:
-                    entry["proc"].stdin.close()
+            if entry:
+                entry["window"].add(-p["bytes"])
             return "Ok"
         if kind == "ProcResize":
             with _procs_lock:
@@ -564,18 +642,37 @@ def _dispatch(out, op, cancel_ev):
                     pass
             return "Ok"
         if kind == "WatchAdd":
-            return {"Error": {"code": "Unsupported", "errno": None, "message": "inotify requires native romacs-remote"}}
+            return _error("Unsupported", "inotify requires native romacs-remote")
         if kind == "WatchRemove":
             return "Ok"
         if kind == "ProjectFiles":
-            return _handle_project_files(p["root"], p["ignores"], p["max_entries"])
+            return _handle_project_files(p["root"], p["ignores"], p["max_entries"], cancel_ev)
         if kind == "Grep":
-            return _handle_grep(p["root"], p["pattern"], p["case_insensitive"], p["max_matches"])
-        return {"Error": {"code": "Unsupported", "errno": None, "message": f"Unknown op {kind}"}}
+            return _handle_grep(p["root"], p["pattern"], p["case_insensitive"], p["max_matches"], cancel_ev)
+        return _error("Unsupported", f"Unknown op {kind}")
+    except _Cancelled:
+        return _error("Cancelled", "Remote search cancelled")
     except OSError as e:
         return _err_from_os(e)
     except Exception as e:
-        return {"Error": {"code": "Io", "errno": None, "message": str(e)}}
+        return _error("Io", str(e))
+
+
+def _cancel(ev):
+    """End the call of cancel event EV, and the command it runs."""
+    ev.set()
+    if getattr(ev, "proc", None):
+        ev.proc.kill()
+
+
+def _end_children():
+    """The client is gone: end what runs for it."""
+    with _in_flight_lock:
+        for ev in _in_flight.values():
+            _cancel(ev)
+    with _procs_lock:
+        for entry in _procs.values():
+            entry["proc"].terminate()
 
 
 def main():
@@ -587,7 +684,7 @@ def main():
     if hdr[:4] != MAGIC:
         return
     # Push unsolicited Hello (id 0) immediately for 0-RTT connect.
-    _send_frame(out, {"Response": {"id": 0, "res": _dispatch(out, {"Hello": {}}, threading.Event())}})
+    _send_frame(out, {"Response": {"id": 0, "res": _dispatch(out, 0, {"Hello": {}}, threading.Event())}})
     while True:
         try:
             frame = _recv_frame(inp)
@@ -598,28 +695,40 @@ def main():
             with _in_flight_lock:
                 ev = _in_flight.get(cid)
             if ev:
-                ev.set()
+                _cancel(ev)
+            # The caller will never know the process a spawn started.
+            with _procs_lock:
+                entry = _procs.get(cid)
+            if entry:
+                entry["window"].close()
+                entry["proc"].kill()
             continue
         req = frame.get("Request")
         if not req:
             continue
         rid = req["id"]
         op = req["op"]
+        if isinstance(op, dict) and "ProcInput" in op:
+            _queue_input(out, rid, op["ProcInput"])
+            continue
         blocking = isinstance(op, dict) and next(iter(op.keys())) in ("Exec", "Grep", "ProjectFiles", "ReadFile", "WriteFile")
         if blocking:
             ev = threading.Event()
             with _in_flight_lock:
                 _in_flight[rid] = ev
             def _worker(r=rid, o=op, e=ev):
-                res = _dispatch(out, o, e)
+                res = _dispatch(out, r, o, e)
                 with _in_flight_lock:
                     _in_flight.pop(r, None)
                 _send_frame(out, {"Response": {"id": r, "res": res}})
             threading.Thread(target=_worker, daemon=True).start()
         else:
-            res = _dispatch(out, op, threading.Event())
+            res = _dispatch(out, rid, op, threading.Event())
             _send_frame(out, {"Response": {"id": rid, "res": res}})
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    finally:
+        _end_children()

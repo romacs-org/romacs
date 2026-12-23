@@ -18,7 +18,7 @@ pub use cursor_look::cursor_light_outset;
 mod cursor_presentation;
 mod draw;
 mod documents;
-mod dynamic_buffer;
+pub(crate) mod dynamic_buffer;
 pub mod external_surfaces;
 mod frame_submission;
 mod paint;

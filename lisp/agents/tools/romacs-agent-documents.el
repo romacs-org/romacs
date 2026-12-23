@@ -368,68 +368,59 @@ words around TEXT."
 
 ;;;; The tools
 
-(defmacro romacs-agent-documents--tool (name description properties required function &rest annotations)
-  "Register document tool NAME, which FUNCTION answers."
-  (declare (indent 1))
-  `(romacs-mcp-register-tool
-    ,name ,description
-    (romacs-mcp--schema (append '(("instance" . "string")) ,properties) ,required)
-    (lambda (arguments) (romacs-mcp-check-instance arguments) (,function arguments))
-    ,@annotations))
-
 (defconst romacs-agent-documents--place '(("file" . "string") ("page" . "integer") ("label" . "string"))
   "How a tool names a page.")
 
-(romacs-agent-documents--tool "document_open"
+(romacs-mcp-register-instance-tool "document_open"
   "Show the user a page of a document (PDF, EPUB, XPS, CBZ) beside what they are doing, without moving their \
 focus. page is its number in the file from 1, label the file's own name for it, often but not always the number \
 printed on it; neither: where the user left it. mark: text on that page to point at. Answers what is shown."
-  (append romacs-agent-documents--place '(("mark" . "string"))) nil romacs-agent-documents--open)
+  (append romacs-agent-documents--place '(("mark" . "string"))) nil #'romacs-agent-documents--open)
 
-(romacs-agent-documents--tool "document_view"
+(romacs-mcp-register-instance-tool "document_view"
   "What documents the user is looking at now, the selected window's first: file, page, label, the text they \
 selected, and the first one's page text."
-  nil nil romacs-agent-documents--view (romacs-mcp--object "readOnlyHint" t))
+  nil nil #'romacs-agent-documents--view (romacs-mcp--object "readOnlyHint" t))
 
-(romacs-agent-documents--tool "document_read"
+(romacs-mcp-register-instance-tool "document_read"
   "The text of pages of a document, \"N\" or \"N-M\" (numbers in the file; default the page shown), \
 without showing it. file: default the one the user looks at. Empty text means a scan: ocr true reads page N with \
 tesseract, or look at document_page_image."
-  '(("file" . "string") ("pages" . "string") ("ocr" . "boolean")) nil romacs-agent-documents--read
+  '(("file" . "string") ("pages" . "string") ("ocr" . "boolean")) nil #'romacs-agent-documents--read
   (romacs-mcp--object "readOnlyHint" t))
 
-(romacs-agent-documents--tool "document_page_image"
+(romacs-mcp-register-instance-tool "document_page_image"
   "Make a PNG of a page and answer its path, for you to look at: figures, atlases, scans. width in pixels \
 (default 1400). rect [x0, y0, x1, y1], points from the page's top left, crops it to that area, drawn width \
 pixels wide: far sharper than the whole page, to read a plate's small labels. area answers the part of the page \
 shown, in points, to map the picture's pixels back. words true adds lines: the text in the picture, words joined \
 into lines as labels read, each with its rect in points."
   (append romacs-agent-documents--place '(("width" . "integer") ("rect" . "array") ("words" . "boolean")))
-  nil romacs-agent-documents--page-image)
+  nil #'romacs-agent-documents--page-image)
 
-(romacs-agent-documents--tool "document_search"
+(romacs-mcp-register-instance-tool "document_search"
   "Pages of one document that have text, whatever its case, with the words around it, from page from (default 1), \
 at most limit (20). next is where to go on, null at the end."
   '(("file" . "string") ("text" . "string") ("from" . "integer") ("limit" . "integer")) '("text")
-  romacs-agent-documents--search (romacs-mcp--object "readOnlyHint" t))
+  #'romacs-agent-documents--search (romacs-mcp--object "readOnlyHint" t))
 
-(romacs-agent-documents--tool "document_outline"
+(romacs-mcp-register-instance-tool "document_outline"
   "A document's headings with their pages, to depth levels (default 2). Many books have none."
-  '(("file" . "string") ("depth" . "integer")) nil romacs-agent-documents--outline
+  '(("file" . "string") ("depth" . "integer")) nil #'romacs-agent-documents--outline
   (romacs-mcp--object "readOnlyHint" t))
 
-(romacs-agent-documents--tool "document_mark"
+(romacs-mcp-register-instance-tool "document_mark"
   "Point at text on a page of the document, going there; without text, drop the marks. Nothing is kept."
-  (append romacs-agent-documents--place '(("text" . "string"))) nil romacs-agent-documents--mark)
+  (append romacs-agent-documents--place '(("text" . "string"))) nil #'romacs-agent-documents--mark)
 
-(romacs-agent-documents--tool "document_note"
+(romacs-mcp-register-instance-tool "document_note"
   "Keep a note on a page in the user's notes, optionally on quote, text of that page, which stays highlighted."
   (append romacs-agent-documents--place '(("quote" . "string") ("note" . "string"))) '("note")
-  romacs-agent-documents--note)
+  #'romacs-agent-documents--note)
 
-(romacs-agent-documents--tool "document_notes"
+(romacs-mcp-register-instance-tool "document_notes"
   "The notes kept on a document, the user's and agents'."
-  '(("file" . "string")) nil romacs-agent-documents--notes (romacs-mcp--object "readOnlyHint" t))
+  '(("file" . "string")) nil #'romacs-agent-documents--notes (romacs-mcp--object "readOnlyHint" t))
 
 (provide 'romacs-agent-documents)
 ;;; romacs-agent-documents.el ends here

@@ -4,28 +4,41 @@ use std::sync::Mutex;
 
 #[derive(Default)]
 struct Host {
+    /// The views with a target: as the renderer's, no other takes a page or
+    /// a draw.
+    targets: std::collections::HashSet<u32>,
     log: Vec<String>,
     draws: Vec<DocumentDraw>,
+}
+
+impl Host {
+    fn has_target(&self, id: u32) -> Result<(), String> {
+        if self.targets.contains(&id) { Ok(()) } else { Err(format!("document surface {id} has no target")) }
+    }
 }
 
 impl DocumentGpuHost for Host {
     fn document_target(&mut self, id: u32, logical: (u32, u32), scale: f32) -> Result<(u32, u32), String> {
         self.log.push(format!("target {id} {logical:?}"));
+        self.targets.insert(id);
         Ok((px::extent(px::of(logical.0) * scale), px::extent(px::of(logical.1) * scale)))
     }
-    fn document_page_upload(&mut self, _id: u32, key: PageKey, _w: u32, _h: u32, _rgba: &[u8]) -> Result<(), String> {
+    fn document_page_upload(&mut self, id: u32, key: PageKey, _w: u32, _h: u32, _rgba: &[u8]) -> Result<(), String> {
+        self.has_target(id)?;
         self.log.push(format!("upload {} {}", key.page, key.width));
         Ok(())
     }
     fn document_page_drop(&mut self, _id: u32, key: PageKey) {
         self.log.push(format!("drop {}", key.page));
     }
-    fn document_draw(&mut self, _id: u32, draw: &DocumentDraw) -> Result<(), String> {
+    fn document_draw(&mut self, id: u32, draw: &DocumentDraw) -> Result<(), String> {
+        self.has_target(id)?;
         self.draws.push(draw.clone());
         Ok(())
     }
     fn document_free(&mut self, id: u32) {
         self.log.push(format!("free {id}"));
+        self.targets.remove(&id);
     }
 }
 
@@ -288,6 +301,28 @@ fn pictures_past_the_limit_are_dropped_far_ones_first() {
     let held = store.docs[&1].held.len();
     assert!(held <= KEPT_PICTURES + 5, "held {held}");
     assert!(host.log.iter().any(|l| l == "drop 1"));
+}
+
+/// The GPU lost and a new renderer up: the view gets a target there and its
+/// pages again, and a page still being rendered at the loss goes to the new
+/// renderer, asked for once.
+#[test]
+fn a_view_draws_again_on_the_renderer_after_a_loss() {
+    let (mut store, source, mut lost, now) = opening_source(Source { pages: 10, hold: Some(2), ..Source::default() });
+    store.tick(now, &mut lost);
+    store.tick(now, &mut lost);
+    assert!(lost.log.iter().any(|l| l.starts_with("upload 1 ")), "{:?}", lost.log);
+    store.renderer_lost();
+    // Page 2 comes while there is no renderer.
+    for finish in source.held.lock().unwrap().drain(..) { finish(); }
+    let mut host = Host::default();
+    store.tick(now, &mut host);
+    store.tick(now, &mut host);
+    let count = |what: &str| host.log.iter().filter(|l| l.starts_with(what)).count();
+    assert_eq!((count("target 1 "), count("upload 1 "), count("upload 2 ")), (1, 1, 1), "{:?}", host.log);
+    let asked = |page| source.asked.lock().unwrap().iter().filter(|(key, _)| key.page == page).count();
+    assert_eq!((asked(1), asked(2)), (2, 1), "page 1's picture died with the renderer, page 2's was on its way");
+    assert_eq!(host.draws.last().unwrap().pages[0].key.page, 1);
 }
 
 #[test]

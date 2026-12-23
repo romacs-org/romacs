@@ -30,10 +30,18 @@
 (defvar-local romacs-mail-tree--only nil "Sender (`from') whose messages alone match, or nil.")
 (defvar-local romacs-mail-tree--filter nil "Filter text the messages match, or nil.")
 (defvar-local romacs-mail-tree--found nil "Daemon matches for the filter's words (id -> match), or nil to match locally.")
+(defvar-local romacs-mail-tree--filter-generation 0 "Generation guarding `filter' replies.")
+(defvar-local romacs-mail-tree--filter-failed nil
+  "The `romacs-mail-tree--filter-generation' the daemon had an error for, or nil.")
 (defvar-local romacs-mail-tree--query-matches nil "Hash table of message ids the search matches, or nil.")
 (defvar-local romacs-mail-tree--query-terms nil "The search's text terms.")
 
 ;;; Filtering and folding
+
+(defun romacs-mail-tree--filter-failed-p ()
+  "Whether the daemon could not say what matches the filter.
+Every message shows then, as none is known not to match."
+  (eql romacs-mail-tree--filter-failed romacs-mail-tree--filter-generation))
 
 (defun romacs-mail-tree--terms (filter)
   "Return FILTER's words, downcased; `tag:T' words match a tag."
@@ -322,7 +330,9 @@ its graph drawn at its one of PLACES."
   "Rebuild visible rows, moving point to message KEEP-ID when given.
 When KEEP-ID is `keep', preserve each window's selected row."
   (pcase-let* ((match (if (or romacs-mail-tree--filter romacs-mail-tree--only)
-                          (romacs-mail-tree--matcher romacs-mail-tree--filter romacs-mail-tree--only
+                          (romacs-mail-tree--matcher (and (not (romacs-mail-tree--filter-failed-p))
+                                                          romacs-mail-tree--filter)
+                                                     romacs-mail-tree--only
                                                      romacs-mail-tree--found)
                         romacs-mail-tree--query-matches))
                (`(,visible . ,context) (romacs-mail-tree--shown

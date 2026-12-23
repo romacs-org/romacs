@@ -337,7 +337,7 @@
   (funcall pred))
 
 (defvar romacs-mail-tests--capabilities
-  ["search" "count" "show" "part" "tag" "send" "sync" "status" "configure"]
+  ["search" "count" "show" "part" "tag" "send" "sync" "status" "configure" "sent_copy_error"]
   "What the fake daemon's hello says it serves.")
 
 (defmacro romacs-mail-tests--with-daemon (handler &rest body)
@@ -353,7 +353,9 @@ and `fake-toasts'."
           (fake-peer nil)
           (fake-toasts nil)
           (fake-server nil)
-          (process-environment (cons (concat "XDG_RUNTIME_DIR=" runtime) process-environment))
+          (process-environment (append (list (concat "XDG_RUNTIME_DIR=" runtime)
+                                             (concat "XDG_DATA_HOME=" (expand-file-name "data" runtime)))
+                                       process-environment))
           (romacs-mail-accounts '(("Work" :address "me@example.org" :name "Me"
                                    :imap "imap.example.org" :smtp "smtp.example.org:587")))
           (romacs-mail--status nil)
@@ -692,6 +694,195 @@ and `fake-toasts'."
              (romacs-agent-rpc-result retry-id (romacs-agent-rpc-object "message_id" "<sent-1@example.org>")))
             (should (romacs-mail-tests--wait
                      (lambda () (cl-some (lambda (x) (string-match-p "Sent" (car x))) fake-toasts))))))))))
+
+;; The server took the message: only its Sent copy failed.
+(ert-deftest romacs-mail-send-offers-no-resend-of-accepted-mail ()
+  (romacs-mail-tests--with-daemon
+      (lambda (method params id)
+        (if (equal method "send")
+            (romacs-agent-rpc-result
+             id (romacs-agent-rpc-object "message_id" "<sent-1@example.org>"
+                                         "sent_copy_error" "Not a directory"))
+          (romacs-mail-tests--default-handler method params id)))
+    (let* ((spool (romacs-mail-send--spool-path))
+           (kept (expand-file-name (file-name-nondirectory spool) (romacs-mail-unsaved-dir)))
+           (inhibit-message t))
+      (with-temp-file spool (insert "Subject: s\n\nbody\n"))
+      ;; As when this is the retry of an earlier failure.
+      (setq romacs-mail-send--last-failed (list :spool spool :from "me@example.org"))
+      (save-window-excursion
+        (romacs-mail-send--dispatch-spool spool "me@example.org" "draft")
+        (should (romacs-mail-tests--wait (lambda () (eq (cdar fake-toasts) 'warning))))
+        (should (string-prefix-p "Sent, but no copy" (caar fake-toasts)))
+        (should-not (cl-some (lambda (toast) (eq (cdr toast) 'error)) fake-toasts))
+        (should-not (cl-some (lambda (b) (string-prefix-p "*romacs-mail-failed-draft*" (buffer-name b)))
+                             (buffer-list)))
+        (should-error (romacs-mail-resend) :type 'user-error)
+        (with-current-buffer (messages-buffer)
+          (should (save-excursion (goto-char (point-max)) (search-backward kept nil t))))
+        ;; The outbox goes with the login; the only copy does not.
+        (should (string-prefix-p (getenv "XDG_DATA_HOME") kept))
+        (should-not (file-exists-p spool))
+        (should (equal (with-temp-buffer (insert-file-contents kept) (buffer-string))
+                       "Subject: s\n\nbody\n"))
+        (should (= (file-modes (romacs-mail-unsaved-dir)) #o700))))))
+
+(ert-deftest romacs-mail-send-names-the-outbox-when-it-cannot-move-the-message ()
+  (let* ((dir (make-temp-file "rmail-unsaved-" t))
+         (spool (expand-file-name "msg.eml" dir))
+         (blocked (expand-file-name "file" dir))
+         (process-environment (cons (concat "XDG_DATA_HOME=" blocked) process-environment)))
+    (unwind-protect
+        (progn
+          (dolist (file (list spool blocked)) (with-temp-file file (insert "x")))
+          (should (equal (romacs-mail-send-keep-unsaved spool "no space") spool))
+          (should (file-exists-p spool)))
+      (delete-directory dir t))))
+
+;; No answer is no refusal: the message may be with its reader.
+(ert-deftest romacs-mail-send-without-an-answer-may-have-been-sent ()
+  (dolist (how '(unconfirmed closed old-daemon))
+    (let ((romacs-mail-tests--capabilities
+           (if (eq how 'old-daemon) ["send" "configure"] romacs-mail-tests--capabilities)))
+      (romacs-mail-tests--with-daemon
+          (lambda (method params id)
+            (cond ((not (equal method "send")) (romacs-mail-tests--default-handler method params id))
+                  ((eq how 'closed) (romacs-agent-rpc-close fake-peer) nil)
+                  ;; It took the mail, and could not write the Sent copy.
+                  ((eq how 'old-daemon) (romacs-agent-rpc-error id -32000 "io" "I/O error: No space"))
+                  (t (romacs-agent-rpc-error id -32002 "unconfirmed" "no answer to the message"))))
+        (let ((spool (romacs-mail-send--spool-path)) (inhibit-message t))
+          (with-temp-file spool (insert "Subject: s\n\nbody\n"))
+          (save-window-excursion
+            (romacs-mail-send--dispatch-spool spool "me@example.org" "To: a@example.org\n\ndraft")
+            (should (romacs-mail-tests--wait (lambda () (get-buffer "*romacs-mail-failed-draft*"))))
+            (should (equal (car fake-toasts) '("May have been sent · draft kept" . error)))
+            (with-current-buffer "*romacs-mail-failed-draft*"
+              (should (string-match-p "May have been sent" header-line-format))
+              (should-not (string-match-p "Send failed" header-line-format))
+              (should (string-match-p "draft" (buffer-string))))
+            (should (file-exists-p spool))))))))
+
+;; A request that never left has not been done.
+(ert-deftest romacs-mail-disconnect-tells-pending-from-queued ()
+  (let* ((conn (romacs-mail--conn-make)) (kinds nil)
+         (hear (lambda (name)
+                 (lambda (_result err)
+                   (push (cons name (and (romacs-mail-send-unconfirmed err) t)) kinds)))))
+    (puthash 1 (funcall hear 'pending) (romacs-mail--conn-pending conn))
+    (push (list "send" nil (funcall hear 'queued)) (romacs-mail--conn-queued conn))
+    (romacs-mail--teardown conn nil)
+    (should (equal (reverse kinds) '((pending . t) (queued))))))
+
+(defun romacs-mail-tests--filter-status (thread)
+  "What the filter prompt of the tree of THREAD would show."
+  (with-temp-buffer
+    (let ((mb (current-buffer)))
+      (with-current-buffer (romacs-mail-tree--find-buffer thread)
+        (let ((romacs-mail-tree--reader mb)) (romacs-mail-tree--tell-reader)))
+      (string-trim (substring-no-properties
+                    (overlay-get romacs-mail-find--status 'before-string))))))
+
+;; A failed filter is not one without matches, nor one still asked.
+(ert-deftest romacs-mail-tree-failed-filter-says-so-and-is-asked-again ()
+  (let* ((romacs-mail-tests--capabilities
+          (vconcat romacs-mail-tests--capabilities ["tree" "filter"]))
+         (rows (romacs-mail-tests--tree-rows))
+         (all (length rows))
+         (fail t) (asked 0))
+    (romacs-mail-tests--with-daemon
+        (lambda (method params id)
+          (pcase method
+            ("tree" (romacs-agent-rpc-result id (romacs-agent-rpc-object "rows" (vconcat rows))))
+            ("filter"
+             (setq asked (1+ asked))
+             (if fail (romacs-agent-rpc-error id -32000 "db" "disk I/O error")
+               (romacs-agent-rpc-result id (romacs-agent-rpc-object "matches" []))))
+            (_ (romacs-mail-tests--default-handler method params id))))
+      (save-window-excursion
+        (romacs-mail-connect)
+        (should (romacs-mail-tests--wait #'romacs-mail-connected-p))
+        (romacs-mail-tree 7)
+        (should (romacs-mail-tests--wait (lambda () (= (length romacs-mail-tree--visible) all))))
+        (romacs-mail-tree-filter "nowhere")
+        (should (romacs-mail-tests--wait #'romacs-mail-tree--filter-failed-p))
+        (should (equal (car fake-toasts) '("Filter failed: disk I/O error" . error)))
+        (should (equal (romacs-mail-tests--filter-status 7) "failed"))
+        (should (string-match-p "nowhere failed" (romacs-mail-tree--header-filter)))
+        (should (= (length romacs-mail-tree--visible) all))
+        ;; A tag for what is shown must not go to the whole thread.
+        (cl-letf* ((tagged nil)
+                   ((symbol-function 'romacs-mail-tag-query)
+                    (lambda (query &rest _) (push query tagged))))
+          (should-error (romacs-mail-tag-all '(("x"))) :type 'user-error)
+          (should-not tagged)
+          (romacs-mail-toggle-flag)
+          (should (= (length tagged) 1))
+          (should (string-prefix-p "id:" (car tagged))))
+        ;; Rows fetched again change none of that.
+        (romacs-mail-tree--redisplay 'keep)
+        (should (= (length romacs-mail-tree--visible) all))
+        ;; The same words ask again, and an answer of none is one.
+        (setq fail nil)
+        (romacs-mail-tree-filter "nowhere")
+        (should (equal (romacs-mail-tests--filter-status 7) "..."))
+        ;; Every row still shows, and none is known to match.
+        (should (= (length romacs-mail-tree--visible) all))
+        (cl-letf (((symbol-function 'romacs-mail-tag-query) (lambda (&rest _) (ert-fail "tagged"))))
+          (should-error (romacs-mail-tag-all '(("x"))) :type 'user-error))
+        (should (romacs-mail-tests--wait (lambda () romacs-mail-tree--found)))
+        (should (= asked 2))
+        (should (= (length romacs-mail-tree--visible) 0))
+        (should-not (romacs-mail-tree--all-target "thread:7"))
+        (romacs-mail-tree-filter nil)
+        (should (equal (romacs-mail-tree--all-target "thread:7") "thread:7"))
+        (romacs-mail-tree-filter "nowhere")
+        (should (romacs-mail-tests--wait (lambda () romacs-mail-tree--found)))
+        (should (string-match-p "0 matches\\|no match" (downcase (romacs-mail-tests--filter-status 7))))))))
+
+(ert-deftest romacs-mail-search-asks-again-why-threads-matched-after-an-error ()
+  (let ((romacs-mail-tests--capabilities (vconcat romacs-mail-tests--capabilities ["hits"]))
+        (fail t) (asked 0))
+    (romacs-mail-tests--with-daemon
+        (lambda (method params id)
+          (if (equal method "hits")
+              (progn (setq asked (1+ asked))
+                     (if fail (romacs-agent-rpc-error id -32000 "db" "disk I/O error")
+                       (romacs-agent-rpc-result id (romacs-agent-rpc-object "hits" []))))
+            (romacs-mail-tests--default-handler method params id)))
+      (romacs-mail-connect)
+      (should (romacs-mail-tests--wait #'romacs-mail-connected-p))
+      (with-temp-buffer
+        (setq romacs-mail-search--terms '("word") romacs-mail-search--query "word"
+              romacs-mail-search--hits (make-hash-table :test #'eql))
+        (let ((buf (current-buffer)) (hits romacs-mail-search--hits) (rows [[1]]))
+          (romacs-mail-search--want-hits buf rows)
+          (romacs-mail-search--want-hits buf rows)
+          (should (romacs-mail-tests--wait (lambda () (null (gethash 1 hits)))))
+          (should (= asked 1))
+          (setq fail nil)
+          (romacs-mail-search--want-hits buf rows)
+          (should (romacs-mail-tests--wait (lambda () (eq (gethash 1 hits) 'none))))
+          (romacs-mail-search--want-hits buf rows)
+          (should (= asked 2)))))))
+
+(ert-deftest romacs-mail-show-refits-its-own-windows-alone ()
+  (should-not (seq-some (lambda (f) (and (symbolp f) (string-prefix-p "romacs-mail" (symbol-name f))))
+                        (default-value 'window-size-change-functions)))
+  (let ((drawn 0) (width 80))
+    (cl-letf (((symbol-function 'romacs-mail-show--render)
+               (lambda (&rest _) (setq drawn (1+ drawn) romacs-mail-show--last-width width)))
+              ((symbol-function 'romacs-mail-show--window-width) (lambda () width)))
+      (save-window-excursion
+        (with-temp-buffer
+          (romacs-mail-show-mode)
+          (setq romacs-mail-show--messages (list (make-hash-table)) romacs-mail-show--last-width 80)
+          (set-window-buffer nil (current-buffer))
+          (run-hook-with-args 'window-size-change-functions (selected-window))
+          (should (= drawn 0))
+          (setq width 60)
+          (dotimes (_ 2) (run-hook-with-args 'window-size-change-functions (selected-window)))
+          (should (= drawn 1)))))))
 
 (ert-deftest romacs-mail-test-materialized-search-refreshes-on-changed ()
   "Materialized search buffers re-run `search' with `replace' on `changed'."

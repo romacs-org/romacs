@@ -517,6 +517,11 @@ it, ruled to the edge: a function of whether the section is open, for
       (concat (vc-status-render--icon-space 'check face)
               (propertize (format "%d/%d" (car prog) (cdr prog)) 'face face)))))
 
+(defun vc-status-render-worktrees-error (failure width)
+  "Return a line within WIDTH columns saying the worktrees' listing met FAILURE."
+  (propertize (vc-status-render--truncate (concat "  Listing failed: " (string-clean-whitespace failure)) width)
+              'face 'error 'help-echo failure))
+
 (defun vc-status-render-worktree-widths (rows width)
   "Compute aligned column widths (:name :branch :counts :owner) for ROWS in WIDTH."
   (let* ((has-owner (and (>= width 76) (seq-some (lambda (r) (plist-get r :owner)) rows)))

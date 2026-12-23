@@ -31,7 +31,7 @@ pub(crate) enum PendingIo {
 }
 pub(crate) use leaf::{
     CallOutput, CallSpec, CompletionWalks, Elements, FaceKey, FaceKeys, FaceProps, Kind, Leaf, LineLabels, NearParen,
-    Shown, ShownKind, SyntaxOp, SyntaxOutcome, Target, TextSizeArgs,
+    Resolved, Shown, ShownKind, SyntaxOp, SyntaxOutcome, Target, TextSizeArgs,
 };
 #[cfg(test)]
 pub(crate) use leaf::{NO_RUNS, RUN_CHARS};

@@ -29,25 +29,28 @@
   ;; Literal text that looks like an escape stays itself.
   (should (equal (romacs-mcp--unicode "a\\xffb") "a\\xffb")))
 
-(ert-deftest romacs-mcp-unicode-value-cleans-every-json-representation ()
+(ert-deftest romacs-mcp-json-text-cleans-every-json-representation ()
   (let* ((raw (string ?x (unibyte-char-to-multibyte 200)))
          (clean (string ?x #xFFFD))
          (table (make-hash-table :test #'equal)))
     (puthash raw raw table)
-    (let ((value (romacs-mcp--unicode-value table)))
-      (should (equal (gethash clean value) clean)))
-    (should (equal (romacs-mcp--unicode-value (vector raw 1)) (vector clean 1)))
-    (should (equal (romacs-mcp--unicode-value (list :a raw :b 2)) (list :a clean :b 2)))
-    (should (equal (romacs-mcp--unicode-value (list (cons (quote k) raw))) (list (cons (quote k) clean))))
-    (dolist (value (list table (vector raw) (list :a raw) (list (cons (quote k) raw))))
-      (should (json-serialize (romacs-mcp--unicode-value value) :false-object :false :null-object :null)))
-    ;; A value that serializes is returned as it is.
-    (let ((fine (list :a "café")))
-      (should (eq (romacs-mcp--unicode-value fine) fine)))
-    ;; A circular one is left to be refused, at once.
+    (pcase-dolist (`(,value . ,text) `((,table . "{\"%1$s\":\"%1$s\"}") (,(vector raw 1) . "[\"%1$s\",1]")
+                                       (,(list :a raw :b 2) . "{\"a\":\"%1$s\",\"b\":2}")
+                                       (,(list (cons 'k raw)) . "{\"k\":\"%1$s\"}")))
+      (should (equal (romacs-mcp--json-text value) (format text clean))))
+    ;; A circular one is refused, at once.
     (let ((circular (list :a raw)))
       (setcdr (cdr circular) circular)
-      (should (eq (romacs-mcp--unicode-value circular) circular)))))
+      (should-error (romacs-mcp--json-text circular)))))
+
+(ert-deftest romacs-mcp-result-serializes-a-value-once ()
+  (let ((serialize (symbol-function 'json-serialize)) (calls 0))
+    (cl-letf (((symbol-function 'json-serialize)
+               (lambda (&rest args) (cl-incf calls) (apply serialize args))))
+      (let ((result (romacs-mcp--result (romacs-mcp--object "a" "café" "b" :false "c" :null) nil t)))
+        (should (= calls 1))
+        (should (equal (gethash "text" (aref (gethash "content" result) 0))
+                       "{\"a\":\"café\",\"b\":false,\"c\":null}"))))))
 
 (ert-deftest romacs-mcp-result-with-a-raw-byte-is-sent ()
   (let* ((result (romacs-mcp--result (string ?a (unibyte-char-to-multibyte 255) ?b) nil t))

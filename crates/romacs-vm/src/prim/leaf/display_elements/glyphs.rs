@@ -172,6 +172,7 @@ impl Source<'_, '_> {
             else if method == s.hex_code { Some((if c < 0x10000 { 6 } else { 8 }, Some(Glyphless::HexCode))) }
             else if let Some(view) = self.leaf.vm.str_view(method) {
                 let width = if view.chars == 1 { 1 } else { text_count(view.bytes().iter().take_while(|b| b.is_ascii()).take(6).count()) + 2 };
+                self.leaf.vm.note_string(method);
                 Some((width, Some(Glyphless::Acronym(method))))
             } else { None })
     }

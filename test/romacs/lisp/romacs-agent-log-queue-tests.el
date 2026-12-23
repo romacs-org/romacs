@@ -341,6 +341,35 @@
       (should-not romacs-agent-log-queue--editing)
       (should (equal (buffer-substring-no-properties romacs-agent-log--input (point-max)) "gone soon")))))
 
+(ert-deftest romacs-agent-log-queue-streamed-text-reads-neither-queue-nor-header ()
+  "Text streamed makes no queued row and reads no header, however much it
+is; a message changed in place shows all the same, and so does usage."
+  (romacs-agent-test-with-store
+    (let ((session (romacs-agent-test-attach
+                    (romacs-agent--make :id "abcdabcd-0000-4000-8000-000000000000" :harness 'claude :state 'running
+                                        :context-window 100)
+                    t))
+          (rows (symbol-function 'romacs-agent-log-queue-rows))
+          (inputs (symbol-function 'romacs-agent-ui--header-inputs))
+          (made nil) (sent nil))
+      (romacs-agent-log-queue-tests--writing sent
+        (romacs-agent-log-queue-tests--chat session
+          (romacs-agent-log-queue-tests--queue "first")
+          (romacs-agent-log-queue-tests--queue "second")
+          (romacs-agent--raise session (list :type 'delta :text "word "))
+          (cl-letf (((symbol-function 'romacs-agent-log-queue-rows)
+                     (lambda (&rest args) (push 'rows made) (apply rows args)))
+                    ((symbol-function 'romacs-agent-ui--header-inputs)
+                     (lambda (&rest args) (push 'header made) (apply inputs args))))
+            (dotimes (_ 100) (romacs-agent--raise session (list :type 'delta :text "word ")))
+            (should-not made)
+            (should (string-search "word word" (buffer-substring-no-properties (point-min) romacs-agent-log--end)))
+            (romacs-agent-queue-edit session (car (romacs-agent-queue session)) "said anew")
+            (should (memq 'rows made))
+            (should (equal (romacs-agent-log-queue-tests--rows) '("said anew" "second")))
+            (romacs-agent--raise session (list :type 'usage :context-used 40))
+            (should (string-search "40%" header-line-format))))))))
+
 ;;; What it keeps of the store's windows
 
 (ert-deftest romacs-agent-log-queue-a-stale-order-loses-nothing ()

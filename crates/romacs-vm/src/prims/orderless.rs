@@ -1,7 +1,9 @@
 //! Orderless matching (lisp/completion/romacs-orderless.el) and minibuffer.el's
 //! candidate sorts, each over a whole candidate list in one call.
 use super::{Fault, Leaf, Value};
+use super::leaf_sequences::{SORT_RUN, sort_polled, sort_strings};
 use crate::prim::leaf::{NativeSpec, OrderlessPass, OrderlessSpec};
+use crate::quit::Steps;
 use romacs_core::orderless::Style;
 use std::collections::HashMap;
 
@@ -14,15 +16,19 @@ defsubr! { name = "romacs--orderless-filter", gnu = "romacs:orderless", effect =
 fn romacs_orderless_filter(cx, candidates: Value, components: Value, ignore_case: Value; optional names: Value) {
     let mut pass = pass(cx, components, ignore_case)?;
     let candidates = elements(cx, candidates)?;
-    let names = if names == Value::NIL { candidates.clone() } else { elements(cx, names)? };
+    let given = if names == Value::NIL { None } else { Some(elements(cx, names)?) };
+    let names = given.as_deref().unwrap_or(&candidates);
     if names.len() != candidates.len() { return Err(Fault::Wrong("listp", names.first().copied().unwrap_or(Value::NIL))); }
-    let mut kept = vec![];
-    for (&candidate, &name) in candidates.iter().zip(&names) {
-        if cx.orderless_find(&mut pass, name, true)?.iter().all(Option::is_some) {
-            kept.push(candidate);
+    let (mut kept, mut steps) = (vec![], Steps::default());
+    cx.quittable(|cx| {
+        for (&candidate, &name) in candidates.iter().zip(names) {
+            if steps.tick() { cx.native_poll()?; }
+            if cx.orderless_find(&mut pass, name, true)?.iter().all(Option::is_some) {
+                kept.push(candidate);
+            }
         }
-    }
-    Ok(cx.list(&kept))
+        Ok(cx.list(&kept))
+    })
 }}
 
 // orderless--highlight over STRINGS: each component's spans get face N mod
@@ -32,56 +38,78 @@ defsubr! { name = "romacs--orderless-highlight", gnu = "romacs:orderless", effec
 fn romacs_orderless_highlight(cx, components: Value, strings: Value, ignore_case: Value, faces: Value; optional copy: Value) {
     let mut pass = pass(cx, components, ignore_case)?;
     let faces = cx.vector_values(faces)?;
-    let mut out = vec![];
-    for string in elements(cx, strings)? {
-        let string = if copy == Value::NIL { string } else {
-            let chars = cx.string_view(string)?.chars;
-            cx.string_slice(string, 0, chars)?
-        };
-        for (i, spans) in cx.orderless_find(&mut pass, string, false)?.into_iter().enumerate() {
-            let Some(&face) = faces.get(i % faces.len().max(1)) else { break };
-            for (start, end) in spans.into_iter().flatten() {
-                let edit = crate::buffer::PropertyEdit::Face { face, append: false };
-                cx.property_begin(&edit, Value::expect_fixnum(start), Value::expect_fixnum(end), string)?;
+    let strings = elements(cx, strings)?;
+    let (mut out, mut steps) = (Vec::with_capacity(strings.len()), Steps::default());
+    cx.quittable(|cx| {
+        for string in strings {
+            if steps.tick() { cx.native_poll()?; }
+            let string = if copy == Value::NIL { string } else {
+                let (chars, _) = cx.string_shape(string)?;
+                cx.string_slice(string, 0, chars)?
+            };
+            for (i, spans) in cx.orderless_find(&mut pass, string, false)?.into_iter().enumerate() {
+                let Some(&face) = faces.get(i % faces.len().max(1)) else { break };
+                for (start, end) in spans.into_iter().flatten() {
+                    let edit = crate::buffer::PropertyEdit::Face { face, append: false };
+                    cx.property_begin(&edit, Value::expect_fixnum(start), Value::expect_fixnum(end), string)?;
+                }
             }
+            out.push(string);
         }
-        out.push(string);
-    }
-    Ok(cx.list(&out))
+        Ok(cx.list(&out))
+    })
 }}
 
 // minibuffer--sort-by-length-alpha: shorter first, then `string<'; stable.
 defsubr! { name = "romacs--sort-by-length-alpha", gnu = "minibuffer.el:1862", effect = Pure,
 fn romacs_sort_by_length_alpha(cx, elems: Value) {
-    let mut keyed = Vec::new();
-    for elem in elements(cx, elems)? {
-        keyed.push((cx.string_view(elem)?.chars, elem));
-    }
-    let mut failed = None;
-    keyed.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| cx.string_order(a.1, b.1).unwrap_or_else(|fault| {
-        failed.get_or_insert(fault);
-        std::cmp::Ordering::Equal
-    })));
-    if let Some(fault) = failed { return Err(fault); }
-    let sorted: Vec<Value> = keyed.into_iter().map(|(_, elem)| elem).collect();
-    Ok(cx.list(&sorted))
+    let elems = elements(cx, elems)?;
+    cx.quittable(|cx| {
+        let keyed = sorted_by(cx, &elems, |cx, elem| Ok(cx.string_shape(elem)?.0))?;
+        let mut sorted = Vec::with_capacity(keyed.len());
+        for tied in keyed.chunk_by(|a, b| a.0 == b.0) {
+            let strings: Vec<Value> = tied.iter().map(|&(_, elem)| elem).collect();
+            let mut order = (0..strings.len()).collect();
+            sort_strings(cx, &mut order, &strings)?;
+            sorted.extend(order.into_iter().map(|at| strings[at]));
+            cx.native_poll()?;
+        }
+        Ok(cx.list(&sorted))
+    })
 }}
 
 // minibuffer--sort-by-position: ELEMS by the first position of an `equal'
 // string in HIST, those absent last; stable.
 defsubr! { name = "romacs--sort-by-history", gnu = "minibuffer.el:1850", effect = Pure,
 fn romacs_sort_by_history(cx, hist: Value, elems: Value) {
-    let mut positions = HashMap::new();
-    for (i, entry) in elements(cx, hist)?.into_iter().enumerate() {
-        if let Some(key) = text_key(cx, entry) { positions.entry(key).or_insert(i); }
-    }
-    let mut keyed: Vec<(usize, Value)> = elements(cx, elems)?.into_iter()
-        .map(|elem| (text_key(cx, elem).and_then(|key| positions.get(&key).copied()).unwrap_or(usize::MAX), elem))
-        .collect();
-    keyed.sort_by_key(|&(position, _)| position);
-    let sorted: Vec<Value> = keyed.into_iter().map(|(_, elem)| elem).collect();
-    Ok(cx.list(&sorted))
+    let (hist, elems) = (elements(cx, hist)?, elements(cx, elems)?);
+    cx.quittable(|cx| {
+        let (mut positions, mut steps) = (HashMap::new(), Steps::default());
+        for (i, entry) in hist.into_iter().enumerate() {
+            if steps.tick() { cx.native_poll()?; }
+            if let Some(key) = text_key(cx, entry) { positions.entry(key).or_insert(i); }
+        }
+        let keyed = sorted_by(cx, &elems, |cx, elem| {
+            Ok(text_key(cx, elem).and_then(|key| positions.get(&key).copied()).unwrap_or(usize::MAX))
+        })?;
+        let sorted: Vec<Value> = keyed.into_iter().map(|(_, elem)| elem).collect();
+        Ok(cx.list(&sorted))
+    })
 }}
+
+/// ELEMS, each after the number KEY gives it, in that number's order;
+/// stable, and a C-g quits.
+fn sorted_by(cx: &mut Leaf<'_>, elems: &[Value], key: impl Fn(&mut Leaf<'_>, Value) -> std::result::Result<usize, Fault>)
+    -> std::result::Result<Vec<(usize, Value)>, Fault> {
+    let (mut keyed, mut steps) = (Vec::with_capacity(elems.len()), Steps::default());
+    for &elem in elems {
+        if steps.tick() { cx.native_poll()?; }
+        keyed.push((key(cx, elem)?, elem));
+    }
+    sort_polled(cx, &mut keyed, SORT_RUN, |_, a, b| a.0.cmp(&b.0))?;
+    cx.native_poll()?;
+    Ok(keyed)
+}
 
 /// LIST's elements, through `FOR_EACH_TAIL`.
 pub(super) fn elements(cx: &mut Leaf<'_>, list: Value) -> std::result::Result<Vec<Value>, Fault> {
@@ -137,4 +165,21 @@ fn native(cx: &mut Leaf<'_>, style: Value, text: Value) -> std::result::Result<O
         Style::Flex | Style::Initialism => (style, codes[0].iter().map(|&c| vec![c]).collect()),
         _ => (style, codes),
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn candidate_sorts_are_stable_and_order_ties_by_text() {
+        let mut vm = crate::Vm::new();
+        let sorted = vm.eval_source(r#"(let* ((first (copy-sequence "bb")) (second (copy-sequence "bb"))
+                (elems (list "ccc" first "é" "ab" second "z" ""))
+                (by-length (romacs--sort-by-length-alpha elems))
+                (by-history (romacs--sort-by-history '("z" "bb" "z") elems)))
+            (list by-length (eq (nth 4 by-length) first) (eq (nth 5 by-length) second)
+                  by-history (eq (nth 1 by-history) first) (eq (nth 2 by-history) second)
+                  (condition-case err (romacs--sort-by-length-alpha '("a" 7)) (error err))))"#).unwrap();
+        assert_eq!(sorted.display().unwrap(),
+            r#"(("" "z" "é" "ab" "bb" "bb" "ccc") t t ("z" "bb" "bb" "ccc" "é" "ab" "") t t (wrong-type-argument stringp 7))"#);
+    }
 }

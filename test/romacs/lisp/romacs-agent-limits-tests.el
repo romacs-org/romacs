@@ -29,7 +29,7 @@ root, their limits in a fresh table; `kept' counts writes to disk."
           (romacs-agent--room-loaded t)
           (kept 0))
      (dolist (dir '("one" "two")) (make-directory (expand-file-name dir root) t))
-     (cl-letf (((symbol-function 'romacs-agent--keep-room) (lambda () (cl-incf kept))))
+     (cl-letf (((symbol-function 'romacs-agent--keep-room) (lambda (then) (cl-incf kept) (funcall then nil))))
        (unwind-protect (progn ,@body) (delete-directory root t)))))
 
 (defun romacs-agent-limits-tests--json (text)
@@ -284,7 +284,7 @@ root, their limits in a fresh table; `kept' counts writes to disk."
       (make-directory (file-name-directory file) t)
       (with-temp-file file
         (prin1 (list (cons "claude" (list :time 3.0 :windows spent))) (current-buffer)))
-      (cl-letf (((symbol-function 'romacs-agent--keep-room) #'romacs-agent--merge-room)
+      (cl-letf (((symbol-function 'romacs-agent--keep-room) (lambda (then) (funcall then (romacs-agent--merge-room))))
                 ((symbol-function 'romacs-agent--room-watch) #'ignore))
         (romacs-agent-note-room "claude" (list :snapshot t :time 2.0 :windows (list (romacs-agent-usage-window "five_hour" 0.3 reset))))
         (should-not (romacs-agent-room "claude"))
@@ -292,6 +292,61 @@ root, their limits in a fresh table; `kept' counts writes to disk."
         (romacs-agent-note-room "claude" (list :snapshot t :time 4.0 :windows (list (romacs-agent-usage-window "five_hour" 0.3 reset))))
         (should (romacs-agent-room "claude"))
         (should (equal resumed '("claude")))))))
+
+;; Another editor's newer limits come with this one's report: each account
+;; they change is told as its own report would tell it, once, though the
+;; lock was held when the report came.
+(ert-deftest romacs-agent-limits-tells-of-each-account-merged ()
+  (let ((keep (symbol-function 'romacs-agent--keep-room)))
+    (dolist (locked '(nil t))
+      (romacs-agent-limits-tests--with
+        (let* ((reset (+ (float-time) 600))
+               (limits (lambda (time used) (list :time time :windows (list (romacs-agent-usage-window "five_hour" used reset)))))
+               (file (romacs-agent--room-file)) (lock (concat file ".lock"))
+               (watched 0) (resumed nil) (changed nil) (later nil)
+               (romacs-agent--room-watch-function (lambda (&rest _) (cl-incf watched)))
+               (romacs-agent-room-functions
+                (list (lambda (name) (should-not (file-exists-p lock)) (push name resumed))))
+               (romacs-agent-limits-functions (list (lambda (name) (push name changed))))
+               (theirs (lambda (used time)
+                         (with-temp-file file (prin1 (list (cons "claude2" (funcall limits time used))) (current-buffer)))))
+               (report (lambda (time)
+                         (setq watched 0 resumed nil changed nil)
+                         (when locked (make-directory lock))
+                         (romacs-agent-note-room "claude" (cons :snapshot (cons t (funcall limits time 0.3))))
+                         (when locked
+                           (should-not (or resumed changed))
+                           (delete-directory lock)
+                           (apply #'funcall (pop later))))))
+          (make-directory (file-name-directory file) t)
+          (puthash "claude2" (funcall limits 1.0 1.0) romacs-agent--room)
+          (cl-letf (((symbol-function 'romacs-agent--keep-room) keep)
+                    ((symbol-function 'run-at-time) (lambda (_delay _repeat &rest call) (push call later))))
+            (funcall theirs 0.2 3.0)
+            (funcall report 2.0)
+            (should (equal (list watched resumed (sort changed #'string<)) '(1 ("claude2") ("claude" "claude2"))))
+            ;; Nothing newer there: its own account alone.
+            (funcall report 4.0)
+            (should (equal (list watched resumed changed) '(0 nil ("claude"))))
+            ;; Spent there now: watched for its reset, nothing resumed.
+            (funcall theirs 1.0 5.0)
+            (funcall report 6.0)
+            (should (equal (list watched resumed (sort changed #'string<)) '(1 nil ("claude" "claude2"))))))))))
+
+(ert-deftest romacs-agent-limits-counts-every-account-s-sessions-at-once ()
+  (romacs-agent-limits-tests--with
+    (cl-loop for (id provider state live) in '(("a" "claude" running t) ("b" "claude" idle t) ("c" "claude" idle nil)
+                                               ("d" "claude2" waiting-approval t))
+             do (puthash id (romacs-agent--make :id id :harness 'claude :provider provider :state state :connection live)
+                         romacs-agent--sessions))
+    (let ((passes 0) (count (symbol-function 'romacs-agent-limits--sessions)))
+      (cl-letf (((symbol-function 'process-live-p) #'identity)
+                ((symbol-function 'romacs-agent-sessions) (lambda () (ert-fail "No order is needed")))
+                ((symbol-function 'romacs-agent-limits--sessions) (lambda () (cl-incf passes) (funcall count))))
+        (should (equal (mapcar (lambda (row) (list (plist-get row :name) (plist-get row :live) (plist-get row :busy)))
+                               (romacs-agent-limits-accounts 'claude (float-time)))
+                       '(("claude" 2 1) ("claude2" 1 1))))
+        (should (= passes 1))))))
 
 (ert-deftest romacs-agent-limits-a-live-session-is-asked-first ()
   ;; Its Claude Code says its account's usage: no sign-in of Romacs's is

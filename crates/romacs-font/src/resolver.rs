@@ -117,7 +117,7 @@ pub struct FontResolver {
     fontsets: Arc<FontsetState>,
     primary: HashMap<RequestKey, Result<ResolvedFont, FontResolveError>>,
     chars: HashMap<(RequestKey, char), Result<CharResolution, FontResolveError>>,
-    /// Romacs's icons: by the request's family, so a lookup allocates no
+    /// Romacs's icons: by the family asked, so a lookup allocates no
     /// key, then character, style and size (`resolve_sole`).
     sole: HashMap<String, HashMap<SoleKey, Result<CharResolution, FontResolveError>>>,
     /// Fontconfig's listings for each spec, kept across rule changes: they
@@ -310,18 +310,18 @@ impl FontResolver {
     }
 
     /// CH's font and glyph for an icon, a Private Use character Romacs's
-    /// icon font draws: resolved once per family, style and size through
-    /// `resolve_char`, then by a lookup that clones no font or family.
+    /// icon font draws, in FAMILY at REQUEST's style and size: resolved once
+    /// through `resolve_char`, then by a lookup that clones no font or family.
     ///
     /// # Errors
     /// Returns the same font and glyph errors as [`Self::resolve_char`].
-    pub fn resolve_sole(&mut self, request: &FontRequest, ch: char) -> Result<&CharResolution, FontResolveError> {
+    pub fn resolve_sole(&mut self, family: &str, request: &FontRequest, ch: char) -> Result<&CharResolution, FontResolveError> {
         let key = (ch, request.weight, request.slant, request.width, request.pixel_size.to_bits());
-        if !self.sole.get(&request.family).is_some_and(|family| family.contains_key(&key)) {
-            let resolved = self.resolve_char(request, ch);
-            self.sole.entry(request.family.clone()).or_default().insert(key, resolved);
+        if !self.sole.get(family).is_some_and(|kept| kept.contains_key(&key)) {
+            let resolved = self.resolve_char(&FontRequest { family: family.to_owned(), ..request.clone() }, ch);
+            self.sole.entry(family.to_owned()).or_default().insert(key, resolved);
         }
-        self.sole[&request.family][&key].as_ref().map_err(Clone::clone)
+        self.sole[family][&key].as_ref().map_err(Clone::clone)
     }
 
     fn resolve_char_uncached(&mut self, request: &FontRequest, ch: char) -> Result<CharResolution, FontResolveError> {

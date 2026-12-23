@@ -313,7 +313,7 @@ asks the page nothing, nor one whose answer has a note; C-g answers."
 (ert-deftest romacs-agent-browser-fill-is-advertised-as-pairs ()
   "Clients that read schemas as OpenAPI take an array of typed pairs, and
 no list of types; the handler still takes an object."
-  (let* ((schema (romacs-mcp--normalize-schema (romacs-agent-browser--schema
+  (let* ((schema (romacs-mcp--normalize-schema (romacs-mcp--schema
                                                 `(("fill" . ,romacs-agent-browser--fill-schema)) nil)))
          (fill (gethash "fill" (gethash "properties" schema)))
          (pair (gethash "items" fill)))

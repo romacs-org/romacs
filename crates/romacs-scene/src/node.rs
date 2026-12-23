@@ -181,28 +181,6 @@ pub struct PathNode {
     pub dash_offset: f32,
 }
 
-/// A font as [`crate::layout::Measure`] names it.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Font {
-    pub family: Arc<str>,
-    /// Pixel size.
-    pub size: f64,
-    pub weight: u16,
-    pub italic: bool,
-}
-
-/// Text as [`crate::layout::Measure`] measures it. No node kind carries it:
-/// the scene draws no text, and `Measure` keeps its text and cell methods
-/// only until the page scenes that implement them drop them.
-#[derive(Clone, Debug, PartialEq)]
-pub struct TextNode {
-    pub text: Arc<str>,
-    pub font: Font,
-    pub color: Color,
-    /// Wrap at the box width.
-    pub wrap: bool,
-}
-
 #[derive(Clone, Debug, PartialEq)]
 pub enum ImageSource {
     File(Arc<str>),

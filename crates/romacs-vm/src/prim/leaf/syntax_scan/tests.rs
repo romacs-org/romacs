@@ -409,7 +409,7 @@ fn an_interrupted_property_walk_leaves_the_next_scan_to_finish_the_watches() {
     });
     let current = |vm: &Vm| {
         let text = super::buffer_text(&vm.objects[index]);
-        text.syntax.borrow().watched_prop_gen == text.syntax_unset_cache().1
+        text.syntax.borrow().watched_prop_gen == text.syntax_value_gen
     };
     let signal = std::sync::Arc::new(crate::QuitSignal::new());
     vm.share_quit_signal(signal.clone());
@@ -419,6 +419,68 @@ fn an_interrupted_property_walk_leaves_the_next_scan_to_finish_the_watches() {
     assert!(!current(&vm), "a partial walk must not publish the generation");
     assert!(matches!(serve(&mut vm), Ok(Some(_))));
     assert!(current(&vm));
+}
+
+/// A buffer whose `syntax-table` cons `cell` the summaries can watch, and
+/// `scan`, a warm scan's error or t.
+const WATCHED_TEXT: &str = r"(progn
+    (set-buffer (get-buffer-create (symbol-name 'watched)))
+    (set (make-local-variable 'parse-sexp-lookup-properties) t)
+    (set (make-local-variable 'syntax-propertize--done) most-positive-fixnum)
+    (setq buffer-undo-list t cell (list 2))
+    (insert (make-string 20000 ?a))
+    (defalias 'scan (lambda () (condition-case nil (progn (scan-sexps (point-min) (point-max)) t) (scan-error 'error)))))";
+
+#[test]
+fn only_a_syntax_value_written_costs_the_next_scan_a_property_walk() {
+    let mut vm = Vm::new();
+    vm.install_lisp_prelude().unwrap();
+    vm.eval_source_raw(WATCHED_TEXT).unwrap();
+    vm.eval_source_raw("(let ((i 1)) (while (< i 10000) (put-text-property i (1+ i) 'face (if (= (% i 2) 0) 'bold 'italic)) (setq i (1+ i))))").unwrap();
+    let mut walked = |source: &str| {
+        let before = super::view::WATCHED.with(std::cell::Cell::get);
+        let scanned = vm.eval_source_raw(&format!("(progn {source} (scan))")).unwrap();
+        assert_eq!(scanned, Value::TRUE, "{source}");
+        super::view::WATCHED.with(std::cell::Cell::get) - before
+    };
+    assert!(walked("(put-text-property 12000 12001 'syntax-table cell)") >= 10_000);
+    for source in [
+        "(goto-char 50) (insert \"b\")",
+        "(delete-region 60 70)",
+        "(put-text-property 11000 13000 'face 'bold)",
+        "(remove-text-properties 11990 12010 '(syntax-table nil))",
+        "(set-text-properties 100 200 '(face bold))",
+    ] {
+        assert_eq!(walked(source), 0, "{source}");
+    }
+}
+
+/// Each way a `syntax-table` cons enters a text leaves it watched: a store
+/// into it reaches a scan that was warm.
+#[test]
+fn every_syntax_value_written_is_watched() {
+    let mut stale = Vec::new();
+    for write in [
+        "(put-text-property 12000 12001 'syntax-table cell)",
+        "(add-text-properties 12000 12001 (list 'face 'bold 'syntax-table cell))",
+        "(set-text-properties 12000 12001 (list 'syntax-table cell))",
+        "(goto-char 12000) (insert (propertize \"a\" 'syntax-table cell))",
+        "(goto-char 12000) (insert-and-inherit (propertize \"a\" 'syntax-table cell))",
+        "(let ((from (current-buffer)))
+           (with-temp-buffer (insert (propertize \"a\" 'syntax-table cell))
+             (let ((other (current-buffer))) (set-buffer from) (goto-char 12000) (insert-buffer-substring other))))",
+        "(put 'watched-category 'syntax-table cell)
+         (yank-handle-category-property 'watched-category 12000 12001)",
+    ] {
+        let mut vm = Vm::new();
+        vm.install_lisp_prelude().unwrap();
+        vm.eval_source_raw(WATCHED_TEXT).unwrap();
+        let result = vm.eval_source_raw(&format!("(let ((cold (scan)) warm) {write} (setq warm (scan)) (setcar cell 5) (list cold warm (scan)))"))
+            .unwrap_or_else(|error| panic!("{write}: {error}"));
+        let result = vm.display(result).unwrap();
+        if result != "(t t error)" { stale.push((write, result)); }
+    }
+    assert!(stale.is_empty(), "{stale:#?}");
 }
 
 #[test]

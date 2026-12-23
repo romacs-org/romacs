@@ -94,13 +94,12 @@ fn child_focus_opacity_invalidates_retained_scene_without_new_payload() {
     let mut controls = crate::thread_comm::FrameOpacityState::default();
     controls.accept(0x42, [-1.0; 2], 0.2);
     controls.accept(0x43, [0.8, 0.4], 0.2);
-    controls.set_redirects(vec![(0x42, Some(0x43))]);
     assert!(render.compositor.child_frames.update_frame(child));
-    controls.focus(0x42, true);
+    controls.focus(0x43, true);
     render.apply_frame_opacity(&controls);
     assert_eq!(render.compositor.child_frames.frames[&0x43].applied_frame_alpha.to_bits(), 0.8_f32.to_bits());
     let cached_active_generation = render.compositor.current_scene_generation;
-    controls.focus(0x42, false);
+    controls.focus(0x43, false);
     render.apply_frame_opacity(&controls);
     assert_eq!(render.compositor.child_frames.frames[&0x43].applied_frame_alpha.to_bits(), 0.4_f32.to_bits());
     assert_ne!(
@@ -111,9 +110,9 @@ fn child_focus_opacity_invalidates_retained_scene_without_new_payload() {
     // The first full repaint and the following compositor-only repaint call
     // the same selector, without replacing the evaluator payload. Neither can
     // validate a retained texture carrying the old active generation.
-    controls.focus(0x42, false);
+    controls.focus(0x43, false);
     render.apply_frame_opacity(&controls);
-    controls.focus(0x42, false);
+    controls.focus(0x43, false);
     render.apply_frame_opacity(&controls);
     assert_eq!(
         render.compositor.current_scene_generation,
@@ -123,7 +122,7 @@ fn child_focus_opacity_invalidates_retained_scene_without_new_payload() {
         render.compositor.current_scene_generation,
         cached_active_generation
     );
-    controls.focus(0x42, true);
+    controls.focus(0x43, true);
     render.apply_frame_opacity(&controls);
     assert_eq!(render.compositor.child_frames.frames[&0x43].applied_frame_alpha.to_bits(), 0.8_f32.to_bits());
     assert_ne!(
@@ -132,9 +131,9 @@ fn child_focus_opacity_invalidates_retained_scene_without_new_payload() {
     );
     controls.accept(0x43, [-1.0; 2], 0.2);
     let last = render.compositor.current_scene_generation;
-    controls.focus(0x42, false);
+    controls.focus(0x43, false);
     render.apply_frame_opacity(&controls);
-    controls.focus(0x42, true);
+    controls.focus(0x43, true);
     render.apply_frame_opacity(&controls);
     assert_eq!(render.compositor.child_frames.frames[&0x43].applied_frame_alpha.to_bits(), 0.8_f32.to_bits());
     assert_eq!(render.compositor.current_scene_generation, last);

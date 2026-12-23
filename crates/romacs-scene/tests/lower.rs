@@ -12,12 +12,12 @@ use proptest::prelude::*;
 use romacs_scene::diff::{Diff, Op, Rev};
 use romacs_scene::draw::{DrawList, Paint, Source, TargetId};
 use romacs_scene::graph::{self, Edge};
-use romacs_scene::layout::{self, Measure, Measured};
+use romacs_scene::layout::{self, Measure};
 use romacs_scene::lower::{self, Resolve};
 use romacs_scene::motion::{Animate, Policy, Repeat};
 use romacs_scene::node::{
-    Align, AnchorId, Channel, Color, Dim, Direction, Flex, Font, ImageSource, Kind, NodeId,
-    NodeSpec, PathNode, RectNode, SceneId, SceneRef, ShaderNode, Stroke, TextNode,
+    Align, AnchorId, Channel, Color, Dim, Direction, Flex, ImageSource, Kind, NodeId,
+    NodeSpec, PathNode, RectNode, SceneId, SceneRef, ShaderNode, Stroke,
 };
 use romacs_scene::prop::{Prop, Value};
 use romacs_scene::scene::Scene;
@@ -29,18 +29,10 @@ const STEP: Duration = Duration::from_micros(16_667);
 
 const FOREGROUND: Color = Color::rgb8(0xe6, 0xe1, 0xd6);
 
-/// Images at 64×48; scenes hold no text.
+/// Images at 64×48.
 struct Natural;
 
 impl Measure for Natural {
-    fn text(&mut self, _: &TextNode, _: Option<f64>) -> Measured {
-        Measured::default()
-    }
-
-    fn cell(&mut self, _: &Font) -> Size {
-        Size::ZERO
-    }
-
     fn image(&mut self, _: &ImageSource) -> Option<Size> {
         Some(Size::new(64.0, 48.0))
     }

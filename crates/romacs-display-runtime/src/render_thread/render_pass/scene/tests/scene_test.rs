@@ -121,7 +121,7 @@ fn check_highlight_under_pressure(
     // The same accepted policy and payload survive loss and regain of effective
     // highlight. Neither a replacement scene nor releasing pressure may help.
     for focused in [true, false, true] {
-        controls.focus(42, focused);
+        controls.focus(43, focused);
         render.apply_frame_opacity(controls);
         let applied = render.compositor.child_frames.frames[&43].applied_frame_alpha;
         let expected: f32 = if focused { 1.0 } else { 0.5 };
@@ -183,8 +183,7 @@ fn mixed_policy_child_admission_tracks_applied_highlight_under_held_pressure() {
     let mut controls = FrameOpacityState::default();
     controls.accept(42, [1.0; 2], 0.0);
     controls.accept(43, [1.0, 0.5], 0.0);
-    controls.set_redirects(vec![(42, Some(43))]);
-    controls.focus(42, true);
+    controls.focus(43, true);
     render.apply_frame_opacity(&controls);
     let target = target(&renderer);
     let view = target.create_view(&wgpu::TextureViewDescriptor::default());
@@ -200,7 +199,7 @@ fn mixed_policy_child_admission_tracks_applied_highlight_under_held_pressure() {
         &mut renderer, &mut render, &mut controls, &view, &root, &child, &sibling,
     );
     // Nil carries no fractional policy, yet must retain the actually applied .5.
-    controls.focus(42, false);
+    controls.focus(43, false);
     controls.accept(43, [-1.0; 2], 0.0);
     render.apply_frame_opacity(&controls);
     assert_eq!(render.compositor.child_frames.frames[&43].applied_frame_alpha.to_bits(), 0.5_f32.to_bits());

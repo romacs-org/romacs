@@ -89,13 +89,13 @@ retroactively and a fresh worker lacks prior type provenance.")
 
 (defvar-local romacs-fontify-after-frame nil
   "Non-nil if a typed character shows before its fontification.
-After `self-insert-command', redisplay draws the edit's frame with the
-faces the text has, the character's inherited from its neighbour, and
-fontifies in the frame after it, unless more keys come first: their
-frames are drawn the same way while their edits stay within
-`romacs-treesit-show-before-parse' bytes.  Classic C modes set it
-(`c-common-init'), whose fontification of a typed character takes longer
-than a frame.")
+After a command whose symbol has a property of this name, redisplay
+draws the edit's frame with the faces the text has, the character's
+inherited from its neighbour, and fontifies in the frame after it,
+unless more keys come first: their frames are drawn the same way while
+their edits stay within `romacs-treesit-show-before-parse' bytes.
+Classic C modes set it: fontifying a character takes them over a frame.")
+(put 'self-insert-command 'romacs-fontify-after-frame t)
 
 (defvar-local romacs-fontify--state nil
   "Worker job: [TOKEN SNAPSHOT FUTURE FINGERPRINT BLOCKS DONE SETUP VALID

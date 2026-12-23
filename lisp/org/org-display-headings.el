@@ -140,7 +140,6 @@ Nil keeps it breathing while the buffer has focus.")
 ;;;; Heading overlays & active section tracking
 
 (defvar-local romacs-org-chrome--installed nil "Buffer that installed heading display, or nil.")
-(defvar-local romacs-org-chrome--heading-overlays nil "Legacy heading list kept empty; cleared by range.")
 (defvar-local romacs-org-chrome--reveal-range nil "List (BEG END INVISIBLE) of revealed emphasis markers.")
 (defvar-local romacs-org-chrome--active-l1 nil "Marker at active level-1 heading start, or nil.")
 (defvar-local romacs-org-chrome--active-l1-end nil "Marker at next level-1 heading after cached section.")

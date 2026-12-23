@@ -44,18 +44,8 @@ impl DisjointSet {
 }
 
 /// Recompute `messages.thread_id` for all messages via union-find over
-/// `message_id`, `in_reply_to`, and `references_ids`, then rebuild `threads` and `thread_tags`.
-///
-/// # Errors
-/// Returns `MailError::Db` on `SQLite` failure.
-pub fn rebuild_all_threads(conn: &mut Connection) -> Result<(), MailError> {
-    let tx = conn.transaction()?;
-    rebuild_all_threads_in(&tx)?;
-    tx.commit()?;
-    Ok(())
-}
-
-/// `rebuild_all_threads` inside the caller's open transaction.
+/// `message_id`, `in_reply_to`, and `references_ids`, then rebuild `threads` and `thread_tags`,
+/// inside the caller's open transaction.
 ///
 /// # Errors
 /// Returns `MailError::Db` on `SQLite` failure.
@@ -229,26 +219,6 @@ fn rebuild_thread_rollups_in(tx: &Connection) -> Result<(), MailError> {
             start = end;
         }
     }
-    Ok(())
-}
-
-/// Refresh `threads` and `thread_tags` for a specific set of thread ids.
-///
-/// # Errors
-/// Returns `MailError::Db` on `SQLite` failure.
-pub fn refresh_threads(conn: &mut Connection, thread_ids: &[i64]) -> Result<(), MailError> {
-    if thread_ids.is_empty() {
-        return Ok(());
-    }
-    let mut unique: Vec<i64> = thread_ids.to_vec();
-    unique.sort_unstable();
-    unique.dedup();
-
-    let tx = conn.transaction()?;
-    for tid in unique {
-        refresh_one_thread(&tx, tid)?;
-    }
-    tx.commit()?;
     Ok(())
 }
 

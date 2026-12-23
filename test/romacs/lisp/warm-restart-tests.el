@@ -2296,8 +2296,6 @@ and wait for it to end."
         (kill-buffer b))
       (delete-directory dir t))))
 
-(defvar romacs-org-chrome--heading-overlays)
-
 (defun warm-restart-tests--write-view (file name)
   "Write an image with edits to FILE and an indirect view NAME, then kill both."
   (with-temp-file file (insert "disk\n"))
@@ -2413,8 +2411,7 @@ and wait for it to end."
               (font-lock-ensure)
               (should (eq (get-text-property 10 'face) 'org-document-title))
               (should (cl-some (lambda (o) (eq (overlay-get o 'romacs-org-chrome) 'heading)) ovs))
-              (should (cl-some (lambda (o) (overlay-get o 'romacs-org-table)) ovs)))
-            (should (cl-every #'overlay-buffer romacs-org-chrome--heading-overlays))))
+              (should (cl-some (lambda (o) (overlay-get o 'romacs-org-table)) ovs)))))
       (when-let* ((b (get-file-buffer file)))
         (with-current-buffer b (set-buffer-modified-p nil))
         (kill-buffer b))

@@ -10,13 +10,14 @@
 //! owner's (a text has one or two); a tree goes with its last overlay. The
 //! owners are a list each scans: a query costs O(owners + (1 + k) log o)
 //! for the k overlays it finds, and an edit the same for the k it moves
-//! and, for a delete, the empty ones at its start the evaporation search
-//! meets (as GNU's).
+//! and the empty ones where it deletes. Deletions made together (`delete_cuts`)
+//! walk each tree once.
 
 #[path = "overlay_ends.rs"]
 mod overlay_ends;
 
 use crate::anchors::AnchorId;
+use crate::cuts::Cut;
 use crate::itree::{Hit, Itree};
 use crate::props::{DisplayKey, FaceKey, InvisibleKey};
 use overlay_ends::EndTree;
@@ -257,23 +258,27 @@ impl Overlays {
         }
     }
 
-    /// A..B deleted; returns `(evaporated, emptied)`: overlays whose store
-    /// `evaporate` flag was set (already removed here) and other zero-sized
-    /// overlays at A (still present, for callers that resolve `evaporate`
-    /// dynamically through categories).
+    /// A..B deleted: `delete_cuts` of the one.
     pub fn delete_text_report(&mut self, a: usize, b: usize) -> (Vec<OverlayId>, Vec<OverlayId>) {
+        if a < b { self.delete_cuts(&[Cut::one(a, b)]) } else { (Vec::new(), Vec::new()) }
+    }
+
+    /// CUTS deleted together, as `Anchors::delete_cuts` takes them; returns
+    /// `(evaporated, emptied)`: overlays whose store `evaporate` flag was
+    /// set (already removed here) and other zero-sized overlays where a
+    /// span was (still present, for callers that resolve `evaporate`
+    /// dynamically through categories).
+    pub(crate) fn delete_cuts(&mut self, cuts: &[Cut]) -> (Vec<OverlayId>, Vec<OverlayId>) {
         let (mut gone, mut emptied) = (Vec::new(), Vec::new());
-        if a < b {
-            for (_, tree) in &mut self.trees {
-                let (evap, zero) = tree.by_begin.delete_gap(a, b - a);
-                tree.ends.delete(a, b);
-                for id in evap {
-                    tree.by_begin.remove(id);
-                    tree.ends.remove(id);
-                    gone.push(id);
-                }
-                emptied.extend(zero);
+        for (_, tree) in &mut self.trees {
+            let (evap, zero) = tree.by_begin.delete_cuts(cuts);
+            tree.ends.delete_cuts(cuts);
+            for &id in &evap {
+                tree.by_begin.remove(id);
+                tree.ends.remove(id);
             }
+            gone.extend(evap);
+            emptied.extend(zero);
         }
         if !gone.is_empty() {
             self.trees.retain(|(_, t)| t.by_begin.len() != 0);
@@ -769,6 +774,23 @@ mod tests {
         let visits = crate::itree::tests::VISITS.with(Cell::get);
         let copied = crate::itree::tests::unshared(&o.trees[0].1.by_begin, &snap.trees[0].1.by_begin);
         (visits, copied)
+    }
+
+    /// N overlays end between two deletions far apart: a tag moves their
+    /// ends, so few chunks a snapshot holds are copied.
+    #[test]
+    fn ends_between_two_deletions_move_unread() {
+        let (n, mut o) = (100_000_u32, Overlays::default());
+        for i in 0..n {
+            o.make(id(i), 10..20 + i as usize % 11, false, i % 2 == 0, 0);
+        }
+        let snap = o.clone();
+        assert_eq!(o.delete_cuts(&Cut::many(&[1..2, 50..51])), (vec![], vec![]));
+        for i in (0..n).step_by(97) {
+            assert_eq!(o.range(id(i)), Some(9..19 + i as usize % 11));
+        }
+        let copied = o.trees[0].1.ends.unshared(&snap.trees[0].1.ends);
+        assert!(copied <= 6 * n.ilog2() as usize, "{copied} chunks copied");
     }
 
     /// N overlays over 0..10 that do not advance at their rear: a query

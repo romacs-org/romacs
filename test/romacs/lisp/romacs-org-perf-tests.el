@@ -16,6 +16,7 @@
 (require 'org-display)
 (require 'org-display-headings)
 (require 'org-table-display)
+(require 'romacs-fontify)
 
 (defmacro romacs-org-perf-tests--in-org (text &rest body)
   "Run BODY in an Org buffer holding TEXT, presentation enabled."
@@ -35,6 +36,13 @@
     (let ((last-command-event c) (this-command 'org-self-insert-command))
       (call-interactively #'org-self-insert-command)
       (setq last-command 'org-self-insert-command))))
+
+;; Redisplay asks the last command's symbol (`romacs-fontify-after-frame').
+(ert-deftest romacs-org-typing-commands-show-before-fontification ()
+  (dolist (command '(self-insert-command org-self-insert-command))
+    (should (get command 'romacs-fontify-after-frame)))
+  (should-not (get 'yank 'romacs-fontify-after-frame))
+  (romacs-org-perf-tests--in-org "* A\n" (should romacs-fontify-after-frame)))
 
 (defun romacs-org-perf-tests--parses (thunk)
   "Call THUNK; return how many times it asked Org for an element."

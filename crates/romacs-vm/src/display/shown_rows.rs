@@ -118,7 +118,7 @@ pub(super) struct Published {
 
 /// The marks of the elements a window last published, at display offsets
 /// from its text's start: where point shows on them.
-#[derive(Clone, romacs_snapshot::Snapshot)]
+#[derive(romacs_snapshot::Snapshot)]
 pub(super) struct Elements {
     marks: Vec<Mark>,
 }

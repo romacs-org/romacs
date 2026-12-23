@@ -21,5 +21,7 @@ impl Watcher {
 
     pub fn watch_dir_for_cache(&self, _dir: &Path) -> bool { match *self {} }
 
-    pub fn remove_watch(&self, _watch_id: u64) -> Result<(), RpcError> { match *self {} }
+    pub fn watches_dir(&self, _dir: &Path) -> bool { match *self {} }
+
+    pub fn remove_watch(&self, _watch_id: u64) { match *self {} }
 }

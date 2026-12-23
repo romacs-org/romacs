@@ -17,21 +17,22 @@ pub struct LocalFile {
     pub path: PathBuf,
 }
 
-/// List the message files of the Maildir at `dir` (missing dir: none).
-#[must_use]
-pub fn list_folder(dir: &Path) -> Vec<LocalFile> {
-    list_message_files(dir)
-        .into_iter()
-        .filter_map(|path| {
-            let name = path.file_name()?.to_str()?;
-            let (base, letters) = split_maildir_info(name);
-            Some(LocalFile {
-                base: base.to_owned(),
-                flags: Flags::from_letters(letters),
-                path: path.clone(),
-            })
+/// List the message files of the Maildir at `dir`, and whether it has both its
+/// directories, as [`list_message_files`].
+///
+/// # Errors
+/// Any I/O error from reading it.
+pub fn list_folder(dir: &Path) -> std::io::Result<(Vec<LocalFile>, bool)> {
+    let local_file = |path: PathBuf| {
+        let (base, letters) = split_maildir_info(path.file_name()?.to_str()?);
+        Some(LocalFile {
+            base: base.to_owned(),
+            flags: Flags::from_letters(letters),
+            path: path.clone(),
         })
-        .collect()
+    };
+    let (files, whole) = list_message_files(dir)?;
+    Ok((files.into_iter().filter_map(local_file).collect(), whole))
 }
 
 /// The part of a downloaded file's name that is a pure function of
@@ -186,9 +187,11 @@ mod tests {
         assert!(seen.parent().is_some_and(|p| p.ends_with("cur")));
         let unseen = deliver(dir.path(), "b2", "", b"x").expect("deliver");
         assert!(unseen.to_string_lossy().ends_with("new/b2:2,"));
-        let mut files = list_folder(dir.path());
-        files.sort_by(|a, b| a.base.cmp(&b.base));
-        assert_eq!(files.len(), 2);
+        assert_eq!(list_folder(&dir.path().join("none")).expect("missing"), (Vec::new(), false));
+        // What moves from `new/` to `cur/` while they are listed is not missed.
+        let (files, whole) = list_folder(dir.path()).expect("list");
+        assert_eq!(files.iter().map(|f| &f.path).collect::<Vec<_>>(), [&unseen, &seen]);
+        assert!(whole);
         assert_eq!(file_message_id(&seen).as_deref(), Some("x@y"));
         assert_eq!(file_subject(&seen), "hi");
         assert!(

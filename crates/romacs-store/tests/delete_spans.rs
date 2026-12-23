@@ -1,7 +1,8 @@
 //! `Buffer::delete_spans` against what it stands for: an `Op::Delete`
 //! applied for each span in turn. Texts of several chunks, multibyte and
 //! raw characters, property runs, markers of both insertion types at every
-//! tenth position, overlays (some evaporating), a narrowing and point.
+//! tenth position, overlays (some evaporating, most of them short), a
+//! narrowing and point.
 
 mod support;
 
@@ -66,8 +67,10 @@ fn annotate(b: &mut Buffer<V>, rng: &mut Rng) -> usize {
             assert!(b.apply(Op::Marker { id: id(serial), at: Some((at, bias)) }, &mut place).is_ok());
         }
     }
-    for k in 0..len / 300 {
-        let (s, e) = (boundary(b, rng.next(len)), boundary(b, rng.next(len)));
+    for k in 0..len / 100 {
+        // Two in three are short enough for a span to empty.
+        let s = boundary(b, rng.next(len));
+        let e = boundary(b, if k % 3 == 0 { rng.next(len) } else { (s + rng.next(12)).min(len) });
         let make = OverlayEdit::Make { range: s.min(e)..s.max(e), front_advance: k % 2 == 0, rear_advance: k % 3 == 0, owner: 0 };
         serial += 1;
         assert!(b.apply(Op::Overlay { id: id(serial), edit: make }, &mut place).is_ok());
@@ -143,10 +146,15 @@ fn spans_deleted_at_once_are_spans_deleted_in_turn() {
             emptied.extend(delta.emptied);
         }
         let mut p2 = place;
-        let deleted = b.delete_spans(&spans, &mut p2).expect("at once");
+        let mut deleted = b.delete_spans(&spans, &mut p2).expect("at once");
 
         assert_eq!(seen(&b, serials), seen(&one, serials), "seed {seed}");
         assert_eq!((p2.point, p2.begv, p2.zv), (p1.point, p1.begv, p1.zv), "seed {seed}");
+        // In turn, an overlay left empty where two spans start is reported by both.
+        for ids in [&mut evaporated, &mut emptied, &mut deleted.evaporated] { ids.sort_unstable(); }
+        emptied.dedup();
+        deleted.emptied.sort_unstable();
+        assert!(evaporated.len() > 5 && emptied.len() > 5, "seed {seed}: {evaporated:?} {emptied:?}");
         assert_eq!((deleted.evaporated, deleted.emptied), (evaporated, emptied), "seed {seed}");
         assert_eq!(b.changes_since(snapshot.version()), one.changes_since(snapshot.version()), "seed {seed}");
         assert_eq!(seen(&snapshot, serials), before, "seed {seed}: the snapshot changed");

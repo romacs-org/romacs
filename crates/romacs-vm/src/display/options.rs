@@ -97,29 +97,13 @@ impl Vm {
         let line = f64::from(self.window_state.line.max(1));
         let next = px::extent64(if pixels { amount } else { line * amount });
         let window = self.decode_window(self.mutator.stack[start], crate::window::WindowReq::Live)?;
-        let building_band = self.display_state.building_band;
-        let (deferred, changed) = {
+        if self.display_state.building_band {
             let w = self.window_mut(window)?;
-            if building_band {
-                let mut deferred = false;
-                if next != w.vscroll_px || w.pending_vscroll.is_some() {
-                    deferred = w.pending_vscroll.is_none();
-                    w.pending_vscroll = Some(next);
-                }
-                (deferred, false)
-            } else {
-                let changed = w.vscroll_px != next;
-                w.vscroll_px = next;
-                (false, changed)
+            if (next != w.vscroll_px || w.pending_vscroll.is_some()) && w.pending_vscroll.replace(next).is_none() {
+                self.display_diagnostic(":eval: deferred set-window-vscroll until after paint (D-ML1)".into());
             }
-        };
-        if deferred {
-            self.display_state.diagnostics.get_mut().push(
-                ":eval: deferred set-window-vscroll until after paint (D-ML1)".into(),
-            );
-        }
-        if changed {
-            self.display_state.version += 1;
+        } else {
+            self.set_window_vscroll_px(window, next)?;
         }
         self.window_vscroll_of(next, pixels)
     }
@@ -433,10 +417,9 @@ impl Vm {
             stretches: std::mem::take(&mut shown.stretches), images: std::mem::take(&mut shown.images),
             prefixes: std::mem::take(&mut shown.prefixes), wrap_flips: std::mem::take(&mut shown.wrap_flips), line_numbers: shown.line_numbers.clone(), chrome,
         };
-        if self.font_alternatives_moved() { self.font_alternative_state()?; }
         let frame = romacs_layout_input::FrameSnapshot {
             font_selection: self.display_state.font_selection_order,
-            font_alternatives: self.display_state.font_alternatives.clone(),
+            font_alternatives: self.font_alternative_state()?,
             fontsets: self.fontset_state(), width, height, background_alpha: 1.0,
             id: { let frame = self.window(window)?.frame; self.frame(frame)?.id },
             children: vec![], tab_bar: None, chrome: FrameChrome::default(), pane_headers: None,
@@ -500,7 +483,7 @@ impl Vm {
             let filler = if shown.at_zv && end.end >= shown.text.utf8.len() {
                 let table = self.window_faces(window)?;
                 let default = self.face_table(&table).face(FaceHandle(0));
-                Some(self.face_row_height(vec![default], vec![FaceHandle(0)]).unwrap_or_else(|_| self.min_row_height()))
+                Some(self.face_row_height(vec![default].into(), vec![FaceHandle(0)]).unwrap_or_else(|_| self.min_row_height()))
             } else { None };
             numbered_row(&rows, body, filler, n)
         } else { None };
@@ -559,7 +542,7 @@ impl Vm {
         let revision = self.display_state.face_revision;
         if let Some((known, height)) = self.face_table(table).floor.get() && known == revision { return height; }
         let default = self.face_table(table).face(FaceHandle(0));
-        let height = self.face_row_height(vec![default], vec![FaceHandle(0)]).map_or(line, |height| height.clamp(1, line));
+        let height = self.face_row_height(vec![default].into(), vec![FaceHandle(0)]).map_or(line, |height| height.clamp(1, line));
         self.face_table(table).floor.set(Some((revision, height)));
         height
     }

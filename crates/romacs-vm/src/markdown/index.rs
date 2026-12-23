@@ -2,14 +2,32 @@
 //! is parsed as the blocks that hold it and an edit reparses the blocks it
 //! touched. Positions are character offsets into the document. The text is
 //! read through a READ function: the index holds none of it.
-use super::spans::{spans, spans_with};
-use super::FrontMatter;
+use super::spans::spans_until;
+use super::{FrontMatter, Parsed};
 use crate::offset_tree::OffsetTree;
+use crate::quit::{NativeStop, Stopped};
 use std::collections::{HashMap, hash_map::Entry};
 use std::ops::Range;
 
 /// The text of a range of characters.
 pub(crate) type Read<'a> = dyn FnMut(Range<usize>) -> String + 'a;
+
+/// A stretch of whole blocks a sync read, and its parse.
+#[derive(Debug)]
+pub(crate) struct Slice {
+    pub chars: Range<usize>,
+    pub text: String,
+    pub parsed: Parsed,
+}
+
+/// What a sync found: the span whose faces may have changed, and the last
+/// stretch it parsed, where every reference in it resolved as the document
+/// now defines its labels.
+#[derive(Debug)]
+pub(crate) struct Synced {
+    pub damage: Range<usize>,
+    pub parsed: Option<Slice>,
+}
 
 /// How an incremental sync changed the set of defined reference labels.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -72,13 +90,13 @@ impl Index {
 
     /// Make the starts right for a document of LEN characters, reading it
     /// through READ: the whole once, then what changed and the blocks
-    /// around it until an old start is found again. Returns the span whose
-    /// faces may have changed; None when nothing had.
-    pub(crate) fn sync(&mut self, len: usize, read: &mut Read<'_>) -> Option<Range<usize>> {
+    /// around it until an old start is found again. None when nothing had
+    /// changed. Stopped by STOP, what changed stays dirty for the next sync.
+    pub(crate) fn sync(&mut self, len: usize, read: &mut Read<'_>, stop: &NativeStop) -> Result<Option<Synced>, Stopped> {
         if !self.built || self.len != len {
-            return Some(self.rebuild(len, read));
+            return self.rebuild(len, read, stop).map(Some);
         }
-        let dirty = self.dirty.take()?;
+        let Some(dirty) = self.dirty.clone() else { return Ok(None) };
         // From the block before the one the change starts in: what arrives
         // can join a block to the one above it.
         let held = self.starts.partition_point_le(dirty.start);
@@ -91,26 +109,22 @@ impl Index {
             let cut = self.starts.get_pos(k);
             let end = self.starts.get_pos(k + 1).unwrap_or(len);
             let text = read(from..end);
-            let parsed = spans_with(&text, from == 0, &|_| false);
+            // The labels as they were: right unless this sync changes them.
+            let parsed = spans_until(&text, from == 0, &|label| self.defines(label), stop)?;
             // An opening delimiter may now match beyond this slice, or a
             // new closer here may match an earlier, still unmatched opener.
             if (parsed.body_start.is_none() && end < len)
                 || (from > 0 && self.body_start.is_none() && text.lines().any(FrontMatter::closes))
             {
-                return Some(self.rebuild(len, read));
+                return self.rebuild(len, read, stop).map(Some);
             }
             if from == 0 {
                 self.body_start = parsed.body_start.map(|end| text[..end].chars().count());
             }
             let found = char_starts(&text, &parsed.tops, from);
             if cut.is_none_or(|c| found.binary_search(&c).is_ok()) {
-                return Some(self.commit_sync(
-                    &SyncWindow { keep, held, after, k, from, cut, len },
-                    &text,
-                    &found,
-                    parsed.labels,
-                    read,
-                ));
+                let window = SyncWindow { keep, held, after, k, from, cut, len };
+                return self.commit_sync(&window, Slice { chars: from..end, text, parsed }, &found, read, stop).map(Some);
             }
             // Not found again: look twice as far.
             k = (k + (k - after).max(1)).min(self.starts.len());
@@ -120,11 +134,12 @@ impl Index {
     fn commit_sync(
         &mut self,
         win: &SyncWindow,
-        text: &str,
+        mut slice: Slice,
         found: &[usize],
-        parsed_labels: Vec<(usize, String)>,
         read: &mut Read<'_>,
-    ) -> Range<usize> {
+        stop: &NativeStop,
+    ) -> Result<Synced, Stopped> {
+        self.dirty = None;
         let cut_at = win.cut.unwrap_or(win.len);
         // The preceding block was read to detect a join. If the edited block
         // still starts where it did, the preceding block ends there as before
@@ -138,18 +153,19 @@ impl Index {
         let new_starts: Vec<(usize, ())> = found.iter().copied().take_while(|&s| s < cut_at).map(|s| (s, ())).collect();
         let k_clamped = win.k.min(self.starts.len());
         self.starts.replace_range(win.keep..k_clamped, new_starts);
-        let new_defs = if parsed_labels.is_empty() {
-            Vec::new()
-        } else {
-            defs(text, parsed_labels, win.from).into_iter().take_while(|(at, _)| *at < cut_at).collect()
-        };
-        match self.update_defs(win.from, win.cut, new_defs) {
+        let labels = std::mem::take(&mut slice.parsed.labels);
+        let new_defs = defs(&slice.text, labels, win.from).into_iter().take_while(|(at, _)| *at < cut_at).collect();
+        Ok(match self.update_defs(win.from, win.cut, new_defs) {
             // A parse keeps only a label's first definition, so one gone may
-            // hide another outside the span: read it all.
-            DefChange::Lost => self.rebuild(win.len, read),
-            DefChange::Gained => 0..win.len,
-            DefChange::Unchanged => damage_from..damage_to,
-        }
+            // hide another outside the span: read it all, now or, stopped,
+            // at the next sync.
+            DefChange::Lost if win.from > 0 || win.cut.is_some() => {
+                self.dirty = Some(0..win.len);
+                self.rebuild(win.len, read, stop)?
+            }
+            DefChange::Lost | DefChange::Gained => Synced { damage: 0..win.len, parsed: None },
+            DefChange::Unchanged => Synced { damage: damage_from..damage_to, parsed: Some(slice) },
+        })
     }
 
     /// Replace definitions in `[from, cut)` (or `[from, ∞)` when CUT is None)
@@ -203,17 +219,23 @@ impl Index {
         (k == after + 1 && found.binary_search(&start).is_ok() && alone).then_some(start)
     }
 
-    fn rebuild(&mut self, len: usize, read: &mut Read<'_>) -> Range<usize> {
+    fn rebuild(&mut self, len: usize, read: &mut Read<'_>, stop: &NativeStop) -> Result<Synced, Stopped> {
         let text = read(0..len);
-        let parsed = spans(&text);
+        let mut parsed = spans_until(&text, true, &|_| false, stop)?;
         self.body_start = parsed.body_start.map(|end| text[..end].chars().count());
         self.starts = OffsetTree::from_sorted(char_starts(&text, &parsed.tops, 0).into_iter().map(|s| (s, ())));
-        let new_defs = defs(&text, parsed.labels, 0);
+        let new_defs = defs(&text, std::mem::take(&mut parsed.labels), 0);
         self.labels = HashMap::new();
         self.add_labels(&new_defs);
         self.defs = OffsetTree::from_sorted(new_defs);
         (self.len, self.built, self.dirty) = (len, true, None);
-        0..len
+        Ok(Synced { damage: 0..len, parsed: Some(Slice { chars: 0..len, text, parsed }) })
+    }
+
+    /// [`Self::sync`] that nothing stops: its damage.
+    #[cfg(test)]
+    pub(crate) fn synced(&mut self, len: usize, read: &mut Read<'_>) -> Option<Range<usize>> {
+        self.sync(len, read, &NativeStop::never()).unwrap().map(|synced| synced.damage)
     }
 
     /// The blocks holding BEG..END: from the start of the block BEG is in
@@ -255,8 +277,8 @@ fn defs(text: &str, labels: Vec<(usize, String)>, base: usize) -> Vec<(usize, St
     char_starts(text, &offsets, base).into_iter().zip(labels).map(|(at, (_, label))| (at, label)).collect()
 }
 
-/// TOPS, byte offsets into TEXT, as character offsets from BASE.
-fn char_starts(text: &str, tops: &[usize], base: usize) -> Vec<usize> {
+/// TOPS, ascending byte offsets into TEXT, as character offsets from BASE.
+pub(crate) fn char_starts(text: &str, tops: &[usize], base: usize) -> Vec<usize> {
     if text.is_ascii() {
         return tops.iter().map(|&t| base + t).collect();
     }
@@ -275,7 +297,7 @@ mod tests {
     use super::*;
 
     fn sync_str(index: &mut Index, text: &str) -> Option<Range<usize>> {
-        index.sync(text.chars().count(), &mut |r| text.chars().skip(r.start).take(r.end - r.start).collect())
+        index.synced(text.chars().count(), &mut |r| text.chars().skip(r.start).take(r.end - r.start).collect())
     }
 
     #[test]

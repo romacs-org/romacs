@@ -1,14 +1,19 @@
 //! Push-invalidated client-side metadata, directory, truename, and content-hash cache.
 //!
-//! When the remote agent watches a directory via `inotify`, cached entries under
-//! that directory stay valid until a pushed `CacheInvalidate` or a local mutating
-//! RPC invalidates them. Unwatched entries expire after `soft_ttl`.
+//! An answer the agent calls `watched` stays valid until a pushed
+//! `CacheInvalidate` or `CacheUnwatched`, or a local mutating RPC. Only the
+//! agent knows what it watches, so anything else expires after `soft_ttl`.
+//! An answer that a push overtook is not kept at all.
+//!
+//! The promise is about names: the agent watches the directory it read, not
+//! those above it. Renaming one of those gives the names to other files
+//! unseen, until something is asked about that directory again.
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
-use romacs_remote_proto::msg::{DirEntry, FileAttr, OpenProbeResult};
+use romacs_remote_proto::msg::{DirEntry, FileAttr, FileKind, OpenProbeResult};
 
 #[derive(Clone)]
 struct Cached<T> {
@@ -45,7 +50,8 @@ pub struct RemoteCache {
     probes: HashMap<String, Cached<OpenProbeResult>>,
     files: HashMap<String, Cached<CachedFile>>,
     files_bytes: usize,
-    watched_dirs: HashSet<String>,
+    /// How often the agent has pushed a change.
+    pushes: u64,
     hits: AtomicU64,
     misses: AtomicU64,
 }
@@ -60,32 +66,44 @@ impl RemoteCache {
             probes: HashMap::new(),
             files: HashMap::new(),
             files_bytes: 0,
-            watched_dirs: HashSet::new(),
+            pushes: 0,
             hits: AtomicU64::new(0),
             misses: AtomicU64::new(0),
         }
     }
 
-    pub fn mark_parent_watched(&mut self, path: &str) {
-        if let Some(parent) = Path::new(path).parent().and_then(|p| p.to_str())
-            && !parent.is_empty()
-        {
-            self.watched_dirs.insert(parent.to_owned());
+    /// The pushes so far.
+    pub fn pushes(&self) -> u64 {
+        self.pushes
+    }
+
+    /// The agent saw PATHS change.
+    pub fn pushed_changes(&mut self, paths: &[String]) {
+        self.pushes += 1;
+        for path in paths {
+            self.invalidate_path(path);
         }
+    }
+
+    /// The agent stopped watching DIRS, and with them everything kept on the
+    /// promise of a push: each directory and what it holds.
+    pub fn pushed_unwatched(&mut self, dirs: &[String]) {
+        self.pushes += 1;
+        let dirs: HashSet<&Path> = dirs.iter().map(Path::new).collect();
+        let lost = |path: &str| {
+            let path = Path::new(path);
+            dirs.contains(path) || path.parent().is_some_and(|parent| dirs.contains(parent))
+        };
+        self.stats.retain(|(path, _), _| !lost(path));
+        self.dirs.retain(|path, _| !lost(path));
+        self.probes.retain(|path, _| !lost(path));
+        self.truenames.retain(|path, _| !lost(path));
+        self.files.retain(|path, _| !lost(path));
+        self.files_bytes = self.files.values().map(|file| file.value.data.len()).sum();
     }
 
     fn is_fresh<T>(&self, entry: &Cached<T>) -> bool {
         entry.watched || entry.inserted.elapsed() < self.soft_ttl
-    }
-
-    fn is_path_watched(&self, path: &str) -> bool {
-        if self.watched_dirs.contains(path) {
-            return true;
-        }
-        Path::new(path)
-            .parent()
-            .and_then(|p| p.to_str())
-            .is_some_and(|parent| self.watched_dirs.contains(parent))
     }
 
     pub fn get_stat(&self, path: &str, follow: bool) -> Option<Option<FileAttr>> {
@@ -99,8 +117,7 @@ impl RemoteCache {
         None
     }
 
-    pub fn put_stat(&mut self, path: &str, follow: bool, attr: Option<FileAttr>) {
-        let watched = self.is_path_watched(path);
+    pub fn put_stat(&mut self, path: &str, follow: bool, attr: Option<FileAttr>, watched: bool) {
         self.stats.insert(
             (path.to_owned(), follow),
             Cached { value: attr, inserted: Instant::now(), watched },
@@ -121,9 +138,6 @@ impl RemoteCache {
     pub fn put_dir(&mut self, path: &str, listing: CachedDir) {
         let now = Instant::now();
         let watched = listing.watched;
-        if watched {
-            self.watched_dirs.insert(path.to_owned());
-        }
         let base = path.trim_end_matches('/');
         for entry in &listing.entries {
             if entry.name == "." || entry.name == ".." {
@@ -135,12 +149,16 @@ impl RemoteCache {
                 } else {
                     format!("{base}/{}", entry.name)
                 };
+                // What a directory holds changes its own times unseen from here.
+                let watched = watched && attr.kind != FileKind::Directory;
                 self.stats.insert(
                     (child, false),
                     Cached { value: Some(attr.clone()), inserted: now, watched },
                 );
             }
         }
+        // With attributes it tells those of directories too, `..` at least.
+        let watched = watched && listing.entries.iter().all(|entry| entry.attr.is_none());
         self.dirs.insert(path.to_owned(), Cached { value: listing, inserted: now, watched });
     }
 
@@ -156,10 +174,9 @@ impl RemoteCache {
     }
 
     pub fn put_truename(&mut self, path: &str, truename: String) {
-        let watched = self.is_path_watched(path);
         self.truenames.insert(
             path.to_owned(),
-            Cached { value: truename, inserted: Instant::now(), watched },
+            Cached { value: truename, inserted: Instant::now(), watched: false },
         );
     }
 
@@ -174,18 +191,12 @@ impl RemoteCache {
         None
     }
 
-    pub fn put_probe(&mut self, path: &str, probe: OpenProbeResult) {
-        let watched = self.is_path_watched(path);
-        let now = Instant::now();
-        self.stats.insert(
-            (path.to_owned(), false),
-            Cached { value: probe.attr.clone(), inserted: now, watched },
-        );
-        self.truenames.insert(
-            path.to_owned(),
-            Cached { value: probe.truename.clone(), inserted: now, watched },
-        );
-        self.probes.insert(path.to_owned(), Cached { value: probe, inserted: now, watched });
+    /// WATCHED promises the file's attributes only: its true name and its
+    /// repository also depend on directories above, so they expire.
+    pub fn put_probe(&mut self, path: &str, probe: OpenProbeResult, watched: bool) {
+        self.put_stat(path, false, probe.attr.clone(), watched);
+        self.put_truename(path, probe.truename.clone());
+        self.probes.insert(path.to_owned(), Cached { value: probe, inserted: Instant::now(), watched: false });
     }
 
     pub fn get_file_fresh(&self, path: &str) -> Option<CachedFile> {
@@ -213,14 +224,10 @@ impl RemoteCache {
             self.files.clear();
             self.files_bytes = 0;
         }
-        if watched {
-            self.mark_parent_watched(path);
-        }
-        let is_watched = watched || self.is_path_watched(path);
         self.files_bytes += file.data.len();
         self.files.insert(
             path.to_owned(),
-            Cached { value: file, inserted: Instant::now(), watched: is_watched },
+            Cached { value: file, inserted: Instant::now(), watched },
         );
     }
 
@@ -256,10 +263,43 @@ impl RemoteCache {
         self.probes.clear();
         self.files.clear();
         self.files_bytes = 0;
-        self.watched_dirs.clear();
     }
 
     pub fn counters(&self) -> (u64, u64) {
         (self.hits.load(Ordering::Relaxed), self.misses.load(Ordering::Relaxed))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn file(path: &str, cache: &mut RemoteCache, watched: bool) {
+        cache.put_stat(path, false, None, watched);
+        let data = b"text".to_vec();
+        cache.put_file(path, CachedFile { data, total_size: 4, mtime_sec: 0, mtime_nsec: 0, sha256: Vec::new() }, watched);
+    }
+
+    #[test]
+    fn only_a_promised_answer_outlives_the_ttl() {
+        let mut cache = RemoteCache::new(Duration::ZERO);
+        file("/a/watched", &mut cache, true);
+        file("/a/not", &mut cache, false);
+        assert!(cache.get_stat("/a/watched", false).is_some());
+        assert!(cache.get_file_fresh("/a/watched").is_some());
+        assert!(cache.get_stat("/a/not", false).is_none(), "a watched neighbour promises nothing");
+        assert!(cache.get_file_fresh("/a/not").is_none());
+    }
+
+    #[test]
+    fn a_lost_watch_takes_back_its_promises_alone() {
+        let mut cache = RemoteCache::new(Duration::ZERO);
+        for path in ["/a", "/a/f", "/a/b/f", "/c/f"] {
+            file(path, &mut cache, true);
+        }
+        cache.pushed_unwatched(&["/a".to_owned()]);
+        let kept = |path| cache.get_file_fresh(path).is_some() && cache.get_stat(path, false).is_some();
+        assert_eq!(["/a", "/a/f", "/a/b/f", "/c/f"].map(kept), [false, false, true, true]);
+        assert_eq!(cache.files_bytes, 8);
     }
 }

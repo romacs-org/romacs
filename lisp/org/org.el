@@ -16987,6 +16987,9 @@ because, in this case the deletion might narrow the column."
 (put 'org-self-insert-command 'pabbrev-expand-after-command t)
 (put 'orgtbl-self-insert-command 'pabbrev-expand-after-command t)
 
+;; Romacs: a character it types shows before its fontification
+(put 'org-self-insert-command 'romacs-fontify-after-frame t)
+
 (defun org-transpose-words ()
   "Transpose words for Org.
 This uses the `org-mode-transpose-word-syntax-table' syntax

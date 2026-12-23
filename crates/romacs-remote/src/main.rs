@@ -46,6 +46,8 @@ fn finish(res: Result<(), String>) -> ExitCode {
 }
 
 fn serve(args: &[String]) -> Result<(), String> {
+    // While this is the only thread.
+    let _ = romacs_remote::sys::umask();
     match args.first().map(String::as_str) {
         Some("stdio") => server::serve_stream(io::stdin(), io::stdout(), 1),
         Some("daemon") => {

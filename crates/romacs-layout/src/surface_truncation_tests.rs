@@ -15,7 +15,7 @@ fn window(text: &str, images: Vec<InlineImage>) -> WindowSnapshot {
         height: 100, start_byte: 0, point_byte: 0, bidi: romacs_layout_input::BidiPolicy::default(), buffer_version: 1, mode_line: None, mode_line_face: FaceHandle(0), header_line: None,
         header_line_face: FaceHandle(0), vscroll_px: 0, hscroll: romacs_layout_input::Hscroll::default(), tab_width: 8, wrap: LineWrap::Truncate,
         cursor_off: false, cursor: romacs_layout_input::CursorKinds::default(), stretches: vec![], images, wrap_flips: vec![], prefixes: vec![], line_numbers: None,
-        chrome: romacs_layout_input::WindowChrome::default(), text: TextSlice { extends: vec![], raw: vec![], utf8: text.into(), face_runs: vec![] }, faces: vec![face] }
+        chrome: romacs_layout_input::WindowChrome::default(), text: TextSlice { extends: vec![], raw: vec![], utf8: text.into(), face_runs: vec![] }, faces: vec![face].into() }
 }
 
 /// A WIDTH by 20 slot at BYTE: surface 9 when SURFACE, else image 7.

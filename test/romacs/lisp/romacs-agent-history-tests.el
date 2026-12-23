@@ -1343,6 +1343,35 @@ harness, else nil."
                             (error nil))))
           (when handle (ignore-errors (romacs--harness-log-close handle))))))))
 
+(ert-deftest romacs-agent-history-an-unreadable-romacs-jsonl-hides-no-page ()
+  ;; Its notes' file there but not readable: the chat and its earlier pages
+  ;; still come, and the reader is told.  A quit is no failed read.
+  (skip-unless (fboundp 'romacs--harness-log-open))
+  (let ((sid "ac123456-7707-4111-8111-111111111111")
+        (seg-a "aa123456-7707-4111-8111-111111111111"))
+    (romacs-agent-history-tests--with-stored sid seg-a
+      (let ((m (romacs-agent--read-json manifest))
+            (romacs-agent-history-page '(1 500 1)) (asked 0) (said nil))
+        (puthash "segments" (romacs-agent--segments-object (list (list :harness 'claude :config-dir cfg :id seg-a))) m)
+        (romacs-agent--write-json manifest m)
+        (romacs-agent-history-tests--write-log proj seg-a '("first" "second" "third" "fourth"))
+        (cl-letf (((symbol-function 'romacs--agent-romacs-lookup)
+                   (lambda (&rest _) (cl-incf asked) (error "Agent answers: Input/output error")))
+                  ((symbol-function 'message)
+                   (lambda (format &rest args) (when format (push (apply #'format format args) said)))))
+          (let ((text (romacs-agent-history-tests--page-all (romacs-agent-history-tests--board-open sid))))
+            (dolist (prompt '("first" "second" "third" "fourth"))
+              (should (string-search prompt text)))))
+        (should (> asked 1))
+        (should (= asked (cl-count "Shown without its approval notes: Agent answers: Input/output error" said
+                                   :test #'equal)))
+        (cl-letf (((symbol-function 'romacs--agent-romacs-lookup) (lambda (&rest _) (signal 'quit nil))))
+          (should (eq (condition-case nil
+                          (romacs-agent-history-enrich-session-page
+                           (romacs-agent-get sid) (list (list :type 'input :uuid "u1" :text "hi")))
+                        (quit 'quit))
+                      'quit)))))))
+
 (ert-deftest romacs-agent-history-new-chat-writes-exact-uuids-to-romacs-jsonl ()
   ;; Sending a prompt and answering an approval on a new Claude chat records
   ;; the shared turn uuid and romacsRequest in romacs.jsonl for exact pairing.

@@ -157,6 +157,8 @@ pub(crate) fn fallback_of(default: Option<&Face>) -> Option<(&str, u32)> {
 #[derive(Default)]
 pub(crate) struct Faces {
     by_key: FxHashMap<u64, Vec<Rc<Realized>>>,
+    /// How many faces `by_key` holds, all buckets together.
+    len: usize,
     fonts: FxHashMap<ResolvedFontId, ResolvedFont>,
     no_font: NoFont,
 }
@@ -177,11 +179,12 @@ impl Faces {
     }
 
     /// How many faces are realised.
-    pub(crate) fn len(&self) -> usize { self.by_key.values().map(Vec::len).sum() }
+    pub(crate) fn len(&self) -> usize { self.len }
 
     /// Forget every face: the font rules changed, or too many were made.
     pub(crate) fn clear(&mut self) {
         self.by_key.clear();
+        self.len = 0;
         self.fonts.clear();
     }
 
@@ -202,6 +205,7 @@ impl Faces {
         };
         let made = Rc::new(made);
         self.by_key.entry(hash).or_default().push(made.clone());
+        self.len += 1;
         Ok(made)
     }
 }
@@ -663,4 +667,26 @@ fn the_ascii_probe_needs_no_second_round_of_glyph_bindings() {
         face.advance('…', &mut faces, &mut fonts);
         assert!(face.chars.borrow().contains_key(&'…'));
     }
+}
+
+/// The count a frame checks against `MAX_FACES`: one for each distinct
+/// face made, none for a face found again, none after a clear.
+#[test]
+fn the_face_count_follows_what_is_kept() {
+    let mut fonts = Fonts::Cells { line: 10.0, col: 10.0, columns: &romacs_layout_input::OneColumn };
+    let mut faces = Faces::default();
+    let shades = |faces: &mut Faces, fonts: &mut Fonts<'_>| for shade in 0..20 {
+        let face = Face { foreground: [shade; 3], ..crate::test_fonts::face("Liberation Mono", 16.0) };
+        faces.realize(&face, None, fonts).unwrap();
+    };
+    let held = |faces: &Faces| faces.by_key.values().map(Vec::len).sum::<usize>();
+    for _ in 0..2 {
+        shades(&mut faces, &mut fonts);
+        assert_eq!((faces.len(), held(&faces)), (20, 20));
+    }
+    faces.clear();
+    assert_eq!(faces.len(), 0);
+    shades(&mut faces, &mut fonts);
+    assert!(faces.set_no_font(&NoFont::EmptyBox));
+    assert_eq!((faces.len(), held(&faces)), (0, 0));
 }

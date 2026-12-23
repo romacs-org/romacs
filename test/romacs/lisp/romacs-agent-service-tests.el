@@ -192,6 +192,23 @@ pages make, then what the next look at those loaded finds."
           (should-not built)
           (should (= (romacs-agent-service--list-revision romacs-agent-service--list) revision)))))))
 
+(ert-deftest romacs-agent-service-takes-a-batch-off-a-long-backlog ()
+  "What a refresh leaves is the very list there was, not read or copied;
+an id told again within a batch is taken once."
+  (let* ((most romacs-agent-service--refresh-most)
+         (ids (cl-loop for i below (* 5 most) collect (format "s%d" i)))
+         (rest (nthcdr (1- most) ids))
+         (romacs-agent-service--dirty (append '("again" "s0" "again") ids))
+         (taken (romacs-agent-service--take-dirty)))
+    (should (equal taken (append '("again" "s0") (cl-subseq ids 1 (1- most)))))
+    (should (= (length taken) most))
+    (should (eq romacs-agent-service--dirty rest))
+    (let ((batches 0))
+      (while romacs-agent-service--dirty
+        (romacs-agent-service--take-dirty)
+        (cl-incf batches))
+      (should (= batches 5)))))
+
 (ert-deftest romacs-agent-service-remakes-only-the-changed-summary ()
   (romacs-agent-service-tests--with
     (romacs-agent-service-tests--make "lead" 'idle 1)

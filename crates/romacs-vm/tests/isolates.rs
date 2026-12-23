@@ -325,6 +325,32 @@ fn silent_socket_job(body: &str) -> String {
          {body}))")
 }
 
+/// A worker's connect runs in place, and an interrupt still ends it. Linux's:
+/// macOS's accept queue never fills, so the connect never waits.
+#[cfg(target_os = "linux")]
+#[test]
+fn an_interrupt_ends_a_workers_connect() {
+    use std::net::{TcpListener, TcpStream};
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    rustix::net::listen(&listener, 0).unwrap();
+    let addr = listener.local_addr().unwrap();
+    let mut queued = Vec::new();
+    while let Ok(stream) = TcpStream::connect_timeout(&addr, std::time::Duration::from_millis(300)) {
+        queued.push(stream);
+        assert!(queued.len() < 64, "the accept queue never filled");
+    }
+    let mut vm = vm();
+    let hs = Handshake::new("connect");
+    let job = format!("'(lambda () {} (make-network-process :name \"c\" :host \"127.0.0.1\" :service {} :noquery t) 'connected)", hs.ready(), addr.port());
+    let out = eval(&mut vm, &format!("(let* ((iso (isolate-create)) \
+        (f (progn (isolate-await (isolate-spawn 'list :isolate iso)) (isolate-spawn {job} :isolate iso)))) \
+        {} (romacs--isolate-wait 0.2) (isolate-interrupt iso) \
+        (list (condition-case e (isolate-await f 10) (quit 'interrupted) (error e)) \
+              (isolate-await (isolate-spawn '+ 1 1 :isolate iso))))", hs.await_ready()));
+    assert_eq!(out, "(interrupted 2)");
+    eval(&mut vm, "(isolate-kill-all)");
+}
+
 /// A worker waiting for a socket that never answers takes an interrupt as
 /// a quit within the bound, not at its wait's timeout or the spawner's
 /// kill: the wait polls the wake pipe the signal writes. The worker serves
@@ -684,6 +710,26 @@ fn cancelling_a_finished_future_does_not_hit_the_next_job() {
     let mut vm = vm();
     let out = eval(&mut vm, "(let* ((iso (isolate-create)) (a (progn (isolate-await (isolate-spawn 'list :isolate iso)) (isolate-spawn 'list 'quick :isolate iso))) (b (isolate-spawn '(lambda () (let ((n 0)) (while (< n 4000000) (setq n (1+ n))) 'slow-done)) :isolate iso))) (romacs--isolate-wait 0.3) (isolate-future-cancel a) (list (isolate-await a) (isolate-await b 20)))");
     assert_eq!(out, "((quick) slow-done)");
+}
+
+/// What had arrived is taken whole before a cancel decides, however many
+/// frames of the worker's lie ahead of the job's result.
+#[test]
+fn cancelling_a_finished_future_behind_many_frames_keeps_its_result() {
+    let mut vm = vm();
+    let dir = tempfile::tempdir().unwrap();
+    let after = dir.path().join("after");
+    // As many as the socket holds unread: few on macOS.
+    let frames = if cfg!(target_os = "macos") { 20 } else { 100 };
+    // The third job runs once the second's result is sent.
+    eval(&mut vm, &format!(r#"(let ((iso (isolate-create)))
+        (isolate-await (isolate-spawn 'list :isolate iso))
+        (isolate-spawn '(lambda () (dotimes (_ {frames}) (isolate-send-text 'parent "x"))) :isolate iso)
+        (setq finished (isolate-spawn 'list 'result :isolate iso))
+        (isolate-spawn 'write-region "" nil {after:?} :isolate iso) t)"#));
+    assert!(settles(|| after.exists()), "the jobs never ran");
+    assert_eq!(eval(&mut vm, "(progn (isolate-future-cancel finished) (list (isolate-future-done-p finished) (isolate-await finished 5)))"), "(t (result))");
+    eval(&mut vm, "(isolate-kill-all)");
 }
 
 #[test]

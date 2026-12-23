@@ -3,7 +3,7 @@
 use super::{FaceTable, TableRef, WindowFaces, buffer_of, decorated, mini_window, shown_rows};
 use crate::{Result, Value, Vm, coordinates::{ByteOffset, CharOffset, text_count}};
 use romacs_display_protocol::px;
-use romacs_layout_input::{Face, FaceHandle, FaceRun, TextSlice};
+use romacs_layout_input::{FaceHandle, FaceRun, TextSlice};
 
 /// A window's question, its rows unless a span, its highlighted region and
 /// whether it is the mini-window (`Vm::question`).
@@ -89,7 +89,7 @@ impl ShownText {
         }
     }
     pub(crate) fn line_numbers(&self) -> Option<&romacs_layout_input::LineNumbers> { self.line_numbers.as_ref() }
-    pub(crate) fn published_faces(&self, vm: &Vm) -> Vec<Face> { self.faces.published(vm.face_table(&self.table)) }
+    pub(crate) fn published_faces(&self, vm: &Vm) -> romacs_layout_input::Faces { self.faces.published(vm.face_table(&self.table)) }
     pub(crate) fn has_segments(&self) -> bool { self.segments.is_some() }
 }
 
@@ -279,9 +279,9 @@ impl Vm {
     pub(super) fn splice_mini_window(&mut self, window: Value, buffer: Value, shown: &mut ShownText) -> Result<Option<Vec<mini_window::Segment>>> {
         let spliced = self.splice_overlay_strings(window, buffer, &shown.text.utf8)?;
         if !spliced.has_strings() { return Ok(None); }
-        self.note_string();
         let TextSlice { utf8, face_runs, raw, extends } = &shown.text;
         let mut strings = Vec::with_capacity(spliced.string_faces.len());
+        for &(_, face) in &spliced.string_faces { self.note_read(face); }
         let ft = self.face_table(&shown.table);
         for (bytes, value) in &spliced.string_faces {
             strings.push(FaceRun { bytes: bytes.clone(), face: self.face_handle(ft, &mut shown.merged, *value) });
@@ -459,7 +459,7 @@ impl Vm {
     }
     /// `produce_stretch_glyph`: each RELATIVE space FACTOR times the pixel
     /// width of its glyph C in FACES, among STRETCHES by byte.
-    pub(super) fn relative_stretches(&mut self, relative: Vec<(usize, FaceHandle, char, f64)>, mut faces: Vec<Face>,
+    pub(super) fn relative_stretches(&mut self, relative: Vec<(usize, FaceHandle, char, f64)>, mut faces: romacs_layout_input::Faces,
                                      stretches: &mut Vec<romacs_layout_input::Stretch>) -> Result<()> {
         for (byte, face, c, factor) in relative {
             let runs = vec![FaceRun { bytes: 0..c.len_utf8(), face }];

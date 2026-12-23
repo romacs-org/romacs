@@ -1,10 +1,10 @@
 //! Window publication, shown-window cache keys, invalidation reads,
 //! shortcut reuse, fresh band refresh, and full window rebuilds.
 use super::display_trigger::OwnBand;
-use super::{Bands, Graph, ShownText, shown_rows};
+use super::{Bands, Graph, ShownText, WindowFaces, shown_rows};
 use crate::{Result, Value, Vm, data::Object};
 use romacs_face::BoundedDatum;
-use romacs_layout_input::{BandStretches, Face, FaceHandle, TextSlice, WindowSnapshot};
+use romacs_layout_input::{BandStretches, FaceHandle, Faces, TextSlice, WindowSnapshot};
 use std::sync::Arc;
 
 /// Copies of the lists a conversion read, each with its value as read.
@@ -16,20 +16,37 @@ type ReadCopies = Vec<(Value, BoundedDatum)>;
 pub(super) struct Conversion {
     window: u64,
     values: Option<Vec<Value>>,
-    /// The values are unrooted. Never follow them past a collection.
-    collections: u64,
+    /// The collections when it first noted a list or a string: the values
+    /// are unrooted. Never follow them past another.
+    collections: Option<u64>,
     strings: bool,
+}
+
+/// The strings windows show, by their bits, since the collection count
+/// they were noted at: what a write in place asks whether a window shows
+/// (`DisplayState::string_written`). A collection makes every window's key
+/// stale (`ShownKey::collections`), so what was noted before it goes.
+#[derive(Default, romacs_snapshot::Snapshot)]
+pub(super) struct ShownStrings {
+    collections: u64,
+    bits: crate::HashSet<u64>,
 }
 
 impl Conversion {
     fn new(window: u64) -> Self {
-        Self { window, values: Some(vec![]), collections: 0, strings: false }
+        Self { window, values: Some(vec![]), collections: None, strings: false }
     }
 }
 
 impl super::DisplayState {
     pub(super) fn converting(&self, window: u64) -> bool {
         self.conversion.as_ref().is_some_and(|c| c.window == window)
+    }
+    /// STRING was written in place: windows showing strings are converted
+    /// again if one may show it.
+    pub(crate) fn string_written(&mut self, string: Value) {
+        self.any_string_writes += 1;
+        if self.shown_strings.bits.contains(&string.0) { self.string_writes += 1; }
     }
 }
 
@@ -214,7 +231,7 @@ impl ShownKey {
     }
 }
 
-#[derive(Clone, romacs_snapshot::Snapshot)]
+#[derive(romacs_snapshot::Snapshot)]
 pub(super) struct Shown {
     pub(super) view_generation: u64,
     pub(super) text_revision: Option<u64>,
@@ -236,8 +253,8 @@ pub(super) struct Shown {
     /// The lists and vectors its conversion read, as data
     /// (`read_as_published`); none where one could not be copied.
     pub(super) read: Option<Vec<(Value, BoundedDatum)>>,
-    /// The in-place writes to strings (`DisplayState::string_writes`) when
-    /// it showed one, before, after or in place of text.
+    /// The in-place writes to shown strings (`DisplayState::string_writes`)
+    /// when it showed one, before, after or in place of text.
     pub(super) strings: Option<u64>,
     /// The image cache's removals (`ImageCache::removals`) when it showed
     /// an image or its placeholder: a flushed image is decoded again.
@@ -249,8 +266,8 @@ pub(super) struct Shown {
 }
 
 /// A reused window's bands as painted (`Vm::fresh_bands`): their text,
-/// stretches and faces, and the faces its table gained past its last
-/// publication's list.
+/// stretches and faces, and its table's list where that has grown past
+/// its last publication's.
 struct FreshBands {
     mode_line: Option<TextSlice>,
     header_line: Option<TextSlice>,
@@ -258,13 +275,13 @@ struct FreshBands {
     header_line_rule: Option<[u8; 3]>,
     mode_line_face: FaceHandle,
     header_line_face: FaceHandle,
-    added: Vec<Face>,
+    grown: Option<Faces>,
 }
 
 impl FreshBands {
     /// SNAPSHOT, a reused window's last publication, painting these bands.
     fn apply(self, snapshot: &mut Arc<WindowSnapshot>) {
-        if self.added.is_empty() && self.mode_line == snapshot.mode_line && self.header_line == snapshot.header_line
+        if self.grown.is_none() && self.mode_line == snapshot.mode_line && self.header_line == snapshot.header_line
             && self.band_stretches == snapshot.band_stretches && self.header_line_rule == snapshot.header_line_rule
             && self.mode_line_face == snapshot.mode_line_face && self.header_line_face == snapshot.header_line_face {
             return;
@@ -272,7 +289,7 @@ impl FreshBands {
         let snapshot = Arc::make_mut(snapshot);
         (snapshot.mode_line, snapshot.header_line, snapshot.band_stretches, snapshot.header_line_rule) = (self.mode_line, self.header_line, self.band_stretches, self.header_line_rule);
         (snapshot.mode_line_face, snapshot.header_line_face) = (self.mode_line_face, self.header_line_face);
-        snapshot.faces.extend(self.added);
+        if let Some(faces) = self.grown { snapshot.faces = faces; }
     }
 }
 
@@ -538,7 +555,7 @@ impl Vm {
         if self.display_state.conversion.is_none() { return; }
         let mutable = self.cons_pair(value).is_ok() || matches!(self.object_if(value), Some(Object::Vector(_)));
         if mutable && let Some(conversion) = &mut self.display_state.conversion && let Some(values) = &mut conversion.values {
-            if values.is_empty() { conversion.collections = self.gc.stats.collections; }
+            conversion.collections.get_or_insert(self.gc.stats.collections);
             values.push(value);
         }
     }
@@ -547,11 +564,19 @@ impl Vm {
     pub(crate) fn note_unknown(&mut self) {
         if let Some(conversion) = &mut self.display_state.conversion { conversion.values = None; }
     }
-    /// Note that a window's conversion showed a string: the window is reused
-    /// only until some string is written in place. A window that shows none
-    /// is reused whatever other code writes.
-    pub(crate) fn note_string(&mut self) {
-        if let Some(conversion) = &mut self.display_state.conversion { conversion.strings = true; }
+    /// Note that a window's conversion showed STRING: the window is reused
+    /// only until a string some window shows is written in place, whatever
+    /// other strings other code writes.
+    pub(crate) fn note_string(&mut self, string: Value) {
+        let Some(conversion) = &mut self.display_state.conversion else { return };
+        conversion.collections.get_or_insert(self.gc.stats.collections);
+        conversion.strings = true;
+        let (now, shown) = (self.gc.stats.collections, &mut self.display_state.shown_strings);
+        if shown.collections != now {
+            shown.bits.clear();
+            shown.collections = now;
+        }
+        shown.bits.insert(string.0);
     }
     /// VALUE, a list or a vector of glyphs, as data: none where it is too
     /// large or holds what no copy compares.
@@ -570,14 +595,14 @@ impl Vm {
     fn read_copies(&mut self, key: &ShownKey) -> Option<Vec<(Value, BoundedDatum)>> {
         let conversion = self.display_state.conversion.as_mut()?;
         let mut values = conversion.values.take()?;
-        if !values.is_empty() && conversion.collections != key.collections { return None; }
+        if conversion.collections.is_some_and(|noted| noted != key.collections) { return None; }
         values.sort_unstable_by_key(|value| value.0);
         values.dedup();
         let lists = ROW_LISTS.iter().map(|&index| key.variables[index]).filter(|&value| self.cons_pair(value).is_ok());
         values.into_iter().chain(lists).map(|value| Some((value, self.read_copy(value)?))).collect()
     }
     /// What the conversion that published SNAPSHOT under KEY read that changes
-    /// in place: copies of its lists (`read_copies`), and the string writes and
+    /// in place: copies of its lists (`read_copies`), and the shown strings' writes and
     /// image removals so far where it showed a string or an image.
     fn reads_of(&mut self, key: &ShownKey, snapshot: &WindowSnapshot) -> (Option<ReadCopies>, Option<u64>, Option<u64>) {
         let strings = self.display_state.conversion.as_ref().filter(|r| r.strings).map(|_| self.display_state.string_writes);
@@ -637,9 +662,9 @@ impl Vm {
     }
     /// What a plain header line in a window of BUFFER rests on beside its
     /// `ShownKey`: the updates asked of it (`mode_line_stamp`) and the
-    /// in-place writes to strings.
+    /// in-place writes to strings: its own, and those its properties hold.
     pub(super) fn band_stamp(&self, buffer: Value) -> (u64, u64) {
-        (self.mode_line_stamp(buffer), self.display_state.string_writes)
+        (self.mode_line_stamp(buffer), self.display_state.any_string_writes)
     }
     /// The new cursor offset when point can move on the published rows.
     fn reused_point(&mut self, window: Value, key: &ShownKey, snapshot: &WindowSnapshot, point: i64) -> Result<Option<usize>> {
@@ -701,9 +726,9 @@ impl Vm {
         let mode_line_face = self.named(ft, &face).ok_or("mode-line face required")?;
         let header_line_face = self.named(ft, &header_face).ok_or("header-line face required")?;
         // The bands may have asked for faces the published list predates.
-        let known = self.display_state.previous.get(&id).map_or(0, |p| p.faces.len());
-        let added = ft.faces.borrow().get(known..).unwrap_or(&[]).to_vec();
-        Ok(Some(FreshBands { mode_line, header_line, band_stretches, header_line_rule, mode_line_face, header_line_face, added }))
+        let grown = self.display_state.previous.get(&id).filter(|p| ft.len() > p.faces.len())
+            .map(|p| WindowFaces { default: p.faces[0].clone() }.published(ft));
+        Ok(Some(FreshBands { mode_line, header_line, band_stretches, header_line_rule, mode_line_face, header_line_face, grown }))
     }
 }
 
@@ -718,13 +743,14 @@ mod tests {
         vm.display_state.conversion = Some(Conversion::new(u64::MAX));
         let list = vm.alloc_cons(Value::TRUE, Value::NIL);
         vm.note_read(list);
-        vm.note_string();
+        let string = vm.eval_source_raw("(copy-sequence \"shown\")").unwrap();
+        vm.note_string(string);
         vm.frame_snapshot(400, 200).unwrap();
         let outer = vm.display_state.conversion.as_ref().unwrap();
         assert_eq!(outer.window, u64::MAX);
         assert!(outer.strings);
         assert_eq!(outer.values.as_ref().unwrap().len(), 1);
-        let before = outer.collections;
+        let before = outer.collections.unwrap();
         vm.eval_source_raw("(garbage-collect)").unwrap();
         let window = vm.selected_window_value().unwrap();
         let key = vm.shown_key(window, 400, 200).unwrap();
@@ -796,6 +822,40 @@ mod tests {
         }
     }
 
+    /// An edited window publishes the face list its table has published
+    /// already, copied only when the table gains a face; another buffer's
+    /// remapped default never shows in it.
+    #[test]
+    fn a_face_list_is_copied_only_when_its_table_grows() {
+        let mut vm = Vm::new();
+        vm.set_gc_stress(0);
+        vm.install_lisp_prelude().unwrap();
+        vm.set_frame_geometry(800, 600, 20, 10).unwrap();
+        vm.eval_source_raw(r##"(progn (setq mode-line-format nil)
+            (set-buffer (window-buffer)) (insert "one")
+            (set-window-new-pixel (selected-window) 290)
+            (setq lower (split-window-internal (selected-window) 290 nil 0.5))
+            (set-window-buffer lower (get-buffer-create "remapped"))
+            (set-buffer "remapped")
+            (set (make-local-variable 'face-remapping-alist) '((default :background "#123456")))
+            (set-buffer (window-buffer)))"##).unwrap();
+        let faces = |vm: &mut Vm, edit: &str| {
+            vm.eval_source_raw(edit).unwrap();
+            let frame = vm.frame_snapshot(800, 600).unwrap();
+            [0, 1].map(|at: usize| frame.windows[at].snapshot.faces.clone())
+        };
+        let same = |a: &[romacs_layout_input::Face], b: &[romacs_layout_input::Face]| std::ptr::eq(a, b);
+        faces(&mut vm, "nil");
+        let [first, remapped] = faces(&mut vm, r#"(insert "two")"#);
+        let [edited, _] = faces(&mut vm, r#"(insert "three")"#);
+        assert!(same(&first, &edited), "an edit showing no new face copies no list");
+        assert_ne!(first[0].background, remapped[0].background);
+        let [grown, other] = faces(&mut vm, r##"(insert (propertize "red" 'face '(:foreground "#ff0000")))"##);
+        assert!(grown.len() > first.len() && grown[..first.len()] == first[..]);
+        assert!(grown.iter().any(|face| face.foreground == [255, 0, 0]));
+        assert!(same(&remapped, &other), "another table's list stands");
+    }
+
     #[test]
     fn child_background_is_private_to_the_placed_window() {
         let mut vm = Vm::new();
@@ -804,11 +864,23 @@ mod tests {
         vm.eval_source_raw(r##"(set-buffer (window-buffer))
             (romacs--create-frame `((parent-frame . ,(selected-frame))
                 (width . 30) (height . 8) (background-color . "#123456")))"##).unwrap();
-        for _ in 0..3 {
+        let child = |vm: &mut Vm| {
             let frame = vm.frame_snapshot(800, 600).unwrap();
-            let child = &frame.children[0].windows[0].snapshot;
-            assert_eq!(child.faces[0].background, [0x12, 0x34, 0x56]);
+            let child = std::sync::Arc::clone(&frame.children[0].windows[0].snapshot);
             assert_eq!(vm.display_state.previous[&child.id].faces[0].background, frame.windows[0].snapshot.faces[0].background);
-        }
+            child
+        };
+        for _ in 0..3 { assert_eq!(child(&mut vm).faces[0].background, [0x12, 0x34, 0x56]); }
+        let same = |a: &std::sync::Arc<_>, b: &std::sync::Arc<_>| std::sync::Arc::ptr_eq(a, b);
+        let first = child(&mut vm);
+        assert!(same(&first, &child(&mut vm)), "an unchanged child frame's window is recoloured once");
+        vm.eval_source_raw(r##"(modify-frame-parameters (car (delq (selected-frame) (frame-list))) '((background-color . "#654321")))"##).unwrap();
+        let recoloured = child(&mut vm);
+        assert_eq!(recoloured.faces[0].background, [0x65, 0x43, 0x21]);
+        vm.eval_source_raw(r#"(insert "new")"#).unwrap();
+        let edited = child(&mut vm);
+        assert!(!same(&recoloured, &edited) && edited.text.utf8 == "new" && edited.faces[0].background == [0x65, 0x43, 0x21]);
+        vm.display_state.forget_window(edited.id);
+        assert!(!vm.display_state.recoloured.contains_key(&edited.id));
     }
 }
