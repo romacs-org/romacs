@@ -201,6 +201,7 @@ THEN, when given, is called once written."
                  (let ((streamed (romacs-agent-streamed session)))
                    (puthash value (or parent (gethash value streamed) t) streamed)))
                 (:compacting (setf (romacs-agent-compacting session) value))
+                (:driver-state (romacs-agent--apply-driver-state session value))
                 (:resume-at (setf (romacs-agent-driver-state session)
                                   (plist-put (romacs-agent-driver-state session) :resume-at value))))))
 
@@ -674,7 +675,7 @@ Returns nil if any note names a harness switch or a null conversation id."
 (defconst romacs-agent--option-keys
   '((:model . "model") (:effort . "effort") (:role . "role") (:parent . "parent") (:request . "clientRequestId")
     (:wake . "wake") (:worktree . "worktree") (:branch . "branch") (:plan . "plan") (:plan-from . "planFrom")
-    (:mode . "mode") (:fork . "forkedFrom") (:tracked . "tracked"))
+    (:mode . "mode") (:fork . "forkedFrom") (:tracked . "tracked") (:turn-effort . "turnEffort"))
   "A session's start options and their manifest names.")
 
 (defun romacs-agent--selection-object (selection)

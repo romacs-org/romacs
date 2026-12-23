@@ -159,12 +159,21 @@ harness's (`romacs-agent-mode-kind')."
           ((equal sandbox "workspaceWrite") 'edits)
           ((member approval '("untrusted" "on-request" "granular")) 'ask))))
 
-(defun romacs-agent--codex-apply-mode (mode params)
-  "Apply a 3-word Codex permission MODE string to `turn/start' PARAMS."
+(defun romacs-agent--codex-forget-sandbox (session)
+  "Trust only sandbox reports since SESSION attached.
+The ring can keep the handshake and omit a later settings change."
+  (when (eq (romacs-agent-harness session) 'codex)
+    (romacs-agent--apply-driver-state session '(:sandbox nil))))
+
+(add-hook 'romacs-agent-caught-up-functions #'romacs-agent--codex-forget-sandbox -100)
+
+(defun romacs-agent--codex-apply-mode (mode params current)
+  "Apply MODE to PARAMS, keeping CURRENT sandbox details on a type match."
   (pcase (split-string mode " ")
     (`(,approval ,sandbox ,reviewer)
      (puthash "approvalPolicy" approval params)
-     (puthash "sandboxPolicy" (romacs-mcp--object "type" sandbox) params)
+     (unless (equal current sandbox)
+       (puthash "sandboxPolicy" (romacs-mcp--object "type" sandbox) params))
      (puthash "approvalsReviewer" reviewer params))))
 
 (defun romacs-agent--codex-turn (session number items)
@@ -178,19 +187,22 @@ summarized in detail."
     (when model (puthash "model" model params))
     (when effort (puthash "effort" effort params))
     (when-let* ((mode (plist-get options :mode)))
-      (romacs-agent--codex-apply-mode mode params))
+      (romacs-agent--codex-apply-mode mode params (plist-get (romacs-agent-driver-state session) :sandbox)))
     (when romacs-agent-codex-service-tier
       (puthash "serviceTier" romacs-agent-codex-service-tier params))
     (when-let* (((plist-get (romacs-agent-driver-state session) :experimental))
                 (selected (or model (romacs-agent-model session)))
                 (settings (romacs-mcp--object "model" selected))
                 (mode (if (plist-get options :plan) "plan" "default")))
-      (when effort (puthash "reasoning_effort" effort settings))
+      (let* ((reported (plist-get (romacs-agent-driver-state session) :reported-effort))
+             (level (or effort (and (equal selected (car reported)) (cdr reported)))))
+        (when level (puthash "reasoning_effort" level settings)))
       (puthash "collaborationMode" (romacs-mcp--object "mode" mode "settings" settings) params))
     (romacs-agent-driver-rpc-request "turn/start" number params)))
 
 (defun romacs-agent--codex-compact (record)
   "Compact the thread, keeping RECORD's turn/start id for replies and replay."
+  (puthash "romacsCompact" t record)
   (romacs-mcp--object "id" (gethash "id" record) "method" "thread/compact/start"
                       "params" (romacs-mcp--object "threadId" (gethash "threadId" (gethash "params" record)))))
 
@@ -236,6 +248,14 @@ question by no answers."
     (romacs-mcp--object
      "id" wire
      "result" (pcase method
+                ("mcpServer/elicitation/request"
+                 (let* ((offer (gethash "persist" (gethash "_meta" params)))
+                        (session-p (and always (or (equal offer "session")
+                                                   (and (vectorp offer) (seq-contains-p offer "session" #'equal))))))
+                   (when (and always (not session-p))
+                     (user-error "Codex did not offer session approval for this tool"))
+                   (romacs-mcp--object "action" (if allow "accept" "decline") "content" :null
+                                       "_meta" (if session-p (romacs-mcp--object "persist" "session") :null))))
                 ("item/permissions/requestApproval"
                  (romacs-mcp--object "permissions" (if allow (gethash "permissions" params) (romacs-mcp--object))
                                      "scope" (if always "session" "turn")))
@@ -245,11 +265,33 @@ question by no answers."
                 (_ (romacs-mcp--object "decision" (cond (always "acceptForSession") (allow "accept") (t "decline"))))))))
 
 (defun romacs-agent--codex-select (session model effort)
-  "Nothing to write: each turn names its model and effort.  Neither can be
-cleared in a live thread: `restart' then."
-  (let ((now (romacs-agent--selection session)))
-    (when (or (and (plist-get now :model) (not model)) (and (plist-get now :effort) (not effort)))
-      'restart)))
+  "Apply MODEL and EFFORT with the next turn or restart SESSION.
+With no chosen model, resuming restores the persisted effort.  Clear
+it in the next collaboration mode instead, using the configured effort
+when known and the model default otherwise."
+  (let ((now (romacs-agent--selection session))
+        (state (romacs-agent-driver-state session)))
+    (cond ((and (plist-get now :model) (not model)) 'restart)
+          ((and (plist-get now :effort) (not effort))
+           (if (or model (not (plist-get state :experimental)) (not (romacs-agent-model session)))
+               'restart
+             (romacs-agent--apply-driver-state session (list :reported-effort (plist-get state :configured-effort)))
+             nil)))))
+
+(defun romacs-agent--codex-stale-effort-p (options)
+  "Whether OPTIONS say Codex may report an effort the user cleared.
+For turns predating turnEffort, resume may restore the old effort once."
+  (and (plist-get options :turn-effort) (not (plist-get options :effort))))
+
+(defun romacs-agent--codex-save-turn-effort (session event)
+  "Save whether the turn EVENT acknowledges for SESSION used explicit effort."
+  (when (and (eq (plist-get event :type) 'handshake) (plist-member event :turn-effort)
+             (romacs-agent--event-live-p session event) (romacs-agent--live-p session))
+    (let ((options (romacs-agent-options session)) (sent (plist-get event :turn-effort)))
+      (unless (eq sent (plist-get options :turn-effort))
+        (romacs-agent--set-options session (plist-put (copy-sequence options) :turn-effort sent))))))
+
+(add-hook 'romacs-agent-event-functions #'romacs-agent--codex-save-turn-effort)
 
 ;;; Startup and outstanding replies
 
@@ -274,7 +316,8 @@ missed steer's turn not while something holds the session (a renewal's
 note, a rollback): that one waits, and goes with the conversation it is
 left to (`romacs-agent--codex-owed-turns')."
   (let ((owed (plist-get (romacs-agent-driver-state session) :owed)))
-    (if (romacs-agent--held-p session)
+    (if (or (plist-get (romacs-agent-driver-state session) :compact-turn)
+            (romacs-agent--held-p session))
         (cl-find :reply owed :key #'car)
       (car owed))))
 
@@ -322,7 +365,10 @@ steers): each (TEXT IMAGES), oldest first."
 (defun romacs-agent--codex-notification-context (session method params)
   "Read the values needed for Codex notification METHOD with PARAMS."
   (pcase method
-    ((or "turn/started" "thread/tokenUsage/updated") (list :state (romacs-agent-driver-state session)))
+    ("turn/started" (list :state (romacs-agent-driver-state session) :effort (plist-get (romacs-agent-options session) :effort)))
+    ("thread/settings/updated"
+     (list :live (romacs-agent--live-p session) :stale-effort (romacs-agent--codex-stale-effort-p (romacs-agent-options session))))
+    ((or "thread/tokenUsage/updated" "account/rateLimits/updated") (list :state (romacs-agent-driver-state session)))
     ("turn/completed" (list :state (romacs-agent-driver-state session) :reply (romacs-agent-reply session)))
     ("item/reasoning/summaryTextDelta"
      (list :shown (romacs-agent--codex-shown session "reasoning" (gethash "itemId" params))))
@@ -364,11 +410,38 @@ steers): each (TEXT IMAGES), oldest first."
           ((not method)
            (let ((options (romacs-agent-options session)))
              (list :state state :model (plist-get options :model) :mode (plist-get options :mode)
+                   :effort (plist-get options :effort) :stale-effort (romacs-agent--codex-stale-effort-p options)
+                   :live (romacs-agent--live-p session) :now (and (plist-get state :usage-read) (float-time))
+                   :provider (romacs-agent-provider session) :thread (romacs-agent-harness-session session)
                    :interrupted (romacs-agent-interrupted session))))
           (t (let ((own (romacs-agent-harness-session session)) (params (gethash "params" line)))
                (nconc (list :thread own :candidate (plist-get state :codex-candidate))
                       (unless (romacs-agent--codex-other-thread-p own method params)
                         (romacs-agent--codex-notification-context session method params))))))))
+
+;;; Account usage
+
+(defun romacs-agent--codex-usage-timeout (session id)
+  "Expire SESSION's usage read ID without disturbing later reports."
+  (let ((read (plist-get (romacs-agent-driver-state session) :usage-read)))
+    (when (equal id (car read))
+      (romacs-agent--apply-driver-state session '(:usage-read nil))
+      (when (and (romacs-agent--live-p session)
+                 (equal read (list id (romacs-agent-provider session) (romacs-agent-harness-session session))))
+        (romacs-agent--raise session '(:type rate-limit :paused "Codex usage read timed out"))))))
+
+(defun romacs-agent--codex-usage-request (session)
+  "Ask the live thread's provider for a snapshot without starting a turn."
+  (when-let* (((romacs-agent--live-p session)) ((romacs-agent--harness-live-p session))
+              ((romacs-agent--ready-p session))
+              (thread (plist-get (romacs-agent-driver-state session) :thread))
+              ((equal thread (romacs-agent-harness-session session)))
+              (params (romacs-mcp--object "threadId" thread "excludeResetCreditDetails" t))
+              (line (romacs-agent-driver-rpc-request "account/rateLimits/read" (romacs-agent-request-id session) params))
+              (id (gethash "id" line)))
+    (romacs-agent--apply-driver-state session (list :usage-read (list id (romacs-agent-provider session) thread)))
+    (run-at-time 30 nil #'romacs-agent--codex-usage-timeout session id)
+    line))
 
 ;;; Files and registration
 
@@ -414,14 +487,16 @@ thread: its rollout, wherever its day put it, compressed or not."
   :renew #'ignore
   :manual-renew-only t
   :credentials-stamp #'romacs-agent--codex-credentials-stamp
+  :usage-request #'romacs-agent--codex-usage-request
   :select #'romacs-agent--codex-select
   :skills-probe #'romacs-agent--codex-skills-probe
   :models-probe #'romacs-agent--codex-models-probe
   :argv #'romacs-agent--codex-argv
   :next #'romacs-agent--codex-next
   :input #'romacs-agent--codex-input :compact-input #'romacs-agent--codex-compact
-  ;; A message steers the turn once Codex has named it, else waits for its end.
-  :steerable (lambda (session) (plist-get (romacs-agent-driver-state session) :turn))
+  :steerable (lambda (session)
+               (let ((state (romacs-agent-driver-state session)))
+                 (and (not (plist-get state :compact-turn)) (plist-get state :turn))))
   :interrupt #'romacs-agent--codex-interrupt
   :respond #'romacs-agent--codex-respond
   :request-event #'romacs-agent--codex-request-event
