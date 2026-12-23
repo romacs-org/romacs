@@ -67,6 +67,49 @@
     (should-not (string-search "wants to run" (shown)))
     (should-not (string-search "not recorded" (shown)))))
 
+(ert-deftest romacs-agent-log-cards-settle-out-of-the-user-s-narrowing ()
+  ;; The user has narrowed to their draft while the card above waits.
+  (romacs-agent-log-cards-tests--with
+    (draw :type 'approval :request-id "r" :tool "Bash" :input #s(hash-table test equal data ("command" "make")))
+    (let ((inhibit-read-only t))
+      (goto-char (point-max))
+      (insert "my draft"))
+    (let ((draft (- (point-max) (length "my draft"))))
+      (set-marker romacs-agent-log--input draft)
+      (set-marker romacs-agent-log--end draft)
+      (narrow-to-region draft (point-max)))
+    (draw :type 'attributed :request-id "r" :actor '(:kind "user") :decision "allow")
+    (draw :type 'answered :request-id "r" :behavior "allow")
+    (should (equal (buffer-string) "my draft"))
+    (should-not romacs-agent-log--asks)
+    (widen)
+    (let ((shown (buffer-substring-no-properties (point-min) (point-max))))
+      (should (string-match-p "asked to run Bash" shown))
+      (should-not (string-search "wants to run" shown))
+      (should (= (how-many "allowed by you" (point-min) (point-max)) 1))
+      (should (string-suffix-p "my draft" shown)))))
+
+(ert-deftest romacs-agent-log-cards-keep-code-boxed-when-links-change ()
+  ;; Showing links as written draws a card's words again: on the same card,
+  ;; the code in them alone on a box of its own.
+  (romacs-agent-log-cards-tests--with
+    (draw :type 'input :text "x"
+          :messages (list (list :from '(:name "peer") :kind "peer"
+                                :text "See [a](https://e.org).\n\n```sh\nls\n```\n")))
+    (cl-flet ((boxes (words)
+                (goto-char (point-min))
+                (search-forward words)
+                (let ((block (get-text-property (match-beginning 0) 'romacs-block)))
+                  (if (eq (car block) 'romacs-block) 1 (length block)))))
+      (let ((before (list (boxes "See") (boxes "ls"))))
+        (romacs-markdown-toggle-link-display)
+        (unwind-protect
+            (progn (should (string-search "https://e.org" (shown)))
+                   (should (equal (list (boxes "See") (boxes "ls")) before))
+                   (should (equal before '(1 2))))
+          (romacs-markdown-toggle-link-display))
+        (should (equal (list (boxes "See") (boxes "ls")) before))))))
+
 (ert-deftest romacs-agent-log-cards-say-who-and-what-went-wrong ()
   ;; A sender keeps its hue; only what needs seeing to takes a state's tone.
   (romacs-agent-log-cards-tests--with

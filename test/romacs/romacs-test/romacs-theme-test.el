@@ -185,7 +185,7 @@
     romacs-layer-selection romacs-landing-mark romacs-landing-word romacs-complete-current
     romacs-complete-match romacs-complete-prompt romacs-comment romacs-code romacs-result
     ansi-color-black ansi-color-bright-white diff-added diff-removed
-    dired-directory org-block org-level-1 org-level-8 outline-1)
+    dired-directory org-level-1 org-level-8 outline-1)
   "Faces every theme sets.")
 
 (romacs-deftest romacs-theme-every-covered-face-has-a-row ()

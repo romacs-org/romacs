@@ -4854,6 +4854,16 @@ It governs the Lisp printer, not the %s of a string in `format'.")
 
 (defvar yank-excluded-properties)
 
+;; Romacs: a box behind text (`romacs-block') belongs to the view it is in,
+;; and so does the room its text stands in from it.
+(defun yank-handle-block-property (block start end)
+  "Take off START..END, text on BLOCK, the prefixes that inset it there."
+  (when block (remove-text-properties start end '(line-prefix nil wrap-prefix nil))))
+
+(defvar yank-handled-properties)
+(add-to-list 'yank-handled-properties '(romacs-block . yank-handle-block-property))
+(add-to-list 'yank-excluded-properties 'romacs-block)
+
 (defun remove-yank-excluded-properties (start end)
   "Process text properties between START and END, inserted for a `yank'.
 Perform the handling specified by `yank-handled-properties', then

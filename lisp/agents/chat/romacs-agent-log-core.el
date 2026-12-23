@@ -533,15 +533,17 @@ slice 8b, when the composer gets its own buffer."
 (advice-add 'undo-redo :around #'romacs-agent-log--apply-undo-shifts)
 
 (defmacro romacs-agent-log--writing (&rest body)
-  "Run BODY silently with read-only lifted, recording composer motion.
-The undo command applies the recorded position changes to draft undo."
+  "Run BODY silently over the whole buffer with read-only lifted,
+recording composer motion: the transcript is written wherever the user
+has narrowed to.  The undo command applies the recorded position
+changes to draft undo."
   (declare (indent 0) (debug t))
   (let ((start (make-symbol "start"))
         (end (make-symbol "end")))
     `(let ((,start (and (consp buffer-undo-list) romacs-agent-log--input
                         (marker-position romacs-agent-log--input))))
        (unwind-protect
-           (with-silent-modifications ,@body)
+           (with-silent-modifications (save-restriction (widen) ,@body))
          (when-let* ((,start)
                      (,end (and romacs-agent-log--input
                                 (marker-position romacs-agent-log--input)))

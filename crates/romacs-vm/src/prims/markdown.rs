@@ -11,7 +11,9 @@ use super::Value;
 // FROM's are written again: the text before FROM has not changed since the
 // last call. With HIDE-LINKS non-nil, also mark labelled link syntax with
 // `invisible' `romacs-markdown-link'. Runs inside `with-silent-modifications',
-// else signals. Returns (START CHANGED . CODES).
+// else signals. Returns (START CHANGED . CODES): each code block as (LANGUAGE
+// BODY-START BODY-END GROWN-FROM BLOCK), BLOCK its (START . END) with its
+// fences, nil for front matter.
 defsubr! { name = "romacs-markdown--fontify", gnu = "romacs:markdown", effect = Global,
 fn markdown_fontify(cx, beg: Value, end: Value, faces: Value; optional from: Value, hide_links: Value) {
     cx.markdown_fontify(beg, end, faces, from, hide_links)
@@ -73,7 +75,7 @@ fn markdown_table_grid(cx, source: Value, width: Value, faces: Value; optional l
 // touched, and text it changed outside them loses its `fontified'. Runs
 // inside `with-silent-modifications'. Returns (START END . CODES), the
 // blocks written and their code blocks, each (LANGUAGE BODY-START BODY-END
-// nil).
+// nil BLOCK).
 defsubr! { name = "romacs-markdown--fontify-buffer", gnu = "romacs:markdown", effect = Global,
 fn markdown_fontify_buffer(cx, beg: Value, end: Value, faces: Value) {
     cx.markdown_fontify_buffer(beg, end, faces)

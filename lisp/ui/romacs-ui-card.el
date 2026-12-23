@@ -9,6 +9,8 @@
 ;;   `romacs-ui-card'    a head (icon, title, state, meta), a body, a footer
 ;;   `romacs-ui-bubble'  a short message on a box as wide as its words
 ;;   `romacs-ui-tag'     a state, or a key and its action, within a line
+;;   `romacs-ui-box-code' the one look of a block of code, in an edited file,
+;;                       and `romacs-ui-box-shown-code' in a view
 ;;
 ;; The box is a property of the whole stretch, one record however many
 ;; lines it has: no face marks its lines, no character draws its edge.  So
@@ -17,6 +19,8 @@
 ;; is `line-prefix' and `wrap-prefix'; the room above and below is the box
 ;; growing into the blank lines around it, which its caller leaves.
 ;; Batch shows the text.
+;; A header or mode line draws no box: a badge there is a pill or a chip
+;; of lisp/ui/romacs-ui.el, drawn by its face.
 
 ;;; Code:
 
@@ -119,6 +123,92 @@ ID is as `romacs-ui-card's.  Ends in a newline."
            `(,@(and id (list :id id)) :face ,(romacs-ui-surface-face look) :edge t :radius 10 :extent fit
              ;; Its left edge on the text's, as a card's is.
              :left ,(or column '(14)) :bleed (14 . ,(if column 0 romacs-ui-card--bleed))))))
+
+;;;; Code, in a buffer
+
+(defun romacs-ui-code-box (left &optional face id marked)
+  "The `romacs-block' of code whose text starts LEFT columns in, in FACE
+instead of `romacs-ui-code-surface', with ID.  Its text stands in from it
+by `romacs-ui-card--pad', but for code MARKED, with a quote's or an item's
+mark right beside it: there it leaves the mark out."
+  (let ((edge (max 0 (- left (length romacs-ui-card--pad)))))
+    `(romacs-block ,@(and id (list :id id)) :face ,(or face 'romacs-ui-code-surface) :radius 8
+                   ,@(cond (marked `(:left ,left :inset-right (8) :bleed (8 . 4)))
+                           ((zerop edge) '(:bleed (0 . 4)))
+                           (t `(:left ,edge :bleed (0 . 4)))))))
+
+(defun romacs-ui-box-shown-code (beg end left &optional marked)
+  "Stand BEG..END of the current buffer, the whole lines of a block of code
+shown and not edited, on a box of its own.  Its text starts LEFT columns
+in, MARKED or not (`romacs-ui-code-box'); at the left edge it is moved in
+from the box."
+  (let ((pad (and (zerop left) romacs-ui-card--pad)))
+    (add-text-properties beg end `(romacs-block ,(romacs-ui-code-box left nil nil marked) line-prefix ,pad wrap-prefix ,pad))))
+
+(defconst romacs-ui-card--code-pad `(space :width ,(length romacs-ui-card--pad))
+  "What code at the left edge stands in from its box in an edited file.
+The width of `romacs-ui-card--pad', and a value of the box's own: a prefix
+like this is taken off with the box, a string is someone else's and stays.")
+
+(defun romacs-ui-card--same-p (beg end key value)
+  "Whether KEY is VALUE all through BEG..END."
+  (and (equal (get-text-property beg key) value)
+       (= (next-single-property-change beg key nil end) end)))
+
+(defun romacs-ui-card--unpad (beg end)
+  "Take `romacs-ui-card--code-pad' off BEG..END, and no other prefix."
+  (dolist (key '(line-prefix wrap-prefix))
+    (let ((at beg))
+      (while (setq at (text-property-not-all at end key nil))
+        (let ((next (next-single-property-change at key nil end)))
+          (when (equal (get-text-property at key) romacs-ui-card--code-pad)
+            (remove-text-properties at next (list key nil)))
+          (setq at next))))))
+
+(defun romacs-ui-card--prefixed-p (pos)
+  "Whether the line at POS stands in already, by a prefix not a box's."
+  (not (member (or (get-text-property pos 'line-prefix) line-prefix) `(nil "" ,romacs-ui-card--code-pad))))
+
+(defun romacs-ui-box-code (beg end left &optional face marked)
+  "Stand BEG..END of the current buffer, a block of code in an edited file,
+on a box in FACE, writing it only where it is not there.  Its text starts
+LEFT columns in, MARKED or not (`romacs-ui-code-box').  At the left edge
+it is shown moved in from the box, unless its lines have a prefix that
+does so.  END is before the last line break: a fold ending there leaves
+that on its heading's line, and no two boxes touch.  So all have one ID,
+and a box Font Lock's worker hands over in pieces is one."
+  (when (< beg end)
+    (let ((block (romacs-ui-code-box left face 'code marked))
+          (pad (and (zerop left) (not (romacs-ui-card--prefixed-p beg)) romacs-ui-card--code-pad)))
+      (unless pad (romacs-ui-card--unpad beg end))
+      (unless (and (romacs-ui-card--same-p beg end 'romacs-block block)
+                   (or (null pad)
+                       (and (romacs-ui-card--same-p beg end 'line-prefix pad)
+                            (romacs-ui-card--same-p beg end 'wrap-prefix pad))))
+        (add-text-properties beg end `(romacs-block ,block ,@(and pad (list 'line-prefix pad 'wrap-prefix pad))))))))
+
+(defun romacs-ui-join-code (beg end)
+  "Stand the lines BEG..END on the box of the code right above them."
+  (let ((look (cdr (get-text-property (1- beg) 'romacs-block))))
+    (romacs-ui-box-code beg end
+                        (if (equal (get-text-property (1- beg) 'line-prefix) romacs-ui-card--code-pad) 0
+                          (+ (or (plist-get look :left) 0) (length romacs-ui-card--pad)))
+                        (plist-get look :face))))
+
+(defun romacs-ui-unbox-code (beg end &optional shown)
+  "Take the boxes of `romacs-ui-box-code' off BEG..END, or with SHOWN those
+of `romacs-ui-box-shown-code', and the room they gave their text."
+  (while (setq beg (text-property-not-all beg end 'romacs-block nil))
+    (let ((next (next-single-property-change beg 'romacs-block nil end))
+          (look (cdr-safe (get-text-property beg 'romacs-block))))
+      (cond (shown
+             (when (eq (plist-get look :face) 'romacs-ui-code-surface)
+               (remove-text-properties beg next '(romacs-block nil line-prefix nil wrap-prefix nil))))
+            ((eq (plist-get look :id) 'code)
+             (remove-text-properties beg next '(romacs-block nil))
+             ;; One round its text's own indentation gave it no room.
+             (unless (plist-get look :left) (romacs-ui-card--unpad beg next))))
+      (setq beg next))))
 
 (provide 'romacs-ui-card)
 ;;; romacs-ui-card.el ends here

@@ -46,6 +46,7 @@
 (require 'cl-lib)
 
 (declare-function org-list-item-body-column "org-list" (item))
+(declare-function org-presentation-blocks--follow-prefix "org-presentation-blocks" (pos))
 (defvar org-inlinetask-show-first-star)
 
 (defgroup org-indent nil
@@ -309,7 +310,9 @@ have `org-warning' face."
 	      nil 'face 'org-indent)))
     ;; Add properties down to the next line to indent empty lines.
     (add-text-properties (line-beginning-position) (line-beginning-position 2)
-			 `(line-prefix ,line wrap-prefix ,wrap)))
+			 `(line-prefix ,line wrap-prefix ,wrap))
+    (when (get-text-property (line-beginning-position) 'romacs-block)
+      (org-presentation-blocks--follow-prefix (line-beginning-position))))
   (forward-line))
 
 (defun org-indent-add-properties (beg end &optional delay)

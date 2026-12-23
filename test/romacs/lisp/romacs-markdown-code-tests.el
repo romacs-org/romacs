@@ -527,3 +527,15 @@ killed after, should BODY not close it."
     (while (search-forward "```" nil t) (replace-match "..."))
     (romacs-markdown-fontify-region (point-min) (point-max))
     (should-not (text-property-not-all (point-min) (point-max) 'romacs-block nil))))
+
+(ert-deftest romacs-markdown-code-hides-an-indented-fence-whole ()
+  ;; A fence that says nothing takes its indentation along, or the code's
+  ;; first line and the words after it would stand in by it.
+  (with-temp-buffer
+    (insert "- item\n\n  ```\n  one\n  two\n  ```\n\n  after\n")
+    (setq buffer-invisibility-spec '(romacs-markdown-markup))
+    (romacs-markdown-fontify-region (point-min) (point-max) nil t)
+    (should (equal (let ((out ""))
+                     (dotimes (i (buffer-size) out)
+                       (unless (invisible-p (1+ i)) (setq out (concat out (string (char-after (1+ i))))))))
+                   "- item\n\n  one\n  two\n\n  after\n"))))

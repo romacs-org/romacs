@@ -263,7 +263,16 @@ buffer has none."
             ;; for a severity wherever it shows.
             (dolist (face '("flymake-error" "flymake-error-echo" "flymake-warning" "flymake-warning-echo"
                             "flymake-note" "flymake-note-echo"))
-              (romacs-theme-modus--replace (concat "^ *`(" face " .*\n") "" face t)))
+              (romacs-theme-modus--replace (concat "^ *`(" face " .*\n") "" face t))
+            ;; An Org block stands on a rounded surface of its own
+            ;; (`org-presentation-blocks-surface'), not on bands.
+            (romacs-theme-modus--replace "`(org-block ((,c .*" "`(org-block ((,c :inherit modus-themes-fixed-pitch)))"
+                                         "org-block" t)
+            (dolist (face '("org-block-begin-line" "org-block-end-line"))
+              (romacs-theme-modus--replace
+               (concat "`(" face " .*")
+               (concat "`(" face " ((,c :inherit modus-themes-fixed-pitch :foreground ,fg-prose-block-delimiter)))")
+               face t)))
           (romacs-theme-modus--rename)
           (goto-char (point-min))
           (read (current-buffer)))))))

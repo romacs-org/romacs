@@ -161,9 +161,14 @@ DEPTH is the subagent nesting depth (default 0) for live refreshes."
                      (dimmed (or (plist-get outer 'romacs-agent-log-dimmed)
                                  (get-text-property at 'romacs-agent-log-dimmed)))
                      (depth (or (nth 3 info) 0))
+                     ;; The card's own box; those on it are its words'.
+                     (boxes (plist-get outer 'romacs-block))
+                     (card (if (eq (car boxes) 'romacs-block) boxes (car boxes)))
                      (fresh (romacs-agent-log-rounds--quote (list :text (nth 0 info)) (nth 1 info) depth)))
                 (cl-remf outer 'romacs-agent-log-dimmed)
+                (cl-remf outer 'romacs-block)
                 (add-text-properties 0 (length fresh) outer fresh)
+                (when card (setq fresh (romacs-ui-on-block fresh card)))
                 (setq fresh (romacs-agent-log--indent fresh depth))
                 (when dimmed
                   (add-face-text-property 0 (length fresh) 'romacs-agent-log-note nil fresh)

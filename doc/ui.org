@@ -632,6 +632,8 @@ the words alone.
   =:footer= a muted last line.  =:outline= draws the edge alone.
 - =romacs-ui-bubble= is a short message on a box as wide as its words.
 - =romacs-ui-block= is the box by itself, for text a view already draws.
+- =romacs-ui-tag= is a small one within a line of buffer text.  Header and
+  mode lines draw no boxes: a badge there is a pill or a chip.
 
 A box inside another is drawn on it.  Leave a blank line above and below a
 card: it grows a few pixels into each.
@@ -776,6 +778,9 @@ which keeps a =romacs-ui-section-heading= chevron true.
   - Move onto a block label to edit the original directive.  Arguments
     stay visible.  Incomplete blocks keep their literal syntax.  Entries
     in =org-block-faces= take precedence.
+  - A source, example or export block stands on the rounded surface that
+    code has in chats and Markdown files (=romacs-ui-box-code=).  To have
+    your own band instead, give =org-block= a background.
   - A checkbox replaces its unordered bullet.  Progress, dates and tags
     stay as text.  The agenda highlights today and the current time.
     Turning presentation off preserves remote undo and columns.

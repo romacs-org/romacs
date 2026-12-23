@@ -257,10 +257,10 @@ from a client other than this editor says which."
 request's card, or a line of its own when no card is open for it."
   (if-let* ((ask (romacs-agent-log--ask-of (plist-get event :request-id)))
             (end (romacs-agent-log-ask-end ask)))
-      (let ((line (concat text "\n")) (card (text-properties-at (1- end))))
-        (dolist (key '(face romacs-agent-log-keys romacs-agent-log-entry)) (cl-remf card key))
-        (add-text-properties 0 (length line) `(romacs-agent-log-answer t ,@card) line)
-        (romacs-agent-log--writing
+      (romacs-agent-log--writing
+        (let ((line (concat text "\n")) (card (text-properties-at (1- end))))
+          (dolist (key '(face romacs-agent-log-keys romacs-agent-log-entry)) (cl-remf card key))
+          (add-text-properties 0 (length line) `(romacs-agent-log-answer t ,@card) line)
           (save-excursion
             (goto-char end)
             (insert (romacs-agent-log--sealed line))

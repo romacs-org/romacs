@@ -242,12 +242,13 @@ impl Leaf<'_> {
         let Write { range: write, kept, mark_links } = write;
         let text = slice.text.as_str();
         let runs = markdown::runs_in(&parsed.spans, write.clone());
-        // A code block's text as far as it is written (narrowing may cut it).
+        // A code block as far as it is written (narrowing may cut it).
+        let within = |r: &Range<usize>| r.start.max(write.start)..r.end.min(write.end);
         let codes: Vec<markdown::Code> = parsed
             .codes
             .iter()
             .filter(|c| c.body.end > write.start && c.body.start < write.end)
-            .map(|c| markdown::Code { body: c.body.start.max(write.start)..c.body.end.min(write.end), ..c.clone() })
+            .map(|c| markdown::Code { body: within(&c.body), block: c.block.as_ref().map(within), ..c.clone() })
             .collect();
         let link_hide = if mark_links { clipped_ranges(&parsed.link_hide, &write) } else { Vec::new() };
         // The line the text changed from, and whether within it.
@@ -258,9 +259,10 @@ impl Leaf<'_> {
         let positions = if slice.map.is_ascii {
             Positions::ascii(slice.map.base)
         } else {
-            let mut offsets: Vec<usize> = Vec::with_capacity(2 + codes.len() * 2);
+            let mut offsets: Vec<usize> = Vec::with_capacity(2 + codes.len() * 4);
             offsets.push(write.start);
             offsets.extend(codes.iter().flat_map(|c| [c.body.start, c.body.end]));
+            offsets.extend(codes.iter().filter_map(|c| c.block.as_ref()).flat_map(|b| [b.start, b.end]));
             offsets.extend(line.map(|(line, _)| line));
             Positions::new(text, offsets, slice.map.base)
         };
@@ -417,7 +419,7 @@ impl Leaf<'_> {
         }
     }
 
-    /// CODES as a Lisp list, each (LANGUAGE BODY-START BODY-END GROWN-FROM).
+    /// CODES as a Lisp list, each (LANGUAGE BODY-START BODY-END GROWN-FROM BLOCK).
     fn markdown_code_list(&mut self, codes: &[markdown::Code], grown: &[Option<usize>], positions: &Positions) -> R<Value> {
         let mut list = Value::NIL;
         for (code, grown) in codes.iter().zip(grown).rev() {
@@ -429,7 +431,11 @@ impl Leaf<'_> {
                 Some(at) => positions.at(*at)?,
                 None => Value::NIL,
             };
-            let entry = [language, positions.at(code.body.start)?, positions.at(code.body.end)?, grown];
+            let block = match &code.block {
+                Some(block) => self.cons(positions.at(block.start)?, positions.at(block.end)?),
+                None => Value::NIL,
+            };
+            let entry = [language, positions.at(code.body.start)?, positions.at(code.body.end)?, grown, block];
             let entry = entry.iter().rev().fold(Value::NIL, |l, &v| self.cons(v, l));
             list = self.cons(entry, list);
         }
@@ -592,7 +598,7 @@ struct Write {
 
 /// What `markdown_write_runs` wrote: the position it starts at, the first
 /// whose face it changed, or nil, and the code blocks whose text ends
-/// there, as Lisp lists (LANGUAGE BODY-START BODY-END GROWN-FROM).
+/// there, as Lisp lists (LANGUAGE BODY-START BODY-END GROWN-FROM BLOCK).
 struct Written {
     start: Value,
     changed: Value,

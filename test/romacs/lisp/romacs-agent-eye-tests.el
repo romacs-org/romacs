@@ -225,7 +225,7 @@ them inherits."
           :at 50 :seq 7 :request 2
           :text "one [site](https://example.org)\ntwo")
     (let* ((shown (romacs-agent-eye-tests--shown (point-min) romacs-agent-log--end))
-           (indent (concat (romacs-agent-glyph 'subagent) " "))
+           (indent "    ")
            (mark-top (save-excursion (goto-char (point-min)) (search-forward "read") (copy-marker (match-beginning 0))))
            (mark-sub (save-excursion (goto-char (point-min)) (search-forward "two") (copy-marker (match-beginning 0)))))
       ;; Simulate rollback dimming on the subagent preview.

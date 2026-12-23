@@ -24,7 +24,7 @@
           (put-text-property body grown-from 'face prefix-face)
           (insert "ain() {}\n")
           (should (equal (romacs-markdown-grown-fence-tests--fontify from)
-                         (list (list "rust" body (point-max) grown-from))))
+                         (list (list "rust" body (point-max) grown-from (cons 1 (point-max))))))
           (should-not (text-property-not-all body grown-from 'face prefix-face))
           (should (eq (get-text-property grown-from 'face) 'romacs-markdown-code-block))
           (should (eq (get-text-property (1- (point-max)) 'face) 'romacs-markdown-code-block)))))))
@@ -50,7 +50,7 @@
                                    (put-text-property (car bad-face) (1+ (car bad-face))
                                                       'face (cdr bad-face)))
                                  (romacs-markdown-grown-fence-tests--fontify from))
-                  unless (equal actual '(("rust" 9 17 nil)))
+                  unless (equal actual '(("rust" 9 17 nil (1 . 17))))
                   collect (cons name actual))))
     (should (null failures))))
 
@@ -62,7 +62,18 @@
     (let ((from (point)))
       (insert "    def\n")
       (should (equal (romacs-markdown-grown-fence-tests--fontify from)
-                     (list (list nil 5 (point-max) nil)))))))
+                     (list (list nil 5 (point-max) nil (cons 5 (point-max)))))))))
+
+(ert-deftest romacs-markdown-grown-fence-codes-say-where-their-block-is ()
+  "Each code block comes with its place, fences and all, among wide text."
+  (with-temp-buffer
+    (insert "---\na: é\n---\n\né\n\n```sh\nls é\n```\n\n- x\n\n  ```\n  y\n  ```\n")
+    (let ((codes (romacs-markdown-grown-fence-tests--fontify)))
+      (should (equal (mapcar (lambda (code)
+                               (when-let* ((block (nth 4 code)))
+                                 (string-trim (buffer-substring-no-properties (car block) (cdr block)))))
+                             codes)
+                     '(nil "```sh\nls é\n```" "```\n  y\n  ```"))))))
 
 (provide 'romacs-markdown-grown-fence-tests)
 ;;; romacs-markdown-grown-fence-tests.el ends here
