@@ -254,12 +254,7 @@ explicit groups retain their input order.  Never shuffle caller input."
                      (mapcar (lambda (tag) (sort (gnosis-get-tag-themata tag) #'<)) tags)
                    (copy-tree thema-groups)))
          (all (gnosis-agent--unique-group-ids groups))
-         (rows (when all
-                 (gnosis-sqlite-select-batch
-                  (gnosis--ensure-db)
-                  "SELECT t.id, s.suspended, s.due_day FROM themata t
-                    JOIN scheduler_state s ON s.thema_id = t.id WHERE t.id IN (%s)" all)))
-         (eligible (gnosis-study--eligible-ids all rows (and due (gnosis--today-int))))
+         (eligible (gnosis-study--filter-eligible all due))
          (selected (seq-take eligible limit))
          (eligible-set (gnosis-agent--id-set eligible))
          (selected-set (gnosis-agent--id-set selected))
@@ -307,8 +302,10 @@ deferred as in `gnosis-agent-start-practice'."
 (cl-defun gnosis-agent-start-review-groups (&key tags thema-groups limit)
   "Reserve ordered scheduled review from TAGS or THEMA-GROUPS with LIMIT.
 Use the group format and dispositions of `gnosis-agent-start-practice-groups'.
-Also exclude items not due on the current logical day.  Like explicit topic
-review, do not apply the global daily new-item cap.  Ordering never changes
+Also exclude items not due on the current logical day, cards buried for
+today, and all but the first due sibling of a card family when
+`gnosis-bury-siblings' is non-nil.  Like explicit topic review, do not
+apply the global daily new-item cap.  Ordering never changes
 due dates; native acceptance uses ordinary FSRS and scheduled retry policy.
 Return API v1 status; use `gnosis-agent-status', `gnosis-agent-resume' and
 `gnosis-agent-cancel' with the returned session ID.  Detailed

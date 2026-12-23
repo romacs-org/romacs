@@ -115,6 +115,34 @@ card-family siblings when `gnosis-bury-siblings' is non-nil."
                   (puthash tag t seen-families))
              and collect id)))
 
+(defun gnosis-study--filter-eligible (ids due)
+  "Return the stored, unsuspended members of IDS, in order.
+When DUE is non-nil, also exclude not-due items, cards buried for today, and
+duplicate family siblings when `gnosis-bury-siblings' is non-nil."
+  (let* ((today (and due (gnosis--today-int)))
+         (sql (if today
+                  (format "SELECT t.id, s.suspended, s.due_day,
+                                  EXISTS (SELECT 1 FROM thema_bury b
+                                           WHERE b.thema_id = t.id AND b.buried_day = %d),
+                                  f.family_key,
+                                  EXISTS (SELECT 1 FROM thema_family f2
+                                            JOIN review_events e ON e.thema_id = f2.thema_id
+                                           WHERE f.family_key IS NOT NULL
+                                             AND f2.family_key = f.family_key
+                                             AND e.review_day = %d
+                                             AND e.event_id NOT IN (SELECT event_id FROM review_voids))
+                             FROM themata t
+                             JOIN scheduler_state s ON s.thema_id = t.id
+                             LEFT JOIN thema_family f ON f.thema_id = t.id
+                            WHERE t.id IN (%%s)"
+                          today today)
+                "SELECT t.id, s.suspended, s.due_day FROM themata t
+                  JOIN scheduler_state s ON s.thema_id = t.id
+                 WHERE t.id IN (%s)"))
+         (rows (when ids
+                 (gnosis-sqlite-select-batch (gnosis--ensure-db) sql ids))))
+    (gnosis-study--eligible-ids ids rows today)))
+
 (defun gnosis-study-topic-ids (nodes &optional due fwd back)
   "Return unique eligible themata linked to NODES.
 When DUE is non-nil, exclude not-due items, cards buried for today, and
@@ -123,37 +151,12 @@ BACK are explicit bounded graph depths, both defaulting to zero.  Ignore
 the daily new limit."
   (unless (and (natnump (or fwd 0)) (natnump (or back 0)))
     (user-error "Graph depths must be nonnegative integers"))
-  (let* ((today (and due (gnosis--today-int)))
-         (nodes (delete-dups
-                 (apply #'append
-                        (mapcar (lambda (id)
-                                  (gnosis-collect-nodes-at-depth id fwd back))
-                                nodes))))
-         (ids (gnosis-study--topic-linked-ids nodes))
-         (sql (if today
-                  (progn
-                    (cl-assert (integerp today))
-                    (format "SELECT t.id, s.suspended, s.due_day,
-                                    EXISTS (SELECT 1 FROM thema_bury b
-                                             WHERE b.thema_id = t.id AND b.buried_day = %d),
-                                    f.family_key,
-                                    EXISTS (SELECT 1 FROM thema_family f2
-                                              JOIN review_events e ON e.thema_id = f2.thema_id
-                                             WHERE f.family_key IS NOT NULL
-                                               AND f2.family_key = f.family_key
-                                               AND e.review_day = %d
-                                               AND e.event_id NOT IN (SELECT event_id FROM review_voids))
-                               FROM themata t
-                               JOIN scheduler_state s ON s.thema_id = t.id
-                               LEFT JOIN thema_family f ON f.thema_id = t.id
-                              WHERE t.id IN (%%s)"
-                            today today))
-                "SELECT t.id, s.suspended, s.due_day FROM themata t
-                  JOIN scheduler_state s ON s.thema_id = t.id
-                 WHERE t.id IN (%s)"))
-         (rows (when ids
-                 (gnosis-sqlite-select-batch (gnosis--ensure-db) sql ids))))
-    (gnosis-study--eligible-ids ids rows today)))
+  (let ((nodes (delete-dups
+                (apply #'append
+                       (mapcar (lambda (id)
+                                 (gnosis-collect-nodes-at-depth id fwd back))
+                               nodes)))))
+    (gnosis-study--filter-eligible (gnosis-study--topic-linked-ids nodes) due)))
 
 (defun gnosis-study-composition (ids)
   "Return counts for unique IDS as a plist.

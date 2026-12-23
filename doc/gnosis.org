@@ -1872,7 +1872,8 @@ Supply either an ordered list of tags or an ordered list of ID lists, not
 both.  Each tag is a group, with its members in ascending ID order.
 Explicit ID lists retain their order.  First membership wins overlaps;
 no thema receives a duplicate initial presentation.  Missing and suspended
-items are excluded; scheduled review also excludes not-yet-due items.
+items are excluded; scheduled review also excludes not-yet-due items,
+cards buried for today and all but one due sibling of a card family.
 Like explicitly selected topic review, this scheduled API ignores the
 global new-item cap, but never forces future-due cards into review.
 The required positive =:limit= caps unique eligible items across all groups.
@@ -1908,7 +1909,8 @@ accepted scheduled answers affect FSRS.  Nothing starts automatically.
 
 The command resolves the original selected IDs against current questions,
 so repairs made after practice are used.  Its confirmation shows counts of
-deleted, suspended, otherwise ineligible and not-yet-due exclusions.
+deleted, suspended, otherwise ineligible, not-yet-due, and buried or
+sibling exclusions.
 Selection is due-only, including eligible new cards.  Like explicit topic
 review, it does not apply =gnosis-new-themata-limit=; unrelated due cards
 cannot displace this selection.  It never unsuspends cards.
