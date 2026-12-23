@@ -459,6 +459,48 @@ last one's message `m-sent' its caller's, the caller bound."
          (dotimes (_ 2) (funcall fold))
          (should (equal (list when (car (romacs-agent-events-tests--told id))) (list when 61))))))))
 
+(ert-deftest romacs-agent-events-a-tail-with-no-record-counts-the-whole-journal ()
+  ;; Its host killed in a long last record: the tail read holds none, so the
+  ;; session has folded nothing.  All its turns are told, and once only
+  ;; however it is attached then: replayed from its start, from a cold
+  ;; summary, or read on from its journal's end; or while it is counted.
+  (require 'romacs-agent-tools)
+  (dolist (how '(replay cold on during))
+    (let ((romacs-agent-store--db nil) (count (symbol-function 'romacs--journal-turn-count)))
+      (romacs-agent-events-tests--with-session
+       0
+       (lambda (session journal)
+         (dolist (n (number-sequence 1 60))
+           (write-region (romacs-agent-events-tests--sent-turn n (* 2 n) nil) nil journal t 'silent))
+         (write-region (concat "{\"out\":{\"text\":\"" (make-string (* 5 1024 1024) ?x)) nil journal t 'silent)
+         (let* ((dir (romacs-agent-dir session)) (id (romacs-agent-id session))
+                (told (lambda () (car (romacs-agent-events-tests--told id))))
+                (fold (lambda (text)
+                        (dolist (line (split-string text "\n" t))
+                          (romacs-agent--record (romacs-agent-get id) (romacs-agent--parse-line line)))))
+                (all (lambda () (funcall fold (mapconcat (lambda (n) (romacs-agent-events-tests--sent-turn n (* 2 n) nil))
+                                                         (number-sequence 1 60) "")))))
+           (clrhash romacs-agent--sessions)
+           (setq session (romacs-agent--load dir))
+           (should (= (romacs-agent-seq session) 0))
+           (cl-letf (((symbol-function 'romacs-agent-tools--caller) #'ignore))
+             (if (eq how 'during)
+                 (cl-letf (((symbol-function 'romacs--journal-turn-count)
+                            (lambda (&rest args) (prog1 (apply count args) (funcall all)))))
+                   (should (eq (funcall told) :null)))
+               (should (equal (list how (funcall told)) (list how 60))))
+             (pcase how
+               ('replay (should (= (romacs-agent--attach-from session) 1))
+                        (funcall all))
+               ('cold (romacs-agent--write-json (expand-file-name "host.json" dir) (romacs-mcp--object "coldAttach" t))
+                      (should (= (romacs-agent--attach-from session) 0))
+                      (funcall fold (romacs-agent-events-tests--sent-turn 60 120 nil))
+                      (romacs-agent--apply-status session (romacs-mcp--object "seq" 121 "turns" 60 "state" "idle")))
+               ('on (let ((next (romacs-agent-events-tests--sent-turn 61 122 nil)))
+                      (write-region (concat "\n" next) nil journal t 'silent)
+                      (funcall fold next))))
+             (should (equal (list how (funcall told)) (list how (if (eq how 'on) 61 60)))))))))))
+
 (ert-deftest romacs-agent-events-pager-reads-one-snapshot ()
   ;; A pager reads its pages from one snapshot: a record added meanwhile
   ;; is not read.

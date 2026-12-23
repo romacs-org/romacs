@@ -158,16 +158,21 @@ counted last, and the caller's turn waits for it."
   "Count session ID's turns when it loaded from its records' tail
 \(`romacs-agent--turns-partial').  Whoever shows them asks: a long
 journal's count is waited for.  One that fails, or is quit, leaves them
-unknown, and is made again when next asked."
+unknown, and is made again when next asked.  A session whose tail held no
+record has folded none: its whole journal is counted, till it folds one
+\(`romacs-agent--record')."
   (when-let* ((session (romacs-agent-get id))
               (told (gethash session romacs-agent--turns-partial))
               (before (romacs-agent-turns session))
+              (seq (romacs-agent-seq session))
               (count (condition-case err
                          ;; What it folds later it counts as it folds it, in
                          ;; the journal by now or not.
-                         (romacs-agent-tools--turns-kept session (romacs-agent-seq session))
+                         (romacs-agent-tools--turns-kept session (if (zerop seq) most-positive-fixnum seq))
                        (error (message "romacs-agent: cannot count the turns of %s: %s" id (error-message-string err))
                               nil)))
+              ;; Its first record folded meanwhile: COUNT may hold it too.
+              ((or (> seq 0) (zerop (romacs-agent-seq session))))
               ;; Another count may have ended meanwhile.
               (told-since (gethash session romacs-agent--turns-partial)))
     ;; Those folded meanwhile are not in COUNT; those a host told are.
