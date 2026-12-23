@@ -1003,7 +1003,11 @@ Call inside the save transaction, before any thema writes."
                                        (car gnosis--draft-original))))))
                     themata)
     (user-error
-     "Draft target changed; copy your text and reopen the intended thema")))
+     "Draft target changed; copy your text and reopen the intended thema"))
+  (when (cdr (remove "NEW" (mapcar #'car themata)))
+    (user-error
+     (concat "Two entries have this thema's ID; set the copy's GNOSIS_ID to NEW "
+             "(if that line is read-only, undo the paste and yank the copy)"))))
 
 ;;;###autoload
 (cl-defun gnosis-add-thema (type &optional keimenon hypothesis

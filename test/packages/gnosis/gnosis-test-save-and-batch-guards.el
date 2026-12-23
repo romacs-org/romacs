@@ -71,5 +71,43 @@
               (should (equal '(101 104) (gnosis-review-state-selected started))))
           (mapc #'kill-buffer (seq-difference (buffer-list) buffers)))))))
 
+;;; Native drafts
+
+(defun gnosis-test-guards--change (old new)
+  "Replace the last OLD in this draft with NEW."
+  (goto-char (point-max))
+  (search-backward old)
+  (replace-match new t t))
+
+(ert-deftest gnosis-guards-copied-entry-keeps-its-edit ()
+  (gnosis-test-with-db
+    (let ((gnosis-save-hook nil) (gnosis-review-editing-p nil))
+      (gnosis-test--add-basic-thema "Question" "original" nil nil 101)
+      (save-window-excursion
+        (unwind-protect
+            (progn
+              (gnosis-edit-thema 101)
+              ;; Copy the whole entry below itself and change only the copy.
+              (let ((entry (buffer-string)))
+                (goto-char (point-max))
+                (insert "\n")
+                (insert-for-yank entry))
+              (gnosis-test-guards--change "original" "variant")
+              (let ((text (buffer-string)))
+                (should (string-search
+                         "GNOSIS_ID to NEW"
+                         (cadr (should-error (gnosis-save) :type 'user-error))))
+                (should (equal text (buffer-string))))
+              (should (equal '((101 ("original"))) (gnosis-select '[id answer] 'themata)))
+              ;; As the message says, a NEW copy saves beside the original.
+              (gnosis-test-guards--change ":GNOSIS_ID: 101" ":GNOSIS_ID: NEW")
+              (gnosis-save)
+              (should-not (get-buffer "*Gnosis Edit*"))
+              (should (equal '("original") (gnosis-get 'answer 'themata '(= id 101))))
+              (should (equal '(("original") ("variant"))
+                             (sort (gnosis-select 'answer 'themata nil t)
+                                   (lambda (a b) (string< (car a) (car b)))))))
+          (when (get-buffer "*Gnosis Edit*") (kill-buffer "*Gnosis Edit*")))))))
+
 (provide 'gnosis-test-save-and-batch-guards)
 ;;; gnosis-test-save-and-batch-guards.el ends here
