@@ -56,25 +56,30 @@ pub(super) struct Reader<'a> {
     fds: VecDeque<OwnedFd>,
     /// The peer closed its end: a read found end of file.
     closed: bool,
+    /// The classes the peer's hello and this display agreed on: none before it.
+    agreed: Vec<u16>,
 }
 
 impl<'a> Reader<'a> {
-    pub fn new(stream: &'a UnixStream) -> Self { Self { stream, decoder: Decoder::default(), fds: VecDeque::new(), closed: false } }
+    pub fn new(stream: &'a UnixStream) -> Self { Self { stream, decoder: Decoder::default(), fds: VecDeque::new(), closed: false, agreed: Vec::new() } }
 
     /// Whether the stream ended because the peer closed it, not because it
     /// broke or carried what this side does not read.
     pub fn closed(&self) -> bool { self.closed }
 
     /// The next event; `None` once the stream ends or breaks, a hello
-    /// shares neither class, a frame is malformed, or a record is short of
-    /// descriptors, after which the stream is not read again.
+    /// shares neither class, a record is of a class not agreed on, a frame is
+    /// malformed, or a record is short of descriptors, after which the stream
+    /// is not read again.
     pub fn next(&mut self) -> Option<Event> {
         loop {
             while let Some(record) = self.decoder.pop().ok()? {
                 if let Ok(hello) = Hello::read(&record) {
-                    agreed(&hello)?;
+                    self.agreed = agreed(&hello);
+                    if self.agreed.is_empty() { return None; }
                     continue;
                 }
+                if !self.agreed.contains(&record.class) { return None; }
                 match record.class {
                     FRAME_CLASS if matches!(record.kind, frame::PAINT | frame::POPUP_PAINT | frame::POPUP_HIDE) => return self.browser(&record),
                     SURFACE_CLASS if matches!(record.kind, surface::REGION_MAP | surface::REGION_UNMAP | surface::SHM_PAINT | surface::DMABUF_PAINT) => {
@@ -156,10 +161,9 @@ pub(super) fn end_of(error: &std::io::Error) -> SurfaceStreamEnd {
     }
 }
 
-/// Whether a peer's HELLO shares a class this display speaks.
-fn agreed(hello: &Hello) -> Option<()> {
-    let mut versions = classes().into_iter().map(|ours| romacs_record::hello::agree(&ours, &hello.classes).version());
-    versions.any(|version| version.is_ok()).then_some(())
+/// The classes this display speaks that a peer's HELLO shares.
+fn agreed(hello: &Hello) -> Vec<u16> {
+    classes().into_iter().filter(|ours| romacs_record::hello::agree(ours, &hello.classes).version().is_ok()).map(|ours| ours.id).collect()
 }
 
 /// The (producer, seq) a shared-memory paint's payload starts with.

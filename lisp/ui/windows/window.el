@@ -6616,8 +6616,12 @@ value can be also stored on disk and read back in a new session."
 				     1)))))
 	      (if (window-sizable-p window (- size) horizontal 'safe pixelwise)
                   (progn
-                    (setq new (split-window-no-error
-                               window size horizontal pixelwise))
+                    ;; A pixel size is exact: rounded to a multiple of
+                    ;; the character size, the edge would move.
+                    (setq new (let ((window-resize-pixelwise
+                                     (or window-resize-pixelwise pixelwise)))
+                                (split-window-no-error
+                                 window size horizontal pixelwise)))
                     (setq window-combination-limit nil))
 		;; Give up if we can't resize window down to safe sizes.
 		(error "Cannot resize window %s" window))
@@ -6632,7 +6636,7 @@ value can be also stored on disk and read back in a new session."
 
 	    ;; Now process the current window (either the one we've just
 	    ;; split or the last child of its parent).
-	    (window--state-put-1 item window ignore totals)
+	    (window--state-put-1 item window ignore totals pixelwise)
 	    ;; Continue with the last window split off.
 	    (setq window new))))))))
 

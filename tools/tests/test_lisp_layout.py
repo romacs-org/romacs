@@ -15,8 +15,7 @@ sys.path.insert(0, str(ROOT / 'tools/lib'))
 import lisp_functions as lisp  # noqa: E402
 import lisp_layout  # noqa: E402
 GUI_MODULES = (
-    'startup', 'find-file', 'buffer-switch', 'workspace-completion',
-    'editing', 'dired', 'install-command',
+    'startup', 'buffer-switch', 'editing', 'install-command',
 )
 
 

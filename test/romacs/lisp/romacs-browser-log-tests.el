@@ -13,6 +13,7 @@
 ;;; Code:
 
 (require 'ert)
+(require 'romacs-test-cef)
 (require 'cl-lib)
 (require 'romacs-browser-mode)
 
@@ -20,14 +21,6 @@
   (expand-file-name "romacs-browser-resources/stub-helper.py"
                     (file-name-directory (or load-file-name buffer-file-name)))
   "Stand-in browser helper script requiring no CEF.")
-
-(defun romacs-browser-log-tests--cef-helper ()
-  "Return the real `romacs-browser' helper path if present, else nil."
-  (let* ((named (getenv "ROMACS_BROWSER_TEST_HELPER"))
-         (helper (if (member named '(nil ""))
-                     (expand-file-name "romacs-browser" invocation-directory)
-                   named)))
-    (and (file-regular-p helper) (file-executable-p helper) helper)))
 
 (defun romacs-browser-log-tests--read-file (path)
   "Return contents of PATH as a string, or empty string if missing."
@@ -196,9 +189,7 @@ is `xdg', unsets `ROMACS_BROWSER_LOG' and binds `XDG_STATE_HOME' inside `dir'."
 
 (ert-deftest romacs-browser-log-records-real-helper-launch-and-exit-cef ()
   "Real CEF helper launch and exit appear in an isolated 0600 `browser.log'."
-  (let ((helper (romacs-browser-log-tests--cef-helper)))
-    (unless (file-exists-p "/usr/lib/cef/libcef.so") (ert-skip "no CEF at /usr/lib/cef"))
-    (unless helper (ert-skip "no browser helper (ROMACS_BROWSER_TEST_HELPER)"))
+  (let ((helper (romacs-test-cef-required)))
     (romacs-browser-log-tests--with-temp-log override
       (let ((page-file (expand-file-name "hello.html" dir)))
         (write-region "<!doctype html><title>HelloLog</title><p>Hi</p>" nil page-file nil 'silent)
@@ -206,7 +197,7 @@ is `xdg', unsets `ROMACS_BROWSER_LOG' and binds `XDG_STATE_HOME' inside `dir'."
          log-file
          `(progn
             (require 'romacs-browser)
-            (setq romacs-browser-cef-path '("/usr/lib/cef")
+            (setq romacs-browser-cef-path (list ,(romacs-test-cef-directory))
                   romacs-browser-helper-program ,helper)
             (let ((page (romacs-browser-open-page ,(concat "file://" page-file))))
               (romacs-browser-wait-load page 30)
@@ -215,7 +206,7 @@ is `xdg', unsets `ROMACS_BROWSER_LOG' and binds `XDG_STATE_HOME' inside `dir'."
         (should (= (logand (file-modes log-file) #o777) #o600))
         (let ((text (romacs-browser-log-tests--read-file log-file)))
           (should (string-match-p "\\[start\\] launch pid=[0-9]+ mode=headless" text))
-          (should (string-match-p "cef=/usr/lib/cef" text))
+          (should (string-search (concat "cef=" (romacs-test-cef-directory)) text))
           (should (string-match-p "\\[exit\\] pid=[0-9]+ .* paints=[0-9]+ paints_dropped=[0-9]+" text)))))))
 
 (provide 'romacs-browser-log-tests)

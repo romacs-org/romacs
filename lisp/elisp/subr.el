@@ -6262,6 +6262,29 @@ See also `string-equal'."
   (declare (side-effect-free t))
   (eq t (compare-strings string1 0 nil string2 0 nil t)))
 
+(defun string-match-case-matters-p (alist string)
+  "Whether ignoring case can change how ALIST's regexps match STRING.
+Each element of ALIST is a regexp or a cons with one as its car, and the
+first to match STRING is the one used, as in `assoc-default'.  Return nil
+only when the same one matches at the same places with `case-fold-search'
+nil and t, or none matches with either.  An invalid regexp counts as
+non-nil, for the caller's own match to signal.  Keep the match data."
+  (save-match-data
+    (let ((inhibit-changing-match-data nil)
+          matters found)
+      (while (and alist (not matters) (not found))
+        (let* ((elt (car alist))
+               (regexp (if (consp elt) (car elt) elt)))
+          (condition-case nil
+              (setq found (let ((case-fold-search nil))
+                            (and (string-match regexp string) (match-data t)))
+                    matters (not (equal found
+                                        (let ((case-fold-search t))
+                                          (and (string-match regexp string) (match-data t))))))
+            (error (setq matters t))))
+        (setq alist (cdr alist)))
+      matters)))
+
 (defun string-prefix-p (prefix string &optional ignore-case)
   "Return non-nil if STRING begins with PREFIX.
 PREFIX should be a string; the function returns non-nil if the

@@ -53,6 +53,16 @@ impl Leaf<'_> {
         let point = self.point()?;
         self.editor_position_marker(point)
     }
+    /// Whether point or a marker lies between BEG and END of the current
+    /// buffer, at neither.
+    pub(crate) fn position_held(&mut self, beg: Value, end: Value) -> std::result::Result<bool, Fault> {
+        let (beg, end) = self.validate_region(beg, end)?;
+        let text = self.vm.current_text().map_err(Fault::Error)?;
+        let span = text.accessible_span(beg, end).map_err(Fault::Error)?;
+        let point = text.point();
+        Ok((span.start < point && point < span.end)
+            || (span.end.0 > span.start.0 + 1 && text.markers().any_between(span.start.0 + 1, span.end.0 - 1)))
+    }
     pub(crate) fn editor_position_marker(&mut self, position: i64) -> Out {
         let buffer = self.current_buffer()?;
         let point = Value::integer(position).map_err(Fault::Error)?;

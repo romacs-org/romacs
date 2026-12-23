@@ -292,6 +292,13 @@
        (romacs-landing--refresh-style)
        (should (= (point) (+ (point-min) 3)))))))
 
+(ert-deftest romacs-landing-offers-an-agent-before-files ()
+  (romacs-landing-tests--visit
+   (lambda ()
+     (goto-char (point-min))
+     (dolist (label '("Start agent" "Open file" "Open project"))
+       (should (search-forward label nil t))))))
+
 (ert-deftest romacs-landing-keeps-each-panes-focused-button ()
   (romacs-landing-tests--visit
    (lambda ()

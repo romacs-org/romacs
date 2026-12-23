@@ -1,0 +1,5 @@
+## Observable by a package
+
+| # | mechanism | GNU | romacs | why |
+|---|---|---|---|---|
+| LISP-FLYMAKE-PROC | Flymake's engine from before Emacs 26 | Pinned GNU (`45b0f7699df`, `lisp/progmodes/flymake-proc.el`) has the engine that picked a command by file name (`flymake-proc-allowed-file-name-masks`), read its output by `flymake-proc-err-line-patterns` and wrote copies of the file to disk. Loading it adds `flymake-proc-legacy-flymake` to `flymake-diagnostic-functions` everywhere. `flymake-cc` disables it in its buffers. | The file is gone, with the names it defined, the obsolete ones such as `flymake-allowed-file-name-masks` and `flymake-simple-make-init` included. Backends in `flymake-diagnostic-functions` are the only way in. GNU's `flymake-tests.el` passes without it. | No library loaded it: every bundled mode has a backend of its own. **Package-observable:** `(require 'flymake-proc)` fails, as for a package that has not changed since Emacs 26. | <!-- symbols: flymake-proc-legacy-flymake, flymake-proc-allowed-file-name-masks, flymake-proc-err-line-patterns, flymake-cc -->

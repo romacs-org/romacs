@@ -205,6 +205,7 @@ known! {
     SpecialEventMap = "special-event-map",
     RomacsCommandLoopLevel = "romacs--command-loop-level",
     RomacsMinibufLevel = "romacs--minibuf-level",
+    RomacsMinibuffersMade = "romacs--minibuffers-made",
     RomacsFiltering = "romacs--filtering",
     RomacsProcessTurn = "romacs--process-turn",
     BufferLockCycle = "buffer-lock-cycle",

@@ -324,6 +324,17 @@ class QuickTools(unittest.TestCase):
             'tools/tests/test_module_ert.py'])
 
 
+class Native(unittest.TestCase):
+    def test_what_a_mac_compiles_differently_is_native(self):
+        for name in ('crates/romacs-vm/src/host/darwin.rs', 'crates/romacs-browser/src/bin/romacs-browser/application.m',
+                     'crates/romacs-vm/Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', '.cargo/config.toml', 'tools/check-macos'):
+            with self.subTest(name=name):
+                self.assertRegex(name, impact.NATIVE)
+        for name in ('lisp/browser/romacs-browser.el', 'README.md', 'tools/dev-check', 'crates/romacs-vm/AGENTS.md'):
+            with self.subTest(name=name):
+                self.assertNotRegex(name, impact.NATIVE)
+
+
 class Select(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -350,7 +361,7 @@ class Select(unittest.TestCase):
         self.assertTrue(self.select('crates/romacs-display-runtime/assets/romacs.desktop')['filter'])
 
     def test_standalone_tools_only_reach_their_python_suite(self):
-        for tool, suite in (('worktree-prune', 'worktree_prune'), ('lib/scaling_probes.py', 'scaling_probes')):
+        for tool, suite in (('check-macos', 'check_macos'), ('worktree-prune', 'worktree_prune'), ('lib/scaling_probes.py', 'scaling_probes')):
             answer = self.select('tools/' + tool)
             self.assertEqual((answer['filter'], answer['harnesses']), ('', {}))
             self.assertEqual(answer['python'], [f'tools/tests/test_{suite}.py'])
@@ -553,17 +564,17 @@ class Select(unittest.TestCase):
 
     def test_mapped_inputs_only_reach_their_rust_tests(self):
         for path, target in (('doc/themes.org', 'gnu_completion'),
-                             (impact.HARNESS_DIR + 'test_fileio_live.py', 'fileio_observer')):
+                             (impact.HARNESS_DIR + 'test_find_file_live.py', 'find_file')):
             result = self.select(path, landing=True)
             self.assertFalse(result['everything'] or result['packages'])
             self.assertEqual(set(result['files']), {'romacs-vm-gui::' + target})
         metadata = impact.metadata_of(ROOT)
         scene = impact.select([impact.HARNESS_DIR + 'scene_helpers.py'], ROOT, metadata, landing=True)
-        self.assertTrue({'romacs-vm-gui::fileio_observer', 'romacs-vm-gui::find_file'} <= scene['files'].keys())
+        self.assertIn('romacs-vm-gui::find_file', scene['files'])
         self.assertFalse(scene['packages'])
-        fileio = impact.select([impact.HARNESS_DIR + 'fileio_live.py'], ROOT, metadata, landing=True)
-        self.assertEqual(set(fileio['files']), {'romacs-vm-gui::fileio_observer'})
-        self.assertFalse(fileio['packages'] or fileio['harnesses'])
+        find_file = impact.select([impact.HARNESS_DIR + 'find_file_live.py'], ROOT, metadata, landing=True)
+        self.assertEqual(set(find_file['files']), {'romacs-vm-gui::find_file'})
+        self.assertFalse(find_file['packages'])
         for test in (impact.AGENT_RUNNER_TEST, impact.SCENE_HELPERS_TEST):
             only = self.select(test, landing=True)
             self.assertEqual(only['python'], [test])
@@ -634,6 +645,11 @@ class Select(unittest.TestCase):
         self.assertNotIn('startup_failed', self.select('crates/romacs-vm-gui/src/fonts.rs')['harnesses'])
         self.assertIn('live_update', self.select('lisp/session/live/romacs-live.el')['harnesses'])
         self.assertIn('live_update', self.select('crates/romacs-vm-gui/harness/live_update_live.py')['harnesses'])
+        for path in ('src/host/fs.rs', 'src/host/fs/output.rs', 'src/host/blocking.rs', 'src/park.rs',
+                     'src/prims/directory.rs', 'src/prim/leaf/fileio/stream.rs'):
+            self.assertIn('slow_disk', self.select(f'crates/romacs-vm/{path}')['harnesses'], path)
+        self.assertIn('slow_disk', self.select('crates/romacs-vm-gui/harness/slow_disk.py')['harnesses'])
+        self.assertNotIn('slow_disk', self.select('crates/romacs-vm/src/parked.rs')['harnesses'])
         self.assertIn('agent', self.select('lisp/agents/service/romacs-agent-service-peer.el')['harnesses'])
         self.assertIn('agent', self.select('lisp/ui/romacs-list.el')['harnesses'])
         # A rule naming one library holds wherever the tree keeps it, and for that library alone.

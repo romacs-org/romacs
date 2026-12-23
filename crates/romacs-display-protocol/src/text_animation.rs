@@ -166,7 +166,7 @@ impl TextAnimation {
                 };
                 if !view.valid() {
                     vec![]
-                } else if self.still {
+                } else if self.still || self.kind.settles_after().is_some_and(|end| moved >= end) {
                     romacs_logo::frame(view, 0.0)
                 } else {
                     romacs_logo::landing::moving_frame(view, moved)

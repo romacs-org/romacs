@@ -23,7 +23,7 @@ mod fullscreen;
 mod native;
 mod render_state;
 pub(crate) use native::GuiFrameNativeWindowState;
-pub(super) use native::NativeTextInputPolicy;
+pub(super) use native::{NativeTextInputPolicy, SHOWS_BEHIND};
 pub(crate) use render_state::{GuiFrameRenderState, ImePreedit};
 pub(super) use render_state::newly_active_presentation;
 

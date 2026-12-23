@@ -160,7 +160,8 @@ instances) is derived again when it changes.")
       it owes (an answer to its harness's request); :ready once started
       up, or nil to wait for an answer; absent, it is ready at launch.
       Messages wait until ready;
-  :resume-environment ENTRIES   added to its environment on a resume;
+  :resume-environment ENTRIES   added to its environment on a resume, but
+      not for a message, which it then reads first (`romacs-agent-resume');
   :streamed-skip ()   optional: called in a buffer of journal lines, a
       function of a line's start and end saying whether it only streams
       what a whole record among them says again (Claude's `stream_event'

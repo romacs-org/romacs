@@ -32,15 +32,27 @@ const TURN_ENDS: [&[u8]; 5] = [
     b"\"type\":\"turn.failed\"",
 ];
 
+/// Whether LINE is of a turn of a Codex subagent's, which ends on the
+/// session's connection too: its record names the turn it began under.
+fn of_subagent(line: &[u8]) -> bool {
+    memmem::find(line, b"\"rootTurnId\":").is_some()
+        && serde_json::from_slice::<serde_json::Value>(line).is_ok_and(|record| {
+            let turn = |field| record.pointer("/out/params/turn")?.get(field)?.as_str();
+            turn("rootTurnId").is_some_and(|root| turn("id") != Some(root))
+        })
+}
+
 /// Whether LINE, a journal line, ends a turn: a turn end, or an error
 /// answering Codex's `turn/start` (its success answers at the start).
 fn ends_turn(line: &[u8]) -> bool {
     line.starts_with(b"{\"out\":")
         && (TURN_ENDS.iter().any(|end| memmem::find(line, end).is_some())
             || (memmem::find(line, b"\"id\":\"turn/start:").is_some() && memmem::find(line, b"\"error\":").is_some()))
+        && !of_subagent(line)
 }
 
-/// The turns the journal at PATH saw end, counted without parsing a line.
+/// The turns the journal at PATH saw end, counted without parsing a line but
+/// those that end a Codex turn.
 ///
 /// # Errors
 ///
@@ -273,6 +285,8 @@ mod tests {
             r#"{"out":{"id":"session/prompt:5","result":{"stopReason":"cancelled"}},"seq":4}"#,
             r#"{"out":{"id":"session/prompt:7","error":{"code":-1}},"seq":5}"#,
             r#"{"out":{"method":"turn/completed","params":{}},"seq":6}"#,
+            r#"{"out":{"method":"turn/completed","params":{"threadId":"a","turn":{"id":"t1","rootTurnId":"t1"}}},"seq":6}"#,
+            r#"{"out":{"method":"turn/completed","params":{"threadId":"b","turn":{"id":"t2","rootTurnId":"t1"}}},"seq":6}"#,
             r#"{"out":{"type":"result","subtype":"success"},"seq":7}"#,
             r#"{"out":{"type":"user","content":[{"type":"tool_result"}]},"seq":8}"#,
             r#"{"out":{"id":"turn/start:9","result":{"turn":{"id":"t"}}},"seq":9}"#,
@@ -281,7 +295,7 @@ mod tests {
             r#"{"out":{"type":"turn.failed"},"seq":12}"#,
         ];
         std::fs::write(&path, lines.join("\n") + "\n").unwrap();
-        assert_eq!(count_turns(&path).unwrap(), 8);
+        assert_eq!(count_turns(&path).unwrap(), 9);
         std::fs::remove_file(&path).unwrap();
         std::fs::remove_dir(&dir).unwrap();
     }

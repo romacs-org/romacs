@@ -98,6 +98,24 @@ fn connect_joined(id: StreamId, shared: &Arc<Shared>) -> (Peer, std::thread::Joi
     (peer, thread)
 }
 
+/// A peer's records are read only of the classes both hellos named: a
+/// browser frame from a surfaces-only peer, and any before its hello, end
+/// the stream instead of a paint no one would ack.
+#[test]
+fn a_record_of_a_class_not_agreed_on_ends_the_stream() {
+    let hide = (romacs_browser_proto::FRAME_CLASS, romacs_browser_proto::frame::POPUP_HIDE, romacs_browser_proto::frame::hide(1));
+    let unmap = (SURFACE_CLASS, surface::REGION_UNMAP, 1_u64.to_le_bytes().to_vec());
+    for (greeted, (class, kind, payload)) in [(true, hide), (false, unmap)] {
+        let (ours, theirs) = UnixStream::pair().expect("a socketpair");
+        let thread = std::thread::spawn(move || run(StreamId(1), &theirs, Arc::new(Shared::default()), || {}));
+        let mut bytes = Vec::new();
+        if greeted { Hello { epoch: 0, pid: 1, classes: vec![surface_class()] }.record().encode_into(&mut bytes); }
+        romacs_record::record::encode(1, class, kind, &payload, &mut bytes);
+        romacs_record::channel::send_all(&ours, &bytes, &[]).expect("sent");
+        assert_eq!(thread.join().expect("ended"), SurfaceStreamEnd::Error);
+    }
+}
+
 fn producer(stream: StreamId, producer: u64) -> Key { Key { stream, producer } }
 
 #[test]

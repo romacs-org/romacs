@@ -6,7 +6,7 @@ use super::plan::{FolderState, Pair};
 use crate::db::files::{only_in_archive_export_folders, only_in_spam_folders};
 use crate::db::index::{index_files, indexed_message_of};
 use crate::db::tag::apply_tags_to;
-use crate::maildir::{StagedDelivery, apply_flag_rename, plan_flag_rename};
+use crate::maildir::{FlagRenames, StagedDelivery, apply_flag_rename, plan_flag_rename};
 use crate::model::{MailConfig, MailError};
 use rusqlite::{Connection, OptionalExtension, params};
 use rustc_hash::FxHashSet;
@@ -79,6 +79,7 @@ pub struct SyncCommit {
     pub local_folder: String,
     pub uidvalidity: u32,
     pub highest: u32,
+    /// Rows to write, but for what flag pulls change in them.
     pub rows: Vec<Pair>,
     pub drop_rows: Vec<String>,
     /// Files delivered (or recovered) by this pass, to index.
@@ -92,7 +93,8 @@ pub struct SyncCommit {
 /// A server flag change for one paired local file.
 #[derive(Debug, Clone)]
 pub struct FlagPull {
-    pub base: String,
+    /// The row once the file has its flags, and not before.
+    pub agreed: Pair,
     pub path: PathBuf,
     pub flags: Flags,
 }
@@ -212,22 +214,17 @@ pub fn apply_commit_with_partial(
         index_commit_files(conn, config, &commit.local_folder, &published.all_new, &mut out)?;
         // A file renamed since the pass listed it (the user retagged it) keeps
         // its old agreed flags, so the next pass merges both changes.
-        let mut stale: Vec<&str> = Vec::new();
+        let mut agreed: Vec<&Pair> = Vec::new();
         if published.err.is_none() {
             for pull in &commit.flag_pulls {
-                match pull_flags(conn, &pull.path, pull.flags)? {
-                    Some(threads) => out.changed_threads.extend(threads),
-                    None => stale.push(&pull.base),
+                if pull_flags(conn, &pull.path, pull.flags, &mut out.changed_threads)? {
+                    agreed.push(&pull.agreed);
                 }
-            }
-        } else {
-            for pull in &commit.flag_pulls {
-                stale.push(&pull.base);
             }
         }
         out.changed_threads.sort_unstable();
         out.changed_threads.dedup();
-        persist_sync_rows(conn, commit, &stale, &published.unpublished_bases, published.err.is_none())?;
+        persist_sync_rows(conn, commit, &agreed, &published.unpublished_bases, published.err.is_none())?;
         if let Some(err) = published.err {
             return Err(err);
         }
@@ -239,7 +236,7 @@ pub fn apply_commit_with_partial(
 fn persist_sync_rows(
     conn: &mut Connection,
     commit: &SyncCommit,
-    stale: &[&str],
+    agreed: &[&Pair],
     unpublished_bases: &FxHashSet<String>,
     advance_highest: bool,
 ) -> Result<(), MailError> {
@@ -260,7 +257,8 @@ fn persist_sync_rows(
         for row in commit
             .rows
             .iter()
-            .filter(|r| !stale.contains(&r.base.as_str()) && !unpublished_bases.contains(&r.base))
+            .filter(|r| !unpublished_bases.contains(&r.base))
+            .chain(agreed.iter().copied())
         {
             up.execute(params![
                 commit.account,
@@ -321,18 +319,15 @@ fn is_inbox_folder(folder: &str) -> bool {
 
 /// A new file of a message the index already has takes the message's flags
 /// (its tags win over the copy's), so later two-way passes agree.  Returns
-/// the file's path after the rename.
+/// the file's path after the rename; where another has that name it keeps its own.
 fn match_message_flags(conn: &Connection, path: &Path, message: i64) -> Result<PathBuf, MailError> {
     let mut stmt = conn.prepare_cached("SELECT tag FROM tags WHERE message_id = ?1")?;
     let tags = stmt
         .query_map([message], |r| r.get::<_, String>(0))?
         .collect::<Result<Vec<_>, _>>()?;
     match plan_flag_rename(path, &tags) {
-        Some(to) => {
-            apply_flag_rename(path, &to)?;
-            Ok(to)
-        }
-        None => Ok(path.to_path_buf()),
+        Some(to) if !is_taken(apply_flag_rename(path, &to))? => Ok(to),
+        _ => Ok(path.to_path_buf()),
     }
 }
 
@@ -360,16 +355,27 @@ fn inbox_arrivals(conn: &Connection, paths: &[PathBuf]) -> Result<(usize, Vec<i6
     Ok((count, threads))
 }
 
+/// Whether a flag rename was refused as another file has the name.
+fn is_taken<T>(renamed: Result<T, MailError>) -> Result<bool, MailError> {
+    match renamed {
+        Ok(_) => Ok(false),
+        Err(MailError::Io(err)) if err.kind() == std::io::ErrorKind::AlreadyExists => Ok(true),
+        Err(err) => Err(err),
+    }
+}
+
 /// Take a server flag change into the index (its tags, and every file of the
 /// message renamed to match), or just rename the file the index lacks.
-/// `None` when the file is no longer there.
+/// Threads that changed go to `changed`.  False when the file is no longer
+/// there or another has its new name.
 fn pull_flags(
     conn: &mut Connection,
     path: &Path,
     flags: Flags,
-) -> Result<Option<Vec<i64>>, MailError> {
+    changed: &mut Vec<i64>,
+) -> Result<bool, MailError> {
     if !path.is_file() {
-        return Ok(None);
+        return Ok(false);
     }
     let key = path.to_string_lossy().into_owned();
     let target: Option<(i64, i64)> = conn
@@ -380,22 +386,27 @@ fn pull_flags(
             |r| Ok((r.get(0)?, r.get(1)?)),
         )
         .optional()?;
-    let mut threads = Vec::new();
     if let Some(t) = target {
         let (add, remove) = flag_tag_edits(flags);
-        threads = apply_tags_to(conn, vec![t], &add, &remove, false)?.changed_threads;
-    }
-    if path.is_file() {
-        let tags = flag_tags(flags);
-        if let Some(new_path) = plan_flag_rename(path, &tags) {
-            apply_flag_rename(path, &new_path)?;
-            conn.execute(
-                "UPDATE files SET path = ?1 WHERE path = ?2",
-                params![new_path.to_string_lossy().as_ref(), key],
-            )?;
+        let tagged = apply_tags_to(conn, vec![t], &add, &remove, false).map(|done| changed.extend(done.changed_threads));
+        if is_taken(tagged)? {
+            return Ok(false);
         }
     }
-    Ok(Some(threads))
+    if path.is_file()
+        && let Some(new_path) = plan_flag_rename(path, &flag_tags(flags))
+    {
+        let mut renames = FlagRenames::default();
+        if is_taken(renames.apply(path, &new_path))? {
+            return Ok(false);
+        }
+        conn.execute(
+            "UPDATE files SET path = ?1 WHERE path = ?2",
+            params![new_path.to_string_lossy().as_ref(), key],
+        )?;
+        renames.keep();
+    }
+    Ok(true)
 }
 
 fn flag_tag_edits(flags: Flags) -> (Vec<String>, Vec<String>) {
@@ -539,16 +550,9 @@ mod tests {
 
         // The server flagged and read it: retagged, renamed into cur/, row moved on.
         commit.new_files.clear();
-        commit.rows = vec![Pair {
-            uid: 7,
-            base: "b1".into(),
-            flags: Flags::from_letters("FS"),
-        }];
-        commit.flag_pulls = vec![FlagPull {
-            base: "b1".into(),
-            path,
-            flags: Flags::from_letters("FS"),
-        }];
+        let row = |flags| Pair { uid: 7, base: "b1".into(), flags: Flags::from_letters(flags) };
+        commit.rows.clear();
+        commit.flag_pulls = vec![FlagPull { agreed: row("FS"), path, flags: Flags::from_letters("FS") }];
         let out = apply_commit(&mut conn, &MailConfig::default(), &mut commit).expect("commit");
         assert_eq!(out.changed_threads.len(), 1);
         assert_eq!(tags(&conn), "flagged inbox");
@@ -563,15 +567,11 @@ mod tests {
                 .expect("load")
                 .expect("st")
                 .pairs,
-            commit.rows
+            [row("FS")]
         );
 
         // Retagged locally since the pass listed it: the agreed flags stay.
-        commit.rows = vec![Pair {
-            uid: 7,
-            base: "b1".into(),
-            flags: Flags::from_letters("S"),
-        }];
+        commit.flag_pulls[0].agreed = row("S");
         commit.flag_pulls[0].flags = Flags::from_letters("S");
         apply_commit(&mut conn, &MailConfig::default(), &mut commit).expect("commit");
         let st = load_folder(&conn, "A", "INBOX").expect("load").expect("st");
@@ -587,7 +587,7 @@ mod tests {
         std::fs::create_dir_all(&cur).expect("cur");
         let path = cur.join("b1:2,PS");
         std::fs::write(&path, "x").expect("write");
-        pull_flags(&mut conn, &path, Flags::from_letters("FP")).expect("pull");
+        pull_flags(&mut conn, &path, Flags::from_letters("FP"), &mut Vec::new()).expect("pull");
         assert!(cur.join("b1:2,FP").is_file());
     }
 

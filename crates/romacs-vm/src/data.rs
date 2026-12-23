@@ -6,6 +6,7 @@ pub(crate) use crate::bool_vector::BoolVector;
 use crate::frozen::Regions;
 pub(crate) use crate::numbers::bignum_ops::Bignum;
 use crate::table::Table;
+use std::rc::Rc;
 #[cfg(test)]
 mod string_cursor_tests;
 mod arrays;
@@ -92,7 +93,7 @@ pub(super) enum Object {
     /// statement, whose handles are `SQLite`'s, in its own heap.
     #[snapshot(at_rest)]
     // GC_CLASS(Free)
-    Sqlite(Box<crate::sqlite::Handle>),
+    Sqlite(Rc<crate::sqlite::Handle>),
     /// At rest in an image: `foreign_resource` refuses every live treesit
     /// object.
     #[snapshot(at_rest)]
@@ -201,7 +202,7 @@ impl Object {
 impl romacs_snapshot::Disarm for Object {
     fn disarmed(&self, _: &mut romacs_snapshot::Copier) -> Self {
         match self {
-            Object::Sqlite(handle) => Object::Sqlite(Box::new((**handle).clone())),
+            Object::Sqlite(handle) => Object::Sqlite(Rc::new((**handle).clone())),
             Object::Treesit(object) => match &**object {
                 crate::treesit::Object::Query(query) => Object::Treesit(Box::new(crate::treesit::Object::Query(crate::treesit::Query {
                     language: query.language, source: query.source, compiled: None,

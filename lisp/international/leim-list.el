@@ -502,7 +502,7 @@
  "quail/iroquoian")
 (register-input-method
  "japanese" "Japanese" 'quail-use-package
- "Aあ" "Japanese input method by Roman transliteration and Kana-Kanji conversion."
+ "Aあ" "Japanese kana input method by Roman transliteration."
  "quail/japanese")
 (register-input-method
  "japanese-ascii" "Japanese" 'quail-use-package

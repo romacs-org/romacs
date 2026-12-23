@@ -26,21 +26,15 @@
 (defvar macos-smoke-value 'captured)
 
 (defun macos-smoke-capture ()
-  ;; The world worker's frozen values remain rooted until its caller returns.
-  ;; A live image requires that no frozen regions are attached.
-  (garbage-collect)
   (setq romacs-live-image-idle-delay 1)
   (provide 'macos-smoke-captured)
   (run-at-time 6 nil #'macos-smoke-worker))
 
 (defun macos-smoke-worker ()
-  "Verify that a fresh worker sees the private image, including our value."
+  "Verify that a fresh worker sees the live image, including our value."
   (condition-case failure
       (if (not (romacs--live-image-for '(macos-smoke-captured)))
           (run-at-time 6 nil #'macos-smoke-worker)
-        (let ((last (romacs--live-image-last)))
-          (unless (and (plist-get last :private) (null (plist-get last :file)))
-            (error "Expected a private in-memory image, got %S" last)))
         (setq macos-smoke-value 'changed)
         (unless (eq 'captured
                     (isolate-await

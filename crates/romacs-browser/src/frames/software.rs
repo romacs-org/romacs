@@ -1,6 +1,6 @@
 //! A software helper's pictures: what CEF last painted of each page's
 //! view and popup widget, the view with the popup copied over it as the
-//! page's picture, and the two regions those pictures cross in.
+//! page's picture, and the region those pictures cross in.
 //!
 //! CEF paints in memory it lends for the callback's length; [`Pixels`]
 //! borrows it and [`Software::apply`] copies it out at once. The popup is
@@ -9,10 +9,15 @@
 //! blending. So a popup shows, moves and hides with no new paint of the
 //! view, and `surface-frames` needs no popup of its own.
 //!
-//! Each page is its own producer, numbered as the page. A region holds one
-//! picture until its paint is acked, late or not: the display may read it
-//! until then. Regions are shared by every page, so a page that closes
-//! leaves only its pictures to forget.
+//! Each page is its own producer, numbered as the page. The region holds
+//! one picture until its paint is acked: the display may read it until
+//! then. One paint at most is outstanding ([`super`]), so one region does
+//! for every page, and it is free whenever a paint may go.
+//!
+//! The display knows a region once its map went, with or without a paint
+//! after it. So the map goes again only when it did not go
+//! ([`Software::mapped`]), and a picture put for a paint that did not go is
+//! overwritten by the next.
 
 use std::collections::HashMap;
 use std::io;
@@ -22,8 +27,8 @@ use romacs_browser_proto::frame;
 use romacs_record::RegionWriter;
 use romacs_record::surface::{MAX_REGION, PIXEL_BYTES, PixelFormat, RegionMap, ShmPaint};
 
-/// How many regions pictures cross in.
-const SLOTS: usize = 2;
+/// The region's id. A map of it replaces the display's last.
+const REGION: u64 = 1;
 
 /// CEF's pixels as it lends them: WIDTH × HEIGHT, 4 bytes each in BGRA
 /// order, premultiplied, rows tightly packed from the top.
@@ -80,14 +85,14 @@ struct Page {
     popup: Option<(Picture, (i32, i32))>,
 }
 
-/// A region and the paint, (page, seq), it holds until acked.
-struct Slot {
-    region: RegionWriter,
+/// The region, and whether the display was told of it.
+struct Region {
+    writer: RegionWriter,
     capacity: usize,
-    pending: Option<(u64, u64)>,
+    mapped: bool,
 }
 
-/// A paint ready to send, after the map of its region when that is new.
+/// A paint ready to send, after the map of its region when the display has none.
 pub(super) struct Prepared<'a> {
     pub map: Option<(RegionMap, BorrowedFd<'a>)>,
     pub paint: ShmPaint,
@@ -96,16 +101,21 @@ pub(super) struct Prepared<'a> {
 #[derive(Default)]
 pub(super) struct Software {
     pages: HashMap<u64, Page>,
-    slots: [Option<Slot>; SLOTS],
+    region: Option<Region>,
     /// The view with the popup over it, before it goes to a region.
     scratch: Vec<u8>,
 }
 
 impl Software {
-    /// Apply CHANGE to PAGE; whether its picture now shows something new.
-    pub fn apply(&mut self, page: u64, change: Change<'_>) -> bool {
+    /// Whether CHANGE shows something new, or the dimensions of a view
+    /// that cannot fit. Never compose a later popup over the old size.
+    pub fn apply(&mut self, page: u64, change: Change<'_>) -> Result<bool, (u32, u32)> {
         let entry = self.pages.entry(page).or_default();
         match change {
+            Change::View(pixels) if pixels.bytes.len() as u64 > MAX_REGION => {
+                entry.view = None;
+                return Err((pixels.width, pixels.height));
+            }
             Change::View(pixels) => entry.view.get_or_insert_default().copy(pixels),
             Change::Popup { origin, pixels } => {
                 let (picture, at) = entry.popup.get_or_insert_with(|| (Picture::default(), origin));
@@ -114,41 +124,36 @@ impl Software {
             }
             Change::Moved(origin) => match &mut entry.popup {
                 Some((_, at)) if *at != origin => *at = origin,
-                _ => return false,
+                _ => return Ok(false),
             },
             Change::Hidden => {
                 if entry.popup.take().is_none() {
-                    return false;
+                    return Ok(false);
                 }
             }
         }
-        entry.view.is_some()
+        Ok(entry.view.is_some())
     }
 
     /// Forget PAGE's pictures.
     pub fn forget(&mut self, page: u64) { self.pages.remove(&page); }
 
-    /// A region no paint holds.
-    pub fn free_slot(&self) -> Option<usize> { self.slots.iter().position(|slot| slot.as_ref().is_none_or(|slot| slot.pending.is_none())) }
-
-    /// The paint (producer, seq) was acked: its region is free.
-    pub fn acked(&mut self, ack: (u64, u64)) {
-        for slot in self.slots.iter_mut().flatten().filter(|slot| slot.pending == Some(ack)) {
-            slot.pending = None;
-            slot.region.reset();
+    /// The region's map went.
+    pub fn mapped(&mut self) {
+        if let Some(region) = &mut self.region {
+            region.mapped = true;
         }
     }
 
-    /// Put PAGE's picture in SLOT, free, as paint SEQ; `None` when PAGE
-    /// shows nothing or its picture is larger than a region may be.
+    /// Put PAGE's picture in the region, which no paint holds, as paint
+    /// SEQ; `None` when PAGE shows nothing.
     ///
     /// # Errors
     /// The system refused a new region.
-    pub fn prepare(&mut self, slot: usize, page: u64, seq: u64) -> io::Result<Option<Prepared<'_>>> {
+    pub fn prepare(&mut self, page: u64, seq: u64) -> io::Result<Option<Prepared<'_>>> {
         let Some(entry) = self.pages.get(&page) else { return Ok(None) };
         let Some(view) = &entry.view else { return Ok(None) };
-        let Some(len) = frame_len(view.width, view.height).filter(|len| *len <= MAX_REGION) else { return Ok(None) };
-        let capacity = usize::try_from(len.next_multiple_of(8)).map_err(io::Error::other)?;
+        let capacity = view.bytes.len().next_multiple_of(8);
         let pixels = match &entry.popup {
             Some((popup, origin)) => {
                 compose(view, popup, *origin, &mut self.scratch);
@@ -156,27 +161,20 @@ impl Software {
             }
             None => &view.bytes[..],
         };
-        let region = slot as u64 + 1;
-        let fresh = self.slots[slot].as_ref().is_none_or(|kept| kept.capacity < capacity);
-        if fresh {
-            self.slots[slot] = Some(Slot { region: RegionWriter::create(capacity)?, capacity, pending: None });
+        if self.region.as_ref().is_none_or(|kept| kept.capacity < capacity) {
+            self.region = Some(Region { writer: RegionWriter::create(capacity)?, capacity, mapped: false });
         }
-        let Some(kept) = self.slots[slot].as_mut() else { return Ok(None) };
-        let Some(span) = kept.region.put(pixels) else { return Ok(None) };
+        let Some(kept) = &mut self.region else { return Ok(None) };
+        // Its last picture was acked, or never went.
+        kept.writer.reset();
+        let Some(span) = kept.writer.put(pixels) else { return Ok(None) };
         let paint = ShmPaint {
-            producer: page, seq, region, offset: span.offset,
+            producer: page, seq, region: REGION, offset: span.offset,
             width: view.width, height: view.height, stride: view.width * PIXEL_BYTES,
             format: PixelFormat::Bgra8Srgb,
         };
-        let map = fresh.then(|| (RegionMap { region, size: capacity as u64 }, kept.region.fd()));
+        let map = (!kept.mapped).then(|| (RegionMap { region: REGION, size: kept.capacity as u64 }, kept.writer.fd()));
         Ok(Some(Prepared { map, paint }))
-    }
-
-    /// SLOT's picture went as PAGE's paint SEQ: it is held until acked.
-    pub fn sent(&mut self, slot: usize, page: u64, seq: u64) {
-        if let Some(slot) = self.slots[slot].as_mut() {
-            slot.pending = Some((page, seq));
-        }
     }
 }
 

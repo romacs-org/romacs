@@ -213,7 +213,7 @@ fn runtime_tree(root: &Path) -> Result<(), String> {
     }
     let wanted = RUNTIME_EPOCH;
     let directory = root.join(runtime_epoch::DIRECTORY);
-    let generation = crate::host_calls::counted("runtime-epoch", || {
+    let generation = super::blocking::host_call("runtime-epoch", "pure", || {
         std::fs::read_dir(&directory)
             .and_then(|entries| runtime_epoch::digest(entries.map(|entry| entry.map(|entry| entry.file_name()))))
     });
@@ -264,7 +264,8 @@ fn source_directory_from(value: Option<OsString>, runtime: impl FnOnce() -> Opti
     }
     // Asked of the file system directly, unrecorded: for an installation
     // the answer is the same whether its checkout exists or not.
-    let installed = runtime.is_some_and(|dir| std::fs::canonicalize(&dir).ok() != std::fs::canonicalize(root).ok());
+    let real = |dir: &Path| super::blocking("canonicalize", "pure", || std::fs::canonicalize(dir)).ok();
+    let installed = runtime.is_some_and(|dir| real(&dir) != real(root));
     (!installed && tree(root) && entry_type(&root.join(".git")).is_ok()).then(|| root.to_path_buf())
 }
 
@@ -293,14 +294,17 @@ fn env_read(form: &str, name: &[u8], value: Option<&OsString>) {
 
 /// The launch protocol's variables: each tells this process what to be (a
 /// world builder, and the lock it is handed; a compile's parent, and where it
-/// records). They are this process's alone:
+/// records; a restarted session, and its colours). They are this process's alone:
 /// it acts on each once (`take_marker`), its Lisp's environment lists leave
 /// them out (`env_snapshot`), and no child inherits them (`command`,
 /// `inherited_env`); a child that is to have one is given it. The
 /// environment itself is never changed to hide them: a change while another
 /// thread reads it is undefined behaviour in the C library.
-pub const LAUNCH_MARKERS: [&str; 4] =
-    ["ROMACS_WORLD_BUILD", "ROMACS_WORLD_LOCK_FD", "ROMACS_COMPILE_RECORD", "ROMACS_COMPILE_PARENT"];
+pub const LAUNCH_MARKERS: [&str; 5] =
+    ["ROMACS_WORLD_BUILD", "ROMACS_WORLD_LOCK_FD", "ROMACS_COMPILE_RECORD", "ROMACS_COMPILE_PARENT", LAUNCH_COLOURS];
+
+/// The marker a restart gives its successor with this session's colours.
+pub const LAUNCH_COLOURS: &str = "ROMACS_LAUNCH_COLOURS";
 
 fn is_marker(name: &OsStr) -> bool {
     LAUNCH_MARKERS.iter().any(|marker| name == *marker)
@@ -386,7 +390,7 @@ pub fn lisp_env(list: EnvList, name: &[u8]) {
 mod tests {
     use super::*;
     use std::time::SystemTime;
-    use super::super::fs::read_dir;
+    use super::super::read_dir;
     use super::super::record::{Pinned, begin_recipe, decoded, enter_build, leave_build};
 
     /// A copy of a development build names its tree in a file beside it:

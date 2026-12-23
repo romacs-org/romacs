@@ -377,6 +377,48 @@ fn status_tracker_parity_steer_plan_offer_and_auth_refusal() {
     std::fs::remove_dir_all(adir).unwrap();
 }
 
+/// Codex begins a goal's next turn unasked: its log can hold the start
+/// before the host hears of the turn.
+#[test]
+fn codex_turn_logged_before_it_is_announced_is_pruned() {
+    let dir = temp_dir("codex-ahead");
+    let log = dir.join("rollout.jsonl");
+    std::fs::write(&log, "").unwrap();
+    let mut store = RingStore::open(&dir, Some(log.clone()), 0, "codex".into(), "run-g".into()).unwrap();
+    let logged = |kind: &str, turn: &str| {
+        append_log(&log, &json!({"type": "event_msg", "payload": {"type": kind, "turn_id": turn}}));
+    };
+    let wire = |method: &str, turn: &str| json!({"method": method, "params": {"turn": {"id": turn}}});
+
+    logged("task_started", "t1");
+    keep_one(&mut store, 1, "out", &wire("turn/started", "t1"));
+    logged("task_complete", "t1");
+    let second_start = log_size(Some(&log));
+    logged("task_started", "t2");
+    keep_one(&mut store, 2, "out", &wire("turn/completed", "t1"));
+    assert!(store.turns.is_empty());
+    // A chat opened now reads none of the turn still to be announced.
+    let (_, between) = store.chat_snapshot();
+    assert_eq!(between["logEnd"], second_start);
+
+    keep_one(&mut store, 3, "out", &wire("turn/started", "t2"));
+    let (_, running) = store.chat_snapshot();
+    assert_eq!(running["logEnd"], second_start);
+    logged("task_complete", "t2");
+    // A whole turn can reach the log before its first notice does.
+    logged("task_started", "t3");
+    logged("task_complete", "t3");
+    keep_one(&mut store, 4, "out", &wire("turn/completed", "t2"));
+    assert!(store.turns.is_empty());
+    keep_one(&mut store, 5, "out", &wire("turn/started", "t3"));
+    keep_one(&mut store, 6, "out", &wire("turn/completed", "t3"));
+
+    let (records, idle) = store.chat_snapshot();
+    assert!(records.is_empty());
+    assert_eq!(idle["logEnd"], log_size(Some(&log)));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 #[test]
 fn ring_store_codex_rollout_discovery_and_evidence_and_agy_pruning() {
     // Codex: thread/start discovers rollout path; task_started/task_complete prune turn.
@@ -603,3 +645,5 @@ fn claude_resumed_session_keeps_initial_init_in_handshake_and_tracks_later_unsol
 }
 
 mod delta;
+mod page;
+mod subagent;

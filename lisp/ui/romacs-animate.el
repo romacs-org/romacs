@@ -27,8 +27,8 @@
 ;; a :kind a GPU draws over the block from :start's character on:
 ;; (mark STYLE EPOCH FACE ACCENT-FACE), STYLE `glitch', `fade' or `spin';
 ;; (rule-sweep EPOCH FACE ACCENT-FACE LOOPING); (flash EPOCH FACE
-;; DURATION-MS); (beacon EPOCH FACE).  A new EPOCH starts one over; a
-;; one-shot sweep or flash then settles and costs no more frames.  The
+;; DURATION-MS); (beacon EPOCH FACE).  A new EPOCH starts one over; the
+;; logo and a one-shot sweep or flash settle and cost no more frames.  The
 ;; block's text is what shows without a GPU: write its still frame there.
 ;; Without ELEMENT-FN, or where the display draws no
 ;; animation, FRAME-FN draws every frame from one Lisp frame clock: a

@@ -51,6 +51,8 @@
                 ((process-live-p process)))
       (delete-process process))))
 
+(defvar romacs-agent-complete-paths--last)
+
 (defun romacs-agent-complete-dispose (state)
   "Invalidate callbacks and release discoveries held by STATE."
   (let ((caches (mapcar (lambda (trigger) (romacs-agent-complete--source state trigger))
@@ -58,7 +60,8 @@
     (setf (romacs-agent-complete-state-refresh state) nil
           (romacs-agent-complete-state-exclude state) nil
           (romacs-agent-complete-state-paths state) nil
-          (romacs-agent-complete-state-issues state) nil)
+          (romacs-agent-complete-state-issues state) nil
+          romacs-agent-complete-paths--last nil)
     (romacs-agent-skills-invalidate state)
     (mapc #'romacs-agent-complete--cancel caches)))
 

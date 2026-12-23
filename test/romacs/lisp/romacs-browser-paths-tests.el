@@ -13,6 +13,7 @@
 ;;; Code:
 
 (require 'ert)
+(require 'romacs-test-cef)
 (require 'cl-lib)
 (require 'org)
 (require 'help-mode)
@@ -34,13 +35,6 @@
 (defconst romacs-browser-paths-tests--entry-points
   '(romacs-browser-browse-url romacs-browser-search-words eww eww-open-file)
   "The browser's functions the open-URL paths call, each autoloaded.")
-
-(defun romacs-browser-paths-tests--helper ()
-  "The real helper beside Romacs, or the one ROMACS_BROWSER_TEST_HELPER
-names; nil when there is none."
-  (let* ((named (getenv "ROMACS_BROWSER_TEST_HELPER"))
-         (helper (if (member named '(nil "")) (expand-file-name "romacs-browser" invocation-directory) named)))
-    (and (file-executable-p helper) helper)))
 
 (defun romacs-browser-paths-tests--serve (dir)
   "A loopback HTTP server over DIR, and its base URL, as (PROCESS . URL)."
@@ -126,8 +120,7 @@ on the pages under BASE, served from DIR."
 (ert-deftest romacs-browser-paths-open-every-url-in-the-browser-cef ()
   "Every open-URL path opens a browser buffer at its URL, starting from
 the entry points' autoloads."
-  (unless (file-exists-p "/usr/lib/cef/libcef.so") (ert-skip "no CEF at /usr/lib/cef"))
-  (unless (romacs-browser-paths-tests--helper) (ert-skip "no browser helper (ROMACS_BROWSER_TEST_HELPER)"))
+  (romacs-test-cef-required)
   (unless (featurep 'romacs-browser-mode)
     (load "romacs-bundled-autoloads" nil t)
     (dolist (name romacs-browser-paths-tests--entry-points)
@@ -139,8 +132,8 @@ the entry points' autoloads."
                           (write-region "<!doctype html><title>T</title><h2 id=syntax>Syntax</h2>"
                                         nil (expand-file-name name dir) nil 'silent))
                         (romacs-browser-paths-tests--serve dir)))
-         (romacs-browser-helper-program (romacs-browser-paths-tests--helper))
-         (romacs-browser-cef-path '("/usr/lib/cef"))
+         (romacs-browser-helper-program (romacs-test-cef-helper))
+         (romacs-browser-cef-path (list (romacs-test-cef-directory)))
          (romacs-browser-history-file (expand-file-name "history" dir))
          (romacs-browser--history nil)
          (romacs-browser--history-loaded nil))

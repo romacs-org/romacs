@@ -257,7 +257,7 @@ thread, its rows each in its place."
               ;; A filter matches snippets too: what shows is worked out again.
               (if (or romacs-mail-tree--filter romacs-mail-tree--only)
                   (romacs-mail-tree--redisplay (romacs-mail-tree--id-at-point))
-                (romacs-mail-tree--refresh-in-place)))))))))
+                (romacs-mail-tree--refresh-in-place (mapcar #'string-to-number (hash-table-keys snippets)))))))))))
 
 (add-hook 'romacs-mail-snippets-functions #'romacs-mail-tree--on-snippets)
 (add-hook 'romacs-mail-reconnect-functions #'romacs-mail-tree--on-reconnect)
@@ -337,7 +337,7 @@ of the row at point."
          (shown (romacs-mail-tree--viewer-message id)))
     (require 'romacs-mail-send)
     (if shown
-        (funcall fn shown)
+        (romacs-mail-with-file shown fn)
       (romacs-mail-request
        "show" (romacs-agent-rpc-object "message" id)
        (lambda (result err)
@@ -684,6 +684,7 @@ and `tag:T', their ancestors dim for context.  Empty TEXT shows all."
 \\{romacs-mail-tree-mode-map}"
   :interactive nil
   (setq-local romacs-list-rows-columns romacs-mail-tree--columns
+              romacs-list-rows-slice romacs-mail-find-slice
               romacs-list-rows-filter-command #'romacs-mail-tree-filter
               truncate-string-ellipsis "…"
               romacs-mail-target-function #'romacs-mail-tree--target

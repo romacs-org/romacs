@@ -134,6 +134,7 @@ focused."
   (when (plist-get told :questions) (puthash "dialogs" (string-join (plist-get told :questions) "\n") answer))
   (when (plist-get told :opened) (puthash "opened" (vconcat (plist-get told :opened)) answer))
   (when (plist-get told :downloads) (puthash "downloads" (string-join (plist-get told :downloads) "\n") answer))
+  (when (plist-get told :mailto) (puthash "mailto" (string-join (plist-get told :mailto) "\n") answer))
   (when (plist-get told :focus) (puthash "focus" (plist-get told :focus) answer)))
 
 (defun romacs-agent-browser--shown (visible state &optional answer)
@@ -146,7 +147,8 @@ focused."
   "PAGE's answer: its URL and title as its document's HEAD (as
 `romacs-browser-read-head' gives it) says them, else as its STATE does,
 whether it loads, and NOTE; what it TOLD, a plist: the :questions it
-answered, the pages it :opened (objects), its :downloads, and the
+answered, the pages it :opened (objects), its :downloads, the :mailto
+links it followed, which compose for the user alone, and the
 element that has the :focus, lines; what changed since
 the head BEFORE an act (a new document with the same URL is new
 content, and a fill alone changes fields), and the act's FIELDS, lines."
@@ -219,7 +221,8 @@ section it took by its words and of matches with only some of them."
 before), :loaded once a load ended, :moved once its URL is no longer
 the one before the act (WATCH's :before), :gone the event that ended
 the page, :asked what it asks the user (not where a download goes),
-:popped once it opened a page, :downloaded once a download started."
+:popped once it opened a page or followed a `mailto:' link,
+:downloaded once a download started."
   (pcase type
     ('state (let* ((before (plist-get (plist-get watch :before) :url))
                    (url (plist-get plist :url))
@@ -233,7 +236,7 @@ the page, :asked what it asks the user (not where a download goes),
                (plist-put watch :asked (let ((message (plist-get plist :message)))
                                          (if (and message (not (string-empty-p message))) message
                                            (format "%s" (plist-get plist :type)))))))
-    ('popup (plist-put watch :popped t))
+    ((or 'popup 'mailto) (plist-put watch :popped t))
     ('download (plist-put (plist-put watch :downloaded t) :look-at nil))
     (_ watch)))
 
@@ -352,7 +355,7 @@ the one before."
 
 (defun romacs-agent-browser--tell (page key value &optional line)
   "Have the answer a tool waits on PAGE for tell VALUE among its KEY
-\(:questions, :opened, :downloads); when none waits, the page's next
+\(:questions, :opened, :downloads, :mailto); when none waits, the page's next
 answer tells LINE (VALUE when nil) as what came after its last."
   (let ((watch (cl-find page romacs-agent-browser--watches :key #'car)))
     (if watch
@@ -411,6 +414,7 @@ read is in: a quit meanwhile leaves it for the next answer."
          (current (cdr watch)))
     (romacs-agent-browser--add-events
      answer (list :questions (plist-get current :questions) :downloads (plist-get current :downloads)
+                  :mailto (plist-get current :mailto)
                   :opened (mapcar #'romacs-agent-browser--opened-object (plist-get current :opened))
                   :focus (and (plist-get current :press) (plist-get head :focus))))
     (when (memq watch romacs-agent-browser--watches)

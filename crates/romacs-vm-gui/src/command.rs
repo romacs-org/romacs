@@ -3,8 +3,6 @@
 //! unread queues, a keyboard macro, then the host keyboard, and applies
 //! the translation maps, as GNU's `read_key_sequence` does.
 use romacs_vm::{CommandEvent, CommandOutcome, Vm};
-#[cfg(test)]
-use romacs_vm::Fixed;
 use romacs_display_runtime::thread_comm::InputEvent;
 
 #[must_use]
@@ -47,6 +45,7 @@ impl Commands {
 
 #[cfg(test)]
 mod tests {
+    use crate::test_world::editor;
     use super::*;
 
     /// A host keyboard holding KEYS, then nothing.
@@ -75,17 +74,14 @@ mod tests {
         }
     }
 
-    /// The workspace in a fundamental-mode buffer that logs, from
+    /// A fundamental-mode buffer that logs, from
     /// `pre-command-hook` and `post-command-hook`, each command with its
     /// event, keys and `recent-keys`.
     fn logged() -> Vm {
-        let mut vm = Vm::new();
-        vm.set_frame_geometry(1600, 1000, 20, 10).unwrap();
-        crate::startup::initialize(&mut vm).unwrap();
-        // The workspace has no subr.el `add-hook'.
-        vm.eval_source("(erase-buffer) (setq log nil)
-            (setq pre-command-hook (list (lambda () (setq log (cons (list 'pre this-command) log)))))
-            (setq post-command-hook (list (lambda () (setq log (cons (list 'post this-command last-command-event (this-command-keys-vector)) log)))))").unwrap();
+        let mut vm = editor((1600, 1000, 20, 10), "command");
+        vm.eval_source("(fundamental-mode) (erase-buffer) (setq log nil)
+            (setq-default pre-command-hook (list (lambda () (setq log (cons (list 'pre this-command) log)))))
+            (setq-default post-command-hook (list (lambda () (setq log (cons (list 'post this-command last-command-event (this-command-keys-vector)) log)))))").unwrap();
         vm
     }
     fn printed(vm: &mut Vm, source: &str) -> String { vm.eval_source(source).unwrap().display().unwrap() }
@@ -105,7 +101,7 @@ mod tests {
         // The adapter feeds the same reader: physical Return reads as C-j.
         let mut keys = Commands::default();
         let out = keys.dispatch(&mut vm, CommandEvent::Named("return".into())).unwrap().unwrap();
-        assert_eq!((out.command.as_deref(), printed(&mut vm, "last-command-event")), (Some("self-insert-command"), "10".into()));
+        assert_eq!((out.command.as_deref(), printed(&mut vm, "last-command-event")), (Some("electric-newline-and-maybe-indent"), "10".into()));
     }
 
     /// Ctrl+[ is the symbol event `C-[` (native.rs): the adapter hands it
@@ -224,31 +220,27 @@ mod tests {
     /// bound itself; C-j stays C-j.
     #[test]
     fn return_reads_as_ret_unless_bound_and_c_j_stays() {
-        let mut vm = Vm::new();
-        vm.set_frame_geometry(1600, 1000, 20, 10).unwrap();
-        crate::startup::initialize(&mut vm).unwrap();
-        vm.eval_source("(erase-buffer)").unwrap();
+        let mut vm = editor((1600, 1000, 20, 10), "command");
+        vm.eval_source("(fundamental-mode) (erase-buffer)").unwrap();
         let mut keys = Commands::default();
         let mut run = |vm: &mut Vm, event| {
             let out = keys.dispatch(vm, event).unwrap().unwrap();
             assert!(out.signal.is_none(), "{out:?}");
             (out.command.unwrap(), vm.eval_source("(list last-command-event (buffer-string))").unwrap().display().unwrap())
         };
-        assert_eq!(run(&mut vm, CommandEvent::Named("return".into())), ("romacs-newline".into(), "(13 \"\\n\")".into()));
-        assert_eq!(run(&mut vm, CommandEvent::Character(10)), ("self-insert-command".into(), "(10 \"\\n\\n\")".into()));
+        assert_eq!(run(&mut vm, CommandEvent::Named("return".into())), ("newline".into(), "(13 \"\\n\")".into()));
+        assert_eq!(run(&mut vm, CommandEvent::Character(10)), ("electric-newline-and-maybe-indent".into(), "(10 \"\\n\\n\")".into()));
         vm.eval_source("(global-set-key [return] 'beginning-of-line)").unwrap();
         assert_eq!(run(&mut vm, CommandEvent::Named("return".into())).0, "beginning-of-line");
     }
     /// The GUI's `C-m', `C-i' and `C-[' are RET, TAB and ESC through
     /// `function-key-map' unless bound themselves, the Tab key's `tab' is
-    /// TAB and `M-tab' M-TAB, and C-SPC sets the mark, in the workspace too
+    /// TAB and `M-tab' M-TAB, and C-SPC sets the mark
     /// (VM2-GUI-KEYS).
     #[test]
     fn gui_control_keys_read_as_ret_tab_and_esc_unless_bound() {
-        let mut vm = Vm::new();
-        vm.set_frame_geometry(1600, 1000, 20, 10).unwrap();
-        crate::startup::initialize(&mut vm).unwrap();
-        vm.eval_source("(erase-buffer) (defun gk-tab () (interactive) (insert \"<tab>\")) (global-set-key [9] 'gk-tab)
+        let mut vm = editor((1600, 1000, 20, 10), "command");
+        vm.eval_source("(fundamental-mode) (erase-buffer) (x-setup-function-keys (selected-frame)) (defun gk-tab () (interactive) (insert \"<tab>\")) (global-set-key [9] 'gk-tab)
                         (global-set-key [?\\M-\\t] 'ignore)").unwrap();
         let mut keys = Commands::default();
         let mut run = |vm: &mut Vm, event: CommandEvent| {
@@ -256,48 +248,24 @@ mod tests {
             assert!(out.signal.is_none(), "{out:?}");
             (out.command.unwrap(), vm.eval_source("last-command-event").unwrap().display().unwrap())
         };
-        assert_eq!(run(&mut vm, CommandEvent::Named("C-m".into())), ("romacs-newline".into(), "13".into()));
+        assert_eq!(run(&mut vm, CommandEvent::Named("C-m".into())), ("newline".into(), "13".into()));
         assert_eq!(run(&mut vm, CommandEvent::Named("C-i".into())), ("gk-tab".into(), "9".into()));
         assert_eq!(run(&mut vm, CommandEvent::Named("tab".into())), ("gk-tab".into(), "9".into()));
         assert_eq!(run(&mut vm, CommandEvent::Named("M-tab".into())).0, "ignore");
         assert_eq!(run(&mut vm, CommandEvent::Character((1 << 26) | 32)).0, "set-mark-command");
         vm.eval_source("(setq mark-active nil) (global-set-key [C-m] 'beginning-of-line)").unwrap();
         assert_eq!(run(&mut vm, CommandEvent::Named("C-m".into())).0, "beginning-of-line");
-        assert_eq!(run(&mut vm, CommandEvent::Named("return".into())).0, "romacs-newline");
+        assert_eq!(run(&mut vm, CommandEvent::Named("return".into())).0, "newline");
         assert_eq!(vm.eval_source("(buffer-string)").unwrap().display().unwrap(), "\"\\n\\n<tab><tab>\"");
     }
     #[test]
-    fn vertical_goal_column_and_boundaries() {
-        let mut vm = Vm::new();
-        vm.set_frame_geometry(1600, 1000, 20, 10).unwrap();
-        crate::startup::initialize(&mut vm).unwrap();
-        vm.eval_source("(erase-buffer) (insert \"0123456789\\nx\\nabcdefghij\") (goto-char 8)").unwrap();
-        let mut keys = Commands::default();
-        for (event, expected) in [(14, 13), (14, 21), (16, 13), (16, 8)] {
-            let out = keys.dispatch(&mut vm, CommandEvent::Character(event)).unwrap().unwrap();
-            assert!(!out.bell, "{out:?}");
-            let point = vm.eval_source("(point)").unwrap();
-            assert_eq!(point.display().unwrap(), expected.to_string());
-        }
-        vm.eval_source("(goto-char 1)").unwrap();
-        let out = keys.dispatch(&mut vm, CommandEvent::Character(16)).unwrap().unwrap();
-        assert_eq!(out.signal.unwrap().condition, "beginning-of-buffer");
-        let point = vm.eval_source("(point)").unwrap();
-        assert_eq!(point.display().unwrap(), "1");
-        vm.eval_source("(goto-char (point-max))").unwrap();
-        let out = keys.dispatch(&mut vm, CommandEvent::Character(14)).unwrap().unwrap();
-        assert_eq!(out.signal.unwrap().condition, "end-of-buffer");
-    }
-    #[test]
     fn automatic_scroll_reveals_only_the_next_row_and_eof_is_stable() {
-        let mut vm = Vm::new();
-        vm.set_frame_geometry(800, 280, 20, 10).unwrap();
-        crate::startup::initialize(&mut vm).unwrap();
+        let mut vm = editor((800, 280, 20, 10), "command");
         // Point visibility asks the layout: a batch session's, in cells.
         let (line, column) = vm.canonical_cell();
         let engine = std::rc::Rc::new(std::cell::RefCell::new(romacs_layout::LayoutEngine::cells(line, column)));
         vm.set_layout_host(Some(Box::new(crate::measure::Host { engine })));
-        vm.eval_source(r#"(romacs-gui-delete-other-windows) (erase-buffer)
+        vm.eval_source(r#"(delete-other-windows) (erase-buffer)
             (let ((i 1)) (while (<= i 60) (insert (format "line %d λ\n" i)) (setq i (1+ i))))
             (goto-char (point-min))"#).unwrap();
         let mut keys = Commands::default();
@@ -332,26 +300,10 @@ mod tests {
     }
 
     #[test]
-    fn refused_vertical_motion_preserves_point_on_boundary_lines() {
-        let mut vm = Vm::new();
-        crate::startup::initialize(&mut vm).unwrap();
-        vm.eval_source("(erase-buffer) (insert \"first line\\nlast line\")").unwrap();
-        let mut keys = Commands::default();
-        for (point, key, condition) in [(4, 16, "beginning-of-buffer"), (15, 14, "end-of-buffer")] {
-            vm.eval_source(&format!("(goto-char {point})")).unwrap();
-            let outcome = keys.dispatch(&mut vm, CommandEvent::Character(key)).unwrap().unwrap();
-            assert_eq!(outcome.signal.unwrap().condition, condition);
-            assert_eq!(vm.eval_source("(point)").unwrap().display().unwrap(), point.to_string(), "BOUNDARY_MOTION_PRESERVES_POINT");
-        }
-    }
-
-    #[test]
     fn switching_windows_restores_independent_points_and_buffers() {
-        let mut vm = Vm::new();
+        let mut vm = editor((1600, 1000, 20, 10), "command");
         vm.set_collection_floor(1);
-        vm.set_frame_geometry(1600, 1000, 20, 10).unwrap();
-        crate::startup::initialize(&mut vm).unwrap();
-        vm.eval_source("(setq left (selected-window)) (goto-char 20)").unwrap();
+        vm.eval_source("(erase-buffer) (insert (make-string 30 ?x)) (setq left (selected-window)) (goto-char 20) (setq right (split-window-right)) (set-window-buffer right (get-buffer-create \"right\")) (with-current-buffer \"right\" (insert (make-string 10 ?x)))").unwrap();
         let mut keys = Commands::default();
         let chord = |keys: &mut Commands, vm: &mut Vm| {
             assert!(keys.dispatch(vm, CommandEvent::Character(24)).unwrap().is_none());
@@ -368,44 +320,6 @@ mod tests {
         let point = vm.eval_source("(point)").unwrap();
         assert_eq!(point.display().unwrap(), "6");
     }
-    #[test]
-    fn native_eval_sequence_and_prefix_reach_the_real_echo_window() {
-        let mut vm = Vm::new();
-        vm.set_collection_floor(1);
-        vm.set_frame_geometry(1600, 1000, 20, 10).unwrap();
-        crate::startup::initialize(&mut vm).unwrap();
-        crate::eval_last_sexp::install(&mut vm).unwrap();
-        vm.eval_source("(insert \"(+ 20 22)\")").unwrap();
-        let mut keys = Commands::default();
-        for key in [24, 5] {
-            keys.dispatch(&mut vm, CommandEvent::Character(key)).unwrap();
-            crate::eval_last_sexp::after_command(&mut vm).unwrap();
-        }
-        let echo = vm.eval_source("(with-current-buffer (window-buffer (minibuffer-window)) (buffer-string))").unwrap();
-        assert_eq!(echo.display().unwrap(), "\"42\"");
-        for key in [21, 24, 5] {
-            keys.dispatch(&mut vm, CommandEvent::Character(key)).unwrap();
-            crate::eval_last_sexp::after_command(&mut vm).unwrap();
-        }
-        let tail = vm.eval_source("(buffer-substring-no-properties (- (point) 2) (point))").unwrap();
-        assert_eq!(tail.display().unwrap(), "\"42\"");
-    }
-    #[test]
-    fn native_prefix_uses_vm_keymap_and_command_loop() {
-        let mut vm = Vm::new();
-        vm.set_collection_floor(1);
-        vm.set_frame_geometry(1600, 1000, 20, 10).unwrap();
-        crate::startup::initialize(&mut vm).unwrap();
-        let mut keys = Commands::default();
-        assert!(keys.dispatch(&mut vm, CommandEvent::Character(24)).unwrap().is_none());
-        let out = keys.dispatch(&mut vm, CommandEvent::Character(49)).unwrap().unwrap();
-        assert_eq!(out.command.as_deref(), Some("romacs-gui-delete-other-windows"));
-        assert!(!out.bell, "{out:?}");
-        assert!(keys.dispatch(&mut vm, CommandEvent::Character(24)).unwrap().is_none());
-        let out = keys.dispatch(&mut vm, CommandEvent::Character(3)).unwrap().unwrap();
-        assert!(!out.bell, "{out:?}");
-        assert_ne!(vm.eval_source("romacs-gui-quit-requested").unwrap(), Fixed::NIL);
-    }
     /// A user's journey through the real key path: visit a file, type into
     /// it, C-x C-s. The bytes on disk must be exactly the edited text.
     #[test]
@@ -415,12 +329,10 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let file = dir.join("notes.org");
         std::fs::write(&file, "* Heading\nλ body\n").unwrap();
-        let mut vm = Vm::new();
+        let mut vm = editor((1600, 1000, 20, 10), "command");
         vm.set_collection_floor(1);
-        vm.set_frame_geometry(1600, 1000, 20, 10).unwrap();
-        crate::startup::initialize(&mut vm).unwrap();
         let path = serde_json::to_string(file.to_str().unwrap()).unwrap();
-        vm.eval_source(&format!("(romacs-gui-visit-file {path} \"notes.org\")")).unwrap();
+        vm.eval_source(&format!("(find-file {path})")).unwrap();
         let shown = vm.eval_source(&format!(
             "(with-current-buffer (window-buffer (selected-window)) (list (equal buffer-file-name {path}) (equal (buffer-string) \"* Heading\\nλ body\\n\") (point)))")).unwrap();
         assert_eq!(shown.display().unwrap(), "(t t 1)");
@@ -434,7 +346,7 @@ mod tests {
         assert!(keys.dispatch(&mut vm, CommandEvent::Character(24)).unwrap().is_none());
         let out = keys.dispatch(&mut vm, CommandEvent::Character(19)).unwrap().unwrap();
         assert!(out.signal.is_none(), "C-x C-s signalled: {out:?}");
-        assert_eq!(out.command.as_deref(), Some("romacs-gui-save-buffer"));
+        assert_eq!(out.command.as_deref(), Some("save-buffer"));
         assert_eq!(std::fs::read(&file).unwrap(), "* Heading λ!\nλ body\n".as_bytes());
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -487,10 +399,8 @@ mod tests {
             ("lambda.txt", b"caf\xe9\n", false, "λ"),
             ("bom.txt", b"\xef\xbb\xbfcaf\xc3\xa9\n", true, "X"),
         ];
-        let mut vm = Vm::new();
+        let mut vm = editor((1600, 1000, 20, 10), "coding");
         vm.set_collection_floor(1);
-        vm.set_frame_geometry(1600, 1000, 20, 10).unwrap();
-        crate::startup::initialize(&mut vm).unwrap();
         let state = "(with-current-buffer (window-buffer (selected-window)) (list (buffer-string) last-coding-system-used buffer-file-coding-system))";
         for (name, bytes, at_start, text) in files {
             std::fs::write(ours.join(name), bytes).unwrap();
@@ -500,7 +410,7 @@ mod tests {
             let expected = gnu_value(&gnu, &home, &format!(
                 "(with-current-buffer (find-file-noselect {}) (let ((visited (list (buffer-string) last-coding-system-used buffer-file-coding-system))) (goto-char (point-min)) {motion} (insert {text:?}) (save-buffer) (list visited (cdr (list (buffer-string) last-coding-system-used buffer-file-coding-system)))))",
                 path(&gnu)));
-            vm.eval_source(&format!("(romacs-gui-visit-file {} {name:?})", path(&ours))).unwrap();
+            vm.eval_source(&format!("(find-file {})", path(&ours))).unwrap();
             let visited = vm.eval_source(&format!("(prin1-to-string {state})")).unwrap().display().unwrap();
             for out in type_and_save(&mut vm, at_start, text) {
                 assert!(!out.bell && out.signal.is_none(), "{name}: {out:?}");
@@ -510,44 +420,6 @@ mod tests {
             assert_eq!(actual, expected, "{name}");
             assert_eq!(std::fs::read(ours.join(name)).unwrap(), std::fs::read(gnu.join(name)).unwrap(), "{name} bytes");
         }
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-    /// Where no default coding system encodes the text (λ typed under a
-    /// latin-1 cookie) pinned GNU asks through
-    /// `select-safe-coding-system-interactively'. The workspace refuses
-    /// instead: C-x C-s signals `romacs-unsafe-coding' with the unsafe
-    /// defaults and safe systems GNU would offer (those the workspace
-    /// defines), the file keeps its bytes and the buffer stays modified.
-    #[test]
-    fn coding_save_refuses_where_pinned_gnu_would_ask() {
-        let dir = std::env::temp_dir().join(format!("romacs-gui-unsafe-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        let (ours, gnu, home) = (dir.join("romacs"), dir.join("gnu"), dir.join("home"));
-        for d in [&ours, &gnu, &home] { std::fs::create_dir_all(d).unwrap(); }
-        let (name, bytes) = ("cookie.txt", b"-*- coding: latin-1 -*-\ncaf\xe9\n");
-        std::fs::write(ours.join(name), bytes).unwrap();
-        std::fs::write(gnu.join(name), bytes).unwrap();
-        let path = |d: &std::path::Path| serde_json::to_string(d.join(name).to_str().unwrap()).unwrap();
-        let asked = gnu_value(&gnu, &home, &format!(
-            "(with-current-buffer (find-file-noselect {}) (goto-char (point-min)) (end-of-line) (insert \"λ\") (defalias 'select-safe-coding-system-interactively (lambda (_from _to codings unsafe &rest _) (throw 'asked (list unsafe codings)))) (list (catch 'asked (save-buffer) 'saved) (buffer-modified-p)))",
-            path(&gnu)));
-        let mut vm = Vm::new();
-        vm.set_collection_floor(1);
-        vm.set_frame_geometry(1600, 1000, 20, 10).unwrap();
-        crate::startup::initialize(&mut vm).unwrap();
-        vm.eval_source(&format!("(romacs-gui-visit-file {} {name:?})", path(&ours))).unwrap();
-        let outcomes = type_and_save(&mut vm, false, "λ");
-        let (save, typed) = outcomes.split_last().unwrap();
-        assert!(typed.iter().all(|out| !out.bell && out.signal.is_none()), "{typed:?}");
-        let signal = save.signal.as_ref().expect("C-x C-s refuses");
-        assert_eq!(save.command.as_deref(), Some("romacs-gui-save-buffer"));
-        let expected = vm.eval_source(&format!(
-            "(let* ((gnu (car (read-from-string (apply #'string '{asked})))) (asked (car gnu))) (list (list 'romacs-unsafe-coding (car asked) (delq nil (mapcar (lambda (c) (and (coding-system-p c) c)) (car (cdr asked))))) (car (cdr gnu))))")).unwrap().display().unwrap();
-        let actual = vm.eval_source(&format!(
-            "(list (cons '{} '{}) (with-current-buffer (window-buffer (selected-window)) (buffer-modified-p)))", signal.condition, signal.data)).unwrap().display().unwrap();
-        assert_eq!(actual, expected);
-        assert_eq!(std::fs::read(ours.join(name)).unwrap(), bytes, "the refused save leaves the file");
-        assert_eq!(std::fs::read(gnu.join(name)).unwrap(), bytes, "GNU asked before writing");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

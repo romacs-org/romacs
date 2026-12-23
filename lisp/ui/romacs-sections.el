@@ -132,15 +132,24 @@ folds it, as a section with FILL always starts."
          (with-current-buffer (marker-buffer start)
            (eq (get-text-property start 'romacs-section) section)))))
 
+(defun romacs-sections--at (position)
+  "Return what has point at POSITION, the line after a section.
+A list of this buffer's windows, and t for the buffer itself."
+  (when (< position (point-max))
+    `(,@(and (= (point) position) '(t))
+      ,@(seq-filter (lambda (window) (= (window-point window) position)) (get-buffer-window-list nil nil t)))))
+
 (defun romacs-sections-fill (section insert)
   "Call INSERT to add to SECTION's body, at its end, nested in it.
 SECTION and the sections around it grow to hold what INSERT inserts; it
 shows or stays folded as SECTION and its parents are.  A SECTION whose
-buffer was erased or killed since is left alone."
+buffer was erased or killed since is left alone.  Point on the line after
+SECTION stays on that line."
   (when (romacs-sections-live-p section)
     (with-current-buffer (marker-buffer (romacs-section-start section))
-      (let ((inhibit-read-only t)
-            (old (marker-position (romacs-section-end section))))
+      (let* ((inhibit-read-only t)
+             (old (marker-position (romacs-section-end section)))
+             (after (romacs-sections--at old)))
         (save-excursion
           (goto-char old)
           (let ((romacs-sections--parent section)) (funcall insert))
@@ -150,7 +159,10 @@ buffer was erased or killed since is left alone."
             (romacs-sections--claim old new section)
             (if (romacs-sections--shown-p (romacs-section-parent section))
                 (romacs-sections--paint section)
-              (put-text-property old new 'invisible 'romacs-section))))))))
+              (put-text-property old new 'invisible 'romacs-section))))
+        (dolist (where after)
+          (let ((end (romacs-section-end section)))
+            (if (windowp where) (set-window-point where end) (goto-char end))))))))
 
 (defun romacs-sections-set-heading (section heading)
   "Make HEADING SECTION's heading line in place, keeping its body.

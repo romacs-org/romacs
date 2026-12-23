@@ -53,62 +53,116 @@ fn agent_journal_inputs(cx, path: Value, ids: Value) {
     cx.quittable(|cx| cx.agent_journal_inputs(path, ids))
 }}
 
-// (romacs--agent-rows-candidates ROOT EXCLUDE OFFSET LIMIT INCLUDE-CHILDREN
-// INCLUDE-SETTLED): select filtered candidate IDs under ROOT in one scan.
-// Return (:attention IDS :recent PAIRS :more N :total TOTAL), PAIRS a page
-// [OFFSET, OFFSET + LIMIT) of (ID . DISPLAY-TIME) newest first.  The scan
-// runs on a worker while the caller's turn waits parked; C-g gives it up.
-defsubr! { name = "romacs--agent-rows-candidates", gnu = "romacs:agent-log", effect = Global,
-fn agent_rows_candidates(cx, root: Value, exclude: Value, offset: Integer, limit: Integer,
-                         include_children: Value, include_settled: Value) -> Next {
-    cx.agent_rows_candidates(
-        root,
-        exclude,
-        offset.0,
-        limit.0,
-        include_children != Value::NIL,
-        include_settled != Value::NIL,
-    )
+// The session store's rows, from this VM's index of the sessions under ROOT
+// (`agent_log/rows/index.rs`), read whole once on a worker and then kept
+// current with what any process writes. Until it is read, the caller's turn
+// waits parked, and C-g ends its wait; a turn that cannot park gets t.
+
+// (romacs--agent-rows-window ROOT BESIDE LIMIT &optional GROUP NOW WORDS):
+// return (:rows ROWS :more MORE :total N :stale STALE), ROWS the LIMIT first
+// of GROUP (every one for nil), newest first. BESIDE is (LOADED . BUSY), each
+// a list of ids or a table by them: those left out, and those not loaded that
+// wait on a worker, which no file of theirs says. GROUP is nil for the root
+// sessions not settled, of which the most urgent and then the newest are
+// first, or for the newest of others `settled', `roots', settled or not,
+// `delegated', `active', those at work or asking, or `all'. Of roots, ROWS has
+// every session waiting on the user or busy, and those above it, too. WORDS,
+// strings, are what GROUP's sessions must each hold in their title, directory,
+// provider or model, in any case; `parent:ID' there lists ID's children
+// instead of roots. One that is a list (DIRECTORY) is held by the sessions of
+// that very directory. The settled, and those WORDS choose, come with what is
+// open under them. MORE is how many were left out, N how many GROUP has
+// besides LOADED, whatever the WORDS. With NOW, get t rather than wait, unless
+// NOW is `held': then the answer is as the store was last read, STALE being
+// `reading' if it is being read again and `comparing' if it is looked at for
+// changes meanwhile, else nil.
+defsubr! { name = "romacs--agent-rows-window", gnu = "romacs:agent-log", effect = Global,
+fn agent_rows_window(cx, root: Value, beside: Value, limit: Value; optional group: Value, now: Value, words: Value) -> Next {
+    cx.agent_rows_window(root, beside, limit, [group, now, words])
 }}
 
-// (romacs--agent-rows-all ROOT PARENT EXCLUDE): read every non-excluded row
-// under ROOT (optionally filtered to PARENT's direct children), newest first.
-// As for a page of candidates, the caller waits for a worker and can quit.
+// (romacs--agent-rows-compare ROOT &optional WAIT): where the files under
+// ROOT cannot be watched, have them compared with what was last read, on a
+// worker, once however often that is asked meanwhile; answers stay as they
+// are until it is over. With WAIT, wait for that, and for the store to be
+// read at all, instead: nil once it is over, t where the turn cannot wait.
+defsubr! { name = "romacs--agent-rows-compare", gnu = "romacs:agent-log", effect = Global,
+fn agent_rows_compare(cx, root: Value; optional wait: Value) -> Next {
+    cx.agent_rows_compare(root, wait != Value::NIL)
+}}
+
+// (romacs--agent-rows-all ROOT PARENT LOADED &optional LIMIT NOW): the rows
+// of the sessions under ROOT, or with PARENT of its direct children, newest
+// first, but for the keys of LOADED, a table or a list; with LIMIT, no more.
+// NOW is as for `romacs--agent-rows-window'.
 defsubr! { name = "romacs--agent-rows-all", gnu = "romacs:agent-log", effect = Global,
-fn agent_rows_all(cx, root: Value, parent: Value, exclude: Value) -> Next {
-    cx.agent_rows_all(root, parent, exclude)
+fn agent_rows_all(cx, root: Value, parent: Value, loaded: Value; optional limit: Value, now: Value) -> Next {
+    cx.agent_rows_all(root, parent, loaded, limit, now)
 }}
 
-// (romacs--agent-rows-one ROOT ID): read session ID's row under ROOT from disk,
-// or nil when absent.
+// (romacs--agent-rows-outline ROOT &optional NOW): every session under ROOT
+// as (ID . PARENT), newest first: what a list of them all starts from. NOW
+// is as for `romacs--agent-rows-window'.
+defsubr! { name = "romacs--agent-rows-outline", gnu = "romacs:agent-log", effect = Global,
+fn agent_rows_outline(cx, root: Value; optional now: Value) -> Next {
+    cx.agent_rows_outline(root, now)
+}}
+
+// (romacs--agent-rows-directories ROOT &optional NOW): each directory the
+// sessions under ROOT worked in as (CWD . LAST-TIME), the latest of any
+// there. NOW is as for `romacs--agent-rows-window'.
+defsubr! { name = "romacs--agent-rows-directories", gnu = "romacs:agent-log", effect = Global,
+fn agent_rows_directories(cx, root: Value; optional now: Value) -> Next {
+    cx.agent_rows_directories(root, now)
+}}
+
+// (romacs--agent-rows-named ROOT KIND NAME &optional NOW): the ids of the
+// sessions under ROOT of that very NAME, by KIND their `title', their
+// harness's id of the `conversation', or the transcript they were an `import'
+// of. NOW is as for `romacs--agent-rows-window'.
+defsubr! { name = "romacs--agent-rows-named", gnu = "romacs:agent-log", effect = Global,
+fn agent_rows_named(cx, root: Value, kind: Value, name: Value; optional now: Value) -> Next {
+    cx.agent_rows_named(root, kind, name, now)
+}}
+
+// (romacs--agent-rows-one ROOT ID): session ID's row under ROOT, or nil when
+// absent. It never waits: until the store is read, ID's own files are.
 defsubr! { name = "romacs--agent-rows-one", gnu = "romacs:agent-log", effect = Global,
 fn agent_rows_one(cx, root: Value, id: Value) {
     cx.agent_rows_one(root, id)
 }}
 
-// (romacs--agent-rows-ids ROOT PREFIX): list session IDs under ROOT matching
-// PREFIX (nil for all), using statx only (no file reads).
+// (romacs--agent-rows-ids ROOT PREFIX &optional UNRECORDED): list the ids of
+// the sessions under ROOT that begin with PREFIX, a string or a list of them
+// (nil for all).  With UNRECORDED, those with no manifest.json yet too.
+// While the store is read, one listing of its names answers. A turn that
+// cannot wait gets a PREFIX's sessions as they are then, from the names and
+// a stat for each match, and t only for a nil PREFIX or with UNRECORDED.
 defsubr! { name = "romacs--agent-rows-ids", gnu = "romacs:agent-log", effect = Global,
-fn agent_rows_ids(cx, root: Value, prefix: Value) {
-    cx.agent_rows_ids(root, prefix)
+fn agent_rows_ids(cx, root: Value, prefix: Value; optional unrecorded: Value) -> Next {
+    cx.agent_rows_ids(root, prefix, unrecorded != Value::NIL)
 }}
 
-// (romacs--agent-rows-since ROOT PLACE): return (IDS . NEXT-PLACE) for
-// sessions under ROOT whose status.json, host.json, journal.jsonl,
-// manifest.json, stopped, or cancelled mtime advanced past PLACE, a (SEC . NSEC)
-// cons or nil; zero file reads.  The scan runs on a worker while the
-// caller's turn waits parked; C-g gives it up.
+// (romacs--agent-rows-place ROOT): the place, an integer, after every change
+// to the sessions under ROOT so far. It never waits, and has them read.
+defsubr! { name = "romacs--agent-rows-place", gnu = "romacs:agent-log", effect = Global,
+fn agent_rows_place(cx, root: Value) {
+    cx.agent_rows_place(root)
+}}
+
+// (romacs--agent-rows-since ROOT PLACE): return (IDS . NEXT-PLACE), IDS the
+// sessions under ROOT made, written or removed since PLACE; none for nil.
 defsubr! { name = "romacs--agent-rows-since", gnu = "romacs:agent-log", effect = Global,
 fn agent_rows_since(cx, root: Value, place: Value) -> Next {
     cx.agent_rows_since(root, place)
 }}
 
-// (romacs--agent-rows-requested ROOT PARENT REQUEST EXCLUDE): return the id of
-// the newest non-excluded session under ROOT matching PARENT and REQUEST, or nil.
-// EXCLUDE is a list of directory names or an equal hash table keyed by name.
+// (romacs--agent-rows-requested ROOT PARENT REQUEST LOADED): return the id of
+// the newest session under ROOT matching PARENT and REQUEST, or nil, but for
+// the keys of LOADED, a table or a list.
 defsubr! { name = "romacs--agent-rows-requested", gnu = "romacs:agent-log", effect = Global,
-fn agent_rows_requested(cx, root: Value, parent: Value, request: Value, exclude: Value) -> Next {
-    cx.agent_rows_requested(root, parent, request, exclude)
+fn agent_rows_requested(cx, root: Value, parent: Value, request: Value, loaded: Value) -> Next {
+    cx.agent_rows_requested(root, parent, request, loaded)
 }}
 
 // (romacs--agent-owner-lock ROOT ACTION): manage exclusive ownership of
@@ -131,9 +185,10 @@ fn agent_transcript_describe(cx, path: Value, size: Integer, harness: Value) {
 // (romacs--agent-transcripts-scan PLACES LIMIT CACHE): scan PLACES (list of
 // (DIR HARNESS PROVIDER CONFIG-DIR) for `claude' and `codex'), up to LIMIT
 // newest transcripts per place. CACHE is a list of (PATH SIZE MTIME) entries
-// already described so unchanged files are not opened.
+// already described so unchanged files are not opened. The scan runs on a
+// worker while the caller's turn waits parked; C-g gives it up.
 defsubr! { name = "romacs--agent-transcripts-scan", gnu = "romacs:agent-log", effect = Global,
-fn agent_transcripts_scan(cx, places: Value, limit: Integer, cache: Value) {
+fn agent_transcripts_scan(cx, places: Value, limit: Integer, cache: Value) -> Next {
     cx.agent_transcripts_scan(places, limit.0, cache)
 }}
 

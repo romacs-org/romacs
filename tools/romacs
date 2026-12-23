@@ -1,22 +1,20 @@
 #!/usr/bin/env bash
 # romacs -- build if needed, then open the GUI on this Wayland or X11 session.
 #
-#   tools/romacs [--loadup | --gnu-lisp | --no-gnu-lisp] [--geometry WxH] [--trace-latency]
+#   tools/romacs [--loadup | --gnu-lisp] [--geometry WxH] [--trace-latency]
 #
 #   (default)      connect to the server named $ROMACS_SERVER (default romacs)
 #                  and open a window there. A new server runs --loadup
-#                  unless a mode flag is given. -q and -Q replace implicit
+#                  unless --gnu-lisp is given. -q and -Q replace implicit
 #                  server launches with a fresh --loadup session.
 #                  ROMACS_SERVER=off, --batch, --world-build, --world-reset
-#                  and --wayland run standalone (default --no-gnu-lisp).
-#   --no-gnu-lisp  Romacs's own workspace with no GNU Lisp; every journey key
-#                  is a romacs stand-in.
-#   --loadup       run GNU's loadup.el in its own order, every load site
+#                  and --wayland run standalone.
+#   --loadup       the default: run GNU's loadup.el in its own order, every load site
 #                  the VM can reach; then, for each journey key whose GNU
 #                  command did not load, a romacs stand-in named romacs-...
 #                  With ROMACS_DIAGNOSTICS=1 the log lists every load
 #                  site's outcome (romacs-loadup:) and every paint.
-#                  It boots from its world in $XDG_CACHE_HOME/romacs/worlds:
+#                  It boots from its world in $XDG_CACHE_HOME/romacs/worlds-2:
 #                  the first launch after a build or an input change builds
 #                  it, about a boot from source, and later launches restore it
 #                  in well under a second. ROMACS_WORLD=off boots from source;
@@ -79,7 +77,8 @@ for arg in "$@"; do
     if "$value"; then value=false; continue; fi
     case "$arg" in
         --) break ;;
-        --help|--help-all|--version|--batch|-batch) exec "$bin" "$@" ;;
+        --help|--help-all|--version|--batch|-batch|\
+        --world-census|--terminal-versions|--loadup-report|--compile-lisp|--compile-lisp-tree) exec "$bin" "$@" ;;
         --server|--server=*) export ROMACS_BUILD_WATCH="$bin"; exec "$bin" "$@" ;;
         --world-build|--world-reset|--world-reset=all) server=off ;;
         --wayland) server=off; value=true ;;

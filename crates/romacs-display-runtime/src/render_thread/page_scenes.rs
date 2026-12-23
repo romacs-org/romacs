@@ -89,6 +89,7 @@ struct Built {
     scale: f32,
     colours: LogoColours,
     policy: Policy,
+    turn: landing::Turn,
     epoch: u64,
 }
 
@@ -96,7 +97,7 @@ impl Built {
     /// Whether NEXT continues this one's motion: a new size or new colours
     /// redraw the same moment, a new policy or epoch starts over.
     fn continued_by(&self, next: &Self) -> bool {
-        (self.policy, self.epoch) == (next.policy, next.epoch)
+        (self.policy, self.turn, self.epoch) == (next.policy, next.turn, next.epoch)
     }
 }
 
@@ -114,20 +115,38 @@ pub(crate) struct Surfaces {
 struct Tilt {
     time: f64,
     angles: [f32; 2],
+    /// The mark in frame pixels and the clip its window shows it in, as last
+    /// drawn; none before.
+    mark: Option<(Rect, Option<romacs_display_protocol::Rect>)>,
 }
 
+/// Nearer its goal than this many degrees, the mark stands there.
+const LEVEL: f32 = 0.05;
+
 impl Tilt {
-    fn sample(&mut self, moved: f64, pointer: Option<Point>, mark: Rect) -> [f32; 2] {
-        let dt = moved - self.time;
-        self.time = moved;
-        let target = pointer.map_or([0.0; 2], |p| {
+    /// The angles that lean the mark, as last drawn, toward POINTER: level
+    /// when that is elsewhere.
+    fn goal(&self, pointer: Option<Point>) -> [f32; 2] {
+        let Some((mark, clip)) = self.mark else { return [0.0; 2] };
+        pointer.filter(|&p| clip.is_none_or(|clip| clip.contains(p))).map_or([0.0; 2], |p| {
             let at = kurbo::Point::new(f64::from(p.x), f64::from(p.y));
             if !mark.contains(at) { return [0.0; 2]; }
             let offset = (at - mark.center()) / mark.height();
             [px::narrow((offset.x * 17.0).clamp(-8.0, 8.0)), px::narrow(offset.y * 12.0)]
-        });
+        })
+    }
+
+    /// Whether POINTER still moves the mark.
+    fn leans(&self, pointer: Option<Point>) -> bool {
+        self.angles.iter().zip(self.goal(pointer)).any(|(angle, goal)| (goal - angle).abs() > LEVEL)
+    }
+
+    fn sample(&mut self, moved: f64, pointer: Option<Point>) -> [f32; 2] {
+        let dt = moved - self.time;
+        self.time = moved;
         let weight = 1.0 - px::narrow((-dt.max(0.0) * 8.0).exp());
-        for (angle, goal) in self.angles.iter_mut().zip(target) {
+        let goal = self.goal(pointer);
+        for (angle, goal) in self.angles.iter_mut().zip(goal) {
             *angle += weight * (goal - *angle);
         }
         self.angles
@@ -170,6 +189,11 @@ impl PageScene {
         }
     }
 
+    /// Whether the mark has yet to turn to POINTER, or back from it.
+    pub(crate) fn leans(&self, pointer: Option<Point>) -> bool {
+        self.tilt.leans(pointer)
+    }
+
     /// Free its surfaces.
     pub(crate) fn free(self, renderer: &mut WgpuRenderer) {
         renderer.free_surface(self.surfaces.field);
@@ -184,9 +208,10 @@ impl PageScene {
                           pointer: Option<Point>, scale: f32, renderer: &mut WgpuRenderer) {
         self.pending = None;
         // Only the logo has a scene: any other kind is drawn as its cells.
-        let (colours, offset) = match animation.kind {
-            TextAnimationKind::Logo { colours, .. } => (colours, Duration::ZERO),
-            TextAnimationKind::LaunchLogo { colours } => (colours, Duration::from_millis(romacs_logo::landing::ENTRANCE_MS)),
+        let (colours, turn, offset) = match animation.kind {
+            TextAnimationKind::Logo { colours, .. } => (colours, landing::Turn::Once, Duration::ZERO),
+            TextAnimationKind::LaunchLogo { colours } =>
+                (colours, landing::Turn::Forever, Duration::from_millis(romacs_logo::landing::ENTRANCE_MS)),
             _ => { self.shown = None; return; }
         };
         let Some(block) = block(frame, animation) else { self.shown = None; return };
@@ -197,7 +222,7 @@ impl PageScene {
         let Some(geometry) = landing::geometry(view, block.cell, colours.ribbon.is_some()) else { self.shown = None; return };
         // With motion off the scene shows its targets: the still frame.
         let policy = if animation.still { Policy::Reduced } else { Policy::On };
-        let built = Built { geometry, scale, colours, policy, epoch: animation.kind.epoch() };
+        let built = Built { geometry, scale, colours, policy, turn, epoch: animation.kind.epoch() };
         self.sync(built, moved, renderer);
         if self.failed { return; }
         self.scene = self.scene.tick(seconds(moved) + offset, true);
@@ -207,8 +232,8 @@ impl PageScene {
         let mut uniforms = landing::surface_values(&self.scene);
         if policy == Policy::On {
             let mark = geometry.mark + (block.origin.to_vec2() + geometry.placement.origin().to_vec2());
-            let over = pointer.filter(|&p| block.clip.is_none_or(|clip| clip.contains(p)));
-            let [yaw, pitch] = self.tilt.sample(moved, over, mark);
+            self.tilt.mark = Some((mark, block.clip));
+            let [yaw, pitch] = self.tilt.sample(moved, pointer);
             uniforms[0][0] += yaw;
             uniforms[1][0] += pitch;
         }
@@ -229,7 +254,7 @@ impl PageScene {
     }
 
     fn sync(&mut self, built: Built, moved: f64, renderer: &mut WgpuRenderer) {
-        let Built { geometry, colours, policy, .. } = built;
+        let Built { geometry, colours, policy, turn, .. } = built;
         if self.built.is_some_and(|b| b.scale.to_bits() != built.scale.to_bits()) {
             // Recreate both inputs in dependency order, preserving motion.
             renderer.free_surface(self.surfaces.field);
@@ -256,7 +281,7 @@ impl PageScene {
             // A new start: a new scene, drawn by a new pass.
             _ => {
                 let fresh = Scene::new(SceneId(1), 1).tick(seconds(moved), true);
-                match fresh.apply(&landing::scene(&geometry, colours, policy), policy) {
+                match fresh.apply(&landing::scene(&geometry, colours, policy, turn), policy) {
                     Ok(scene) => self.scene = scene,
                     Err(reject) => {
                         tracing::warn!("landing scene rejected: {reject:?}");
@@ -395,8 +420,7 @@ impl super::RenderApp {
             return;
         };
         let scale = px::narrow(window.scale_factor());
-        let (x, y) = window.render.mouse_pos;
-        let pointer = window.render.pointer_inside.then_some(Point::new(x, y));
+        let pointer = window.render.pointer();
         let compositor = &mut window.render.compositor;
         if let Some(frame) = compositor.current_frame.as_ref() {
             compositor.text_animations.prepare_scenes(frame, gpu, pointer, scale, renderer);

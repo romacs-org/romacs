@@ -59,17 +59,6 @@ def document_clip(stderr_text, expected_rows):
     return matches[0]
 
 
-def mode_line_box(stderr_text):
-    """The single pane's mode line in compositor pixels at 1x scale."""
-    scene = last_scene(stderr_text)
-    assert scene is not None, "no submitted scene for mode line"
-    clips = {tuple(g["clip"][k] for k in ("x", "y", "width", "height"))
-             for g in scene["glyphs"] if g["role"] == "ModeLine"}
-    assert len(clips) == 1, f"expected one mode line, got {clips}"
-    x, y, width, height = clips.pop()
-    return round(x), round(y), round(x + width), round(y + height)
-
-
 def shot(path, env, report):
     """Capture the private compositor for pixel comparison and visual review."""
     try:

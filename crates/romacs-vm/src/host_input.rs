@@ -87,6 +87,9 @@ pub trait HostInput {
     fn redisplay_peer(&mut self, _frame: romacs_layout_input::FrameSnapshot, _title: Option<String>, _accepted: crate::DisplayAcceptance) -> Result<std::rc::Rc<[crate::WindowEnd]>> {
         Ok(std::rc::Rc::default())
     }
+    /// The read that begins asks with the prompt numbered PROMPT, None
+    /// when it asks nothing.
+    fn asks(&mut self, _prompt: Option<u64>) {}
     /// Block until the next event, or until TIMEOUT passes (`Timeout`).
     ///
     /// # Errors
@@ -499,7 +502,10 @@ fn take_host(vm: &mut Vm, args: &RootFrame) -> Result<Option<bool>> {
             Some(crate::host::monotonic() + wait)
         }
     };
-    Ok(vm.ui.begin_wait(deadline).then_some(display))
+    if !vm.ui.begin_wait(deadline) { return Ok(None); }
+    let prompt = vm.prompt_number();
+    vm.ui.waiting(|wait| wait.host.asks(prompt));
+    Ok(Some(display))
 }
 
 /// The wait (GNU `read_char`'s redisplay, then `wait_reading_process_output`),

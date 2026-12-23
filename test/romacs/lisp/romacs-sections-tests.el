@@ -109,6 +109,25 @@
       (romacs-sections-fill a (lambda () (insert "stale\n")))
       (should (equal (buffer-string) "c\n")))))
 
+;; Text inserted at point goes after it: the line that was there moves on.
+(ert-deftest romacs-sections-fill-leaves-point-on-the-line-after ()
+  (romacs-sections-tests--with
+    (save-window-excursion
+      (pcase-let* ((`(,a ,b) (romacs-sections-tests--tree)) (window (split-window)))
+        (set-window-buffer window (current-buffer))
+        (set-window-point window (romacs-section-start b))
+        (goto-char (romacs-section-start b))
+        (romacs-sections-fill (car (last (romacs-section-children a))) (lambda () (insert "more\nand more\n")))
+        (should (eq (romacs-sections-at) b))
+        (should (= (point) (window-point window) (romacs-section-start b)))
+        ;; Elsewhere, point stays with its text, and at the end it stays put.
+        (goto-char (point-min))
+        (romacs-sections-fill a (lambda () (insert "last\n")))
+        (should (bobp))
+        (let ((end (goto-char (point-max))))
+          (romacs-sections-fill b (lambda () (insert "tail\n")))
+          (should (= (point) end)))))))
+
 (ert-deftest romacs-sections-fill-many ()
   (romacs-sections-tests--with
     (let* ((each 0) (many nil)

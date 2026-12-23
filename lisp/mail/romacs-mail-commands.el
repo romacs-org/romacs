@@ -253,6 +253,26 @@ or nil when TERMS is empty."
 
 ;;; The message itself
 
+(defun romacs-mail--file-p (msg)
+  "Whether the file message MSG was read from is there."
+  (let ((path (gethash "path" msg)))
+    (and (stringp path) (file-regular-p path) (file-readable-p path))))
+
+(defun romacs-mail-with-file (msg fn)
+  "Call FN with MSG, a message `show' gave, or as it is now if its file has moved.
+Marking mail read renames the file, and what reads it has to have it: the
+headers a view has are not all of them."
+  (if (romacs-mail--file-p msg)
+      (funcall fn msg)
+    (romacs-mail-request
+     "show" (romacs-agent-rpc-object "message" (gethash "id" msg))
+     (lambda (result err)
+       (let ((now (and (not err) (seq-first (gethash "messages" result)))))
+         (if (and now (equal (gethash "message_id" now) (gethash "message_id" msg))
+                  (romacs-mail--file-p now))
+             (funcall fn now)
+           (romacs-mail--notify "The message's file is not there: look again" 'error)))))))
+
 (defun romacs-mail--with-message (fn)
   "Call FN with the message at point, as `show' gives it."
   (funcall (or (plist-get (romacs-mail--target) :with-message)

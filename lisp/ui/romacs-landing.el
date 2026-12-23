@@ -12,7 +12,8 @@
 ;; the display draws the element as a scene over those cells
 ;; (render_thread/page_scenes in romacs-display-runtime): sparks spiral
 ;; into the R, the crescent sends a wave through the ribbons and the
-;; letters rise in succession.  The mark tilts toward the pointer.
+;; letters rise in succession.  It plays once and then stands as its still
+;; frame, costing no more frames; the mark still tilts toward the pointer.
 ;; Elsewhere braille dots spiral into place and a ring lights the
 ;; letters.  Either way no Lisp runs per frame.  Where motion is off
 ;; (`romacs-animation', `romacs-animate-motion-p') it stands still, on a
@@ -134,9 +135,9 @@ at each.")
 (defun romacs-landing--workspace (width)
   (romacs-landing--section
    'worktree "Workspace" width
-   (list (romacs-landing--entry 'find-file "Open file" width)
-         (romacs-landing--entry 'project-switch-project "Open project" width)
-         (romacs-landing--entry 'romacs-agent-start "Start agent" width))))
+   (list (romacs-landing--entry 'romacs-agent-start "Start agent" width)
+         (romacs-landing--entry 'find-file "Open file" width)
+         (romacs-landing--entry 'project-switch-project "Open project" width))))
 
 (defun romacs-landing--editing (width)
   (romacs-landing--section
@@ -433,9 +434,9 @@ the logo's motion.  The display places it wherever the window scrolls."
       :description (lambda () (concat "Romacs · " (cadr (romacs-landing--style))))
       :exit-key "C-g" :persistent nil
       :group "Workspace"
+      romacs-agent-start "Start agent"
       find-file "Open file"
       project-switch-project "Open project"
-      romacs-agent-start "Start agent"
       :group "Editing style"
       romacs-landing-use-emacs "Enlightened (Emacs)"
       romacs-landing-use-vim (lambda () (if (< (window-body-width) 45)

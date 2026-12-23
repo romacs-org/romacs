@@ -86,8 +86,11 @@ XDG state directory."
 
 (defconst warm-restart--schema 1 "The image form's schema.")
 
+(defvar warm-restart--operation nil
+  "The session handover in progress, `restore' or `restart', across turns.")
+
 (defvar warm-restart--problems nil
-  "What went wrong in the restore running now, as `lost'-style entries.")
+  "What went wrong in the record being restored, as `lost'-style entries.")
 
 (defvar warm-restart-last-report nil
   "What the last restore did, as a plist: the image, the buffers restored,
@@ -191,13 +194,57 @@ three.  Shared and circular structure is walked once."
              (and good (ok tail)))))
       (ok object))))
 
+(defun warm-restart--holds-secret-p (object)
+  "Whether OBJECT is a secret (`warm-restart--secret-p') or holds one in any
+container `warm-restart--portable-p' admits: a list, a vector, a hash
+table's keys and values, a string's properties.  Each is walked once."
+  (let ((todo (list object)) (seen nil) (found nil))
+    (while (and todo (not found))
+      (let ((x (pop todo)))
+        (unless (or (symbolp x) (numberp x) (and seen (gethash x seen)))
+          (puthash x t (or seen (setq seen (make-hash-table :test #'eq))))
+          (cond ((stringp x) (setq found (warm-restart--secret-p x)) (push (object-intervals x) todo))
+                ((consp x) (push (cdr x) todo) (push (car x) todo))
+                ((and (vectorp x) (not (recordp x))) (mapc (lambda (o) (push o todo)) x))
+                ((hash-table-p x) (maphash (lambda (k v) (push k todo) (push v todo)) x))))))
+    found))
+
 (defun warm-restart--strip (object &optional keep)
   "OBJECT with each string in it starred where it holds a secret
-\(`warm-restart-redacted') and, unless KEEP, without text properties."
-  (cond ((stringp object) (if (or (not keep) (warm-restart--secret-p object)) (warm-restart-redacted object) object))
-        ((proper-list-p object) (mapcar (lambda (o) (warm-restart--strip o keep)) object))
-        ((consp object) (cons (warm-restart--strip (car object) keep) (warm-restart--strip (cdr object) keep)))
-        (t object)))
+\(`warm-restart-redacted'), wherever `warm-restart--holds-secret-p' looks,
+and, unless KEEP, without text properties.  OBJECT itself stays as it is:
+what needs a change is copied, shared and circular structure as such."
+  (if (and keep (not (warm-restart--holds-secret-p object)))
+      object
+    (let ((copies (make-hash-table :test #'eq)))
+      (cl-labels
+          ((copy (x)
+             (cond ((or (symbolp x) (numberp x)) x)
+                   ((gethash x copies))
+                   ((stringp x) (puthash x (if (and keep (not (warm-restart--holds-secret-p x))) x (warm-restart-redacted x)) copies))
+                   ((consp x) (chain x))
+                   ((and (vectorp x) (not (recordp x)))
+                    (let ((new (puthash x (make-vector (length x) nil) copies)))
+                      (dotimes (i (length x)) (aset new i (copy (aref x i))))
+                      new))
+                   ((hash-table-p x)
+                    (let ((new (puthash x (copy-hash-table x) copies)))
+                      (clrhash new)
+                      (maphash (lambda (k v) (puthash (copy k) (copy v) new)) x)
+                      new))
+                   (t x)))
+           ;; Along the list, not into it: a long one is no deep one.
+           (chain (x)
+             (let* ((head (puthash x (list nil) copies)) (new head))
+               (setcar new (copy (car x)))
+               (while (and (consp (cdr x)) (not (gethash (cdr x) copies)))
+                 (setq x (cdr x))
+                 (setcdr new (puthash x (list nil) copies))
+                 (setq new (cdr new))
+                 (setcar new (copy (car x))))
+               (setcdr new (copy (cdr x)))
+               head)))
+        (copy object)))))
 
 (defun warm-restart--secret-p (value)
   "Whether VALUE is a string holding a secret, which no image holds: text
@@ -207,13 +254,13 @@ marks its secrets."
 
 (defun warm-restart--parts ()
   "The parts `warm-restart-image-part-functions' give, as printable data:
-a part that is not data is left out."
+a part that is not data is left out, and its secrets are starred."
   (let ((parts nil))
     (run-hook-wrapped 'warm-restart-image-part-functions
                       (lambda (function)
                         (when-let* ((part (condition-case nil (funcall function) (error nil))))
                           (when (and (symbolp (car-safe part)) (warm-restart--portable-p (cdr part)))
-                            (push part parts)))
+                            (push (cons (car part) (warm-restart--strip (cdr part) t)) parts)))
                         nil))
     (nreverse parts)))
 

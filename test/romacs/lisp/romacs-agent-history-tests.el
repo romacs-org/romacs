@@ -1019,6 +1019,50 @@ harness, else nil."
           (should (= 1 (with-current-buffer chat
                          (how-many "before-account-move" (point-min) romacs-agent-log--end)))))))))
 
+;; Codex 0.179 reads the plain rollout when a home holds both forms,
+;; whichever is newer.
+(ert-deftest romacs-agent-codex-account-move-carries-a-compressed-rollout ()
+  "A move carries the rollout Codex compressed, over an older plain copy."
+  (let* ((root (make-temp-file "codex-move-" t))
+         (id "01a29917-5b51-74f2-9fa6-d75c9f583f2e")
+         (plain (format "sessions/2026/12/20/rollout-x-%s.jsonl" id))
+         (packed (concat plain ".zst"))
+         (from (expand-file-name "first" root))
+         (to (expand-file-name "second" root))
+         (session (romacs-agent--make :id "move" :harness 'codex :config-dir from :harness-session id)))
+    (unwind-protect
+        (progn
+          (pcase-dolist (`(,home ,file ,text) `((,from ,packed "new") (,to ,plain "old")))
+            (make-directory (file-name-directory (expand-file-name file home)) t)
+            (write-region text nil (expand-file-name file home) nil 'silent))
+          (cl-letf (((symbol-function 'romacs-agent--configured)
+                     (lambda (_) (list :harness 'codex :config-dir to :enabled t)))
+                    ((symbol-function 'romacs-agent--check-move) #'ignore)
+                    ((symbol-function 'romacs-agent--changed) #'ignore))
+            (romacs-agent--move-conversation session "second"))
+          (should (equal (romacs-agent--codex-conversation-files to session) (list packed)))
+          (cl-flet ((bytes (home)
+                      (with-temp-buffer
+                        (insert-file-contents-literally (expand-file-name packed home))
+                        (buffer-string))))
+            (should (equal (bytes to) (bytes from))))
+          ;; An account whose sessions are the other's has it already.
+          (let ((shared (expand-file-name "shared" root)))
+            (make-directory shared)
+            (make-symbolic-link (expand-file-name "sessions" from) (expand-file-name "sessions" shared))
+            (setf (romacs-agent-config-dir session) from)
+            (cl-letf (((symbol-function 'romacs-agent--configured)
+                       (lambda (_) (list :harness 'codex :config-dir shared :enabled t)))
+                      ((symbol-function 'romacs-agent--check-move) #'ignore)
+                      ((symbol-function 'romacs-agent--changed) #'ignore))
+              (romacs-agent--move-conversation session "shared"))
+            (should (equal (romacs-agent-config-dir session) shared))
+            (should (file-exists-p (expand-file-name packed from))))
+          ;; A home with both holds the conversation in the plain one.
+          (write-region "resumed" nil (expand-file-name plain to) nil 'silent)
+          (should (equal (romacs-agent--codex-conversation-files to session) (list plain))))
+      (delete-directory root t))))
+
 (ert-deftest romacs-agent-history-stored-chat-keeps-turn-actions-and-denials ()
   ;; SP-04: stored paged chats preserve turn request ids (for rollback at point
   ;; and turn diff) and user denial reasons across pages via exact romacs.jsonl
@@ -1369,6 +1413,17 @@ harness, else nil."
       (when (buffer-live-p buffer) (kill-buffer buffer))
       (delete-file file))))
 
+(ert-deftest romacs-agent-history-prompt-says-when-it-was-sent ()
+  "A prompt of a harness's log has its line's time."
+  (dolist (case '((romacs-agent-claude-history--events
+                   "{\"type\":\"user\",\"uuid\":\"u\",\"timestamp\":\"2026-12-06T10:00:01.900Z\",\"message\":{\"role\":\"user\",\"content\":\"go\"}}")
+                  (romacs-agent-codex-history--events
+                   "{\"type\":\"event_msg\",\"timestamp\":\"2026-12-06T10:00:01.900Z\",\"payload\":{\"type\":\"user_message\",\"message\":\"go\"}}")))
+    (let ((input (cl-find 'input (funcall (car case) (list (romacs-agent-transcript-parse (cadr case))))
+                          :key (lambda (event) (plist-get event :type)))))
+      (should (equal (plist-get input :text) "go"))
+      (should (= (plist-get input :time) (float-time (encode-time '(1 0 10 6 12 2026 nil nil t))))))))
+
 (provide 'romacs-agent-history-tests)
 ;;; romacs-agent-history-tests.el ends here
 
@@ -1562,3 +1617,29 @@ harness, else nil."
               (should (< (plist-get appended :scanned) 256))
               (should (equal (cdr (assoc "u2001" (plist-get appended :requests))) 2001)))))
       (delete-directory dir t))))
+
+(ert-deftest romacs-agent-codex-rollout-is-found-in-its-own-day ()
+  "A thread's id names its day: no other day's folder is read for it."
+  (let* ((root (make-temp-file "codex-day-" t))
+         (id "01a29917-5b51-74f2-9fa6-d75c9f583f2e")
+         (day (romacs-agent-codex-history--day id))
+         (add (lambda (day)
+                (let* ((dir (expand-file-name (concat "sessions/" day) root))
+                       (file (expand-file-name (format "rollout-x-%s.jsonl" id) dir)))
+                  (make-directory dir t)
+                  (write-region "" nil file nil 'silent)
+                  file))))
+    (unwind-protect
+        (progn
+          (should (string-match-p "\\`2026/12/2[0-2]\\'" day))
+          (should-not (romacs-agent-codex-history--day "11111111-1111-4111-8111-111111111111"))
+          ;; Kept under another day (another time zone's): looked for in all.
+          (let ((other (funcall add "2026/11/01")))
+            (should (equal (romacs-agent-codex-history--find root id) other)))
+          (let ((own (funcall add day)) (globs nil) (glob (symbol-function 'file-expand-wildcards)))
+            (cl-letf (((symbol-function 'file-expand-wildcards)
+                       (lambda (pattern &rest args) (push pattern globs) (apply glob pattern args))))
+              (should (equal (romacs-agent-codex-history--find root id) own)))
+            (should (= (length globs) 1))
+            (should-not (string-search "*/*" (car globs)))))
+      (delete-directory root t))))

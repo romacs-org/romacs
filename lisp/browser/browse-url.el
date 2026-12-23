@@ -1574,6 +1574,22 @@ This function is a fit for options like `gnus-button-alist'."
 
 (autoload 'rfc6068-parse-mailto-url "rfc6068")
 
+(defconst browse-url--mail-headers
+  '("To" "Cc" "Bcc" "Subject" "In-Reply-To" "References" "Keywords" "Body")
+  "The headers a mailto: URL may set (RFC 6068, section 4).
+A web page writes the URL, so others, such as Fcc, which names a file to
+write, are left out.")
+
+(defun browse-url--mail-fields (alist)
+  "The fields of ALIST, a parsed mailto: URL's, that are safe to compose
+with: those `browse-url--mail-headers' names, each header on one line."
+  (mapcar (lambda (field)
+            (if (equal (car field) "Body") field
+              (cons (car field) (replace-regexp-in-string "[\r\n]+[ \t]*" " " (cdr field)))))
+          (seq-filter (lambda (field) (member (car field) browse-url--mail-headers)) alist)))
+
+(declare-function mml-quote-region "mml" (beg end))
+
 ;;;###autoload
 (defun browse-url-mail (url &optional new-window)
   "Open a new mail message buffer within Emacs for the RFC 2368 URL.
@@ -1591,11 +1607,12 @@ When called non-interactively, optional second argument NEW-WINDOW is
 used instead of `browse-url-new-window-flag'."
   (interactive (browse-url-interactive-arg "Mailto URL: "))
   (save-excursion
-    (let* ((alist (rfc6068-parse-mailto-url url))
+    (let* ((alist (browse-url--mail-fields (rfc6068-parse-mailto-url url)))
 	   (to (assoc "To" alist))
 	   (subject (assoc "Subject" alist))
 	   (body (assoc "Body" alist))
-	   (rest (delq to (delq subject (delq body alist))))
+           ;; A second body would be a header of many lines.
+	   (rest (assoc-delete-all "Body" (delq to (delq subject alist))))
 	   (to (cdr to))
 	   (subject (cdr subject))
 	   (body (cdr body))
@@ -1613,7 +1630,11 @@ used instead of `browse-url-new-window-flag'."
 	  (insert "\n"))
 	(goto-char (prog1
 		       (point)
-		     (insert (string-replace "\r\n" "\n" body))
+                     (let ((start (point)))
+		       (insert (string-replace "\r\n" "\n" body))
+                       ;; An MML tag of the URL's would attach a file.
+                       (when (derived-mode-p 'message-mode)
+                         (mml-quote-region start (point))))
 		     (unless (bolp)
 		       (insert "\n"))))))))
 

@@ -22,7 +22,7 @@ pub(super) fn create_native_window(
         .with_title(title)
         .with_surface_size(pixels.window_size(width, height))
         .with_maximized(maximized)
-        .with_transparent(true);
+        .with_transparent(super::frame_windows::SHOWS_BEHIND);
     let attrs = crate::window_identity::apply_platform_window_identity(attrs, event_loop);
     event_loop.create_window(attrs).map(Arc::from).map_err(|error| error.to_string())
 }

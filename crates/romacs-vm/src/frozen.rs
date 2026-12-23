@@ -3,8 +3,8 @@
 //!
 //! A frozen value is a `Value` with the `IMAGE` bit (never a private index)
 //! whose payload names a region (12 bits, `REGION_SHIFT`) and an index in it.
-//! Region 0 is the attached executable image (`image.rs`); regions 1 and up
-//! are the ones this module makes. A region is a decoded, read-only segment
+//! Region 0 is reserved and never attached; regions 1 and up are the ones
+//! this module makes. A region is a decoded, read-only segment
 //! of the VM: its conses, objects and resolved symbols, built once when the
 //! region's bytes are attached (`attach`), so every accessor that is total
 //! over private objects is total over frozen ones through `Vm::object`,
@@ -23,7 +23,9 @@
 //! On Linux a page or more travels in a sealed memfd (`host::sealed_memfd`).
 //! Other bytes travel inline. A receiver decodes either the same way, so a program
 //! cannot tell which transport a value took. The bytes are kept beside the
-//! region for forwarding (`Region::backing`).
+//! region for forwarding (`Region::backing`). A live image carries the
+//! session's regions without those bytes, so a worker of it has each frozen
+//! value as the session had it, and encodes one again to forward it.
 //!
 //! Liveness is the collector's (`gc.rs`): a region survives a collection iff
 //! a traced value names it (a minor judges only the regions attached since
@@ -31,11 +33,13 @@
 //! result's region and memfd go at the next collection of either kind);
 //! the region's symbols are roots while it lives;
 //! weak-table entries whose frozen endpoint's region died are pruned; dead
-//! regions are dropped and their ids reused. Pressure: region bytes count
-//! toward the collection trigger (`Vm::heap_objects`), and once half the free
-//! ids are taken (`pressure.rs`) the next engine poll collects (a generated
-//! primitive that attached a region ends the engine's budget, so the poll is
-//! near); with every id live, attachment signals `(error "Too many frozen regions" N)`.
+//! regions are dropped and their ids reused. A restored image's regions
+//! stay for good, as its other entries do (`Regions::keep_image`).
+//! Pressure: region bytes count toward the collection trigger
+//! (`Vm::heap_objects`), and once half the free ids are taken
+//! (`pressure.rs`) the next engine poll collects (a generated primitive that
+//! attached a region ends the engine's budget, so the poll is near); with
+//! every id live, attachment signals `(error "Too many frozen regions" N)`.
 use super::{Closure, Form, Function, GeneratedName, HashMap, HashSet, LazyBody, Name, NameSet, Op, Result, Value, Vm, char_table, data, expand, hash, prim};
 use crate::data::Object;
 use std::sync::Arc;
@@ -56,8 +60,13 @@ pub(crate) const IMAGE: usize = 1 << 60;
 const REGION_SHIFT: u32 = 48;
 const REGION_BITS: u32 = 12;
 const INDEX_MASK: usize = (1 << REGION_SHIFT) - 1;
-/// Ids `0..MAX_REGIONS`; 0 is the executable image.
+/// Ids `0..MAX_REGIONS`; 0 is reserved.
 const MAX_REGIONS: usize = 1 << REGION_BITS;
+/// The most regions a live image may bring. A worker keeps them for good,
+/// so the last quarter of the ids is for what it takes and makes: a region
+/// for each job, message and result, until a collection frees them. With
+/// no id left a worker ends at its next job.
+const MAX_IMAGE_REGIONS: usize = MAX_REGIONS / 4 * 3;
 /// Linux backs this many encoded bytes or more with a sealed memfd.
 pub(crate) const INLINE_LIMIT: usize = 4096;
 const MAGIC: &[u8; 8] = b"VM2FRZ01";
@@ -83,8 +92,8 @@ pub(crate) fn region_of(payload: usize) -> usize {
 }
 
 impl Value {
-    /// Frozen references name a nonzero region. The executable image uses
-    /// region zero, and immediates have no region regardless of their bits.
+    /// Frozen references name a nonzero region. Region zero is reserved, and
+    /// immediates have no region regardless of their bits.
     pub(crate) fn is_frozen(self) -> bool {
         Vm::image_value(self) && region_of(self.payload()) != 0
     }
@@ -775,3 +784,5 @@ impl Vm {
 
 #[cfg(test)]
 mod frozen_tests;
+#[cfg(test)]
+mod property_tests;

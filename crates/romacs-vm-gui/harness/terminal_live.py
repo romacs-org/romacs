@@ -60,19 +60,20 @@ def exercise_history_buffers(keys, control, extended, shell, visible, check, tra
 
 
 def exited_transcript(trace, panes, width):
-    """Check each terminal pane in the same submitted scene."""
+    """Whether the last scene has PANES terminals across an output WIDTH wide,
+    each with its state in its header and the final output below that."""
     scene = scenes.last_scene(trace)
     if not scene:
         return False
     bands, bodies = {}, {}
     for g in scene['glyphs']:
         clip = g['clip']
-        if clip['width'] != width:
+        if not width - 40 < clip['width'] <= width:    # but for a pane's borders
             continue
-        if g['role'] == 'ModeLine':
-            bands.setdefault(clip['y'], []).append(g['char'])
+        if g['role'] == 'TabLine':
+            bands.setdefault(clip['y'] + clip['height'], []).append(g['char'])
         elif g['role'] == 'Text':
-            bodies[clip['y'] + clip['height']] = clip
+            bodies[clip['y']] = clip
     return (len(bands) == panes
             and all(':exited' in ''.join(row) and y in bodies
                     and scenes.scene_rows(scene, bodies[y]).count('FINAL_EXIT_OUTPUT') == 1
@@ -91,11 +92,11 @@ def exercise_exit_resize(process, keys, control, extended, shell, visible, captu
     shell('printf "FINAL_EXIT_OUTPUT\\n"; exit')
     visible('FINAL_EXIT_OUTPUT')
     scenes.wait(lambda: exited_transcript(trace(), 1, 2532),
-             args.timeout, 'final output and exited mode line', process)
+             args.timeout, 'final output and exited header', process)
     capture('exited-transcript')
     subprocess.run([live.RANDR, '--output', 'HEADLESS-1', '--custom-mode', '1800x1000'],
                    env=env, check=True, timeout=15)
-    extended('romacs-gui-split-below')
+    extended('split-window-below')
     scenes.wait(lambda: exited_transcript(trace(), 2, 1800),
              args.timeout, 'exited transcript in both resized panes', process)
     capture('exited-after-resize-and-split')
@@ -136,10 +137,11 @@ def check_editor_prefix(process, keys, control, shell, visible, capture, trace, 
                 records = record['points']
         return len(records)
 
+    unsplit = windows()
     control('x')
     keys('2')
-    scenes.wait(lambda: windows() >= 3 or received.exists(), timeout, 'C-x split or leaked child bytes', process)
-    assert windows() >= 3, 'NATIVE_C_X_PREFIX_MUST_STAY_IN_EDITOR'
+    scenes.wait(lambda: windows() > unsplit or received.exists(), timeout, 'C-x split or leaked child bytes', process)
+    assert windows() == unsplit + 1, 'NATIVE_C_X_PREFIX_MUST_STAY_IN_EDITOR'
     control('x')
     keys('b')
     visible('Switch to buffer')
@@ -188,8 +190,8 @@ def term_windows(trace, marker):
     clips = {json.dumps(g['clip'], sort_keys=True) for g in scene['glyphs'] if g['role'] == 'Text'}
     found = [(json.loads(c), scenes.scene_rows(scene, json.loads(c))) for c in clips]
     found = sorted(((c, r) for c, r in found if any(marker in row for row in r)), key=lambda cr: cr[0]['y'])
-    lines = [g['clip']['height'] for g in scene['glyphs'] if g['role'] == 'ModeLine']
-    return found, (min(lines) if lines else None)
+    tops = sorted({g['y'] for g in scene['glyphs'] if g['role'] == 'Text'})
+    return found, min((below - above for above, below in zip(tops, tops[1:])), default=None)
 
 
 def check_prompt_grow(process, keys, control, extended, shell, visible, capture, trace, work, report, timeout):
@@ -230,7 +232,7 @@ def check_prompt_grow(process, keys, control, extended, shell, visible, capture,
     visible('STTY_DONE')
     assert recorded() == [created, created], ('PTY_SIZE_UNCHANGED_AFTER_PROMPT_AND_EDITOR_COMMAND', recorded())
     capture('prompt-grow-after', cursor=False)
-    extended('romacs-gui-split-below')
+    extended('split-window-below')
     scenes.wait(lambda: len(recorded()) == 3, timeout, 'one WINCH for the split', process)
     time.sleep(1)
     windows, _ = term_windows(trace(), 'STTY_DONE')
@@ -374,7 +376,7 @@ def check_colors(shell, visible, capture, trace, output, report):
     row = next(sorted(row, key=lambda g: g['x']) for row in rows.values()
                if ''.join(g['char'] for g in sorted(row, key=lambda g: g['x'])).startswith('ANSI_RED BRIGHT_RED INDEXED TRUEBG_SAMPLE RESET'))
     text = ''.join(g['char'] for g in row)
-    expected = {'ANSI_RED': '#ac4242', 'BRIGHT_RED': '#c55555', 'INDEXED': '#ff0000', 'TRUE': '#0c2238'}
+    expected = {'ANSI_RED': '#c97054', 'BRIGHT_RED': '#ff6b55', 'INDEXED': '#ff0000', 'TRUE': '#0c2238'}
     for label, color in expected.items():
         assert row[text.index(label)]['foreground'] == color, ('NATIVE_TERMINAL_COLOR', label, row[text.index(label)], color)
     assert row[text.index('BG_SAMPLE')]['background'] == '#412b15', 'NATIVE_TERMINAL_BACKGROUND_COLOR'
@@ -398,7 +400,7 @@ def main():
     parser.add_argument('--leave', action='store_true',
                         help='C-c C-j frees the window (free mode); C-c C-j or typing returns')
     parser.add_argument('--prompt-grow', action='store_true',
-                        help='under --loadup (fido-vertical), a growing minibuffer must not resize the pty')
+                        help='under fido-vertical, a growing minibuffer must not resize the pty')
     parser.add_argument('--history-buffers', action='store_true',
                         help='C-p recalls the shell history; numeric prefixes choose the terminal')
     args = parser.parse_args()
@@ -440,13 +442,10 @@ def main():
 
     rc_xml = live.RC_XML.replace('</labwc_config>',
         '<keyboard><keybind key="A-F4"><action name="Close"/></keybind></keyboard></labwc_config>')
-    # The leave journey needs GNU's Lisp (isearch, M-w), as a
-    # daily session has it.
-    flags = ['--loadup'] if args.prompt_grow or args.leave or args.history_buffers else []
     # The terminal in this process, as these journeys always measured it; a
     # kept terminal is term_keep_live.py's.  (A host copied alone has no
     # keeper beside it, and a session meant to use one would refuse.)
-    flags += ['--eval', '(setq romacs-keeper-enabled nil)']
+    flags = ['--loadup', '--eval', '(setq romacs-keeper-enabled nil)']
     # The minibuffer must grow over the terminal: fido-vertical's
     # display, not the default layer (VM2-COMPLETE-DEFAULT).
     init = "(romacs-complete-mode -1)\n(fido-vertical-mode 1)\n" if args.prompt_grow else None

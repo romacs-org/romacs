@@ -138,9 +138,9 @@ impl Vm {
                     return Ok(value);
                 }
             }
-            // A mapped code image's plist is immutable: give the symbol a
+            // A frozen region's plist is immutable: give the symbol a
             // private copy of the proper prefix, then repeat on the copy,
-            // which has no image cells left to mutate.
+            // which has no frozen cells left to mutate.
             let copy = self.copy_plist_prefix(plist);
             self.slots[owner].plist = copy;
         }

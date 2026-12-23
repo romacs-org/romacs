@@ -113,6 +113,21 @@
       (funcall (car callbacks) "disposed")
       (should-not (romacs-agent-complete-state-paths state)))))
 
+(ert-deftest romacs-agent-complete-paths-drops-an-older-listing-uncopied ()
+  "Typing `/' while an older listing waits cancels it, which delivers what
+its worker sent already.  No key pays for a copy of rows nobody will see."
+  (let ((state (romacs-agent-complete-state-create)) callback
+        (reply (record 'isolate-future nil 0 'done
+                       (freeze (cons 'project (mapcar #'number-to-string (number-sequence 1 10000)))) nil nil nil)))
+    (cl-letf (((symbol-function 'isolate-spawn) (lambda (&rest _) reply))
+              ((symbol-function 'isolate-on-done) (lambda (future done) (setq callback done) future))
+              ((symbol-function 'isolate-future-cancel) (lambda (future) (funcall callback future))))
+      (romacs-agent-complete--files state "/tmp/" nil)
+      (let ((before (car (memory-use-counts))))
+        (should-not (romacs-agent-complete--files state "/elsewhere/" "src/"))
+        (should (< (- (car (memory-use-counts)) before) 1000)))
+      (should (romacs-agent-complete-pending-p state ?@)))))
+
 (ert-deftest romacs-agent-complete-paths-subdirectory ()
   (let* ((dir (file-name-as-directory (make-temp-file "agent-folder" t)))
          (default-directory dir))
@@ -131,5 +146,27 @@
     (should (equal "pkg/index.ts" (car (romacs-agent-complete-paths--top "pkg/index.ts" paths)))))
   (let ((state (romacs-agent-complete-paths-tests--state "region")))
     (should (assoc "@./region" (romacs-agent-complete-discover (romacs-agent--make :cwd "/tmp/") ?@ "region" state)))))
+
+
+(ert-deftest romacs-agent-complete-paths-narrows-to-the-same-matches ()
+  "Each key searches the last one's matches, and finds what a whole search does."
+  (let ((files (append (mapcar (lambda (n) (format "src/layout-%d.rs" n)) (number-sequence 1 50))
+                       (mapcar (lambda (n) (format "doc/notes %d/README.org" n)) (number-sequence 1 50))))
+        (romacs-agent-complete-paths--last nil)
+        (searched nil))
+    (cl-letf* ((literal (symbol-function 'romacs-agent-complete-paths--literal))
+               ((symbol-function 'romacs-agent-complete-paths--literal)
+                (lambda (query table) (setq searched (length table)) (funcall literal query table))))
+      (dolist (query '("s" "sl" "slt" "sl" "l" "la" "LAY" "lay" "layout-1" "layout-12" "layout-12x" "no" "notes 4" "" "d"))
+        (should (equal (romacs-agent-complete-paths--narrow query files)
+                       (romacs-agent-complete-paths--matches query files))))
+      (romacs-agent-complete-paths--narrow "layout-1" files)
+      (romacs-agent-complete-paths--narrow "layout-12" files)
+      (should (= searched 11))
+      ;; So are abbreviations, from the abbreviations before them.
+      (romacs-agent-complete-paths--narrow "lyt1" files)
+      (should (equal (romacs-agent-complete-paths--narrow "lyt12" files) '("src/layout-12.rs")))
+      ;; Another index is searched whole.
+      (should (equal (romacs-agent-complete-paths--narrow "layout-123" (list "layout-1234")) '("layout-1234"))))))
 
 ;;; romacs-agent-complete-paths-tests.el ends here

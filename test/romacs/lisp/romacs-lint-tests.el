@@ -437,9 +437,9 @@ variables does not."
 
 (ert-deftest romacs-lint-tests-struct-layout ()
   "A struct laid out other than its base is a hint; the same layout is not."
-  (let ((base (car (romacs-lint-modules-read "(cl-defstruct (thing (:copier nil)) \"A thing.\" a (b 1) c)")))
-        (same (car (romacs-lint-modules-read "(cl-defstruct thing a (b 2 :read-only t) c)")))
-        (moved (car (romacs-lint-modules-read "(cl-defstruct thing a new b c)"))))
+  (let ((base (car (romacs-lint-read "(cl-defstruct (thing (:copier nil)) \"A thing.\" a (b 1) c)")))
+        (same (car (romacs-lint-read "(cl-defstruct thing a (b 2 :read-only t) c)")))
+        (moved (car (romacs-lint-read "(cl-defstruct thing a new b c)"))))
     (should-not (romacs-lint--layout-changes base same))
     (should (string-match-p "cl-defstruct `thing' changes layout (was (a b c), now (a new b c))"
                             (nth 2 (car (romacs-lint--layout-changes base moved)))))))
@@ -565,7 +565,7 @@ as ((PATH \"LINE LEVEL: WHAT\"...)...)."
                     (let ((file (expand-file-name path root)))
                       (cons path (mapcar #'romacs-lint-tests--what
                                          (romacs-lint-modules-findings
-                                          file (car (romacs-lint-modules-read (romacs-lint--file-text file))) root)))))
+                                          file (car (romacs-lint-read (romacs-lint--file-text file))) root)))))
                   paths))
       (delete-directory root t))))
 
@@ -759,10 +759,18 @@ directory makes no file of it own."
           (should-not (funcall own "lisp/ui/themes/unlisted.el"))
           (should (equal (mapcar #'romacs-lint-tests--what
                                  (romacs-lint-modules-findings
-                                  panel (car (romacs-lint-modules-read (romacs-lint--file-text panel))) root))
+                                  panel (car (romacs-lint-read (romacs-lint--file-text panel))) root))
                          '("3 warning: in romacs-panel-show: reaches `romacs-agent--secret', internal to lisp/agents/chat/romacs-agent-core.el of subsystem agents"
                            "3 warning: in romacs-panel-show: reaches `lean--internal', internal to lisp/languages/lean/lean-mode.el of subsystem languages"))))
       (delete-directory root t))))
+
+(ert-deftest romacs-lint-documentation-form ()
+  "The computed docstring of a lambda is no call, and its value is read."
+  (cl-flet ((names (form) (let (names)
+                            (romacs-lint--walk form nil nil (make-hash-table :test #'eq)
+                                               (lambda (event) (when (eq (car event) 'call) (push (cadr event) names))))
+                            names)))
+    (should (equal '(demo-doc) (names '(function (lambda () (:documentation (demo-doc)) nil)))))))
 
 (provide 'romacs-lint-tests)
 ;;; romacs-lint-tests.el ends here

@@ -1,9 +1,12 @@
 #!/usr/bin/env python3
 """Check a branch before landing: what would fail, cheapest first.
 
-  --quick     edit loop only: selected Python files, runtime Lisp lint, Rust
-              unit targets in changed crates and directly reached integration
-              tests. No landing verdict. Unmapped changes need an explicit check.
+  --quick     edit loop only: selected Python files, the source inventories
+              (gaps, agents, epoch) and layout suites the paths can leave
+              stale, runtime Lisp lint and ERT, Rust unit targets in changed
+              crates, directly reached integration tests, the Rust tests that
+              read subr.el or files.el, and for romacs-vm its source-only
+              rules. No landing verdict. Unmapped changes need an explicit check.
   forecast    the merge with the trunk, made in memory. A conflicting file is
               `additive` (both sides add at the same place: keep both), an
               `overlap` (both rewrote the same lines) or `whole` (one side
@@ -25,6 +28,9 @@
               what it adds since the merge-base, as the Lisp tier holds it.
               It runs a Romacs: --binary, else what tools/romacs-lint finds.
   epoch       etc/romacs-runtime-epoch.d holds well-formed fragment names.
+  macos       the macOS side of the workspace type-checks from this host
+              (tools/check-macos), when the change touches Rust or its build.
+              Nothing else before a hosted Mac compiles it.
   loaddefs    lisp/'s loaddefs files are what tools/lisp-loaddefs makes of the tree,
               when the change touches a .el under lisp/ or etc/themes. It runs the
               pinned GNU binary; without one the stage cannot run.
@@ -286,6 +292,20 @@ def lint(root, names, trunk, binary, *, required=False):
     done = subprocess.run(lint_command(root, files, base, binary), cwd=root, capture_output=True, text=True,
                           errors='replace', stdin=subprocess.DEVNULL)
     return lint_stage(done.returncode, done.stdout, done.stderr)
+
+
+def macos(root, names):
+    """(STATUS, SUMMARY, FINDINGS) of the macOS type check, for a change that can break it."""
+    if sys.platform == 'darwin':
+        return 'ok', 'this host compiles it', []
+    if not any(impact.NATIVE.search(name) for name in names):
+        return 'ok', 'no native source changed', []
+    done = subprocess.run([sys.executable, '-B', str(root / 'tools/check-macos')], cwd=root, capture_output=True, text=True, errors='replace')
+    if done.returncode == 0:
+        return 'ok', 'type-checks for aarch64-apple-darwin', []
+    if done.returncode == 1:
+        return 'FAIL', 'does not type-check for aarch64-apple-darwin', [*(build_errors(done.stderr) or done.stderr.splitlines()[-2:]), 'fix: tools/check-macos PACKAGE shows it whole']
+    return 'SKIP', 'incomplete: tools/check-macos could not run', done.stderr.splitlines()[-2:]
 
 
 # The loaddefs files.
@@ -582,12 +602,14 @@ def quick(root, names, trunk, binary, threads):
     if files:
         print('quick:', *files, flush=True)
         stages.append(('python', *python_stage(root, files)))
+    inventories = {'agents': agents, 'epoch': epoch, 'gaps': gaps}
+    stages.extend((name, *inventories[name](root)) for name in impact.quick_inventories(names))
     ert = impact.quick_ert(names)
     if ert:
         if lisp_files(ert, root):
             stages.append(('lint', *lint(root, ert, trunk, binary, required=True)))
         stages.append(('ert', *quick_ert(root, ert, binary)))
-    other = set(names) - ert - impact.QUICK_TOOLS.keys()
+    other = set(names) - (ert - impact.BOOTSTRAP_READERS.keys()) - impact.QUICK_TOOLS.keys()
     if impact.rust_needed(other):
         stages.append(('tests', *tests(root, other, threads, focused=True)))
     if not stages:
@@ -662,7 +684,7 @@ def main():
     parser.add_argument('--trunk', default=os.environ.get('ROMACS_BASE', 'beta'), help='the branch this one lands on (default beta)')
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument('--quick', action='store_true', help='run focused checks only')
-    mode.add_argument('--no-tests', action='store_true', help='leave the tests out: they build test targets')
+    mode.add_argument('--no-tests', action='store_true', help='leave the tests out; the macos stage still type-checks')
     parser.add_argument('--threads', type=positive, default=8, help='test workers of the tests stage, one for a display package')
     mode.add_argument('--gate-run', type=Path, metavar='DIR', help='reuse a complete full gate on clean HEAD')
     parser.add_argument('--gate-group', help='group used by --gate-run (default: current branch)')
@@ -682,7 +704,8 @@ def main():
     stages = [('forecast', *forecast(ROOT, trunk)), ('generated', *generated(ROOT)), ('agents', *agents(ROOT)),
               ('gaps', *gaps(ROOT)), ('git-tests', *gate_git_roots(ROOT)),
               ('functions', *functions(ROOT, trunk)), ('epoch', *epoch(ROOT)),
-              ('lint', *lint(ROOT, names, trunk, args.binary)), ('loaddefs', *loaddefs(ROOT, names))]
+              ('lint', *lint(ROOT, names, trunk, args.binary)), ('loaddefs', *loaddefs(ROOT, names)),
+              ('macos', *macos(ROOT, names))]
     if not args.no_tests:
         files = impact.python_files(names)
         if files:

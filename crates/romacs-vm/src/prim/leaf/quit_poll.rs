@@ -29,6 +29,11 @@ impl Leaf<'_> {
         self.vm.block(wait)
     }
 
+    /// `Vm::latch_presses`.
+    pub(crate) fn latch_presses(&mut self) {
+        self.vm.latch_presses();
+    }
+
     /// `Vm::native_stop`.
     pub(crate) fn native_stop(&self) -> crate::quit::NativeStop {
         self.vm.native_stop()

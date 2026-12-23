@@ -9,6 +9,13 @@ mod saving;
 mod fifo_write;
 #[path = "parked_turns/prompt_waits.rs"]
 mod prompt_waits;
+#[path = "parked_turns/restore.rs"]
+mod restore;
+#[path = "parked_turns/other_window.rs"]
+mod other_window;
+#[cfg(target_os = "linux")]
+#[path = "parked_turns/in_place.rs"]
+mod in_place;
 #[path = "support/gnu_lisp.rs"]
 mod gnu_lisp;
 #[path = "support/own_test.rs"]
@@ -87,17 +94,18 @@ fn turns_park_at_their_waits_and_resume_in_any_order() {
 fn a_turn_woken_early_parks_again_from_its_continuation() {
     let mut vm = bootstrap(true, true, 0);
     let id = TurnId(5);
-    let mut step = vm.run_turn(id, "(setq t-e (progn (sleep-for 2) 'slept))").unwrap();
-    // Woken with nothing ready long before its deadline: the wait's next
-    // round parks again from the continuation's own activation.
+    let mut step = vm.run_turn(id, "(setq t-e (condition-case nil (sleep-for 86400) (quit 'woken)))").unwrap();
+    // Woken with nothing ready long before its deadline, however slow the
+    // collections: the wait's next round parks again from the
+    // continuation's own activation.
     for _ in 0..3 {
         text(&mut vm, "(garbage-collect)");
         let Step::Waiting(Wait::Poll { fds, .. }) = &step else { panic!("{step:?}") };
         step = vm.resume_turn(id, Woke::Polled(vec![0; fds.len()])).unwrap();
         assert!(matches!(step, Step::Waiting(_)), "{step:?}");
     }
-    finish(&mut vm, id, step);
-    assert_eq!(text(&mut vm, "t-e"), "slept");
+    assert_eq!(vm.resume_turn(id, Woke::Quit).unwrap(), Step::Done);
+    assert_eq!(text(&mut vm, "t-e"), "woken");
 }
 
 #[test]
@@ -542,25 +550,25 @@ fn prompts_beside_a_parked_shell_command_run_and_leave_the_window_selected() {
     assert!(events_turn(&mut vm, &keys, 12, c_x_b), "C-x b ends");
     assert_eq!(text(&mut vm, "(list t-other (buffer-name) (minibuffer-depth) (selected-window))"),
         format!("(evaluated \"t-B\" 0 {window})"));
-    assert_eq!(text(&mut vm, "(assq 'minibuffer (romacs-turn-blocks))"), "nil", "nothing waited in a minibuffer");
+    assert_eq!(text(&mut vm, "(delq nil (mapcar (lambda (b) (cdr (car b))) (romacs-turn-blocks)))"), "nil", "nothing was refused a park");
 }
 
 /// A wait under `save-window-excursion' does not park its turn (Sol's
-/// R2-02 probe): it blocks in place, counted at `window-excursion', so its
-/// restore never undoes the windows a later command makes.
+/// R2-02 probe): it blocks in place, refused by the `window-excursion', so
+/// its restore never undoes the windows a later command makes.
 #[test]
 fn a_wait_under_save_window_excursion_blocks_in_place() {
-    excursion_blocks_in_place("(save-window-excursion (split-window) (sleep-for 0.05))");
+    excursion_blocks_in_place("(save-window-excursion (split-window) (sleep-for 0.05))", "process");
 }
 
 /// The same for bundled Lisp that waits under one: `format-encode-run-method`
 /// running a shell filter (Sol's format probe).
 #[test]
 fn a_formatter_s_shell_filter_under_its_excursion_blocks_in_place() {
-    excursion_blocks_in_place("(let ((b (current-buffer))) (with-temp-buffer (insert \"q\") (format-encode-run-method \"sleep 0.05; cat\" (point-min) (point-max) b)))");
+    excursion_blocks_in_place("(let ((b (current-buffer))) (with-temp-buffer (insert \"q\") (format-encode-run-method \"sleep 0.05; cat\" (point-min) (point-max) b)))", "call-process");
 }
 
-fn excursion_blocks_in_place(wait: &str) {
+fn excursion_blocks_in_place(wait: &str, site: &str) {
     use romacs_vm::{CommandEvent, CommandStep};
     let (mut vm, keys, _) = host_in_a(wait);
     text(&mut vm, "(setq t-b-window (split-window))");
@@ -570,8 +578,33 @@ fn excursion_blocks_in_place(wait: &str) {
     text(&mut vm, "(progn (setq t-c-window (split-window t-b-window)) (select-window t-c-window))");
     let parked = matches!(step, CommandStep::Waiting(_));
     assert!(matches!(polled_until(&mut vm, 1, step, |_| false), CommandStep::Ended(_)), "the command ends");
-    assert_eq!(text(&mut vm, "(list (window-live-p t-c-window) (eq (selected-window) t-c-window) (numberp (cdr (assq 'window-excursion (romacs-turn-blocks)))))"),
+    assert_eq!(text(&mut vm, &format!("(list (window-live-p t-c-window) (eq (selected-window) t-c-window) (numberp (cdr (assoc '({site} . window-excursion) (romacs-turn-blocks)))))")),
         "(t t t)", "parked: {parked}");
+}
+
+/// What waited and why it could not park are both kept, the two causes a
+/// minibuffer's rule covers apart: a window the command selected, and a
+/// prompt being read (`prompt_waits.rs`).
+#[test]
+fn a_wait_in_another_window_says_what_waited_and_why() {
+    use romacs_vm::{CommandEvent, CommandStep};
+    let (mut vm, keys, _) = host_in_a("(select-window (split-window)) (sleep-for 0.01)");
+    keys.press(CommandEvent::Named("f12".into()));
+    assert!(matches!(vm.run_command_turn(TurnId(1)).unwrap(), CommandStep::Ended(_)));
+    assert_eq!(text(&mut vm, "(romacs-turn-blocks)"), "(((process . selected-window) . 1))");
+}
+
+/// A listing made in place, where its turn could not park, is a block too.
+/// One that parks is none, nor is one with no host to park for.
+#[test]
+fn a_listing_refused_a_park_is_counted() {
+    use romacs_vm::{CommandEvent, CommandStep};
+    let (mut vm, keys, _) = host_in_a("(save-window-excursion (directory-files \"/\")) (directory-files \"/\" nil \"\\\\sw\")");
+    keys.press(CommandEvent::Named("f12".into()));
+    let step = vm.run_command_turn(TurnId(1)).unwrap();
+    assert!(matches!(polled_until(&mut vm, 1, step, |_| false), CommandStep::Ended(_)));
+    assert_eq!(text(&mut vm, "(romacs-turn-blocks)"),
+        "(((directory-files . pattern) . 1) ((directory-files . window-excursion) . 1))");
 }
 
 /// A turn takes its own fallback blocks once (`(romacs-turn-blocks t)`),
@@ -582,8 +615,8 @@ fn a_turn_takes_its_own_blocks_once() {
     let (mut vm, keys, _) = host_in_a("(save-window-excursion (sleep-for 0.01)) (setq t-taken (list (romacs-turn-blocks t) (romacs-turn-blocks t)))");
     keys.press(CommandEvent::Named("f12".into()));
     assert!(matches!(vm.run_command_turn(TurnId(1)).unwrap(), CommandStep::Ended(_)));
-    assert_eq!(text(&mut vm, "(list t-taken (assq 'window-excursion (romacs-turn-blocks)))"),
-        "((((window-excursion . 1)) nil) (window-excursion . 1))");
+    assert_eq!(text(&mut vm, "(list t-taken (assoc '(process . window-excursion) (romacs-turn-blocks)))"),
+        "(((((process . window-excursion) . 1)) nil) ((process . window-excursion) . 1))");
 }
 
 /// The selection another turn makes while one is parked is the user's: the
@@ -599,7 +632,7 @@ fn a_turn_resumed_under_another_turn_s_selection_parks_again() {
         "the second sleep parks");
     std::thread::sleep(std::time::Duration::from_millis(60));
     assert!(matches!(vm.resume_command_turn(TurnId(1), Woke::Polled(Vec::new())).unwrap(), CommandStep::Ended(_)));
-    assert_eq!(text(&mut vm, "(assq 'minibuffer (romacs-turn-blocks))"), "nil");
+    assert_eq!(text(&mut vm, "(delq nil (mapcar (lambda (b) (cdr (car b))) (romacs-turn-blocks)))"), "nil");
 }
 
 /// A work buffer a parked turn handed back to the pool is the next user's:
@@ -1019,6 +1052,24 @@ fn a_timer_turn_writing_a_held_buffer_waits_for_it() {
     assert_eq!(text(&mut vm, "(with-current-buffer \"t-A\" (buffer-string))"), "\"!Txyz\"");
 }
 
+/// A timer has no window of its own: it began in the user's. With that one
+/// deleted while it waited it goes on in the one the user has now, as a
+/// timer that starts there does, its own buffer current, and parks there.
+#[test]
+fn a_timer_whose_window_went_goes_on_in_the_user_s() {
+    let (mut vm, _keys, _signal) = host_in_a("(sleep-for 0)");
+    text(&mut vm, "(progn (setq t-b-window (split-window) t-timer nil)
+                     (set-window-buffer t-b-window (get-buffer-create \"t-B\"))
+                     (run-at-time 0 nil (lambda () (set-buffer (get-buffer-create \"t-C\")) (sleep-for 0.02) (sleep-for 0.02)
+                                          (setq t-timer (list (buffer-name) (eq (selected-window) t-b-window))))))");
+    vm.enter_non_command_busy();
+    let step = vm.run_timer_turn(TurnId(10)).unwrap().unwrap();
+    text(&mut vm, "(delete-window)");
+    finish(&mut vm, TurnId(10), step);
+    assert_eq!(text(&mut vm, "(list t-timer (eq (selected-window) t-b-window))"), "((\"t-C\" t) t)");
+    assert_eq!(text(&mut vm, "(delq nil (mapcar (lambda (b) (cdr (car b))) (romacs-turn-blocks)))"), "nil");
+}
+
 /// A redisplay's window change functions run as a host turn: a hook that
 /// writes a buffer a waiting command holds waits for it, and runs once.
 #[test]
@@ -1122,7 +1173,7 @@ fn a_turn_ready_under_a_blocked_read_counts_its_burial() {
     assert!(matches!(press(&mut vm, 2, "f12"), CommandStep::Waiting(_)));
     assert!(matches!(press(&mut vm, 3, "f11"), CommandStep::Ended(_)), "the timed read blocked in place");
     assert!(matches!(vm.resume_command_turn(TurnId(2), Woke::Polled(Vec::new())).unwrap(), CommandStep::Ended(_)));
-    assert_eq!(text(&mut vm, "(assq 'read-timed (romacs-turn-blocks))"), "(read-timed . 1)");
+    assert_eq!(text(&mut vm, "(assoc '(read-timed) (romacs-turn-blocks))"), "((read-timed) . 1)");
     assert_eq!(text(&mut vm, "(let ((b (romacs-turn-buried))) (list (car b) (< 0.2 (nth 1 b) 0.6)))"), "(1 t)",
         "ready at 0.1 s, resumed after the 0.4 s read");
 }
@@ -1665,7 +1716,7 @@ fn rescue_prompt(keys: &Keys) -> (std::sync::mpsc::Sender<()>, std::thread::Join
     let rescue = keys.clone();
     let (send, receive) = std::sync::mpsc::channel::<()>();
     let rescue = std::thread::spawn(move || {
-        if receive.recv_timeout(std::time::Duration::from_secs(5)).is_err() {
+        if receive.recv_timeout(std::time::Duration::from_mins(1)).is_err() {
             rescue.press(CommandEvent::Character(13));
         }
     });
@@ -1684,7 +1735,7 @@ fn prompt_with_peer(input: &str, answer: &str, quit: &str) {
                               (read-event nil nil 0)))
            (setq t-fired nil t-timed 'waiting)
            (run-at-time 0.01 nil (lambda () (setq t-fired t)))
-           (setq t-timed (read-event nil nil 0.05))"#);
+           (while (not t-fired) (setq t-timed (read-event nil nil 0.5)))"#);
     text(&mut vm, r#"(progn (defvar t-dynamic 'outer)
                        (switch-to-buffer (get-buffer-create "t-B"))
                        (setq t-quit nil)
@@ -1722,11 +1773,15 @@ fn prompt_with_peer(input: &str, answer: &str, quit: &str) {
             format!(r#"(("{answer}" inside "t-B") 0 outer {quit})"#));
     }
     assert_eq!(vm.parked_prompt(), None);
-    // The timer cuts short the first poll, not the read timeout.
+    // The timer cuts short a poll, not the read's timeout.  A read that a
+    // starved machine lets run out before the timer had its turn is made again.
     let mut next = deadline;
     loop {
-        assert!(next <= start + std::time::Duration::from_secs(5) && start.elapsed().as_secs() < 5);
+        assert!(next <= Instant::now() + std::time::Duration::from_millis(500));
+        assert!(start.elapsed().as_secs() < 60, "the timer never ran in a timed read");
         std::thread::sleep(next.saturating_duration_since(Instant::now()));
+        // The host gives the ripe timer a turn before it resumes the read.
+        while vm.run_timer_turn(TurnId(3)).unwrap().is_some() {}
         let peer = vm.resume_command_turn(TurnId(1), Woke::Polled(vec![])).unwrap();
         match step_of(peer) {
             Ok(Wait::Poll { deadline: Some(at), fds }) if fds.is_empty() => next = at,
@@ -1734,7 +1789,7 @@ fn prompt_with_peer(input: &str, answer: &str, quit: &str) {
             other => panic!("unexpected timed read outcome: {other:?}"),
         }
     }
-    assert!(start.elapsed() >= std::time::Duration::from_millis(50));
+    assert!(start.elapsed() >= std::time::Duration::from_millis(500));
     assert_eq!(text(&mut vm, "(list t-timed t-fired (minibuffer-depth))"), "(nil t 0)");
     assert!(signal.busy_owners().is_empty());
 }

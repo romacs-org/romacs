@@ -19,6 +19,7 @@
 (require 'romacs-sections)
 (require 'vc-change)
 (require 'vc-change-marks)
+(require 'vc-status-render)
 (require 'vc-ops)
 
 (declare-function vc-status "vc-status" (&optional directory))
@@ -39,10 +40,14 @@ Worktrees owned by a live agent are always shown."
 (defvar-local vc-status-worktrees--jobs nil "Running backend handles for worktree queries.")
 (defvar-local vc-status-worktrees--loading nil "Non-nil while `review-work' is in flight.")
 (defvar-local vc-status-worktrees--running 0 "Count of in-flight worktree probes.")
-(defvar-local vc-status-worktrees--raw nil "Last `review-work' answer plist.")
+(defvar-local vc-status-worktrees--raw nil "The last listing `review-work' gave: a plist.")
 (defvar-local vc-status-worktrees--trunk nil "Resolved trunk branch name.")
 (defvar-local vc-status-worktrees--main-root nil "Main worktree root directory.")
-(defvar-local vc-status-worktrees--probes nil "Hash table mapping worktree path to probe plist.")
+(defvar-local vc-status-worktrees--probes nil
+  "Hash table of worktree paths to what each last said: a plist of its
+:dirty state and, on a detached head, its :ahead and :behind counts.
+It holds only worktrees asked again since the last listing, each answer
+standing until the next one replaces it.")
 (defvar-local vc-status-worktrees--summary nil "Computed summary plist.")
 (defvar-local vc-status-worktrees--timer nil "Coalescing timer for probe redraws.")
 (defvar-local vc-status-worktrees--on-change nil "Callback run in this buffer when worktree data changes.")
@@ -70,7 +75,10 @@ Worktrees owned by a live agent are always shown."
          (row (append (list :target target)
                       (and owner (list :owner owner))
                       (and progress (list :progress progress))
-                      probe wt))
+                      ;; The listing counts a branch: counts probed are of the
+                      ;; detached head it had before.
+                      (if (plist-get wt :branch) (list :dirty (plist-get probe :dirty)) probe)
+                      wt))
          (settled (not (or (> (or (plist-get row :ahead) 0) 0)
                            (memq (plist-get row :dirty) '(modified untracked))))))
     (append (list :settled settled) row)))
@@ -79,7 +87,9 @@ Worktrees owned by a live agent are always shown."
   "Select and order WORKTREES for display in CURRENT-ROOT against TRUNK.
 OWNERS maps worktree paths to agent titles; PROBES maps paths to dirty
 and count state; MARKS holds reviewed counts; LIMIT caps non-agent rows.
-Return (:shown :probe :more :total :active :agents :trunk)."
+Return (:shown :probe :more :total :active :agents :trunk): :probe are
+the rows to ask, those shown and the ones the listing alone puts first.
+A state kept in PROBES takes no other worktree's turn to be asked."
   (let* ((linked (seq-remove (lambda (w)
                                (or (plist-get w :main)
                                    (plist-get w :prunable)
@@ -87,20 +97,16 @@ Return (:shown :probe :more :total :active :agents :trunk)."
                              worktrees))
          (rows (mapcar (lambda (w) (vc-status-worktrees--decorate w owners probes marks)) linked))
          (owned (vc-status-worktrees--newest (seq-filter (lambda (r) (plist-get r :owner)) rows)))
-         (rest (seq-remove (lambda (r) (plist-get r :owner)) rows))
-         (active (vc-status-worktrees--newest
-                  (seq-filter (lambda (r)
-                                (or (memq (plist-get r :dirty) '(modified untracked))
-                                    (> (or (plist-get r :ahead) 0) 0)))
-                              rest)))
-         (settled (vc-status-worktrees--newest (seq-remove (lambda (r) (memq r active)) rest)))
-         (shown (cond ((or owned active)
-                       (append owned (seq-take active (max 0 (- limit (length owned))))))
-                      (t (seq-take settled (min 4 limit)))))
-         (probe-extra (seq-take (seq-remove (lambda (r) (memq r shown)) settled)
-                                (max 0 (- limit (length shown)))))
+         (rest (vc-status-worktrees--newest (seq-remove (lambda (r) (plist-get r :owner)) rows)))
+         (room (max 0 (- limit (length owned))))
+         (active (seq-remove (lambda (r) (plist-get r :settled)) rest))
+         (shown (if (or owned active)
+                    (append owned (seq-take active room))
+                  (seq-take rest (min 4 limit))))
+         (ahead (lambda (r) (and (plist-get r :branch) (> (or (plist-get r :ahead) 0) 0))))
+         (first (seq-take (append (seq-filter ahead rest) (seq-remove ahead rest)) room))
          (total (length rows)))
-    (list :shown shown :probe (append shown probe-extra)
+    (list :shown shown :probe (append shown (seq-remove (lambda (r) (memq r shown)) first))
           :more (max 0 (- total (length shown)))
           :total total :active (+ (length owned) (length active))
           :agents (length owned) :trunk trunk)))
@@ -151,7 +157,7 @@ Return (:shown :probe :more :total :active :agents :trunk)."
 
 (defun vc-status-worktrees--recompute ()
   "Recompute `vc-status-worktrees--summary' from raw data, owners and probes."
-  (when (and vc-status-worktrees--raw (not (plist-get vc-status-worktrees--raw :error)))
+  (when vc-status-worktrees--raw
     (let* ((backend (vc-change-backend-name vc-change--change))
            (root (vc-change-root vc-change--change))
            (main (or vc-status-worktrees--main-root root))
@@ -182,63 +188,71 @@ Return (:shown :probe :more :total :active :agents :trunk)."
                                (vc-status-worktrees--notify)))))))))
 
 (defun vc-status-worktrees--record-probe (path props)
-  "Merge PROPS into PATH's probe entry and schedule a redraw."
-  (puthash path (append props (gethash path vc-status-worktrees--probes))
-           vc-status-worktrees--probes)
+  "Replace what PATH's probe entry says of PROPS' keys and schedule a redraw."
+  (let ((entry (gethash path vc-status-worktrees--probes)))
+    (cl-loop for (key value) on props by #'cddr do (setq entry (plist-put entry key value)))
+    (puthash path entry vc-status-worktrees--probes))
   (vc-status-worktrees--notify-soon))
 
-(defun vc-status-worktrees--start-probe (gen path start)
-  "Run probe starter thunk START for PATH under GEN, rolling back on error."
-  (cl-incf vc-status-worktrees--running)
-  (condition-case nil
-      (push (funcall start) vc-status-worktrees--jobs)
-    (t (cl-decf vc-status-worktrees--running)
-       (when (eql gen vc-status-worktrees--gen)
-         (vc-status-worktrees--record-probe path '(:dirty unknown))))))
+(defun vc-status-worktrees--start-probe (gen path failed fn args answer)
+  "Ask backend function FN with ARGS about the worktree PATH under GEN.
+ANSWER turns what it calls back with into PATH's probe properties; FAILED
+is those of a query that cannot start."
+  (let* ((buffer (current-buffer))
+         (land (lambda (value)
+                 (when (buffer-live-p buffer)
+                   (with-current-buffer buffer
+                     (when (eql gen vc-status-worktrees--gen)
+                       (cl-decf vc-status-worktrees--running)
+                       (vc-status-worktrees--record-probe path (funcall answer value))))))))
+    (cl-incf vc-status-worktrees--running)
+    (condition-case nil
+        (push (apply #'vc-call-backend (vc-change-backend-name vc-change--change) fn (append args (list land)))
+              vc-status-worktrees--jobs)
+      (t (when (eql gen vc-status-worktrees--gen)
+           (cl-decf vc-status-worktrees--running)
+           (vc-status-worktrees--record-probe path failed))))))
 
 (defun vc-status-worktrees--probe-row (gen backend main trunk row)
-  "Start missing dirty and detached-count probes for ROW under GEN."
-  (let* ((buffer (current-buffer))
-         (path (plist-get row :path))
-         (known (gethash path vc-status-worktrees--probes))
-         (finish (lambda (props)
-                   (when (buffer-live-p buffer)
-                     (with-current-buffer buffer
-                       (when (eql gen vc-status-worktrees--gen)
-                         (cl-decf vc-status-worktrees--running)
-                         (vc-status-worktrees--record-probe path props)))))))
-    (when (and (vc-find-backend-function backend 'review-dirty) (not (plist-member known :dirty)))
-      (puthash path (append '(:dirty pending) known) vc-status-worktrees--probes)
+  "Ask for ROW's dirty state and, on a detached head, its counts under GEN."
+  (let ((path (plist-get row :path)) (head (plist-get row :head)))
+    (when (vc-find-backend-function backend 'review-dirty)
       (vc-status-worktrees--start-probe
-       gen path (lambda () (vc-call-backend backend 'review-dirty main path
-                                            (lambda (state) (funcall finish (list :dirty (or state 'clean))))))))
-    (when (and trunk (not (plist-get row :branch)) (plist-get row :head)
-               (vc-find-backend-function backend 'review-counts)
-               (not (plist-member (gethash path vc-status-worktrees--probes) :counts)))
-      (puthash path (append '(:counts pending) (gethash path vc-status-worktrees--probes))
-               vc-status-worktrees--probes)
+       gen path '(:dirty unknown) 'review-dirty (list main path)
+       (lambda (state) (list :dirty (or state 'clean)))))
+    (when (and trunk head (not (plist-get row :branch)) (vc-find-backend-function backend 'review-counts))
       (vc-status-worktrees--start-probe
-       gen path (lambda () (vc-call-backend backend 'review-counts main trunk (plist-get row :head)
-                                            (lambda (counts) (funcall finish (append counts '(:counts done))))))))))
+       gen path '(:ahead nil :behind nil) 'review-counts (list main trunk head)
+       (lambda (counts) (list :ahead (plist-get counts :ahead) :behind (plist-get counts :behind)))))))
 
 (defun vc-status-worktrees--probe-shown (gen)
-  "Probe uncommitted dirty state and detached counts for candidate rows."
-  (let* ((backend (vc-change-backend-name vc-change--change))
-         (main (or vc-status-worktrees--main-root (vc-change-root vc-change--change)))
-         (trunk vc-status-worktrees--trunk))
-    (dolist (row (or (plist-get vc-status-worktrees--summary :probe)
-                     (plist-get vc-status-worktrees--summary :shown)))
-      (vc-status-worktrees--probe-row gen backend main trunk row))))
+  "Ask the candidate rows' worktrees for their state again under GEN.
+Their last answers stand until then; those of any other worktree go."
+  (let ((backend (vc-change-backend-name vc-change--change))
+        (main (or vc-status-worktrees--main-root (vc-change-root vc-change--change)))
+        (rows (plist-get vc-status-worktrees--summary :probe))
+        (last vc-status-worktrees--probes))
+    (setq vc-status-worktrees--probes (make-hash-table :test #'equal))
+    (dolist (row rows)
+      (when-let* ((path (plist-get row :path)) (entry (and last (gethash path last))))
+        (puthash path entry vc-status-worktrees--probes)))
+    (dolist (row rows)
+      (vc-status-worktrees--probe-row gen backend main vc-status-worktrees--trunk row))))
 
 (defun vc-status-worktrees--landed (gen work)
-  "Apply WORK from `review-work' if GEN is still current."
+  "Apply WORK from `review-work' if GEN is still current.
+A listing that failed leaves the last one."
   (when (eql gen vc-status-worktrees--gen)
-    (setq vc-status-worktrees--loading nil
-          vc-status-worktrees--raw work
-          vc-status-worktrees--probes (make-hash-table :test #'equal))
+    (setq vc-status-worktrees--loading nil)
+    (unless (plist-get work :error) (setq vc-status-worktrees--raw work))
     (vc-status-worktrees--recompute)
     (vc-status-worktrees--notify)
     (vc-status-worktrees--probe-shown gen)))
+
+(defun vc-status-worktrees--not-read ()
+  "The worktrees' query did not start: what shows of them stays, and is all."
+  (setq vc-status-worktrees--loading nil)
+  (vc-status-worktrees--notify))
 
 (defun vc-status-worktrees--start-work (buffer gen backend main trunk)
   "Start `review-work' for MAIN against TRUNK, landing into BUFFER at GEN."
@@ -252,7 +266,7 @@ Return (:shown :probe :more :total :active :agents :trunk)."
                    (with-current-buffer buffer
                      (vc-status-worktrees--landed gen work)))))
               vc-status-worktrees--jobs)
-      (t (setq vc-status-worktrees--loading nil)))))
+      (t (vc-status-worktrees--not-read)))))
 
 (defun vc-status-worktrees--dir-trunk (directory)
   "Return the `vc-review-trunk' set by DIRECTORY's directory-local variables."
@@ -266,6 +280,7 @@ Return (:shown :probe :more :total :active :agents :trunk)."
   (when (eql gen vc-status-worktrees--gen)
     (setq vc-status-worktrees--loading nil
           vc-status-worktrees--raw nil
+          vc-status-worktrees--probes nil
           vc-status-worktrees--summary nil)
     (vc-status-worktrees--notify)))
 
@@ -300,9 +315,33 @@ Return (:shown :probe :more :total :active :agents :trunk)."
                                  (vc-status-worktrees--start-work buffer gen backend main trunk))
                              (vc-status-worktrees--no-trunk gen))))))
                     vc-status-worktrees--jobs)
-            (t (setq vc-status-worktrees--loading nil))))))))
+            (t (vc-status-worktrees--not-read))))))))
 
 ;;;; Section helpers and actions
+
+(defun vc-status-worktrees-redraw (section width)
+  "Update SECTION's rows in place at WIDTH if paths and counts are unchanged.
+Return non-nil if updated in place, nil when a full render is needed."
+  (when-let* ((section)
+              (sdata (romacs-section-data section))
+              (wt (vc-status-worktrees-summary))
+              (shown (plist-get wt :shown))
+              ((equal (list (plist-get sdata :total) (plist-get sdata :agents) (plist-get sdata :more))
+                      (list (plist-get wt :total) (plist-get wt :agents) (plist-get wt :more))))
+              (children (seq-filter (lambda (c) (plist-get (romacs-section-data c) :worktree))
+                                    (romacs-section-children section)))
+              ((equal (mapcar (lambda (c) (plist-get (plist-get (romacs-section-data c) :worktree) :path)) children)
+                      (mapcar (lambda (r) (plist-get r :path)) shown))))
+    (let ((now (float-time))
+          (cols (vc-status-render-worktree-widths shown width)))
+      (cl-mapc (lambda (child row)
+                 (setf (romacs-section-data child) (list :worktree row))
+                 (romacs-sections-set-heading child (vc-status-render-worktree row now width cols)))
+               children shown)
+      (when (romacs-section-hidden section)
+        (romacs-sections-collapse section)))
+    (force-mode-line-update)
+    t))
 
 (defun vc-status-worktrees-at-point ()
   "Return the worktree row plist at point, or nil."

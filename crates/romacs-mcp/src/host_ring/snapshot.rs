@@ -1,5 +1,7 @@
 //! Bounded snapshot and sequence-delta queries over `RingStore`.
 
+use super::classify::{claude_block_ids, parse_field};
+use super::page::{Streams, join_deltas};
 use super::{HostState, RingEntry, RingStore, RingTurn};
 use serde_json::{Value as Json, json};
 use std::collections::{BTreeMap, HashMap};
@@ -10,10 +12,14 @@ use std::path::Path;
 pub enum SnapshotQuery {
     /// Full retained ring snapshot (cold chat open / attachment), optionally capped at `upto`.
     Full { upto: Option<u64> },
-    /// Metadata only (`logEnd`, `logPath`, `seq`, `firstSeq`, etc.) with zero records.
+    /// Metadata only (`logEnd`, `logPath`, `seq`, `firstSeq`, `heldSeq`, `selections`, etc.) with zero records.
     MetaOnly,
     /// Bounded sequence delta `(after, upto]` plus minimal active-turn context.
     Delta { after: u64, upto: u64 },
+    /// `Delta` for reading a turn back: from the start of the message or
+    /// reasoning `after` falls in, its deltas joined. Its metadata's `after`
+    /// says from where.
+    Page { after: u64, upto: u64 },
 }
 
 impl SnapshotQuery {
@@ -24,7 +30,9 @@ impl SnapshotQuery {
         }
         let after = request.get("after").and_then(Json::as_u64);
         let upto = request.get("upto").and_then(Json::as_u64);
+        let page = request.get("page").and_then(Json::as_bool) == Some(true);
         match (after, upto) {
+            (Some(after), Some(upto)) if page => Self::Page { after, upto },
             (Some(after), Some(upto)) => Self::Delta { after, upto },
             (_, upto) => Self::Full { upto },
         }
@@ -50,6 +58,8 @@ pub(super) struct TurnAnchors {
     open_items: HashMap<String, u64>,
     /// Sorted (event, dependency) pairs for closes, starts and reasoning predecessors.
     item_deps: Vec<(u64, u64)>,
+    /// The results of each Claude message with calls, by its seq.
+    claude_results: HashMap<u64, Vec<u64>>,
     /// Active Codex reasoning summary delta seqs per item ID until `item/completed`.
     open_reasoning: HashMap<String, Vec<u64>>,
     /// `(close_seq, delta_seqs)` sorted by `close_seq` for completed Codex reasoning items.
@@ -58,6 +68,7 @@ pub(super) struct TurnAnchors {
     resolved_asks: Vec<(u64, RingEntry)>,
     /// Rare turn-sticky context (API errors, compaction notices).
     sticky: Vec<u64>,
+    pub(super) streams: Streams,
 }
 
 impl TurnAnchors {
@@ -99,7 +110,29 @@ impl TurnAnchors {
         self.saw_stream_delta = false;
     }
 
-    pub(super) fn note_stream_delta_if_first(&mut self, seq: u64, text: &str) {
+    /// Note what the record TEXT of the turn begins, ends or goes on with.
+    pub(super) fn note_record(&mut self, seq: u64, text: &str) {
+        self.note_stream_delta_if_first(seq, text);
+        if text.contains("\"item/started\"")
+            && let Some(out) = parse_field(text, "out")
+            && let Some(id) = out.pointer("/params/item/id").and_then(Json::as_str)
+        {
+            self.note_item_start(id.to_owned(), seq);
+            self.streams.note_codex_start(seq, &out);
+        } else if text.contains("\"message_stop\"")
+            && let Some(out) = parse_field(text, "out")
+        {
+            self.streams.note_claude(seq, &out);
+        } else if text.contains("\"item/reasoning/summaryTextDelta\"")
+            && let Some(out) = parse_field(text, "out")
+            && let Some(id) = out.pointer("/params/itemId").and_then(Json::as_str)
+            && out.pointer("/params/delta").and_then(Json::as_str).is_some_and(|s| !s.is_empty())
+        {
+            self.note_reasoning_delta(id.to_owned(), seq);
+        }
+    }
+
+    fn note_stream_delta_if_first(&mut self, seq: u64, text: &str) {
         if self.saw_stream_delta {
             return;
         }
@@ -120,11 +153,25 @@ impl TurnAnchors {
         self.saw_stream_delta = false;
     }
 
-    pub(super) fn note_item_start(&mut self, id: String, seq: u64) {
+    fn note_item_start(&mut self, id: String, seq: u64) {
         self.open_items.insert(id, seq);
     }
 
-    pub(super) fn note_reasoning_delta(&mut self, id: String, seq: u64) {
+    /// Claude's calls and their results are items too: a result's page
+    /// needs its call. One message can make several calls.
+    pub(super) fn note_claude_calls(&mut self, seq: u64, payload: &Json) {
+        for id in claude_block_ids(payload, "tool_use", "id") {
+            self.note_item_start(id.to_owned(), seq);
+        }
+        for id in claude_block_ids(payload, "tool_result", "tool_use_id") {
+            if let Some(&call) = self.open_items.get(id) {
+                self.claude_results.entry(call).or_default().push(seq);
+            }
+            self.note_item_end(id, seq);
+        }
+    }
+
+    fn note_reasoning_delta(&mut self, id: String, seq: u64) {
         // A historical window may end before completion. Index by delta
         // sequence because overlapping items can complete in either order.
         if let Some(&start) = self.open_items.get(&id) {
@@ -194,14 +241,14 @@ impl TurnAnchors {
     fn collect_item_deps(&self, after: u64, upto: u64, out: &mut Vec<u64>) {
         let lo = self.item_deps.partition_point(|&(close, _)| close <= after);
         let hi = lo + self.item_deps[lo..].partition_point(|&(close, _)| close <= upto);
-        for &(_, start) in &self.item_deps[lo..hi] {
+        let closed = self.item_deps[lo..hi].iter().map(|&(_, start)| start);
+        for start in closed.chain(self.open_items.values().copied()) {
             if start <= after {
                 out.push(start);
-            }
-        }
-        for &start in self.open_items.values() {
-            if start <= after {
-                out.push(start);
+                // Say which of a message's calls had ended by then.
+                if let Some(results) = self.claude_results.get(&start) {
+                    extend_seqs_upto(results, after, out);
+                }
             }
         }
     }
@@ -319,26 +366,23 @@ fn turn_overlaps(turn: &RingTurn, from: u64, upto: u64) -> bool {
 }
 
 impl RingStore {
+    /// The `seq` every kept record from there on is held since, in O(turns).
+    /// An unanswered ask does not count: it outlives its turn, whose other
+    /// records are then in the harness log alone.
+    fn snapshot_held_seq(&self) -> Option<u64> {
+        let unstarted = self.status.state == HostState::Unstarted;
+        self.turns
+            .iter()
+            .filter_map(|turn| turn.records.first())
+            .chain(self.pending_notes.front())
+            .chain(self.handshake.first().filter(|_| unstarted))
+            .map(|entry| entry.seq)
+            .min()
+    }
+
     /// Earliest retained `seq` visible in a full chat snapshot, in O(turns + asks).
     pub(super) fn snapshot_first_seq(&self) -> Option<u64> {
-        let mut min_seq = self.pending_notes.front().map(|note| note.seq);
-        let mut consider = |seq: u64| {
-            min_seq = Some(min_seq.map_or(seq, |m| m.min(seq)));
-        };
-        if self.status.state == HostState::Unstarted
-            && let Some(first) = self.handshake.first()
-        {
-            consider(first.seq);
-        }
-        for turn in &self.turns {
-            if let Some(first) = turn.records.first() {
-                consider(first.seq);
-            }
-        }
-        for entry in self.status.asks.values() {
-            consider(entry.seq);
-        }
-        min_seq
+        self.status.asks.values().map(|ask| ask.seq).chain(self.snapshot_held_seq()).min()
     }
 
     fn snapshot_meta(
@@ -353,11 +397,23 @@ impl RingStore {
             "seq": self.status.seq,
             "turnSeq": self.active_turn_seq(),
             "firstSeq": first_seq,
+            "heldSeq": self.snapshot_held_seq(),
             "logEnd": log_end,
             "logPath": self.log_path.as_deref().and_then(Path::to_str),
             "boundaryUuid": boundary_uuid,
             "doneSeq": self.status.done_seq,
         })
+    }
+
+    /// The seq a page of the records past AFTER follows, for it to begin
+    /// with an entry.
+    fn page_after(&self, after: u64) -> u64 {
+        self.turns
+            .iter()
+            .filter(|turn| turn_overlaps(turn, after, after.saturating_add(1)))
+            .map(|turn| turn.anchors.streams.before_entry(after))
+            .min()
+            .unwrap_or(after)
     }
 
     /// Answer a bounded or full snapshot query without scanning unrelated records.
@@ -366,13 +422,25 @@ impl RingStore {
         let (log_end, boundary_uuid) = self.snapshot_boundary();
         let first_seq = self.snapshot_first_seq();
         let mut meta = self.snapshot_meta(log_end, boundary_uuid.as_deref(), first_seq);
-        if matches!(query, SnapshotQuery::Full { upto: None }) && !self.native_selections.is_empty() {
+        let lists_selections = match query {
+            SnapshotQuery::MetaOnly => true,
+            SnapshotQuery::Full { upto: None } => !self.native_selections.is_empty(),
+            _ => false,
+        };
+        if lists_selections {
             meta["selections"] = json!(self.native_selections);
+        }
+        if let SnapshotQuery::Page { after, .. } = query {
+            meta["after"] = json!(self.page_after(after));
         }
         let lines = match query {
             SnapshotQuery::MetaOnly => Vec::new(),
             SnapshotQuery::Full { upto } => self.collect_full(upto),
             SnapshotQuery::Delta { after, upto } => self.collect_delta(after, upto, first_seq),
+            SnapshotQuery::Page { after, upto } => {
+                let after = self.page_after(after);
+                join_deltas(self.collect_delta(after, upto, first_seq), after)
+            }
         };
         (lines, meta)
     }

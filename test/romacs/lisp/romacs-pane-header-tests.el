@@ -214,17 +214,14 @@
 ;;;; Segments
 
 (ert-deftest romacs-pane-header-diagnostics-show-only-counts-above-zero ()
-  (cl-letf (((symbol-function 'romacs-pane-header--counts) (lambda () (list 0 2 0)))
-            ((symbol-function 'flymake-diagnostics) #'ignore))
-    (let ((flymake-mode t))
+  (cl-letf (((symbol-function 'romacs-problems-counts) (lambda () (list 0 2 0))))
+    (progn
       (let ((text (romacs-pane-header--diagnostics)))
         (should (string-match-p " 2\\'" text))
         (should-not (string-match-p "0" text))
         (should (eq (get-text-property (1- (length text)) 'face text) 'romacs-pane-header-warning)))
-      (cl-letf (((symbol-function 'romacs-pane-header--counts) (lambda () (list 0 0 0))))
-        (should-not (romacs-pane-header--diagnostics))))
-    (let ((flymake-mode nil))
-      (should-not (romacs-pane-header--diagnostics)))))
+      (cl-letf (((symbol-function 'romacs-problems-counts) (lambda () (list 0 0 0))))
+        (should-not (romacs-pane-header--diagnostics))))))
 
 (ert-deftest romacs-pane-header-the-defaults-name-the-segments ()
   (should (eq (car romacs-pane-header-segments) 'tab))

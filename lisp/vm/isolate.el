@@ -302,20 +302,15 @@ refusal as it happened."
 
 ;;;; Spawning
 
-(defun romacs--isolate-boot-arguments (&optional image)
-  "The worker's boot arguments for this VM's boot: the world it adopts,
-and the live IMAGE of this session (as `romacs--live-image-last' gives it)
-it adopts in its place when it can; else the chain from source (a VM that
-booted from source, or whose world is gone), else a bare VM.  A worker with
-no world boots slower; one that cannot adopt the world refuses it once
-\(the `world-refused' row of `romacs--isolate-transition').  A private
-IMAGE, one with no :file, is named by no argument: the spawn hands it
-\(`romacs--isolate-handoff')."
+(defun romacs--isolate-boot-arguments ()
+  "The worker's boot arguments for this VM's boot: the world it adopts;
+else the chain from source (a VM that booted from source, or whose world is
+gone), else a bare VM.  A worker with no world boots slower; one that
+cannot adopt the world refuses it once (the `world-refused' row of
+`romacs--isolate-transition').  A live image is named by none: the spawn
+hands it (`romacs--isolate-handoff')."
   (cond ((and (eq isolate-boot 'world) isolate-world)
          (append (list "--world" (car isolate-world) (cdr isolate-world))
-                 (and image (plist-get image :file)
-                      (list "--live-image" (plist-get image :file)
-                            (number-to-string (plist-get image :generation))))
                  (and isolate-compiled-store (list "--compiled-store" isolate-compiled-store))))
         ((memq isolate-boot '(world source)) (list "--source"))
         (t (list "--bare"))))
@@ -323,8 +318,8 @@ IMAGE, one with no :file, is named by no argument: the spawn hands it
 (defun romacs--isolate-handoff (image)
   "The generation of IMAGE (as `romacs--live-image-last' gives it) a
 worker's spawn asks to be handed by descriptor (`romacs--isolate-start'):
-a private image's, for a worker that boots from the world; else nil."
-  (and image (plist-get image :private) (eq isolate-boot 'world) isolate-world
+for a worker that boots from the world, which it falls back to; else nil."
+  (and image (eq isolate-boot 'world) isolate-world
        (plist-get image :generation)))
 
 (defun romacs--isolate-seeds ()
@@ -367,13 +362,13 @@ that many workers run."
 (defun romacs--isolate-start-worker (name require kind &optional image)
   "Start a worker named NAME prepared with REQUIRE's features and their
 warm functions, booted from the live IMAGE of this session when given
-\(`romacs--isolate-boot-arguments'): its isolate; `isolate-process-limit'
+\(`romacs--isolate-handoff'): its isolate; `isolate-process-limit'
 without room for a process of KIND (`romacs--isolate-admit-p').  The world
 it boots from is (live . GENERATION) for an image, whose refusal forgets
 that image, never the world (`romacs--isolate-forget-world')."
   (romacs--isolate-check-process kind require)
   (let* ((arguments (append (list "--parent" (number-to-string (emacs-pid)))
-                            (romacs--isolate-boot-arguments image)
+                            (romacs--isolate-boot-arguments)
                             isolate-worker-arguments))
          (program (or isolate-worker-program (romacs--isolate-executable)))
          (id (romacs--isolate-start program arguments (romacs--isolate-handoff image)))

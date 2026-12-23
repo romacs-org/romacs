@@ -2,8 +2,8 @@
 //! session's `romacs-browser-cef-path` names, stage the helper beside it
 //! (`romacs_browser_proto::stage`), start it, exchange hellos and wait for
 //! its `Ready`. A start with a framed [`Target`] (`Shm` or `Dmabuf`) passes a
-//! second socket as `--frames-fd`, negotiates presentation over control
-//! v6/v7 before CEF starts, and hands the display end to the display once
+//! second socket as `--frames-fd`, negotiates presentation over the
+//! control socket before CEF starts, and hands the display end to the display once
 //! ready; a headless start passes `--headless`. A runtime whose helper exits
 //! before it is ready is noted with the reason the helper gave, and the next
 //! is tried; when none starts, the error names each directory with its reason
@@ -25,24 +25,22 @@ use crate::browser_log::{self, BrowserLog};
 
 /// How long a helper has to say it is ready.
 const READY_WITHIN: Duration = Duration::from_secs(20);
-/// Expected CEF runtime artifact description for the host platform.
-#[cfg(any(test, not(target_os = "macos")))]
-const LINUX_RUNTIME_DESC: &str = "libcef.so beside icudtl.dat";
-#[cfg(any(test, target_os = "macos"))]
-const DARWIN_RUNTIME_DESC: &str = "Chromium Embedded Framework.framework";
-#[cfg(any(test, not(target_os = "macos")))]
-const LINUX_ADVICE: &str = "Install your distribution's cef package (Arch: pacman -S cef), or add its directory to `romacs-browser-cef-path'.";
-#[cfg(any(test, target_os = "macos"))]
-const DARWIN_ADVICE: &str = "Install CEF (Chromium Embedded Framework.framework), or add its directory to `romacs-browser-cef-path'.";
-#[cfg(target_os = "macos")]
-const RUNTIME_DESC: &str = DARWIN_RUNTIME_DESC;
-#[cfg(not(target_os = "macos"))]
-const RUNTIME_DESC: &str = LINUX_RUNTIME_DESC;
-/// What the user does when no runtime starts.
-#[cfg(target_os = "macos")]
-const ADVICE: &str = DARWIN_ADVICE;
-#[cfg(not(target_os = "macos"))]
-const ADVICE: &str = LINUX_ADVICE;
+/// What a platform calls a CEF runtime, and what its user does when none starts.
+struct Wording {
+    runtime: &'static str,
+    advice: &'static str,
+}
+
+/// This platform's.
+const WORDING: Wording = if cfg!(target_os = "macos") {
+    Wording { runtime: "Chromium Embedded Framework.framework",
+              advice: "Install CEF (Chromium Embedded Framework.framework), or add its directory to `romacs-browser-cef-path'." }
+} else {
+    Wording { runtime: "libcef.so beside icudtl.dat",
+              advice: "Install your distribution's cef package (Arch: pacman -S cef), or add its directory to `romacs-browser-cef-path'." }
+};
+/// Why a start the session no longer waits on ends.
+const GIVEN_UP: &str = "The session gave up the browser's start.";
 /// How the helper's stderr line begins when the profile is locked.
 const LOCKED: &str = "profile-locked: ";
 /// The most of the helper's stderr kept.
@@ -69,6 +67,8 @@ pub(crate) struct Helper {
     pub(crate) stderr_done: crossbeam_channel::Receiver<()>,
     /// Diagnostic log sink shared across launch, stderr and exit.
     pub(crate) log: BrowserLog,
+    /// The directory it runs from, kept while it runs.
+    pub(crate) staged: Arc<stage::Staged>,
 }
 
 /// Why one runtime's helper did not start.
@@ -106,9 +106,10 @@ impl Target<'_> {
 /// What a start asks for: the runtimes' directories, the helper program,
 /// the profile, the staging root, where a temporary profile goes, who is
 /// told of each helper while it is not ready yet (Some), and once it no
-/// longer waits on it (None), so that a shutdown can end it, whether
-/// the session still wants the start, asked before each runtime, and the
-/// presentation target it runs for.
+/// longer waits on it (None), so that a shutdown can end it, and answers
+/// whether the session still wants the start (a helper it does not is
+/// ended here: no shutdown knew of it), whether it does, asked before each
+/// runtime, and the presentation target it runs for.
 pub(crate) struct Start<'a> {
     pub(crate) cef_path: &'a [PathBuf],
     pub(crate) helper: &'a Path,
@@ -116,10 +117,20 @@ pub(crate) struct Start<'a> {
     pub(crate) temporary_profile: bool,
     pub(crate) stage_root: &'a Path,
     pub(crate) temporary: &'a dyn Fn() -> std::io::Result<PathBuf>,
-    pub(crate) waiting: &'a dyn Fn(Option<&spawn::Child>),
+    pub(crate) waiting: &'a dyn Fn(Option<&spawn::Child>) -> bool,
     pub(crate) wanted: &'a dyn Fn() -> bool,
     pub(crate) target: Target<'a>,
     pub(crate) log: &'a BrowserLog,
+}
+
+/// Where helpers are staged: under the user's runtime directory, else the
+/// cache. A temporary directory is a last resort: macOS removes from its own
+/// what no one read for some days, under a running helper too.
+pub(crate) fn stage_root() -> PathBuf {
+    let get = |name: &str| std::env::var_os(name);
+    let base = get("XDG_RUNTIME_DIR").map(|dir| PathBuf::from(dir).join("romacs"))
+        .or_else(|| crate::startup::cache_dir(get)).unwrap_or_else(|| std::env::temp_dir().join("romacs"));
+    base.join("browser/stage")
 }
 
 /// A ready helper, from the first runtime in START's path that gives one.
@@ -138,7 +149,7 @@ pub(crate) fn start(start: &Start<'_>) -> Result<Helper, String> {
     let runtimes = stage::find(start.cef_path);
     let mut tried = Vec::new();
     for runtime in &runtimes {
-        if !(start.wanted)() { return Err("The session gave up the browser's start.".into()); }
+        if !(start.wanted)() { return Err(GIVEN_UP.into()); }
         let dir = runtime.library_dir().to_path_buf();
         match try_runtime(start, runtime) {
             Ok(helper) => return Ok(helper),
@@ -152,12 +163,12 @@ pub(crate) fn start(start: &Start<'_>) -> Result<Helper, String> {
 /// one when that is locked.
 fn try_runtime(start: &Start<'_>, runtime: &stage::Runtime) -> Result<Helper, String> {
     let staged = stage::stage(runtime, start.helper, start.stage_root).map_err(|e| format!("cannot stage the helper: {e}"))?;
-    let program = staged.join(stage::HELPER);
-    match attempt(start, &program, start.profile, start.temporary_profile, runtime.library_dir()) {
+    let staged = Arc::new(staged);
+    match attempt(start, &staged, start.profile, start.temporary_profile, runtime.library_dir()) {
         Ok(helper) => Ok(helper),
         Err(Failure::Locked(why)) => {
             let profile = (start.temporary)().map_err(|e| format!("{why}; no temporary profile: {e}"))?;
-            let mut helper = attempt(start, &program, &profile, true, runtime.library_dir()).map_err(|f| match f { Failure::Locked(w) | Failure::Other(w) => w })?;
+            let mut helper = attempt(start, &staged, &profile, true, runtime.library_dir()).map_err(|f| match f { Failure::Locked(w) | Failure::Other(w) => w })?;
             helper.note = Some(format!("The profile {} is in use by another session: this one uses a temporary profile.", start.profile.display()));
             Ok(helper)
         }
@@ -168,14 +179,11 @@ fn try_runtime(start: &Start<'_>, runtime: &stage::Runtime) -> Result<Helper, St
 /// The message when no helper started: TRIED, each runtime's directory and
 /// why, or that SEARCHED held none.
 pub(crate) fn start_error(searched: &[PathBuf], tried: &[(PathBuf, String)]) -> String {
-    start_error_with(searched, tried, RUNTIME_DESC, ADVICE)
-}
-
-fn start_error_with(searched: &[PathBuf], tried: &[(PathBuf, String)], runtime_desc: &str, advice: &str) -> String {
+    let Wording { runtime, advice } = WORDING;
     let lines: Vec<String> = if tried.is_empty() {
         let dirs: Vec<String> = searched.iter().map(|dir| dir.display().to_string()).collect();
         let dirs = if dirs.is_empty() { "no directory (romacs-browser-cef-path is empty)".to_owned() } else { dirs.join(", ") };
-        vec![format!("No CEF runtime ({runtime_desc}) in {dirs}.")]
+        vec![format!("No CEF runtime ({runtime}) in {dirs}.")]
     } else {
         tried.iter().map(|(dir, why)| format!("{}: {why}", dir.display())).collect()
     };
@@ -198,15 +206,26 @@ pub(crate) fn classify(status: Option<Status>, stderr: &str) -> Failure {
     }
 }
 
-/// The helper PROGRAM started with PROFILE for START's presentation target,
-/// ready; a framed one's frame socket is handed to its display.
-fn attempt(start: &Start<'_>, program: &Path, profile: &Path, is_temporary: bool, cef_dir: &Path) -> Result<Helper, Failure> {
-    let presentation = start.target.presentation();
-    let mut child = spawn_helper(program, profile, &presentation).map_err(|e| {
+/// The helper PROGRAM on PROFILE and `CEF_DIR`, spawned, while the session
+/// still wants START.
+fn launch(start: &Start<'_>, program: &Path, profile: &Path, presentation: &Presentation, cef_dir: &Path) -> Result<spawn::Child, Failure> {
+    let child = spawn_helper(program, profile, presentation).map_err(|e| {
         start.log.write("start", &format!("spawn-failed helper={} cef={} error={e}", start.helper.display(), cef_dir.display()));
         Failure::Other(format!("cannot start {}: {e}", program.display()))
     })?;
-    (start.waiting)(Some(&child));
+    if !(start.waiting)(Some(&child)) {
+        end(&child, Duration::ZERO);
+        return Err(Failure::Other(GIVEN_UP.into()));
+    }
+    Ok(child)
+}
+
+/// The helper PROGRAM started with PROFILE for START's presentation target,
+/// ready; a framed one's frame socket is handed to its display.
+fn attempt(start: &Start<'_>, staged: &Arc<stage::Staged>, profile: &Path, is_temporary: bool, cef_dir: &Path) -> Result<Helper, Failure> {
+    let presentation = start.target.presentation();
+    let program = staged.join(stage::HELPER);
+    let mut child = launch(start, &program, profile, &presentation, cef_dir)?;
     // Kept ends in the spec's order: stderr, control, frames.
     let frame_end = presentation.uses_frame_socket().then(|| UnixStream::from(child.fds.remove(2)));
     let stream = UnixStream::from(child.fds.remove(1));
@@ -228,6 +247,7 @@ fn attempt(start: &Start<'_>, program: &Path, profile: &Path, is_temporary: bool
         Ok((decoder, cef_version)) => Ok(Helper {
             child, stream, decoder, cef_dir: cef_dir.to_path_buf(), cef_version, note: None,
             headless: None, profile: profile.to_path_buf(), stderr_done, log: start.log.clone(),
+            staged: staged.clone(),
         }),
         Err(error) => {
             drop(stream);
@@ -378,7 +398,7 @@ impl HandshakeError {
     }
 }
 
-/// Hellos exchanged on STREAM, negotiating control v6/v7 for PRESENTATION,
+/// Hellos exchanged on STREAM, negotiating the control version for PRESENTATION,
 /// then the startup display request (`Request::Display` or v7
 /// `Request::SoftwareDisplay`) sent for framed helpers before CEF starts,
 /// then the helper's `Ready`: what it sent after, and its CEF version.
@@ -400,6 +420,7 @@ fn handshake(stream: &UnixStream, presentation: &Presentation) -> Result<(Decode
     }
     loop {
         let record = next_record(stream, &mut decoder, until).map_err(HandshakeError::Transport)?;
+        if record.class != proto::CLASS { continue; }
         if let Ok(Some(Push::Ready { cef, chromium, .. })) = Push::decode(record.kind, &record.payload) {
             stream.set_read_timeout(None).map_err(|e| HandshakeError::Transport(e.to_string()))?;
             return Ok((decoder, format!("{cef} (Chromium {chromium})")));
@@ -494,24 +515,14 @@ mod tests {
     #[test]
     fn the_start_error_names_each_directory_and_what_to_do() {
         let searched = [PathBuf::from("/usr/lib/cef"), PathBuf::from("/opt/cef")];
+        let Wording { runtime, advice } = WORDING;
         let none = start_error(&searched, &[]);
-        assert_eq!(none, format!("The browser could not start.\nNo CEF runtime ({RUNTIME_DESC}) in /usr/lib/cef, /opt/cef.\n{ADVICE}"));
-        #[cfg(not(target_os = "macos"))]
-        assert_eq!(none, "The browser could not start.\nNo CEF runtime (libcef.so beside icudtl.dat) in /usr/lib/cef, /opt/cef.\n\
-                          Install your distribution's cef package (Arch: pacman -S cef), or add its directory to `romacs-browser-cef-path'.");
-        #[cfg(target_os = "macos")]
-        assert!(none.contains("Chromium Embedded Framework.framework"), "{none}");
-        let darwin = start_error_with(&searched, &[], DARWIN_RUNTIME_DESC, DARWIN_ADVICE);
-        assert!(darwin.contains("No CEF runtime (Chromium Embedded Framework.framework) in /usr/lib/cef, /opt/cef."), "{darwin}");
-        assert!(darwin.ends_with(DARWIN_ADVICE), "{darwin}");
-        let linux = start_error_with(&searched, &[], LINUX_RUNTIME_DESC, LINUX_ADVICE);
-        assert_eq!(linux, "The browser could not start.\nNo CEF runtime (libcef.so beside icudtl.dat) in /usr/lib/cef, /opt/cef.\n\
-                           Install your distribution's cef package (Arch: pacman -S cef), or add its directory to `romacs-browser-cef-path'.");
+        assert_eq!(none, format!("The browser could not start.\nNo CEF runtime ({runtime}) in /usr/lib/cef, /opt/cef.\n{advice}"));
         let tried = [(PathBuf::from("/usr/lib/cef"), "this libcef does not serve the API the helper was built for: hash abc".to_owned()),
                      (PathBuf::from("/opt/cef/Release"), "libcef or a library it needs could not be loaded".to_owned())];
         let message = start_error(&searched, &tried);
         assert!(message.contains("\n/usr/lib/cef: this libcef does not serve the API the helper was built for: hash abc\n/opt/cef/Release: libcef"), "{message}");
-        assert!(message.ends_with(ADVICE));
+        assert!(message.ends_with(advice));
     }
 
     #[test]
@@ -528,11 +539,14 @@ mod tests {
         let dmabuf = Presentation::Dmabuf(proto::DmabufDisplay::from_raw(0xe280, vec![(0x3432_5241, 0)]).expect("dmabuf"));
         let (h_argv, h_fds) = helper_argv(Path::new("/h"), Path::new("/p"), &Presentation::Headless);
         assert!(h_argv.contains(&b"--headless".to_vec()) && !h_argv.contains(&b"--frames-fd".to_vec()));
-        assert_eq!(h_fds.len(), 4);
+        // `attempt` takes the kept ends in this order.
+        let control = [(0, End::Null), (1, End::Null), (2, End::Writes), (3, End::Socket)];
+        assert_eq!(h_fds, control);
         for framed in [&Presentation::Shm, &dmabuf] {
             let (argv, fds) = helper_argv(Path::new("/h"), Path::new("/p"), framed);
             assert!(argv.contains(&b"--frames-fd".to_vec()) && !argv.contains(&b"--headless".to_vec()));
-            assert_eq!(fds.len(), 5);
+            assert_eq!(argv[argv.len() - 2..], [b"--frames-fd".to_vec(), b"4".to_vec()]);
+            assert_eq!(fds, [&control[..], &[(4, End::Socket)]].concat());
         }
     }
 
@@ -588,7 +602,7 @@ mod tests {
         let Err(HandshakeError::Incompatible(err)) = res else { panic!("expected v6 shm refusal: {res:?}") };
         assert!(err.contains("v6") && err.contains("v7") && err.contains("shared-memory"), "{err}");
 
-        // v7 peers (both 6..=7 and 7..=7): Headless sends no startup request; Shm sends Request::SoftwareDisplay; Dmabuf sends Request::Display.
+        // Later peers (of every version and of v7 alone): Headless sends no startup request; Shm sends Request::SoftwareDisplay; Dmabuf sends Request::Display.
         for peer in [vec![proto::control_class()], vec![proto::presentation_class()]] {
             let (res, rec) = peer_exchange(&peer, &Presentation::Headless, false);
             assert!(res.is_ok() && rec.is_none(), "{res:?} {rec:?}");
@@ -601,8 +615,8 @@ mod tests {
             }
         }
 
-        // Incompatible v5 and v8 peers are rejected explicitly.
-        for bad in [5, 8] {
+        // Incompatible v5 and v9 peers are rejected explicitly.
+        for bad in [5, 9] {
             let peer = vec![romacs_record::ClassRange::new(proto::CLASS, proto::NAME, bad..=bad)];
             for mode in [&Presentation::Headless, &Presentation::Shm, &dmabuf] {
                 let (res, _) = peer_exchange(&peer, mode, false);

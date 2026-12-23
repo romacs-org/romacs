@@ -1,5 +1,5 @@
 {
-  description = "Romacs - GPU-accelerated Emacs written in Rust with a modern, multithreaded architecture";
+  description = "Romacs - Programmable environment for people and agents, extensible in any language";
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixpkgs-unstable";

@@ -1687,13 +1687,12 @@ fn commit_blocked_delivery(
     std::fs::set_permissions(&blocked_new, std::fs::Permissions::from_mode(0o555)).expect("ro new");
     let mut partial = SyncCommit {
         rows: vec![
-            pair(1, "4001.1", Flags::from_letters("S")),
             pair(3, "4003.3", Flags::from_letters("S")),
             pair(4, "4004.4", Flags::EMPTY),
         ],
         staged_files: vec![s1, s2],
         flag_pulls: vec![FlagPull {
-            base: "4001.1".into(),
+            agreed: pair(1, "4001.1", Flags::from_letters("S")),
             path: staged_dest.to_owned(),
             flags: Flags::from_letters("S"),
         }],

@@ -44,6 +44,8 @@
 (require 'vc-change-marks)
 (require 'vc-change-syntax)
 (require 'vc-change-hunk)
+(require 'vc-change-root)
+(require 'romacs-desktop-view)
 (require 'vc-commit)
 
 (declare-function log-view-current-tag "log-view" (&optional pos))
@@ -149,10 +151,6 @@ many, as a commit message's staged change does.")
 the one at point.")
 
 ;;;; Backend calls
-
-(defun vc-change-cancel (handle)
-  "Stop HANDLE, a backend call's stopper; a call already over is left alone."
-  (when (functionp handle) (funcall handle)))
 
 (defun vc-change-call (change fn args callback)
   "Call backend FN on CHANGE's root and ARGS, then CALLBACK with its result.
@@ -670,7 +668,7 @@ refresh comes (`vc-change-end-write')."
       (if (not (vc-change--current-p view change))
           (setq vc-change--writing nil)
         (setq vc-change--writing 'done)
-        (funcall revert-buffer-function nil t)))))
+        (vc-change-read-changed)))))
 
 (defun vc-change--apply (view change entry patch verb keys)
   "Apply PATCH, a buffer, in ENTRY's repository, KEYS the keys of the
@@ -846,6 +844,11 @@ Report a failed save without interrupting the view that requested it."
   (mapcar (lambda (s) (plist-get (romacs-section-data s) :file))
           (seq-remove #'romacs-section-hidden (romacs-sections-roots))))
 
+(defun vc-change--place ()
+  "The files unfolded and the one at point, as `vc-change--keep' has them."
+  (cons (vc-change--open-files)
+        (and (romacs-sections-at) (plist-get (romacs-section-data (vc-change--entry-at-point)) :file))))
+
 (defun vc-change--disk-print (entry root)
   "ENTRY's file in ROOT as it is on disk now: its size and time, and
 ENTRY's counts."
@@ -875,7 +878,8 @@ what a revert checks, and a working-tree file's reviewed mark is kept by."
                               (seq-filter (lambda (s) (gethash (plist-get (romacs-section-data s) :file) want)) sections))))))
       (romacs-sections-expand-all reopen))
     (when-let* ((back (seq-find (lambda (s) (equal (plist-get (romacs-section-data s) :file) at)) sections)))
-      (goto-char (romacs-section-start back)))))
+      (romacs-desktop-view-goto (romacs-section-start back))))
+  (unless error (romacs-desktop-view-settle)))
 
 (defun vc-change--list-files ()
   "List the files between this refresh's resolved endpoints."
@@ -922,13 +926,15 @@ the whole refresh sees one state of the repository, however its refs move."
   (interactive nil vc-change-mode)
   ;; Asked for by hand: a write held with nothing of it running ends.
   (when (called-interactively-p 'any) (vc-change-release-write))
+  (unless (romacs-desktop-view-refill) (vc-change--read)))
+
+(defun vc-change--read ()
+  "List the files of this view's change, the unfolded ones kept."
   (let* ((change vc-change--change)
          (revisions (seq-filter #'stringp (list (vc-change-base change) (vc-change-target change)))))
     ;; While the files are still coming, what to restore is the last one.
     (when (romacs-sections-roots)
-      (setq vc-change--keep
-            (cons (vc-change--open-files)
-                  (and (romacs-sections-at) (plist-get (romacs-section-data (vc-change--entry-at-point)) :file)))))
+      (setq vc-change--keep (vc-change--place)))
     (vc-change-stop)
     (setq vc-change--files nil vc-change--commit nil vc-change--error nil vc-change--ids nil vc-change--refine-queue nil
           vc-change--refined (make-hash-table :test #'eq :weakness 'key))
@@ -982,9 +988,24 @@ and status buffers.
 (define-derived-mode vc-change-mode vc-change-files-mode "Change"
   "A change between two states of a repository: a folded section per file.
 \\{vc-change-mode-map}"
-  (setq-local revert-buffer-function (lambda (&rest _) (vc-change-refresh)))
+  (setq-local desktop-save-buffer #'romacs-desktop-view-save
+              revert-buffer-function (lambda (&rest _) (vc-change-refresh)))
   (setq vc-change--reviewed (make-hash-table :test #'equal))
   (setq header-line-format '(:eval (vc-change--hints))))
+
+;; Across a restart: the change, then the files unfolded and the one at point.
+(romacs-desktop-view-define 'vc-change-mode
+  :save (lambda ()
+          (when-let* ((c vc-change--change))
+            `((,(vc-change-root c) ,(vc-change-backend-name c) ,(vc-change-base c) ,(vc-change-target c) ,(vc-change-title c))
+              :place ,(if (romacs-sections-roots) (vc-change--place) vc-change--keep) :progress ,vc-change-progress-name)))
+  :fill (pcase-lambda (`(,root ,backend ,base ,target ,title) how)
+          (vc-change-check-root root backend)
+          (setq default-directory root vc-change--change (vc-change--make :root root :backend-name backend :base base :target target :title title)
+                vc-change--keep (plist-get how :place)
+                vc-change-progress-name (plist-get how :progress))
+          (vc-change--read))
+  :refresh #'vc-change-refresh)
 
 ;;;; Entry points
 
@@ -1026,27 +1047,6 @@ shown as it is; `vc-change-refresh' lists its files again."
         (vc-change-refresh)))
     (pop-to-buffer buffer)
     buffer))
-
-(defun vc-change--root ()
-  "The repository root of `default-directory', or a user error."
-  (let ((backend (vc-responsible-backend default-directory t)))
-    (or (and backend (vc-call-backend backend 'root default-directory))
-        (user-error "Not in a version-controlled directory"))))
-
-(defvar vc-change-revision-history nil
-  "Revisions read for change views.")
-
-(defun vc-change-read-revision (prompt root)
-  "Read a revision of ROOT with PROMPT, completing its names.
-The names come from the backend as the prompt shows, without waiting."
-  (let* ((names nil)
-         (stop (vc-call-backend (vc-responsible-backend root) 'change-revisions root
-                                (lambda (list _error) (setq names list)))))
-    (unwind-protect
-        (completing-read prompt (lambda (string predicate action)
-                                  (complete-with-action action names string predicate))
-                         nil nil nil 'vc-change-revision-history)
-      (vc-change-cancel stop))))
 
 ;;;###autoload
 (defun vc-change-show-revision (revision &optional title)

@@ -14,6 +14,7 @@
 (require 'seq)
 (require 'romacs-agent-glyphs)
 (require 'romacs-agent-log-core)
+(require 'romacs-agent-log-ahead)
 (require 'romacs-agent-log-blocks)
 (require 'romacs-agent-log-turns)
 (require 'romacs-agent-events)
@@ -21,6 +22,7 @@
 (require 'romacs-agent-history-read)
 (require 'romacs-agent-log-render)
 (require 'romacs-agent-log-activity)
+(require 'romacs-agent-log-ring)
 
 (defvar romacs-agent-event-functions)
 (declare-function romacs-agent-get "romacs-agent-state" (id &optional row-only))
@@ -32,9 +34,6 @@
 (declare-function romacs-agent-replay-record "romacs-agent-state" (copy record))
 (declare-function romacs-agent--record-note-event "romacs-agent-record" (note))
 (declare-function romacs-agent--value "romacs-agent-record" (value))
-(declare-function romacs-agent--fetch-ring "romacs-agent-journal" (session &optional query))
-(declare-function romacs-agent--live-host-p "romacs-agent-relay" (session))
-(declare-function romacs-agent--ring-host-p "romacs-agent-journal" (session))
 (declare-function romacs-agent-ask-open "romacs-agent-ask" (session id questions &optional place respond))
 (declare-function romacs--harness-log-open "crates/romacs-vm/src/prims/agent_log.rs" (logs &optional harness))
 (declare-function romacs--harness-log-fill "crates/romacs-vm/src/prims/agent_log.rs" (handle direction lines bytes scan))
@@ -51,12 +50,18 @@ line above them brings earlier ones."
 
 (defvar-local romacs-agent-log--selections nil
   "Undrawn selection events by prompt UUID for this ring snapshot.")
-(defvar-local romacs-agent-log--seq 0 "The seq of the last record drawn.")
 (defvar-local romacs-agent-log--from nil
   "Where the drawn records begin (a place, as `romacs-agent--journal-tail'
 gives it), or nil when they begin at the session's start; `transcript'
 when the harness transcript drawn above them has more above it
-\=(`romacs-agent-log--transcript').")
+\=(`romacs-agent-log--transcript'); `ring' when the live host's ring has
+\=(`romacs-agent-log--ring').")
+(defvar-local romacs-agent-log--ring nil
+  "The earliest `romacs-agent-log-ring-window' drawn, of a ring with more
+before it; nil when none has, or its host is still to answer.")
+(defvar-local romacs-agent-log--awaited nil
+  "The `romacs-agent-log-fill-wait' of a chat that lacks records its live
+host has sent, until it has them: those that come meanwhile are not drawn.")
 (defvar-local romacs-agent-log--earlier-segments nil
   "Earlier segment-plan runs above the active transcript handle.")
 
@@ -98,14 +103,15 @@ drew forgotten, its markers let go, its composer kept."
     (set-marker (romacs-agent-log-ask-start ask) nil)
     (set-marker (romacs-agent-log-ask-end ask) nil))
   (dolist (owed romacs-agent-log--ended-asks) (set-marker (romacs-agent-log-owed-at owed) nil))
-  (pcase-dolist (`(,_ ,start . ,end) romacs-agent-log--drawn-ahead) (set-marker start nil) (set-marker end nil))
+  (romacs-agent-log-ahead-forget)
   (romacs-agent-log--writing
     (delete-region (point-min) romacs-agent-log--end))
   (setq romacs-agent-log--current nil romacs-agent-log--early nil romacs-agent-log--asks nil
         romacs-agent-log--attributed nil romacs-agent-log--ended-asks nil
-        romacs-agent-log--prompts nil romacs-agent-log--seq 0 romacs-agent-log--drawn-ahead nil
+        romacs-agent-log--prompts nil romacs-agent-log--seq 0
         romacs-agent-log--selections nil
-        romacs-agent-log--from nil romacs-agent-log--root-kind nil romacs-agent-log--offered nil
+        romacs-agent-log--from nil romacs-agent-log--ring nil romacs-agent-log--awaited nil
+        romacs-agent-log--root-kind nil romacs-agent-log--offered nil
         romacs-agent-log--thinking-overrides nil romacs-agent-log--earlier-segments nil))
 
 (cl-defmethod romacs-agent-log-source-directory ((_source romacs-agent-log-local-source) session)
@@ -187,6 +193,20 @@ end, replayed into a copy so the session is not touched."
     (romacs-agent-log--sealed
      (propertize (concat (propertize text 'face 'romacs-agent-log-note) "\n")
                  'romacs-agent-log-earlier from 'romacs-agent-log-entry 'earlier))))
+
+(defun romacs-agent-log--begin-at (from)
+  "The current chat's transcript begins at FROM, nil at the session's start:
+its first line says so.  Return the position after that line."
+  (setq romacs-agent-log--from from)
+  (save-restriction
+    (widen)
+    (romacs-agent-log--writing
+      (save-excursion
+        (goto-char (point-min))
+        (when (get-text-property (point) 'romacs-agent-log-earlier)
+          (delete-region (point) (line-beginning-position 2)))
+        (when from (insert (romacs-agent-log--earlier-line from)))
+        (point)))))
 
 (defun romacs-agent-log--read-imported (session imported)
   "Read for SESSION the end of the harness transcript IMPORTED names (:path,
@@ -317,11 +337,10 @@ end of, to draw above as asked (`romacs-agent-log-earlier')."
 
 (defun romacs-agent-log--journal-earlier (session handle)
   "Draw one earlier Rust-paged `journal.jsonl' page above the current chat."
-  (let* ((page (apply #'romacs--harness-log-fill handle 'up romacs-agent-log--journal-budget))
-         (journal (romacs-agent-events-journal-page session (plist-get page :items) (plist-get page :hole)))
-         (sqlite-end (car journal))
-         (more (and (plist-get page :hole) (not sqlite-end)))
-         (items (if journal (cdr journal) (plist-get page :items))))
+  (let* ((page (romacs-agent-events-journal-read-page session handle romacs-agent-log--journal-budget))
+         (sqlite-end (plist-get page :sqlite-end))
+         (more (plist-get page :more))
+         (items (plist-get page :items)))
     (unless more (romacs-agent-log--close-handle))
     (let* ((imported (and (not more) (not sqlite-end) (romacs-agent-imported session)))
            (read (and imported (romacs-agent-log--read-imported session imported)))
@@ -451,18 +470,21 @@ trailing missing placeholder for the active live ring segment."
          (t (push seg out))))
       (nreverse out))))
 
-(defun romacs-agent-log--replay-ring (session records &optional keep-stream)
+(defun romacs-agent-log--replay-ring (session records &optional keep-stream window)
   "Replay ring RECORDS into the current chat for SESSION; one that is an
 event (a `large' record's) is drawn as it is.
-When KEEP-STREAM is non-nil, leave any open streaming block unclosed."
-  (let ((scratch (romacs-agent-replay-copy session nil))
-        (buffer (current-buffer)))
+When KEEP-STREAM is non-nil, leave any open streaming block unclosed.
+WINDOW, when given, says which of their events to draw."
+  (let* ((scratch (romacs-agent-replay-copy session nil))
+         (buffer (current-buffer))
+         (draw (lambda (event)
+                 (let ((romacs-agent-log--replaying scratch))
+                   (romacs-agent-log-draw session event)))))
     (romacs-agent--clear-message scratch)
     (let ((romacs-agent-event-functions
            (list (lambda (_ event)
                    (with-current-buffer buffer
-                     (let ((romacs-agent-log--replaying scratch))
-                       (romacs-agent-log-draw session event))
+                     (mapc draw (if window (romacs-agent-log-ring-take window event) (list event)))
                      (when-let* ((seq (plist-get event :seq)))
                        (setq romacs-agent-log--seq (max romacs-agent-log--seq seq))))))))
       (dolist (record records)
@@ -471,175 +493,6 @@ When KEEP-STREAM is non-nil, leave any open streaming block unclosed."
           (romacs-agent-log--close-stream)
           (romacs-agent-log-draw session record))))
     (unless keep-stream (romacs-agent-log--close-stream))))
-
-(defun romacs-agent-log--pos-anchor (pos)
-  "Encode buffer position POS as an anchor surviving a transcript refill."
-  (cond ((>= pos romacs-agent-log--input)
-         (cons 'composer (- pos romacs-agent-log--input)))
-        ((get-text-property pos 'romacs-agent-log-at)
-         (cons 'at (get-text-property pos 'romacs-agent-log-at)))
-        (t (cons 'line (line-number-at-pos pos)))))
-
-(defun romacs-agent-log--resolve-anchor (anchor)
-  "Resolve ANCHOR from `romacs-agent-log--pos-anchor' in the refilled chat."
-  (pcase anchor
-    (`(composer . ,off) (min (point-max) (+ romacs-agent-log--input (max 0 off))))
-    (`(at . ,coord) (or (romacs-agent-log--find-at coord) (point-min)))
-    (`(line . ,n)
-     (save-excursion (goto-char (point-min)) (forward-line (max 0 (1- n))) (point)))
-    (_ (point-max))))
-
-(defun romacs-agent-log--save-windows ()
-  "Capture point and each live window's scroll/point anchor before a refill."
-  (cons (romacs-agent-log--pos-anchor (point))
-        (mapcar (lambda (win)
-                  (let* ((ws (window-start win))
-                         (we (window-end win t))
-                         (at-bottom (or (>= ws romacs-agent-log--end) (>= we romacs-agent-log--end))))
-                    (list win (if at-bottom 'bottom (romacs-agent-log--pos-anchor ws))
-                          (romacs-agent-log--pos-anchor (window-point win)))))
-                (get-buffer-window-list (current-buffer) nil t))))
-
-(defun romacs-agent-log--restore-windows (saved)
-  "Restore point and window scroll/point positions from SAVED after a refill."
-  (goto-char (romacs-agent-log--resolve-anchor (car saved)))
-  (pcase-dolist (`(,win ,ws-anchor ,pt-anchor) (cdr saved))
-    (when (and (window-live-p win) (eq (window-buffer win) (current-buffer)))
-      (let ((pt (romacs-agent-log--resolve-anchor pt-anchor)))
-        (if (eq ws-anchor 'bottom)
-            (with-selected-window win
-              (goto-char (point-max))
-              (recenter -1)
-              (goto-char pt))
-          (set-window-start win (romacs-agent-log--resolve-anchor ws-anchor) t)
-          (set-window-point win pt))))))
-
-(defun romacs-agent-log--selection-index (meta)
-  "Index the native prompt selections in ring META in wire order."
-  (when-let* ((entries (gethash "selections" meta)))
-    (let ((index (make-hash-table :test #'equal)))
-      (dolist (entry (nreverse (append entries nil)))
-        (push (romacs-agent--record-note-event (gethash "note" entry))
-              (gethash (gethash "uuid" entry) index)))
-      index)))
-
-(defun romacs-agent-log--fill-ring (session snap &optional depth)
-  "Fill the current chat for live ring SESSION from one atomic SNAP.
-Reads `logPath' strictly up to SNAP's exact `logEnd' (earlier segments
-whole), then replays SNAP's ring records with no overlap.  If the primary
-attachment advanced past SNAP's seq during the fill, refreshes up to twice."
-  (let* ((meta (plist-get snap :meta))
-         (records (plist-get snap :records))
-         (state (gethash "state" meta))
-         (seq (or (gethash "seq" meta) 0))
-         (log-path (romacs-agent--value (gethash "logPath" meta)))
-         (log-end (romacs-agent--value (gethash "logEnd" meta)))
-         (running (member state '("running" "ask")))
-         (plan (romacs-agent-log--bound-plan
-                (romacs-agent-history-segment-plan session t)
-                log-path log-end (romacs-agent-harness-session session))))
-    (setq romacs-agent-log--selections (romacs-agent-log--selection-index meta))
-    (when plan
-      (romacs-agent-log--draw-segment-plan session plan))
-    (when records
-      (romacs-agent-log--replay-ring session records running))
-    (setq romacs-agent-log--seq (max romacs-agent-log--seq seq))
-    (if (and (< (or depth 0) 2)
-             (> (romacs-agent-seq session) romacs-agent-log--seq))
-        (when-let* ((fresh (romacs-agent--fetch-ring session)))
-          (romacs-agent-log--clear)
-          (romacs-agent-log--fill-ring session fresh (1+ (or depth 0))))
-      (romacs-agent-log--sync-asks session))))
-
-(defun romacs-agent-log--refill-ring (session)
-  "Re-fill the current chat for live ring SESSION from one atomic host snapshot.
-Preserves the composer draft and each window's scroll position and point."
-  (when-let* ((snap (romacs-agent--fetch-ring session)))
-    (let ((saved (romacs-agent-log--save-windows)))
-      (romacs-agent-log--clear)
-      (romacs-agent-log--fill-ring session snap)
-      (romacs-agent-log--separator t)
-      (romacs-agent-log--activity-refresh)
-      (romacs-agent-log--restore-windows saved)
-      (romacs-agent-log--header-show))))
-
-(defun romacs-agent-log--fill-journal (session)
-  "Fill the current chat tail-first from SESSION's `journal.jsonl' via Rust.
-Returns non-nil when `journal.jsonl' existed and was paged: not when an
-imported session's holds no turn past SQLite's records
-\(`romacs-agent-events-journal-page')."
-  (when-let* ((dir (romacs-agent-dir session))
-              (journal (expand-file-name "journal.jsonl" dir))
-              ((and (file-exists-p journal) (not (file-directory-p journal))))
-              (handle (condition-case nil (romacs--harness-log-open (list journal) 'journal) (error nil))))
-    (let ((keep nil))
-      (unwind-protect
-          (let* ((page (apply #'romacs--harness-log-fill handle 'up romacs-agent-log--journal-budget))
-                 (journal (romacs-agent-events-journal-page session (plist-get page :items) (plist-get page :hole)))
-                 (sqlite-end (car journal))
-                 (more (and (plist-get page :hole) (not sqlite-end)))
-                 (items (if journal (cdr journal) (plist-get page :items))))
-            ;; An imported session's journal with no turn past SQLite's:
-            ;; SQLite's last turns are read, then its journal past them.
-            (unless (and (car journal) (not (romacs-agent-events-journal-turn-p items)))
-              (cond
-               (more
-                (setq keep t)
-                (let ((inhibit-quit t)) (romacs-agent-log--keep-transcript handle 'journal))
-                (setq romacs-agent-log--from 'transcript))
-               (sqlite-end
-                (setq romacs-agent-log--from sqlite-end)))
-              (when romacs-agent-log--from
-                (romacs-agent-log--writing
-                  (save-excursion
-                    (goto-char (point-min))
-                    (insert (romacs-agent-log--earlier-line romacs-agent-log--from)))))
-              (when (and (not more) (not sqlite-end) (romacs-agent-imported session))
-                (romacs-agent-log-draw-imported session (romacs-agent-imported session)))
-              (when items
-                (romacs-agent-log--replay-ring
-                 session (romacs-agent-events-journal-records items)
-                 (memq (romacs-agent-state session) '(running waiting-approval))))
-              (romacs-agent-log--sync-asks session)
-              t))
-        (unless keep (romacs-agent-history-close handle))))))
-
-(defun romacs-agent-log--fill-unavailable (session)
-  "Draw SESSION's missing-history note when its driver declares one."
-  (when-let* (((not (romacs-agent-events-p session)))
-              ((not (and (romacs-agent-dir session)
-                         (file-exists-p (expand-file-name "journal.jsonl" (romacs-agent-dir session))))))
-              (note (romacs-agent-history-unavailable-note session)))
-    (romacs-agent-log--note '(:journal t) note)
-    (romacs-agent-log--sync-asks session)
-    t))
-
-(cl-defmethod romacs-agent-log-source-fill ((_source romacs-agent-log-local-source) session)
-  "Draw SESSION's last turns: from harness logs plus host ring for a live
-ring host, from harness logs for a stored paged session, from `journal.jsonl'
-via the Rust tail pager, else from legacy records."
-  (let* ((live (romacs-agent--live-host-p session))
-         (snap (and live (romacs-agent--ring-host-p session) (romacs-agent--fetch-ring session)))
-         (plan (unless live (romacs-agent-history-segment-plan session))))
-    (cond
-     (snap (romacs-agent-log--fill-ring session snap))
-     ((and plan (romacs-agent-log--draw-segment-plan session plan))
-      (romacs-agent-log--sync-asks session))
-     ((romacs-agent-log--fill-journal session))
-     ((and (not live) (romacs-agent-log--fill-unavailable session)))
-     (t
-      (let* ((from (romacs-agent-tail-start session romacs-agent-log-turns romacs-agent-log-records)))
-        (setq romacs-agent-log--from from)
-        (when from
-          (romacs-agent-log--writing
-            (save-excursion
-              (goto-char (point-min))
-              (insert (romacs-agent-log--earlier-line from)))))
-        ;; From its start: an imported session's harness transcript first.
-        (when-let* (((null from)) (imported (romacs-agent-imported session)))
-          (romacs-agent-log-draw-imported session imported))
-        (romacs-agent-log--replay session from nil)
-        (romacs-agent-log--sync-asks session))))))
 
 (defun romacs-agent-log--sync-asks (session)
   "What SESSION waits on now is what its chat shows waiting, whatever its
@@ -662,14 +515,6 @@ records drew: a block no longer waited on settled, one waited on drawn."
   (interactive nil romacs-agent-log-mode)
   (romacs-agent-log-source-earlier romacs-agent-log--source romacs-agent-log--session))
 
-(cl-defmethod romacs-agent-log-source-earlier ((_source romacs-agent-log-local-source) session)
-  "Draw SESSION's turns before those the chat shows from its records, or
-from the harness transcript above them."
-  (let ((end romacs-agent-log--from))
-    (cond ((null end) (user-error "This chat shows the session from its start"))
-          ((eq end 'transcript) (romacs-agent-log--transcript-earlier session))
-          (t (romacs-agent-log--records-earlier session end)))))
-
 (defun romacs-agent-log--records-earlier (session end)
   "Draw SESSION's turns from its records before END above what the chat
 shows; reaching their start, an imported session's harness transcript
@@ -685,6 +530,15 @@ above them, as a fill from the start draws it."
 (defvar romacs-agent-log-page-init-function nil
   "Function initializing the scratch buffer for `romacs-agent-log--draw-above'.
 Set to `romacs-agent-log-mode' when `romacs-agent-log' is loaded.")
+
+(defun romacs-agent-log--selection-index (meta)
+  "Index the native prompt selections in ring META in wire order."
+  (when-let* ((entries (gethash "selections" meta)))
+    (let ((index (make-hash-table :test #'equal)))
+      (dolist (entry (nreverse (append entries nil)))
+        (push (romacs-agent--record-note-event (gethash "note" entry))
+              (gethash (gethash "uuid" entry) index)))
+      index)))
 
 (defun romacs-agent-log--draw-above (session from draw)
   "Put above what the current chat shows the turns DRAW draws of SESSION,
@@ -711,16 +565,13 @@ FROM, nil at the session's start."
                  (dolist (id (mapcar #'romacs-agent-log-ask-id romacs-agent-log--asks)) (romacs-agent-log--settle-ask id))
                  (buffer-substring (point-min) romacs-agent-log--end))))
     (save-restriction
-      (narrow-to-region (point-min) (point-max))
+      (widen)
       (romacs-agent-log--writing
         (save-excursion
-          (goto-char (point-min))
-          (let ((line-end (line-beginning-position 2)))
-            (when (get-text-property (point) 'romacs-agent-log-earlier) (delete-region (point) line-end)))
-          (insert (if from (romacs-agent-log--earlier-line from) "") text)
+          (goto-char (romacs-agent-log--begin-at from))
+          (insert text)
           ;; A rollback either side of the new page's start reaches over it.
-          (romacs-agent-log-turns--dim-above (point))))))
-  (setq romacs-agent-log--from from))
+          (romacs-agent-log-turns--dim-above (point)))))))
 
 (provide 'romacs-agent-log-source)
 ;;; romacs-agent-log-source.el ends here

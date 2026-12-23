@@ -129,5 +129,90 @@
     (let ((code (format "(let (process-environment) (push 1 process-environment) %s)" body)))
       (should-not (romacs-lint-binding-tests--sources (list (cons "draft.el" code)))))))
 
+;;;; Bindings that are lexical by accident
+
+(defun romacs-lint-binding-tests--unseen (&rest lines)
+  "Lint a file of LINES in a machine that has the library `trial-lib'.
+It declares `trial-lib-setting' and requires `trial-base', which declares
+`trial-base-setting'.  Return each (VARIABLE . LIBRARY) whose binding is said
+to bind nothing."
+  (let* ((directory (file-name-as-directory (make-temp-file "romacs-lint-unseen-" t))) (load-path (cons directory load-path))
+         (cookie "  -*- lexical-binding: t -*-\n"))
+    (cl-flet ((file (name &rest text)
+                (let ((file (expand-file-name name directory)))
+                  (write-region (concat ";;; " name " --- x" cookie (string-join text "\n") "\n") nil file nil 'silent) file)))
+      (unwind-protect
+          (progn
+            (file "trial-late.el" "(defvar trial-late-setting nil)" "(defun trial-late-run () trial-late-setting)" "(provide 'trial-late)")
+            (file "trial-base.el" "(defvar trial-base-setting nil)" "(provide 'trial-base)")
+            (file "trial-lib.el" "(require 'trial-base)" "(defvar trial-lib-setting nil)" "(defun trial-lib-run () trial-lib-setting)" "(provide 'trial-lib)")
+            ;; As the linter has the compiler.
+            (require 'trial-lib)
+            (cl-loop for (_ level text) in (cdar (romacs-lint-files (list (apply #'file "trial-user.el" lines))))
+                     when (string-match "this `let' of `\\(.*?\\)' binds nothing while \\(.*?\\), which declares it" text)
+                     collect (progn (should (eq level 'warning)) (cons (match-string 1 text) (match-string 2 text)))))
+        (dolist (feature '(trial-lib trial-base trial-late trial-user))
+          (setq features (delq feature features) load-history (cl-remove (symbol-name feature) load-history :key (lambda (entry) (and (car entry) (file-name-base (car entry)))) :test #'equal)))
+        (delete-directory directory t)))))
+
+(ert-deftest romacs-lint-binding-unseen ()
+  "elisp-mode's Flymake backend: the callee loads the library, too late."
+  (dolist (body '("(let ((trial-lib-setting t)) (trial-lib-run))"
+                  "(let* ((a 1) (trial-lib-setting a)) (trial-lib-run))"
+                  "(let ((trial-lib-setting t)) (require 'trial-lib) (trial-lib-run))"
+                  "(quote (require 'trial-lib)) (let ((trial-lib-setting t)) (trial-lib-run))"
+                  "(require 'cl-lib) (let ((trial-lib-setting t)) (trial-lib-run))"
+                  "(let ((trial-lib-setting t)) (setq trial-lib-setting 2) (trial-lib-run))"
+                  "(let ((trial-lib-setting t)) (list 'trial-lib-setting))"))
+    (ert-info (body)
+      (should (equal (romacs-lint-binding-tests--unseen (format "(defun trial-user () %s)" body))
+                     '(("trial-lib-setting" . "trial-lib"))))))
+  (should (equal (romacs-lint-binding-tests--unseen "(defun trial-user () (let ((trial-base-setting t)) (trial-lib-run)))")
+                 '(("trial-base-setting" . "trial-base")))))
+
+(ert-deftest romacs-lint-binding-unloaded ()
+  "A file that is not loaded, or is only a draft, is not asked."
+  (should-not (romacs-lint-binding-seen-from "/nowhere/trial.el" nil))
+  (let ((features features) (load-history (cons '("/x/trial-lib.el" trial-lib-setting (provide . trial-lib)) load-history)))
+    (defvar trial-lib-setting)
+    (should-not (romacs-lint-binding-unseen 'trial-lib-setting '(let ((trial-lib-setting 1)) (f)) (make-hash-table)))))
+
+(ert-deftest romacs-lint-binding-latest-provider ()
+  "A library loaded again is what it was the last time."
+  (let ((load-history '(("/x/user.el" (require . trial-lib)) ("/new/trial-lib.el" trial-new (provide . trial-lib))
+                        ("/old/trial-lib.el" trial-old (provide . trial-lib))))
+        (romacs-lint-binding-loaded nil))
+    (let ((seen (romacs-lint-binding-seen-from "/x/user.el" nil)))
+      (should (gethash 'trial-new seen))
+      (should-not (gethash 'trial-old seen)))))
+
+(ert-deftest romacs-lint-binding-seen ()
+  "A declared, required or read variable is bound as it looks."
+  (let ((user "(defun trial-user () (let ((trial-lib-setting t)) (trial-lib-run)))"))
+    (dolist (lines `(("(require 'trial-lib)" ,user)
+                     ("(eval-when-compile (require 'trial-lib))" ,user)
+                     ("(defvar trial-lib-setting)" ,user)
+                     ("(defun trial-user () (require 'trial-lib) (let ((trial-lib-setting t)) (trial-lib-run)))")
+                     ("(defun trial-user () (require 'trial-lib) (let ((trial-base-setting t)) (trial-lib-run)))")
+                     ("(defun trial-user () (defvar trial-lib-setting) (let ((trial-lib-setting t)) (trial-lib-run)))")
+                     ;; The function loads it, or asks for it.
+                     ("(defun trial-user () (let* ((_ (require 'trial-lib)) (trial-lib-setting t)) (trial-lib-run)))")
+                     ("(defun trial-user () (load-library \"trial-lib\") (let ((trial-lib-setting t)) (trial-lib-run)))")
+                     ("(defun trial-user () (trial-lib-run) (let ((trial-lib-setting t)) (trial-lib-run)))")
+                     ("(defun trial-user () (when (boundp 'trial-lib-setting) (let ((trial-lib-setting t)) (trial-lib-run))))")
+                     ("(defun trial-user () (when (featurep 'trial-lib) (let ((trial-lib-setting t)) (trial-lib-run))))")
+                     ("(with-eval-after-load 'trial-lib" ,user ")")
+                     ;; Loading the file loads another by a call.
+                     ("(load \"trial-late\" nil t)" "(defun trial-user () (let ((trial-late-setting t)) (trial-late-run)))")
+                     ;; Through what the library requires.
+                     ("(require 'trial-lib)" "(defun trial-user () (let ((trial-base-setting t)) (trial-lib-run)))")
+                     ;; A local that happens to share the name.
+                     ("(defun trial-user () (let ((trial-lib-setting t)) (list trial-lib-setting)))")
+                     ("(defun trial-user () (let* ((trial-lib-setting t) (b trial-lib-setting)) (list b)))")
+                     ;; The machine starts with these.
+                     ("(defun trial-user () (let ((fill-prefix nil) (case-fold-search t)) (fill-paragraph)))")))
+      (ert-info ((prin1-to-string lines))
+        (should-not (apply #'romacs-lint-binding-tests--unseen lines))))))
+
 (provide 'romacs-lint-binding-tests)
 ;;; romacs-lint-binding-tests.el ends here

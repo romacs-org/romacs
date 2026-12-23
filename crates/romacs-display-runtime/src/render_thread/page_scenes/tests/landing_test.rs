@@ -28,7 +28,7 @@ fn scene_at(g: &Geometry, policy: Policy, seconds: f64) -> Scene {
 fn scene_with(g: &Geometry, policy: Policy, seconds: f64, colours: LogoColours) -> Scene {
     Scene::new(SceneId(1), 1)
         .tick(Duration::ZERO, true)
-        .apply(&scene(g, colours, policy), policy)
+        .apply(&scene(g, colours, policy, Turn::Once), policy)
         .expect("the landing scene applies")
         .tick(Duration::from_secs_f64(seconds), true)
 }
@@ -103,9 +103,25 @@ fn the_mark_assembles_then_turns_and_the_wordmark_rises_in() {
     assert_eq!(uniform(&settled, 3).to_bits(), 1.0_f32.to_bits(), "assembled within 3 s");
     assert_eq!(opacity(&settled, WORDMARK).to_bits(), 1.0_f32.to_bits());
     let (a, b) = (scene_at(&g, Policy::On, 4.0), scene_at(&g, Policy::On, 5.0));
-    assert_ne!(Value::Num(uniform(&a, 0)), Value::Num(uniform(&b, 0)), "the yaw keeps swinging");
+    assert_ne!(Value::Num(uniform(&a, 0)), Value::Num(uniform(&b, 0)), "the mark turns on");
     assert!(uniform(&a, 0).abs() <= 17.0 && uniform(&b, 1).abs() <= 9.0);
-    assert!(scene_at(&g, Policy::On, 600.0).animating(), "the loop never settles");
+}
+
+/// The clock stops asking for frames at the end of `MOTION_MS`: nothing may
+/// move after it, and what stands is the still frame.
+#[test]
+fn the_landing_ends_on_its_still_frame_and_the_loading_logo_goes_on() {
+    let g = geometry_of();
+    let end = f64::from(u32::try_from(romacs_logo::landing::MOTION_MS).unwrap()) / 1000.0;
+    assert!(scene_at(&g, Policy::On, end - 0.1).animating());
+    let (last, still) = (scene_at(&g, Policy::On, end), scene_at(&g, Policy::Reduced, 0.0));
+    assert!(!last.animating());
+    assert_eq!(surface_values(&last), surface_values(&still));
+    assert_eq!(list_at(&g, &last), list_at(&g, &still));
+    let loading = Scene::new(SceneId(1), 1).tick(Duration::ZERO, true)
+        .apply(&scene(&g, LogoColours::default(), Policy::On, Turn::Forever), Policy::On).expect("applies")
+        .tick(Duration::from_mins(10), true);
+    assert!(loading.animating(), "work goes on");
 }
 
 #[test]

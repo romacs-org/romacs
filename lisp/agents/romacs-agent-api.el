@@ -36,19 +36,21 @@
 
 (defun romacs-agent-api--prefixed (prefix)
   "The ids of the sessions, loaded or recorded, that begin with PREFIX."
-  (delete-dups (append (cl-remove-if-not (lambda (id) (string-prefix-p prefix id))
-                                         (hash-table-keys romacs-agent--sessions))
-                       (romacs-agent-index-prefixed-ids prefix))))
+  (let ((recorded (romacs-agent-index-prefixed-ids prefix)))
+    ;; The loaded read after the recorded, whose scan may wait.
+    (delete-dups (append (cl-remove-if-not (lambda (id) (string-prefix-p prefix id))
+                                           (hash-table-keys romacs-agent--sessions))
+                         recorded))))
 
-(defun romacs-agent-api--matching (value of-session of-row)
-  "The ids of the sessions, loaded or recorded, with VALUE: OF-SESSION
-of a loaded record, OF-ROW of a row on disk.  No summary is made."
-  (let ((rows (romacs-agent-index-unloaded)))
-    ;; The loaded read after the rows, whose scan may wait.
+(defun romacs-agent-api--named (kind name of-session)
+  "The ids of the sessions, loaded or recorded, of that very NAME, by KIND
+as `romacs-agent-index-named' has it: OF-SESSION gives a loaded one's."
+  (let ((recorded (romacs-agent-index-named kind name)))
+    ;; The loaded read after the recorded, whose read may wait; what a
+    ;; loaded one is named now is its record's to say.
     (nconc (cl-loop for session being the hash-values of romacs-agent--sessions
-                    when (equal (funcall of-session session) value) collect (romacs-agent-id session))
-           (cl-loop for row in rows
-                    when (equal (funcall of-row row) value) collect (car row)))))
+                    when (equal (funcall of-session session) name) collect (romacs-agent-id session))
+           (cl-remove-if #'romacs-agent-loaded recorded))))
 
 (defun romacs-agent-api--one (name ids what)
   "The one of IDS that NAME, a WHAT, matched, nil for none; a `user-error'
@@ -69,12 +71,9 @@ does (`romacs-agent-find')."
         ((or (romacs-agent-loaded session) (romacs-agent-index-one session)) session)
         ((string-empty-p session) nil)
         (t (or (romacs-agent-api--one session (romacs-agent-api--prefixed session) "id prefix")
-               (romacs-agent-api--one session (romacs-agent-api--matching
-                                               session #'romacs-agent-title #'romacs-agent-store-row-title)
-                                      "title")
-               (romacs-agent-api--one session (romacs-agent-api--matching
-                                               session #'romacs-agent-harness-session
-                                               #'romacs-agent-store-row-harness-session)
+               (romacs-agent-api--one session (romacs-agent-api--named 'title session #'romacs-agent-title) "title")
+               (romacs-agent-api--one session (romacs-agent-api--named 'conversation session
+                                                                       #'romacs-agent-harness-session)
                                       "conversation id")))))
 
 ;;;###autoload
@@ -154,7 +153,8 @@ A PARENT that names no session is a `user-error'."
          (summaries (cond (parent-id (romacs-agent-summaries-under parent-id))
                           (loaded (delq nil (mapcar (lambda (s) (romacs-agent-summary (romacs-agent-id s)))
                                                     (romacs-agent-sessions))))
-                          (t (romacs-agent-summary nil))))
+                          ((or state (null limit)) (romacs-agent-summary nil))
+                          (t (romacs-agent-summaries-newest limit))))
          (states (ensure-list state))
          (items (cl-loop for summary in summaries
                          for id = (romacs-agent-summary-id summary)

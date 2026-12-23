@@ -432,8 +432,20 @@ file outside it, a symbolic link to TARGET."
             (should (eq (car leaf) 'leaf))
             (warm-restart--put-noted (selected-frame) state saved)
             (should (eq (car (car (window-prev-buffers (frame-first-window)))) back))
-            (should-not warm-restart--histories)))
+            (should-not warm-restart--histories)
+            ;; Nothing asks for them once the windows are the user's.
+            (let ((warm-restart--layouts nil)) (warm-restart--forget-layouts))
+            (should-not warm-restart--history-names)))
       (kill-buffer back))))
+
+(ert-deftest warm-restart-the-names-go-when-a-command-came-before-the-end ()
+  ;; It forgot the layouts, so none is put again after the last buffer.
+  (let ((warm-restart--history-names nil) (warm-restart--histories nil) (warm-restart-activate-functions nil)
+        (state (list :form nil :records nil :buffers (make-hash-table :test #'equal) :laid-out t)))
+    (let ((warm-restart--layouts nil)) (warm-restart--finish state))
+    (should-not warm-restart--history-names)
+    (let ((warm-restart--layouts (list (list (selected-frame))))) (warm-restart--finish state))
+    (should warm-restart--history-names)))
 
 (ert-deftest warm-restart-a-target-through-a-link-restarts-into-its-build ()
   ;; A restart into an installer's `current' link runs the build the link
@@ -454,6 +466,13 @@ file outside it, a symbolic link to TARGET."
             (should (equal binary (expand-file-name "romacs-vm-gui" build)))
             (should (equal root (concat "ROMACS_RUNTIME_ROOT=" build)))))
       (delete-directory dir t))))
+
+(ert-deftest warm-restart-a-requests-blockers-ask-the-build-that-starts ()
+  (let* ((side '(:exe "/new/romacs" :flags ("--loadup"))) (asked nil) (warm-restart-last-result nil)
+         (request (list :check (warm-restart-check--make :identity (list side)) :force t)))
+    (cl-letf (((symbol-function 'romacs-restart) (lambda (&rest _) (setq asked (romacs-restart--command)))))
+      (warm-restart--request-handover request))
+    (should (equal (car asked) '("/new/romacs" "--loadup")))))
 
 (ert-deftest warm-restart-a-request-waits-for-what-its-obstacle-functions-name ()
   ;; Work a restart must not cut short (agent records still being
@@ -669,6 +688,9 @@ it runs nothing, nor does a new eshell opened afterwards."
                 (with-timeout (20 (ert-fail "the restore did not end"))
                   (while (not (eq (plist-get (alist-get 'restore romacs-progress-state) :status) 'done))
                     (accept-process-output nil 0.05)))
+                ;; Known as one, so that no toast names it.
+                (should (cl-some (lambda (c) (and (equal (plist-get c :buffer) eshell-buffer-name) (plist-get c :transcript)))
+                                 (plist-get warm-restart-last-report :companions)))
                 ;; Unseen, its modes wait; shown, it wakes as its transcript.
                 (set-window-buffer nil (concat eshell-buffer-name " (transcript)"))
                 (run-hook-with-args 'window-buffer-change-functions (selected-frame))))
@@ -1335,10 +1357,12 @@ and wait for it to end."
                       :lost (list (list :buffer "wr-lost" :reason "cannot be saved: error" :failed t)
                                   (list :buffer "wr-view" :reason "view; reopen it"))
                       :companions (list (list :buffer "wr-draft" :carried-in "wr-draft (carried text)"))))
-        said)
-    (cl-letf (((symbol-function 'message) (lambda (&rest args) (setq said (apply #'format args)))))
+        said warned)
+    (cl-letf (((symbol-function 'message) (lambda (&rest args) (setq said (apply #'format args))))
+              ((symbol-function 'display-warning) (lambda (_type text &rest _) (setq warned text))))
       (warm-restart--announce report))
-    (should (string-search "could not be saved: wr-lost" said))
+    (should (string-search "could not be saved: wr-lost" warned))
+    (should-not (string-search "wr-lost" said))
     (should-not (string-search "wr-view" said))
     (should (string-search "text of wr-draft carried in wr-draft (carried text)" said))
     (let ((warm-restart-last-report report))
@@ -1347,6 +1371,71 @@ and wait for it to end."
         (should (string-search "buffer wr-draft: its text is in wr-draft (carried text)" (buffer-string))))
       (kill-buffer "*Warm Restart*"))))
 
+
+;; The path filled the warning, a semicolon ended the toast's line, and
+;; "incomplete" was said of a session that was not restored at all.
+(ert-deftest warm-restart-says-what-came-back-and-what-to-do ()
+  (let* ((image (make-temp-file "wr-announce-")) (kept "\nYour saved session is kept: M-x warm-restart-report"))
+    (pcase-dolist (`(,report . ,expected)
+                   `(((:buffers 12 :records 12 :seconds 0.5) message "Session restored: 12 buffers")
+                     ((:buffers 1 :records 1) message "Session restored: 1 buffer")
+                     ;; Left out by design, at every restart: the report alone lists it.
+                     ((:buffers 12 :records 12 :lost ((:buffer "a" :reason "generated buffer") (:process "b" :reason "ends")))
+                      message "Session restored: 12 buffers")
+                     ((:buffers 12 :records 12 :lost ((:buffer "a" :unsaved t) (:buffer "b")))
+                      warning "Unsaved text not restored: a\nSee M-x warm-restart-report"
+                      message "Session restored: 12 buffers")
+                     ((:buffers 12 :records 12 :lost ((:buffer "a" :failed t) (:buffer "b")))
+                      warning "Not restored, could not be saved: a\nSee M-x warm-restart-report"
+                      message "Session restored: 12 buffers")
+                     ;; Every name, whatever its length: a warning is a buffer.
+                     ((:buffers 12 :records 12 :lost ((:buffer "a" :unsaved t) (:register "r") (:buffer "b" :failed t) (:buffer "c" :unsaved t)))
+                      warning "Unsaved text not restored: a, c\nNot restored, could not be saved: b\nSee M-x warm-restart-report"
+                      message "Session restored: 12 buffers\nRegisters not carried: r\nSee M-x warm-restart-report")
+                     ((:buffers 12 :records 12 :lost ((:register "a") (:register "C-b") (:buffer "b")))
+                      message "Session restored: 12 buffers\nRegisters not carried: a, C-b\nSee M-x warm-restart-report")
+                     ;; A shell's transcript comes at every restart: the report alone.
+                     ((:buffers 12 :records 12 :companions ((:buffer "a" :carried-in "a (transcript)" :transcript t)))
+                      message "Session restored: 12 buffers")
+                     ((:buffers 12 :records 12 :companions ((:buffer "a" :carried-in "a (text)")))
+                      message "Session restored: 12 buffers\nThe text of a carried in a (text)\nSee M-x warm-restart-report")
+                     ((:buffers 12 :records 12 :lost ((:buffer "b")) :problems ((:part x :reason "y") (:part z :reason "y")))
+                      message "Session restored: 12 buffers\n2 problems: M-x warm-restart-report")
+                     ((:buffers 2 :records 2 :lost ((:buffer "a" :unsaved t)) :problems ((:part x :reason "y")))
+                      warning "Unsaved text not restored: a\nSee M-x warm-restart-report"
+                      message "Session restored: 2 buffers\n1 problem: M-x warm-restart-report")
+                     ((:error "Bad image.") warning ,(concat "Session not restored: Bad image." kept))
+                     ((:error "Bad image" :file "/nonexistent/x.image") warning "Session not restored: Bad image.\nSee M-x warm-restart-report")
+                     ((:error "Quit" :buffers 3) warning ,(concat "Session restored in part: Quit." kept))
+                     ((:buffers 2 :records 2 :problems ((:text t) (:text t))) warning ,(concat "Session restored in part: 2 problems." kept))
+                     ((:buffers 1 :records 2) warning ,(concat "Session restored in part: not every buffer is back." kept))))
+      (let ((said nil))
+        (cl-letf (((symbol-function 'message) (lambda (&rest args) (push (list 'message (apply #'format args)) said)))
+                  ((symbol-function 'display-warning) (lambda (_type text &rest _) (push (list 'warning text) said))))
+          (warm-restart--announce (append report (list :file image))))
+        (setq said (nreverse said))
+        (should (equal (apply #'append said) expected))
+        (pcase-dolist (`(,how ,text) said)
+          ;; A toast shows two rows, this wide at its default width.
+          (when (eq how 'message)
+            (should (<= (apply #'max (mapcar #'string-width (seq-take (split-string text "\n") 2))) 39)))
+          ;; The command looks like one, wherever it is said.
+          (when-let* ((at (string-search "M-x warm" text)))
+            (should (eq (get-text-property at 'face text) 'help-key-binding))
+            (should-not (text-property-any 0 at 'face 'shadow text))))))
+    (delete-file image)))
+
+(ert-deftest warm-restart-a-stopped-restore-says-how-far-it-came ()
+  (let ((warm-restart--steps nil) (romacs-progress-state nil) (warm-restart-last-report nil) (warm-restart--operation 'restore) (said nil))
+    (cl-letf (((symbol-function 'display-warning) (lambda (_type text &rest _) (push text said))))
+      (dolist (done '(0 1))
+        (warm-restart--stopped (romacs-checkpoint--image "/nonexistent/x.image") (float-time) '(a b) done '(quit))))
+    (should (equal said '("Session restored in part: stopped after 1 of 2 buffers: Quit.\nSee M-x warm-restart-report"
+                          "Session not restored: stopped after 0 of 2 buffers: Quit.\nSee M-x warm-restart-report")))))
+
+(ert-deftest warm-restart-a-register-that-is-not-data-is-named ()
+  (let ((register-alist (list (cons ?a "text") (cons ?w (list (current-window-configuration) (point-marker))) (cons ?\C-b (selected-window)))))
+    (should (equal (mapcar (lambda (e) (plist-get e :register)) (plist-get (warm-restart--globals) :lost)) '("w" "C-b")))))
 
 (ert-deftest warm-restart-a-register-in-a-left-out-shell-file-goes-by-its-file ()
   ;; A shell's file buffer the image leaves out: its register names the

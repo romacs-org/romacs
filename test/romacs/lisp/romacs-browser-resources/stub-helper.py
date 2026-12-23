@@ -15,7 +15,8 @@ call, and says the download completed at /tmp/data.bin.  `Stub.popup'
 opens a page of the page's own, as `window.open' does, at its params'
 :url (the page's own when they give none), with the disposition
 `Stub.popup-tab' names instead (a foreground tab), and answers with its
-id, counted past the base `PopupIds' gave; `Stub.close-self' closes the
+id, counted past the base `PopupIds' gave; `Stub.mailto' says the user
+followed the mailto: link its params' :url gives; `Stub.close-self' closes the
 page, as its `window.close()' does, saying it closed itself.  Its hello is the session's own, echoed, so it
 needs no copy of the framing hash.  Started with --frames-fd it wants the
 display (`Display' or `SoftwareDisplay') first, as the helper does, and writes on the frame socket
@@ -29,9 +30,9 @@ mismatched libcef does, STUB-LOCKED as a locked profile does unless the
 profile is temporary, and STUB-SLOW takes two seconds to be ready.
 
 With STUB-LOG there, holding a file's name, it appends to that file a
-line for each open, resize, hidden, focus and mouse request: `open PAGE
+line for each open, resize, hidden, focus, watched and mouse request: `open PAGE
 WIDTH HEIGHT SCALE', `resize PAGE WIDTH HEIGHT SCALE', `hidden PAGE 0|1',
-`focus PAGE 0|1', `mouse PAGE ACTION X Y' (ACTION move, down, up, wheel
+`focus PAGE 0|1', `watched PAGE 0|1', `mouse PAGE ACTION X Y' (ACTION move, down, up, wheel
 or leave); and for each prompt's answer and each download action, `answer
 PROMPT 0|1 VALUE...' and `download ID ACTION'.
 """
@@ -50,8 +51,10 @@ DISPLAY = 10
 SOFTWARE_DISPLAY = 17
 MOUSE = 13
 PROMPT_REPLY, DOWNLOAD, POPUP_IDS = 14, 15, 16
+WATCHED = 18
 READY, STATE, EVENT, REPLY, CLOSED = range(20, 25)
 PROMPT, PROMPT_GONE, DOWNLOAD_STATE, POPUP_OPENED = 25, 26, 27, 28
+MAILTO = 29
 POPUP_BASE = 1 << 32
 POPUPS = [POPUP_BASE, 0]
 PAGES = {}
@@ -186,6 +189,10 @@ def call(sock, page, request, method, params):
         url = json.loads(params or '{}').get('url') or PAGES.get(page, '')
         popup(sock, page, request, url, method == 'Stub.popup-tab')
         return
+    if method == 'Stub.mailto':
+        record(sock, CLASS, MAILTO, u64(page) + text(json.loads(params)['url']))
+        record(sock, CLASS, REPLY, u64(request) + u8(1) + text('{}'))
+        return
     if method == 'Stub.close-self':
         record(sock, CLASS, REPLY, u64(request) + u8(1) + text('{}'))
         PAGES.pop(page, None)
@@ -261,6 +268,8 @@ def serve(sock):
             log(f'hidden {r.u64()} {r.u8()}')
         elif kind == FOCUS:
             log(f'focus {r.u64()} {r.u8()}')
+        elif kind == WATCHED:
+            log(f'watched {r.u64()} {r.u8()}')
         elif kind == MOUSE:
             page, action = r.u64(), MOUSE_ACTIONS.get(r.u8(), '?')
             if action in ('down', 'up'):
@@ -305,7 +314,7 @@ def greet(sock, here):
 def show_display(sock, frames, agreed):
     """Read the session's `Display', which comes first, and write it on FRAMES."""
     _, kind, payload = next(records(sock))
-    if kind == SOFTWARE_DISPLAY and agreed in (None, 7) and not payload:
+    if kind == SOFTWARE_DISPLAY and (agreed is None or agreed >= 7) and not payload:
         os.write(frames, b'shm\n')
         return
     if kind != DISPLAY:

@@ -106,18 +106,20 @@ impl Vm {
     /// Runs no Lisp, and leaves what the window last showed as recorded;
     /// the build may add the faces it merges to the window's table, as any
     /// build does.
-    pub(super) fn check_reuse(&mut self, window: Value, height: u32, reused: &WindowSnapshot) {
-        if !self.display_check() { return; }
+    pub(super) fn check_reuse(&mut self, window: Value, height: u32, reused: &WindowSnapshot) -> Result<()> {
+        if !self.display_check() { return Ok(()); }
         let found = match self.full_text(window, height) {
             Ok(rebuilt) => differences(reused, &rebuilt, &rebuilt.faces.published(self.face_table(&rebuilt.table))),
+            Err(error) if error == romacs_layout_input::cancel::STOPPED => return Err(error),
             Err(error) => vec![(NO_BUILD, error)],
         };
         let news = self.display_state.new_mismatches(reused.id, found);
-        if news.is_empty() { return; }
+        if news.is_empty() { return Ok(()); }
         let place = self.check_place(window);
         for (cause, detail) in news {
             self.display_diagnostic(format!("display-check: window {} {place}: {}: {detail}", reused.id, CAUSES[cause]));
         }
+        Ok(())
     }
     /// WINDOW's text as a full snapshot publishes it, converted afresh:
     /// the mini-window's with its overlay strings.
@@ -230,5 +232,76 @@ mod tests {
         let long = format!("{}Ω", "x".repeat(4 * QUOTED - 2));
         let detail = first_difference(&[long], &[]).unwrap();
         assert!(detail.ends_with("x, rebuilt nothing"), "{detail}");
+    }
+
+    struct CancellableHost;
+    impl crate::LayoutHost for CancellableHost {
+        fn measure(&mut self, input: &romacs_layout_input::MeasureInput, _: &dyn romacs_layout_input::Columns) -> Result<romacs_layout_input::Measured> {
+            romacs_layout_input::cancel::check()?;
+            let n = input.text.utf8.chars().count();
+            let faces = input.faces.len();
+            Ok(romacs_layout_input::Measured {
+                glyphs: vec![(8, 16); n],
+                face_heights: vec![16; faces],
+                ascents: vec![12; n],
+                face_ascents: vec![12; faces],
+                fallback: vec![false; n],
+            })
+        }
+        fn lay_out(&mut self, _: &romacs_layout_input::FrameSnapshot, _: &dyn romacs_layout_input::Columns) -> Result<Vec<crate::WindowEnd>> {
+            romacs_layout_input::cancel::check()?;
+            Ok(vec![])
+        }
+        fn query(&mut self, _: &dyn romacs_layout_input::TextView, _: &romacs_layout_input::WindowCtx<'_>, _: &dyn romacs_layout_input::Columns, query: romacs_layout_input::Query) -> Result<romacs_layout_input::Reply> {
+            match query {
+                romacs_layout_input::Query::JustVisible { start, pos, .. } => Ok(romacs_layout_input::Reply::JustVisible(romacs_layout_input::Visibility { start, point: pos, clear_vscroll: false })),
+                romacs_layout_input::Query::Project { .. } => Ok(romacs_layout_input::Reply::Projection(None)),
+                _ => Err("unused".into()),
+            }
+        }
+    }
+
+    /// A buffer with both a C1 control (`\u{85}`, shown as `\205`) and a
+    /// glyphless character (`\u{200b}`, measured through `LayoutHost::measure`).
+    fn glyphless_vm() -> Vm {
+        let mut vm = Vm::new();
+        vm.set_frame_geometry(800, 280, 20, 10).unwrap();
+        vm.set_layout_host(Some(Box::new(CancellableHost)));
+        vm.eval_source(r#"(progn
+            (setq romacs-display-check t)
+            (put 'glyphless-char-display 'char-table-extra-slots 1)
+            (let ((tbl (make-char-table 'glyphless-char-display)))
+              (set-char-table-range tbl #x200b 'hex-code)
+              (setq glyphless-char-display tbl))
+            (insert "a\u0085b\u200bc\n")
+            (goto-char 1))"#).unwrap();
+        vm
+    }
+
+    #[test]
+    fn cancelled_layout_during_reuse_check_stops_without_stale_mismatch() {
+        let mut vm = glyphless_vm();
+        let first = romacs_layout_input::cancel::with_probe(|| false, || vm.frame_snapshot(800, 280)).unwrap();
+        assert!(first.windows[0].snapshot.text.utf8.contains("\\205"), "{:?}", first.windows[0].snapshot.text.utf8);
+        assert!(!first.windows[0].snapshot.stretches.is_empty());
+        let stopped = romacs_layout_input::cancel::with_probe(|| true, || vm.frame_snapshot(800, 280));
+        assert_eq!(stopped.unwrap_err(), romacs_layout_input::cancel::STOPPED);
+        assert_eq!(count(&mut vm, "check-mismatches"), 0);
+        assert_eq!(vm.take_display_diagnostics(), Vec::<String>::new());
+        // The next uncancelled redisplay reuses cleanly and matches.
+        let retry = romacs_layout_input::cancel::with_probe(|| false, || vm.frame_snapshot(800, 280)).unwrap();
+        assert!(retry.windows[0].snapshot.text.utf8.contains("\\205"));
+        assert_eq!(count(&mut vm, "check-mismatches"), 0);
+        assert_eq!(vm.take_display_diagnostics(), Vec::<String>::new());
+    }
+
+    #[test]
+    fn cancelled_layout_during_full_build_stops_instead_of_plain_fallback() {
+        let mut vm = glyphless_vm();
+        let stopped = romacs_layout_input::cancel::with_probe(|| true, || vm.frame_snapshot(800, 280));
+        assert_eq!(stopped.unwrap_err(), romacs_layout_input::cancel::STOPPED);
+        let built = romacs_layout_input::cancel::with_probe(|| false, || vm.frame_snapshot(800, 280)).unwrap();
+        assert!(built.windows[0].snapshot.text.utf8.contains("\\205"), "{:?}", built.windows[0].snapshot.text.utf8);
+        assert!(!built.windows[0].snapshot.stretches.is_empty());
     }
 }

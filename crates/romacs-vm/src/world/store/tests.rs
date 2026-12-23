@@ -517,11 +517,11 @@ fn a_fifo_in_place_of_a_store_file_is_refused_without_blocking() {
     let w = world.clone();
     assert!(bounded("the world's lock", move || w.try_lock()).is_err());
     let w = world.clone();
-    bounded("the use file", move || w.mark_use());
+    assert!(bounded("the use file", move || w.hold_use()).is_err());
     let w = world.clone();
     assert!(bounded("the failure record", move || w.failures()).is_none());
     let w = world.clone();
-    assert!(bounded("the builder's log", move || w.start_builder(vec![], tempfile_lock(&w))).is_err());
+    assert!(bounded("the builder's log", move || w.start_builder(vec![], tempfile_lock(&w), true)).is_err());
     let w = world.clone();
     bounded("pruning", move || w.prune_in(None, false, MOST_WORLDS)).unwrap();
     let store = dir.clone();
@@ -537,6 +537,21 @@ fn a_fifo_in_place_of_a_store_file_is_refused_without_blocking() {
 /// A lock file to hand `start_builder`, which never gets to use it.
 fn tempfile_lock(world: &World) -> std::fs::File {
     std::fs::File::create(world.store.join("handed.lock")).unwrap()
+}
+
+/// PRUNE deletes the worlds of KEYS, which are in order, and no other. A child
+/// that another test's thread forks holds, until it runs its program, every
+/// lock this process has open, one a prune just took among them: that
+/// world's lock then reads as held, so it stays for the next prune.
+fn assert_prunes(prune: impl Fn() -> std::io::Result<Vec<String>>, keys: &[String]) {
+    let start = std::time::Instant::now();
+    let mut deleted = prune().unwrap();
+    while deleted.len() < keys.len() && start.elapsed() < std::time::Duration::from_secs(10) {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        deleted.extend(prune().unwrap());
+    }
+    deleted.sort();
+    assert_eq!(deleted, keys);
 }
 
 #[test]
@@ -561,7 +576,7 @@ fn pruning_deletes_an_old_worlds_files_and_spares_one_in_use() {
     // A restored process maps HELD: it holds its use lock shared.
     let in_use = std::fs::File::open(dir.join(format!("{held}.use"))).unwrap();
     assert!(host::lock(&in_use, host::Flock::Shared).unwrap());
-    assert_eq!(current.prune().unwrap(), std::slice::from_ref(&old));
+    assert_prunes(|| current.prune(), std::slice::from_ref(&old));
     let names: Vec<String> = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
     assert!(!names.iter().any(|n| n.starts_with(&old)), "{names:?}");
     assert_eq!(names.iter().filter(|n| n.starts_with(&held)).count(), 6);
@@ -590,9 +605,91 @@ fn a_world_being_built_counts_in_its_familys_bound() {
     }
     // A batch builder's prune leaves the GUI's family alone, even a
     // world of it unused for over a week, which `prune` deletes.
-    assert_eq!(current.prune_family().unwrap(), ["b".repeat(64)]);
-    assert_eq!(current.prune().unwrap(), ["f".repeat(64)]);
+    assert_prunes(|| current.prune_family(), &["b".repeat(64)]);
+    assert_prunes(|| current.prune(), &["f".repeat(64)]);
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A store with a world of each of WORLDS, a key's digit, its executable and
+/// the hours since its last use, and a batch builder's world of another
+/// family, which has published nothing.
+fn store_of(name: &str, worlds: &[(&str, &Path, u64)]) -> World {
+    let store = marked_store(name);
+    for (key, exe, hours) in worlds {
+        let recipe = ["consumer t".to_owned(), "launch gui".to_owned(), format!("exe {}", exe.display())];
+        let used = host::clock() - std::time::Duration::from_secs(hours * 3600);
+        for (suffix, text) in [("json", json!({"recipe": recipe}).to_string()), ("rwi", String::new()), ("use", String::new()), ("lock", String::new())] {
+            let path = store.join(format!("{}.{suffix}", key.repeat(64)));
+            std::fs::write(&path, text).unwrap();
+            std::fs::File::options().write(true).open(&path).unwrap().set_modified(used).unwrap();
+        }
+    }
+    World { store, key: [0xaa; 32], recipe: vec!["consumer t".into(), "launch batch".into()] }
+}
+
+/// A world whose executable is missing goes at any launch's prune, whichever
+/// family it is of, once a day passed since its last use. One in use or
+/// being built stays, and one whose executable cannot be looked for.
+#[test]
+fn pruning_deletes_the_unused_worlds_of_a_missing_executable_only() {
+    use std::os::unix::fs::PermissionsExt;
+    let builds = std::env::temp_dir().join(format!("romacs-prune-missing-builds-{}", std::process::id()));
+    std::fs::create_dir_all(builds.join("locked")).unwrap();
+    std::fs::write(builds.join("romacs"), "").unwrap();
+    std::fs::write(builds.join("locked/romacs"), "").unwrap();
+    std::fs::set_permissions(builds.join("locked"), PermissionsExt::from_mode(0o000)).unwrap();
+    let (there, locked, missing) = (builds.join("romacs"), builds.join("locked/romacs"), builds.join("removed/target/romacs"));
+    let current = store_of("prune-missing", &[
+        ("b", &missing, 25), ("c", &missing, 23), // unused for a day, and not yet
+        ("d", &missing, 25), ("e", &missing, 25), // in use, and being built
+        ("f", &there, 25), ("0", &locked, 25), ("3", Path::new("removed/romacs"), 25), // no absolute name
+    ]);
+    let lock = |key: &str, suffix: &str, how| {
+        let file = std::fs::File::open(current.store.join(format!("{}.{suffix}", key.repeat(64)))).unwrap();
+        assert!(host::lock(&file, how).unwrap());
+        file
+    };
+    let busy = (lock("d", "use", host::Flock::Shared), lock("e", "lock", host::Flock::Exclusive));
+    assert_prunes(|| current.prune_family(), &["b".repeat(64)]);
+    drop(busy);
+    assert_prunes(|| current.prune_family(), &["d".repeat(64), "e".repeat(64)]); // once no process holds them
+    std::fs::set_permissions(builds.join("locked"), PermissionsExt::from_mode(0o700)).unwrap();
+    let _ = std::fs::remove_dir_all(&builds);
+    let _ = std::fs::remove_dir_all(&current.store);
+}
+
+/// An executable linked again between the look for it and the store's lock
+/// keeps its world, as a world used meanwhile is kept.
+#[test]
+fn pruning_looks_again_before_it_deletes() {
+    let builds = std::env::temp_dir().join(format!("romacs-prune-again-builds-{}", std::process::id()));
+    std::fs::create_dir_all(builds.join("other")).unwrap();
+    let (linked, gone) = (builds.join("linked"), builds.join("gone"));
+    let current = store_of("prune-again", &[("b", &linked, 25), ("c", &gone, 25), ("d", &gone, 25)]);
+    let described = current.described().unwrap();
+    std::fs::write(&linked, "").unwrap();
+    let mark = std::fs::File::options().write(true).open(current.store.join(format!("{}.use", "c".repeat(64)))).unwrap();
+    mark.set_modified(host::clock()).unwrap();
+    assert_prunes(|| current.prune_described(&described, true, MOST_WORLDS), &["d".repeat(64)]);
+    let _ = std::fs::remove_dir_all(&builds);
+    let _ = std::fs::remove_dir_all(&current.store);
+}
+
+/// A lock that cannot be opened may be held: its world stays.
+#[test]
+fn pruning_keeps_a_world_whose_lock_it_cannot_open() {
+    use std::os::unix::fs::PermissionsExt;
+    let missing = std::env::temp_dir().join("romacs-prune-locked-removed");
+    let current = store_of("prune-locked", &[("b", &missing, 25), ("c", &missing, 25)]);
+    let mark = current.store.join(format!("{}.use", "b".repeat(64)));
+    let in_use = std::fs::File::open(&mark).unwrap();
+    assert!(host::lock(&in_use, host::Flock::Shared).unwrap());
+    std::fs::set_permissions(&mark, PermissionsExt::from_mode(0o400)).unwrap();
+    // The other has no lock at all: no process ever held it.
+    for suffix in ["use", "lock"] { std::fs::remove_file(current.store.join(format!("{}.{suffix}", "c".repeat(64)))).unwrap(); }
+    assert_prunes(|| current.prune_family(), &["c".repeat(64)]);
+    assert!(mark.exists());
+    let _ = std::fs::remove_dir_all(&current.store);
 }
 
 /// A builder that published a world has not failed, even when the world

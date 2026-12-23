@@ -19,6 +19,7 @@
 (require 'romacs-agent-board-view)
 (require 'romacs-agent-session)
 (require 'romacs-agent-summary)
+(require 'romacs-desktop-view)
 (require 'romacs-key-hint)
 (require 'romacs-list)
 (require 'romacs-popup)
@@ -218,6 +219,13 @@ all transcripts."
 (cl-defgeneric romacs-agent-board-source-new (source cwd)
   "Start a session where SOURCE's sessions run, in directory CWD offered.")
 
+(defun romacs-agent-board--show-view (&optional listing-changed)
+  "Draw the board's view, just chosen; LISTING-CHANGED is as in
+`romacs-agent-board--redraw'."
+  (unless (romacs-desktop-view-supersede)
+    (setq romacs-agent-board--wanted nil)
+    (romacs-agent-board--redraw listing-changed)))
+
 (defun romacs-agent-board-filter ()
   "Show only threads whose title, project, provider, or model match every word.
 A parent:ID term matches threads directly delegated by session ID."
@@ -226,7 +234,7 @@ A parent:ID term matches threads directly delegated by session ID."
     (cl-flet ((filter (text)
                 (with-current-buffer board
                   (setq romacs-agent-board--words (split-string text nil t))
-                  (romacs-agent-board--redraw))))
+                  (romacs-agent-board--show-view))))
       (condition-case nil
           (filter (minibuffer-with-setup-hook
                       (lambda ()
@@ -236,12 +244,24 @@ A parent:ID term matches threads directly delegated by session ID."
                     (read-from-minibuffer "Filter: " (string-join before " "))))
         (quit (filter (string-join before " ")))))))
 
+(defun romacs-agent-board-narrow-project ()
+  "Show only the threads of this item's project, or all of them again."
+  (interactive nil romacs-agent-board-mode)
+  (let ((row (romacs-list-row)))
+    (setq romacs-agent-board--project
+          (unless romacs-agent-board--project
+            (or (plist-get row :cwd) (user-error "No project on this line")))
+          romacs-agent-board--project-row (and romacs-agent-board--project row))
+    (romacs-agent-board--show-view)
+    (romacs-list-goto (plist-get row :id))
+    (romacs-list-highlight)))
+
 (defun romacs-agent-board-toggle-settled ()
   "Switch between the active todo inbox and the Settled view."
   (interactive nil romacs-agent-board-mode)
-  (setq romacs-agent-board--settled (not romacs-agent-board--settled))
-  (when romacs-agent-board--settled (romacs-agent-history-list))
-  (romacs-agent-board--redraw t)
+  (setq romacs-agent-board--settled (not romacs-agent-board--settled)
+        romacs-agent-board--window-size nil romacs-agent-board--history-stale t)
+  (romacs-agent-board--show-view t)
   (goto-char (point-min))
   (unless (romacs-list-row) (romacs-list-next 1))
   (dolist (win (romacs-list-windows (current-buffer)))
@@ -254,16 +274,24 @@ A parent:ID term matches threads directly delegated by session ID."
   (if romacs-agent-board--settled
       (setq romacs-agent-board--all-history (not romacs-agent-board--all-history))
     (setq romacs-agent-board--settled t romacs-agent-board--all-history t))
-  (romacs-agent-history-list)
-  (romacs-agent-board--redraw t))
+  (setq romacs-agent-board--history-stale t)
+  (romacs-agent-board--show-view t))
+
+(defun romacs-agent-board--start-over ()
+  "Have the next paint list the view from its first window, sorted anew, as
+the store is now; what must be looked for, and the transcripts, are read
+after it."
+  (setq romacs-agent-board--window-size nil romacs-agent-board--order nil
+        romacs-agent-board--history-stale t romacs-agent-board--listing nil
+        romacs-agent-board--wanted nil)
+  (romacs-agent-board--compare))
 
 (defun romacs-agent-board--revert (&rest _)
-  "Draw the board again, resetting its window; list transcripts when Settled.
-The store is read again after it paints."
-  (setq romacs-agent-board--window-size nil)
-  (when romacs-agent-board--settled (romacs-agent-history-list))
-  (romacs-agent-board--redraw t)
-  (romacs-agent-board--refresh-soon (current-buffer)))
+  "Draw the board again, as the store is now (`romacs-agent-board--start-over')."
+  (unless (romacs-desktop-view-refill)
+    (romacs-agent-board--start-over)
+    (romacs-agent-board--redraw t)
+    (romacs-agent-board--catch-up)))
 
 (defun romacs-agent-board-close ()
   "Close the agent board drawer or window."
@@ -288,7 +316,6 @@ The store is read again after it paints."
   "Load the next board window when point or WINDOW nears the end of loaded rows."
   (when (and (not romacs-agent-board--growing)
              (> romacs-agent-board--more-sessions 0)
-             (integerp romacs-agent-board-window-limit)
              (not (romacs-agent-board--full-needed-p romacs-agent-board-source))
              (if window
                  (and (> start (point-min))
@@ -316,9 +343,11 @@ The store is read again after it paints."
                     (cons 'romacs-agent-board-history hist-label)
                     '(romacs-agent-board-toggle-settled . "inbox")))
       (delq nil
-            (list (when (memq key '(approval question)) '(romacs-agent-board-approve . "approve"))
+            (list (when romacs-agent-board--project '(romacs-agent-board-narrow-project . "all"))
+                  (when (memq key '(approval question)) '(romacs-agent-board-approve . "approve"))
                   (when row '(romacs-agent-board-open . "open"))
                   (when (eq kind 'thread) '(romacs-agent-board-settle . "settle"))
+                  (unless romacs-agent-board--project '(romacs-agent-board-narrow-project . "project"))
                   (when (and finished (> finished 0))
                     (cons 'romacs-agent-board-settle-finished (format "settle %d" finished)))
                   '(romacs-agent-board-toggle-settled . "settled")
@@ -339,7 +368,7 @@ The store is read again after it paints."
          (width (or romacs-list-drawn-width 55))
          (undo (and romacs-agent-board--settled-undo t))
          (key (list (romacs-key-hint-generation) romacs-agent-board--settled
-                    romacs-agent-board--all-history undo (plist-get row :kind) (plist-get row :key) width)))
+                    romacs-agent-board--project romacs-agent-board--all-history undo (plist-get row :kind) (plist-get row :key) width)))
     (unless (equal key (car romacs-agent-board--footer-cache))
       (setq romacs-agent-board--footer-cache
             (cons key (romacs-agent-board--footer-string width row romacs-agent-board--finished-count))))
@@ -356,6 +385,7 @@ The store is read again after it paints."
   "r" #'romacs-agent-board-resume "h" #'romacs-agent-board-history
   "s" #'romacs-agent-board-settle "S" #'romacs-agent-board-settle-finished
   "u" #'romacs-agent-board-undo-settle "/" #'romacs-agent-board-filter
+  "." #'romacs-agent-board-narrow-project
   "M-RET" #'romacs-agent-board-toggle-settled
   "<escape>" #'romacs-agent-board-close "C-g" #'romacs-agent-board-close
   "C-x C-a a" #'romacs-agent-board-close
@@ -371,17 +401,19 @@ The store is read again after it paints."
   romacs-agent-board-interrupt "Interrupt" romacs-agent-board-stop "Stop"
   :group "Settle" romacs-agent-board-settle "Settle session"
   romacs-agent-board-settle-finished "Settle finished" romacs-agent-board-undo-settle "Undo settle"
-  :group "Board" romacs-agent-board-filter "Filter" romacs-agent-board-toggle-settled "Show active or settled")
+  :group "Board" romacs-agent-board-filter "Filter"
+  romacs-agent-board-narrow-project "This project, or all" romacs-agent-board-toggle-settled "Show active or settled")
 (define-derived-mode romacs-agent-board-mode romacs-list-mode "Agents"
   "The agent board: every unsettled thread across projects, urgent first.
 \\{romacs-agent-board-mode-map}"
   :interactive nil
   (setq-local cursor-type nil
+              desktop-save-buffer #'romacs-desktop-view-save
               revert-buffer-function #'romacs-agent-board--revert
               hl-line-face 'romacs-agent-board-row
               mode-line-format '((:eval (romacs-agent-board--footer)))
               romacs-list-multiline t
-              romacs-list-selection-bar (propertize "▎" 'face 'romacs-agent-board-bar)
+              romacs-list-selection-bar (romacs-ui-rail 'romacs-agent-board-bar)
               romacs-list-redraw-function #'romacs-agent-board--redraw
               romacs-list-line-function #'romacs-agent-board--line
               romacs-list-rule-face 'romacs-agent-rule
@@ -390,10 +422,47 @@ The store is read again after it paints."
               romacs-list-banner t
               romacs-list-live-function #'romacs-agent-board--live-p
               romacs-list-fresh-function #'romacs-agent-board--fresh)
+  (add-hook 'pre-command-hook #'romacs-agent-board--key-pressed nil t)
   (add-hook 'post-command-hook #'romacs-agent-board--maybe-grow nil t)
   (add-hook 'window-scroll-functions #'romacs-agent-board--maybe-grow nil t)
-  (add-hook 'change-major-mode-hook #'romacs-agent-board--store-stop nil t)
-  (add-hook 'kill-buffer-hook #'romacs-agent-board--store-stop nil t))
+  (add-hook 'change-major-mode-hook #'romacs-agent-board--know-stop nil t)
+  (add-hook 'kill-buffer-hook #'romacs-agent-board--know-stop nil t)
+  (add-hook 'change-major-mode-hook #'romacs-agent-board--order-stop nil t)
+  (add-hook 'kill-buffer-hook #'romacs-agent-board--order-stop nil t))
+
+;;; Across a restart
+
+(defun romacs-agent-board--recipe ()
+  "This editor's board as saved: its view, window and row at point.
+Another machine's is not: its connection is gone."
+  (when (romacs-agent-log-local-source-p romacs-agent-board-source)
+    `(board :window ,romacs-agent-board--window-size
+            :row ,(romacs-agent-board--row-id)
+            :settled ,romacs-agent-board--settled :words ,romacs-agent-board--words
+            :project ,romacs-agent-board--project :project-row ,(romacs-agent-board--project-saved)
+            :all-history ,romacs-agent-board--all-history)))
+
+(defun romacs-agent-board--restore (_what how)
+  "Fill the board as HOW says, then know what others recorded."
+  (require 'romacs-agent-board)
+  (romacs-agent-board--start-over)
+  (setq romacs-agent-board--settled (plist-get how :settled)
+        romacs-agent-board--words (plist-get how :words)
+        romacs-agent-board--project (plist-get how :project)
+        romacs-agent-board--project-row (plist-get how :project-row)
+        romacs-agent-board--all-history (plist-get how :all-history)
+        romacs-agent-board--window-size (plist-get how :window))
+  (romacs-agent-board--render (current-buffer))
+  (romacs-agent-board--await (plist-get how :row))
+  (romacs-desktop-view-settle)
+  (romacs-agent-board--catch-up))
+
+(romacs-desktop-view-define 'romacs-agent-board-mode
+  :save #'romacs-agent-board--recipe
+  :fill #'romacs-agent-board--restore
+  :refresh #'revert-buffer)
+
+;;; Showing it
 
 (defun romacs-agent-board--buffer ()
   "Return the board buffer, creating and initializing it if needed."
@@ -410,9 +479,9 @@ The store is read again after it paints."
 
 (defun romacs-agent-board--show ()
   "Show or refresh the agent board without toggling an open drawer closed.
-It paints from the sessions known and the last store read, keeping rows
-still drawn, then knows new sessions and reads the store."
-  (unless (romacs-agent-board--after-paint-p) (romacs-agent-know-sessions))
+It paints from the sessions known, keeping rows still drawn, then loads
+those recorded by others that want it."
+  (unless (romacs-agent-board--now-p) (romacs-agent-know-sessions))
   (let* ((buffer (romacs-agent-board--buffer))
          (drawer (romacs-agent-board--use-drawer-p))
          (action (if drawer
@@ -423,10 +492,10 @@ still drawn, then knows new sessions and reads the store."
                    '(display-buffer-same-window)))
          (window (display-buffer buffer action)))
     (with-current-buffer buffer
-      (setq romacs-agent-board--window-size nil)
-      (when romacs-agent-board--settled (romacs-agent-history-list))
-      (romacs-agent-board--render buffer nil t)
-      (romacs-agent-board--refresh-soon buffer))
+      (unless (romacs-desktop-view-refill)
+        (romacs-agent-board--start-over)
+        (romacs-agent-board--render buffer nil t)
+        (romacs-agent-board--catch-up)))
     (when window
       (set-window-start window (with-current-buffer buffer (point-min)) t)
       (unless (frame-parameter (window-frame window) 'no-accept-focus)

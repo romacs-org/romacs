@@ -78,17 +78,14 @@ impl Leaf<'_> {
             _ => None,
         }
     }
-    fn sqlite_handle_mut(&mut self, object: Value) -> &mut Handle {
-        let index = object.index(0).expect("checked sqlite object") - 1;
-        match self.vm.objects.entry_mut(index) {
-            data::Object::Sqlite(handle) => handle,
-            _ => unreachable!("checked sqlite object"),
-        }
+    /// The handle of OBJECT, which `sqlite_check` passed.
+    fn sqlite_checked(&self, object: Value) -> &Handle {
+        self.sqlite_handle(object).expect("checked sqlite object")
     }
     /// `check_sqlite`: OBJECT is a live database, or with SET a live set.
     fn sqlite_check(&mut self, object: Value, set: bool) -> Result<()> {
         let Some(handle) = self.sqlite_handle(object) else { return Err(Fault::Wrong("sqlitep", object)) };
-        let message = match (&handle.state, set) {
+        let message = match (&*handle.state(), set) {
             (State::Set { .. }, false) => Some("Invalid database object"),
             (State::Database(_), true) => Some("Invalid set object"),
             (State::Database(None), false) => Some("Database closed"),
@@ -107,7 +104,7 @@ impl Leaf<'_> {
     }
     fn sqlite_connection(&mut self, db: Value) -> Result<Arc<Connection>> {
         self.sqlite_check(db, false)?;
-        match &self.sqlite_handle(db).expect("checked").state {
+        match &*self.sqlite_checked(db).state() {
             State::Database(Some(connection)) => Ok(connection.clone()),
             _ => unreachable!("checked"),
         }
@@ -126,19 +123,19 @@ impl Leaf<'_> {
         if crate::host::sqlite_open(name).is_err() { return Value::NIL }
         // HOST(acquisition): `sqlite-open`'s connection and the file SQLite may make; host::sqlite_open is its guard
         let Some(connection) = Connection::open(name, readonly != Value::NIL, disable_uri == Value::NIL, memory) else { return Value::NIL };
-        let handle = Handle { name: String::from_utf8_lossy(name).into_owned(), state: State::Database(Some(connection)) };
-        self.vm.allocate_object(data::Object::Sqlite(Box::new(handle)))
+        let handle = self.vm.sqlite_open.handle(String::from_utf8_lossy(name).into_owned(), State::Database(Some(connection)));
+        self.vm.allocate_object(data::Object::Sqlite(handle))
     }
 
     pub(crate) fn sqlite_close(&mut self, db: Value) -> Out {
         // Closing what is already closed (or a finalized set) does nothing.
         if let Some(handle) = self.sqlite_handle(db)
-            && matches!(handle.state, State::Database(None) | State::Set { statement: None, .. }) {
+            && matches!(*handle.state(), State::Database(None) | State::Set { statement: None, .. }) {
             return Ok(Value::TRUE);
         }
         self.sqlite_check(db, false)?;
         // The database closes now unless a live set still holds it.
-        self.sqlite_handle_mut(db).state = State::Database(None);
+        self.sqlite_checked(db).close();
         Ok(Value::TRUE)
     }
 
@@ -297,9 +294,9 @@ impl Leaf<'_> {
     pub(crate) fn sqlite_select(&mut self, db: Value, query: Value, values: Value, return_type: Value) -> Out {
         let mut statement = self.sqlite_prepare(db, query, values, Command::Select)?;
         if return_type == self.intern("set") {
-            let name = self.sqlite_handle(db).expect("checked").name.clone();
-            let set = Handle { name, state: State::Set { statement: Some(statement), eof: false } };
-            return Ok(self.vm.allocate_object(data::Object::Sqlite(Box::new(set))));
+            let name = self.sqlite_checked(db).name.clone();
+            let set = self.vm.sqlite_open.handle(name, State::Set { statement: Some(statement), eof: false });
+            return Ok(self.vm.allocate_object(data::Object::Sqlite(set)));
         }
         let mut rows = vec![];
         let probe = self.native_stop();
@@ -369,56 +366,42 @@ impl Leaf<'_> {
         self.sqlite_check(set, true)?;
         // The statement leaves the set while its row is built from VM
         // allocations, then returns.
-        let State::Set { statement, eof } = &mut self.sqlite_handle_mut(set).state else { unreachable!("checked") };
-        if *eof { return Ok(Value::NIL); }
-        let mut statement = statement.take().expect("checked");
+        let Some(mut statement) = self.sqlite_checked(set).take_statement() else { return Ok(Value::NIL) };
         let probe = self.native_stop();
-        let step = self.sqlite_outcome(statement.step(&probe));
-        let State::Set { statement: slot, eof } = &mut self.sqlite_handle_mut(set).state else { unreachable!("checked") };
-        let step = match step {
-            Ok(step) => step,
+        let (eof, result) = match self.sqlite_outcome(statement.step(&probe)) {
             // SQLite rolled the interrupted step back and reset the
             // statement, which would start the set over: the set ends here.
-            Err(quit) => {
-                *slot = Some(statement);
-                *eof = true;
-                return Err(quit);
-            }
-        };
-        *eof = matches!(step, Step::Done);
-        let result = match step {
-            Step::Done => Ok(Value::NIL),
-            Step::Row => self.sqlite_row(&mut statement),
-            Step::Error(_) | Step::Stopped => {
+            Err(quit) => (true, Err(quit)),
+            Ok(Step::Done) => (true, Ok(Value::NIL)),
+            Ok(Step::Row) => (false, self.sqlite_row(&mut statement)),
+            Ok(Step::Error(_) | Step::Stopped) => {
                 let message = statement.connection().errmsg();
-                Err(self.sqlite_message(&message))
+                (false, Err(self.sqlite_message(&message)))
             }
         };
-        if let State::Set { statement: slot, .. } = &mut self.sqlite_handle_mut(set).state {
-            *slot = Some(statement);
-        }
+        self.sqlite_checked(set).put_statement(statement, eof);
         result
     }
 
     pub(crate) fn sqlite_columns(&mut self, set: Value) -> Out {
         self.sqlite_check(set, true)?;
-        let State::Set { statement: Some(statement), .. } = &mut self.sqlite_handle_mut(set).state else { unreachable!("checked") };
-        let names = statement.column_names();
+        let names = match &mut *self.sqlite_checked(set).state_mut() {
+            State::Set { statement: Some(statement), .. } => statement.column_names(),
+            _ => unreachable!("checked"),
+        };
         let names: Vec<Value> = names.iter().map(|n| self.sqlite_string(n)).collect();
         Ok(self.list(&names))
     }
 
     pub(crate) fn sqlite_more_p(&mut self, set: Value) -> Out {
         self.sqlite_check(set, true)?;
-        let eof = matches!(self.sqlite_handle(set).expect("checked").state, State::Set { eof: true, .. });
+        let eof = matches!(*self.sqlite_checked(set).state(), State::Set { eof: true, .. });
         Ok(if eof { Value::NIL } else { Value::TRUE })
     }
 
     pub(crate) fn sqlite_finalize(&mut self, set: Value) -> Out {
         self.sqlite_check(set, true)?;
-        if let State::Set { statement, .. } = &mut self.sqlite_handle_mut(set).state {
-            *statement = None;
-        }
+        self.sqlite_checked(set).close();
         Ok(Value::TRUE)
     }
 

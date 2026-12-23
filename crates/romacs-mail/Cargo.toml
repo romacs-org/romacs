@@ -25,11 +25,12 @@ rayon = "1.12"
 rusqlite = { version = "0.40", features = ["bundled"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 rustc-hash.workspace = true
-rustix = { workspace = true, features = ["process", "thread"] }
+rustix = { workspace = true, features = ["fs", "process", "thread"] }
 serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true
 sha1 = "0.11"
 thiserror.workspace = true
+unicode-properties = { version = "0.1", default-features = false, features = ["general-category"] }
 webpki-roots = "1.0"
 
 [dev-dependencies]

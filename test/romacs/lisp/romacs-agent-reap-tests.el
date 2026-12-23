@@ -37,8 +37,8 @@ period), `stopped' each session stopped and `asleep' each reaped to sleep;
        (setf (romacs-agent-connection s) (car supervisors) (romacs-agent-caught-up s) t)
        (puthash (romacs-agent-id s) s romacs-agent--sessions))
      (cl-letf (((symbol-function 'run-at-time)
-                (lambda (_delay repeat function &rest _)
-                  (when (eq function #'romacs-agent-tools--reap-sweep) (push repeat scheduled))
+                (lambda (delay _repeat function &rest _)
+                  (when (eq function #'romacs-agent-tools--reap-look) (push delay scheduled))
                   (timer-create)))
                ((symbol-function 'romacs-agent-stop) (lambda (s &optional reaped) (push s stopped) (when reaped (push s asleep))))
                ((symbol-function 'romacs-agent-tools--working-p) (lambda (_s) working)))
@@ -145,8 +145,8 @@ period), `stopped' each session stopped and `asleep' each reaped to sleep;
           (process (make-process :name "romacs-reap-fixture" :command '("cat") :noquery t)))
       (unwind-protect
           (cl-letf (((symbol-function 'romacs-agent--input) (lambda (_s text &rest _) (push text written)))
-                    ((symbol-function 'romacs-agent-resume) (lambda (s) (push s resumed)))
-                    ((symbol-function 'romacs-agent--continue) (lambda (s) (push s continued) s)))
+                    ((symbol-function 'romacs-agent-resume) (lambda (s &optional _) (push s resumed)))
+                    ((symbol-function 'romacs-agent--continue) (lambda (s &optional _) (push s continued) s)))
             ;; Stopping, its harness still attached: kept for after.
             (romacs-agent--set-stopped review t)
             (setf (romacs-agent-connection review) process
@@ -180,7 +180,7 @@ period), `stopped' each session stopped and `asleep' each reaped to sleep;
          (resumed nil))
     (unwind-protect
         (cl-letf (((symbol-function 'romacs-agent-resume)
-                   (lambda (s) (push (plist-get (romacs-agent-options s) :model) resumed)))
+                   (lambda (s &optional _) (push (plist-get (romacs-agent-options s) :model) resumed)))
                   ((symbol-function 'romacs-agent-stop) (lambda (s) (romacs-agent--set-stopped s t)))
                   ((symbol-function 'romacs-agent--manifest) #'ignore)
                   ((symbol-function 'romacs-agent--note) #'ignore)
@@ -354,6 +354,83 @@ period), `stopped' each session stopped and `asleep' each reaped to sleep;
               (should-not romacs-agent-tools--reaper))
           (when (processp (romacs-agent-connection late)) (delete-process (romacs-agent-connection late)))
           (setplist 'romacs-agent-reap-after plist))))))
+
+;;; The reaper's own timer, run as the editor runs it
+
+(defmacro romacs-agent-reap-tests--with-timer (&rest body)
+  "BODY with the reaper's real timer armed, alone in a private `timer-list',
+and no session.  Each look calls `look', which returns how many unloaded
+sessions are left to look at; (fire) runs the timer due."
+  (declare (indent 0))
+  `(let ((timer-list nil) (timer-idle-list nil)
+         (romacs-agent--sessions (make-hash-table :test #'equal))
+         (romacs-agent-tools--reaper nil)
+         (romacs-agent-reap-after 300) (romacs-agent-sleep-after nil)
+         (look (lambda () 1)))
+     (cl-letf (((symbol-function 'romacs-agent-tools--reap-unloaded) (lambda () (funcall look))))
+       (cl-flet ((fire () (timer-event-handler (car timer-list))))
+         (romacs-agent-tools--reap-watch)
+         ,@body))))
+
+(defun romacs-agent-reap-tests--armed-p ()
+  "Whether the reaper is the one timer queued, and free to run."
+  (and (timerp romacs-agent-tools--reaper)
+       (equal timer-list (list romacs-agent-tools--reaper))
+       (not (timer--triggered romacs-agent-tools--reaper))))
+
+(ert-deftest romacs-agent-reap-a-look-with-some-left-looks-again ()
+  (romacs-agent-reap-tests--with-timer
+    (dotimes (_ 2)
+      (let ((spent romacs-agent-tools--reaper))
+        (fire)
+        (should (romacs-agent-reap-tests--armed-p))
+        (should-not (eq romacs-agent-tools--reaper spent))))))
+
+(ert-deftest romacs-agent-reap-an-interrupted-look-looks-again ()
+  ;; A look left by a throw, a quit or an error: the next one still comes.
+  (dolist (leave (list (lambda () (throw 'leave 'left)) (lambda () (signal 'quit nil)) (lambda () (error "Left"))))
+    (romacs-agent-reap-tests--with-timer
+      (let ((looks 0))
+        (setq look (lambda () (cl-incf looks) (funcall leave)))
+        (dotimes (_ 2)
+          (catch 'leave (condition-case nil (fire) (quit nil)))
+          (should (romacs-agent-reap-tests--armed-p)))
+        (should (= looks 2))
+        ;; None left to look at: it stops, as after any look.
+        (setq look (lambda () 0))
+        (fire)
+        (should-not timer-list)
+        (should-not romacs-agent-tools--reaper)))))
+
+(ert-deftest romacs-agent-reap-never-two-looks-at-once ()
+  ;; While it looks, no look is queued, whoever asks for one or sets an
+  ;; option.  One is after, at the period then asked, though that look
+  ;; found none left or was interrupted.
+  (let ((plist (copy-sequence (symbol-plist 'romacs-agent-reap-after))))
+    (unwind-protect
+        (dolist (left (list (lambda () 0) (lambda () (throw 'leave nil))))
+          (romacs-agent-reap-tests--with-timer
+            (let ((queued 'unasked))
+              (setq look (lambda ()
+                           (romacs-agent-tools--reap-watch)
+                           (customize-set-variable 'romacs-agent-reap-after 5)
+                           (setq queued (seq-remove #'timer--triggered timer-list))
+                           (funcall left)))
+              (catch 'leave (fire))
+              (should-not queued)
+              (should (romacs-agent-reap-tests--armed-p))
+              (should (<= 0 (float-time (time-subtract (timer--time romacs-agent-tools--reaper) nil)) 5)))))
+      (setplist 'romacs-agent-reap-after plist))))
+
+(ert-deftest romacs-agent-reap-a-reaper-cancelled-as-it-looks-stays-so ()
+  (romacs-agent-reap-tests--with-timer
+    (setq look (lambda ()
+                 (when (timerp romacs-agent-tools--reaper) (cancel-timer romacs-agent-tools--reaper))
+                 (setq romacs-agent-tools--reaper nil)
+                 1))
+    (fire)
+    (should-not timer-list)
+    (should-not romacs-agent-tools--reaper)))
 
 (ert-deftest romacs-agent-reap-a-let-go-parent-s-idle-tasks-sleep ()
   ;; Its parent settled, cancelled or stopped by its user: its idle tasks

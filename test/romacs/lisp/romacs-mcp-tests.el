@@ -4,6 +4,7 @@
 (require 'cl-lib)
 (require 'romacs-mcp)
 (require 'romacs-mcp-companion)
+(require 'romacs-agent-tools)
 
 (ert-deftest romacs-mcp-bundled-entrypoints ()
   (should (fboundp 'romacs-mcp-start))
@@ -24,6 +25,16 @@
                   (romacs-mcp--object
                    "instance" (gethash "instance" (romacs-mcp-identity))
                    "code" "(setq romacs-mcp-test-value 42) (format \"Ελληνικά\\n%s\" romacs-mcp-test-value)")))))
+
+(ert-deftest romacs-mcp-reads-a-client-with-no-buffers-shorthands ()
+  "A client's Lisp runs in the user's buffer, whose source's symbol
+shorthands are not the client's."
+  (with-temp-buffer
+    (setq-local read-symbol-shorthands '(("lis" . "no-lis")))
+    (should (equal (romacs-mcp-eval-string "(list 1 (length read-symbol-shorthands))") "(1 1)"))
+    (should (eq (romacs-agent-tools--option-value
+                 #s(hash-table test equal data ("value" "listed")))
+                (intern "listed")))))
 
 (ert-deftest romacs-mcp-registry-validation ()
   (should-error (romacs-mcp-register-tool "" "Bad" nil #'ignore))

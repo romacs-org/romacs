@@ -1,5 +1,5 @@
 //! Image residency: the decoded pixels of every image the VM's cache holds
-//! (fonts.rs's `decode_image' keeps them by the image's id), and which of
+//! (fonts.rs's `decode_image` keeps them by the image's id), and which of
 //! them the renderer has.  An image goes to the renderer the first time a
 //! frame about to be submitted draws it, ahead of that frame on the same
 //! channel; one the VM's cache releases is retired there, which the

@@ -383,6 +383,17 @@ def wait_for_world(ctx, env, ceiling):
     raise SystemExit('no batch world after 10 minutes; a run would boot from source and not say so')
 
 
+def build_default_world(romacs, env):
+    """Have ROMACS build its batch world in its default store, which it makes
+    in ENV's private cache: `worlds-2', or `worlds' of a build before that name."""
+    done = subprocess.run([str(romacs), '--world-build', '--batch'], env=env, timeout=900,
+                          stdin=subprocess.DEVNULL, capture_output=True, text=True)
+    cache = Path(env['XDG_CACHE_HOME']) / 'romacs'
+    if done.returncode or not any(any((cache / name).glob('*.rwi')) for name in ('worlds-2', 'worlds')):
+        raise SystemExit(f'perfbench: {romacs} built no batch world under {cache}, so a run would boot from '
+                         f'source (exit {done.returncode}): {done.stderr[-2000:]}')
+
+
 def prepare_batch_world(ctx, env):
     """The batch world ENV's HOME boots from, returning the instruction ceiling
     that separates a world boot from a source boot."""
@@ -391,10 +402,8 @@ def prepare_batch_world(ctx, env):
     if beside.is_dir() and any(beside.glob('*.rwi')):
         warm = boot_instructions(ctx, env)
         return warm * 2 if warm else None
-    store = Path(env['XDG_CACHE_HOME']) / 'romacs/worlds'
-    store.mkdir(mode=0o700, parents=True)
-    store.parent.chmod(0o700)
     ceiling = boot_instructions(ctx, env) / 4
+    build_default_world(romacs, env)
     wait_for_world(ctx, env, ceiling)
     return ceiling
 

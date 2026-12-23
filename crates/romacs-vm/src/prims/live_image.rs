@@ -10,21 +10,19 @@ fn key_of(cx: &Leaf<'_>, key: Value) -> std::result::Result<[u8; 32], Fault> {
         .ok_or_else(|| Fault::Wrong("stringp", key))
 }
 
-// Ask for a live image of this session in DIR, derived from the world whose
-// key is WORLD-KEY (64 hexadecimal digits, as `isolate-world' holds it):
-// the command loop's next idle starts its pass. t.
+// Ask for a live image of this session, derived from the world whose key is
+// WORLD-KEY (64 hexadecimal digits, as `isolate-world' holds it): the
+// command loop's next idle starts its pass. t.
 defsubr! { name = "romacs--live-image-start", gnu = "romacs:live-image", effect = Global,
-fn live_image_start(cx, dir: Value, world_key: Value) {
-    let dir = cx.file_name_path(dir)?;
+fn live_image_start(cx, world_key: Value) {
     let world = key_of(cx, world_key)?;
-    cx.live_image_start(dir, world);
+    cx.live_image_start(world);
     Ok(Value::TRUE)
 }}
 
 // The live images' state: a plist of :asked and :running (t or nil),
 // :abandoned (how many passes ended without an image), :why (why the last
-// did, or nil) and :last, the last image written: a plist of its :file
-// (nil for a :private one, handed to a worker by descriptor), :at,
+// did, or nil) and :last, the last image written: a plist of its :at,
 // :generation and :pass, the pass's :steps and their CPU time's
 // :cpu-p50-us, :cpu-p99-us and :cpu-max-us.
 defsubr! { name = "romacs--live-image-state", gnu = "romacs:live-image", effect = Reads,

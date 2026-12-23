@@ -32,8 +32,8 @@ const FAILED: &str = "a_failed_build_is_retried_after_a_backoff";
 const PUBLISH: &str = "a_build_that_fails_to_publish_records_its_failure";
 const UNCAPTURED: &str = "an_uncaptured_build_stays_so_until_its_inputs_change_or_a_reset";
 const FOREIGN: &str = "a_launch_on_a_directory_that_is_no_store_boots_from_source_and_says_why";
-const PAUSED: &str = "pruning_waits_for_a_launcher_between_opening_and_locking";
-const PAUSED_BUILDER: &str = "pruning_waits_for_a_builder_between_opening_and_locking";
+const PAUSED: &str = "a_launcher_whose_lock_is_pruned_before_it_locks_it_builds_under_the_new_one";
+const PAUSED_BUILDER: &str = "a_builder_whose_lock_is_pruned_before_it_locks_it_builds_under_the_new_one";
 const CONCURRENT: &str = "concurrent_first_launches_share_one_builder_and_say_they_wait";
 const PAGES: &str = "capture_reads_no_heap_byte_so_a_page_zeroed_by_a_store_is_data";
 const ANCESTORS: &str = "a_store_is_refused_under_a_home_or_cache_others_could_replace";
@@ -698,9 +698,24 @@ fn image_frees(store: &Path) {
         return;
     };
     let census = arena::image_census().unwrap();
+    // Owned, every page of the image is the process's but those of the free
+    // runs it gave back, which stay holes.
+    let (held, len) = (arena::own_image(), arena::mapped_image().unwrap().len);
+    let owned = held + census.runs_released == len && census.runs_released > 0
+        && image_private_pages() * page() == held;
     drop(vm);
     let after = arena::image_census().unwrap();
-    println!("WORLD-IMAGE {}", json!({"linked": (after.small_free, after.runs_kept) != (census.small_free, census.runs_kept)}));
+    println!("WORLD-IMAGE {}", json!({"owned": owned, "linked": (after.small_free, after.runs_kept) != (census.small_free, census.runs_kept)}));
+}
+
+/// How many whole kernel pages of the image's mappings are this process's.
+fn image_private_pages() -> usize {
+    let maps = std::fs::read_to_string("/proc/self/maps").unwrap();
+    maps.lines().filter(|line| line.contains(".rwi")).map(|line| {
+        let (start, end) = line.split(' ').next().unwrap().split_once('-').unwrap();
+        let (start, end) = (usize::from_str_radix(start, 16).unwrap(), usize::from_str_radix(end, 16).unwrap());
+        private_pages(start, end - start)
+    }).sum()
 }
 
 /// The kernel's page: what a discard drops whole, and what
@@ -1164,7 +1179,7 @@ fn a_restored_images_frees_link_nothing_and_dirty_no_image_page() {
     let scratch = scratch(IMAGE_FREES);
     let store = scratch.join("store");
     assert_eq!(outcome(&mut child_of(IMAGE_FREES, "launch", &store)), restored());
-    assert_eq!(outcome(&mut child_of(IMAGE_FREES, "image-frees", &store)), json!({"linked": false}).to_string());
+    assert_eq!(outcome(&mut child_of(IMAGE_FREES, "image-frees", &store)), json!({"owned": true, "linked": false}).to_string());
     assert_eq!(outcome(&mut child_of(IMAGE_FREES, "image-blocks", &store)),
                json!({"written": true, "freed_released": true, "tail_released": true, "kept": true, "linked": false}).to_string());
     let _ = std::fs::remove_dir_all(&scratch);
@@ -1199,7 +1214,7 @@ fn two_worlds_first_launched_at_once_in_a_fresh_store_both_restore() {
 }
 
 #[test]
-fn pruning_waits_for_a_launcher_between_opening_and_locking() {
+fn a_launcher_whose_lock_is_pruned_before_it_locks_it_builds_under_the_new_one() {
     if act_in_role() {
         return;
     }
@@ -1231,21 +1246,37 @@ fn pruning_waits_for_a_launcher_between_opening_and_locking() {
         assert!(started.elapsed() < std::time::Duration::from_secs(30), "the launcher never paused");
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
-    // Another recipe's launch prunes the store meanwhile: the paused world
-    // is old and not its own, so it would go, lock file and all.
+    // Another recipe's launch prunes the store meanwhile, waiting for no
+    // one: the paused world is old and not its own, and goes, lock file and
+    // all.
     let other = World::new(store.clone(), vec!["consumer another".into()]).unwrap();
-    let prune_thread = std::thread::spawn(move || other.prune().unwrap());
-    std::thread::sleep(std::time::Duration::from_millis(300));
-    assert!(!prune_thread.is_finished(), "pruning waits for the store lock the launcher holds");
+    assert_eq!(other.prune().unwrap(), std::slice::from_ref(&key));
+    assert!(files(&store).iter().all(|(name, _)| !name.starts_with(&key)));
+    // The launcher finds the lock it opened deleted, and takes the one of
+    // that name: a second launch waits for the one builder it starts.
+    std::fs::write(scratch.join("input/flag"), "slow").unwrap();
     std::fs::write(pause.join("resume"), "").unwrap();
-    let output = launcher.wait_with_output().unwrap();
-    let text = String::from_utf8_lossy(&output.stdout);
-    assert!(text.contains(&format!("WORLD-IMAGE {}", restored())), "{text}");
-    // Once the launcher held the world's lock, pruning found it held.
-    let pruned = prune_thread.join().unwrap();
-    assert!(!pruned.contains(&key), "{pruned:?}");
-    assert!(store.join(format!("{key}.lock")).exists() && store.join("store.lock").exists());
+    lock_named_again(&store, &key);
+    let second = child_of(PAUSED, "launch", &store).output().unwrap();
+    let first = launcher.wait_with_output().unwrap();
+    for output in [&first, &second] {
+        let text = String::from_utf8_lossy(&output.stdout);
+        assert!(text.contains(&format!("WORLD-IMAGE {}", restored())), "{text}");
+    }
+    assert_eq!(files(&store).iter().filter(|(name, _)| **name == format!("{key}.rwi")).count(), 1);
+    assert!(!store.join(format!("{key}.failed")).exists());
+    assert!(store.join("store.lock").exists());
     let _ = std::fs::remove_dir_all(&scratch);
+}
+
+/// Wait until a process took the lock of the world KEY in STORE under its
+/// name again, after a prune deleted the file.
+fn lock_named_again(store: &Path, key: &str) {
+    let started = std::time::Instant::now();
+    while !store.join(format!("{key}.lock")).exists() {
+        assert!(started.elapsed() < std::time::Duration::from_secs(30), "no process took the lock of that name");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
 }
 
 /// Leave the world of this test's recipe in STORE a week unused, its image
@@ -1267,7 +1298,7 @@ fn stale(store: &Path) -> String {
 }
 
 #[test]
-fn pruning_waits_for_a_builder_between_opening_and_locking() {
+fn a_builder_whose_lock_is_pruned_before_it_locks_it_builds_under_the_new_one() {
     if act_in_role() {
         return;
     }
@@ -1288,13 +1319,17 @@ fn pruning_waits_for_a_builder_between_opening_and_locking() {
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
     let other = World::new(store.clone(), vec!["consumer another".into()]).unwrap();
-    let prune_thread = std::thread::spawn(move || other.prune().unwrap());
-    std::thread::sleep(std::time::Duration::from_millis(300));
-    assert!(!prune_thread.is_finished(), "pruning waits for the store lock the builder holds");
+    assert_eq!(other.prune().unwrap(), std::slice::from_ref(&key));
+    std::fs::write(scratch.join("input/flag"), "slow").unwrap();
     std::fs::write(pause.join("resume"), "").unwrap();
+    // It holds the lock of that name while it builds, not the deleted one.
+    lock_named_again(&store, &key);
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    let lock = std::fs::File::open(store.join(format!("{key}.lock"))).unwrap();
+    assert!(rustix::fs::flock(&lock, rustix::fs::FlockOperation::NonBlockingLockExclusive).is_err(), "the builder holds the world's lock");
+    drop(lock);
     let output = builder.wait_with_output().unwrap();
     assert!(String::from_utf8_lossy(&output.stdout).contains(r#""mode":"built""#), "{output:?}");
-    assert!(!prune_thread.join().unwrap().contains(&key));
     // What it built is the world's: a launch boots from it.
     assert_eq!(outcome(&mut child_of(PAUSED_BUILDER, "launch", &store)), restored());
     let _ = std::fs::remove_dir_all(&scratch);

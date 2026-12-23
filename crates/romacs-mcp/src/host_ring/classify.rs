@@ -81,6 +81,17 @@ pub(super) fn is_claude_task_event(kind: Option<&str>, payload: &Json) -> bool {
         )
 }
 
+/// The ids Claude's message PAYLOAD gives in FIELD of its content blocks of KIND.
+pub(super) fn claude_block_ids<'a>(payload: &'a Json, kind: &'a str, field: &'a str) -> impl Iterator<Item = &'a str> {
+    payload
+        .pointer("/message/content")
+        .and_then(Json::as_array)
+        .into_iter()
+        .flatten()
+        .filter(move |block| block.get("type").and_then(Json::as_str) == Some(kind))
+        .filter_map(move |block| block.get(field)?.as_str())
+}
+
 pub(super) fn rpc_id_prefix(payload: &Json, prefix: &str) -> bool {
     payload.get("id").and_then(Json::as_str).is_some_and(|s| s.starts_with(prefix))
 }

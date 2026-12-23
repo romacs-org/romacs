@@ -24,9 +24,14 @@
   "minibuf.c Vminibuffer_list: the minibuffer of each depth, *Minibuf-0*
 first, so `minibufferp' knows one that no window shows.")
 
+(defvar romacs--minibuffers-made 0
+  "How many times a minibuffer began to read: the host tells one prompt
+from the next by it (`HostInput::asks').")
+
 (defun romacs--minibuffer-made (buffer level)
   "Record BUFFER as the minibuffer of depth LEVEL (minibuf.c get_minibuffer),
 those of the depths below it by their names."
+  (setq romacs--minibuffers-made (1+ romacs--minibuffers-made))
   (let ((depth (length romacs--minibuffer-list)))
     (while (<= depth level)
       (setq romacs--minibuffer-list

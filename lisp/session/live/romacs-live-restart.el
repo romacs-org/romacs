@@ -36,8 +36,14 @@ One without a build.json is known by its runtime root as well."
   (let ((ours (romacs-live-build)))
     (and (plist-get build :executable)
          (cl-every (lambda (key) (equal (plist-get build key) (plist-get ours key)))
-                   (if (plist-get ours :commit) '(:executable :commit :tree :epoch)
-                     '(:executable :commit :root :epoch))))))
+                   '(:executable :commit :tree :epoch))
+         (or (plist-get ours :commit)
+             (warm-restart-locally
+               (equal (romacs-live--root-name build) (romacs-live--root-name ours)))))))
+
+(defun romacs-live--root-name (build)
+  "The true name of BUILD's runtime root: a restart may name it by another."
+  (and-let* ((root (plist-get build :root))) (directory-file-name (file-truename root))))
 
 (defun romacs-live--replay (ledger done)
   "Load LEDGER's files over this session, then call DONE.
@@ -69,7 +75,7 @@ nil when the build has them all."
 (defun romacs-live--leave (ledger)
   "Load nothing of LEDGER, another build's: report its files, keeping for
 `romacs-live-reapply' those this build neither has nor changed."
-  (let* ((survey (romacs-live--replay-survey ledger))
+  (let* ((survey (warm-restart-locally (romacs-live--replay-survey ledger)))
          (paths (mapcar (lambda (f) (plist-get f :path)) (plist-get survey :files)))
          (entries (cl-remove-if-not (lambda (e) (member (plist-get e :path) paths)) (plist-get ledger :entries))))
     (setq romacs-live-left (and entries (list :build (plist-get ledger :build) :entries entries))

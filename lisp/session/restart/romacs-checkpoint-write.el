@@ -230,11 +230,13 @@ Signal an error when it is not this user's private one."
 
 (defun romacs-checkpoint--candidate-p (buffer)
   "Non-nil when BUFFER may hold unsaved typed text, checked in memory only:
-modified, not internal, and visiting a file or writable."
+modified, not internal, and visiting a file, writable, or made read-only
+in a mode that is no view's (`warm-restart-unsaved-p' then decides)."
   (and (buffer-modified-p buffer)
        (not (string-prefix-p " " (buffer-name buffer)))
        (or (buffer-local-value 'buffer-file-name buffer)
-           (not (buffer-local-value 'buffer-read-only buffer)))))
+           (not (buffer-local-value 'buffer-read-only buffer))
+           (not (provided-mode-derived-p (buffer-local-value 'major-mode buffer) 'special-mode)))))
 
 (defun romacs-checkpoint--blocked (buffer)
   "Why a `warm-restart-blocker-functions' entry blocks BUFFER, or nil."
@@ -306,11 +308,12 @@ file's would): asked without calling one."
 
 (defun romacs-checkpoint--visited-attributes (file)
   "Return local FILE's attributes, following links as the visit did."
-  (let ((attributes (file-attributes file)))
-    (if (stringp (file-attribute-type attributes))
-        (let ((file-name-handler-alist nil))
-          (file-attributes (file-truename file)))
-      attributes)))
+  (warm-restart-locally
+    (let ((attributes (file-attributes file)))
+      (if (stringp (file-attribute-type attributes))
+          (let ((file-name-handler-alist nil))
+            (file-attributes (file-truename file)))
+        attributes))))
 
 (defun romacs-checkpoint--disk-meta (record)
   "Add `:disk-meta' to RECORD, nil unless the visited file still matches.
@@ -357,11 +360,12 @@ buffers it holds."
 
 (defun romacs-checkpoint--clear ()
   "Delete this session's checkpoint, if it has one."
-  (romacs-checkpoint--own)
-  (when romacs-checkpoint--file
-    (ignore-error file-missing (delete-file romacs-checkpoint--file))
-    (setq romacs-checkpoint--file nil))
-  (setq romacs-checkpoint--last-signature nil romacs-checkpoint--last-ids nil))
+  (warm-restart-locally
+    (romacs-checkpoint--own)
+    (when romacs-checkpoint--file
+      (ignore-error file-missing (delete-file romacs-checkpoint--file))
+      (setq romacs-checkpoint--file nil))
+    (setq romacs-checkpoint--last-signature nil romacs-checkpoint--last-ids nil)))
 
 ;;;###autoload
 (defun romacs-checkpoint-now ()
@@ -372,19 +376,20 @@ otherwise.  Return (:status written, cleared or skipped :file FILE
 :buffers COUNT :ids IDS), IDS those of the buffers the checkpoint on
 disk holds."
   (interactive)
-  (romacs-checkpoint--own)
-  (let* ((scan (romacs-checkpoint--scan))
-         (signature (and (plist-get scan :entries) (romacs-checkpoint--keys (plist-get scan :entries))))
-         (action (romacs-checkpoint--decide signature romacs-checkpoint--last-signature
-                                            (and romacs-checkpoint--file t)))
-         (count (length (plist-get scan :entries))))
-    (pcase action
-      ('clear (romacs-checkpoint--clear) (list :status 'cleared :file nil :buffers 0 :ids nil))
-      ('skip (list :status 'skipped :file romacs-checkpoint--file :buffers count :ids romacs-checkpoint--last-ids))
-      (_ (let* ((file (romacs-checkpoint--own-file)) (ids (romacs-checkpoint--write-image file scan)))
-           (setq romacs-checkpoint--file file romacs-checkpoint--last-signature signature
-                 romacs-checkpoint--last-ids ids)
-           (list :status 'written :file file :buffers count :ids ids))))))
+  (warm-restart-locally
+    (romacs-checkpoint--own)
+    (let* ((scan (romacs-checkpoint--scan))
+           (signature (and (plist-get scan :entries) (romacs-checkpoint--keys (plist-get scan :entries))))
+           (action (romacs-checkpoint--decide signature romacs-checkpoint--last-signature
+                                              (and romacs-checkpoint--file t)))
+           (count (length (plist-get scan :entries))))
+      (pcase action
+        ('clear (romacs-checkpoint--clear) (list :status 'cleared :file nil :buffers 0 :ids nil))
+        ('skip (list :status 'skipped :file romacs-checkpoint--file :buffers count :ids romacs-checkpoint--last-ids))
+        (_ (let* ((file (romacs-checkpoint--own-file)) (ids (romacs-checkpoint--write-image file scan)))
+             (setq romacs-checkpoint--file file romacs-checkpoint--last-signature signature
+                   romacs-checkpoint--last-ids ids)
+             (list :status 'written :file file :buffers count :ids ids)))))))
 
 (defun romacs-checkpoint--on-idle ()
   "Checkpoint from the idle timer, unless a key, a prompt or a recursive

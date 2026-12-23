@@ -1075,6 +1075,20 @@ reader, then what waits for its buffers; the report."
       (should-not (romacs-live--same-build-p (list :commit "d" :tree "t" :root "/builds/c" :epoch "e" :executable '((1 2) (3 . 4)))))
       (should-not (romacs-live--same-build-p (list :commit "c" :tree "t" :root "/builds/c" :epoch "e" :executable '((1 9) (3 . 4))))))))
 
+(ert-deftest romacs-live-a-build-without-a-commit-is-known-by-its-roots-true-name ()
+  (let* ((dir (file-name-as-directory (make-temp-file "romacs-live-root-" t)))
+         (real (concat dir "real")) (link (concat dir "link"))
+         (build (lambda (root) (list :commit nil :tree nil :root root :epoch "e" :executable '((1 2) (3 . 4))))))
+    (unwind-protect
+        (progn
+          (make-directory real)
+          (make-symbolic-link real link)
+          (cl-letf (((symbol-function 'romacs-live-build) (lambda () (funcall build (concat real "/")))))
+            (should (romacs-live--same-build-p (funcall build link)))
+            (should-not (romacs-live--same-build-p (funcall build dir)))
+            (should-not (romacs-live--same-build-p (funcall build nil)))))
+      (delete-directory dir t))))
+
 (ert-deftest romacs-live-an-unknown-executable-is-no-build-of-ours ()
   (dolist (build (list nil (list :commit nil :tree nil :root nil :epoch nil) (list :commit "c" :tree "t" :root "/r" :epoch "e")))
     (cl-letf (((symbol-function 'romacs-live-build) (lambda () build)))

@@ -17,6 +17,16 @@ fn markdown_fontify(cx, beg: Value, end: Value, faces: Value; optional from: Val
     cx.markdown_fontify(beg, end, faces, from, hide_links)
 }}
 
+// (romacs-markdown--hide-markup BEG END MARKUP HIDDEN): `invisible'
+// `romacs-markdown-markup' put on the mark characters of BEG..END whose
+// `face' is a list of MARKUP and then one of the list HIDDEN, and taken off
+// any other text. Runs inside `with-silent-modifications', else signals.
+defsubr! { name = "romacs-markdown--hide-markup", gnu = "romacs:markdown", effect = Global,
+fn markdown_hide_markup(cx, beg: Value, end: Value, markup: Value, hidden: Value) {
+    cx.markdown_hide_markup(beg, end, markup, hidden)?;
+    Ok(Value::NIL)
+}}
+
 // (romacs-markdown--labels BEG END): the normalized link reference
 // definition labels defined in BEG..END, as a list of strings.
 defsubr! { name = "romacs-markdown--labels", gnu = "romacs:markdown", effect = Reads,
