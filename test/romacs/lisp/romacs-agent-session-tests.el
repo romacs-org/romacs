@@ -158,4 +158,42 @@
         (should (romacs-agent-brief session))
         (should-not resumes)))))
 
+(defun romacs-agent-session-tests--ask (driver)
+  (if (eq driver 'codex) "untrusted readOnly user" "default"))
+
+(ert-deftest romacs-agent-session-switch-keeps-permissions ()
+  (dolist (from '(claude codex agy))
+    (dolist (to (remq from (list 'codex 'claude 'agy)))
+      (romacs-agent-session-tests--with from
+        (let ((ask (romacs-agent-session-tests--ask from)) outcome)
+          (setf (romacs-agent-options session) (list :mode ask :plan t :plan-from ask))
+          (cl-letf (((symbol-function 'romacs-agent--ring-launch-p) #'ignore)
+                    ((symbol-function 'romacs-agent--launch) #'ignore))
+            (romacs-agent-switch-harness session (symbol-name to) "new" nil nil (lambda (v) (setq outcome v)))
+            (romacs-agent-session-tests--wait (lambda () outcome)))
+          (should (eq (car outcome) :done))
+          (should (eq (romacs-agent-harness session) to))
+          (should (plist-get (romacs-agent-options session) :plan))
+          (should (equal (plist-get (romacs-agent-options session) :plan-from)
+                         (romacs-agent-session-tests--ask to)))
+          (romacs-agent-set-plan session nil)
+          (pcase to
+            ('codex
+             (let ((params (gethash "params" (romacs-agent--codex-turn session 1 []))))
+               (should (equal (gethash "approvalPolicy" params) "untrusted"))
+               (should (equal (gethash "type" (gethash "sandboxPolicy" params)) "readOnly"))))
+            ('claude
+             (setf (romacs-agent-driver-state session) '(:initialized t))
+             (should (equal (gethash "mode" (gethash "request" (romacs-agent--claude-next session))) "default")))
+            ('agy
+             (should (member '(:config "mode" "default")
+                             (romacs-agent--agy-startup-configs (romacs-agent-options session) nil nil nil))))))))))
+
+(ert-deftest romacs-agent-session-switch-refuses-unknown-policy ()
+  (romacs-agent-session-tests--with 'claude
+    (cl-letf (((symbol-function 'romacs-agent--ring-launch-p) #'ignore))
+      (setf (romacs-agent-options session) '(:plan t :plan-from "unknown"))
+      (should-error (romacs-agent-switch-harness session "codex") :type 'user-error)
+      (should-not (romacs-agent--held-p session)))))
+
 ;;; romacs-agent-session-tests.el ends here

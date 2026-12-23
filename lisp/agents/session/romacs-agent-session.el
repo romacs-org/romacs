@@ -227,9 +227,9 @@ Romacs is resuming THREAD.  Once started, the supervisor owns it."
 
 (defun romacs-agent-fork (session)
   "Start a session going on from SESSION's conversation as it stands, in
-its directory, on its instance, model and effort, by its harness's own
-fork: SESSION's harness and its transcript are not touched, and both go
-on apart.  Its first record says what it was forked from, so its chat
+its directory, with its instance, model, effort and explicit permissions,
+by its harness's own fork.  SESSION keeps its transcript and goes
+on separately.  The fork records its origin so its chat
 shows SESSION's transcript to there.  Refused while SESSION's harness is
 busy, after an interrupted turn, or until its native transcript reflects
 a rollback or renewal.  A delegating session's fork has none of its tasks: they
@@ -240,7 +240,8 @@ own: the task's parent merges the task's.  Return the new session."
   (romacs-agent-start (romacs-agent-cwd session) nil
                       (format "%s (fork)" (string-remove-suffix " (fork)" (romacs-agent-title session)))
                       (romacs-agent-provider session)
-                      (append (romacs-agent--wanted session) (list :fork (romacs-agent--native-id session)))
+                      (append (romacs-agent--wanted session) (romacs-agent--permission-options session)
+                              (list :fork (romacs-agent--native-id session)))
                       ;; Journaled before its supervisor's first record, which follows on from it.
                       (lambda (fork) (romacs-agent--note fork (romacs-agent--fork-note session 0)))))
 

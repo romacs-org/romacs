@@ -294,6 +294,7 @@ off at its limit is no obstacle: the new harness starts from the brief."
     (when (and (not (romacs-agent-events-p session)) (romacs-agent--ring-launch-p session))
       (user-error "Session %s keeps its runs in memory alone: it cannot switch harness"
                   (romacs-agent-title session)))
+    (romacs-agent--permission-options session (plist-get target :harness))
     (romacs-agent--check-config-dir provider (romacs-agent--config-dir instance))
     (unless (and (romacs-agent--harness-free-p session) (not (romacs-agent-startup-pending session))
                  (not (eq (romacs-agent-state session) 'starting)))
@@ -305,8 +306,9 @@ off at its limit is no obstacle: the new harness starts from the brief."
   "SESSION's manifest names TARGET's harness, instance and selection, and
 the harness its records began in; its next run is TARGET's."
   (let* ((instance (romacs-agent--configured (plist-get target :provider)))
-         (options (romacs-agent--without (romacs-agent-options session) '(:model :effort)))
-         (options (append options (and (plist-get target :model) (list :model (plist-get target :model)))
+         (options (romacs-agent--without (romacs-agent-options session) '(:model :effort :mode :plan :plan-from)))
+         (options (append options (romacs-agent--permission-options session (plist-get target :harness))
+                          (and (plist-get target :model) (list :model (plist-get target :model)))
                           (and (plist-get target :effort) (list :effort (plist-get target :effort)))))
          (imported (romacs-agent-imported session)))
     (when (and imported (not (plist-get imported :harness)))

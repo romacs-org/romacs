@@ -17,6 +17,7 @@
 (require 'romacs-mcp)
 (require 'romacs-agent-core)
 (require 'romacs-agent-drivers)
+(require 'romacs-agent-driver)
 (require 'romacs-agent-providers)
 (require 'romacs-agent-transport)
 (require 'romacs-agent-journal)
@@ -474,6 +475,22 @@ with the conversation it leaves, and its next message tells it
                                                       "conversation" conversation
                                                       "anew" (if lost (or (romacs-agent-harness-session session) :null) :null)))
       (romacs-agent--changed session))))
+
+(defun romacs-agent--permission-options (session &optional target)
+  "SESSION's explicit permissions for a fork or a switch to TARGET.
+Refuse a switch if either the active or return mode has no equivalent."
+  (let* ((options (romacs-agent-options session))
+         (from (plist-get options :plan-from))
+         (mode (or (plist-get options :mode) from))
+         (modes (and target (plist-get (romacs-agent--driver-of target) :modes))))
+    (cl-flet ((translate (value)
+                (if (not target) value
+                  (or (when-let* ((kind (romacs-agent-driver-mode-kind (romacs-agent-modes session) value)))
+                        (car (cl-find kind modes :key (lambda (entry) (plist-get (cdr entry) :kind)))))
+                      (user-error "%s has no equivalent for %s mode %s" target (romacs-agent-harness session) value)))))
+      (append (and mode (list :mode (translate mode)))
+              (and (plist-get options :plan) (list :plan t))
+              (and from (list :plan-from (translate from)))))))
 
 ;;; Relaunch, resume and continuation
 
