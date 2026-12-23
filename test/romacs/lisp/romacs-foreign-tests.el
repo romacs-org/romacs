@@ -27,6 +27,14 @@
     (should (equal "bc" (car (foreign-call '(nil . "strchr") :string [:string :int] text ?b))))
     (should-not (car (foreign-call '(nil . "strchr") :string [:string :int] text ?z)))))
 
+(ert-deftest romacs-foreign-writes-only-the-copy-of-an-argument ()
+  "C may write through a `:string' or `:bytes' argument, a copy Lisp never sees."
+  (dolist (type '(:string :bytes))
+    (let ((text (copy-sequence "hello\0")))
+      (when (eq type :string) (setq text (substring text 0 5)))
+      (should (equal "xxxlo" (car (foreign-call '(nil . "memset") :string (vector type :int :size) text ?x 3))))
+      (should (string-prefix-p "hello" text)))))
+
 (ert-deftest romacs-foreign-returns-a-struct ()
   (should (equal '(3 2) (romacs-foreign-tests--div 17 5))))
 
