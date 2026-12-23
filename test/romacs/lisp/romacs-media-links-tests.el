@@ -35,13 +35,15 @@
 
 (ert-deftest romacs-media-links-mail-explicit-play ()
   (with-temp-buffer
-    (insert (propertize "clip" 'romacs-mail-attachment '(:message 1 :part 2)))
+    (insert (propertize "clip" 'romacs-mail-attachment
+                        `(:message ,(romacs-agent-rpc-object "mail" "clip@example.org") :part 2)))
     (goto-char (point-min))
     (let (callback played)
       (cl-letf (((symbol-function 'romacs-media-play) (lambda (file) (setq played file)))
                 ((symbol-function 'romacs-mail-request)
-                 (lambda (method _params fn)
+                 (lambda (method params fn)
                    (should (equal method "part"))
+                   (should (equal (gethash "message" params) "clip@example.org"))
                    (setq callback fn))))
         (romacs-mail-show-open-or-toggle t)
         (should-not played)
