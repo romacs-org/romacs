@@ -32,7 +32,9 @@ let
   # What a release ships, as tools/package-release reads it: each line a
   # Cargo package, then its programs.
   releaseLines = map (lib.splitString " ") (
-    lib.filter (line: line != "") (lib.splitString "\n" (builtins.readFile ../tools/lib/release-binaries))
+    lib.filter (line: line != "") (
+      lib.splitString "\n" (builtins.readFile ../tools/lib/release-binaries)
+    )
   );
   # The editor runs these from beside its own binary.
   helperPrograms = lib.remove "romacs-vm-gui" (lib.concatMap builtins.tail releaseLines);
@@ -200,9 +202,8 @@ craneLib.buildPackage (
         --run ${lib.escapeShellArg recordOriginalEnvironment} \
         ${lib.concatStringsSep " \\\n        " wrapArgs}
 
-      # Match tools/package-release while keeping the bare VM available.
-      makeWrapper "$out/bin/romacs-vm-gui" "$out/bin/romacs" --add-flag --loadup
-      ln -s romacs "$out/bin/emacs"
+      ln -s romacs-vm-gui "$out/bin/romacs"
+      ln -s romacs-vm-gui "$out/bin/emacs"
 
       # Refuse to produce a package whose runtime Lisp is not the source's:
       # every lisp/ and etc/ file byte-identical, and the
