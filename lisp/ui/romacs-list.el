@@ -594,6 +594,8 @@ With REUSE, keep rows matching by `equal-including-properties' in a
 flat list with unique IDs, no hints and unchanged formatting.  Supply
 fresh rows instead of mutating them."
   (with-current-buffer buffer
+    ;; A draw is of every row, those a narrowing leaves out too.
+    (widen)
     (let* ((windows (romacs-list-windows buffer))
            (spots (mapcar (lambda (window)
                             (list window (romacs-list--spot (window-point window))

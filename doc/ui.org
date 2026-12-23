@@ -758,6 +758,12 @@ A =romacs-sections-insert= heading may be a function of whether its section
 is open: it draws the line again each time the section folds or unfolds,
 which keeps a =romacs-ui-section-heading= chevron true.
 
+A tree (=lisp/ui/romacs-tree.el=) is such sections, a node each: derive a
+mode from =romacs-tree-mode=, draw the roots with =romacs-tree-draw= and
+=romacs-tree-insert=, and insert a node's children with =romacs-tree-fill=
+when it first opens, at once or when they come.  A node found empty becomes
+a leaf.
+
 * Kit consumers
 
 - *Gnosis:* =gnosis-insert-separator= is a =romacs-ui-rule= in

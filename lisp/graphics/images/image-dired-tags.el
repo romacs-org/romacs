@@ -28,9 +28,12 @@
 
 ;;; Code:
 
+(require 'cl-lib)
 (require 'dired)
 
 (require 'image-dired-util)
+(require 'romacs-key-hint)
+(require 'romacs-ui-faces)
 
 (defvar image-dired-dir)
 (defvar image-dired-thumbnail-storage)
@@ -108,7 +111,7 @@ FILES can be a name of a single file (a string) or a list of file names."
           (setq end (point))
           (beginning-of-line)
           (when (search-forward-regexp
-                 (format "\\(;%s\\)\\($\\|;\\)" tag) end t)
+                 (format "\\(;%s\\)\\($\\|;\\)" (regexp-quote tag)) end t)
             (delete-region (match-beginning 1) (match-end 1))
             ;; Check if file should still be in the database.
             ;; If it has no tags or comments, it will be removed.
@@ -250,111 +253,117 @@ Optionally use old comment from FILE as initial value."
       comment)))
 
 
-;;; Tag support
+;;; Editing comments and tags
+;; A buffer of a comment line and a tags line for each image.  All but what
+;; follows a label is read-only; a label's last character holds, as
+;; `image-dired-field', (FILE KIND OLD): KIND `comment' or `tags', and what
+;; the database has of it, as the line showed it.
 
-(defvar image-dired-widget-list nil
-  "List to keep track of meta data in edit buffer.")
+(defun image-dired-edit--insert-field (file kind label text)
+  "Insert the line of FILE's KIND, `comment' or `tags': LABEL, then TEXT."
+  (insert (propertize label 'face 'romacs-ui-kv-label 'read-only t)
+          (propertize " " 'read-only t 'rear-nonsticky t 'image-dired-field (list file kind text))
+          text (propertize "\n" 'read-only t)))
 
-(declare-function widget-forward "wid-edit" (arg))
+(defun image-dired-edit--insert-file (file)
+  "Insert FILE's thumbnail, when made, its name, and its comment and tags."
+  (let ((start (point)) (thumbnail (image-dired-thumb-name file)))
+    (when (and (display-images-p) (file-exists-p thumbnail))
+      (insert-image (create-image thumbnail))
+      (insert "\n"))
+    (insert (propertize (file-name-nondirectory file) 'face 'romacs-ui-section-heading 'help-echo file) "\n")
+    (add-text-properties start (point) '(read-only t front-sticky (read-only))))
+  (image-dired-edit--insert-field file 'comment "  Comment" (or (image-dired-get-comment file) ""))
+  (image-dired-edit--insert-field file 'tags "  Tags   " (string-join (image-dired-list-tags file) ","))
+  (insert (propertize "\n" 'read-only t)))
+
+(defun image-dired-edit--fields ()
+  "Where the text of each field starts, in order."
+  (let ((pos (point-min)) (starts nil))
+    (while (setq pos (next-single-property-change pos 'image-dired-field))
+      (when (get-text-property pos 'image-dired-field) (push (1+ pos) starts)))
+    (nreverse starts)))
+
+(defun image-dired-edit--changes ()
+  "The fields edited in the whole buffer, each (FILE KIND OLD NEW)."
+  (save-restriction
+    (widen)
+    (cl-loop for start in (image-dired-edit--fields)
+             for field = (get-text-property (1- start) 'image-dired-field)
+             for new = (buffer-substring-no-properties start (text-property-any start (point-max) 'read-only t))
+             unless (equal new (nth 2 field)) collect (append field (list new)))))
+
+(defun image-dired-edit--tags (text)
+  "The tags in TEXT, separated by commas."
+  (split-string text "[,;\n]" t "[ \t]+"))
+
+(defun image-dired-edit-save ()
+  "Save the comments and tags edited, and close the buffer."
+  (interactive nil image-dired-edit-mode)
+  (let ((changes (image-dired-edit--changes)) (comments nil) (added nil))
+    (pcase-dolist (`(,file ,kind ,old ,new) changes)
+      (if (eq kind 'comment)
+          ;; A record is a line, its parts separated by semicolons.
+          (push (cons file (string-trim (replace-regexp-in-string "[;\n]+" " " new))) comments)
+        (let ((old (image-dired-edit--tags old)) (new (image-dired-edit--tags new)))
+          (dolist (tag (seq-difference old new)) (image-dired-remove-tag file tag))
+          (dolist (tag (seq-difference new old)) (push (cons file tag) added)))))
+    (when comments (image-dired-write-comments comments))
+    (when added (image-dired-write-tags (nreverse added)))
+    (quit-window t)
+    (message "Saved the comments and tags of %d image(s)" (length (seq-uniq (mapcar #'car changes))))))
+
+(defun image-dired-edit-cancel ()
+  "Close the buffer and save nothing."
+  (interactive nil image-dired-edit-mode)
+  (quit-window t)
+  (message "Nothing saved"))
+
+(defun image-dired-edit-next ()
+  "Go to the next field, after the last to the first."
+  (interactive nil image-dired-edit-mode)
+  (let ((fields (image-dired-edit--fields)))
+    (goto-char (or (seq-find (lambda (start) (> start (point))) fields) (car fields)))))
+
+(defun image-dired-edit-previous ()
+  "Go to the previous field, before the first to the last."
+  (interactive nil image-dired-edit-mode)
+  (let ((fields (reverse (image-dired-edit--fields))))
+    (goto-char (or (seq-find (lambda (start) (< start (pos-bol))) fields) (car fields)))))
+
+(defvar-keymap image-dired-edit-mode-map
+  :doc "Keys of the buffer that edits images' comments and tags."
+  "TAB" #'image-dired-edit-next
+  "RET" #'image-dired-edit-next
+  "<backtab>" #'image-dired-edit-previous
+  "C-c C-c" #'image-dired-edit-save
+  "C-c C-k" #'image-dired-edit-cancel)
+
+(define-derived-mode image-dired-edit-mode text-mode "Image Data"
+  "Edit the comments and tags of images.  A comma separates tags.
+\\{image-dired-edit-mode-map}"
+  :interactive nil
+  (setq-local header-line-format
+              '((:eval (romacs-key-hints-after
+                        " " '((image-dired-edit-save . "save") (image-dired-edit-cancel . "cancel")
+                              (image-dired-edit-next . "next field"))
+                        'shadow)))))
 
 ;;;###autoload
 (defun image-dired-dired-edit-comment-and-tags ()
-  "Edit comment and tags of current or marked image files.
-Edit comment and tags for all marked image files in an
-easy-to-use form."
+  "Edit the comments and tags of the current or marked image files.
+Each file has a line for its comment and one for its tags, separated by
+commas, to edit as text."
   (interactive nil dired-mode)
-  (setq image-dired-widget-list nil)
-  ;; Setup buffer.
   (let ((files (dired-get-marked-files)))
     (pop-to-buffer-same-window "*Image-Dired Edit Meta Data*")
-    (kill-all-local-variables)
+    (image-dired-edit-mode)
     (let ((inhibit-read-only t))
-      (erase-buffer))
-    (remove-overlays)
-    ;; Some help for the user.
-    (widget-insert
-     (substitute-command-keys
-      "\\<widget-field-keymap>
-Edit comments and tags for each image.  Separate multiple tags
-with a comma.  Move forward between fields using \\[widget-forward] \
-or \\[widget-field-activate].
-Move to the previous field using \\[widget-backward].  Save by
-activating the \"Save\" button at the bottom of the form or
-cancel the operation by activating the \"Cancel\" button.\n\n"))
-    ;; Here comes all images and a comment and tag field for each
-    ;; image.
-    (let (thumb-file img comment-widget tag-widget)
-
-      (dolist (file files)
-
-        (setq thumb-file (image-dired-thumb-name file)
-              img (create-image thumb-file))
-
-        (insert-image img)
-        (widget-insert "\n\nComment: ")
-        (setq comment-widget
-              (widget-create 'editable-field
-                             :size 60
-                             :format "%v "
-                             :value (or (image-dired-get-comment file) "")))
-        (widget-insert "\nTags:    ")
-        (setq tag-widget
-              (widget-create 'editable-field
-                             :size 60
-                             :format "%v "
-                             :value (or (mapconcat
-                                         #'identity
-                                         (image-dired-list-tags file)
-                                         ",") "")))
-        ;; Save information in all widgets so that we can use it when
-        ;; the user saves the form.
-        (setq image-dired-widget-list
-              (append image-dired-widget-list
-                      (list (list file comment-widget tag-widget))))
-        (widget-insert "\n\n")))
-
-    ;; Footer with Save and Cancel button.
-    (widget-insert "\n")
-    (widget-create 'push-button
-                   :notify
-                   (lambda (&rest _ignore)
-                     (image-dired-save-information-from-widgets)
-                     (bury-buffer)
-                     (message "Done"))
-                   "Save")
-    (widget-insert " ")
-    (widget-create 'push-button
-                   :notify
-                   (lambda (&rest _ignore)
-                     (bury-buffer)
-                     (message "Operation canceled"))
-                   "Cancel")
-    (widget-insert "\n")
-    (use-local-map widget-keymap)
-    (widget-setup)
-    ;; Jump to the first widget.
-    (widget-forward 1)))
-
-(defun image-dired-save-information-from-widgets ()
-  "Save information found in `image-dired-widget-list'.
-Use the information in `image-dired-widget-list' to save comments and
-tags to their respective image file.  Internal function used by
-`image-dired-dired-edit-comment-and-tags'."
-  (let (file comment tag-string tag-list lst)
-    (image-dired-write-comments
-     (mapcar
-      (lambda (widget)
-        (setq file (car widget)
-              comment (widget-value (cadr widget)))
-        (cons file comment))
-      image-dired-widget-list))
-    (image-dired-write-tags
-     (dolist (widget image-dired-widget-list lst)
-       (setq file (car widget)
-             tag-string (widget-value (car (cddr widget)))
-             tag-list (split-string tag-string ","))
-       (dolist (tag tag-list)
-         (push (cons file tag) lst))))))
+      (erase-buffer)
+      (mapc #'image-dired-edit--insert-file files))
+    (setq buffer-undo-list nil)
+    (set-buffer-modified-p nil)
+    (goto-char (car (image-dired-edit--fields)))))
 
 (provide 'image-dired-tags)
 

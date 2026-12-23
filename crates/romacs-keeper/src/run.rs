@@ -29,6 +29,25 @@ pub fn runtime_base(runtime: Option<PathBuf>, temporary: Option<PathBuf>, uid: u
     runtime.unwrap_or_else(|| temporary.unwrap_or_else(|| PathBuf::from("/tmp")).join(format!("romacs{uid}")))
 }
 
+/// Whether DIR is there, refusing one another user could have made or
+/// changed: it must be a real directory, no link, of the effective user's,
+/// giving others none of the FORBIDDEN mode bits.
+///
+/// # Errors
+/// DIR is no such directory, or cannot be read.
+pub fn private_dir(dir: &Path, forbidden: rustix::fs::RawMode) -> Result<bool, String> {
+    let st = match rustix::fs::lstat(dir) {
+        Ok(st) => st,
+        Err(rustix::io::Errno::NOENT) => return Ok(false),
+        Err(error) => return Err(format!("{}: {error}", dir.display())),
+    };
+    let directory = rustix::fs::FileType::from_raw_mode(st.st_mode) == rustix::fs::FileType::Directory;
+    if !directory || st.st_uid != rustix::process::geteuid().as_raw() || st.st_mode & forbidden != 0 {
+        return Err(format!("{} is not a private directory of this user", dir.display()));
+    }
+    Ok(true)
+}
+
 /// Where the keeper of session NAME listens, under the runtime directory.
 /// Any depth will do: [`crate::address`] binds and connects to it.
 #[must_use]

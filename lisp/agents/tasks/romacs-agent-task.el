@@ -143,14 +143,19 @@ sees, asked of its owner (`romacs-agent-tools--ask-owner').  A
 
 (defun romacs-agent-tools--turns-kept (session upto)
   "The turns SESSION's records on disk saw end up to seq UPTO, or nil when
-they cannot be told now: the turn ends in its journal, and an old chat's
-in SQLite before its journal's (`romacs-agent-events-seam'), or, its
-journal a copy of some of them, whichever are more.  The journal is
-counted last, and the caller's turn waits for it."
+they cannot be told now, or ever (no journal, nor its host's count): the
+turn ends in its journal, and an old chat's in SQLite before its
+journal's (`romacs-agent-events-seam'), or, its journal a copy of some of
+them, whichever are more.  The journal is counted last, and the caller's
+turn waits for it."
   (let* ((journal (expand-file-name "journal.jsonl" (romacs-agent-dir session)))
          (seam (romacs-agent-events-seam session))
          (in-sqlite (if seam (romacs-agent-events-turns session (and (eql (cdr seam) 0) (car seam))) 0))
-         (in-journal (and in-sqlite (if (file-exists-p journal) (romacs--journal-turn-count journal upto) 0))))
+         (in-journal (cond ((null in-sqlite) nil)
+                           ((file-exists-p journal) (romacs--journal-turn-count journal upto))
+                           ((or seam (when-let* ((status (romacs-agent--read-status session)))
+                                       (integerp (gethash "turns" status))))
+                            0))))
     (when in-journal
       (if (eql (cdr seam) 0) (+ in-journal in-sqlite) (max in-journal in-sqlite)))))
 
@@ -162,7 +167,7 @@ unknown, and is made again when next asked.  A session whose tail held no
 record has folded none: its whole journal is counted, till it folds one
 \(`romacs-agent--record')."
   (when-let* ((session (romacs-agent-get id))
-              (told (gethash session romacs-agent--turns-partial))
+              ((gethash session romacs-agent--turns-partial))
               (before (romacs-agent-turns session))
               (seq (romacs-agent-seq session))
               (count (condition-case err
@@ -173,14 +178,10 @@ record has folded none: its whole journal is counted, till it folds one
                               nil)))
               ;; Its first record folded meanwhile: COUNT may hold it too.
               ((or (> seq 0) (zerop (romacs-agent-seq session))))
-              ;; Another count may have ended meanwhile.
-              (told-since (gethash session romacs-agent--turns-partial)))
-    ;; Those folded meanwhile are not in COUNT; those a host told are.
-    (cl-incf count (- (romacs-agent-turns session) before (- told-since told)))
-    (when (> count (romacs-agent-turns session))
-      (romacs-agent--turns-counted session count))
-    (remhash session romacs-agent--turns-partial)
-    (romacs-agent--summary-stale id)))
+              ;; Another count, or a host's, may have come meanwhile.
+              ((gethash session romacs-agent--turns-partial)))
+    ;; Those folded meanwhile are not in COUNT.
+    (romacs-agent--turns-counted session (+ (max count before) (- (romacs-agent-turns session) before)))))
 
 (defun romacs-agent-tools--told (id answer)
   "Return ANSWER applied to ID after ensuring session ID is loaded."

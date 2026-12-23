@@ -14,11 +14,12 @@
 //! sent all its images at.  A device reset or landed pixels start a new
 //! epoch, so whichever root's publication drains the reset, every other
 //! root still goes again, and one root's publication never clears another's
-//! unsent loads.
+//! unsent loads.  An eviction can overtake the scene that draws the image,
+//! so it puts each root whose last scene draws it in debt again.
 use romacs_display_protocol::{FrameGlyph, FrameGlyphBuffer};
 use romacs_display_runtime::paint_host::PaintSender;
 use romacs_imaging::decode::SemanticImageDecoded;
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 
 /// Most loads and retirements one publication sends: the paint channel
@@ -46,8 +47,9 @@ pub trait Sink {
     fn free_surface(&self, id: u32) -> Result<bool, String>;
     /// The images it lost since the last call, and whether it lost them all.
     fn lost(&self) -> (Vec<u32>, bool);
-    /// Whether it lost them all since the last call, without taking that.
-    fn reset_pending(&self) -> bool;
+    /// Whether it lost them all since the last call, or one DRAWN names,
+    /// without taking that.
+    fn lost_pending(&self, drawn: &dyn Fn(u32) -> bool) -> bool;
 }
 
 impl Sink for PaintSender {
@@ -57,7 +59,16 @@ impl Sink for PaintSender {
     fn retire(&self, id: u32) -> Result<bool, String> { self.retire_image(id) }
     fn free_surface(&self, id: u32) -> Result<bool, String> { PaintSender::free_surface(self, id) }
     fn lost(&self) -> (Vec<u32>, bool) { self.take_lost_images() }
-    fn reset_pending(&self) -> bool { self.images_reset_pending() }
+    fn lost_pending(&self, drawn: &dyn Fn(u32) -> bool) -> bool { self.lost_images_pending(drawn) }
+}
+
+/// What a top-level frame's last publication sent.
+struct Publication {
+    /// The epoch it sent all its frames' images at, or none when it left
+    /// some unsent or the renderer evicted one since.
+    epoch: Option<u64>,
+    /// The images its frames draw, as far as it sent them.
+    drawn: HashSet<u32>,
 }
 
 #[derive(Default)]
@@ -67,7 +78,7 @@ pub struct Images {
     resident: HashMap<u32, u64>,
     /// The last attempt sent for each image the VM still holds.
     attempts: HashMap<u32, u64>,
-    released: Vec<u32>,
+    released: VecDeque<u32>,
     /// A publication left retirements unsent: the next one sends them.
     retiring: bool,
     /// Native surfaces Lisp freed, still to retire in the renderer.
@@ -75,10 +86,9 @@ pub struct Images {
     /// Advanced when pixels land or the renderer loses every image it had:
     /// a scene published before may lack images it draws.
     epoch: u64,
-    /// Each top-level frame's last publication: the epoch it sent all its
-    /// frames' images at, or none when it left some unsent.  Durable, so
-    /// that one root's publication never answers for another's.
-    roots: HashMap<u64, Option<u64>>,
+    /// Each top-level frame's last publication.  Durable, so that one
+    /// root's publication never answers for another's.
+    roots: HashMap<u64, Publication>,
 }
 
 pub type Shared = std::rc::Rc<std::cell::RefCell<Images>>;
@@ -100,7 +110,7 @@ impl Images {
     pub fn release(&mut self, id: u32) {
         self.decoded.remove(&id);
         self.attempts.remove(&id);
-        if self.resident.remove(&id).is_some() { self.released.push(id); }
+        if self.resident.remove(&id).is_some() { self.released.push_back(id); }
     }
 
     /// Retire native surface ID at the next publication: the loop paints
@@ -116,25 +126,28 @@ impl Images {
 
     /// Whether ROOT's frame must be submitted again though it is unchanged:
     /// pixels it may lack landed since its publication, that publication
-    /// left images unsent, a GPU rebuild lost images (drained by another
-    /// root's publication or not yet), or retirements or freed surfaces
-    /// wait for any publication.  (An image the renderer evicts is one no
-    /// presented frame draws, so a frame that draws it again is a changed
-    /// one.)  A root never published owes only once some epoch passed.
+    /// left images unsent, the renderer lost images a scene draws (drained
+    /// by another root's publication or not yet), or retirements or freed
+    /// surfaces wait for any publication.  A root never published owes only
+    /// once some epoch passed.
     pub fn must_repaint(&self, sink: &impl Sink, root: u64) -> bool {
-        let owes = self.roots.get(&root).map_or(self.epoch != 0, |&done| done != Some(self.epoch));
-        owes || self.queued() || self.reset_unseen(sink)
+        let owes = self.roots.get(&root).map_or(self.epoch != 0, |done| done.epoch != Some(self.epoch));
+        owes || self.queued() || self.loss_unseen(sink)
     }
 
     /// Whether some frame published before must be submitted again
     /// (`must_repaint`): what wakes the loop for a peer as for the selected.
     pub fn behind(&self, sink: &impl Sink) -> bool {
-        self.roots.values().any(|&done| done != Some(self.epoch)) || self.queued() || self.reset_unseen(sink)
+        self.roots.values().any(|done| done.epoch != Some(self.epoch)) || self.queued() || self.loss_unseen(sink)
     }
 
     fn queued(&self) -> bool { self.retiring || !self.surfaces.is_empty() }
 
-    fn reset_unseen(&self, sink: &impl Sink) -> bool { !self.resident.is_empty() && sink.reset_pending() }
+    /// Whether SINK lost every image, or one some scene draws, not yet
+    /// taken: any root's publication takes it, and tells whose it was.
+    fn loss_unseen(&self, sink: &impl Sink) -> bool {
+        !self.resident.is_empty() && sink.lost_pending(&|id| self.roots.values().any(|done| done.drawn.contains(&id)))
+    }
 
     /// Send SINK the images FRAMES draw that it lacks, then retire the
     /// released ones, at most `ASSETS_PER_PUBLICATION` in all; what does
@@ -149,40 +162,46 @@ impl Images {
         let mut frames = frames.into_iter().peekable();
         let root = frames.peek().map(|frame| frame.frame_placement.frame().get());
         let mut budget = ASSETS_PER_PUBLICATION;
-        let loaded = self.load_drawn(sink, frames, &mut budget)?;
+        let mut drawn = HashSet::new();
+        let loaded = self.load_drawn(sink, frames, &mut budget, &mut drawn)?;
         self.retiring = !self.retire_released(sink, &mut budget)?;
-        if let Some(root) = root { self.roots.insert(root, loaded.then_some(self.epoch)); }
+        if let Some(root) = root { self.roots.insert(root, Publication { epoch: loaded.then_some(self.epoch), drawn }); }
         Ok(())
     }
 
     /// What SINK lost since the last publication: a GPU rebuild that lost
-    /// images starts a new epoch, so every root's scene goes again.
+    /// images starts a new epoch, so every root's scene goes again; an
+    /// eviction, those that draw the image.
     fn take_lost(&mut self, sink: &impl Sink) {
         let (evicted, reset) = sink.lost();
         if reset && !self.resident.is_empty() {
             self.resident.clear();
             self.epoch += 1;
         }
-        for id in evicted { self.resident.remove(&id); }
+        for id in evicted {
+            self.resident.remove(&id);
+            for done in self.roots.values_mut().filter(|done| done.drawn.contains(&id)) { done.epoch = None; }
+        }
     }
 
-    /// Send SINK the images FRAMES draw that it lacks, spending BUDGET:
-    /// false when the budget or a full channel left some unsent.  Without
-    /// images held, no frame draws one: a session without images scans no
-    /// glyphs.
-    fn load_drawn<'a>(&mut self, sink: &impl Sink, frames: impl Iterator<Item = &'a FrameGlyphBuffer>, budget: &mut usize) -> Result<bool, String> {
+    /// Send SINK the images FRAMES draw that it lacks, spending BUDGET, and
+    /// note in DRAWN those it then has: false when the budget or a full
+    /// channel left some unsent.  Without images held, no frame draws one:
+    /// a session without images scans no glyphs.
+    fn load_drawn<'a>(&mut self, sink: &impl Sink, frames: impl Iterator<Item = &'a FrameGlyphBuffer>, budget: &mut usize, drawn: &mut HashSet<u32>) -> Result<bool, String> {
         if self.decoded.is_empty() { return Ok(true); }
         for frame in frames {
             for glyph in frame.rows.glyphs_where(|flags| flags.images) {
                 let FrameGlyph::Image { image_id, .. } = &*glyph else { continue };
                 let id = image_id.get();
-                if self.resident.contains_key(&id) { continue; }
+                if self.resident.contains_key(&id) { drawn.insert(id); continue; }
                 let Some(decoded) = self.decoded.get(&id) else { continue };
                 let attempt = self.attempts.get(&id).map_or(1, |a| a + 1);
                 if *budget == 0 || !sink.load(id, attempt, decoded.clone())? { return Ok(false); }
                 *budget -= 1;
                 self.attempts.insert(id, attempt);
                 self.resident.insert(id, attempt);
+                drawn.insert(id);
             }
         }
         Ok(true)
@@ -191,12 +210,9 @@ impl Images {
     /// Retire the released images in SINK, spending BUDGET: false when the
     /// budget or a full channel left some, kept in order for later.
     fn retire_released(&mut self, sink: &impl Sink, budget: &mut usize) -> Result<bool, String> {
-        let released = std::mem::take(&mut self.released);
-        for (i, &id) in released.iter().enumerate() {
-            if *budget == 0 || !sink.retire(id)? {
-                self.released.extend_from_slice(&released[i..]);
-                return Ok(false);
-            }
+        while let Some(&id) = self.released.front() {
+            if *budget == 0 || !sink.retire(id)? { return Ok(false); }
+            self.released.pop_front();
             *budget -= 1;
         }
         Ok(true)
@@ -256,7 +272,10 @@ mod tests {
             Ok(true)
         }
         fn lost(&self) -> (Vec<u32>, bool) { std::mem::take(&mut *self.lost.borrow_mut()) }
-        fn reset_pending(&self) -> bool { self.lost.borrow().1 }
+        fn lost_pending(&self, drawn: &dyn Fn(u32) -> bool) -> bool {
+            let lost = self.lost.borrow();
+            lost.1 || lost.0.iter().any(|&id| drawn(id))
+        }
     }
 
     fn decoded() -> SemanticImageDecoded {
@@ -394,6 +413,21 @@ mod tests {
         assert_eq!((publications, renderer.sent.borrow().len()), (3, 43 + 39));
     }
 
+    /// Thousands released at once go in order, each once, though every other
+    /// publication finds the channel full part way.
+    #[test]
+    fn many_retirements_keep_their_order_through_a_full_channel() {
+        let (mut images, renderer) = (Images::default(), Renderer::default());
+        let pixels = Arc::new(decoded());
+        for id in 0..2000 { images.decoded.insert(id, pixels.clone()); images.resident.insert(id, 1); }
+        for id in 0..2000 { images.release(id); }
+        for turn in 0..400 {
+            renderer.room.set((turn % 2 == 0).then_some(turn % 16));
+            images.publish(&renderer, [&drawing(&[])]).unwrap();
+        }
+        assert_eq!(*renderer.sent.borrow(), (0..2000).map(|id| format!("retire {id}")).collect::<Vec<_>>());
+        assert!(!images.must_repaint(&renderer, 0));
+    }
 
     /// A freed surface the full channel refused stays to retire: the frame
     /// goes again, and the next publication with room frees it once.
@@ -467,6 +501,26 @@ mod tests {
         renderer.lost.borrow_mut().1 = true;
         assert_eq!(settle(&mut images, &renderer, &roots), [vec![1, 2, 3]]);
         assert_eq!(loads(&renderer), ["load 10/1", "load 10/2", "load 20/1", "load 20/2", "load 30/1", "load 30/2"]);
+    }
+
+    /// An image evicted before the scene that draws it reached the render
+    /// thread goes again unasked, whichever root's publication hears of it;
+    /// one no scene draws costs no frame.
+    #[test]
+    fn an_eviction_repaints_only_the_roots_that_draw_the_image() {
+        let (mut images, renderer) = (Images::default(), Renderer::default());
+        for id in [10, 20, 30] { images.hold(id, decoded()); }
+        images.publish(&renderer, [&on(1, None, &[30])]).unwrap();
+        let roots: [(u64, &[u32]); 2] = [(1, &[10]), (2, &[20])];
+        for &(root, ids) in &roots { images.publish(&renderer, [&on(root, None, ids)]).unwrap(); }
+        renderer.lost.borrow_mut().0.push(30);
+        assert!(!images.behind(&renderer), "no scene draws 30 any more");
+        renderer.lost.borrow_mut().0.push(10);
+        assert!(images.behind(&renderer) && images.must_repaint(&renderer, 1));
+        images.publish(&renderer, [&on(2, None, &[20])]).unwrap();
+        assert!(!images.must_repaint(&renderer, 2));
+        assert_eq!(settle(&mut images, &renderer, &roots), [vec![1]]);
+        assert_eq!(loads(&renderer), ["load 10/1", "load 10/2", "load 20/1", "load 30/1"]);
     }
 
     /// The selected frame, changed, drains a reset after the peers were

@@ -324,6 +324,24 @@ warm restart while modified; storing it writes the text and kills it."
     (romacs-pass-tests--wait (lambda () (romacs-pass-entry-p "new/edited")))
     (should (equal (romacs-pass-read "new/edited") "fresh\n"))))
 
+(ert-deftest romacs-pass-edit-stores-a-narrowed-buffer-whole ()
+  (with-temp-buffer
+    (romacs-pass-edit-mode)
+    (setq romacs-pass--edited "a/b")
+    (insert "secret\nuser: u1\nurl: x\n")
+    (goto-char (point-min))
+    (search-forward "u1")
+    (narrow-to-region (pos-bol) (pos-eol))
+    (replace-match "u2")
+    (let ((stored nil))
+      (cl-letf (((symbol-function 'romacs-pass--write)
+                 (lambda (entry text _done) (setq stored (list entry (copy-sequence text))) nil)))
+        (romacs-pass-edit-save))
+      (should (equal stored '("a/b" "secret\nuser: u2\nurl: x\n"))))
+    (should (buffer-narrowed-p))
+    (setq buffer-read-only nil)
+    (set-buffer-modified-p nil)))
+
 ;;;; Waiting for gpg
 
 (defun romacs-pass-tests--slow-gpg (seconds)

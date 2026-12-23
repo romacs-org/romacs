@@ -614,10 +614,12 @@ impl Leaf<'_> {
     /// charset.c `Fsort_charsets`: CHARSETS reordered in place by priority.
     pub fn sort_charsets(&mut self, charsets: Value) -> super::super::Out {
         let mut cells = Vec::new();
+        let mut walk = crate::tails::TailWalk::new(charsets);
         let mut tail = charsets;
         while let Some((name, rest)) = self.pair(tail) {
             cells.push((tail, name));
             tail = rest;
+            walk.checked_step(tail)?;
         }
         if tail != Value::NIL { return Err(Fault::Wrong("listp", tail)); }
         if cells.is_empty() { return Ok(Value::NIL); }

@@ -2312,19 +2312,18 @@ is enabled in the Help buffer."
       (buffer-string))))
 
 
-;; Widgets.
+;; Buttons, and what else a package shows for clicking.
 
 (defvar describe-widget-functions
-  '(button-describe widget-describe)
+  '(button-describe)
   "A list of functions for `describe-widget' to call.
 Each function should take one argument, a buffer position, and return
 non-nil if it described a widget at that position.")
 
 ;;;###autoload
 (defun describe-widget (&optional pos)
-  "Display a buffer with information about a widget.
-You can use this command to describe buttons (e.g., the links in a *Help*
-buffer), editable fields of the customization buffers, etc.
+  "Display a buffer with information about a widget, such as a button.
+You can use this command to describe the links in a *Help* buffer.
 
 Interactively, click on a widget to describe it, or hit RET to describe the
 widget at point.

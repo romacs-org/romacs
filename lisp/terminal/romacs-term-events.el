@@ -334,7 +334,7 @@ terminal that has exited, first start a new one in
     (if (romacs-term-running-p)
         (let ((state (romacs--term-state romacs-term-session)))
           (if (and (plist-get state :shell-foreground)
-                   (not (plist-get state :alternate-screen)))
+                   (not (plist-get state :alternate)))
               (romacs--term-paste (romacs-term--snap) command)
             (signal 'user-error '("A program other than the shell is running: quit it first"))))
       (let ((default-directory (file-name-as-directory directory)))

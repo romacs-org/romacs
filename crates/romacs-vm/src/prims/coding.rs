@@ -234,7 +234,7 @@ fn converted_string(cx: &mut Leaf<'_>, _: Value, saved: &[Value]) -> Next {
 }
 
 defsubr! { name = "detect-coding-string", gnu = "coding.c:9040", effect = Reads,
-fn detect_coding_string(cx, string: Value; optional highest: Value) { cx.coding_detect_string(string, highest) }}
+fn detect_coding_string(cx, string: Value; optional highest: Value) { cx.quittable(|cx| cx.coding_detect_string(string, highest)) }}
 
 defsubr! { name = "encode-coding-string", gnu = "coding.c:10509", effect = Global,
 fn encode_coding_string(cx, string: Value, coding: Value; optional nocopy: Value, buffer: Value) -> Next {

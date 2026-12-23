@@ -31,7 +31,7 @@ impl Leaf<'_> {
         } else { None };
         let input = pty.as_ref().filter(|_| pty_in);
         let output = pty.as_ref().filter(|_| pty_out);
-        let (mut channel, child) = Channel::child_pipes(input, output, self.channel_mut(stderrproc))
+        let (mut channel, child) = Channel::child_pipes(input, output, self.channel(stderrproc))
             .map_err(|e| self.file_errno("Creating pipe", &e))?;
         let run = self.intern("run");
         self.process_mut(proc).set(Slot::Status, run);
@@ -40,7 +40,8 @@ impl Leaf<'_> {
         let name = pty.map(|pty| self.make_string(pty.name, false));
         self.process_mut(proc).started(&mut channel, i64::from(pid), name, pty_in && name.is_some(), pty_out && name.is_some());
         self.attach_channel(proc, channel);
-        if let Some(c) = self.channel_mut(stderrproc) { c.child_stdout = None; }
+        // The child has the pipe now: only its reading end stays here.
+        if let Some(c) = self.channel_mut(stderrproc) { (c.outfd, c.child_stdin, c.child_stdout) = (None, None, None); }
         Ok(proc)
     }
 
