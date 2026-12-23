@@ -495,7 +495,8 @@ def _handle_grep(root, pattern, ci, max_matches, cancel_ev):
             _go_on(cancel_ev)
             full = os.path.join(dp, fn)
             try:
-                if os.path.getsize(full) > 4 * 1024 * 1024:
+                st = os.lstat(full)
+                if not stat.S_ISREG(st.st_mode) or st.st_size > 4 * 1024 * 1024:
                     continue
                 with open(full, "rb") as f:
                     raw = f.read()

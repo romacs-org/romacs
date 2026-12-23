@@ -394,6 +394,11 @@ pub fn copy_file(from: &Path, to: &Path, replace: bool, preserve_time: bool) -> 
         return Err(RpcError::new(ErrorCode::AlreadyExists, format!("File already exists: {}", to.display())));
     }
     let src_meta = fs::metadata(from).map_err(|e| RpcError::from_io(&e))?;
+    // Copying truncates TO before it reads FROM.
+    if fs::metadata(to).is_ok_and(|to| (to.dev(), to.ino()) == (src_meta.dev(), src_meta.ino())) {
+        let error = format!("{} and {} are the same file", from.display(), to.display());
+        return Err(RpcError::new(ErrorCode::Io, error));
+    }
     fs::copy(from, to).map_err(|e| RpcError::from_io(&e))?;
     if preserve_time {
         let _ = set_times(
