@@ -1051,13 +1051,48 @@ READ is the backend function reading it."
         (vc-ops-tests--write root "d/y.txt" "mine too\n")
         (should-not (vc-ops-tests--do nil #'vc-ops-reset-hard "target"))
         (should (equal vc-ops-tests--questions
-                       (list (format "Reset hard to %s, overwriting 1 untracked files it tracks? " (substring target 0 7)))))
+                       (list (format "Reset hard to %s, overwriting 1 untracked paths in its way? " (substring target 0 7)))))
         (should (equal (vc-ops-tests--read root "c.txt") "mine, untracked\n"))
         ;; The name moves while asked: the reset goes where it was asked to.
         (should-not (vc-ops-tests--do (lambda (_) (vc-ops-tests--git root "branch" "-f" "target" first) t)
                                       #'vc-ops-reset-hard "target"))
         (should (equal (vc-ops-tests--head root) target))
         (should (equal (vc-ops-tests--read root "c.txt") "theirs\n"))))))
+
+(ert-deftest vc-ops-occupied-names-what-is-in-the-way ()
+  (pcase-dolist (`(,tracked ,others ,there ,expected)
+                 '((("a") ("a" "b") nil ("a"))
+                   ;; A file where a directory goes, named once.
+                   (("d/x" "d/y") ("d") nil ("d"))
+                   (("d/e/x") ("d/e") nil ("d/e"))
+                   ;; A directory where a file goes, or untracked files in it.
+                   (("d") ("d/") nil ("d/"))
+                   (("d") ("d/e/" "d/mine") nil ("d/e/" "d/mine"))
+                   ;; Inside an untracked directory, only what is there.
+                   (("a/b/c") ("a/") (("a/b" . file)) ("a/b"))
+                   (("a/b/c") ("a/") (("a/b" . directory)) nil)
+                   (("a/b/c") ("a/") (("a/b" . directory) ("a/b/c" . file)) ("a/b/c"))
+                   (("a/b") ("a/") (("a/b" . directory)) ("a/b"))
+                   (("d/x" "dd") ("d/y" "o/") nil nil)))
+    (should (equal (vc-git-ops-occupied tracked others (lambda (path) (cdr (assoc path there)))) expected))))
+
+(ert-deftest vc-ops-reset-hard-counts-files-and-directories-that-clash ()
+  (vc-ops-tests--with-repo
+    (vc-ops-tests--git root "checkout" "-q" "-b" "target")
+    (make-directory (expand-file-name "d" root))
+    (vc-ops-tests--commit root "d/x.txt" "theirs\n" "d")
+    (vc-ops-tests--commit root "f" "theirs\n" "f")
+    (vc-ops-tests--git root "checkout" "-q" "main")
+    (vc-ops-tests--write root "d" "mine\n")
+    (make-directory (expand-file-name "f" root))
+    (vc-ops-tests--write root "f/mine" "mine\n")
+    (should-not (vc-ops-tests--do nil #'vc-ops-reset-hard "target"))
+    (should (string-match-p ", overwriting 2 untracked paths in its way\\?" (car vc-ops-tests--questions)))
+    (should (equal (vc-ops-tests--read root "d") "mine\n"))
+    ;; What the question warned of is what git does.
+    (should-not (vc-ops-tests--do t #'vc-ops-reset-hard "target"))
+    (should (file-directory-p (expand-file-name "d" root)))
+    (should (equal (vc-ops-tests--read root "f") "theirs\n"))))
 
 (ert-deftest vc-ops-drop-and-remove-refuse-a-worktree-that-changed ()
   (vc-ops-tests--with-repo

@@ -295,28 +295,51 @@ Return a stopper."
                                 (and staged '("--staged")) (and keep-index '("--keep-index")))
                    callback))
 
-(defun vc-git-ops-occupied (tracked others exists)
-  "The paths of TRACKED, a commit's files, that OTHERS, the untracked files
-and directories (ending in a slash) of a worktree, are in the way of: a
-file of the same path, or one in an untracked directory that EXISTS, a
-predicate of a path, finds."
-  (let ((files (make-hash-table :test #'equal)) (dirs nil))
+(defun vc-git--ops-above (path test)
+  "The topmost directory above PATH, no slash after it, that passes TEST."
+  (let ((at -1) (above nil))
+    (while (and (not above) (setq at (string-search "/" path (1+ at))))
+      (when (funcall test (substring path 0 at)) (setq above (substring path 0 at))))
+    above))
+
+(defun vc-git-ops-occupied (tracked others kind)
+  "What of OTHERS, the untracked files and directories (ending in a slash)
+of a worktree, is in the way of TRACKED, a commit's files: what is at a
+file's path or under it, and a file where it needs a directory.  KIND, a
+function of a path in an untracked directory, says what is there: `file',
+`directory' or nil."
+  (let ((ours (make-hash-table :test #'equal)) (files (make-hash-table :test #'equal)) (dirs nil))
+    (dolist (path tracked) (puthash path t ours))
     (dolist (other others) (if (string-suffix-p "/" other) (push other dirs) (puthash other t files)))
-    (seq-filter (lambda (path)
-                  (or (gethash path files)
-                      (and (seq-some (lambda (dir) (string-prefix-p dir path)) dirs) (funcall exists path))))
-                tracked)))
+    (cl-flet ((ours-p (path) (gethash path ours))
+              (file-p (path) (gethash path files))
+              (kind-file-p (path) (eq (funcall kind path) 'file)))
+      (delete-dups
+       (nconc (delq nil (mapcar (lambda (path)
+                                  (if (seq-some (lambda (dir) (string-prefix-p dir path)) dirs)
+                                      (if (funcall kind path) path (vc-git--ops-above path #'kind-file-p))
+                                    (if (file-p path) path (vc-git--ops-above path #'file-p))))
+                                tracked))
+              (seq-filter (lambda (other)
+                            (let ((path (string-remove-suffix "/" other)))
+                              (or (ours-p path) (vc-git--ops-above path #'ours-p))))
+                          others))))))
+
+(defun vc-git--ops-kind (path)
+  "What is at PATH: `file', a link too, `directory' or nil."
+  (when-let* ((attributes (file-attributes path)))
+    (if (eq (file-attribute-type attributes) t) 'directory 'file)))
 
 (defun vc-git-ops-overwritten (root revision callback)
-  "Start listing REVISION's files that untracked files of ROOT, ignored
-ones too, are in the way of: those moving the files to it overwrites.
+  "Start listing the untracked files of ROOT, ignored ones too, in the way
+of REVISION's: those moving the files to it overwrites or removes.
 CALLBACK gets them and nil, or nil and an error.  Return a stopper.  An
 untracked directory is one entry, never walked: a build output's is cheap."
   (let* ((join (vc-git--change-join 2 (lambda (lists error)
                                         (funcall callback
                                                  (and lists (vc-git-ops-occupied
                                                              (car lists) (cadr lists)
-                                                             (lambda (path) (file-exists-p (vc-change-path path root)))))
+                                                             (lambda (path) (vc-git--ops-kind (vc-change-path path root)))))
                                                  error))))
          (paths (lambda (index) (vc-git--change-output (lambda (v e) (funcall join index v e))
                                                        (lambda (text) (split-string text "\0" t)))))
