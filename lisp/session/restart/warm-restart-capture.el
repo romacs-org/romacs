@@ -488,14 +488,26 @@ text's tick, its file gone.  Packages are asked first and not after."
 
 (defun warm-restart--held-in (form seen)
   "What texts image FORM, true to SEEN (`warm-restart--look'), holds: each
-one's buffer id and tick, a clone's when its base's record has the text."
+one's buffer id and tick, a clone's when its base's record has the text,
+and what each view had unsaved with its buffer's id."
   (let* ((records (plist-get form :buffers))
          (texts (cl-loop for r in records when (plist-get r :blob) collect (plist-get r :id)))
          (ids (cl-loop for r in records when (member (or (plist-get r :base) (plist-get r :id)) texts)
                        collect (plist-get r :id))))
-    (cl-loop for (entry _ text) in seen
-             for id = (and text (with-current-buffer (plist-get entry :buffer) (warm-restart--buffer-id)))
-             when (member id ids) collect (list id (car text)))))
+    (append (cl-loop for (entry _ text) in seen
+                     for id = (and text (with-current-buffer (plist-get entry :buffer) (warm-restart--buffer-id)))
+                     when (member id ids) collect (list id (car text)))
+            (cl-loop for r in records when (plist-get r :unsaved) collect (list (plist-get r :id) (plist-get r :unsaved))))))
+
+(defun warm-restart--unheld-views (held)
+  "Plan entries of the views whose package has something unsaved that HELD
+\(`warm-restart--held-in') lacks, a chat's draft typed since."
+  (cl-loop for buffer in (buffer-list)
+           when (with-current-buffer buffer
+                  (when-let* (((warm-restart--handler)) ((not (warm-restart-unsaved-p)))
+                              (data (ignore-errors (warm-restart--unsaved-data))))
+                    (not (member (list (warm-restart--buffer-id) data) held))))
+           collect (list :name (buffer-name buffer) :strategy 'handler :reason "typed since the image" :unsaved t :buffer buffer)))
 
 (defun warm-restart--write-records (file entries capture assemble &optional true-p)
   "Have ENTRIES written to FILE: (FORM . TICKET), the image form and what

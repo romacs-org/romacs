@@ -39,6 +39,7 @@
 (require 'warm-restart-paths)
 
 (declare-function warm-restart-unsaved-p "warm-restart-capture" ())
+(declare-function warm-restart--unheld-views "warm-restart-capture" (held))
 (declare-function warm-restart--tick "warm-restart-capture" ())
 (declare-function warm-restart--blocker "warm-restart-capture" ())
 (declare-function warm-restart--classify "warm-restart-capture" ())
@@ -291,6 +292,9 @@ it leaves out; or nil, as when BUFFER's base carries its text."
                                 :modified t :unsaved t :buffer buffer)))
             (class (cons 'lost (list :buffer (buffer-name buffer) :reason (cdr class) :unsaved t)))))))
 
+(defvar romacs-checkpoint--views nil
+  "Plan entries of views a checkpoint takes besides, at a restart's end.")
+
 (defun romacs-checkpoint--scan ()
   "The unsaved buffers, as (:entries PLAN-ENTRIES :lost NOTES).
 warm-restart.el loads only when a buffer may hold unsaved text."
@@ -301,7 +305,7 @@ warm-restart.el loads only when a buffer may hold unsaved text."
         (pcase (romacs-checkpoint--assess buffer)
           (`(entry . ,entry) (push entry entries))
           (`(lost . ,note) (push note lost)))))
-    (list :entries (nreverse entries) :lost (nreverse lost))))
+    (list :entries (append romacs-checkpoint--views (nreverse entries)) :lost (nreverse lost))))
 
 (defun romacs-checkpoint--keys (entries)
   "The signature of plan ENTRIES: each buffer's id, text tick, file and name."
@@ -533,15 +537,17 @@ memory: no package is asked, and nothing waits."
 
 (defun romacs-checkpoint--at-handover (held)
   "The last a session does whose successor restores an image that has HELD,
-each text's buffer id and tick: delete its checkpoint only when that is
-all its unsaved text as it is now.  Else write it, whether the mode is on
-or not, for the successor to bring back (`romacs-checkpoint--after-restart').
+each text's buffer id and tick, and each view's typed data
+\(`warm-restart--held-in'): delete its checkpoint only when that is all
+its unsaved text as it is now.  Else write it, whether the mode is on or
+not, for the successor to bring back (`romacs-checkpoint--after-restart').
 The look asks packages, and one may edit: look until nothing changed
 since, four times at most."
   (romacs-checkpoint--own)
-  (let ((inhibit-quit t) seen)
+  (let ((inhibit-quit t) (romacs-checkpoint--views nil) seen)
     (or (cl-loop repeat 4 do (setq seen (romacs-checkpoint--ticks))
                  (with-demoted-errors "Checkpoint at restart: %S"
+                   (setq romacs-checkpoint--views (warm-restart--unheld-views held))
                    (let ((keys (romacs-checkpoint--keys (plist-get (romacs-checkpoint--scan) :entries))))
                      (romacs-checkpoint--end (and (cl-every (lambda (key) (member (take 2 key) held)) keys) 'clear))))
                  thereis (equal seen (romacs-checkpoint--ticks)))

@@ -104,6 +104,24 @@ restart makes, and `add' adding a text to `notes'."
       (should (equal (rct--bytes file) "disk\n"))
       (should-not (rch--left)))))
 
+(ert-deftest romacs-checkpoint-handover-what-was-typed-in-a-view-comes-back ()
+  ;; A chat's draft: no text of its buffer, which its package fills.
+  (dolist (typed '("draft one" "draft two"))
+    (rch--with
+      (let* ((desktop-buffer-mode-handlers
+              (cons (cons 'rct-view-mode (lambda (_file name misc) (rct--view name (plist-get misc :field)))) desktop-buffer-mode-handlers))
+             (view (rct--view "rch-view" "draft one"))
+             (image (rch--restart "rch" (lambda ()
+                                          (with-current-buffer view
+                                            (setq rct-typed typed)
+                                            (let ((inhibit-read-only t)) (insert "filled")))))))
+        (should (eq (equal typed "draft one") (null (rch--left))))
+        (warm-restart-restore-image image)
+        (rch--take-up)
+        (should (equal (buffer-local-value 'rct-typed (get-buffer "rch-view")) "draft one"))
+        (should (equal (rch--texts) (append (and (equal typed "draft two") '("draft two")) '("first" "other"))))
+        (should-not (rch--left))))))
+
 (ert-deftest romacs-checkpoint-handover-a-clones-text-is-held-once ()
   ;; By its base's record, or by its own when its base is a view.
   (dolist (view '(nil t))
