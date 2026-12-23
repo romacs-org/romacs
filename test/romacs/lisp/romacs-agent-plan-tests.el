@@ -260,37 +260,44 @@
       (let* ((obj (json-parse-string write)) (request (gethash "request" obj)))
         (if request (gethash "mode" request) (gethash "type" obj))))))
 
+(defun romacs-agent-plan-tests--on-save (function)
+  "Wrap `make-temp-file' to call FUNCTION during a manifest write."
+  (let ((make (symbol-function 'make-temp-file)))
+    (lambda (prefix &rest args)
+      (prog1 (apply make prefix args)
+        (when (string-suffix-p "/manifest.json." prefix) (funcall function))))))
+
 (defun romacs-agent-plan-tests--claude-wire (replace)
   "Return the frames for a plan toggle and acceptance interrupted at REPLACE."
   (let* ((kill-emacs-hook nil)
          (romacs-agent--sessions (make-hash-table :test #'equal))
          (romacs-agent--held-notes (make-hash-table :test #'equal))
          (dir (make-temp-file "agent-plan-" t))
-         (make (symbol-function 'make-temp-file))
          (old (make-pipe-process :name "old" :noquery t))
          (new (make-pipe-process :name "new" :noquery t))
          (session (romacs-agent--make :id "p" :dir dir :harness 'claude :connection old :caught-up t
-                                      :provider "claude" :cwd dir :title "Plan"))
+                                      :provider "claude" :cwd dir :title "Plan"
+                                      :permission-mode (unless (eq replace 'none) "bypassPermissions")))
          (phase 'toggle) sent)
     (unwind-protect
         (progn
           (puthash "p" session romacs-agent--sessions)
           (romacs-agent--manifest session nil)
           (cl-letf (((symbol-function 'make-temp-file)
-                     (lambda (prefix &rest args)
-                       (prog1 (apply make prefix args)
-                         (when (and (eq phase replace) (string-suffix-p "/manifest.json." prefix))
-                           (setf (romacs-agent-connection session) new)))))
+                     (romacs-agent-plan-tests--on-save
+                      (lambda () (when (eq phase replace) (setf (romacs-agent-connection session) new)))))
                     ((symbol-function 'process-send-string)
                      (lambda (process text)
                        (should (eq process old))
-                       (when (null sent)
+                       (when (and (eq replace 'none) (null sent))
                          (romacs-agent--raise session '(:type session :permission-mode "bypassPermissions")))
                        (dolist (line (split-string text "\n" t))
                          (push (romacs-agent-plan-tests--frame line) sent))
                        (when (and (eq replace 'send) (equal (car sent) "bypassPermissions"))
                          (setf (romacs-agent-connection session) new)))))
             (romacs-agent-set-plan session t)
+            (should (equal (gethash "planFrom" (gethash "options" (romacs-agent--manifest-of session)))
+                           "bypassPermissions"))
             (unless (eq replace 'toggle)
               (romacs-agent--raise session '(:type mode :permission-mode "plan"))
               (setq phase 'restore)
@@ -303,8 +310,9 @@
 
 (ert-deftest romacs-agent-plan-claude-keeps-the-toggle-and-restoration-on-one-run ()
   (let ((accepted '("plan" (note "plan") (note "answer") "control_response")))
-    (should (equal (romacs-agent-plan-tests--claude-wire 'restore) accepted))
-    (should-not (romacs-agent-plan-tests--claude-wire 'toggle))
+    (should (equal (romacs-agent-plan-tests--claude-wire 'restore)
+                   (append accepted '("bypassPermissions" (note "plan")))))
+    (should (equal (romacs-agent-plan-tests--claude-wire 'toggle) '("plan" (note "plan"))))
     (should (equal (romacs-agent-plan-tests--claude-wire 'send) (append accepted '("bypassPermissions"))))
     (should (equal (romacs-agent-plan-tests--claude-wire 'none)
                    (append accepted '("bypassPermissions" (note "plan")))))))
@@ -312,7 +320,6 @@
 (defun romacs-agent-plan-tests--switch (driver mode state)
   "Switch DRIVER to MODE live, stopped or with a replacement at STATE."
   (let* ((dir (make-temp-file "agent-mode-" t))
-         (make (symbol-function 'make-temp-file))
          (old (unless (eq state 'stopped) (make-pipe-process :name "old" :noquery t)))
          (new (make-pipe-process :name "new" :noquery t))
          (session (romacs-agent--make :id "p" :dir dir :harness driver :provider (symbol-name driver)
@@ -323,22 +330,25 @@
         (progn
           (romacs-agent--manifest session nil)
           (cl-letf (((symbol-function 'make-temp-file)
-                     (lambda (prefix &rest args)
-                       (prog1 (apply make prefix args)
-                         (when (and (eq state 'manifest) (string-suffix-p "/manifest.json." prefix))
-                           (setf (romacs-agent-connection session) new)))))
+                     (romacs-agent-plan-tests--on-save
+                      (lambda () (when (eq state 'manifest) (setf (romacs-agent-connection session) new)))))
                     ((symbol-function 'process-send-string)
                      (lambda (process text)
                        (push (list (if (eq process old) 'old 'new) (romacs-agent-plan-tests--frame text)) events)
+                       (when (eq state 'fail) (error "Send failed"))
                        (when (eq state 'send) (setf (romacs-agent-connection session) new))))
                     ((symbol-function 'romacs-agent--note)
                      (lambda (_ note)
                        (push (list 'note (gethash "mode" note)) events)
+                       (when (eq state 'note-error) (error "Note failed"))
                        (when (eq state 'note) (setf (romacs-agent-connection session) new))))
-                    ((symbol-function 'romacs-agent--relaunch) (lambda (_) (push 'relaunch events))))
-            (romacs-agent-set-mode session mode))
-          (should (eq (romacs-agent-connection session) (if (memq state '(live stopped)) old new)))
+                    ((symbol-function 'romacs-agent--relaunch)
+                     (lambda (_) (should (eq old (romacs-agent-connection session))) (push 'relaunch events))))
+            (if (memq state '(fail note-error)) (should-error (romacs-agent-set-mode session mode))
+              (romacs-agent-set-mode session mode)))
+          (should (eq (romacs-agent-connection session) (if (memq state '(manifest send note)) new old)))
           (should (equal (plist-get (romacs-agent-options session) :mode) mode))
+          (should (equal (gethash "mode" (gethash "options" (romacs-agent--manifest-of session))) mode))
           (nreverse events))
       (when old (delete-process old))
       (delete-process new)
@@ -348,13 +358,85 @@
   (let ((mode "bypassPermissions"))
     (should (equal (romacs-agent-plan-tests--switch 'claude mode 'live) `((old ,mode) (note ,mode))))
     (should (equal (romacs-agent-plan-tests--switch 'claude mode 'stopped) `((note ,mode))))
-    (should-not (romacs-agent-plan-tests--switch 'claude mode 'manifest))
+    (should (equal (romacs-agent-plan-tests--switch 'claude mode 'manifest) `((old ,mode) (note ,mode))))
+    (should (equal (romacs-agent-plan-tests--switch 'claude mode 'fail) `((old ,mode))))
+    (should (equal (romacs-agent-plan-tests--switch 'claude mode 'note-error) `((old ,mode) (note ,mode))))
     (should (equal (romacs-agent-plan-tests--switch 'claude mode 'send) `((old ,mode))))))
 
 (ert-deftest romacs-agent-mode-never-relaunches-a-replacement ()
   (should (equal (romacs-agent-plan-tests--switch 'agy "bypass" 'live) '((note "bypass") relaunch)))
-  (should-not (romacs-agent-plan-tests--switch 'agy "bypass" 'manifest))
+  (should (equal (romacs-agent-plan-tests--switch 'agy "bypass" 'manifest) '((note "bypass") relaunch)))
   (should (equal (romacs-agent-plan-tests--switch 'agy "bypass" 'note) '((note "bypass")))))
+
+(defun romacs-agent-plan-tests--during-save (driver close check)
+  "Run CHECK on DRIVER with a reattachment or CLOSE during manifest save."
+  (let* ((kill-emacs-hook nil)
+         (romacs-agent--sessions (make-hash-table :test #'equal))
+         (romacs-agent--held-notes (make-hash-table :test #'equal))
+         (dir (make-temp-file "agent-mode-" t))
+         (old (make-pipe-process :name "old" :noquery t))
+         (new (make-pipe-process :name "new" :noquery t))
+         (session (romacs-agent--make :id "p" :dir dir :cwd dir :title "Mode" :connection old :caught-up t
+                                      :state 'idle :harness driver :provider (symbol-name driver) :seq 5
+                                      :host-socket (expand-file-name "host.sock" dir) :harness-session "same"))
+         changed)
+    (unwind-protect
+        (progn
+          (puthash "p" session romacs-agent--sessions)
+          (romacs-agent--manifest session nil)
+          (cl-letf (((symbol-function 'romacs-agent--reattach-later) #'ignore)
+                    ((symbol-function 'make-temp-file)
+                     (romacs-agent-plan-tests--on-save
+                      (lambda ()
+                        (unless changed
+                          (setq changed t)
+                          (delete-process old)
+                          (romacs-agent--connection-closed session)
+                          (unless close
+                            (setf (romacs-agent-connection session) new (romacs-agent-caught-up session) nil)
+                            (romacs-agent--supervisor-attached session new)))))))
+            (funcall check session old new)
+            (should changed)))
+      (when (process-live-p old) (delete-process old))
+      (delete-process new)
+      (delete-directory dir t))))
+
+(ert-deftest romacs-agent-plan-agy-applies-before-same-run-reattachment ()
+  (romacs-agent-plan-tests--during-save
+   'agy nil
+   (lambda (session old new)
+     (setf (romacs-agent-permission-mode session) "bypass"
+           (romacs-agent-options session) '(:mode "bypass")
+           (romacs-agent-driver-state session) '(:ready t :session "same" :bypass t))
+     (let (writes)
+       (cl-letf (((symbol-function 'process-send-string)
+                  (lambda (process text)
+                    (when-let* ((write (gethash "write" (json-parse-string text))))
+                      (let ((obj (json-parse-string write)))
+                        (push (list process (gethash "method" obj) (gethash "value" (gethash "params" obj)))
+                              writes))))))
+         (romacs-agent-set-plan session t)
+         (romacs-agent-send session "test")
+         (should (eq (romacs-agent-ui--mode-kind session) 'plan))
+         (should (equal (nreverse writes) `((,old "session/set_config_option" "plan")
+                                           (,new "session/prompt" nil)))))))))
+
+(ert-deftest romacs-agent-mode-codex-header-agrees-with-the-next-turn ()
+  (dolist (close '(t nil))
+    (romacs-agent-plan-tests--during-save
+     'codex close
+     (lambda (session _old new)
+       (setf (romacs-agent-permission-mode session) "untrusted readOnly user")
+       (cl-letf (((symbol-function 'process-send-string) #'ignore))
+         (romacs-agent-set-mode session "never dangerFullAccess user"))
+       ;; The host echoes the mode note on the new attachment.
+       (setf (romacs-agent-connection session) new (romacs-agent-caught-up session) t)
+       (dolist (note (gethash "p" romacs-agent--held-notes))
+         (romacs-agent--record session (romacs-mcp--object "seq" (1+ (romacs-agent-seq session)) "note" note)))
+       (let ((params (gethash "params" (romacs-agent--codex-turn session 9 []))))
+         (should (equal (gethash "approvalPolicy" params) "never"))
+         (should (equal (gethash "type" (gethash "sandboxPolicy" params)) "dangerFullAccess"))
+         (should (eq (romacs-agent-ui--mode-kind session) 'bypass)))))))
 
 (ert-deftest romacs-agent-plan-codex-proceeds-out-of-plan-mode ()
   ;; Codex's plan is no request: its event says it is proceeded with by
