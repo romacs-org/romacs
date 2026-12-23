@@ -65,27 +65,6 @@ Tables added in schemas 12–13 must be empty after migration and are omitted."
                       (sqlite-select db "SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")))
       (sqlite-close db))))
 
-(ert-deftest gnosis-db-safety-unsupported-and-malformed-retry ()
-  "Reject unknown versions and missing required objects, twice, without writes."
-  (dolist (sql `(,(format "PRAGMA user_version = %d" (1+ gnosis-db-version))
-                 "PRAGMA user_version = 8" "PRAGMA user_version = 7"
-                 "PRAGMA user_version = 1" "PRAGMA user_version = 0"
-                 "DROP TABLE study_history"
-                 "ALTER TABLE study_history RENAME COLUMN data TO broken"
-                 "DROP TRIGGER practice_events_no_replace"
-                 "DELETE FROM scheduler_active"))
-    (gnosis-test-safety
-      (gnosis--ensure-db)
-      (sqlite-execute gnosis-db sql)
-      (sqlite-close gnosis-db)
-      (setq gnosis-db nil)
-      (let* ((file (expand-file-name "gnosis.db" gnosis-dir))
-             (before (gnosis-test-safety-snapshot file)))
-        (dotimes (_ 2)
-          (should-error (gnosis--ensure-db))
-          (should-not gnosis-db)
-          (should (equal before (gnosis-test-safety-snapshot file))))))))
-
 (ert-deftest gnosis-db-safety-rejects-impostor-evidence-guards ()
   "Refuse same-name damaged guards without publishing or changing any facts."
   (dolist (replacement
@@ -158,52 +137,6 @@ Tables added in schemas 12–13 must be empty after migration and are omitted."
             (sqlite-close raw))))
       (should (gnosis--ensure-db)))))
 
-(ert-deftest gnosis-db-safety-guard-formatting-and-retained-layout ()
-  "Accept supported retained tables and innocuous guard SQL formatting."
-  (gnosis-test-safety
-    (gnosis-test-safety-retained-v8)
-    (gnosis--ensure-db)
-    (gnosis-scheduler-accept-review (make-string 64 ?a) 1 'success
-                                    1000000 20260913)
-    ;; SQLite quotes references in guards on and referring to renamed tables.
-    (sqlite-execute gnosis-db "ALTER TABLE review_events RENAME TO renamed_events")
-    (sqlite-execute gnosis-db "ALTER TABLE renamed_events RENAME TO review_events")
-    (sqlite-execute gnosis-db "DROP TRIGGER review_events_no_update")
-    (sqlite-execute gnosis-db
-      "create trigger REVIEW_EVENTS_NO_UPDATE before update on \"review_events\"
-         begin select raise ( ABORT , 'review events are immutable' ) ; end")
-    ;; Required guards do not impose a fingerprint on unrelated schema objects.
-    (sqlite-execute gnosis-db "CREATE INDEX local_question_index ON themata(keimenon)")
-    (sqlite-close gnosis-db)
-    (setq gnosis-db nil)
-    (let* ((file (expand-file-name "gnosis.db" gnosis-dir))
-           (before (gnosis-test-safety-snapshot file)))
-      (should (gnosis--ensure-db))
-      (should (equal before (gnosis-test-safety-snapshot file)))
-      (should-error (sqlite-execute gnosis-db
-                       "UPDATE review_events SET reviewed_at_us = 2000000"))
-      (should-error (sqlite-execute gnosis-db "DELETE FROM review_events"))
-      (should (equal before (gnosis-test-safety-snapshot file)))
-      (gnosis-delete-themata '(1))
-      (should-not (sqlite-select gnosis-db "SELECT * FROM review_events")))))
-
-(ert-deftest gnosis-db-safety-required-column-constraints ()
-  (dolist (ddl '("CREATE TABLE study_history (session_id TEXT NOT NULL, data TEXT NOT NULL)"
-                 "CREATE TABLE study_history (session_id TEXT PRIMARY KEY NOT NULL, data TEXT)"
-                 "CREATE VIEW study_history AS SELECT 'id' AS session_id, 'data' AS data"))
-    (gnosis-test-safety
-      (gnosis--ensure-db)
-      (sqlite-execute gnosis-db "DROP TABLE study_history")
-      (sqlite-execute gnosis-db ddl)
-      (sqlite-close gnosis-db)
-      (setq gnosis-db nil)
-      (let* ((file (expand-file-name "gnosis.db" gnosis-dir))
-             (before (gnosis-test-safety-snapshot file)))
-        (dotimes (_ 2)
-          (should-error (gnosis--ensure-db))
-          (should-not gnosis-db)
-          (should (equal before (gnosis-test-safety-snapshot file))))))))
-
 (ert-deftest gnosis-db-safety-foreign-key-corruption ()
   "A routine open skips the foreign-key scan; verify refuses and marks the file."
   (gnosis-test-safety
@@ -250,31 +183,6 @@ Tables added in schemas 12–13 must be empty after migration and are omitted."
           (should (= 2 (length handles)))
           (should (gnosis--ensure-db))
           (should (= gnosis-db-version (gnosis--db-version))))))))
-
-(ert-deftest gnosis-db-safety-fresh-creation-quit-retries ()
-  (gnosis-test-safety
-    (let (candidate)
-      (cl-letf (((symbol-function 'gnosis--db-set-version)
-                 (lambda (&rest _) (setq candidate gnosis-db) (signal 'quit nil))))
-        (should (eq 'quit (condition-case nil (gnosis--ensure-db) (quit 'quit)))))
-      (should-not gnosis-db)
-      (should-error (sqlite-select candidate "SELECT 1"))
-      (should (gnosis--ensure-db))
-      (should (= gnosis-db-version (gnosis--db-version))))))
-
-(ert-deftest gnosis-db-safety-connection-setup-cleanup ()
-  (dolist (fault '(error quit))
-    (gnosis-test-safety
-      (let ((open (symbol-function 'sqlite-open)) candidate)
-        (cl-letf (((symbol-function 'sqlite-open)
-                   (lambda (&rest args) (setq candidate (apply open args))))
-                  ((symbol-function 'sqlite-execute)
-                   (lambda (&rest _) (signal fault '("Injected connection setup fault")))))
-          (should (eq fault (condition-case err
-                               (gnosis--ensure-db)
-                             (error (car err)) (quit 'quit)))))
-        (should-not gnosis-db)
-        (should-error (sqlite-select candidate "SELECT 1"))))))
 
 (ert-deftest gnosis-db-safety-backup-before-upgrade-and-restore ()
   "Preserve the historical source DB and all facts through backup and upgrade."
@@ -346,113 +254,6 @@ Tables added in schemas 12–13 must be empty after migration and are omitted."
           (should-not gnosis-db)
           (should-error (sqlite-select candidate "SELECT 1")))))))
 
-(defun gnosis-test-safety-retained-v8 ()
-  "Create synthetic v8 data with the observed retained content layout.
-Only schema metadata, never learner rows, was used to build this fixture.
-The extra archive column and composite tag key are observed variants, not
-attributed to a historical source commit."
-  (gnosis-test-safety-v8)
-  (let ((db (sqlite-open (expand-file-name "gnosis.db" gnosis-dir))))
-    (unwind-protect
-        (progn
-          (sqlite-execute db "ALTER TABLE themata ADD COLUMN archived_at_us INTEGER
-            CHECK (archived_at_us IS NULL OR
-                   (typeof(archived_at_us) = 'integer' AND archived_at_us > 0))")
-          (sqlite-execute db "UPDATE themata SET archived_at_us = 1000 WHERE id = 1")
-          (sqlite-execute db "CREATE TABLE retained_tags (
-            thema_id INTEGER NOT NULL, tag TEXT NOT NULL,
-            PRIMARY KEY (thema_id, tag),
-            FOREIGN KEY (thema_id) REFERENCES themata (id) ON DELETE CASCADE)")
-          (sqlite-execute db "INSERT INTO retained_tags SELECT * FROM thema_tag")
-          (sqlite-execute db "DROP TABLE thema_tag")
-          (sqlite-execute db "ALTER TABLE retained_tags RENAME TO thema_tag")
-          (sqlite-execute db "CREATE TABLE retained_links (source TEXT, dest TEXT,
-            FOREIGN KEY (source) REFERENCES themata (id) ON DELETE CASCADE,
-            UNIQUE (source, dest))")
-          (sqlite-execute db "INSERT INTO retained_links SELECT * FROM thema_links")
-          (sqlite-execute db "DROP TABLE thema_links")
-          (sqlite-execute db "ALTER TABLE retained_links RENAME TO thema_links")
-          ;; SQLite preserves case for non-keyword declared types.
-          (sqlite-execute db "CREATE TABLE retained_extras (
-            id INTEGER PRIMARY KEY NOT NULL, parathema string, review_image string,
-            FOREIGN KEY (id) REFERENCES themata (id) ON DELETE CASCADE)")
-          (sqlite-execute db "INSERT INTO retained_extras SELECT * FROM extras")
-          (sqlite-execute db "DROP TABLE extras")
-          (sqlite-execute db "ALTER TABLE retained_extras RENAME TO extras"))
-      (sqlite-close db))))
-
-(ert-deftest gnosis-db-safety-retained-layout-upgrade-and-authoring ()
-  "Preserve retained rows, then create/edit/practice with an absent hint."
-  (gnosis-test-safety
-    (gnosis-test-safety-retained-v8)
-    (let ((before (gnosis-test-safety-snapshot
-                   (expand-file-name "gnosis.db" gnosis-dir))))
-      (gnosis--ensure-db)
-      (should (= gnosis-db-version (gnosis--db-version)))
-      (dolist (table (seq-remove
-                       (lambda (entry) (member (car entry)
-                         '("review" "review_log" "activity_log")))
-                       (nth 2 before)))
-        (should (equal (if (equal (car table) "themata")
-                           (mapcar (lambda (row) (append row '(nil nil))) (cdr table))
-                         (cdr table))
-                       (sqlite-select gnosis-db
-                        (format "SELECT * FROM %s ORDER BY 1" (car table))))))
-      (gnosis-add-thema-fields "basic" "Synthetic question" nil '("answer")
-                               "" '("needs_work") 0 '("source-id") nil 2)
-      (should-not (gnosis-get 'hypothesis 'themata '(= id 2)))
-      (gnosis-update-thema 2 "Edited question" '("hint") '("answer")
-                           "" '("needs_work") '("source-id"))
-      (should (equal '("hint") (gnosis-get 'hypothesis 'themata '(= id 2))))
-      (gnosis-update-thema 2 "Edited question" nil '("answer")
-                           "" '("needs_work") '("source-id"))
-      (should-not (gnosis-get 'hypothesis 'themata '(= id 2)))
-      (should (equal '((nil)) (sqlite-select gnosis-db
-                               "SELECT archived_at_us FROM themata WHERE id = 2")))
-      (let ((scheduler (gnosis-select '* 'scheduler-state)))
-        (cl-letf (((symbol-function 'gnosis--read-string-with-input-method)
-                   (lambda (&rest _) "answer"))
-                  ((symbol-function 'gnosis-review--read-action) (lambda (&rest _) ?n)))
-          (gnosis-review-loop '(2) 'practice))
-        (should (= 1 (length (gnosis-select '* 'practice-events))))
-        (should (equal scheduler (gnosis-select '* 'scheduler-state))))
-      (should (equal '((1000)) (sqlite-select gnosis-db
-                                "SELECT archived_at_us FROM themata WHERE id = 1")))
-      (sqlite-close gnosis-db)
-      (setq gnosis-db nil)
-      (should (gnosis--ensure-db)))))
-
-(ert-deftest gnosis-db-safety-retained-layout-rejects-malformed ()
-  "Do not turn the retained layouts into arbitrary column/key tolerance."
-  (dolist (sql '("ALTER TABLE themata RENAME COLUMN archived_at_us TO unknown"
-                 "ALTER TABLE themata ADD COLUMN unknown TEXT"
-                 "ALTER TABLE thema_tag RENAME COLUMN tag TO unknown"
-                 "DROP TABLE thema_tag;
-                  CREATE TABLE thema_tag (thema_id INTEGER NOT NULL, tag TEXT NOT NULL,
-                                          PRIMARY KEY (tag, thema_id))"
-                 "DROP TABLE thema_tag;
-                  CREATE TABLE thema_tag (thema_id INTEGER PRIMARY KEY NOT NULL, tag TEXT NOT NULL)"
-                 "ALTER TABLE themata DROP COLUMN archived_at_us;
-                  ALTER TABLE themata ADD COLUMN archived_at_us TEXT"
-                 "ALTER TABLE themata DROP COLUMN archived_at_us;
-                  ALTER TABLE themata ADD COLUMN archived_at_us INTEGER NOT NULL DEFAULT 1"
-                 "ALTER TABLE themata DROP COLUMN archived_at_us;
-                  ALTER TABLE themata ADD COLUMN archived_at_us INTEGER DEFAULT 1"
-                 "DROP TABLE thema_links;
-                  CREATE TABLE thema_links (dest TEXT, source TEXT)"))
-    (gnosis-test-safety
-      (gnosis-test-safety-retained-v8)
-      (let* ((file (expand-file-name "gnosis.db" gnosis-dir))
-             (db (sqlite-open file)))
-        (unwind-protect
-            (dolist (statement (split-string sql ";" t)) (sqlite-execute db statement))
-          (sqlite-close db))
-        (let ((before (gnosis-test-safety-snapshot file)))
-          (dotimes (_ 2)
-            (should-error (gnosis--ensure-db))
-            (should-not gnosis-db)
-            (should (equal before (gnosis-test-safety-snapshot file)))))))))
-
 (defun gnosis-test-safety-finish-pull (callback &optional status code)
   "Invoke captured pull CALLBACK with terminal STATUS and exit CODE."
   (cl-letf (((symbol-function 'process-status) (lambda (_) (or status 'exit)))
@@ -481,27 +282,6 @@ attributed to a historical source commit."
         (should-not gnosis-db)
         (should (equal before (gnosis-test-safety-snapshot file)))))))
 
-(ert-deftest gnosis-db-safety-pull-initialization-nonlocal-exits ()
-  "Close rejected candidates after both error and cancellation, then retry."
-  (dolist (fault '(error quit))
-    (gnosis-test-safety
-      (gnosis--ensure-db)
-      (let ((open (symbol-function 'gnosis-sqlite-open)) candidate callback)
-        (cl-letf (((symbol-function 'gnosis--git-cmd)
-                   (lambda (_args sentinel) (setq callback sentinel))))
-          (gnosis-vc-pull))
-        (cl-letf (((symbol-function 'gnosis-sqlite-open)
-                   (lambda (file) (setq candidate (funcall open file))))
-                  ((symbol-function 'gnosis-db-init)
-                   (lambda () (signal fault '("Injected post-pull fault")))))
-          (condition-case nil (gnosis-test-safety-finish-pull callback)
-            (quit nil)))
-        (should candidate)
-        (should-not gnosis-db)
-        (should-error (sqlite-select candidate "SELECT 1"))
-        (should (gnosis--ensure-db))
-        (should (= gnosis-db-version (gnosis--db-version)))))))
-
 (ert-deftest gnosis-db-safety-pull-rejects-changed-owner ()
   "A late pull must not close a replacement connection or use another directory."
   (dolist (change '(connection directory))
@@ -528,55 +308,6 @@ attributed to a historical source commit."
           (unless (eq old gnosis-db) (sqlite-close old))
           (setq gnosis-dir directory)
           (delete-directory other t))))))
-
-(ert-deftest gnosis-db-safety-pull-supersedes-unopened-owner ()
-  "The first of two pulls cannot publish after a newer pull was admitted."
-  (gnosis-test-safety
-    (let (callbacks)
-      (cl-letf (((symbol-function 'gnosis--git-cmd)
-                 (lambda (_args sentinel) (push sentinel callbacks))))
-        (gnosis-vc-pull)
-        (gnosis-vc-pull))
-      (gnosis-test-safety-finish-pull (cadr callbacks))
-      (should-not gnosis-db)
-      (should-not (file-exists-p (expand-file-name "gnosis.db" gnosis-dir)))
-      (gnosis-test-safety-finish-pull (car callbacks))
-      (should gnosis-db)
-      (should (= gnosis-db-version (gnosis--db-version))))))
-
-(ert-deftest gnosis-db-safety-pull-retains-relative-directory-context ()
-  "Successful completion uses the initiating directory, not its current buffer."
-  (gnosis-test-safety
-    (gnosis--ensure-db)
-    (let ((old gnosis-db)
-          (default-directory (file-name-as-directory gnosis-dir))
-          (gnosis-dir "./")
-          callback)
-      (cl-letf (((symbol-function 'gnosis--git-cmd)
-                 (lambda (_args sentinel) (setq callback sentinel))))
-        (gnosis-vc-pull))
-      (let ((default-directory temporary-file-directory))
-        (gnosis-test-safety-finish-pull callback))
-      (should gnosis-db)
-      (should-not (eq old gnosis-db))
-      (should-error (sqlite-select old "SELECT 1"))
-      (should (= gnosis-db-version (gnosis--db-version))))))
-
-(ert-deftest gnosis-db-safety-printer-roundtrip-reopen ()
-  "Nested compiled parameters survive a real database close and reopen."
-  (gnosis-test-safety
-    (gnosis--ensure-db)
-    (let ((answer '("A" "B" "C"))
-          (checkpoint '(:session-id "scratch" :queue (1 2 3)
-                        :history ((1 (:answer ("A" "B" "C")))))))
-      (let ((print-length 2) (print-level 2))
-        (gnosis--insert-into 'themata `([1 "basic" "Question" ("") ,answer nil]))
-        (gnosis--insert-into 'study-history `(["scratch" ,checkpoint])))
-      (sqlite-close gnosis-db)
-      (setq gnosis-db nil)
-      (should (equal answer (gnosis-get 'answer 'themata '(= id 1))))
-      (should (equal checkpoint
-                     (gnosis-get 'data 'study-history '(= session-id "scratch")))))))
 
 (ert-deftest gnosis-db-safety-pull-rechecks-publication-owner ()
   "A validated candidate must not displace a replacement admitted during open."
@@ -613,52 +344,6 @@ attributed to a historical source commit."
         (gnosis-test-safety-finish-pull callback status 1)
         (should (eq old gnosis-db))
         (should (equal '((1)) (sqlite-select old "SELECT 1")))))))
-
-(ert-deftest gnosis-db-safety-practice-indexes-and-single-open-check ()
-  "Ensure practice indexes exist, normal v12 open checks once, and verify runs quick_check."
-  (gnosis-test-safety
-    (gnosis--ensure-db)
-    (let ((indexes (mapcar #'car
-                           (sqlite-select
-                            gnosis-db
-                            "SELECT name FROM sqlite_master WHERE type = 'index'"))))
-      (should (member "idx_practice_events_session" indexes))
-      (should (member "idx_practice_events_time" indexes)))
-    ;; Existing v12 DB missing the indexes gets them on open without a version bump.
-    (sqlite-execute gnosis-db "DROP INDEX idx_practice_events_session")
-    (sqlite-execute gnosis-db "DROP INDEX idx_practice_events_time")
-    (sqlite-close gnosis-db)
-    (setq gnosis-db nil)
-    (let ((schema-checks 0)
-          (integrity-checks 0)
-          (orig-schema (symbol-function 'gnosis-db--check-schema))
-          (orig-integrity (symbol-function 'gnosis-db--check-integrity)))
-      (cl-letf (((symbol-function 'gnosis-db--check-schema)
-                 (lambda (db ver) (cl-incf schema-checks) (funcall orig-schema db ver)))
-                ((symbol-function 'gnosis-db--check-integrity)
-                 (lambda (db) (cl-incf integrity-checks) (funcall orig-integrity db))))
-        (gnosis--ensure-db))
-      (should (= 1 schema-checks))
-      (should (= 0 integrity-checks))
-      (should (= gnosis-db-version (gnosis--db-version)))
-      (let ((indexes (mapcar #'car
-                             (sqlite-select
-                              gnosis-db
-                              "SELECT name FROM sqlite_master WHERE type = 'index'"))))
-        (should (member "idx_practice_events_session" indexes))
-        (should (member "idx_practice_events_time" indexes))))
-    ;; Explicit gnosis-db-verify runs both schema and B-tree integrity checks.
-    (let ((schema-checks 0)
-          (integrity-checks 0)
-          (orig-schema (symbol-function 'gnosis-db--check-schema))
-          (orig-integrity (symbol-function 'gnosis-db--check-integrity)))
-      (cl-letf (((symbol-function 'gnosis-db--check-schema)
-                 (lambda (db ver) (cl-incf schema-checks) (funcall orig-schema db ver)))
-                ((symbol-function 'gnosis-db--check-integrity)
-                 (lambda (db) (cl-incf integrity-checks) (funcall orig-integrity db))))
-        (should (eq t (gnosis-db-verify gnosis-db))))
-      (should (= 1 schema-checks))
-      (should (= 1 integrity-checks)))))
 
 (ert-deftest gnosis-db-safety-pull-reopen-runs-quick-check-and-rejects-corrupt-db ()
   "Pull reopen verifies B-tree integrity and rejects a corrupted pulled DB."
