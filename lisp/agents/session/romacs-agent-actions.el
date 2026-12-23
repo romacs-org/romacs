@@ -28,6 +28,16 @@
   (unless (romacs-agent--harness-free-p session)
     (user-error "Session %s is busy: switch to %s once this turn ends" (romacs-agent-title session) mode)))
 
+(defun romacs-agent--mode-action (session builder &rest args)
+  "Build SESSION's mode action with BUILDER and ARGS, reserving no id on refusal."
+  (let* ((requests (romacs-agent-requests session))
+         (action (apply builder session args)))
+    (when (and (hash-table-p action) (process-live-p (romacs-agent-connection session))
+               (not (romacs-agent-caught-up session)))
+      (setf (romacs-agent-requests session) requests)
+      (user-error "Try changing mode again once the session catches up"))
+    action))
+
 (defun romacs-agent--change-mode (session options action note)
   "Apply OPTIONS and ACTION to SESSION, journal NOTE and save the result.
 ACTION is a live mode line, `restart', or nil for a change by options alone."
@@ -71,8 +81,8 @@ effect on the next turn."
           (romacs-agent--check-note session)
           (let* ((setter (romacs-agent--harness-get session :set-mode))
                  (plan-fn (and was-plan (not setter) (romacs-agent--harness-get session :plan)))
-                 (action (cond (setter (funcall setter session mode))
-                               (plan-fn (funcall plan-fn session nil mode))))
+                 (action (cond (setter (romacs-agent--mode-action session setter mode))
+                               (plan-fn (romacs-agent--mode-action session plan-fn nil mode))))
                  (label (or (plist-get (cdr entry) :label) mode)))
             (romacs-agent--change-mode
              session (append (list :mode mode) (romacs-agent--without options '(:plan :plan-from :mode)))
@@ -97,7 +107,7 @@ launch."
                        (romacs-agent--without options '(:plan :plan-from)))
        (when-let* ((line (romacs-agent--harness-get session :plan))
                    ((process-live-p (romacs-agent-connection session))))
-         (funcall line session on from))
+         (romacs-agent--mode-action session line on from))
        (romacs-mcp--object "type" "plan" "on" (if on t :false))))))
 
 (defun romacs-agent-proceed (id seq)
@@ -164,16 +174,21 @@ its policy, or another machine's through its service."
            (turn-uuid (gethash session romacs-agent--turn-uuids)))
       (unless (eq request (gethash request-id (romacs-agent-approvals session)))
         (user-error "Answer not sent. That request has expired"))
-      (unless (and (eq connection (romacs-agent-connection session)) (process-live-p connection)
-                   (romacs-agent-caught-up session))
+      (unless (romacs-agent--control-ready-p session connection)
         (signal 'romacs-agent-answer-not-sent '("Check the request again once the session catches up")))
-      (romacs-agent--answer session request-id connection line note)
-      (when (and plan allow (eq connection (romacs-agent-connection session))
-                 (process-live-p connection) (romacs-agent-caught-up session))
-        (romacs-agent-set-plan session nil))
-      (when (and note turn-uuid)
-        (puthash "turnUuid" turn-uuid note)
-        (romacs-agent--romacs-log session note)))))
+      (let ((claim (romacs-agent--answer session request-id connection line note)))
+        (when (and plan allow (romacs-agent--answer-current-p session connection claim request))
+          (romacs-agent-set-plan session nil))
+        (when (and note turn-uuid (romacs-agent--answer-current-p session connection claim request))
+          (puthash "turnUuid" turn-uuid note)
+          (romacs-agent--romacs-log session note))))))
+
+(defun romacs-agent--answer-current-p (session connection claim request)
+  "Whether SESSION still owns CLAIM for REQUEST on CONNECTION after a wait.
+An echo removes the request.  Cancellation or a new run also removes the claim."
+  (and (romacs-agent--control-ready-p session connection)
+       (memq claim (plist-get (romacs-agent-driver-state session) :answered))
+       (eq request (gethash claim (romacs-agent-approvals session) request))))
 
 (defun romacs-agent--answer-note (request-id allow message actor)
   "Build ACTOR's attribution note for REQUEST-ID, ALLOW and MESSAGE."
@@ -188,14 +203,14 @@ its policy, or another machine's through its service."
      "reason" (or message :null) "answers" answers)))
 
 (defun romacs-agent--answer (session request-id connection line note)
-  "Claim SESSION's REQUEST-ID while writing LINE and NOTE to CONNECTION."
+  "Return SESSION's claim for REQUEST-ID after writing LINE and NOTE to CONNECTION."
   ;; Sending can park.  A failed send must not release a newer run's claim.
   (let ((claim (copy-sequence request-id)))
     (setf (romacs-agent-driver-state session)
           (plist-put (romacs-agent-driver-state session) :answered
                      (cons claim (plist-get (romacs-agent-driver-state session) :answered))))
     (condition-case err
-        (romacs-agent--send-answer connection line note)
+        (progn (romacs-agent--send-answer connection line note) claim)
       ;; A quit leaves queued bytes for the next send on this connection.
       (quit
        (message "The answer may still be delivered")

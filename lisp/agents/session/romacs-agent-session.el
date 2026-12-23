@@ -248,20 +248,24 @@ own: the task's parent merges the task's.  Return the new session."
 (defun romacs-agent--revoke (session)
   "Withdraw work that would restart SESSION after an explicit Stop."
   (remhash session romacs-agent--relaunching)
+  (when (and (eq (plist-get (romacs-agent-pending-selection session) :state) 'restarting)
+             (plist-get (romacs-agent-limited session) :moving))
+    (romacs-agent--discard-limit-switch session))
   (when (plist-get (romacs-agent-driver-state session) :relaunching)
     (setf (romacs-agent-driver-state session) (plist-put (romacs-agent-driver-state session) :relaunching nil)))
   (romacs-agent-renew--stop session))
 
-(defun romacs-agent-stop (session &optional reaped)
+(defun romacs-agent-stop (session &optional reaped temporary)
   "End SESSION: its unit stops, ending the harness and everything it started.
 It reads ended, not detached: its supervisor, stopped too, journals no end.
 REAPED: its task is done and it only sleeps (`romacs-agent-reaped-p'); it
-reads idle, and its next message resumes it."
+reads idle, and its next message resumes it.  TEMPORARY is a prepared
+marker file for a reaper that has just checked the attachment."
   (unless reaped (romacs-agent--revoke session))
   (condition-case err
       (progn
         (unless reaped (romacs-agent-watch-stop session))
-        (romacs-agent--set-stopped session (if reaped 'reaped t)))
+        (romacs-agent--set-stopped session (if reaped 'reaped t) temporary))
     ((error quit)
      (when (romacs-agent-cancelled session) (romacs-agent--stop-harness session))
      (signal (car err) (cdr err))))

@@ -218,7 +218,7 @@
     (should (plist-get (romacs-agent-options session) :plan))))
 
 (ert-deftest romacs-agent-plan-claude-restores-only-on-the-answered-connection ()
-  (dolist (change '(replace closed replay none))
+  (dolist (change '(cancel echo replace closed replay none))
     (let* ((romacs-agent--turn-uuids (make-hash-table :test #'eq))
            (old (make-pipe-process :name "old" :noquery t))
            (new (make-pipe-process :name "new" :noquery t))
@@ -234,8 +234,12 @@
                      (lambda (process text)
                        (if sent
                            (setq mode (json-parse-string (gethash "write" (json-parse-string text))))
-                         ;; The answer send parks and another turn changes the attachment.
+                         ;; The answer send parks and another turn handles the request or attachment.
                          (pcase change
+                           ('cancel (romacs-agent--record session (romacs-mcp--object "seq" 1 "out"
+                                                   (romacs-mcp--object "type" "control_cancel_request" "request_id" "p1"))))
+                           ('echo (romacs-agent--record session (romacs-mcp--object "seq" 1 "in"
+                                                 (romacs-agent--claude-respond session "p1" t nil))))
                            ('replace (setf (romacs-agent-connection session) new))
                            ('closed (delete-process old))
                            ('replay (setf (romacs-agent-caught-up session) nil))))
@@ -243,12 +247,12 @@
             (puthash session "turn" romacs-agent--turn-uuids)
             (puthash "p1" (romacs-mcp--object "tool_name" "ExitPlanMode") (romacs-agent-approvals session))
             (romacs-agent-respond session "p1" t nil 'user)
-            (if (eq change 'none)
+            (if (memq change '(none echo))
                 (progn
                   (should (equal sent (list 'log old old)))
                   (should (equal (gethash "mode" (gethash "request" mode)) "bypassPermissions"))
                   (should-not (plist-get (romacs-agent-options session) :plan)))
-              (should (equal sent (list 'log old)))
+              (should (equal sent (list old)))
               (should (equal (romacs-agent-options session) options))))
         (when (process-live-p old) (delete-process old))
         (delete-process new)))))
@@ -553,6 +557,33 @@
           (romacs-agent-set-plan session nil))))
     (should (equal (gethash "mode" (gethash "collaborationMode" (gethash "params" (romacs-agent--codex-turn session 1 []))))
                    "default"))))
+
+(ert-deftest romacs-agent-plan-replay-blocks-live-controls ()
+  (dolist (driver '(claude codex agy))
+    (romacs-agent-plan-tests--with driver
+      (setf (romacs-agent-caught-up session) nil
+            (romacs-agent-harness-session session) "thread"
+            (romacs-agent-driver-state session) '(:turn "turn" :prompt "prompt"))
+      (should-error (romacs-agent-interrupt session) :type 'user-error)
+      (when (memq driver '(claude agy))
+        (should-error (romacs-agent-set-mode session "default") :type 'user-error)
+        (should-error (romacs-agent-set-plan session t) :type 'user-error)
+        (should-not (romacs-agent-options session)))
+      (should (= (romacs-agent-requests session) (romacs-agent-inputs session)))
+      (should-not written))))
+
+(ert-deftest romacs-agent-plan-selection-stays-on-its-attachment ()
+  (dolist (caught-up '(nil t))
+    (romacs-agent-plan-tests--with 'claude
+      (let ((requests (romacs-agent--claude-select session "b" "high")))
+        (cl-letf (((symbol-function 'romacs-agent--line)
+                   (lambda (_ object &optional _journal)
+                     (push object written)
+                     (setf (romacs-agent-connection session) 'replacement
+                           (romacs-agent-caught-up session) caught-up)))
+                  ((symbol-function 'run-at-time) #'ignore))
+          (romacs-agent--write-switch session '(:model "b" :effort "high") requests)
+          (should (equal written (list (cdar requests)))))))))
 
 (provide 'romacs-agent-plan-tests)
 ;;; romacs-agent-plan-tests.el ends here

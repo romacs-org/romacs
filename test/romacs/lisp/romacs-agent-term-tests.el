@@ -613,5 +613,46 @@
       (dolist (tool '("term_list" "term_open" "term_read" "term_send" "term_run" "term_wait"))
         (should (member tool names))))))
 
+
+(ert-deftest romacs-agent-term-line-count-work ()
+  (let ((obj (romacs-mcp--object "text" "one" "lines" 1)))
+    (cl-letf (((symbol-function 'romacs-agent-term-wait--line-count) (lambda (_) (ert-fail "recount"))))
+      (should (= 1 (gethash "lines" (romacs-agent-term-wait--fit obj)))))))
+(ert-deftest romacs-agent-term-wire-id ()
+  (let* ((id (make-string 1022 ?a))
+         (romacs-mcp--active (list :message (romacs-mcp--object "id" id)))
+         (reply (romacs-agent-page-fit 129940 (lambda (n) (romacs-mcp--object "x" (make-string n ?x))))))
+    (should (cdr (romacs-mcp--wire (romacs-agent-rpc-result id (romacs-mcp--result reply nil t)) t)))))
+
+(ert-deftest romacs-agent-term-large-completion ()
+  (with-temp-buffer
+    (insert (make-string 140000 ?界) (make-string 60000 ?\") "end")
+    (setq-local romacs-term-program-status (list :state 'done :message (make-string 150000 ?a)))
+    (cl-letf (((symbol-function 'romacs-term-last-output-bounds) (lambda () (cons 1 (point-max))))
+              ((symbol-function 'romacs-term-running-p) #'ignore)
+              ((symbol-function 'romacs-term-attention-entry) #'ignore))
+      (let* ((id (make-string 4000 ?a)) (romacs-mcp--polling (list nil id))
+             (watch (list :buffer (current-buffer) :name (buffer-name) :until-command-done t
+                          :command-done t :exit-code 7 :lines 20))
+             (reply (romacs-agent-term-wait--check-live watch 0)))
+        (should (cdr (romacs-mcp--wire (romacs-agent-rpc-result id (romacs-mcp--result reply nil t)) t)))
+        (should (= 7 (gethash "exit_code" reply)))
+        (should (string-suffix-p "end" (gethash "last_output" reply)))
+        (should (string-match-p "romacs_buffer_read" (gethash "note" reply)))))))
+(ert-deftest romacs-agent-term-recent-copy-work ()
+  (dolist (n '(1000 10000))
+    (dolist (suffix '("" "\n" "\n\n"))
+      (with-temp-buffer
+        (insert (apply #'concat (make-list n "old\n")) "joined" (propertize "\n" 'romacs-term-soft-wrap t)
+                "line\nlast" suffix)
+        (dolist (source '("recent" "recent-unwrapped"))
+          (let* ((expected (romacs-agent-term-wait--last-lines
+                            (if (equal source "recent") (buffer-string)
+                              (romacs-agent-term-wait--unwrap-region (point-min) (point-max))) 3))
+                 (copy (symbol-function 'buffer-substring-no-properties)) (chars 0))
+            (cl-letf (((symbol-function 'buffer-substring-no-properties)
+                       (lambda (start end) (cl-incf chars (- end start)) (funcall copy start end))))
+              (should (equal expected (plist-get (romacs-agent-term-read-snapshot (current-buffer) source 3) :text)))
+              (should (< chars 40)))))))))
+
 (provide 'romacs-agent-term-tests)
-;;; romacs-agent-term-tests.el ends here

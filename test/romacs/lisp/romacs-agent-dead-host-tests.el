@@ -289,6 +289,10 @@ The next goes into the turn it began.  The death was seen, or not yet."
             (romacs-agent-dead-host-tests--settle)
             (should (= (romacs-agent-dead-host-tests--told run) 1)))))))))
 
+(ert-deftest romacs-agent-dead-host-renew-after-no-turn-resumed ()
+  (let ((session (romacs-agent--make :id "cut" :title "test" :harness 'claude :state 'idle :interrupted t)))
+    (should (string-match-p "send a message" (cadr (should-error (romacs-agent-renew session) :type 'user-error))))))
+
 (ert-deftest romacs-agent-dead-host-resumed-for-none-goes-on-with-its-turn ()
   "Resumed for no message, a harness takes up the turn it was cut in."
   (romacs-agent-dead-host-tests--with
@@ -301,12 +305,24 @@ The next goes into the turn it began.  The death was seen, or not yet."
         (romacs-agent-dead-host-tests--kill run)
         (romacs-agent-dead-host-tests--wait "wake" (lambda () (romacs-agent-dead-host-tests--wakes run)))
         (setf (romacs-agent-dead-host-tests--wakes run) nil)
+        (should (string-match-p "interrupted" (cadr (should-error (romacs-agent-renew session) :type 'user-error))))
         (romacs-agent-resume session)
         (romacs-agent-dead-host-tests--wait "start" (lambda () (romacs-agent--ready-p session)))
         (should (equal (romacs-agent-dead-host-tests--read run) '("goes on: 1")))
         (should (romacs-agent-interrupted session))
         (romacs-agent--attempt-due session (car (gethash session romacs-agent--attempts)))
         (should (eq (romacs-agent-state session) 'running))
+        ;; Before the first answer the resumed turn has only its init.
+        (delete-process (romacs-agent-connection session))
+        (romacs-agent-dead-host-tests--wait
+         "reattach" (lambda () (and (process-live-p (romacs-agent-connection session)) (romacs-agent-caught-up session))))
+        (should (eq (romacs-agent-state session) 'running))
+        (should-not (romacs-agent--goes-p session (romacs-agent-item "later" :kind 'next)))
+        (setq session (romacs-agent-dead-host-tests--load run))
+        (romacs-agent-dead-host-tests--wait "restart" (lambda () (romacs-agent-caught-up session)))
+        (should (eq (romacs-agent-state session) 'running))
+        (should-not (romacs-agent-tools--idle-p session))
+        (should-not (romacs-agent--goes-p session (romacs-agent-item "later" :kind 'next)))
         (romacs-agent--line session (romacs-mcp--object "type" "finish"))
         (romacs-agent-dead-host-tests--wait "completion" (lambda () (romacs-agent-dead-host-tests--wakes run)))
         (should (string-search "[completed" (car (romacs-agent-dead-host-tests--wakes run))))
