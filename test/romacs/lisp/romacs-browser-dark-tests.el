@@ -139,6 +139,31 @@ print(f'{total / max(count, 1):.2f}')")
       (should-not romacs-browser--dark-mode-override)
       (should (eq (get-text-property 0 'face last-msg) 'romacs-browser-dark-badge)))))
 
+(ert-deftest romacs-browser-dark-a-failed-push-is-tried-again ()
+  "Dark mode counts as applied once both calls succeeded, whatever they
+return: a page's next state repeats a failed push, and no other."
+  (with-temp-buffer
+    (setq romacs-browser-page 1)
+    (let ((romacs-browser-dark-mode t) (failing "Emulation.setEmulatedMedia") (sent nil))
+      (cl-letf (((symbol-function 'romacs-browser-status) (lambda () '(:running t)))
+                ((symbol-function 'romacs-browser-page-state) (lambda (_) '(:url "about:blank")))
+                ((symbol-function 'romacs-browser-call)
+                 (lambda (_page method &rest _)
+                   (push method sent)
+                   (when (equal method failing) (error "Page asks"))
+                   nil)))
+        (cl-flet ((state ()
+                    (setq sent nil)
+                    (romacs-browser-dark--on-event 1 'state nil)
+                    (length sent)))
+          (should (= (state) 1))
+          (setq failing "Emulation.setAutoDarkModeOverride")
+          (should (= (state) 2))
+          (should-not romacs-browser-dark--applied)
+          (setq failing nil)
+          (should (= (state) 2))
+          (should (= (state) 0)))))))
+
 (ert-deftest romacs-browser-dark-media-query-toggle-and-customize-cef ()
   "CDP prefers-color-scheme follows open, toggle, navigation, and defcustom."
   (romacs-browser-dark-tests--with-cef
