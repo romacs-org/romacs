@@ -532,7 +532,7 @@ title, text, textTruncated, nextTextOffset, time}. view messages (default): prom
 wakes, assistant messages (one still streaming says so); activity adds tool calls (name and argument, status, output), \
 turn ends and notices (errors, compactions, renewals). The latest limit items (default 20, at most 100). Use beforeItemId with \
 earlierItemId for older items, afterItemId with nextItemId for newer items in the same view (after -1 from the start; hasMore: \
-newer ones remain). Text past maxCharsPerItem (default 4000, at most 20000) is cut: itemId with textOffset \
+newer ones remain). Text past maxCharsPerItem (default 4000, at most 20000) is cut: use each page's returned itemId with textOffset \
 nextTextOffset reads on. Read from the harness's own log, a message shows once the harness writes it. Numeric before/after \
 (earlierPosition/nextPosition) are relative to this snapshot and can skip items as history slides. IDs can expire \
 when records leave the window (historyCut) or the history source changes."

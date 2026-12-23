@@ -15,9 +15,9 @@
 ;; it, or an old chat's latest `romacs-agent-task-read--records', so a huge
 ;; transcript never holds the editor.  Positions count items from the
 ;; read's start: the history's own unless it was cut (historyCut).  An
-;; item's id is its record's place (its transcript coordinate, seq or tool
-;; id).  A harness log only grows, so what was read of it keeps its ids and
-;; positions; a message still streaming shows once its harness writes it.
+;; item's id identifies its source record. Assistant cursors also bind
+;; the text through the returned offset so the answer can keep growing
+;; without silently substituting a different answer at the same place.
 
 ;;; Code:
 
@@ -271,19 +271,19 @@ notices are items (the activity view)."
   items stream start replied (tools (make-hash-table :test #'equal)) activity)
 
 (defun romacs-agent-task-read--anchor (event)
-  "EVENT's place in its history, holding as the history grows: its
-record's seq, its transcript line's coordinate, or its turn's uuid; nil
-for none."
-  (let ((seq (plist-get event :seq)) (at (plist-get event :at)) (uuid (plist-get event :uuid)))
-    (cond ((integerp seq) (format "s%d" seq))
-          ((and (consp at) (integerp (car at)) (integerp (cdr at))) (format "a%d.%d" (car at) (cdr at)))
-          ((stringp uuid) (concat "u" uuid)))))
+  "Identify EVENT by its own record and position, independent of the window."
+  (let* ((seq (plist-get event :seq)) (at (plist-get event :at))
+         (record (or (plist-get event :message) (plist-get event :uuid)))
+         (place (cond ((integerp seq) (format "s%d" seq))
+                      ((and (consp at) (integerp (car at)) (integerp (cdr at)))
+                       (format "a%d.%d" (car at) (cdr at))))))
+    (if (stringp record) (concat place ":" record) place)))
 
 (defun romacs-agent-task-read--push (fold type event &rest fields)
   "Push an item of TYPE made at EVENT, with FIELDS (:status :title :text),
 onto FOLD's items; return it."
   (let ((item (append (list :type type :anchor (romacs-agent-task-read--anchor event)
-                            :time (plist-get event :time) :uuid (plist-get event :uuid))
+                            :time (plist-get event :time))
                       fields)))
     (push item (romacs-agent-task-read--fold-items fold))
     item))
@@ -387,9 +387,9 @@ view, so is the end, failed or interrupted as it says."
   "Give each of ITEMS, in order, its :id: its tool call's id, else its
 type and its anchor, else its type and the anchor before it (a turn end
 a log's reader made), a count after it when an earlier item has the
-same.  Bind log items to SOURCE and their turn so a replacement log
+same.  Bind log items to SOURCE and their own record so a replacement log
 cannot reuse their byte offsets."
-  (let ((seen (make-hash-table :test #'equal)) (previous "start") (turn (and source (secure-hash 'sha256 source))))
+  (let ((seen (make-hash-table :test #'equal)) (previous "start") (log-id (and source (secure-hash 'sha256 source))))
     (dolist (item items)
       (let* ((tool (plist-get item :tool-id))
              (anchor (plist-get item :anchor))
@@ -397,9 +397,7 @@ cannot reuse their byte offsets."
                          (anchor (concat (plist-get item :type) ":" anchor))
                          (t (concat (plist-get item :type) ":" previous "+"))))
              (count (puthash base (1+ (gethash base seen -1)) seen)))
-        (when (and source (member (plist-get item :type) '("user" "wake" "message")))
-          (setq turn (secure-hash 'sha256 (concat source (or (plist-get item :uuid) (plist-get item :text))))))
-        (when turn (setq base (concat base ":" turn)))
+        (when log-id (setq base (concat base ":" log-id)))
         (plist-put item :id (if (> count 0) (format "%s#%d" base count) base))
         (when anchor (setq previous anchor))))
     items))
@@ -435,6 +433,26 @@ clamps a limit past its maximum); DEFAULT when not given."
           ((not (integerp value)) (user-error "%s must be an integer" key))
           (t (max low (min high value))))))
 
+(defun romacs-agent-task-read--cursor (item end)
+  "Identify ITEM and the answer prefix already read through END."
+  (let ((id (plist-get item :id)))
+    (if (equal (plist-get item :type) "assistant")
+        (format "%d:%s:%s" end (secure-hash 'sha256 (plist-get item :text) 0 end) id)
+      id)))
+
+(defun romacs-agent-task-read--find (vec cursor &optional offset)
+  "Find CURSOR in VEC, allowing growth beyond its prefix but no gap to OFFSET."
+  (let* ((prefix (string-match (rx string-start (group (+ digit)) ":" (= 64 hex-digit) ":") cursor))
+         (end (and prefix (string-to-number (match-string 1 cursor))))
+         (id (if prefix (substring cursor (match-end 0)) cursor))
+         (pos (cl-position id vec :key (lambda (item) (plist-get item :id)) :test #'equal))
+         (item (and pos (aref vec pos))))
+    (if (and item (<= (or offset 0) (or end most-positive-fixnum))
+             (<= (or end 0) (length (plist-get item :text)))
+             (equal cursor (romacs-agent-task-read--cursor item (or end 0))))
+        pos
+      (user-error "History cursor expired or view changed. Items may be missing. Read the latest page again"))))
+
 (defun romacs-agent-task-read--object (item position max offset)
   "ITEM at POSITION as an object, its text from OFFSET, at most MAX
 characters of it, and where the rest begins when it is cut."
@@ -444,7 +462,7 @@ characters of it, and where the rest begins when it is cut."
          (end (and text (min (length text) (+ start max))))
          (cut (and text (< end (length text)))))
     (romacs-mcp--object
-     "position" position "itemId" (plist-get item :id) "type" (plist-get item :type)
+     "position" position "itemId" (romacs-agent-task-read--cursor item end) "type" (plist-get item :type)
      "status" (or (plist-get item :status) :null)
      "title" (if-let* ((title (plist-get item :title))) (substring-no-properties title) :null)
      "text" (if text (substring text start end) :null)
@@ -456,8 +474,7 @@ characters of it, and where the rest begins when it is cut."
   (let ((id (gethash (concat key "ItemId") arguments)))
     (if (memq id '(nil :null))
         (romacs-agent-task-read--int arguments key fallback low most-positive-fixnum)
-      (or (cl-position id vec :key (lambda (item) (plist-get item :id)) :test #'equal)
-          (user-error "History cursor expired or view changed. Items may be missing. Read the latest page again")))))
+      (romacs-agent-task-read--find vec id))))
 
 (defun romacs-agent-task-read--window (vec arguments)
   "The positions, (START . END), of VEC items a page given ARGUMENTS
@@ -483,10 +500,9 @@ the items, chronological, how many there are, and where to read on."
   (let* ((vec (vconcat items))
          (max (romacs-agent-task-read--int arguments "maxCharsPerItem" 4000 100 20000))
          (item-id (gethash "itemId" arguments))
-         (found (and item-id (or (cl-position item-id vec :key (lambda (item) (plist-get item :id)) :test #'equal)
-                                 (user-error "No item %s in the task's history read: read the page again" item-id))))
+         (offset (and item-id (romacs-agent-task-read--int arguments "textOffset" 0 0 most-positive-fixnum)))
+         (found (and item-id (romacs-agent-task-read--find vec item-id offset)))
          (window (if found (cons found (1+ found)) (romacs-agent-task-read--window vec arguments)))
-         (offset (and found (romacs-agent-task-read--int arguments "textOffset" 0 0 most-positive-fixnum)))
          (forward (or (integerp (gethash "after" arguments)) (stringp (gethash "afterItemId" arguments))))
          (size (- (cdr window) (car window))))
     (romacs-agent-page-fit
