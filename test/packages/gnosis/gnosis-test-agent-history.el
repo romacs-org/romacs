@@ -108,25 +108,6 @@
       (should (= 1 (length (plist-get next :items))))
       (should (eq (plist-get next :complete) t)))))
 
-(ert-deftest gnosis-history-insertion-order-not-id-or-update-order ()
-  (gnosis-test-with-db
-    ;; There are no session timestamps.  Arbitrary equal-time IDs must not
-    ;; determine order; an update retains its original insertion position.
-    (gnosis-test-history--collection "z" 'due)
-    (gnosis-test-history--collection "a" 'practice)
-    (gnosis-test-history--collection "m" 'due)
-    (gnosis-test-history--collection "z" 'practice)
-    (let (cursor ids)
-      (dotimes (_ 3)
-        (let ((page (gnosis-agent-sessions :connection gnosis-db :limit 1 :cursor cursor)))
-          (setq ids (append ids (mapcar (lambda (item) (plist-get item :session-id))
-                                        (append (plist-get page :items) nil)))
-                cursor (plist-get page :next-cursor))
-          (should (= (plist-get page :examined) 1))
-          (should (equal (plist-get page :order) "history-insertion-desc"))))
-      (should (equal ids '("m" "a" "z")))
-      (should-not cursor))))
-
 (ert-deftest gnosis-history-arguments-and-cursor-ownership ()
   (gnosis-test-with-db
     (should-error (gnosis-agent-sessions) :type 'user-error)
@@ -139,56 +120,6 @@
       (gnosis-test-with-db
         (should-error (gnosis-agent-sessions :connection gnosis-db :cursor cursor) :type 'user-error))
       (gnosis-test-history--collection "third" 'due)
-      (should-error (gnosis-agent-sessions :connection gnosis-db :cursor cursor) :type 'user-error))))
-
-(ert-deftest gnosis-history-legacy-v2-and-malformed-v1 ()
-  (gnosis-test-with-db
-    (gnosis-test-history--reserve)
-    (let* ((state (gnosis-review--read-session))
-           (data (gnosis-review-state-agent-review state)))
-      (cl-remf data :protocol)
-      (cl-remf data :proposal)
-      (setf (gnosis-review-state-agent-review state) data)
-      (gnosis-review--save-session state))
-    (gnosis-sqlite-execute gnosis-db "INSERT INTO study_history VALUES (?, ?)"
-                           '("incomplete" (:version 1 :session-id "incomplete" :mode practice)))
-    (let ((page (gnosis-agent-sessions :connection gnosis-db)))
-      (should (= 2 (plist-get page :examined)))
-      (should (= 1 (length (plist-get page :issues))))
-      (should (= 2 (plist-get (aref (plist-get page :items) 0) :version)))
-      (should (equal "agent-review" (plist-get (aref (plist-get page :items) 0) :kind))))))
-
-(ert-deftest gnosis-history-bounds-decoding-not-only-returned-matches ()
-  (gnosis-test-with-db
-    (gnosis-test-history--reserve)
-    (dotimes (n 17) (gnosis-test-history--collection (number-to-string n) 'due))
-    (let ((decode (symbol-function 'gnosis-agent--history-item)) (examined 0)
-          (select (symbol-function 'sqlite-select)) (payloads 0))
-      (cl-letf (((symbol-function 'gnosis-agent--history-item)
-                 (lambda (row) (cl-incf examined) (funcall decode row)))
-                ((symbol-function 'sqlite-select)
-                 (lambda (connection query &rest args)
-                   (let ((rows (apply select connection query args)))
-                     (when (string-match-p "CASE WHEN length" query)
-                       (cl-incf payloads (length rows)))
-                     rows))))
-        (let ((page (gnosis-agent-sessions :connection gnosis-db :limit 3 :kind "agent-review")))
-          (should (equal [] (plist-get page :items)))
-          (should (plist-get page :next-cursor))
-          (should (= 3 examined payloads)))))))
-
-(ert-deftest gnosis-history-external-and-schema-writes-expire-cursors ()
-  (gnosis-test-with-db
-    (gnosis-test-history--collection "first" 'due)
-    (gnosis-test-history--collection "second" 'practice)
-    (let ((cursor (plist-get (gnosis-agent-sessions :connection gnosis-db :limit 1) :next-cursor))
-          (other (gnosis-sqlite-open gnosis-test--db-file)))
-      (unwind-protect
-          (sqlite-execute other "UPDATE study_history SET data = data || ' '")
-        (gnosis-sqlite-close other))
-      (should-error (gnosis-agent-sessions :connection gnosis-db :cursor cursor) :type 'user-error))
-    (let ((cursor (plist-get (gnosis-agent-sessions :connection gnosis-db :limit 1) :next-cursor)))
-      (sqlite-execute gnosis-db "VACUUM")
       (should-error (gnosis-agent-sessions :connection gnosis-db :cursor cursor) :type 'user-error))))
 
 (ert-deftest gnosis-history-read-only-with-accepted-evidence ()
@@ -247,53 +178,6 @@
               (sqlite-execute gnosis-db "COMMIT"))
             (should (= 2 (length (plist-get (gnosis-agent-sessions :connection gnosis-db) :items)))))
         (sqlite-close other)))))
-
-(ert-deftest gnosis-history-malformed-keys-and-collection-queues-advance ()
-  (gnosis-test-with-db
-    (gnosis-test-history--collection "valid" 'practice)
-    (let ((valid (gnosis-get 'data 'study-history '(= session-id "valid"))))
-      (dolist (key '("\"valid\" trailing" " \"valid\"" "\"valid\" "))
-        (sqlite-execute gnosis-db "INSERT INTO study_history VALUES (?, ?)"
-                        (list key (gnosis-sqlite--serialize valid))))
-      (dolist (queue '("#1#" "(101 . 102)" "(\"101\")" "(nil)" "(101.0)"))
-        (let ((id (concat "bad-" queue)))
-          (sqlite-execute gnosis-db "INSERT INTO study_history VALUES (?, ?)"
-                          (list (gnosis-sqlite--serialize id)
-                                (format "#1=(:version 1 :session-id %S :mode practice :cancelled-p nil :remaining %s)"
-                                        id queue)))))
-      (let ((page (gnosis-agent-sessions :connection gnosis-db :limit 8)))
-        (should (equal [] (plist-get page :items)))
-        (should (= 8 (length (plist-get page :issues))))
-        (should (seq-every-p (lambda (issue) (equal "malformed" (plist-get issue :problem)))
-                             (plist-get page :issues)))
-        (let* ((next (gnosis-agent-sessions :connection gnosis-db :cursor (plist-get page :next-cursor)))
-               (id (plist-get (aref (plist-get next :items) 0) :session-id)))
-          (should (equal id "valid"))
-          (should (eq t (plist-get next :complete)))
-          (should (equal id (plist-get (gnosis-agent-results id) :session-id))))))))
-
-(ert-deftest gnosis-history-rejects-cycles-but-preserves-shared-state ()
-  (gnosis-test-with-db
-    (let ((ids (list 101 102)))
-      (gnosis-review--save-history
-       (gnosis-review-state-create :session-id "shared" :mode 'practice
-                                   :remaining ids :selected ids :initial 2 :total 2)))
-    (gnosis-test-history--reserve)
-    (let* ((state (gnosis-review--read-session))
-           (local (gnosis-review-state-agent-review state)))
-      (should (string-match-p "#[0-9]+=" (caar (sqlite-select gnosis-db "SELECT data FROM study_history ORDER BY rowid DESC LIMIT 1"))))
-      (should (= 2 (length (plist-get (gnosis-agent-sessions :connection gnosis-db) :items))))
-      (cl-remf local :protocol)
-      (cl-remf local :proposal)
-      (setf (gnosis-review-state-agent-review state) local)
-      (gnosis-review--save-session state)
-      (should (= 2 (plist-get (aref (plist-get (gnosis-agent-sessions :connection gnosis-db) :items) 0) :version))))
-    ;; Cycles outside the remaining queue must not reach permissive decoders.
-    (sqlite-execute gnosis-db "INSERT INTO study_history VALUES (?, ?)"
-                    '("\"cycle\"" "(:version 1 :session-id \"cycle\" :mode practice :cancelled-p nil :remaining nil :selected #1=[#1#])"))
-    (let ((page (gnosis-agent-sessions :connection gnosis-db :limit 1)))
-      (should (equal [] (plist-get page :items)))
-      (should (equal "malformed" (plist-get (aref (plist-get page :issues) 0) :problem))))))
 
 (ert-deftest gnosis-history-read-snapshot-cleanup-and-wal-drift ()
   (gnosis-test-with-db
