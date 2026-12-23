@@ -51,7 +51,7 @@ Follow a row from left to right. Links to tests open the examples.
 | Evaluation | [Reader](crates/romacs-vm/src/reader/mod.rs) → [compiler](crates/romacs-vm/src/compile.rs) → [dispatch loop](crates/romacs-vm/src/threaded.rs) and [instructions](crates/romacs-vm/src/threaded/) |
 | Lisp primitives | Search the Lisp name in [declarations by subject](crates/romacs-vm/src/prims/) or the [legacy registry](crates/romacs-vm/src/legacy_prim/registry.rs). |
 | Calling Lisp from a primitive | [`Step::Call`](crates/romacs-vm/src/prim.rs) saves live values in [continuation registers](crates/romacs-vm/src/threaded/continuation.rs). See [sorting with a predicate](crates/romacs-vm/src/prims/leaf_sequences.rs) and [the moving GC test](crates/romacs-vm/src/threaded/register_tests.rs) named `a_continuation_keeps_its_layout_across_a_moving_collection`. |
-| Native roots | [`romacs-brand`](crates/romacs-brand/src/lib.rs), [root frames](crates/romacs-vm/src/gc/roots.rs) and [rooting checks](crates/romacs-vm/tests/rooting_brand_rules.rs) |
+| Native roots | [`romacs-brand`](crates/romacs-brand/src/lib.rs), [root frames](crates/romacs-vm/src/gc/roots.rs) and [rooting checks](crates/romacs-vm-test-build/tests/rooting_brand_rules.rs) |
 | Memory | [`romacs-allocator`](crates/romacs-allocator/src/lib.rs), [heap tables](crates/romacs-vm/src/table.rs), [collector](crates/romacs-vm/src/gc.rs) and [tracing workers](crates/romacs-vm/src/gc_mark.rs) |
 | Worker VMs | [`isolate-spawn`](lisp/vm/isolate.el), [snapshot handoff](crates/romacs-vm/src/isolate.rs), [worker](crates/romacs-vm-gui/src/isolate_worker.rs) |
 
@@ -109,9 +109,10 @@ Follow a row from left to right. Links to tests open the examples.
 - [`romacs-infra`](crates/romacs-infra/src/lib.rs) isolates display tests.
   [`romacs-gui-oracle`](crates/romacs-gui-oracle/src/lib.rs) checks captures
   with [`romacs-test-fonts`](crates/romacs-test-fonts/src/lib.rs) fixtures.
-  [`romacs-vm-test-build`](crates/romacs-vm-test-build/src/lib.rs) and
+  [`romacs-vm-test-build`](crates/romacs-vm-test-build/src/lib.rs) collects VM
+  integration tests and hosts the VM-free source rules, and
   [`romacs-vm-gui-test-build`](crates/romacs-vm-gui-test-build/src/lib.rs)
-  collect integration tests at build time.
+  collects GUI integration tests at build time.
 - [Bundled Lisp](lisp/bundled.json) lists runtime and package directories.
   [Upstream changes](tools/lisp-upstream), [pins](ledger/) and
   [deliberate differences](ledger/divergences/) track GNU compatibility.
