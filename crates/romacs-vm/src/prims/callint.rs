@@ -64,7 +64,8 @@ const HISTORY: usize = 12; // reversed command-history items
 const FLAGS: usize = 13; // RECORD_THEN_FAIL | ARG_FROM_TTY
 const POSITION_ARGS: usize = 14;
 const STREAM: usize = 15; // the input stream the command variables were saved from
-const WIDTH: usize = 16;
+const SECRETS: usize = 16; // romacs--secret-answers at entry
+const WIDTH: usize = 17;
 const RECORD_THEN_FAIL: usize = 1;
 const ARG_FROM_TTY: usize = 2;
 
@@ -83,6 +84,7 @@ fn call_interactively(cx, function: Value; optional record_flag: Value, keys: Va
         return Err(Fault::Wrong("vectorp", keys));
     }
     saved[FUNCTION] = function;
+    saved[SECRETS] = spec_variable(cx, Known::SecretAnswers)?;
     saved[RECORD] = record_flag;
     saved[KEYS] = keys;
     saved[PREFIX] = context[4];
@@ -239,7 +241,10 @@ fn quotify(cx: &mut Leaf<'_>, v: Value) -> Value {
     }
 }
 
+/// Record ITEM, the call, in `command-history`, unless an answer read for its
+/// arguments held a secret (`romacs--secret-answers`).
 fn add_to_history(cx: &mut Leaf<'_>, item: Value, saved: Vec<Value>) -> Next {
+    if spec_variable(cx, Known::SecretAnswers)? != saved[SECRETS] { return recorded(cx, Value::NIL, &saved); }
     // calln (Qadd_to_history, Qcommand_history, ITEM, Qnil, Qt).
     let f = cx.intern("add-to-history");
     let history = cx.intern("command-history");

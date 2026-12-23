@@ -170,6 +170,7 @@ impl Vm {
         }
         let key_error = match (p, error) {
             (Op::Format | Op::Message, "floating-point overflow") => return Some((self.intern("overflow-error"), Value::NIL)),
+            (Op::Format | Op::Message, crate::eval_data::PRINT_SECRET) => return Some((self.intern("print-secret"), Value::NIL)),
             (Op::Featurep, "featurep subfeature fault") => {
                 let fault = self.feature_subfeature_matches(x, y).err()?;
                 return Some(self.fault(fault));
