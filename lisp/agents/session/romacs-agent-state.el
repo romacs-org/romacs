@@ -600,6 +600,8 @@ stream's increment (`romacs-agent--increments'), which only retimes it."
       (romacs-agent--hold-event session event)
     (romacs-agent--run-hook 'romacs-agent-event-functions session event)))
 
+(setq romacs-agent--stop-error-function #'romacs-agent--raise)
+
 (defun romacs-agent--title-from (session text)
   "Name SESSION, whose title was generated, after its first prompt TEXT."
   (let ((line (romacs-agent--task-line text)))
