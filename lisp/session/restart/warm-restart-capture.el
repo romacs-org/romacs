@@ -473,8 +473,16 @@ text's tick, its file gone.  Packages are asked first and not after."
   (let* ((warm-restart--asked (warm-restart--ask)) (plan (funcall planner)))
     (cons plan (cl-loop for entry in (plist-get plan :buffers) for buffer = (plist-get entry :buffer)
                         collect (list entry (cdr (gethash buffer warm-restart--asked))
-                                      (and (memq (plist-get entry :strategy) '(file text)) (buffer-live-p buffer)
+                                      (and (memq (plist-get entry :strategy) '(file text indirect)) (buffer-live-p buffer)
                                            (with-current-buffer buffer (cons (warm-restart--tick) (warm-restart--file-gone-p)))))))))
+
+(defun warm-restart--held-in (form seen)
+  "What image FORM, true to SEEN (`warm-restart--look'), holds: each text's
+buffer id and tick, a text it could not take not among them."
+  (let ((ids (mapcar (lambda (record) (plist-get record :id)) (plist-get form :buffers))))
+    (cl-loop for (entry _ text) in seen
+             for id = (and text (with-current-buffer (plist-get entry :buffer) (warm-restart--buffer-id)))
+             when (member id ids) collect (list id (car text)))))
 
 (defun warm-restart--write-records (file entries capture assemble &optional true-p)
   "Have ENTRIES written to FILE: (FORM . TICKET), the image form and what

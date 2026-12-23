@@ -68,11 +68,10 @@
                   'conflict-beside)))))
 
 (ert-deftest romacs-checkpoint-tests-exit-action ()
-  (should (eq (romacs-checkpoint--exit-action nil nil nil) 'clear))
-  (should (eq (romacs-checkpoint--exit-action '(e) t nil) 'clear))
-  (should (eq (romacs-checkpoint--exit-action '(e) nil t) 'clear))
+  (should (eq (romacs-checkpoint--exit-action nil nil) 'clear))
+  (should (eq (romacs-checkpoint--exit-action '(e) t) 'clear))
   ;; A signal, a logout, a bare `kill-emacs': the text stays recoverable.
-  (should (eq (romacs-checkpoint--exit-action '(e) nil nil) 'keep)))
+  (should (eq (romacs-checkpoint--exit-action '(e) nil) 'keep)))
 
 (ert-deftest romacs-checkpoint-tests-small-helpers ()
   (should (equal (romacs-checkpoint--bounded-undo '(1 2 3 4) 2) '((1 2) . t)))
@@ -153,8 +152,16 @@
         (with-current-buffer buffer (insert " late"))
         (romacs-checkpoint--at-exit)
         (should (string-search "again late" (rct--bytes own)))
-        ;; A planned restart carries the text: it goes.
+        ;; A planned restart's end decides after every hook: the image has
+        ;; the text as it is, or an older one, and only then it stays.
         (let ((romacs-keeper-restarting t)) (romacs-checkpoint--at-exit))
+        (should (file-exists-p own))
+        (let ((held (with-current-buffer buffer (list (list (warm-restart--buffer-id) (warm-restart--tick))))))
+          (with-current-buffer buffer (insert " later"))
+          (romacs-checkpoint--at-handover held)
+          (should (string-search "again late later" (rct--bytes own))))
+        (romacs-checkpoint--at-handover
+         (with-current-buffer buffer (list (list (warm-restart--buffer-id) (warm-restart--tick)))))
         (should-not (file-exists-p own))
         ;; So it does once the user, asked, let the text go; this session's only.
         (should (plist-get (romacs-checkpoint-now) :file))

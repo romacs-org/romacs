@@ -407,6 +407,8 @@ nothing: the restart's own messages come first.  The host calls this
       ;; before a warning takes a window.
       (with-demoted-errors "warm-restart: %S" (warm-restart--put-again))
       (warm-restart--announce report)
+      (when-let* ((pid (romacs-checkpoint--image-pid (romacs-checkpoint--image-source image))) ((not (eql pid (emacs-pid)))))
+        (run-at-time 0 nil #'romacs-checkpoint--after-restart pid))
       report)))
 
 (provide 'warm-restart-restore)

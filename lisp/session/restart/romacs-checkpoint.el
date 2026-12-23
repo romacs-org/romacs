@@ -25,10 +25,14 @@
 ;; A planned restart's image is claimed the same way by the session
 ;; restoring it (warm-restart-restore.el), so one that dies before its own
 ;; checkpoint holds the text leaves a stale claim.  Only its unsaved text
-;; is recovered here.  Stale files are read newest first.  A text that came
-;; back into a buffer here, or is that of the buffer with its id, is not
-;; brought back again.  Any other is another text, though a buffer here may
-;; read the same: twice does no harm, and not at all does.
+;; is recovered here.  What was typed past that image, while the restart
+;; went on, is in a checkpoint the old session left at its end, which the
+;; new one recovers once the image is back
+;; (`romacs-checkpoint--after-restart').  Stale files are read newest
+;; first.  A text that came back into a buffer here, or is that of the
+;; buffer with its id, is not brought back again.  Any other is another
+;; text, though a buffer here may read the same: twice does no harm, and
+;; not at all does.
 ;;
 ;; No image is let go of on trust (`romacs-checkpoint--let-go').  One that
 ;; an older build wrote may hold a view's data nobody can prove is here: it
@@ -562,20 +566,33 @@ or unsaved buffers the checkpoints never held."
     (pcase-let ((`(,line . ,warn) (romacs-checkpoint--summary results)))
       (if warn (display-warning 'romacs-checkpoint line) (message "%s" line)))))
 
+(defun romacs-checkpoint--recover-files (files)
+  "Recover the checkpoints and images FILES; their results, also in
+`romacs-checkpoint-last-report'."
+  (require 'warm-restart)
+  (setq romacs-checkpoint-last-report
+        (warm-restart-locally (delq nil (mapcar #'romacs-checkpoint--recover-file files)))))
+
+(defun romacs-checkpoint--take-up (stale)
+  "Recover the STALE checkpoints and say so, or say that there are some
+\(`romacs-checkpoint-auto-recover')."
+  (cond ((null stale) nil)
+        (romacs-checkpoint-auto-recover (romacs-checkpoint--announce (romacs-checkpoint--recover-files stale)))
+        (t (display-warning 'romacs-checkpoint
+                            (substitute-command-keys
+                             (format "%d crash checkpoint%s hold unsaved text: \\[romacs-checkpoint-recover] recovers, \\[romacs-checkpoint-discard] deletes"
+                                     (length stale) (if (cdr stale) "s" "")))))))
+
 ;;;###autoload
-(defun romacs-checkpoint-recover (&optional at-start)
+(defun romacs-checkpoint-recover ()
   "Recover every stale checkpoint (`romacs-checkpoint-stale'), newest
-first, and, but AT-START, what was set apart (`romacs-checkpoint--kept').
+first, and what was set apart (`romacs-checkpoint--kept').
 Each buffer comes back modified; a file changed on disk since comes back
 beside it.  A checkpoint is deleted once this session's own checkpoint
 holds what it recovered, and kept when any of it failed.  Return the
 results, also in `romacs-checkpoint-last-report'."
   (interactive)
-  (require 'warm-restart)
-  (let ((results (warm-restart-locally
-                   (delq nil (mapcar #'romacs-checkpoint--recover-file
-                                     (append (romacs-checkpoint-stale) (unless at-start (romacs-checkpoint--kept))))))))
-    (setq romacs-checkpoint-last-report results)
+  (let ((results (romacs-checkpoint--recover-files (append (romacs-checkpoint-stale) (romacs-checkpoint--kept)))))
     (when (called-interactively-p 'any)
       (if results (romacs-checkpoint--announce results) (message "No stale checkpoint")))
     results))
@@ -651,15 +668,34 @@ server has one to adopt, `--restore' started it, or its restore ran or waits."
 
 (defun romacs-checkpoint--startup-check ()
   "At a session's start, recover the stale checkpoints, or say there are
-some (`romacs-checkpoint-auto-recover'); not after a planned restart."
-  (unless (romacs-checkpoint-restart-under-way-p)
-    (if romacs-checkpoint-auto-recover
-        (romacs-checkpoint--announce (romacs-checkpoint-recover t))
-      (when-let* ((stale (romacs-checkpoint-stale)))
-        (display-warning 'romacs-checkpoint
-                         (substitute-command-keys
-                          (format "%d crash checkpoint%s hold unsaved text: \\[romacs-checkpoint-recover] recovers, \\[romacs-checkpoint-discard] deletes"
-                                  (length stale) (if (cdr stale) "s" ""))))))))
+some (`romacs-checkpoint--take-up'); not after a planned restart, which
+looks for its own session's (`romacs-checkpoint--after-restart')."
+  (unless (romacs-checkpoint-restart-under-way-p) (romacs-checkpoint--take-up (romacs-checkpoint-stale))))
+
+(defun romacs-checkpoint--image-pid (file)
+  "The pid of the session that wrote the restart's image FILE, by its name
+\(`warm-restart--image-name'), or nil."
+  (let ((name (romacs-checkpoint--original-name (file-name-nondirectory file))))
+    (and (string-match "\\`[0-9]+T[0-9]+-\\([0-9]+\\)\\.image\\'" name) (string-to-number (match-string 1 name)))))
+
+(defun romacs-checkpoint--of-session-p (file pid)
+  "Whether checkpoint FILE is of the session of process PID, or of one of
+this server's before it: a successor that did not come up may have taken
+up what PID's left."
+  (let ((meta (romacs-checkpoint--read-meta file)) (server (bound-and-true-p romacs-server-name)))
+    (or (eql (plist-get meta :pid) pid) (and server (equal (plist-get meta :server) server)))))
+
+(defun romacs-checkpoint--after-restart (pid &optional looks)
+  "Take up the checkpoint the session of process PID left, whose image was
+restored here: what its last look (`romacs-checkpoint--at-handover') found
+the image not to have.  It may be ending still, when a launcher started
+this one before its successor: look again each second, LOOKS times more,
+two minutes by default, longer than its supervisor lets it live."
+  (let ((info (romacs-checkpoint--proc-info pid)) (looks (or looks 120)))
+    (if (and (plist-get info :alive) (not (plist-get info :zombie)) (> looks 0))
+        (run-at-time 1 nil #'romacs-checkpoint--after-restart pid (1- looks))
+      (romacs-checkpoint--take-up
+       (seq-filter (lambda (file) (romacs-checkpoint--of-session-p file pid)) (romacs-checkpoint-stale))))))
 
 (defun romacs-checkpoint--start ()
   "Start the idle timer and the hooks; at a session's start, look for

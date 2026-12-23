@@ -495,7 +495,7 @@ file outside it, a symbolic link to TARGET."
 made from, or nil when it refused first.  ANSWER, when given, answers its
 questions (called with each prompt) and the restart is not forced."
   (let ((warm-restart-before-handover-functions (list hook)) (written nil))
-    (cl-letf (((symbol-function 'warm-restart-write)
+    (cl-letf (((symbol-function 'warm-restart--write)
                (lambda (&rest _) (setq written (warm-restart-plan)) (throw 'warm-restart-test-written nil)))
               ((symbol-function 'yes-or-no-p) (or answer (symbol-function 'yes-or-no-p))))
       (catch 'warm-restart-test-written (romacs-restart (not answer))))

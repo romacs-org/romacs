@@ -11,9 +11,11 @@
 ;; auto-save files: one private file per session, under the warm-restart
 ;; directory's checkpoints/, rewritten only when a buffer's text changed,
 ;; and deleted when no unsaved text is left, when the mode is turned off,
-;; and when the session ends with its text saved, let go when asked, or
-;; carried by a planned restart.  An end nobody confirmed (a signal, a
-;; logout) writes it afresh and keeps it, as GNU auto-saves then.
+;; and when the session ends with its text saved or let go when asked.  An
+;; end nobody confirmed (a signal, a logout) writes it afresh and keeps it,
+;; as GNU auto-saves then.  A planned restart's end deletes it only when
+;; the restart's image has every unsaved text as it is at the very last;
+;; else it writes it for the successor (`romacs-checkpoint--at-handover').
 ;;
 ;; The idle session does not wait for the disk: its checkpoint counts as
 ;; written only once it is there (`romacs-checkpoint--collect').  Whoever
@@ -122,12 +124,11 @@ when this session has a checkpoint on disk."
         ((and file-exists (equal entries last-signature)) 'skip)
         (t 'write)))
 
-(defun romacs-checkpoint--exit-action (unsaved confirmed restarting)
+(defun romacs-checkpoint--exit-action (unsaved confirmed)
   "What a session's end does with its checkpoint: `clear' when no UNSAVED
-text is left, the user CONFIRMED the exit, or a planned restart
-\(RESTARTING) carries the text in its image; else `keep', as after a
+text is left or the user CONFIRMED the exit; else `keep', as after a
 signal, a logout or a bare `kill-emacs'."
-  (if (or (not unsaved) confirmed restarting) 'clear 'keep))
+  (if (or (not unsaved) confirmed) 'clear 'keep))
 
 (defun romacs-checkpoint--bounded-undo (list limit)
   "LIST's first LIMIT entries, as (ENTRIES . CUT), CUT non-nil when some
@@ -500,23 +501,53 @@ the session is idle again, may have found it still there."
   (romacs-checkpoint--step (and (not (romacs-checkpoint--busy-p)) (current-idle-time)
                                 (>= (float-time (current-idle-time)) romacs-checkpoint-idle-delay))))
 
+(defun romacs-checkpoint--end (action)
+  "End with this session's checkpoint gone, when ACTION is `clear', or with
+its unsaved text of now in it.  No C-g cuts that short but where the disk
+does not answer (`romacs-checkpoint--settled'): the session then ends all
+the same, and says so where a log keeps it."
+  (if (eq action 'clear)
+      (romacs-checkpoint--clear)
+    (when (memq (condition-case nil (plist-get (romacs-checkpoint-now) :status) ((error quit) 'failed))
+                '(writing failed))
+      (romacs-checkpoint--log "ending without the newest unsaved text; the last checkpoint: %s"
+                              (or romacs-checkpoint--file "none")))))
+
 (defun romacs-checkpoint--at-exit ()
   "On `kill-emacs-hook': delete this session's checkpoint when its text is
-saved, let go or carried (`romacs-checkpoint--exit-action'); else write
-it afresh and keep it for the next session to recover.  No C-g cuts that
-short but where the disk does not answer (`romacs-checkpoint--settled'):
-the session then ends all the same, and says so where a log keeps it."
+saved or let go (`romacs-checkpoint--exit-action'); else write it afresh
+and keep it for the next session to recover.  A planned restart's end
+decides after every hook instead (`romacs-checkpoint--at-handover')."
+  (unless (bound-and-true-p romacs-keeper-restarting)
+    (romacs-checkpoint--own)
+    (let ((inhibit-quit t))
+      (with-demoted-errors "Checkpoint at exit: %S"
+        (romacs-checkpoint--end (romacs-checkpoint--exit-action (plist-get (romacs-checkpoint--scan) :entries)
+                                                                romacs-checkpoint--exit-confirmed))))))
+
+(defun romacs-checkpoint--ticks ()
+  "Each buffer that may hold unsaved text with its text's tick, read from
+memory: no package is asked, and nothing waits."
+  (cl-loop for buffer in (buffer-list) when (romacs-checkpoint--candidate-p buffer)
+           collect (cons buffer (buffer-chars-modified-tick buffer))))
+
+(defun romacs-checkpoint--at-handover (held)
+  "The last a session does whose successor restores an image that has HELD,
+each text's buffer id and tick: delete its checkpoint only when that is
+all its unsaved text as it is now.  Else write it, whether the mode is on
+or not, for the successor to bring back (`romacs-checkpoint--after-restart').
+The look asks packages, and one may edit: look until nothing changed
+since, four times at most."
   (romacs-checkpoint--own)
-  (let ((inhibit-quit t))
-    (with-demoted-errors "Checkpoint at exit: %S"
-      (pcase (romacs-checkpoint--exit-action (plist-get (romacs-checkpoint--scan) :entries)
-                                             romacs-checkpoint--exit-confirmed
-                                             (bound-and-true-p romacs-keeper-restarting))
-        ('clear (romacs-checkpoint--clear))
-        (_ (when (memq (condition-case nil (plist-get (romacs-checkpoint-now) :status) ((error quit) 'failed))
-                       '(writing failed))
-             (romacs-checkpoint--log "ending without the newest unsaved text; the last checkpoint: %s"
-                                     (or romacs-checkpoint--file "none"))))))))
+  (let ((inhibit-quit t) seen)
+    (or (cl-loop repeat 4 do (setq seen (romacs-checkpoint--ticks))
+                 (with-demoted-errors "Checkpoint at restart: %S"
+                   (let ((keys (romacs-checkpoint--keys (plist-get (romacs-checkpoint--scan) :entries))))
+                     (romacs-checkpoint--end (and (cl-every (lambda (key) (member (take 2 key) held)) keys) 'clear))))
+                 thereis (equal seen (romacs-checkpoint--ticks)))
+        (progn (romacs-checkpoint--end 'keep)
+               (romacs-checkpoint--log "ending while a buffer keeps changing; the last checkpoint: %s"
+                                       (or romacs-checkpoint--file "none"))))))
 
 (defun romacs-checkpoint--after-save ()
   "Delete this session's checkpoint once a save leaves no unsaved buffer."
