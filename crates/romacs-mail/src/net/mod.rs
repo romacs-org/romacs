@@ -36,6 +36,9 @@ pub enum ErrorKind {
     /// The message went out whole, and no answer says whether it was taken.
     Unconfirmed,
     Imap,
+    /// The server answered an IMAP command with NO or BAD: the connection
+    /// is still good for the next one.
+    ImapRefused,
     Config,
 }
 
@@ -49,7 +52,7 @@ impl ErrorKind {
             Self::Network => "network",
             Self::Smtp => "smtp",
             Self::Unconfirmed => "unconfirmed",
-            Self::Imap => "imap",
+            Self::Imap | Self::ImapRefused => "imap",
             Self::Config => "config",
         }
     }

@@ -101,7 +101,7 @@ impl ImapClient<TlsStream> {
     }
 
     fn upgrade_starttls(mut self, host: &str) -> Result<Self, NetError> {
-        let (_, code) = self.run_simple("STARTTLS", ErrorKind::Imap)?;
+        let (_, code) = self.run_simple("STARTTLS")?;
         let _ = code;
         if !self.reader.buffer().is_empty() {
             return Err(NetError::new(
@@ -196,7 +196,7 @@ impl<S: Read + Write> ImapClient<S> {
     ///
     /// Returns `Network` or `Imap` errors on transport or server failure.
     pub fn capability(&mut self) -> Result<Vec<String>, NetError> {
-        let (untagged, _) = self.run_simple("CAPABILITY", ErrorKind::Imap)?;
+        let (untagged, _) = self.run_simple("CAPABILITY")?;
         for item in untagged {
             if let Untagged::Capability(caps) = item {
                 self.capabilities = caps;
@@ -216,7 +216,7 @@ impl<S: Read + Write> ImapClient<S> {
             quote_imap_string(reference),
             quote_imap_string(pattern)
         );
-        let (untagged, _) = self.run_simple(&cmd, ErrorKind::Imap)?;
+        let (untagged, _) = self.run_simple(&cmd)?;
         let mut mailboxes = Vec::new();
         for item in untagged {
             if let Untagged::List(info) = item {
@@ -251,7 +251,7 @@ impl<S: Read + Write> ImapClient<S> {
     /// Returns `Network` or `Imap` errors on transport or server failure.
     pub fn uid_search(&mut self, criteria: &str) -> Result<Vec<u32>, NetError> {
         let cmd = format!("UID SEARCH {criteria}");
-        let (untagged, _) = self.run_simple(&cmd, ErrorKind::Imap)?;
+        let (untagged, _) = self.run_simple(&cmd)?;
         let mut uids = Vec::new();
         for item in untagged {
             if let Untagged::Search(mut batch) = item {
@@ -273,7 +273,7 @@ impl<S: Read + Write> ImapClient<S> {
         let cmd = format!(
             "UID FETCH {sequence_set} (UID FLAGS INTERNALDATE RFC822.SIZE BODY.PEEK[HEADER.FIELDS (MESSAGE-ID)])"
         );
-        let (untagged, _) = self.run_simple(&cmd, ErrorKind::Imap)?;
+        let (untagged, _) = self.run_simple(&cmd)?;
         let mut out = Vec::new();
         for item in untagged {
             if let Untagged::Fetch { items, .. } = item
@@ -295,7 +295,7 @@ impl<S: Read + Write> ImapClient<S> {
         sequence_set: &str,
     ) -> Result<Vec<MessageHeaderInfo>, NetError> {
         let cmd = format!("UID FETCH {sequence_set} (UID FLAGS)");
-        let (untagged, _) = self.run_simple(&cmd, ErrorKind::Imap)?;
+        let (untagged, _) = self.run_simple(&cmd)?;
         Ok(untagged
             .iter()
             .filter_map(|item| match item {
@@ -312,7 +312,7 @@ impl<S: Read + Write> ImapClient<S> {
     /// Returns `Network` or `Imap` errors if the body is absent or the request fails.
     pub fn uid_fetch_body(&mut self, uid: u32) -> Result<Vec<u8>, NetError> {
         let cmd = format!("UID FETCH {uid} (BODY.PEEK[])");
-        let (untagged, _) = self.run_simple(&cmd, ErrorKind::Imap)?;
+        let (untagged, _) = self.run_simple(&cmd)?;
         for item in untagged {
             if let Untagged::Fetch { items, .. } = item
                 && let Some((fetched_uid, body)) = fetch_items_to_body(&items)
@@ -343,7 +343,7 @@ impl<S: Read + Write> ImapClient<S> {
             op.command_token(),
             flags.join(" ")
         );
-        self.run_simple(&cmd, ErrorKind::Imap)?;
+        self.run_simple(&cmd)?;
         Ok(())
     }
 
@@ -372,7 +372,7 @@ impl<S: Read + Write> ImapClient<S> {
         self.expect_continuation(&tag, "APPEND")?;
         self.write_all(message)?;
         self.write_all(b"\r\n")?;
-        let (_, code) = self.read_until_tagged(&tag, ErrorKind::Imap, "APPEND")?;
+        let (_, code) = self.read_until_tagged(&tag, ErrorKind::ImapRefused, "APPEND")?;
         Ok(match code {
             Some(ResponseCode::AppendUid(au)) => Some(au),
             _ => None,
@@ -385,7 +385,7 @@ impl<S: Read + Write> ImapClient<S> {
     ///
     /// Returns `Network` or `Imap` errors on transport or server failure.
     pub fn noop(&mut self) -> Result<Vec<UntaggedEvent>, NetError> {
-        let (untagged, _) = self.run_simple("NOOP", ErrorKind::Imap)?;
+        let (untagged, _) = self.run_simple("NOOP")?;
         Ok(untagged.iter().filter_map(untagged_to_event).collect())
     }
 
@@ -395,7 +395,7 @@ impl<S: Read + Write> ImapClient<S> {
     ///
     /// Currently infallible; returns `Ok(())` even if the server closes early after `LOGOUT`.
     pub fn logout(mut self) -> Result<(), NetError> {
-        let _ = self.run_simple("LOGOUT", ErrorKind::Imap);
+        let _ = self.run_simple("LOGOUT");
         Ok(())
     }
 
@@ -406,7 +406,7 @@ impl<S: Read + Write> ImapClient<S> {
         default_ro: bool,
     ) -> Result<SelectedMailbox, NetError> {
         let cmd = format!("{verb} {}", quote_imap_string(mailbox));
-        let (untagged, code) = self.run_simple(&cmd, ErrorKind::Imap)?;
+        let (untagged, code) = self.run_simple(&cmd)?;
         let mut selected = SelectedMailbox {
             name: mailbox.to_string(),
             read_only: default_ro,
@@ -426,13 +426,12 @@ impl<S: Read + Write> ImapClient<S> {
     fn run_simple(
         &mut self,
         command: &str,
-        fail_kind: ErrorKind,
     ) -> Result<(Vec<Untagged>, Option<ResponseCode>), NetError> {
         let tag = self.alloc_tag();
         let line = format!("{tag} {command}\r\n");
         self.write_all(line.as_bytes())?;
         let verb = command.split_whitespace().next().unwrap_or("IMAP");
-        self.read_until_tagged(&tag, fail_kind, verb)
+        self.read_until_tagged(&tag, ErrorKind::ImapRefused, verb)
     }
 
     fn write_login_literals(
@@ -462,7 +461,7 @@ impl<S: Read + Write> ImapClient<S> {
                     ..
                 } if got == tag => {
                     return Err(NetError::new(
-                        ErrorKind::Imap,
+                        ErrorKind::ImapRefused,
                         format!("IMAP {verb} rejected ({status:?}): {text}"),
                     ));
                 }
