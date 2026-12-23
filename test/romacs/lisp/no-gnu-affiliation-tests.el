@@ -43,24 +43,56 @@
       (should (commandp command))
       (no-gnu-affiliation-tests--says-where (call-interactively command)))))
 
+(ert-deftest no-gnu-affiliation-bug-mail-to-own-address ()
+  "With an address set, the bug commands compose mail to it, and only it."
+  (let ((report-emacs-bug-address "bugs@example.org")
+        (mail-user-agent 'message-user-agent)
+        (patch (make-temp-file "patch" nil ".diff" "+++ b/lisp/help/help.el\n")))
+    (unwind-protect
+        (dolist (compose (list (lambda () (report-emacs-bug "topic"))
+                               (lambda () (submit-emacs-patch "topic" patch))))
+          (save-window-excursion
+            (funcall compose)
+            (should (derived-mode-p 'message-mode))
+            (should (equal (message-fetch-field "To") "bugs@example.org"))
+            (should (string-search "topic" (message-fetch-field "Subject")))
+            (should-not (string-search "gnu.org" (buffer-string)))
+            (set-buffer-modified-p nil)
+            (kill-buffer)))
+      (delete-file patch))))
+
 (ert-deftest no-gnu-affiliation-built-in-package-bug ()
   "A built-in package is Romacs's own; an installed one has its maintainer."
   (require 'package)
   (no-gnu-affiliation-tests--says-where
    (package-report-bug (package-desc-create :name 'org :dir 'builtin)))
-  (let (address)
-    (cl-letf (((symbol-function 'reporter-submit-bug-report)
-               (lambda (_address _name _vars hook)
+  (let (to cc)
+    (cl-letf (((symbol-function 'mail-position-on-field)
+               (lambda (field &rest _) (should (equal field "CC"))))
+              ((symbol-function 'reporter-submit-bug-report)
+               (lambda (address _name _vars hook)
+                 (setq to address)
                  (with-temp-buffer
-                   (insert "To: \n" mail-header-separator "\n")
                    (funcall hook)
-                   (setq address (buffer-string))))))
+                   (setq cc (buffer-string))))))
       (package-report-bug
        (package-desc-create
         :name 'other :dir nil
-        :extras '((:maintainer ("A" . "a@example.org") ("B" . "b@example.org"))))))
-    (should (string-search "b@example.org" address))
-    (should-not (string-search "gnu.org" address))))
+        :extras '((:maintainers ("A" . "a@example.org") ("B" . "b@example.org")))))
+      (should (equal to "a@example.org"))
+      (should (string-search "b@example.org" cc))
+      (package-report-bug
+       (package-desc-create
+        :name 'one :dir nil :extras '((:maintainer "A" . "a@example.org"))))
+      (should (equal to "a@example.org"))
+      (should (equal cc "")))))
+
+(ert-deftest no-gnu-affiliation-org-autoload ()
+  "Romacs's Org bug command is an autoload, which an installed Org's replaces."
+  (with-temp-buffer
+    (insert-file-contents (locate-library "loaddefs.el" t))
+    (should (search-forward "(autoload 'org-submit-bug-report \"org\"" nil t))
+    (should-not (search-forward "(defalias 'org-submit-bug-report" nil t))))
 
 (ert-deftest no-gnu-affiliation-library-bug ()
   "`lm-report-bug' mails a package's maintainer, never a Romacs file's upstream."
@@ -68,6 +100,14 @@
     (insert ";;; a.el --- a\n;; Maintainer: emacs-devel@gnu.org\n"
             ";; This file is part of Romacs.\n;;; Code:\n")
     (no-gnu-affiliation-tests--says-where (call-interactively #'lm-report-bug)))
+  (with-temp-buffer
+    (insert ";;; c.el --- c\n;; Maintainer: C <c@example.org>\n;;; Code:\n")
+    (setq buffer-file-name (expand-file-name "c.el" lisp-directory))
+    (unwind-protect
+        (no-gnu-affiliation-tests--says-where
+         (call-interactively #'lm-report-bug))
+      (setq buffer-file-name nil)
+      (set-buffer-modified-p nil)))
   (with-temp-buffer
     (insert ";;; b.el --- b\n;; Maintainer: B <b@example.org>\n;;; Code:\n")
     (let (to)

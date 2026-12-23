@@ -18842,7 +18842,8 @@ With optional NODE, go directly to that node."
 
 (defvar org--warnings nil
   "List of warnings Org has shown, latest first.")
-;;;###autoload
+;; An autoload, not the alias, so an installed Org's own command replaces it.
+;;;###autoload (autoload 'org-submit-bug-report "org" "Report a bug in Org." t)
 (defalias 'org-submit-bug-report #'report-emacs-bug)
 
 (defun org-install-agenda-files-menu ()

@@ -17752,7 +17752,7 @@ With `\\[universal-argument] \\[universal-argument]' prefix, restrict available 
 "Cycle through the files in `org-agenda-files'.
 If the current buffer visits an agenda file, find the next one in the list.
 If the current buffer does not, find the first agenda file." t)
-(defalias 'org-submit-bug-report #'report-emacs-bug)
+ (autoload 'org-submit-bug-report "org" "Report a bug in Org." t)
 (autoload 'org-reload "org"
 "Reload all Org Lisp files.
 With prefix arg UNCOMPILED, load the uncompiled versions.

@@ -4993,30 +4993,23 @@ DESC must be a `package-desc' object; built-in ones are Romacs's own."
   "Compose a bug report to the maintainers of the installed package DESC."
   (let* ((maint (package-maintainers desc 'no-error))
          (pkgdir (package-desc-dir desc))
-         (main-maint "UNKNOWN-PACKAGE-MAINTAINER")
-         (hook (let* ((addr (and maint (ietf-drums-parse-addresses maint)))
-                      (devel (cl-find "emacs-devel@gnu.org" addr
-                                      :test #'string-equal-ignore-case
-                                      :key #'car)))
-                 (lambda ()
-                   (and-let* ((main (or devel (car addr)))
-                              (others (prog1 (if (not devel)
-                                                 (cdr addr)
-                                               ;; GNU takes bugs on this list.
-                                               (setcar devel "bug-gnu-emacs@gnu.org")
-                                               (delq devel addr))
-                                        (setq main-maint (car main)))))
-
-                     (save-excursion
-                       (mail-position-on-field (if devel "X-Debbugs-CC" "CC"))
-                       (insert
-                        (mapconcat (lambda (e)
-                                     (ietf-drums-make-address (cdr e) (car e)))
-                                   others ", "))))
-                   (when devel
-                     (save-excursion
-                       ;; Its tracker wants the header, even empty.
-                       (mail-position-on-field "X-Debbugs-CC"))))))
+         (addresses (and maint (ietf-drums-parse-addresses maint)))
+         (devel (cl-find "emacs-devel@gnu.org" addresses
+                         :test #'string-equal-ignore-case :key #'car))
+         (main (or devel (car addresses)))
+         (others (remq main addresses))
+         (to (cond (devel "bug-gnu-emacs@gnu.org") ; GNU takes bugs here.
+                   (main (car main))
+                   (t "UNKNOWN-PACKAGE-MAINTAINER")))
+         (hook (lambda ()
+                 ;; GNU's tracker wants its header, even empty.
+                 (when (or devel others)
+                   (save-excursion
+                     (mail-position-on-field (if devel "X-Debbugs-CC" "CC"))
+                     (insert (mapconcat (lambda (e)
+                                          (ietf-drums-make-address
+                                           (cdr e) (car e)))
+                                        others ", "))))))
          (name (symbol-name (package-desc-name desc)))
          vars)
     (when pkgdir
@@ -5030,7 +5023,7 @@ DESC must be a `package-desc' object; built-in ones are Romacs's own."
                                 (default-toplevel-value (car ent)))))
               (push (car ent) vars))))))
     (dlet ((reporter-prompt-for-summary-p t))
-      (reporter-submit-bug-report main-maint name vars hook))))
+      (reporter-submit-bug-report to name vars hook))))
 
 ;;;; Introspection
 

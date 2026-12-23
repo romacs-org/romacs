@@ -1,6 +1,9 @@
 ;; Emacs versions when certain symbols and variables were first introduced,
 ;; for use in `describe-function'.
 ;;
+;; This file is used to explicitly override the heuristic scraping NEWS*
+;; files, when that would result in misleading information.
+;;
 ;; It should contain a single list of (VERSION TYPE SYMBOL), where
 ;; VERSION is the Emacs version when SYMBOL was introduced as a TYPE,
 ;; TYPE being `fun' or `var'.

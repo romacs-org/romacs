@@ -672,9 +672,11 @@ which do not include a recognizable synopsis."
 (defun lm--bug-maintainer ()
   "Return the (NAME . ADDRESS) to mail about the visited package, or nil.
 It is nil for a file of Romacs, whose Maintainer header credits upstream."
-  (unless (save-excursion
-            (goto-char (point-min))
-            (re-search-forward "^;+ This file is part of Romacs\\." nil t))
+  (unless (or (and buffer-file-name lisp-directory
+                   (file-in-directory-p buffer-file-name lisp-directory))
+              (save-excursion
+                (goto-char (point-min))
+                (re-search-forward "^;+ This file is part of Romacs\\>" nil t)))
     (car (lm-maintainers))))
 
 (defun lm-report-bug (topic)

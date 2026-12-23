@@ -341,7 +341,6 @@ this only says where to report: `romacs-project-url'."
 
     ;; This is so the user has to type something in order to send easily.
     (use-local-map (nconc (make-sparse-keymap) (current-local-map)))
-    (keymap-set (current-local-map) "C-c C-i" #'info-emacs-bug)
     (if can-insert-mail
         (keymap-set (current-local-map) "C-c M-i"
                     #'report-emacs-bug-insert-to-mailer))
@@ -355,7 +354,7 @@ this only says where to report: `romacs-project-url'."
 	(princ "While in the mail buffer:\n\n")
         (let ((help
                (substitute-command-keys
-                (format "%s%s%s%s"
+                (format "%s%s%s"
                         (if report-emacs-bug-send-command
                             (format "  Type \\[%s] to send the bug report.\n"
                                     report-emacs-bug-send-command)
@@ -364,10 +363,7 @@ this only says where to report: `romacs-project-url'."
                         (if can-insert-mail
                             "  Type \\[report-emacs-bug-insert-to-mailer] to \
 copy text to your preferred mail program.\n"
-                          "")
-                        "  Type \\[info-emacs-bug] to visit in Info the Emacs Manual section
-    about when and how to write a bug report, and what
-    information you should include to help fix the bug."))))
+                          "")))))
           (with-current-buffer "*Bug Help*"
             (insert help))))
       (shrink-window-if-larger-than-buffer (get-buffer-window "*Bug Help*")))
