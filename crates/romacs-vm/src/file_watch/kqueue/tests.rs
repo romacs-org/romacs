@@ -348,18 +348,20 @@ fn a_listing_from_before_a_watch_was_added_again_is_refused() {
 }
 
 /// A file replaced by one nobody may read is still watched, by its metadata,
-/// and so are the others of its directory.
+/// and so are the others of its directory. No watch of the whole directory
+/// here: it can turn sampling on by itself.
 #[test]
 fn a_named_file_that_cannot_be_opened_is_sampled_and_stops_no_watch() {
     use std::os::unix::fs::PermissionsExt;
     let tmp = tempfile::tempdir().unwrap();
     let (dir, new) = (tmp.path().join("dir"), tmp.path().join("new"));
-    let named = dir.join("named");
+    let (named, other) = (dir.join("named"), dir.join("other"));
     fs::create_dir(&dir).unwrap();
     fs::write(&named, "x").unwrap();
+    fs::write(&other, "x").unwrap();
     let mut watch = FileWatch::default();
-    let whole = subscribe(&mut watch, &dir, None);
     let file = subscribe(&mut watch, &dir, Some(b"named"));
+    let second = subscribe(&mut watch, &dir, Some(b"other"));
     let mut writer = File::create(&new).unwrap();
     writer.set_permissions(fs::Permissions::from_mode(0o000)).unwrap();
     fs::rename(&new, &named).unwrap();
@@ -367,11 +369,10 @@ fn a_named_file_that_cannot_be_opened_is_sampled_and_stops_no_watch() {
     watch.take_deliveries();
     std::io::Write::write_all(&mut writer, b"later").unwrap();
     expect_event(&mut watch, file, Action::Changed, &named);
-    let other = dir.join("other");
-    fs::write(&other, "z").unwrap();
-    expect_event(&mut watch, whole, Action::Created, &other);
-    assert!(watch.valid(file) && watch.valid(whole));
+    fs::write(&other, "later").unwrap();
+    expect_event(&mut watch, second, Action::Changed, &other);
+    assert!(watch.valid(file) && watch.valid(second));
     watch.remove(file);
-    watch.remove(whole);
+    watch.remove(second);
     assert!(watch.is_empty());
 }
