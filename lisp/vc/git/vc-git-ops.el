@@ -136,13 +136,14 @@ error.  Return a stopper."
 
 (cl-defun vc-git-ops-branch-delete (root name callback &key force expect)
   "Start deleting branch NAME in ROOT, even unmerged with FORCE; with
-EXPECT, a commit's id, only while NAME is at it, merged or not.
+EXPECT, a commit's id, only while NAME is at it, merged or not, and
+never the branch a symbolic NAME stands for.
 CALLBACK gets nil or git's error.  Return a stopper."
   (if (not expect)
       (vc-git--ops-run root (list "branch" (if force "-D" "-d") name) callback)
     (let ((stop nil))
       (setq stop (vc-git--ops-run
-                  root (list "update-ref" "-m" "drop" "-d" (concat "refs/heads/" name) expect)
+                  root (list "update-ref" "--no-deref" "-m" "drop" "-d" (concat "refs/heads/" name) expect)
                   (lambda (error)
                     (if error (funcall callback error)
                       ;; Its upstream and the like go with it, as `branch -D' does.

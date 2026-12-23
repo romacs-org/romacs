@@ -235,6 +235,23 @@ Refuse to run outside the test's scratch directory."
     (should (string-match-p "remove that worktree first" (vc-ops-tests--do t #'vc-ops-branch-delete "busy")))
     (should (member "busy" (vc-ops-tests--branches root)))))
 
+(ert-deftest vc-ops-delete-a-symbolic-branch-not-its-target ()
+  (vc-ops-tests--with-repo
+    (let ((tree (expand-file-name "tree" scratch)))
+      (vc-ops-tests--git root "worktree" "add" "-q" "-b" "feat" tree)
+      (vc-ops-tests--commit tree "b.txt" "b\n" "feature")
+      (vc-ops-tests--git root "symbolic-ref" "refs/heads/alias" "refs/heads/feat")
+      (let ((head (vc-ops-tests--head tree)))
+        ;; What it stands for moves while asked: kept.
+        (should (string-match-p "cannot lock ref"
+                                (vc-ops-tests--do (lambda (_) (vc-ops-tests--commit tree "c.txt" "c\n" "more") t)
+                                                  #'vc-ops-branch-delete "alias")))
+        (should (member "alias" (vc-ops-tests--branches root)))
+        (vc-ops-tests--git tree "reset" "-q" "--hard" head)
+        (should-not (vc-ops-tests--do t #'vc-ops-branch-delete "alias"))
+        (should-not (member "alias" (vc-ops-tests--branches root)))
+        (should (equal (vc-ops-tests--head tree) head))))))
+
 (ert-deftest vc-ops-set-a-branch-upstream ()
   (vc-ops-tests--with-repo
     (vc-ops-tests--git root "branch" "loose")
