@@ -104,7 +104,7 @@ This switch is used in conjunction with `printer-name'."
   "Name of program for printing a file.
 
 On MS-DOS and MS-Windows systems, if the value is an empty string then
-Romacs will write directly to the printer port named by `printer-name'.
+the output is written directly to the printer port named by `printer-name'.
 The programs `print' and `nprint' (the standard print programs on
 Windows NT and Novell Netware respectively) are handled specially, using
 `printer-name' as the destination for output; any other program is

@@ -103,7 +103,7 @@ cannot be done; FILL's values and the keys to press are checked by
   (when (and action (not ref) (not (equal action "press"))) (user-error "%s needs the ref of an element" action))
   (when (and (member action '("type" "press" "select")) (not text))
     (user-error "%s needs text: %s" action
-                (pcase action ("type" "what to type") ("press" "the keys, in Elisp notation (RET, TAB, <down>)")
+                (pcase action ("type" "what to type") ("press" "the keys, in `kbd' notation (RET, TAB, <down>)")
                        (_ "the option's value or text"))))
   (when (and question (not (member question '("accept" "dismiss"))))
     (user-error "dialog is accept or dismiss")))
@@ -117,7 +117,7 @@ in its order, each VALUE as the page takes it."
            collect (cons (aref pair 0) (romacs-agent-browser--fill-value (aref pair 1)))))
 
 (defun romacs-agent-browser--presses (text)
-  "The key presses TEXT, keys in Elisp notation, makes."
+  "The key presses TEXT, keys in `kbd' notation, makes."
   (mapcar #'romacs-agent-browser-key-press (romacs-agent-browser-keys text)))
 
 (defun romacs-agent-browser--stopped-note (left action acted)
@@ -732,7 +732,7 @@ is in and the page settled: its url and title, changed (url, content, fields or 
 a press the element that has the focus (focus). fill, set first: [ref, value] pairs, in their order: text for a text \
 field (replaces its text), a date, time, number or \
 color; an option's value or text for a select; true or false for a checkbox or radio. action, after: click; type \
-(replaces the field's text with text); press (text is keys in Elisp notation, RET, TAB, <down>, C-a, sent to \
+(replaces the field's text with text); press (text is keys in `kbd' notation, RET, TAB, <down>, C-a, sent to \
 the element ref focuses, else to the one that has the focus); select (the option whose value or text is text); \
 upload (ref of a file input, including a hidden one, and files: absolute local file paths, no directories; \
 selection can start sending immediately). \

@@ -550,7 +550,7 @@ which can be either a regexp matching a font name or a font-spec."
 
 (defvar android-fonts-enumerated nil
   "Whether or not fonts have been enumerated already.
-On Android, Romacs uses this variable internally at startup.")
+On Android, this variable is used internally at startup.")
 
 (defun normal-top-level ()
   "Romacs calls this function when it first starts up.
@@ -1112,8 +1112,7 @@ init-file, or to a default value if loading is not possible."
           (format-message "\
 An error occurred while loading `%s':\n\n%s\n\n\
 To ensure normal operation, you should investigate and remove the
-cause of the error in your initialization file.  Start Romacs with
-the `--debug-init' option to view a complete error backtrace."
+cause of the error in your initialization file."
                           user-init-file
                           (error-message-string error))
           :warning)

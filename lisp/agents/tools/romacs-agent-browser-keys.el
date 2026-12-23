@@ -31,9 +31,9 @@ Windows key code and the text it types, as browser_keys.rs has them.")
 one, the key code.")
 
 (defun romacs-agent-browser-keys (text)
-  "The events of TEXT, keys in Elisp notation, or a `user-error'."
+  "The events of TEXT, keys in `kbd' notation, or a `user-error'."
   (let ((keys (condition-case nil (key-parse text) (error nil))))
-    (if (and keys (> (length keys) 0)) (append keys nil) (user-error "Not keys in Elisp notation: %s" text))))
+    (if (and keys (> (length keys) 0)) (append keys nil) (user-error "Not keys in `kbd' notation: %s" text))))
 
 (defun romacs-agent-browser-keys--character-code (char)
   "The Windows key code of the US-layout key that types CHAR, and whether
