@@ -191,7 +191,7 @@ fn startup_applies_the_inits_frame_alists_once() {
         let answer = crate::evaluator::on_evaluator(move || {
             let mut vm = displayed();
             let home = crate::test_home::private_home(&mut vm, &format!("fonts-alists-{screen}"));
-            let started = crate::startup::initialize_loadup(&mut vm, crate::startup::Launch::Loadup, None).unwrap();
+            let started = crate::startup::initialize_loadup(&mut vm, None).unwrap();
             printed(&mut vm, &format!("(progn (setq inhibit-startup-screen {screen})
                     (setf (alist-get 'alpha-background default-frame-alist) 80)
                     (setq initial-frame-alist '((alpha . 90)))
@@ -229,7 +229,7 @@ fn loadup_on_the_display_finishes_startup_with_the_prettify_init() {
     let answer = crate::evaluator::on_evaluator(|| {
         let mut vm = displayed();
         let home = crate::test_home::private_home(&mut vm, "fonts-prettify");
-        let started = crate::startup::initialize_loadup(&mut vm, crate::startup::Launch::Loadup, None).unwrap();
+        let started = crate::startup::initialize_loadup(&mut vm, None).unwrap();
         printed(&mut vm, "(progn (add-hook 'emacs-lisp-mode-hook #'prettify-symbols-mode)
                 (add-hook 'emacs-startup-hook (lambda () (setq prettify-startup-ran t))) t)");
         crate::startup::finish_loadup(&mut vm, &started).unwrap();

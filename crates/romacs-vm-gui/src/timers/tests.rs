@@ -3,12 +3,12 @@ use crate::test_world::Boot;
 #[path = "../../tests/support/evaluator.rs"]
 mod evaluator;
 
-const ECHO: Boot = Boot { echo_area: true, ..Boot::GNU_ONLY };
+const ECHO: Boot = Boot { echo_area: true, ..Boot::LOADUP };
 
 fn timer_vm(name: &str, boot: Boot) -> Vm {
     let (mut vm, loadup) = crate::test_world::chain(boot);
     crate::test_home::private_home(&mut vm, name);
-    crate::startup::resume_loadup(&mut vm, boot.launch, loadup).unwrap();
+    crate::startup::resume_loadup(&mut vm, loadup).unwrap();
     vm
 }
 
@@ -417,7 +417,7 @@ fn timers_scheduled_during_a_key_wait_fire_on_time() {
 /// slowness.
 #[test]
 fn a_rescheduling_timer_never_starves_a_wait() {
-    session("timers-rescheduling", Boot::GNU_ONLY, |vm| {
+    session("timers-rescheduling", Boot::LOADUP, |vm| {
         let rescheduling = "(setq timer-list nil timer-idle-list nil unread-command-events nil runs 0 start (float-time))
             (defun rescheduling () (setq runs (1+ runs)) (when (< (- (float-time) start) 10) (run-with-timer 0 nil #'rescheduling)))
             (run-with-timer 0 nil #'rescheduling)";
@@ -466,7 +466,7 @@ fn process_body() {
         .stdin(std::process::Stdio::piped()).output().unwrap();
     let expected = String::from_utf8(gnu.stdout).unwrap();
     assert_eq!(expected, "(nil (\"open\") (\"hi\") t)", "pinned GNU");
-    let mut vm = timer_vm("timers-process", Boot::GNU_ONLY);
+    let mut vm = timer_vm("timers-process", Boot::LOADUP);
     vm.set_host_input(Some(Box::new(Waiting(vec![]))));
     printed(&mut vm, "(setq timer-list nil timer-idle-list nil)");
     assert_eq!(printed(&mut vm, &form), expected, "read-event's wait");
@@ -498,7 +498,7 @@ fn process_body() {
 /// loop's idle step returns at once.
 #[test]
 fn a_streaming_process_starves_neither_keys_nor_timers() {
-    session("timers-streaming", Boot::GNU_ONLY, |vm| {
+    session("timers-streaming", Boot::LOADUP, |vm| {
         printed(vm, "(setq timer-list nil timer-idle-list nil bytes 0)");
         // Output for 5 s, faster than its filter, which works on each
         // chunk as a parser does, takes it: the pipe is never empty. The

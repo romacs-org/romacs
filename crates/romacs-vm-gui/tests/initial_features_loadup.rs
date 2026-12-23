@@ -27,7 +27,7 @@ fn loadup_provides_emacs_and_romacs_for_use_package() {
         let mut vm = Vm::new();
         vm.set_frame_geometry(1200, 800, 20, 10).unwrap();
         home::private_home(&mut vm, "initial-features");
-        let started = startup::initialize_loadup(&mut vm, startup::Launch::Loadup, None).unwrap();
+        let started = startup::initialize_loadup(&mut vm, None).unwrap();
         vm.eval_source("(setq inhibit-startup-screen t)").unwrap();
         startup::finish_loadup(&mut vm, &started).unwrap();
         vm.eval_source(FORM).unwrap().display().unwrap()

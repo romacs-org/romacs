@@ -32,9 +32,7 @@ Examples:
 
 const ADVANCED: &str = "
 Startup and diagnostics:
-  --loadup              run Romacs's whole Lisp, as a launch does by default;
-                        after --gnu-lisp, undo it
-  --gnu-lisp            load GNU Lisp alone
+  --loadup              accepted for older launchers; every launch does it
   --world-store DIR     keep worlds in DIR (default $XDG_CACHE_HOME/romacs/worlds-2)
   --world-build         prepare the live and batch worlds without opening
                         a window, then exit. Before --batch, prepare only
@@ -86,17 +84,16 @@ pub(super) struct Restart {
 }
 
 impl Restart {
-    /// Name the default mode among the flags: a restart may go to an older
-    /// build, whose default is another.
+    /// Name `--loadup` among the flags: a restart may go to an older build,
+    /// whose default is another.
     fn name_mode(&mut self) {
-        if !self.flags.iter().any(|flag| flag == "--loadup" || flag == "--gnu-lisp") {
+        if !self.flags.iter().any(|flag| flag == "--loadup") {
             self.flags.insert(0, "--loadup".to_owned());
         }
     }
 }
 
 pub(super) struct Session {
-    pub launch: startup::Launch,
     pub init: Init,
     pub restart: Restart,
     pub server: Server,
@@ -111,7 +108,7 @@ pub(super) struct Session {
 impl Default for Session {
     fn default() -> Self {
         Self {
-            launch: startup::Launch::Loadup, init: Init::User, restart: Restart::default(), server: Server::default(),
+            init: Init::User, restart: Restart::default(), server: Server::default(),
             socket: None, geometry: None, live: true, g1: false, force_gc: false, floor: None,
         }
     }
@@ -162,21 +159,21 @@ impl Worlds {
 
     /// Census and build use the session's collector and tracing but no window.
     pub(super) fn prepare(self, session: &Session) -> Result<Option<Store>, String> {
-        let loadup = session.live && session.launch == startup::Launch::Loadup;
+        let live = session.live;
         if self.census {
-            if !loadup { return Err("--world-census needs a live launch without --gnu-lisp".into()); }
+            if !live { return Err("--world-census needs a live launch".into()); }
             self.show_census()?;
             return Ok(None);
         }
         if self.build {
-            if !loadup { return Err("--world-build needs a live launch without --gnu-lisp".into()); }
+            if !live { return Err("--world-build needs a live launch".into()); }
             let store = build_store(self.store)?;
             world::prepare(&world::open(store.clone())?)?;
             batch::prepare_beside(store);
             return Ok(None);
         }
         let named = self.store;
-        let path = match (loadup, romacs_vm::world::store::disabled()) {
+        let path = match (live, romacs_vm::world::store::disabled()) {
             (true, false) => named.clone().or_else(default_store),
             (true, true) => {
                 romacs_vm::host::event_line("romacs-world", &serde_json::json!({"mode": "source", "reason": "ROMACS_WORLD=off"}));
@@ -189,7 +186,7 @@ impl Worlds {
         if let Some(store) = path.as_ref().filter(|_| romacs_vm::world::store::building()) {
             world::build_here(&world::open(store.clone())?)?;
         }
-        if loadup && !romacs_vm::world::store::building() {
+        if live && !romacs_vm::world::store::building() {
             batch::configure_compiled_lisp(named.as_deref(), true, None);
         }
         Ok(Some(Store { path, try_installed: named.is_none() && batch::environment_store().is_none() }))
@@ -353,8 +350,7 @@ impl Options {
                 let value = remaining.next().ok_or("missing GC floor")?;
                 session.floor = Some(value.parse::<usize>().map_err(|e| e.to_string())?);
             }
-            "--gnu-lisp" => session.launch = startup::Launch::GnuOnly,
-            "--loadup" => session.launch = startup::Launch::Loadup,
+            "--loadup" => {}
             _ => return Ok(false),
         }
         session.restart.flags.push(arg.to_owned());
@@ -424,30 +420,24 @@ mod tests {
 
     #[test]
     fn quick_launch_survives_no_init_and_live_keeps_the_named_socket() {
-        let args = ["-Q", "--no-init", "--wayland", "probe", "--live", "--gnu-lisp", "--loadup", "--geometry", "900x640"];
+        let args = ["-Q", "--no-init", "--wayland", "probe", "--live", "--loadup", "--geometry", "900x640"];
         let Command::Session(options) = parse(args.map(str::to_owned).into()).unwrap() else { panic!("expected a session") };
         assert!(options.session.init == Init::Quick);
         assert!(options.session.live);
         assert_eq!(options.session.socket.as_deref(), Some("probe"));
-        assert_eq!(options.session.launch, startup::Launch::Loadup);
         assert_eq!(options.session.geometry, Some((900, 640)));
     }
 
-    /// A launch that names no mode runs the whole Lisp. `--loadup`, which
-    /// launchers and older builds' restarts pass, still says so.
+    /// `--loadup`, which launchers and older builds' restarts pass, is
+    /// accepted, and a restart names it, as the build it goes to may need it.
     #[test]
-    fn a_launch_runs_the_whole_lisp_unless_told_otherwise() {
-        let Command::Session(options) = parse(vec!["-q".to_owned()]).unwrap() else { panic!("expected a session") };
-        assert_eq!(options.session.launch, startup::Launch::Loadup);
-        assert_eq!(options.session.restart.flags, ["--loadup", "-q"], "a restart names the mode");
-        for (flag, launch) in [
-            ("--loadup", startup::Launch::Loadup), ("--gnu-lisp", startup::Launch::GnuOnly),
-        ] {
-            let Command::Session(options) = parse(vec![flag.to_owned()]).unwrap() else { panic!("expected a session") };
-            assert_eq!(options.session.launch, launch);
-            assert_eq!(options.session.restart.flags, [flag]);
+    fn a_restart_names_loadup_and_no_other_mode_is_known() {
+        for args in [vec!["-q"], vec!["--loadup", "-q"]] {
+            let args = args.into_iter().map(str::to_owned).collect();
+            let Command::Session(options) = parse(args).unwrap() else { panic!("expected a session") };
+            assert_eq!(options.session.restart.flags, ["--loadup", "-q"]);
         }
-        assert_eq!(parse(vec!["--no-gnu-lisp".to_owned()]).err().as_deref(), Some("unknown option --no-gnu-lisp"));
+        assert_eq!(parse(vec!["--gnu-lisp".to_owned()]).err().as_deref(), Some("unknown option --gnu-lisp"));
     }
 
     #[test]

@@ -22,7 +22,7 @@ fn startup_order(scenario: &'static str) {
         for (file, text) in [("visited.txt", "visited\n"), ("chosen.txt", "chosen\n"), ("sub/visited.txt", "visited\n")] {
             std::fs::write(home.join(file), text).unwrap();
         }
-        let mut started = resume_loadup(&mut vm, Launch::Loadup, loadup).unwrap();
+        let mut started = resume_loadup(&mut vm, loadup).unwrap();
         // GNU ran in HOME, so relative names and the command line's
         // directory are HOME's.
         printed(&mut vm, &format!("(let ((dir {})) (setq command-line-default-directory dir)
@@ -114,14 +114,14 @@ fn a_boot_under_home_keeps_nothing_of_the_builders_session() {
         let mut vm = Vm::new();
         vm.set_frame_geometry(1200, 800, 20, 10).unwrap();
         vm.eval_source(&format!("(setq process-environment (cons {} process-environment))", lisp_string(&format!("HOME={builder}")))).unwrap();
-        let loadup = initialize_chain(&mut vm, Launch::GnuOnly, None, &dir).unwrap();
-        install_session_definitions(&mut vm, Launch::GnuOnly, &dir).unwrap();
+        let loadup = initialize_chain(&mut vm, None, &dir).unwrap();
+        install_session_definitions(&mut vm, &dir).unwrap();
         let state = "(list (string-prefix-p (expand-file-name \"~\") default-directory) (file-name-absolute-p default-directory) \
                           (string-prefix-p \"~\" default-directory) abbreviated-home-dir command-line-processed)";
         let booted = printed(&mut vm, state);
         private_home(&mut vm, "boot-under-home");
         vm.eval_source("(setq process-environment (append '(\"LANG=en_US.UTF-8\" \"LC_ALL\" \"LC_CTYPE\") process-environment))").unwrap();
-        resume_loadup(&mut vm, Launch::GnuOnly, loadup).unwrap();
+        resume_loadup(&mut vm, loadup).unwrap();
         (booted, printed(&mut vm, "(list (file-directory-p default-directory) (string-prefix-p \"~\" default-directory) command-line-processed \
                                              (string-prefix-p (expand-file-name \"~\") (expand-file-name user-emacs-directory)) \
                                              eol-mnemonic-dos current-locale-environment locale-coding-system)"))
@@ -148,7 +148,7 @@ fn loadup_launch_runs_the_shared_chain_and_keeps_a_cursor() {
     let (rows, complete, sites, mode_line, keys, live, ran, bundled) = on_evaluator(|| {
         let (mut vm, loadup) = crate::test_world::chain(crate::test_world::Boot { echo_area: true, ..crate::test_world::Boot::LOADUP });
         private_home(&mut vm, "shared-chain");
-        let started = resume_loadup(&mut vm, Launch::Loadup, loadup).unwrap();
+        let started = resume_loadup(&mut vm, loadup).unwrap();
         finish_loadup(&mut vm, &started).unwrap();
         let loadup = &started.loadup;
         let rows: Vec<String> = loadup.rows.iter().map(|r| r.site.name.clone()).collect();
@@ -218,7 +218,7 @@ fn loadup_measures_the_frame_font_for_isearch() {
     let answer = on_evaluator(|| {
         let (mut vm, loadup) = crate::test_world::chain(crate::test_world::Boot { frame: (1200, 800, 25, 10), ..crate::test_world::Boot::LOADUP });
         private_home(&mut vm, "font-info");
-        let started = resume_loadup(&mut vm, Launch::Loadup, loadup).unwrap();
+        let started = resume_loadup(&mut vm, loadup).unwrap();
         finish_loadup(&mut vm, &started).unwrap();
         printed(&mut vm, "(list (display-multi-font-p) (window-font-width) (window-font-height)
                 (aref (font-info (face-font 'default)) 11) (font-info \"-no-such-font-*\")
@@ -241,7 +241,7 @@ fn loadup_session_keeps_the_default_font_and_takes_interactive_settings() {
         vm.set_frame_geometry(1200, 800, 20, 10).unwrap();
         let home = private_home(&mut vm, "session");
         let launch = vm.display_default_face().unwrap();
-        let started = initialize_loadup(&mut vm, Launch::Loadup, None).unwrap();
+        let started = initialize_loadup(&mut vm, None).unwrap();
         finish_loadup(&mut vm, &started).unwrap();
         let session = vm.display_default_face().unwrap();
         let config = lisp_string(&format!("{}/config/romacs/", home.display()));
@@ -266,7 +266,7 @@ fn faces_and_settings_themes_after_launch_keep_the_default_face() {
     let (before, after, themes) = on_evaluator(|| {
         let (mut vm, loadup) = crate::test_world::chain(crate::test_world::Boot::LOADUP);
         private_home(&mut vm, "late-faces");
-        let started = resume_loadup(&mut vm, Launch::Loadup, loadup).unwrap();
+        let started = resume_loadup(&mut vm, loadup).unwrap();
         finish_loadup(&mut vm, &started).unwrap();
         let before = vm.display_default_face().unwrap();
         vm.eval_source("(progn (defface romacs-late-face '((t :foreground \"red\" :weight bold)) \"A late face.\")
@@ -291,7 +291,7 @@ fn loadup_redisplay_fontifies_a_visited_lisp_file_through_jit_lock() {
     let (before, first, second, state, keyword) = on_evaluator(|| {
         let (mut vm, loadup) = crate::test_world::chain(crate::test_world::Boot::LOADUP);
         private_home(&mut vm, "jit-lock");
-        let started = resume_loadup(&mut vm, Launch::Loadup, loadup).unwrap();
+        let started = resume_loadup(&mut vm, loadup).unwrap();
         finish_loadup(&mut vm, &started).unwrap();
         let subr = std::fs::read_to_string(lisp_dir().join(super::tree_file("subr"))).unwrap();
         let lines: Vec<&str> = subr.lines().take(2000).collect();

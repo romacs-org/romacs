@@ -75,10 +75,7 @@ pub(super) fn launch_lisp() -> impl Iterator<Item = &'static str> {
 /// # Errors
 /// Returns an error if a library predicate signals or the VM cannot record
 /// a library error.
-pub fn install_session_definitions(vm: &mut Vm, launch: Launch, dir: &std::path::Path) -> Result<(), String> {
-    if launch != Launch::Loadup {
-        return Ok(());
-    }
+pub fn install_session_definitions(vm: &mut Vm, dir: &std::path::Path) -> Result<(), String> {
     let own = bundled_load_path(dir)?;
     for (test, names) in SESSION_DEFINITIONS {
         let held = match test { None => true, Some(test) => vm.eval_source(test)? != romacs_vm::Fixed::NIL };

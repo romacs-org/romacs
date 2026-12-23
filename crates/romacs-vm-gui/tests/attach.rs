@@ -29,7 +29,7 @@ fn romacs_attach_lisp_tests_pass() {
         vm.set_frame_geometry(1280, 800, LINE, 10).unwrap();
         vm.set_display_host(Some(Box::new(fonts::Display::new().unwrap())));
         home::private_home(&mut vm, "attach");
-        startup::initialize_loadup(&mut vm, startup::Launch::Loadup, None).unwrap();
+        startup::initialize_loadup(&mut vm, None).unwrap();
         assert!(vm.open_display());
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         let tool = helper().map_or("nil".to_owned(), |p| format!("{:?}", p.display().to_string()));

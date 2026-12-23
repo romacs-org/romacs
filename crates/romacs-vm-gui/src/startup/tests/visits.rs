@@ -245,11 +245,11 @@ fn fileio_gui_position_columns_follow_display_cells_and_require_digits() {
     }
 }
 
+/// A session whose quit command never loaded can still be closed.
 #[test]
-fn gnu_only_native_close_works_without_the_romacs_session() {
-    let (mut vm, loadup) = crate::test_world::chain(Boot::GNU_ONLY);
-    private_home(&mut vm, "gnu-close");
-    resume_loadup(&mut vm, Launch::GnuOnly, loadup).unwrap();
+fn native_close_works_without_the_quit_command() {
+    let mut vm = editor(Boot::LOADUP.frame, "close-without-quit");
+    vm.eval_source("(fmakunbound 'romacs-gui-quit)").unwrap();
     assert!(crate::presentation::Presentation::default().window_close(&mut vm).unwrap());
 }
 
