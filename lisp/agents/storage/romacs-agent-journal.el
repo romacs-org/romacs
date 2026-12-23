@@ -399,6 +399,10 @@ prompt a cold summary may not hold."
               (romacs-agent-done-seq session) done))
       (when (and (not keep-seq) (integerp turns) (> turns (romacs-agent-turns session)))
         (romacs-agent--turns-counted session turns))
+      ;; An older host's says no count, and its ring holds its last turns alone.
+      (unless (or (integerp turns) (gethash session romacs-agent--turns-partial)
+                  (not (romacs-agent--cold-attach-host-p session)))
+        (puthash session 0 romacs-agent--turns-partial))
       (when (integerp request)
         (setf (romacs-agent-inputs session) (max (romacs-agent-inputs session) request)))
       (when (stringp failed) (setf (romacs-agent-failed session) failed))
