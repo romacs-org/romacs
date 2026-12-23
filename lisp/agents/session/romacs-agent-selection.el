@@ -262,8 +262,6 @@ Asked to another account while at its limit, it goes on there first
           (romacs-agent-pending-selection session)
           (when (eq (plist-get switch :state) 'restarting)
             (list :state 'resuming)))
-    (when (and (plist-get switch :provider) (not (equal (plist-get switch :provider) (plist-get from :provider))))
-      (romacs-agent--moved session (plist-get from :provider) (plist-get to :provider) limited))
     ;; One write: a stop before it leaves the selection to apply again.
     (when (and (romacs-agent-segments session) (romacs-agent-harness-session session))
       (romacs-agent--record-segment session (romacs-agent-harness session)
@@ -279,6 +277,10 @@ Asked to another account while at its limit, it goes on there first
     (romacs-agent--note session (romacs-mcp--object "type" "selection"
                                                     "from" (romacs-agent--selection-object from)
                                                     "to" (romacs-agent--selection-object to)))
+    ;; Hold the end through the manifest write.  Stop can run there, and
+    ;; an exit must leave the end owed until the continuation is kept.
+    (when (and (plist-get switch :provider) (not (equal (plist-get switch :provider) (plist-get from :provider))))
+      (romacs-agent--moved session (plist-get from :provider) (plist-get to :provider) limited))
     (romacs-agent--dispatch session)))
 
 (defun romacs-agent--restart (session)
@@ -339,15 +341,19 @@ Sleeping is reversible.  A user's explicit Stop is final for this retry."
   (and (romacs-agent--goes-on-p session)
        (not (eq (romacs-agent--stopped-state (romacs-agent-dir session)) 'ended))))
 
+(defun romacs-agent--release-limit-end (session)
+  "Release SESSION's held end when its restart did not continue the turn."
+  (when (plist-get (romacs-agent-limited session) :moving)
+    (let ((from (romacs-agent-provider session)))
+      (romacs-agent--moved session from from (romacs-agent-limited session)))))
+
 (defun romacs-agent--discard-limit-switch (session)
   "Cancel SESSION's selection and release its held turn after Stop."
   (romacs-agent--cancel-select session)
   (setf (romacs-agent-pending-selection session) nil)
   (romacs-agent--keep-switch session)
   (romacs-agent--changed session)
-  (when (plist-get (romacs-agent-limited session) :moving)
-    (let ((from (romacs-agent-provider session)))
-      (romacs-agent--moved session from from (romacs-agent-limited session))))
+  (romacs-agent--release-limit-end session)
   ;; The attachment may have closed while this selection still held the queue.
   (romacs-agent--resume-promised session))
 
@@ -365,20 +371,18 @@ Sleeping is reversible.  A user's explicit Stop is final for this retry."
     ;; journal is this server's to note the switch in.
     (when (eq (romacs-agent-state session) 'detached) (setf (romacs-agent-state session) 'ended))
     ;; Moving clears the limit.  Looking up the files or writing the
-    ;; manifest can let Stop run, even after the continuation was queued.
+    ;; manifest can let Stop run.
     (let ((limited (romacs-agent-limited session)) launched)
       (unwind-protect
           (progn
             (romacs-agent--commit-switch session)
-            (cond ((and limited (not (romacs-agent--limit-allowed-p session)))
-                   (when-let* ((item (cl-find romacs-agent--limit-continue (romacs-agent-queue session)
-                                              :key #'romacs-agent-item-own :test #'equal)))
-                     (romacs-agent--dequeue session item)))
-                  (romacs-agent--resume-function
-                   ;; Its turn is over: what waits is next, not that turn again.
-                   (funcall romacs-agent--resume-function session (and (romacs-agent-queue session) t))
-                   (setq launched t))))
+            (when (and romacs-agent--resume-function (or (not limited) (romacs-agent--limit-allowed-p session)))
+              ;; Its turn is over: what waits is next, not that turn again.
+              (funcall romacs-agent--resume-function session (and (romacs-agent-queue session) t))
+              (setq launched t)))
         (when (and (not launched) (romacs-agent--finish-selection-resume session))
+          ;; The manifest write can fail before the move releases its end.
+          (romacs-agent--release-limit-end session)
           (romacs-agent--changed session)))
       (unless launched (romacs-agent--resume-promised session)))))
 
@@ -423,8 +427,7 @@ a stop before that copies it again."
               ;; that finds both reads the plain one.
               (when (string-suffix-p ".zst" target)
                 (delete-file (file-name-sans-extension target))))))))
-    (setf (romacs-agent-provider session) provider (romacs-agent-config-dir session) config-dir
-          (romacs-agent-limited session) nil)
+    (setf (romacs-agent-provider session) provider (romacs-agent-config-dir session) config-dir)
     (romacs-agent--changed session)))
 
 ;;; Continuing after a move at a usage limit
@@ -458,18 +461,25 @@ goes on there first, before anything waiting, as its harness comes back
 \=(`romacs-agent--go-on').  Those are told at once, with when that
 continuation is kept (`romacs-agent--enqueue-kept'), nil when none is made."
   (when limited
-    (let* ((to (if (romacs-agent--limit-allowed-p session) to from))
-           (item (romacs-agent--limit-continuation from to (romacs-agent-done-seq session))))
-      (romacs-agent--run-hook
-       'romacs-agent-moved-functions session from to limited
-       (unless (or (equal to from)
-                   ;; Made already, a move a stop cut done again: the same one.
-                   (cl-find (romacs-agent-item-id item) (romacs-agent-queue session)
-                            :key #'romacs-agent-item-id :test #'equal))
-         (prog1 (romacs-agent--enqueue-kept session item)
-           (run-at-time 0 nil (lambda ()
-                                (when (romacs-agent--limit-allowed-p session)
-                                  (romacs-agent--go-on session))))))))))
+    (let (kept)
+      (unless (equal to from)
+        (let* ((item (romacs-agent--limit-continuation from to (romacs-agent-done-seq session)))
+               (existing (cl-find (romacs-agent-item-id item) (romacs-agent-queue session)
+                                  :key #'romacs-agent-item-id :test #'equal)))
+          (when (and (not existing) (romacs-agent--limit-allowed-p session))
+            (setq kept (romacs-agent--enqueue-kept session item)))
+          (setf (romacs-agent-limited session) nil)
+          (romacs-agent--changed session)
+          ;; Keeping the prompt may itself wait.  A veto releases the end
+          ;; to the parent before any receipt has been written.
+          (unless (romacs-agent--limit-allowed-p session)
+            (romacs-agent--dequeue session (or existing item))
+            (setq to from kept nil))))
+      (romacs-agent--run-hook 'romacs-agent-moved-functions session from to limited kept)
+      (when kept
+        (run-at-time 0 nil (lambda ()
+                             (when (romacs-agent--limit-allowed-p session)
+                               (romacs-agent--go-on session))))))))
 
 (setq romacs-agent--selection-ack-function #'romacs-agent--selection-ack
       romacs-agent--settle-function #'romacs-agent--settle)
