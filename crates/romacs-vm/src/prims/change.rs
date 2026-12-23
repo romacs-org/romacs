@@ -194,8 +194,9 @@ fn modify(cx: &mut Leaf<'_>, saved: &mut [Value]) -> Answer<Option<(Value, Vec<V
     loop {
         if let Some((f, rest)) = cx.pair(saved[FUNCTIONS]) {
             saved[FUNCTIONS] = rest;
-            if saved[PRESERVE] != Value::NIL && saved[HELD] == Value::NIL
-                && let Some(at) = cx.hold_position(position(saved[PRESERVE])?)? { saved[HELD] = Value::expect_fixnum(at); }
+            if saved[PRESERVE] != Value::NIL && saved[HELD] == Value::NIL {
+                saved[HELD] = Value::expect_fixnum(cx.hold_position(position(saved[PRESERVE])?)?);
+            }
             return Ok(Some((f, vec![saved[BEG], saved[END]])));
         }
         let Some((functions, rest)) = cx.pair(saved[HOOKS]) else { break };
@@ -350,8 +351,8 @@ fn rebounce(cx: &mut Leaf<'_>, _: Value, saved: &[Value]) -> Next {
 fn hold(cx: &mut Leaf<'_>, saved: &mut [Value], from: usize) -> Answer<()> {
     for i in [2, 0, 1].into_iter().filter(|&i| i >= from) {
         if saved[BEG_HOLD + i] != Value::NIL { continue; }
-        if let Some(p) = saved[S_BEG + i].integer_value() && let Some(at) = cx.hold_position(p)? {
-            saved[BEG_HOLD + i] = Value::expect_fixnum(at);
+        if let Some(p) = saved[S_BEG + i].integer_value() {
+            saved[BEG_HOLD + i] = Value::expect_fixnum(cx.hold_position(p)?);
         }
     }
     Ok(())

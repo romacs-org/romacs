@@ -33,6 +33,17 @@ const CASES: &[&str] = &[
     "(list (char-after (copy-marker 2)) (progn (goto-char (copy-marker 5)) (point)) (buffer-substring (copy-marker 2) (copy-marker 4)))",
     "(let ((m (copy-marker 4)) (r (copy-marker 4 t))) (setq buffer-undo-list nil) (delete-region 2 6) (list (mapcar (lambda (e) (if (markerp (car-safe e)) (list (if (eq (car e) m) 'm 'r) (cdr e)) e)) buffer-undo-list) m r))",
     "(progn (insert \"\\377\\200\") (let ((m (copy-marker 7)) (k (copy-marker 5))) (setq buffer-undo-list nil) (erase-buffer) (list (mapcar (lambda (e) (if (markerp (car-safe e)) (list (if (eq (car e) m) 'm 'k) (cdr e)) e)) buffer-undo-list) m k)))",
+    // A hook that edits first: the change keeps to its text.
+    "(list (let ((before-change-functions (list (lambda (&rest _) (progn (goto-char 1) (insert \"XX\")))))) (delete-region 3 5)) (append (buffer-string) nil) (point))",
+    "(list (let ((before-change-functions (list (lambda (&rest _) (progn (goto-char 1) (insert \"XX\")))))) (delete-and-extract-region 3 5)) (append (buffer-string) nil) (point))",
+    "(list (let ((before-change-functions (list (lambda (&rest _) (delete-region 1 2))))) (delete-region 3 5)) (append (buffer-string) nil) (point))",
+    "(list (let ((before-change-functions (list (lambda (&rest _) (delete-region 2 6))))) (delete-region 3 5)) (append (buffer-string) nil) (point))",
+    "(list (let ((before-change-functions (list (lambda (&rest _) (progn (goto-char 1) (insert \"XX\")))))) (progn (goto-char 4) (insert \"Q\"))) (append (buffer-string) nil) (point))",
+    "(list (let ((before-change-functions (list (lambda (&rest _) (progn (goto-char 1) (insert (unibyte-string 195 169)) (set-buffer-multibyte t)))))) (delete-region 3 5)) (append (buffer-string) nil) (point))",
+    "(list (let ((before-change-functions (list (lambda (&rest _) (error \"no\"))))) (condition-case e (delete-region 3 5) (error e))) (append (buffer-string) nil) (point))",
+    "(with-temp-buffer (insert (string 97 233 98 99)) (let ((before-change-functions (list (lambda (&rest _) (set-buffer-multibyte nil))))) (delete-region 3 4)) (append (buffer-string) nil))",
+    "(let ((b (get-buffer-create \"killed\"))) (with-current-buffer b (set-buffer-multibyte nil) (insert \"abcdef\") (let ((before-change-functions (list (lambda (&rest _) (kill-buffer (current-buffer)))))) (delete-region 3 5))))",
+    "(progn (setq buffer-undo-list nil) (let ((before-change-functions (list (lambda (b e) (delete-region (1- b) (1+ e)))))) (delete-region 2 5)) (list (buffer-string) (mapcar (lambda (e) (list (type-of (car e)) (cdr e))) buffer-undo-list)))",
 ];
 
 fn source(expression: &str) -> String {

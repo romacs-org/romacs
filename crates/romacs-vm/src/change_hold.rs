@@ -2,7 +2,7 @@
 //! The binding stack roots their payloads across Lisp and waits, and
 //! `unbind_one` releases them on return or escape. Each uses the private
 //! HOLD slot. Only a position needs an owner, its buffer.
-use crate::{Let, Result, Value, Vm, coordinates, data::Object, repr::Hold};
+use crate::{Let, Result, Value, Vm, coordinates, repr::Hold};
 use romacs_store::{AnchorId, Bias};
 
 pub(crate) const HOLD: &str = "#:romacs-change-hold";
@@ -46,19 +46,14 @@ impl Vm {
     }
 
     /// Hold POSITION of the current buffer as a left-biased anchor for the
-    /// next `Step::Call`'s activation: the hold's index, or None in a
-    /// unibyte buffer, whose positions stay as they are.
-    pub(crate) fn hold_position(&mut self, position: i64) -> Result<Option<usize>> {
+    /// next `Step::Call`'s activation: the hold's index.
+    pub(crate) fn hold_position(&mut self, position: i64) -> Result<usize> {
         let buffer = self.buffer_cell();
-        let index = self.buffer_index()?;
-        let byte = {
-            let Object::Buffer(b) = &self.objects[index] else { return Ok(None) };
-            // As `copy-marker', clipped to the whole buffer.
-            let at = coordinates::CharOffset::clipped(position, b.len_chars());
-            b.byte_of_char(at)?.0
-        };
+        let text = self.current_text()?;
+        // As `copy-marker', clipped to the whole buffer.
+        let byte = text.byte_of_char(coordinates::CharOffset::clipped(position, text.len_chars()))?.0;
         let anchor = self.create_buffer_marker(buffer, HOLD_ORIGIN, byte, Bias::Left)?;
-        Ok(Some(self.push_hold(Hold::Position, Value::integer(anchor.serial)?, buffer)))
+        Ok(self.push_hold(Hold::Position, Value::integer(anchor.serial)?, buffer))
     }
 
     /// Hold the current buffer and its point for the next `Step::Call`'s
@@ -105,11 +100,10 @@ impl Vm {
         // HOST(dynamic:saved): a hold's payload is its anchor, not a saved value
         let (_, payload, buffer, Let::Hold(Hold::Position)) = self.mutator.dynamic[at] else { return Err("a held anchor".into()) };
         let anchor = held_anchor(payload).ok_or("a held anchor")?;
-        let Some(Object::Buffer(b)) = self.object_if(buffer).filter(|_| self.live_buffer_value(buffer)) else {
-            return Err("Marker does not point anywhere".into());
-        };
-        let byte = b.store().markers().resolve(anchor).ok_or("Marker does not point anywhere")?;
-        Ok(b.char_of_byte(coordinates::ByteOffset(byte))?.position())
+        if !self.live_buffer_value(buffer) { return Err("Marker does not point anywhere".into()); }
+        let text = self.text(buffer)?;
+        let byte = text.markers().resolve(anchor).ok_or("Marker does not point anywhere")?;
+        text.position(coordinates::ByteOffset(byte))
     }
 
     /// Reset HOOK's binding to nil should the next `Step::Call`'s activation
@@ -134,11 +128,8 @@ impl Vm {
                 self.restore_excursion_data(payload)?;
             },
             Hold::Position => {
-                if let Some(anchor) = held_anchor(payload)
-                    && self.live_buffer_value(owner)
-                    && let Some(index) = owner.object_index_if()
-                    && let Object::Buffer(b) = self.objects.entry_mut(index) {
-                    let _ = crate::text::apply_store_marker(b.store_mut(), anchor, None);
+                if let Some(anchor) = held_anchor(payload) && self.live_buffer_value(owner) {
+                    self.text_mut(owner)?.remove_marker(anchor);
                 }
             }
             Hold::Reset => {
