@@ -174,7 +174,7 @@ take their single row off the queue before launching."
 (defun romacs-agent--missing-write-p (session group)
   "Whether SESSION's host proves it never stored GROUP.
 A ring may prune an input but never lowers its request counter."
-  (pcase-let* ((`(,parts ,previous ,request ,_) group)
+  (pcase-let* ((`(,parts ,previous ,request . ,_) group)
                (host (romacs-agent-connection session))
                (run (process-get previous 'host-run)))
     (and request run (equal run (process-get host 'host-run))
@@ -208,6 +208,9 @@ A ring may prune an input but never lowers its request counter."
          ((and (not (romacs-agent-cancelled session)) (romacs-agent--missing-write-p session group)
                (not (memq (car parts) (romacs-agent-queue session)))
                (not (eq (car (gethash (romacs-agent-item-id (car parts)) romacs-agent--submit-drafts)) 'unconfirmed)))
+          ;; Undo the optimistic turn opening, without reopening a turn
+          ;; that replay has already closed.
+          (unless (nth 4 group) (romacs-agent--apply-driver-state session '(:turn-open nil)))
           (when (and (nth 3 group) (not (romacs-agent-brief session)))
             (setf (romacs-agent-brief session) (nth 3 group)))
           (dolist (item parts)
@@ -389,7 +392,6 @@ first).  One timer for however many records come meanwhile."
 On a new record, give observers a chance to take a hold before sending.
 On ATTACHED, replay has finished and messages can go immediately."
   (when attached
-    (romacs-agent--recover-writes session)
     (when-let* (((eq (romacs-agent-harness session) 'claude))
                 (pending (romacs-agent-startup-pending session))
                 (owed (plist-get (romacs-agent-driver-state session) :owed))

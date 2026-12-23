@@ -238,7 +238,7 @@ Leave claims being written and those on the new attachment alone."
         (romacs-agent--apply-driver-state session (list :answered answered))))))
 
 (defvar romacs-agent--unconfirmed (make-hash-table :test #'eq :weakness 'key)
-  "Outstanding (PARTS CONNECTION REQUEST BRIEF) per session, newest first.")
+  "Outstanding (PARTS CONNECTION REQUEST BRIEF TURN-OPEN) per session, newest first.")
 
 (defvar romacs-agent--input-echo-function nil
   "Function of SESSION and INPUT confirming a queue group's write.")
@@ -249,7 +249,8 @@ Its echo may arrive before the send returns."
   (when (and journal (eq session (car romacs-agent--writing))
              (memq (cadr romacs-agent--writing) (romacs-agent-queue session)))
     (push (list (cdr romacs-agent--writing) connection (gethash "romacsRequest" journal)
-                (and (gethash "romacsBrief" journal) (romacs-agent-brief session)))
+                (and (gethash "romacsBrief" journal) (romacs-agent-brief session))
+                (plist-get (romacs-agent-driver-state session) :turn-open))
           (gethash session romacs-agent--unconfirmed)))
   (process-send-string connection line))
 

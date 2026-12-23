@@ -182,7 +182,6 @@ answer not handled leaves its session starting)."
   "Finish SESSION's replay from PROCESS (with ack RECORD) and let work go."
   (when-let* ((updates (romacs-agent--harness-get session :reset-on-attach)))
     (romacs-agent--apply-driver-state session updates))
-
   (when-let* ((status (ignore-errors (romacs-agent--read-status session))))
     (process-put process 'host-run (gethash "hostRun" status)))
   (when (hash-table-p record) (process-put process 'last-request (gethash "lastRequest" record)))
@@ -191,6 +190,7 @@ answer not handled leaves its session starting)."
   (remhash session romacs-agent--reattaching)
   (romacs-agent--recover-answers session process record)
   (let ((ring (romacs-agent--apply-ring-attached session process record)))
+    (when (gethash session romacs-agent--unconfirmed) (romacs-agent--recover-writes session))
     (when (eq (romacs-agent-state session) 'detached)
       (setf (romacs-agent-state session)
             (or (car ring)
@@ -724,8 +724,7 @@ lets it go and looks again; notes it did not echo stay held."
     (when (and (processp host) (process-live-p host)) (delete-process host))))
 
 (defun romacs-agent--notes-written (session)
-  "SESSION's notes-only host has written every note held: let it go, so it
-ends."
+  "Let SESSION's notes-only host go after all held notes are written."
   (when-let* (((null (gethash (romacs-agent-id session) romacs-agent--held-notes)))
               (host (gethash (romacs-agent-id session) romacs-agent--note-hosts))
               ((processp host)))
