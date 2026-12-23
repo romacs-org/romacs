@@ -53,6 +53,9 @@ installed the same buffer records (installed VISIT FILE CODING) there.")
       (unless (equal buffer-file-name file)
         (error "Buffer changed files during save of %s" file))
       (set-visited-file-modtime time)
+      ;; The time alone is no size: record both from the file itself, unless
+      ;; it is no longer the one installed.
+      (when (verify-visited-file-modtime) (set-visited-file-modtime))
       ;; A handler may still have the destination locked.  Recheck
       ;; after unlocking since the unlock can run arbitrary Lisp.
       (when (= (cdr stamp) (buffer-modified-tick)) (unlock-buffer))
