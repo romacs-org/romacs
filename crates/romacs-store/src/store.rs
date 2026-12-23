@@ -123,7 +123,7 @@ impl<V: Value> Store<V> {
     /// appends to it, as a head does, so it never writes into a chunk
     /// another buffer appends to.
     pub fn insert(&mut self, id: TextId, mut buffer: Buffer<V>) {
-        buffer.log.own();
+        buffer.log.get_or_insert_default().own();
         let incarnation = incarnation();
         self.heads.insert(
             id,
@@ -209,7 +209,9 @@ impl<V: Value> Store<V> {
             });
         }
         let mut working = txn.working;
-        working.log.take_appends(&mut head.log);
+        if let (Some(log), Some(old)) = (&mut working.log, &mut head.log) {
+            log.take_appends(old);
+        }
         *head = working;
         Ok(head.version())
     }

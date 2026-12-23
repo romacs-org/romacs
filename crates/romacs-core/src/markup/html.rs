@@ -6,7 +6,7 @@
 //! start-tag auto-close table, end-tag priorities and its blank text
 //! rule. The tables were read off the pinned GNU (crates/romacs-vm/tests
 //! hold its answers). Nothing here calls Lisp.
-use super::{Node, html_entities::ENTITIES};
+use super::{AttrSet, Node, Probe, Stopped, html_entities::ENTITIES};
 
 /// A tag's attributes: (NAME, VALUE) pairs in order.
 type Attributes = Vec<(String, String)>;
@@ -151,10 +151,11 @@ fn reference(s: &str, in_attribute: bool) -> Option<(String, usize)> {
 }
 
 /// TEXT with its character references decoded.
-fn decode(text: &str, in_attribute: bool) -> String {
+fn decode(text: &str, in_attribute: bool, probe: &mut Probe<'_>) -> Result<String, Stopped> {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
     while let Some(at) = rest.find('&') {
+        probe.step()?;
         out.push_str(&rest[..at]);
         rest = &rest[at + 1..];
         match reference(rest, in_attribute) {
@@ -163,7 +164,7 @@ fn decode(text: &str, in_attribute: bool) -> String {
         }
     }
     out.push_str(rest);
-    out
+    Ok(out)
 }
 
 /// An element under construction, in the builder's arena.
@@ -311,73 +312,39 @@ impl Builder {
     fn comment(&mut self, text: String) {
         self.children().push(Item::Comment(text));
     }
-    fn finish(mut self) -> Vec<Node> {
+    fn finish(mut self, probe: &mut Probe<'_>) -> Result<Vec<Node>, Stopped> {
         let top = std::mem::take(&mut self.top);
-        top.into_iter().map(|item| self.node(item)).collect()
+        top.into_iter().map(|item| self.node(item, probe)).collect()
     }
-    fn node(&mut self, item: Item) -> Node {
-        match item {
+    fn node(&mut self, item: Item, probe: &mut Probe<'_>) -> Result<Node, Stopped> {
+        probe.step()?;
+        Ok(match item {
             Item::Text(t) => Node::Text(t),
             Item::Comment(c) => Node::Comment(c),
             Item::Element(id) => {
                 let children = std::mem::take(&mut self.arena[id].children);
-                let children = children.into_iter().map(|c| self.node(c)).collect();
+                let children = children.into_iter().map(|c| self.node(c, probe)).collect::<Result<_, _>>()?;
                 Node::Element { name: std::mem::take(&mut self.arena[id].name), attrs: std::mem::take(&mut self.arena[id].attrs), children }
             }
-        }
-    }
-}
-
-/// Deduplicated start-tag attributes in source order: linear scan for small
-/// tags, upgrading to a hash set past 8 entries so large tags stay O(A).
-struct AttrSet {
-    items: Attributes,
-    seen: Option<std::collections::HashSet<String>>,
-}
-
-impl AttrSet {
-    fn new() -> Self {
-        Self { items: Vec::new(), seen: None }
-    }
-
-    fn contains(&self, name: &str) -> bool {
-        match &self.seen {
-            Some(seen) => seen.contains(name),
-            None => self.items.iter().any(|(n, _)| n == name),
-        }
-    }
-
-    fn insert(&mut self, name: String, value: Option<String>) {
-        if self.contains(&name) {
-            return;
-        }
-        if let Some(seen) = &mut self.seen {
-            seen.insert(name.clone());
-        } else if self.items.len() >= 8 {
-            let mut seen = std::collections::HashSet::with_capacity(16);
-            for (existing, _) in &self.items {
-                seen.insert(existing.clone());
-            }
-            seen.insert(name.clone());
-            self.seen = Some(seen);
-        }
-        // A valueless attribute still blocks later duplicates.
-        self.items.push((name, value.unwrap_or_else(|| String::from("\0"))));
+        })
     }
 }
 
 /// Read attributes after the tag name. Return the attributes, whether
-/// the tag closes itself, and the number of bytes through `>`.
-fn attributes(s: &str) -> Option<(Attributes, bool, usize)> {
+/// the tag closes itself, and the number of bytes through `>`, or None when
+/// S ends first.
+fn attributes(s: &str, probe: &mut Probe<'_>) -> Result<Option<(Attributes, bool, usize)>, Stopped> {
     let b = s.as_bytes();
     let mut i = 0;
-    let mut attrs = AttrSet::new();
+    let mut attrs = AttrSet::default();
     let mut self_closing = false;
     loop {
+        probe.step()?;
         while i < b.len() && is_ascii_space(b[i]) { i += 1; }
-        match b.get(i)? {
-            b'>' => return Some((attrs.items, self_closing, i + 1)),
-            b'/' => {
+        match b.get(i) {
+            None => return Ok(None),
+            Some(b'>') => return Ok(Some((attrs.items, self_closing, i + 1))),
+            Some(b'/') => {
                 i += 1;
                 self_closing = b.get(i) == Some(&b'>');
                 continue;
@@ -393,33 +360,39 @@ fn attributes(s: &str) -> Option<(Attributes, bool, usize)> {
         let value = if b.get(i) == Some(&b'=') {
             i += 1;
             while i < b.len() && is_ascii_space(b[i]) { i += 1; }
-            if let q @ (b'"' | b'\'') = b.get(i)? {
-                let end = memchr::memchr(*q, &b[i + 1..])? + i + 1;
-                let value = decode(&s[i + 1..end], true);
+            let Some(&q) = b.get(i) else { return Ok(None) };
+            if matches!(q, b'"' | b'\'') {
+                let Some(len) = memchr::memchr(q, &b[i + 1..]) else { return Ok(None) };
+                let end = i + 1 + len;
+                let value = decode(&s[i + 1..end], true, probe)?;
                 i = end + 1;
                 Some(value)
             } else {
                 let start = i;
                 while i < b.len() && !is_ascii_space(b[i]) && b[i] != b'>' { i += 1; }
-                Some(decode(&s[start..i], true))
+                Some(decode(&s[start..i], true, probe)?)
             }
         } else { None };
-        let value = value.or_else(|| BOOLEAN.contains(&name.as_str()).then(|| name.clone()));
-        attrs.insert(name, value);
+        if !attrs.contains(&name) {
+            // A valueless attribute still blocks later duplicates.
+            let value = value.unwrap_or_else(|| if BOOLEAN.contains(&name.as_str()) { name.clone() } else { String::from("\0") });
+            attrs.push(name, value);
+        }
     }
 }
 
 /// The comment starting after `<!--` in S: its text and the bytes used.
-fn comment(s: &str) -> (String, usize) {
-    if s.starts_with('>') { return (String::new(), 1); }
-    if s.starts_with("->") { return (String::new(), 2); }
+fn comment(s: &str, probe: &mut Probe<'_>) -> Result<(String, usize), Stopped> {
+    if s.starts_with('>') { return Ok((String::new(), 1)); }
+    if s.starts_with("->") { return Ok((String::new(), 2)); }
     let mut i = 0;
     while i < s.len() {
-        if s[i..].starts_with("-->") { return (s[..i].to_owned(), i + 3); }
-        if s[i..].starts_with("--!>") { return (s[..i].to_owned(), i + 4); }
+        probe.step()?;
+        if s[i..].starts_with("-->") { return Ok((s[..i].to_owned(), i + 3)); }
+        if s[i..].starts_with("--!>") { return Ok((s[..i].to_owned(), i + 4)); }
         i += s[i..].chars().next().map_or(1, char::len_utf8);
     }
-    (s.to_owned(), s.len())
+    Ok((s.to_owned(), s.len()))
 }
 
 /// Where the raw text of NAME that S starts ends: (content end, after the end tag).
@@ -453,32 +426,36 @@ fn raw_end(s: &str, name: &str) -> (usize, usize) {
 
 /// Return the top-level comments and elements. A DOCTYPE affects parsing
 /// but produces no node in GNU's HTML tree.
-#[must_use]
-pub fn parse(input: &str) -> Vec<Node> {
+///
+/// # Errors
+/// `Stopped` when STOP, asked as the read goes, says to.
+pub fn parse(input: &str, stop: &mut impl FnMut() -> bool) -> Result<Vec<Node>, Stopped> {
+    let probe = &mut Probe::new(stop);
     let input = input.replace("\r\n", "\n").replace('\r', "\n").replace('\0', "");
     let mut builder = Builder::default();
     let mut rest = input.as_str();
     while !rest.is_empty() && !builder.halted {
+        probe.step()?;
         let Some(lt) = rest.find('<') else {
-            builder.text(&decode(rest, false), true);
+            builder.text(&decode(rest, false, probe)?, true);
             break;
         };
         if lt > 0 {
-            builder.text(&decode(&rest[..lt], false), false);
+            builder.text(&decode(&rest[..lt], false, probe)?, false);
             rest = &rest[lt..];
             continue;
         }
         let after = &rest[1..];
-        rest = &after[builder.tag(after)..];
+        rest = &after[builder.tag(after, probe)?..];
     }
-    builder.finish()
+    builder.finish(probe)
 }
 
 impl Builder {
     /// Consume the markup after a less-than sign, returning the bytes used.
-    fn tag(&mut self, after: &str) -> usize {
-        if let Some(body) = after.strip_prefix("!--") {
-            let (text, used) = comment(body);
+    fn tag(&mut self, after: &str, probe: &mut Probe<'_>) -> Result<usize, Stopped> {
+        Ok(if let Some(body) = after.strip_prefix("!--") {
+            let (text, used) = comment(body, probe)?;
             self.comment(text);
             3 + used
         } else if after.as_bytes().get(..8).is_some_and(|b| b.eq_ignore_ascii_case(b"!doctype")) {
@@ -493,11 +470,11 @@ impl Builder {
         } else if let Some(body) = after.strip_prefix('/') {
             1 + self.end_tag(body)
         } else if after.starts_with(|c: char| c.is_ascii_alphabetic()) {
-            self.start_tag(after)
+            self.start_tag(after, probe)?
         } else {
             self.text("<", false);
             0
-        }
+        })
     }
 
     fn bogus_comment(&mut self, body: &str) -> usize {
@@ -516,26 +493,26 @@ impl Builder {
         end + 1
     }
 
-    fn start_tag(&mut self, after: &str) -> usize {
+    fn start_tag(&mut self, after: &str, probe: &mut Probe<'_>) -> Result<usize, Stopped> {
         let name = tag_name(after);
-        let Some((attrs, self_closing, used)) = attributes(&after[name.len()..]) else { return after.len() };
+        let Some((attrs, self_closing, used)) = attributes(&after[name.len()..], probe)? else { return Ok(after.len()) };
         let attrs = attrs.into_iter().filter(|(_, v)| v != "\0").collect();
         let used = name.len() + used;
-        if !self.start(&name, attrs) { return used; }
+        if !self.start(&name, attrs) { return Ok(used); }
         if VOID.contains(&name.as_str()) || self_closing {
             self.stack.pop();
         } else if name == "plaintext" {
             self.raw_text(&after[used..]);
-            return after.len();
+            return Ok(after.len());
         } else if RAW.contains(&name.as_str()) || RCDATA.contains(&name.as_str()) {
             let rest = &after[used..];
             let (content, end) = raw_end(rest, &name);
             let text = &rest[..content];
-            if RCDATA.contains(&name.as_str()) { self.raw_text(&decode(text, false)); } else { self.raw_text(text); }
+            if RCDATA.contains(&name.as_str()) { self.raw_text(&decode(text, false, probe)?); } else { self.raw_text(text); }
             self.stack.pop();
-            return used + end;
+            return Ok(used + end);
         }
-        used
+        Ok(used)
     }
 }
 
@@ -547,6 +524,36 @@ fn tag_name(body: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::markup::STRIDE;
+
+    fn parse(input: &str) -> Vec<Node> {
+        super::parse(input, &mut || false).expect("never stopped")
+    }
+
+    fn decode(text: &str, in_attribute: bool) -> String {
+        super::decode(text, in_attribute, &mut Probe::new(&mut || false)).expect("never stopped")
+    }
+
+    /// Whatever makes the text long, a stop is seen soon: at the first ask
+    /// the read ends, and there is an ask for every few KiB.
+    #[test]
+    fn a_long_read_stops_when_asked() {
+        for piece in ["<p>a", "<b>x</b>", "&amp;", "<!-- c -->", "<br a=1 b=2>", "<!--", "<", "<title>&lt;</title>"] {
+            let text = piece.repeat(100_000 / piece.len());
+            let mut asks = 0;
+            assert!(super::parse(&text, &mut || { asks += 1; false }).is_ok());
+            assert!(asks >= text.len() / (16 * STRIDE as usize), "{piece}: asked {asks} times");
+            assert_eq!(super::parse(&text, &mut || true), Err(Stopped), "{piece}");
+        }
+        let one_tag = format!("<p{}>", " a=b".repeat(25_000));
+        assert_eq!(super::parse(&one_tag, &mut || true), Err(Stopped));
+        // Building the nodes asks too.
+        let text = "<b>x</b>".repeat(10_000);
+        let mut asks = 0;
+        assert!(super::parse(&text, &mut || { asks += 1; false }).is_ok());
+        let mut left = asks;
+        assert_eq!(super::parse(&text, &mut || { left -= 1; left == 0 }), Err(Stopped));
+    }
 
     fn element(name: &str, children: Vec<Node>) -> Node {
         Node::Element { name: name.into(), attrs: vec![], children }

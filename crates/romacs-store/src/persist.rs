@@ -289,23 +289,55 @@ impl<K: Clone + Eq + Hash, V: Clone> PMap<K, V> {
         existing
     }
 
+    /// Drop K; its value. A miss copies nothing a clone shares.
     pub(crate) fn remove(&mut self, k: &K) -> Option<V> {
-        let (h, mut node, mut shift) = (hash(k), &mut self.root, 0);
-        let old = loop {
-            match Arc::make_mut(node) {
-                MNode::Inner(kids) => {
-                    node = kids[slot(h, shift)].as_mut()?;
-                    shift += BITS;
-                }
-                MNode::Leaf(items) => {
-                    let i = items.iter().position(|(eh, ek, _)| *eh == h && ek == k)?;
-                    break items.swap_remove(i).2;
-                }
-            }
-        };
+        self.get(k)?;
+        let old = take(&mut self.root, hash(k), 0, k)?;
         self.len -= 1;
         Some(old)
     }
+}
+
+/// Take K out of NODE, which shrinks with it: an emptied child goes, and
+/// children left with few entries become one leaf again.
+fn take<K: Clone + Eq, V: Clone>(node: &mut Arc<MNode<K, V>>, h: u64, shift: u32, k: &K) -> Option<V> {
+    let cur = Arc::make_mut(node);
+    match cur {
+        MNode::Leaf(items) => {
+            let i = items.iter().position(|(eh, ek, _)| *eh == h && ek == k)?;
+            Some(items.swap_remove(i).2)
+        }
+        MNode::Inner(kids) => {
+            let kid = &mut kids[slot(h, shift)];
+            let old = take(kid.as_mut()?, h, shift + BITS, k)?;
+            if matches!(kid.as_deref(), Some(MNode::Leaf(items)) if items.is_empty()) {
+                *kid = None;
+            }
+            if fits_a_leaf(&kids[..]) {
+                let leaves = kids.iter_mut().filter_map(Option::take).map(Arc::unwrap_or_clone);
+                let items = leaves.flat_map(|leaf| match leaf {
+                    MNode::Leaf(items) => items,
+                    MNode::Inner(_) => Vec::new(),
+                });
+                *cur = MNode::Leaf(items.collect());
+            }
+            Some(old)
+        }
+    }
+}
+
+/// Whether KIDS are leaves of few enough entries to be one, with room left
+/// so that the next inserts do not split it again. Only leaves join: an
+/// inner child's entries were told apart by later bits of the hash.
+fn fits_a_leaf<K, V>(kids: &[Option<Arc<MNode<K, V>>>]) -> bool {
+    let mut held = 0;
+    kids.iter().flatten().all(|kid| match &**kid {
+        MNode::Leaf(items) => {
+            held += items.len();
+            held <= LEAF / 2
+        }
+        MNode::Inner(_) => false,
+    })
 }
 
 fn put<K: Clone + Eq, V: Clone>(
@@ -457,5 +489,38 @@ pub(crate) mod tests {
             (snap.len(), snap.get(&5), snap.get(&6)),
             (10_000, Some(&10), Some(&12))
         );
+    }
+
+    fn nodes(node: &MNode<u32, u32>) -> usize {
+        match node {
+            MNode::Leaf(_) => 1,
+            MNode::Inner(kids) => 1 + kids.iter().flatten().map(|kid| nodes(kid)).sum::<usize>(),
+        }
+    }
+
+    #[test]
+    fn a_map_shrinks_with_its_entries() {
+        let mut m = PMap::default();
+        for i in 0..10_000_u32 {
+            let _ = m.insert(i, i * 2);
+        }
+        let snap = m.clone();
+        for i in (0..10_000).filter(|i| i % 1_000 != 7) {
+            assert_eq!(m.remove(&i), Some(i * 2));
+        }
+        assert!((0..10_000).all(|i| m.get(&i).copied() == (i % 1_000 == 7).then_some(i * 2)));
+        assert_eq!((m.len(), nodes(&m.root)), (10, 1), "10 entries fit a leaf");
+        assert!((0..10_000).all(|i| snap.get(&i) == Some(&(i * 2))));
+    }
+
+    #[test]
+    fn removing_an_absent_key_copies_nothing() {
+        let mut m = PMap::default();
+        for i in 0..1_000_u32 {
+            let _ = m.insert(i, i);
+        }
+        let snap = m.clone();
+        assert_eq!(m.remove(&1_000), None);
+        assert!(m.len() == 1_000 && Arc::ptr_eq(&m.root, &snap.root));
     }
 }

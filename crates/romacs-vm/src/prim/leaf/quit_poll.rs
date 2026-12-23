@@ -38,6 +38,19 @@ impl Leaf<'_> {
     pub(crate) fn native_stop(&self) -> crate::quit::NativeStop {
         self.vm.native_stop()
     }
+
+    /// What RUN makes, a loop that reads only its arguments and ends with
+    /// None where the quit probe it is given says to stop. A C-g there
+    /// quits; when what stopped it does not (it is taken), it runs again
+    /// and nothing stops it.
+    pub(crate) fn unless_stopped<T>(&mut self, run: impl Fn(&crate::quit::NativeStop) -> Option<T>) -> std::result::Result<T, Fault> {
+        let mut stop = self.native_stop();
+        loop {
+            if let Some(made) = run(&stop) { return Ok(made); }
+            self.native_poll()?;
+            stop = crate::quit::NativeStop::never();
+        }
+    }
 }
 
 pub(crate) use crate::quit::{POLL_STEPS, Steps};

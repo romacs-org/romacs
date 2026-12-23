@@ -266,7 +266,7 @@ fn merge_sort_runs<T: Copy>(cx: &mut Leaf<'_>, source: &[T], target: &mut Vec<T>
 }
 
 /// Fixnums a sort's run holds between two polls: about 10 ms.
-const SORT_RUN: usize = 1 << 18;
+pub(super) const SORT_RUN: usize = 1 << 18;
 /// Strings a run holds: a comparison reads both strings' text, about six
 /// times a fixnum's, so about 15 ms.
 const STRING_RUN: usize = 1 << 14;
@@ -338,7 +338,7 @@ fn sort_native(cx: &mut Leaf<'_>, state: &[Value]) -> std::result::Result<Option
 /// Keep short keys on the bounded run sort. For keys larger than a
 /// whole run, timsort asks for each comparison separately, so a quit
 /// inside one can escape without returning a false ordering to `sort_by`.
-fn sort_strings(cx: &mut Leaf<'_>, order: &mut Vec<usize>, keys: &[Value]) -> std::result::Result<(), Fault> {
+pub(super) fn sort_strings(cx: &mut Leaf<'_>, order: &mut Vec<usize>, keys: &[Value]) -> std::result::Result<(), Fault> {
     // A pair needs just one interruptible comparison and no merge storage.
     if let [a, b] = keys {
         if cx.string_order_polled(*b, *a)?.is_lt() { order.swap(0, 1); }

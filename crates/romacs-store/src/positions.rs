@@ -4,6 +4,7 @@
 //! Snapshots share the ID trie and arena chunks off the edited paths.
 
 use crate::anchors::{AnchorId, narrow};
+use crate::cuts::{Cut, alike, moved};
 use crate::persist::{PMap, PVec};
 use crate::tree::slot_priority;
 
@@ -445,44 +446,53 @@ impl<T: Payload> Positions<T> {
     }
 
     pub(crate) fn delete(&mut self, a: usize, b: usize) {
-        if self.len() == 0 || a >= b {
-            return;
+        if a < b {
+            self.delete_cuts(&[Cut::one(a, b)]);
         }
-        let (a, b) = (narrow(a), narrow(b));
-        self.delete_region(a, b, b - a, |index, mid| {
-            index.apply(mid, Tag { assign: a, add: 0 });
-        });
     }
 
-    /// Update the positions in (A, B] and shift the suffix back by GONE.
-    /// Multiple disjoint deletions remap the middle in a single walk.
-    pub(crate) fn delete_region(
-        &mut self,
-        a: u32,
-        b: u32,
-        gone: u32,
-        update: impl Fn(&mut Self, u32),
-    ) {
+    /// CUTS deleted together: one walk over the positions between the
+    /// first one's start and the last one's end (`move_in`), and a shift of
+    /// those after them.
+    pub(crate) fn delete_cuts(&mut self, cuts: &[Cut]) {
+        let (Some(first), Some(last)) = (cuts.first(), cuts.last()) else { return };
+        if self.len() == 0 {
+            return;
+        }
         for tree in 0..2 {
             let tagged = self.has_tags[tree];
-            let (lo, rest) = self.split(self.roots[tree], (a + 1, 0), tagged);
-            let (mid, hi) = self.split(rest, (b.saturating_add(1), 0), tagged);
+            let (lo, rest) = self.split(self.roots[tree], (first.start + 1, 0), tagged);
+            let (mid, hi) = self.split(rest, (last.end.saturating_add(1), 0), tagged);
             if mid != NIL || hi != NIL {
                 self.has_tags[tree] = true;
             }
-            update(self, mid);
-            self.apply(
-                hi,
-                Tag {
-                    assign: NIL,
-                    add: gone.wrapping_neg(),
-                },
-            );
+            self.move_in(mid, (first.start + 1, last.end), cuts);
+            self.apply(hi, Tag { assign: NIL, add: last.to.wrapping_sub(last.end) });
             let tagged = self.has_tags[tree];
             let t = self.merge(lo, mid, tagged);
             let root = self.merge(t, hi, tagged);
             self.link_root(tree, root);
         }
+    }
+
+    /// Each position of the subtree T, all from LOW to HIGH, moved as CUTS
+    /// move it. Where they all go to one place, or all move as far, a tag
+    /// moves them unread.
+    fn move_in(&mut self, t: u32, (low, high): (u32, u32), cuts: &[Cut]) {
+        if t == NIL {
+            return;
+        }
+        let to = moved(cuts, low);
+        if to == moved(cuts, high) {
+            return self.apply(t, Tag { assign: to, add: 0 });
+        }
+        if alike(cuts, low, high) {
+            return self.apply(t, Tag { assign: NIL, add: to.wrapping_sub(low) });
+        }
+        let Entry { l, r, pos, .. } = self.push_entry(t);
+        self.entry_mut(t).pos = moved(cuts, pos);
+        self.move_in(l, (low, pos), cuts);
+        self.move_in(r, (pos, high), cuts);
     }
 
     pub(crate) fn remap(&mut self, f: &impl Fn(usize) -> usize) {

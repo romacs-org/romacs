@@ -457,3 +457,29 @@ fn a_fork_shares_an_earlier_removals_keys() {
         assert!(Arc::ptr_eq(&logged(head(&s)), &keys));
     }
 }
+
+/// A text made without a log frees what it erases at once, where a logged
+/// one keeps it for its readers. It still counts its versions, and says it
+/// cannot reach back; a store that takes it logs from there on.
+#[test]
+fn an_unlogged_text_keeps_no_op() {
+    let ab = Piece::plain("ab");
+    for (mut b, logged) in [(Buffer::<H>::new(&ab, true), true), (Buffer::unlogged(&ab, true), false)] {
+        let mut place = b.whole();
+        let piece = Piece::plain(&"x".repeat(4 << 20));
+        let pages = piece.weak_backings();
+        assert!(b.apply(insert(0, piece, None), &mut place).is_ok());
+        assert!(b.apply(Op::Delete { range: 0..4 << 20, keep: false }, &mut place).is_ok());
+        assert_eq!(pages.iter().any(|p| p.strong_count() > 0), logged);
+        assert_eq!((b.version(), b.since(2).map(|ops| ops.len())), (2, Some(0)));
+        assert_eq!(b.since(0).map(|ops| ops.len()), logged.then_some(2));
+        assert_eq!(b.dropped_since(0), (!logged).then_some((0, 2)));
+        assert_eq!(follow(&b, 0, 1), logged.then_some(1));
+
+        let mut s = Store::default();
+        s.insert(ID, b);
+        apply(&mut s, empty());
+        assert_eq!(head(&s).since(2).map(|ops| ops.len()), Some(1));
+        assert_eq!(head(&s).since(0).map(|ops| ops.len()), logged.then_some(3));
+    }
+}
