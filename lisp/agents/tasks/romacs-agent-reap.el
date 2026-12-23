@@ -148,10 +148,8 @@ ended or detached session is no harness running."
        (not (romacs-agent-stopped session))
        (process-live-p (romacs-agent-connection session))))
 
-(defun romacs-agent-tools--reap-due-p (session)
-  "Whether SESSION's harness is to stop now: its replay over (what it does
-is known), nothing to do, settled or idle its time since its last
-record, and no shell of its at work."
+(defun romacs-agent-tools--reap-candidate-p (session)
+  "Whether SESSION is idle long enough to check its processes."
   (and (or (romacs-agent--per-turn-p session) (romacs-agent-caught-up session)
            (not (process-live-p (romacs-agent-connection session))))
        (romacs-agent-tools--idle-p session)
@@ -159,7 +157,11 @@ record, and no shell of its at work."
        (not (gethash (romacs-agent-id session) romacs-agent-watch--schedules))
        (or (romacs-agent-settled-p session)
            (when-let* ((delay (romacs-agent-tools--reap-delay session)))
-             (>= (- (float-time) (or (romacs-agent-last-time session) 0)) delay)))
+             (>= (- (float-time) (or (romacs-agent-last-time session) 0)) delay)))))
+
+(defun romacs-agent-tools--reap-due-p (session)
+  "Whether SESSION is still eligible and no shell of its is at work."
+  (and (romacs-agent-tools--reap-candidate-p session)
        (not (romacs-agent-tools--working-p session))))
 
 (defun romacs-agent-tools--quiet-due (id)
@@ -179,17 +181,19 @@ and `never' for one no reaper stops (`romacs-agent-tools--reap-delay')."
 other task's harness left running, stop looking.  One a restart left
 unloaded, its supervisor running, is stopped from its own files, never
 loaded for it (`romacs-agent-tools--reap-unloaded')."
-  (let ((due nil) (watched 0))
+  (let ((candidates nil) (watched 0))
     (setq romacs-agent-tools--reap-asked nil)
     (maphash (lambda (_id session)
                (when (romacs-agent-tools--reap-watched-p session)
-                 (if (romacs-agent-tools--reap-due-p session) (push session due) (cl-incf watched))))
+                 (if (romacs-agent-tools--reap-candidate-p session) (push session candidates) (cl-incf watched))))
              romacs-agent--sessions)
     (cl-incf watched (romacs-agent-tools--reap-unloaded))
     ;; Asked again just before: a stop before it may have run Lisp (an undo).
-    (dolist (session due)
-      (when (and (romacs-agent-tools--reap-watched-p session) (romacs-agent-tools--reap-due-p session))
-        (romacs-agent-stop session t)))
+    (dolist (session candidates)
+      (when (romacs-agent-tools--reap-watched-p session)
+        (if (romacs-agent-tools--reap-due-p session)
+            (romacs-agent-stop session t)
+          (cl-incf watched))))
     (when (and (zerop watched) (not romacs-agent-tools--reap-asked))
       (romacs-agent-tools--reap-rest))))
 

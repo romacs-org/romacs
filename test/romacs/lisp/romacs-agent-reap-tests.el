@@ -606,5 +606,26 @@ sessions are left to look at; (fire) runs the timer due."
       (delete-process idle)
       (delete-process busy))))
 
+(ert-deftest romacs-agent-reap-one-scan-before-each-stop ()
+  (let ((working-p (symbol-function 'romacs-agent-tools--working-p)))
+    (romacs-agent-reap-tests--with
+      (let ((scans 0))
+        (cl-letf (((symbol-function 'romacs-agent-tools--working-p) working-p)
+                  ((symbol-function 'romacs-agent--host-pid) (lambda (_) 101))
+                  ((symbol-function 'list-system-processes) (lambda () (cl-incf scans) '(101 102)))
+                  ((symbol-function 'process-attributes)
+                   (lambda (pid) (when (and stopped (= pid 102)) '((ppid . 101) (comm . "sh"))))))
+          (setf (romacs-agent-unit review) nil (romacs-agent-unit lane) nil)
+          (romacs-agent-tools--reap-watch)
+          (romacs-agent-tools--reap-sweep)
+          (should (= (length stopped) 1))
+          (should (= scans 2))
+          (should romacs-agent-tools--reaper)
+          (remhash (romacs-agent-id (car stopped)) romacs-agent--sessions)
+          (romacs-agent-tools--reap-sweep)
+          (should (= scans 3))
+          (should (= (length stopped) 1))
+          (should romacs-agent-tools--reaper))))))
+
 (provide 'romacs-agent-reap-tests)
 ;;; romacs-agent-reap-tests.el ends here
