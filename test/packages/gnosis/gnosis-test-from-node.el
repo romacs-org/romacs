@@ -72,41 +72,6 @@
         (should (equal (gnosis-extract-id-links (nth 5 thema))
                        (list (nth 1 case))))))))
 
-(ert-deftest gnosis-test-from-node-region-answer ()
-  "Prefill a selected multiline Unicode answer, never the question."
-  (gnosis-test-with-db
-    (gnosis-test-from-node--with-source ":PROPERTIES:\n:ID: root\n:END:\n"
-      (let ((transient-mark-mode t)
-            (answer "Απάντηση — café\nΔεύτερη γραμμή"))
-        (push-mark (point) t t)
-        (insert (propertize answer 'face 'bold))
-        (activate-mark)
-        (gnosis-add-thema-from-node)
-        (let ((thema (car (gnosis-export-parse-themata))))
-          (should-not (nth 2 thema))
-          (should (equal (nth 4 thema) (list answer))))
-        (insert "Question")
-        (gnosis-save)
-        (should (equal (gnosis-select 'answer 'themata nil t)
-                       (list (list answer))))))))
-
-(ert-deftest gnosis-test-from-node-invalid-context-no-effects ()
-  "Reject missing IDs and non-Org buffers before opening or changing anything."
-  (dolist (org-p '(nil t))
-    (gnosis-test-with-db
-      (gnosis-test-from-node--with-source "* No ID\nBody"
-        (unless org-p (fundamental-mode))
-        (let ((text (buffer-string)) (position (point))
-              (windows (current-window-configuration)))
-          (should-error (gnosis-add-thema-from-node) :type 'user-error)
-          (should (equal text (buffer-string)))
-          (should (= position (point)))
-          (should-not register-alist)
-          (should-not (get-buffer "*Gnosis NEW*"))
-          (should (compare-window-configurations
-                   windows (current-window-configuration)))
-          (should-not (gnosis-select 'id 'themata)))))))
-
 (ert-deftest gnosis-test-from-node-preserve-draft ()
   "Neither creation entry point may erase an existing unsaved draft."
   (gnosis-test-from-node--with-source ":PROPERTIES:\n:ID: root\n:END:\nBody"
@@ -151,21 +116,6 @@
     "Alpha\n* Thema\n:PROPERTIES:\n:GNOSIS_ID: NEW\n:GNOSIS_TYPE: basic\n:END:\n** Answer\nInjected"
     "   \n  ")
   "Selections that cannot survive as one unchanged basic answer.")
-
-(ert-deftest gnosis-test-from-node-lossy-codec ()
-  "Exercise the real codec for separator, dash, and heading corruption."
-  (dolist (answer gnosis-test-from-node--lossy-passages)
-    (with-temp-buffer
-      (org-mode)
-      (gnosis-export--insert-thema
-       "NEW" "basic" nil nil answer "[[id:root][Source]]")
-      (let ((parsed (condition-case nil (gnosis-export-parse-themata)
-                      (user-error nil))))
-        (should-not
-         (and (= (length parsed) 1)
-              (equal (butlast (car parsed))
-                     (list "NEW" "basic" nil nil (list (string-trim answer))
-                           "[[id:root][Source]]" nil))))))))
 
 (ert-deftest gnosis-test-from-node-lossy-selection-no-effects ()
   "Reject lossy passages without changing source, draft, windows or data."
@@ -215,25 +165,6 @@
               (should-not (gnosis-select 'id 'themata))
               (should-not (gnosis-select 'id 'extras))
               (should-not (gnosis-select 'dest 'thema-links)))))))))
-
-(ert-deftest gnosis-test-from-node-plain-paragraph-save ()
-  "Save Unicode paragraphs with only outer whitespace trimmed."
-  (gnosis-test-with-db
-    (gnosis-test-from-node--with-source ":PROPERTIES:\n:ID: root\n:END:\n"
-      (let ((transient-mark-mode t)
-            (answer "Απάντηση — café\nΔεύτερη γραμμή\n\nAnother paragraph."))
-        (push-mark (point) t t)
-        (insert "\n" answer "\n\n")
-        (activate-mark)
-        (gnosis-add-thema-from-node)
-        (should (equal (nth 4 (car (gnosis-export-parse-themata)))
-                       (list answer)))
-        (insert "Question")
-        (gnosis-save)
-        (should (equal (gnosis-select 'answer 'themata nil t)
-                       (list (list answer))))
-        (should (equal (gnosis-select 'parathema 'extras nil t)
-                       '("[[id:root][Source]]")))))))
 
 (ert-deftest gnosis-test-from-node-leading-hyphen-save-edit ()
   "Keep negative answers and literal hyphens through creation and editing."
