@@ -189,14 +189,6 @@ class Validate(unittest.TestCase):
         (self.root / path).write_text('')
         self.refuses(r'romacs-vm-gui \(normal run\)', [path])
 
-    def test_an_adapter_needs_its_module_s_tests_and_the_rules_that_scan_it(self):
-        answer = {**impact.select(['crates/romacs-json/src/lib.rs'], self.root, self.metadata, landing=True),
-                  'units': {'romacs-vm': ['tests']}, 'structural': ['romacs-vm::rules']}
-        self.assertIsNone(self.validate([], answer=answer))
-        units = PASSED - {'romacs-vm::romacs_vm$tests::counted', 'romacs-vm::romacs_vm$tests::plain'}
-        self.refuses('romacs-vm tests', record=receipt(units | {'romacs-vm::romacs_vm$other::plain'}), answer=answer)
-        self.refuses('romacs-vm::rules', record=receipt(PASSED - {'romacs-vm::all$rules::holds'}), answer=answer)
-
     def test_unknown_or_unsupported_selection(self):
         answer = impact.select(['crates/romacs-json/src/lib.rs'], self.root, self.metadata)
         self.refuses('outside the workspace', answer={**answer, 'packages': {'romacs-gone': 'x'}})

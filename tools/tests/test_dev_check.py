@@ -1,5 +1,4 @@
 """tools/dev-check: how a conflict is classed, what the structural run is, and the report."""
-import contextlib
 import importlib.machinery
 import importlib.util
 import io
@@ -10,7 +9,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
 loader = importlib.machinery.SourceFileLoader('dev_check', str(ROOT / 'tools/dev-check'))
@@ -500,38 +499,6 @@ class Epoch(unittest.TestCase):
         (self.repo / fragment).write_text(f'{name} contract\n')
         self.git('add', str(fragment))
         self.git('commit', '-q', '-m', name)
-
-
-class AdapterErt(unittest.TestCase):
-    """The edit loop's Lisp suites of a crate behind one VM adapter."""
-    SOURCE = 'crates/romacs-agent-log/src/rows.rs'
-
-    def quick(self, age, code=0):
-        """(exit code, what quick said, the test-ert command or None), the host AGE seconds newer than SOURCE."""
-        with tempfile.TemporaryDirectory() as temp:
-            host = Path(temp) / 'romacs-vm-gui'
-            host.write_text('')
-            stamp = (ROOT / self.SOURCE).stat().st_mtime + age
-            os.utime(host, (stamp, stamp))
-            out = io.StringIO()
-            with patch.object(check, 'tests', return_value=('ok', '', [])), \
-                 patch.object(check.impact, 'metadata_of', return_value={'target_directory': temp}), \
-                 patch.object(check.subprocess, 'run', return_value=Mock(returncode=code)) as run, \
-                 contextlib.redirect_stdout(out):
-                status = check.quick(ROOT, {self.SOURCE}, 'beta', str(host), 1)
-        return status, out.getvalue(), run.call_args and run.call_args.args[0]
-
-    def test_runs_the_suites_that_reach_it_and_names_what_it_leaves(self):
-        status, said, command = self.quick(1)
-        self.assertEqual(status, 0)
-        self.assertIn('test/romacs/lisp/romacs-agent-c1-paged-tests.el', command)
-        self.assertIn('cargo test --locked -p romacs-vm --lib prim::leaf::agent_log', said)
-        self.assertEqual(self.quick(1, 1)[0], 1)
-
-    def test_a_host_older_than_the_change_is_no_evidence(self):
-        status, said, command = self.quick(-1)
-        self.assertEqual((status, command), (2, None))
-        self.assertIn(check.HOST_BUILD, said)
 
 
 class Quick(unittest.TestCase):

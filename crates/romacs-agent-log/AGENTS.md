@@ -40,11 +40,11 @@ reads files. The VM lends it clocks, a liveness check and a worker (`System`).
   earlier log; `Page::writing` on every fill of a snapshot ending in it.
 
 ## Tests
-- `cargo test -p romacs-agent-log` covers lines, records, pages, read bounds by `rchar`, every cut and random
-  fill orders against hand-specified rows; every log is built by the test.
-- `cargo test -p romacs-vm --lib leaf::agent_log` covers the adapter (`ADAPTED`
-  in `tools/lib/impact.py`).
-- `crates/romacs-agent-log/examples/first_page.rs` times a log's first page.
+- `cargo test -p romacs-agent-log`: `make quick` runs only its unit tests.
+- Before submitting run the adapter's, `cargo test -p romacs-vm --lib
+  leaf::agent_log`, and `forge check ert` with a `--file
+  test/romacs/lisp/romacs-agent-NAME-tests.el` for each of `c1-paged`,
+  `history`, `index` and `index-window`: paging, watching and the index.
 
 ## Traps
 - Results name their call's line, in any order; old logs name `progress`.
