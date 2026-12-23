@@ -464,6 +464,19 @@ fn references_resolve_outside_the_slice() {
     assert!(spans("[go][r]\n").links.is_empty());
 }
 
+/// Labels fold case across slices as the parser folds them within one.
+#[test]
+fn labels_fold_case_as_the_parser_does() {
+    for (label, definition) in [("ß", "SS"), ("ẞ", "ss"), ("ς", "Σ"), ("οδος", "ΟΔΟΣ"), ("οδοσ", "ΟΔΟΣ"), ("Go  To", "gO tO"), ("ſ", "s"), ("\u{212a}", "k"), ("ı", "i"), ("a", "b")] {
+        let reference = format!("[{label}]\n\n");
+        let text = format!("{reference}[{definition}]: /u\n");
+        let mut index = Index::default();
+        index.synced(text.len(), &mut |r| text[r].to_owned());
+        let alone = spans_with(&reference, false, &|label| index.defines(label));
+        assert_eq!(alone.links.len(), spans(&text).links.len(), "{label} {definition}");
+    }
+}
+
 /// A label defined twice stays defined when its first definition goes, and
 /// definitions read past an edit's span are not counted twice.
 #[test]

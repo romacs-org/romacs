@@ -26,6 +26,7 @@ romacs-json = { path = "../romacs-json" }
 spellbook = "=0.4.2"
 # NFC for words typed with combining marks: no dictionary accepts NFD.
 icu_normalizer = { version = "=2.3.0", default-features = false, features = ["compiled_data"] }
+unicase = "2.10"
 unicode-script.workspace = true
 unicode-segmentation = "1.13.3"
 unicode-general-category.workspace = true
