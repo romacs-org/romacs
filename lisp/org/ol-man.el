@@ -83,7 +83,7 @@ matched strings in man buffer."
 
 (defun org-man-store-link (&optional _interactive?)
   "Store a link to a README file."
-  (when (memq major-mode '(Man-mode woman-mode))
+  (when (eq major-mode 'Man-mode)
     ;; This is a man page, we do make this link
     (let* ((page (org-man-get-page-name))
            (link (concat "man:" page))
@@ -95,7 +95,6 @@ matched strings in man buffer."
 
 (defun org-man-get-page-name ()
   "Extract the page name from the buffer name."
-  ;; This works for both `Man-mode' and `woman-mode'.
   (if (string-match " \\(\\S-+\\)\\*" (buffer-name))
       (match-string 1 (buffer-name))
     (error "Cannot create link to this man page")))

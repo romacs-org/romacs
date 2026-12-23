@@ -6,7 +6,8 @@ Local changes: Evil colors the cursor by state using evil-cursor-faces,
 respects hidden cursors and Emacs state, and restores cursor settings
 when disabled. Whole-line completion falls back to dabbrev when
 Hippie Expand is absent. Numeric expression registers use the bundled
-Calculator via romacs-calculator when Calc is absent. Keep these changes
+Calculator via romacs-calculator when Calc is absent. evil-lookup-func
+is man, WoMan being gone, and a command there is called interactively. Keep these changes
 when refreshing the package.
 
 Import the top-level Lisp files except evil-tests.el
