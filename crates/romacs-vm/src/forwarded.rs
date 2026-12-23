@@ -91,7 +91,6 @@ pub(crate) struct Forwarded {
 pub(crate) struct PerBuffer {
     bindings: Vec<Option<Value>>,
     pub(crate) modtime: VisitedModtime,
-    file_identity: Option<(u64, u64)>,
     truename: Option<Vec<u8>>,
     editor_mark: Option<Value>,
     labeled_restrictions: Option<Value>,
@@ -106,12 +105,6 @@ pub(crate) enum VisitedModtime {
     Unknown,
     Missing,
     Known { seconds: i64, nanos: i64, size: Option<u64> },
-}
-
-pub(crate) fn file_identity(path: impl AsRef<std::path::Path>) -> Option<(u64, u64)> {
-    use std::os::unix::fs::MetadataExt;
-    let metadata = crate::host::metadata(path).ok()?;
-    Some((metadata.dev(), metadata.ino()))
 }
 
 /// GNU `enum Set_Internal_Bind`.
@@ -353,11 +346,8 @@ impl Vm {
         if name == "buffer-file-name" {
             use std::os::unix::ffi::{OsStrExt, OsStringExt};
             let path = self.file_name_bytes(value).map(|bytes| std::path::PathBuf::from(std::ffi::OsString::from_vec(bytes)));
-            let identity = path.as_ref().and_then(file_identity);
             let truename = path.map(|path| crate::host::canonicalize(&path).unwrap_or(path).into_os_string().as_bytes().to_vec());
-            let locals = self.objects.per_buffer_mut(buffer).expect("live buffer");
-            locals.file_identity = identity;
-            locals.truename = truename;
+            self.objects.per_buffer_mut(buffer).expect("live buffer").truename = truename;
         }
         self.store_buffer_slot(buffer, i, value);
         Ok(())

@@ -27,6 +27,21 @@
       (should (plist-get (romacs-checkpoint--proc-info 1) :alive))
       (should-not (plist-get (romacs-checkpoint--proc-info 456) :alive)))))
 
+(ert-deftest warm-restart-launch-makes-a-private-directory ()
+  (let* ((dir (file-name-as-directory (make-temp-file "restart-plan-" t))) (image (concat dir "a.image"))
+         (process-environment (cons (concat "XDG_STATE_HOME=" dir) process-environment)))
+    (unwind-protect
+        (let ((modes (default-file-modes)))
+          (set-default-file-modes #o755)
+          (unwind-protect
+              (progn
+                (write-region "text" nil image nil 'silent)
+                (let ((plan (romacs-restart--plan image (list :exe "/bin/romacs" :flags nil :set nil :unset nil) "work")))
+                  (should (= (file-modes (file-name-directory plan)) #o700))
+                  (should (= (file-modes plan) #o600))))
+            (set-default-file-modes modes)))
+      (delete-directory dir t))))
+
 ;; The restore has said "Session restored" by then.
 (ert-deftest warm-restart-launch-a-verdict-shows-only-when-the-restart-failed ()
   (dolist (case '(("verified" nil " verified: /new/romacs")

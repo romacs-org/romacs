@@ -175,7 +175,7 @@ Nothing starts: programs in TARGET stand in for those that would start it."
                               (split-string (buffer-string) "\n" t))))))
 
 (ert-deftest warm-restart-check-asks-what-a-server-s-plan-launches ()
-  ;; client.rs adds a mode to a server's launch by the rule the plan's flags follow.
+  ;; The client passes a server's flags on; a restart names the mode among them.
   (skip-unless (eq system-type 'gnu/linux))
   (warm-restart-check-test--with "exit 0\n"
     (let* ((process-environment (cons (concat "XDG_STATE_HOME=" target) process-environment))
@@ -188,7 +188,7 @@ Nothing starts: programs in TARGET stand in for those that would start it."
                        (insert-file-contents (romacs-restart--plan image side "wr-check"))
                        (json-parse-buffer)))
                (launched (append (gethash "flags" (gethash "target" plan)) nil)))
-          (should (equal launched (warm-restart-check-test--client-launch target flags)))
+          (should (equal launched (if (equal flags '("-Q")) '("--loadup" "-Q") flags)))
           (should (equal launched (warm-restart-check-test--client-launch target launched)))
           (should (equal launched (butlast (cdr (warm-restart-check--command side 'checking))))))))))
 

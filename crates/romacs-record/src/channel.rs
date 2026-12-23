@@ -136,6 +136,13 @@ mod tests {
     }
 
     #[test]
+    fn a_send_to_a_peer_that_hung_up_is_a_broken_pipe() {
+        let (ours, theirs) = UnixStream::pair().unwrap();
+        drop(theirs);
+        assert_eq!(send_all(&ours, b"late", &[]).unwrap_err().kind(), io::ErrorKind::BrokenPipe);
+    }
+
+    #[test]
     fn the_peers_end_reads_as_zero() {
         let (ours, theirs) = UnixStream::pair().unwrap();
         drop(ours);

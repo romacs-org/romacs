@@ -244,11 +244,13 @@ Signal an error when it is not this user's private one."
 
 (defun romacs-checkpoint--candidate-p (buffer)
   "Non-nil when BUFFER may hold unsaved typed text, checked in memory only:
-modified, not internal, and visiting a file or writable."
+modified, not internal, and visiting a file, writable, or made read-only
+in a mode that is no view's (`warm-restart-unsaved-p' then decides)."
   (and (buffer-modified-p buffer)
        (not (string-prefix-p " " (buffer-name buffer)))
        (or (buffer-local-value 'buffer-file-name buffer)
-           (not (buffer-local-value 'buffer-read-only buffer)))))
+           (not (buffer-local-value 'buffer-read-only buffer))
+           (not (provided-mode-derived-p (buffer-local-value 'major-mode buffer) 'special-mode)))))
 
 (defun romacs-checkpoint--blocked (buffer)
   "Why a `warm-restart-blocker-functions' entry blocks BUFFER, or nil."
@@ -319,7 +321,7 @@ file's would): asked without calling one."
 
 (defun romacs-checkpoint--visited-attributes (file)
   "Return local FILE's attributes, following links as the visit did."
-  (warm-restart--locally
+  (warm-restart-locally
     (let ((attributes (file-attributes file)))
       (if (stringp (file-attribute-type attributes))
           (let ((file-name-handler-alist nil))
@@ -416,7 +418,7 @@ before it this session's, else t.  One that may not last holds no buffer."
 (defun romacs-checkpoint--clear (&optional background)
   "Delete this session's checkpoint, if it has one, also one on its way.
 With BACKGROUND, do not wait for the disk; else log one it does not remove."
-  (warm-restart--locally
+  (warm-restart-locally
     (romacs-checkpoint--own)
     (cancel-function-timers #'romacs-checkpoint--follow)
     (let* ((file (or romacs-checkpoint--file (nth 1 romacs-checkpoint--writing)))
@@ -455,7 +457,7 @@ holds.  The status is `failed', which was said, when the disk did not do
 it, and `writing' while it has not yet: from Lisp, with BACKGROUND, that
 is not waited for."
   (interactive)
-  (warm-restart--locally
+  (warm-restart-locally
     (romacs-checkpoint--own)
     (if (not (romacs-checkpoint--collect (not background)))
         (list :status 'writing)

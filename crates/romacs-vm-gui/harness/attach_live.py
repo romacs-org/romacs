@@ -189,7 +189,7 @@ def main():
     parser.add_argument('--tools', help='directories with labwc, wlr-randr and wtype, PATH-style')
     parser.add_argument('--mode', default='1600x1000')
     args = parser.parse_args()
-    args.regime, args.lines, args.sample, args.state, args.gap_keys = 'loadup', 200, None, False, args.gap
+    args.lines, args.sample, args.state, args.gap_keys = 200, None, False, args.gap
     args.classic, args.line_numbers, args.populate, args.split = False, None, False, 1
     args.binary, args.output = args.binary.resolve(), args.output.resolve()
     args.output.mkdir(parents=True)

@@ -16,6 +16,7 @@
 (require 'romacs-agent-driver)
 (require 'romacs-agent-claude-messages)
 (require 'romacs-agent-claude-decode)
+(require 'romacs-agent-claude-title)
 (require 'romacs-agent-claude-history)
 (require 'romacs-agent-gate)
 
@@ -239,7 +240,10 @@ as LEADING when there is text before that invocation."
 (defun romacs-agent--claude-decode-context (session direction line)
   "Read the values needed to decode Claude's LINE in DIRECTION."
   (if (eq direction 'in)
-      (list :owed (plist-get (romacs-agent-driver-state session) :owed))
+      (list :owed (plist-get (romacs-agent-driver-state session) :owed)
+            ;; Romacs's own turns name no session (`romacs-agent--apply-input-event').
+            :unnamed (and (eq (romacs-agent-title-auto session) t)
+                          (not (romacs-agent--value (gethash "romacsOwn" line)))))
     (append
      (list :compacting (romacs-agent-compacting session))
      (pcase (gethash "type" line)
@@ -251,7 +255,7 @@ as LEADING when there is text before that invocation."
        ("control_request" (list :owed (plist-get (romacs-agent-driver-state session) :owed)))
        ("control_response"
         (let ((id (gethash "request_id" (gethash "response" line))))
-          (list :state (romacs-agent-driver-state session)
+          (list :state (romacs-agent-driver-state session) :interrupted (romacs-agent-interrupted session)
                 :selection (and id (member id (plist-get (romacs-agent-pending-selection session) :waiting)) t)
                 :approval (and id (gethash id (romacs-agent-approvals session)) t))))))))
 
@@ -262,11 +266,6 @@ as LEADING when there is text before that invocation."
     ("default" :kind ask :label "Ask" :description "Ask before edits and commands")
     ("plan" :kind plan :label "Plan" :description "Research and plan before making changes"))
   "Permission modes Claude Code offers.")
-
-(defun romacs-agent--claude-request (id subtype &rest fields)
-  "Build a control request with ID and SUBTYPE.  FIELDS alternate keys and values."
-  (romacs-mcp--object "type" "control_request" "request_id" id
-                      "request" (apply #'romacs-mcp--object "subtype" subtype fields)))
 
 (defun romacs-agent--claude-set-mode (session mode)
   "The control request putting SESSION's Claude Code in permission MODE."
@@ -447,7 +446,7 @@ edit before writing it (`romacs-agent-gate-check').")
     (pcase (romacs-agent--claude-startup-action state want-mode (romacs-agent-permission-mode session))
       (:reply (romacs-agent--claude-reply session (car (plist-get state :owed))))
       (:mode (romacs-agent--claude-set-mode session want-mode))
-      (:ready :ready)
+      (:ready (or (romacs-agent--claude-title-next session state) :ready))
       (:initialize
        (romacs-agent--claude-request (format "romacs-init-%d" (romacs-agent-request-id session))
                                      "initialize" "hooks" romacs-agent--claude-hooks)))))
@@ -655,7 +654,8 @@ name is longer than Claude Code keeps."
   :usage #'romacs-agent--claude-usage
   :usage-request #'romacs-agent--claude-usage-request
   :credentials-stamp #'romacs-agent--claude-credentials-stamp
-  ;; A turn the harness's end cut short goes on (Claude Code's own switch).
+  ;; A turn the harness's end cut short goes on (Claude Code's own switch),
+  ;; unless resumed for a message (`romacs-agent--claude-started').
   :resume-environment '("CLAUDE_CODE_RESUME_INTERRUPTED_TURN=1")
   :native-id-p #'romacs-agent--uuid-p
   :log-path #'romacs-agent--claude-log-path

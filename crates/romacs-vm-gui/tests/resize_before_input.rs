@@ -38,6 +38,4 @@ fn a_resize_before_the_first_key_runs_the_size_functions_once() {
         startup::initialize_loadup(vm, startup::Launch::GnuOnly, None).unwrap();
     });
     assert_eq!(gnu_only, "\"(t)\"", "--gnu-lisp");
-    let workspace = size_calls_after_an_early_resize(|vm| { startup::initialize(vm).unwrap(); });
-    assert_eq!(workspace, "\"(t)\"", "--no-gnu-lisp");
 }

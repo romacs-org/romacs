@@ -67,7 +67,7 @@
           (should-not (gethash "child" romacs-agent-watch--watches))
           (should-not (file-exists-p (romacs-agent-watch--file child)))
           ;; A pre-fix watch restored alongside unrelated file and unit watches.
-          (romacs-agent-watch--set child (append jobs saved) t)
+          (romacs-agent-watch--change child (lambda (_) (append jobs saved)))
           (romacs-agent-watch--check-intervals (romacs-agent-watch--all) (+ (float-time) 700))
           (should (equal (gethash "child" romacs-agent-watch--watches) jobs)))))))
 

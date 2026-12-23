@@ -201,10 +201,10 @@ pub(crate) struct Mutator {
     /// its turn to wait off the native stack (`Vm::may_park`).
     // GC_CLASS(Free)
     pub(crate) parkable: bool,
-    /// The id of the window selected when this turn began or last resumed,
-    /// if any was (`Vm::turn_blocks_at`).
+    /// The window selected when this turn began, if any was, or the one it
+    /// resumed in once that went (`Vm::turn_blocks_at`).
     // GC_CLASS(Free)
-    pub(crate) turn_window: Option<u64>,
+    pub(crate) turn_window: Option<crate::turn_selection::Selection>,
     /// Window configurations this turn took and has not yet restored, as
     /// `save-window-excursion` holds one (`Vm::turn_blocks_at`).
     // GC_CLASS(Free)

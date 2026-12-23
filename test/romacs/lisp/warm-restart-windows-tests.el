@@ -64,6 +64,25 @@ Dired buffer and a view whose handler takes a window; all of them gone."
     (while (not (memq (plist-get (alist-get 'restore romacs-progress-state) :status) '(done failed)))
       (accept-process-output nil 0.05))))
 
+;; The launch screen stood at 1/12 with its bar half full as the editor came.
+(ert-deftest warm-restart-the-launch-screen-counts-what-its-windows-show ()
+  (warm-restart-windows-tests--with-image image
+    (let ((before nil) (after nil) (real (symbol-function 'romacs-startup-progress)))
+      (cl-letf (((symbol-function 'romacs-startup-progress)
+                 (lambda (stage &optional label state)
+                   (when (eq (plist-get state :status) 'running)
+                     (let ((said (list label (plist-get state :done) (plist-get state :of))))
+                       (if warm-restart-windows-awaited (push said before) (push said after))))
+                   (funcall real stage label state))))
+        (setq warm-restart-windows-awaited t)
+        (warm-restart-restore-image image t)
+        (warm-restart-windows-tests--restored))
+      (should (equal (reverse before) '(("Restoring windows" 0 2) ("Restoring windows 1/2" 1 2) ("Restoring windows 2/2" 2 2))))
+      ;; The rest count on, out of all, and leave the screen's words alone.
+      (let ((all (plist-get warm-restart-last-report :records)))
+        (should (equal (reverse after) (cl-loop for done from 3 to all collect (list nil done all))))
+        (should after)))))
+
 (ert-deftest warm-restart-a-handler-leaves-the-windows-laid-out-alone ()
   ;; The unseen buffers come back after the windows are laid out: `dired'
   ;; shows its buffer in the selected window, and other handlers split.

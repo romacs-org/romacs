@@ -15,6 +15,10 @@ use std::path::{Path, PathBuf};
 const SITES: &[(&str, usize, &str)] = &[
     ("crates/romacs-vm-gui/src/main.rs", 2,
      "`main` holds no VM; the evaluator thread's top: the unwinding drops the VM, and the session ends"),
+    ("crates/romacs-vm-gui/src/startup/tests.rs", 1,
+     "a test whose session host unwinds in place of ending the process: its VM is not used after"),
+    ("crates/romacs-vm-gui/src/startup/tests/visits.rs", 1,
+     "a test whose session host unwinds in place of ending the process: its VM is not used after"),
     ("crates/romacs-vm/src/gc/roots.rs", 1, "`Vm::catching` itself"),
     ("crates/romacs-vm/src/gc/mark.rs", 1, "a mark handing its host back before re-raising"),
     ("crates/romacs-vm/src/gc_mark.rs", 4, "tests of a panic inside the collector, which nests no engine"),

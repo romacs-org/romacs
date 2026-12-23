@@ -185,10 +185,10 @@ pub(super) fn classify_arboard(err: &arboard::Error) -> Option<TextAbsence> {
 /// Classify a smithay read, consulting `fallback` only when smithay saw no
 /// usable text offer.
 ///
-/// A failed fallback is logged and smithay's answer is kept: absence stays
-/// absence, and the caller must not turn it into an error.  A smithay error
-/// that does not classify (no focus, no seat, dead worker) is a real failure
-/// and is returned without asking the fallback.
+/// A failed fallback is logged and smithay's absence is kept; the worker's
+/// `read_text` reports one kept past the request's deadline as a timeout.  A
+/// smithay error that does not classify (no focus, no seat, dead worker) is a
+/// real failure and is returned without asking the fallback.
 #[cfg(target_os = "linux")]
 pub(super) fn text_or_fallback(
     result: std::io::Result<String>,

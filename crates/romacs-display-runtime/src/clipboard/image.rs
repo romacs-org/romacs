@@ -39,6 +39,11 @@ impl ClipboardOffer {
         Self { mimes }
     }
 
+    /// The offer of a Wayland or X11 owner naming TARGETS.
+    #[cfg(any(target_os = "linux", test))]
+    pub(super) fn from_targets(targets: &[String]) -> Self {
+        Self::from_names(targets.iter().map(String::as_str), selection_target_mime)
+    }
 }
 
 /// A validated request for one image type, at most `limit` bytes.
@@ -79,23 +84,50 @@ impl ImageRequest {
         self.limit
     }
 
-    /// Whether OFFERED names this request's type.
+    /// Read this request from an owner naming the types OFFERED.  TRANSFER
+    /// fetches one of them, named in the owner's own spelling; it never runs
+    /// for a type the owner does not offer.
     #[cfg(any(target_os = "linux", test))]
-    pub(super) fn matches(&self, offered: &str) -> bool {
-        offered.eq_ignore_ascii_case(&self.mime)
+    pub(super) fn read_offered(
+        &self,
+        offered: Vec<String>,
+        transfer: impl FnOnce(&str) -> Result<Transfer, String>,
+    ) -> Result<ImageRead, String> {
+        let Some(mime) = offered
+            .into_iter()
+            .find(|name| name.eq_ignore_ascii_case(&self.mime))
+        else {
+            return Ok(ImageRead::NotOffered);
+        };
+        Ok(self.answer(&mime, transfer(&mime)?))
     }
 
-    /// The answer for BYTES the owner sent as MIME for this request.
-    pub(super) fn answer(&self, mime: &str, bytes: Vec<u8>) -> ImageRead {
-        if bytes.len() > self.limit {
-            ImageRead::TooLarge { limit: self.limit }
-        } else {
-            ImageRead::Image {
+    /// The answer when asking the owner for MIME ended in TRANSFER.
+    pub(super) fn answer(&self, mime: &str, transfer: Transfer) -> ImageRead {
+        match transfer {
+            Transfer::Complete(bytes) if bytes.len() <= self.limit => ImageRead::Image {
                 mime: mime.to_owned(),
                 bytes,
+            },
+            Transfer::Complete(_) | Transfer::TooLarge => {
+                ImageRead::TooLarge { limit: self.limit }
             }
+            Transfer::Refused => ImageRead::NotOffered,
         }
     }
+}
+
+/// How asking an owner for one type ended.  A transfer that broke off or
+/// passed its deadline is an `Err` beside it.
+#[derive(Debug, Eq, PartialEq)]
+pub(super) enum Transfer {
+    /// Everything the owner sent.  `ImageRequest::answer` checks the length,
+    /// since X11 reads whole words and so may read past the limit.
+    Complete(Vec<u8>),
+    /// Stopped once the limit was passed.
+    TooLarge,
+    /// No data: the owner withdrew the type or went away.
+    Refused,
 }
 
 /// What an image read produced.  `Err` beside it is reserved for transport
@@ -120,40 +152,6 @@ impl ImageRead {
             Self::NotOffered => Ok(None),
             Self::TooLarge { limit } => Err(format!("clipboard image exceeds {limit} bytes")),
         }
-    }
-}
-
-/// Bytes accumulated from a streamed transfer, refusing to grow past a limit.
-#[cfg(any(target_os = "linux", test))]
-pub(super) struct BoundedBytes {
-    bytes: Vec<u8>,
-    limit: usize,
-}
-
-/// A streamed transfer passed its limit.
-#[cfg(any(target_os = "linux", test))]
-#[derive(Debug, Eq, PartialEq)]
-pub(super) struct Exceeded;
-
-#[cfg(any(target_os = "linux", test))]
-impl BoundedBytes {
-    pub(super) fn new(limit: usize) -> Self {
-        Self {
-            bytes: Vec::new(),
-            limit,
-        }
-    }
-
-    pub(super) fn extend(&mut self, chunk: &[u8]) -> Result<(), Exceeded> {
-        if chunk.len() > self.limit - self.bytes.len() {
-            return Err(Exceeded);
-        }
-        self.bytes.extend_from_slice(chunk);
-        Ok(())
-    }
-
-    pub(super) fn into_bytes(self) -> Vec<u8> {
-        self.bytes
     }
 }
 

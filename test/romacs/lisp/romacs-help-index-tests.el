@@ -254,6 +254,23 @@ listing asks again, and nothing of the reply is kept."
     (should-not romacs-help-index--taking)
     (should (eq romacs-help-index 'kept))))
 
+(ert-deftest romacs-help-index-tells-who-waits-once-it-is-whole ()
+  "Not once its worker is done, when its pieces are still to be read: who
+asked would find no index, and no job to wait for.  A job that failed
+tells them too, and one's error keeps no other from being told."
+  (dolist (case '(("((face . \"a\") \"b\")" . t) ("((face" . nil)))
+    (let ((romacs-help-index nil) (romacs-help-index--step 0.0) (romacs-help-index-last-error nil)
+          (romacs-help-index--taking nil) (romacs-help-index--waiting nil)
+          (romacs-help-index--future t) (romacs-help-index--asked nil) (noninteractive t) (inhibit-message t) told)
+      (should (eq 'pending (romacs-help-index-then (lambda () (push (and romacs-help-index t) told) (error "Mine")))))
+      (should (eq 'pending (romacs-help-index-then (lambda () (push (romacs-help-index-then #'ignore) told)))))
+      (romacs-help-index-tests--take (list "((face . \"c\") \"d\")" (car case)))
+      (should (= 2 (length told)))
+      (if (cdr case)
+          (should (and (hash-table-p (car told)) (eq t (cadr told))))
+        (should (equal '(nil nil) told)))
+      (should-not romacs-help-index--waiting))))
+
 (ert-deftest romacs-help-index-is-read-with-no-buffers-shorthands ()
   "The steps run in whichever buffer the user is in: a source's symbol
 shorthands do not rename what the pieces hold."

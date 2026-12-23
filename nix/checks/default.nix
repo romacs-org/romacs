@@ -46,7 +46,7 @@ let
         # VM2's CLI is independent of the graphical desktop entrypoint.
         test -x ${checkedPackage}/bin/romacs-vm
         # Helpers the editor runs from beside its own binary.
-        for helper in romacs-keeper romacs-mcp romacs-agent-host romacs-mail romacs-media romacs-remote romacs-relay romacs-attach-tool; do
+        for helper in ${toString package.helperPrograms}; do
           test -x ${checkedPackage}/bin/$helper
         done
         test -z "$(find ${checkedPackage}/bin -name 'romacs-keeper-test-*')"
@@ -85,19 +85,15 @@ let
 
         export HOME="$TMPDIR/clean-home"
         mkdir -p "$HOME"
-        # Only a live --loadup launch reports the source boot before it
-        # finds no display. Batch loads Lisp even without the flag.
+        # A live launch of the whole Lisp reports the source boot before it
+        # finds no display; one of GNU's Lisp alone does not.
         for program in romacs romacs-vm-gui; do
           if ROMACS_WORLD=off ${checkedPackage}/bin/$program 2>"$program.log"; then
             exit 1
           fi
           grep -Fq 'No display available' "$program.log"
+          grep -Fq 'ROMACS_WORLD=off' "$program.log"
         done
-        grep -Fq 'ROMACS_WORLD=off' romacs.log
-        if grep -Fq 'ROMACS_WORLD=off' romacs-vm-gui.log; then
-          echo 'romacs-vm-gui must start without --loadup' >&2
-          exit 1
-        fi
         test "$(${checkedPackage}/bin/emacs --batch --eval '(princ (featurep (quote simple)))')" = t
 
         test "$(printf '%s\n' '(+ 20 22)' | ${checkedPackage}/bin/romacs-vm --source)" = 42

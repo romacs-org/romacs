@@ -249,20 +249,26 @@ and titleContains, a part of the title in any case."
                (member (symbol-name (or (romacs-agent-summary-state-key summary) 'idle)) wanted))
            (or (null part) (string-search part (downcase (or (romacs-agent-summary-title summary) ""))))))))
 
-(defun romacs-agent-tools--list-tasks (arguments)
-  "The summaries romacs_task_list's ARGUMENTS ask for, filtered
-\(`romacs-agent-tools--list-filter'), not yet sorted: parent's children
-\(a task id, exact or a prefix), else the caller's tasks, or with all
-every delegated task."
+(defun romacs-agent-tools--list-tasks (arguments upto)
+  "(SUMMARIES . UNREAD): what romacs_task_list's ARGUMENTS ask for, filtered
+\(`romacs-agent-tools--list-filter'), not yet sorted, and how many more
+there are older than the newest UPTO (`romacs-agent-tools--list-scope'):
+parent's children (a task id, exact or a prefix), else the caller's
+tasks, or with all every delegated task."
   (let* ((caller (romacs-agent-tools--caller))
          (all (eq (gethash "all" arguments) t))
+         ;; Independent sessions are the tasks of no caller.
+         (caller (unless (eq (gethash "independent" arguments) t) caller))
          (parent (let ((parent (gethash "parent" arguments)))
                    (and (stringp parent) (romacs-agent-tools--resolve parent))))
-         (keep (romacs-agent-tools--list-filter arguments)))
-    (cl-remove-if-not (lambda (summary)
-                        (and (or parent (romacs-agent-tools--listed-p summary caller all)) (funcall keep summary)))
-                      ;; An agent's own tasks alone: others' rows are passed over on disk.
-                      (romacs-agent-tools--listing (or parent (and (not all) caller))))))
+         (keep (romacs-agent-tools--list-filter arguments))
+         (under (or parent (and (not all) caller)))
+         (scope (if under (cons (romacs-agent-tools--listing under) 0)
+                  (romacs-agent-tools--list-scope arguments caller upto))))
+    (cons (cl-remove-if-not (lambda (summary)
+                              (and (or parent (romacs-agent-tools--listed-p summary caller all)) (funcall keep summary)))
+                            (car scope))
+          (cdr scope))))
 
 (defun romacs-agent-tools--list (arguments)
   "The caller's tasks, or with all every session's, or with parent that
@@ -273,11 +279,11 @@ all, those left unloaded as their rows have them."
   (romacs-mcp-check-instance arguments)
   (let* ((limit (max 1 (min 200 (or (gethash "limit" arguments) romacs-agent-tools--list-page))))
          (offset (max 0 (or (gethash "offset" arguments) 0)))
-         (tasks (romacs-agent-tools--list-tasks arguments))
+         (found (romacs-agent-tools--list-tasks arguments (+ offset limit)))
          ;; Stable: those as recent stay in the listing's order.
-         (sorted (sort tasks (lambda (a b) (> (or (romacs-agent-summary-last-time a) 0)
+         (sorted (sort (car found) (lambda (a b) (> (or (romacs-agent-summary-last-time a) 0)
                                               (or (romacs-agent-summary-last-time b) 0)))))
-         (total (length sorted))
+         (total (+ (length sorted) (cdr found)))
          ;; Rows made for the page alone: a long history stays one answer.
          (page (seq-take (nthcdr offset sorted) limit)))
     (romacs-mcp--object
@@ -294,12 +300,43 @@ all, those left unloaded as their rows have them."
 before it sorts by recency: the loaded ones by their directories, newest
 first, as `romacs-agent-sessions' orders them, then those known by their
 rows, as the store lists them."
+  (romacs-agent-tools--loaded-first
+   (if parent (romacs-agent-summaries-under parent) (romacs-agent-summary nil))))
+
+(defun romacs-agent-tools--loaded-first (summaries)
+  "SUMMARIES in the order `romacs-agent-tools--listing' says."
   (let ((loaded nil) (rows nil))
-    (dolist (summary (if parent (romacs-agent-summaries-under parent) (romacs-agent-summary nil)))
+    (dolist (summary summaries)
       (if (gethash (romacs-agent-summary-id summary) romacs-agent--sessions) (push summary loaded) (push summary rows)))
     (nconc (sort (nreverse loaded) (lambda (a b) (string> (or (romacs-agent-summary-dir a) "")
                                                           (or (romacs-agent-summary-dir b) ""))))
            (nreverse rows))))
+
+(defconst romacs-agent-tools--active-words '("running" "waiting" "watching" "working" "approval" "question")
+  "The status and state words that only a session at work or waiting on its
+user has: every one not loaded is in the index's `active' group.")
+
+(defun romacs-agent-tools--list-scope (arguments caller upto)
+  "(SUMMARIES . UNREAD): the sessions romacs_task_list's ARGUMENTS choose
+among for CALLER, no parent named, when only the newest UPTO rows are to
+be answered, and how many others, older than those, they keep unread.
+What CALLER is listed (`romacs-agent-tools--listed-p'): with all the
+delegated, and a caller that is no session the roots, so with all every
+one.  A filter that no order of the index answers reads the group."
+  (let* ((group (cond ((not (eq (gethash "all" arguments) t)) 'roots) (caller 'delegated) (t 'all)))
+         (wanted (romacs-agent-tools--list-statuses (gethash "status" arguments)))
+         (titled (stringp (gethash "titleContains" arguments)))
+         (active (and wanted (cl-subsetp wanted romacs-agent-tools--active-words :test #'equal)))
+         (limit (unless (or wanted titled) upto))
+         (window (romacs-agent-summary-window limit (if active 'active group)))
+         (summaries (plist-get window :summaries))
+         (stored (cl-count-if (lambda (summary)
+                                (and (not (gethash (romacs-agent-summary-id summary) romacs-agent--sessions))
+                                     (or (eq group 'all)
+                                         (eq (null (romacs-agent-summary-parent summary)) (eq group 'roots)))))
+                              summaries)))
+    (cons (romacs-agent-tools--loaded-first summaries)
+          (if active 0 (max 0 (- (plist-get window :total) stored))))))
 
 (defun romacs-agent-tools--started (child then &optional prompted)
   "A deferred answer: THEN's, once CHILD's supervisor is attached (or a
@@ -440,10 +477,10 @@ once its running turn ends (`romacs-agent-renew-soon')."
 (defun romacs-agent-tools--subtree (session)
   "Return SESSION and its descendants for cancellation, including retries.
 A cancelled task may still need its marker written or its harness stopped.
-Read the recorded links once, then walk them and the live children
-without waiting again.  Load an absent session only if its supervisor
+Read the recorded links first, then walk them and the live children
+without waiting.  Load an absent session only if its supervisor
 still has a socket."
-  (let ((recorded (romacs-agent-index-children))
+  (let ((recorded (romacs-agent-index-under (romacs-agent-id session)))
         (todo (list (romacs-agent-id session))) (seen nil) (found nil))
     (while todo
       (let ((id (pop todo)))

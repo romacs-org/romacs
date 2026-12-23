@@ -115,5 +115,17 @@ the unit name to 120 characters and appends a state-specific hash."
                 unit)
                id))))))
 
+(defun romacs-agent-watch--exit-text (record)
+  "Describe the unit's exit from RECORD, or say there is no record."
+  (pcase record
+    ('nil "no exit record")
+    (`(,_ "unloaded" ,_ ,_)
+     "succeeded or was stopped (no exit record: systemd unloaded the unit, as it does only for one that did not fail)")
+    (`(,result nil ,_ ,_) (format "%s (systemd's result; no main process exited)" result))
+    (`(,_ ,(and code (or "killed" "dumped")) ,status ,_)
+     (format "%s, signal=%s" code status))
+    (`(,result ,code ,status ,_)
+     (format "%s, status=%s (%s)" code status result))))
+
 (provide 'romacs-agent-watch-exit)
 ;;; romacs-agent-watch-exit.el ends here

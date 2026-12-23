@@ -56,17 +56,33 @@ a table by buffer of (BLOCKER . UNSAVED).")
       (car (gethash (current-buffer) warm-restart--asked))
     (run-hook-with-args-until-success 'warm-restart-blocker-functions)))
 
+(defun warm-restart--view-reason ()
+  "Why the current buffer is a view its package rebuilds, or nil."
+  (cond ((cl-some (lambda (re) (string-match-p re (buffer-name))) warm-restart-regenerable-buffers)
+         "generated buffer")
+        ((stringp warm-restart-regenerable) warm-restart-regenerable)
+        (warm-restart-regenerable "view; its package reopens it")))
+
+(defun warm-restart--text-mode-p ()
+  "Non-nil when the current buffer's mode is carried as text."
+  (or (eq major-mode 'fundamental-mode) (apply #'derived-mode-p warm-restart-text-modes)))
+
 (defun warm-restart-unsaved-p ()
   "Non-nil when the current buffer holds unsaved text someone typed: a
-modified file buffer, or a modified writable buffer.  Not a read-only
-view its package fills (a mail search, the agent board), nor a widget
-buffer, whose text is generated and whose widgets, which make it work,
-can't be carried.  A process's buffer only in a comint mode, whose
-process mark ends the output: when text follows the mark (narrowing
-aside), input typed and not yet sent, or when the mark is not placed."
+modified file buffer, or a modified writable buffer.  One made read-only
+since, by \\[read-only-mode] or by a package that waits on what was typed,
+is one still when its mode is one text is typed in
+\(`warm-restart--text-mode-p') and no package says it rebuilds it
+\(`warm-restart--view-reason').  Not another read-only view (a mail
+search, the agent board), which its package fills, nor a widget buffer,
+whose text is generated and whose widgets, which make it work, can't be
+carried.  A process's buffer only in a comint mode, whose process mark
+ends the output: when text follows the mark (narrowing aside), input
+typed and not yet sent, or when the mark is not placed."
   (and (buffer-modified-p)
        (or buffer-file-name
-           (and (not buffer-read-only)
+           (and (or (not buffer-read-only)
+                    (and (warm-restart--text-mode-p) (not (warm-restart--view-reason))))
                 (not (memq 'widget-before-change before-change-functions))
                 (let ((process (get-buffer-process (current-buffer))))
                   (or (not process)
@@ -82,16 +98,8 @@ aside), input typed and not yet sent, or when the mark is not placed."
       (and (warm-restart--gnosis-view-descriptor) #'warm-restart--gnosis-restore-view)))
 
 (defun warm-restart--regenerable ()
-  "Why the current buffer is a view rebuilt by its package, or nil."
-  (cond ((warm-restart-unsaved-p) nil)
-        ((cl-some (lambda (re) (string-match-p re (buffer-name))) warm-restart-regenerable-buffers)
-         "generated buffer")
-        ((stringp warm-restart-regenerable) warm-restart-regenerable)
-        (warm-restart-regenerable "view; its package reopens it")))
-
-(defun warm-restart--text-mode-p ()
-  "Non-nil when the current buffer's mode is carried as text."
-  (or (eq major-mode 'fundamental-mode) (apply #'derived-mode-p warm-restart-text-modes)))
+  "Why the current buffer is a view, holding no unsaved text, or nil."
+  (and (not (warm-restart-unsaved-p)) (warm-restart--view-reason)))
 
 (defun warm-restart--classify ()
   "The current buffer's (STRATEGY . REASON), or nil for an internal buffer.
@@ -160,7 +168,8 @@ each secret's characters starred (`warm-restart-redacted')."
         (while (< pos (length string))
           (let ((value (get-text-property pos prop string))
                 (next (next-single-property-change pos prop string (length string))))
-            (when (and value (warm-restart--portable-p value)) (put-text-property pos next prop value out))
+            (when (and value (warm-restart--portable-p value))
+              (put-text-property pos next prop (warm-restart--strip value t) out))
             (setq pos next)))))
     out))
 
@@ -177,7 +186,10 @@ survives anyway."
             (`(,(pred markerp) . ,_) nil)
             (`(,(and (pred stringp) text) . ,(and (pred integerp) pos))
              (push (cons (warm-restart--carried-string text) pos) out))
-            (_ (if (warm-restart--portable-p entry) (push entry out) (setq cut t) (throw 'stop nil))))))
+            ;; Most are where text went in: nothing to look into.
+            (`(,(pred integerp) . ,(pred integerp)) (push entry out))
+            (_ (if (warm-restart--portable-p entry) (push (warm-restart--strip entry t) out)
+                 (setq cut t) (throw 'stop nil))))))
       (cons (nreverse out) cut))))
 
 (defun warm-restart--property-runs ()
@@ -191,7 +203,8 @@ A unibyte buffer has none: its bytes are not typed text."
                      (while (< pos (point-max))
                        (let ((value (get-text-property pos prop))
                              (next (next-single-property-change pos prop nil (point-max))))
-                         (when (and value (warm-restart--portable-p value)) (push (list prop pos next value) runs))
+                         (when (and value (warm-restart--portable-p value))
+                           (push (list prop pos next (warm-restart--strip value t)) runs))
                          (setq pos next)))
                      (nreverse runs)))))
 
@@ -248,7 +261,7 @@ text of it was marked a secret."
 checked.  A remote file counts as there: asking its host could hold the
 restart, and let others edit the session while it is captured."
   (when-let* ((file buffer-file-name) ((not (file-remote-p file))))
-    (warm-restart--locally
+    (warm-restart-locally
       (condition-case nil (not (file-exists-p file)) (error t)))))
 
 (defun warm-restart--text-record (strategy blobs)
@@ -264,7 +277,7 @@ onto BLOBS, a cell (COUNT . BUFFERS), and name its index."
       (signal 'warm-restart-secret nil))
     (append (warm-restart--common)
             (list :strategy strategy :hash (buffer-hash) :size (buffer-size)
-                  :modified (and (buffer-modified-p) t) :undo (car undo) :undo-cut (cdr undo)
+                  :modified (and (buffer-modified-p) t) :typed (warm-restart-unsaved-p) :undo (car undo) :undo-cut (cdr undo)
                   :unibyte (not enable-multibyte-characters) :properties (warm-restart--property-runs))
             (and buffer-file-name
                  (list :file buffer-file-name :modtime (visited-file-modtime)))
@@ -337,13 +350,16 @@ pointed to BUFFER points to it: \"NAME (LABEL)\" in `fundamental-mode',
 HEADER its header line, visiting no file, so any reader, an older one
 included, brings it back as plain text.  Text holding a secret goes as
 a starred copy (`warm-restart--starred-copy'); BUFFER itself is the blob
-otherwise.  The blob is taken in BLOBS once the record is whole."
+otherwise.  A shell's names its mode, as `warm-restart--inert-record'
+does.  The blob is taken in BLOBS once the record is whole."
   (let* ((secret (with-current-buffer buffer (warm-restart--buffer-secret-p)))
          (blob (if secret (warm-restart--starred-copy buffer) buffer))
          (record (with-current-buffer blob
                    (list :id (with-current-buffer buffer (warm-restart--buffer-id))
                          :name (format "%s (%s)" (buffer-name buffer) label) :companion (buffer-name buffer)
                          :strategy 'text :mode 'fundamental-mode
+                         :transcript-of (with-current-buffer buffer
+                                          (and (warm-restart--shell-mode-p major-mode) major-mode))
                          :directory (buffer-local-value 'default-directory buffer)
                          :point (with-current-buffer buffer (point))
                          :hash (buffer-hash) :size (buffer-size) :unibyte (not enable-multibyte-characters)

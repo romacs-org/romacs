@@ -4,6 +4,7 @@
 //! display (an Xvfb started for the test); it owns CLIPBOARD there.
 
 use super::*;
+use crate::clipboard::contract_tests::assert_image_contract;
 
 use std::time::Duration;
 use x11rb::protocol::xproto::{
@@ -127,14 +128,10 @@ fn live_x11_offers_and_image_reads() {
         reader.offer(soon()).unwrap().into_mimes(),
         ["image/png", "text/plain;charset=utf-8"]
     );
-    assert_eq!(
-        reader.read_image(&request(4096), soon()).unwrap(),
-        ImageRead::Image { mime: "image/png".to_owned(), bytes: png.clone() }
-    );
-    assert_eq!(reader.read_image(&request(999), soon()).unwrap(), ImageRead::TooLarge { limit: 999 });
-    assert_eq!(
-        reader.read_image(&ImageRequest::new("image/tiff", 4096).unwrap(), soon()).unwrap(),
-        ImageRead::NotOffered
+    assert_image_contract(
+        &png,
+        || reader.offer(soon()).unwrap(),
+        |request| reader.read_image(request, soon()).unwrap(),
     );
 
     own(&display, png.clone(), Serve::Incr { chunk: 97 });

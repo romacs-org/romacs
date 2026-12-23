@@ -60,7 +60,8 @@ asked for last, as no pass is asked for while one runs."
   "Ask for the session's next live image, of `features' as they are now,
 derived from the world the session restored.  The GUI's wait calls it once
 an image is due (`Vm::live_image_due') and the session is quiet, and begins
-its pass at once.  The last image's features are noted first (`romacs--live-image-last')."
+its pass at once.  The last image's features are noted first
+\(`romacs--live-image-last')."
   (romacs--live-image-last)
   (setq romacs--live-image-asked-features (copy-sequence features))
   (romacs--live-image-start (cdr isolate-world))
@@ -119,6 +120,7 @@ image was restored, no sentinel run (`Vm::live_reinit')."
     (when (and (boundp table) (hash-table-p (symbol-value table)))
       (clrhash (symbol-value table))))
   (dolist (variable '(file-notify--pending-rename auto-revert--polled
+                      auto-revert--queue-timer auto-revert-remaining-buffers
                       romacs-agent-service--listeners romacs-agent-service--peers))
     (when (boundp variable) (set variable nil))))
 

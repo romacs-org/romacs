@@ -97,6 +97,8 @@ pub(crate) struct WaitRecord {
     pub(crate) wake: Option<std::sync::Arc<std::os::fd::OwnedFd>>,
     /// The prompt reader or the blocking site counted by `Turns::blocks`.
     pub(crate) site: crate::owner_turn::WaitSite,
+    /// Why it waits in place, once a park was refused (`Vm::turn_blocks_at`).
+    pub(crate) refused: Option<&'static str>,
 }
 
 /// The deadline TIMEOUT from now: None waits for ever, and a zero one is a
@@ -116,16 +118,16 @@ impl WaitRecord {
     /// FDS for at most TIMEOUT, ended by a press or a debug event:
     /// a process wait's (`romacs--proc-select`).
     pub(crate) fn input(fds: Vec<(std::os::fd::RawFd, i16)>, timeout: Option<Duration>) -> Self {
-        Self { fds, deadline: deadline_after(timeout), quit: Quit::Pressed, debug_events: true, claim: None, processes: None, wake: None, site: crate::owner_turn::WaitSite::Block("process") }
+        Self { fds, deadline: deadline_after(timeout), quit: Quit::Pressed, debug_events: true, claim: None, processes: None, wake: None, refused: None, site: crate::owner_turn::WaitSite::Block("process") }
     }
     /// A child's wait for FDS, at most TIMEOUT (`call-process`'s): QUIT
     /// ends it, and a debug event too when `DEBUG_EVENTS`.
     pub(crate) fn child(fds: Vec<(std::os::fd::RawFd, i16)>, timeout: Option<Duration>, quit: Quit, debug_events: bool) -> Self {
-        Self { fds, deadline: deadline_after(timeout), quit, debug_events, claim: None, processes: None, wake: None, site: crate::owner_turn::WaitSite::Block("call-process") }
+        Self { fds, deadline: deadline_after(timeout), quit, debug_events, claim: None, processes: None, wake: None, refused: None, site: crate::owner_turn::WaitSite::Block("call-process") }
     }
     /// Until KEY is claimed for the waiting turn, or a C-g quits it.
     pub(crate) fn claim(key: romacs_core::ClaimKey) -> Self {
-        Self { fds: Vec::new(), deadline: None, quit: Quit::Pressed, debug_events: false, claim: Some(key), processes: None, wake: None, site: crate::owner_turn::WaitSite::Block("claim") }
+        Self { fds: Vec::new(), deadline: None, quit: Quit::Pressed, debug_events: false, claim: Some(key), processes: None, wake: None, refused: None, site: crate::owner_turn::WaitSite::Block("claim") }
     }
     /// The same wait, counted as SITE's.
     pub(crate) fn at(self, site: &'static str) -> Self {
@@ -636,13 +638,14 @@ impl Vm {
     /// at once with the events as they are, for the caller to quit
     /// (`worker_quit`) or dispatch them; a press or debug event returns no
     /// events, for the caller's next look at the quit. It never signals.
+    /// Each slice's end answers an inspection asked meanwhile.
     /// Under a host that parks turns a wait that can block is a fallback,
-    /// counted by its site (`Turns::blocks`).
+    /// counted by its site and why it could not park (`Turns::blocks`).
     pub(crate) fn block(&mut self, wait: &WaitRecord) -> std::io::Result<Vec<i16>> {
         if self.session_stopping_at_wait() { return Ok(vec![0; wait.fds.len()]); }
         let left = wait.left();
         if let crate::owner_turn::WaitSite::Block(site) = wait.site
-            && left.is_none_or(|left| !left.is_zero()) { self.owner_turns.count_block(self.turn_claims.running(), site); }
+            && left.is_none_or(|left| !left.is_zero()) { self.owner_turns.count_block(self.turn_claims.running(), site, wait.refused); }
         let fds = &wait.fds;
         let debug = if wait.debug_events { self.debug_event_mask() } else { 0 };
         // A debug event ends it too, without a host (handle_user_signal
@@ -672,6 +675,7 @@ impl Vm {
         if !shared && debug == 0 && (wait.quit == Quit::Pressed || !pending()) {
             return Ok(poll(self, left)?.0);
         }
+        let began = crate::host::inspect_wait_began();
         loop {
             crate::gap_probe::safepoint(Some(self));
             if pending() || crate::host::user_signal_waiting(debug) {
@@ -679,6 +683,7 @@ impl Vm {
             }
             let left = wait.left();
             let (revents, woken) = poll(self, Some(left.map_or(QUIT_SLICE, |left| left.min(QUIT_SLICE))))?;
+            self.inspect_answer_in_wait(began);
             if woken == Some(wake::Wake::Worker) || revents.iter().any(|&r| r != 0) || (woken.is_none() && left.is_some_and(|left| left <= QUIT_SLICE)) {
                 return Ok(revents);
             }

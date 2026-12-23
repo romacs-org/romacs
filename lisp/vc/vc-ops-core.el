@@ -12,6 +12,10 @@
 ;; the next or in FINISH; a question asked between steps is asked outside
 ;; the process's callback (`vc-ops-ask').
 ;;
+;; A view no window shows is only marked stale by a change
+;; (`vc-ops-view-changed') and reads itself again as it is shown
+;; (`vc-ops-refresh-when-shown').
+;;
 ;; A view says what is at point through `vc-ops-revision-function',
 ;; `vc-ops-range-function', `vc-ops-name-function' and
 ;; `vc-ops-stash-function'; the commands default to it, else they read a
@@ -120,6 +124,34 @@ row stopping it shows only then."
   (let ((key (vc-ops-repository (vc-ops-root))))
     (unless (gethash key vc-ops--running) (user-error "Nothing runs here"))
     (vc-change-cancel (gethash key vc-ops--stops))))
+
+;;;; Views of a repository that changed
+
+(defvar-local vc-ops-refresh-function nil
+  "The function reading this view again after a change.")
+
+(defvar-local vc-ops-stale nil
+  "Non-nil when what this view shows changed while no window showed it.
+The view's refresh, whoever asks for it, sets it to nil.")
+
+(defun vc-ops-refresh-when-shown (refresh)
+  "Let the function REFRESH read this view again after a change, once shown."
+  (setq vc-ops-refresh-function refresh)
+  (add-hook 'window-buffer-change-functions #'vc-ops--view-shown nil t))
+
+(defun vc-ops--view-shown (window)
+  "WINDOW shows a view again: refresh it if a change made it stale."
+  (with-current-buffer (window-buffer window)
+    (when vc-ops-stale (funcall vc-ops-refresh-function))))
+
+(defun vc-ops-view-changed (view)
+  "What VIEW shows changed: refresh it, or mark it stale while hidden.
+A window of an iconified frame shows it: nothing tells once that is back.
+A buffer without `vc-ops-refresh-function' is left alone."
+  (with-current-buffer view
+    (cond ((null vc-ops-refresh-function))
+          ((get-buffer-window view t) (funcall vc-ops-refresh-function))
+          (t (setq vc-ops-stale t)))))
 
 ;;;; Running
 

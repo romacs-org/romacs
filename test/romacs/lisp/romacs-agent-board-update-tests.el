@@ -33,6 +33,10 @@
              (romacs-agent-ui--announced (make-hash-table :test #'eq))
              (romacs-agent-ui--children-changed (make-hash-table :test #'eq))
              (romacs-agent-ui--children-timer nil)
+             ;; Every change drawn and sorted at once: romacs-agent-board-order-tests.el
+             ;; has rows that wait.
+             (romacs-agent-board-still-seconds 0)
+             (romacs-agent-board--draw-seconds 0)
              (romacs-agent-event-functions '(romacs-agent-board--listing-event romacs-agent-ui--on-event))
              (romacs-agent-ui-changed-hook '(romacs-agent-board--local-refresh))
              drawn)
@@ -80,7 +84,8 @@
           (romacs-agent-mark-seen old)
           (romacs-agent-board-update-tests--flush)
           (should (equal drawn '("old")))
-          (should (eq other (car (romacs-list-shown-rows))))
+          ;; Idle now as the other is, it stays above it: nothing jumps.
+          (should (eq other (cadr (romacs-list-shown-rows))))
           (should (equal (plist-get (romacs-list-row) :id) "old"))
           (should (eq (plist-get (romacs-list-row) :key) 'idle))
           (setq drawn nil)
@@ -147,8 +152,8 @@
           (setf (romacs-agent-settled-seq idle) romacs-agent--inactive-settlement))
         (cl-letf (((symbol-function 'float-time)
                    (lambda (&optional time) (if time (funcall real-time time) clock)))
-                  ((symbol-function 'romacs-agent-board-source-history)
-                   (lambda (_) '((:path "history" :title "Saved" :mtime 10000 :cwd "/p/alpha/")))))
+                  ((symbol-function 'romacs-agent-history-items)
+                   (lambda (&rest _) '((:path "history" :title "Saved" :mtime 10000 :cwd "/p/alpha/")))))
           (romacs-agent-board--render (current-buffer))
           (should (string-search "now" (buffer-string)))
           (setq drawn nil clock 10030.0)

@@ -6,7 +6,7 @@ use romacs_display_protocol::px;
 use romacs_display_protocol::text_animation::{TextAnimation, TextAnimationKind};
 use romacs_layout_input::{
     BandStretches, CursorKinds, Face, FaceHandle, FaceRun, FontAlternativeState, FontSelectionState,
-    FrameChrome, FrameSnapshot, Hscroll, LineWrap, NoFont, PlacedWindowSnapshot, TextSlice,
+    FrameChrome, FrameSnapshot, Hscroll, LineWrap, NoFont, PlacedWindowSnapshot, RuleStyle, Stretch, StretchWidth, TextSlice,
     UnderlineRules, WindowChrome, WindowSnapshot,
 };
 use std::sync::Arc;
@@ -62,14 +62,16 @@ pub(super) fn wrapped(text: &str, width: usize, rows: usize) -> Vec<String> {
 /// Text and its face runs, indexed in the same UTF-8 bytes.
 struct Screen {
     cols: u32,
+    char_width: u32,
+    stretches: Vec<Stretch>,
     faces: Vec<Face>,
     runs: Vec<FaceRun>,
     text: String,
 }
 
 impl Screen {
-    fn new(cols: u32, face: &Face) -> Self {
-        Self { cols, faces: vec![face.clone()], runs: vec![], text: String::new() }
+    fn new(cols: u32, char_width: u32, face: &Face) -> Self {
+        Self { cols, char_width, stretches: vec![], faces: vec![face.clone()], runs: vec![], text: String::new() }
     }
 
     fn highlight(&mut self, start: usize, foreground: [u8; 3]) {
@@ -107,9 +109,22 @@ impl Screen {
         }
     }
 
+    /// Start a row of WIDTH columns in the middle, to the pixel: whole
+    /// cells put it up to half a cell left of the wordmark's.
     fn centre(&mut self, width: usize) {
-        let space = (self.cols as usize).saturating_sub(width) / 2;
-        self.text.extend(std::iter::repeat_n(' ', space));
+        let space = i64::from(self.cols) - i64::try_from(width).unwrap_or(i64::MAX);
+        let width = StretchWidth::AlignTo(space.max(0) * i64::from(self.char_width) / 2);
+        self.stretches.push(Stretch { byte: self.text.len(), width, tree: None, rule: None });
+        self.text.push(' ');
+    }
+
+    /// A solid line of COLUMNS in COLOUR, two pixels thick.
+    fn rule(&mut self, columns: usize, colour: [u8; 3]) {
+        if columns == 0 { return; }
+        let (start, width) = (self.text.len(), i64::try_from(columns).unwrap_or(0) * i64::from(self.char_width));
+        self.stretches.push(Stretch { byte: start, width: StretchWidth::Width { width, zero_ok: false }, tree: None, rule: Some(RuleStyle::Accent) });
+        self.text.push(' ');
+        self.highlight(start, colour);
     }
 
     fn progress(&mut self, label: &str, filled: f64, steps: &[&Step], look: &Look) {
@@ -123,12 +138,8 @@ impl Screen {
         let accent = romacs_logo::mark_paths().first().map_or(face.foreground, |(colour, _)| look.ink(*colour));
         let dim = between(face.foreground, face.background);
         let failure = failure(face);
-        let start = self.text.len();
-        self.text.extend(std::iter::repeat_n('━', full));
-        self.highlight(start, accent);
-        let rest = self.text.len();
-        self.text.extend(std::iter::repeat_n('─', bar as usize - full));
-        self.highlight(rest, dim);
+        self.rule(full, accent);
+        self.rule(bar as usize - full, dim);
         for step in steps {
             let line = format!("✗ {}", step.label);
             self.text.push('\n');
@@ -155,7 +166,7 @@ impl Screen {
             mode_line: None, mode_line_face: FaceHandle(0), header_line: None, header_line_face: FaceHandle(0),
             underline_rules: UnderlineRules::default(), band_stretches: BandStretches::default(),
             header_line_rule: None, vscroll_px: 0, hscroll: Hscroll::default(), tab_width: 8,
-            wrap: LineWrap::default(), cursor_off: true, cursor: CursorKinds::default(), stretches: vec![],
+            wrap: LineWrap::default(), cursor_off: true, cursor: CursorKinds::default(), stretches: self.stretches,
             images: vec![], wrap_flips: vec![], prefixes: vec![], line_numbers: None, chrome: WindowChrome::default(), faces: self.faces,
         };
         FrameSnapshot {
@@ -183,7 +194,7 @@ pub(super) fn snapshot(look: &Look, (width, height): (u32, u32), cell: (u32, u32
     let error_rows = ERROR_ROWS.min(lines.saturating_sub(2 + steps.len()).max(1));
     let error = error.map(|error| wrapped(error, cols.saturating_sub(4) as usize, error_rows)).unwrap_or_default();
     let room = lines.saturating_sub(5 + steps.len() + error.len());
-    let mut screen = Screen::new(cols, &look.face);
+    let mut screen = Screen::new(cols, char_width, &look.face);
     let logo = (room > 0).then(|| {
         let room = u32::try_from(room).unwrap_or(u32::MAX);
         let rows = px::extent64(f64::from(room) * scale).clamp(1, 200);

@@ -201,8 +201,9 @@
                   "(defun draft (x) (declare (indent 1)) (car))") '("arity"))))
 
 (ert-deftest romacs-lint-snippet-malformed ()
-  (dolist (code '("(defun . 1)" "(defun draft . 1)" "(defun draft (x) . 1) (draft)"))
-    (should-error (romacs-lint-code code) :type 'user-error))
+  ;; One is marked, and what is around it is checked.
+  (dolist (code '("(defun . 1)" "(defun draft . 1)" "(defun draft (x) . 1) (draft)" "(defun draft)"))
+    (should (equal (romacs-lint-snippet-tests--rules (concat code " (car)")) '("malformed" "arity"))))
   (dolist (code '("(setq 1 2)" "(let ((1 2)) 3)" "(let* ((1 2)) 3)" "#'(lambda (1) 2)"))
     (should (equal (romacs-lint-snippet-tests--rules (concat code " (car)"))
                    '("malformed" "arity")))))
@@ -343,6 +344,82 @@
 (ert-deftest romacs-lint-snippet-method-options ()
   (should (equal '("arity") (romacs-lint-snippet-tests--rules
                              "(cl-defgeneric lint-g (x) (declare (indent 1)) \"Doc\" (:method (x) (car)))"))))
+
+;;;; Places
+
+(defun romacs-lint-snippet-tests--places (text)
+  "Each finding `romacs-lint-places' gives in TEXT, as (RULE LINE MARKED-TEXT)."
+  (mapcar (lambda (item)
+            (list (plist-get item :rule) (plist-get item :line)
+                  (when-let* ((beg (plist-get item :beg))) (substring text (1- beg) (1- (plist-get item :end))))))
+          (romacs-lint-places "draft.el" text)))
+
+(ert-deftest romacs-lint-snippet-marks-the-call ()
+  "A finding is at the call it is about, not at its definition."
+  (dolist (case '(("(defun f (x)\n  \"Doc car.\"\n  ;; (car x x)\n  (car x)\n  (car x x))" "arity" 5 "car")
+                  ("(defun f (x)\n  (g x)\n  (g))\n(defun g (x) x)" "arity" 3 "g")
+                  ("(defun f (x)\n  (when x\n    `(a ,(car x x))\n    (cdr)))" "arity" 4 "cdr")
+                  ("(progn\n (defun f ()\n  (cons 1)))" "arity" 3 "cons")
+                  ("(defun f ()\n  \"é漢字\"\n  (no-such-lint-call))" "undefined" 3 "no-such-lint-call")
+                  ("(defun f (xs)\n  (mapc\n   #'no-such-lint-name xs))" "undefined" 3 "no-such-lint-name")))
+    (should (member (cdr case) (romacs-lint-snippet-tests--places (car case))))))
+
+(ert-deftest romacs-lint-snippet-places-each-occurrence ()
+  (let ((text "(defun f ()\n  (no-such-lint-call)\n  (no-such-lint-call))"))
+    (should (equal '(("undefined" 2 "no-such-lint-call") ("undefined" 3 "no-such-lint-call"))
+                   (romacs-lint-snippet-tests--places text)))
+    (let ((found (plist-get (romacs-lint-sources (list (cons "draft.el" text))) :findings)))
+      (should (= 1 (length found)))
+      (should (equal [2 3] (plist-get (aref found 0) :lines)))
+      (should-not (plist-member (aref found 0) :beg)))))
+
+(ert-deftest romacs-lint-snippet-whole-form-finding-has-no-place ()
+  "What is about a whole definition does not borrow the last call's place."
+  (pcase-dolist (`(,rule ,_ ,marked)
+                 (romacs-lint-snippet-tests--places
+                  "(defvar xs nil)\n(defun f (ys)\n  (car ys)\n  (let ((xs nil))\n    (while ys (push (pop ys) xs))\n    xs))"))
+    (should-not (and (equal rule "special-accumulator") marked))))
+
+(ert-deftest romacs-lint-snippet-broken-form-hides-only-itself ()
+  "What does not read costs its own form's findings, not the rest's."
+  (dolist (broken '("(defun f (x)\n  (when x (car x))" "(defun f (x) (car x)))" "(defun f () #1=(a))"
+                    "(defun f () \"\\N{LATIN SMALL LETTER A}\")"))
+    (let ((found (romacs-lint-snippet-tests--places
+                  (concat "(defun a () (g 1))\n" broken "\n\n(defun g (x) x)\n(defun b () (g))\n"))))
+      (should (= 1 (cl-count "read" found :key #'car :test #'equal)))
+      (should (member (list "arity" (+ 5 (cl-count ?\n broken)) "g") found))
+      ;; `g' is defined after the broken form.
+      (should-not (cl-find "undefined" found :key #'car :test #'equal)))))
+
+(ert-deftest romacs-lint-snippet-unsupported-syntax-keeps-places ()
+  "A label made invalid does not move what follows, nor is it an error."
+  (let ((text ";; #1234=\n(defvar a '#12=(b))\n(car 1 2)"))
+    (should (equal '("hint" "error")
+                   (mapcar (lambda (item) (plist-get item :level)) (romacs-lint-places "draft.el" text))))
+    (should (equal '(("read" 2 "(") ("arity" 3 "car")) (romacs-lint-snippet-tests--places text)))))
+
+(ert-deftest romacs-lint-snippet-tells-what-may-be-a-macro ()
+  (let ((found (romacs-lint-places "draft.el" "(no-such-lint-with (car db 3) (list (cdr)))\n(car)")))
+    (should (equal '((no-such-lint-with) (no-such-lint-with) nil)
+                   (cl-loop for item in found when (equal (plist-get item :rule) "arity")
+                            collect (plist-get item :unknown))))))
+
+(ert-deftest romacs-lint-read-placed-reads-the-same-forms ()
+  "Reading with places gives what `read' gives, and each place is its name's."
+  (let* ((text "(a (b . c) #'d '(e) `(f ,g ,@(h)) [i (j)] \"k\" ?l #s(m n) (\"o\" p) (nil . q) () \\r\\ s)")
+         (places (make-hash-table :test #'eq))
+         (form (with-temp-buffer
+                 (insert text) (goto-char (point-min))
+                 (funcall (romacs-lint-read-placed places) (current-buffer)))))
+    (should (equal form (read text)))
+    ;; `g' follows a comma, `p' a string: only the comma is a prefix.
+    (should (equal '("a" "b" "d" "e" "f" "g" "h")
+                   (let (names)
+                     (maphash (lambda (_ place)
+                                (let ((name (substring text (1- (car place)) (1- (cdr place)))))
+                                  (when (string-match-p "\\`[a-hp]\\'" name) (push name names))))
+                              places)
+                     (sort (delete-dups names) #'string<))))))
 
 (provide 'romacs-lint-snippet-tests)
 ;;; romacs-lint-snippet-tests.el ends here

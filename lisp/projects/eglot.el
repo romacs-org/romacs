@@ -3597,6 +3597,14 @@ MODE is like `eglot--flymake-report-1'."
                ((eq mode :stay)
                 `(:region ,(cons (point-min) (point-min)))))))
 
+(defun eglot--flymake-converted (cell)
+  "The Flymake diagnostics of CELL, made of its LSP ones the first time.
+CELL is as `eglot--pulled-diagnostics' and `eglot--pushed-diagnostics'."
+  (when (vectorp (car cell))
+    (setcar cell (eglot--collecting-ranged (o r (car cell))
+                   (eglot--flymake-make-diag o eglot--docver r))))
+  (car cell))
+
 (cl-defun eglot--flymake-report-push+pulled
     (&key force
      &aux
@@ -3624,12 +3632,14 @@ If KEEP, knowingly push a dummy do-nothing update."
        ;; whatever diagnostics it has annotated in the buffer and and
        ;; clear a possible "Wait" state.
        (eglot--flymake-report-2 nil :stay)
-     (cl-macrolet ((report (x m)
-                     `(eglot--flymake-report-1
-                       (car ,x) ,m :force force)))
-       (report eglot--pulled-diagnostics :clear)
-       (unless pushed-outdated-p
-         (report eglot--pushed-diagnostics :stay))))))
+     (when (and (or force flymake-no-changes-timeout) eglot--flymake-report-fn)
+       ;; In one report: were the pulled ones to clear the pushed ones
+       ;; first, their overlays would go and come back every time.
+       (eglot--flymake-report-2
+        (append (eglot--flymake-converted eglot--pulled-diagnostics)
+                (unless pushed-outdated-p
+                  (eglot--flymake-converted eglot--pushed-diagnostics)))
+        :clear)))))
 
 
 ;;; Xref integration

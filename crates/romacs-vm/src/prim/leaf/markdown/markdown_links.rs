@@ -30,7 +30,7 @@ impl SliceMap {
         }
     }
 
-    fn char_range(self, vm: &crate::Vm, buffer: Value, bytes: &Range<usize>) -> R<Range<i64>> {
+    pub(super) fn char_range(self, vm: &crate::Vm, buffer: Value, bytes: &Range<usize>) -> R<Range<i64>> {
         Ok(self.char_at(vm, buffer, bytes.start)?..self.char_at(vm, buffer, bytes.end)?)
     }
 }
@@ -156,10 +156,16 @@ impl Leaf<'_> {
         Ok(first)
     }
 
+    /// BUFFER's text, a multibyte buffer's.
+    pub(super) fn markdown_body(&self, buffer: Value) -> R<&crate::text::TextBody> {
+        match self.vm.object_if(buffer) {
+            Some(data::Object::Buffer(body)) => Ok(body),
+            _ => Err(Fault::Error("romacs-markdown: not a multibyte buffer".into())),
+        }
+    }
+
     fn markdown_body_with_invisibility(&self, buffer: Value, key: Key) -> R<Option<&crate::text::TextBody>> {
-        let Some(data::Object::Buffer(body)) = self.vm.object_if(buffer) else {
-            return Err(Fault::Error("romacs-markdown: not a multibyte buffer".into()));
-        };
+        let body = self.markdown_body(buffer)?;
         Ok(body.store().props().has_prop_key(store_key(key)).then_some(body))
     }
 

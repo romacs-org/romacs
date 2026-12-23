@@ -1,14 +1,11 @@
 //! Interned Org AST symbol table, `:standard-properties` parray slot indices,
-//! `SliceView`, and zeroth-section global property drawer detection.
+//! and `SliceView`.
 #![forbid(unsafe_code)]
 
 use std::ops::Range;
 
-use super::window::find_line_end_after_nl;
-use super::{POLL_STRIDE, R, align_byte_ceil, read_byte_slice};
-use crate::org::elements::{is_blank_line, is_comment_line, line_bounds, parse_drawer_open};
-use crate::prim::{Fault, Leaf};
-use crate::quit::NativeStop;
+use crate::org::elements::{is_blank_line, line_bounds};
+use crate::prim::Leaf;
 use crate::{Known, Value};
 
 pub(super) const STD_LEN: usize = 18;
@@ -184,39 +181,4 @@ pub(super) fn first_non_blank_in(bytes: &[u8], base: usize, limit: usize) -> (Op
         }
     }
     (None, blanks)
-}
-
-/// True when the buffer's zeroth section starts (after optional blank and `#`
-/// comment lines) with a `:PROPERTIES:` drawer, matching GNU `org-element-org-data-parser`.
-pub(super) fn zeroth_section_has_property_drawer(
-    text: &romacs_store::Text,
-    stop: Option<&NativeStop>,
-) -> R<bool> {
-    let len = text.len_bytes();
-    let mut cur = 0usize;
-    let mut steps = 0usize;
-    while cur < len {
-        if stop.is_some_and(NativeStop::due) {
-            return Err(Fault::Error("romacs-org: interrupted".into()));
-        }
-        let hi = align_byte_ceil(text, cur.saturating_add(4096).min(len));
-        let chunk_end = find_line_end_after_nl(text, hi, len, stop)?;
-        let slice = read_byte_slice(text, cur..chunk_end, stop)?;
-        let mut off = 0usize;
-        while off < slice.len() {
-            steps += 1;
-            if steps.is_multiple_of(POLL_STRIDE) && stop.is_some_and(NativeStop::due) {
-                return Err(Fault::Error("romacs-org: interrupted".into()));
-            }
-            let (lend, lnext) = line_bounds(&slice, off);
-            let line = &slice[off..lend];
-            if is_blank_line(line) || is_comment_line(line) {
-                off = lnext;
-                continue;
-            }
-            return Ok(parse_drawer_open(line).is_some_and(|(_, is_prop)| is_prop));
-        }
-        cur = chunk_end;
-    }
-    Ok(false)
 }

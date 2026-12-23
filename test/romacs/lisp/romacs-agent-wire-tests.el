@@ -186,6 +186,22 @@ raised: each sent field as it held it, the last of them marked :last."
     (dolist (command '("tail -f log" "head -c 100 log" "make -C build check" "make -j 6 check"))
       (should (equal (title command) command)))))
 
+;; Only a script that is one literal word loses its wrapper.
+(ert-deftest romacs-agent-wire-shell-wrapper-literal-words ()
+  (pcase-dolist (`(,command . ,shown)
+                 '(("bash -lc 'make x'" . "make x")
+                   ("/usr/bin/zsh -c \"make x\"" . "make x")
+                   ("sh -c ./run-1" . "./run-1")
+                   ("bash -c 'echo '\\''a'\\'' '\"'\"'b'\"'\"''" . "echo 'a' 'b'")
+                   ("bash -c ''" . "")
+                   ("bash -c 'a' || true" . "bash -c 'a' || true")
+                   ("bash -c 'a' 'b'" . "bash -c 'a' 'b'")
+                   ("bash -c \"echo $HOME\"" . "bash -c \"echo $HOME\"")
+                   ("bash -c \"# say $HOME\"" . "# say $HOME")
+                   ("perl -c 'a'" . "perl -c 'a'")
+                   ("bash -c 'a'\\''" . "bash -c 'a'\\''")))
+    (should (equal (romacs-agent-shell-command command t) shown))))
+
 (ert-deftest romacs-agent-wire-codex-command-polls ()
   (let ((method "item/commandExecution/terminalInteraction"))
     (should-not (romacs-agent--codex-notified nil method (romacs-mcp--object "stdin" "")))

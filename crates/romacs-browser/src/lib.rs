@@ -3,7 +3,7 @@
 //! ([`abi`]), its control channel ([`control`]), the CDP messages it frames
 //! ([`cdp`]), its input hold ([`hold`]), its viewport arithmetic ([`view`]),
 //! the display a framed helper's Chromium draws for (`display` on Linux), the
-//! socket its paints go out on ([`frames`]), the names of what a page asks
+//! socket its paints go out on ([`frames`]) and their rate ([`pace`]), the names of what a page asks
 //! permission for ([`permissions`]), and the Widevine CDM it points
 //! Chromium at ([`widevine`]). The binary (`src/bin/romacs-browser`)
 //! is what links libcef and drives it.
@@ -17,6 +17,7 @@ pub mod control;
 pub mod display;
 pub mod frames;
 pub mod hold;
+pub mod pace;
 pub mod permissions;
 pub mod view;
 pub mod widevine;

@@ -15,6 +15,7 @@ use romacs_browser_proto::{Go, Push, Request, Viewport};
 
 use crate::adblock_cef;
 use crate::client;
+use crate::watch;
 use romacs_browser::hold::Offer;
 use crate::state::{self, Page};
 
@@ -24,10 +25,6 @@ const HOLD_MS: i64 = 500;
 
 /// How long the helper waits for its pages to close once asked to end.
 const END_GRACE_MS: i64 = 5000;
-
-/// The most paints a second a framed page makes: a display's rate, and
-/// what the frame socket is measured at.
-const FRAME_RATE: i32 = 120;
 
 /// Fallback bound before launching a bootstrapped page if its `DevTools`
 /// registration acks never arrive.
@@ -80,7 +77,7 @@ fn browser(page: u64) -> Option<Browser> {
     state::with(|helper| helper.pages.get(&page).and_then(|entry| entry.browser.clone())).flatten()
 }
 
-fn host(page: u64) -> Option<BrowserHost> { browser(page)?.host() }
+pub fn host(page: u64) -> Option<BrowserHost> { browser(page)?.host() }
 
 fn carry(request: Request) {
     match request {
@@ -94,6 +91,9 @@ fn carry(request: Request) {
             let hold = state::with(|helper| helper.pages.get_mut(&page).and_then(|entry| entry.hold.set_hidden(hidden))).flatten();
             if let Some(host) = host(page) {
                 host.was_hidden(i32::from(hidden));
+                if !hidden {
+                    watch::repaint(page, &host);
+                }
             }
             if let Some(hold) = hold { arm(page, hold); }
         }
@@ -118,10 +118,11 @@ fn perform(request: Request) {
             }
             let handled = state::with(|helper| helper.go_requested(page, go, load)).unwrap_or(false);
             if !handled {
-                go_to(page, go);
+                go_to(page, go, load);
             }
         }
         Request::Resize { page, viewport } => resize(page, viewport),
+        Request::Watched { page, watched } => watch::set(page, watched),
         Request::Focus { page, focused } => {
             if let Some(host) = host(page) {
                 host.set_focus(i32::from(focused));
@@ -320,6 +321,7 @@ fn finish_open(
         host.close_browser(1);
         return;
     }
+    watch::settle(page, &host);
     init_page_scripts(page, url, initial_host, bootstrap, &host);
 }
 
@@ -348,8 +350,7 @@ pub fn init_page_scripts(page: u64, url: &str, initial_host: &str, bootstrap: bo
     }
 }
 
-/// A page’s window and settings. A visible page paints
-/// at most [`FRAME_RATE`] a second.
+/// A page’s window and settings, at the rate of a page not watched yet.
 fn windowless(painting: state::Painting) -> (WindowInfo, BrowserSettings) {
     let (mut window, mut settings) = (WindowInfo::default(), BrowserSettings::default());
     make_windowless(&mut window, &mut settings, painting);
@@ -360,18 +361,36 @@ fn windowless(painting: state::Painting) -> (WindowInfo, BrowserSettings) {
 pub fn make_windowless(window: &mut WindowInfo, settings: &mut BrowserSettings, painting: state::Painting) {
     *window = window.clone().set_as_windowless(Default::default());
     window.shared_texture_enabled = i32::from(painting == state::Painting::Accelerated);
-    if painting != state::Painting::Headless {
-        settings.windowless_frame_rate = FRAME_RATE;
+    if let Some(rate) = watch::first_rate(painting) {
+        settings.windowless_frame_rate = rate;
     }
 }
 
-fn go_to(page: u64, go: Go) {
+// CEF's current history entry already names the pending destination
+// after go_back/go_forward. The visible entry still names the old page.
+wrap_navigation_entry_visitor! {
+    struct Destination { page: u64, load: u32 }
+    impl NavigationEntryVisitor {
+        fn visit(&self, entry: Option<&mut NavigationEntry>, _current: i32, _index: i32, _total: i32) -> i32 {
+            if let Some(entry) = entry {
+                let url = CefString::from(&entry.url()).to_string();
+                state::with(|helper| helper.history_destination(self.page, self.load, url));
+            }
+            0
+        }
+    }
+}
+
+fn go_to(page: u64, go: Go, load: u32) {
     let Some(browser) = browser(page) else { return };
     match go {
         Go::Back => browser.go_back(),
         Go::Forward => browser.go_forward(),
         Go::Reload => browser.reload(),
         Go::Stop => browser.stop_load(),
+    }
+    if matches!(go, Go::Back | Go::Forward) && let Some(host) = browser.host() {
+        host.navigation_entries(Some(&mut Destination::new(page, load)), 1);
     }
 }
 

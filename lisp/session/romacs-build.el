@@ -28,5 +28,12 @@ Keep nonempty strings for the commit, tree and binary digest."
          (commit (plist-get (romacs-build-record root) :commit)))
     (when commit (substring commit 0 (min 8 (length commit))))))
 
+;; Linux names the file itself, one replaced since too.  Elsewhere the
+;; name it was started by is all there is.
+(defun romacs-build-running-program ()
+  "The program file this session runs."
+  (let ((running "/proc/self/exe"))
+    (if (file-symlink-p running) running (expand-file-name invocation-name invocation-directory))))
+
 (provide 'romacs-build)
 ;;; romacs-build.el ends here

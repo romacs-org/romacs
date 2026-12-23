@@ -59,7 +59,7 @@
 
 (ert-deftest romacs-lint-package-invalid-definition ()
   (ert-with-temp-file file :suffix ".el" :text "(defun pkg-invalid x nil)"
-    (let ((text (romacs-lint-package-tests--output 2 file)))
+    (let ((text (romacs-lint-package-tests--output 1 file)))
       (should (string-search file text))
       (should (string-search "Expected (defun" text)))))
 

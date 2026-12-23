@@ -370,15 +370,14 @@ HOSTNAME should not contain any username or port number."
   "Return best matching password-store entry data from ENTRIES.
 
 If USER is non-nil, give precedence to entries containing a user field
-matching USER."
+matching USER.  Without one, return the first entry that can be read."
   (let (fallback)
     (catch 'auth-source-pass-break
       (dolist (entry entries fallback)
-        (let ((entry-data (auth-source-pass-parse-entry entry)))
-          (when (and entry-data (not fallback))
-            (setq fallback entry-data)
-            (when (or (not user) (equal (auth-source-pass--get-attr "user" entry-data) user))
-              (throw 'auth-source-pass-break entry-data))))))))
+        (when-let* ((entry-data (auth-source-pass-parse-entry entry)))
+          (when (or (not user) (equal (auth-source-pass--get-attr "user" entry-data) user))
+            (throw 'auth-source-pass-break entry-data))
+          (unless fallback (setq fallback entry-data)))))))
 
 (defun auth-source-pass--entries-matching-suffix (suffix entries)
   "Return entries matching SUFFIX.

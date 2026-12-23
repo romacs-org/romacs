@@ -214,7 +214,7 @@ a time, `allow' marks it allowed."
                 ((symbol-function 'cancel-timer) #'ignore)
                 ((symbol-function 'romacs-agent-tools--wake) #'ignore)
                 ;; Its harness, ended meanwhile, is resumed to take it.
-                ((symbol-function 'romacs-agent--continue) (lambda (s) (push 'continued told) s))
+                ((symbol-function 'romacs-agent--continue) (lambda (s &optional _) (push 'continued told) s))
                 ((symbol-function 'romacs-agent--admit)
                  (lambda (_s item first) (push (list (romacs-agent-item-text item) (romacs-agent-item-own item) first) told)))
                 ((symbol-function 'romacs-agent-move-on) (lambda (_s why) (push why moved))))
@@ -487,7 +487,7 @@ a time, `allow' marks it allowed."
                                      :limited '(:provider "claude")
                                      :pending-selection '(:state restarting :provider "claude2" :stopped t))))
     (cl-letf (((symbol-function 'romacs-agent--commit-switch) (lambda (_) (ert-fail "Committed")))
-              ((symbol-function 'romacs-agent-resume) (lambda (_) (ert-fail "Resumed"))))
+              ((symbol-function 'romacs-agent-resume) (lambda (&rest _) (ert-fail "Resumed"))))
       (romacs-agent--restarted session)
       (setf (romacs-agent-cancelled session) nil)
       (cl-letf (((symbol-function 'romacs-agent-settled-p) #'always))

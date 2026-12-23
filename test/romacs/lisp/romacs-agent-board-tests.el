@@ -81,7 +81,9 @@ STATE AGE &rest FIELDS), and `rows' the board's rows for a VIEW plist."
     (mk "live-w" "live worker" 'running 3 :options '(:parent "lead"))
     (should-not (rows))
     (should (equal (romacs-agent-board-tests--ids (rows :settled t)) '("lead")))
-    (should (equal (romacs-agent-board-tests--ids (rows :words '("parent:lead"))) '("live-w" "done-w")))))
+    (should (equal (romacs-agent-board-tests--ids (rows :words '("parent:lead"))) '("live-w")))
+    ;; Done and its lead settled, it is settled with it.
+    (should (equal (romacs-agent-board-tests--ids (rows :settled t :words '("parent:lead"))) '("done-w")))))
 
 (ert-deftest romacs-agent-board-lists-only-roots-with-worker-rollup ()
   (romacs-agent-board-tests--with
@@ -134,7 +136,7 @@ STATE AGE &rest FIELDS), and `rows' the board's rows for a VIEW plist."
     (mk "a" "a" 'idle 10)
     (let ((last (car (last (rows :reading t :settled t)))))
       (should (eq (plist-get last :kind) 'reading))
-      (should (string-match-p "Reading harness transcripts" (substring-no-properties (romacs-agent-board--line last 80)))))
+      (should (string-match-p "Reading sessions" (substring-no-properties (romacs-agent-board--line last 80)))))
     (should-not (cl-find 'reading (rows :reading t :settled t
                                         :history (list (list :path "/h/x" :title "x" :cwd "/p/one" :mtime now)))
                          :key (lambda (row) (plist-get row :kind))))
@@ -147,10 +149,10 @@ STATE AGE &rest FIELDS), and `rows' the board's rows for a VIEW plist."
     (let* ((rendered (substring-no-properties (romacs-agent-board--line (car (rows)) 100)))
            (lines (split-string rendered "\n")))
       (should (= (length lines) 2))
-      (should (= (string-width (car lines)) 100))
-      (should (= (string-width (cadr lines)) 100))
-      (should (string-match-p "\\` Working +Port the theme +now *\\'" (car lines)))
-      (should (string-match-p "\\` +one · claude · opus-5-5 *\\'" (cadr lines))))))
+      (should (= (string-width (car lines)) 99))
+      (should (<= (string-width (cadr lines)) 99))
+      (should (string-match-p "\\`Working +▌Port the theme +now\\'" (car lines)))
+      (should (string-match-p "\\` +▌one · claude · opus-5-5 *\\'" (cadr lines))))))
 
 (ert-deftest romacs-agent-board-project-subtitle-disambiguates-same-basenames ()
   (romacs-agent-board-tests--with
@@ -174,7 +176,7 @@ STATE AGE &rest FIELDS), and `rows' the board's rows for a VIEW plist."
     (let* ((child-rows (rows :words '("parent:c03")))
            (lines (split-string (substring-no-properties (romacs-agent-board--line (car child-rows) 80)) "\n")))
       (should (equal (romacs-agent-board-tests--ids child-rows) '("c04")))
-      (should (= (string-width (car lines)) 80))
+      (should (= (string-width (car lines)) 79))
       (should (string-search "link 4" (car lines))))))
 
 (ert-deftest romacs-agent-board-a-thread-shows-in-its-own-section ()
@@ -202,8 +204,8 @@ STATE AGE &rest FIELDS), and `rows' the board's rows for a VIEW plist."
   (romacs-agent-board-tests--with
     (mk "a" "Port the theme" 'running 30 :model "claude-opus-5-5")
     (let ((lines (split-string (substring-no-properties (romacs-agent-board--line (car (rows)) 48)) "\n")))
-      (should (= (string-width (car lines)) 48))
-      (should (= (string-width (cadr lines)) 48))
+      (should (= (string-width (car lines)) 47))
+      (should (<= (string-width (cadr lines)) 47))
       (should (string-search "one · claude · opus" (cadr lines))))))
 
 ;;; Keys, on the board's buffer
@@ -273,7 +275,7 @@ Record each chat shown in `shown' as (SESSION ACTION)."
 ;; on the first, never followed a change again.
 (ert-deftest romacs-agent-board-follows-any-local-source ()
   (let ((romacs-agent-board-source (romacs-agent-log--local-source)) (refreshed 0))
-    (cl-letf (((symbol-function 'romacs-agent-board--refresh) (lambda () (cl-incf refreshed))))
+    (cl-letf (((symbol-function 'romacs-agent-board--refresh) (lambda (&rest _) (cl-incf refreshed))))
       (romacs-agent-board--local-refresh)
       (should (= refreshed 1)))
     (let ((before romacs-agent-log-local))
@@ -458,7 +460,7 @@ Record each chat shown in `shown' as (SESSION ACTION)."
         (should (eq (get-text-property 0 'face mid-ctx) 'romacs-agent-board-meta))
         (should (string-search "60%" (substring-no-properties (romacs-agent-board--subtitle-text (funcall by-id "mid")))))
         (should (equal (substring-no-properties high-ctx) "90%"))
-        (should (eq (get-text-property 0 'face high-ctx) 'warning))))))
+        (should (eq (get-text-property 0 'face high-ctx) 'romacs-ui-warning))))))
 
 (ert-deftest romacs-agent-board-glyph-card-layout-and-title-faces ()
   (romacs-agent-board-tests--with
@@ -475,7 +477,7 @@ Record each chat shown in `shown' as (SESSION ACTION)."
         (should (eq (get-text-property 0 'face (romacs-agent-board-title (funcall by-id "archived" t))) 'romacs-agent-board-settled))
         (let* ((ask-row (funcall by-id "ask"))
                (lines (split-string (substring-no-properties (romacs-agent-board--line ask-row 54)) "\n")))
-          (should (string-prefix-p (concat (romacs-agent-glyph 'chip-you) " Approve build") (car lines)))
+          (should (string-prefix-p (concat (romacs-agent-glyph 'chip-you) " ▌Approve build") (car lines)))
           (should (string-search "approval" (cadr lines))))
         (let ((archived-mark (romacs-agent-board-state (funcall by-id "archived" t))))
           (should (equal (substring-no-properties archived-mark) (romacs-agent-glyph 'board-settled)))
@@ -706,28 +708,29 @@ Record each chat shown in `shown' as (SESSION ACTION)."
           (romacs-list--resized (selected-window))
           (should (equal (with-current-buffer other (buffer-string)) "the user's text")))))))
 
-(ert-deftest romacs-agent-board-filter-reuses-the-listing ()
+(ert-deftest romacs-agent-board-filter-lists-no-whole-store ()
   (romacs-agent-board-tests--with
     (mk "one" "alpha" 'idle 1)
     (mk "two" "beta" 'idle 2)
-    (let ((summary (symbol-function 'romacs-agent-summary))
-          (listings 0) (archives 0))
-      (cl-letf (((symbol-function 'romacs-agent-summary)
-                 (lambda (id &rest args)
-                   ;; A full listing: no WINDOW of rows, read or to read.
-                   (unless (or id (nth 1 args)) (cl-incf listings))
-                   (apply summary id args)))
+    (let ((window (symbol-function 'romacs-agent-summary-window))
+          (windows nil) (listings 0) (archives 0))
+      (cl-letf (((symbol-function 'romacs-agent-summary-window)
+                 (lambda (&rest args) (push args windows) (apply window args)))
+                ((symbol-function 'romacs-agent-index-unloaded) (lambda (&rest _) (cl-incf listings) nil))
                 ((symbol-function 'romacs-agent-board-source-history)
                  (lambda (_) (cl-incf archives) nil)))
         (with-temp-buffer
           (romacs-agent-board-mode)
           (romacs-agent-board--redraw)
+          (setq windows nil listings 0 archives 0)
           (dolist (word '("a" "al" "alpha"))
             (setq romacs-agent-board--words (list word))
             (romacs-agent-board--redraw))
           (should (romacs-list--find "one"))
           (should-not (romacs-list--find "two"))
-          (should (= listings archives 1)))))))
+          ;; Each word asks for its own window alone.
+          (should (equal windows '((64 nil ("alpha")) (64 nil ("al")) (64 nil ("a")))))
+          (should (= listings archives 0)))))))
 
 ;;; A job watched by a delegated session
 

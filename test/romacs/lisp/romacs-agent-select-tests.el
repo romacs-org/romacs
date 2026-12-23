@@ -96,7 +96,7 @@
       (let ((resumed nil))
         (romacs-agent--enqueue session (romacs-agent-item "held"))
         (setf (romacs-agent-pending-selection session) (list :state 'restarting :stopped t :model "b"))
-        (cl-letf (((symbol-function 'romacs-agent-resume) (lambda (_session) (setq resumed t)))
+        (cl-letf (((symbol-function 'romacs-agent-resume) (lambda (&rest _) (setq resumed t)))
                   ((symbol-function 'romacs-agent--input) (lambda (&rest _) (error "No harness to take it"))))
           (romacs-agent--restarted session))
         (should resumed)
@@ -147,7 +147,7 @@
                                       :host-socket (expand-file-name "none.sock" dir)
                                       :pending-selection (list :state 'restarting :stopped t :model "b"))))
     (unwind-protect
-        (cl-letf (((symbol-function 'romacs-agent-resume) (lambda (_) (user-error "No companion"))))
+        (cl-letf (((symbol-function 'romacs-agent-resume) (lambda (&rest _) (user-error "No companion"))))
           (romacs-agent--manifest session nil)
           (should-error (romacs-agent--restarted session) :type 'user-error)
           (should-not (romacs-agent-pending-selection session))
@@ -155,13 +155,25 @@
           (should-not (romacs-agent-queue session)))
       (delete-directory dir t))))
 
+(ert-deftest romacs-agent-select-resumes-for-what-waits ()
+  ;; Restarted on the selection between turns: what waits is read next, and
+  ;; no turn cut before is taken up ahead of it.
+  (dolist (waits '(nil t))
+    (romacs-agent-select-tests--with (:state 'ended :options '(:model "a"))
+      (setf (romacs-agent-pending-selection session) (list :state 'restarting :stopped t :model "b"))
+      (when waits (romacs-agent--enqueue session (romacs-agent-item "waits" :kind 'next)))
+      (let ((message 'none))
+        (cl-letf (((symbol-function 'romacs-agent-resume) (lambda (_session &optional for) (setq message for))))
+          (romacs-agent--restarted session))
+        (should (eq message waits))))))
+
 (ert-deftest romacs-agent-select-resuming-leaves-nothing-to-restore ()
   ;; Restarted on the selection: the launch's manifest says it took effect,
   ;; so a later server keeps it and applies nothing.
   (romacs-agent-select-tests--with (:state 'ended :options '(:model "a"))
     (setf (romacs-agent-pending-selection session) (list :state 'restarting :stopped t :model "b" :effort "high"))
     (cl-letf (((symbol-function 'romacs-agent-resume)
-               (lambda (session) (romacs-agent--manifest session nil))))
+               (lambda (session &optional _) (romacs-agent--manifest session nil))))
       (romacs-agent--restarted session))
     (let ((manifest (romacs-agent--read-json (expand-file-name "manifest.json" dir))))
       (should-not (gethash "switch" manifest))
@@ -194,7 +206,7 @@
   (romacs-agent-select-tests--with (:state 'ended)
     (let ((resumed nil))
       (setf (romacs-agent-pending-selection session) (list :state 'applying :waiting '("x") :model "b"))
-      (cl-letf (((symbol-function 'romacs-agent-resume) (lambda (_session) (setq resumed t))))
+      (cl-letf (((symbol-function 'romacs-agent-resume) (lambda (&rest _) (setq resumed t))))
         (romacs-agent--restart session))
       (should resumed)
       (should (equal (plist-get (romacs-agent-options session) :model) "b")))))

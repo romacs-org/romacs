@@ -141,6 +141,36 @@
           (should (equal (sort (car (romacs-agent--start-choice)) #'string<)
                          (list (dir 3) (dir 4) (dir 6)))))))))
 
+(ert-deftest romacs-agent-store-start-looks-up-every-socket-in-one-scan ()
+  ;; A socket each for a session with a row, one with none yet, and one
+  ;; gone; and a session sharing a live one's short form.
+  (romacs-agent-store-tests--with
+    (let* ((row "aaaaaaaa-0000-4000-8000-000000000701") (twin "aaaaaaaa-0000-4000-8000-000000000702")
+           (bare "bbbbbbbb-0000-4000-8000-000000000703") (gone "cccccccc-0000-4000-8000-000000000704")
+           (made "dddddddd-0000-4000-8000-000000000705")
+           (lookup romacs-agent-prefixed-ids) (scans 0) (noninteractive nil)
+           (romacs-agent--rows-seen nil)
+           (romacs-agent-prefixed-ids
+            (lambda (&rest args)
+              (cl-incf scans)
+              (prog1 (apply lookup args)
+                ;; While the scan waits: one session deleted, one marked.
+                (delete-directory (expand-file-name bare root) t)
+                (make-directory (expand-file-name made root))
+                (write-region "{}" nil (expand-file-name (concat made "/manifest.json") root) nil 'silent)
+                (romacs-agent-mark made 'watches t)))))
+      (dolist (id (list row twin))
+        (romacs-agent-test-write-row (romacs-agent--make :id id :harness 'claude :state 'idle :cwd "/tmp") 'idle))
+      (make-directory (expand-file-name bare root))
+      (dolist (id (list row bare gone))
+        (let ((socket (romacs-agent--host-socket id)))
+          (make-directory (file-name-directory socket) t)
+          (write-region "" nil socket nil 'silent)))
+      (should (equal (sort (funcall lookup (list "aaaaaaaa" "bbbbbbbb") t) #'string<) (list row twin bare)))
+      (should (equal (sort (car (romacs-agent--start-choice)) #'string<)
+                     (list (expand-file-name row root) (expand-file-name made root))))
+      (should (= scans 1)))))
+
 (ert-deftest romacs-agent-store-row-without-harness-reads-unknown ()
   ;; A 23-element row with a nil or empty harness must project cleanly
   ;; as `unknown' instead of signaling (wrong-type-argument stringp nil).

@@ -82,6 +82,10 @@ focus does not shout; the focused row's until the theme derives it.")
 `romacs-list-render'.  Called with no argument; with one non-nil, the
 data under the rows changed.")
 
+(defvar-local romacs-list-shown-function nil
+  "Bring the current buffer's list up to date when a window shows it again,
+called with no argument; nil: `romacs-list-redraw-function'.")
+
 (defvar-local romacs-list-line-function (lambda (row _width) (format "%S" (plist-get row :id)))
   "A row as a line: called with the row and the width in columns.")
 
@@ -471,7 +475,10 @@ single-line lists keep emoji slack."
         (let ((bol (pos-bol)) (eol (pos-eol)))
           (when (< bol eol)
             (let ((ov (make-overlay bol (1+ bol) nil t nil)))
-              (overlay-put ov 'display romacs-list-selection-bar)
+              ;; A bar the GPU draws is a display spec its text carries.
+              (overlay-put ov 'display (or (get-text-property 0 'display romacs-list-selection-bar)
+                                           romacs-list-selection-bar))
+              (overlay-put ov 'face (get-text-property 0 'face romacs-list-selection-bar))
               (overlay-put ov 'priority 10)
               (push ov romacs-list--bar-ovs))))
         (forward-line 1)))))
@@ -661,11 +668,11 @@ another buffer now runs the list's window hooks too."
     (and (provided-mode-derived-p (buffer-local-value 'major-mode buffer) 'romacs-list-mode) buffer)))
 
 (defun romacs-list--shown-in (window)
-  "Draw the list anew as WINDOW shows it: it was not followed hidden."
+  "Bring the list up to date as WINDOW shows it: it was not followed hidden."
   (when-let* ((buffer (romacs-list--in window))
               ;; The buffer it showed runs the hook too.
               ((eq buffer (current-buffer))))
-    (funcall romacs-list-redraw-function)))
+    (funcall (or romacs-list-shown-function romacs-list-redraw-function))))
 
 (defun romacs-list--resized (window)
   "Draw the list again when WINDOW, showing it, changed its width."

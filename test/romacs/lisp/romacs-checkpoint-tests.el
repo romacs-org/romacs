@@ -224,7 +224,7 @@ CONFIRM the answer to \"Really exit\", `kill-emacs' running only its hook."
             (with-current-buffer (generate-new-buffer "rct-widgets")
               (widget-create 'editable-field "WIDGETTEXT")
               (widget-setup))
-            (with-current-buffer (rct--text "rct-read-only" "READONLYTEXT") (setq buffer-read-only t))
+            (with-current-buffer (rct--text "rct-read-only" "READONLYTEXT") (special-mode))
             (rct--text "rct-plain" "plain text")
             (let* ((file (plist-get (romacs-checkpoint-now) :file)) (bytes (rct--bytes file))
                    (lost (mapcar (lambda (e) (plist-get e :buffer)) (plist-get (rct--form file) :lost))))

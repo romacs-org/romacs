@@ -395,6 +395,12 @@ impl GuiFrameRenderState {
         self.pointer_inside = true;
     }
 
+    /// Where the pointer is, while it is over the window.
+    pub(in crate::render_thread) fn pointer(&self) -> Option<romacs_display_protocol::types::Point> {
+        let (x, y) = self.mouse_pos;
+        self.pointer_inside.then_some(romacs_display_protocol::types::Point::new(x, y))
+    }
+
     pub(in crate::render_thread) fn clear_pointer_hover(&mut self) {
         self.pointer_inside = false;
     }

@@ -266,6 +266,8 @@ and load nothing when none is."
 ;; loadup.el:363, after the window system's file.
 (load "mwheel.el" nil t t)
 (load "elisp-mode.el" nil t t)
+;; Elisp files are checked as they are edited, through Flymake.
+(load "romacs-lint-live.el" nil t t)
 (load "float-sup.el" nil t t)
 (load "vc-hooks.el" nil t t)
 (load "ediff-hook.el" nil t t)

@@ -281,7 +281,13 @@ the id as :request.  One written as a draft is admitted
 \(`romacs-agent-submit') is told once the draft's answer and state are
 kept, not as the line is written.")
 
-(cl-defstruct (romacs-agent (:constructor romacs-agent--make))
+;; A record of a stored row is made for every session listed: its
+;; constructor takes its values by place, as a keyword's is looked for.
+(cl-defstruct (romacs-agent (:constructor romacs-agent--make)
+                            (:constructor romacs-agent--make-of-row
+                                          (id dir harness provider model title cwd config-dir options state last-time
+                                              cost input-seq done-seq seen-seq settled-seq failed permission-mode
+                                              context-used context-window plan-offer harness-session)))
   "One agent session."
   id harness provider config-dir cwd dir host-socket connection (seq 0) (state 'starting)
   title model harness-session cost unit buffer
@@ -596,13 +602,13 @@ A `(:raw . STRING)' cell returns STRING as already-encoded JSON."
       (cdr object)
     (decode-coding-string (json-serialize object :false-object :false :null-object :null) 'utf-8)))
 
-(defun romacs-agent--write-json (file object)
+(defun romacs-agent--write-json (file object &optional temporary)
   "Write OBJECT as JSON to FILE in UTF-8, atomically, readable only by the user.
 Through a temporary file of this write's own, beside FILE: two processes
 writing FILE at once (a session's harness answering in each) never take
-each other's."
+each other's.  TEMPORARY is that file when the caller made it already."
   (let ((coding-system-for-write 'utf-8-unix))
-    (romacs-mcp-write-private file (lambda () (insert (romacs-agent--json object))))))
+    (romacs-mcp-write-private file (lambda () (insert (romacs-agent--json object))) temporary)))
 
 (defun romacs-agent--keep-json (file object)
   "Write OBJECT as JSON to FILE as `romacs-agent--write-json' does, unless

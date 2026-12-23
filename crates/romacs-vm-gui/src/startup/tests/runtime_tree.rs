@@ -153,9 +153,7 @@ fn loadup_autoloads_bundled_package_commands_without_loading_them() {
     let owned = runtime_of(&dir).unwrap().to_path_buf();
     let (gnu_only, loadup) = on_evaluator(move || {
         let query = |vm: &mut Vm, form: &str| vm.eval_source(form).and_then(romacs_vm::Local::display).unwrap_or_else(|e| format!("ERR {e}"));
-        let (mut vm, loadup) = crate::test_world::chain(crate::test_world::Boot::GNU_ONLY);
-        resume_loadup(&mut vm, Launch::GnuOnly, loadup).unwrap();
-        let gnu_only = query(&mut vm, "(list (fboundp 'gnosis-dashboard) (featurep 'romacs-bundled-autoloads))");
+        // First: its world, when this test builds it, then holds no other VM.
         let (mut vm, loadup) = crate::test_world::chain(crate::test_world::Boot::LOADUP);
         private_home(&mut vm, "autoloads");
         let started = resume_loadup(&mut vm, Launch::Loadup, loadup).unwrap();
@@ -167,6 +165,9 @@ fn loadup_autoloads_bundled_package_commands_without_loading_them() {
                                                (equal (locate-file-internal \"{library}\" load-path '(\".el\")) {file})
                                                (and (assoc {file} load-history) t))"))
         });
+        let (mut vm, gnu_chain) = crate::test_world::chain(crate::test_world::Boot::GNU_ONLY);
+        resume_loadup(&mut vm, Launch::GnuOnly, gnu_chain).unwrap();
+        let gnu_only = query(&mut vm, "(list (fboundp 'gnosis-dashboard) (featurep 'romacs-bundled-autoloads))");
         (gnu_only, loadup)
     });
     assert_eq!(gnu_only, "(nil nil)", "--gnu-lisp activates no bundled package");
@@ -273,35 +274,6 @@ fn loadup_takes_romacs_lisp_from_the_runtime_tree_beside_gnu_lisp() {
     assert_eq!(ran, "(t nil)");
 }
 
-/// A workspace set up from a Lisp tree runs that tree's own files,
-/// whatever its directory is named (`--batch DIR`): a lisp/ beside it is
-/// no part of it.
-#[test]
-fn a_workspace_runs_the_lisp_of_the_tree_it_was_given() {
-    let source = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../lisp");
-    let root = std::env::temp_dir().join(format!("romacs-startup-given-tree-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&root);
-    let dired = super::tree_file("romacs-dired");
-    let branch: Vec<&str> = std::path::Path::new(&dired).parent().unwrap().iter().filter_map(|part| part.to_str()).collect();
-    for (name, mark) in [("sources", "given"), ("lisp", "beside")] {
-        let dir = root.join(name);
-        symlink_tree_branch(&source, &dir, &branch);
-        let text = std::fs::read_to_string(source.join(&dired)).unwrap() + &format!("\n(defvar romacs-test-tree {mark:?})\n");
-        std::fs::remove_file(dir.join(&dired)).unwrap();
-        std::fs::write(dir.join(&dired), text).unwrap();
-    }
-    std::os::unix::fs::symlink(source.join("../etc"), root.join("etc")).unwrap();
-    let dir = root.join("sources");
-    let ran = on_evaluator(move || {
-        let mut vm = Vm::new();
-        vm.set_frame_geometry(1200, 800, 20, 10).unwrap();
-        initialize_files_from_sources(&mut vm, &[], &dir).unwrap();
-        printed(&mut vm, &format!("(list romacs-test-tree (and (boundp '{LISP_ERRORS}) {LISP_ERRORS}))"))
-    });
-    std::fs::remove_dir_all(&root).unwrap();
-    assert_eq!(ran, "(\"given\" nil)");
-}
-
 /// A chain that stopped before `simple.el`: the launch takes the GNU
 /// editing functions romacs-editing.el calls from the GNU files of its
 /// tree, here a simple.el of the tree's own, so C-SPC sets the mark and
@@ -333,24 +305,6 @@ fn loadup_after_a_short_chain_takes_gnu_editing_from_its_tree() {
                                       (subrp (symbol-function 'kill-new)) (mark)))")
     });
     assert_eq!(marked, "(set-mark-command 1 4 nil from-the-tree)");
-}
-
-fn symlink_tree_branch(source: &std::path::Path, dest: &std::path::Path, branch: &[&str]) {
-    std::fs::create_dir_all(dest).unwrap();
-    let Some((head, tail)) = branch.split_first() else {
-        for entry in std::fs::read_dir(source).unwrap() {
-            let entry = entry.unwrap();
-            std::os::unix::fs::symlink(entry.path(), dest.join(entry.file_name())).unwrap();
-        }
-        return;
-    };
-    for entry in std::fs::read_dir(source).unwrap() {
-        let entry = entry.unwrap();
-        if entry.file_name() != *head {
-            std::os::unix::fs::symlink(entry.path(), dest.join(entry.file_name())).unwrap();
-        }
-    }
-    symlink_tree_branch(&source.join(head), &dest.join(head), tail);
 }
 
 /// A noted error's file and line, from the loader's message; a message

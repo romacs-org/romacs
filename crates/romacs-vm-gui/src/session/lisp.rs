@@ -1,4 +1,4 @@
-//! The live Lisp startup sequence, including restored and workspace sessions.
+//! The live Lisp startup sequence, including restored sessions.
 use crate::{cli, diagnostics, echo, leave_evaluator_busy, prompt, startup, user_init, world};
 use romacs_display_runtime::paint_host::PaintSender;
 use romacs_vm::Vm;
@@ -53,15 +53,10 @@ fn start(vm: &mut Vm, launch: startup::Launch, carry: Option<world::Carry>)
         vm.eval_source(world::INTERPROGRAM)?;
     }
     // The launch font's face, as source: declared BEFORE GNU's Lisp, so
-    // GNU's own `defface' (custom.el) leaves the declared face alone, and
-    // after the workspace's own faces otherwise, exactly as before. A
+    // GNU's own `defface' (custom.el) leaves the declared face alone. A
     // restored session sets it first, as no world holds it.
     let font = world::LaunchFont::from_env()?;
-    let started = if launch == startup::Launch::Workspace {
-        let started = startup::initialize(vm)?;
-        if let Some(font) = &font { vm.eval_source(&font.declaration())?; }
-        started
-    } else if let Some(carry) = carry {
+    let started = if let Some(carry) = carry {
         if let Some(font) = &font { vm.eval_source(&font.restored())?; }
         // As a fresh process takes the per-process startup steps.
         vm.eval_source("(romacs-world-restart)")?;
@@ -84,7 +79,6 @@ fn finish(vm: &mut Vm, sender: &PaintSender, launch: startup::Launch, started: &
     }
     let finished = match launch {
         startup::Launch::Loadup => startup::finish_loadup(vm, started),
-        startup::Launch::Workspace => startup::finish_workspace(vm, started),
         startup::Launch::GnuOnly => Ok(()),
     };
     // The startup Lisp a C-g could quit has run: one typed late waits
@@ -116,8 +110,8 @@ fn finish(vm: &mut Vm, sender: &PaintSender, launch: startup::Launch, started: &
 
 fn report(started: &startup::Started) {
     diagnostic_line(&format!("romacs: {}", started.status()));
-    if let Some(loadup) = started.loadup.as_ref().filter(|_| diagnostics()) {
-        for line in loadup.table().lines() { diagnostic_line(&format!("romacs-loadup: {line}")); }
+    if diagnostics() {
+        for line in started.loadup.table().lines() { diagnostic_line(&format!("romacs-loadup: {line}")); }
     }
     // Per journey key: whose command it runs. The journey judge reads these
     // so a reply can never pass a stand-in off as GNU's command.

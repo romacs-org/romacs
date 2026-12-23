@@ -945,7 +945,7 @@ whether that is the chat's end."
                      (lambda (_source session) (funcall (or drawn prompts) session))))
             (setq chat (romacs-agent-log-desktop-restore nil nil misc))
             ;; Saved again before it was ever drawn, it says the same.
-            (with-current-buffer chat (should (equal (romacs-agent-log--desktop-save nil) misc)))
+            (with-current-buffer chat (should (equal (plist-put (romacs-agent-log--desktop-save nil) :at (plist-get misc :at)) misc)))
             (switch-to-buffer chat)
             (romacs--run-window-change-functions)
             (mapcar (lambda (window) (list (funcall line (window-start window)) (funcall line (window-point window))
@@ -1669,7 +1669,7 @@ whether that is the chat's end."
       (romacs-agent-log-tests--answered)
       (should (string-match-p "hello there" (romacs-agent-log-tests--transcript)))
       (should (equal (romacs-agent-log--draft) ""))
-      (draw :type 'input :text "hello there" :request "r1" :queued (caar romacs-agent-log--drawn-ahead) :seq 1 :last t)
+      (draw :type 'input :text "hello there" :request "r1" :queued (romacs-agent-log-ahead-id (car romacs-agent-log--drawn-ahead)) :seq 1 :last t)
       (should-not romacs-agent-log--drawn-ahead)
       (should (= 1 (how-many "hello there" (point-min) romacs-agent-log--end)))
       ;; Its turn, which a diff or a rollback at point reads, is the record's.
@@ -2506,5 +2506,25 @@ none when dropped.")
             (romacs-agent-display buffer '(display-buffer-same-window))
             (should-not called)))
       (kill-buffer buffer))))
+
+(ert-deftest romacs-agent-log-an-ended-call-s-row-says-its-last-input ()
+  ;; Some harnesses give a call's input only as it ends; with none given,
+  ;; the row is what it said as it started, drawn from its input once.
+  (dolist (case '((nil "started" 1) ("ended" "ended" 2)))
+    (pcase-let* ((`(,given ,said ,drawn) case)
+                 (input (lambda (path) (let ((table (make-hash-table :test #'equal))) (puthash "file_path" path table) table)))
+                 (session (romacs-agent--make :id "row" :harness 'claude :state 'running))
+                 (rows 0) (romacs-agent-rows (copy-hash-table romacs-agent-rows)))
+      (romacs-agent-rows-define "Look" :row (lambda (input) (cl-incf rows) (concat "look " (gethash "file_path" input))))
+      (with-temp-buffer
+        (romacs-agent-log-mode)
+        (setq romacs-agent-log--session session
+              romacs-agent-log--end (copy-marker (point-min) t)
+              romacs-agent-log--input (point-min-marker))
+        (romacs-agent-log-draw session (list :type 'tool :state 'started :id "1" :name "Look" :input (funcall input "started")))
+        (romacs-agent-log-draw session (append (list :type 'tool :state 'completed :id "1" :output "a\nb")
+                                               (and given (list :input (funcall input given)))))
+        (should (string-search (format "look %s · 2 lines" said) (buffer-string)))
+        (should (= rows drawn))))))
 
 ;;; romacs-agent-log-tests.el ends here

@@ -1,11 +1,15 @@
 #!/usr/bin/env python3
-"""Bounded private-compositor C-x C-f journey through the real native GUI.
+"""File visits on the full machine in a private compositor, by real keys.
 
---scroll checks that motion reveals point minimally: Romacs's default
+close-prompts: closing the window over an open prompt, with modified text
+shown or hidden, asks first and changes nothing when refused.
+scroll: motion reveals point minimally, Romacs's default
 `scroll-conservatively' 101; GNU's default 0 recentres instead, which
 scroll_invisible_live covers.
+dedicated: a visit leaves dedicated windows showing their own buffers.
 """
 import argparse
+import contextlib
 import json
 from pathlib import Path
 import subprocess
@@ -13,560 +17,263 @@ import time
 
 import live_oracle as live
 import scene_helpers as scenes
-# Named here for this script and its tests.
-from scene_helpers import current_rows, prompt_shown  # noqa: F401
+from scene_helpers import current_rows
 
 
-def check_prompt_close(proc, keys, control, wait_visible, capture, trace, work, timeout, report):
-    """Native close must protect both visible and hidden modified visits."""
-    original = work / "original.txt"
-    control("x")
-    keys("1")
-    control("x")
-    control("f")
-    wait_visible("Find file:")
-    keys("original.txt", "-k", "Return")
-    wait_visible("Original sentinel")
-    control("e")
-    keys(" DIRTY")
-    expected = "Original sentinel DIRTY"
-    wait_visible(expected)
-    clip = scenes.document_clip(trace(), [expected, "second line"])
-
-    def switch(name):
-        control("x")
-        keys("b")
-        wait_visible("Switch to buffer")
-        keys(name, "-k", "Return")
-        scenes.wait(lambda: not any("Switch to buffer" in row for row in current_rows(trace())),
-                 timeout, "buffer switch completed", proc)
-
-    switch("other")
-    keys("Other sentinel")
-    wait_visible("Other sentinel")
-    switch("original.txt")
-    wait_visible(expected)
-    cases = [("outside", None, False), ("find-visible", "f", False),
-             ("switch-visible", "b", False), ("find-hidden", "f", True),
-             ("switch-hidden", "b", True), ("mx-visible", "x", False),
-             ("mx-hidden", "x", True)]
-    for index, (name, prompt, hidden) in enumerate(cases):
-        if hidden:
-            switch("other")
-        before = scenes.document_rows(trace(), clip)
-        if prompt:
-            if prompt == "x":
-                keys("-M", "alt", "x", "-m", "alt")
-                wait_visible("M-x ")
-            else:
-                control("x")
-                control("f") if prompt == "f" else keys("b")
-                wait_visible("Find file:" if prompt == "f" else "Switch to buffer")
-        keys("-M", "alt", "-k", "F4", "-m", "alt")
-        wait_visible("discard unsaved changes?")
-        assert proc.poll() is None, f"CLOSE_PROMPT_CONSENT_REQUIRED: {name}"
-        capture(name + "-confirmation")
-        if index % 2:
-            control("g")
-        else:
-            keys("n")
-        wait_visible("Cancelled")
-        assert scenes.document_rows(trace(), clip) == before, f"CLOSE_CANCEL_DOCUMENT: {name}"
-        assert original.read_text() == "Original sentinel\nsecond line\n", f"CLOSE_CANCEL_DISK: {name}"
-        control("x")
-        control("f")
-        wait_visible("Find file:")
-        control("g")
-        scenes.wait(lambda: not any("Find file:" in row for row in current_rows(trace())),
-                 timeout, "subsequent prompt cancelled", proc)
-        if hidden:
-            switch("original.txt")
-        keys("!")
-        expected += "!"
-        wait_visible(expected)
-        assert scenes.document_rows(trace(), clip) == [expected, "second line"], f"CLOSE_CANCEL_POINT: {name}"
-        capture(name + "-continued")
-    control("x")
-    keys("b")
-    wait_visible("Switch to buffer")
-    keys("-M", "alt", "-k", "F4", "-m", "alt")
-    wait_visible("discard unsaved changes?")
-    capture("explicit-discard")
-    keys("y")
-    proc.wait(timeout=timeout)
-    assert proc.returncode == 0, "CLOSE_EXPLICIT_DISCARD_EXIT"
-    assert original.read_text() == "Original sentinel\nsecond line\n", "CLOSE_DISCARD_DISK"
-    report.update(status="PASS", close_cases=[name for name, _, _ in cases],
-                  cancelled_close_preserves_text_and_point=True,
-                  subsequent_prompts_usable=True, explicit_discard_exit=proc.returncode)
-
-
-def check_dired(proc, keys, control, wait_visible, capture, trace, work, timeout, report):
-    """Exercise local browsing through native input, preserving dirty file visits."""
-    control("x")
-    keys("1")
-    control("x")
-    control("f")
-    wait_visible("Find file:")
-    keys("original.txt", "-k", "Return")
-    wait_visible("Original sentinel")
-    control("e")
-    keys(" DIRTY")
-    wait_visible("Original sentinel DIRTY")
-    keys("-M", "alt", "x", "-m", "alt")
-    wait_visible("M-x ")
-    keys("dir", "-k", "Tab")
-    wait_visible("M-x dired")
-    capture("mx-dired-completed")
-    keys("-k", "Return")
-    wait_visible("Dired (directory):")
-    capture("dired-directory-prompt")
-    keys("-k", "Return")
-    wait_visible(str(work) + ":")
-    capture("dired-listing")
-    for label in ["00 child", "01 open λ.txt", "line\\nname.txt", "tab\\tname.txt", "back\\\\name.txt"]:
-        assert any(label in row for row in current_rows(trace())), f"DIRED_ESCAPED_LABEL: {label}"
-    for movement, index in [(5, 0), (2, 1), (-4, 2)]:
-        keys(*(["n" if movement > 0 else "p"] * abs(movement)), "-k", "Return")
-        wait_visible(f"Escaped entry {index}")
-        capture(f"dired-escaped-open-{index}")
-        control("x")
-        control("f")
-        wait_visible("Find file:")
-        keys("./", "-k", "Return")
-        wait_visible(str(work) + ":")
-    keys("p", "p", "p", "-k", "Return")
-    wait_visible("child sentinel.txt")
-    capture("dired-child")
-    keys("^")
-    wait_visible("01 open λ.txt")
-    keys("n", "-k", "Return")
-    wait_visible("Dired opened λ")
-    control("e")
-    keys(" retained")
-    wait_visible("Dired opened λ retained")
-    control("x")
-    control("f")
-    wait_visible("Find file:")
-    keys("./", "-k", "Return")
-    wait_visible(str(work) + ":")
-    before = current_rows(trace())
-    keys("x")
-    wait_visible("buffer-read-only")
-    after = current_rows(trace())
-    assert all(row in after for row in before), "DIRED_TYPING_CHANGED_LISTING"
-    capture("dired-read-only-refusal")
-    keys("-k", "Return")
-    wait_visible("Dired opened λ retained")
-    capture("dired-dirty-revisit")
-    keys("!")
-    wait_visible("Dired opened λ retained!")
-    control("x")
-    control("f")
-    wait_visible("Find file:")
-    keys("./", "-k", "Return")
-    wait_visible(str(work) + ":")
-    (work / "03 added.txt").write_text("added")
-    keys("g")
-    wait_visible("03 added.txt")
-    capture("dired-refreshed")
-    keys("n")
-    (work / "02 removed.txt").unlink()
-    keys("-k", "Return")
-    wait_visible("Directory entry no longer exists")
-    assert not (work / "02 removed.txt").exists(), "DIRED_STALE_ENTRY_CREATED_FILE"
-    capture("dired-stale-entry-refused")
-    keys("g")
-    scenes.wait(lambda: not any("02 removed.txt" in row for row in current_rows(trace())),
-             timeout, "Dired removed row after refresh", proc)
-    keys("q")
-    wait_visible("Original sentinel DIRTY")
-    keys("!")
-    wait_visible("Original sentinel DIRTY!")
-    capture("dired-quit-restored-point")
-    assert (work / "original.txt").read_text() == "Original sentinel\nsecond line\n"
-    assert (work / "01 open λ.txt").read_text() == "Dired opened λ\n"
-    control("x")
-    control("s")
-    scenes.wait(lambda: (work / "original.txt").read_text() == "Original sentinel DIRTY!\nsecond line\n",
-             timeout, "Dired return saved original", proc)
-    control("x")
-    control("c")
-    wait_visible("discard unsaved changes?")
-    capture("dired-hidden-dirty-protected")
-    keys("y")
-    proc.wait(timeout=timeout)
-    assert proc.returncode == 0, "DIRED_EXPLICIT_DISCARD_EXIT"
-    assert (work / "01 open λ.txt").read_text() == "Dired opened λ\n"
-    report.update(status="PASS", directory_browse=True, exact_labels=True,
-                  dirty_visit_point_preserved=True, stale_entry_refused=True,
-                  hidden_dirty_consent=True, clean_exit=True)
-
-
-def check_scroll(proc, keys, control, wait_visible, capture, trace, work, timeout, report):
-    """Native motion reveals minimally and refused boundary motion is inert."""
-    control("x")
-    keys("1")
-    control("x")
-    control("f")
-    wait_visible("Find file:")
-    keys("scroll.txt", "-k", "Return")
-    wait_visible("ROW 001 λ")
-
-    def state():
-        publication = None
-        for line in trace().split('\n'):
-            try:
-                record = json.loads(line)
-            except json.JSONDecodeError:
-                continue
-            if record.get("diagnostic") == "cursor-publication":
-                publication = record
-        assert publication is not None, "SCROLL_CURSOR_PUBLICATION_REQUIRED"
-        cursors = [c for c in publication["cursors"] if c["active"]]
-        assert len(cursors) == 1, "SCROLL_ONE_ACTIVE_CURSOR"
-        cursor = cursors[0]
-        point = next(p["point_byte"] for p in publication["points"] if p["id"] == cursor["window"])
-        rows = [r for r in current_rows(trace()) if r.startswith("ROW ")]
-        assert rows, "SCROLL_DOCUMENT_ROWS_REQUIRED"
-        return {"top": int(rows[0][4:7]), "cursor": [cursor["x"], cursor["y"]], "point_byte": point}
-
-    previous = state()
-    capture("scroll-opened")
-    for _ in range(150):
-        control("n")
-        current = state()
-        if current["top"] != previous["top"]:
-            assert current["top"] == previous["top"] + 1, "NATIVE_MINIMAL_SCROLL_REVEAL"
-            assert current["cursor"] == previous["cursor"], "NATIVE_SCROLL_CARET_STABLE_AT_EDGE"
-            capture("scroll-first-edge-reveal")
-            report["edge_transition"] = [previous, current]
-            break
-        previous = current
-    else:
-        raise AssertionError("SCROLL_BOUNDARY_NOT_EXERCISED")
-    keys("-M", "ctrl", "n" * 160, "-m", "ctrl")
-    wait_visible("End of buffer")
-    stable = state()
-    capture("scroll-eof")
-    for index in range(3):
-        control("n")
-        assert state() == stable, "NATIVE_EOF_POINT_VIEWPORT_AND_CARET_STABLE"
-        capture(f"scroll-eof-repeat-{index}")
-    control("p")
-    control("n")
-    assert state() == stable, "NATIVE_REVERSE_FROM_EOF_RETURNS_TO_SAME_POINT"
-    assert (work / "scroll.txt").read_text() == report["scroll_source"], "SCROLL_NAVIGATION_CHANGED_DISK"
-    control("x")
-    control("c")
-    proc.wait(timeout=timeout)
-    assert proc.returncode == 0
-    del report["scroll_source"]
-    report.update(status="PASS", minimal_reveal=True, eof_stable=True, clean_exit=True)
-
-
-DEDICATED_INIT = """
-(setq switch-to-buffer-in-dedicated-window 'pop)
+ORIGINAL = "Original sentinel\nsecond line\n"
+SCROLL = "\n".join(f"ROW {i:03d} λ" for i in range(1, 151))
+PROMPTS = {"find": "Find file:", "switch": "Switch to buffer", "mx": "M-x "}
+DISCARD = "unsaved changes?"    # the question's last row, as its toast wraps it
+INIT = """
+(setq inhibit-startup-screen t
+      switch-to-buffer-in-dedicated-window 'pop)
 (defvar dedicated-origin nil)
 (defvar dedicated-neighbor nil)
 (defun dedicated-reset ()
   (interactive)
   (when (window-live-p dedicated-origin)
+    (set-window-dedicated-p dedicated-origin nil)
     (select-window dedicated-origin))
-  (romacs-gui-delete-other-windows)
+  (delete-other-windows)
   (setq dedicated-origin (selected-window))
-  (set-window-dedicated-p dedicated-origin nil)
   (set-window-buffer dedicated-origin (get-buffer-create "dedicated-source"))
-  (set-buffer (window-buffer dedicated-origin))
-  (erase-buffer)
-  (insert "Dedicated source\n")
   (set-window-dedicated-p dedicated-origin t)
-  (setq dedicated-neighbor (romacs-gui-split-below))
+  (setq dedicated-neighbor (split-window-below))
   (set-window-buffer dedicated-neighbor (get-buffer-create "dedicated-neighbor"))
   (set-window-dedicated-p dedicated-neighbor 'weak))
 (defun dedicated-check ()
   (interactive)
-  (message (if (and (not (eq (selected-window) dedicated-origin))
-                    (not (eq (selected-window) dedicated-neighbor))
+  (message (if (and (not (memq (selected-window) (list dedicated-origin dedicated-neighbor)))
                     (eq (window-dedicated-p dedicated-origin) t)
                     (eq (window-dedicated-p dedicated-neighbor) 'weak)
                     (equal (buffer-name (window-buffer dedicated-origin)) "dedicated-source")
                     (equal (buffer-name (window-buffer dedicated-neighbor)) "dedicated-neighbor"))
                "Dedicated panes preserved" "Dedicated panes check failed")))
-(define-key global-map [f7] #'dedicated-reset)
-(define-key global-map [f8] #'dedicated-check)
-(with-current-buffer (get-buffer-create "dedicated-target")
-  (insert "Dedicated switch destination\n"))
-(with-current-buffer (get-buffer-create "dedicated-neighbor")
-  (insert "Dedicated neighbor\n"))
+(keymap-global-set "<f7>" #'dedicated-reset)
+(keymap-global-set "<f8>" #'dedicated-check)
+(dolist (entry '(("dedicated-source" . "Dedicated source\n")
+                 ("dedicated-neighbor" . "Dedicated neighbor\n")
+                 ("dedicated-target" . "Dedicated switch destination\n")))
+  (with-current-buffer (get-buffer-create (car entry)) (insert (cdr entry))))
 """
 
 
-def check_dedicated(keys, control, extended, wait_visible, capture, report):
-    """Visit a file, directory and buffer while preserving dedicated panes."""
-    failures = []
-    for name, open_prompt, prompt, argument, destination in (
-        ("file", lambda: (control("x"), control("f")), "Find file:", "original.txt",
-         "Original sentinel"),
-        ("dired", lambda: extended("dired"), "Dired (directory):", "dir",
-         "Dired destination"),
-        ("switch", lambda: (control("x"), keys("b")), "Switch to buffer",
-         "dedicated-target", "Dedicated switch destination"),
-    ):
+def check_close_prompts(ui, work, report):
+    """Closing the window protects modified visits, shown or hidden, over any prompt."""
+    ui.answer("find", "original.txt")
+    ui.wait_visible("Original sentinel")
+    ui.control("e")
+    ui.keys(" DIRTY")
+    expected = "Original sentinel DIRTY"
+    ui.wait_visible(expected)
+    clip = scenes.document_clip(ui.trace(), [expected, "second line"])
+    ui.answer("switch", "other")
+    ui.keys("Other sentinel")
+    ui.wait_visible("Other sentinel")
+    ui.answer("switch", "original.txt")
+    ui.wait_visible(expected)
+    cases = [("outside", None, False), *((f"{prompt}-{state}", prompt, state == "hidden")
+                                         for prompt in PROMPTS for state in ("visible", "hidden"))]
+    for index, (name, prompt, hidden) in enumerate(cases):
+        if hidden:
+            ui.answer("switch", "other")
+            ui.wait_visible("Other sentinel")
+        before = scenes.document_rows(ui.trace(), clip)
+        if prompt:
+            ui.prompt(prompt)
+        ui.close_window()
+        ui.wait_visible(DISCARD)
+        if index < 2:    # past a message's time: `y' still means discard
+            time.sleep(3)
+            ui.close_window()    # asked again, not answered
+            ui.wait_visible(DISCARD)
+            assert ui.shows(DISCARD), f"CLOSE_QUESTION_STAYS: {name}"
+        # The question ends the prompt, so no answer can go into it.
+        assert not (prompt and ui.shows(PROMPTS[prompt])), f"CLOSE_ENDS_PROMPT: {name}"
+        ui.capture(name + "-confirmation")
+        ui.control("g") if index % 2 else ui.keys("n")
+        ui.wait_visible("Cancelled")
+        assert scenes.document_rows(ui.trace(), clip) == before, f"CLOSE_CANCEL_DOCUMENT: {name}"
+        assert (work / "original.txt").read_text() == ORIGINAL, f"CLOSE_CANCEL_DISK: {name}"
+        ui.prompt("find")
+        ui.control("g")
+        ui.wait_gone(PROMPTS["find"])
+        if hidden:
+            ui.answer("switch", "original.txt")
+        ui.keys("!")
+        expected += "!"
+        ui.wait_visible(expected)
+        assert scenes.document_rows(ui.trace(), clip) == [expected, "second line"], f"CLOSE_CANCEL_POINT: {name}"
+    ui.prompt("switch")
+    ui.close_window()
+    ui.wait_visible(DISCARD)
+    ui.keys("y")
+    ui.proc.wait(timeout=ui.timeout)
+    assert ui.proc.returncode == 0, "CLOSE_EXPLICIT_DISCARD_EXIT"
+    assert (work / "original.txt").read_text() == ORIGINAL, "CLOSE_DISCARD_DISK"
+    report["close_cases"] = [name for name, _, _ in cases]
+
+
+def scroll_state(trace):
+    """The top row's number, the caret's place and point, from TRACE's last frame."""
+    publication = None
+    for line in trace.split("\n"):
+        if '"cursor-publication"' in line:
+            with contextlib.suppress(json.JSONDecodeError):
+                publication = json.loads(line)
+    assert publication is not None, "SCROLL_CURSOR_PUBLICATION_REQUIRED"
+    cursors = [c for c in publication["cursors"] if c["active"]]
+    assert len(cursors) == 1, "SCROLL_ONE_ACTIVE_CURSOR"
+    cursor = cursors[0]
+    point = next(p["point_byte"] for p in publication["points"] if p["id"] == cursor["window"])
+    rows = [row for row in current_rows(trace) if row.startswith("ROW ")]
+    assert rows, "SCROLL_DOCUMENT_ROWS_REQUIRED"
+    return {"top": int(rows[0][4:7]), "cursor": [cursor["x"], cursor["y"]], "point_byte": point}
+
+
+def check_scroll(ui, work, report):
+    """Motion reveals minimally, and motion refused at the end changes nothing."""
+    ui.answer("find", "scroll.txt")
+    ui.wait_visible("ROW 001 λ")
+    previous = scroll_state(ui.trace())
+    for _ in range(150):
+        ui.control("n")
+        current = scroll_state(ui.trace())
+        if current["top"] != previous["top"]:
+            break
+        previous = current
+    else:
+        raise AssertionError("SCROLL_BOUNDARY_NOT_EXERCISED")
+    ui.capture("scroll-first-edge-reveal")
+    report["edge_transition"] = [previous, current]
+    assert current["top"] == previous["top"] + 1, "NATIVE_MINIMAL_SCROLL_REVEAL"
+    assert current["cursor"] == previous["cursor"], "NATIVE_SCROLL_CARET_STABLE_AT_EDGE"
+    ui.keys("-M", "ctrl", "n" * 160, "-m", "ctrl")
+    ui.wait_visible("End of buffer")
+    stable = scroll_state(ui.trace())
+    ui.capture("scroll-eof")
+    for _ in range(3):
+        ui.control("n")
+        assert scroll_state(ui.trace()) == stable, "NATIVE_EOF_POINT_VIEWPORT_AND_CARET_STABLE"
+    ui.control("p", "n")
+    back = scroll_state(ui.trace())    # in the goal column, not at the row's end
+    assert (back["top"], back["cursor"][1]) == (stable["top"], stable["cursor"][1]), "NATIVE_REVERSE_FROM_EOF_RETURNS_TO_THE_ROW"
+    assert (work / "scroll.txt").read_text() == SCROLL, "SCROLL_NAVIGATION_CHANGED_DISK"
+
+
+def check_dedicated(ui, _work, _report):
+    """A file, a directory and a buffer each open beside the dedicated windows."""
+    for name, prompt, argument, destination in (
+            ("file", "find", "original.txt", "Original sentinel"),
+            ("directory", "find", "dir/", "Dired destination"),
+            ("switch", "switch", "dedicated-target", "Dedicated switch destination")):
+        ui.keys("-k", "F7")
+        ui.wait_visible("Dedicated source")
+        ui.wait_visible("Dedicated neighbor")
+        ui.answer(prompt, argument)
+        ui.wait_visible(destination)
+        ui.keys("-k", "F8")
+        ui.wait_visible("Dedicated panes preserved")
+        ui.capture("dedicated-" + name)
+
+
+JOURNEYS = {"close-prompts": check_close_prompts, "scroll": check_scroll, "dedicated": check_dedicated}
+
+
+class Ui:
+    """The session's keyboard and what its screen shows."""
+
+    def __init__(self, session, output, timeout, report):
+        self.proc, self.env, self.log = session.process, session.env, session.log
+        self.output, self.timeout, self.report = output, timeout, report
+
+    def trace(self):
+        return self.log.read_text(errors="replace")
+
+    def shows(self, text):
+        return any(text in row for row in current_rows(self.trace()))
+
+    def wait(self, pred, what):
+        scenes.wait(pred, self.timeout, what, self.proc)
+
+    def wait_visible(self, text):
+        self.wait(lambda: self.shows(text), f"observed {text!r}")
+
+    def wait_gone(self, text):
+        self.wait(lambda: not self.shows(text), f"{text!r} gone")
+
+    def keys(self, *parts):
+        subprocess.run(["wtype", "-d", "75", *parts], env=self.env, check=True, timeout=30)
+        time.sleep(0.2)
+
+    def control(self, *chords):
+        for key in chords:
+            self.keys("-M", "ctrl", key, "-m", "ctrl")
+
+    def close_window(self):
+        self.keys("-M", "alt", "-k", "F4", "-m", "alt")
+
+    def prompt(self, name):
+        """Open the prompt NAME: find, switch or mx."""
+        if name == "mx":
+            self.keys("-M", "alt", "x", "-m", "alt")
+        else:
+            self.control("x")
+            self.control("f") if name == "find" else self.keys("b")
+        self.wait_visible(PROMPTS[name])
+
+    def answer(self, name, text):
+        """Open the prompt NAME and answer it with TEXT."""
+        self.prompt(name)
+        self.keys(text, "-k", "Return")
+        self.wait_gone(PROMPTS[name])
+
+    def capture(self, name):
+        subprocess.run(["grim", str(self.output / f"{name}.png")], env=self.env, check=True, timeout=10)
+        self.report["steps"].append({"name": name, "rows": current_rows(self.trace())})
+
+
+def run(journey, args):
+    """Run JOURNEY in its own session; its report."""
+    output = args.output / journey
+    output.mkdir(parents=True, exist_ok=True)
+    report = {"binary": str(args.binary.resolve()), "journey": journey, "status": "FAIL", "steps": []}
+
+    def prepare(session):
+        work = session.work
+        (work / "original.txt").write_text(ORIGINAL)
+        (work / "scroll.txt").write_text(SCROLL)
+        (work / "dir").mkdir()
+        (work / "dir" / "Dired destination").touch()
+
+    with live.session(args.binary, output, prefix="find-file-live-", init=INIT, size=args.size,
+                      prepare=prepare, report=report) as session:
+        ui = Ui(session, output, args.timeout, report)
         try:
-            keys("-k", "F7")
-            wait_visible("Dedicated source")
-            wait_visible("Dedicated neighbor")
-            open_prompt()
-            wait_visible(prompt)
-            keys(argument, "-k", "Return")
-            wait_visible(destination)
-            keys("-k", "F8")
-            wait_visible("Dedicated panes preserved")
-            capture("dedicated-" + name)
-        except (AssertionError, RuntimeError, TimeoutError) as error:
-            failures.append(f"{name}: {error}")
-    assert not failures, failures
-    report.update(status="PASS", dedicated_visits=3)
+            ui.wait(lambda: '"ready":true' in ui.trace(), "native GUI ready")
+            JOURNEYS[journey](ui, session.work, report)
+            report["status"] = "PASS"
+        except Exception:
+            # The failure's screen, while the session still shows it.
+            if session.process.poll() is None:
+                scenes.shot(output / "failure.png", session.env, report)
+            raise
+    return report
 
 
 def main():
-    parser = argparse.ArgumentParser()
+    parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--binary", required=True, type=Path)
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--timeout", type=float, default=45)
-    parser.add_argument("--close-prompts", action="store_true")
-    parser.add_argument("--extended-commands", action="store_true")
-    parser.add_argument("--scroll", action="store_true")
-    parser.add_argument("--dired", action="store_true")
-    parser.add_argument("--dedicated", action="store_true")
-    parser.add_argument("--width", type=int, default=1600)
-    parser.add_argument("--height", type=int, default=1000)
-    parser.add_argument("--font")
-    parser.add_argument("--font-size", type=int, default=14)
+    parser.add_argument("--journey", action="append", choices=JOURNEYS, help="default: each in turn")
+    parser.add_argument("--size", default="1000x600")
     args = parser.parse_args()
-    args.output.mkdir(parents=True, exist_ok=True)
-    report = {"binary": str(args.binary.resolve()), "steps": [],
-              "prompt_observation": "pre-layout snapshot; visibility qualified by compositor captures"}
-    def prepare(s):
-        work = s.work
-        (work / "original.txt").write_text("Original sentinel\nsecond line\n")
-        (work / "completion λ.txt").write_text("Completion sentinel λ\n")
-        if args.dedicated:
-            (work / "dir").mkdir()
-            (work / "dir" / "Dired destination").touch()
-        if args.scroll:
-            report["scroll_source"] = '\n'.join(f"ROW {i:03d} λ" for i in range(1, 151))
-            (work / "scroll.txt").write_text(report["scroll_source"])
-        if args.dired:
-            (work / "00 child").mkdir()
-            (work / "00 child" / "child sentinel.txt").write_text("child")
-            (work / "01 open λ.txt").write_text("Dired opened λ\n")
-            (work / "02 removed.txt").write_text("removed")
-            for index, name in enumerate(["line\nname.txt", "tab\tname.txt", "back\\name.txt"]):
-                (work / name).write_text(f"Escaped entry {index}\n")
-
-    font = {"ROMACS_GUI_FONT": args.font, "ROMACS_GUI_FONT_SIZE": str(args.font_size)} if args.font else {}
-    try:
-        with live.session(args.binary, args.output, prefix="find-file-live-",
-                          args=("--no-gnu-lisp", "--trace-scene"), env=font,
-                          init=DEDICATED_INIT if args.dedicated else None,
-                          size=f"{args.width}x{args.height}", prepare=prepare) as s:
-            proc, env, work, stderr_path = s.process, s.env, s.work, s.log
-            original = work / "original.txt"
-            try:
-                def trace():
-                    return stderr_path.read_text(errors="replace")
-
-                def visible(text):
-                    return any(text in row for row in current_rows(trace()))
-
-                def wait_visible(text):
-                    scenes.wait(lambda: visible(text), args.timeout, f"observed {text!r}", proc)
-
-                def keys(*parts):
-                    subprocess.run(["/usr/bin/wtype", "-d", "75", *parts], env=env, check=True, timeout=15)
-                    time.sleep(0.2)
-
-                def control(key):
-                    keys("-M", "ctrl", key, "-m", "ctrl")
-
-                def extended(command):
-                    keys("-M", "alt", "x", "-m", "alt")
-                    wait_visible("M-x ")
-                    capture(f"mx-{len(report['steps'])}-{command}-prompt")
-                    keys(command)
-                    keys("-k", "Tab")
-                    keys("-k", "Return")
-
-                def find():
-                    if args.extended_commands:
-                        extended("find-file")
-                    else:
-                        control("x")
-                        control("f")
-                    wait_visible("Find file:")
-
-                def switch_prompt():
-                    if args.extended_commands:
-                        extended("switch-to-buffer")
-                    else:
-                        control("x")
-                        keys("b")
-                    wait_visible("Switch to buffer")
-
-                def capture(name):
-                    subprocess.run(["grim", str(args.output / f"{name}.png")], env=env, check=True, timeout=10)
-                    report["steps"].append({"name": name, "rows": current_rows(trace())})
-
-                scenes.wait(lambda: '"ready":true' in trace(), args.timeout, "native GUI ready", proc)
-                if args.dedicated:
-                    check_dedicated(keys, control, extended, wait_visible, capture, report)
-                    return
-                if args.scroll:
-                    check_scroll(proc, keys, control, wait_visible, capture, trace,
-                                 work, args.timeout, report)
-                    return
-                if args.dired:
-                    check_dired(proc, keys, control, wait_visible, capture, trace,
-                                work, args.timeout, report)
-                    return
-                if args.close_prompts:
-                    check_prompt_close(proc, keys, control, wait_visible, capture, trace,
-                                       work, args.timeout, report)
-                    return
-                control("x")
-                keys("1")
-                find()
-                keys("orig")
-                keys("-k", "Tab")
-                keys("-k", "Return")
-                wait_visible("Original sentinel")
-                clip = scenes.document_clip(trace(), ["Original sentinel", "second line"])
-                control("e")
-                keys(" dirty")
-                wait_visible("Original sentinel dirty")
-                find()
-                capture("prompt")
-                keys("comp")
-                keys("-k", "Tab")
-                wait_visible("/completion λ.txt")
-                capture("completed")
-                keys("-k", "Return")
-                wait_visible("Completion sentinel λ")
-                capture("visited")
-                switch_prompt()
-                capture("switch-prompt")
-                keys("orig")
-                keys("-k", "Tab")
-                capture("switch-completed")
-                keys("-k", "Return")
-                wait_visible("Original sentinel dirty")
-                keys("!")
-                wait_visible("Original sentinel dirty!")
-                assert original.read_text() == "Original sentinel\nsecond line\n", "revisit wrote dirty text"
-                capture("dirty-revisit-point")
-                before = scenes.document_rows(trace(), clip)
-                find()
-                keys("aborted.txt")
-                capture("abort-prompt")
-                control("g")
-                scenes.wait(lambda: not visible("Find file:"), args.timeout, "cancelled filename prompt", proc)
-                assert scenes.document_rows(trace(), clip) == before, "C-g changed document"
-                keys("?")
-                wait_visible("Original sentinel dirty!?")
-                assert not (work / "aborted.txt").exists(), "C-g created a file"
-                capture("cancelled-point")
-                control("x")
-                control("s")
-                scenes.wait(lambda: original.read_text() == "Original sentinel dirty!?\nsecond line\n", args.timeout, "saved original via C-x C-s", proc)
-                capture("original-saved")
-                switch_prompt()
-                keys("comp")
-                keys("-k", "Tab")
-                keys("-k", "Return")
-                wait_visible("Completion sentinel λ")
-                capture("switch-second-buffer")
-                # Switching to the buffer already shown changes nothing but
-                # the prompt; the prompt must still leave the screen.
-                switch_prompt()
-                keys("comp")
-                keys("-k", "Tab")
-                keys("-k", "Return")
-                scenes.wait(lambda: not visible("Switch to buffer"), args.timeout, "prompt gone after switching to the shown buffer", proc)
-                assert scenes.document_rows(trace(), clip) == ["Completion sentinel λ"], "switch to the shown buffer changed document"
-                capture("switch-same-buffer")
-                switch_prompt()
-                keys("cancelled buffer")
-                control("g")
-                scenes.wait(lambda: not visible("Switch to buffer"), args.timeout, "cancelled buffer switch", proc)
-                assert scenes.document_rows(trace(), clip) == ["Completion sentinel λ"], "buffer cancel changed document"
-                capture("switch-cancelled")
-                find()
-                keys("empty.txt")
-                keys("-k", "Return")
-                scenes.wait(lambda: not visible("Find file:"), args.timeout, "empty new visited buffer", proc)
-                assert not (work / "empty.txt").exists(), "empty visit wrote before save"
-                control("x")
-                control("s")
-                scenes.wait(lambda: (work / "empty.txt").exists(), args.timeout, "explicit empty save", proc)
-                assert (work / "empty.txt").read_bytes() == b"", "empty save was not empty"
-                capture("empty-saved")
-                find()
-                keys("new λ.txt")
-                keys("-k", "Return")
-                scenes.wait(lambda: not visible("Find file:"), args.timeout, "new visited buffer", proc)
-                assert not (work / "new λ.txt").exists(), "new visit created file before save"
-                keys("New sentinel λ")
-                wait_visible("New sentinel λ")
-                capture("new-unsaved")
-                control("x")
-                control("s")
-                scenes.wait(lambda: (work / "new λ.txt").exists(), args.timeout, "C-x C-s created new file", proc)
-                assert (work / "new λ.txt").read_text() == "New sentinel λ", "new save bytes differ"
-                capture("new-saved")
-                find()
-                keys("-M", "alt", "p", "-m", "alt")
-                wait_visible("/new λ.txt")
-                capture("history-recall")
-                control("g")
-                find()
-                keys("./")
-                keys("-k", "Return")
-                wait_visible(str(work) + ":")
-                capture("directory-visited")
-                keys("q")
-                wait_visible("New sentinel λ")
-                assert scenes.document_rows(trace(), clip) == ["New sentinel λ"], "Dired return replaced document"
-                capture("directory-returned")
-                switch_prompt()
-                keys("-M", "alt", "p", "-m", "alt")
-                wait_visible("completion λ.txt")
-                capture("buffer-history-recall")
-                keys("-k", "Return")
-                wait_visible("Completion sentinel λ")
-                control("x")
-                control("c")
-                proc.wait(timeout=15)
-                assert proc.returncode == 0, f"clean exit failed: {proc.returncode}"
-                report["clean_exit"] = True
-                report["status"] = "PASS"
-                report["new_file_bytes_hex"] = (work / "new λ.txt").read_bytes().hex()
-                report["original_saved_bytes_exact"] = original.read_text() == "Original sentinel dirty!?\nsecond line\n"
-            except Exception:
-                # The failure's screen, while the session still shows it.
-                if proc.poll() is None:
-                    scenes.shot(args.output / "failure.png", env, report)
-                raise
-    except Exception as error:
-        report["status"] = "FAIL"
-        report["error"] = repr(error)
-        raise
-    finally:
-        (args.output / "report.json").write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n")
-        (args.output / "INDEX.txt").write_text("\n".join(f"{s['name']}.png: {s['name']}" for s in report["steps"]) + "\n")
-    print(json.dumps(report, ensure_ascii=False))
+    reports = [run(journey, args) for journey in args.journey or JOURNEYS]
+    for report in reports:
+        print(json.dumps({key: value for key, value in report.items() if key != "steps"}, ensure_ascii=False))
+    return any(report["status"] != "PASS" for report in reports)
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

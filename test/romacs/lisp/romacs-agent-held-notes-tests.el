@@ -135,7 +135,7 @@
     (unwind-protect
         (cl-letf (((symbol-function 'process-send-string) (lambda (_p text) (push text sent)))
                   ((symbol-function 'romacs-agent--supervisor-listens-p) (lambda (_) t))
-                  ((symbol-function 'romacs-agent--resume-now) (lambda (_) (setq resumed t))))
+                  ((symbol-function 'romacs-agent--resume-now) (lambda (&rest _) (setq resumed t))))
           (romacs-agent--filter host (list (json-serialize (romacs-mcp--object "attached" 1 "notesOnly" t))))
           (should (string-search "\"plan\"" (car sent)))
           (should-not (romacs-agent-connection session))

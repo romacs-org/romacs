@@ -67,11 +67,13 @@ do next, and one whose plan offer waits on its user says so (planOffered)."
 taskId (`romacs-agent-tools--task'), with sentMessages, what became of
 the caller's messages to it (`romacs-agent-sent-messages')."
   (romacs-mcp-check-instance arguments)
-  (let* ((caller (romacs-agent-tools--caller))
-         (mine (and-let* ((caller) (own (romacs-agent-summary caller))) (romacs-agent-summary-messages own))))
+  (let ((caller (romacs-agent-tools--caller)))
     (romacs-agent-tools--told (romacs-agent-tools--resolve (gethash "taskId" arguments))
                               (lambda (id)
-                                (let* ((summary (romacs-agent-summary id)) (task (romacs-agent-tools--task summary)))
+                                ;; Both read after the lookup, which may wait.
+                                (let* ((mine (and-let* ((caller) (own (romacs-agent-summary caller)))
+                                               (romacs-agent-summary-messages own)))
+                                       (summary (romacs-agent-summary id)) (task (romacs-agent-tools--task summary)))
                                   (puthash "sentMessages"
                                            (romacs-agent-sent-messages id (romacs-agent-summary-messages summary) caller mine)
                                            task)
@@ -245,7 +247,7 @@ dispatch.  DELIVERY is the expected route, VALID and MESSAGES as in
   (let (item)
     (let ((romacs-agent-tools--replacing (if replaced child romacs-agent-tools--replacing)))
       ;; Attaching a starting child again would take its supervisor.
-      (unless (eq (romacs-agent-state child) 'starting) (romacs-agent--continue child))
+      (unless (eq (romacs-agent-state child) 'starting) (romacs-agent--continue child t))
       (when (eq delivery 'queued) (romacs-agent-issues-told child))
       (setq item (romacs-agent-send-later child text nil nil valid messages))
       (dolist (old replaced)
@@ -320,6 +322,21 @@ known."
            'send)
           (t 'owner))))
 
+(defcustom romacs-agent-contact t
+  "Whether an agent may message an independent session unasked.
+Non-nil: a session no other delegated may write to any other such, to
+settle who lands first or who owns shared work.  What it says is input
+there, never the user's word.  Nil: only to the session your message's
+last line names, as /contact ID, once."
+  :type 'boolean :group 'romacs-agent)
+
+(defun romacs-agent-tools--contact-p (sender task)
+  "Whether `romacs-agent-contact' lets SENDER write to TASK: both are
+independent sessions."
+  (and romacs-agent-contact sender (not (eq sender task))
+       (not (plist-get (romacs-agent-options sender) :parent))
+       (not (plist-get (romacs-agent-options task) :parent))))
+
 (defun romacs-agent-tools--take-contact (sender task arguments)
   "Consume SENDER's permission for one introduction to TASK by ARGUMENTS.
 Claim it before delivery can wait or let another call through."
@@ -343,7 +360,8 @@ Claim it before delivery can wait or let another call through."
 (defun romacs-agent-tools--message-to (sender target text mode &optional in-reply-to by-user)
   "Send TEXT from SENDER (a session, or nil) to TARGET as a message by MODE
 \(`romacs-agent-tools--send-modes'), answering IN-REPLY-TO when given;
-BY-USER, SENDER's user wrote it.  A sibling's parent gets a copy with
+BY-USER, SENDER's user wrote it: an agent never interrupts a session
+independent of its own.  A sibling's parent gets a copy with
 its next wake.  Answer TARGET's task record (`romacs-agent-tools--ack')
 and the message's id and number."
   (when (string-empty-p (string-trim (or text ""))) (user-error "message is empty"))
@@ -351,6 +369,9 @@ and the message's id and number."
     (user-error "mode must be one of %s" (string-join romacs-agent-tools--send-modes ", ")))
   (let* ((caller (and sender (romacs-agent-id sender)))
          (kind (romacs-agent-tools--kind sender target))
+         (_ (when (and sender (not by-user) (equal kind "external") (equal mode "interrupt"))
+              (user-error "Session %s is independent: its turn is not yours to interrupt, use mode auto or queue"
+                          (romacs-agent-id target))))
          (numbered (romacs-agent-sent-numbered target (romacs-agent-tools--message kind sender in-reply-to by-user)))
          (message (if (equal mode "queue") (plist-put (copy-sequence numbered) :explicit-queue t) numbered))
          (replaced (and (equal mode "replace") (romacs-agent-tools--waiting-from target caller)))
@@ -366,7 +387,7 @@ and the message's id and number."
       record)))
 
 (defun romacs-agent-tools--send (arguments)
-  "Send ARGUMENTS' message to the caller's task, sibling or chosen contact.
+  "Send ARGUMENTS' message to the caller's task, sibling or a contact.
 Copy a sibling message to the common parent."
   (romacs-mcp-check-instance arguments)
   (let* ((caller (romacs-agent-tools--caller))
@@ -374,7 +395,8 @@ Copy a sibling message to the common parent."
          (sender (and caller (romacs-agent-get caller)))
          (target (romacs-agent-summary-held task)))
     (pcase (romacs-agent-tools--send-route target caller (and sender (romacs-agent-summary-held sender)))
-      ('reply (unless (romacs-agent-tools--take-contact sender task arguments)
+      ('reply (unless (or (romacs-agent-tools--contact-p sender task)
+                          (romacs-agent-tools--take-contact sender task arguments))
                 (user-error "You cannot send messages to session %s. %s"
                             (romacs-agent-id task)
                             (or (romacs-agent-tools--reply-route sender target) "Please ask the user."))))

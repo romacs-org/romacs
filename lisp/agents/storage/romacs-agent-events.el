@@ -144,7 +144,11 @@ its seam (`romacs-agent-events-seam') in SQLite, past it in its journal,
   (when-let* ((db (romacs-agent-events--db)))
     (caar (sqlite-select
            db (concat "select count(*) from events where session = ? and seq < ? and kind = 'out' and ("
-                      "instr(record, '\"id\":\"session/prompt:') or instr(record, '\"method\":\"turn/completed\"')"
+                      "instr(record, '\"id\":\"session/prompt:')"
+                      ;; Not a Codex subagent's, a turn begun under another.
+                      " or (instr(record, '\"method\":\"turn/completed\"') and"
+                      " coalesce(json_extract(record, '$.out.params.turn.rootTurnId')"
+                      " = json_extract(record, '$.out.params.turn.id'), 1))"
                       " or instr(record, '\"type\":\"result\"') or instr(record, '\"type\":\"turn.completed\"')"
                       " or instr(record, '\"type\":\"turn.failed\"')"
                       " or (instr(record, '\"id\":\"turn/start:') and instr(record, '\"error\":')))")
@@ -486,6 +490,20 @@ an imported session's, SQLite's or its journal's past them."
 LIMIT, as `romacs-agent--journal-file-after' says, of whichever holds it."
   (if (romacs-agent-events-p session) (romacs-agent-events-after session seq limit)
     (romacs-agent--journal-file-after session seq limit)))
+
+(defconst romacs-agent--resume-reach (* 4 1024 1024)
+  "How far back from its journal's end a resume looks for the last record
+it has seen (`romacs-agent--journal-after'): further, it reads on from
+where its last run began.")
+
+(defun romacs-agent--read-on-from-seen (session)
+  "What SESSION's last supervisor journaled is read on, as it attaches,
+from the last record it has seen, not from where that run began: a long
+run is not read again.  Its records' place now, moved or not."
+  (when-let* ((from (and (> (romacs-agent-seq session) 0)
+                         (romacs-agent--journal-after session (romacs-agent-seq session) romacs-agent--resume-reach)))
+              ((integerp from)))
+    (setf (romacs-agent-journal-start session) from)))
 
 (defconst romacs-agent--turn-free-reach 400
   "How many records before a prompt are looked at to tell whether a turn

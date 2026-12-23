@@ -14,7 +14,13 @@ working on a branch and landing it.
 | Documentation only | Check references and examples | `python3 tools/lib/agents_md.py check` for instructions |
 
 `make quick` selects changed-crate unit targets, affected test files, Python
-suites, runtime Lisp lint and focused ERT suites. For a stacked branch pass `BASE=REV` to quick
+suites, runtime Lisp lint and focused ERT suites. It checks affected source
+inventories and VM source rules. Changes to `subr.el` and `files.el` also
+run named Rust readers and bootstrap checks, which may need a build.
+Other Lisp edits stay on the Lisp and Python path. For changes to other
+pinned inputs such as `pcase.el` and `macroexp.el`, run the Rust bootstrap
+tests explicitly or expect their form counts to be checked at the full gate.
+For a stacked branch pass `BASE=REV` to quick
 or gate-small. [The impact map](../tools/lib/impact.py) decides what a path
 can reach. An unmapped path can require the full gate. No matches give no
 evidence.
@@ -136,6 +142,12 @@ In `tools/dev-check`, `--threads` controls VM and support tests (default 8).
 Display packages run one test at a time, including in `--quick`. Use
 `--threads 1` to serialize every package. The batch scaling test still has
 its own internal workers.
+
+Its macos stage runs `tools/check-macos`, which type-checks the macOS side from
+Linux when a change touches Rust or its build. It downloads Rust's macOS
+library once, by the digest pinned in the script: a toolchain bump adds one.
+Only a Mac runs that code. `tools/ci/browser-session HOST` is the browser's
+session tests alike on both systems, on the CEF `ROMACS_TEST_CEF` names if set.
 
 For a clean, committed candidate needing full acceptance, run the full gate
 first and pass its printed run directory to the development check.

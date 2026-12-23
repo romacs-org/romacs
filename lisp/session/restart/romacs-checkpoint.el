@@ -32,7 +32,7 @@
 ;;
 ;; No image is let go of on trust (`romacs-checkpoint--let-go').  One that
 ;; an older build wrote may hold a view's data nobody can prove is here: it
-;; is set apart as kept-NAME, named once, and left out of later starts.  It
+;; is set apart as kept-NAME, told of once, and left out of later starts.  It
 ;; ends when its user recovers or discards it.
 
 ;;; Code:
@@ -202,7 +202,7 @@ checkpoint's host."
   "The stale checkpoints, newest first: those whose process is gone,
 claims of a recovery that did not finish included.  None, with a
 warning, when their directory is no private one of this user's."
-  (warm-restart--locally
+  (warm-restart-locally
     (let ((directory (romacs-checkpoint--directory)))
       (cond
        ((not (file-directory-p directory)) nil)
@@ -220,7 +220,7 @@ warning, when their directory is no private one of this user's."
 
 (defun romacs-checkpoint--kept ()
   "The images set apart until their user says so (`romacs-checkpoint--keep')."
-  (warm-restart--locally
+  (warm-restart-locally
     (let ((directory (romacs-checkpoint--directory)))
       (and (file-directory-p directory) (romacs-checkpoint--trusted-dir-p directory)
            (directory-files directory t "\\`kept-.*\\.image\\'")))))
@@ -321,6 +321,10 @@ FILE cannot be read."
          (list :hash (romacs-checkpoint--file-hash file record)) (plist-get record :hash))
       action)))
 
+(defun romacs-checkpoint--visited-file (buffer)
+  "The file BUFFER visits, or its base does: a save there writes its text."
+  (buffer-file-name (or (buffer-base-buffer buffer) buffer)))
+
 (defun romacs-checkpoint--text-recovery-action (modified file)
   "Recover text beside a namesake with MODIFIED text or a visited FILE."
   (if (or modified file) 'beside 'restore-text))
@@ -328,13 +332,16 @@ FILE cannot be read."
 (defun romacs-checkpoint--unsaved-record-p (record)
   "Non-nil when image RECORD holds unsaved text.  Each record of a
 checkpoint does; a restart's image also carries views, saved files and
-text nobody typed.  A view's record says what of its package's data is
+text nobody typed.  A text's record says whether someone typed it
+\(`warm-restart-unsaved-p'); an older image's says only whether it was
+read-only.  A view's record says what of its package's data is
 unsaved (`warm-restart-unsaved-data-function'); an older image's says
 nothing, and any data in it may be."
   (pcase (plist-get record :strategy)
     ;; Edited, or gone from the disk.
     ('file (plist-get record :blob))
-    ('text (and (plist-get record :modified) (not (plist-get record :read-only))))
+    ('text (if (plist-member record :typed) (plist-get record :typed)
+             (and (plist-get record :modified) (not (plist-get record :read-only)))))
     ('handler (if (plist-member record :unsaved) (plist-get record :unsaved) (plist-get record :misc)))))
 
 (defun romacs-checkpoint--record-action (record)
@@ -348,7 +355,7 @@ restores into a session it was handed, not a crash's."
       (_ (let ((buffer (get-buffer (plist-get record :name))))
            (romacs-checkpoint--text-recovery-action
             (romacs-checkpoint--modified-p buffer)
-            (and buffer (buffer-file-name (or (buffer-base-buffer buffer) buffer)))))))))
+            (and buffer (romacs-checkpoint--visited-file buffer))))))))
 
 (defun romacs-checkpoint--beside-header (action record)
   "The header line of RECORD's text recovered beside its buffer by ACTION."
@@ -564,7 +571,7 @@ holds what it recovered, and kept when any of it failed.  Return the
 results, also in `romacs-checkpoint-last-report'."
   (interactive)
   (require 'warm-restart)
-  (let ((results (warm-restart--locally
+  (let ((results (warm-restart-locally
                    (delq nil (mapcar #'romacs-checkpoint--recover-file
                                      (append (romacs-checkpoint-stale) (unless at-start (romacs-checkpoint--kept))))))))
     (setq romacs-checkpoint-last-report results)
@@ -582,7 +589,7 @@ Return how many were deleted."
     (if (and stale (or (not (called-interactively-p 'any))
                        (yes-or-no-p (format "Delete %d stale checkpoint%s and the text in them? "
                                             (length stale) (if (cdr stale) "s" "")))))
-        (progn (warm-restart--locally (mapc (lambda (file) (ignore-error file-missing (delete-file file))) stale))
+        (progn (warm-restart-locally (mapc (lambda (file) (ignore-error file-missing (delete-file file))) stale))
                (length stale))
       0)))
 

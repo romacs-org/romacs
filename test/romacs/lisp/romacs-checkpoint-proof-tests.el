@@ -359,7 +359,10 @@
         (should (= 1 (rcp--left "DRAFT")))
         (should (file-exists-p file))
         (should (= 1 (length said)))
-        (should (string-search file (car said)))
+        ;; It says that the image is kept, and the report it leads to where.
+        (should (string-search "is kept: " (car said)))
+        (save-window-excursion (warm-restart-report))
+        (should (with-current-buffer "*Warm Restart*" (string-search file (buffer-string))))
         ;; No later session takes it or speaks of it.
         (cl-letf (((symbol-function 'romacs-checkpoint--proc-info) #'ignore))
           (dotimes (_ 3)

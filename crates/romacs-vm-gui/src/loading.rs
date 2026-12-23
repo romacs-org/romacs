@@ -118,6 +118,8 @@ struct Report {
     steps: Vec<Step>,
     /// The share of a planned restart's buffers that is back.
     restored: Option<f64>,
+    /// Wakes the painter for one of them.
+    painter: Wake,
     /// When startup failed, in seconds since the screen began, and why.
     failed: Option<(f64, String)>,
 }
@@ -130,14 +132,17 @@ fn report() -> std::sync::MutexGuard<'static, Option<Report>> {
 
 impl Report {
     fn new(expected: Profile) -> Self {
-        Self { began: Instant::now(), reduced: false, expected, seen: vec![], counts: HashMap::new(), label: "Opening the world".to_owned(), steps: vec![], restored: None, failed: None }
+        Self { began: Instant::now(), reduced: false, expected, seen: vec![], counts: HashMap::new(), label: "Loading Lisp".to_owned(), steps: vec![], restored: None, painter: Wake::default(), failed: None }
     }
 
     /// STAGE reached, now at LABEL (empty: the words stay); one that FAILED
     /// says LABEL on its own line.  COUNT is how many it did, and of how many.
     fn step(&mut self, stage: &str, label: &str, failed: bool, count: Option<(u32, u32)>) {
         if stage == "restore" && let (Some(share), Some((done, of))) = (&mut self.restored, count) {
-            *share = share.max(f64::from(done) / f64::from(of.max(1)));
+            *share = share.max(if done >= of { 1.0 } else { f64::from(done) / f64::from(of) });
+            // The last one is back a few milliseconds before the session's
+            // first frame: the painter cannot leave it to its next look.
+            self.painter.signal(Signal::Look);
         }
         let n = self.counts.entry(stage.to_owned()).or_insert(0);
         *n += 1;
@@ -154,8 +159,6 @@ impl Report {
         }
     }
 
-    /// Startup failed with ERROR: the step it was at fails, and the bar
-    /// stops where it was.
     /// Startup failed with ERROR: the step it was at fails, FIRST (the
     /// first error of Romacs's Lisp startup went on past, often its cause)
     /// shows above ERROR, and the bar stops where it was.
@@ -174,7 +177,7 @@ impl Report {
     fn now(&self) -> Now {
         let elapsed = self.failed.as_ref().map_or_else(|| self.began.elapsed().as_secs_f64(), |(at, _)| *at);
         let paced = fraction(&self.expected, &self.seen, elapsed);
-        let filled = self.restored.map_or(paced, |share| f64::midpoint(paced, CAP * share));
+        let filled = self.restored.map_or(paced, |share| paced / 2.0 + share * (1.0 - paced / 2.0));
         Now { reduced: self.reduced, label: self.label.clone(), filled, steps: self.steps.clone(),
               error: self.failed.as_ref().map(|(_, error)| error.clone()) }
     }
@@ -209,12 +212,11 @@ pub fn fail(error: &str, first: Option<&str>) {
 /// in the user's words; None keeps the words.
 fn after(phase: &str) -> Option<&'static str> {
     Some(match phase {
-        "world-open" => "Restoring the world",
         "world-restored" | "world-none" => "Starting Lisp",
         "session-lisp" => "Loading your init",
-        "user-init" => "Finishing startup",
+        "user-init" => "Finishing your init",
         "finish-loadup" => "Starting the session",
-        "server" => "Drawing",
+        "server" => "Opening windows",
         _ => return None,
     })
 }
@@ -260,37 +262,41 @@ pub fn profile_path() -> Option<PathBuf> {
         .map(|state| state.join("romacs/launch-profile.json"))
 }
 
-/// Interruptible stop signal shared between [`Loading`] and the painter thread,
-/// so [`Loading::finish`] wakes the painter immediately instead of blocking up
-/// to [`PERIOD`] in `thread::sleep`.
-#[derive(Clone, Default)]
-struct Stop(Arc<(Mutex<bool>, Condvar)>);
+/// What the painter is to do before its [`PERIOD`] is over.
+#[derive(Clone, Copy, Default, PartialEq)]
+enum Signal { #[default] Wait, Look, Stop }
 
-impl Stop {
-    fn is_stopped(&self) -> bool {
-        *self.0.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+/// The painter's signal, shared with [`Loading`] and [`Report`]: it wakes at
+/// once, to look for news or for good, instead of at the end of a sleep.
+#[derive(Clone, Default)]
+struct Wake(Arc<(Mutex<Signal>, Condvar)>);
+
+impl Wake {
+    fn lock(&self) -> std::sync::MutexGuard<'_, Signal> {
+        self.0.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
-    fn signal(&self) {
-        *self.0.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = true;
+    fn is_stopped(&self) -> bool { *self.lock() == Signal::Stop }
+
+    fn signal(&self, signal: Signal) {
+        let mut now = self.lock();
+        if *now != Signal::Stop { *now = signal; }
         self.0.1.notify_all();
     }
 
+    /// Wait for a signal, DURATION at most: whether it is to stop.
     fn wait_timeout(&self, duration: Duration) -> bool {
-        let guard = self.0.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        if *guard || duration.is_zero() {
-            return *guard;
-        }
-        let (guard, _) = self.0.1.wait_timeout_while(guard, duration, |stopped| !*stopped)
+        let (mut now, _) = self.0.1.wait_timeout_while(self.lock(), duration, |now| *now == Signal::Wait)
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        *guard
+        if *now == Signal::Look { *now = Signal::Wait; }
+        *now == Signal::Stop
     }
 }
 
 /// The screen: [`Loading::finish`] hands its window to the session;
 /// dropped unfinished (startup failed first) it stops, and keeps no pace.
 pub struct Loading {
-    stop: Stop,
+    stop: Wake,
     thread: Option<std::thread::JoinHandle<u64>>,
     profile: Option<PathBuf>,
     /// Whether the first frame painted, once asked: the painter's answer.
@@ -311,7 +317,7 @@ impl Loading {
     /// at, after every one this screen may have submitted.  This launch's
     /// events become the next one's pace.
     pub fn finish(mut self) -> u64 {
-        self.stop.signal();
+        self.stop.signal(Signal::Stop);
         let joined = self.thread.take().map(std::thread::JoinHandle::join);
         // After the join the painter's answer is in, or it never will be.
         let shown = self.shown();
@@ -343,7 +349,7 @@ impl Drop for Loading {
     /// Unfinished: the painter stops and lets the window go, and what was
     /// reported is dropped.  After `finish`, nothing is left to do.
     fn drop(&mut self) {
-        self.stop.signal();
+        self.stop.signal(Signal::Stop);
         if let Some(thread) = self.thread.take() { let _ = thread.join(); }
         report().take();
     }
@@ -408,7 +414,7 @@ impl Painter<'_> {
         }
     }
 
-    fn run(&mut self, initial: (u32, u32), stopped: &Stop, submitted: &std::sync::atomic::AtomicU64,
+    fn run(&mut self, initial: (u32, u32), stopped: &Wake, submitted: &std::sync::atomic::AtomicU64,
            first_tx: &std::sync::mpsc::Sender<bool>) -> u64 {
         let sender = self.sender;
         let mut now = view().unwrap_or_default();
@@ -462,8 +468,8 @@ impl Painter<'_> {
 /// first frame is reported separately through [`Loading::shown`].
 pub fn start(sender: Arc<PaintSender>, size: (u32, u32), look: Look, profile: Option<PathBuf>, restoring: bool) -> Result<Loading, String> {
     let expected = profile.as_deref().map(Profile::read).unwrap_or_default();
-    *report() = Some(Report { restored: restoring.then_some(0.0), ..Report::new(expected) });
-    let stop = Stop::default();
+    let stop = Wake::default();
+    *report() = Some(Report { restored: restoring.then_some(0.0), painter: stop.clone(), ..Report::new(expected) });
     let stopped = stop.clone();
     let next = Arc::new(std::sync::atomic::AtomicU64::new(2));
     let submitted = next.clone();

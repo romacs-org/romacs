@@ -94,6 +94,9 @@
                     ((symbol-function 'window-edges) (lambda (&rest _) (list 0 0 800 400)))
                     ((symbol-function 'frame-char-width) (lambda (&rest _) 10))
                     ((symbol-function 'frame-char-height) (lambda (&rest _) 20))
+                    ;; Rows of that height, as its host would lay them out.
+                    ((symbol-function 'buffer-text-pixel-size)
+                     (lambda (&rest _) (cons 10 (* 20 (count-lines (point-min) (point-max))))))
                     ((symbol-function 'romacs-layer-show) (lambda (&rest _) 'comp-frame))
                     ((symbol-function 'frame-live-p) (lambda (f) (or (eq f 'comp-frame) (framep f))))
                     ((symbol-function 'frame-visible-p) (lambda (f) (eq f 'comp-frame)))
@@ -592,18 +595,10 @@
                 (let ((ov (make-overlay 7 90 nil t nil)))
                   (overlay-put ov 'display "▣ shot.png")
                   (should (= (plist-get (romacs-input-geometry
-                                         660 400 10 20 10 comp 1 10 :header-lines 0
-                                         :extra-lines-fn #'romacs-agent-composer--attach-lines)
+                                         660 400 10 20 10 comp 1 10 :header-lines 0)
                                         :lines)
                              1))
                   (delete-overlay ov))
-                ;; An image thumbnail chip adds 3 visual rows (2-em + margin); a file chip adds 1.
-                (cl-letf (((symbol-function 'romacs-attach-tray-string)
-                           (lambda () "  shot.png 1400×900 · 61 kB\n")))
-                  (let ((romacs-attach-items (list (list :id "1" :pixels '(1400 . 900) :name "shot.png"))))
-                    (should (= (romacs-agent-composer--attach-lines comp 80) 3)))
-                  (let ((romacs-attach-items (list (list :id "2" :name "notes.txt"))))
-                    (should (= (romacs-agent-composer--attach-lines comp 80) 1))))
                 ;; Redisplaying the attachment tray refits an open floating composer.
                 (cl-letf (((symbol-function 'romacs-agent-composer-fit)
                            (lambda (b &rest _) (when (eq b comp) (cl-incf fit-calls)))))

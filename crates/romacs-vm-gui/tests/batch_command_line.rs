@@ -127,79 +127,6 @@ fn run(binary: &str, dir: &Path, args: &[String], world: bool) -> (Option<i32>, 
     (output.status.code(), text(output.stdout), text(output.stderr))
 }
 
-/// An init file named with `--init-file` that does not exist is an error
-/// naming it, never a session that silently runs without it.
-#[test]
-fn a_missing_explicit_init_file_is_an_error() {
-    use std::io::Write;
-    let romacs = env!("CARGO_BIN_EXE_romacs-vm-gui");
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let dir = std::env::temp_dir().join(format!("romacs-batch-missing-init-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    let missing = dir.join("missing-init.el");
-    let mut child = Command::new(romacs)
-        .arg("--batch").arg(root.join("lisp")).arg("--init-file").arg(&missing)
-        .env("HOME", &dir).env("XDG_CONFIG_HOME", &dir).env("ROMACS_LISP_DIR", root.join("lisp"))
-        .stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped())
-        .spawn().unwrap();
-    child.stdin.take().unwrap().write_all(b"(boundp 'user-init-file)").unwrap();
-    let output = child.wait_with_output().unwrap();
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(!output.status.success(), "{}{stderr}", String::from_utf8_lossy(&output.stdout));
-    assert!(stderr.contains(&missing.display().to_string()), "{stderr}");
-    std::fs::remove_dir_all(&dir).unwrap();
-}
-
-fn symlink_tree_branch(source: &Path, dest: &Path, branch: &[&str]) {
-    std::fs::create_dir_all(dest).unwrap();
-    let Some((head, tail)) = branch.split_first() else {
-        for entry in std::fs::read_dir(source).unwrap() {
-            let entry = entry.unwrap();
-            std::os::unix::fs::symlink(entry.path(), dest.join(entry.file_name())).unwrap();
-        }
-        return;
-    };
-    for entry in std::fs::read_dir(source).unwrap() {
-        let entry = entry.unwrap();
-        if entry.file_name() != *head {
-            std::os::unix::fs::symlink(entry.path(), dest.join(entry.file_name())).unwrap();
-        }
-    }
-    symlink_tree_branch(&source.join(head), &dest.join(head), tail);
-}
-
-/// A file of Romacs's Lisp that signals while a `--batch DIR` workspace is
-/// set up fails the run, naming the file and its line, though a session
-/// goes on past it: DIR's own file, whatever DIR is named.
-#[test]
-fn a_batch_workspace_fails_on_a_lisp_file_that_signals() {
-    use std::io::Write;
-    let romacs = env!("CARGO_BIN_EXE_romacs-vm-gui");
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let dir = std::env::temp_dir().join(format!("romacs-batch-broken-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    let lisp = dir.join("sources");
-    symlink_tree_branch(&root.join("lisp"), &lisp, &["files"]);
-    std::os::unix::fs::symlink(root.join("etc"), dir.join("etc")).unwrap();
-    let dired = std::fs::read_to_string(root.join("lisp/files/romacs-dired.el")).unwrap() + "\n(error \"broken on purpose\")\n";
-    std::fs::remove_file(lisp.join("files/romacs-dired.el")).unwrap();
-    std::fs::write(lisp.join("files/romacs-dired.el"), dired).unwrap();
-    let mut child = Command::new(romacs)
-        .arg("--batch").arg(&lisp)
-        .env("HOME", &dir).env("XDG_CONFIG_HOME", &dir).env("ROMACS_LISP_DIR", &lisp)
-        .stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped())
-        .spawn().unwrap();
-    child.stdin.take().unwrap().write_all(b"42").unwrap();
-    let output = child.wait_with_output().unwrap();
-    let (stdout, stderr) = (String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
-    std::fs::remove_dir_all(&dir).unwrap();
-    assert!(!output.status.success() && !stdout.contains("42"), "{stdout}{stderr}");
-    // The run's own error, its last line: the noted error, not only the
-    // loader's line as it noted it.
-    let last = stderr.lines().last().unwrap_or_default();
-    assert!(last.contains("sources/files/romacs-dired.el: line ") && last.contains("broken on purpose"), "{stderr}");
-}
-
 /// A batch program writes no settings, as a session writes none (lisp/config/cus-edit.el,
 /// lisp/help/novice.el): `disable-command` creates no ~/.emacs, and with an init named,
 /// neither GNU writer touches it or makes a custom.el.
@@ -292,11 +219,13 @@ fn batch_command_line_matches_pinned_gnu() {
 }
 
 /// `--world-build` in DIR, the HOME `run` gives: the store, the GUI's world
-/// and the batch world.
+/// and the batch world. `ROMACS_WORLD_STORE` names that store to a builder
+/// whose own cache is elsewhere: one world serves every HOME.
 fn world_build(dir: &Path) {
     let output = Command::new(env!("CARGO_BIN_EXE_romacs-vm-gui")).args(["--loadup", "--world-build"]).current_dir(dir)
-        .env("HOME", dir).env("XDG_CONFIG_HOME", dir.join("config")).env("XDG_CACHE_HOME", dir.join("cache"))
+        .env("HOME", dir).env("XDG_CONFIG_HOME", dir.join("config")).env("XDG_CACHE_HOME", dir.join("builder-cache"))
         .env("XDG_DATA_HOME", dir.join("data")).env("XDG_STATE_HOME", dir.join("state"))
+        .env("ROMACS_WORLD_STORE", dir.join("cache/romacs/worlds-2"))
         .env_remove("WAYLAND_DISPLAY").env_remove("DISPLAY").env_remove("ROMACS_WORLD").output().unwrap();
     assert!(output.status.success(), "--world-build: {}", String::from_utf8_lossy(&output.stderr));
     assert_eq!(stored(dir, "rwi").len(), 2, "--world-build built the GUI's and the batch world");
