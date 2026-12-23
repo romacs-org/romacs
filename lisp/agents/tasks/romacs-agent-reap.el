@@ -301,10 +301,10 @@ else nil, a status left by an earlier run."
 (defun romacs-agent-tools--dir-idle-p (id status)
   "Whether the unloaded session ID has nothing to do by its own files: its
 STATUS (`romacs-agent-tools--current-status') idle with nothing asked of
-its user, and no message kept waiting for it (one its store cannot tell
-counts as kept)."
+its user or editor, and no message waiting for it.  An unreadable queue
+counts as waiting."
   (and (hash-table-p status) (equal (gethash "state" status) "idle")
-       (eql (gethash "attention" status 0) 0)
+       (not (romacs-agent--status-active-p status))
        (not (file-exists-p (expand-file-name (format "%s.queued" id) (romacs-agent--marks-dir))))
        (not (condition-case nil (romacs-agent-store-queued id) (romacs-agent-store-unread t)))))
 

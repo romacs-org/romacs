@@ -755,5 +755,22 @@ A resume takes up a cut turn.  A message resumes to send a new prompt."
                               collect (list (plist-get e :request-id) (plist-get e :how)))
                      '(("q1" harness)))))))
 
+(ert-deftest romacs-agent-approval-old-host-automatic-ask ()
+  (dolist (open '(nil t))
+    (let ((session (romacs-agent-approval-tests--session)))
+      (setf (romacs-agent-state session) 'detached
+            (romacs-agent-driver-state session) (list :turn-open open))
+      (romacs-agent--record session (romacs-mcp--object "seq" 1 "out"
+                                     (romacs-mcp--object "type" "control_request" "request_id" "e"
+                                                        "request" (romacs-mcp--object "subtype" "elicitation"))))
+      (romacs-agent-approval-tests--reattach session 1)
+      (romacs-agent--record session (romacs-mcp--object "seq" 2 "in" (romacs-agent--claude-next session)))
+      (should-not (plist-get (romacs-agent-driver-state session) :owed))
+      (should (eq (romacs-agent-state session) (if open 'running 'idle)))
+      ;; A stale attention count can outlive the request.
+      (setf (romacs-agent-state session) 'detached)
+      (romacs-agent-approval-tests--reattach session 2)
+      (should (eq (romacs-agent-state session) (if open 'running 'idle))))))
+
 (provide 'romacs-agent-approval-tests)
 ;;; romacs-agent-approval-tests.el ends here

@@ -92,6 +92,20 @@ period), `stopped' each session stopped and `asleep' each reaped to sleep;
       (should romacs-agent-tools--reaper)
       (should (reaped-p #'ignore)))))
 
+(ert-deftest romacs-agent-reap-unanswered-automatic-requests-need-the-editor ()
+  (let* ((dir (make-temp-file "agent-owed-" t))
+         (id (file-name-nondirectory dir))
+         (status (romacs-mcp--object "state" "idle" "attention" 0 "seq" 9)))
+    (unwind-protect
+        (cl-letf (((symbol-function 'romacs-agent-store-queued) #'ignore))
+          (dolist (bytes '(nil 0 145))
+            (when bytes (puthash "asksBytes" bytes status))
+            (with-temp-file (expand-file-name "status.json" dir) (insert (json-serialize status)))
+            (let ((quiet (zerop (or bytes 0))))
+              (should (eq (and (romacs-agent-index-quiet-p dir) t) quiet))
+              (should (eq (romacs-agent-tools--dir-idle-p id status) quiet)))))
+      (delete-directory dir t))))
+
 (ert-deftest romacs-agent-reap-a-quiet-task-idle-its-time ()
   ;; A restart left a finished task unloaded, its supervisor running: the
   ;; reaper stops it from its own files when its row says it sat idle its
