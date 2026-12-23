@@ -302,11 +302,12 @@ deferred as in `gnosis-agent-start-practice'."
 (cl-defun gnosis-agent-start-review-groups (&key tags thema-groups limit)
   "Reserve ordered scheduled review from TAGS or THEMA-GROUPS with LIMIT.
 Use the group format and dispositions of `gnosis-agent-start-practice-groups'.
-Also exclude items not due on the current logical day, cards buried for
-today, and all but the first due sibling of a card family when
-`gnosis-bury-siblings' is non-nil.  Like explicit topic review, do not
-apply the global daily new-item cap.  Ordering never changes
-due dates; native acceptance uses ordinary FSRS and scheduled retry policy.
+Also exclude items not due on the current logical day and cards buried
+for today.  When `gnosis-bury-siblings' is non-nil, take at most one due
+card of a family, and none if one was reviewed today.  Like explicit
+topic review, do not apply the global daily new-item cap.  Ordering never
+changes due dates; native acceptance uses ordinary FSRS and scheduled
+retry policy.
 Return API v1 status; use `gnosis-agent-status', `gnosis-agent-resume' and
 `gnosis-agent-cancel' with the returned session ID.  Detailed
 `gnosis-agent-results' remains practice-only."

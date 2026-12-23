@@ -1873,7 +1873,8 @@ both.  Each tag is a group, with its members in ascending ID order.
 Explicit ID lists retain their order.  First membership wins overlaps;
 no thema receives a duplicate initial presentation.  Missing and suspended
 items are excluded; scheduled review also excludes not-yet-due items,
-cards buried for today and all but one due sibling of a card family.
+and cards buried for today.  While =gnosis-bury-siblings= is on, it takes
+at most one due card of a family, and none if one was reviewed today.
 Like explicitly selected topic review, this scheduled API ignores the
 global new-item cap, but never forces future-due cards into review.
 The required positive =:limit= caps unique eligible items across all groups.
