@@ -229,9 +229,10 @@ Optional ID, TAGS (default (\"upper_limb\")) and PARATHEMA."
       ;; Missing, extra (wrong or right) and padded replies are invalid input:
       ;; nothing is consumed and nothing is certified as a complete answer.
       (dolist (reply '("C5" "C5; C6; wrong" "C5; C6; C5" "C5;;C6;x" ""))
-        (let ((verdict (gnosis-headless-answer token reply)))
-          (should (equal "invalid" (plist-get verdict :status)))
-          (should (string-search "2 answers" (plist-get verdict :text)))))
+        (ert-info ((format "reply %S" reply))
+          (let ((verdict (gnosis-headless-answer token reply)))
+            (should (equal "invalid" (plist-get verdict :status)))
+            (should (string-search "2 answers" (plist-get verdict :text))))))
       (should-not (plist-get (gnosis-headless--record
                               (car (gnosis-headless--parse-token token)))
                              :pending))

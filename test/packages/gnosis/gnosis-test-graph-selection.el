@@ -26,8 +26,9 @@
                       (1 1 ("a" "b" "c" "d"))
                       (2 1 ("a" "b" "c" "d" "e" "f"))
                       (1 2 ("a" "b" "c" "d" "x" "y"))))
-        (should (equal (reverse (nth 2 case))
-                       (gnosis-collect-nodes-at-depth "a" (car case) (cadr case)))))
+        (ert-info ((format "forward %s, back %s" (car case) (cadr case)))
+          (should (equal (reverse (nth 2 case))
+                         (gnosis-collect-nodes-at-depth "a" (car case) (cadr case))))))
       (should (equal before (gnosis-select '* 'node-links))))))
 
 (ert-deftest gnosis-test-graph-cycles-deduplication-and-bounds ()
