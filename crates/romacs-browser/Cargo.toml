@@ -33,6 +33,10 @@ libc.workspace = true
 wayland-server = { version = "=0.31.14", default-features = false }
 wayland-protocols = { version = "=0.32.13", features = ["server"] }
 
+[dev-dependencies]
+# A page at the Web Store's origin, served over loopback TLS.
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 # The tests play the display, which asks Vulkan what its GPU samples.
 ash = "=0.38.0"

@@ -49,6 +49,8 @@ pub(crate) struct Launch {
     /// The environment of a display to leave it beside, as a session on that
     /// display would; an empty value removes the name.
     pub(crate) display: Vec<(String, String)>,
+    /// Chromium's own switches besides.
+    pub(crate) switches: Vec<String>,
 }
 
 /// The helper staged in DIR, run on PROFILE with a control socket, headless,
@@ -73,7 +75,7 @@ pub(crate) fn spawn_with(dir: &Path, profile: &Path, launch: &Launch) -> (Child,
     let (ours, theirs, fd) = inheritable_pair();
     let mut command = Command::new(dir.join(stage::HELPER));
     // As a session starts a temporary profile (`helper_argv` in romacs-vm-gui).
-    command.args(["--control-fd", &fd, "--disable-extensions", "--profile"]).arg(profile);
+    command.args(["--control-fd", &fd, "--disable-extensions", "--profile"]).arg(profile).args(&launch.switches);
     for name in ["DISPLAY", "WAYLAND_DISPLAY", "WAYLAND_SOCKET", "XDG_SESSION_TYPE"] {
         command.env_remove(name);
     }
@@ -206,8 +208,13 @@ pub(crate) fn viewport() -> Viewport { Viewport { width: 800, height: 600, scale
 
 /// Page 1 of a fresh helper in DIR, open at a document with BODY, loaded.
 pub(crate) fn page_with(dir: &Path, runtime: &Runtime, body: &str) -> (Child, Session) {
+    page_launched(dir, runtime, body, &Launch::default())
+}
+
+/// As [`page_with`], its helper started as LAUNCH says.
+pub(crate) fn page_launched(dir: &Path, runtime: &Runtime, body: &str, launch: &Launch) -> (Child, Session) {
     let staged = staged(runtime, &dir.join("staged"));
-    let (child, mut session) = spawn(&staged, &dir.join("profile"));
+    let (child, mut session, _) = spawn_with(&staged, &dir.join("profile"), launch);
     session.until("Ready", |push| matches!(push, Push::Ready { .. }));
     let path = dir.join("page.html");
     std::fs::write(&path, format!("<!doctype html><title>Asks</title>{body}")).expect("fixture");
