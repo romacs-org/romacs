@@ -130,7 +130,7 @@ first), owed as a turn of its own."
          (steers (remove steer (plist-get state :steers))))
     (if (not (and error steer))
         (list (list :type 'handshake :state (list :steers steers)))
-      (list (list :type 'status :text (format "Not steered (%s): sent as a new turn" error))
+      (list (list :type 'status :text (format "Not steered (%s): queued to be sent as a new turn" error))
             (list :type 'handshake
                   :state (list :steers steers
                                :owed (append (plist-get state :owed) (list (cons :turn steer)))))))))

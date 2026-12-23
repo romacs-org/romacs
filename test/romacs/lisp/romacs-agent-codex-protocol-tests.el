@@ -368,5 +368,11 @@
         (should (eq (plist-get summary :status) 'rejected))
         (should (equal (plist-get summary :resets) reset))))))
 
+(ert-deftest romacs-agent-codex-steer-queued-during-compaction ()
+  (let* ((state '(:steers (("s" "late" nil)) :compact-turn "C"))
+         (events (romacs-agent--codex-steered state "s" "no active turn")))
+    (should (string-match-p "queued" (plist-get (car events) :text)))
+    (should (equal (plist-get (plist-get (cadr events) :state) :owed) '((:turn "s" "late" nil))))))
+
 (provide 'romacs-agent-codex-protocol-tests)
 ;;; romacs-agent-codex-protocol-tests.el ends here
