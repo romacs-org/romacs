@@ -285,6 +285,14 @@ nil when it says no policy."
                          (or (romacs-agent--value (gethash "approvalsReviewer" result)) "user"))
                    " "))))
 
+(defun romacs-agent--codex-settings-patch (settings)
+  "Track the reported effort by model, including an explicit reset."
+  (when (hash-table-p settings)
+    (let ((model (gethash "model" settings)) (effort (gethash "effort" settings)))
+      (append (romacs-agent--codex-speed-patch settings)
+              (and effort (list :reported-effort
+                                (and (stringp model) (stringp effort) (cons model effort))))))))
+
 (defun romacs-agent--codex-speed-patch (settings)
   "Report a speed only when SETTINGS names a tier, clearing an unknown one."
   (when (and (hash-table-p settings) (gethash "serviceTier" settings))
@@ -361,7 +369,7 @@ A failed RESULT or ERROR leaves the turn and its prompt title alone."
       ((or "warning" "configWarning" "deprecationNotice")
        (list (list :type 'status :text (or (gethash "message" params) (gethash "summary" params)))))
       ("thread/settings/updated"
-       (when-let* ((patch (romacs-agent--codex-speed-patch (gethash "threadSettings" params))))
+       (when-let* ((patch (romacs-agent--codex-settings-patch (gethash "threadSettings" params))))
          (list (list :type 'handshake :state patch))))
       ("thread/compacted" (romacs-agent--compaction-events nil))
       ((and "item/commandExecution/terminalInteraction" (guard (equal (gethash "stdin" params) ""))) nil)

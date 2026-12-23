@@ -125,5 +125,29 @@
     (should-not (plist-get (romacs-agent-driver-state session) :compact-turn))
     (should (eq (romacs-agent-state session) 'idle))))
 
+(ert-deftest romacs-agent-codex-collaboration-effort ()
+  (romacs-agent-codex-tests--with (:harness-session "th")
+    (let ((resume (romacs-agent-codex-tests--handshake session #'last-written #'echo #'out)))
+      (echo)
+      (out "id" (gethash "id" resume) "result"
+           (romacs-mcp--object "thread" (romacs-mcp--object "id" "th") "model" "m" "reasoningEffort" "high")))
+    (cl-flet ((effort ()
+                (let* ((params (gethash "params" (romacs-agent--codex-turn session 1 [])))
+                       (mode (gethash "collaborationMode" params)))
+                  (gethash "reasoning_effort" (gethash "settings" mode)))))
+      (should (equal (effort) "high"))
+      (setf (romacs-agent-options session) '(:plan t))
+      (should (equal (effort) "high"))
+      (setf (romacs-agent-options session) '(:model "other"))
+      (should-not (effort))
+      (notify "thread/settings/updated" "threadId" "th"
+              "threadSettings" (romacs-mcp--object "model" "other" "effort" "medium"))
+      (should (equal (effort) "medium"))
+      (setf (romacs-agent-options session) '(:model "other" :effort "low"))
+      (should (equal (effort) "low"))
+      (notify "thread/settings/updated" "threadId" "th"
+              "threadSettings" (romacs-mcp--object "model" "other" "effort" :null))
+      (should-not (plist-get (romacs-agent-driver-state session) :reported-effort)))))
+
 (provide 'romacs-agent-codex-protocol-tests)
 ;;; romacs-agent-codex-protocol-tests.el ends here

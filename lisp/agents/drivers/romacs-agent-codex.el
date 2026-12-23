@@ -185,7 +185,9 @@ summarized in detail."
                 (selected (or model (romacs-agent-model session)))
                 (settings (romacs-mcp--object "model" selected))
                 (mode (if (plist-get options :plan) "plan" "default")))
-      (when effort (puthash "reasoning_effort" effort settings))
+      (let* ((reported (plist-get (romacs-agent-driver-state session) :reported-effort))
+             (level (or effort (and (equal selected (car reported)) (cdr reported)))))
+        (when level (puthash "reasoning_effort" level settings)))
       (puthash "collaborationMode" (romacs-mcp--object "mode" mode "settings" settings) params))
     (romacs-agent-driver-rpc-request "turn/start" number params)))
 
