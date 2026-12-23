@@ -244,7 +244,8 @@ When DISAMBIGUATE is non-nil, prepend its parent directory name."
           :worker-asks (gethash (romacs-agent-summary-id session) asks)
           :finished (and romacs-agent-board--finished-function
                          (romacs-agent-log-source-commands-p romacs-agent-board-source)
-                         (funcall romacs-agent-board--finished-function session children))
+                         (ignore-error romacs-agent-store-unread
+                           (funcall romacs-agent-board--finished-function session children)))
           :key key :cwd (car project) :project (cdr project)
           :age (unless (eq key 'working) (romacs-agent-board--age (romacs-agent-summary-last-time session) now))
           :children (romacs-agent-board--child-keys session children))))

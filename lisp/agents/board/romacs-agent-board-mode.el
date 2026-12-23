@@ -212,6 +212,17 @@ all transcripts."
     (romacs-agent-board--redraw t)
     (romacs-agent-board--acknowledge nil (list id))))
 
+(defun romacs-agent-board--family (id children)
+  "Direct children of ID including those outside the board window.
+Use the drawn CHILDREN for loaded sessions, or read all anew for a write."
+  (if (not children) (romacs-agent-summaries-under id)
+    (let* ((romacs-agent-index-held t)
+           (stored (romacs-agent-index-unloaded id))
+           (shown (gethash id children)))
+      (if (not stored) shown
+        (append (seq-filter (lambda (s) (romacs-agent-loaded (romacs-agent-summary-id s))) shown)
+                (romacs-agent-summary--listed nil stored))))))
+
 (defun romacs-agent-board--finished-p (shown &optional children parents)
   "Can SHOWN and its descendants retire?  Use the listing's CHILDREN
 when drawing.  Without it, read each family anew, checking the same
@@ -220,7 +231,7 @@ turn after any waits.  PARENTS guards against a malformed cycle."
     (and (not (member id parents))
          (cl-every (lambda (child)
                      (romacs-agent-board--finished-p child children (cons id parents)))
-                   (if children (gethash id children) (romacs-agent-summaries-under id)))
+                   (romacs-agent-board--family id children))
          (when-let* ((now (if children shown (romacs-agent-summary id))))
            (and (equal (romacs-agent-summary-parent now) (romacs-agent-summary-parent shown))
                 (eql (romacs-agent-summary-input-seq now) (romacs-agent-summary-input-seq shown))
@@ -233,10 +244,12 @@ turn after any waits.  PARENTS guards against a malformed cycle."
                          (romacs-agent-summary-resume-at now) (romacs-agent-summary-pending-selection now)
                          (romacs-agent-summary-undelivered now)
                          (> (or (romacs-agent-summary-waiting-count now) 0) 0)
-                         (when-let* ((live (romacs-agent-loaded id)))
-                           (or (not (romacs-agent--read-through-p live))
-                               (romacs-agent-settle--work-p live)
-                               (romacs-agent-settle--pending-requests-p live))))))))))
+                         (if-let* ((live (romacs-agent-loaded id)))
+                             (or (not (romacs-agent--read-through-p live))
+                                 (romacs-agent-settle--work-p live)
+                                 (romacs-agent-settle--pending-requests-p live))
+                           (and (romacs-agent-summary-parent now)
+                                (romacs-agent-store-row-owed-p (romacs-agent-index-one id)))))))))))
 
 (defun romacs-agent-board-settle-finished ()
   "Settle the finished threads shown that are still done after confirmation."

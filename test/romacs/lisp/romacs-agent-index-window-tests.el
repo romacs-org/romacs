@@ -220,5 +220,34 @@ saying so when READING; NOW those it shows once its own look is over."
                       (romacs-agent-index-window-tests--fill '(3 2) '(139 138) watched))))
               (set-file-modes marks #o700))))))))
 
+(ert-deftest romacs-agent-index-window-batch-sees-unloaded-children ()
+  (dolist (harness '(claude codex agy))
+    (romacs-agent-test-index-with-no-sqlite
+      (save-window-excursion
+        (with-temp-buffer
+          (let ((romacs-agent-board--name (buffer-name)))
+            (switch-to-buffer (current-buffer))
+            (romacs-agent-board-mode)
+            (dolist (n '(1 3 5))
+              (romacs-agent-test-index-seed root n harness 'idle :status "idle"))
+            (romacs-agent-test-index-seed root 2 harness 'idle :status "unstarted" :parent (romacs-agent-test-index-id 1))
+            (romacs-agent-test-index-seed root 4 harness 'idle :status "idle" :parent (romacs-agent-test-index-id 3))
+            (romacs-agent-test-index-seed root 6 harness 'idle :status "idle" :parent (romacs-agent-test-index-id 5))
+            (make-directory (expand-file-name "marks" root) t)
+            (cl-flet ((owe (n)
+                        (write-region "" nil (expand-file-name (format "marks/%s.owed" (romacs-agent-test-index-id n)) root)
+                                      nil 'silent)))
+              (owe 4)
+              (romacs-agent-index-compare t)
+              (romacs-agent-board--redraw t)
+              (should (= 1 romacs-agent-board--finished-count))
+              (should (plist-get (seq-find (lambda (r) (equal (plist-get r :id) (romacs-agent-test-index-id 5)))
+                                           (romacs-list-shown-rows)) :finished))
+              (cl-letf (((symbol-function 'y-or-n-p) (lambda (_) (owe 6) (romacs-agent-index-compare t) t)))
+                (romacs-agent-board-settle-finished))
+              (should-not romacs-agent-board--settled-undo)
+              (should (zerop romacs-agent-board--finished-count))
+              (should (zerop (hash-table-count romacs-agent--sessions))))))))))
+
 (provide 'romacs-agent-index-window-tests)
 ;;; romacs-agent-index-window-tests.el ends here
