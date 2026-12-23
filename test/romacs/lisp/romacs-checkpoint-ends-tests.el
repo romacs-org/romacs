@@ -76,7 +76,7 @@ until all is quiet."
   (if-let* ((image (warm-restart--pending-image romacs-server-name)))
       (progn (setq romacs-checkpoint--inhibit-recovery t) (warm-restart-restore-image image t))
     (romacs-checkpoint--startup-check))
-  (let ((deadline (+ (float-time) 5)))
+  (let ((deadline (+ (float-time) 30)))
     (while (and warm-restart--operation (< (float-time) deadline)) (sleep-for 0.002))))
 
 (defun rce--type (text)

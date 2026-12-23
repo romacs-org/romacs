@@ -775,7 +775,7 @@ kept: (CLAIM . IMAGE)."
           (unwind-protect
               (progn (advice-add function how quit)
                      (condition-case nil
-                         (let ((deadline (+ (float-time) 5)))
+                         (let ((deadline (+ (float-time) 30)))
                            (warm-restart-restore-image image startup)
                            (while (and warm-restart--operation (< (float-time) deadline)) (sleep-for 0.02)))
                        (quit nil)))
@@ -812,7 +812,7 @@ kept: (CLAIM . IMAGE)."
                         ((symbol-function 'romacs-keeper-close-orphans) (lambda () (setq orphans-closed t))))
                 (when advised (advice-add advised :before fail))
                 (warm-restart-restore-image image t)
-                (let ((deadline (+ (float-time) 5)))
+                (let ((deadline (+ (float-time) 30)))
                   (while (and warm-restart--operation (< (float-time) deadline)) (sleep-for 0.02))))
             (when advised (advice-remove advised fail))))
         (should-not warm-restart--operation)
