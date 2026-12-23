@@ -138,6 +138,7 @@ end's reason.  Each replayed is its own launch's."
 
 (defun romacs-agent--manifest-put (session &rest fields)
   "Write changed FIELDS (NAME VALUE ...) into SESSION's own manifest.
+FIELDS may also be one function returning the pairs after the file read.
 Replay copies share a path with the recorded session and leave it alone."
   (let ((file (expand-file-name "manifest.json" (romacs-agent-dir session))))
     (when (and (not (romacs-agent--replay-copy-p session)) (file-readable-p file))
@@ -149,6 +150,7 @@ Replay copies share a path with the recorded session and leave it alone."
                                     (let ((coding-system-for-read 'utf-8)) (insert-file-contents file))
                                     (ignore-errors (json-parse-buffer :object-type 'hash-table
                                                                       :null-object :null :false-object :false))))
+                        (fields (if (functionp (car fields)) (funcall (car fields)) fields))
                         ((cl-loop for (name value) on fields by #'cddr
                                   thereis (not (equal (gethash name manifest) value)))))
               (cl-loop for (name value) on fields by #'cddr do (puthash name value manifest))
@@ -158,8 +160,9 @@ Replay copies share a path with the recorded session and leave it alone."
 (defun romacs-agent--update-manifest (session &optional then)
   "Write SESSION's title back to its manifest.
 THEN, when given, is called once written."
-  (romacs-agent--manifest-put session "title" (romacs-agent-title session)
-                              "titleAuto" (romacs-agent--title-auto-json (romacs-agent-title-auto session)))
+  (romacs-agent--manifest-put
+   session (lambda () (list "title" (romacs-agent-title session)
+                            "titleAuto" (romacs-agent--title-auto-json (romacs-agent-title-auto session)))))
   (when then (funcall then)))
 
 (defun romacs-agent--record-echo (session input)

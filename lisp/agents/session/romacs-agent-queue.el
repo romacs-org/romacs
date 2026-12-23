@@ -255,7 +255,9 @@ A ring may prune an input but never lowers its request counter."
                                              :text (concat "Delivery unconfirmed. Use romacs-agent-resolve-queued to review: "
                                                            (mapconcat #'romacs-agent-item-text parts "\n"))))))))
     (when retry
-      (romacs-agent--rebuild-queue session (romacs-agent--restored-order (romacs-agent-queue session) retry)))))
+      (romacs-agent--rebuild-queue session (romacs-agent--restored-order (romacs-agent-queue session) retry))
+      ;; Another connection may have finished replay during the store update.
+      (romacs-agent--dispatch-soon session))))
 
 (setq romacs-agent--input-echo-function #'romacs-agent--confirm-input
       romacs-agent--recover-writes-function #'romacs-agent--recover-writes)

@@ -28,11 +28,15 @@
   (unless (romacs-agent--harness-free-p session)
     (user-error "Session %s is busy: switch to %s once this turn ends" (romacs-agent-title session) mode)))
 
-(defun romacs-agent--check-mode-note (session)
-  "Check SESSION before building a mode or plan request consumes an id."
-  (romacs-agent--check-note session)
-  (when (and (process-live-p (romacs-agent-connection session)) (not (romacs-agent-caught-up session)))
-    (user-error "Try changing mode again once the session catches up")))
+(defun romacs-agent--mode-action (session builder &rest args)
+  "Build SESSION's mode action with BUILDER and ARGS, reserving no id on refusal."
+  (let* ((requests (romacs-agent-requests session))
+         (action (apply builder session args)))
+    (when (and (hash-table-p action) (process-live-p (romacs-agent-connection session))
+               (not (romacs-agent-caught-up session)))
+      (setf (romacs-agent-requests session) requests)
+      (user-error "Try changing mode again once the session catches up"))
+    action))
 
 (defun romacs-agent--change-mode (session options action note)
   "Apply OPTIONS and ACTION to SESSION, journal NOTE and save the result.
@@ -74,11 +78,11 @@ effect on the next turn."
              (was-plan (plist-get options :plan))
              (now (romacs-agent-permission-mode session)))
         (unless (and (not was-plan) (equal mode now) (equal mode (plist-get options :mode)))
-          (romacs-agent--check-mode-note session)
+          (romacs-agent--check-note session)
           (let* ((setter (romacs-agent--harness-get session :set-mode))
                  (plan-fn (and was-plan (not setter) (romacs-agent--harness-get session :plan)))
-                 (action (cond (setter (funcall setter session mode))
-                               (plan-fn (funcall plan-fn session nil mode))))
+                 (action (cond (setter (romacs-agent--mode-action session setter mode))
+                               (plan-fn (romacs-agent--mode-action session plan-fn nil mode))))
                  (label (or (plist-get (cdr entry) :label) mode)))
             (romacs-agent--change-mode
              session (append (list :mode mode) (romacs-agent--without options '(:plan :plan-from :mode)))
@@ -97,13 +101,13 @@ launch."
          (from (or (plist-get options :plan-from) (and now (not (equal now "plan")) now)
                    (plist-get options :mode))))
     (unless (eq (and (plist-get options :plan) t) (and on t))
-      (romacs-agent--check-mode-note session)
+      (romacs-agent--check-note session)
       (romacs-agent--change-mode
        session (append (and on (list :plan t)) (and on from (list :plan-from from))
                        (romacs-agent--without options '(:plan :plan-from)))
        (when-let* ((line (romacs-agent--harness-get session :plan))
                    ((process-live-p (romacs-agent-connection session))))
-         (funcall line session on from))
+         (romacs-agent--mode-action session line on from))
        (romacs-mcp--object "type" "plan" "on" (if on t :false))))))
 
 (defun romacs-agent-proceed (id seq)

@@ -662,29 +662,36 @@ lost its conversation on rehome, or has a `renew' note with a null id."
 (defun romacs-agent--seed-segments (session)
   "Seed SESSION's segments from on-disk `manifest.json' or exact `renew' notes."
   (unless (romacs-agent-segments session)
-    (when-let* ((manifest (romacs-agent--manifest-of session)))
-      (if-let* ((existing (romacs-agent--segments-of (gethash "segments" manifest))))
-          (romacs-agent--set-segments session existing)
-        (when-let* ((derived (romacs-agent--derive-legacy-segments session)))
-          (romacs-agent--set-segments session derived))))))
+    (when-let* ((manifest (romacs-agent--manifest-of session))
+                (seed (or (romacs-agent--segments-of (gethash "segments" manifest))
+                          (romacs-agent--derive-legacy-segments session)))
+                ((not (romacs-agent-segments session))))
+      (romacs-agent--set-segments session seed))))
 
 (defun romacs-agent--note-segment (session native)
   "Record NATIVE, SESSION's harness conversation now, in its segments in
 memory, under its harness now, seeding its exact legacy segments first."
-  (romacs-agent--seed-segments session)
-  (when (and native (not (romacs-agent--legacy-incomplete-p session)))
-    (romacs-agent--record-segment session (romacs-agent-harness session)
-                                  (romacs-agent-config-dir session) native)))
+  (let ((before (romacs-agent-harness-session session)))
+    (romacs-agent--seed-segments session)
+    (when (and native (not (romacs-agent--legacy-incomplete-p session))
+               (equal before (romacs-agent-harness-session session)))
+      (romacs-agent--record-segment session (romacs-agent-harness session)
+                                    (romacs-agent-config-dir session) native))))
 
 (defun romacs-agent--put-harness-session (session native &rest extra)
   "Write NATIVE as SESSION's `harnessSession' (and any EXTRA manifest fields),
 seeding exact legacy segments and recording NATIVE in `segments'."
-  (romacs-agent--note-segment session native)
-  (apply #'romacs-agent--manifest-put session
-         "harnessSession" (or native :null)
-         (append (when (romacs-agent-segments session)
-                   (list "segments" (romacs-agent--segments-object (romacs-agent-segments session))))
-                 extra)))
+  ;; Rollback can name a new conversation before installing it in memory.
+  (let ((before (romacs-agent-harness-session session)))
+    (romacs-agent--note-segment session native)
+    (romacs-agent--manifest-put
+     session
+     (lambda ()
+       (let ((now (romacs-agent-harness-session session))
+             (segments (romacs-agent-segments session)))
+         (append (list "harnessSession" (or (if (equal before now) native now) :null))
+                 (when segments (list "segments" (romacs-agent--segments-object segments)))
+                 extra))))))
 
 (defun romacs-agent--seq-floor (session)
   "`--seq-floor' and SESSION's last seq, for a host to number on from, or
