@@ -9,6 +9,8 @@
 ;;   `romacs-ui-card'    a head (icon, title, state, meta), a body, a footer
 ;;   `romacs-ui-bubble'  a short message on a box as wide as its words
 ;;   `romacs-ui-tag'     a state, or a key and its action, within a line
+;;   `romacs-ui-box-code' the one look of a block of code, in an edited file,
+;;                       and `romacs-ui-box-shown-code' in a view
 ;;
 ;; The box is a property of the whole stretch, one record however many
 ;; lines it has: no face marks its lines, no character draws its edge.  So
@@ -121,6 +123,45 @@ ID is as `romacs-ui-card's.  Ends in a newline."
            `(,@(and id (list :id id)) :face ,(romacs-ui-surface-face look) :edge t :radius 10 :extent fit
              ;; Its left edge on the text's, as a card's is.
              :left ,(or column '(14)) :bleed (14 . ,(if column 0 romacs-ui-card--bleed))))))
+
+;;;; Code, in a buffer
+
+(defun romacs-ui-code-box (left &optional face id)
+  "The `romacs-block' of code whose text starts LEFT columns in, in FACE
+instead of `romacs-ui-code-surface', with ID.  A box with room beside its
+text stands round it there; the text area's edge leaves none."
+  (cons 'romacs-block
+        `(,@(and id (list :id id)) :face ,(or face 'romacs-ui-code-surface) :radius 8
+          ,@(if (zerop left) '(:bleed (0 . 4)) `(:left ,left :inset-right (8) :bleed (8 . 4))))))
+
+(defun romacs-ui-box-shown-code (beg end left)
+  "Stand BEG..END of the current buffer, the whole lines of a block of code
+shown and not edited, on a box of its own.  Its text starts LEFT columns
+in; at the left edge it stands in from the box."
+  (let ((pad (and (zerop left) romacs-ui-card--pad)))
+    (add-text-properties beg end `(romacs-block ,(romacs-ui-code-box left) line-prefix ,pad wrap-prefix ,pad))))
+
+(defun romacs-ui-box-code (beg end left &optional face)
+  "Stand BEG..END of the current buffer, a block of code in an edited file,
+on a box in FACE, writing it only where it is not there.  Its text starts
+LEFT columns in and stays where it is.  END is before the last line break:
+a fold ending there leaves that on its heading's line, and no two boxes
+touch.  So all have one ID, and a box Font Lock's worker hands over in
+pieces is one."
+  (let ((block (romacs-ui-code-box left face 'code)))
+    (unless (or (>= beg end)
+                (and (equal (get-text-property beg 'romacs-block) block)
+                     (= (next-single-property-change beg 'romacs-block nil end) end)))
+      (put-text-property beg end 'romacs-block block))))
+
+(defun romacs-ui-unbox-code (beg end &optional shown)
+  "Take the boxes of `romacs-ui-box-code' off BEG..END, or with SHOWN those
+of `romacs-ui-box-shown-code'."
+  (while (setq beg (text-property-not-all beg end 'romacs-block nil))
+    (let ((next (next-single-property-change beg 'romacs-block nil end)))
+      (when (eq (plist-get (cdr-safe (get-text-property beg 'romacs-block)) :face) 'romacs-ui-code-surface)
+        (remove-text-properties beg next `(romacs-block nil ,@(and shown '(line-prefix nil wrap-prefix nil)))))
+      (setq beg next))))
 
 (provide 'romacs-ui-card)
 ;;; romacs-ui-card.el ends here

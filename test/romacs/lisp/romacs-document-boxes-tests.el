@@ -1,0 +1,251 @@
+;;; romacs-document-boxes-tests.el --- Code's boxes in edited files  -*- lexical-binding: t; -*-
+
+;;; Commentary:
+;; A block of code in a Markdown or an Org file stands on one box
+;; (`romacs-ui-box-code').  After any edit the boxes are those the same
+;; text gets when it is first opened.
+
+;;; Code:
+
+(require 'ert)
+(require 'cl-lib)
+(require 'romacs-markdown-mode)
+(require 'org)
+(require 'org-indent)
+(require 'org-presentation-blocks)
+(require 'romacs-fontify)
+
+(defun romacs-document-boxes-tests--boxes ()
+  "Each box of the buffer, as it is drawn: (START END LOOK).
+Stretches side by side whose looks have one `:id' are one box."
+  (let ((at (point-min)) boxes)
+    (while (setq at (text-property-not-all at (point-max) 'romacs-block nil))
+      (let ((end (next-single-property-change at 'romacs-block nil (point-max)))
+            (look (get-text-property at 'romacs-block)))
+        (should (plist-get (cdr look) :id))
+        (if (and (eql at (cadar boxes)) (equal look (nth 2 (car boxes))))
+            (setf (cadar boxes) end)
+          (push (list at end look) boxes))
+        (setq at end)))
+    (nreverse boxes)))
+
+(defun romacs-document-boxes-tests--texts ()
+  "What each box of the buffer holds."
+  (mapcar (pcase-lambda (`(,beg ,end ,_)) (buffer-substring-no-properties beg end))
+          (romacs-document-boxes-tests--boxes)))
+
+(defun romacs-document-boxes-tests--open (mode text)
+  "A buffer of TEXT in MODE, fontified: its caller's to kill.
+Font Lock is on, as in a session: what is edited is fontified again, and
+no more than that."
+  (with-current-buffer (generate-new-buffer "document-boxes")
+    (insert text)
+    (funcall mode)
+    (buffer-enable-undo)
+    (let ((noninteractive nil)) (font-lock-mode 1))
+    (should (bound-and-true-p jit-lock-mode))
+    (font-lock-ensure)
+    (current-buffer)))
+
+(defmacro romacs-document-boxes-tests--with (mode text &rest body)
+  "BODY in a fontified buffer of TEXT in MODE, point at its start."
+  (declare (indent 2))
+  `(let ((buffer (romacs-document-boxes-tests--open ,mode ,text)))
+     (unwind-protect (with-current-buffer buffer (goto-char (point-min)) ,@body)
+       (kill-buffer buffer))))
+
+(defun romacs-document-boxes-tests--check ()
+  "Check the buffer's boxes against those of its text opened afresh."
+  (font-lock-ensure)
+  (let ((fresh (romacs-document-boxes-tests--open major-mode (buffer-substring-no-properties (point-min) (point-max)))))
+    (unwind-protect
+        (should (equal (romacs-document-boxes-tests--boxes)
+                       (with-current-buffer fresh (romacs-document-boxes-tests--boxes))))
+      (kill-buffer fresh))))
+
+(defun romacs-document-boxes-tests--edit (needle edit)
+  "Do EDIT after the first NEEDLE, then undo it: right after each."
+  (let ((before (romacs-document-boxes-tests--texts)))
+    (goto-char (point-min))
+    (search-forward needle)
+    (undo-boundary)
+    (funcall edit)
+    (romacs-document-boxes-tests--check)
+    (undo-boundary)
+    (let ((last-command nil)) (undo))
+    (romacs-document-boxes-tests--check)
+    (should (equal before (romacs-document-boxes-tests--texts)))))
+
+(defun romacs-document-boxes-tests--edits (fence close)
+  "Make each kind of edit about a code block opened by FENCE and closed by
+CLOSE, whose first line is \"one\"."
+  (pcase-dolist (`(,needle . ,edit)
+                 `(("one" . ,(lambda () (insert-and-inherit "x")))
+                   ("one" . ,(lambda () (insert-and-inherit "\n\nx")))
+                   ("one" . ,(lambda () (insert "\n" close "\n\nBetween.\n\n" fence)))
+                   ("one" . ,(lambda () (insert "\n" close "\n" fence)))
+                   ("one" . ,(lambda () (delete-region (pos-bol) (1+ (pos-eol)))))
+                   (,fence . ,(lambda () (delete-region (pos-bol) (1+ (pos-eol)))))
+                   (,fence . ,(lambda () (delete-char -3)))
+                   (,(concat "two\n" close) . ,(lambda () (delete-region (pos-bol) (1+ (pos-eol)))))
+                   (,(concat "two\n" close) . ,(lambda () (insert-and-inherit "\nAfter.")))
+                   ("Top.\n" . ,(lambda () (insert fence "\n")))
+                   ("Top.\n" . ,(lambda () (insert fence "\nnew\n" close "\n")))
+                   ("Top." . ,(lambda () (kill-region (point-min) (point-max))))))
+    (ert-info ((format "after %S: %S" needle edit)) (romacs-document-boxes-tests--edit needle edit))))
+
+(defconst romacs-document-boxes-tests--markdown
+  "Top.\n\n```sh\none\n\ntwo\n```\n\nText.\n\n- item\n\n  ```\n  in\n  ```\n\nEnd.\n\n    indented\n\n---\n\nLast.\n")
+
+(defconst romacs-document-boxes-tests--org
+  "Top.\n\n#+begin_example\none\n\ntwo\n#+end_example\n\n- item\n  #+begin_src sh\n  in\n  #+end_src\n* Next\nEnd.\n")
+
+(ert-deftest romacs-document-boxes-markdown-stands-code-on-one-box ()
+  (romacs-document-boxes-tests--with #'romacs-markdown-mode romacs-document-boxes-tests--markdown
+    (should (equal (romacs-document-boxes-tests--texts)
+                   '("```sh\none\n\ntwo\n```" "  ```\n  in\n  ```" "    indented")))
+    (should-not (text-property-not-all (point-min) (point-max) 'line-prefix nil))))
+
+(ert-deftest romacs-document-boxes-markdown-box-goes-with-its-fence ()
+  (dolist (mode '(romacs-markdown-mode romacs-markdown-view-mode))
+    (romacs-document-boxes-tests--with mode "Top.\n\n```sh\none\n```\n"
+      (should (equal (romacs-document-boxes-tests--texts) '("```sh\none\n```")))
+      (let ((inhibit-read-only t))
+        (search-forward "```sh\n")
+        (delete-region (match-beginning 0) (point))
+        (search-forward "```")
+        (delete-region (match-beginning 0) (point)))
+      (font-lock-ensure)
+      (should-not (romacs-document-boxes-tests--boxes)))
+    (romacs-document-boxes-tests--with mode "```sh\none\n```\n"
+      (font-lock-unfontify-buffer)
+      (should-not (romacs-document-boxes-tests--boxes)))))
+
+(ert-deftest romacs-document-boxes-markdown-reads-an-open-fence-once ()
+  "A fence left open at the top of a file is not read a second time."
+  (romacs-document-boxes-tests--with #'romacs-markdown-mode "````\none\n\n```\ntwo\n"
+    (should (equal (romacs-document-boxes-tests--texts) '("````\none\n\n```\ntwo")))
+    (cl-letf (((symbol-function 'romacs-markdown--blocks) (lambda (&rest _) (error "Read again"))))
+      (search-forward "one")
+      (insert-and-inherit "x")
+      (font-lock-ensure))
+    (should (equal (romacs-document-boxes-tests--texts) '("````\nonex\n\n```\ntwo")))))
+
+(ert-deftest romacs-document-boxes-markdown-follows-edits ()
+  (romacs-document-boxes-tests--with #'romacs-markdown-mode romacs-document-boxes-tests--markdown
+    (romacs-document-boxes-tests--edits "```sh" "```")))
+
+(ert-deftest romacs-document-boxes-org-follows-edits ()
+  (dolist (shown '(nil t))
+    (romacs-document-boxes-tests--with
+        (lambda () (org-mode) (setq-local org-presentation shown) (org-display-refresh))
+        romacs-document-boxes-tests--org
+      (setq-local org-presentation shown)
+      (cl-letf* ((open (symbol-function 'romacs-document-boxes-tests--open))
+                 ((symbol-function 'romacs-document-boxes-tests--open)
+                  (lambda (_ text)
+                    (funcall open (lambda () (org-mode) (setq-local org-presentation shown) (org-display-refresh)) text))))
+        (romacs-document-boxes-tests--edits "#+begin_example" "#+end_example")))))
+
+(ert-deftest romacs-document-boxes-markdown-rules-are-no-front-matter ()
+  "A block after a thematic break has its box however it is first read."
+  (romacs-document-boxes-tests--with #'romacs-markdown-mode "Top.\n\n---\ntext\n\n```\nx\n```\n\n---\nEnd.\n"
+    (font-lock-unfontify-buffer)
+    (should-not (romacs-document-boxes-tests--boxes))
+    (search-forward "---")
+    (font-lock-fontify-region (pos-bol) (point-max))
+    (should (equal (romacs-document-boxes-tests--texts) '("```\nx\n```")))))
+
+(ert-deftest romacs-document-boxes-one-key-keeps-the-box ()
+  "A key typed in a block leaves the very box there."
+  (romacs-document-boxes-tests--with #'romacs-markdown-mode romacs-document-boxes-tests--markdown
+    (search-forward "one")
+    (let ((box (get-text-property (1- (point)) 'romacs-block)))
+      (insert-and-inherit "x")
+      (font-lock-ensure)
+      (should (eq box (get-text-property (1- (point)) 'romacs-block)))
+      (should (= (length (romacs-document-boxes-tests--boxes)) 3)))))
+
+(ert-deftest romacs-document-boxes-a-yank-carries-none ()
+  (dolist (case `((romacs-markdown-mode . ,romacs-document-boxes-tests--markdown)
+                  (org-mode . ,romacs-document-boxes-tests--org)))
+    (let ((kill-ring nil) (interprogram-cut-function nil) (interprogram-paste-function nil))
+      (romacs-document-boxes-tests--with (car case) (cdr case)
+        (should (romacs-document-boxes-tests--boxes))
+        (kill-ring-save (point-min) (point-max)))
+      (with-temp-buffer
+        (yank)
+        (should (equal (buffer-string) (cdr case)))
+        (should-not (romacs-document-boxes-tests--boxes))))))
+
+(ert-deftest romacs-document-boxes-org-fold-takes-the-box ()
+  "A section folded away hides its block's box whole, the line break that
+its heading keeps not in it; a folded block keeps its first line's."
+  (dolist (shown '(nil t))
+    (romacs-document-boxes-tests--with
+        (lambda () (org-mode) (setq-local org-presentation shown) (org-display-refresh))
+        "* One\n#+begin_src sh\nx\n#+end_src\n* Two\n#+begin_src sh\ny\n#+end_src\n* Three\n"
+      (org-fold-hide-subtree)
+      (pcase-let ((`((,beg ,end ,_) (,start ,stop ,_)) (romacs-document-boxes-tests--boxes)))
+        (cl-loop for at from beg below end do (should (invisible-p at)))
+        (goto-char start)
+        (org-fold-hide-block-toggle t)
+        (should-not (invisible-p start))
+        (should (invisible-p (1- stop)))))))
+
+(ert-deftest romacs-document-boxes-org-stands-where-org-indent-puts-it ()
+  (romacs-document-boxes-tests--with #'org-mode "* One\n#+begin_src sh\nx\n#+end_src\n"
+    (cl-flet ((left () (or (plist-get (cdr (nth 2 (car (romacs-document-boxes-tests--boxes)))) :left) 0)))
+      (should (= (left) 0))
+      (let ((noninteractive nil)) (org-indent-mode 1))
+      (org-indent-indent-buffer)
+      (font-lock-ensure)
+      (let ((one (left)))
+        (should (= one (string-width (get-text-property (1- (point-max)) 'line-prefix))))
+        (goto-char (point-min))
+        (insert "**")
+        (should (> (left) one))
+        (should (= (length (romacs-document-boxes-tests--boxes)) 1))
+        (let ((noninteractive nil)) (cl-letf (((symbol-function 'redraw-display) #'ignore)) (org-indent-mode -1)))
+        (font-lock-ensure)
+        (should (= (left) 0))))))
+
+(ert-deftest romacs-document-boxes-a-worker-ships-them ()
+  "Font Lock's worker hands a box over with the faces of its text, and its
+text is not left for the session to fontify."
+  (let ((shippable (eval romacs-fontify--job-shippable t)))
+    (dolist (left '(0 4))
+      (should (funcall shippable `(face bold romacs-block ,(romacs-ui-code-box left nil 'code)))))
+    (should-not (funcall shippable `(romacs-block ,(romacs-ui-code-box 0) help-echo ,(lambda () "h"))))))
+
+(ert-deftest romacs-document-boxes-org-closer-joins-while-shown ()
+  (romacs-document-boxes-tests--with
+      (lambda () (org-mode) (setq-local org-presentation t) (org-display-refresh)) romacs-document-boxes-tests--org
+    (should (equal (car (romacs-document-boxes-tests--texts)) "#+begin_example\none\n\ntwo\n"))
+    (search-forward "#+end_ex")
+    (org-presentation-blocks--reveal)
+    (should (equal (car (romacs-document-boxes-tests--texts)) "#+begin_example\none\n\ntwo\n#+end_example"))
+    (goto-char (point-min))
+    (org-presentation-blocks--reveal)
+    (should (equal (car (romacs-document-boxes-tests--texts)) "#+begin_example\none\n\ntwo\n"))))
+
+(ert-deftest romacs-document-boxes-org-leaves-the-user-their-look ()
+  (romacs-document-boxes-tests--with #'org-mode "#+begin_src sh\nx\n#+end_src\n"
+    (should (romacs-document-boxes-tests--boxes))
+    (dolist (option '((org-block-faces (t . success)) (org-src-block-faces ("sh" success))))
+      (set (make-local-variable (car option)) (cdr option))
+      (font-lock-flush)
+      (font-lock-ensure)
+      (should-not (romacs-document-boxes-tests--boxes))
+      (kill-local-variable (car option))))
+  (let ((old (face-attribute 'org-block :background)))
+    (unwind-protect
+        (progn
+          (set-face-attribute 'org-block nil :background "red")
+          (org-presentation-blocks--derive-surface)
+          (should (equal (face-attribute 'org-presentation-blocks-surface :inherit) 'default)))
+      (set-face-attribute 'org-block nil :background old)
+      (org-presentation-blocks--derive-surface))))
+
+(provide 'romacs-document-boxes-tests)
+;;; romacs-document-boxes-tests.el ends here

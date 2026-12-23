@@ -83,6 +83,7 @@ For agenda planning, [SCHEDULED FIRST LAST] limits the candidate days.")
 (defvar font-lock-fontify-region-function)
 (defvar font-lock-extend-region-functions)
 
+(declare-function org-presentation-blocks--box "org-presentation-blocks" (type beg lang close))
 (declare-function org-presentation-blocks--info "org-presentation-blocks" (key hash value))
 (declare-function org-presentation-blocks--properties "org-presentation-blocks" (beg end line-end))
 (declare-function romacs-org--fontify-region "org.rs" (beg end config))
@@ -260,7 +261,8 @@ For agenda planning, [SCHEDULED FIRST LAST] limits the candidate days.")
   (vector (bound-and-true-p org-not-done-keywords)
           (bound-and-true-p org-done-keywords)
           (and (fboundp 'org-link-types) (org-link-types))
-          (if for-fontify (org-romacs-engine--fontify-flags) 0)
+          ;; The blocks are told of whatever the look: each has its box.
+          (if for-fontify (logior 256 (org-romacs-engine--fontify-flags)) 0)
           nil
           (and for-fontify (boundp 'org-mouse-map) org-mouse-map)
           (and (boundp 'org-archive-tag) org-archive-tag)
@@ -309,6 +311,9 @@ For agenda planning, [SCHEDULED FIRST LAST] limits the candidate days.")
   "Apply syntax and presentation to the native fontifier's RECORDS."
   (dolist (span records)
     (pcase (car span)
+      ((guard (and (not org-display--active) (keywordp (car span))))
+       (pcase span
+         (`(:block ,type ,beg ,_ ,lang ,_ ,close ,_) (org-presentation-blocks--box type beg lang close))))
       (:block
        (pcase-let ((`(,_ ,type ,_ ,_ ,lang ,body ,close ,_) span))
          (when (member type '("export" "example"))
@@ -380,7 +385,7 @@ For agenda planning, [SCHEDULED FIRST LAST] limits the candidate days.")
         (org-display--clear start stop))
       (when dyn-keys
         (org-romacs-engine--expand-abbrev-links start stop dyn-keys))
-      (remove-text-properties start stop '(src-block nil syntax-table nil))
+      (remove-text-properties start stop '(src-block nil syntax-table nil romacs-block nil))
       (org-romacs-engine--fontify-spans blocks)
       `(jit-lock-bounds ,start . ,stop))))
 

@@ -4854,6 +4854,9 @@ It governs the Lisp printer, not the %s of a string in `format'.")
 
 (defvar yank-excluded-properties)
 
+;; Romacs: a box behind text (`romacs-block') belongs to the view it is in.
+(add-to-list 'yank-excluded-properties 'romacs-block)
+
 (defun remove-yank-excluded-properties (start end)
   "Process text properties between START and END, inserted for a `yank'.
 Perform the handling specified by `yank-handled-properties', then
