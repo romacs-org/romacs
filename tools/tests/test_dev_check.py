@@ -519,10 +519,29 @@ class Quick(unittest.TestCase):
 
     def setUp(self):
         # The inventories read the whole tree: each has its own tests.
-        for stage in ('python_stage', 'gaps'):
-            patcher = patch.object(check, stage, return_value=('ok', '', []))
+        for stage, answer in (('python_stage', ('ok', '', [])), ('gaps', ('ok', '', [])), ('quick_host', ('BUILT', []))):
+            patcher = patch.object(check, stage, return_value=answer)
             setattr(self, stage, patcher.start())
             self.addCleanup(patcher.stop)
+        environment = patch.dict(os.environ)
+        environment.start()
+        self.addCleanup(environment.stop)
+        os.environ.pop('ROMACS_TEST_BINARY', None)
+
+    def test_ert_judges_this_trees_editor_unless_one_is_named(self):
+        path = 'lisp/editing/romacs-editing.el'
+        with patch.object(check, 'lint', return_value=('ok', '', [])) as lint, \
+             patch.object(check, 'quick_ert', return_value=('ok', '', [])) as ert:
+            self.assertEqual(self.quick(path), 0)
+            self.assertEqual((lint.call_args.args[3], ert.call_args.args[2]), ('BUILT', 'BUILT'))
+            self.quick_host.return_value = None, ['error']
+            ert.reset_mock()
+            self.assertEqual(self.quick(path), 1)
+            ert.assert_not_called()
+            self.quick_host.reset_mock()
+            os.environ['ROMACS_TEST_BINARY'] = 'NAMED'
+            self.assertEqual(self.quick(path), 0)
+            self.quick_host.assert_not_called()
 
     def test_docs_alone_are_incomplete(self):
         self.assertEqual(self.quick('README.md'), 2)
@@ -563,7 +582,7 @@ class Quick(unittest.TestCase):
             for status, code in [('ok', 0), ('SKIP', 2), ('FAIL', 1)]:
                 stage.return_value = (status, 'ert', [])
                 self.assertEqual(self.quick(path), code)
-                stage.assert_called_with(ROOT, {path}, None)
+                stage.assert_called_with(ROOT, {path}, 'BUILT')
 
     def test_source_edit_keeps_lint_and_runs_ert(self):
         path = 'lisp/editing/romacs-editing.el'
@@ -571,7 +590,7 @@ class Quick(unittest.TestCase):
              patch.object(check, 'quick_ert', return_value=('FAIL', '', [])) as ert:
             self.assertEqual(self.quick(path), 1)
             lint.assert_called_once()
-            ert.assert_called_once_with(ROOT, {path}, None)
+            ert.assert_called_once_with(ROOT, {path}, 'BUILT')
 
     def test_desktop_checks_propagate_results_without_rust(self):
         with patch.object(check, 'tests', side_effect=AssertionError), patch.object(check, 'python_stage') as stage:
