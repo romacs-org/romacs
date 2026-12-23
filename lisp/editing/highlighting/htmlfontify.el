@@ -80,7 +80,7 @@
 
 (defconst hfy-meta-tags
   (format "<meta name=\"generator\" content=\"emacs %s; htmlfontify\" />"
-          emacs-version)
+          (romacs-version))
   "The generator meta tag for this version of htmlfontify.")
 
 (defconst htmlfontify-manual "Htmlfontify Manual"

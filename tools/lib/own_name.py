@@ -51,6 +51,8 @@ EXCEPTIONS = {
     ("lisp/ui/romacs-landing.el", "\"Emacs\""),  # the keys, beside Vim's
     ("lisp/ui/romacs-macos.el", "Carbon Emacs"),  # another program
     ("lisp/international/emoji.el", ";; Copyright"),  # Unicode's notice, in a generated file
+    ("lisp/completion/pcmpl-gnu.el", "GNU"),  # the GNU tools it completes for
+    ("lisp/config/package.el", "gnu.org"),  # the package archives' own addresses
     ("lisp/editing/autoinsert.el", "GNU Free"),  # licence texts
     ("lisp/editing/autoinsert.el", "GNU General"),
     ("lisp/editing/bookmark.el", "Bookmark Format Version"),  # the file format's header
