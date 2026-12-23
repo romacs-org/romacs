@@ -40,7 +40,7 @@ impl FrameRenderFailure {
     }
 }
 
-/// What follows an outdated surface configured anew at SIZE, RENEWED_AT being
+/// What follows an outdated surface configured anew at `size`, `renewed_at` being
 /// the size it was last so configured at since it drew. At a new size it draws
 /// at once; outdated again at the same one, it waits as after a timeout, for
 /// as long as that lasts.
