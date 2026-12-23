@@ -167,12 +167,21 @@ A ring may prune an input but never lowers its request counter."
   (pcase-let* ((`(,parts ,previous ,request ,_) group)
                (host (romacs-agent-connection session))
                (run (process-get previous 'host-run)))
-    (and run (equal run (process-get host 'host-run))
+    (and request run (equal run (process-get host 'host-run))
          (if (process-get host 'ring-host)
              (when-let* ((last (process-get host 'last-request)))
                (< last request))
            (and (file-regular-p (expand-file-name "journal.jsonl" (romacs-agent-dir session)))
                 (equal '(t) (romacs-agent--journal-file-inputs session (mapcar #'romacs-agent-item-id parts))))))))
+
+(defun romacs-agent--keep-unsure (session parts)
+  "Persist PARTS as sending, leaving their live written state intact."
+  (romacs-agent--after-write
+   "Saving unconfirmed delivery"
+   (lambda ()
+     (let ((rows (mapcar #'copy-sequence (cl-remove-if-not #'romacs-agent-item-kept parts))))
+       (dolist (row rows) (setf (romacs-agent-item-held row) 'sending))
+       (apply #'romacs-agent-store-queued-update (romacs-agent-id session) rows)))))
 
 (defun romacs-agent--recover-writes (session)
   "After replay, restore only SESSION's provably missing writes."
@@ -197,6 +206,7 @@ A ring may prune an input but never lowers its request counter."
               (setcar draft 'queued)))
           (setq retry (append parts retry)))
          (t
+          (romacs-agent--keep-unsure session parts)
           (dolist (item parts) (romacs-agent--draft-unsure (romacs-agent-item-id item)))
           (romacs-agent--raise session (list :type 'error :unsure t
                                              :text (concat "Delivery unconfirmed: "
@@ -217,6 +227,7 @@ On a persistent connection keep the rows and callbacks until echoed."
               (when (eq (romacs-agent-item-held (car parts)) 'written)
                 (let ((romacs-agent--queue-quiet t))
                   (setq pending (assq parts (gethash session romacs-agent--unconfirmed)))
+                  (when (and pending (null (nth 2 pending))) (romacs-agent--keep-unsure session parts))
                   (unwind-protect (unless pending (romacs-agent--unkeep-items session parts))
                     (dolist (part parts) (romacs-agent--dequeue session part t))
                     (dolist (item stale) (romacs-agent--dequeue session item)))))))

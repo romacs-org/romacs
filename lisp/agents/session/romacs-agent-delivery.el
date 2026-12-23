@@ -259,6 +259,10 @@ never sent or restored again, and so are the drafts they are
 \(`romacs-agent--draft-written'), or, UNSURE, `unconfirmed' ones: their
 line cut short as it went, it may not have gone, and goes no second time."
   (let ((inhibit-quit t))
+    ;; A cut write never retries, even for an item without a draft.
+    (when-let* (unsure (group (assq (cdr romacs-agent--writing)
+                                    (gethash (car romacs-agent--writing) romacs-agent--unconfirmed))))
+      (setf (nth 2 group) nil))
     (dolist (part (cdr romacs-agent--writing))
       (setf (romacs-agent-item-held part) 'written)
       (romacs-agent--draft-written (romacs-agent-item-id part))
