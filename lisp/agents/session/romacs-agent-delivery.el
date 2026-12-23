@@ -242,14 +242,16 @@ An unconfirmed write clears the old permission without granting another."
   "The (SESSION . ITEMS) being written (`romacs-agent--write-queue-group').")
 
 (defun romacs-agent--answer-gap (session record &optional replayed)
-  "Keep SESSION's claims across a replay gap before RECORD, or after REPLAYED for an ack."
+  "Keep SESSION's claims across a replay gap before RECORD.
+For an acknowledgement, REPLAYED is the last sequence seen before it."
   (when-let* ((seq (and record (gethash "seq" record)))
               ((and (integerp seq) (> seq (or replayed (1+ (romacs-agent-seq session))))))
               (claims (plist-get (romacs-agent-driver-state session) :answered)))
     (romacs-agent--apply-driver-state session (list :answer-gap claims))))
 
 (defun romacs-agent--reset-after-replay (session record replayed)
-  "Reset SESSION for a new attachment, preserving claims across gaps between REPLAYED and RECORD."
+  "Reset SESSION for a new attachment after sequence REPLAYED.
+Preserve claims across any gap up to the acknowledgement RECORD."
   (romacs-agent--answer-gap session record replayed)
   (let* ((state (romacs-agent-driver-state session))
          (keep (cl-loop for id in (plist-get state :answer-gap)
