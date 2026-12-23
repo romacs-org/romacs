@@ -337,6 +337,11 @@ not resumed by a message: `user-error' says to resume it."
           (romacs-agent-settled-seq session) settled)
     (when (and settled (not copy)) (romacs-agent-mark (romacs-agent-id session) 'resume nil))))
 
+(defun romacs-agent--release-restart (session restart)
+  "Release only SESSION's own selection RESTART."
+  (when (and restart (eq restart (gethash session romacs-agent--relaunching)))
+    (remhash session romacs-agent--relaunching)))
+
 (defun romacs-agent-settle (session &optional undo)
   "Settle SESSION until explicitly brought back, or bring it back with UNDO.
 Settled, it no longer goes on from a usage limit: that message goes."
@@ -346,6 +351,7 @@ Settled, it no longer goes on from a usage limit: that message goes."
                              :key #'romacs-agent-item-own :test-not #'equal))
       (romacs-agent--dequeue session item)))
   (when (and (not undo) (not (eq (plist-get (romacs-agent-pending-selection session) :state) 'resuming)))
+    (romacs-agent--release-restart session (plist-get (romacs-agent-pending-selection session) :restart))
     (romacs-agent--cancel-select session)
     (setf (romacs-agent-pending-selection session) nil))
   ;; Its views follow, as they follow its events.

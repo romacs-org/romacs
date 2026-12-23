@@ -192,8 +192,58 @@
                 (when (eq window 'waiting) (romacs-agent-stop session))
                 (funcall late)
                 (should (equal starts (and message '(t))))
+                (should (equal (plist-get (romacs-agent-options session) :model) "b"))
+                (should (equal (romacs-agent-provider session) (if account target from)))
                 (should-not (romacs-agent-pending-selection session))
                 (should-not (gethash session romacs-agent--relaunching))))))))))
+
+(defun romacs-agent-select-tests--finish-restart (session case late)
+  "Run SESSION's LATE callback and drive the exit wait for CASE."
+  (let ((romacs-agent--exit-tries (if (eq case 'invalidated) 1 0)) timer)
+    (cl-letf (((symbol-function 'romacs-agent--relaunch-gone-p)
+               (lambda (s) (not (or (memq case '(expired invalidated))
+                                    (process-live-p (romacs-agent-connection s))))))
+              ((symbol-function 'run-at-time)
+               (lambda (_ _ fn &rest args) (when (eq fn #'romacs-agent--when-gone) (setq timer (cons fn args))))))
+      (funcall late)
+      (pcase case
+        ('invalidated
+         (setf (romacs-agent-cancelled session) t)
+         (apply (car timer) (cdr timer)))
+        ('abandoned (romacs-agent-settle session) (delete-process (romacs-agent-connection session)))
+        ('slow (delete-process (romacs-agent-connection session)) (romacs-agent--connection-closed session))))))
+
+(ert-deftest romacs-agent-select-restart-ownership ()
+  (dolist (case '(late reentry failed settled expired slow cancelled invalidated abandoned))
+    (romacs-agent-select-tests--limit-move 'armed
+      (let* ((move (symbol-function 'romacs-agent--commit-move))
+             late starts entered
+             (romacs-agent--resume-function (lambda (&rest _) (push t starts))))
+        (setf (romacs-agent-limited session) nil
+              (romacs-agent-pending-selection session) (list :state 'applying :model "new"))
+        (cl-letf (((symbol-function 'romacs-agent--stop-then)
+                   (lambda (_ then) (if (eq case 'failed) (error "no stop") (setq late then))))
+                  ((symbol-function 'romacs-agent--stop-harness) #'ignore)
+                  ((symbol-function 'romacs-agent--commit-move)
+                   (lambda (s to)
+                     (when (eq case 'reentry)
+                       (should-not entered)
+                       (setq entered t)
+                       (romacs-agent--settle s))
+                     (funcall move s to))))
+          (if (eq case 'failed) (should-error (romacs-agent--restart session))
+            (romacs-agent--restart session)
+            (pcase case
+              ('late (romacs-agent-stop session) (funcall romacs-agent--resume-function session)
+                     (romacs-agent--set-stopped session nil))
+              ('settled (romacs-agent-settle session))
+              ('cancelled (setf (romacs-agent-cancelled session) t))
+              ((or 'slow 'abandoned)
+               (romacs-agent-test-attach session t)
+               (romacs-agent-send session "words" nil nil nil nil t)))
+            (romacs-agent-select-tests--finish-restart session case late))
+          (should (= (length starts) (if (memq case '(late reentry slow)) 1 0)))
+          (should-not (gethash session romacs-agent--relaunching)))))))
 
 (ert-deftest romacs-agent-select-limit-move-write-fails ()
   (dolist (route '(armed restarting))

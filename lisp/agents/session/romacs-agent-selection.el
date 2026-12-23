@@ -300,9 +300,8 @@ Asked to another account while at its limit, it goes on there first
   (let ((restart (list 'restart)))
     (puthash session restart romacs-agent--relaunching)
     (setf (romacs-agent-pending-selection session)
-          (plist-put (plist-put (plist-put (romacs-agent-pending-selection session) :state 'restarting)
-                                :waiting nil)
-                     :restart restart))
+          (append (list :state 'restarting :restart restart)
+                  (romacs-agent--without (romacs-agent-pending-selection session) '(:state :waiting :restart :stopped))))
     (condition-case err
         (progn
           (romacs-agent--changed session)
@@ -318,16 +317,10 @@ Asked to another account while at its limit, it goes on there first
        (romacs-agent--release-restart session restart)
        (signal (car err) (cdr err))))))
 
-(defun romacs-agent--release-restart (session restart)
-  "Release only SESSION's own selection RESTART."
-  (when (and restart (eq restart (gethash session romacs-agent--relaunching)))
-    (remhash session romacs-agent--relaunching)))
-
 (defun romacs-agent--await-restart-exit (session)
   "Look again for SESSION's stopped supervisor to exit, once per restart:
-its connection or a tracked macOS supervisor may still be live.  The
-wait ends with the restart it belongs to, or a cancellation or settling.
-Expired, the selection waits armed again, as one restored does."
+only re-arm after losing the attachment to a tracked supervisor.
+A live attachment owns the next settle, however late it closes."
   (let* ((switch (romacs-agent-pending-selection session))
          (restart (plist-get switch :restart)))
     (unless (eq (plist-get switch :awaiting) restart)
@@ -340,12 +333,14 @@ Expired, the selection waits armed again, as one restored does."
              (progn (romacs-agent--release-restart session restart) nil)))
        (lambda () (romacs-agent--restarted session))
        (lambda ()
-         (romacs-agent--release-restart session restart)
-         (setf (romacs-agent-pending-selection session)
-               (cons :state (cons 'armed (romacs-agent--without (romacs-agent-pending-selection session)
-                                                                '(:state :stopped :restart :awaiting :waiting)))))
-         (romacs-agent--keep-switch session)
-         (romacs-agent--changed session)
+         (if (process-live-p (romacs-agent-connection session))
+             (setf (plist-get (romacs-agent-pending-selection session) :awaiting) nil)
+           (romacs-agent--release-restart session restart)
+           (setf (romacs-agent-pending-selection session)
+                 (append '(:state armed) (romacs-agent--without (romacs-agent-pending-selection session)
+                                                               '(:state :stopped :restart :awaiting :waiting))))
+           (romacs-agent--keep-switch session)
+           (romacs-agent--changed session))
          (romacs-agent--raise session (list :type 'error :text "Its harness did not stop for the selection: stop it, then resume it")))))))
 
 (defun romacs-agent-tools--withdraw-move (session)
@@ -390,7 +385,9 @@ Sleeping is reversible.  A user's explicit Stop is final for this retry."
   (let* ((switch (romacs-agent-pending-selection session))
          (restart (plist-get switch :restart)))
     (when (plist-get switch :stopped)
-      (cond ((not (romacs-agent--limit-allowed-p session restart))
+      (cond ((or (not (romacs-agent--goes-on-p session))
+                 (and (plist-get (romacs-agent-limited session) :moving)
+                      (not (romacs-agent--limit-allowed-p session restart))))
              (when (eq switch (romacs-agent-pending-selection session))
                (romacs-agent--release-restart session restart)
                (romacs-agent--discard-limit-switch session)))
