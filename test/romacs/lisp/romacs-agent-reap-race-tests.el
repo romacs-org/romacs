@@ -51,4 +51,23 @@
           (should (= (length systemctl) (if (eq change 'competing) 1 0)))
           (should (eq (romacs-agent-marks-reap-tests--reaped-p dir) (eq change 'competing))))))))
 
+(defvar romacs-agent-tools--ps-timeout)
+(ert-deftest romacs-agent-reap-race-stalled-ps ()
+  (let* ((dir (make-temp-file "reap-ps" t))
+         (program (expand-file-name "ps" dir))
+         (spawn (symbol-function 'make-process)) child)
+    (unwind-protect
+        (progn
+          (with-temp-file program (insert "#!/bin/sh\nexec sleep 2\n"))
+          (set-file-modes program #o700)
+          (let ((exec-path (cons dir exec-path)) (romacs-agent-tools--ps-timeout 0))
+            (cl-letf (((symbol-function 'make-process)
+                       (lambda (&rest args) (setq child (apply spawn args)))))
+              (should-error (romacs-agent-tools--process-table))
+              (should (processp child))
+              (should-not (process-live-p child))))
+          (should (assq (emacs-pid) (romacs-agent-tools--process-table))))
+      (when (process-live-p child) (delete-process child))
+      (delete-directory dir t))))
+
 (provide 'romacs-agent-reap-race-tests)

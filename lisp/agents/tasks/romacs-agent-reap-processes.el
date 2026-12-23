@@ -21,11 +21,20 @@ leads (`romacs-agent--term-detached'); detached, it shares its cgroup."
                 (directory-files-recursively group "\\`cgroup\\.procs\\'"))
       (romacs-agent-tools--detached-processes pid))))
 
+(defconst romacs-agent-tools--ps-timeout 2)
+
 (defun romacs-agent-tools--process-table ()
-  "Fetch process relationships in one host wait, without per-pid attribute reads."
+  "Fetch process relationships without per-pid attribute reads."
   (with-temp-buffer
-    (unless (eql 0 (call-process "ps" nil t nil "-A" "-o" "pid=,ppid=,pgid="))
-      (error "Cannot check detached supervisor processes"))
+    (let ((deadline (+ (float-time) romacs-agent-tools--ps-timeout))
+          (ps (make-process :name "agent-ps" :command '("ps" "-A" "-o" "pid=,ppid=,pgid=")
+                            :buffer (current-buffer) :connection-type 'pipe :noquery t :sentinel #'ignore)))
+      (unwind-protect
+          (while (and (process-live-p ps) (< (float-time) deadline))
+            (accept-process-output ps 0.05 nil 1))
+        (when (process-live-p ps) (delete-process ps)))
+      (unless (and (eq (process-status ps) 'exit) (zerop (process-exit-status ps)) (> (buffer-size) 0))
+        (error "Cannot check detached supervisor processes")))
     (goto-char (point-min))
     (let (rows)
       (while (not (eobp))
