@@ -3,7 +3,6 @@ use std::cell::Cell;
 
 thread_local! {
     /// How far ahead of the host's this test thread's clock is, in seconds.
-    // CELL(Plain)
     pub(super) static AHEAD: Cell<i64> = const { Cell::new(0) };
 }
 
