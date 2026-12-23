@@ -35,7 +35,6 @@ const SITES: &[(&str, usize, &str)] = &[
      "a mark twin's forked child: its VM is a copy no other process uses, and it sends the panic as its report and ends (`exit_at_once`)"),
     ("crates/romacs-vm/src/worker_jobs.rs", 1,
      "a worker job owns its request and no VM: a panic in it answers the ticket with its kind's failure"),
-    ("crates/romacs-vm/tests/buffer_lifecycle.rs", 1, "a VM made in the closure, which the unwinding drops"),
     ("crates/romacs-vm/tests/gnu_reader.rs", 1, "a test that asserts no panic came"),
     ("crates/romacs-vm/tests/gnutls.rs", 1, "the VM is on the thread the bound gave up on"),
     ("crates/romacs-gnu-tests/src/main.rs", 7,
