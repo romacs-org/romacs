@@ -22,6 +22,7 @@ impl Leaf<'_> {
     }
     /// Hold the current buffer for the next `Step::Call`'s activation.
     pub(crate) fn hold_current_buffer(&mut self) { self.vm.hold_current_buffer() }
+    pub(crate) fn hold_is_live(&self, at: usize) -> bool { self.vm.hold_is_live(at) }
     pub(crate) fn held_position(&self, at: usize) -> std::result::Result<i64, Fault> {
         self.vm.held_position(at).map_err(Fault::Error)
     }

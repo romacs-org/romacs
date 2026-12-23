@@ -107,12 +107,18 @@ impl Vm {
         }
     }
 
+    /// Whether the buffer of the position held at AT is still live.
+    pub(crate) fn hold_is_live(&self, at: usize) -> bool {
+        // HOST(dynamic:saved): a hold's owner, no variable's saved value
+        self.live_buffer_value(self.mutator.dynamic[at].2)
+    }
+
     /// The position the hold at AT has moved to (`marker_position`).
     pub(crate) fn held_position(&self, at: usize) -> Result<i64> {
         // HOST(dynamic:saved): a hold's payload is its anchor, not a saved value
         let (_, payload, buffer, Let::Hold(Hold::Position)) = self.mutator.dynamic[at] else { return Err("a held anchor".into()) };
         let anchor = held_anchor(payload).ok_or("a held anchor")?;
-        if !self.live_buffer_value(buffer) { return Err("Marker does not point anywhere".into()); }
+        if !self.hold_is_live(at) { return Err("Marker does not point anywhere".into()); }
         let text = self.text(buffer)?;
         let byte = text.markers().resolve(anchor).ok_or("Marker does not point anywhere")?;
         text.position(coordinates::ByteOffset(byte))

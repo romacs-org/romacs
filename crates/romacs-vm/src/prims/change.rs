@@ -435,7 +435,9 @@ fn before_change(cx: &mut Leaf<'_>, saved: &mut [Value]) -> Answer<Option<(Value
         if let Some(at) = saved[RESET].index_value() { cx.disarm_reset(at); }
     }
     saved[S_PHASE] = Value::expect_fixnum(OVERLAY);
-    if cx.has_overlays()? {
+    // With their buffer killed, BEG and END are no place in the current one.
+    let live = saved[BEG_HOLD].index_value().is_none_or(|at| cx.hold_is_live(at));
+    if live && cx.has_overlays()? {
         let (beg, end) = (fetch(cx, saved, 0)?, fetch(cx, saved, 1)?);
         let pairs: Vec<Value> = cx.overlay_change_hooks(position(beg)?, position(end)?)?.into_iter()
             .map(|(prop, ov)| cx.cons(prop, ov)).collect();
