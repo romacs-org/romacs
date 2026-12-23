@@ -1,7 +1,7 @@
 //! Which mail a request is about.  A number is the index's own: a rebuilt
 //! index, or a message that comes after one that went, gives it to other
 //! mail.  Its name is always the same mail's (`db::name`), so a client that
-//! said `client` uses only those; editors of before still send numbers.
+//! said `client` uses only those; editors of before still read by numbers.
 
 use crate::db::name::{named, no_mail, the_mail};
 use crate::model::MailError;

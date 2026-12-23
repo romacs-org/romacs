@@ -510,7 +510,9 @@ impl Client {
     fn dispatch(&self, req: RpcRequest) -> bool {
         let params = &req.params;
         let shared = &self.shared;
-        if self.named.get()
+        // What a number names by now is no matter to a reader of before, which
+        // shows it, but a change would reach other mail.
+        if (self.named.get() || req.method == "tag")
             && let Err(err) = identity::refuse_numbers(params)
         {
             return reply(&self.out, &req.id, Err(err));

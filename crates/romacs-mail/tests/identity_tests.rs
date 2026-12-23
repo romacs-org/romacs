@@ -134,8 +134,8 @@ fn numbers_are_refused_on_a_connection_that_names_mail() {
     let mut mail = Mailbox::new();
     mail.put("1", &id_line("invoice@x"), "Invoice", "pay");
     let mut client = mail.start(1);
-    // An editor of before still uses numbers.
-    client.call("tag", &json!({"query": "thread:1", "add": ["old"]})).expect("tag");
+    // An editor of before still reads by numbers.
+    assert_eq!(client.call("count", &json!({"query": "thread:1"})).expect("count")["count"], 1);
     client.call("client", &json!({})).expect("client");
     for (method, params) in [
         ("tag", json!({"query": "thread:1", "add": ["done"]})),
@@ -156,6 +156,34 @@ fn numbers_are_refused_on_a_connection_that_names_mail() {
         }
     }
     assert_eq!(tagged(&mut client, "done"), [""; 0]);
+}
+
+/// It shows the mail of an index that is gone, and its key was pressed before
+/// it reads the new one.
+#[test]
+fn an_editor_of_before_changes_no_mail_by_a_number() {
+    let mut mail = Mailbox::new();
+    mail.put("1", &id_line("invoice@x"), "Invoice", "pay");
+    drop(mail.start(1));
+    mail.lose_index();
+    std::fs::remove_file(mail.file("1")).expect("remove");
+    mail.put("0", &id_line("private@x"), "Private", "secret");
+    drop(mail.start(1));
+    mail.server.take().expect("running").stop();
+    mail.put("1", &id_line("invoice@x"), "Invoice", "pay");
+    let mut client = mail.start(2);
+    let shown = client.call("show", &json!({"thread": 1})).expect("a read")["messages"][0]["subject"].clone();
+    assert_eq!(shown, "Private", "the number is another mail's");
+    for params in [
+        json!({"query": "thread:1", "add": ["done"]}),
+        json!({"query": "tag:x or not (from:ann -thread:1)", "add": ["done"]}),
+        json!({"change": "thread:1", "add": ["done"]}),
+    ] {
+        assert!(matches!(client.call("tag", &params), Err(MailError::Invalid(_))), "{params}");
+    }
+    assert_eq!(tagged(&mut client, "done"), [""; 0]);
+    client.call("tag", &json!({"query": "id:invoice@x", "add": ["done"]})).expect("by its Message-ID");
+    assert_eq!(tagged(&mut client, "done"), ["invoice@x"]);
 }
 
 #[test]

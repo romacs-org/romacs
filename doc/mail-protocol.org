@@ -107,7 +107,8 @@ other and with events (=changed=).
   next start names what it added and gives each mail back the tags it had.
 - A client says =client= first.  From then on a number where mail is named
   is =kind= =invalid=, also inside a query.  Clients that never say it, the
-  editors of before, may still use numbers.
+  editors of before, may still read by numbers, but =tag= takes none: what
+  they queued before a new index would change other mail.
 
 * Lists come from SQLite, not the socket
 
