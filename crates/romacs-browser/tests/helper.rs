@@ -518,6 +518,24 @@ fn a_closing_page_cancels_its_downloads() {
     shut(child, session);
 }
 
+/// CEF reports a download before it asks where it goes, though its header
+/// promises no order: the close has a last change to say canceled.
+#[test]
+fn a_page_closed_before_its_download_starts_cancels_it() {
+    let Some(runtime) = cef() else { return };
+    let dir = scratch("download-asked-close");
+    let (url, stop) = http_serve(|_| http_response("200 OK", "Content-Type: application/octet-stream\r\nContent-Disposition: attachment; filename=\"asked.bin\"\r\n", "payload"));
+    let (child, mut session) = page_with(&dir, &runtime, "<p>asked");
+    session.send(&Request::Navigate { page: 1, url: format!("{url}asked.bin"), load: 2 });
+    let (_, ask) = next_prompt(&mut session);
+    let Ask::Download { download: asked, .. } = ask else { panic!("{ask:?}") };
+    session.send(&Request::Close { page: 1 });
+    let ended = session.until("its end", |push| matches!(push, Push::Download { download, .. } if download.status.ended()) || matches!(push, Push::Closed { .. }));
+    assert!(matches!(&ended, Push::Download { page: 1, download } if download.id == asked && download.status == DownloadStatus::Canceled && download.url.ends_with("asked.bin")), "said canceled before the close: {ended:?}");
+    stop.store(true, Ordering::Release);
+    shut(child, session);
+}
+
 #[test]
 fn a_refused_leave_ends_the_sessions_navigation() {
     let Some(runtime) = cef() else { return };
