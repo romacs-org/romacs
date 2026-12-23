@@ -64,7 +64,7 @@ fn a_changed_bar_keeps_every_window_font() {
     let mut engine = crate::test_fonts::engine();
     let mut window = multilingual();
     window.text.utf8 = "Жé ".repeat(12);
-    window.faces = (0..12u8).map(|i| Face { pixel_size: 11.0 + f32::from(i), ..face("Liberation Mono", 11.0) }).collect();
+    window.faces = (0..12u8).map(|i| Face { pixel_size: 11.0 + f32::from(i), ..face("Liberation Mono", 11.0) }).collect::<Vec<_>>().into();
     window.text.face_runs = (0..12u32).map(|i| { let at = 5 * i as usize; FaceRun { bytes: at..at + 4, face: FaceHandle(i) } }).collect();
     let alone = paint(&mut engine, &frame(vec![window.clone()]), 1);
     assert!(alone.fonts.len() >= 12, "each size is a font of its own");
