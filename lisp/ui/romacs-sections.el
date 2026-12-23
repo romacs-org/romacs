@@ -165,7 +165,7 @@ SECTION stays on that line."
               (cl-loop for s = section then (romacs-section-parent s) while s
                        when (= (romacs-section-end s) old) do (set-marker (romacs-section-end s) new))
               (romacs-sections--claim old new section)
-              (if (romacs-sections--shown-p (romacs-section-parent section))
+              (if (romacs-sections-shown-p (romacs-section-parent section))
                   (romacs-sections--paint section)
                 (put-text-property old new 'invisible 'romacs-section))))
           (dolist (where after)
@@ -198,7 +198,7 @@ Point on the old line keeps its column there, as far as HEADING reaches."
 
 ;;;; Folding
 
-(defun romacs-sections--shown-p (section)
+(defun romacs-sections-shown-p (section)
   "Whether SECTION and every parent of it are unfolded; nil is shown."
   (cl-loop for s = section then (romacs-section-parent s) while s
            never (romacs-section-hidden s)))

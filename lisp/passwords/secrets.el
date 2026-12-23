@@ -431,16 +431,11 @@ returned, and it will be stored in `secrets-session-path'."
 (defun secrets-collection-path (collection)
   "Return the object path of collection labeled COLLECTION.
 If COLLECTION is nil, return the session collection path.
-If there is no such COLLECTION, return nil.
-
-COLLECTION can also be an object path, which is returned if a
-collection has it."
+If there is no such COLLECTION, return nil."
   (or
    ;; The "session" collection.
    (if (or (null collection) (string-equal "session" collection))
        secrets-session-collection-path)
-   ;; An object path.
-   (car (member collection (secrets-get-collections)))
    ;; Check for an alias.
    (let ((collection-path
 	  (dbus-call-method
@@ -515,17 +510,21 @@ If successful, return the object path of the collection."
 	 "Lock" `(:array :object-path ,collection-path)))))
     collection-path))
 
+(defun secrets-unlock-path (path)
+  "Unlock the collection or item whose object path is PATH.
+If successful, return PATH."
+  (unless (secrets-empty-path path)
+    (secrets-prompt
+     (cadr
+      (dbus-call-method
+       :session secrets-service secrets-path secrets-interface-service
+       "Unlock" `(:array :object-path ,path)))))
+  path)
+
 (defun secrets-unlock-collection (collection)
   "Unlock collection labeled COLLECTION.
 If successful, return the object path of the collection."
-  (let ((collection-path (secrets-collection-path collection)))
-    (unless (secrets-empty-path collection-path)
-      (secrets-prompt
-       (cadr
-	(dbus-call-method
-	 :session secrets-service secrets-path secrets-interface-service
-	 "Unlock" `(:array :object-path ,collection-path)))))
-    collection-path))
+  (secrets-unlock-path (secrets-collection-path collection)))
 
 (defun secrets-delete-collection (collection)
   "Delete collection labeled COLLECTION."
@@ -702,14 +701,16 @@ the collection."
 (defun secrets-unlock-item (collection item)
   "Unlock item labeled ITEM from collection labeled COLLECTION.
 If successful, return the object path of the item."
-  (let ((item-path (secrets-item-path collection item)))
-    (unless (secrets-empty-path item-path)
-      (secrets-prompt
-       (cadr
-        (dbus-call-method
-         :session secrets-service secrets-path secrets-interface-service
-         "Unlock" `(:array :object-path ,item-path)))))
-    item-path))
+  (secrets-unlock-path (secrets-item-path collection item)))
+
+(defun secrets-get-item-secret (item-path)
+  "Return the secret of the item identified by ITEM-PATH, unlocking it."
+  (unless (secrets-empty-path (secrets-unlock-path item-path))
+    (dbus-byte-array-to-string
+     (nth 2
+          (dbus-call-method
+           :session secrets-service item-path secrets-interface-item
+           "GetSecret" :object-path secrets-session-path)))))
 
 (defun secrets-get-secret (collection item)
   "Return the secret of item labeled ITEM in COLLECTION.
@@ -717,13 +718,14 @@ If there are several items labeled ITEM, it is undefined which
 one is returned.  If there is no such item, return nil.
 
 ITEM can also be an object path, which is used if contained in COLLECTION."
-  (let ((item-path (secrets-unlock-item collection item)))
-    (unless (secrets-empty-path item-path)
-      (dbus-byte-array-to-string
-       (nth 2
-	(dbus-call-method
-	 :session secrets-service item-path secrets-interface-item
-	 "GetSecret" :object-path secrets-session-path))))))
+  (secrets-get-item-secret (secrets-item-path collection item)))
+
+(defun secrets-get-item-attributes (item-path)
+  "Return the lookup attributes of the item identified by ITEM-PATH.
+They are an alist by keyword."
+  (mapcar (lambda (attribute)
+            (cons (intern (concat ":" (car attribute))) (cadr attribute)))
+          (secrets-get-item-property item-path "Attributes")))
 
 (defun secrets-get-attributes (collection item)
   "Return the lookup attributes of item labeled ITEM in COLLECTION.
@@ -732,14 +734,7 @@ one is returned.  If there is no such item, or the item has no
 attributes, return nil.
 
 ITEM can also be an object path, which is used if contained in COLLECTION."
-  (let ((item-path (secrets-item-path collection item)))
-    (unless (secrets-empty-path item-path)
-      (mapcar
-       (lambda (attribute)
-	 (cons (intern (concat ":" (car attribute))) (cadr attribute)))
-       (dbus-get-property
-	:session secrets-service item-path
-	secrets-interface-item "Attributes")))))
+  (secrets-get-item-attributes (secrets-item-path collection item)))
 
 (defun secrets-get-attribute (collection item attribute)
   "Return the value of ATTRIBUTE of item labeled ITEM in COLLECTION.

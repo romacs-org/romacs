@@ -95,7 +95,7 @@ to its attributes.  A password shows only when asked for."
   (let ((coll (car (romacs-section-data section))))
     (romacs-tree-fill section
                       (lambda ()
-                        (dolist (item (secrets-get-items (secrets-unlock-collection coll)))
+                        (dolist (item (secrets-get-items (secrets-unlock-path coll)))
                           (romacs-tree-insert (secrets-get-item-property item "Label") 1 (list coll item)
                                               #'secrets--insert-attributes))))))
 
@@ -110,7 +110,7 @@ to its attributes.  A password shows only when asked for."
      (insert (romacs-ui-kv-block
               (cl-loop with indent = (make-string 6 ?\s)
                        for (name . value) in (cons (cons :password (propertize secrets--hidden 'secrets-password t))
-                                                   (apply #'secrets-get-attributes (romacs-section-data section)))
+                                                   (secrets-get-item-attributes (cadr (romacs-section-data section))))
                        collect (cons (concat indent (substring (symbol-name name) 1)) value)))))))
 
 (defun secrets--write-password (section text)
@@ -137,11 +137,11 @@ to its attributes.  A password shows only when asked for."
 
 (defun secrets--shown-p ()
   "Whether the password that shows is still looked at: its buffer shows,
-point there is in its item, and the item is open."
+point there is in its item, and the item and its collection are open."
   (when-let* ((buffer (and secrets--shown (marker-buffer (romacs-section-start secrets--shown))))
               (_ (get-buffer-window buffer t)))
     (with-current-buffer buffer
-      (and (eq (romacs-sections-at) secrets--shown) (not (romacs-section-hidden secrets--shown))))))
+      (and (eq (romacs-sections-at) secrets--shown) (romacs-sections-shown-p secrets--shown)))))
 
 (defun secrets--hide-left ()
   "Hide the password that shows once it is no more looked at."
@@ -158,7 +158,7 @@ or no window shows the buffer."
     (secrets--hide)
     (unless showing
       (when (romacs-section-hidden section) (romacs-sections-expand section))
-      (let ((secret (apply #'secrets-get-secret data)))
+      (let ((secret (secrets-get-item-secret (cadr data))))
         ;; Text, always: what shows here is what gets hidden.
         (secrets--write-password section (if (or (null secret) (string-empty-p secret))
                                              (propertize (if secret "empty" "none") 'face 'shadow)

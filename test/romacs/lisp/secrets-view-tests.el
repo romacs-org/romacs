@@ -13,6 +13,9 @@
     ("/c/empty" "Empty"))
   "What the fake service has.")
 
+(defvar secrets-view-tests--deleted nil
+  "The paths of what the fake service was told to delete.")
+
 (defvar secrets-view-tests--asked 0
   "How many passwords the fake service gave.")
 
@@ -34,19 +37,27 @@
   (pcase method
     ("ReadAlias" "/")
     ("Unlock" '(nil "/"))
+    ("Delete" (push path secrets-view-tests--deleted) "/")
     ("GetSecret" (cl-incf secrets-view-tests--asked)
      (list nil nil (string-to-list (nth 2 (secrets-view-tests--item path)))))))
+
+(defmacro secrets-view-tests--with-service (&rest body)
+  "Evaluate BODY with the fake service for the real one."
+  (declare (debug t))
+  `(let ((secrets-view-tests--asked 0) (secrets-view-tests--deleted nil)
+         (secrets-enabled t) (secrets-collection-paths nil))
+     (cl-letf (((symbol-function 'dbus-get-property) #'secrets-view-tests--property)
+               ((symbol-function 'dbus-call-method) #'secrets-view-tests--call)
+               ((symbol-function 'dbus-byte-array-to-string) (lambda (bytes &rest _) (concat bytes))))
+       ,@body)))
 
 (defmacro secrets-view-tests--with-view (&rest body)
   "Evaluate BODY in a view of the fake service."
   (declare (debug t))
-  `(let ((secrets-view-tests--asked 0) (secrets-enabled t) (secrets-collection-paths nil))
-     (cl-letf (((symbol-function 'dbus-get-property) #'secrets-view-tests--property)
-               ((symbol-function 'dbus-call-method) #'secrets-view-tests--call)
-               ((symbol-function 'dbus-byte-array-to-string) (lambda (bytes &rest _) (concat bytes))))
-       (save-window-excursion
-         (secrets-show-secrets)
-         (unwind-protect (with-current-buffer "*Secrets*" ,@body) (kill-buffer "*Secrets*"))))))
+  `(secrets-view-tests--with-service
+    (save-window-excursion
+      (secrets-show-secrets)
+      (unwind-protect (with-current-buffer "*Secrets*" ,@body) (kill-buffer "*Secrets*")))))
 
 (defun secrets-view-tests--key (key)
   "Run what KEY runs here, as the command loop does."
@@ -145,6 +156,36 @@
        (secrets-view-tests--key "v")
        (should (string-match-p (format "^      password +%s\n      user +joe\n      service +%s\n" (cdr expected) (car expected))
                                (buffer-string)))))))
+
+(ert-deftest secrets-a-label-that-is-another-s-path-names-its-own ()
+  (let ((secrets-view-tests--service
+         '(("/c/1" "Login" ("/c/1/a" "mail" "first-secret"))
+           ("/c/2" "/c/1" ("/c/2/b" "/c/2/c" "second-secret") ("/c/2/c" "web" "third-secret")))))
+    (secrets-view-tests--with-service
+     (secrets-delete-collection "/c/1")
+     (should (equal secrets-view-tests--deleted '("/c/2"))))
+    ;; The view shows each where it is.
+    (secrets-view-tests--with-view
+     (secrets-view-tests--key "<backtab>")
+     (dolist (expected '(("mail" . "first-secret") ("/c/2/c" . "second-secret") ("web" . "third-secret")))
+       (goto-char (point-min))
+       (search-forward (concat "▸ " (car expected)))
+       (secrets-view-tests--key "v")
+       (should (string-match-p (concat "^      password +" (cdr expected) "\n") (buffer-string)))))))
+
+(ert-deftest secrets-view-hides-a-password-folded-with-its-collection ()
+  (dolist (narrow (list #'ignore (lambda () (narrow-to-region (pos-bol) (point-max)))))
+    (secrets-view-tests--with-view
+     (secrets-view-tests--key "<backtab>")
+     (search-forward "mail")
+     (secrets-view-tests--key "v")
+     (should (secrets-view-tests--holds-p))
+     (funcall narrow)
+     (secrets-view-tests--key "<backtab>")
+     (should-not (secrets-view-tests--holds-p))
+     (widen)
+     (secrets-view-tests--key "<backtab>")
+     (should-not (secrets-view-tests--holds-p)))))
 
 (ert-deftest secrets-view-shows-and-hides-an-empty-password ()
   (let ((secrets-view-tests--service '(("/c" "Login" ("/c/a" "mail" "")))))
