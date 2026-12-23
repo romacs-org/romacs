@@ -460,10 +460,9 @@ impl<S: Read + Write> ImapClient<S> {
                     text,
                     ..
                 } if got == tag => {
-                    return Err(NetError::new(
-                        ErrorKind::ImapRefused,
-                        format!("IMAP {verb} rejected ({status:?}): {text}"),
-                    ));
+                    let kind = ErrorKind::ImapRefused.if_refused(status);
+                    let message = format!("IMAP {verb} rejected ({status:?}): {text}");
+                    return Err(NetError::new(kind, message));
                 }
                 ImapResponse::Untagged(_) | ImapResponse::Tagged { .. } => {}
             }
@@ -495,10 +494,8 @@ impl<S: Read + Write> ImapClient<S> {
                     if status == StatusKind::Ok {
                         return Ok((untagged, code));
                     }
-                    return Err(NetError::new(
-                        fail_kind,
-                        format!("IMAP {verb} failed ({status:?}): {text}"),
-                    ));
+                    let message = format!("IMAP {verb} failed ({status:?}): {text}");
+                    return Err(NetError::new(fail_kind.if_refused(status), message));
                 }
                 ImapResponse::Continuation(_) | ImapResponse::Tagged { .. } => {}
             }

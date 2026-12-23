@@ -51,6 +51,9 @@ fn a_refused_command_is_told_from_a_broken_reply() {
     let replies = [
         ("A0001 NO read-only\r\n", ErrorKind::ImapRefused),
         ("A0001 BAD what\r\n", ErrorKind::ImapRefused),
+        // Neither refuses the command, whatever its tag.
+        ("A0001 BYE leaving\r\n", ErrorKind::Imap),
+        ("A0001 PREAUTH hello\r\n", ErrorKind::Imap),
         ("* 1 FETCH (UID\r\n", ErrorKind::Imap),
         ("", ErrorKind::Network),
     ];
@@ -63,6 +66,9 @@ fn a_refused_command_is_told_from_a_broken_reply() {
     let (mut client, _server) = scripted("+ go on\r\nA0001 NO full\r\n");
     let error = client.append("A", &[], None, b"x").expect_err("full");
     assert_eq!(error.kind, ErrorKind::ImapRefused, "refused with the message");
+    let (mut client, _server) = scripted("A0001 OK done\r\n");
+    let error = client.append("A", &[], None, b"x").expect_err("no message sent yet");
+    assert_eq!(error.kind, ErrorKind::Imap, "done before the message was asked for");
 }
 
 #[test]
