@@ -1119,6 +1119,27 @@ READ is the backend function reading it."
     (should (file-directory-p (expand-file-name "d" root)))
     (should (equal (vc-ops-tests--read root "f") "theirs\n"))))
 
+(ert-deftest vc-ops-reset-hard-counts-a-file-where-a-submodule-goes ()
+  (vc-ops-tests--with-repo
+    (let ((sub (expand-file-name "sub" root)))
+      (vc-ops-tests--git root "checkout" "-q" "-b" "link")
+      (vc-ops-tests--git root "init" "-q" sub)
+      (vc-ops-tests--commit sub "s.txt" "s\n" "s")
+      (vc-ops-tests--git root "add" "sub")
+      (vc-ops-tests--git root "commit" "-q" "-m" "link")
+      (vc-ops-tests--git root "checkout" "-q" "main")
+      (delete-directory sub t)
+      (vc-ops-tests--write root "sub" "mine\n")
+      (should-not (vc-ops-tests--do nil #'vc-ops-reset-hard "link"))
+      (should (string-match-p "overwriting 1 untracked paths" (car vc-ops-tests--questions)))
+      (should (equal (vc-ops-tests--read root "sub") "mine\n"))
+      ;; The other way, one not there is an empty directory: nothing to lose.
+      (delete-file sub)
+      (vc-ops-tests--commit root "sub" "theirs\n" "file")
+      (vc-ops-tests--git root "checkout" "-q" "link")
+      (should-not (vc-ops-tests--do nil #'vc-ops-reset-hard "main"))
+      (should-not (string-match-p "overwriting" (car vc-ops-tests--questions))))))
+
 (ert-deftest vc-ops-remove-sees-every-untracked-file-and-looks-at-head-last ()
   (vc-ops-tests--with-repo
     (let ((tree (expand-file-name "tree" scratch)) (asked nil) (steps nil) (step (symbol-function 'vc-ops-step)))
