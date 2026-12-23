@@ -18,6 +18,34 @@ fn installed_runtime_root_selects_its_gnu_lisp() {
                (own, Some("/opt/romacs/share/romacs/no-such-lisp".into())));
 }
 
+/// A runtime tree is read through `<root>/lisp`, so a directory of another
+/// name is refused, whether or not a `lisp` lies beside it.
+#[test]
+fn only_a_lisp_directory_named_so_is_a_runtime_tree() {
+    let root = std::env::temp_dir().join(format!("romacs-lisp-names-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let tree = |name: &str, file: &str| {
+        std::fs::create_dir_all(root.join(name)).unwrap();
+        std::fs::write(root.join(name).join(file), "{}").unwrap();
+        root.join(name)
+    };
+    let link = |target: &str, name: &str| {
+        std::fs::create_dir_all(root.join(name).parent().unwrap()).unwrap();
+        std::os::unix::fs::symlink(root.join(target), root.join(name)).unwrap();
+        root.join(name)
+    };
+    let other = tree("a/mylisp", "bundled.json");
+    assert!(!is_lisp_tree(&other), "no lisp beside it");
+    let own = tree("a/lisp", "bundled.json");
+    assert!(is_lisp_tree(&own) && !is_lisp_tree(&other), "another tree's lisp beside it");
+    assert_eq!(lisp_dir_from(Some(other.clone().into()), || root.join("a"), is_lisp_tree), (own, Some(other)));
+    // A link goes by its target's name.
+    assert!(is_lisp_tree(&link("a/lisp", "linked")));
+    assert!(!is_lisp_tree(&link("a/mylisp", "b/lisp")));
+    assert!(is_lisp_tree(&tree("gnu", "loadup.el")), "GNU's own tree has any name");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 #[test]
 fn runtime_load_path_finds_dependencies_without_exporting_vm_helpers() {
     let dir = lisp_dir().canonicalize().unwrap();
