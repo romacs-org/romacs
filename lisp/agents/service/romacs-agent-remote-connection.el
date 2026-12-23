@@ -276,9 +276,7 @@ the next start."
                                                                         (append (gethash "providers" result) nil)))))))
 
 (defconst romacs-agent-remote--answer-within 20
-  "Seconds a machine's service has to answer: to list its sessions once
-connected, then each check after (`romacs-agent-remote--check'); past
-them the connection is closed and made again.")
+  "Seconds between checks for progress on the list or a ping.")
 
 (defun romacs-agent-remote--connected (source client)
   "SOURCE connected through CLIENT: each chat it shows followed through it.
@@ -294,22 +292,26 @@ A CLIENT ended already, or whose service stops answering
              (romacs-agent-remote-chats source))
     (romacs-agent-remote--check client source nil)))
 
-(defun romacs-agent-remote--check (client source asked)
-  "Close CLIENT, SOURCE's, when its service has not answered: no part of
-its list come, or ASKED, a check's (ANSWERED), still unanswered, after
-`romacs-agent-remote--answer-within' seconds; else ask a request any
-service answers at once (an unknown method's refusal answers it too),
-and check again that long later, for as long as CLIENT is SOURCE's.  A
-live ssh link does not make a live service."
-  (run-at-time romacs-agent-remote--answer-within nil
-               (lambda ()
-                 (when (and (eq client (romacs-agent-remote-client source)) (romacs-agent-client-live-p client))
-                   (if (or (not (romacs-agent-client-answered-p client)) (and asked (not (car asked))))
-                       (romacs-agent-client-close client)
-                     (let ((answered (list nil)))
-                       (romacs-agent-client-request client "agents/ping" (romacs-agent-rpc-object)
-                                                    (lambda (_result _error) (setcar answered t)))
-                       (romacs-agent-remote--check client source answered)))))))
+(defun romacs-agent-remote--check (client source asked &optional extensions)
+  "Wait for CLIENT's first list or ASKED, the outstanding ping on SOURCE.
+A history page may fill a single frame.  Count bytes before framing,
+giving a reply up to five extra intervals while data keeps arriving."
+  (let* ((process (romacs-agent-rpc-process (romacs-agent-client-rpc client)))
+         (before (romacs--proc-get process 'nbytes-read))
+         (left (or extensions 5)))
+    (run-at-time
+     romacs-agent-remote--answer-within nil
+     (lambda ()
+       (when (and (eq client (romacs-agent-remote-client source)) (romacs-agent-client-live-p client))
+         (cond
+          ((and (romacs-agent-client-answered-p client) (or (not asked) (car asked)))
+           (let ((answered (list nil)))
+             (romacs-agent-client-request client "agents/ping" (romacs-agent-rpc-object)
+                                          (lambda (_result _error) (setcar answered t)))
+             (romacs-agent-remote--check client source answered)))
+          ((and (> left 0) (> (romacs--proc-get process 'nbytes-read) before))
+           (romacs-agent-remote--check client source asked (1- left)))
+          (t (romacs-agent-client-close client))))))))
 
 (defun romacs-agent-remote--again (source)
   "Connect SOURCE again after its delay, doubled for the next time up to

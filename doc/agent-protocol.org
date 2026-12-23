@@ -926,10 +926,10 @@ was accepted on and, on =service-relay.sock=, from =agents/transport=.
   where its name would not fit a socket's, there is no master.  When the
   pipe ends the client connects again, after 0.25 s, doubled each time
   up to 30 s until the machine has listed its sessions; it says hello and watches the
-  list and the sessions it follows afresh.  A service that has sent
-  no part of its list 20 s after the connection is made, or that leaves
-  a check unanswered 20 s, is given up on the same way: a live ssh link
-  does not mean a live service.  The check is a request any service
+  list and the sessions it follows afresh.  The client checks every 20 s for the
+  first list page or a reply to its one outstanding ping.  While bytes
+  arrive, even within a single page, it waits up to five extra intervals
+  (120 s total).  An interval without progress ends the connection.  The check is a request any service
   answers at once; =agents/ping=, an unknown method, is refused at once.  ssh's
   =RemoteCommand= is set to none, so a host's configuration cannot
   replace the relay; a master's socket name with a space or a =%= is
