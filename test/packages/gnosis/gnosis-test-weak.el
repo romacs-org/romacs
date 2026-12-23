@@ -659,7 +659,8 @@ Return the matching note text."
           (should-not (gnosis-test-weak--indicators)))))))
 
 (ert-deftest gnosis-weak-collection-scale-refresh-is-bounded ()
-  "5,000 linked themata over 2,000 headings: open defers, refresh is fast."
+  "5,000 linked themata over 2,000 headings: open defers, refresh is fast.
+In processor time, which a busy machine does not stretch."
   (gnosis-test-with-db
     (let ((text (gnosis-test-weak--populate-scale 5000 2000))
           (calls 0))
@@ -673,15 +674,15 @@ Return the matching note text."
           (gnosis-weak-mode 1)
           (should (= 0 calls))
           (should-not (gnosis-test-weak--indicators))
-          (let ((start (float-time)))
+          (let ((start (float-time (get-internal-run-time))))
             (gnosis-test-weak--settle)
-            (should (< (- (float-time) start) 1.0)))
+            (should (< (- (float-time (get-internal-run-time)) start) 1.0)))
           (should (<= calls 2))
           (should (= 2000 (length (gnosis-test-weak--indicators))))
           (setq calls 0)
-          (let ((start (float-time)))
+          (let ((start (float-time (get-internal-run-time))))
             (gnosis-weak-refresh)
-            (should (< (- (float-time) start) 1.0)))
+            (should (< (- (float-time (get-internal-run-time)) start) 1.0)))
           (should (<= calls 2))
           (gnosis-weak-mode -1))))))
 
