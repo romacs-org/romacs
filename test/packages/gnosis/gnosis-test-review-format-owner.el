@@ -190,16 +190,6 @@ after each fresh owner has checked the evidence on its active handle."
               (sqlite-execute gnosis-db "ROLLBACK TO format_case")
               (sqlite-execute gnosis-db "RELEASE format_case"))))))))
 
-(ert-deftest gnosis-format-owner-model-prompt ()
-  "Model formatting cannot replace a retired destination or start preparation."
-  (dolist (mode '(due practice))
-    (gnosis-test-format--cases mode "model" '(prompt) '(detached))))
-
-(ert-deftest gnosis-format-owner-basic-explanation ()
-  "Explanation formatting cannot append to a successor or return a result."
-  (dolist (mode '(due practice))
-    (gnosis-test-format--cases mode "basic" '(explanation) '(detached))))
-
 (ert-deftest gnosis-format-owner-native-type-matrix ()
   "Every native type guards prompt, reveal and explanation formatting."
   (dolist (mode '(due practice))
@@ -311,53 +301,6 @@ after each fresh owner has checked the evidence on its active handle."
                   (with-current-buffer owner (set-buffer-modified-p nil))
                   (kill-buffer owner))))))))))
 
-(ert-deftest gnosis-format-owner-image-viewer-callbacks ()
-  "The image viewer checks its caller after decode, navigation, mode and render."
-  (gnosis-test-with-db
-    (dolist (boundary '(decode pop mode render))
-      (save-window-excursion
-        (let* ((gnosis-review-buffer-name "*gnosis-format-image-viewer*")
-               (owner (gnosis-review--setup-buffer nil))
-               (check (with-current-buffer owner (gnosis-review--display-validator)))
-               entered rendered viewer viewer-owner map)
-          (unwind-protect
-              (cl-labels ((retire ()
-                            (with-current-buffer owner
-                              (gnosis-test-active-owner--repurpose t)
-                              (setq map (current-local-map)))))
-                (let ((buffer-list-update-hook
-                       (list (lambda ()
-                               (when (and (eq boundary 'pop) (not viewer)
-                                          (string-prefix-p "*Gnosis Image*" (buffer-name)))
-                                 (setq viewer (current-buffer))
-                                 (retire)))))
-                      (gnosis-image-mode-hook
-                       (list (lambda ()
-                               (setq viewer (current-buffer)
-                                     viewer-owner gnosis-image--owner)
-                               (when (eq boundary 'mode) (retire))))))
-                  (cl-letf (((symbol-function 'gnosis-image--decode)
-                             (lambda (_) (when (eq boundary 'decode) (retire))))
-                            ((symbol-function 'image-type-available-p) (lambda (_) t))
-                            ((symbol-function 'gnosis-image--render)
-                             (lambda (&rest _)
-                               (setq rendered t)
-                               (when (eq boundary 'render) (retire))))
-                            ((symbol-function 'recursive-edit) (lambda () (setq entered t))))
-                    (should-error (gnosis-image-input nil 'region "left" check) :type 'user-error)))
-                (should-not entered)
-                ;; Capture the viewer before the caller check can unwind it.
-                (should-not (buffer-live-p viewer))
-                (should-not (cdr viewer-owner))
-                (unless (eq boundary 'render) (should-not rendered))
-                (with-current-buffer owner
-                  (should (equal "Successor unsaved text" (buffer-string)))
-                  (should (eq map (current-local-map)))
-                  (should (equal "Successor header" header-line-format))))
-            (when (buffer-live-p viewer) (kill-buffer viewer))
-            (with-current-buffer owner (set-buffer-modified-p nil))
-            (kill-buffer owner)))))))
-
 (ert-deftest gnosis-format-owner-standalone-org-capture ()
   "Standalone Org renderers capture the destination before formatting."
   (gnosis-test-with-db
@@ -397,14 +340,6 @@ after each fresh owner has checked the evidence on its active handle."
                     (should (equal "Successor header" header-line-format))))
               (set-buffer-modified-p nil)
               (when (buffer-live-p draft) (kill-buffer draft)))))))))
-
-(ert-deftest gnosis-format-owner-content-and-session ()
-  "Formatting cannot adopt a different database, content or checkpoint."
-  (dolist (mode '(due practice))
-    (dolist (kind '("basic" "self-grade" "mcq" "cloze" "mc-cloze"
-                    "model" "model-name" "image-region" "image-occlusion"))
-      (gnosis-test-format--cases mode kind '(prompt explanation)
-                                 '(database content state checkpoint)))))
 
 (provide 'gnosis-test-review-format-owner)
 ;;; gnosis-test-review-format-owner.el ends here

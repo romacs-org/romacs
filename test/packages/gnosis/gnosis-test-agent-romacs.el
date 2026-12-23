@@ -97,6 +97,37 @@
         (should-not errors)
         (should (= cancel-count 0))))))
 
+(ert-deftest gnosis-test-agent-romacs-cancel-and-reject ()
+  (dolist (adapter '(gnosis-agent-eval-romacs gnosis-agent-review-romacs))
+    (dolist (action '(cancel malformed failure))
+      (let ((gnosis-agent-romacs-provider "test-agent")
+            (original-require (symbol-function 'require))
+            success failure outcomes errors (cancel-count 0))
+        (cl-letf (((symbol-function 'require)
+                   (lambda (feature &rest args)
+                     (if (eq feature 'romacs-agent) t
+                       (apply original-require feature args))))
+                  ((symbol-function 'romacs-agent-ask)
+                   (lambda (_prompt resolve reject &rest _options)
+                     (setq success resolve failure reject)
+                     (lambda () (cl-incf cancel-count)))))
+          (let ((cancel (funcall adapter
+                                (if (eq adapter 'gnosis-agent-eval-romacs)
+                                    gnosis-test-agent-romacs--request
+                                  '(:phase "evaluate"))
+                                (lambda (result) (push result outcomes))
+                                (lambda (err) (push err errors)))))
+            (pcase action
+              ('cancel (funcall cancel) (funcall cancel))
+              ('malformed (funcall success "Not JSON"))
+              ('failure (funcall failure "Unavailable agent")))
+            (funcall success "{\"verdict\":\"pass\",\"explanation\":\"Late\"}")
+            (funcall failure "Late failure")
+            (should-not outcomes)
+            (if (eq action 'cancel)
+                (progn (should (= cancel-count 1)) (should-not errors))
+              (should (= (length errors) 1)))))))))
+
 (ert-deftest gnosis-test-agent-romacs-provider-precedence ()
   "Use an explicit override, a configured agent default, or the native picker."
   (dolist (settings '(("override" "configured" "override" 0)

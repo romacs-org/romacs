@@ -93,6 +93,28 @@
       (call-interactively (key-binding (kbd "C-c C-c")))
       (should (equal (gnosis-get-tags-for-ids '(123)) '("good"))))))
 
+(ert-deftest gnosis-test-authoring-org-tags-typed-refusal ()
+  "Malformed typed tag syntax never becomes a replacement empty tag set."
+  (dolist (suffix '(" :needs-work:good:" " :two words:" " :unfinished"))
+    (gnosis-test-with-db
+      (gnosis-test-draft--with-editor
+        (gnosis-test--add-basic-thema "Question" "Answer" '("good") "Context" 123)
+        (gnosis-edit-thema 123)
+        (goto-char (point-min))
+        (search-forward "* Thema :good:")
+        (replace-match (concat "* Thema" suffix) t t)
+        (let ((before (gnosis-test-draft--rows))
+              (text (buffer-string))
+              (draft (current-buffer)))
+          (should-error (call-interactively (key-binding (kbd "C-c C-c")))
+                        :type 'user-error)
+          (should (eq draft (current-buffer)))
+          (should (equal text (buffer-string)))
+          (should (equal before (gnosis-test-draft--rows)))
+          (call-interactively (key-binding (kbd "C-c C-k")))
+          (should-not (buffer-live-p draft))
+          (should (equal before (gnosis-test-draft--rows))))))))
+
 (ert-deftest gnosis-test-authoring-org-tags-valid-roundtrip-and-removal ()
   "Native Unicode tags survive edit/save; explicit empty tags still clear."
   (gnosis-test-with-db
