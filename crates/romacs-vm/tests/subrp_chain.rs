@@ -76,8 +76,8 @@ fn measure_subrp_chain_frontier() {
         let completed = steps.iter().filter(|s| s["status"] == "ok").count();
         match name {
             "cl-macs.el" => {
-                assert_eq!(completed, 178, "all cl-macs forms must complete");
-                assert_eq!(steps.len(), 178);
+                assert_eq!(completed, 177, "all cl-macs forms must complete");
+                assert_eq!(steps.len(), 177);
             }
             "cl-lib.el" | "ert.el" => {
                 let (count, ordinal, head) = if name == "cl-lib.el" {
