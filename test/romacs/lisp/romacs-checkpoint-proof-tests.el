@@ -196,6 +196,23 @@
             (should-not (romacs-checkpoint-stale)))
           (kill-buffer view))))))
 
+(ert-deftest romacs-checkpoint-proof-typed-text-read-only-since-is-proved-too ()
+  (rcp--with #'rcp--restore-view
+    (with-current-buffer (rct--text "rcp-one" "DRAFT") (setq buffer-read-only t))
+    (let ((image (warm-restart-write)))
+      (rcp--lose)
+      ;; No checkpoint can hold it: the image stays.
+      (cl-letf (((symbol-function 'romacs-checkpoint-now) (lambda (&rest _) (error "Disk full"))))
+        (warm-restart-restore-image image))
+      (should (= 1 (rcp--copies "DRAFT")))
+      (should (= 1 (rcp--left "DRAFT")))
+      (rcp--lose)
+      (rcp--next-session)
+      (romacs-checkpoint-recover)
+      (should (= 1 (rcp--copies "DRAFT")))
+      (should-not (romacs-checkpoint-stale))
+      (should (equal (mapcar (lambda (r) (plist-get r :name)) (rct--records romacs-checkpoint--file)) '("rcp-one"))))))
+
 (ert-deftest romacs-checkpoint-proof-a-half-made-indirect-buffer-goes ()
   (rcp--with #'rcp--restore-view
     (let ((base (rct--text "rcp-one" "DRAFT")) (modes (symbol-function 'warm-restart--initialize-modes)))
