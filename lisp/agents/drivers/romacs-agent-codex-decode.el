@@ -51,7 +51,7 @@
            (romacs-agent--codex-usage-answer context id line))
           ((not method)
            (romacs-agent--codex-answer state (plist-get context :model) (plist-get context :interrupted)
-                                       id line (plist-get context :mode) (plist-get context :live)))
+                                       id line (plist-get context :mode) context))
           (id (romacs-agent--codex-asked state id method params))
           ((romacs-agent--codex-other-thread-p (plist-get context :thread) method params)
            (when-let* ((thread (gethash "threadId" params))
@@ -237,10 +237,10 @@ gives none."
 
 ;;; App-server replies and thread names
 
-(defun romacs-agent--codex-answer (state model interrupted id object &optional mode live)
+(defun romacs-agent--codex-answer (state model interrupted id object &optional mode context)
   "Decode the answer OBJECT for request ID, with driver STATE.
 MODEL is the configured fallback.  INTERRUPTED says a prior turn was cut.
-MODE is the configured override.  Only a LIVE reply confirms the sandbox."
+MODE overrides the thread mode.  CONTEXT gives liveness and any effort reset."
   (let ((result (romacs-agent--value (gethash "result" object)))
         (error (romacs-agent-driver-rpc-error object))
         (method (romacs-agent-driver-rpc-method id)))
@@ -248,13 +248,13 @@ MODE is the configured override.  Only a LIVE reply confirms the sandbox."
       ((or "initialize" "thread/start" "thread/resume" "thread/fork")
        (cond (error (list (list :type 'unstarted :text (format "Codex could not start: %s" error))))
              ((equal method "initialize") (list (list :type 'handshake :state (list :initialized t))))
-             (t (romacs-agent--codex-thread-events result model mode interrupted (equal method "thread/resume") live))))
+             (t (romacs-agent--codex-thread-events result model mode interrupted (equal method "thread/resume") context))))
       ("turn/start"
        (if error
            (append (when (equal id (plist-get state :compact-turn))
                      '((:type handshake :state (:compact-turn nil :turn nil))))
                    (list (list :type 'done :error t :text error :reason error)))
-         (romacs-agent--codex-turn-ack state result)))
+         (romacs-agent--codex-turn-ack context result)))
       ("thread/sample" (romacs-agent--codex-title-answer state id result error))
       ("thread/read" (and (hash-table-p result) (romacs-agent--codex-title-events result)))
       ("turn/steer" (romacs-agent--codex-steered state id error))
@@ -265,19 +265,19 @@ MODE is the configured override.  Only a LIVE reply confirms the sandbox."
                          (list (list :type 'reverted))))
       (_ (and error (list (list :type 'error :text error)))))))
 
-(defun romacs-agent--codex-thread-events (result model mode interrupted resume live)
+(defun romacs-agent--codex-thread-events (result model mode interrupted resume context)
   "Open the thread in RESULT with fallback MODEL and configured MODE.
 Finish any prior turn cut short when INTERRUPTED.  On RESUME Codex
-can report the last turn's effort as its own.  LIVE excludes replay."
+can report the last turn's effort.  Respect a reset in CONTEXT."
   (let* ((thread (gethash "thread" result))
          (id (gethash "id" thread))
          (title (gethash "name" thread))
          (selected (or (romacs-agent--value (gethash "model" result)) model))
-         (effort (gethash "reasoningEffort" result))
+         (effort (unless (and resume (plist-get context :effort-cleared)) (gethash "reasoningEffort" result)))
          (pair (and (stringp effort) (cons selected effort)))
          (reported (or mode (romacs-agent--codex-mode result)))
          (patch (append (list :thread id) (romacs-agent--codex-speed-patch result)
-                        (romacs-agent--codex-sandbox-patch (gethash "sandbox" result) live)
+                        (romacs-agent--codex-sandbox-patch (gethash "sandbox" result) (plist-get context :live))
                         (and pair (list :reported-effort pair))
                         (and pair (not resume) (list :configured-effort pair)))))
     (append (list (list :type 'handshake :state patch)
@@ -303,14 +303,15 @@ nil when it says no policy."
 Replay can omit later changes, and dispatch can precede the catch-up hooks."
   (when policy (list :sandbox (and live (hash-table-p policy) (gethash "type" policy)))))
 
-(defun romacs-agent--codex-settings-patch (settings live)
-  "Track effort by model in SETTINGS and the sandbox when LIVE."
+(defun romacs-agent--codex-settings-patch (settings context)
+  "Track SETTINGS, ignoring the old effort during a reset in CONTEXT."
   (when (hash-table-p settings)
-    (let ((model (gethash "model" settings)) (effort (gethash "effort" settings)))
+    (let ((model (gethash "model" settings)) (live (plist-get context :live))
+          (effort (gethash "effort" settings)))
       (append (romacs-agent--codex-speed-patch settings)
               (romacs-agent--codex-sandbox-patch (gethash "sandboxPolicy" settings) live)
-              (and effort (list :reported-effort
-                                (and (stringp model) (stringp effort) (cons model effort))))))))
+              (and effort (not (plist-get context :effort-cleared))
+                   (list :reported-effort (and (stringp model) (stringp effort) (cons model effort))))))))
 
 (defun romacs-agent--codex-speed-patch (settings)
   "Report a speed only when SETTINGS names a tier, clearing an unknown one."
@@ -372,7 +373,7 @@ A failed RESULT or ERROR leaves the turn and its prompt title alone."
   "Decode notification METHOD with PARAMS and prior CONTEXT."
   (let ((state (plist-get context :state)))
     (pcase method
-      ("turn/started" (cons '(:type record-state :state (:reply nil)) (romacs-agent--codex-turn-ack state params)))
+      ("turn/started" (cons '(:type record-state :state (:reply nil)) (romacs-agent--codex-turn-ack context params)))
       ("turn/completed" (romacs-agent--codex-turn-completed-events state (plist-get context :reply) params))
       ((or "item/started" "item/completed")
        (let ((item (gethash "item" params)) (completed (equal method "item/completed")))
@@ -420,19 +421,23 @@ A failed RESULT or ERROR leaves the turn and its prompt title alone."
     ((or "warning" "configWarning" "deprecationNotice" "guardianWarning")
      (list (list :type 'status :text (or (gethash "message" params) (gethash "summary" params)))))
     ("thread/settings/updated"
-     (when-let* ((patch (romacs-agent--codex-settings-patch (gethash "threadSettings" params) (plist-get context :live))))
+     (when-let* ((patch (romacs-agent--codex-settings-patch (gethash "threadSettings" params) context)))
        (list (list :type 'handshake :state patch))))
     ("thread/compacted" (romacs-agent--compaction-events nil))
     ((and "item/commandExecution/terminalInteraction" (guard (equal (gethash "stdin" params) ""))) nil)
     ((guard (or (string-prefix-p "account/" method) (member method romacs-agent--codex-ignored-notifications))) nil)
     (_ (list (list :type 'unknown :raw params :method method)))))
 
-(defun romacs-agent--codex-turn-ack (state params)
-  "Accept a turn ID from a reply or notification in PARAMS unless STATE saw it end."
+(defun romacs-agent--codex-turn-ack (context params)
+  "Accept a turn ID from PARAMS unless CONTEXT saw it end.
+Only an ordinary turn carries a change of effort."
   (when-let* ((turn (gethash "turn" params))
               (id (gethash "id" turn)))
-    (unless (member id (plist-get state :ended))
-      (list (list :type 'handshake :state (list :turn id))))))
+    (let ((state (plist-get context :state)))
+      (unless (member id (plist-get state :ended))
+        (list (append (list :type 'handshake :state (list :turn id))
+                      (and (plist-get context :effort-cleared) (not (plist-get state :compact-turn))
+                           '(:effort-applied t))))))))
 
 (defun romacs-agent--codex-turn-completed-events (state reply params)
   "Decode completed turn PARAMS with driver STATE and last REPLY."
