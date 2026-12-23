@@ -45,7 +45,7 @@ mod tests {
             let (mut vm, loadup) = crate::test_world::chain(boot);
             vm.set_display_host(Some(Box::new(Display::new().unwrap())));
             let home = crate::test_home::private_home(&mut vm, &format!("census-{predicate}"));
-            let started = crate::startup::resume_loadup(&mut vm, crate::startup::Launch::Loadup, loadup).unwrap();
+            let started = crate::startup::resume_loadup(&mut vm, loadup).unwrap();
             crate::startup::finish_loadup(&mut vm, &started).unwrap();
             // The Lisp halves primitives install on first use (the command
             // loop, the minibuffer, insdel, messages, scrolling, treesit),

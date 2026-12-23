@@ -29,13 +29,8 @@ fn size_calls_after_an_early_resize(start: fn(&mut Vm)) -> String {
 fn a_resize_before_the_first_key_runs_the_size_functions_once() {
     let loadup = size_calls_after_an_early_resize(|vm| {
         home::private_home(vm, "resize-loadup");
-        let started = startup::initialize_loadup(vm, startup::Launch::Loadup, None).unwrap();
+        let started = startup::initialize_loadup(vm, None).unwrap();
         startup::finish_loadup(vm, &started).unwrap();
     });
     assert_eq!(loadup, "\"(t)\"", "--loadup");
-    let gnu_only = size_calls_after_an_early_resize(|vm| {
-        home::private_home(vm, "resize-gnu-only");
-        startup::initialize_loadup(vm, startup::Launch::GnuOnly, None).unwrap();
-    });
-    assert_eq!(gnu_only, "\"(t)\"", "--gnu-lisp");
 }

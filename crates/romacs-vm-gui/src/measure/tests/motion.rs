@@ -544,7 +544,7 @@ fn next_line_near_the_bottom_over_tall_and_wrapped_rows() {
         vm.set_frame_geometry(600, 410, 20, 10).unwrap();
         vm.set_display_host(Some(Box::new(crate::fonts::Display::new().unwrap())));
         crate::test_home::private_home(&mut vm, "next-line-near-bottom");
-        crate::startup::initialize_loadup(&mut vm, crate::startup::Launch::Loadup, None).unwrap();
+        crate::startup::initialize_loadup(&mut vm, None).unwrap();
         let engine = Rc::new(RefCell::new(romacs_layout::LayoutEngine::new().unwrap()));
         vm.set_layout_host(Some(Box::new(Host { engine })));
         vm.eval_source(r#"(progn (switch-to-buffer (get-buffer-create "notes.org"))

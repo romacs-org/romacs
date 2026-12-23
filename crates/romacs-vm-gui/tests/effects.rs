@@ -21,7 +21,7 @@ fn session() -> (Vm, Rc<RefCell<Vec<VisualConfig>>>) {
     vm.set_display_host(Some(Box::new(fonts::Display::new().unwrap()
         .with_visual_hook(move |config| seen.borrow_mut().push(config.clone())))));
     home::private_home(&mut vm, "effects");
-    startup::initialize_loadup(&mut vm, startup::Launch::Loadup, None).unwrap();
+    startup::initialize_loadup(&mut vm, None).unwrap();
     (vm, sent)
 }
 

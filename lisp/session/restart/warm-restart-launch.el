@@ -52,15 +52,12 @@ build names its runtime here.")
 
 (defvar romacs-server-name)
 
-(defconst romacs-restart--modes '("--loadup" "--gnu-lisp")
-  "The flags that say what Lisp a launch runs.")
-
 (defun romacs-restart--launch-flags (flags)
   "FLAGS as a restart passes them.
-A server's name a mode: this build's own flags always do (`name_mode' in
-cli.rs), and a command the user gave may start an older build, whose
+A server's name `--loadup': this build's own flags always do (`name_mode'
+in cli.rs), and a command the user gave may start an older build, whose
 default is no server's."
-  (if (and (bound-and-true-p romacs-server-name) (not (cl-intersection flags romacs-restart--modes :test #'equal)))
+  (if (and (bound-and-true-p romacs-server-name) (not (member "--loadup" flags)))
       (cons "--loadup" flags)
     flags))
 
