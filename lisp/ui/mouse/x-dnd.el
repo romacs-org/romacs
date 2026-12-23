@@ -727,7 +727,7 @@ with coordinates relative to the root window."
 (declare-function x-get-modifier-masks "xfns.c")
 
 (defun x-dnd-modifier-mask (mods)
-  "Return the X modifier mask for the Emacs modifier state MODS.
+  "Return the X modifier mask for the modifier state MODS.
 MODS is a single symbol, or a list of symbols such as `shift' or
 `control'."
   (let ((virtual-modifiers (x-get-modifier-masks))
@@ -752,7 +752,7 @@ MODS is a single symbol, or a list of symbols such as `shift' or
 (defun x-dnd-get-modifiers ()
   "Obtain an X modifier mask containing all modifiers.
 Value is an X modifier mask containing all modifiers that can
-modify an Emacs keyboard or mouse event."
+modify a keyboard or mouse event."
   (let ((mods (x-get-modifier-masks))
         (mask 5)) ; ShiftMask | ControlMask
     (dolist (mod mods)

@@ -49,11 +49,11 @@ runs them."
   (if (boundp 'romacs-custom--orig-load-theme)
       romacs-custom--orig-load-theme
     (symbol-function 'load-theme))
-  "GNU `load-theme' function saved before `romacs-custom' wraps it.")
+  "The `load-theme' function saved before `romacs-custom' wraps it.")
 
 (defun load-theme (theme &optional no-confirm no-enable)
   "Load Custom theme named THEME from its file and possibly enable it.
-Runs GNU `load-theme' inside `romacs-custom--settle' so derived faces
+Runs the original `load-theme' inside `romacs-custom--settle' so derived faces
 rebuild once, and reads THEME interactively with `romacs-theme-preview-read'."
   (interactive (romacs-theme-preview-read))
   (romacs-custom--settle

@@ -234,7 +234,7 @@ is true; otherwise returns the last value."
 (defun org-babel-scheme--table-or-string (results)
   "Convert RESULTS into an appropriate Elisp value.
 If the results are in the form of a proper list, then convert them into
-an Emacs Lisp table, otherwise return the results as a string."
+a Lisp table, otherwise return the results as a string."
   (let ((res (and results (org-babel-script-escape results))))
     (cond ((proper-list-p res)
            (mapcar (lambda (el)

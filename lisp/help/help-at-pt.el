@@ -174,7 +174,7 @@ relevant when using the mouse.  The presence of a `kbd-help'
 property guarantees that non mouse specific help is available.
 
 This variable only takes effect after a call to
-`help-at-pt-set-timer'.  The help gets printed after Emacs has
+`help-at-pt-set-timer'.  The help gets printed after Romacs has
 been idle for `help-at-pt-timer-delay' seconds.  You can call
 `help-at-pt-cancel-timer' to cancel the timer set by, and the
 effect of, `help-at-pt-set-timer'.

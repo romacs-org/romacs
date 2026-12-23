@@ -461,8 +461,8 @@ is one string returns it, and has none (but an inline one's is its doc)."
   "What public definition top-level FORM makes with no docstring, or nil.
 Public is a name with no `--', or a command, which M-x offers whatever
 its name.  A `defvar' with no value declares, and defines nothing; one
-of a variable the machine has documented (GNU's, given a value before
-GNU's file loads) needs no second docstring."
+of a variable the machine has documented (given a value before its
+file loads) needs no second docstring."
   (let ((name (romacs-lint--name form romacs-lint--documented))
         (variable (memq (car-safe form) '(defvar defvar-local defconst defcustom))))
     (and (symbolp name) name
@@ -656,7 +656,7 @@ declared variables, declared functions and own definitions."
          (cond (unread (list 1 'error (format "does not read: %s; fix: balance the form" unread)))
                (load-error (list 1 'error (format "does not load: %s; fix: load it in a batch machine and follow the error" load-error))))
          (cond ((null cookie)
-                (list 1 'warning "no lexical-binding cookie: this machine loads the file lexically, GNU Emacs dynamically; fix: add -*- lexical-binding: t -*- to the first line"))
+                (list 1 'warning "no lexical-binding cookie: this machine loads the file lexically; fix: add -*- lexical-binding: t -*- to the first line"))
                ((equal cookie "nil")
                 (list 1 'warning "lexical-binding: nil asks for dynamic binding, which nothing else here uses; fix: set it to t and `defvar' the variables callees read"))))))
 

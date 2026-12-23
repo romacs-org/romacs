@@ -1,4 +1,4 @@
-;;; romacs-absent.el --- GNU primitives Romacs leaves out by design -*- lexical-binding: t; -*-
+;;; romacs-absent.el --- Primitives Romacs leaves out by design -*- lexical-binding: t; -*-
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 ;; Maintainer: Thanos Apollo <public@thanosapollo.org>
 
@@ -26,7 +26,7 @@ it is defined, so a function is a `lambda' or `defun' (or \
     (make-terminal-frame
      . "Romacs has no text terminals (GUI and --batch only): `make-frame' \
 makes a frame on the window system; a batch session has none to make"))
-  "GNU primitives Romacs leaves out by design: (FUNCTION . WHY-AND-INSTEAD).")
+  "Primitives Romacs leaves out by design: (FUNCTION . WHY-AND-INSTEAD).")
 
 (defun romacs-absent--signal (function)
   "Signal `romacs-absent-by-design' for FUNCTION, with what to use instead."

@@ -346,9 +346,9 @@ nil means your home directory."
   "*** WARNING ***
 
 This MIME part contains untrusted and possibly harmful content.
-If you evaluate the Emacs Lisp code contained in it, a lot of nasty
+If you evaluate the Lisp code contained in it, a lot of nasty
 things can happen.  Please examine the code very carefully before you
-instruct Emacs to evaluate it.  You can browse the buffer containing
+instruct Romacs to evaluate it.  You can browse the buffer containing
 the code using \\[scroll-other-window].
 
 If you are unsure what to do, please answer \"no\"."
@@ -357,7 +357,7 @@ Make sure that this text consists only of few text lines.  Otherwise,
 Gnus might fail to display all of it.")
 
 (defun mailcap-maybe-eval ()
-  "Maybe evaluate a buffer of Emacs Lisp code."
+  "Maybe evaluate a buffer of Lisp code."
   (let ((lisp-buffer (current-buffer)))
     (goto-char (point-min))
     (when

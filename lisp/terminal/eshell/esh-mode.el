@@ -87,7 +87,7 @@
 
 (defcustom eshell-first-time-mode-hook nil
   "A hook that gets run the first time `eshell-mode' is entered.
-That is to say, the first time during an Emacs session."
+That is to say, the first time during a Romacs session."
   :type 'hook)
 
 (defcustom eshell-after-initialize-hook nil
@@ -334,7 +334,7 @@ and the hook `eshell-exit-hook'."
 
 ;;;###autoload
 (define-derived-mode eshell-mode fundamental-mode "Eshell"
-  "Emacs shell interactive mode."
+  "Romacs shell interactive mode."
   (setq-local eshell-mode t)
 
   (when (and eshell-status-in-mode-line

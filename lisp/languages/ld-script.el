@@ -1,4 +1,4 @@
-;;; ld-script.el --- GNU linker script editing mode for Emacs  -*- lexical-binding:t -*-
+;;; ld-script.el --- GNU linker script editing mode  -*- lexical-binding:t -*-
 
 ;; Copyright (C) 2001-2026 Free Software Foundation, Inc.
 
@@ -28,7 +28,7 @@
 
 ;; Custom
 (defgroup ld-script nil
-  "GNU linker script code editing commands for Emacs."
+  "GNU linker script code editing commands."
   :prefix "ld-script-"
   :group 'languages)
 

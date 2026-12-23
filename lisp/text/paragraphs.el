@@ -120,7 +120,7 @@ text indented by a margin setting."
   "Non-nil means a single space does not end a sentence.
 This user option affects fill commands and sentence commands.
 
-If this variable is non-nil, Emacs considers a period followed by two
+If this variable is non-nil, Romacs considers a period followed by two
 spaces or by a newline as the end of a sentence.  This means that:
 
     1. The fill commands will not break a line after a period followed
@@ -128,16 +128,13 @@ spaces or by a newline as the end of a sentence.  This means that:
 
     2. The sentence commands stop only for double spaces.
 
-If this variable is nil, Emacs considers a period followed by one space
+If this variable is nil, Romacs considers a period followed by one space
 or by a newline as the end of a sentence.  This means that:
 
     1. The fill commands will break a line after a period followed by
        one space, and put just one space after each period.
 
     2. The sentence commands stop for single spaces.
-
-For more details, see Info node `(emacs) Fill Commands' and Info
-node `(emacs) Sentences'.
 
 See also `sentence-end-without-period' and `colon-double-space'.
 

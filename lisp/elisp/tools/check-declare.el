@@ -45,7 +45,7 @@
 
 (defun check-declare-locate (file basefile)
   "Return the relative name of FILE.
-Expands files with a \".c\" or \".m\" extension relative to the Emacs
+Expands files with a \".c\" or \".m\" extension relative to the
 \"src/\" directory.  Otherwise, `locate-library' searches for FILE.
 If that fails, expands FILE relative to BASEFILE's directory part.
 The returned file might not exist.  If FILE has an \"ext:\" prefix, so does

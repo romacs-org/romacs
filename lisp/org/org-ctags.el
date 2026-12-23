@@ -1,4 +1,4 @@
-;;; org-ctags.el --- Integrate Emacs "tags" Facility with Org -*- lexical-binding: t; -*-
+;;; org-ctags.el --- Integrate the "tags" Facility with Org -*- lexical-binding: t; -*-
 
 ;; Copyright (C) 2007-2026 Free Software Foundation, Inc.
 

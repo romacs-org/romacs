@@ -344,7 +344,7 @@ Return (STATE . NEW-PARENT) where STATE is nil, `restart', or `threshold'."
       (cons (and threshold (> begin threshold) 'threshold) parent)))))
 
 (defun org-element--cache-process-phase-2-elisp (request next-key threshold time-limit)
-  "Elisp fallback for Phase 2 of REQUEST (used on GNU Emacs)."
+  "Elisp fallback for Phase 2 of REQUEST, without the native helper."
   (let ((start (aref request 0))
         (offset (aref request 3))
         (parent (aref request 4))

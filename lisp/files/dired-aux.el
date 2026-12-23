@@ -2048,7 +2048,7 @@ only the marked files, or none if no files are marked."
 
 ;;;###autoload
 (defun dired-do-byte-compile (&optional arg)
-  "Byte compile marked (or next ARG) Emacs Lisp files.
+  "Byte compile marked (or next ARG) Lisp files.
 
 When called from Lisp, if ARG is the symbol `marked', byte-compile
 only the marked files, or none if no files are marked."
@@ -2068,7 +2068,7 @@ only the marked files, or none if no files are marked."
 
 ;;;###autoload
 (defun dired-do-load (&optional arg)
-  "Load the marked (or next ARG) Emacs Lisp files.
+  "Load the marked (or next ARG) Lisp files.
 
 When called from Lisp, if ARG is the symbol `marked', load
 only the marked files, or none if no files are marked."
@@ -2087,7 +2087,6 @@ or delete subdirectories can bypass this machinery.  Hence, you sometimes
 may have to reset some subdirectory switches after a `dired-undo'.
 You can reset all subdirectory switches to the default using
 \\<dired-mode-map>\\[dired-reset-subdir-switches].
-See Info node `(emacs)Subdir switches' for more details.
 
 When called from Lisp, if ARG is the symbol `marked', redisplay
 only the marked files, or none if no files are marked."
@@ -3460,8 +3459,7 @@ the buffer will not reset them.  However, using `dired-undo' to re-insert
 or delete subdirectories can bypass this machinery.  Hence, you sometimes
 may have to reset some subdirectory switches after a `dired-undo'.
 You can reset all subdirectory switches to the default using
-\\<dired-mode-map>\\[dired-reset-subdir-switches].
-See Info node `(emacs)Subdir switches' for more details."
+\\<dired-mode-map>\\[dired-reset-subdir-switches]."
   (interactive
    (list (dired-get-filename)
 	 (if current-prefix-arg
@@ -3526,10 +3524,8 @@ This function takes some pains to conform to `ls -lR' output."
                (not (dired-switches-escape-p (cdar dired-switches-alist))))
       (display-warning 'dired
                        "
-You have encountered a known Emacs bug
-for which there is currently no acceptable solution;
-see <https://debbugs.gnu.org/cgi/bugreport.cgi?bug=81295#56>
-and the related messages for details."))
+You have encountered a known bug
+for which there is currently no acceptable solution."))
     (dired-insert-subdir-validate dirname switches)
     ;; case-fold-search is nil now, so we can test for capital `R':
     (if (setq switches-have-R (and switches (string-match-p "R" switches)))

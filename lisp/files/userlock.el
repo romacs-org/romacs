@@ -99,7 +99,7 @@ in any way you like."
       (insert
        (substitute-command-keys
         "It has been detected that you want to modify a file that someone else has
-already started modifying in Emacs.
+already started modifying in Romacs.
 
 You can <\\`s'>teal the file; the other user becomes the
   intruder if (s)he ever unmodifies the file and then changes it again.

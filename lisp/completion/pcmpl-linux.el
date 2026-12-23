@@ -1,4 +1,4 @@
-;;; pcmpl-linux.el --- functions for dealing with GNU/Linux completions  -*- lexical-binding: t -*-
+;;; pcmpl-linux.el --- functions for dealing with Linux completions  -*- lexical-binding: t -*-
 
 ;; Copyright (C) 1999-2026 Free Software Foundation, Inc.
 
@@ -36,7 +36,7 @@
 
 ;;;###autoload
 (defun pcomplete/kill ()
-  "Completion for GNU/Linux `kill', using /proc filesystem."
+  "Completion for Linux `kill', using /proc filesystem."
   (if (pcomplete-match "^-\\(.*\\)" 0)
       (pcomplete-here
        (pcomplete-uniquify-list
@@ -50,21 +50,21 @@
 
 ;;;###autoload
 (defun pcomplete/umount ()
-  "Completion for GNU/Linux `umount'."
+  "Completion for Linux `umount'."
   (pcomplete-opt "hVafrnvt(pcmpl-linux-fs-types)")
   (while (pcomplete-here (pcmpl-linux-mounted-directories)
 			 nil #'identity)))
 
 ;;;###autoload
 (defun pcomplete/mount ()
-  "Completion for GNU/Linux `mount'."
+  "Completion for Linux `mount'."
   (pcomplete-opt "hVanfFrsvwt(pcmpl-linux-fs-types)o?L?U?")
   (while (pcomplete-here (pcomplete-entries) nil #'identity)))
 
 (defvar pcmpl-linux-fs-modules-path-format "/lib/modules/%s/kernel/fs/")
 
 (defun pcmpl-linux-fs-types ()
-  "Return a list of available fs modules on GNU/Linux systems."
+  "Return a list of available fs modules on Linux systems."
   (let ((kernel-ver (pcomplete-process-result "uname" "-r")))
     (directory-files
      (format pcmpl-linux-fs-modules-path-format kernel-ver))))

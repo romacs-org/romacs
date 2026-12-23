@@ -79,7 +79,7 @@ impl Vm {
             (Op::DaemonInitialized, 0) => Err(if crate::host::daemon().is_some() {
                 "The daemon has already been initialized"
             } else {
-                "This function can only be called if emacs is run as a daemon"
+                "This function can only be called if Romacs is run as a daemon"
             }
             .into()),
             (Op::LocateLibrary, 1..=4) => self.eval_locate_library(start, n),

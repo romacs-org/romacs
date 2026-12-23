@@ -26,7 +26,7 @@
 ;;; Code:
 
 (defcustom term-file-prefix "term/"
-  "If non-nil, Emacs startup performs terminal-specific initialization.
+  "If non-nil, Romacs startup performs terminal-specific initialization.
 It does this by: (load (concat term-file-prefix (getenv \"TERM\")))
 
 You may set this variable to nil in your init file if you do not wish
@@ -2381,7 +2381,7 @@ If you set `term-file-prefix' to nil, this function does nothing."
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 
 (defgroup basic-faces nil
-  "The standard faces of Emacs."
+  "The standard faces."
   :group 'faces)
 
 (defface default
@@ -2864,7 +2864,7 @@ For the internal border of non-child frames see `internal-border'."
     (((type pc)) :foreground "magenta")
     (t :foreground "medium blue"))
   "Face for minibuffer prompts.
-By default, Emacs automatically adds this face to the value of
+By default, Romacs automatically adds this face to the value of
 `minibuffer-prompt-properties', which is a list of text properties
 used to display the prompt text."
   :version "22.1"

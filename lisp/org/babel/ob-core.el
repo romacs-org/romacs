@@ -2506,12 +2506,12 @@ replace - (default option) insert results after the source block
 
 silent -- no results are inserted into the Org buffer but
           the results are echoed to the minibuffer and are
-          ingested by Emacs (a potentially time consuming
+          ingested by Romacs (a potentially time consuming
           process).
 
 none ---- no results are inserted into the Org buffer nor
           echoed to the minibuffer.  They are not processed into
-          Emacs-lisp objects at all.
+          Lisp objects at all.
 
 file ---- the results are interpreted as a file path, and are
           inserted into the buffer using the Org file syntax.
@@ -3536,8 +3536,8 @@ additionally processed by `shell-quote-argument'."
   (unless noninteractive
     (make-temp-file "babel-" t))
   "Directory to hold temporary files created to execute code blocks.
-Used by `org-babel-temp-file'.  This directory will be removed on
-Emacs shutdown.")
+Used by `org-babel-temp-file'.  This directory will be removed when
+Romacs exits.")
 
 (defvar org-babel-temporary-stable-directory
   (unless noninteractive
@@ -3549,8 +3549,8 @@ Emacs shutdown.")
       (make-directory dir)
       dir))
   "Directory to hold temporary files created to execute code blocks.
-Used by `org-babel-temp-file'.  This directory will be removed on
-Emacs shutdown.")
+Used by `org-babel-temp-file'.  This directory will be removed when
+Romacs exits.")
 
 (defcustom org-babel-remote-temporary-directory "/tmp/"
   "Directory to hold temporary files on remote hosts."
@@ -3621,7 +3621,7 @@ constructed like the following: <PREFIX><DATAhash><SUFFIX>."
     path))
 
 (defun org-babel-remove-temporary-directory ()
-  "Remove `org-babel-temporary-directory' on Emacs shutdown."
+  "Remove `org-babel-temporary-directory' when Romacs exits."
   (when (and org-babel-temporary-directory
 	     (file-exists-p org-babel-temporary-directory))
     ;; taken from `delete-directory' in files.el
@@ -3643,7 +3643,7 @@ constructed like the following: <PREFIX><DATAhash><SUFFIX>."
 		    "[directory not defined]"))))))
 
 (defun org-babel-remove-temporary-stable-directory ()
-  "Remove `org-babel-temporary-stable-directory' and on Emacs shutdown."
+  "Remove `org-babel-temporary-stable-directory' when Romacs exits."
   (when (and org-babel-temporary-stable-directory
 	     (file-exists-p org-babel-temporary-stable-directory))
     (let ((org-babel-temporary-directory

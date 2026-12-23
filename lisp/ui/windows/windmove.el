@@ -161,7 +161,7 @@ or the symbol `no-select' to ignore that final selection."
   "How far away from the current window to look for an adjacent window.
 Measured in characters either horizontally or vertically; setting this
 to a value larger than 1 may be useful in getting around window-
-placement bugs in old versions of Emacs."
+placement bugs."
   :type 'number)
 (make-obsolete-variable 'windmove-window-distance-delta
                         "no longer used." "27.1")

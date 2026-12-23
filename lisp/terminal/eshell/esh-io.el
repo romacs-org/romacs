@@ -95,7 +95,7 @@ though they were files."
 (defcustom eshell-number-of-handles 3
   "The number of file handles that eshell supports.
 Currently this is standard input, output and error.  But even all of
-these Emacs does not currently support with asynchronous processes
+these Romacs does not currently support with asynchronous processes
 \(which is what eshell uses so that you can continue doing work in
 other buffers)."
   :type 'integer
@@ -155,7 +155,7 @@ If nil, don't redisplay while printing."
                        (kill-new "")))
                    #'eshell-clipboard-append)
      t))
-  "Map virtual devices name to Emacs Lisp functions.
+  "Map virtual devices name to Romacs Lisp functions.
 Each member is of the following form:
 
   (FILENAME OUTPUT-FUNCTION [PASS-MODE])

@@ -1,4 +1,4 @@
-;;; indent.el --- indentation commands for Emacs  -*- lexical-binding:t -*-
+;;; indent.el --- indentation commands  -*- lexical-binding:t -*-
 
 ;; Copyright (C) 1985, 1995, 2001-2026 Free Software Foundation, Inc.
 

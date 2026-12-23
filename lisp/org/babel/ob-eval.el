@@ -96,8 +96,8 @@ Writes QUERY into a temp-buffer that is processed with
 (defun org-babel--shell-command-on-region (command error-buffer)
   "Execute COMMAND in an inferior shell with region as input.
 Stripped down version of `shell-command-on-region' for internal use in
-Babel only.  This lets us work around errors in the original function
-in various versions of Emacs.  This expects the query to be run to be
+Babel only.  This lets us work around errors in the original function.
+This expects the query to be run to be
 in the current temp buffer.  This is written into
 input-file.  ERROR-BUFFER is the name of the file which
 `org-babel-eval' has created to use for any error messages that are

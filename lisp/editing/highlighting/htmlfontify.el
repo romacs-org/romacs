@@ -79,8 +79,8 @@
 (require 'cus-edit)
 
 (defconst hfy-meta-tags
-  (format "<meta name=\"generator\" content=\"emacs %s; htmlfontify\" />"
-          emacs-version)
+  (format "<meta name=\"generator\" content=\"romacs %s; htmlfontify\" />"
+          (romacs-version))
   "The generator meta tag for this version of htmlfontify.")
 
 (defconst htmlfontify-manual "Htmlfontify Manual"
@@ -354,7 +354,7 @@ commands in `hfy-etags-cmd-alist'."
 file for the whole source tree from there on down.  The command should emit
 the etags output on stdout.
 
-Two canned commands are provided - they drive Emacs's etags and
+Two canned commands are provided - they drive etags and
 exuberant-ctags' etags respectively."
   :tag   "etags-command"
   :type (let ((clist (list '(string) '(const :tag "None" nil))))
@@ -383,7 +383,7 @@ otherwise."
 (defcustom hfy-display-class nil
   "Display class to use to determine which display class to use when
 calculating a face's attributes.  This is useful when, for example, you
-are running Emacs on a tty or in batch mode, and want htmlfontify to have
+are running Romacs in batch mode, and want htmlfontify to have
 access to the face spec you would use if you were connected to an X display.
 
 Some valid class specification elements are:
@@ -492,7 +492,7 @@ Unlike `hfy-tags-cache' these are the locations of occurrences of
 tagged items, not the locations of their definitions.")
 
 (defvar hfy-style-assoc 'please-ignore-this-line
-  "An assoc representing/describing an Emacs face.
+  "An assoc representing/describing a face.
 Properties may be repeated, in which case later properties should be
 treated as if they were inherited from a `parent' font.
 \(For some properties, only the first encountered value is of any importance,
@@ -751,11 +751,11 @@ may happen."
 (defun hfy-width  (width)  (list (cons "font-stretch" (symbol-name  width))))
 
 (defcustom hfy-font-zoom 1.05
-  "Font scaling from Emacs to HTML."
+  "Font scaling from Romacs to HTML."
   :type 'number)
 
 (defun hfy-size (height)
-  "Derive a CSS font-size specifier from an Emacs font :height attribute HEIGHT.
+  "Derive a CSS font-size specifier from a font :height attribute HEIGHT.
 Does not cope with the case where height is a function to be applied to
 the height of the underlying font."
   ;; In ttys, the default face has :height == 1.
@@ -769,7 +769,7 @@ the height of the underlying font."
      (cons "font-size" (format "%dpt" (/ (* hfy-font-zoom height) 10 )))) )) )
 
 (defun hfy-slant (slant)
-  "Derive a font-style CSS specifier from the Emacs :slant attribute SLANT:
+  "Derive a font-style CSS specifier from the face :slant attribute SLANT:
 CSS does not define the reverse-* styles, so just maps those to the
 regular specifiers."
   (list (cons "font-style"
@@ -780,7 +780,7 @@ regular specifiers."
                   "normal"))))
 
 (defun hfy-weight (weight)
-  "Derive a font-weight CSS specifier from an Emacs weight spec symbol WEIGHT."
+  "Derive a font-weight CSS specifier from a face weight spec symbol WEIGHT."
   (list (cons "font-weight" (cdr (assq weight '((ultra-bold  . "900")
                                                 (extra-bold  . "800")
                                                 (bold        . "700")
@@ -814,7 +814,7 @@ regular specifiers."
                             (t               "solid" ))))))
 
 (defun hfy-box (box)
-  "Derive CSS border-* attributes from the Emacs :box attribute BOX."
+  "Derive CSS border-* attributes from the face :box attribute BOX."
   (if box
       (cond
        ((integerp box) (list (cons "border-width" (format "%dpx"   box))))
@@ -822,8 +822,8 @@ regular specifiers."
        ((listp    box) (hfy-box-to-style box)                            ))) )
 
 (defun hfy-decor (tag _val)
-  "Derive CSS text-decoration specifiers from various Emacs font attributes.
-TAG is an Emacs font attribute key (eg :underline).
+  "Derive CSS text-decoration specifiers from various font attributes.
+TAG is a font attribute key (eg :underline).
 VAL is ignored."
   (list
    ;; FIXME: Why not '("text-decoration" . "underline")?  --Stef
@@ -855,7 +855,7 @@ in which case the first face specification returned by `hfy-combined-face-spec'
 which *doesn't* clash with CLASS is returned.
 
 \(A specification with a class of t is considered to match any class you
-specify - this matches Emacs's behavior when deciding on which face attributes
+specify - this matches Romacs's behavior when deciding on which face attributes
 to use, to the best of my understanding).
 
 If CLASS is nil, then you just get whatever `face-attr-construct' returns,
@@ -863,7 +863,7 @@ ie the current specification in effect for FACE.
 
 *NOTE*: This function forces any face that is not `default' and which has
 no :inherit property to inherit from `default' (this is because `default'
-is magical in that Emacs's fonts behave as if they inherit implicitly from
+is magical in that Romacs's fonts behave as if they inherit implicitly from
 `default', but no such behavior exists in HTML/CSS).
 
 See also `hfy-display-class' for details of valid values for CLASS."
@@ -1013,7 +1013,7 @@ to be merged by the user - `hfy-flatten-style' should do this."
       (append this parent that))) )
 
 (defun hfy--size-to-int (spec)
-  "Convert SPEC, a CSS font-size specifier, to an Emacs :height attribute value.
+  "Convert SPEC, a CSS font-size specifier, to a face :height attribute value.
 Used while merging multiple font-size attributes."
   ;;(message "hfy--size-to-int");;DBUG
   (if (string-match "\\([0-9]+\\)\\(%\\|pt\\)" spec)
@@ -1789,7 +1789,7 @@ fontified.  This is a simple convenience wrapper around
 (defun htmlfontify-buffer (&optional srcdir file)
   "Create a new buffer, named for the current buffer + a .html extension,
 containing an inline CSS-stylesheet and formatted CSS-markup HTML
-that reproduces the look of the current Emacs buffer as closely
+that reproduces the look of the current buffer as closely
 as possible.
 
 Dangerous characters in the existing buffer are turned into HTML

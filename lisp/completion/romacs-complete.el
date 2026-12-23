@@ -660,7 +660,7 @@ or nil once the echo area is cleared.")
   "Show TEXT in a startup read layer or as a toast, unless a function
 of `romacs-layer-echo-claim-functions' shows it otherwise, which hides a
 toast of the same text.  TEXT nil,
-the echo area's clearing, hides the toasts, as GNU's echo area clears;
+the echo area's clearing, hides the toasts, as the echo area clears;
 a clearing that makes way for the message a command left keeps that
 message's kind (`romacs-layer-toast-kind')."
   (cond

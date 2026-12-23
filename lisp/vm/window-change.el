@@ -26,7 +26,7 @@
 ;;; Code:
 
 (defvar romacs--window-change-record nil
-  "Per live frame, (FRAME OLD-SELECTED-WINDOW WINDOW-STATES), as GNU's
+  "Per live frame, (FRAME OLD-SELECTED-WINDOW WINDOW-STATES), as
 window_change_record left them; each window state (WINDOW BUFFER
 PIXEL-WIDTH PIXEL-HEIGHT BODY-PIXEL-WIDTH BODY-PIXEL-HEIGHT SCALE-BITS),
 SCALE-BITS the device scale's, so a new scale is a size change.")

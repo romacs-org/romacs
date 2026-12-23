@@ -348,8 +348,8 @@ converted to Info is stored in a temporary buffer."
 			 (file-name-nondirectory
 			  (buffer-file-name input-buffer))))
 	      (format-message "buffer `%s'" (buffer-name input-buffer)))
-            (format-message "\nusing `texinfmt.el' on Emacs version ")
-            emacs-version
+            (format-message "\nusing `texinfmt.el' on Romacs version ")
+            (romacs-version)
             ".\n\n")
 
     ;; Now convert for real.
@@ -492,8 +492,8 @@ if large.  You can use `Info-split' to do this manually."
                          (file-name-nondirectory
                           (buffer-file-name input-buffer))))
               (format-message "buffer `%s'" (buffer-name input-buffer)))
-            (format-message "\nusing `texinfmt.el' on Emacs version ")
-            emacs-version
+            (format-message "\nusing `texinfmt.el' on Romacs version ")
+            (romacs-version)
             ".\n\n")
     ;; Return data for indices.
     (list outfile
@@ -1951,12 +1951,12 @@ of the current width of the text (i.e., of the `fill-column').
 
 Long lines of text are filled within columns.
 
-Using the Emacs Lisp formatter, texinfmt.el,
+Using the Lisp formatter, texinfmt.el,
 the whitespace between columns can be increased by setting
 `texinfo-extra-inter-column-width' to a value greater than 0.  By default,
 there is at least one blank space between columns.
 
-The Emacs Lisp formatter, texinfmt.el, ignores the following four
+The Lisp formatter, texinfmt.el, ignores the following four
 commands that are defined in texinfo.tex for printed output.
 
     @multitableparskip,
@@ -4254,10 +4254,10 @@ the @ifeq command."
 
 (defun batch-texinfo-format ()
   "Run `texinfo-format-buffer' on the files remaining on the command line.
-Must be used only with -batch, and kills Emacs on completion.
+Must be used only with -batch, and kills Romacs on completion.
 Each file will be processed even if an error occurred previously.
 For example, invoke
-  \"emacs -batch -l texinfmt -f batch-texinfo-format $docs/ ~/*.texinfo\"."
+  \"romacs -batch -l texinfmt -f batch-texinfo-format $docs/ ~/*.texinfo\"."
   (if (not noninteractive)
       (error "batch-texinfo-format may only be used -batch"))
   (let ((version-control t)
