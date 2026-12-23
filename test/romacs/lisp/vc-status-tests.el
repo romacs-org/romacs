@@ -708,6 +708,27 @@ that holds the git whose command line has the word `hold' names, until
     (should-not (file-exists-p (expand-file-name "scratch/note.txt" root)))
     (should-not (file-exists-p (expand-file-name "scratch/sub" root)))))
 
+(ert-deftest vc-status-discard-of-a-directory-named-tilde-spares-home ()
+  (vc-status-tests--with-repo
+    (let* ((home (file-name-as-directory (expand-file-name "home" scratch)))
+           (process-environment (cons (concat "HOME=" home) process-environment)))
+      (make-directory (concat home "empty") t)
+      (make-directory (concat root "~"))
+      (dolist (directory (list home (concat root "~/")))
+        (write-region "note\n" nil (concat directory "note") nil 'silent))
+      ;; Nothing below may reach a real home directory.
+      (should (equal (expand-file-name "~/") home))
+      (vc-status-tests--open root)
+      (goto-char (romacs-section-start (vc-status-tests--file 'untracked "~/")))
+      (should-not (vc-status-tests--do #'vc-status-discard))
+      (should-not (file-exists-p (concat root "~")))
+      (should (file-exists-p (concat home "note")))
+      (should (file-directory-p (concat home "empty"))))))
+
+(ert-deftest vc-change-path-is-inside-the-repository ()
+  (dolist (file '("a.txt" "~" "~/note" "~root/note" "d/~/x"))
+    (should (equal (vc-change-path file "/r/") (concat "/r/" file)))))
+
 (ert-deftest vc-status-discard-refused-when-the-index-moved-on ()
   (vc-status-tests--with-repo
     (vc-status-tests--write root "b.txt" "bee\nhive\n")

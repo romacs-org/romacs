@@ -536,10 +536,10 @@ argument), the Untracked section's too.  Conflicts are left alone."
      (lambda ()
        (let ((root (vc-status--root)))
          (dolist (file files)
-           (let ((path (expand-file-name file root)))
+           (let ((path (vc-change-path file root)))
              (when (or (file-symlink-p path) (file-regular-p path))
                (delete-file path delete-by-moving-to-trash))))
-         (when directory (vc-status--remove-empty-directories (expand-file-name directory root))))
+         (when directory (vc-status--remove-empty-directories (vc-change-path directory root))))
        (vc-change-applied status change "discarded" nil)))))
 
 (defun vc-status--confirm-delete (status change directory files error)
@@ -626,7 +626,7 @@ a file's line, the full review dashboard, or toggle a section."
   (if (vc-status-worktrees-at-point)
       (vc-status-worktrees-status)
     (let ((file (or (vc-change-file-section) (user-error "Not on a file or worktree"))))
-      (find-file-other-window (expand-file-name (plist-get (romacs-section-data file) :file) (vc-status--root))))))
+      (find-file-other-window (vc-change-path (plist-get (romacs-section-data file) :file) (vc-status--root))))))
 
 (defun vc-status-copy ()
   "Copy the identifier at point: worktree branch, commit id, file or branch."

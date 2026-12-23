@@ -16,6 +16,8 @@
 (require 'cl-lib)
 (require 'vc-git)
 
+(autoload 'vc-change-path "vc-change-root")
+
 (defconst vc-git--ops-environment
   '("GIT_TERMINAL_PROMPT=0" "GIT_EDITOR=true" "GIT_SEQUENCE_EDITOR=true" "GIT_MERGE_AUTOEDIT=no")
   "What every operation's git runs with: no terminal prompt, no editor.")
@@ -314,7 +316,7 @@ untracked directory is one entry, never walked: a build output's is cheap."
                                         (funcall callback
                                                  (and lists (vc-git-ops-occupied
                                                              (car lists) (cadr lists)
-                                                             (lambda (path) (file-exists-p (expand-file-name path root)))))
+                                                             (lambda (path) (file-exists-p (vc-change-path path root)))))
                                                  error))))
          (paths (lambda (index) (vc-git--change-output (lambda (v e) (funcall join index v e))
                                                        (lambda (text) (split-string text "\0" t)))))
