@@ -36,7 +36,7 @@ use http::{http_response, http_serve, http_server, http_trickle};
 use processes::{group_alive, leftovers, sandboxed_renderers};
 use romacs_browser_proto::{Ask, Dialog, DownloadStatus, FileMode, Go, POPUP_BASE, PageEvent, PageState, PopupDisposition, Push, Request, Viewport, exit};
 use runtime::cef;
-use session::{BOUND, Session, answered, evaluate_call, evaluate_on, fixture, next_prompt, page_with, scratch, shut, spawn, staged, value_of, viewport, wait};
+use session::{BOUND, Launch, Session, answered, evaluate_call, evaluate_on, fixture, next_prompt, page_launched, page_with, scratch, shut, spawn, staged, value_of, viewport, wait};
 
 /// The ELF stub the binary links: Linux's alone.
 #[cfg(target_os = "linux")]
@@ -579,18 +579,20 @@ fn media_access_is_the_sessions_to_give() {
     let Some(runtime) = cef() else { return };
     let dir = scratch("permission");
     let (url, stop) = http_serve(|_| http_response("200 OK", "Content-Type: text/html\r\n", "<!doctype html><title>Media</title>"));
-    let (child, mut session) = page_with(&dir, &runtime, "<p>media");
+    // Chromium's own device: it lists no microphone that is not plugged in,
+    // and the machine's is not to be opened.
+    let launch = Launch { switches: vec!["--use-fake-device-for-media-stream".into()], ..Launch::default() };
+    let (child, mut session) = page_launched(&dir, &runtime, "<p>media", &launch);
     session.send(&Request::Navigate { page: 1, url, load: 2 });
     session.wait_for_load(1, 2);
     let ask = "navigator.mediaDevices.getUserMedia({audio: true}).then(() => document.title = 'granted', e => document.title = e.name); true";
-    for (request, ok) in [(11, false), (12, true)] {
+    for (request, ok, answer) in [(11, false, "NotAllowedError"), (12, true, "granted")] {
         evaluate_call(&mut session, request, ask);
         let (prompt, asked) = next_prompt(&mut session);
         assert!(matches!(&asked, Ask::Permission { permissions, .. } if permissions == &["microphone"]), "{asked:?}");
         session.send(&Request::PromptReply { prompt, ok, values: Vec::new() });
-        let refused = |title: &str| title == "NotAllowedError";
-        session.until("the page's answer", |push| matches!(push, Push::State { page: 1, state: PageState { title, .. } }
-            if title != "Media" && refused(title) != ok));
+        let answered = session.until("the page's answer", |push| matches!(push, Push::State { page: 1, state: PageState { title, .. } } if title != "Media"));
+        assert!(matches!(&answered, Push::State { state: PageState { title, .. }, .. } if title == answer), "{ok}: {answered:?}");
         let _ = session.evaluate(request + 10, "document.title = 'Media'");
     }
     stop.store(true, Ordering::Release);
