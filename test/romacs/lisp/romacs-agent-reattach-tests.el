@@ -351,6 +351,18 @@ attach."
           (delete-process old)
           (delete-process (romacs-agent-connection s)))))))
 
+(ert-deftest romacs-agent-reattach-replayed-group-retires-only-its-saved-rows ()
+  (dolist (harness '(claude codex agy))
+    (romacs-agent-test-with-store
+      (let* ((id (romacs-agent--uuid))
+             (dir (expand-file-name id (romacs-agent--state-root)))
+             (s (romacs-agent--make :id id :dir dir :state 'detached :harness harness)))
+        (make-directory dir t)
+        (dolist (key '("first" "joined" "other"))
+          (romacs-agent--keep-item s (romacs-agent-item key :id key :position 1 :held 'sending)))
+        (romacs-agent--confirm-input s (romacs-mcp--object "romacsQueued" "first" "romacsJoined" ["joined"]))
+        (should (equal (mapcar #'car (romacs-agent-store-queued id)) '("other")))))))
+
 (ert-deftest romacs-agent-queue-awaits-host-echo ()
   (dolist (harness '(claude codex agy))
     (dolist (outcome '(lost replay uncertain journal-lost journal-damaged))

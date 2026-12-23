@@ -145,6 +145,16 @@ take their single row off the queue before launching."
 
 (defun romacs-agent--confirm-input (session input)
   "Retire only an exact echo of SESSION's group in INPUT."
+  ;; After an editor restart only the saved rows remain. A replay copy
+  ;; shares the session ID, but must never change the live queue.
+  (when-let* ((id (gethash "romacsQueued" input))
+              ((not (or (romacs-agent-caught-up session) (romacs-agent--replay-copy-p session))))
+              (key (romacs-agent-id session))
+              ((file-exists-p (romacs-agent-store--queued-file key)))
+              (ids (cons id (append (gethash "romacsJoined" input) nil)))
+              (saved (romacs-agent--inactive-rows session (romacs-agent-store-queued key)))
+              (confirmed (cl-remove-if-not (lambda (item) (member (romacs-agent-item-id item) ids)) saved)))
+    (romacs-agent--unkeep-items session confirmed))
   (when-let* ((id (gethash "romacsQueued" input))
               (groups (gethash session romacs-agent--unconfirmed))
               (group (cl-find id groups :test #'equal :key (lambda (g) (romacs-agent-item-id (caar g)))))
