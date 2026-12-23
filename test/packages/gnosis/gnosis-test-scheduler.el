@@ -319,6 +319,38 @@ arithmetic in the last float digits and must still replay, unreported."
       (should (equal '(gnosis) (mapcar #'car warnings)))
       (should (string-match-p "2 review(s) schedule differently" (cdar warnings))))))
 
+(ert-deftest gnosis-test-scheduler-reviews-on-after-an-implementation-upgrade ()
+  "After the FSRS implementation's name changes, reviews and retention go on.
+New reviews record a configuration under today's name, made once and
+then found; the history recorded before replays without drift."
+  (gnosis-test-scheduler--with-db
+    (gnosis-test-scheduler--seed-state)
+    (gnosis-test-scheduler--seed-state 2)
+    (gnosis-scheduler-accept-review
+     gnosis-test-scheduler--event-id 1 'success 1000000 20260830)
+    (let* ((gnosis-fsrs--implementation "fsrs-rs-7.0.0")
+           (next (gnosis-scheduler-accept-review
+                  gnosis-test-scheduler--event-id-2 1 'failure 2000000 20260901))
+           (config (plist-get next :config-id)))
+      (should (plist-get next :inserted-p))
+      (should-not (= 1 config))
+      (should (equal "fsrs-rs-7.0.0"
+                     (caar (gnosis-sqlite-select
+                            gnosis-db "SELECT implementation FROM scheduler_config WHERE id = ?"
+                            (list config)))))
+      (should (= config (plist-get (gnosis-scheduler-accept-review
+                                    (make-string 64 ?c) 2 'success 3000000 20260901)
+                                   :config-id)))
+      (should (= 2 (plist-get (gnosis-scheduler-replay-thema 1 0) :reps)))
+      (should-not (gnosis-scheduler-drift gnosis-db))
+      ;; Retention changes too, the new config under today's name.
+      (let ((retention (gnosis-scheduler-set-retention 0.85)))
+        (should (equal '(0.85 "fsrs-rs-7.0.0")
+                       (car (gnosis-sqlite-select
+                             gnosis-db "SELECT desired_retention, implementation
+                                         FROM scheduler_config WHERE id = ?"
+                             (list retention)))))))))
+
 (ert-deftest gnosis-test-scheduler-fit-parameters-reads-effective-history ()
   "Fit to non-void events of themata whose history Gnosis holds whole.
 A thema migrated with earlier repetitions would enter as a new card, so
@@ -490,6 +522,38 @@ it stays out; nothing is written."
                            gnosis-db "SELECT rating, reps, lapses
                                       FROM review_events JOIN scheduler_state
                                         USING (thema_id)")))))))
+
+(ert-deftest gnosis-test-scheduler-retention-rejects-calendar-overflow ()
+  "Reject unrepresentable intervals before activating their configuration."
+  (gnosis-test-scheduler--with-db
+    (gnosis-test-scheduler--seed-state)
+    (let ((before (mapcar (lambda (table) (gnosis-select '* table))
+                         '(scheduler-config scheduler-active scheduler-state
+                           review-events))))
+      ;; 0.01 already fails on a first review; 0.1 only fails as memory grows.
+      (dolist (retention '(0.01 0.1))
+        (let* ((prior (and (= retention 0.1)
+                           '(:stability 36500.0 :difficulty 1.0)))
+               (transition (gnosis-fsrs-transition prior 0 'success retention)))
+          (should (gnosis-fsrs--finite-number-p
+                   (plist-get transition :raw-interval-days)))
+          (should-error
+           (gnosis-scheduler--add-days
+            20261231 (plist-get transition :calendar-interval-days)))
+          (should-error (gnosis-scheduler-set-retention retention)
+                        :type 'user-error)))
+      (should (equal before
+                     (mapcar (lambda (table) (gnosis-select '* table))
+                             '(scheduler-config scheduler-active scheduler-state
+                               review-events)))))
+    ;; A rejected preference must leave the next real review usable.
+    (let* ((preview (gnosis-scheduler-preview-review
+                     gnosis-test-scheduler--event-id 1 'success 1000000 20260830))
+           (result (gnosis-scheduler-accept-review
+                    gnosis-test-scheduler--event-id 1 'success 1000000 20260830
+                    (plist-get preview :config-id) preview)))
+      (should (= 20260901 (plist-get result :due-day)))
+      (should (= 1 (plist-get (gnosis-scheduler-replay-thema 1 0) :reps))))))
 
 (ert-deftest gnosis-test-scheduler-retention-accepted-calendar-and-replay ()
   "Preserve uncapped intervals through preview, acceptance, and replay."

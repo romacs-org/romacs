@@ -53,6 +53,13 @@
                         (> (gnosis-exam--calendar-interval stability lower)
                            (max 1 (1- days-left)))))))))))
 
+(ert-deftest gnosis-test-exam-scope-predicate ()
+  (should (gnosis-exam-in-scope-p '("anat" "limb") '(("anat"))))
+  (should (gnosis-exam-in-scope-p '("x") '(nil)))
+  (should-not (gnosis-exam-in-scope-p '("phys") '(("anat"))))
+  (should-not (gnosis-exam-in-scope-p '("anat" "skip") '(("anat") "skip")))
+  (should-not (gnosis-exam-in-scope-p nil '(("anat")))))
+
 (ert-deftest gnosis-test-exam-coverage-buckets ()
   "Partition seen themata into due, scheduled before exam, at risk and on track."
   (let* ((rows '((1 0 20261001 nil nil)            ; unseen
@@ -199,6 +206,29 @@ named, under today's implementation and the raised retention."
       (should (= 1 (caar (sqlite-select gnosis-db "SELECT COUNT(*) FROM review_events"))))
       (should (= 1 (caar (sqlite-select gnosis-db "SELECT COUNT(*) FROM scheduler_config")))))))
 
+(ert-deftest gnosis-test-exam-scope-rows-and-save ()
+  (gnosis-test-exam--with-db
+    (gnosis-test-exam--thema 51 '("anat"))
+    (gnosis-test-exam--thema 52 '("anat" "skip"))
+    (gnosis-test-exam--thema 53 '("phys"))
+    (gnosis-sqlite-execute gnosis-db "UPDATE scheduler_state SET suspended = 1 WHERE thema_id = 51")
+    (gnosis-test-exam--thema 54 '("anat"))
+    (should (equal '(52 54) (mapcar #'car (gnosis-exam-scope-rows '(("anat"))))))
+    (should (equal '(54) (mapcar #'car (gnosis-exam-scope-rows '(("anat") "skip")))))
+    (should (equal '(52 53 54) (mapcar #'car (gnosis-exam-scope-rows '(nil))))))
+  (gnosis-test-exam--with-db
+    (let ((id (gnosis-exam-save "Final" 20261120 '(("anat")))))
+      (should (= id (gnosis-exam-save "Final" 20261121 '(("anat" "neuro")))))
+      (should (equal (list :id id :name "Final" :exam-day 20261121 :target 0.95
+                           :tags '(("anat" "neuro")))
+                     (car (gnosis-exam-list)))))
+    (should-error (gnosis-exam-save "" 20261120 '(nil)) :type 'user-error)
+    (should-error (gnosis-exam-save "Bad" 20261131 '(nil)) :type 'user-error)
+    (should-error (gnosis-exam-save "Bad" 20261120 '(nil) 1.0) :type 'user-error)
+    ;; The retention grid ends at 0.999: higher targets are unsupported.
+    (should-error (gnosis-exam-save "Bad" 20261120 '(nil) 0.9995) :type 'user-error)
+    (should (gnosis-exam-save "High" 20261120 '(nil) 0.999))))
+
 ;;; Migration
 
 (defun gnosis-test-exam--schema-11 ()
@@ -295,9 +325,63 @@ named, under today's implementation and the raised retention."
                      (let ((e (car (gnosis-exam-list))))
                        (list (plist-get e :exam-day) (plist-get e :target))))))))
 
+(ert-deftest gnosis-test-exam-target-keeps-prompted-exam-and-owner ()
+  "Target writes the exam captured before its prompt, in its database only."
+  (gnosis-test-exam--with-db
+    (gnosis-exam-save "Alpha" 20261101 '(nil) 0.95)
+    (gnosis-exam-save "Beta" 20261201 '(nil) 0.95)
+    (gnosis-test-exam--in-view
+      (gnosis-test-exam--goto "Alpha")
+      ;; Point moves to another exam during the prompt.
+      (cl-letf (((symbol-function 'read-number)
+                 (lambda (&rest _) (gnosis-test-exam--goto "Beta") 0.97)))
+        (call-interactively #'gnosis-exam-set-target))
+      (should (equal '(("Alpha" 0.97) ("Beta" 0.95))
+                     (mapcar (lambda (e) (list (plist-get e :name) (plist-get e :target)))
+                             (gnosis-exam-list))))
+      ;; Database replaced during the prompt.
+      (gnosis-test-exam--goto "Alpha")
+      (let ((db-a gnosis-db))
+        (gnosis-test-with-db
+          (let ((db-b gnosis-db))
+            (gnosis-exam-save "Alpha" 20261101 '(nil) 0.95)
+            (unwind-protect
+                (progn
+                  (setq gnosis-db db-a)
+                  (cl-letf (((symbol-function 'read-number)
+                             (lambda (&rest _) (setq gnosis-db db-b) 0.99)))
+                    (should-error (call-interactively #'gnosis-exam-set-target)
+                                  :type 'user-error))
+                  (should (equal 0.95 (plist-get (car (gnosis-exam-list db-b)) :target)))
+                  (should (equal 0.97 (plist-get (car (gnosis-exam-list db-a)) :target))))
+              (setq gnosis-db db-b))))
+        (setq gnosis-db db-a)))))
+
 (defun gnosis-test-exam--associate (file)
   "Associate the current buffer with FILE inside `gnosis-dir'."
   (set-visited-file-name (expand-file-name file gnosis-dir) t))
+
+(ert-deftest gnosis-test-exam-delete-refuses-repurpose-during-confirmation ()
+  "Repurposing the view during confirmation refuses deletion."
+  (gnosis-test-exam--with-db
+    (gnosis-exam-save "A" 20261101 '(nil))
+    (with-temp-buffer
+      (gnosis-exam-mode)
+      (gnosis-exam-refresh)
+      (goto-char (point-min))
+      (cl-letf (((symbol-function 'yes-or-no-p)
+                 (lambda (&rest _) (gnosis-test-exam--associate "successor.txt") t)))
+        (should-error (call-interactively #'gnosis-exam-delete-at-point) :type 'user-error))
+      (should (gnosis-exam-list))
+      (set-buffer-modified-p nil)))
+  ;; Positive control: same owner confirms and deletes.
+  (gnosis-test-exam--with-db
+    (gnosis-exam-save "A" 20261101 '(nil))
+    (gnosis-test-exam--in-view
+      (cl-letf (((symbol-function 'yes-or-no-p) (lambda (&rest _) t)))
+        (call-interactively #'gnosis-exam-delete-at-point))
+      (should-not (gnosis-exam-list))
+      (should (string-match-p "No exams" (buffer-string))))))
 
 (ert-deftest gnosis-test-exam-batch-return-preserves-repurposed-buffer ()
   "A view repurposed during a batch refuses later checks and is not redrawn."
