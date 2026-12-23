@@ -333,13 +333,15 @@ impl BackgroundBuckets {
     }
 
     /// The text rows' backgrounds, the fringes, and the chrome rows'
-    /// backgrounds, each in draw order.
-    pub(super) fn finish(mut self) -> [Vec<RectInstance>; 3] {
+    /// backgrounds, each in draw order; and how many of the first are the
+    /// windows' own.
+    pub(super) fn finish(mut self) -> ([Vec<RectInstance>; 3], usize) {
+        let windows = self.window.len();
         for kind in [&mut self.stretch, &mut self.char, &mut self.image] {
             self.window.append(kind);
         }
         self.chrome_stretch.append(&mut self.chrome_char);
-        [self.window, self.fringes, self.chrome_stretch]
+        ([self.window, self.fringes, self.chrome_stretch], windows)
     }
 }
 
@@ -361,6 +363,7 @@ impl WgpuRenderer {
     /// as tall as BANDS make its row.
     pub(super) fn push_background(out: &mut BackgroundBuckets, params: &FrameParams<'_>, bands: &RowBgBands, glyph: &FrameGlyph) {
         let (frame, faces, (dx, dy)) = (params.frame_glyphs, params.faces, params.offset);
+        let bare = |bg: Color| super::blocks::ground(frame, glyph, bg).is_some();
         match glyph {
             FrameGlyph::Background { bounds, color } => {
                 add_rect(&mut out.window, bounds.x + dx, bounds.y + dy, bounds.width, bounds.height, color);
@@ -370,6 +373,7 @@ impl WgpuRenderer {
                 Self::add_paint_rect(&mut out.chrome_stretch, bg, paint, dx, dy);
             }
             FrameGlyph::Stretch { window_id, x, y, width, height, bg, face_id, clip_rect, .. } => {
+                if bare(*bg) { return; }
                 let (by, bh) = bands.stretch_span(*window_id, *face_id, faces, *bg, *y, *height);
                 let paint = super::clip::FacePaint::new(*face_id, Rect::new(*x, by, *width, bh), *clip_rect);
                 Self::add_paint_rect(&mut out.stretch, bg, paint, dx, dy);
@@ -381,6 +385,7 @@ impl WgpuRenderer {
             }
             FrameGlyph::Char { window_id, x, y, baseline, width, height, face_id, clip_rect, .. } | FrameGlyph::Shaped { window_id, x, y, baseline, width, height, face_id, clip_rect, .. } => {
                 let rf = cached_face(&mut out.text_face, frame, *face_id);
+                if bare(rf.bg) { return; }
                 let (by, bh) = bands.char_span(*window_id, *face_id, faces, *baseline, rf.bg, *y, *height);
                 let paint = super::clip::FacePaint::new(*face_id, Rect::new(*x, by, *width, bh), *clip_rect);
                 Self::add_paint_rect(&mut out.char, &rf.bg, paint, dx, dy);
@@ -392,6 +397,7 @@ impl WgpuRenderer {
             FrameGlyph::Image { face_id, row_role, clip_rect, box_rect, .. } if !row_role.is_chrome() => {
                 let paint = super::clip::FacePaint::new(*face_id, *box_rect, *clip_rect);
                 let rf = cached_face(&mut out.text_face, frame, paint.face_id());
+                if bare(rf.bg) { return; }
                 Self::add_paint_rect(&mut out.image, &rf.bg, paint, dx, dy);
             }
             FrameGlyph::FringeBitmap { .. } => Self::push_fringe(&mut out.fringes, frame, glyph, params.offset),
@@ -486,12 +492,17 @@ impl WgpuRenderer {
 /// below one rather than blending over it.
 pub(super) fn draw_background_quads(ctx: &mut FramePassCtx<'_, '_>, rects: Option<&Upload>, opacity: f32) {
     let Some(rects) = rects else { return };
+    draw_background_range(ctx, rects, 0..rects.count, opacity);
+}
+
+/// Draw the background rects of RECTS in RANGE, as `draw_background_quads`.
+pub(super) fn draw_background_range(ctx: &mut FramePassCtx<'_, '_>, rects: &Upload, range: std::ops::Range<u32>, opacity: f32) {
     if super::is_opaque(opacity) {
-        rects.draw_quads(&mut ctx.pass, ctx.pipes.quad());
+        rects.draw_quad_range(&mut ctx.pass, ctx.pipes.quad(), range);
         return;
     }
     ctx.pass.set_blend_constant(wgpu::Color { r: 0.0, g: 0.0, b: 0.0, a: f64::from(opacity) });
-    rects.draw_quads(&mut ctx.pass, ctx.pipes.background_quad());
+    rects.draw_quad_range(&mut ctx.pass, ctx.pipes.background_quad(), range);
 }
 
 /// Background RECTS as drawn at OPACITY: their colours scaled by it, which

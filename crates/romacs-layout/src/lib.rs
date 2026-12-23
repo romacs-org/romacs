@@ -18,6 +18,7 @@ mod selection_order_tests;
 mod alternative_state_tests;
 mod bars;
 mod bidi;
+mod blocks;
 mod catalog;
 mod chrome;
 mod faces;
@@ -70,7 +71,7 @@ fn metrics_snapshot(face: &Face) -> WindowSnapshot {
         id: 1, width: 1, height: 1, start_byte: 0, point_byte: 0, bidi: romacs_layout_input::BidiPolicy::default(), buffer_version: 0,
         text: TextSlice { extends: vec![], utf8: String::new(), face_runs: vec![], raw: vec![] }, mode_line: None,
         mode_line_face: FaceHandle(0), header_line: None, header_line_face: FaceHandle(0),
-        vscroll_px: 0, hscroll: Hscroll::default(), tab_width: 8, wrap: LineWrap::default(), cursor_off: false, cursor: CursorKinds::default(), stretches: vec![], images: vec![], wrap_flips: vec![], prefixes: vec![], line_numbers: None, chrome: WindowChrome::default(), faces: vec![face.clone()].into(),
+        vscroll_px: 0, hscroll: Hscroll::default(), tab_width: 8, wrap: LineWrap::default(), cursor_off: false, cursor: CursorKinds::default(), stretches: vec![], images: vec![], wrap_flips: vec![], prefixes: vec![], blocks: vec![], line_numbers: None, chrome: WindowChrome::default(), faces: vec![face.clone()].into(),
     }
 }
 
@@ -198,6 +199,8 @@ impl Store {
         let end = self.kept(columns, |kept| window::append_window(snapshot, window::Paint::Whole(frame, next_face), kept, origin, padding, cursor))?;
         if let Some(mut whole) = before {
             let oracle = whole::append_window(snapshot, &mut FrameGlyphBuilder::new(&mut whole), self.resolver()?, origin, padding, cursor, no_font)?;
+            // Its blocks are measured on the kept rows alone (`blocks`).
+            whole.blocks.clone_from(&frame.blocks);
             if oracle != end { self.mismatch(&format!("window {} ends {end:?}, whole {oracle:?}", snapshot.id)); }
             else if whole != *frame { self.mismatch(&format!("window {} paints otherwise than whole: {}", snapshot.id, differ(&whole, frame))); }
         }

@@ -14,6 +14,7 @@ use super::super::super::glyph_atlas::{
 };
 use super::super::super::vertex::{CoverageGlyphInstance, GlyphVertex};
 use super::super::WgpuRenderer;
+use super::super::blocks::Ground;
 use super::super::clip::{FacePaint, clip_geometry, moved};
 use super::super::frame_pass::FrameParams;
 use super::super::glyphs::{coverage_background_color, coverage_foreground_color};
@@ -122,6 +123,8 @@ struct CharPaint<'g> {
     ink_clip: Option<Rect>,
     fg: [f32; 4],
     bg: [f32; 4],
+    /// Its cell stands on more than one colour: its ink is blended with them.
+    blended: bool,
 }
 
 /// The per-glyph atlas tessellation of one text pass.
@@ -211,6 +214,8 @@ impl TextTessellator<'_, '_> {
             }
             _ => (rf.fg, rf.bg),
         };
+        let ground = super::super::blocks::ground(self.params.frame_glyphs, glyph, bg);
+        let bg = match ground { Some(Ground::Even(color)) => color, _ => bg };
         Some(CharPaint {
             index,
             glyph,
@@ -221,6 +226,7 @@ impl TextTessellator<'_, '_> {
             ink_clip: moved(glyph.ink_clip(), offset),
             fg: coverage_foreground_color(fg, fg.a),
             bg: coverage_background_color(bg),
+            blended: ground == Some(Ground::Mixed),
         })
     }
 
@@ -362,6 +368,10 @@ impl TextTessellator<'_, '_> {
         let Some(quad) = clip_coverage(quad, paint.ink_clip.as_ref()) else { return };
         if matches!(entry, AnyAtlasEntry::Color(_)) {
             out.color.push(entry, GlyphVertex::quad(quad.bounds, quad.uv, [1.0; 4]));
+            return;
+        }
+        if paint.blended {
+            out.overhang.push(entry, quad);
             return;
         }
         let opaque = if matches!(entry, AnyAtlasEntry::Subpixel(_)) { &mut out.subpixel } else { &mut out.mask };

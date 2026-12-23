@@ -12,7 +12,7 @@ use crate::faces::Faces;
 use crate::wrap::{Ask, Clip, Context, Mode, Pointed, Restart, Row as Wrapped, Started, Walk, Walked, settled_cursor};
 use crate::{CursorRect, Metrics, add_cursor, frozen, ink, px};
 use romacs_display_protocol::frame_glyphs::{FrameGlyphBuilder, GlyphRowRole};
-use romacs_display_protocol::{Color, DisplayWindowId, FaceId, FrameGlyphBuffer, Rect};
+use romacs_display_protocol::{Color, DisplayWindowId, FaceId, FrameGlyphBuffer, Rect, TextBlock};
 use std::ops::Not;
 use crate::faces::Fonts;
 use romacs_layout_input::{FaceHandle, Hscroll, LineNumbers, LineWrap, PointPlace, Row, TextSlice, WindowEnd, WindowSnapshot};
@@ -176,6 +176,22 @@ struct Placed {
     scroll_mark: Option<f32>,
 }
 
+impl Placed {
+    /// The row as a block's box needs it, in a text AREA, no
+    /// prefix before it when BARE.
+    fn line(&self, area: Rect, bare: bool) -> crate::blocks::Line {
+        let (seen, row) = (&self.seen, &self.row);
+        let origin = area.x + if seen.rtl { self.shift } else { -self.shift };
+        let text_end = if row.continued { seen.start + row.end } else { seen.end };
+        crate::blocks::Line {
+            bytes: seen.start + row.restart.at..text_end + usize::from(!row.continued && seen.newline), text_end,
+            top: area.y + self.y, bottom: area.y + self.y + row.height,
+            origin, left: bare.then_some(origin + row.x0), right: origin + row.pen, rtl: seen.rtl,
+            reordered: row.spans.is_some().then(|| row.ops.clone()).flatten(),
+        }
+    }
+}
+
 /// What a window's rows come to: the journal, each row's marks, the rows
 /// to paint, the cursor's rectangle, and whether the text's end was reached.
 struct View {
@@ -277,6 +293,7 @@ pub(crate) fn validate(snapshot: &WindowSnapshot) -> Result<bool, String> {
     if snapshot.width == 0 { return Ok(true); }
     crate::validate_runs(&snapshot.text, snapshot.faces.len())?;
     validate_prefixes(snapshot)?;
+    if !romacs_layout_input::blocks_fit(&snapshot.blocks, text, snapshot.faces.len()) { return Err("invalid block".into()); }
     if snapshot.stretches.windows(2).any(|w| w[0].byte >= w[1].byte)
         || snapshot.stretches.iter().any(|s| text.as_bytes().get(s.byte) != Some(&b' ')) {
         return Err("stretches out of order or not on a placeholder space".into());
@@ -408,6 +425,7 @@ pub(crate) fn append_window(snapshot: &WindowSnapshot, mut paint: Paint<'_>, kep
     let area = Rect::new(ox, oy, px::of(snapshot.width), body_height);
     frame.set_draw_context(window, GlyphRowRole::Text, Some(area));
     let placing = frozen::Window { id: window, area, room: ink::Room::of(&snapshot.chrome, padding), ids };
+    if !snapshot.blocks.is_empty() { frame.blocks.extend(blocks(snapshot, &layout, (window, area), &view.placed, &mut pass, kept)?); }
     for placed in view.placed {
         let rtl = placed.seen.rtl;
         let origin = (if rtl { ox + placed.shift } else { ox - placed.shift }, oy + placed.y);
@@ -422,6 +440,20 @@ pub(crate) fn append_window(snapshot: &WindowSnapshot, mut paint: Paint<'_>, kep
     let above = chrome.paint(frame, &view.end.rows, &view.marks, view.reached_end, (cursor, view.cursor), (top, header))?;
     *next_face = next.max(above);
     Ok(view.end)
+}
+
+/// The boxes of SNAPSHOT's blocks in WINDOW's text AREA, on the rows PLACED
+/// there. Only a byte inside a row is looked for by walking it.
+fn blocks(snapshot: &WindowSnapshot, frame: &Frame, (window, area): (DisplayWindowId, Rect), placed: &[Placed], pass: &mut Pass, kept: &mut Kept) -> Result<Vec<TextBlock>, String> {
+    let Some(gutter) = placed.first().map(|first| first.row.x0) else { return Ok(vec![]) };
+    let lines: Vec<_> = placed.iter().map(|placed| placed.line(area, snapshot.prefixes.is_empty())).collect();
+    crate::blocks::boxes(snapshot, (window, area, gutter), &lines, &mut |at, byte| {
+        let Placed { seen, row, .. } = &placed[at];
+        let context = context_of(snapshot, frame, pass, seen, kept)?;
+        let shown = Shown { seen: *seen, layout: 0, context, point: None, body: frame.body_height, paint: false };
+        let pointed = shown.probe(kept, &row.restart, byte - seen.start)?;
+        Ok(pointed.map_or(lines[at].right, |p| lines[at].origin + p.place.line_x - row.restart.continued))
+    })
 }
 
 /// The metrics the window gives the face at INDEX: PUBLISHED's when a
