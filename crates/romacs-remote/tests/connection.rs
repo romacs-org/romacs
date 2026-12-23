@@ -430,3 +430,19 @@ fn a_copy_onto_itself_is_refused_by_either_agent() {
         conn.close();
     }
 }
+
+/// A search opens files alone: nobody would write to the FIFO it met.
+#[test]
+fn a_search_passes_over_a_fifo_on_either_agent() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    fs::write(dir.path().join("file"), "a needle\n").expect("write");
+    assert!(Command::new("mkfifo").arg(dir.path().join("fifo")).status().expect("mkfifo").success());
+    let root = dir.path().to_string_lossy().into_owned();
+    let search = Request::Grep { root, pattern: "needle".into(), case_insensitive: false, max_matches: 10 };
+    for conn in [native(), python()] {
+        let answer = conn.ask_within(search.clone(), PROMPT, &mut || false);
+        let Ok(Response::GrepMatches(found)) = answer else { panic!("{answer:?}") };
+        assert_eq!(found.iter().map(|at| at.path.as_str()).collect::<Vec<_>>(), ["file"]);
+        conn.close();
+    }
+}
