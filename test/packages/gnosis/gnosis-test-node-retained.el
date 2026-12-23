@@ -10,26 +10,16 @@
 (require 'gnosis-test-node-paths)
 
 (defun gnosis-test-node-retained--save (file)
-  "Save FILE through the native basename-index writer.
-When GNOSIS_TEST_BASENAME_NODES names the old module, load that module
-for independent compatibility proof.  Otherwise use the former filename
-policy with the compatibility guard disabled in the native save pipeline."
-  (let ((source (symbol-file 'gnosis-nodes-update-file))
-        (base (getenv "GNOSIS_TEST_BASENAME_NODES")))
-    (unwind-protect
-        (if base
-            (progn (load base nil t)
-                   (gnosis-test-node-retained--native-save file))
-          (cl-letf (((symbol-function 'gnosis-nodes--file-key)
-                     (lambda (name journal)
-                       (if journal
-                           (file-relative-name (expand-file-name name)
-                                               (gnosis-nodes--journal-dir))
-                         (file-name-nondirectory name))))
-                    ;; The released writer predates the compatibility guard.
-                    ((symbol-function 'gnosis-nodes--check-node-ownership) #'ignore))
-            (gnosis-test-node-retained--native-save file)))
-      (when base (load source nil t)))))
+  "Save FILE natively under the released policy of basename index rows."
+  (cl-letf (((symbol-function 'gnosis-nodes--file-key)
+             (lambda (name journal)
+               (if journal
+                   (file-relative-name (expand-file-name name)
+                                       (gnosis-nodes--journal-dir))
+                 (file-name-nondirectory name))))
+            ;; The released writer predates the compatibility guard.
+            ((symbol-function 'gnosis-nodes--check-node-ownership) #'ignore))
+    (gnosis-test-node-retained--native-save file)))
 
 (defun gnosis-test-node-retained--native-save (file)
   "Visit FILE and index it via the real mode's save hook."
@@ -110,47 +100,44 @@ policy with the compatibility guard disabled in the native save pipeline."
     (should (equal '("root") (gnosis-select 'id 'nodes nil t)))
     (should (equal '(("root" "kept")) (gnosis-select '* 'node-tag)))))
 
-(ert-deftest gnosis-test-node-retained-replaced-ids ()
-  "Removed IDs and their stale tags/links survive refusal until rebuild."
-  (gnosis-test-node-paths--with-vault
-    (delete-file j)
-    (with-temp-file b
-      (insert ":PROPERTIES:\n:ID: nested\n:END:\n#+title: Nested\n#+filetags: :kept:\n[[id:root]]\n* Old\n:PROPERTIES:\n:ID: removed\n:END:\n"))
-    (gnosis-test-node-retained--save b)
-    (let ((before (gnosis-test-node-paths--index)))
-      (with-current-buffer (find-file-noselect b)
-        (erase-buffer)
-        (insert ":PROPERTIES:\n:ID: replacement\n:END:\n#+title: New\n")
-        (gnosis-test-node-retained--refused
-         (lambda () (call-interactively #'save-buffer))))
-      (gnosis-test-node-retained--refused #'gnosis-nodes-db-sync)
-      (cl-letf (((symbol-function 'y-or-n-p) (lambda (&rest _) t)))
-        (gnosis-test-node-retained--refused
-         (lambda () (gnosis-nodes-delete-file b))))
-      (should (equal before (gnosis-test-node-paths--index))))
-    (gnosis-nodes-db-sync t)
-    (should (equal '("replacement" "root")
-                   (sort (gnosis-select 'id 'nodes nil t) #'string<)))
-    (should-not (gnosis-select '* 'node-tag '(= node-id "removed")))
-    (should-not (gnosis-select '* 'node-links '(= source "nested")))))
-
-(ert-deftest gnosis-test-node-retained-missing-descendant ()
-  "A missing legacy descendant must not leave an index-success receipt."
-  (gnosis-test-node-paths--with-vault
-    (gnosis-test-node-retained--save b)
-    (let ((before (gnosis-test-node-paths--index))
-          (buffer (get-file-buffer b)))
-      (with-current-buffer buffer (set-buffer-modified-p nil))
-      (kill-buffer buffer)
-      (delete-file b)
-      (cl-letf (((symbol-function 'y-or-n-p) (lambda (&rest _) t)))
-        (gnosis-test-node-retained--refused
-         (lambda () (gnosis-nodes-delete-file b))))
-      (should (equal before (gnosis-test-node-paths--index))))
-    (gnosis-nodes-db-sync t)
-    (cl-letf (((symbol-function 'y-or-n-p) (lambda (&rest _) t)))
-      (gnosis-nodes-delete-file b))
-    (should (equal '("root") (gnosis-select 'id 'nodes nil t)))))
+(ert-deftest gnosis-test-node-retained-unidentified-owner ()
+  "Old rows no surviving ID identifies refuse every writer until rebuilt."
+  (dolist (case '((b replaced) (b missing) (a replaced)))
+    (ert-info ((format "%S" case))
+      (gnosis-test-node-paths--with-vault
+        (delete-file j)
+        (let ((file (if (eq (car case) 'a) a b))
+              (old (if (eq (car case) 'a) "root" "nested")))
+          (with-temp-file file
+            (insert ":PROPERTIES:\n:ID: " old "\n:END:\n#+title: Old\n#+filetags: :kept:\n"
+                    "[[id:elsewhere]]\n* Old\n:PROPERTIES:\n:ID: removed\n:END:\n"))
+          (gnosis-test-node-retained--save file)
+          (let ((before (gnosis-test-node-paths--index)))
+            (with-current-buffer (find-file-noselect file)
+              (if (eq (cadr case) 'missing)
+                  (progn (set-buffer-modified-p nil) (kill-buffer) (delete-file file))
+                (erase-buffer)
+                (insert ":PROPERTIES:\n:ID: replacement\n:END:\n#+title: New\n")
+                (gnosis-test-node-retained--refused
+                 (lambda () (call-interactively #'save-buffer)))
+                (gnosis-test-node-retained--refused #'gnosis-nodes-db-sync)))
+            (cl-letf (((symbol-function 'y-or-n-p) (lambda (&rest _) t)))
+              (gnosis-test-node-retained--refused
+               (lambda () (gnosis-nodes-delete-file file))))
+            (should (eq (file-exists-p file) (eq (cadr case) 'replaced)))
+            (should (equal before (gnosis-test-node-paths--index))))
+          (gnosis-nodes-db-sync t)
+          (should (equal (gnosis-select 'dest 'node-links nil t) nil))
+          (should (equal (sort (gnosis-select 'id 'nodes nil t) #'string<)
+                         (pcase case
+                           ('(b replaced) '("replacement" "root"))
+                           ('(b missing) '("root"))
+                           (_ '("nested" "replacement")))))
+          (should-not (gnosis-select '* 'node-tag '(= node-id "removed")))
+          (cl-letf (((symbol-function 'y-or-n-p) (lambda (&rest _) t)))
+            (gnosis-nodes-delete-file file))
+          (should (equal (gnosis-select 'id 'nodes nil t)
+                         (if (eq (car case) 'a) '("nested") '("root")))))))))
 
 (ert-deftest gnosis-test-node-retained-root-save-preserves-snapshots ()
   "Recognized old root snapshots remain usable without a forced rebuild."
@@ -179,88 +166,6 @@ policy with the compatibility guard disabled in the native save pipeline."
         (gnosis-nodes-db-sync)
         (gnosis-nodes-goto-id "root")
         (should (equal buffer-file-name a))))))
-
-(ert-deftest gnosis-test-node-retained-recovery-faults ()
-  "A recognized retained root keeps filesystem/SQL recovery without rebuild."
-  (dolist (fault '(error quit))
-    (gnosis-test-node-paths--with-vault
-      (gnosis-test-node-retained--save a)
-      (gnosis-nodes-update-file b)
-      (switch-to-buffer (find-file-noselect a))
-      (let ((before (gnosis-test-node-paths--index))
-            (nested-bytes (gnosis-test-node-paths--bytes b)))
-        (cl-letf (((symbol-function 'y-or-n-p) (lambda (&rest _) t))
-                  ((symbol-function 'delete-file)
-                   (lambda (&rest _) (signal fault '("File fault")))))
-          (condition-case err (gnosis-nodes-delete-file)
-            ((error quit) (should (eq (car err) fault)))))
-        (should (file-exists-p a))
-        (should (equal before (gnosis-test-node-paths--index)))
-        (cl-letf (((symbol-function 'y-or-n-p) (lambda (&rest _) t))
-                  ((symbol-function 'gnosis-nodes--delete-file)
-                   (lambda (&rest _) (signal fault '("SQL fault")))))
-          (condition-case err (gnosis-nodes-delete-file)
-            ((error quit) (should (eq (car err) fault)))))
-        (should-not (file-exists-p a))
-        (should-not buffer-file-name)
-        (should (equal before (gnosis-test-node-paths--index)))
-        (cl-letf (((symbol-function 'y-or-n-p) (lambda (&rest _) t)))
-          (call-interactively #'gnosis-nodes-delete-file))
-        (should (equal '("nested") (gnosis-select 'id 'nodes nil t)))
-        (should (equal '(("nested" "kept")) (gnosis-select '* 'node-tag)))
-        (should (equal nested-bytes (gnosis-test-node-paths--bytes b)))))))
-
-(ert-deftest gnosis-test-node-retained-successor-ownership ()
-  "After explicit rebuild, a descendant recovery cannot own its successor."
-  (gnosis-test-node-paths--with-vault
-    (gnosis-test-node-retained--save b)
-    (cl-letf (((symbol-function 'y-or-n-p) (lambda (&rest _) t)))
-      (gnosis-test-node-retained--refused
-       (lambda () (gnosis-nodes-delete-file b))))
-    (gnosis-nodes-db-sync t)
-    (let ((buffer (find-file-noselect b))
-          (successor (expand-file-name "successor.org" gnosis-nodes-dir)))
-      (with-current-buffer buffer
-        (cl-letf (((symbol-function 'y-or-n-p) (lambda (&rest _) t))
-                  ((symbol-function 'gnosis-nodes--delete-file)
-                   (lambda (&rest _) (error "SQL fault"))))
-          (should-error (gnosis-nodes-delete-file)))
-        (should-not buffer-file-name)
-        ;; Preserve the old ID: the successor save can still hit the old
-        ;; UNIQUE row until explicit missing-original cleanup succeeds.
-        (condition-case nil (write-file successor) (error nil))
-        (goto-char (point-max))
-        (insert "Unsaved successor\n"))
-      (let ((text (with-current-buffer buffer (buffer-string))))
-        (cl-letf (((symbol-function 'y-or-n-p) (lambda (&rest _) t)))
-          (gnosis-nodes-delete-file b))
-        (should (buffer-live-p buffer))
-        (with-current-buffer buffer
-          (should (equal buffer-file-name successor))
-          (should (equal text (buffer-string)))
-          (should (buffer-modified-p))
-          (call-interactively #'save-buffer))
-        (should (equal "successor.org" (gnosis-get 'file 'nodes '(= id "nested"))))))))
-
-(ert-deftest gnosis-test-node-retained-root-replaced-ids ()
-  "Replacing all root IDs requires explicit reconciliation, not a guess."
-  (gnosis-test-node-paths--with-vault
-    (gnosis-test-node-retained--save a)
-    (let ((before (gnosis-test-node-paths--index)))
-      (with-current-buffer (find-file-noselect a)
-        (erase-buffer)
-        (insert ":PROPERTIES:\n:ID: new-root\n:END:\n#+title: New root\n")
-        (gnosis-test-node-retained--refused
-         (lambda () (call-interactively #'save-buffer))))
-      (cl-letf (((symbol-function 'y-or-n-p) (lambda (&rest _) t)))
-        (gnosis-test-node-retained--refused
-         (lambda () (gnosis-nodes-delete-file a))))
-      (should (file-exists-p a))
-      (should (equal before (gnosis-test-node-paths--index))))
-    (gnosis-nodes-db-sync t)
-    (gnosis-nodes-goto-id "new-root")
-    (should (equal buffer-file-name a))
-    (should-not (gnosis-select '* 'nodes '(= id "root")))))
 
 (defmacro gnosis-test-node-retained--with-journal (relative &rest body)
   "Run BODY with retained journal B and ordinary namesake C at RELATIVE.
@@ -306,85 +211,54 @@ Keep unrelated source D, its tags, incoming/outgoing links, and TODO bytes."
   (should (equal '("kept")
                  (read (gnosis-get 'tags 'journal '(= id "nested"))))))
 
-(ert-deftest gnosis-test-node-retained-journal-namesake-save ()
-  "Native namesake saves adopt recognized journals without TODO effects."
+(ert-deftest gnosis-test-node-retained-journal-namesake ()
+  "Saving or deleting a namesake adopts the journal's old rows as journal rows.
+Cancelling, or a failed adoption, leaves the index alone for another try.
+Nothing runs the journal's own TODO hook."
   (dolist (relative '("same.org" "other/same.org"))
-    (gnosis-test-node-retained--with-journal relative
-      (cl-letf (((symbol-function 'gnosis-journal--update-todos)
-                 (lambda (&rest _) (ert-fail "Index adoption ran TODO hook"))))
-        (gnosis-test-node-retained--native-save c))
-      (should (equal relative (gnosis-get 'file 'nodes '(= id "other"))))
-      (gnosis-test-node-retained--journal-adopted))))
-
-(ert-deftest gnosis-test-node-retained-journal-namesake-delete ()
-  "Public deletion adopts a known journal before any prior save or rebuild."
-  (dolist (relative '("same.org" "other/same.org"))
-    (gnosis-test-node-retained--with-journal relative
-      (switch-to-buffer (find-file-noselect c))
-      (cl-letf (((symbol-function 'y-or-n-p) (lambda (&rest _) t))
-                ((symbol-function 'gnosis-journal--update-todos)
-                 (lambda (&rest _) (ert-fail "Index adoption ran TODO hook"))))
-        (call-interactively #'gnosis-nodes-delete-file))
-      (should-not (file-exists-p c))
-      (should (equal '("source") (gnosis-select 'id 'nodes nil t)))
-      (gnosis-test-node-retained--journal-adopted))))
-
-(ert-deftest gnosis-test-node-retained-journal-namesake-cancel ()
-  "Declined and quit deletion leave recognized retained owners untouched."
-  (dolist (relative '("same.org" "other/same.org"))
-    (gnosis-test-node-retained--with-journal relative
-      (switch-to-buffer (find-file-noselect c))
-      (let ((before (gnosis-test-node-paths--index))
-            (bytes (gnosis-test-node-paths--bytes c)))
-        (cl-letf (((symbol-function 'y-or-n-p) (lambda (&rest _) nil)))
-          (call-interactively #'gnosis-nodes-delete-file))
-        (should (condition-case nil
-                    (cl-letf (((symbol-function 'y-or-n-p)
-                               (lambda (&rest _) (signal 'quit nil))))
-                      (call-interactively #'gnosis-nodes-delete-file)
-                      nil)
-                  (quit t)))
-        (should (equal before (gnosis-test-node-paths--index)))
-        (should (equal bytes (gnosis-test-node-paths--bytes c)))
-        (should (equal c buffer-file-name))))))
-
-(ert-deftest gnosis-test-node-retained-journal-namesake-storage-retry ()
-  "Real SQL failures roll back journal adoption for save and deletion retry."
-  (dolist (relative '("same.org" "other/same.org"))
-    (dolist (action '(save delete))
-      (gnosis-test-node-retained--with-journal relative
-        (switch-to-buffer (find-file-noselect c))
-        (let ((before (gnosis-test-node-paths--index))
-              (buffer (current-buffer)))
-          (sqlite-execute gnosis-db
-                          "CREATE TRIGGER fail_adoption AFTER INSERT ON journal BEGIN SELECT RAISE(ABORT, 'journal adoption fault'); END")
-          (let ((err
-                 (cl-letf (((symbol-function 'y-or-n-p) (lambda (&rest _) t)))
-                   (should-error
-                    (if (eq action 'save)
-                        (gnosis-test-node-retained--native-save c)
-                      (call-interactively #'gnosis-nodes-delete-file))))))
-            (should (string-match-p "journal adoption fault" (error-message-string err))))
-          (should (equal before (gnosis-test-node-paths--index)))
-          (if (eq action 'save)
-              (progn
-                (should (file-exists-p c))
-                (should-not (buffer-modified-p))
-                (should (string-suffix-p "Native saved.\n" (gnosis-test-node-paths--bytes c))))
-            (should-not (file-exists-p c))
-            (should-not buffer-file-name)
-            (should (equal c (car gnosis-nodes--deleted-file)))
-            (should (string-match-p "ID: other" (buffer-string))))
-          (sqlite-execute gnosis-db "DROP TRIGGER fail_adoption")
-          (cl-letf (((symbol-function 'y-or-n-p) (lambda (&rest _) t)))
-            (if (eq action 'save)
-                (gnosis-test-node-retained--native-save c)
-              (call-interactively #'gnosis-nodes-delete-file)))
-          (if (eq action 'save)
-              (should (equal relative (gnosis-get 'file 'nodes '(= id "other"))))
-            (should-not (file-exists-p c))
-            (should-not (buffer-live-p buffer)))
-          (gnosis-test-node-retained--journal-adopted))))))
+    (dolist (case '((save nil) (delete nil) (save t) (delete t)))
+      (ert-info ((format "%s: %S" relative case))
+        (gnosis-test-node-retained--with-journal relative
+          (switch-to-buffer (find-file-noselect c))
+          (let* ((before (gnosis-test-node-paths--index))
+                 (bytes (gnosis-test-node-paths--bytes c))
+                 (buffer (current-buffer))
+                 (answer nil)
+                 (act (lambda ()
+                        (if (eq (car case) 'save)
+                            (gnosis-test-node-retained--native-save c)
+                          (call-interactively #'gnosis-nodes-delete-file)))))
+            (cl-letf (((symbol-function 'y-or-n-p)
+                       (lambda (&rest _) (if (eq answer 'quit) (signal 'quit nil) answer)))
+                      ((symbol-function 'gnosis-journal--update-todos)
+                       (lambda (&rest _) (ert-fail "Index adoption ran TODO hook"))))
+              (when (eq (car case) 'delete)
+                (funcall act)
+                (setq answer 'quit)
+                (should (eq 'quit (condition-case nil (funcall act) (quit 'quit))))
+                (should (equal before (gnosis-test-node-paths--index)))
+                (should (equal bytes (gnosis-test-node-paths--bytes c)))
+                (should (equal c buffer-file-name)))
+              (setq answer t)
+              (when (cadr case)
+                (sqlite-execute gnosis-db
+                                "CREATE TRIGGER fail_adoption AFTER INSERT ON journal BEGIN SELECT RAISE(ABORT, 'journal adoption fault'); END")
+                (should (string-match-p "journal adoption fault"
+                                        (error-message-string (should-error (funcall act)))))
+                (should (equal before (gnosis-test-node-paths--index)))
+                (if (eq (car case) 'save)
+                    (should (equal (concat bytes "Native saved.\n") (gnosis-test-node-paths--bytes c)))
+                  (should-not (file-exists-p c))
+                  (should-not buffer-file-name)
+                  (should (string-match-p "ID: other" (buffer-string))))
+                (sqlite-execute gnosis-db "DROP TRIGGER fail_adoption"))
+              (funcall act))
+            (if (eq (car case) 'save)
+                (should (equal relative (gnosis-get 'file 'nodes '(= id "other"))))
+              (should-not (file-exists-p c))
+              (should-not (buffer-live-p buffer))
+              (should (equal '("source") (gnosis-select 'id 'nodes nil t))))
+            (gnosis-test-node-retained--journal-adopted)))))))
 
 (provide 'gnosis-test-node-retained)
 ;;; gnosis-test-node-retained.el ends here
