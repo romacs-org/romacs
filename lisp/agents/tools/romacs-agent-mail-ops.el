@@ -78,9 +78,10 @@
 (defun romacs-agent-mail--defer (timeout start &optional cleanup late)
   "Run async START with `(RESOLVE REJECT)', deferring up to TIMEOUT seconds.
 CLEANUP runs with no arguments when the deferred request retires.  LATE,
-a function of what is said at the timeout, returns what to say instead."
+called at the timeout with what is said then, returns what to say instead.
+With LATE, START gets a third function, which returns non-nil while the
+request still waits: not answered, timed out or cancelled."
   (let ((state nil)
-        (late-text (funcall (or late #'identity) (format "Mail daemon did not answer within %ds" timeout)))
         (deadline (+ (float-time) timeout)))
     (cl-labels ((resolve (value)
                   (unless state
@@ -89,8 +90,9 @@ a function of what is said at the timeout, returns what to say instead."
                 (reject (msg)
                   (unless state
                     (setq state (list 'err msg))
-                    (romacs-mcp-deferred-wake))))
-      (funcall start #'resolve #'reject)
+                    (romacs-mcp-deferred-wake)))
+                (waiting-p () (null state)))
+      (apply start #'resolve #'reject (and late (list #'waiting-p)))
       (pcase state
         (`(ok ,val) val)
         (`(err ,msg) (user-error "%s" msg))
@@ -100,7 +102,9 @@ a function of what is said at the timeout, returns what to say instead."
                 (`(ok ,val) (list val))
                 (`(err ,msg) (user-error "%s" msg))
                 (_ (when (>= (float-time) deadline)
-                     (user-error "%s" late-text)))))
+                     (setq state 'late)
+                     (user-error "%s" (funcall (or late #'identity)
+                                               (format "Mail daemon did not answer within %ds" timeout)))))))
             deadline
             (lambda ()
               (unless state (setq state 'cancelled))
@@ -529,29 +533,35 @@ DRAFT-BUF is a caller-owned draft; OWNED-BUF is a transient compose buffer."
   (require 'romacs-mail-send)
   (let* ((draft-name (romacs-agent-mail--nonempty-arg arguments "draft"))
          (mode (or (romacs-mcp-arg arguments "mode") "compose"))
-         (dry-run (eq (romacs-agent-mail--bool-arg arguments "dry_run") t)))
+         (dry-run (eq (romacs-agent-mail--bool-arg arguments "dry_run") t))
+         (dispatched nil))
     (romacs-agent-mail--defer
      romacs-agent-mail--long-timeout
-     (lambda (resolve reject)
-       (if draft-name
-           (let* ((buf (romacs-agent-mail--find-draft-buffer draft-name))
-                  (encoded (romacs-agent-mail--encode-to-spool buf)))
-             (romacs-agent-mail--send-encoded encoded buf nil dry-run resolve reject))
-         (cl-flet ((finish (orig-msg)
-                     (let ((buf (romacs-agent-mail--build-compose mode arguments orig-msg)))
-                       (condition-case err
-                           (let ((encoded (romacs-agent-mail--encode-to-spool buf)))
-                             (romacs-agent-mail--send-encoded encoded nil buf dry-run resolve reject))
-                         ((error quit)
-                          (when (buffer-live-p buf)
-                            (let ((kill-buffer-query-functions nil)) (kill-buffer buf)))
-                          (funcall reject (error-message-string err)))))))
-           (if (equal mode "compose")
-               (finish nil)
-             (romacs-agent-mail--fetch-target-message arguments #'finish reject)))))
+     (lambda (resolve reject waiting-p)
+       (cl-labels ((send (draft owned)
+                     (let ((encoded (romacs-agent-mail--encode-to-spool (or draft owned))))
+                       ;; Signing can wait, and the request retire meanwhile.
+                       (if (not (funcall waiting-p))
+                           (progn (delete-file (plist-get encoded :spool))
+                                  (romacs-agent-mail--kill-draft owned))
+                         (setq dispatched (not dry-run))
+                         (romacs-agent-mail--send-encoded encoded draft owned dry-run resolve reject))))
+                   (finish (orig-msg)
+                     (when (funcall waiting-p)
+                       (let ((buf (romacs-agent-mail--build-compose mode arguments orig-msg)))
+                         (condition-case err
+                             (send nil buf)
+                           ((error quit)
+                            (romacs-agent-mail--kill-draft buf)
+                            (funcall reject (error-message-string err))))))))
+         (cond (draft-name (send (romacs-agent-mail--find-draft-buffer draft-name) nil))
+               ((equal mode "compose") (finish nil))
+               (t (romacs-agent-mail--fetch-target-message arguments #'finish reject)))))
      nil
-     ;; The answer still comes, and tidies up; only the agent is gone.
-     (unless dry-run #'romacs-mail-send-unconfirmed-text))))
+     ;; Once dispatched the answer still comes, and tidies up.
+     (lambda (why)
+       (if dispatched (romacs-mail-send-unconfirmed-text why)
+         (format "The mail was not sent: %s" why))))))
 
 (defun romacs-agent-mail--syncable-accounts ()
   "Return names of configured accounts in `romacs-mail-accounts' with `:imap'."

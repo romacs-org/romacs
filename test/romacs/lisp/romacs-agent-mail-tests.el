@@ -494,6 +494,54 @@ the message's file."
         (delete-directory dir t)))))
 
 
+;; A reply first fetches its original.  Once the agent is told that it was
+;; not sent, or took the request back, that answer must send nothing.
+(ert-deftest romacs-agent-mail-send-retired-before-dispatch-sends-nothing ()
+  (require 'romacs-mail-send)
+  (dolist (when '(in-time timeout cancel timeout-in-encode))
+    (let* ((dir (make-temp-file "rmail-agent-fetch-" t))
+           (process-environment (cons (concat "XDG_RUNTIME_DIR=" dir) process-environment))
+           (romacs-mail-accounts '(("Work" :address "me@example.org" :smtp "smtp.example.org:587")))
+           (romacs-agent-mail--long-timeout 0)
+           (build (symbol-function 'romacs-agent-mail--build-compose))
+           (encode (symbol-function 'romacs-agent-mail--encode-to-spool))
+           (before (buffer-list)) (inhibit-message t)
+           (methods nil) (fetched nil) (deferred nil) (text nil))
+      (cl-labels ((retire ()
+                    (unless (eq when 'cancel)
+                      (setq text (cadr (should-error (funcall (nth 1 deferred)) :type 'user-error))))
+                    (funcall (nth 3 deferred))))
+        (unwind-protect
+            (cl-letf (((symbol-function 'romacs-mail-request)
+                       (lambda (method _params callback)
+                         (push method methods)
+                         (when (equal method "show") (setq fetched callback))))
+                      ((symbol-function 'romacs-agent-mail--build-compose)
+                       (lambda (_mode arguments _orig) (funcall build "compose" arguments nil)))
+                      ((symbol-function 'romacs-agent-mail--encode-to-spool)
+                       (lambda (buf)
+                         (prog1 (funcall encode buf)
+                           (when (eq when 'timeout-in-encode) (retire))))))
+              (setq deferred (romacs-agent-mail--send
+                              (romacs-mcp--object "mode" "reply" "message" 5 "to" "a@example.org"
+                                                  "subject" "s" "body" "b")))
+              (when (memq when '(timeout cancel)) (retire))
+              (funcall fetched (romacs-mcp--object "messages" (vector (romacs-mcp--object "id" 5))) nil)
+              (if (eq when 'in-time)
+                  (progn
+                    (should (equal methods '("send" "show")))
+                    (retire)
+                    (should (string-match-p "may have been sent" text)))
+                (should (equal methods '("show")))
+                (unless (eq when 'cancel)
+                  (should (string-match-p "was not sent" text))
+                  (should-not (string-match-p "may have been" text)))
+                (should-not (cl-set-difference (buffer-list) before))
+                (should-not (directory-files-recursively dir "\\.eml\\'"))))
+          (dolist (buf (cl-set-difference (buffer-list) before))
+            (let ((kill-buffer-query-functions nil)) (kill-buffer buf)))
+          (delete-directory dir t))))))
+
 (ert-deftest romacs-agent-mail-e2e-draft-send-dry-run-and-allowlist ()
   (let ((mail-root (make-temp-file "rmail-agent-send-" t)))
     (unwind-protect
