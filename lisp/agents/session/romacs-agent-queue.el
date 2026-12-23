@@ -317,7 +317,7 @@ running is attached; a stopped harness is resumed once it has gone
 not resumed by a message: `user-error' says to resume it."
   (cond ((romacs-agent--per-turn-p session))
         ((romacs-agent-stopped session)
-         (cond ((process-live-p (romacs-agent-connection session)) (romacs-agent--release-reap session))
+         (cond ((process-live-p (romacs-agent-connection session)) (romacs-agent--finish-reap session))
                ((eq (romacs-agent--session-host-tracking session) 'supervisor) (romacs-agent--resume-promised session))
                (t (romacs-agent-resume session t))))
         ((romacs-agent--ended-p session) (romacs-agent--message-ended session))
