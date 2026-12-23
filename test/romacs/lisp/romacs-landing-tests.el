@@ -158,7 +158,7 @@
            (should (eq (key-binding "f") #'find-file))
            (should (eq (key-binding "o") #'project-switch-project))
            (should (eq (key-binding "a") 'romacs-agent-start))
-           (should (eq (key-binding "t") #'help-with-tutorial))
+           (should (eq (key-binding "t") #'romacs-manual-first-steps))
            (should-error (insert "oops") :type 'buffer-read-only)))
       (romacs-mode-menu-mode (if was-on 1 -1)))))
 

@@ -220,7 +220,7 @@
 (custom--add-custom-loads 'gud '(gdb-mi gud))
 (custom--add-custom-loads 'hardware '(battery))
 (custom--add-custom-loads 'heex-ts '(heex-ts-mode))
-(custom--add-custom-loads 'help '(apropos cus-edit ehelp help-at-pt help-fns help-macro help-mode info info-look man tutorial which-key))
+(custom--add-custom-loads 'help '(apropos cus-edit ehelp help-at-pt help-fns help-macro help-mode info info-look man which-key))
 (custom--add-custom-loads 'help-at-pt '(help-at-pt))
 (custom--add-custom-loads 'hexl '(hexl))
 (custom--add-custom-loads 'hi-lock '(hi-lock))

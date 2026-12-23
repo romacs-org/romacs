@@ -161,7 +161,7 @@ at each.")
                      (if (eq romacs-editing-style 'emacs)
                          (list 'romacs-landing-pause (romacs-key-hint-label 'romacs-landing-pause))
                        '(romacs-evil-leader "leader"))
-                     '(help-with-tutorial "tutorial")))
+                     '(romacs-manual-first-steps "first steps")))
         (line ""))
     (pcase-dolist (`(,command ,label) specs)
       (when-let* ((hint (romacs-landing--hint command label)))
@@ -407,7 +407,7 @@ the logo's motion.  The display places it wherever the window scrolls."
   :doc "Welcome commands in *Romacs*."
   "SPC" #'romacs-landing-pause
   "r" #'romacs-landing-restart
-  "t" #'help-with-tutorial
+  "t" #'romacs-manual-first-steps
   "f" #'find-file
   "o" #'project-switch-project
   "a" #'romacs-agent-start
@@ -443,7 +443,7 @@ the logo's motion.  The display places it wherever the window scrolls."
                                         "Vim · Experimental" "Evil (Vim) · Experimental"))
       romacs-landing-use-hybrid "Hybrid · Experimental"
       :group "Welcome"
-      help-with-tutorial "Tutorial"
+      romacs-manual-first-steps "First steps"
       romacs-landing-pause (lambda () (if (romacs-animate-paused-p 'romacs-landing)
                                          "Resume" "Pause"))
       romacs-landing-restart "Restart"

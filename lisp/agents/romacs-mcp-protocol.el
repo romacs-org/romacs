@@ -12,6 +12,8 @@
 (require 'romacs-mcp-peer)
 (require 'romacs-mcp-arguments)
 
+(declare-function romacs-manual-answer "romacs-manual" (query))
+
 (defcustom romacs-mcp-full-access t
   "Non-nil means MCP clients may evaluate arbitrary Lisp in this editor.
 When non-nil, the `romacs_eval' tool is listed and callable.  It runs
@@ -197,7 +199,8 @@ romacs_eval (Emacs Lisp in the session). Others: buffers and files \
 (romacs_send_keys, romacs_wait_idle); options (romacs_option_*); agents \
 (romacs_delegate_task, romacs_task_*, romacs_orchestrator_capabilities); restart \
 (romacs_restart*, romacs_call_outcome); development (romacs_lint, romacs_dev_*, romacs_live_*); \
-gnosis (gnosis_*); mail (mail_*); terminals (term_*). romacs_help lists them all, one line each."
+gnosis (gnosis_*); mail (mail_*); terminals (term_*). romacs_help lists them all, one line \
+each; with a query it answers from the Romacs manual."
   "What an MCP client is told at initialization: the entry points and the
 tools' groups, short, since every session pays for it.")
 
@@ -221,7 +224,12 @@ tools' groups, short, since every session pays for it.")
   (let ((description (plist-get tool :description)))
     (if (functionp description) (funcall description) description)))
 
-(defun romacs-mcp--help (_arguments)
+(defun romacs-mcp--help (arguments)
+  "What the manual says of ARGUMENTS' query, or without one every tool."
+  (let ((query (or (romacs-mcp-arg arguments "query") "")))
+    (if (string-blank-p query) (romacs-mcp--tool-index) (romacs-manual-answer query))))
+
+(defun romacs-mcp--tool-index ()
   "The tools offered, by group, each with its description's first sentence."
   (let ((groups (mapcar (lambda (g) (cons (car g) nil)) romacs-mcp--tool-groups))
         (other nil))

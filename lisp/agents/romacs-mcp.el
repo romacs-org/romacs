@@ -577,8 +577,9 @@ The printed value is bounded; effects are not rolled back on failure."
  (romacs-mcp--schema nil nil) (lambda (_) (romacs-mcp-identity))
  (romacs-mcp--object "readOnlyHint" t))
 (romacs-mcp-register-tool
- "romacs_help" "Every tool, by group, with one line each."
- (romacs-mcp--schema nil nil) #'romacs-mcp--help
+ "romacs_help" "Every tool, by group, with one line each. With query (a topic or question, as \"restart\" \
+or \"mail accounts\"): what the Romacs manual says of it, with the commands' current keys and the options' values."
+ (romacs-mcp--schema '(("query" . "string")) nil) #'romacs-mcp--help
  (romacs-mcp--object "readOnlyHint" t))
 ;; The editor's own, until a layer registers a richer one (romacs-agent-tools's,
 ;; with a budget): loading this file again keeps that one.

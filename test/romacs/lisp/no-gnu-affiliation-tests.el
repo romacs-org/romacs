@@ -177,9 +177,9 @@ selected window when CONCISE."
         (romacs-landing-show concise))
       (should (equal shown (list "*Romacs*" concise))))))
 
-(ert-deftest no-gnu-affiliation-landing-tutorial ()
-  "`t' on the landing opens the tutorial."
+(ert-deftest no-gnu-affiliation-landing-first-steps ()
+  "`t' on the landing opens the manual's first steps."
   (require 'romacs-landing)
-  (should (eq (keymap-lookup romacs-landing-map "t") #'help-with-tutorial)))
+  (should (eq (keymap-lookup romacs-landing-map "t") #'romacs-manual-first-steps)))
 
 ;;; no-gnu-affiliation-tests.el ends here

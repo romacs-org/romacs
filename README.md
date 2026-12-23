@@ -17,7 +17,7 @@
 >
 > The plan is to never leave. If a computer can do it, I want to do it in Romacs, whether that's simulating a galaxy, exploring a brain scan or playing Doom. Write it in any language and use Elisp as the glue. It also edits text, if you're into that.
 
-<p align="center"><a href="#install"><strong>Install</strong></a> · <a href="https://romacs.org/about">About</a> · <a href="https://romacs.org/extensions">Extensions</a> · <a href="doc/getting-started.org">Getting started</a> · <a href="doc/benchmarks.md">Benchmarks</a></p>
+<p align="center"><a href="#install"><strong>Install</strong></a> · <a href="https://romacs.org/about">About</a> · <a href="https://romacs.org/extensions">Extensions</a> · <a href="etc/manual.org">Manual</a> · <a href="doc/benchmarks.md">Benchmarks</a></p>
 
 Romacs comes with a Chromium-based browser, a mail client, a PDF and EPUB reader, terminals, Org and a board for your coding agents. They all live in one Lisp session. If you don't like how one of them behaves, change its Lisp while it's running or ask an agent to do it.
 
@@ -29,7 +29,7 @@ Codex, Claude Code and Antigravity run as chats in Romacs. They can use the same
 
 An agent hacking on Romacs can restart it into the build it just made and carry on with the same conversation. Your windows, unsaved edits and undo history come back too. If the new build won't start, you get the old one back.
 
-Agents can also hand work to each other. Have Claude Code write a patch and Codex review it, then follow both from the [agent board](doc/agents.org).
+Agents can also hand work to each other. Have Claude Code write a patch and Codex review it, then follow both from the [agent board](etc/manual.org#agents).
 
 ## Elisp as glue
 
@@ -65,8 +65,8 @@ curl -fsSL https://romacs.org/install.sh | bash
 
 Run `romacs` to start. If your shell can't find it, run `~/.local/bin/romacs`.
 
-[Install, upgrade and uninstall](doc/getting-started.org) · [First session](doc/getting-started.org#your-first-session) ·
-[Moving from GNU Emacs](doc/gnu-emacs.org) · [Report a bug](doc/getting-started.org#report-a-bug)
+[Install, upgrade and uninstall](doc/getting-started.org) · [First steps](etc/manual.org#first-steps) ·
+[Coming from Emacs](etc/manual.org#coming-from-emacs) · [Report a bug](etc/manual.org#reporting-a-bug)
 
 ### Experimental macOS support
 
@@ -76,15 +76,16 @@ Apple Silicon only. See the
 ## Romacs 101
 
 On the welcome screen, press `a` to start an agent session or `f` to open a file.
-Choose your [editing style](doc/getting-started.org#editing-styles) with
+Choose your [editing style](etc/manual.org#vim-keys) with
 `E` for Emacs (the default), `V` for Vim or `H` for Hybrid.
 
 With the default bindings, `C-x C-a a` means Ctrl+x, Ctrl+a, then a on its own.
 
 - Open a file with `C-x C-f` and save it with `C-x C-s`.
-- Open the [agent board](doc/agents.org) with `C-x C-a a`, then press `c`
+- Open the [agent board](etc/manual.org#agents) with `C-x C-a a`, then press `c`
   to start a session. Choose a harness and ask your agent to show you around.
 - Press `C-h k` followed by a key or key sequence to find out what it does.
+- Read the [manual](etc/manual.org) with `C-h i`.
 
 ## Development
 
