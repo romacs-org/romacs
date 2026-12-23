@@ -39,6 +39,7 @@
 (require 'romacs-agent-status)
 (require 'romacs-agent-watch-exit)
 (require 'romacs-agent-watch-state)
+(require 'romacs-agent-watch-file)
 
 (defcustom romacs-agent-watch-interval 15
   "Seconds between asking systemd about the units tasks watch."
@@ -157,61 +158,6 @@ A byte that is not UTF-8 (a character cut by the tail too) reads U+FFFD."
             (format "\nLast lines of %s:\n%s" (plist-get watch :output)
                     (or tail (romacs-agent-watch--tail (plist-get watch :output)))))))
 
-;;; Watching a file
-
-(defun romacs-agent-watch--file-lines (file)
-  "Read FILE's lines as UTF-8, replacing raw bytes, or return nil if unreadable."
-  (when (file-readable-p file)
-    (with-temp-buffer
-      (let ((coding-system-for-read 'utf-8)) (insert-file-contents file))
-      (split-string (romacs-mcp--unicode (buffer-string)) "\n"))))
-
-(defun romacs-agent-watch--section-entries (lines section)
-  "The entries in LINES under SECTION, or anywhere if SECTION is nil.
-Each is (KEY . LINE), with KEY the first word after a list marker."
-  (let ((in (null section)) (entries nil))
-    (dolist (line lines (nreverse entries))
-      (cond ((string-match "\\`#+[ \t]+\\(.*\\)" line)
-             (setq in (or (null section) (equal (string-trim (match-string 1 line)) section))))
-            ((and in (string-match "\\`[ \t]*\\(?:[-*+][ \t]+\\)?\\([^ \t]+\\)" line))
-             (push (cons (match-string 1 line) (string-trim line)) entries))))))
-
-(defun romacs-agent-watch--entries (file section)
-  "Read FILE's entries under SECTION, or all sections if SECTION is nil."
-  (romacs-agent-watch--section-entries (romacs-agent-watch--file-lines file) section))
-
-(defun romacs-agent-watch--file-version (file)
-  "Return FILE's version, following a symlink to its target."
-  (let ((attributes (file-attributes file)))
-    (when (stringp (file-attribute-type attributes))
-      (setq attributes (file-attributes (file-chase-links file))))
-    (if attributes
-        (list (file-attribute-file-identifier attributes)
-              (file-attribute-size attributes)
-              (file-attribute-modification-time attributes)
-              (file-attribute-status-change-time attributes))
-      :missing)))
-
-(defun romacs-agent-watch--file-view (file)
-  "Get FILE's (VERSION . ENTRIES-FUNCTION) for one poll.
-The function reads the file once, on demand, and caches each section's entries."
-  (let ((content nil) (sections nil))
-    (cons (romacs-agent-watch--file-version file)
-          (lambda (section)
-            (let ((result (with-memoization content
-                            (condition-case err (cons :ok (romacs-agent-watch--file-lines file))
-                              (error err))))
-                  (cache (with-memoization sections (make-hash-table :test #'equal))))
-              (unless (eq (car result) :ok) (signal (car result) (cdr result)))
-              (cdr (with-memoization (gethash section cache)
-                     (cons :ok (romacs-agent-watch--section-entries (cdr result) section)))))))))
-
-(defun romacs-agent-watch--new-entries (entries seen)
-  "Return the ENTRIES with keys absent from SEEN, in file order."
-  (let ((keys (make-hash-table :test #'equal)))
-    (dolist (key seen) (puthash key t keys))
-    (cl-remove-if (lambda (entry) (gethash (car entry) keys)) entries)))
-
 (defun romacs-agent-watch--replace (task watch next)
   "Put NEXT in place of TASK's WATCH, kept on disk, if it is still registered.
 Return the watches TASK had then."
@@ -241,7 +187,7 @@ Return the watches TASK had then."
               (romacs-agent-tools--tell
                task (format "New under %s in %s (romacs_task_watch):\n%s"
                             (if section (format "\"%s\"" section) "its lines")
-                            (plist-get watch :file) (mapconcat #'cdr new "\n"))))
+                            (plist-get watch :file) (romacs-agent-watch--notice new))))
             (romacs-agent-watch--record-file task watch keys version)))))))
 
 ;;; Interval watches
@@ -663,7 +609,7 @@ $XDG_RUNTIME_DIR/unit-exit/UNIT (the full unit name) or else from what systemd k
 relative to the task's directory, as its next message. Its parent is not \
 woken for it; the task's own next end wakes its parent as usual. The unit must be running; taskId must be you or \
 a task you delegated. Or watch a file: file (relative to the task's directory), section (a heading's text; \
-default the whole file): entries new under it are sent to the task as they appear, each known by its first word \
+default the whole file): notices show up to 20 newest new entries (16 KB), each known by its first word \
 (an id: a line rewritten is not new), until stopped: a queue's \"To decide\" section wakes you as it fills. stop \
 true ends the watch named. Or tick an interval: interval (a name, unique on the task; again replaces it), \
 everySeconds (at least 60), prompt (sent to the task on each tick; a busy task's tick waits a period), maxTicks \
