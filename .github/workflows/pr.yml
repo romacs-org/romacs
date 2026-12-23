@@ -229,14 +229,13 @@ jobs:
           echo "ROMACS_TEST_CEF=$ROMACS_TEST_CEF" >> "$GITHUB_ENV"
       - name: Test the session's browser on the stand-in helper and the installed CEF
         run: tools/ci/browser-session target/debug/romacs-vm-gui
-      # The store's page needs its server to answer; every other skip fails.
       - name: Test the staged browser helper against the installed CEF
         shell: bash
         run: |
           log="$RUNNER_TEMP/helper-tests.log"
           cargo test --locked -p romacs-browser --test helper -- --test-threads=1 --nocapture 2>&1 | tee "$log"
           grep -Eq '^test result: ok\. [1-9][0-9]* passed' "$log"
-          if grep -F 'skipped:' "$log" | grep -vF 'skipped: the store page'; then exit 1; fi
+          if grep -F 'skipped:' "$log"; then exit 1; fi
       - name: Type, save, draw a page, play a clip and quit in the installed editor
         run: |
           python3 crates/romacs-vm-gui/tests/fixtures/macos-journey.py \
