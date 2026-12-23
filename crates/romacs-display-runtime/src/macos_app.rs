@@ -27,7 +27,7 @@ use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
 use objc2::{AnyThread, MainThreadMarker};
 use objc2_app_kit::{NSApplication, NSImage, NSMenu, NSMenuItem};
-use objc2_foundation::{NSData, NSString};
+use objc2_foundation::{NSData, NSProcessInfo, NSString};
 
 use crate::thread_comm::InputEvent;
 use crate::window_icon::{RasterizedWindowIcon, decode_svg_icon};
@@ -98,6 +98,12 @@ fn keyed_items(menu: &NSMenu) -> Vec<(Retained<NSMenuItem>, Retained<NSString>)>
         }
     }
     found
+}
+
+/// Call the application Romacs, not by its executable's file: winit names
+/// the menu's About, Hide and Quit when it makes them, by this name.
+pub(crate) fn name_application() {
+    NSProcessInfo::processInfo().setProcessName(&NSString::from_str("Romacs"));
 }
 
 /// Show the application icon in the Dock: an application with no bundle
