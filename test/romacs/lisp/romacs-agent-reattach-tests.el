@@ -482,7 +482,7 @@ attach."
           (process-put process 'notes-only notes)
           (unwind-protect
               (let ((romacs-agent-event-functions (list (lambda (_ event) (push event seen)))))
-                (dolist (kind '("gap"))
+                (dolist (kind '("gap" "failing"))
                   (romacs-agent--apply-attachment-record session process (romacs-mcp--object "storage" kind))
                   (should (eq (plist-get (car seen) :type) 'error))
                   (should (string-search (romacs-agent-dir session) (plist-get (pop seen) :text)))

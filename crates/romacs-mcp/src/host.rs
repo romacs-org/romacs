@@ -259,12 +259,12 @@ impl Store {
                 }
                 let start = *len;
                 let lines = record_lines(records);
-                if let Err(error) = file.write_all(lines.as_bytes()) {
+                let written = file.write_all(lines.as_bytes());
+                if let Err(error) = written.and_then(|()| if sync { file.sync_data() } else { Ok(()) }) {
                     if file.set_len(start).is_err() { *cut = Some(start); }
                     return Err(error.to_string());
                 }
                 *len = start + lines.len() as u64;
-                if sync { let _ = file.sync_data(); }
                 // Kept already: a status that fails is said, never kept again.
                 if let Some(ring) = ring && let Err(error) = ring.keep(&ring_batch(records)) {
                     eprintln!("romacs-agent-host: status: {error}");
@@ -361,13 +361,17 @@ impl Shared {
 fn attach(shared: &Mutex<Shared>, mut stream: UnixStream, request: &Json, harness: bool) -> Option<u64> {
     let from = request.pointer("/attach/from").and_then(Json::as_u64).unwrap_or(0);
     let steal = request.pointer("/attach/steal").and_then(Json::as_bool).unwrap_or(false);
-    let mut shared = shared.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    stream.set_write_timeout(Some(ATTACHED_WRITE)).ok()?;
+    // A legacy editor takes the first non-refusal as permission to route
+    // relays. Only warn it early if it already asked to take over.
+    let warnings = steal || request.pointer("/attach/storageWarnings").and_then(Json::as_bool) == Some(true);
+    let mut shared = if warnings { host_append::lock_attachment(shared, &mut stream)? }
+        else { shared.lock().unwrap_or_else(std::sync::PoisonError::into_inner) };
     if shared.closed { return None; }
     if shared.attached.is_some() && !steal {
         let _ = writeln!(stream, "{}", json!({"refused": "attached", "pid": std::process::id()}));
         return None;
     }
-    if stream.set_write_timeout(Some(ATTACHED_WRITE)).is_err() { return None; }
     let mut replay = BufWriter::new(&stream);
     if !shared.store.replay(from, |line| writeln!(replay, "{line}").is_ok()) || replay.flush().is_err() { return None; }
     drop(replay);
@@ -618,8 +622,7 @@ fn run(config: &Config) -> Result<i32, String> {
         .spawn().map_err(|e| format!("{}: {e}", config.argv[0]))?;
     write_host_meta(config, child.id(), (seq, request), &host_run, &mut store)?;
     let stdout = child.stdout.take().ok_or("harness stdout")?;
-    let shared = start_input(config, store, seq, child.stdin.take())?;
-    accept_clients(listener, shared.clone(), true);
+    let shared = start_input(config, listener, store, seq, child.stdin.take())?;
     // Output is read on its own thread; the harness's exit is watched
     // here, since a descendant that inherited its stdout may keep that
     // open long after the harness itself ended.
@@ -634,9 +637,12 @@ fn run(config: &Config) -> Result<i32, String> {
     Ok(0)
 }
 
-fn start_input(config: &Config, store: Store, seq: u64, mut stdin: Option<ChildStdin>) -> Result<Arc<Mutex<Shared>>, String> {
+fn start_input(config: &Config, listener: UnixListener, store: Store, seq: u64, mut stdin: Option<ChildStdin>) -> Result<Arc<Mutex<Shared>>, String> {
     let ongoing = if config.input.is_none() { stdin.take() } else { None };
-    let mut shared = Shared { seq, store, attached: None, next_attachment: 0, stdin: Arc::new(Mutex::new(ongoing)), closed: false };
+    let state = Shared { seq, store, attached: None, next_attachment: 0, stdin: Arc::new(Mutex::new(ongoing)), closed: false };
+    let host = Arc::new(Mutex::new(state));
+    let mut shared = host.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    accept_clients(listener, host.clone(), true);
     // The run's first record: its output is read only from here on.
     if let Some(note) = &config.note {
         shared.seq += 1;
@@ -645,7 +651,10 @@ fn start_input(config: &Config, store: Store, seq: u64, mut stdin: Option<ChildS
     }
     let input = match &config.input {
         Some(file) if !shared.closed => {
-            let text = std::fs::read_to_string(file).map_err(|e| format!("{}: {e}", file.display()))?;
+            let text = std::fs::read_to_string(file).map_err(|e| {
+                shared.closed = true;
+                format!("{}: {e}", file.display())
+            })?;
             shared.seq += 1;
             let entry = input_record(shared.seq, &text, config.input_images.as_ref(), config.input_tag.as_ref());
             shared.append(entry, true);
@@ -656,11 +665,11 @@ fn start_input(config: &Config, store: Store, seq: u64, mut stdin: Option<ChildS
         }
         _ => None,
     };
-    let shared = Arc::new(Mutex::new(shared));
+    drop(shared);
     if let Some((seq, text, mut writer)) = input {
         // Its own thread: a harness slow to read never holds up the host.
         // Journaled `written`, then closed: such a harness reads to its end.
-        let writing = shared.clone();
+        let writing = host.clone();
         std::thread::spawn(move || {
             if writer.as_mut().is_some_and(|w| w.write_all(text.as_bytes()).and_then(|()| w.flush()).is_ok()) {
                 writing.lock().unwrap_or_else(std::sync::PoisonError::into_inner).written(seq);
@@ -668,7 +677,7 @@ fn start_input(config: &Config, store: Store, seq: u64, mut stdin: Option<ChildS
             drop(writer);
         });
     }
-    Ok(shared)
+    Ok(host)
 }
 
 fn accept_clients(listener: UnixListener, accepting: Arc<Mutex<Shared>>, harness: bool) {

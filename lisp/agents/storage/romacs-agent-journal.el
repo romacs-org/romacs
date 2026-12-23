@@ -551,6 +551,7 @@ Return `(:meta HASH :records LIST)' for a ring host, or nil otherwise."
   "Classify RECORD received by an attachment.
 NOTES-ONLY is non-nil when the connection was opened for a notes host."
   (cond ((not (hash-table-p record)) nil)
+        ((equal (gethash "storage" record) "failing") 'storage-failing)
         ((equal (gethash "storage" record) "gap") 'storage-gap)
         ((gethash "refused" record) (if notes-only 'notes-refused 'refused))
         ((gethash "attached" record)

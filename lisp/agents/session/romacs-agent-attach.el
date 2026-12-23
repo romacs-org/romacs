@@ -216,6 +216,9 @@ answer not handled leaves its session starting)."
                   (> (or (gethash "seq" record) 0) (1+ (romacs-agent-seq session))))
          (remhash session romacs-agent--posted-answers))
        (romacs-agent--record session record))
+      ('storage-failing
+       (romacs-agent--raise session (list :type 'error :text (format "Agent host cannot save to %s, retrying"
+                                                                    (romacs-agent-dir session)))))
       ('storage-gap
        (remhash session romacs-agent--posted-answers)
        (romacs-agent--raise session (list :type 'error :text (format "Unreadable journal records skipped in %s"
@@ -460,7 +463,7 @@ while it does not yet listen; the connection it replaces is let go."
         (process-send-string
          process (concat (json-serialize
                           (romacs-mcp--object "attach" (romacs-mcp--object "from" (romacs-agent--attach-from session)
-                                                                           "steal" (if steal t :false))))
+                                                                           "storageWarnings" t "steal" (if steal t :false))))
                          "\n"))
         (when (and (processp old) (process-live-p old)) (delete-process old))
         process)
@@ -660,7 +663,7 @@ while it does not yet listen; given up, its notes stay held."
             (puthash id host romacs-agent--note-hosts)
             (process-send-string
              host (concat (json-serialize (romacs-mcp--object "attach" (romacs-mcp--object "from" (max 1 (romacs-agent-seq session))
-                                                                                          "steal" :false)))
+                                                                                          "storageWarnings" t "steal" :false)))
                           "\n")))
         (file-error
          (if (> tries 0) (run-at-time 0.1 nil #'romacs-agent--notes-connect session (1- tries))

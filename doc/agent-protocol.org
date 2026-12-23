@@ -55,7 +55,14 @@ The editor can still read older records in the =events= table of
     the harness's stdin, journal first.
   - ={"note":OBJ}= is journaled as =note=.
   - The host may also say ={"refused":"attached"}= and
-    ={"storage":"failing"}=.  Replay reports ={"storage":"gap"}= once
+    ={"storage":"failing"}=.  After 30 seconds of failed writes the
+    warning also goes to clients waiting for attachment that set
+    =storageWarnings= or =steal= to true in =attach=.  Older hosts
+    ignore the optional =storageWarnings= field.  Older editors can
+    take the first non-refusal as a relay claim, so their non-stealing
+    requests still wait for acceptance or refusal in silence.  Neither a
+    record nor an attachment is acknowledged by this warning.
+    Replay reports ={"storage":"gap"}= once
     if it encounters malformed records.  The host preserves the damaged
     bytes, separates an unterminated tail from the next record with a
     newline and continues past unreadable records.  An I/O error aborts
