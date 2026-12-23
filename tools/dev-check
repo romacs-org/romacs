@@ -6,7 +6,8 @@
               stale, runtime Lisp lint and ERT, Rust unit targets in changed
               crates, directly reached integration tests, the Rust tests that
               read subr.el or files.el, and for romacs-vm its source-only
-              rules. No landing verdict. Unmapped changes need an explicit check.
+              rules. A crate behind one VM adapter also runs the ERT that reaches
+              it, on a host built since. No landing verdict. Unmapped changes need an explicit check.
   forecast    the merge with the trunk, made in memory. A conflicting file is
               `additive` (both sides add at the same place: keep both), an
               `overlap` (both rewrote the same lines) or `whole` (one side
@@ -582,11 +583,15 @@ def quick_rust(root, names, threads):
 
 def quick_ert(root, paths, binary):
     """Run the edit loop on this exact set of Lisp inputs."""
+    return run_ert(root, [arg for path in sorted(paths) for arg in ('--related', path)], binary)
+
+
+def run_ert(root, selection, binary):
+    """Run tools/test-ert on SELECTION, its arguments."""
     command = [sys.executable, '-B', str(root / 'tools/test-ert')]
     if binary:
         command.extend(['--binary', binary])
-    for path in sorted(paths):
-        command.extend(['--related', path])
+    command.extend(selection)
     env = {k: v for k, v in os.environ.items() if k not in ('MODULE', 'TEST_FILES', 'SELECTOR')}
     code = subprocess.run(command, cwd=root, env=env).returncode
     if code == 2:
@@ -594,6 +599,23 @@ def quick_ert(root, paths, binary):
     if code:
         return 'FAIL', f'ERT exited {code}', []
     return 'ok', 'focused suites', []
+
+
+HOST_BUILD = 'cargo build --locked --profile gate -p romacs-vm-gui -p romacs-mcp --bins'
+
+
+def adapter_ert(root, crate, changed, binary):
+    """Run the suites that reach the ADAPTED CRATE through Lisp, on a host at least as new as the CHANGED
+    sources: an older one would test the code they replaced. Name the adapter's tests, left to a VM build."""
+    left = f"not run: the VM adapter's tests, cargo test --locked -p romacs-vm --lib {impact.ADAPTED[crate]['module']}"
+    target = Path(impact.metadata_of(root)['target_directory'])
+    host = Path(binary or os.environ.get('ROMACS_TEST_BINARY') or target / 'gate/romacs-vm-gui')
+    newest = max(((root / path).stat().st_mtime for path in changed if (root / path).is_file()), default=0)
+    if not host.is_file() or host.stat().st_mtime < newest:
+        return 'SKIP', f'{host} is missing or older than the change to {crate}', [f'fix: {HOST_BUILD}', left]
+    suites = impact.adapter_suites(root, crate)
+    status, summary, findings = run_ert(root, [arg for path in suites for arg in ('--file', path)], str(host))
+    return status, f'{summary}, {len(suites)} files that reach {crate}', [*findings, left]
 
 
 def quick(root, names, trunk, binary, threads):
@@ -611,6 +633,8 @@ def quick(root, names, trunk, binary, threads):
         if lisp_files(ert, root):
             stages.append(('lint', *lint(root, ert, trunk, binary, required=True)))
         stages.append(('ert', *quick_ert(root, ert, binary)))
+    stages.extend((f'ert {crate}', *adapter_ert(root, crate, changed, binary))
+                  for crate, changed in impact.adapted_sources(names).items())
     other = set(names) - (ert - impact.BOOTSTRAP_READERS.keys()) - impact.QUICK_TOOLS.keys()
     if impact.rust_needed(other):
         stages.append(('tests', *tests(root, other, threads, focused=True)))

@@ -93,15 +93,15 @@ NONINCREMENTAL_TESTS = 'tools/lib/nonincremental_tests.txt'
 
 # A crate the VM reaches through one adapter. A change inside its sources is
 # proved by its own tests, the adapter's unit tests (a romacs-vm module), the
-# ERT suites that call the adapter's primitives, and the structural rules that
-# scan the crate. Building the adapter's tests checks its interface. Its
+# ERT suites that reach the adapter's primitives (declared in one file, called
+# from one Lisp directory), and the structural rules that scan the crate. Building the adapter's tests checks its interface. Its
 # lib.rs, manifest and unknown files still reach every dependent.
 ADAPTED = {
     'romacs-agent-log': {
         'module': 'prim::leaf::agent_log',
         'rules': ('host_boundary_lint',),
-        'ert': tuple(f'test/romacs/lisp/romacs-agent-{name}-tests.el' for name in (
-            'board', 'children', 'events', 'history', 'index', 'index-window', 'marks-reap', 'service')),
+        'primitives': 'crates/romacs-vm/src/prims/agent_log.rs',
+        'lisp': 'lisp/agents',
     },
 }
 
@@ -260,6 +260,7 @@ QUICK_TOOLS = {
     'tools/lib/nonincremental_harnesses.txt': ('test_nonincremental_harnesses',),
     'tools/lib/smells.py': ('test_smells', 'test_smells_functions'),
     'Makefile': ('test_module_ert', 'test_gate_changed', 'test_gate_evidence'),
+    'tools/lib/lisp_callers.py': ('test_impact',),
     'tools/test-ert': ('test_module_ert', 'test_impact'),
     'tools/romacs-lint': ('test_romacs_lint',),
     'tools/dev-check': ('test_dev_check', 'test_dev_receipt', 'test_quick_selection'),
@@ -554,9 +555,9 @@ def select(paths, root, metadata, landing=False, *, direct=False):
     test of a package, the tests of a file `PACKAGE::FILE`); harnesses
     ({name: why}); lisp (the runtime Lisp paths, the Lisp tier's); filter, a
     nextest expression, '' when no Rust test is reached, None when everything
-    runs; packages_to_build. When only ADAPTED crates' sources reach Rust, also
-    units ({package: unit test modules}), ert (their suites) and structural
-    (the rules that can see the change). DIRECT limits source changes to the owning
+    runs; packages_to_build. A changed ADAPTED crate adds ert (the suites that
+    reach it); when only such crates' modules reach Rust, units ({package: unit
+    test modules}) and structural (the rules that can see the change). DIRECT limits source changes to the owning
     package for the edit loop."""
     root = pathlib.Path(root)
     dirs, reach = workspace(metadata)
@@ -677,6 +678,8 @@ def select(paths, root, metadata, landing=False, *, direct=False):
     has_rust = bool(packages or files)
     narrow = narrowed(adapted, packages, files, landing or direct)
     extra |= narrow
+    if callers := adapted_sources(paths):
+        extra['ert'] = sorted({suite for name in callers for suite in adapter_suites(root, name)})
     scans = narrow.get('structural', STRUCTURAL if has_rust else ())
     units = [unit_module(p, m) for p, modules in narrow.get('units', {}).items() for m in modules]
     rules = units + [test_file(binary) for binary in scans] + \
@@ -694,18 +697,33 @@ def select(paths, root, metadata, landing=False, *, direct=False):
 
 def narrowed(adapted, packages, files, alone):
     """The answer's fields for the ADAPTED crates changed: their adapters'
-    unit test modules and ERT suites, unless ALONE, and the structural rules
-    that scan them when no other Rust is reached."""
+    unit test modules, unless ALONE, and the structural rules that scan them when no other Rust is reached."""
     if not adapted:
         return {}
-    crates = [ADAPTED[name] for name in sorted(adapted)]
-    found = {} if alone else {'ert': sorted({suite for crate in crates for suite in crate['ert']})}
+    crates, found = [ADAPTED[name] for name in sorted(adapted)], {}
     if not alone and 'romacs-vm' not in packages:
         found['units'] = {'romacs-vm': [crate['module'] for crate in crates]}
     if not files and packages.keys() <= adapted.keys():
         rules = {rule for crate in crates for rule in crate['rules']}
         found['structural'] = [binary for binary in STRUCTURAL if binary.split('::')[1] in rules]
     return found
+
+
+def adapted_sources(paths):
+    """{crate: its changed sources and manifests among PATHS} of the ADAPTED crates."""
+    found = {}
+    for name in ADAPTED:
+        changed = [p for p in paths if re.match(rf'crates/{name}/(?:src/|build\.rs$|Cargo\.toml$)', p) and not QUIET.search(p)]
+        if changed:
+            found[name] = changed
+    return found
+
+
+@functools.cache
+def adapter_suites(root, name):
+    """The ERT suites that reach ADAPTED crate NAME's primitives."""
+    import lisp_callers
+    return lisp_callers.suites(pathlib.Path(root), ADAPTED[name]['primitives'], ADAPTED[name]['lisp'], 'test/romacs/lisp')
 
 
 def unit_module(package, module):
