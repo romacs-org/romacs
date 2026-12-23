@@ -194,7 +194,7 @@ special so far."
 
 (defun romacs-compile--printed ()
   "Emit the forms a macro printed into `byte-compile--outbuffer'.
-`cl-load-time-value' prints its `setq' there, which GNU's `.elc' then
+`cl-load-time-value' prints its `setq' there, which the `.elc' then
 holds before the form being compiled: they come first here too."
   (with-current-buffer byte-compile--outbuffer
     (unless (= (point-min) (point-max))
@@ -239,7 +239,7 @@ defines it (`romacs-compile--native')."
     (push name byte-compile-bound-variables)))
 
 (defun romacs-compile--file-form (form)
-  "Walk a top-level FORM by GNU's `byte-compile-file-form' rules.
+  "Walk a top-level FORM by `byte-compile-file-form' rules.
 Most forms take effect before emission.  A bare `defvar' emits nothing,
 and `make-obsolete' takes effect after emission."
   (pcase form
@@ -330,7 +330,7 @@ their specialness at run time, after later defvars."
 
 (defun romacs-compile--openable-p (lambda candidates)
   "Whether LAMBDA can be open-coded given variable CANDIDATES.
-GNU inlines a defsubst's compiled body (`byte-compile-unfold-bcf'),
+The compiler inlines a defsubst's body (`byte-compile-unfold-bcf'),
 whose free variables mean what they meant at its definition.  A `let'
 of its source means the same only when every free variable is special:
 a lexical variable of the caller's could capture another."
@@ -415,7 +415,7 @@ bindings stay lexical in the caller."
 
 (defun romacs-compile--inline (form)
   "Walk expanded FORM, inlining calls and folding constants.
-Give every lambda GNU's compiled docstring (bytecomp.el:3115)."
+Give every lambda its compiled docstring (bytecomp.el:3115)."
   (cond
    ((or (atom form) (memq (car form) '(quote interactive))) form)
    ((eq (car form) 'function)
@@ -461,8 +461,8 @@ its frozen definition, recording any missing definition for the report."
 
 (defun romacs-compile--fold (form)
   "FORM, a call whose arguments are walked, evaluated now if it may be.
-`byte-optimize-constant-args' (byte-opt.el): a call of a function GNU
-marks `pure' whose arguments are all constants becomes its value,
+`byte-optimize-constant-args' (byte-opt.el): a call of a function
+marked `pure' whose arguments are all constants becomes its value,
 quoted.  A call that signals is left to signal when it runs, and so is
 one whose value the compiled store cannot hold
 \(`romacs-compile--storable-p')."

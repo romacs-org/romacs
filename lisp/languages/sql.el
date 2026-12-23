@@ -238,7 +238,7 @@
 ;;; Allow customization
 
 (defgroup SQL nil
-  "Running a SQL interpreter from within Emacs buffers."
+  "Running a SQL interpreter from within buffers."
   :version "20.4"
   :group 'languages
   :group 'processes)
@@ -955,7 +955,7 @@ a local variable.")
   "If non-nil, name of the file to read/write input history.
 
 You have to set this variable if you want the history of your commands
-saved from one Emacs session to the next.  If this variable is set,
+saved from one Romacs session to the next.  If this variable is set,
 exiting the SQL interpreter in an SQLi buffer will write the input
 history to the specified file.  Starting a new process in a SQLi buffer
 will read the input history from the specified file.
@@ -1029,7 +1029,7 @@ You will find the file in your Orant\\bin directory."
 (defcustom sql-oracle-scan-on t
   "Non-nil if placeholders should be replaced in Oracle SQLi.
 
-When non-nil, Emacs will scan text sent to sqlplus and prompt
+When non-nil, Romacs will scan text sent to sqlplus and prompt
 for replacement text for & placeholders as sqlplus does.  This
 is needed on Windows where SQL*Plus output is buffered and the
 prompts are not shown until after the text is entered.
@@ -1045,7 +1045,7 @@ In older versions of SQL*Plus, this was the SET SCAN OFF command."
 (defcustom sql-db2-escape-newlines nil
   "Non-nil if newlines should be escaped by a backslash in DB2 SQLi.
 
-When non-nil, Emacs will automatically insert a space and
+When non-nil, Romacs will automatically insert a space and
 backslash prior to every newline in multi-line SQL statements as
 they are submitted to an interactive DB2 session."
   :version "24.3"
@@ -4143,7 +4143,7 @@ For information on how to create multiple SQLi buffers, see
 
 Note that SQL doesn't have an escape character unless you specify
 one.  If you specify backslash as escape character in SQL, you
-must tell Emacs.  Here's how to do that in your init file:
+must tell Romacs.  Here's how to do that in your init file:
 
 \(add-hook \\='sql-mode-hook
           (lambda ()

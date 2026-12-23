@@ -61,7 +61,7 @@
 (declare-function eshell-set-exit-info "esh-cmd" (status &optional result))
 
 (defgroup eshell-worker nil
-  "Eshell workers provide a way to construct process-like objects in Emacs
+  "Eshell workers provide a way to construct process-like objects in Romacs
 Lisp that can serve as pipe targets, allowing you to manipulate another
 command's output with ordinary Lisp."
   :tag "Worker support"

@@ -36,7 +36,7 @@
 (require 'bytecomp) ;; For `emacs-lisp-compilation-mode'.
 
 (defgroup comp-run nil
-  "Emacs Lisp native compiler runtime."
+  "Lisp native compiler runtime."
   :group 'lisp)
 
 (defcustom native-comp-jit-compilation-deny-list
@@ -64,7 +64,7 @@ power is not connected.  Async compilations that are already running
 when AC power is disconnected are not affected.  Compilations skipped
 because AC power was disconnected are not started again if AC power is
 subsequently reconnected; in most cases, those compilations will not be
-tried again until after you next restart Emacs.
+tried again until after you next restart Romacs.
 
 Customizing this to nil has no effect unless `battery-status-function'
 can correctly detect the absence of connected AC power on your platform."
@@ -129,9 +129,9 @@ compilation has completed."
 
 (defcustom native-comp-async-query-on-exit nil
   "Whether to query the user about killing async compilations when exiting.
-If this is non-nil, Emacs will ask for confirmation to exit and kill the
+If this is non-nil, Romacs will ask for confirmation to exit and kill the
 asynchronous native compilations if any are running.  If nil, when you
-exit Emacs, it will silently kill those asynchronous compilations even
+exit Romacs, it will silently kill those asynchronous compilations even
 if `confirm-kill-processes' is non-nil."
   :type 'boolean
   :version "28.1")
@@ -209,7 +209,7 @@ LOAD and SELECTOR work as described in `native--compile-async'."
                                     '("charging" "pending-charge")))))))))
 
 (defvar comp-files-queue ()
-  "List of Emacs Lisp files to be compiled.")
+  "List of Lisp files to be compiled.")
 
 (defun comp--async-runnings ()
   "Return the number of async compilations currently running.

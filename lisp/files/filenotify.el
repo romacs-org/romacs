@@ -40,7 +40,7 @@
    ((featurep 'kqueue) 'kqueue)
    ((featurep 'gfilenotify) 'gfilenotify)
    ((featurep 'w32notify) 'w32notify))
-  "Non-nil when Emacs has been compiled with file notification support.
+  "Non-nil when Romacs has been compiled with file notification support.
 The value is the name of the low-level file notification package
 to be used for local file systems.  Remote file notifications
 could use another implementation.")
@@ -473,7 +473,7 @@ When BUFFER is non-nil and FILE is local, register a native buffer watch."
 (defun file-notify-add-watch (file flags callback)
   "Add a watch for filesystem events pertaining to FILE.
 This arranges for filesystem events pertaining to FILE to be reported
-to Emacs.  Use `file-notify-rm-watch' to cancel the watch.
+to Romacs.  Use `file-notify-rm-watch' to cancel the watch.
 
 The returned value is a descriptor for the added watch.  If the
 file cannot be watched for some reason, this function signals a
@@ -491,7 +491,7 @@ deletion in that directory.  Some of the file notification
 backends report also file changes.  This does not work
 recursively.
 
-When any event happens, Emacs will call the CALLBACK function passing
+When any event happens, Romacs will call the CALLBACK function passing
 it a single argument EVENT, which is of the form
 
   (DESCRIPTOR ACTION FILE [FILE1])
@@ -566,7 +566,7 @@ DESCRIPTOR should be an object returned by `file-notify-add-watch'."
           :-callback cb))))))
 
 (defun file-notify-rm-all-watches ()
-  "Remove all existing file notification watches from Emacs."
+  "Remove all existing file notification watches from Romacs."
   (interactive)
   (maphash
    (lambda (key _value)

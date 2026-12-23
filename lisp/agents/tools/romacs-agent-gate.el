@@ -17,7 +17,7 @@
 
 (defcustom romacs-agent-gate t
   "Whether an agent is told, as its edit is written, that the edit leaves
-an Emacs Lisp file unreadable, and where."
+an Elisp file unreadable, and where."
   :type 'boolean :group 'romacs-agent)
 
 (defun romacs-agent-gate--replace (text old new all)
@@ -44,7 +44,7 @@ none), or nil when it cannot tell."
                    text))))
 
 (defun romacs-agent-gate--unreadable (text)
-  "Where TEXT, as Emacs Lisp, stops reading: (LINE . MESSAGE), or nil when
+  "Where TEXT, as Elisp, stops reading: (LINE . MESSAGE), or nil when
 it reads to its end."
   (with-temp-buffer
     (insert text)
@@ -58,7 +58,7 @@ it reads to its end."
 
 (defun romacs-agent-gate-check (tool input)
   "Nil when TOOL's INPUT has nothing to be told, else what: an edit that
-leaves an Emacs Lisp file which read before unreadable."
+leaves an Elisp file which read before unreadable."
   (let ((file (and romacs-agent-gate (hash-table-p input) (gethash "file_path" input))))
     (when (and (stringp file) (string-match-p "\\.el\\'" file))
       (let* ((before (and (file-readable-p file)
@@ -66,7 +66,7 @@ leaves an Emacs Lisp file which read before unreadable."
              (after (romacs-agent-gate--after tool input before)))
         (when (and after (not (and before (romacs-agent-gate--unreadable before))))
           (when-let* ((where (romacs-agent-gate--unreadable after)))
-            (format "This %s would leave %s unreadable as Emacs Lisp: the form that starts at line %d does not read (%s). \
+            (format "This %s would leave %s unreadable as Elisp: the form that starts at line %d does not read (%s). \
 Romacs lets it go on; correct it so its parentheses and strings balance."
                     tool (abbreviate-file-name file) (car where) (cdr where))))))))
 

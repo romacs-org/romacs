@@ -1,4 +1,4 @@
-;;; profiler.el --- UI and helper functions for Emacs's native profiler -*- lexical-binding: t -*-
+;;; profiler.el --- UI and helper functions for the native profiler -*- lexical-binding: t -*-
 
 ;; Copyright (C) 2012-2026 Free Software Foundation, Inc.
 
@@ -29,7 +29,7 @@
 (require 'cl-lib)
 
 (defgroup profiler nil
-  "Emacs profiler."
+  "Romacs profiler."
   :group 'lisp
   :version "24.3"
   :prefix "profiler-")

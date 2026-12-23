@@ -172,7 +172,7 @@
 ;;;###autoload
 (defun ediff-files (file-A file-B &optional startup-hooks)
   "Run Ediff on a pair of files, FILE-A and FILE-B.
-STARTUP-HOOKS is a list of functions that Emacs calls without
+STARTUP-HOOKS is a list of functions that Romacs calls without
 arguments after setting up the Ediff buffers."
   (interactive
    (let ((dir-A (if ediff-use-last-dir
@@ -210,7 +210,7 @@ arguments after setting up the Ediff buffers."
 ;;;###autoload
 (defun ediff-files3 (file-A file-B file-C &optional startup-hooks)
   "Run Ediff on three files, FILE-A, FILE-B, and FILE-C.
-STARTUP-HOOKS is a list of functions that Emacs calls without
+STARTUP-HOOKS is a list of functions that Romacs calls without
 arguments after setting up the Ediff buffers."
   (interactive
    (let ((dir-A (if ediff-use-last-dir
@@ -365,7 +365,7 @@ has been saved (if not in `buffer-file-name')."
 This command can be used instead of `revert-buffer'.  If there is
 nothing to revert then this command fails.
 
-Non-interactively, STARTUP-HOOKS is a list of functions that Emacs calls
+Non-interactively, STARTUP-HOOKS is a list of functions that Romacs calls
 without arguments after setting up the Ediff buffers."
   (interactive)
   ;; This duplicates code from menu-bar.el.
@@ -421,7 +421,7 @@ If this file is a backup, `ediff' it with its original."
 ;;;###autoload
 (defun ediff-buffers (buffer-A buffer-B &optional startup-hooks job-name)
   "Run Ediff on a pair of buffers, BUFFER-A and BUFFER-B.
-STARTUP-HOOKS is a list of functions that Emacs calls without
+STARTUP-HOOKS is a list of functions that Romacs calls without
 arguments after setting up the Ediff buffers.  JOB-NAME is a
 symbol describing the Ediff job type; it defaults to
 `ediff-buffers', but can also be one of
@@ -450,7 +450,7 @@ symbol describing the Ediff job type; it defaults to
 (defun ediff-buffers3 (buffer-A buffer-B buffer-C
 				 &optional startup-hooks job-name)
   "Run Ediff on three buffers, BUFFER-A, BUFFER-B, and BUFFER-C.
-STARTUP-HOOKS is a list of functions that Emacs calls without
+STARTUP-HOOKS is a list of functions that Romacs calls without
 arguments after setting up the Ediff buffers.  JOB-NAME is a
 symbol describing the Ediff job type; it defaults to
 `ediff-buffers3', but can also be one of
@@ -916,7 +916,7 @@ With prefix argument, DUMB-MODE, or on a non-graphical display, works as
 follows:
 If WIND-A is nil, use selected window.
 If WIND-B is nil, use window next to WIND-A.
-STARTUP-HOOKS is a list of functions that Emacs calls without
+STARTUP-HOOKS is a list of functions that Romacs calls without
 arguments after setting up the Ediff buffers."
   (interactive "P")
   (ediff-windows dumb-mode wind-A wind-B
@@ -930,7 +930,7 @@ With prefix argument, DUMB-MODE, or on a non-graphical display, works as
 follows:
 If WIND-A is nil, use selected window.
 If WIND-B is nil, use window next to WIND-A.
-STARTUP-HOOKS is a list of functions that Emacs calls without
+STARTUP-HOOKS is a list of functions that Romacs calls without
 arguments after setting up the Ediff buffers."
   (interactive "P")
   (ediff-windows dumb-mode wind-A wind-B
@@ -980,7 +980,7 @@ BUFFER-A and BUFFER-B are the buffers to be compared.
 Regions (i.e., point and mark) can be set in advance or marked interactively.
 This function might be slow for large regions.  If you find it slow,
 use `ediff-regions-linewise' instead.
-STARTUP-HOOKS is a list of functions that Emacs calls without
+STARTUP-HOOKS is a list of functions that Romacs calls without
 arguments after setting up the Ediff buffers."
   (interactive
    (let (bf)
@@ -1024,7 +1024,7 @@ Regions (i.e., point and mark) can be set in advance or marked interactively.
 Each region is enlarged to contain full lines.
 This function is effective for large regions, over 100-200
 lines.  For small regions, use `ediff-regions-wordwise'.
-STARTUP-HOOKS is a list of functions that Emacs calls without
+STARTUP-HOOKS is a list of functions that Romacs calls without
 arguments after setting up the Ediff buffers."
   (interactive
    (let (bf)
@@ -1148,7 +1148,7 @@ arguments after setting up the Ediff buffers."
 				 &optional startup-hooks merge-buffer-file)
   "Merge two files without ancestor.
 FILE-A and FILE-B are the names of the files to be merged.
-STARTUP-HOOKS is a list of functions that Emacs calls without
+STARTUP-HOOKS is a list of functions that Romacs calls without
 arguments after setting up the Ediff buffers.  MERGE-BUFFER-FILE
 is the name of the file to be associated with the merge buffer.."
   (interactive
@@ -1197,7 +1197,7 @@ is the name of the file to be associated with the merge buffer.."
   "Merge two files with ancestor.
 FILE-A and FILE-B are the names of the files to be merged, and
 FILE-ANCESTOR is the name of the ancestor file.  STARTUP-HOOKS is
-a list of functions that Emacs calls without arguments after
+a list of functions that Romacs calls without arguments after
 setting up the Ediff buffers.  MERGE-BUFFER-FILE is the name of
 the file to be associated with the merge buffer."
   (interactive
@@ -1259,7 +1259,7 @@ the file to be associated with the merge buffer."
 				     startup-hooks job-name merge-buffer-file)
   "Merge buffers without ancestor.
 BUFFER-A and BUFFER-B are the buffers to be merged.
-STARTUP-HOOKS is a list of functions that Emacs calls without
+STARTUP-HOOKS is a list of functions that Romacs calls without
 arguments after setting up the Ediff buffers.  JOB-NAME is a
 symbol describing the Ediff job type; it defaults to
 `ediff-merge-buffers', but can also be one of
@@ -1296,7 +1296,7 @@ name of the file to be associated with the merge buffer."
   "Merge buffers with ancestor.
 BUFFER-A and BUFFER-B are the buffers to be merged, and
 BUFFER-ANCESTOR is their ancestor.  STARTUP-HOOKS is a list of
-functions that Emacs calls without arguments after setting up the
+functions that Romacs calls without arguments after setting up the
 Ediff buffers.  JOB-NAME is a symbol describing the Ediff job
 type; it defaults to `ediff-merge-buffers-with-ancestor', but can
 also be one of `ediff-merge-files-with-ancestor',
@@ -1334,7 +1334,7 @@ the name of the file to be associated with the merge buffer."
   ;; MERGE-BUFFER-FILE is the file to be associated with the merge buffer
   "Run Ediff by merging two revisions of a file.
 The file is the optional FILE argument or the file visited by the
-current buffer.  STARTUP-HOOKS is a list of functions that Emacs
+current buffer.  STARTUP-HOOKS is a list of functions that Romacs
 calls without arguments after setting up the Ediff buffers.
 MERGE-BUFFER-FILE is the name of the file to be associated with
 the merge buffer."
@@ -1371,7 +1371,7 @@ the merge buffer."
 					    merge-buffer-file)
   "Run Ediff by merging two revisions of a file with a common ancestor.
 The file is the optional FILE argument or the file visited by the
-current buffer.  STARTUP-HOOKS is a list of functions that Emacs
+current buffer.  STARTUP-HOOKS is a list of functions that Romacs
 calls without arguments after setting up the Ediff buffers.
 MERGE-BUFFER-FILE is the name of the file to be associated with
 the merge buffer."
@@ -1480,7 +1480,7 @@ patch.  If not given, the user is prompted according to the prefix argument."
 The file is an optional FILE argument or the file entered at the prompt.
 Default: the file visited by the current buffer.
 Uses `vc.el' or `rcs.el' depending on `ediff-version-control-package'.
-STARTUP-HOOKS is a list of functions that Emacs calls without
+STARTUP-HOOKS is a list of functions that Romacs calls without
 arguments after setting up the Ediff buffers."
   ;; if buffer is non-nil, use that buffer instead of the current buffer
   (interactive "P")

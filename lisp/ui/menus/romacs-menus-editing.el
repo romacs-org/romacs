@@ -117,8 +117,8 @@
   "C" ("Compile again" recompile))
 
 (keymap-popup-define romacs-menus-elisp-map
-  "Menu for evaluating, navigating and testing Emacs Lisp."
-  :description "Emacs Lisp" :exit-key "C-g" :popup-key "?"
+  "Menu for evaluating, navigating and testing Lisp."
+  :description "Lisp" :exit-key "C-g" :popup-key "?"
   :group "Eval"
   "e" ("Eval defun" eval-defun)
   "s" ("Eval last sexp" eval-last-sexp)

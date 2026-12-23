@@ -66,7 +66,7 @@ interfaces with an external tool that provides completions.  This
 may be a shell utility, an inferior process, an http server, etc.
 Given a pattern string, the external tool matches it to an
 arbitrarily large set of candidates.  Since the full set doesn't
-need to be transferred to Emacs's address space, this often
+need to be transferred to Romacs's address space, this often
 results in a much faster overall experience, at the expense of the
 convenience offered by other completion styles.
 
@@ -87,7 +87,7 @@ the results.
 
 LOOKUP is a synchronous blocking function.  Since it contacts an
 external tool, it's possible that it takes significant time to
-return results.  To maintain Emacs's responsiveness, LOOKUP
+return results.  To maintain Romacs's responsiveness, LOOKUP
 should detect pending user input using `while-no-input' or
 `sit-for' (which see).  In those cases, LOOKUP should attempt to
 cancel the request (if possible) and immediately return any

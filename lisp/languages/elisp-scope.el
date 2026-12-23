@@ -1,4 +1,4 @@
-;;; elisp-scope.el --- Semantic analysis for Emacs Lisp symbols  -*- lexical-binding: t; -*-
+;;; elisp-scope.el --- Semantic analysis for Romacs Lisp symbols  -*- lexical-binding: t; -*-
 
 ;; Copyright (C) 2025-2026 Free Software Foundation, Inc.
 
@@ -146,8 +146,8 @@
 (defmacro elisp-scope-define-symbol-role (name parents &rest props)
   "Define NAME as the name of a symbol role that inherits from PARENTS.
 
-A symbol role is a symbol that Emacs uses to describe the role
-of (other) symbols in Emacs Lisp source code.  For example, the symbol
+A symbol role is a symbol that Romacs uses to describe the role
+of (other) symbols in Lisp source code.  For example, the symbol
 role `face' characterizes symbols that are face names.
 
 PROPS is a plist specifying the properties of the new symbol role NAME.
@@ -2821,7 +2821,7 @@ starting with a top-level form, by inspecting HEAD at each level:
   See more details about writing analyzer functions below.
 
 - If HEAD satisfies `functionp', which means it is a function in the
-  running Emacs session, analyze the form as a function call.
+  running Romacs session, analyze the form as a function call.
 
 - If HEAD is a safe macro (see `elisp-scope-safe-macro-p'), expand it
   and analyze the resulting form.

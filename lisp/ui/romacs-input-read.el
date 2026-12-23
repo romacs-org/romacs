@@ -31,7 +31,7 @@
   "Stack of active `romacs-input--read' structs, innermost first.")
 
 (defun romacs-input--default-value (default)
-  "Normalize DEFAULT (nil, string, or list) to GNU `read-string' semantics."
+  "Normalize DEFAULT (nil, string, or list) to `read-string' semantics."
   (cond ((consp default) (or (car default) ""))
         ((stringp default) default)
         (t "")))
@@ -418,7 +418,7 @@ Falls back to `read-string' when floating glass inputs are inactive or when
 the anchor window is too small on entry.  PROMPT is the fallback prompt and
 default TITLE (trimmed of trailing `:').  INPUT-METHOD activates a specific
 input method in the prompt buffer; INHERIT-INPUT-METHOD inherits the invoking
-buffer's method.  DEFAULT follows GNU `read-string' (nil, string, or list)."
+buffer's method.  DEFAULT follows `read-string' (nil, string, or list)."
   (if (not (romacs-input-active-p t))
       (romacs-input--read-fallback prompt initial history default inherit-input-method input-method)
     (let* ((win (or window (romacs-input--default-anchor-window)))

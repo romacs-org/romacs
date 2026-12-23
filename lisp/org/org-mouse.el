@@ -175,7 +175,7 @@ indirectly, for example, through the agenda buffer.")
 (defcustom org-mouse-features
   '(context-menu yank-link activate-stars activate-bullets activate-checkboxes)
   "The features of org-mouse that should be activated.
-Changing this variable requires a restart of Emacs to get activated."
+Changing this variable requires a restart of Romacs to get activated."
   :type '(set :greedy t
 	      (const :tag "Mouse-3 shows context menu" context-menu)
 	      (const :tag "C-mouse-1 and mouse-3 move trees" move-tree)
@@ -691,7 +691,7 @@ This means, between the beginning of line and the point."
       (popup-menu
        '(nil
 	 ["Open" org-open-at-point t]
-	 ["Open in Emacs" (org-open-at-point t) t]
+	 ["Open in Romacs" (org-open-at-point t) t]
 	 "--"
 	 ["Copy link" (org-kill-new (match-string 0))]
 	 ["Cut link"

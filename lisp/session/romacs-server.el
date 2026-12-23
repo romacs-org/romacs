@@ -38,7 +38,7 @@
 
 (defcustom romacs-server-exit-with-last-frame nil
   "Non-nil means closing the server's window ends the session.
-Nil keeps the session, as GNU's daemon keeps its frames' session; the
+Nil keeps the session, as a daemon keeps its frames' session; the
 next `romacs' shows the window again."
   :type 'boolean :group 'romacs-server)
 
@@ -64,7 +64,7 @@ next `romacs' shows the window again."
   "Outstanding Show id to (STATUS . CLIENTS).
 STATUS is pending until the host succeeds (nil) or returns an error
 string, possibly while the request is still visiting its files.
-CLIENTS maps native waiters to their request kind and GNU processes to t.")
+CLIENTS maps native waiters to their request kind and server.el clients to t.")
 (defvar romacs-server--order nil
   "The first of the buffers native clients wait on, in the order they
 asked for them: a doubly linked list of [PREVIOUS NEXT BUFFER] nodes.")
@@ -225,13 +225,13 @@ KIND defaults to `frame'.  An `ask' waits only for OPENING."
 
 (defun romacs-server--kill-buffer ()
   "Finish the current buffer's native waiters as it is killed.
-Respects GNU's `server-kill-buffer-running' guard."
+Respects the `server-kill-buffer-running' guard."
   (unless server-kill-buffer-running
     (let ((server-kill-buffer-running t))
       (romacs-server--release (current-buffer)))))
 
 (defun romacs-server--buffer-done (buffer &optional _for-killing)
-  "Before GNU's `server-buffer-done': finish BUFFER's native waiters too."
+  "Before `server-buffer-done': finish BUFFER's native waiters too."
   (romacs-server--release buffer))
 
 (defun romacs-server--next-buffer ()
@@ -243,7 +243,7 @@ is not the current one, or nil.  Every buffer in the order is waited on."
 
 (defun romacs-server--done (orig)
   "Around `server-done': a buffer only native clients wait on is finished
-here, with GNU's save question; otherwise GNU's body runs (its
+here, with server.el's save question; otherwise ORIG runs (its
 `server-buffer-done' finishes native waiters too)."
   (if (or server-buffer-clients (not (romacs-server-native-waiting-p)))
       (funcall orig)
@@ -357,7 +357,7 @@ discards; `ask' shows the window and asks there, as `C-x C-c' would."
 ;;; emacsclient
 
 (defun romacs-server--create-frame (_display nowait proc &rest _)
-  "Instead of GNU's `server-create-window-system-frame' (emacsclient -c):
+  "Instead of `server-create-window-system-frame' (emacsclient -c):
 the server's window is the frame.  It is not the client's, so the
 client's end does not delete it."
   (unless (romacs--native-window 'show)
@@ -492,7 +492,7 @@ launcher started this server while it was under way."
 
 ;;;###autoload
 (defun romacs-server-start (name)
-  "Serve this session as NAME: the native socket, and GNU's for emacsclient."
+  "Serve this session as NAME: a native socket and an emacsclient one."
   (let ((directory (romacs-server--make-directory name)))
     (setq romacs-server-name name)
     (romacs-mcp-register-method "romacs/frame" #'romacs-server--frame)

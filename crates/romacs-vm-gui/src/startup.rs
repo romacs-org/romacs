@@ -33,7 +33,7 @@ impl Started {
     pub fn status(&self) -> String {
         let mut text = self.loadup.status();
         if let Some(stop) = self.loadup.gnu_would_stop() {
-            let _ = write!(text, "; GNU's own dump would have stopped at {stop}");
+            let _ = write!(text, "; first failure: {stop}");
         }
         text
     }
@@ -48,7 +48,7 @@ impl Started {
 /// Fails if the tree or search path is unavailable, the bootstrap driver
 /// cannot run, or the VM cannot record the errors encountered during the drive.
 pub fn drive_loadup(vm: &mut Vm, dir: &std::path::Path) -> Result<crate::loadup::Loadup, String> {
-    let dir = &dir.canonicalize().map_err(|e| format!("GNU lisp directory {}: {e}", dir.display()))?;
+    let dir = &dir.canonicalize().map_err(|e| format!("Lisp directory {}: {e}", dir.display()))?;
     drive_chain(vm, dir, &bundled_load_path(dir)?)
 }
 

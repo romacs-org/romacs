@@ -179,8 +179,7 @@ lines."
   (declare (obsolete nil "27.1"))
   (interactive "")
   (user-error (concat "This function is obsolete.  Please see "
-                      "test/lisp/mail/flow-fill-tests.el "
-                      "in the Emacs source tree")))
+                      "flow-fill-tests.el")))
 
 (provide 'flow-fill)
 

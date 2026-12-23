@@ -450,7 +450,7 @@ MODE can be `psr2', `pear', `drupal', `wordpress', `symfony', `zend'."
 
 This changes the current indent style of every PHP buffer and
 the default PHP indent style for `php-ts-mode'
-in this Emacs session."
+in this session."
   (interactive (list (php-ts-mode--prompt-for-style)))
   (php-ts-mode--indent-style-setter 'php-ts-mode-indent-style style))
 

@@ -423,7 +423,7 @@ doesn't has any shortdoc information."
     examples))
 
 (defun shortdoc-help-fns-examples-function (function)
-  "Insert Emacs Lisp examples for FUNCTION into the current buffer.
+  "Insert Lisp examples for FUNCTION into the current buffer.
 You can add this function to the `help-fns-describe-function-functions'
 hook to show examples of using FUNCTION in *Help* buffers produced
 by \\[describe-function]."

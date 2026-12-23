@@ -113,7 +113,7 @@ activation of Which Function until Imenu is used for the first time."
   (with-suppressed-warnings ((obsolete idle-update-delay))
     idle-update-delay) ; 0.5
   "Idle time delay before `which-function-mode` updates its display.
-When point moves, wait this many seconds after Emacs becomes idle before
+When point moves, wait this many seconds after Romacs becomes idle before
 doing an update."
   :type 'number
   :group 'display

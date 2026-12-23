@@ -1,4 +1,4 @@
-;;; time-stamp.el --- Maintain last change time stamps in files edited by Emacs  -*- lexical-binding: t -*-
+;;; time-stamp.el --- Maintain last change time stamps in edited files  -*- lexical-binding: t -*-
 
 ;; Copyright (C) 1989, 1993-1995, 1997, 2000-2026 Free Software
 ;; Foundation, Inc.
@@ -37,7 +37,7 @@
 ;;; Code:
 
 (defgroup time-stamp nil
-  "Maintain last change time stamps in files edited by Emacs."
+  "Maintain last change time stamps in files edited by Romacs."
   :group 'files
   :group 'extensions)
 
@@ -103,12 +103,7 @@ use \"%a %b %_d %H:%M:%S %Z %Y\".
 The values of non-numeric formatted items depend on the locale
 setting recorded in `system-time-locale' and `locale-coding-system'.
 The examples here are for the default (\"C\") locale.
-`time-stamp-time-zone' controls the time zone used.
-
-Some of the conversions recommended here work only in Emacs 27 or later.
-The title-case and lowercase modifiers work only in Emacs 31 or later.
-If your files might be edited by older versions of Emacs also, you should
-limit yourself to the formats recommended by that older version."
+`time-stamp-time-zone' controls the time zone used."
   :type 'string
   :version "31.1")
 ;;;###autoload(put 'time-stamp-format 'safe-local-variable #'stringp)
@@ -147,7 +142,7 @@ a template that otherwise would have been updated."
 nil (the default) uses local time, and t or \"UTC0\" uses
 Coordinated Universal Time (UTC).  For other possible values,
 see the documentation of the ZONE argument of `format-time-string'."
-  :type '(choice (const :tag "Emacs local time" nil)
+  :type '(choice (const :tag "Local time" nil)
                  (const :tag "Universal Time" t)
                  (const :tag "system wall clock time" wall)
                  (string :tag "TZ environment variable value")
@@ -902,7 +897,6 @@ If nil, these warnings are disabled, which would be a bad idea.
 Since you are changing your file anyway, please make one more
 change and update its local variables list.
 
-The recommended replacements will work with old versions of Emacs.
 New formats are being recommended now to allow `time-stamp-format'
 to change in the future to be compatible with `format-time-string'.
 The new formats being recommended now will continue to work then.")

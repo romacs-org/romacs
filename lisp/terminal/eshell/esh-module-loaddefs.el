@@ -45,7 +45,7 @@ variable names, arguments, etc." :tag "Argument completion" :group 'eshell-modul
 "Directory navigation involves changing directories, examining the
 current directory, maintaining a directory stack, and also keeping
 track of a history of the last directory locations the user was in.
-Emacs does provide standard Lisp definitions of `pwd' and `cd', but
+Romacs does provide standard Lisp definitions of `pwd' and `cd', but
 they lack somewhat in feel from the typical shell equivalents." :tag "Directory navigation" :group 'eshell-module)
 
 
@@ -78,7 +78,7 @@ system's shell instead of Eshell's own pipelining support.  This
 is especially relevant when executing commands on a remote
 machine using Eshell's Tramp integration: using the remote
 shell's pipelining avoids copying the data which will flow
-through the pipeline to local Emacs buffers and then right back
+through the pipeline to local Romacs buffers and then right back
 again." :tag "External pipelines" :group 'eshell-module)
 
 
@@ -194,8 +194,8 @@ by name)." :tag "UNIX commands in Lisp" :group 'eshell-module)
 (defgroup eshell-xtra nil
 "This module defines some extra alias functions which are entirely
 optional.  They can be viewed as samples for how to write Eshell alias
-functions, or as aliases which make some of Emacs's behavior more
-naturally accessible within Emacs." :tag "Extra alias functions" :group 'eshell-module)
+functions, or as aliases which make some of Romacs's behavior more
+naturally accessible within Romacs." :tag "Extra alias functions" :group 'eshell-module)
 
 ;;; End of scraped data
 

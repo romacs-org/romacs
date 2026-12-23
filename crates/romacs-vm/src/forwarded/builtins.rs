@@ -354,7 +354,7 @@ pub(crate) static C_VARIABLES: &[CVariable] = &[
     CVariable { name: "command-line-max-length", gnu: "callproc.c:2240", kind: Kind::Lisp(Init::CommandLineMax) },
     CVariable { name: "dynamic-library-alist", gnu: "emacs.c:3620", kind: Kind::Lisp(Init::Nil) },
     // startup.el spells the key out; Romacs never signals it (VM2-DEFVAR-INERT).
-    CVariable { name: "memory-signal-data", gnu: "alloc.c:7504", kind: Kind::Lisp(Init::List(&[Init::Symbol("error"), Init::Str("Memory exhausted--use M-x save-some-buffers then exit and restart Emacs")])) },
+    CVariable { name: "memory-signal-data", gnu: "alloc.c:7504", kind: Kind::Lisp(Init::List(&[Init::Symbol("error"), Init::Str("Memory exhausted--use M-x save-some-buffers then exit and restart Romacs")])) },
     // No toolkit: scroll-bar.el and version.el take nil as GNU's no-toolkit build.
     CVariable { name: "x-toolkit-scroll-bars", gnu: "pgtkterm.c:7527", kind: Kind::Lisp(Init::Nil) },
     // Declared for the Lisp that reads them; Romacs's font stack keeps its own

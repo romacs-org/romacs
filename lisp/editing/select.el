@@ -347,7 +347,7 @@ anything that the functions on `selection-converter-alist' know about."
   nil)
 
 (cl-defgeneric gui-backend-selection-owner-p (_selection)
-  "Whether the current Emacs process owns the given X Selection.
+  "Whether Romacs owns the given X Selection.
 The arg should be the name of the selection in question, typically one of
 the symbols `PRIMARY', `SECONDARY', or `CLIPBOARD'.
 \(Those are literal upper-case symbol names, since that's what X expects.)"
@@ -443,7 +443,7 @@ Interactively, this command sets the primary selection.  Without
 prefix argument, it reads the selection in the minibuffer.  With
 prefix argument, it uses the text of the region as the selection value.
 
-Note that on MS-Windows, primary and secondary selections set by Emacs
+Note that on MS-Windows, primary and secondary selections set by Romacs
 are not available to other programs."
   (interactive (if (not current-prefix-arg)
 		   (list 'PRIMARY (read-string "Set text for pasting: "))
@@ -784,15 +784,15 @@ two markers or an overlay.  Otherwise, it is nil."
 
 (defun xselect-convert-to-class (_selection _type _size)
   "Convert selection to class.
-This function returns the string \"Emacs\"."
-  "Emacs")
+This function returns the string \"Romacs\"."
+  "Romacs")
 
 ;; We do not try to determine the name Emacs was invoked with,
 ;; because it is not clean for a program's behavior to depend on that.
 (defun xselect-convert-to-name (_selection _type _size)
   "Convert selection to name.
-This function returns the string \"emacs\"."
-  "emacs")
+This function returns the string \"romacs\"."
+  "romacs")
 
 (defun xselect-convert-to-integer (_selection _type value)
   (and (integerp value)
