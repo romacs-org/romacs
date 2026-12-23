@@ -1,11 +1,12 @@
-;;; romacs-saved-settings-test.el --- Nothing writes settings to a file -*- lexical-binding: t -*-
+;;; cus-edit-saved-settings-tests.el --- Nothing writes settings to a file -*- lexical-binding: t -*-
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 ;; Maintainer: Thanos Apollo <public@thanosapollo.org>
 
-;; Nothing reads or writes a settings file: cus-edit.el and novice.el in a
-;; `--loadup' session (gnu_completion.rs `romacs_saved_settings_lisp_tests_pass').  The journey through
-;; a real session: harness/options_live.py.
+;; Nothing reads or writes a settings file: cus-edit.el and novice.el.
+;; The journey through a real session:
+;; crates/romacs-vm-gui/harness/options_live.py.
 
+(require 'ert)
 (require 'cus-edit)
 (require 'novice)
 
@@ -36,7 +37,7 @@ Saved buffers go with it; `custom-file' starts nil."
              (kill-buffer buffer)))
          (delete-directory ,dir t)))))
 
-(romacs-deftest romacs-saved-settings-saving-writes-no-file ()
+(ert-deftest romacs-saved-settings-saving-writes-no-file ()
   ;; Each route GNU saves from: the value holds, and no file changes.
   (romacs-saved-settings-test--with (dir init default)
     (let ((custom-file default))
@@ -45,24 +46,25 @@ Saved buffers go with it; `custom-file' starts nil."
       (custom-save-all)
       (customize-save-customized)
       (disable-command 'forward-word)
-      (romacs-should (eql kill-ring-max 123))
-      (romacs-should (get 'kill-ring-max 'saved-value))
-      (romacs-should (member '(romacs-saved-settings-test . 1) safe-local-variable-values))
-      (romacs-should (eq (get 'forward-word 'disabled) t))
+      (should (eql kill-ring-max 123))
+      (should (get 'kill-ring-max 'saved-value))
+      (should (member '(romacs-saved-settings-test . 1) safe-local-variable-values))
+      (should (eq (get 'forward-word 'disabled) t))
       (enable-command 'forward-word)
-      (romacs-should-not (get 'forward-word 'disabled))
-      (romacs-should (equal (romacs-saved-settings-test--text init) romacs-saved-settings-test--init))
-      (romacs-should-not (file-exists-p default))
-      (romacs-should-not (file-exists-p (expand-file-name ".emacs" dir))))))
+      (should-not (get 'forward-word 'disabled))
+      (should (equal (romacs-saved-settings-test--text init) romacs-saved-settings-test--init))
+      (should-not (file-exists-p default))
+      (should-not (file-exists-p (expand-file-name ".emacs" dir))))))
 
-(romacs-deftest romacs-saved-settings-an-invalid-command-is-refused-without-a-file ()
+(ert-deftest romacs-saved-settings-an-invalid-command-is-refused-without-a-file ()
   (romacs-saved-settings-test--with (dir init default)
     (let ((user-init-file nil))
-      (romacs-should-error (disable-command 'romacs-saved-settings-no-such))
-      (romacs-should-not (get 'romacs-saved-settings-no-such 'disabled)))))
+      (should-error (disable-command 'romacs-saved-settings-no-such))
+      (should-not (get 'romacs-saved-settings-no-such 'disabled)))))
 
-(romacs-deftest romacs-saved-settings-no-file-is-read-at-startup ()
+(ert-deftest romacs-saved-settings-no-file-is-read-at-startup ()
   "A session names no settings file and has nothing that loads one."
-  (romacs-should-not custom-file)
-  (romacs-should-not (fboundp 'romacs-saved-settings-start)))
-;;; romacs-saved-settings-test.el ends here
+  (should-not custom-file)
+  (should-not (fboundp 'romacs-saved-settings-start)))
+
+;;; cus-edit-saved-settings-tests.el ends here

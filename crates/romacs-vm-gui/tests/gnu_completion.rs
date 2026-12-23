@@ -18,6 +18,8 @@ use romacs_vm::{CommandEvent, HostEvent, HostFrame, HostInput, Vm};
 use std::{cell::RefCell, collections::VecDeque, rc::Rc};
 #[path = "support/home.rs"]
 mod home;
+#[path = "support/ert.rs"]
+mod ert;
 
 const LINE: u32 = 20;
 
@@ -612,22 +614,7 @@ fn a_theme_switch_recomputes_the_background_mode() {
 /// theme once; disabling it gives GNU's faces.
 #[test]
 fn romacs_theme_lisp_tests_pass() {
-    theme_lisp_tests_pass("crates/romacs-vm-gui/tests/romacs-theme-custom-test.el");
-}
-
-/// Saved settings stay out of the init (tests/romacs-saved-settings-test.el), with
-/// GNU's cus-edit and novice.el, whose functions it changes.
-#[test]
-fn romacs_saved_settings_lisp_tests_pass() {
-    theme_lisp_tests_pass("crates/romacs-vm-gui/tests/romacs-saved-settings-test.el");
-}
-
-/// User options as data (tests/romacs-option-test.el): `:match` verdicts
-/// pinned GNU gave, set and save through GNU's own functions, and a search
-/// that follows what is declared.
-#[test]
-fn romacs_option_lisp_tests_pass() {
-    theme_lisp_tests_pass("crates/romacs-vm-gui/tests/romacs-option-test.el");
+    lisp_tests_pass("crates/romacs-vm-gui/tests/romacs-theme-custom-test.el");
 }
 
 /// `rum` is the configured Rum look, face for face
@@ -635,59 +622,27 @@ fn romacs_option_lisp_tests_pass() {
 /// comparison defines faces and realises them for a graphic display.
 #[test]
 fn romacs_theme_rum_tests_pass() {
-    theme_lisp_tests_pass("crates/romacs-vm-gui/tests/romacs-theme-rum-test.el");
-}
-
-/// The native `backquote-process` and the compiler's use of it, against
-/// GNU's backquote.el (tests/romacs-backquote-test.el).
-#[test]
-fn romacs_backquote_lisp_tests_pass() {
-    theme_lisp_tests_pass("crates/romacs-vm-gui/tests/romacs-backquote-test.el");
-}
-
-/// `load-theme`'s preview (tests/romacs-theme-preview-test.el): what it
-/// shows, what it refuses to read, and that it leaves the session as it was.
-#[test]
-fn romacs_theme_preview_tests_pass() {
-    theme_lisp_tests_pass("crates/romacs-vm-gui/tests/romacs-theme-preview-test.el");
-}
-
-/// `def-romacs-theme` and the role table (tests/romacs-theme-author-test.el),
-/// and the blocks of doc/themes.org.
-#[test]
-fn romacs_theme_author_tests_pass() {
-    theme_lisp_tests_pass("crates/romacs-vm-gui/tests/romacs-theme-author-test.el");
+    lisp_tests_pass("crates/romacs-vm-gui/tests/romacs-theme-rum-test.el");
 }
 
 /// Romacs's commands declare where they apply and its key hints come from
 /// bindings (tests/romacs-idioms-test.el).
 #[test]
 fn romacs_idioms_tests_pass() {
-    theme_lisp_tests_pass("crates/romacs-vm-gui/tests/romacs-idioms-test.el");
+    lisp_tests_pass("crates/romacs-vm-gui/tests/romacs-idioms-test.el");
 }
 
-/// `omarchy-mode` over a fake Omarchy state directory
-/// (tests/romacs-omarchy-test.el).
-#[test]
-fn romacs_omarchy_tests_pass() {
-    theme_lisp_tests_pass("crates/romacs-vm-gui/tests/romacs-omarchy-test.el");
-}
-
-/// FILE's `romacs-deftest's, in a fresh `--loadup' session.
-fn theme_lisp_tests_pass(file: &'static str) {
-    let summary = on_evaluator(move || {
+/// FILE's ERT tests, in a fresh `--loadup' session.
+fn lisp_tests_pass(file: &'static str) {
+    let failures = on_evaluator(move || {
         let mut vm = Vm::new();
         vm.set_frame_geometry(1280, 800, LINE, 10).unwrap();
         vm.set_display_host(Some(Box::new(fonts::Display::new().unwrap())));
         home::private_home(&mut vm, std::path::Path::new(file).file_stem().unwrap().to_str().unwrap());
         startup::initialize_loadup(&mut vm, None).unwrap();
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-        for file in ["lisp/elisp/test/romacs-test.el", file] {
-            vm.load_file(&root.join(file)).unwrap_or_else(|e| panic!("{file}: {e}"));
-        }
-        printed(&mut vm, "(let ((s (romacs-test-run t))) (format \"%S\" s))")
+        ert::failures(&mut vm, file)
     });
-    assert!(summary.contains(":failed 0") && summary.contains(":errors 0"), "{summary}");
+    assert_eq!(failures, "nil", "{file}");
 }
 
 /// The display paints a face's weight and slant: `bold', `italic', the
