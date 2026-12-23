@@ -87,6 +87,12 @@ PARENT, else `romacs-agent-reap-after', or 0 once PARENT was let go."
   "Seconds SESSION may sit idle, or nil (`romacs-agent-tools--idle-time')."
   (romacs-agent-tools--idle-time (plist-get (romacs-agent-options session) :parent)))
 
+(defun romacs-agent-live-subagent-p (session)
+  "Whether SESSION's own harness still runs a subagent."
+  (when-let* ((rows (romacs-agent-subagents session)))
+    (cl-loop for row being the hash-values of rows
+             thereis (and (plist-get row :subagent) (equal (plist-get row :state) "running")))))
+
 (defun romacs-agent-tools--idle-p (session)
   "Whether SESSION's harness runs and has nothing to do: no turn, nothing
 waiting to be sent or written and not yet journaled back, no question
@@ -94,6 +100,7 @@ unanswered."
   (and (eq (romacs-agent-state session) 'idle)
        (not (romacs-agent-stopped session))
        (null (romacs-agent-queue session))
+       (not (romacs-agent-live-subagent-p session))
        (<= (romacs-agent-requests session) (romacs-agent-inputs session))
        (zerop (hash-table-count (romacs-agent-approvals session)))
        (or (process-live-p (romacs-agent-connection session)) (romacs-agent-unit session))))

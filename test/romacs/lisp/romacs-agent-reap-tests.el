@@ -627,5 +627,20 @@ sessions are left to look at; (fire) runs the timer due."
           (should (= (length stopped) 1))
           (should romacs-agent-tools--reaper))))))
 
+(ert-deftest romacs-agent-reap-keeps-live-subagents ()
+  (dolist (harness '(claude codex agy))
+    (romacs-agent-reap-tests--with
+      (remhash "l" romacs-agent--sessions)
+      (setf (romacs-agent-harness review) harness)
+      (romacs-agent-ui-track-workers review '(:type task :id "a" :task "a" :state started :subagent t :background t))
+      (romacs-agent-ui-track-workers review '(:type done))
+      (romacs-agent-tools--reap-sweep)
+      (romacs-agent-tools--reap-settled review)
+      (should-not stopped)
+      (romacs-agent-ui-track-workers review '(:type task :id "a" :state completed :subagent t))
+      (romacs-agent-ui-track-workers review '(:type task :id "b" :state started :background t))
+      (romacs-agent-tools--reap-sweep)
+      (should (equal stopped (list review))))))
+
 (provide 'romacs-agent-reap-tests)
 ;;; romacs-agent-reap-tests.el ends here
