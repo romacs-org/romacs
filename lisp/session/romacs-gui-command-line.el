@@ -21,7 +21,7 @@
 startup.el `command-line-1's `displayable-buffers', which
 `romacs-gui-loadup-command-line-1' displays.")
 (defun romacs-gui-visit-file-noselect (file)
-  "Visit FILE as startup.el's `process-file-arg' does: GNU's
+  "Visit FILE as startup.el's `process-file-arg' does:
 `find-file-noselect' visits it, it joins `file-name-history', the
 buffer goes onto `romacs-gui-displayable-buffers' and becomes current,
 and no window shows it yet.  A file the visitor refuses gives the
@@ -134,13 +134,13 @@ The GUI shows *Romacs* there with `romacs-gui-loadup-startup-screen'.
 
 (defun romacs-gui-loadup-notice-frame-settings ()
   "`frame-notice-user-settings' for Romacs's one frame.
-On a window system GNU's `frame-initialize' (frame.el) makes the initial
+On a window system `frame-initialize' (frame.el) makes the initial
 frame from `initial-frame-alist' and `default-frame-alist' before the
 init runs, and `frame-notice-user-settings' applies what the init
 changed.  The host made Romacs's frame with no `frame-initial-frame', so
 it first gets the alists as the init left them, the earlier alist
 winning, as `frame-notice-user-settings' gives a frame without a window
-system; then GNU's function runs."
+system; then that function runs."
   (when (fboundp 'frame-notice-user-settings)
     (when (and frame-notice-user-settings initial-window-system (null frame-initial-frame))
       (modify-frame-parameters
@@ -170,7 +170,7 @@ It applies only to a buffer with the startup screen's keys."
 
 (defun romacs-gui-loadup-startup-buffer (name)
   "The startup screen, the buffer NAME, built if it is not live.
-As GNU's startup screen did, it starts in
+It starts in
 `command-line-default-directory'; its keys are
 `romacs-startup-screen-map'.  The animated logo and editing style
 picker add their own keys in `romacs-landing-map'.  Without the logo
@@ -188,8 +188,8 @@ the screen has one title line."
         (current-buffer))))
 
 (defun romacs-gui-loadup-startup-screen (buffer concise)
-  "Show BUFFER, the filled *Romacs* startup screen, as GNU's fancy
-startup screen showed *GNU Emacs*: if CONCISE, in another window, fitted
+  "Show BUFFER, the filled *Romacs* startup screen:
+if CONCISE, in another window, fitted
 when that window is a split; else in the selected one."
   (if concise
       (progn
@@ -206,8 +206,7 @@ when that window is a split; else in the selected one."
 the startup hooks unless the startup screen ran them, the user's frame
 settings on a frame that already exists, and `window-setup-hook' unless
 an earlier hook inhibited it.  Romacs's one frame is the hosted window,
-which always exists, so the frame settings always apply, where GNU
-skips them when it failed to make a window-system initial frame."
+which always exists, so the frame settings always apply."
   (unless inhibit-startup-hooks
     (run-hooks 'emacs-startup-hook 'term-setup-hook))
   (when (and (display-multi-font-p)

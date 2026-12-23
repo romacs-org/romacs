@@ -55,7 +55,6 @@
 (defgroup icomplete nil
   "Show completions dynamically in minibuffer."
   :prefix "icomplete-"
-  :link '(info-link "(emacs)Icomplete")
   :group 'minibuffer)
 
 (defcustom icomplete-separator " | "
@@ -170,7 +169,7 @@ with other features and packages.  For instance:
   (add-hook \\='icomplete-minibuffer-setup-hook
 	     (lambda () (setq-local max-mini-window-height 3)))
 
-will constrain Emacs to a maximum minibuffer height of 3 lines when
+will constrain Romacs to a maximum minibuffer height of 3 lines when
 icompletion is occurring."
   :type 'hook)
 
@@ -249,7 +248,7 @@ candidate.  Otherwise do as `minibuffer-complete-and-exit'.
 
 You may wish to consider binding this command to \\`RET' (or to
 `<remap> <minibuffer-complete-and-exit>') in `icomplete-minibuffer-map'.
-If you do that, then when Emacs first prompts for input such that the
+If you do that, then when Romacs first prompts for input such that the
 current minibuffer contents is equal to the initial input right after
 minibuffer activation, \\`RET' chooses the first completion candidate
 instead of the minibuffer's default value.
@@ -567,7 +566,6 @@ continuously displays a list of possible completions that match
 the string you have typed.  See `icomplete-completions' for a
 description of how prospective completions are displayed.
 
-For more information, see Info node `(emacs)Icomplete'.
 For options you can set, `\\[customize-group] icomplete'.
 
 You can use the following key bindings to navigate and select

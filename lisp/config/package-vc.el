@@ -54,7 +54,6 @@
 (defgroup package-vc nil
   "Manage packages from VC checkouts."
   :group 'package
-  :link '(custom-manual "(emacs) Fetching Package Sources")
   :prefix "package-vc-"
   :version "29.1")
 
@@ -111,9 +110,10 @@ designating the package and SPEC is one of:
 
 - nil, if any package version can be installed;
 - a version string, if that specific revision is to be installed;
-- a property list, describing a package specification.  For possible
-  values, see the subsection \"Specifying Package Sources\" in the
-  Info node `(emacs)Fetching Package Sources'.
+- a property list, describing a package specification.  Its
+  keys are `:url', `:branch', `:lisp-dir', `:main-file', `:doc',
+  `:vc-backend', `:shell-command', `:make', `:ignored-files' and
+  `:maintainer'.
 
 The command `package-vc-install' updates the value of this user
 option to store package specifications for packages that are not
@@ -363,9 +363,9 @@ asynchronously."
        nil pkg-file nil 'silent))))
 
 (defcustom package-vc-make-program nil
-  "Name of the GNU \"make\" executable on the system.
+  "Name of the GNU `make' executable on the system.
 
-If the name of the GNU \"make\" executable on the current system is
+If the name of the GNU `make' executable on the current system is
 neither \"make\" nor \"gmake\" then you will need to customize this
 variable in order to build some VC packages."
   :type '(choice (const :tag "Auto-detect" nil)
@@ -378,7 +378,7 @@ variable in order to build some VC packages."
 Some packages specify \"make\" targets or other shell commands
 that should run prior to building the package, by including the
 :make or :shell-command keywords in their specification.  By
-default, Emacs ignores these keywords when installing and
+default, Romacs ignores these keywords when installing and
 upgrading VC packages, but if the value is a list of package
 names (symbols), the build commands will be run for those
 packages.  If the value is t, always respect :make and
@@ -748,10 +748,10 @@ attribute in PKG-SPEC."
 
 (defvar package-vc-non-code-file-names
   '(".dir-locals.el" ".dir-locals-2.el")
-  "List of file names that do not contain Emacs Lisp code.
+  "List of file names that do not contain Lisp code.
 This list is used by `package-vc--unpack' to better check if the
 user is fetching code from a repository that does not contain any
-Emacs Lisp files.")
+Lisp files.")
 
 (defun package-vc--unpack (pkg-desc pkg-spec &optional rev)
   "Install the package described by PKG-DESC.
@@ -781,7 +781,7 @@ checkout.  This overrides the `:branch' attribute in PKG-SPEC."
              (lambda (file)
                (member (file-name-nondirectory file) package-vc-non-code-file-names))
              (directory-files-recursively pkg-dir "\\.el\\'" nil))
-      (when (yes-or-no-p (format "No Emacs Lisp files found when fetching \"%s\", \
+      (when (yes-or-no-p (format "No Lisp files found when fetching \"%s\", \
 abort installation?" name))
         (delete-directory pkg-dir t)
         (user-error "Installation aborted")))
@@ -914,7 +914,7 @@ If no such revision can be found, return nil."
 
 ;;;###autoload
 (defun package-vc-install (package &optional rev backend name)
-  "Fetch a package described by PACKAGE and set it up for use with Emacs.
+  "Fetch a package described by PACKAGE and set it up for use with Romacs.
 
 PACKAGE specifies which package to install, where to find its
 source repository and how to build it.
@@ -937,9 +937,7 @@ name, otherwise NAME is the package name as a symbol.
 
 PACKAGE can also be a cons cell (PNAME . SPEC) where PNAME is the
 package name as a symbol, and SPEC is a plist that specifies how
-to fetch and build the package.  For possible values, see the
-subsection \"Specifying Package Sources\" in the Info
-node `(emacs)Fetching Package Sources'.
+to fetch and build the package (see `package-vc-selected-packages').
 
 By default, this function installs the last revision of the
 package available from its repository.  If REV is a string, it
@@ -1004,7 +1002,7 @@ installs takes precedence."
 (defun package-vc-checkout (pkg-desc directory &optional rev)
   "Clone the sources for PKG-DESC into DIRECTORY and visit that directory.
 Unlike `package-vc-install', this does not yet set up the package for
-use with Emacs.  Optional argument REV means to clone a specific version
+use with Romacs.  Optional argument REV means to clone a specific version
 of the package; it defaults to the last version available from the
 package's repository.  If REV has the special value
 `:last-release' (interactively, the prefix argument), that stands for
@@ -1036,8 +1034,7 @@ one created by `package-vc-checkout'.  If invoked interactively with a
 prefix argument, prompt the user for the NAME of the package to set up.
 If the optional argument INTERACTIVE is non-nil (as happens
 interactively), DIR must be an absolute file name."
-  (declare (obsolete "Use the User Lisp directory instead, \
-see Info node `(emacs) User Lisp Directory'." "31.1"))
+  (declare (obsolete "Use the User Lisp directory instead." "31.1"))
   (interactive (let ((dir (expand-file-name (read-directory-name "Directory: "))))
                  (list dir (and current-prefix-arg
                                 (let ((base (file-name-base
@@ -1071,7 +1068,7 @@ see Info node `(emacs) User Lisp Directory'." "31.1"))
 (defun package-vc-rebuild (pkg-desc)
   "Rebuild the installation for package given by PKG-DESC.
 Rebuilding an installation means scraping for new autoload
-cookies, re-compiling Emacs Lisp files, building and installing
+cookies, re-compiling Lisp files, building and installing
 any documentation, downloading any missing dependencies.  This
 command does not fetch new revisions from a remote server.  That
 is the responsibility of `package-vc-upgrade'.  Interactively,

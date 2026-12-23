@@ -177,7 +177,7 @@ loaded are not known.  A list of (SYMBOL KIND SUMMARY)."
     (nreverse found)))
 
 (defun romacs-option-check (symbol value)
-  "Whether VALUE fits SYMBOL's `:type', by GNU's `:match', as `setopt' asks.
+  "Whether VALUE fits SYMBOL's `:type', by its `:match', as `setopt' asks.
 An option with no `:type' takes anything."
   (let ((type (get (indirect-variable symbol) 'custom-type)))
     (or (null type) (and (widget-apply (widget-convert type) :match value) t))))

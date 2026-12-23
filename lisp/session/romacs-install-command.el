@@ -13,7 +13,7 @@
 DEFINITION is a quoted defun named romacs-gui- followed by a nonempty suffix.
 KEY is a nonempty vector of character codes; prefix maps must already exist.
 Existing bindings are never replaced, except an identical command symbol.
-This is a temporary GUI adapter, not GNU command loading."
+This is a temporary GUI adapter, not general command loading."
   (let ((name (car (cdr definition)))
         (args (car (cdr (cdr definition))))
         (body (cdr (cdr (cdr definition))))
