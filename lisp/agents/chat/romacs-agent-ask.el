@@ -198,9 +198,9 @@ keys act on: its face, and the host's band over it."
       (unless (eq (frame-parameter frame 'romacs-layer-selection) row)
         (set-frame-parameter frame 'romacs-layer-selection row)))))
 
-(defun romacs-agent-ask--draw ()
-  "Draw the layer's text, point on the row it was on, or on the first."
-  (let ((here (romacs-agent-ask--here)) (inhibit-read-only t))
+(defun romacs-agent-ask--draw (&optional select)
+  "Draw the layer with point on SELECT, the current row or the first."
+  (let ((here (or select (romacs-agent-ask--here))) (inhibit-read-only t))
     (erase-buffer)
     (insert (romacs-agent-ask-text (romacs-agent-title romacs-agent-ask--session)
                                    romacs-agent-ask--questions romacs-agent-ask--picks))
@@ -428,7 +428,10 @@ events on each update, retaining the handle's run and id."
              (let* ((pick (assq index romacs-agent-ask--picks)) (labels (cdr pick)))
                (setcdr pick (if (string-empty-p words) (remove old labels)
                               (delete-dups (cl-substitute words old labels :test #'equal))))
-               (romacs-agent-ask--draw)))
+               (romacs-agent-ask--draw
+                (cons index (cond ((string-empty-p words) 'other)
+                                  ((member words (plist-get (cdr question) :options)) words)
+                                  (t (cons 'edit words)))))))
             ((string-empty-p words) (user-error "No answer given"))
             (t (romacs-agent-ask--choose index words)))
       (when (and (buffer-live-p layer) (romacs-popup-kind-p 'palette layer))

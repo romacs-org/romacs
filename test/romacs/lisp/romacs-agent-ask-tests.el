@@ -238,6 +238,7 @@
                 (edit "Other" "another")
                 (should-error (edit "tpyo" nil) :type 'user-error)
                 (edit "tpyo" "typo")
+                (should (equal (romacs-agent-ask--here) '(0 edit . "typo")))
                 (should (equal (cdr (assq 0 romacs-agent-ask--picks)) '("fixed" "typo" "another")))
                 (edit "typo" "")
                 (should (equal (cdr (assq 0 romacs-agent-ask--picks)) '("fixed" "another")))))
