@@ -419,10 +419,15 @@ impl ChunkSearch<'_> {
         let Accessible { text, low, high, point, .. } = self.of;
         self.of.point = point.clamp(low, high);
         let mut cursor = text.cursor();
+        // A quit ends the walk: no later look matches either.
+        let mut quit = false;
         let mut looks = |index: usize, at: usize| {
+            if quit { return None; }
             self.search.engine.renew();
+            let answer = self.match_at(&mut cursor, queries[index], low + at, high);
+            quit = matches!(answer, Err(Stop::Quit));
             // As in GNU, a match given up is none.
-            self.match_at(&mut cursor, queries[index], low + at, high).ok().flatten().map(|found| found.end - (low + at))
+            answer.ok().flatten().map(|found| found.end - (low + at))
         };
         let view = StoreBidiText { replacement, text, low, high, cursor: RefCell::new(text.cursor()) };
         body(&view, point.clamp(low, high) - low, &mut looks)

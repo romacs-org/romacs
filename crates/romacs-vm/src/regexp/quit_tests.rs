@@ -69,6 +69,110 @@ fn a_short_search_ends_in_a_press_made_before_it() {
     }
 }
 
+/// The quit that stops one look of a bidi walk ends them all, so the walk is
+/// not finished first.
+#[test]
+fn a_quit_in_one_look_stops_a_bidi_walks_later_ones() {
+    let (mut vm, signal) = busy_vm();
+    vm.eval_source_raw("(progn (insert (make-string 20000 ?a)) (goto-char 1))").unwrap();
+    let patterns = [r#""a*b""#, r#""a""#].map(|source| {
+        let pattern = vm.eval_source_raw(source).unwrap();
+        vm.regexp_input(pattern).ok().unwrap()
+    });
+    let mut seen = Vec::new();
+    let mut walk = |vm: &mut Vm| vm.with_buffer_looking_at(true, &patterns, |_, _| None, |_, _, _, looks| {
+        seen.push([(1, 0), (0, 0), (1, 0), (1, 5)].map(|(index, at)| looks(index, at)));
+    });
+    assert!(walk(&mut vm).is_ok());
+    assert!(signal.interrupt());
+    let stopped = walk(&mut vm);
+    assert!(is_quit(&mut vm, &stopped));
+    assert!(walk(&mut vm).is_ok(), "the press is spent");
+    // The short look before the long one ends without asking.
+    let whole = [Some(1), None, Some(1), Some(1)];
+    assert_eq!(seen, [whole, [Some(1), None, None, None], whole]);
+}
+
+/// Whether short searches, of a string and of a buffer, each end in the quit
+/// that MAKE leaves due with no press counted.
+fn assert_short_searches_quit(vm: &mut Vm, signal: &QuitSignal, mut make: impl FnMut(&mut Vm)) {
+    let quit = vm.intern("quit");
+    vm.eval_source_raw(r#"(progn (insert "foo") (goto-char 1))"#).unwrap();
+    let [pattern, string] = [r#""foo""#, r#""foo""#].map(|source| vm.eval_source_raw(source).unwrap());
+    let nil = Value::NIL;
+    for looking in [false, true] {
+        let search = |vm: &mut Vm| if looking { vm.regexp_buffer_search(Primitive::LookingAt, false, [pattern, nil, nil, nil]) }
+            else { vm.regexp_string_match([pattern, string, nil, nil], false) };
+        assert!(search(vm).is_ok_and(|found| found != nil));
+        make(vm);
+        assert!(!signal.pressed() && vm.quit_variables()[2] == nil, "nothing else makes the search ask");
+        assert!(matches!(search(vm), Err(super::Fault::Escape(Escape::Signal(condition, _))) if condition == quit), "looking {looking}");
+        assert!(search(vm).is_ok_and(|found| found != nil), "it is spent");
+    }
+}
+
+/// So does `quit-flag` set before the search.
+#[test]
+fn a_short_search_ends_in_a_quit_flag_set_before_it() {
+    let (mut vm, signal) = busy_vm();
+    assert_short_searches_quit(&mut vm, &signal, |vm| {
+        let slot = vm.slot("quit-flag");
+        vm.set_var(slot, Value::TRUE);
+        assert!(!signal.due());
+    });
+}
+
+/// This test again in a process of its own, for what one has only one of;
+/// whether this is that process.
+fn alone(name: &str) -> bool {
+    const CHILD: &str = "ROMACS_SHORT_SEARCH_CHILD";
+    if std::env::var_os(CHILD).is_some() { return true; }
+    let out = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", &format!("regexp::quit_tests::{name}"), "--nocapture"]).env(CHILD, "1").output().unwrap();
+    let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    assert!(out.status.success() && text.contains("1 passed"), "{text}");
+    false
+}
+
+fn wait_until(what: &str, done: impl Fn() -> bool) {
+    let end = std::time::Instant::now() + Duration::from_secs(5);
+    while !done() {
+        assert!(std::time::Instant::now() < end, "{what}");
+        std::thread::yield_now();
+    }
+}
+
+/// So does the call's deadline, passed before the search.
+#[test]
+fn a_short_search_ends_in_a_deadline_passed_before_it() {
+    use crate::host::call_deadline;
+    if !alone("a_short_search_ends_in_a_deadline_passed_before_it") { return; }
+    let (mut vm, signal) = busy_vm();
+    let mut call = 0;
+    assert_short_searches_quit(&mut vm, &signal, |vm| {
+        call += 1;
+        call_deadline::disarm(&signal);
+        call_deadline::arm(signal.clone(), call, Duration::ZERO).unwrap();
+        wait_until("the deadline passed", || signal.deadline_current());
+        assert_eq!(vm.quit_variables()[0], Value::NIL);
+    });
+    call_deadline::disarm(&signal);
+}
+
+/// And in the signal `debug-on-event` names, there before the search.
+#[test]
+fn a_short_search_ends_in_a_debug_event_before_it() {
+    if !alone("a_short_search_ends_in_a_debug_event_before_it") { return; }
+    let (mut vm, signal) = busy_vm();
+    vm.eval_source_raw("(setq debug-on-event 'sigusr1)").unwrap();
+    crate::host::catch_user_signals().unwrap();
+    assert_short_searches_quit(&mut vm, &signal, |vm| {
+        rustix::process::kill_process(rustix::process::getpid(), rustix::process::Signal::USR1).unwrap();
+        wait_until("the signal arrived", || crate::host::user_signal_waiting(u8::MAX));
+        assert!(!signal.due() && vm.quit_variables()[0] == Value::NIL);
+    });
+}
+
 /// A pattern whose compilation a quit stops is not kept, nor taken for an
 /// invalid one: the search after it raises the quit.
 #[test]
