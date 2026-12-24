@@ -2201,6 +2201,25 @@ Make backspaces delete the previous character."
 	(set-marker delete-end nil))
       (widen))))
 
+(defun comint--highlight-prompt (start end)
+  "Make START..END, the output since the last newline, the last prompt.
+Move `comint-highlight-prompt' there from the prompt before it."
+  ;; Output that lengthens an unfinished line lengthens the prompt: only
+  ;; what is new needs the face.
+  (let* ((grows (and comint-last-prompt
+                     (= start (car comint-last-prompt))))
+         (plain-start (if grows (cdr comint-last-prompt) start)))
+    (when (and comint-last-prompt (not grows))
+      ;; There might be some keywords here waiting for
+      ;; fontification, so no `with-silent-modifications'.
+      (font-lock--remove-face-from-text-property
+       (car comint-last-prompt) (cdr comint-last-prompt)
+       'font-lock-face 'comint-highlight-prompt))
+    (font-lock-append-text-property plain-start end
+                                    'font-lock-face 'comint-highlight-prompt)
+    (setq comint-last-prompt
+          (cons (copy-marker start) (copy-marker end)))))
+
 ;; The purpose of using this filter for comint processes
 ;; is to keep comint-last-input-end from moving forward
 ;; when output is inserted.
@@ -2274,19 +2293,7 @@ Make backspaces delete the previous character."
 					 prompt-start 'read-only 'fence))
 		  (add-text-properties prompt-start (point)
 				       '(read-only t front-sticky (read-only)))))
-	      (when comint-last-prompt
-		;; There might be some keywords here waiting for
-		;; fontification, so no `with-silent-modifications'.
-		(font-lock--remove-face-from-text-property
-		 (car comint-last-prompt)
-		 (cdr comint-last-prompt)
-		 'font-lock-face
-		 'comint-highlight-prompt))
-	      (setq comint-last-prompt
-		    (cons (copy-marker prompt-start) (point-marker)))
-	      (font-lock-append-text-property prompt-start (point)
-					      'font-lock-face
-					      'comint-highlight-prompt)
+	      (comint--highlight-prompt prompt-start (point))
 	      (add-text-properties prompt-start (point)
 	                           `(rear-nonsticky
 	                             ,comint--prompt-rear-nonsticky)))
