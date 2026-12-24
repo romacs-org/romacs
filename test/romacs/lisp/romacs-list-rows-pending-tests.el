@@ -87,5 +87,43 @@
         (should (= (overlay-start (cdr (assq two romacs-list--inactive-ovs))) (window-point two)))
         (delete-window two)))))
 
+;;; A stretch in the place of another
+
+(defun romacs-list-rows-pending-tests--sparse (size matches)
+  "A source of those of SIZE rows whose id MATCHES; a page looks at 100."
+  (romacs-rows-source
+   (lambda (_view anchor n _land)
+     (let* ((backward (or (eq anchor 'last) (eq (car-safe anchor) 'before)))
+            (from (pcase anchor (`(after ,_ . ,key) (1+ key)) (`(at ,_ . ,key) key) ('first 0)))
+            (to (if backward (if (eq anchor 'last) size (cddr anchor)) (min size (+ from 100))))
+            (from (or from (max 0 (- to 100))))
+            (found (seq-filter matches (number-sequence from (1- to))))
+            (found (if backward (last found n) (take n found)))
+            (full (length= found n))
+            (first (if (and backward (not full)) from (or (car found) from)))
+            (last (if (or backward full) (or (car (last found)) (1- to)) (1- to))))
+       (list :rows (vconcat (mapcar #'romacs-list-rows-tests--row found))
+             :first first :last last :less (> first 0) :more (< (1+ last) size) :stamp 1)))
+   :key (lambda (row &rest _) (aref row 0))))
+
+(defun romacs-list-rows-pending-tests--id (&optional window)
+  "The id of the row WINDOW, the selected one by default, is on."
+  (get-text-property (save-excursion (goto-char (window-point window)) (pos-bol)) 'romacs-list-id))
+
+(defun romacs-list-rows-pending-tests--full ()
+  "Take the list's turns until it grows no more."
+  (romacs-list-rows-pending-tests--turns (lambda () (not (or romacs-list-rows--due (romacs-list-rows--wants))))))
+
+(ert-deftest romacs-list-rows-the-last-row-is-found-past-empty-stretches ()
+  "Backward as forward: the end's page may have no row and yet more before."
+  (romacs-list-rows-tests--with (romacs-list-rows-pending-tests--sparse 1000 (lambda (i) (< 299 i 500)))
+    (setq-local romacs-list-rows-limit 100)
+    (romacs-list-rows-pending-tests--full)
+    (should (= (romacs-list-rows-pending-tests--id) 300))
+    (execute-kbd-macro (kbd "M->"))
+    (romacs-list-rows-pending-tests--turns (lambda () (not romacs-list-rows--due)))
+    (should (= (romacs-list-rows-pending-tests--id) 499))
+    (should (= (plist-get (romacs-list-row) :id) 499))))
+
 (provide 'romacs-list-rows-pending-tests)
 ;;; romacs-list-rows-pending-tests.el ends here

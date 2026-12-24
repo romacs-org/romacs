@@ -176,12 +176,22 @@ all there are; nil before the first page of what is asked for."
   (when-let* ((ends (and (not romacs-list-pending) romacs-list-rows--ends)))
     (cons (plist-get ends :rows) (not (or (plist-get ends :more) (plist-get ends :less))))))
 
+(defun romacs-list-rows--backward-p (anchor)
+  "Whether the rows of a page at ANCHOR are those before it."
+  (or (eq anchor 'last) (eq (car-safe anchor) 'before)))
+
 (defun romacs-list-rows--none-yet-p (page anchor)
   "Whether PAGE says its source has no row for ANCHOR yet."
   (and (= (romacs-list-rows--size page) 0)
-       (if (or (eq anchor 'last) (eq (car-safe anchor) 'before))
+       (if (romacs-list-rows--backward-p anchor)
            (and (plist-get page :less) (not (plist-get page :first)))
          (and (plist-get page :more) (not (plist-get page :last))))))
+
+(defun romacs-list-rows--further (page anchor)
+  "The anchor to look on from past PAGE, asked for at ANCHOR, if there may be
+rows there."
+  (pcase-let ((`(,to ,past ,end) (if (romacs-list-rows--backward-p anchor) '(before :less :first) '(after :more :last))))
+    (when-let* (((plist-get page past)) (key (plist-get page end))) `(,to nil . ,key))))
 
 (defun romacs-list-rows--ask (anchor n then)
   "Ask for N rows at ANCHOR and call THEN with the page, in this buffer,
@@ -345,16 +355,16 @@ is to pass the last there is text of."
   (min (max 1 romacs-list-rows-limit)
        (* 2 (apply #'max 30 (mapcar #'window-body-height (romacs-list-windows (current-buffer)))))))
 
-(cl-defun romacs-list-rows--show (anchor place &key id first again (top (eq anchor 'first)))
+(cl-defun romacs-list-rows--show (anchor place &key id first again (seen (symbolp anchor)))
   "Show the page at ANCHOR, then call PLACE.  With ID, the page must start
 with the row it names, else the first is shown, and FIRST called.  Past the
 last row, the last page is, and FIRST called with its last row's place.
 While no row that matches the view's filter is found, what shows stays,
-and the next turn looks on; AGAIN shows from the start.  With TOP no row
-before ANCHOR matches."
+and the next turn looks on; AGAIN shows from the start.  With SEEN no row
+on ANCHOR's other side matches."
   (romacs-list-rows--cancel)
   (widen)
-  (let ((draw (lambda () (romacs-list-rows--show anchor place :id id :first first :again again :top top)))
+  (let ((draw (lambda () (romacs-list-rows--show anchor place :id id :first first :again again :seen seen)))
         (done nil))
     (setq romacs-list-rows--due (cons draw (or again (setq again draw))) romacs-list-rows--named nil)
     (when (eq romacs-list-rows--rests t) (setq romacs-list-rows--rests nil))
@@ -366,18 +376,20 @@ before ANCHOR matches."
              (let ((none (= (romacs-list-rows--size page) 0)))
                (cond ((and id (not (equal id (car (romacs-list-rows--end page nil)))))
                       (romacs-list-rows--show 'first first))
-                     ((and none (plist-get page :more) (plist-get page :last)
-                           (memq (or (car-safe anchor) anchor) '(first after at)))
+                     ((and none (romacs-list-rows--further page anchor))
                       (setcar romacs-list-rows--due
                               (lambda ()
-                                (romacs-list-rows--show `(after nil . ,(plist-get page :last)) place :first first :again again :top top))))
-                     ((and none (not top) (not (plist-get page :more)) (memq (car-safe anchor) '(at after)))
+                                (romacs-list-rows--show (romacs-list-rows--further page anchor) place
+                                                        :first first :again again :seen seen))))
+                     ((and none (not seen) (not (plist-get page :more)) (memq (car-safe anchor) '(at after)))
                       (romacs-list-rows--show 'last (lambda ()
                                                       (goto-char (romacs-list-rows--to))
                                                       (unless (bobp) (forward-line -1))
                                                       (funcall (or first #'romacs-list-rows--place) (point)))
                                               :again again))
-                     (t (romacs-list-rows--start (if (and top (consp anchor)) `(:less nil ,@page) page))
+                     (t (romacs-list-rows--start (if (and seen (consp anchor))
+                                                   `(,(if (romacs-list-rows--backward-p anchor) :more :less) nil ,@page)
+                                                 page))
                         (funcall place)
                         (romacs-list-highlight))))))
           (setq done t))
