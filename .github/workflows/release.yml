@@ -5,14 +5,12 @@
 # checks to have passed for the tagged commit (tools/ci/hosted-checks). It then
 # combines their SHA256SUMS, and creates a permanent release marked latest.
 # When those checks finish after the tag was pushed, rerun the failed jobs.
-# Master pushes rehearse all three builds without publishing.
-# Manual runs rehearse the Apple Silicon build without publishing.
+# Manual runs rehearse all three release archives without publishing.
 name: release
 
 on:
   workflow_dispatch:
   push:
-    branches: [master]
     tags: ['v*']
 
 permissions:
@@ -20,7 +18,7 @@ permissions:
 
 concurrency:
   group: release-${{ github.event_name }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'push' && github.ref == 'refs/heads/master' }}
+  cancel-in-progress: false
 
 jobs:
   build:
@@ -31,7 +29,7 @@ jobs:
     strategy:
       fail-fast: true
       matrix:
-        target: ${{ fromJSON(github.event_name == 'workflow_dispatch' && '["aarch64-macos"]' || '["x86_64-linux","aarch64-linux","aarch64-macos"]') }}
+        target: ["x86_64-linux", "aarch64-linux", "aarch64-macos"]
     env:
       PACKAGE: romacs-${{ matrix.target }}
     steps:

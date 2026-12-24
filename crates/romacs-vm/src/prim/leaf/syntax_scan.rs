@@ -477,15 +477,15 @@ impl Leaf<'_> {
     }
 
     /// Whether the summaries of the current buffer's text serve a scan
-    /// from FROM to TO, PLAIN for STOPBEFORE or COMMENTSTOP: a long
-    /// enough span of a multibyte text whose `syntax-table` properties, if
-    /// honoured, are propertized past TO, so that no scan of it would stop
-    /// for Lisp. Counts the reason when they do not; when they do, gives
+    /// from FROM to TO or a depth of TARGET, PLAIN for STOPBEFORE or
+    /// COMMENTSTOP: a long enough span of a multibyte text whose
+    /// `syntax-table` properties, if honoured, are propertized past TO, so
+    /// that no scan of it would stop for Lisp. Counts the reason when they do not; when they do, gives
     /// the summaries the property changes since they last served.
-    fn served(&mut self, index: usize, table: Value, (from, to): (i64, i64), plain: bool, options: scan::Options)
+    fn served(&mut self, index: usize, table: Value, (from, to, target): (i64, i64, i64), plain: bool, options: scan::Options)
         -> std::result::Result<Option<Served>, Fault> {
         if !matches!(self.vm.objects[index], data::Object::Buffer(_)) { return Ok(None); }
-        let decline = if !SyntaxIndex::pays(to - from) {
+        let decline = if !SyntaxIndex::answers(to - from, target) {
             Some(Decline::Short)
         } else if plain {
             Some(Decline::Arguments)
@@ -526,7 +526,8 @@ impl Leaf<'_> {
                 self.native_poll()?;
                 return Ok(None);
             }
-            (self.vm.char_table_writes(), self.vm.conses.watch.stores(crate::list_index::Kind::Syntax as usize))
+            let tables = if text.syntax.borrow().names_tables { self.vm.char_table_writes() } else { 0 };
+            (tables, self.vm.conses.watch.stores(crate::list_index::Kind::Syntax as usize))
         } else {
             (0, 0)
         };
@@ -654,7 +655,7 @@ impl Leaf<'_> {
                        (index, table): (usize, Value), options: scan::Options) -> std::result::Result<Option<Value>, Fault> {
         if let Some((from, to, target, stopbefore, commentstop, state)) = parse {
             let plain = *stopbefore || *commentstop != 0;
-            if let Some(served) = self.served(index, table, (*from, *to), plain, options)? {
+            if let Some(served) = self.served(index, table, (*from, *to, *target), plain, options)? {
                 let mut state = state.clone();
                 if self.summarized(index, table, &served, options, (*from, *to, *target), &mut state)? {
                     self.syntax_set_point(state.location)?;

@@ -4,6 +4,7 @@
 use crate::face::FrameFaceMap;
 use crate::types::{Color, FaceId, Rect};
 use rustc_hash::FxHashMap as HashMap;
+use std::sync::Arc;
 
 pub use crate::cursor::CursorStyle;
 mod blocks;
@@ -79,8 +80,9 @@ pub struct FrameGlyphBuffer {
 
     /// Rounded backgrounds behind chrome rows' text (`RoundedFill`).
     pub rounded_fills: Vec<RoundedFill>,
-    /// Boxes behind the windows' own text, outer ones before inner.
-    pub blocks: Vec<TextBlock>,
+    /// Boxes behind the windows' own text, outer ones before inner: shared,
+    /// so a frame drawn again shows them unchanged by their place alone.
+    pub blocks: Arc<Vec<TextBlock>>,
 
     /// Unified per-window cursors emitted by layout. Exactly one entry per
     /// window; the selected window's entry has `active: true`.
@@ -183,7 +185,7 @@ impl FrameGlyphBuffer {
             && background_alpha.to_bits() == other.background_alpha.to_bits()
             && *panes == other.panes
             && *rounded_fills == other.rounded_fills
-            && *blocks == other.blocks
+            && (Arc::ptr_eq(blocks, &other.blocks) || *blocks == other.blocks)
             && *fringe_bitmaps == other.fringe_bitmaps
             && *font_catalog_generation == other.font_catalog_generation
     }

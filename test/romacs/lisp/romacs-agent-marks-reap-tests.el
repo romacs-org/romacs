@@ -467,7 +467,7 @@ those with a message kept waiting, \"kept\"."
                                         :dir (romacs-agent-marks-reap-tests--dir a) :last-time (float-time)
                                         :settled-seq romacs-agent--inactive-settlement)))
       (puthash a session romacs-agent--sessions)
-      (cl-letf (((symbol-function 'romacs-agent-stop) (lambda (s &optional reaped _temp) (push (cons s reaped) stopped))))
+      (cl-letf (((symbol-function 'romacs-agent-stop) (lambda (s &optional reaped) (push (cons s reaped) stopped))))
         ;; At work as it is settled: the reaper looks until it is idle.
         (romacs-agent-tools--reap-on-event session '(:type settled))
         (should-not stopped)
@@ -683,7 +683,7 @@ those with a message kept waiting, \"kept\"."
                                         :settled-seq romacs-agent--inactive-settlement)))
       (puthash a session romacs-agent--sessions)
       (puthash b t romacs-agent--settled-live)
-      (cl-letf (((symbol-function 'romacs-agent-stop) (lambda (s &optional reaped _temp) (push (cons s reaped) stopped)))
+      (cl-letf (((symbol-function 'romacs-agent-stop) (lambda (s &optional reaped) (push (cons s reaped) stopped)))
                 ;; Its row read as settled; then each brought back.
                 ((symbol-function 'romacs-agent-tools--quiet-due)
                  (lambda (_id)

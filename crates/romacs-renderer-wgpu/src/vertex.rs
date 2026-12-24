@@ -115,8 +115,8 @@ impl GlyphVertex {
 /// One grayscale or LCD coverage glyph, drawn as an instanced quad: four
 /// strip vertices the vertex shader places from these, where a vertex list
 /// would repeat them six times. Unlike an image quad, a coverage quad
-/// cannot omit its background: grayscale and LCD coverage both compose the
-/// linear foreground over it.
+/// carries the background it stands on: its blend is made to come out right
+/// over that (`glyph_coverage.wgsl`).
 #[repr(C)]
 #[derive(Copy, Clone, Debug, PartialEq, Pod, Zeroable)]
 pub(crate) struct CoverageGlyphInstance {
@@ -131,6 +131,32 @@ pub(crate) struct CoverageGlyphInstance {
 impl CoverageGlyphInstance {
     const ATTRIBUTES: [wgpu::VertexAttribute; 4] =
         wgpu::vertex_attr_array![0 => Float32x4, 1 => Float32x4, 2 => Float32x4, 3 => Float32x4];
+
+    pub fn desc() -> wgpu::VertexBufferLayout<'static> {
+        layout::<Self>(wgpu::VertexStepMode::Instance, &Self::ATTRIBUTES)
+    }
+}
+
+/// One box behind text, drawn as an instanced quad once for its fill, its
+/// edge and its rail (`box.wgsl`).
+#[repr(C)]
+#[derive(Copy, Clone, Debug, PartialEq, Pod, Zeroable)]
+pub(crate) struct BoxInstance {
+    /// `[left, top, right, bottom]` in logical pixels, as the two after it.
+    pub bounds: [f32; 4],
+    pub clip: [f32; 4],
+    pub within: [f32; 4],
+    /// The box's corners', and those of WITHIN: negative when it lies in none.
+    pub radii: [f32; 2],
+    /// sRGB with straight alpha, nothing where the box has none.
+    pub fill: [u8; 4],
+    pub edge: [u8; 4],
+    pub rail: [u8; 4],
+}
+
+impl BoxInstance {
+    const ATTRIBUTES: [wgpu::VertexAttribute; 7] = wgpu::vertex_attr_array![
+        0 => Float32x4, 1 => Float32x4, 2 => Float32x4, 3 => Float32x2, 4 => Unorm8x4, 5 => Unorm8x4, 6 => Unorm8x4];
 
     pub fn desc() -> wgpu::VertexBufferLayout<'static> {
         layout::<Self>(wgpu::VertexStepMode::Instance, &Self::ATTRIBUTES)

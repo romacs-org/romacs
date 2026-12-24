@@ -14,6 +14,7 @@
 (require 'seq)
 (require 'ewoc)
 (require 'romacs-agent-log-core)
+(require 'romacs-agent-selection)
 (require 'romacs-agent-status)
 (require 'romacs-agent-workers)
 (require 'romacs-agent-glyphs)
@@ -94,6 +95,14 @@ own subagent: a row as the session's record has it, or as its summary does."
     (if unit (romacs-agent-watch-label unit)
       (nth 2 (assq (plist-get row :key) romacs-agent-log-activity--delegated-states)))))
 
+(defun romacs-agent-log-activity--model (row)
+  "What delegated thread ROW runs on, as HARNESS@MODEL, or nil if not known."
+  (when-let* ((harness (plist-get row :harness))
+              (model (plist-get row :model))
+              ((stringp model))
+              ((not (string-empty-p model))))
+    (format "%s@%s" harness (romacs-agent-ui--instance nil harness model nil))))
+
 (defun romacs-agent-log-activity--running-p (row)
   "Whether session worker ROW belongs in the live subagent view."
   (and (plist-get row :subagent) (equal (plist-get row :state) "running")))
@@ -121,23 +130,31 @@ background: no subagent, no thread, shown (not :hidden), running."
   (propertize (romacs-working-still cols 'running face)
               'romacs-agent-worker id 'romacs-agent-worker-cols cols))
 
-(defun romacs-agent-log-activity--line (title activity prefix width face &optional activity-face)
+(defun romacs-agent-log-activity--note (text face)
+  "TEXT in FACE over the note's, after the dot that parts it from what it follows."
+  (let ((note (copy-sequence text)))
+    (add-face-text-property 0 (length note) face t note)
+    (concat (propertize " · " 'face 'romacs-agent-log-note) note)))
+
+(defun romacs-agent-log-activity--line (title activity prefix width face &optional activity-face model)
   "Draw TITLE in FACE and ACTIVITY after PREFIX, within WIDTH, wrapping
 under TITLE in a narrower window.
-With ACTIVITY-FACE, make room for the inactive state word before the title."
+With ACTIVITY-FACE, make room for the inactive state word before the title.
+MODEL comes last, and only where all of it fits in what these leave."
   (let* ((room (max 1 (- width (string-width (or prefix "")) 1)))
          (title-width (if (> room 14) (min 40 (/ room 2)) room))
          (name (romacs-agent-log-activity--clip
                 title (if (and activity-face activity)
                           (max 1 (min title-width (- room 3 (string-width activity)))) title-width)))
-         (action (- room (string-width name) 3)))
+         (action (- room (string-width name) 3))
+         (note-face (or activity-face 'romacs-agent-log-note))
+         (doing (and activity (> action 2) (romacs-agent-log-activity--clip activity action)))
+         (left (- action (if doing (+ (string-width doing) 3) 0))))
     (concat (propertize (concat prefix (propertize name 'face face)
-                                 (when (and activity (> action 2))
-                                   (concat (propertize " · " 'face 'romacs-agent-log-note)
-                                           (let ((text (romacs-agent-log-activity--clip activity action)))
-                                             (add-face-text-property 0 (length text) (or activity-face 'romacs-agent-log-note) t text)
-                                             text))))
-                        'help-echo (if activity (concat title " · " activity) title)
+                                (and doing (romacs-agent-log-activity--note doing note-face))
+                                (and model (<= (string-width model) left)
+                                     (romacs-agent-log-activity--note model note-face)))
+                        'help-echo (string-join (delq nil (list title activity model)) " · ")
                         'wrap-prefix (make-string (string-width (or prefix "")) ?\s)))))
 
 (defun romacs-agent-log-activity--subagent-line (row width &optional default)
@@ -174,7 +191,8 @@ With ACTIVITY-FACE, make room for the inactive state word before the title."
          (face (if (memq key romacs-agent-ui--live-keys) 'romacs-agent-log-delegated-title 'default))
          (state-face (if (eq key 'failed) 'romacs-agent-error 'romacs-agent-log-activity-idle))
          (line (romacs-agent-log-activity--line name (romacs-agent-log-activity--delegated-label row)
-                                               prefix width face state-face)))
+                                               prefix width face state-face
+                                               (romacs-agent-log-activity--model row))))
     (when unit
       (add-text-properties
        0 (length line)
