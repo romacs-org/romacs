@@ -7,6 +7,7 @@ use romacs_display_protocol::frame_glyphs::FrameGlyph;
 use romacs_display_protocol::present_trace::Stage;
 
 use super::super::super::glyph_atlas::WgpuGlyphAtlas;
+use super::super::films::PlacedFilms;
 use super::super::frame_pass::FrameParams;
 use super::super::glyph_pass::{GlyphLayers, LayerUploads, Tessellated, Under, count_text};
 use super::super::glyphs::{coverage_background_color, coverage_foreground_color};
@@ -97,13 +98,13 @@ impl WgpuRenderer {
         stats.rows_tessellated = rows.segments.len() - kept;
         cost::add(cost::ROWS_REUSED, kept);
         cost::add(cost::ROWS_TESSELLATED, stats.rows_tessellated);
-        let mut out = self.direct_layers(params, &rows.direct);
+        let mut out = (self.direct_layers(params, &rows.direct), PlacedFilms::default());
         for (segment, key) in rows.segments.iter().zip(keys) {
             if let Some(row) = cache.rows.get(&key) {
-                move_row(&mut out, params, (segment, origin(segment.top, period)), &row.layers);
+                move_row(&mut out, (params, self.scale_factor), (segment, origin(segment.top, period)), &row.layers);
             }
         }
-        out.finish(self.scale_factor, stats)
+        out.0.finish(self.scale_factor, out.1, stats)
     }
 
     /// The key of SEGMENT's row from ORIGIN as LOOK found it, tessellating
@@ -138,14 +139,16 @@ impl WgpuRenderer {
             cursor_inverse_video: None,
             device_scale: params.device_scale,
             glyph_cull_bounds: None,
+            drawable: params.drawable,
             offset: (params.offset.0, params.offset.1 - origin),
         };
+        let films: Vec<_> = segment.films().iter().map(|film| (0, film)).collect();
         segment.with_glyphs(|glyphs| {
             if open {
                 let opened: Vec<FrameGlyph> = glyphs.iter().map(|glyph| opened(glyph)).collect();
-                return self.tessellate(&row_params, opened.iter(), atlas, seen);
+                return self.tessellate(&row_params, opened.iter(), &films, atlas, seen);
             }
-            self.tessellate(&row_params, glyphs.iter().copied(), atlas, seen)
+            self.tessellate(&row_params, glyphs.iter().copied(), &films, atlas, seen)
         })
     }
 
@@ -160,13 +163,16 @@ impl WgpuRenderer {
 }
 
 /// Add ROW, SEGMENT's tessellated from ORIGIN, to OUT where the segment
-/// is: the character a visible filled box cursor covers painted inverse.
-fn move_row(out: &mut Tessellated, params: &FrameParams<'_>, (segment, origin): (&Segment<'_>, f32), row: &Tessellated) {
+/// is, its films in its window in the target of PLACE: the character a
+/// visible filled box cursor covers painted inverse.
+fn move_row((out, films): &mut (Tessellated, PlacedFilms), place: (&FrameParams<'_>, f32), (segment, origin): (&Segment<'_>, f32), row: &Tessellated) {
+    let (params, window) = (place.0, |_| Some(segment.window));
     let covered = params.cursor_inverse_video.filter(|inverse| {
         inverse.cursor.inverse_bounds().is_some_and(|bounds| segment.meets(inverse.cursor.window_id, bounds))
     });
     let Some(inverse) = covered else {
         out.extend_moved(row, origin, None);
+        row.place_films(films, place, origin, None, window);
         return;
     };
     let (fg, bg) = (inverse.paint.glyph_foreground, inverse.paint.body_background);
@@ -174,6 +180,7 @@ fn move_row(out: &mut Tessellated, params: &FrameParams<'_>, (segment, origin): 
     segment.with_glyphs(|glyphs| {
         let patch = |rank: u32| glyphs.get(rank as usize).filter(|glyph| inverse.covers(glyph)).map(|_| paint);
         out.extend_moved(row, origin, Some(&patch));
+        row.place_films(films, place, origin, Some(&patch), window);
     });
     cost::add(cost::CURSOR_ROWS, 1);
 }

@@ -227,6 +227,12 @@ fn window_fringes(cx; optional window: Value) {
     cx.windows().window_fringes(window)
 }}
 
+// The pixels from WINDOW's left edge to its text.
+defsubr! { name = "romacs--window-body-left", gnu = "romacs:window", effect = Reads,
+fn window_body_left(cx; optional window: Value) {
+    cx.windows().window_body_left(window)
+}}
+
 defsubr! { name = "frame-live-p", gnu = "frame.c:326", effect = Reads,
 fn frame_live_p(cx, object: Value) -> Value {
     cx.windows().frame_live_p(object)

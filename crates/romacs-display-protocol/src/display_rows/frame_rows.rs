@@ -6,20 +6,21 @@
 //! A row is placed from a frozen one (`PlacedRow`), or a run of glyphs
 //! made one by one (`FrameRow::Loose`). A change to some glyphs copies
 //! only the rows they are in: a placed row changed becomes a run of its
-//! glyphs as they read.
+//! glyphs as they read, showing the films it showed.
 
 use std::borrow::Cow;
 use std::sync::Arc;
 
-use super::{PlacedRow, RowFlags};
+use super::{PlacedRow, RowFilm, RowFlags};
 use crate::frame_glyphs::FrameGlyph;
 
 /// One row of a frame.
 #[derive(Clone, Debug, PartialEq)]
 pub enum FrameRow {
     Placed(PlacedRow),
-    /// Glyphs made one by one, frame-absolute, and the media among them.
-    Loose { glyphs: Arc<Vec<FrameGlyph>>, flags: RowFlags },
+    /// Glyphs made one by one, frame-absolute, the films they show (none but
+    /// where they were a placed row's) and the media among them.
+    Loose { glyphs: Arc<Vec<FrameGlyph>>, films: Vec<RowFilm>, flags: RowFlags },
 }
 
 /// GLYPH's media, as a row's flags.
@@ -41,10 +42,26 @@ fn add(flags: &mut RowFlags, other: RowFlags) {
     flags.marks |= other.marks;
 }
 
-fn loose(glyphs: Vec<FrameGlyph>) -> FrameRow {
+/// Whether NOW, what became of WAS, is the same character: one a film that
+/// showed in its place still does.
+fn same_char(was: &FrameGlyph, now: &FrameGlyph) -> bool {
+    matches!((was, now), (FrameGlyph::Char { char: a, composed: x, .. }, FrameGlyph::Char { char: b, composed: y, .. }) if a == b && x == y)
+}
+
+/// GLYPH, its text gone and its face as it was.
+fn blanked(mut glyph: FrameGlyph) -> FrameGlyph {
+    match &mut glyph {
+        FrameGlyph::Char { char, .. } => *char = ' ',
+        FrameGlyph::Shaped { span, .. } => span.glyphs = Arc::default(),
+        _ => {}
+    }
+    glyph
+}
+
+fn loose(glyphs: Vec<FrameGlyph>, films: Vec<RowFilm>) -> FrameRow {
     let mut flags = RowFlags::default();
     for glyph in &glyphs { add(&mut flags, flags_of(glyph)); }
-    FrameRow::Loose { glyphs: Arc::new(glyphs), flags }
+    FrameRow::Loose { glyphs: Arc::new(glyphs), films, flags }
 }
 
 impl FrameRow {
@@ -68,6 +85,15 @@ impl FrameRow {
         match self {
             Self::Placed(placed) => placed.row.flags,
             Self::Loose { flags, .. } => *flags,
+        }
+    }
+
+    /// The films it shows, by its glyphs' places in it.
+    #[must_use]
+    pub fn films(&self) -> &[RowFilm] {
+        match self {
+            Self::Placed(placed) => &placed.row.films,
+            Self::Loose { films, .. } => films,
         }
     }
 
@@ -110,17 +136,19 @@ impl FrameRow {
 
     /// Change each glyph from FROM on with CHANGE, given its index from
     /// FIRST, while KEEP: a run in place, a placed row made its glyphs' run
-    /// when one changes.
+    /// when one changes. Another character shows no film.
     fn update(&mut self, (first, from): (usize, usize), change: &mut impl FnMut(usize, &mut FrameGlyph), keep: impl Fn(usize) -> bool) {
-        let Self::Loose { glyphs, .. } = self else {
+        let mut others = Vec::new();
+        let Self::Loose { glyphs, films, .. } = self else {
             let mut glyphs: Vec<FrameGlyph> = self.glyphs().collect();
             let mut changed = false;
             for (at, glyph) in glyphs.iter_mut().enumerate().skip(from).take_while(|(at, _)| keep(first + at)) {
                 let was = glyph.clone();
                 change(first + at, glyph);
                 changed |= *glyph != was;
+                if !same_char(&was, glyph) { others.push(at); }
             }
-            if changed { *self = loose(glyphs); }
+            if changed { *self = loose(glyphs, without(self.films(), &others)); }
             return;
         };
         let mut kinds = false;
@@ -129,13 +157,25 @@ impl FrameRow {
             change(first + at, &mut glyph);
             if glyph != glyphs[at] {
                 kinds |= std::mem::discriminant(&glyph) != std::mem::discriminant(&glyphs[at]);
+                if !same_char(&glyphs[at], &glyph) { others.push(at); }
                 Arc::make_mut(glyphs)[at] = glyph;
             }
         }
+        if !films.is_empty() { *films = without(films, &others); }
         if kinds {
             let glyphs = std::mem::take(Arc::make_mut(glyphs));
-            *self = loose(glyphs);
+            *self = loose(glyphs, std::mem::take(films));
         }
+    }
+
+    /// Blank the glyphs INSIDE says, their films with them.
+    fn blank(&mut self, inside: impl Fn(&FrameGlyph) -> bool) {
+        let (glyphs, blank): (Vec<_>, Vec<_>) = self.glyphs().map(|glyph| {
+            let blank = inside(&glyph);
+            (if blank { blanked(glyph) } else { glyph }, blank)
+        }).unzip();
+        if !blank.contains(&true) { return; }
+        *self = loose(glyphs, RowFilm::moved(self.films(), |at| (!blank[at]).then_some(at)));
     }
 
     /// Keep its glyphs KEEP says, keeping every glyph before FROM unconditionally.
@@ -152,7 +192,10 @@ impl FrameRow {
             idx < from || kept[idx - from]
         });
         let removed = len - glyphs.len();
-        *self = loose(glyphs);
+        // Where each glyph from FROM on went, if it is kept.
+        let mut next = from;
+        let places: Vec<_> = kept.iter().map(|&kept| { let at = next; next += usize::from(kept); kept.then_some(at) }).collect();
+        *self = loose(glyphs, RowFilm::moved(self.films(), |at| if at < from { Some(at) } else { places[at - from] }));
         removed
     }
 
@@ -160,6 +203,11 @@ impl FrameRow {
     fn retain(&mut self, keep: &mut impl FnMut(&FrameGlyph) -> bool) {
         self.retain_from(0, keep);
     }
+}
+
+/// FILMS but for the glyphs OTHERS, in order.
+fn without(films: &[RowFilm], others: &[usize]) -> Vec<RowFilm> {
+    RowFilm::moved(films, |at| others.binary_search(&at).is_err().then_some(at))
 }
 
 /// The `(row_index, offset_in_row)` of glyph INDEX inside ROWS (whose glyphs
@@ -234,11 +282,11 @@ impl FrameRows {
     pub fn push(&mut self, glyph: FrameGlyph) {
         let added = flags_of(&glyph);
         let rows = self.adding(1);
-        if let Some(FrameRow::Loose { glyphs, flags }) = rows.last_mut() {
+        if let Some(FrameRow::Loose { glyphs, flags, .. }) = rows.last_mut() {
             Arc::make_mut(glyphs).push(glyph);
             add(flags, added);
         } else {
-            rows.push(FrameRow::Loose { glyphs: Arc::new(vec![glyph]), flags: added });
+            rows.push(FrameRow::Loose { glyphs: Arc::new(vec![glyph]), films: vec![], flags: added });
         }
     }
 
@@ -360,6 +408,15 @@ impl FrameRows {
         }
     }
 
+    /// Blank the glyphs INSIDE says in rows passing `row_filter` for what is
+    /// drawn over them: each keeps its face and shows no text and no film.
+    pub fn blank_rows(&mut self, mut row_filter: impl FnMut(&FrameRow) -> bool, inside: impl Fn(&FrameGlyph) -> bool) {
+        for part in [&mut self.body, &mut self.bars] {
+            if !part.iter().any(&mut row_filter) { continue; }
+            for row in Arc::make_mut(part).iter_mut().filter(|row| row_filter(row)) { row.blank(&inside); }
+        }
+    }
+
     /// Keep the glyphs KEEP says in rows passing `row_filter`, skipping
     /// non-matching rows without unpacking or copying them.
     pub fn retain_rows(&mut self, mut row_filter: impl FnMut(&FrameRow) -> bool, mut keep: impl FnMut(&FrameGlyph) -> bool) {
@@ -441,25 +498,44 @@ impl FrameRows {
     }
 }
 
+impl FrameRows {
+    /// The films its rows show, in order, each with how many glyphs
+    /// are before its row.
+    pub fn films(&self) -> impl Iterator<Item = (usize, &RowFilm)> {
+        self.rows().scan(0, |glyphs, row| {
+            let before = *glyphs;
+            *glyphs += row.len();
+            Some(row.films().iter().map(move |film| (before, film)))
+        }).flatten()
+    }
+
+    /// What each glyph that shows a film shows, by its place among all.
+    fn film_cells(&self) -> impl Iterator<Item = (usize, &romacs_motion::Film, u32)> {
+        self.films().flat_map(|(before, RowFilm { glyphs, film, column })| {
+            glyphs.clone().enumerate().map(move |(nth, at)| (before + at as usize, &**film, film.column(*column as usize + nth)))
+        })
+    }
+}
+
 impl std::fmt::Debug for FrameRows {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_list().entries(self.glyphs()).finish()
     }
 }
 
-/// Two frames' rows are alike when their glyphs read alike, however they
+/// Two frames' rows are alike when their glyphs and films read alike, however they
 /// are cut into rows and whatever ids the rows have.
 impl PartialEq for FrameRows {
     fn eq(&self, other: &Self) -> bool {
         (self.shares(other) && Arc::ptr_eq(&self.bars, &other.bars))
-            || (self.len() == other.len() && self.glyphs().eq(other.glyphs()))
+            || (self.len() == other.len() && self.glyphs().eq(other.glyphs()) && self.film_cells().eq(other.film_cells()))
     }
 }
 
 impl From<Vec<FrameGlyph>> for FrameRows {
     fn from(glyphs: Vec<FrameGlyph>) -> Self {
         let counts = [glyphs.len(), 0];
-        let body = if glyphs.is_empty() { vec![] } else { vec![loose(glyphs)] };
+        let body = if glyphs.is_empty() { vec![] } else { vec![loose(glyphs, vec![])] };
         Self { body: Arc::new(body), counts, ..Self::default() }
     }
 }

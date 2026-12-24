@@ -360,7 +360,7 @@ impl Vm {
             return Ok(match self.query_plain(window, buffer, opts, q)? { Some(romacs_layout_input::Reply::Visible(p)) => p, _ => None });
         }
         let screen_rows = self.rows_held(window, body_px.saturating_add(vscroll))?.saturating_add(2);
-        let (_, to, shown) = self.shown_span_around(window, buffer, start, point, 0, screen_rows)?;
+        let (_, to, shown) = self.shown_span_around(window, buffer, start, point, 0, crate::motion::Below::Screen(screen_rows))?;
         if point >= shown.range.end && to < self.shown_text(buffer)?.accessible().end.0 { return Ok(None); }
         let sq = romacs_layout_input::Query::Visible { start: shown.display_byte(start), pos: Some(shown.point_byte) };
         Ok(match self.query_shown(window, buffer, &shown, crate::layout_view::QueryOpts { point_byte: Some(shown.point_byte), ..opts }, sq)? {

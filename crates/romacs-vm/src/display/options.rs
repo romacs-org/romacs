@@ -415,7 +415,7 @@ impl Vm {
             vscroll_px, hscroll: self.window_hscroll_px(window, buffer)?, faces, tab_width, wrap,
             cursor_off: false, cursor: CursorKinds::default(),
             stretches: std::mem::take(&mut shown.stretches), images: std::mem::take(&mut shown.images),
-            prefixes: std::mem::take(&mut shown.prefixes), wrap_flips: std::mem::take(&mut shown.wrap_flips), line_numbers: shown.line_numbers.clone(), chrome, blocks: vec![],
+            prefixes: std::mem::take(&mut shown.prefixes), wrap_flips: std::mem::take(&mut shown.wrap_flips), line_numbers: shown.line_numbers.clone(), chrome, blocks: vec![], films: std::mem::take(&mut shown.films),
         };
         let frame = romacs_layout_input::FrameSnapshot {
             font_selection: self.display_state.font_selection_order,
@@ -429,7 +429,7 @@ impl Vm {
         let end = self.host_lay_out(&frame, buffer)?;
         let snap = frame.windows.into_iter().next().ok_or("layout host laid out no window")?.snapshot;
         let snap = std::sync::Arc::unwrap_or_clone(snap);
-        (shown.text, shown.stretches, shown.images, shown.wrap_flips, shown.prefixes) = (snap.text, snap.stretches, snap.images, snap.wrap_flips, snap.prefixes);
+        (shown.text, shown.stretches, shown.images, shown.wrap_flips, shown.prefixes, shown.films) = (snap.text, snap.stretches, snap.images, snap.wrap_flips, snap.prefixes, snap.films);
         Ok(Some((end, shown)))
     }
     /// Whether `lay_out_window` lays WINDOW out.
@@ -561,11 +561,11 @@ impl Vm {
         Ok(self.window_body_size(window)?.0)
     }
     pub(crate) fn window_body_size(&mut self, window: Value) -> Result<(u32, u32)> {
-        let [left, right] = self.window_text_insets(window)?;
+        let sides = self.window_sides(window)?;
         let [_, below] = self.window_dividers(window)?;
         let tab = self.window_tab_line_height(window)?;
         let w = self.window(window)?;
-        Ok((w.width.saturating_sub(left + right), w.height.saturating_sub(below + tab)))
+        Ok((sides.shown_width(w.width), w.height.saturating_sub(below + tab)))
     }
 }
 

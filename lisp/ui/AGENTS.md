@@ -16,7 +16,7 @@ the in-buffer UI kit.  Full UI language and `7+1` surface contract: `doc/ui.org`
 - Buffer UI: `lisp/ui/romacs-key-hint.el`, `lisp/ui/romacs-list.el`, `lisp/ui/romacs-rows.el` (sources of
   rows), `lisp/ui/romacs-list-rows.el` (a list of one's), `lisp/ui/romacs-sections.el`,
   `lisp/ui/romacs-tree.el` (sections whose children come as they open),
-  `lisp/ui/romacs-grid.el`, `lisp/ui/romacs-truncate.el`, `lisp/ui/romacs-working.el`.
+  `lisp/ui/romacs-grid.el`, `lisp/ui/romacs-truncate.el`, `lisp/ui/romacs-working.el`, `lisp/ui/romacs-film.el`.
 - In-buffer kit: `lisp/ui/romacs-ui.el`, its `-card`, `-faces`, `-motion` and `-showcase`.
 - Reusable UI only; never imports domains (`lisp/agents/`, `lisp/packages/gnosis/`,
   `lisp/mail/`, `lisp/browser/`, `lisp/search/`).

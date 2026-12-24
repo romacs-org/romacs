@@ -17,6 +17,7 @@ unicode-script.workspace = true
 unicode-segmentation = "1.13.3"
 
 [dev-dependencies]
+romacs-motion.workspace = true
 romacs-store = { path = "../romacs-store" }
 romacs-vm = { path = "../romacs-vm" }
 

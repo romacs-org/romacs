@@ -139,9 +139,8 @@ follows (`romacs-agent-watch-unit')."
 
 (defun romacs-agent-watch--keep (session change)
   "Make what CHANGE returns, given SESSION's watches, its watches, on disk
-first; return those it had.  Only making the temporary file can let another
-turn run, and CHANGE is asked again after it: none changes the watches
-between CHANGE and their new value."
+first; return those it had.  Nothing here waits, so no other turn changes
+the watches between CHANGE and their new value."
   (let* ((id (romacs-agent-id session)) (file (romacs-agent-watch--file session))
          (temporary (and (funcall change (gethash id romacs-agent-watch--watches))
                          (romacs-mcp-private-temporary file))))

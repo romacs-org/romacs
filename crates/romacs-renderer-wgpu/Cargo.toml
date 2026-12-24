@@ -35,6 +35,7 @@ romacs-display-protocol.workspace = true
 romacs-model.workspace = true
 romacs-imaging.workspace = true
 romacs-logo.workspace = true
+romacs-motion.workspace = true
 romacs-font.workspace = true
 romacs-scene.workspace = true
 

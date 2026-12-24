@@ -63,6 +63,8 @@ Its turns are null while not counted (`romacs-agent-tools--count-turns')."
                            (romacs-agent-tools--running-next summary)
                          :null))))
     (when (romacs-agent-summary-plan-offer-waits summary) (puthash "planOffered" t task))
+    (when-let* ((reason (romacs-agent-summary-failure-reason summary)))
+      (puthash "failureReason" reason task))
     (dolist (more (list (romacs-agent-task-read-progress summary) (romacs-agent-task-read-messages summary)))
       (maphash (lambda (key value) (puthash key value task)) more))
     task))
@@ -120,8 +122,8 @@ changes and shares with the caller (`romacs-agent-colleagues-describe')."
                                   (romacs-agent-tools--status-page task arguments))))))
 
 (defconst romacs-agent-tools--ack-keys
-  '("taskId" "status" "state" "title" "provider" "harness" "model" "worktree" "branch" "limit" "waitingOn"
-    "next" "planOffered" "lastMessageRead" "unreadMessages" "queued")
+  '("taskId" "status" "state" "title" "provider" "harness" "model" "worktree" "branch" "limit" "failureReason"
+    "waitingOn" "next" "planOffered" "lastMessageRead" "unreadMessages" "queued")
   "The fields of a task's record (`romacs-agent-tools--task') an action on
 it answers with: what its caller acts on next.")
 
