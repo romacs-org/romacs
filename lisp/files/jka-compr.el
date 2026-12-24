@@ -92,13 +92,9 @@
 (require 'jka-cmpr-hook)
 
 (defcustom jka-compr-shell "sh"
-  "Shell to be used for calling compression programs.
-NOTE: Not used in MS-DOS and Windows systems."
+  "Shell to be used for calling compression programs."
   :type 'string
   :group 'jka-compr)
-
-(defvar jka-compr-use-shell
-  (not (memq system-type '(ms-dos windows-nt))))
 
 (defvar-local jka-compr-really-do-compress nil
   "Non-nil in a buffer whose visited file was uncompressed on visiting it.
@@ -145,7 +141,7 @@ Fourth and fifth args, BEG and LEN, specify which part of the output
 to keep: LEN chars starting BEG chars from the beginning."
   (let ((start (point))
 	(prefix beg))
-    (if (and jka-compr-use-shell jka-compr-dd-program)
+    (if jka-compr-dd-program
 	;; Put the uncompression output through dd
 	;; to discard the part we don't want.
 	(let ((skip (/ beg jka-compr-dd-blocksize))
@@ -163,9 +159,6 @@ to keep: LEN chars starting BEG chars from the beginning."
 	  (unwind-protect
 	      (or (memq (call-process
 			 jka-compr-shell infile t nil "-c"
-			 ;; Windows shells need the program file name
-			 ;; after the pipe symbol be quoted if they use
-			 ;; forward slashes as directory separators.
 			 (format
 			  "%s %s 2> %s | \"%s\" bs=%d skip=%d %s 2> %s"
 			  prog
@@ -185,7 +178,7 @@ to keep: LEN chars starting BEG chars from the beginning."
 
       ;; Run the uncompression program directly.
       ;; We get the whole file and must delete what we don't want.
-      (jka-compr-call-process prog message infile t nil args))
+      (jka-compr-call-process prog message infile t args))
 
     ;; Delete the stuff after what we want, if there is any.
     (and
@@ -197,7 +190,7 @@ to keep: LEN chars starting BEG chars from the beginning."
     (delete-region start (+ start prefix))))
 
 
-(defun jka-compr-call-process (prog message infile output temp args)
+(defun jka-compr-call-process (prog message infile output args)
   ;; call-process barfs if default-directory is inaccessible.
   (let ((default-directory
 	  (if (and default-directory
@@ -205,35 +198,25 @@ to keep: LEN chars starting BEG chars from the beginning."
 		   (file-accessible-directory-p default-directory))
 	      default-directory
 	    (file-name-directory infile))))
-    (if jka-compr-use-shell
-	(let ((err-file (jka-compr-make-temp-name))
-	      (coding-system-for-read (or coding-system-for-read 'undecided))
-	      (coding-system-for-write 'no-conversion))
-	  (unwind-protect
-	      (or (memq
-		   (call-process jka-compr-shell infile
-				 (if (stringp output) nil output)
-				 nil
-				 "-c"
-				 (format "%s %s 2> %s %s"
-					 prog
-					 (mapconcat #'identity args " ")
-					 err-file
-					 (if (stringp output)
-					     (concat "> " output)
-					   "")))
-		   jka-compr-acceptable-retval-list)
-		  (jka-compr-error prog args infile message err-file))
-	    (delete-file err-file)))
-      (or (eq 0
-	      (apply #'call-process
-		     prog infile (if (stringp output) temp output)
-		     nil args))
-	  (jka-compr-error prog args infile message))
-      (and (stringp output)
-	   (with-current-buffer temp
-	     (write-region (point-min) (point-max) output)
-	     (erase-buffer))))))
+    (let ((err-file (jka-compr-make-temp-name))
+	  (coding-system-for-read (or coding-system-for-read 'undecided))
+	  (coding-system-for-write 'no-conversion))
+      (unwind-protect
+	  (or (memq
+	       (call-process jka-compr-shell infile
+			     (if (stringp output) nil output)
+			     nil
+			     "-c"
+			     (format "%s %s 2> %s %s"
+				     prog
+				     (mapconcat #'identity args " ")
+				     err-file
+				     (if (stringp output)
+					 (concat "> " output)
+				       "")))
+	       jka-compr-acceptable-retval-list)
+	      (jka-compr-error prog args infile message err-file))
+	(delete-file err-file)))))
 
 
 ;; Support for temp files.  Much of this was inspired if not lifted
@@ -325,7 +308,6 @@ There should be no more than seven characters after the final `/'."
 					    " " base-name)
 				    temp-file
 				    temp-buffer
-				    nil
 				    compress-args))
 
 	  (with-current-buffer temp-buffer
@@ -461,7 +443,6 @@ There should be no more than seven characters after the final `/'."
                                                           " " base-name)
                                                   local-file
                                                   t
-                                                  nil
                                                   uncompress-args)))
                       (setq size (- (point) start))
                       (if replace
@@ -580,7 +561,6 @@ There should be no more than seven characters after the final `/'."
 						  " " base-name)
 					  local-file
 					  t
-					  nil
 					  uncompress-args)
 
 		  (and

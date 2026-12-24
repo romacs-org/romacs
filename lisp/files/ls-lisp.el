@@ -160,10 +160,7 @@ systems, set your locale instead."
   :group 'ls-lisp)
 
 (defcustom ls-lisp-verbosity
-  (cond ((eq ls-lisp-emulation 'MacOS) nil)
-	((eq ls-lisp-emulation 'MS-Windows)
-	 (if (and (fboundp 'w32-using-nt) (w32-using-nt))
-	     '(links)))			; distinguish NT/2K from 9x
+  (cond ((memq ls-lisp-emulation '(MacOS MS-Windows)) nil)
 	((eq ls-lisp-emulation 'UNIX) '(links uid modes)) ; UNIX ls
 	(t '(links uid gid modes)))		; GNU ls
   "A list of optional file attributes that ls-lisp should display.
@@ -187,8 +184,7 @@ when emulating GNU ls the default is `(links uid gid)'."
               (const :tag "Show Modes" modes))
   :group 'ls-lisp)
 
-(defcustom ls-lisp-use-insert-directory-program
-  (not (memq system-type '(ms-dos windows-nt android)))
+(defcustom ls-lisp-use-insert-directory-program t
   "Non-nil causes ls-lisp to revert back to using `insert-directory-program'.
 This is useful on platforms where ls-lisp is dumped into Romacs, such as
 Microsoft Windows, but you would still like to use a program to list
