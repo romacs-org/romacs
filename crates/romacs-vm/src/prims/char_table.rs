@@ -79,15 +79,7 @@ fn extra(cx: &mut Leaf<'_>, table: Value, n: i64) -> Out {
 fn property_entry(cx: &mut Leaf<'_>, prop: Value) -> Out {
     let symbol = cx.intern("char-code-property-alist");
     let alist = cx.variable_value(symbol)?.unwrap_or(Value::NIL);
-    let mut tail = alist;
-    for _ in 0..=cx.list_limit() {
-        let Some((element, rest)) = cx.pair(tail) else {
-            return if tail == Value::NIL { Ok(Value::NIL) } else { Err(Fault::Wrong("listp", alist)) };
-        };
-        if cx.pair(element).is_some_and(|(key, _)| key == prop) { return Ok(element); }
-        tail = rest;
-    }
-    Err(Fault::Circular(alist))
+    super::commandp::assq(cx, prop, alist)
 }
 
 // uniprop_table loads a file-name entry, whose define-char-code-property

@@ -2,7 +2,7 @@
 use super::{Fault, Kind, Leaf, Value, Vm, data};
 use crate::coordinates::CharOffset;
 use icu_casemap::CaseMapper;
-mod batch;
+pub(super) mod batch;
 mod prep;
 
 /// Committed change span `(first, last, added)` paired with any deferred fault.
