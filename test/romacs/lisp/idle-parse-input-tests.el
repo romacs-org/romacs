@@ -36,7 +36,8 @@ which the next safepoint throws to."
 
 (defun idle-parse-input-tests--idle (timer key-at)
   "Run idle TIMER as the command loop does, a key arriving in slice KEY-AT.
-Return the frontier it leaves, in finished slices, or `done' at point."
+Return the frontier it leaves, in slices of the first one's size, or
+`done' at point."
   (setq idle-parse-input-tests--key-at key-at)
   (timer-event-handler timer)
   (if (>= syntax-propertize--done (point)) 'done
@@ -48,7 +49,7 @@ Return the frontier it leaves, in finished slices, or `done' at point."
         (idle-parse-input-tests--with-cold-buffer
           (show-paren-mode 1)
           (delete-overlay show-paren--overlay)
-          (should (eql (idle-parse-input-tests--idle show-paren--idle-timer 3) 2))
+          (should (eql (idle-parse-input-tests--idle show-paren--idle-timer 3) 3))
           (should-not (overlay-buffer show-paren--overlay))
           (should (eq (idle-parse-input-tests--idle show-paren--idle-timer nil) 'done))
           (should (equal (list (overlay-start show-paren--overlay) (overlay-end show-paren--overlay))
@@ -66,7 +67,7 @@ Return the frontier it leaves, in finished slices, or `done' at point."
           (which-function-mode 1)
           (syntax-ppss-flush-cache (point-min))
           (remhash (selected-window) which-func-table)
-          (should (eql (idle-parse-input-tests--idle which-func-update-timer 3) 2))
+          (should (eql (idle-parse-input-tests--idle which-func-update-timer 3) 3))
           (should-not (gethash (selected-window) which-func-table))
           (should (eq (idle-parse-input-tests--idle which-func-update-timer nil) 'done))
           (should (equal (gethash (selected-window) which-func-table) "f")))

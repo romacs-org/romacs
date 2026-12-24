@@ -15,6 +15,7 @@
 (require 'eldoc)
 (require 'python)
 (require 'perl-mode)
+(require 'tex-mode)
 
 (defconst syntax-propertize-cut-tests--texts
   `((emacs-lisp-mode . ,(mapconcat (lambda (i) (format "(defun f%d (a)\n  \"Doc %d.\"\n  `(,a ,@b ?\\N{DASH} #s(r 1) (g x 'c)))\n\n" i i))
@@ -104,7 +105,8 @@
         (let ((place (/ (point-max) 2)) (syntax-propertize-slice-size 2000))
           (setq syntax-propertize-function (syntax-propertize-cut-tests--from place exit))
           (should (syntax-propertize-cut-tests--end name (lambda () (syntax-propertize (point-max)))))
-          (should (< (- place 5000) syntax-propertize--done (1+ place)))
+          ;; Slices double, so one cut short is at most half the way.
+          (should (< (- (/ place 2) 2000) syntax-propertize--done (1+ place)))
           (should (syntax-propertize-cut-tests--exact-p)))))))
 
 (ert-deftest syntax-propertize-cut-error-in-an-early-slice-ends-no-scan ()
@@ -136,6 +138,38 @@
       (syntax-propertize (point-max))
       (should (< read (* 5 (point-max))))
       (should-not (nth 3 (syntax-ppss (point-max)))))))
+
+;; A position past the text, and an extension that moves the end back,
+;; must not leave a slice that never reaches what was asked.
+(ert-deftest syntax-propertize-cut-past-the-end-comes-to-an-end ()
+  (dolist (extend (list #'syntax-propertize-wholelines (lambda (start _end) (cons (1- start) start))))
+    (with-temp-buffer
+      (insert (make-string 50 ?a) "\n" (make-string 50 ?a))
+      (let ((calls 0) (syntax-propertize-slice-size 10))
+        (setq-local syntax-propertize-extend-region-functions (list extend)
+                    syntax-propertize-function
+                    (lambda (_start _end) (when (> (cl-incf calls) 50) (throw 'endless nil)))
+                    syntax-propertize--done 2)
+        (should (catch 'endless (syntax-propertize 300) t))
+        (narrow-to-region 1 20)
+        (should (catch 'endless (syntax-propertize 60) t))))))
+
+(ert-deftest syntax-propertize-cut-anywhere-as-one-run ()
+  ;; Its rules ask for states, and its regions are found once a call.
+  (let ((text (mapconcat (lambda (i) (format "\\ExplSyntaxOn a_b%d \\ExplSyntaxOff\n\\begin{verbatim}\n $x \\ %% \n\\end{verbatim}\n\\verb|a%d$|\n" i i))
+                         (number-sequence 1 60) "")))
+    (cl-flet ((properties (size)
+                (with-temp-buffer
+                  (insert text)
+                  (latex-mode)
+                  (let ((syntax-propertize-slice-size size) (pos 1) found)
+                    (syntax-propertize (point-max))
+                    (while (setq pos (next-single-property-change pos 'syntax-table))
+                      (push (cons pos (get-text-property pos 'syntax-table)) found))
+                    found))))
+      (let ((whole (properties 100000)))
+        (dotimes (i 90)
+          (should (equal (cons i (properties (+ 500 (* 2 i)))) (cons i whole))))))))
 
 (ert-deftest syntax-propertize-cut-by-an-error-is-done ()
   (syntax-propertize-cut-tests--each
