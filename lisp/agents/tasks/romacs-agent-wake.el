@@ -557,7 +557,8 @@ for that parent: the ends it held may go now."
   "Read SESSION's outstanding journal through its latest turn.
 MANIFEST is supplied on load.  A live attachment waits for replay."
   (when (and (gethash session romacs-agent--ends-partial)
-             (not (and manifest (eq (gethash session romacs-agent--ends-partial) 'attaching))))
+             (or (not (eq (gethash session romacs-agent--ends-partial) 'attaching))
+                 (and (not manifest) (or (romacs-agent-caught-up session) (romacs-agent--replayed-through-end-p session)))))
     (unwind-protect
         (when (and (plist-get (romacs-agent-options session) :parent)
                    (not (or (romacs-agent-cancelled session) (romacs-agent-events-p session)
@@ -574,6 +575,7 @@ MANIFEST is supplied on load.  A live attachment waits for replay."
 
 (add-hook 'romacs-agent-loaded-functions #'romacs-agent--recover-owed-ends -10)
 (add-hook 'romacs-agent-caught-up-functions #'romacs-agent--recover-owed-ends -10)
+(add-hook 'romacs-agent-replay-aborted-functions #'romacs-agent--recover-owed-ends -10)
 
 (defun romacs-agent--read-owed-ends (session woken stop)
   "Replay SESSION's ends after WOKEN up to but excluding STOP.
