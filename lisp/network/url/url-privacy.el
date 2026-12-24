@@ -39,18 +39,6 @@
 	      (and (listp url-privacy-level)
 		   (memq 'os url-privacy-level)))
 	  nil)
-	 ;; First, we handle the inseparable OS/Windowing system
-	 ;; combinations
-	 ((memq system-type '(windows-nt cygwin))
-          (concat "MS-Windows; "
-                  (if (string-match-p "\\`x86_64" system-configuration)
-                      "64bit"
-                    "32bit")
-                  "; "
-                  (cond ((eq window-system 'w32) "w32")
-                        ((eq window-system 'x) "X11")
-                        (t "TTY"))))
-	 ((eq system-type 'ms-dos) "MS-DOS; 32bit")
 	 (t
 	  (pcase (or window-system 'tty)
 	    ('x "X11")

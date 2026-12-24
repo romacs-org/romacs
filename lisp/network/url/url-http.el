@@ -390,14 +390,7 @@ Use `url-http-referer' as the Referer-header (subject to `url-privacy-level')."
                (format "Host: %s\r\n"
                        (url-http--encode-string (puny-encode-domain host))))
              ;; Encodings we understand
-             (if (or url-mime-encoding-string
-		     ;; MS-Windows loads zlib dynamically, so recheck
-		     ;; in case they made it available since
-		     ;; initialization in url-vars.el.
-		     (and (eq 'system-type 'windows-nt)
-			  (fboundp 'zlib-available-p)
-			  (zlib-available-p)
-			  (setq url-mime-encoding-string "gzip")))
+             (if url-mime-encoding-string
                  (concat
                   "Accept-encoding: " url-mime-encoding-string "\r\n"))
              (if url-mime-charset-string
