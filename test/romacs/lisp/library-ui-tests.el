@@ -197,6 +197,19 @@ Idle timers run in no batch session by themselves."
       (library-ui-tests--keys "DEL" "a demo:other RET Pair RET book RET")
       (should (string-search "Books 1" (buffer-string))))))
 
+(ert-deftest library-ui-first-open-looks-at-the-sources ()
+  "By itself once in a session, though they have nothing, and never in batch."
+  (library-ui-tests--with nil
+    (let* ((library-sources `(("Shelf" :type book :folder ,dir))) (library-ui--looked nil)
+           (library--scan nil)
+           (open (lambda (batch) (let ((noninteractive batch)) (library-ui)) library--scan)))
+      (should-not (funcall open t))
+      (should (funcall open nil))
+      (should (string-search "Looking at your folders" (buffer-string)))
+      (while library--scan (isolate-poll) (accept-process-output nil 0.01))
+      (should (string-search "Your library is empty" (buffer-string)))
+      (should-not (funcall open nil)))))
+
 ;;;; Results
 
 (ert-deftest library-ui-results-are-the-items-under-one-search-line ()
@@ -256,12 +269,14 @@ Idle timers run in no batch session by themselves."
 ;; A window with a display property in its text is laid out whole for each key,
 ;; at several times the cost of one without: who types feels one here.  The
 ;; preview has two, its bar and its rule, and shows under a few rows only.
-(ert-deftest library-ui-results-show-a-tag-however-long ()
-  "The first, cut if it must be, and how many more there are."
+(ert-deftest library-ui-results-show-the-short-tags-first ()
+  "Each group as the item has it; a long one alone is cut, and the rest counted."
   (let ((long "charts-and-sailing-directions-for-coastal-waters"))
-    (dolist (case `(((,long "reefs" "tides") . "charts-and-[a-z-]*… +\\+2 *\\'")
-                    ((,long) . "charts-and-[a-z-]*… *\\'")
-                    (("reefs" ,long) . "reefs +\\+1 *\\'")))
+    (dolist (case `(((,long "tides" "fieldwork" "reefs")
+                     . "[0-9 ] tides +fieldwork +reefs +\\+1 *\\'")
+                    (("tides" ,long "reefs") . "[0-9 ] tides +reefs +\\+1 *\\'")
+                    ((,long "archives-of-lighthouse-keepers") . "charts-and-[a-z-]*… +\\+1 *\\'")
+                    ((,long) . "charts-and-[a-z-]*… *\\'")))
       (let ((line (library-ui-results-line (list :title "Harbours" :tags (car case))
                                            (library-ui-results--layout nil 100))))
         (should (string-match-p (cdr case) line))
@@ -481,6 +496,25 @@ Idle timers run in no batch session by themselves."
       (should (string-search "Media: " (mapconcat (lambda (o) (or (overlay-get o 'after-string) ""))
                                                   (overlays-in (point-min) (point-max)))))
       (should (equal text (buffer-string))))))
+
+(ert-deftest library-ui-a-scrolled-window-says-what-is-searched ()
+  "In the header, once the search has scrolled off that window and no sooner."
+  (library-ui-tests--with (library-ui-tests--books 90)
+    (library-ui-tests--keys "/ type:book RET")
+    (let ((one (selected-window)) (two (split-window-below))
+          (header (lambda (window)
+                    ;; As it is drawn: batch draws none, in windows of 80 columns always.
+                    (with-selected-window window
+                      (cl-letf (((symbol-function 'window-width) (lambda (&rest _) 120)))
+                        (substring-no-properties (eval (cadar header-line-format) t)))))))
+      (let ((keys (funcall header one)))
+        (should (string-prefix-p " RET open" keys))
+        (library-ui-tests--keys "C-v")
+        (should (string-search "type:book · 90 results" (funcall header one)))
+        (should (string-suffix-p (string-trim keys) (funcall header one)))
+        (should (equal keys (funcall header two)))
+        (library-ui-tests--keys "M-<")
+        (should (equal keys (funcall header one)))))))
 
 (ert-deftest library-ui-home-in-a-narrow-window ()
   "Each card is a line of its own, no wider than the window."

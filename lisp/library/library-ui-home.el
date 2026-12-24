@@ -215,14 +215,17 @@
        (- width 2)))))
 
 (defun library-ui-home--empty ()
-  "What the screen says of a Library with nothing in it."
-  (romacs-ui-card (romacs-key-hint
-                   (concat "\nAdd a folder to " (propertize "library-sources" 'face 'bold)
-                           " and press \\[library-ui-refresh] to scan,"
-                           " or press \\[library-ui-add] to add an item.\n")
-                   'library-ui-muted)
-                  :head (romacs-ui-card-head "Your library is empty" :icon 'library) :inset 2
-                  :id 'library-empty))
+  "What the screen says of a Library with nothing in it, or nothing yet."
+  (pcase-let ((`(,head . ,text)
+               (if (library-refreshing-p)
+                   '("Looking at your folders" . "What is in them shows here when that is done.")
+                 (cons "Your library is empty"
+                       (concat "Add a folder to " (propertize "library-sources" 'face 'bold)
+                               " and press \\[library-ui-refresh] to scan,"
+                               " or press \\[library-ui-add] to add an item.")))))
+    (romacs-ui-card (romacs-key-hint (concat "\n" text "\n") 'library-ui-muted)
+                    :head (romacs-ui-card-head head :icon 'library) :inset 2
+                    :id 'library-empty)))
 
 (defun library-ui-home--example (facts)
   "A search to type, of a type and a tag that FACTS has."

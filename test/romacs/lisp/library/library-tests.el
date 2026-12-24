@@ -208,7 +208,7 @@ KNOWN is as `library-query-parse' takes it, by default the database's."
                                       ("7) anat" "anatomy") ("3d-graphics" "3d-graphics") ("20th-century" "20th-century") ("100 Days of Code" "100-days-of-code")
                                       ("20-20-vision" "20-20-vision") ("2015-exam" "2015-exam") ("100-cases" "100-cases")
                                       ("3.5-inch" "3.5-inch") ("05-arrays" "arrays") ("01 - 3d-graphics" "3d-graphics") ("5 - Skin" "skin") ("05. 20th-century" "20th-century") ("2015") ("01. a")))
-    (should (equal (cons folder (library-scan--folder-tags (list folder) '(("anat" . "anatomy")))) (cons folder tags)))))
+    (should (equal (cons folder (library-scan--folder-tags (list folder) (library-scan-tag-names '(("anat" . "anatomy"))))) (cons folder tags)))))
 
 (ert-deftest library-rows-find-what-a-search-says ()
   "Every way a search is looked up finds the same, over many pages."
@@ -268,6 +268,19 @@ KNOWN is as `library-query-parse' takes it, by default the database's."
     (should (equal (library-query-complete "type:book tag:an" 16) '(14 16 (("anatomy" 2 tag) ("many" 41 tag))))))))
 
 ;;;; Scans
+
+(ert-deftest library-tag-names-are-spelled-as-folders-or-as-tags ()
+  "In a scan, for a file opened from elsewhere and in a search."
+  (library-tests--here
+   (library-tests--with '("B/E-Books for Dummies (A-Z)/Knots.pdf" "B/Übungen/Scales.pdf") (list (library-tests--source "B"))
+    (dolist (names '(("E-Books for Dummies (A-Z)" . "Übungen") ("e-books-for-dummies-(a-z)" . "ubungen")))
+      (let ((library-tag-names `((,(car names) . "Easy Ones") (,(cdr names)))))
+        (library-tests--refresh)
+        (should (equal (library-count-by 'tag) '(("easy-ones" . 1))))
+        (should (equal (library-tests--titles "tag:\"E-Books for Dummies (A-Z)\"") '("Knots")))
+        (should (equal (nth 6 (library-scan-found (car (library--sources)) (expand-file-name "B/E-Books for Dummies (A-Z)/New.pdf" library-tests--root)))
+                       '("easy-ones"))))
+      (let ((library-tag-names nil)) (library-tests--refresh))))))
 
 (ert-deftest library-subjects-are-tags-by-words-of-titles ()
   "They come and go with the option, and leave the user's own."

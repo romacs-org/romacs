@@ -41,6 +41,7 @@ sources have is the first's.  \\[library-refresh] looks at them."
 
 (defcustom library-tag-names '(("misc") ("other") ("unsorted") ("new") ("new-folder"))
   "What names of folders stand for as tags: each (NAME . TAG).
+NAME is spelled as the folder is or as a tag: \"Old Maps\" or \"old-maps\".
 Without a TAG a folder so named gives none.  A search for NAME finds TAG."
   :type '(alist :key-type string :value-type (choice (const :tag "None" nil) string)))
 
@@ -230,6 +231,10 @@ ended left to write is not written: the files may have changed since."
                                        :isolate (isolate-create :name "Library" :require '(library-scan))))
     (isolate-on-done library--scan #'library--scanned)))
 
+(defun library-refreshing-p ()
+  "Whether the sources are being looked at now."
+  (and library--scan t))
+
 ;;;; Items
 
 (defconst library--columns
@@ -279,7 +284,7 @@ With LIMIT, no more than that."
   (cl-flet ((tags (condition &rest values)
               (mapcar #'car (apply #'library--select (concat "SELECT value FROM counts WHERE field = 'tag' AND n > 0 AND " condition " LIMIT 1") values))))
     (or (tags "value = ?" name)
-        (and-let* ((tag (cdr (assoc name library-tag-names)))) (tags "value = ?" (library-query-tag tag)))
+        (and-let* ((tag (cdr (seq-find (lambda (entry) (equal name (library-query-tag (car entry)))) library-tag-names)))) (tags "value = ?" (library-query-tag tag)))
         (and (not whole) (tags "value >= ?1 AND value < ?1 || char(1114111)" name) (list (cons 'begins name))))))
 
 (defun library--known (field name whole)

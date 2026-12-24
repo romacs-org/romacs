@@ -44,8 +44,8 @@
   "Face for query word matches inside result titles."
   :group 'library-ui)
 
-(defface library-ui-ignored '((t :strike-through t))
-  "Face for ignored unknown tokens in the search line: legible, struck out."
+(defface library-ui-ignored '((t :inherit library-ui-muted :strike-through t))
+  "Face for ignored unknown tokens in the search line: dimmed, struck out."
   :group 'library-ui)
 
 (defface library-ui-tag-surface '((t :inherit romacs-ui-surface))
@@ -86,8 +86,6 @@
                            (list :foreground (romacs-color-legible (romacs-color-mix fill fg 0.7)
                                                                   fill)))
       (romacs-faces-derive 'library-ui-tag-current (list :foreground fg))
-      (romacs-faces-derive 'library-ui-ignored
-                           (list :strike-through (romacs-color-mix bg fg 0.5)))
       (romacs-faces-derive 'library-ui-tag-selected
                            (list :background sel :foreground (romacs-color-mix sel fg 0.24))))))
 
