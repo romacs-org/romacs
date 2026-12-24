@@ -54,8 +54,7 @@ PNG files in a fresh directory, and `composer' its draft's text."
 (defun romacs-agent-log-attach-tests--shown (files)
   "Assert that FILES are exactly the chips and image overlays in the draft."
   (should (equal (mapcar (lambda (item) (plist-get item :path)) romacs-attach-items) files))
-  (should-not (cdr romacs-agent-log-images--composer))
-  (let ((overlays (car romacs-agent-log-images--composer)))
+  (let ((overlays romacs-agent-log-images--composer))
     (should (= (length overlays) (length files)))
     (save-excursion
       (goto-char romacs-agent-log--input)
@@ -108,7 +107,6 @@ PNG files in a fresh directory, and `composer' its draft's text."
     ;; The separator written again: the chips stay above its prompt line.
     (romacs-agent-log--separator t)
     (should (< (overlay-start romacs-agent-log-attach--overlay) romacs-agent-log--input))
-    (should-not romacs-agent-log-images-under-draft)
     ;; No links, no chips.
     (delete-region romacs-agent-log--input (point-max))
     (romacs-agent-log-attach-sync)
@@ -264,13 +262,13 @@ PNG files in a fresh directory, and `composer' its draft's text."
           (romacs-agent-log-attach-tests--key "<f8>")
           (romacs--timer-check)
           (let ((id (plist-get (car romacs-attach-items) :id))
-                (overlay (caar romacs-agent-log-images--composer)))
+                (overlay (car romacs-agent-log-images--composer)))
             (romacs-agent-log-attach-tests--key "z")
             (romacs--timer-check)
             (should (equal (composer) (concat "left " (link a) "z")))
             (romacs-agent-log-attach-tests--shown (list a))
             (should (equal (plist-get (car romacs-attach-items) :id) id))
-            (should (eq (caar romacs-agent-log-images--composer) overlay))
+            (should (eq (car romacs-agent-log-images--composer) overlay))
             (should-not (text-properties-at (1- (point)))))
           (kill-new (concat (link b) "right"))
           (romacs-agent-log-attach-tests--key "<f8>")
