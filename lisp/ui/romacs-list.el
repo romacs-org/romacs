@@ -331,12 +331,13 @@ its text as it is typed and once read.  Quitting shows INITIAL again."
   (cond ((eq romacs-list-banner 'rule) 'rule) ((funcall romacs-list-live-function rows) 'running) (t 'idle)))
 
 (defun romacs-list--banner (work width)
-  "Return WIDTH columns of the banner for WORK, a rule when idle."
+  "Return the banner's line for WORK, WIDTH columns of it: a rule when idle."
   (require 'romacs-working)
   (pcase work
-    ('rule (romacs-ui-rule :face romacs-list-rule-face))
-    ('idle (romacs-ui-rule :width width :face romacs-list-rule-face))
-    (_ (romacs-working-still width work))))
+    ('rule (require 'romacs-ui-card)
+           (romacs-ui-rule-line romacs-list-rule-face))
+    ('idle (concat (romacs-ui-rule :width width :face romacs-list-rule-face) "\n"))
+    (_ (concat (romacs-working-still width work) "\n"))))
 
 ;;; Drawing
 
@@ -417,7 +418,7 @@ wanted now, defer the current row instead of rewriting its followers."
     (if update (goto-char start) (erase-buffer))
     (unless keep-banner
       (when update (delete-region (point-min) start))
-      (when work (insert (romacs-list--banner work width) "\n")))
+      (when work (insert (romacs-list--banner work width))))
     (cond (update (romacs-list--update-rows rows width))
           (rows (romacs-list--insert-rows rows width))
           (t (romacs-list--insert-empty)))

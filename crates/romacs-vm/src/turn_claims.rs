@@ -12,7 +12,7 @@
 //! a command which may be waiting for its reply.
 use std::collections::BTreeMap;
 
-use romacs_core::claims::Claims;
+use romacs_core::claims::{Claims, Queued};
 use romacs_core::{BufferId, ClaimKey, TurnId};
 
 use crate::data::Object;
@@ -122,15 +122,15 @@ impl TurnClaims {
     /// One wait graph includes buffer, feature, file and output claims. The youngest
     /// turn in a cycle signals on retry and releases its claims on unwind.
     fn enqueue(&mut self, key: ClaimKey, turn: TurnId) -> bool {
-        let _ = self.claims.claim(key, turn);
-        if let Some(cycle) = self.claims.cycle(turn)
-            && let Some(&(youngest, waits_on)) = cycle.iter().max_by_key(|(turn, _)| *turn) {
-            self.claims.withdraw(youngest);
-            if youngest == turn { return false; }
-            self.cycled.insert(youngest);
-            self.handed.push((youngest, waits_on));
+        match self.claims.wait(key, turn) {
+            Queued::Waits => true,
+            Queued::Refused => false,
+            Queued::Breaks(youngest, wanted) => {
+                self.cycled.insert(youngest);
+                self.handed.push((youngest, wanted));
+                true
+            }
         }
-        true
     }
 
     /// A primitive's body begins, at a call: it may park until it writes.
