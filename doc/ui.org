@@ -635,8 +635,16 @@ the words alone.
 - =romacs-ui-tag= is a small one within a line of buffer text.  Header and
   mode lines draw no boxes: a badge there is a pill or a chip.
 
+- =romacs-ui-table-box= is the card of a table, with a line between its
+  columns, and =romacs-ui-table-row= a row on it, filled or ruled.
+- =romacs-ui-row-box= is one row of a list, or a section's heading.
+
+A view asks for one of these and never writes a =romacs-block= itself: how
+far a box grows, how round it is and where its lines go is decided once.
+
 A box inside another is drawn on it.  Leave a blank line above and below a
-card: it grows a few pixels into each.
+card: it grows a few pixels into each, and stays inside its rows beside
+text.
 
 What a look says is the same everywhere.  The user's words are an accent
 bubble.  A message that came in is a card in its sender's hue, one that went
@@ -662,7 +670,8 @@ these, the outermost first and at most four, for a box inside a box.
 | =:left=        | Where a =full= or =fit= box starts: columns, or =(PIXELS)=                    |
 | =:inset-right= | How far short of the right side a =full= box ends, in the same units          |
 | =:columns=     | Where hairlines in =:face='s foreground go down a =full= or =fit= box, over the boxes in it, as a list in =:left='s units |
-| =:bleed=       | =(H . V)=, logical pixels the box reaches past its text, or stands inside it when negative; =V= is a number or =(UP . DOWN)= |
+| =:rule=        | Non-nil draws a hairline in =:face='s foreground along the last row of a =full= or =fit= box |
+| =:bleed=       | =(H . V)=, logical pixels the box reaches past its text, or stands inside it when negative; =V= is a number or =(UP . DOWN)=. Up and down it reaches over a blank row, never over text |
 
 A background in the text's own faces, the region for one, draws over the
 box.  The colours are read from the faces at each redisplay, so a theme

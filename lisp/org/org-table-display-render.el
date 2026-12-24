@@ -33,8 +33,7 @@
 
 (defface romacs-org-table-header '((t :inherit bold)) "A header's text in a styled Org table.")
 (defface romacs-org-table-cell '((t :inherit default)) "Default foreground for styled Org table body cells.")
-(defface romacs-org-table-rule '((t :inherit romacs-ui-rule)) "The outline of a styled Org table, and the lines between its columns.")
-(defface romacs-org-table-bottom-rule '((t :inherit default)) "The line under a row that a section of an Org table ends with.")
+(defface romacs-org-table-rule '((t :inherit romacs-ui-rule)) "The outline of a styled Org table, and the lines in it.")
 (defface romacs-org-table-arrow '((t :inherit romacs-ui-rule-label)) "Prettified directional arrow inside a styled Org table cell.")
 
 ;; Drawn as boxes: their backgrounds alone show.
@@ -86,8 +85,7 @@ in Oklch lightness so bands stay visible on pure-black backgrounds."
           (romacs-org-table-row-header :background ,header-bg)
           (romacs-org-table-row-alt :background ,alt-bg)
           (romacs-org-table-row-active :background ,active-bg)
-          (romacs-org-table-rule :foreground ,rule-col)
-          (romacs-org-table-bottom-rule :underline (:color ,rule-col :position t)))))))
+          (romacs-org-table-rule :foreground ,rule-col))))))
 
 (defun romacs-org-table-faces-refresh (&rest _)
   "Refresh derived Org table surface faces for the current theme."
@@ -327,11 +325,11 @@ columns moves no cell after it."
     (add-face-text-property 0 (length line) face t line)
     (concat indent line)))
 
-(defun romacs-org-table-render-row (cells widths &optional kind indent bottom-p right places)
+(defun romacs-org-table-render-row (cells widths &optional kind indent right places)
   "Render formatted CELLS into WIDTHS as a (possibly multi-line) display string.
 KIND is `header', `alt' or nil.  INDENT is leading whitespace, RIGHT
 per-column right alignment flags, PLACES where in pixels the cell after
-each starts.  When BOTTOM-P is non-nil a section ends here: rule it below."
+each starts."
   (let* ((wrapped (cl-mapcar #'romacs-org-table-wrap-cell cells widths))
          (height (apply #'max 1 (mapcar #'length wrapped)))
          (face (if (eq kind 'header) 'romacs-org-table-header 'romacs-org-table-cell)))
@@ -339,37 +337,32 @@ each starts.  When BOTTOM-P is non-nil a section ends here: rule it below."
      (cl-loop for r from 1 to height
               for row = (cl-loop for tail on wrapped collect (or (pop (car tail)) ""))
               collect (romacs-org-table--render-line
-                       row widths right (if (and bottom-p (= r height)) `(romacs-org-table-bottom-rule ,face) face) indent places))
+                       row widths right face indent places))
      "\n")))
 
 (defun romacs-org-table--span (widths)
   "Total display column width of a rendered table for column WIDTHS."
   (+ (apply #'+ widths) (romacs-org-table--overhead (length widths))))
 
-(defconst romacs-org-table--foot 3
-  "Pixels a table's card goes on below its last row.")
-
 (defun romacs-org-table-look (widths left unit)
   "How a table with columns of WIDTHS, LEFT columns in, stands in a window
-whose text's columns are UNIT pixels wide: (CARD PLACES LEFT).  CARD is its
-`romacs-block', an outline with a line in the middle of the space before
-each column.  PLACES are where the cell after each starts, in pixels, and
-LEFT where the table does."
-  (let* ((half (/ (length (romacs-org-table--gutter (length widths))) 2.0))
-         (starts (cl-loop for start in (cdr (romacs-org-table--starts widths)) collect (+ left start)))
-         (left (list (* unit left))))
-    (list `(romacs-block :face romacs-org-table-rule :edge t :radius 8 :extent fit :left ,left :bleed (0 . (0 . ,romacs-org-table--foot))
-                         :columns ,(cl-loop for start in (butlast starts) collect (list (* unit (- start half)))))
-          (cl-loop for start in starts collect (* unit start))
-          left)))
+whose text's columns are UNIT pixels wide: (CARD . PLACES).  CARD is its
+`romacs-ui-table-box', with a line in the middle of the space before each
+column.  PLACES are where the cell after each starts, in pixels."
+  (let ((half (/ (length (romacs-org-table--gutter (length widths))) 2.0))
+        (starts (cl-loop for start in (cdr (romacs-org-table--starts widths)) collect (+ left start))))
+    (cons (romacs-ui-table-box (cl-loop for start in (butlast starts) collect (list (* unit (- start half))))
+                               :face 'romacs-org-table-rule :left (list (* unit left)) :filled t)
+          (cl-loop for start in starts collect (* unit start)))))
 
-(defun romacs-org-table-row-block (look &optional kind last)
-  "The `romacs-block' of a row of KIND in a table of LOOK: its card, and a
-box in it for a header, every other row and the one at point.  The LAST
-row's goes down to the card's own edge."
-  (if-let* ((face (pcase kind ('header 'romacs-org-table-row-header) ('alt 'romacs-org-table-row-alt) ('active 'romacs-org-table-row-active))))
-      (list (car look) `(romacs-block :face ,face :radius 0 :extent fit :left ,(nth 2 look) :bleed (0 . (0 . ,(if last romacs-org-table--foot 0)))))
-    (car look)))
+(defun romacs-org-table-row-block (look &optional kind ruled)
+  "The `romacs-block' of a row of KIND in a table of LOOK: `header', `alt',
+`active' at point, or nil.  A line goes under one RULED."
+  (romacs-ui-table-row (car look) :ruled ruled
+                       :fill (pcase kind
+                               ('header 'romacs-org-table-row-header)
+                               ('alt 'romacs-org-table-row-alt)
+                               ('active 'romacs-org-table-row-active))))
 
 (provide 'org-table-display-render)
 ;;; org-table-display-render.el ends here

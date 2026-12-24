@@ -222,10 +222,8 @@ the user, `error' when it failed or never started, else nil."
     ((or 'failed 'unstarted) 'error)))
 
 (defun romacs-agent-board--box (row face &optional edge)
-  "The `romacs-block' of ROW: a box in FACE, with an outline when EDGE.
-It stands clear of the next row's, and of the blank line over a heading."
-  `(romacs-block :id ,(plist-get row :id) :face ,face :edge ,edge :radius 8
-                 :bleed (0 . ,(if (eq (plist-get row :kind) 'section) (cons (- 1 (default-line-height)) 0) '(-2 . -2)))))
+  "The `romacs-block' of ROW: a box in FACE, with an outline when EDGE."
+  (romacs-ui-row-box (plist-get row :id) face :edge edge :spaced (eq (plist-get row :kind) 'section)))
 
 (defun romacs-agent-board--selected-box (row)
   "The `romacs-block' of ROW at point: the fill still says its state, the

@@ -265,7 +265,7 @@
          (stats (romacs-org-table--column-stats rows 3)))
     (should (equal stats '((4 2 3) . (4 2 3)))))
   (let ((rendered (romacs-org-table-render-row
-                   '("one two three four" "short" "a b c") '(5 5 5) 'header "  " t nil '(80 140 180))))
+                   '("one two three four" "short" "a b c") '(5 5 5) 'header "  " nil '(80 140 180))))
     (should (= (length (split-string rendered "\n")) 4))))
 
 (ert-deftest perf2-gnosis-study-review-tags-and-anki-parity ()

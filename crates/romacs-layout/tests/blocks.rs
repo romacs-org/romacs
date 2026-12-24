@@ -21,7 +21,7 @@ fn cell() -> (f32, f32) {
 }
 
 fn block(bytes: Range<usize>, extent: Extent) -> Block {
-    Block { bytes, depth: 0, face: Some(FaceHandle(1)), edge: false, rail: None, extent, radius: 8.0, left: 0.0, inset_right: 0.0, bleed: (0.0, [0.0; 2]), columns: vec![], open: [false; 2] }
+    Block { bytes, depth: 0, face: Some(FaceHandle(1)), edge: false, rail: None, extent, radius: 8.0, left: 0.0, inset_right: 0.0, bleed: (0.0, [0.0; 2]), columns: vec![], rule: false, open: [false; 2] }
 }
 
 /// TEXT in a window 20 columns wide and ROWS tall, with BLOCKS.
@@ -56,8 +56,8 @@ fn a_full_box_spans_the_text_area_over_its_rows() {
     assert_eq!(made.len(), 1);
     assert_eq!(cells(made[0].bounds), at([0.0, 20.0, 1.0, 3.0]));
     assert_eq!((made[0].fill, made[0].base, made[0].edge), (Some(Color::from_pixel(0x0028_3c5a)), Color::from_pixel(0), None));
-    let inset = Block { left: column, inset_right: 2.0 * column, bleed: (column, [cell().0; 2]), edge: true, rail: Some(FaceHandle(1)), ..block(3..9, Extent::Full) };
-    let made = boxes(&window(text, 6, vec![inset]));
+    let inset = Block { left: column, inset_right: 2.0 * column, bleed: (column, [cell().0; 2]), edge: true, rail: Some(FaceHandle(1)), ..block(1..7, Extent::Full) };
+    let made = boxes(&window("\ncd\nef\n\ngh\n", 6, vec![inset]));
     assert_eq!(cells(made[0].bounds), at([0.0, 19.0, 0.0, 4.0]));
     let ink = Some(Color::from_pixel(0x00c8_6432));
     assert_eq!((made[0].edge, made[0].rail), (ink, ink));
@@ -66,7 +66,7 @@ fn a_full_box_spans_the_text_area_over_its_rows() {
 #[test]
 fn a_box_stands_inside_its_rows_and_its_corners_stay_out_of_sight() {
     let within = |bytes| Block { bleed: (0.0, [-3.0, 1.0]), ..block(bytes, Extent::Full) };
-    let made = boxes(&window("ab\ncd\nef\ngh\n", 6, vec![within(3..9)]));
+    let made = boxes(&window("ab\ncd\nef\n\ngh\n", 6, vec![within(3..9)]));
     assert_eq!((made[0].bounds.y, made[0].bounds.height), (cell().0 + 3.0, 2.0 * cell().0 - 2.0));
     // Cut by the window's end, no corner shows there.
     let inside = Block { bleed: (0.0, [-9.0; 2]), ..block(3..9, Extent::Full) };
@@ -109,6 +109,29 @@ fn lines_between_columns_go_down_the_whole_box_over_the_boxes_in_it() {
     // The square one, and it alone, keeps to the round one's corners.
     let within = Some(RoundBox { bounds: made[0].bounds, radius: 8.0, edge: true });
     assert_eq!(made.iter().filter(|made| made.bounds.width > 1.0).map(|made| made.within).collect::<Vec<_>>(), [None, within]);
+}
+
+/// Defect: a card under a heading painting over the heading's descenders.
+#[test]
+fn a_box_grows_over_blank_rows_alone() {
+    let line = cell().0;
+    let grows = |text: &str, bytes: Range<usize>| {
+        let made = boxes(&window(text, 6, vec![Block { bleed: (0.0, [0.5 * line; 2]), ..block(bytes, Extent::Full) }]));
+        [cells(made[0].bounds)[2], cells(made[0].bounds)[3]]
+    };
+    assert_eq!(grows("ab\n\ncd\n\nef\n", 4..7), [Px(1.5), Px(3.5)]);
+    assert_eq!(grows("ab\ncd\nef\n", 3..6), [Px(1.0), Px(2.0)]);
+    // It stands inside its rows whatever is beside them.
+    let inside = Block { bleed: (0.0, [-0.25 * line; 2]), ..block(3..6, Extent::Full) };
+    assert_eq!(cells(boxes(&window("ab\ncd\nef\n", 6, vec![inside]))[0].bounds)[2..], [Px(1.25), Px(1.75)]);
+}
+
+#[test]
+fn a_rule_goes_along_the_last_row_of_a_box() {
+    let made = boxes(&window("ab\ncdef\ngh\nij\n", 6, vec![Block { rule: true, radius: 0.0, ..block(3..10, Extent::Fit) }]));
+    let (whole, rule) = (made[0].bounds, made[1].bounds);
+    assert_eq!((made.len(), rule.x.to_bits(), rule.width.to_bits(), Px(rule.y)), (2, whole.x.to_bits(), whole.width.to_bits(), Px(whole.bottom() - 1.0)));
+    assert!(rule.height < 0.1 && made[1].fill == Some(Color::from_pixel(0x00c8_6432)));
 }
 
 #[test]

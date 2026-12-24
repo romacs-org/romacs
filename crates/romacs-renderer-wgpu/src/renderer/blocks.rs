@@ -112,7 +112,7 @@ fn snapped(b: Rect, params: &FrameParams<'_>) -> Rect {
     let ((dx, dy), scale) = (params.offset, params.device_scale.get());
     let snap = |v: f32| (v * scale).round() / scale;
     let (x, y) = (snap(b.x + dx), snap(b.y + dy));
-    Rect::new(x, y, (snap(b.right() + dx) - x).max(1.0 / scale), snap(b.bottom() + dy) - y)
+    Rect::new(x, y, (snap(b.right() + dx) - x).max(1.0 / scale), (snap(b.bottom() + dy) - y).max(1.0 / scale))
 }
 
 /// OUTER in PARAMS' target less the outline it has, and its corners' radius.

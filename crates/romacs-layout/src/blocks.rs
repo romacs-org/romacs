@@ -59,7 +59,7 @@ pub(crate) fn boxes(snapshot: &WindowSnapshot, (window, area, gutter): (DisplayW
         if block.extent == Extent::Inline {
             for (at, line) in lines.iter().enumerate().take(end).skip(first) {
                 for (left, right) in runs(line, at, &block.bytes, edge)? {
-                    add(grown(block, (left, right), (line.top, line.bottom)));
+                    add(grown(block.bleed, (left, right), (line.top, line.bottom)));
                 }
             }
             continue;
@@ -70,7 +70,7 @@ pub(crate) fn boxes(snapshot: &WindowSnapshot, (window, area, gutter): (DisplayW
             Extent::Full | Extent::Inline => (area.x + gutter + block.left, area.right() - block.inset_right),
         };
         if width.0 >= width.1 { continue; }
-        let mut whole = text_block(snapshot, block, window, grown(block, width, rows), area);
+        let mut whole = text_block(snapshot, block, window, grown((block.bleed.0, reach(block, lines, first..end)), width, rows), area);
         if whole.radius > 0.0 { round.push((block, RoundBox { bounds: whole.bounds, radius: whole.radius, edge: whole.edge.is_some() })); } else {
             whole.within = round.iter().rev().find(|(outer, _)| outer.depth < block.depth && holds(&outer.bytes, &block.bytes)).map(|(_, round)| *round);
         }
@@ -83,15 +83,16 @@ pub(crate) fn boxes(snapshot: &WindowSnapshot, (window, area, gutter): (DisplayW
 
 fn holds(outer: &Range<usize>, inner: &Range<usize>) -> bool { outer.start <= inner.start && inner.end <= outer.end }
 
-/// The lines between the columns of BLOCK, whose box is WHOLE and whose
-/// text area's left edge is LEFT.
+/// The lines between the columns of BLOCK, and the one along its bottom,
+/// where its box is WHOLE and its text area's left edge is LEFT.
 fn columns(snapshot: &WindowSnapshot, block: &Block, left: f32, whole: &TextBlock) -> Vec<TextBlock> {
     let Some(face) = block.face else { return vec![] };
     let fill = Some(color(snapshot.faces[face.0 as usize].foreground));
-    let line = |&column: &f32| TextBlock {
-        depth: COLUMN_DEPTH, bounds: Rect { x: left + column, width: HAIRLINE, ..whole.bounds }, radius: 0.0, fill, edge: None, rail: None, within: None, ..*whole
-    };
-    block.columns.iter().map(line).filter(|line| line.bounds.x > whole.bounds.x && line.bounds.right() < whole.bounds.right() && line.shown().is_some()).collect()
+    let line = |bounds: Rect| TextBlock { depth: COLUMN_DEPTH, bounds, radius: 0.0, fill, edge: None, rail: None, within: None, ..*whole };
+    let down = block.columns.iter().map(|column| Rect { x: left + column, width: HAIRLINE, ..whole.bounds })
+        .filter(|line| line.x > whole.bounds.x && line.right() < whole.bounds.right());
+    let along = block.rule.then(|| Rect { y: whole.bounds.bottom() - 1.0, height: HAIRLINE, ..whole.bounds });
+    down.chain(along).map(line).filter(|line| line.shown().is_some()).collect()
 }
 
 /// The top and bottom of BLOCK over the lines COVERED of LINES, past them
@@ -174,9 +175,16 @@ fn reordered(line: &Line, row: &DisplayRow, bytes: &Range<usize>) -> Vec<(f32, f
     out
 }
 
-/// BLOCK's box on what it covers, grown by its bleed.
-fn grown(block: &Block, (left, right): (f32, f32), (top, bottom): (f32, f32)) -> Rect {
-    let (h, [up, down]) = block.bleed;
+/// How far up and down BLOCK grows past the lines COVERED of LINES: not
+/// over a line with text of its own.
+fn reach(block: &Block, lines: &[Line], covered: Range<usize>) -> [f32; 2] {
+    let [up, down] = block.bleed.1;
+    let least = |by: f32, line: Option<&Line>| if line.is_some_and(|line| line.text_end > line.bytes.start) { by.min(0.0) } else { by };
+    [least(up, covered.start.checked_sub(1).map(|above| &lines[above])), least(down, lines.get(covered.end))]
+}
+
+/// The box on what a block covers, grown by its bleed, H on each side.
+fn grown((h, [up, down]): (f32, [f32; 2]), (left, right): (f32, f32), (top, bottom): (f32, f32)) -> Rect {
     Rect::new(left - h, top - up, right - left + 2.0 * h, bottom - top + up + down)
 }
 

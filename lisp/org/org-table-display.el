@@ -168,14 +168,13 @@ Return plist (:beg BEG :end END :indent STR :lines ((BOL EOL PARSED) ...))."
 The table's columns are WIDTHS wide and LOOK is `romacs-org-table-look's.
 A rule takes no line: the row above it shows it."
   (pcase-let* ((`(,bol ,eol ,row ,kind ,bottom) line) (rule (eq kind 'hline))
-               (last (eq line (cl-find 'hline (plist-get prep :rows) :key (lambda (line) (nth 3 line)) :test-not #'eq :from-end t)))
                (ov (romacs-org-table--overlay window bol (if rule (min (point-max) (1+ eol)) eol))))
     (overlay-put ov 'priority 10)
-    (overlay-put ov 'romacs-org-table-meta (list :kind kind :last last :look look))
+    (overlay-put ov 'romacs-org-table-meta (list :kind kind :ruled bottom :look look))
     (if rule (overlay-put ov 'invisible t)
-      (overlay-put ov 'romacs-block (romacs-org-table-row-block look kind last))
+      (overlay-put ov 'romacs-block (romacs-org-table-row-block look kind bottom))
       (overlay-put ov 'display (romacs-org-table-render-row
-                                row widths kind (plist-get prep :indent) bottom (plist-get prep :right) (cadr look))))))
+                                row widths kind (plist-get prep :indent) (plist-get prep :right) (cdr look))))))
 
 (defun romacs-org-table--format-rows (lines)
   "Format and column-pad parsed rows in LINES."
@@ -430,9 +429,9 @@ not starting with `|' is never looked up."
 (defun romacs-org-table--set-row-active (ov active)
   "Stand OV's row on the box of the row at point when ACTIVE, else on its own."
   (when (and ov (overlay-buffer ov))
-    (pcase-let (((map :kind :last :look) (overlay-get ov 'romacs-org-table-meta)))
+    (pcase-let (((map :kind :ruled :look) (overlay-get ov 'romacs-org-table-meta)))
       (unless (memq kind '(hline header))
-        (overlay-put ov 'romacs-block (romacs-org-table-row-block look (if active 'active kind) last))))))
+        (overlay-put ov 'romacs-block (romacs-org-table-row-block look (if active 'active kind) ruled))))))
 
 (defun romacs-org-table--update-active-row ()
   "Highlight the selected window's rendered table row at point, clearing the

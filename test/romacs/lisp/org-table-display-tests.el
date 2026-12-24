@@ -579,7 +579,7 @@ flag or undo."
       (dolist (active '(nil t nil))
         (romacs-org-table--set-row-active ov active)
         (should (equal (overlay-get ov 'display) " 2           4      8% ")))
-      (should (memq 'romacs-org-table-bottom-rule (ensure-list (get-text-property 0 'face (overlay-get ov 'display))))))
+      (should (plist-get (cdar (last (overlay-get ov 'romacs-block))) :rule)))
     (forward-line 1)
     (should (overlay-get (romacs-org-table--overlay-at (point)) 'invisible))
     (goto-char (point-min))

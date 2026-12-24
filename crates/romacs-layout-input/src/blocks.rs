@@ -35,11 +35,14 @@ pub struct Block {
     pub left: f32,
     pub inset_right: f32,
     /// How far the box grows past its rows: on each side, then up and
-    /// down. Negative, how far it stands inside them.
+    /// down, over a blank row alone. Negative, how far it stands inside
+    /// them.
     pub bleed: (f32, [f32; 2]),
     /// Where hairlines in the edge's colour go down the whole box, over the
     /// boxes nested in it: from where `left` is measured.
     pub columns: Vec<f32>,
+    /// A hairline in the edge's colour goes along its last row, inside it.
+    pub rule: bool,
     /// The block goes on above the first byte of the window's text, and
     /// below the last.
     pub open: [bool; 2],
