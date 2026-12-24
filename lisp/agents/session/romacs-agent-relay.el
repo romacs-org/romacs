@@ -693,12 +693,18 @@ seeding exact legacy segments and recording NATIVE in `segments'."
                  (when segments (list "segments" (romacs-agent--segments-object segments)))
                  extra))))))
 
+(defun romacs-agent--last-seq (session)
+  "SESSION's last seq known, or 0: seen here, in SQLite
+\(`romacs-agent-events-p'), which no host reads, or in its last host's
+status, whose records a ring kept nowhere else."
+  (max (romacs-agent-seq session)
+       (if (romacs-agent-events-p session) (1- (romacs-agent-events-end session)) 0)
+       (if-let* ((status (romacs-agent--read-status session))) (or (gethash "seq" status) 0) 0)))
+
 (defun romacs-agent--seq-floor (session)
-  "`--seq-floor' and SESSION's last seq, for a host to number on from, or
-nil at none: its records in SQLite (`romacs-agent-events-p') included,
-which no host reads, so its journal or ring goes on from them."
-  (let ((seq (max (romacs-agent-seq session)
-                  (if (romacs-agent-events-p session) (1- (romacs-agent-events-end session)) 0))))
+  "`--seq-floor' and SESSION's last seq (`romacs-agent--last-seq'), for a
+host's journal or ring to number on from, or nil at none."
+  (let ((seq (romacs-agent--last-seq session)))
     (and (> seq 0) (list "--seq-floor" (number-to-string seq)))))
 
 ;;; Missing-directory helpers

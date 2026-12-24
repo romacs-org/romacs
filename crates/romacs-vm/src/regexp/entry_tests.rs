@@ -365,7 +365,7 @@ fn a_declaration_table_store_keeps_the_places() {
 /// Twice the buffer is at most about twice the matcher's work, all the
 /// calls a search makes over pieces of the text counted. A backward search
 /// reads ahead over longer and longer pieces, at most four times in all. A
-/// search may do 32 units a character before it starts its record.
+/// search may do 32 units a character before it follows every path at once.
 #[test]
 fn a_buffer_search_does_work_linear_in_its_text() -> crate::Result<()> {
     let mut vm = Vm::new();

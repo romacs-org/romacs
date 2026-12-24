@@ -4,11 +4,11 @@
 //! under the standard syntax table. `tools/regex_oracle.py` records them live.
 
 use crate::engine::pattern::{MatchRegisters, regex_compile, register_position};
-use crate::engine::run::{Recording, Stop};
+use crate::engine::run::Stop;
 use crate::engine::syntax::DefaultSyntaxLookup;
-use crate::test_utils::{find, recording};
+use crate::test_utils::{find, re_search, allowing};
 
-const WAYS: [Recording; 3] = [Recording::WHEN_BUSY, Recording::ALWAYS, Recording::TINY];
+const WAYS: [Option<u64>; 3] = [None, Some(0), Some(20)];
 
 /// Registers as GNU's `(match-data t)` lists them for a match in TEXT, in
 /// character positions, trailing unset groups dropped.
@@ -84,8 +84,28 @@ const EMPTY_LOOP_CASES: &[(&str, &str, Option<&[i64]>)] = &[
 fn empty_iterations_follow_gnu() {
     for &(pattern, text, expected) in EMPTY_LOOP_CASES {
         for how in WAYS {
-            let found = recording(how, || string_match(pattern, text));
+            let found = allowing(how, || string_match(pattern, text));
             assert_eq!(found, Ok(expected.map(<[i64]>::to_vec)), "{how:?} {pattern:?} on {text:?}");
+        }
+    }
+}
+
+/// Where a loop last ran empty is forgotten when the loop around it enters
+/// it again. GNU remembers, and ends these at 0, 4, 4 and 2
+/// (ledger/divergences/RX2.md).
+#[test]
+fn a_loop_entered_again_begins_anew() {
+    for (pattern, text, posix, expected) in [
+        (r"\(\(^\)\(a\|\)*\)\{2\}", "a", false, &[0, 1, 0, 1, 0, 0, 1, 1][..]),
+        (r"\(\(b*?\)*a?\(c\|\)\)\{3\}c", "bcac", false, &[0, 2, 0, 1, 1, 1, 1, 1]),
+        (r"\(\(\(.*?\)*\|.b\)+\).a", "cbaa", false, &[0, 3, 0, 1, 1, 1, 1, 1]),
+        (r"\(\(c\{,\}\|ab\)\{,2\}\2\)*", "abc", true, &[0, 3, 3, 3, 3, 3]),
+    ] {
+        let compiled = regex_compile(pattern, posix, false).expect("pattern compiles");
+        for how in WAYS {
+            let found = allowing(how, || re_search(&compiled, text.as_bytes(), 0, text.len().cast_signed(), &DefaultSyntaxLookup, 0));
+            let data = match_data(text.as_bytes(), &found.expect("a match").1);
+            assert_eq!(data, expected, "{how:?} {pattern:?} on {text:?}");
         }
     }
 }

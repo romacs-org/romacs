@@ -22,6 +22,7 @@ fn start_anchor_sees_through_alternations_groups_and_jumps() {
         ),
         ("\\(?:\\(?:^a\\)\\|\\(^b\\|^c\\)\\)", StartAnchor::Line),
         ("\\(?:\\`a\\|^b\\)", StartAnchor::Line),
+        ("\\(?:^a?\\)+b", StartAnchor::Line),
         ("\\`a\\|\\`b", StartAnchor::Text),
         ("\\(?:\\`a\\|\\(\\`b\\)\\)", StartAnchor::Text),
         // Some path consumes, succeeds or tests something else first.

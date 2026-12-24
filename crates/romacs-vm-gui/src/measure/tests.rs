@@ -59,6 +59,15 @@ fn hosted_in(size: Option<(u32, u32)>, family: Option<&str>) -> Hosted {
 struct Paint { glyphs: Vec<(char, f32, f32, f32, f32, GlyphRowRole)>, cursor: Option<Cursor>, window_width: u32, window_height: u32,
     rows: Vec<romacs_layout_input::Row> }
 
+impl Paint {
+    /// The row Y lies in and its top. A glyph or cursor in a smaller font
+    /// than its row's largest stands below the top, on the row's baseline.
+    fn row(&self, y: f32) -> (usize, f32) {
+        self.rows.iter().enumerate().find(|(_, row)| row.y <= y && y < row.y + row.height)
+            .map(|(index, row)| (index, row.y)).unwrap_or_else(|| panic!("no row at {y}"))
+    }
+}
+
 impl Hosted {
     fn eval(&mut self, source: &str) -> String {
         let probe = format!("(condition-case e {source} (error (list 'signal e)))");
@@ -115,6 +124,8 @@ struct Position {
     pos: usize,
     ch: char,
     cursor: Option<Cursor>,
+    /// The cursor's row and its top.
+    row: Option<(usize, f32)>,
     glyph: bool,
 }
 
@@ -151,7 +162,8 @@ fn positions(h: &mut Hosted, text: &str, paint: &Paint) -> Vec<Position> {
         h.eval(&format!("(goto-char {pos})"));
         // Past a truncation the cursor stays where the row's last
         // glyph ends (GNU's glyph_after): that position is not shown.
-        let painted_cursor = h.paint().cursor;
+        let shown = h.paint();
+        let painted_cursor = shown.cursor;
         let cursor = painted_cursor.filter(|c| previous.is_none_or(|p: Cursor| (p.0, p.1) != (c.0, c.1)));
         previous = painted_cursor;
         let glyph = match cursor {
@@ -159,17 +171,14 @@ fn positions(h: &mut Hosted, text: &str, paint: &Paint) -> Vec<Position> {
             _ => None,
         };
         if let Some(g) = glyph { assert_eq!(g.0, ch, "{text:?}: glyph {pos}"); }
-        at.push(Position { pos, ch, cursor, glyph: glyph.is_some() });
+        at.push(Position { pos, ch, cursor, row: cursor.map(|c| shown.row(c.1)), glyph: glyph.is_some() });
     }
     assert!(painted.next().is_none(), "{text:?}: every painted glyph is a character's");
     at
 }
 
 fn check_positions(h: &mut Hosted, text: &str, at: &[Position], mixed: bool) {
-    let mut rows: Vec<f32> = at.iter().filter_map(|a| a.cursor.map(|c| c.1)).collect();
-    rows.sort_by(f32::total_cmp);
-    rows.dedup();
-    for (index, &Position { pos, ch, cursor, glyph }) in at.iter().enumerate() {
+    for (index, &Position { pos, ch, cursor, row, glyph }) in at.iter().enumerate() {
         let posn = h.eval(&format!("(let ((p (posn-at-point {pos}))) (list (eq (car p) (selected-window)) (cdr p)))"));
         let visible = h.eval(&format!("(pos-visible-in-window-p {pos} nil t)"));
         // Past a truncation glyph the host shows nothing; GNU's
@@ -186,8 +195,8 @@ fn check_positions(h: &mut Hosted, text: &str, at: &[Position], mixed: bool) {
         // A truncated row's last character is under its `$'.
         if !glyph && ch != '\n' { continue; }
         // Its size is the painted cursor's (GNU: the glyph's).
-        let row = rows.iter().position(|&r| same_row(r, y)).unwrap();
-        let col = at[..index].iter().filter(|a| a.cursor.is_some_and(|c| same_row(c.1, y))).count();
+        let col = at[..index].iter().filter(|a| a.row == row).count();
+        let row = row.unwrap().0;
         let want = format!("(t ({pos} {} 0 nil {pos} ({col} . {row}) nil (0 . 0) {}))", cons(x, y), cons(cursor_width, cursor_height));
         assert_eq!(posn, want, "{text:?}: posn-at-point {pos} {ch:?}");
     }
@@ -199,12 +208,12 @@ fn check_lines(h: &mut Hosted, text: &str, at: &[Position], paint: &Paint, last_
     // continued (GNU: the last visible x under word-wrap too), or the
     // last visible x when truncated, and as tall as the next line's y
     // less its own.
-    let y_at = |pos: usize| at[pos - 1].cursor.unwrap().1;
+    let y_at = |pos: usize| at[pos - 1].row.unwrap().1;
     let (mut start, mut widest) = (1, 0.0f32);
-    for &Position { pos, cursor, .. } in at.iter().filter(|a| a.ch == '\n') {
-        let (x, y) = cursor.map_or((0.0, f32::NAN), |c| (c.0, c.1));
+    for &Position { pos, cursor, row, .. } in at.iter().filter(|a| a.ch == '\n') {
+        let (x, y) = cursor.zip(row).map_or((0.0, f32::NAN), |(c, row)| (c.0, row.1));
         let truncated = at[start - 1..pos].iter().any(|a| a.cursor.is_none() || !a.glyph && a.ch != '\n');
-        let pen = || paint.glyphs.iter().filter(|g| g.5 == GlyphRowRole::Text && !continuation(g.0) && (y_at(start)..=y).contains(&g.2)).map(|g| g.1 + g.3).fold(x, f32::max);
+        let pen = || paint.glyphs.iter().filter(|g| g.5 == GlyphRowRole::Text && !continuation(g.0) && (y_at(start)..=y).contains(&paint.row(g.2).1)).map(|g| g.1 + g.3).fold(x, f32::max);
         let x = if truncated { last_visible } else if same_row(y, y_at(start)) { x } else { pen() };
         widest = widest.max(x);
         // A truncated line measures its row alone (GNU's

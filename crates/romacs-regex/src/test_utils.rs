@@ -1,8 +1,9 @@
 //! Helpers shared by this crate's tests.
 
+use crate::engine::gap;
 use crate::engine::pattern::{CompiledPattern, MatchRegisters};
-use crate::engine::run::{Recording, Stop};
-use crate::engine::search::{Search, Window};
+use crate::engine::run::Stop;
+use crate::engine::search::{STARTS, Search, Window};
 use crate::engine::syntax::SyntaxLookup;
 use std::cell::Cell;
 
@@ -13,16 +14,20 @@ pub(crate) type Answer = Result<Option<(usize, MatchRegisters)>, Stop>;
 /// How the searches of a test run, and what they have done.
 #[derive(Clone, Copy)]
 pub(crate) struct Lab {
-    pub(crate) recording: Recording,
+    /// The work each attempt may do before lockstep goes on: as in use, or 0
+    /// for lockstep at once, or `u64::MAX` for attempts alone.
+    pub(crate) allowance: Option<u64>,
     /// With every filter off, each start runs the whole program.
     pub(crate) every_start: bool,
     pub(crate) quit: fn() -> bool,
     pub(crate) tried: u64,
     pub(crate) work: u64,
     pub(crate) peak: usize,
+    /// The bytes the last search left for the next.
+    pub(crate) kept: usize,
 }
 
-const PLAIN: Lab = Lab { recording: Recording::WHEN_BUSY, every_start: false, quit: || false, tried: 0, work: 0, peak: 0 };
+const PLAIN: Lab = Lab { allowance: None, every_start: false, quit: || false, tried: 0, work: 0, peak: 0, kept: 0 };
 
 thread_local! {
     static LAB: Cell<Lab> = const { Cell::new(PLAIN) };
@@ -31,7 +36,7 @@ thread_local! {
 /// What RUN returns, its searches made as SET says, and what they did.
 pub(crate) fn lab<R>(set: impl FnOnce(&mut Lab), run: impl FnOnce() -> R) -> (R, Lab) {
     let before = LAB.get();
-    let mut lab = Lab { tried: 0, work: 0, peak: 0, ..before };
+    let mut lab = Lab { tried: 0, work: 0, peak: 0, kept: 0, ..before };
     set(&mut lab);
     LAB.set(lab);
     let result = run();
@@ -42,9 +47,9 @@ pub(crate) fn every_start<R>(run: impl FnOnce() -> R) -> R {
     lab(|lab| lab.every_start = true, run).0
 }
 
-/// RUN with its searches recording failures as HOW says.
-pub(crate) fn recording<R>(how: Recording, run: impl FnOnce() -> R) -> R {
-    lab(|lab| lab.recording = how, run).0
+/// RUN with [`Lab::allowance`] as HOW says.
+pub(crate) fn allowing<R>(how: Option<u64>, run: impl FnOnce() -> R) -> R {
+    lab(|lab| lab.allowance = how, run).0
 }
 
 /// What RUN returns, and how many starts it tried.
@@ -53,19 +58,34 @@ pub(crate) fn attempts<R>(run: impl FnOnce() -> R) -> (R, u64) {
     (result, lab.tried)
 }
 
-fn search(run: impl FnOnce(&mut Search) -> Answer) -> Answer {
+/// The answer of RUN over TEXT. Whatever the test is about, the search looks
+/// for `C-g` in time, together with those before it. A filter alone may pass
+/// a stretch of cheap bytes.
+fn search(pattern: &CompiledPattern, text: &[u8], run: impl FnOnce(&mut Search) -> Answer) -> Answer {
     let mut lab = LAB.get();
     let mut search = Search::default();
     let matcher = search.matcher();
-    matcher.record_as(lab.recording);
-    (matcher.every_start, matcher.tried, matcher.peak) = (lab.every_start, 0, 0);
-    let answer = run(&mut search);
+    (matcher.allowance, matcher.every_start) = (lab.allowance, lab.every_start);
+    (matcher.tried, matcher.peak) = (0, 0);
+    let (answer, [all, work]) = gap::during(|| run(&mut search));
+    let insts = &pattern.program.insts;
+    assert!(work <= 32_768 && all <= 32_768 + text.len().min(STARTS), "{work} steps without a look, {all} with filters on {} bytes: {:?}", text.len(), &insts[..insts.len().min(24)]);
     let matcher = search.matcher();
     lab.tried += matcher.tried;
     lab.work += matcher.work();
     lab.peak = lab.peak.max(matcher.peak);
+    lab.kept = matcher.storage();
     LAB.set(lab);
     answer
+}
+
+/// The test's own quit probe, whose calls are looks.
+fn heard() -> impl Fn() -> bool {
+    let quit = LAB.get().quit;
+    move || {
+        gap::heard();
+        quit()
+    }
 }
 
 /// The first match that starts within RANGE bytes of START, back from it
@@ -74,8 +94,8 @@ pub(crate) fn find_within(
     pattern: &CompiledPattern, text: &[u8], start: usize, range: isize, (stop, more): (usize, bool), syntax: &dyn SyntaxLookup, point: usize,
 ) -> Answer {
     let last = if range < 0 { start.saturating_sub(range.unsigned_abs()) } else { start.saturating_add(range.unsigned_abs()) };
-    let quit = LAB.get().quit;
-    search(|search| search.find(pattern, Window { text, stop, more, syntax, point, quit: &quit }, start, last).map(|found| found.map(|found| (found.start, search.registers()))))
+    let quit = heard();
+    search(pattern, text, |search| search.find(pattern, Window { text, stop, more, syntax, point, quit: &quit }, start, last).map(|found| found.map(|found| (found.start, search.registers()))))
 }
 
 /// [`find_within`], the match ending within the range forward, by START
@@ -90,8 +110,8 @@ pub(crate) fn find(
 pub(crate) fn match_at(
     pattern: &CompiledPattern, text: &[u8], at: usize, stop: usize, syntax: &dyn SyntaxLookup, point: usize, more: bool,
 ) -> Answer {
-    let quit = LAB.get().quit;
-    search(|search| search.match_at(pattern, Window { text, stop, more, syntax, point, quit: &quit }, at).map(|found| found.map(|found| (found.end, search.registers()))))
+    let quit = heard();
+    search(pattern, text, |search| search.match_at(pattern, Window { text, stop, more, syntax, point, quit: &quit }, at).map(|found| found.map(|found| (found.end, search.registers()))))
 }
 
 fn given(answer: Answer) -> Option<(usize, MatchRegisters)> {
