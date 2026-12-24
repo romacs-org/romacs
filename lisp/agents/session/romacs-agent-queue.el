@@ -314,11 +314,8 @@ On a persistent connection keep the rows and callbacks until echoed."
                   (romacs-agent--observe (lambda () (romacs-agent--notify-delivered parts)))))))
           (romacs-agent--after-write "romacs-agent--changed" (lambda () (romacs-agent--changed session))))
       ((error quit)
-       ;; Admission tells its caller.  A later dispatch has only the chat.
-       (if (eq (car romacs-agent--failed) session)
-           (setcdr romacs-agent--failed parts)
-         (when (and romacs-agent--write-group (not (eq (car err) 'quit)) (memq next (romacs-agent-queue session)))
-           (romacs-agent--raise session (list :type 'error :text (format "Message still queued: %s" (error-message-string err))))))
+       (when (eq (car romacs-agent--failed) session)
+         (setcdr romacs-agent--failed parts))
        (signal (car err) (cdr err))))))
 
 (defun romacs-agent--dispatch-one (session)
@@ -425,7 +422,9 @@ first).  One timer for however many records come meanwhile."
     (push session romacs-agent--dispatching)
     (run-at-time 0 nil (lambda ()
                          (setq romacs-agent--dispatching (delq session romacs-agent--dispatching))
-                         (romacs-agent--dispatch session)))))
+                         (condition-case err
+                             (romacs-agent--dispatch session)
+                           (error (romacs-agent--raise session (list :type 'error :text (error-message-string err)))))))))
 
 ;;; Driver startup and queue progress
 
