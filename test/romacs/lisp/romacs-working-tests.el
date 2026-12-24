@@ -117,6 +117,31 @@ then no timer runs.  A mark written over meanwhile is left as it is."
           (should-not (buffer-modified-p))
           (should (eq buffer-undo-list undo)))))))
 
+(ert-deftest romacs-working-turns-marks-out-of-sight-and-past-an-error ()
+  "A mark outside what its buffer is narrowed to turns as the others do, the
+narrowing left; one that signals an error is given up, and the timer ends."
+  (cl-letf (((symbol-function 'romacs-animate-motion-p) (lambda () t)) (romacs-working--turning nil) (romacs-working--turner nil)
+            (film (symbol-function 'romacs-working--film)))
+    (let ((buffers (mapcar #'generate-new-buffer '(" before" " after" " bad" " whole"))))
+      (unwind-protect
+          (cl-flet ((wound () (mapcar (lambda (buffer) (with-current-buffer buffer (save-restriction (widen) (get (get-text-property 3 'romacs-film) 'romacs-working-wound))))
+                                      buffers)))
+            (dolist (buffer buffers)
+              (with-current-buffer buffer
+                (insert "a\n" (romacs-working-mark (if (equal (buffer-name) " bad") 4 2) nil t) "b\nc\n")
+                (romacs-working-turn 3 (if (equal (buffer-name) " bad") 4 2))))
+            (with-current-buffer " before" (narrow-to-region 1 2))
+            (with-current-buffer " after" (narrow-to-region 7 8))
+            (cl-letf (((symbol-function 'romacs-working--film)
+                       (lambda (cols wound) (if (= cols 4) (error "Bad film") (funcall film cols wound)))))
+              (dotimes (_ 3) (romacs-working--turn-all)))
+            (should (equal (wound) '(0 0 3 0)))
+            (should-not (or romacs-working--turner romacs-working--turning))
+            (should (equal (with-current-buffer " before" (list (point-min) (point-max))) '(1 2)))
+            (should (equal (with-current-buffer " after" (list (point-min) (point-max))) '(7 8))))
+        (when romacs-working--turner (cancel-timer romacs-working--turner))
+        (mapc #'kill-buffer buffers)))))
+
 (ert-deftest romacs-working-draws-no-film-until-a-mark-asks ()
   "Loading it, as mail does, draws none; a mark draws its own, once."
   (dolist (cols '(2 4))

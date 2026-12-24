@@ -274,16 +274,23 @@ Whether it has some to go: not where its text is no more what was put there."
   (pcase-let ((`(,end ,cols ,wound ,goal) mark))
     (when-let* ((buffer (marker-buffer end)) (start (- end cols)))
       (with-current-buffer buffer
-        (when (and (>= start (point-min))
-                   (eq (get-text-property start 'romacs-film) (romacs-working--film cols wound)))
-          (setf (nth 2 mark) (+ wound (if (< wound goal) 1 -1)))
-          (with-silent-modifications
-            (put-text-property start end 'romacs-film (romacs-working--film cols (nth 2 mark))))
-          (/= (nth 2 mark) goal))))))
+        (save-restriction
+          (widen)
+          (when (and (>= start (point-min))
+                     (eq (get-text-property start 'romacs-film) (romacs-working--film cols wound)))
+            (setf (nth 2 mark) (+ wound (if (< wound goal) 1 -1)))
+            (with-silent-modifications
+              (put-text-property start end 'romacs-film (romacs-working--film cols (nth 2 mark))))
+            (/= (nth 2 mark) goal)))))))
 
 (defun romacs-working--turn-all ()
-  "Take every mark a step on; the timer ends with the last."
-  (setq romacs-working--turning (seq-filter #'romacs-working--turn romacs-working--turning))
+  "Take every mark a step on; the timer ends with the last.
+One that cannot be is given up, and holds up no other."
+  (setq romacs-working--turning
+        (seq-filter (lambda (mark)
+                      (condition-case err (romacs-working--turn mark)
+                        (error (message "A working mark stopped turning: %s" (error-message-string err)) nil)))
+                    romacs-working--turning))
   (unless romacs-working--turning
     (when romacs-working--turner (cancel-timer romacs-working--turner))
     (setq romacs-working--turner nil)))
