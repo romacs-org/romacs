@@ -7,8 +7,7 @@
 ;; their pool's order, each with its limit windows as last checked
 ;; (`romacs-agent-usage'), whether they could be asked since, its live
 ;; sessions, and whether new work draws on it now; then a line saying
-;; what to do.  Read from what is kept alone: turns report it, and an
-;; account at its limit is asked again (`romacs-agent-check-room').
+;; what to do.  Read only the reports from turns and usage checks.
 ;; As T3 Code's Limits view, one row per window, a window not known
 ;; drawing none.  `romacs-agent-limits-accounts' is what both
 ;; `romacs_limits' and the *Limits* buffer draw.
@@ -178,9 +177,8 @@ Monthly spend) with its use in percent and reset (a window not known is left out
 so, its use null; model names the one model a scoped window limits), the account's plan, when its limits were last \
 checked, paused when they cannot be asked now (its sign-in lapsed with no session to ask: its windows are then as of \
 that check), its live sessions (and how many are in a turn), whether new work draws on it now (pick), and a line per \
-harness saying where new work goes. Turns report usage, and an account at its limit is asked again every few minutes \
-(of one of its sessions, else of its harness), so one that reset early gets room. harness: one \
-harness (claude, codex)."
+harness saying where new work goes. Reads saved reports from turns and usage checks. Periodic checks for early \
+resets are opt-in. Use harness to filter by agy, claude or codex."
  (romacs-mcp--schema '(("instance" . "string") ("harness" . "string")) nil)
  #'romacs-agent-limits--tool
  (romacs-mcp--object "readOnlyHint" t))

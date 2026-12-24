@@ -29,8 +29,6 @@ a time, `allow' marks it allowed."
           (romacs-agent-pools nil)
           (romacs-agent--room (make-hash-table :test #'equal))
           (romacs-agent--room-loaded t)
-          ;; No account asked again unless a test says.
-          (romacs-agent-room-check-interval nil)
           (romacs-agent--room-timer nil)
           (romacs-agent--room-asking (make-hash-table :test #'equal))
           (romacs-agent--sessions (make-hash-table :test #'equal)))
@@ -60,6 +58,7 @@ a time, `allow' marks it allowed."
               (should-not (featurep 'romacs-agent-launch))
               (should-not (featurep 'romacs-agent-ui))
               (should-not (featurep 'romacs-agent-pools))
+              (setq romacs-agent-room-check-interval 600)
               (require 'romacs-agent-pools)
               (let ((timer romacs-agent--room-timer))
                 (should (eq (timer--function timer) #'romacs-agent-check-room))
@@ -88,6 +87,7 @@ a time, `allow' marks it allowed."
     (should (equal (plist-get (romacs-agent-pool-pick 'claude) :name) "claude"))
     ;; Spent until later: the next with room.
     (spend "claude" (+ (float-time) 3600))
+    (should-not romacs-agent--room-timer)
     (should (equal (plist-get (romacs-agent-pool-pick 'claude) :name) "claude2"))
     (spend "claude2" (+ (float-time) 600))
     (spend "claude3" (+ (float-time) 7200))
