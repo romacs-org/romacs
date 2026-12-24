@@ -91,7 +91,7 @@ type SignalText = (String, String);
 /// it ended in, or None for a park at a wait, its turn waiting (`park.rs`).
 pub(crate) type HostRan = Option<(Option<String>, Option<SignalText>)>;
 /// keyboard.c `command_loop_2` for one command through ENTRY,
-/// `romacs--run-host-command` or `romacs--run-transport-command`: the
+/// `romacs--host-command` or `romacs--run-transport-command`: the
 /// command it ran and the signal it ended in. It holds the permission and
 /// no Value (`crate::brand`): the value goes straight to a leaf.
 fn run_host_command<'b>(mut m: Mx<'_, 'b, Vm>, gc: Gc<'_, 'b>, entry: &'static str) -> Result<HostRan> {
@@ -328,7 +328,7 @@ impl Vm {
         }
     }
     /// One command whose keys the command loop reads
-    /// (`romacs--run-host-command`): from the unread queues, a keyboard
+    /// (`romacs--host-command`): from the unread queues, a keyboard
     /// macro, then the host keyboard. What ran, and the signal it ended in,
     /// reported by the loop's error report as any command's; every outcome
     /// requests redraw. The host GUI calls it whenever input waits.
@@ -339,7 +339,7 @@ impl Vm {
     /// top reset is then skipped, as for the live GUI.
     pub fn host_command(&mut self) -> Result<CommandOutcome> {
         // REENTRY(run_command_step, boundary): the host request holds no Lisp value
-        self.run_command_step("romacs--run-host-command")
+        self.run_command_step("romacs--host-command")
     }
     pub(super) fn run_command_step(&mut self, entry: &'static str) -> Result<CommandOutcome> {
         let owns_owner = self.owner_turns.owner.is_none();

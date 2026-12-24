@@ -73,7 +73,7 @@ PNG files in a fresh directory, and `composer' its draft's text."
 (defun romacs-agent-log-attach-tests--key (key)
   "Dispatch KEY through Romacs's command loop."
   (let ((unread-command-events (mapcar (lambda (event) (cons t event)) (listify-key-sequence (kbd key)))))
-    (should-not (cdr (romacs--run-host-command)))))
+    (should-not (cdr (romacs--host-command)))))
 
 (ert-deftest romacs-agent-log-attach-uses-file-completion-in-the-session-directory ()
   (romacs-agent-log-attach-tests--with
