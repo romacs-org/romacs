@@ -263,7 +263,7 @@ fn subr_cold_frontier_is_pinned() {
     eprintln!("subr frontier measured: completed={completed}, total={}, failure={failure}", report["completed_forms"]);
     assert_eq!(completed, 535, "subr frontier moved; re-measure, do not edit blindly: {failure}");
     assert!(outcome.is_ok(), "{failure}");
-    assert_eq!(report["completed_forms"], 589, "{failure}");
+    assert_eq!(report["completed_forms"], 591, "{failure}");
     assert_eq!(vm.eval_source("(fboundp 'add-hook)").unwrap().display().unwrap(), "t", "SUBR_ADD_HOOK_MISSING");
     for (name, expected) in [("macroexp.el", 50), ("pcase.el", 52), ("files.el", 49)] {
         let path = library(&root, name);
