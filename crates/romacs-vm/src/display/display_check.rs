@@ -21,7 +21,7 @@ use romacs_layout_input::{Extend, Face, FaceRun, WindowSnapshot};
 
 /// What a reused snapshot and the full build can differ in, in the order
 /// told; a cause's index is its bit in `DisplayState::check_told`.
-const CAUSES: [&str; 13] = ["text", "raw bytes", "face runs", "line ends", "start", "point", "stretches", "images", "wraps", "line numbers", "prefixes", "full build", "blocks"];
+const CAUSES: [&str; 14] = ["text", "raw bytes", "face runs", "line ends", "start", "point", "stretches", "images", "wraps", "line numbers", "prefixes", "full build", "blocks", "films"];
 const NO_BUILD: usize = 11;
 
 /// At most this much of a text or a list is quoted in a diagnostic.
@@ -74,6 +74,7 @@ fn differences(reused: &WindowSnapshot, rebuilt: &ShownText, faces: &[Face]) -> 
         (8, first_difference(&reused.wrap_flips, &rebuilt.wrap_flips)),
         (10, first_difference(&reused.prefixes, &rebuilt.prefixes)),
         (12, first_difference(&reused.blocks, &rebuilt.blocks)),
+        (13, first_difference(&reused.films, &rebuilt.films)),
         (9, (reused.line_numbers != rebuilt.line_numbers).then(|| format!("reused {:?}, rebuilt {:?}", reused.line_numbers, rebuilt.line_numbers))),
     ];
     out.extend(listed.into_iter().filter_map(|(cause, detail)| detail.map(|detail| (cause, detail))));

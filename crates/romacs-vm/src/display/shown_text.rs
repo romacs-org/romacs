@@ -45,6 +45,7 @@ pub(crate) struct ShownText {
     pub(super) images: Vec<romacs_layout_input::InlineImage>,
     pub(super) prefixes: Vec<romacs_layout_input::PrefixRun>,
     pub(super) blocks: Vec<romacs_layout_input::Block>,
+    pub(super) films: Vec<romacs_layout_input::FilmRun>,
     pub(super) wrap_flips: Vec<usize>,
     pub(super) line_numbers: Option<romacs_layout_input::LineNumbers>,
     /// Which of its kept walk's marks TEXT's elements are, when one is kept
@@ -298,6 +299,8 @@ impl Vm {
             decorated(&shown.faces.default),
         );
         let (start, point) = (spliced.before_strings(shown.start_byte), spliced.cursor(shown.point_byte));
+        // The mini-window shows its text where strings are among it.
+        shown.films.clear();
         blocks::splice(&mut shown.blocks, &spliced.segments, spliced.text.len());
         shown.text = TextSlice { utf8: spliced.text, face_runs: runs, raw, extends: moved };
         (shown.start_byte, shown.point_byte) = (start, point);
@@ -672,7 +675,7 @@ mod tests {
             segments: Some(segments.clone()),
             stretches: vec![],
             images: vec![],
-            wrap_flips: vec![], prefixes: vec![], blocks: vec![],
+            wrap_flips: vec![], prefixes: vec![], blocks: vec![], films: vec![],
             line_numbers: None,
             marks: None,
         };
