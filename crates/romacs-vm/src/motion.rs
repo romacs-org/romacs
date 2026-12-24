@@ -13,6 +13,10 @@ use crate::{Result, Value, Vm};
 use romacs_display_protocol::px;
 use romacs_layout_input::{Goal, LineWrap, Query, Reply, Visibility};
 
+/// Exact row requests (recenter) and a screen budget differ when
+/// individual rows are taller than the default face.
+pub(crate) enum Below { Rows(usize), Screen(usize) }
+
 /// One shown motion step: (point, its byte), lines left, the goal column
 /// and whether it reached a row start.
 type MotionStep = ((usize, usize), i64, Option<usize>, bool);
@@ -263,10 +267,13 @@ impl Vm {
                 let q = Query::RowsBetween { row_start: true, from: top, to: zv, y_limit: Some(limit) };
                 return Ok(match vm.query_plain(window, buffer, opts, q)? { Some(Reply::RowsBetween(s)) => Some(s.end), _ => None });
             }
+            let from = vm.visible_line_start(window, buffer, top)?;
             let mut lines = vm.rows_held(window, body)?.saturating_add(1);
             loop {
                 let to = { let b = vm.shown_text(buffer)?; let f = b.newlines_after(top, zv, lines); f.last.filter(|_| f.count == lines).map_or(zv, |nl| nl + 1) };
-                let shown = vm.shown_query_span(window, buffer, top..to, None)?;
+                let to = vm.visible_line_end(window, buffer, to, zv)?;
+                let shown = vm.window_text_down(window, from..to, None, top, lines)?;
+                let to = shown.range.end;
                 let q = Query::RowsBetween { row_start: true, from: shown.display_byte(top), to: shown.text.utf8.len(), y_limit: Some(limit) };
                 let Some(Reply::RowsBetween(span)) = vm.query_shown(window, buffer, &shown, opts, q)? else { return Ok(None) };
                 if to >= zv || span.height >= limit {
@@ -333,9 +340,10 @@ impl Vm {
     }
 
     pub(crate) fn shown_span_around(
-        &mut self, window: Value, buffer: Value, anchor: usize, pos: usize, up_need: usize, down_need: usize,
+        &mut self, window: Value, buffer: Value, anchor: usize, pos: usize, up_need: usize, below: Below,
     ) -> Result<(usize, usize, ShownText)> {
         let (begv, zv) = { let r = self.shown_text(buffer)?.accessible(); (r.start.0, r.end.0) };
+        let down_need = match below { Below::Screen(n) | Below::Rows(n) => n };
         let (mut up, mut down) = (up_need, down_need);
         loop {
             let (from, to) = {
@@ -357,13 +365,16 @@ impl Vm {
             // from the anchor but recentres from the real line head.
             let from = self.visible_line_start(window, buffer, from)?;
             let to = self.visible_line_end(window, buffer, to, zv)?;
-            let shown = self.window_text_kept(window, 0, Some(from..to), true, Some(pos))?;
+            let shown = match below {
+                Below::Screen(n) if n > 0 => self.window_text_down(window, from..to, Some(pos), anchor, n)?,
+                _ => self.window_text_kept(window, 0, Some(from..to), true, Some(pos))?,
+            };
             let anchor_off = shown.display_byte(anchor);
             let up_vis = shown.text.utf8[..anchor_off].bytes().filter(|&b| b == b'\n').count();
             let down_vis = shown.text.utf8[anchor_off..].bytes().filter(|&b| b == b'\n').count();
             let need_up = from > begv && up_need > 0 && up_vis < up_need;
-            let need_down = to < zv && down_need > 0 && down_vis < down_need;
-            if !need_up && !need_down { return Ok((from, to, shown)); }
+            let need_down = shown.range.end == to && to < zv && down_need > 0 && down_vis < down_need;
+            if !need_up && !need_down { return Ok((from, shown.range.end, shown)); }
             if need_up { up = up.saturating_mul(2); }
             if need_down { down = down.saturating_mul(2); }
             self.native_poll_text()?;
@@ -373,7 +384,7 @@ impl Vm {
     fn shown_centre(&mut self, window: Value, buffer: Value, pos: usize, row: Option<i64>, body: u32, margin: f32) -> Result<Option<usize>> {
         let up_need = match row { Some(k) if k >= 0 => usize::try_from(k).unwrap_or(0) + 2, _ => self.rows_held(window, body)? + 2 };
         let down_need = match row { Some(k) if k < 0 => usize::try_from(k.saturating_neg()).unwrap_or(0) + 2, _ => 0 };
-        let (from, _, shown) = self.shown_span_around(window, buffer, pos, pos, up_need, down_need)?;
+        let (from, _, shown) = self.shown_span_around(window, buffer, pos, pos, up_need, Below::Rows(down_need))?;
         let opts = QueryOpts { body_height: Some(px::of(body)), ..ZERO_VSCROLL };
         let Some(Reply::Centre(opt)) = self.query_shown(window, buffer, &shown, opts, Query::Centre { pos: shown.point_byte, row, margin })? else { return Ok(None) };
         let b = self.shown_text(buffer)?;
@@ -394,7 +405,7 @@ impl Vm {
         }
         let base_opts = QueryOpts { body_height: Some(px::of(body)), vscroll_px: Some(0), point_byte: None, width: None };
         let up_need = if margin > 0.0 && start > begv { margin_rows } else { 0 };
-        let (from, to, shown) = self.shown_span_around(window, buffer, start, pos, up_need, screen_rows)?;
+        let (from, to, shown) = self.shown_span_around(window, buffer, start, pos, up_need, Below::Screen(screen_rows))?;
         let start_off = shown.display_byte(start);
         let in_span = pos >= shown.range.start && (pos < shown.range.end || to >= zv);
         let q_pos = if in_span { shown.point_byte } else { shown.text.utf8.len() };
@@ -409,8 +420,8 @@ impl Vm {
             let start = if vis.clear_vscroll { shown_row_start(&shown, self.shown_text(buffer)?, from, vis.start) } else { start };
             return Ok(Some(Visibility { start, point: pos, clear_vscroll: vis.clear_vscroll }));
         }
-        let (from2, to2, shown2) = if never_centre { self.shown_span_around(window, buffer, pos, pos, body_rows, 0)? }
-            else { self.shown_span_around(window, buffer, start, pos, 0, screen_rows.saturating_add(body_rows))? };
+        let (from2, to2, shown2) = if never_centre { self.shown_span_around(window, buffer, pos, pos, body_rows, Below::Rows(0))? }
+            else { self.shown_span_around(window, buffer, start, pos, 0, Below::Screen(screen_rows.saturating_add(body_rows)))? };
         if !never_centre && !(pos >= shown2.range.start && (pos < shown2.range.end || to2 >= zv)) {
             let new_start = self.shown_centre(window, buffer, pos, None, body, 0.0)?.unwrap_or(pos);
             return Ok(Some(Visibility { start: new_start, point: pos, clear_vscroll: true }));
@@ -428,7 +439,7 @@ impl Vm {
     ) -> Result<Option<Visibility>> {
         let zv = self.shown_text(buffer)?.accessible().end.0;
         let (up, down) = if never_centre { (margin_rows, 0) } else { (body_rows, body_rows) };
-        let (from, to, shown) = self.shown_span_around(window, buffer, pos, pos, up, down)?;
+        let (from, to, shown) = self.shown_span_around(window, buffer, pos, pos, up, Below::Screen(down))?;
         let opts = QueryOpts { body_height: Some(px::of(body)), vscroll_px: Some(0), point_byte: Some(shown.point_byte), width: None };
         let start_off = shown.display_byte(start);
         let q = if !never_centre && start > to && to < zv { Query::Centre { pos: shown.point_byte, row: None, margin: 0.0 } }

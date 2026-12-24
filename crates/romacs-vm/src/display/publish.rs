@@ -238,7 +238,7 @@ pub(super) struct Shown {
     pub(super) key: ShownKey,
     pub(super) point: i64,
     pub(super) mini: bool,
-    /// The published text's length, and whether it reaches ZV.
+    pub(super) source_end: usize,
     pub(super) len: usize,
     pub(super) at_zv: bool,
     /// The face table its handles index: a remapping changes the table with
@@ -335,8 +335,8 @@ impl Vm {
         if !w.live() { return Err("window deleted during snapshot".into()); }
         let (id, buffer, mini, view_generation) = (w.id, w.buffer, w.mini, w.shows);
         self.set_var(slot, buffer);
-        let mut shown = self.window_text(window, height, None)?;
-        // The mini-window shows its overlay strings (icomplete's candidates).
+        let mut shown = self.window_text(window, width, height)?;
+        let source_end = shown.range.end;
         if mini && !shown.has_segments() { shown.segments = self.splice_mini_window(window, buffer, &mut shown)?; }
         // No version bump here: this runs once per WINDOW, and
         // `display_state.width/height` is frame-wide, so each window's own
@@ -354,7 +354,7 @@ impl Vm {
         // The frame on screen names what it named until a frame built with
         // this snapshot is submitted.
         let band = self.band_stamp(key.buffer);
-        self.display_state.shown.insert(id, Shown { band, view_generation, text_revision: self.text_revision(self.var(slot)), reported_start: key.start, key, point, mini, len, at_zv, table: table_id, ended: None, read, strings, images, elements: marks.and_then(|published| self.display_state.walks.get(&id).map(|walk| walk.elements_of(published))) });
+        self.display_state.shown.insert(id, Shown { band, source_end, view_generation, text_revision: self.text_revision(self.var(slot)), reported_start: key.start, key, point, mini, len, at_zv, table: table_id, ended: None, read, strings, images, elements: marks.and_then(|published| self.display_state.walks.get(&id).map(|walk| walk.elements_of(published))) });
         self.display_state.laid.remove(&id);
         Ok(snapshot)
     }
