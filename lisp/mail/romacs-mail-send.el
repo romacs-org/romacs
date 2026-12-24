@@ -236,8 +236,7 @@ Prompts when PROMPT-P is non-nil and more than one account is configured."
   (when-let* ((overlay (romacs-mail-send--separator-overlay))
               (win (or window (get-buffer-window (current-buffer)) (selected-window)))
               (width (max 16 (1- (window-body-width win)))))
-    (overlay-put overlay 'display
-                 (propertize (make-string width ?─) 'face 'romacs-mail-rail))))
+    (overlay-put overlay 'display (romacs-ui-rule :width width))))
 
 (defun romacs-mail-send--fold-threading-headers ()
   "Fold `In-Reply-To' and `References' headers behind a compact summary."

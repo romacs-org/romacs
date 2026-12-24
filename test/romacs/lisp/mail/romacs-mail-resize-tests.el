@@ -2,6 +2,8 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 
 (require 'ert)
+(require 'ert-x)
+(require 'cl-lib)
 (require 'romacs-mail-send)
 
 (declare-function romacs--run-window-change-functions "window-change")
@@ -23,5 +25,29 @@
                      (max 16 (1- (window-body-width)))))
           (with-current-buffer hidden
             (should (equal (overlay-get romacs-mail-send--sep-overlay 'display) "short"))))))))
+
+(ert-deftest romacs-mail-divider-is-never-in-the-mail-sent ()
+  "The file handed to the daemon has the words typed and no rule."
+  (ert-with-temp-directory dir
+    (let ((process-environment (cons (concat "XDG_RUNTIME_DIR=" dir) process-environment))
+          (romacs-mail-accounts '(("Work" :address "me@example.org" :smtp "smtp.example.org:587")))
+          (romacs-mail--conn (romacs-mail--conn-make))
+          (message-confirm-send nil) (message-kill-buffer-on-exit nil) (inhibit-message t) (sent nil))
+      (setf (romacs-mail--conn-hello romacs-mail--conn) (romacs-agent-rpc-object "capabilities" ["send"]))
+      (cl-letf (((symbol-function 'romacs-layer-notify) #'ignore)
+                ((symbol-function 'romacs-mail-request)
+                 (lambda (_method params &rest _)
+                   (push (with-temp-buffer (insert-file-contents (gethash "path" params)) (buffer-string)) sent))))
+        (save-window-excursion
+          (romacs-mail-compose "a@example.org" "s")
+          (should (string-prefix-p "─" (overlay-get romacs-mail-send--sep-overlay 'display)))
+          (message-goto-body)
+          (insert "typed words\n")
+          (message-send)
+          (kill-buffer)))
+      (should (= (length sent) 1))
+      (should (string-suffix-p "\n\ntyped words\n" (car sent)))
+      (should-not (string-search "─" (car sent)))
+      (should-not (string-search mail-header-separator (car sent))))))
 
 ;;; romacs-mail-resize-tests.el ends here
