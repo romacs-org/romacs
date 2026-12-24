@@ -41,8 +41,10 @@ your branch, as does `romacs_dev_guide` given a worktree.
   process. See `CONTRACT.md`. A stalled or crashed peer cannot take down Romacs.
 - Support Wayland and X11 equally, and `--batch` for noninteractive work.
   There is no TTY frontend to design, test or measure. The terminal emulator
-  follows Alacritty. Only pinned GNU may run `-nw` as an oracle when a GUI
-  comparison is impossible. Report that use.
+  follows Alacritty.
+- Romacs owes GNU Emacs no match. Judge behavior by what Romacs, its packages
+  and agents need. Running GNU by hand is fine. No test or check may
+  require it.
 - The user owns the machine. Let users, their init and their agents attempt
   operations. Report failures. Preserve working behavior and user data.
 
@@ -76,12 +78,10 @@ your branch, as does `romacs_dev_guide` given a worktree.
   module. Immediately above each new site put `// SAFETY:` with the proof and
   `UNSAFE(reason)` explaining why no safe dependency covers it.
 - Branches never edit shared counters, ledgers, baselines or bars. Compute
-  checks from source or read trunk records. Record observable differences
-  from pinned GNU by ID in `ledger/divergences/`. For a Rust/Lisp contract
-  change add a fragment as in `lisp/vm/AGENTS.md`.
+  checks from source or read trunk records. For a Rust/Lisp contract change
+  add a fragment as in `lisp/vm/AGENTS.md`.
 - Keep generated output out of Git. Build into `OUT_DIR`, compute in Lisp at
-  load time with keyed inputs, or derive at check time. Imported sources and
-  pinned GNU recordings stay beside their recorders. Put workspace members
+  load time with keyed inputs, or derive at check time. Put workspace members
   under `crates/` and name every top-level entry in `ARCHITECTURE.md`.
 - Keep all Rust targets free of compiler and Clippy warnings, including
   `clippy::pedantic`. Run `python3 tools/check-derived` to check the workspace.
@@ -97,9 +97,9 @@ your branch, as does `romacs_dev_guide` given a worktree.
 - A main VM block over a second, a native loop quit cannot reach
   (`native_poll`) or pauses growing with session history are defects. Measure
   instructions and CPU time under load alongside wall time.
-- Improve complexity first (at least as good as GNU), then incremental work,
-  visible work first, then parallelism. Index growing collections. Mark
-  changes dirty and recompute derived state once per batch in dependency order.
+- Improve complexity first, then incremental work, visible work first, then
+  parallelism. Index growing collections. Mark changes dirty and
+  recompute derived state once per batch in dependency order.
 - Parallelize independent work when it pays for dispatch and merging.
   Native workers touch no Lisp state. Keep the main VM interruptible.
   Verify large-input scaling and ordinary `perkey` costs.
@@ -116,9 +116,8 @@ your branch, as does `romacs_dev_guide` given a worktree.
 
 From the repository root use the prepared environment, keeping HOME and
 Cargo settings. Never enter `nix develop`. If Cargo is unavailable, ask the
-maintainer for the prepared environment. Use the pinned GNU oracle and mirror.
-Keep `ROMACS_GNU_SOURCE` explicit in isolated homes. Never substitute PATH's
-Emacs. See [test commands and evidence](doc/testing.md) for selectors and costs.
+maintainer for the prepared environment. See
+[test commands and evidence](doc/testing.md) for selectors and costs.
 
 A test suite deserves credit for the defects it can detect, not the number of
 tests it contains. Before adding a test, name the realistic defect it catches
@@ -183,7 +182,7 @@ cargo clippy --locked -p CRATE --all-targets --keep-going -- -W clippy::pedantic
 - Track public work in romacs-org/romacs GitHub Issues. For completed work
   put `Closes romacs-org/romacs#N` on its own line. For partial work say
   "part of romacs-org/romacs#N". Only completed Tracker issues take
-  `Closes romacs#N`. Keep the namespaces separate. For GNU idioms that fail
+  `Closes romacs#N`. Keep the namespaces separate. For Elisp idioms that fail
   here, file `agent-friction` with the form, expected and actual behavior.
 - In a new maintainer clone create `beta` from `master` before `tools/git-setup`.
   Promotion and release each require explicit authorization. Unless the
