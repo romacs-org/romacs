@@ -100,6 +100,26 @@ fn empty_box_is_a_cell_wide_box() {
     assert_eq!(bars(&frame, [255, 255, 255]).len(), 4);
 }
 
+/// The renderer leaves a cell bare where its background shows anyway, and
+/// must not take an outline or a relief in that colour for one.
+#[test]
+fn an_outline_and_a_relief_are_ink_and_a_cell_is_not() {
+    let mut snapshot = frame(&format!("a \tb{NONE}"), NoFont::EmptyBox);
+    std::sync::Arc::make_mut(&mut snapshot.windows[0].snapshot).images.push(romacs_layout_input::InlineImage {
+        byte: 1, image: 0, surface: 0, presentation: romacs_display_protocol::SurfacePresentation::default(), width: 32, ascent: 24, descent: 8, body_x: 2, body_y: 2,
+        source: (0, 0, 28, 28), full: (28, 28), relief: 2, relief_background: None,
+    });
+    let laid = LayoutEngine::new().unwrap().layout_frame(&std::rc::Rc::new(snapshot), 1, None).unwrap().0;
+    let cell = romacs_display_protocol::Color::from_pixel(64);
+    let mut kinds = [0; 2];
+    for glyph in laid.glyph_list() {
+        let FrameGlyph::Stretch { bg, ink, width, height, .. } = glyph else { continue };
+        assert_eq!(ink, bg != cell, "{width} by {height} in {bg:?}");
+        kinds[usize::from(ink)] += 1;
+    }
+    assert!(kinds[0] >= 3 && kinds[1] >= 12, "cells, and an image's and a character's outlines: {kinds:?}");
+}
+
 #[test]
 fn an_acronym_shows_its_text() {
     let frame = lay_out(&format!("a{NONE}b"), NoFont::Acronym("NF".into()));

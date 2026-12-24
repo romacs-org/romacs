@@ -7,6 +7,9 @@ use romacs_display_protocol::frame_glyphs::{RoundBox, StretchLook, TextBlock};
 use romacs_display_protocol::types::Rect;
 use romacs_renderer_wgpu::RowCache;
 
+use romacs_display_protocol::call_count;
+use romacs_renderer_wgpu::cost;
+
 use super::row_cache_test::{Drawn, rows_equal_whole, whole};
 
 const WINDOW: DisplayWindowId = DisplayWindowId::new(1);
@@ -41,7 +44,7 @@ fn frame(scale: f32, lines: &[&str], blocks: &[TextBlock]) -> FrameGlyphBuffer {
         let (bg, face) = if row == 1 { (BAND, 1) } else { (BASE, 0) };
         builder.add_stretch((70.0, y, builder.slot_row(y)), (22.0, ROW), bg, FaceId::new(face), StretchLook::default());
     }
-    frame.blocks = blocks.to_vec();
+    frame.blocks = blocks.to_vec().into();
     frame
 }
 
@@ -68,6 +71,30 @@ fn a_box_lies_over_its_window_and_under_a_face_s_background() {
     assert_eq!(seen, [BASE, FILL, FILL, BASE, FILL, BASE, FILL, BAND, FILL, BASE].map(rgb));
 }
 
+/// The outline of a missing glyph in a highlight, in the window's own
+/// colour: a mark, which no box and no bare background stands in for.
+#[test]
+fn an_outline_in_the_background_s_colour_draws_over_a_highlight_and_a_box() {
+    let Some(mut h) = try_harness() else { eprintln!("SKIP: no GPU adapter"); return };
+    let outlined = |blocks: &[TextBlock], look: &StretchLook| {
+        let mut shown = frame(1.0, &BLANK, blocks);
+        let mut builder = FrameGlyphBuilder::new(&mut shown);
+        builder.set_draw_context(WINDOW, GlyphRowRole::Text, None);
+        for (at, size) in [((74.0, 10.0), (8.0, 1.0)), ((74.0, 19.0), (8.0, 1.0)), ((74.0, 10.0), (1.0, ROW)), ((81.0, 10.0), (1.0, ROW))] {
+            builder.add_stretch((at.0, at.1, builder.slot_row(10.0)), size, BASE, FaceId::new(1), look.clone());
+        }
+        shown
+    };
+    let boxed = [block(Rect::new(10.0, 5.0, 80.0, 30.0))];
+    for blocks in [&[][..], &boxed] {
+        let (cells, marks) = (outlined(blocks, &StretchLook::default()), outlined(blocks, &StretchLook::ink()));
+        let seen = colours(&mut h, &marks, 1.0, &[(73, 14), (74, 14), (78, 10), (78, 14), (78, 19), (81, 14), (82, 14)]);
+        assert_eq!(seen, [BAND, BASE, BASE, BAND, BASE, BASE, BAND].map(rgb), "over {} boxes", blocks.len());
+        let mut rows = RowCache::default();
+        for shown in [&cells, &marks, &marks] { rows_equal_whole(&mut h, &mut rows, shown, 1.0, false, "outlined"); }
+    }
+}
+
 #[test]
 fn an_edge_is_a_device_pixel_and_a_rail_three_logical_ones() {
     let Some(mut h) = try_harness() else { eprintln!("SKIP: no GPU adapter"); return };
@@ -78,6 +105,11 @@ fn an_edge_is_a_device_pixel_and_a_rail_three_logical_ones() {
     let shown = frame(2.0, &BLANK, &[decked]);
     let seen = colours(&mut h, &shown, 2.0, &[(11, 24), (12, 24), (17, 24), (18, 24), (40, 8), (40, 9), (70, 24), (71, 24), (72, 24)]);
     assert_eq!(seen, [BASE, RAIL, RAIL, FILL, EDGE, FILL, FILL, EDGE, BASE].map(rgb));
+    // Its side on the middle of a pixel, which is then not its.
+    for wide in [10.0, 11.0, 18.0, 33.0] {
+        let decked = TextBlock { bounds: Rect::new(4.0, 4.0, wide, 20.0), ..decked };
+        assert_eq!(colours(&mut h, &frame(1.5, &BLANK, &[decked]), 1.5, &[(6, 18), (9, 18), (10, 18)]), [RAIL, RAIL, FILL].map(rgb), "{wide} wide");
+    }
 }
 
 #[test]
@@ -145,6 +177,50 @@ fn an_inner_box_covers_the_outer_one_s_rail_and_edge() {
     assert!(ordered == turned, "glyphs stand on the inner box");
 }
 
+/// Defect: a table's cell painted over the line its neighbour draws where the
+/// two overlap, or a card's rail cut by the outline of the next.
+#[test]
+fn boxes_that_nest_as_deep_draw_their_fills_then_edges_then_rails() {
+    let Some(mut h) = try_harness() else { eprintln!("SKIP: no GPU adapter"); return };
+    let left = TextBlock { edge: Some(EDGE), rail: Some(RAIL), ..block(Rect::new(20.0, 10.0, 21.0, 30.0)) };
+    let right = TextBlock { fill: Some(BAND), edge: Some(Color::WHITE), ..block(Rect::new(40.0, 10.0, 20.0, 30.0)) };
+    let above = TextBlock { edge: Some(Color::WHITE), ..block(Rect::new(20.0, 0.0, 21.0, 11.0)) };
+    let filled = TextBlock { edge: None, ..right };
+    // The left one's right side lies in the one beside it, and its rail
+    // on the bottom line of the one above.
+    let seen = colours(&mut h, &frame(1.0, &BLANK, &[left, filled, above]), 1.0, &[(39, 20), (40, 20), (41, 20), (20, 10), (22, 10), (30, 10)]);
+    assert_eq!(seen, [FILL, EDGE, BAND, RAIL, RAIL, Color::WHITE].map(rgb));
+    // Of two lines on one pixel the later box's shows.
+    assert_eq!(colours(&mut h, &frame(1.0, &BLANK, &[left, right]), 1.0, &[(40, 20)]), [rgb(Color::WHITE)]);
+}
+
+/// Defect: a face's background taken for the window's where it is only the
+/// frame's: a box of a window with a colour of its own shows through it.
+#[test]
+fn a_face_in_the_frame_s_colour_hides_a_box_of_a_window_in_another() {
+    let Some(mut h) = try_harness() else { eprintln!("SKIP: no GPU adapter"); return };
+    let mut shown = frame(1.0, &BLANK, &[block(Rect::new(10.0, 0.0, 80.0, 40.0))]);
+    shown.background = BAND;
+    // The band's cells, on the second row, are in the frame's colour.
+    assert_eq!(colours(&mut h, &shown, 1.0, &[(50, 15), (80, 15), (80, 25)]), [FILL, BAND, FILL].map(rgb));
+}
+
+/// Defect: rows whose window lies bare on the frame's own background kept
+/// as they are when that background is recoloured.
+#[test]
+fn rows_kept_while_the_frame_s_background_changes_show_their_window_s() {
+    let Some(mut h) = try_harness() else { eprintln!("SKIP: no GPU adapter"); return };
+    h.renderer.set_scale_factor(1.0);
+    let mut rows = RowCache::default();
+    for (identity, background) in (1..).zip([BASE, Color::rgb(0.2, 0.0, 0.3), BASE]) {
+        let mut shown = frame(1.0, &TEXT, &[]);
+        (shown.background, shown.layout_identity) = (background, identity);
+        // A window of text has no background glyph of its own.
+        shown.edit_glyphs(|glyph| if let FrameGlyph::Background { bounds, .. } = glyph { *bounds = Rect::ZERO; });
+        rows_equal_whole(&mut h, &mut rows, &shown, 1.0, false, "recoloured");
+    }
+}
+
 /// A frame with a header line, a mode line and line numbers of the
 /// window's own background round a text area the box of BLOCKS fills.
 fn chromed(blocks: &[TextBlock]) -> FrameGlyphBuffer {
@@ -156,7 +232,7 @@ fn chromed(blocks: &[TextBlock]) -> FrameGlyphBuffer {
             builder.add_char(ch, (x + px::count(col) * 6.0, y, builder.slot_row(y)), (6.0, ROW, 7.0), FaceId::new(0), BoxVerticalEdges::Both);
         }
     }
-    frame.blocks = blocks.to_vec();
+    frame.blocks = blocks.to_vec().into();
     frame
 }
 
@@ -183,9 +259,15 @@ fn text_round_the_text_area_stands_on_no_box() {
 #[test]
 fn a_window_draws_its_own_boxes_alone() {
     let Some(mut h) = try_harness() else { eprintln!("SKIP: no GPU adapter"); return };
-    // Text of another window over the box's place keeps its background.
-    let other = TextBlock { window: DisplayWindowId::new(2), ..block(Rect::new(72.0, 20.0, 10.0, 10.0)) };
-    assert_eq!(colours(&mut h, &frame(1.0, &BLANK, &[other]), 1.0, &[(75, 25)]), [BASE].map(rgb));
+    h.renderer.set_scale_factor(1.0);
+    // A box of the window below, its rows scrolled up past that window's top.
+    let below = TextBlock { window: DisplayWindowId::new(2), clip: Rect::new(4.0, 50.0, 88.0, 10.0), ..block(Rect::new(4.0, -20.0, 88.0, 80.0)) };
+    let [bare, shown] = [&[][..], &[below]].map(|blocks| frame(1.0, &TEXT[..4], blocks));
+    h.atlas.set_current_frame_fonts(bare.font_bindings());
+    let [bare, shown] = [bare, shown].map(|frame| whole(&mut h, &frame, 1.0, false));
+    assert_eq!(px(&shown, 50, 55)[..3], rgb(FILL), "it shows in its own window");
+    let above = (W * 50 * 4) as usize;
+    assert!(bare[..above] == shown[..above], "and changes no text of the window above");
 }
 
 #[test]
@@ -247,4 +329,74 @@ fn rows_kept_while_a_box_scrolls_equal_the_frame_drawn_whole() {
         }
         assert!(reused > 0, "at {scale}: rows that scroll with their box are kept");
     }
+}
+
+/// Defect: a box cursor in the window's background, on a box in its
+/// foreground, whose character takes the box's colour for what it stands
+/// on and is drawn in that same colour.
+#[test]
+fn a_character_under_a_box_cursor_stands_on_the_cursor_and_not_on_a_box() {
+    let Some(mut h) = try_harness() else { eprintln!("SKIP: no GPU adapter"); return };
+    h.renderer.set_scale_factor(1.0);
+    let mut shown = frame(1.0, &TEXT, &[TextBlock { fill: Some(Color::WHITE), ..block(Rect::new(4.0, 0.0, 80.0, 50.0)) }]);
+    shown.window_cursors.push(WindowCursor {
+        window_id: WINDOW, x: 10.0, y: 30.0, width: 6.0, height: ROW, style: CursorStyle::FilledBox, color: BASE, cursor_fg: Color::WHITE, active: true,
+        char_cell: Some(romacs_display_protocol::CharCell { x: 10.0, width: 6.0, byte: None }),
+    });
+    h.atlas.set_current_frame_fonts(shown.font_bindings());
+    let root = whole(&mut h, &shown, 1.0, true);
+    let (texture, view) = make_tex(&h.renderer, "child");
+    h.renderer.render_frame_content(&view, &shown, &mut h.atlas, W, H, 0.0, 0.0, true, 0.0, None, 1.0);
+    let child = read_tex(&h.renderer, &texture);
+    for (what, drawn) in [("a root", &root), ("a child", &child)] {
+        let lit = (30..40).flat_map(|y| (10..16).map(move |x| (x, y))).filter(|&(x, y)| px(drawn, x, y)[0] > 128).count();
+        assert!((5..55).contains(&lit), "{what}: a W in white on the black box: {lit} of its 60 pixels");
+    }
+    rows_equal_whole(&mut h, &mut RowCache::default(), &shown, 1.0, true, "under a cursor");
+}
+
+/// Defect: a placed row of images that stand on the baseline and hang from
+/// it by turns, taken for a row each.
+#[test]
+fn a_placed_row_looks_through_the_boxes_once_however_far_apart_its_cells_are() {
+    use romacs_display_protocol::display_rows::{DisplayRow, Look, PlacedRow, RowGlyph, RowInk, RowKind};
+    let Some(mut h) = try_harness() else { eprintln!("SKIP: no GPU adapter"); return };
+    h.renderer.set_scale_factor(1.0);
+    let glyphs = (0..12_u8).map(|at| RowGlyph {
+        x: f32::from(at) * 7.0, y: f32::from(at % 2) * ROW, dy: 0.0, width: 7.0, height: ROW, ascent: 7.0, ch: u32::from('M'), byte: RowGlyph::NO_BYTE,
+        slot: 0, kind: RowKind::Char, look: Look::new(BoxVerticalEdges::Both, RowInk::Face),
+    }).collect();
+    let mut shown = frame(1.0, &[], &[block(Rect::new(4.0, 0.0, 80.0, 60.0))]);
+    shown.rows.place(PlacedRow { origin: (4.0, 20.0), window: WINDOW, role: GlyphRowRole::Text, clip: None, ink_clip: None, cell: (7.0, ROW),
+                                 palette: [FaceId::new(0); 3].into(), row: DisplayRow::new(glyphs, vec![]).into() });
+    // As it is, and as a mark that covers its first character leaves it.
+    let mut covered = shown.clone();
+    covered.rows.retain(|glyph| !matches!(glyph, FrameGlyph::Char { x, .. } if *x < 10.0));
+    for (what, shown) in [("placed", &shown), ("covered", &covered)] {
+        h.atlas.set_current_frame_fonts(shown.font_bindings());
+        let before = call_count::of(cost::ROW_BOX_PICKS);
+        whole(&mut h, shown, 1.0, false);
+        assert_eq!(call_count::of(cost::ROW_BOX_PICKS) - before, 1, "{what}, drawn whole");
+        rows_equal_whole(&mut h, &mut RowCache::default(), shown, 1.0, false, what);
+    }
+}
+
+#[test]
+fn a_row_looks_through_the_frame_s_boxes_at_most_once() {
+    let Some(mut h) = try_harness() else { eprintln!("SKIP: no GPU adapter"); return };
+    h.renderer.set_scale_factor(1.0);
+    // Each row in a box of its own, small characters before its large ones,
+    // and a mode line, which stands on none.
+    let blocks: Vec<_> = (0..5_u8).map(|row| block(Rect::new(4.0, f32::from(row) * ROW, 80.0, ROW))).collect();
+    let mut shown = frame(1.0, &TEXT, &blocks);
+    let mut builder = FrameGlyphBuilder::new(&mut shown);
+    builder.set_draw_context(WINDOW, GlyphRowRole::ModeLine, None);
+    builder.add_char('M', (20.0, 52.0, builder.slot_row(52.0)), (6.0, ROW, 7.0), FaceId::new(1), BoxVerticalEdges::Both);
+    shown.edit_glyphs(|glyph| if let FrameGlyph::Char { x, y, height, .. } = glyph && *x < 12.0 { (*y, *height) = (*y + 7.0, 2.0); });
+    h.atlas.set_current_frame_fonts(shown.font_bindings());
+    let before = call_count::of(cost::ROW_BOX_PICKS);
+    let drawn = whole(&mut h, &shown, 1.0, false);
+    let picks = call_count::of(cost::ROW_BOX_PICKS) - before;
+    assert_eq!(picks, 5, "once a row");
+    assert_eq!(px(&drawn, 60, 45)[..3], rgb(FILL), "the last row stands on its box");
 }

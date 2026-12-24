@@ -498,6 +498,18 @@ fn cursor_span(snapshot: &WindowSnapshot, x: f32, width: f32) -> Option<(f32, f3
     Some((x + offset, end - x))
 }
 
+/// What the character under a box cursor of colour CURSOR draws in: its window's
+/// background (GNU's `x_set_cursor_gc`), or its foreground where the
+/// background cannot be read on the box and the foreground stands out more.
+fn cursor_ink(snapshot: &WindowSnapshot, cursor: Color) -> Color {
+    /// The contrast text is read at, WCAG AA's.
+    const READS: f64 = 4.5;
+    let Some(face) = snapshot.faces.first() else { return Color::BLACK };
+    let on_box = [cursor.r, cursor.g, cursor.b].map(Color::linear_component_to_srgb_u8);
+    let [background, foreground] = [face.background, face.foreground].map(|ink| contrast(ink, on_box));
+    color(if background >= READS || background >= foreground { face.background } else { face.foreground })
+}
+
 /// The window's cursor at RECT, CURSOR saying whether the window is
 /// selected and its colour, in a text area at OX, OY, BODY tall.
 fn add_cursor(frame: &mut FrameGlyphBuffer, snapshot: &WindowSnapshot, (ox, oy, body_height): (f32, f32, f32), cursor: Option<(bool, Color)>, rect: Option<CursorRect>) {
@@ -525,6 +537,7 @@ fn add_cursor(frame: &mut FrameGlyphBuffer, snapshot: &WindowSnapshot, (ox, oy, 
                 frame.add_cursor(window, ox + x, oy + y, width, height, style, color);
                 if let Some(published) = frame.window_cursors.last_mut() {
                     published.active = active;
+                    published.cursor_fg = cursor_ink(snapshot, color);
                     published.char_cell = cell.map(|cell| CharCell { x: ox + cell.x, ..cell });
                 }
             }
