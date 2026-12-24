@@ -22,6 +22,7 @@
 
 (require 'package)
 (require 'cl-lib)
+(require 'romacs-replace-file)
 
 (defvar package-vc-selected-packages)
 (declare-function isolate-spawn "isolate")
@@ -47,8 +48,10 @@ VALUE nil is valid after startup: the last package was deleted."
   ;; A worker reports what it changed (`romacs-package--job'); the session saves.
   (when (isolate-main-p)
     (make-directory package-user-dir t)
-    (with-temp-file (romacs-package--selected-file)
-      (prin1 package-selected-packages (current-buffer)))))
+    (romacs-replace-file (romacs-package--selected-file)
+                         (lambda ()
+                           (let ((print-length nil) (print-level nil))
+                             (prin1 package-selected-packages (current-buffer)))))))
 
 (defun romacs-package--read-selected ()
   "The selected packages saved beside the packages, unless the user set them."
