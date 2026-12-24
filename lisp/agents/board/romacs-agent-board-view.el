@@ -35,6 +35,11 @@
   "The agent board's header title."
   :group 'romacs-agent)
 
+;; A band takes its height from a named face, not from a plist.
+(defface romacs-agent-board-header-air '((t :height 1.7))
+  "The space that makes the board's header taller, below its title."
+  :group 'romacs-agent)
+
 (defface romacs-agent-board-filter '((t :inherit romacs-popup-key))
   "Active filter terms shown in the board's header."
   :group 'romacs-agent)
@@ -369,7 +374,7 @@ Each row is a plist of :kind (`thread', `history' or `more'),
                     (propertize (format "%d session%s" count (if (= count 1) "" "s")) 'face 'romacs-popup-also))))
     (concat (romacs-agent-board--band (romacs-truncate title (max 8 (- width (string-width right) 3))) right width)
             ;; Air under it, which stays as the rows scroll below.
-            (propertize " " 'face '(:height 1.7) 'display '(space :width 1)))))
+            (propertize " " 'face 'romacs-agent-board-header-air 'display '(space :width 1)))))
 
 ;;; Drawing
 
