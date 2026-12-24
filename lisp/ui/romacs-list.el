@@ -180,13 +180,12 @@ mark put over its first columns (`tabulated-list-put-tag') carries none."
   "Return (START . END) covering all lines of the row at POSITION, or nil."
   (save-excursion
     (when position (goto-char position))
-    (when-let* ((row (romacs-list-row)))
+    (when (romacs-list-row)
+      ;; The property itself: `romacs-list-row' makes a source's row anew.
       (let* ((bol (pos-bol))
-             (at (if (eq (romacs-list--row-at bol) row) bol
+             (at (if (get-text-property bol 'romacs-list-row) bol
                    (next-single-property-change bol 'romacs-list-row nil (min (point-max) (1+ (pos-eol))))))
-             (start (if (eq (get-text-property at 'romacs-list-row) row)
-                        (or (previous-single-property-change (1+ at) 'romacs-list-row) (point-min))
-                      bol))
+             (start (or (previous-single-property-change (1+ at) 'romacs-list-row) (point-min)))
              (end (or (next-single-property-change at 'romacs-list-row) (point-max))))
         (goto-char start)
         (setq start (pos-bol))
