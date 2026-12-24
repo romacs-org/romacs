@@ -369,7 +369,7 @@ pub fn clear(frame: &mut FrameGlyphBuffer, animation: &TextAnimation) {
     let in_block = |glyph: &FrameGlyph| text_slot(glyph, animation).and_then(|slot| cell_of(animation, origin, &slot)).is_some();
     let plain = motion::plain_faces(frame);
     frame.retain_glyphs(|glyph| !(in_block(glyph) && face_of(glyph).is_some_and(|id| plain.contains(&id))));
-    frame.edit_glyphs(|glyph| if in_block(glyph) && let FrameGlyph::Char { char, .. } = glyph { *char = ' '; });
+    frame.blank_glyphs(in_block);
 }
 
 fn face_of(glyph: &FrameGlyph) -> Option<FaceId> {

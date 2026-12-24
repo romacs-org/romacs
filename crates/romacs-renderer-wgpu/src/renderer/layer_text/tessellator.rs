@@ -18,7 +18,7 @@ use super::super::super::glyph_atlas::{
 use super::super::super::vertex::{CoverageGlyphInstance, GlyphVertex};
 use super::super::WgpuRenderer;
 use super::super::clip::{FacePaint, clip_geometry, moved};
-use super::super::films::{FilmCell, FilmRuns, both};
+use super::super::films::{FilmMark, FilmPaint, FilmRuns, column_size};
 use super::super::frame_pass::FrameParams;
 use super::super::glyphs::{coverage_background_color, coverage_foreground_color};
 use super::super::overhang::{PageRuns, clip_coverage, push_coverage};
@@ -34,6 +34,8 @@ pub(in crate::renderer) struct TextStreams {
     /// Coverage past the text area, blended over what is there.
     pub(super) overhang: PageRuns<CoverageGlyphInstance>,
     pub(super) ink: Option<Vec<Option<Rect>>>,
+    /// The films, whose quads are added to the mask's where they are placed.
+    pub(super) films: Vec<FilmMark>,
     /// Which of the pass's characters, by its place among them, drew each
     /// coverage quad: the mask's, the subpixel's, then the overhang's.
     pub(super) owners: [Vec<u32>; 3],
@@ -67,6 +69,13 @@ impl TextStreams {
             });
         }
         self.color.extend_mapped(&other.color, |_, vertices| vertices.map(|v| GlyphVertex { position: [v.position[0], v.position[1] + dy], ..v }));
+        self.films.extend(other.films.iter().map(|mark| mark.moved(dy, paint)));
+    }
+
+    /// Add the quads of its films where they are now in PARAMS' target at
+    /// SCALE, and those drawn to CAST.
+    pub(in crate::renderer) fn place_films(&mut self, params: &FrameParams<'_>, scale: f32, cast: &mut Cast) {
+        for mark in std::mem::take(&mut self.films) { mark.draw(params, scale, &mut self.mask, cast); }
     }
 
     /// The top and bottom of every quad it holds.
@@ -74,18 +83,19 @@ impl TextStreams {
         let coverage = [&self.mask, &self.subpixel, &self.overhang].into_iter().flat_map(PageRuns::quads);
         coverage.map(|quad| (quad.bounds[1], quad.bounds[3]))
             .chain(self.color.quads().iter().map(|v| (v[0].position[1], v[2].position[1])))
+            .chain(self.films.iter().map(FilmMark::reach))
     }
 
     /// The atlas entries its quads sample, a run's first for each run.
     pub(in crate::renderer) fn entries(&self) -> impl Iterator<Item = AnyAtlasEntry> + '_ {
         let coverage = [&self.mask, &self.subpixel, &self.overhang].into_iter().flat_map(PageRuns::entries);
-        coverage.chain(self.color.entries())
+        coverage.chain(self.color.entries()).chain(self.films.iter().map(FilmMark::entry))
     }
 
     /// The bytes its quads hold.
     pub(in crate::renderer) fn bytes(&self) -> usize {
         let coverage = self.mask.quads().len() + self.subpixel.quads().len() + self.overhang.quads().len();
-        coverage * (size_of::<CoverageGlyphInstance>() + size_of::<u32>()) + size_of_val(self.color.quads())
+        coverage * (size_of::<CoverageGlyphInstance>() + size_of::<u32>()) + size_of_val(self.color.quads()) + size_of_val(&*self.films)
     }
 }
 
@@ -139,9 +149,8 @@ pub(in crate::renderer) struct TextTessellator<'r, 'p> {
     /// Where the looked-up keys are counted, when the stats count them.
     pub(in crate::renderer) seen: Option<&'r mut SeenGlyphKeys>,
     pub(in crate::renderer) glyph_face_cache: Option<(FaceId, MaterializedFaceData)>,
-    /// The films its glyphs show, and those it drew.
+    /// The films its glyphs show.
     pub(in crate::renderer) films: FilmRuns<'r>,
-    pub(in crate::renderer) cast: Cast,
 }
 
 /// Whether FRAME's text may draw subpixel masks through ATLAS: only over
@@ -199,17 +208,21 @@ impl TextTessellator<'_, '_> {
         }
     }
 
-    /// Emit COLUMN of FILM in the cell of PAINT's character, in its paint;
-    /// false where the atlas does not hold the film.
+    /// Add COLUMN of FILM in the cell of PAINT's character, in its paint, to
+    /// OUT; false where the atlas does not hold the film.
     fn film(&mut self, out: &mut TextStreams, paint: &CharPaint<'_>, film: &Arc<Film>, column: u32) -> bool {
-        let Some(FilmCell { origin, cell, bounds }) = FilmCell::of(paint.glyph, self.params.offset, self.renderer.scale_factor) else {
-            return false;
-        };
-        let Some(entry) = self.atlas.film_cell(&self.renderer.device, film, cell, column) else { return false };
+        let (FrameGlyph::Char { x, y, width, height, .. }, scale) = (paint.glyph, self.renderer.scale_factor) else { return false };
+        let Some(size) = column_size((*width, *height), scale) else { return false };
+        let Some(entry) = self.atlas.film_cell(&self.renderer.device, film, size, column) else { return false };
+        let cell = Rect::new(x + self.params.offset.0, y + self.params.offset.1, *width, *height);
         // A film keeps to the text area: nothing of it hangs over.
-        let clips = [paint.strict, paint.ink_clip].into_iter().flatten();
-        let part = CharPaint { origin, ink_clip: Some(clips.fold(bounds, both)), ..*paint };
-        if self.emit_quad::<false>(out, &part, entry) { self.cast.show(film, cell, column); }
+        let paint = FilmPaint {
+            owner: u32::try_from(paint.index).unwrap_or(u32::MAX),
+            clips: [paint.strict, paint.ink_clip],
+            paint: (paint.fg, paint.bg),
+            boxed: paint.boxed,
+        };
+        out.films.push(FilmMark::new((film, column), (entry, size), (cell, scale), paint));
         true
     }
 
@@ -371,15 +384,14 @@ impl TextTessellator<'_, '_> {
     }
 
     /// Emit the quad of ENTRY, one atlas entry of PAINT's character, to the
-    /// stream that draws its kind, cut to the character's clips; whether any
-    /// of it is left.
-    fn emit_quad<const INK_ONLY: bool>(&mut self, out: &mut TextStreams, paint: &CharPaint<'_>, entry: AnyAtlasEntry) -> bool {
+    /// stream that draws its kind, cut to the character's clips.
+    fn emit_quad<const INK_ONLY: bool>(&mut self, out: &mut TextStreams, paint: &CharPaint<'_>, entry: AnyAtlasEntry) {
         let (metrics, uv, content) = (entry.metrics(), entry.uv(), entry.rect());
         let sf = self.renderer.scale_factor;
         let (left, top) = ((paint.origin.0 + metrics.bearing_x) / sf, (paint.origin.1 - metrics.bearing_y) / sf);
         let ink = Rect::new(left, top, px::of(content.width()) / sf, px::of(content.height()) / sf);
         if self.skip_ink::<INK_ONLY>(out, paint.index, ink, paint.ink_clip) {
-            return false;
+            return;
         }
         let quad = CoverageGlyphInstance {
             bounds: [ink.x, ink.y, ink.right(), ink.bottom()],
@@ -387,22 +399,21 @@ impl TextTessellator<'_, '_> {
             fg_color: paint.fg,
             bg_color: paint.bg,
         };
-        let Some(quad) = clip_coverage(quad, paint.ink_clip.as_ref()) else { return false };
+        let Some(quad) = clip_coverage(quad, paint.ink_clip.as_ref()) else { return };
         if matches!(entry, AnyAtlasEntry::Color(_)) {
             out.color.push(entry, GlyphVertex::quad(quad.bounds, quad.uv, [1.0; 4]));
-            return true;
+            return;
         }
         let opaque = if matches!(entry, AnyAtlasEntry::Subpixel(_)) { &mut out.subpixel } else { &mut out.mask };
         let Some((window, base)) = paint.boxed else {
             push_coverage((entry, quad), (paint.strict, paint.ink_clip), opaque, &mut out.overhang);
-            return true;
+            return;
         };
         for (piece, color) in super::super::blocks::pieces(self.params, window, base, ink) {
             let Some(part) = clip_coverage(quad, Some(&piece)) else { continue };
             let part = CoverageGlyphInstance { bg_color: coverage_background_color(color), ..part };
             push_coverage((entry, part), (paint.strict, paint.ink_clip), opaque, &mut out.overhang);
         }
-        true
     }
 }
 

@@ -9,6 +9,7 @@ use super::glyph_pass::GlyphPassOptions;
 use super::panes::PaneVertices;
 use super::{PassPipelines, WgpuRenderer};
 use romacs_display_protocol::frame_glyphs::{CursorStyle, FrameGlyphBuffer};
+use romacs_display_protocol::px;
 use romacs_display_protocol::types::{Color, Rect};
 
 /// Default glyph metrics carried by a frame, or None when the frame has no
@@ -213,6 +214,7 @@ impl WgpuRenderer {
             cursor_inverse_video: self.active_cursor_inverse_video(frame_glyphs, cursor_visible),
             device_scale: surface.device_scale(),
             glyph_cull_bounds: None,
+            drawable: Rect::new(0.0, 0.0, px::of(surface.device_width().get()), px::of(surface.device_height().get())),
             offset: (0.0, 0.0),
         };
         let whole;

@@ -10,13 +10,17 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use romacs_display_protocol::display_rows::RowFilm;
-use romacs_display_protocol::frame_glyphs::FrameGlyph;
 use romacs_display_protocol::px;
-use romacs_display_protocol::types::Rect;
+use romacs_display_protocol::types::{Color, DisplayWindowId, Rect};
 use romacs_motion::{Cast, Cell, Film, Grid};
 
 use super::WgpuRenderer;
-use super::super::glyph_atlas::WgpuGlyphAtlas;
+use super::super::glyph_atlas::{AnyAtlasEntry, WgpuGlyphAtlas};
+use super::super::vertex::CoverageGlyphInstance;
+use super::frame_pass::FrameParams;
+use super::glyphs::coverage_background_color;
+use super::layer_text::CoveragePaint;
+use super::overhang::{PageRuns, clip_coverage};
 use super::text_geometry::snap_glyph_origin;
 
 /// The time all that plays in a frame is drawn at, and whether it moves.
@@ -52,44 +56,124 @@ impl<'f> FilmRuns<'f> {
     }
 }
 
-/// Where a character's cell is in the target.
-pub(super) struct FilmCell {
-    /// Its top left, in whole device pixels.
-    pub(super) origin: (f32, f32),
-    /// The device pixels a film has for each column.
-    pub(super) cell: Cell,
-    /// The cell in logical pixels, its edges on whole device pixels.
-    pub(super) bounds: Rect,
+/// A character that shows a film, where its row draws it. A film stands on
+/// whole device pixels, and where a cell falls on them is told by its place
+/// in the target alone: a row kept from its own origin rounds otherwise at a
+/// scale such as 1.05. So a row keeps this, as it does what its stretches
+/// draw (`glyph_pass`'s `Mark`), and the quad is made where the row is placed.
+#[derive(Clone)]
+pub(super) struct FilmMark {
+    /// Its character's place among the pass's.
+    owner: u32,
+    film: Arc<Film>,
+    column: u32,
+    /// The device pixels the film has for each column, and this one's in the atlas.
+    size: Cell,
+    entry: AnyAtlasEntry,
+    /// The character's cell and the text area it keeps to, in the target.
+    cell: Rect,
+    clip: Option<Rect>,
+    /// The top and bottom of all it may draw, wherever it is placed.
+    reach: (f32, f32),
+    paint: CoveragePaint,
+    /// Its window and that window's background, where a box shows behind it.
+    boxed: Option<(DisplayWindowId, Color)>,
 }
 
-impl FilmCell {
-    /// The cell of GLYPH, a character, moved by OFFSET, at SCALE. Cells of a
-    /// fractional width are some a pixel wider than others: all have a film's
-    /// column at the wider size and draw as much as they cover, pixel for
-    /// pixel, so no cell shows another column's ink.
-    pub(super) fn of(glyph: &FrameGlyph, offset: (f32, f32), scale: f32) -> Option<Self> {
-        let FrameGlyph::Char { x, y, width, height, .. } = glyph else { return None };
-        let (x, y) = (x + offset.0, y + offset.1);
-        let edge = |x: f32, y: f32| {
-            let (x, y) = snap_glyph_origin(x * scale, y * scale);
-            (px::signed(i64::from(x)), px::signed(i64::from(y)))
-        };
-        let (left, top) = edge(x, y);
-        let (right, bottom) = edge(x + width, y + height);
-        // Less than any real fraction, more than a product's rounding.
-        let whole = |side: f32| u32::try_from(px::position((side * scale - 0.01).ceil())).ok();
-        Some(Self {
-            origin: (left, top),
-            cell: Cell { width: whole(*width)?, height: whole(*height)? },
-            bounds: Rect::new(left / scale, top / scale, (right - left) / scale, (bottom - top) / scale),
-        })
-    }
+/// What a character draws a film in.
+pub(super) struct FilmPaint {
+    pub(super) owner: u32,
+    pub(super) clips: [Option<Rect>; 2],
+    pub(super) paint: CoveragePaint,
+    pub(super) boxed: Option<(DisplayWindowId, Color)>,
+}
+
+/// The size of a film's column in a cell of WIDTH and HEIGHT at SCALE.
+pub(super) fn column_size((width, height): (f32, f32), scale: f32) -> Option<Cell> {
+    Some(Cell { width: widest(width, scale)?, height: widest(height, scale)? })
+}
+
+/// The most device pixels SIDE covers at SCALE, wherever it starts: always
+/// as many when it is whole ones, else one more than the whole ones in it.
+/// Cells of such a side are some a pixel wider than others: all have a
+/// film's column at the wider size and draw as much as they cover, pixel for
+/// pixel, so none shows another column's ink or lacks its own.
+fn widest(side: f32, scale: f32) -> Option<u32> {
+    // Of the edges, each a rounded sum and product: far more than their error.
+    const ROUNDING: f64 = 0.01;
+    let exact = f64::from(side) * f64::from(scale);
+    let most = if exact.fract() == 0.0 { exact } else { (exact + ROUNDING).floor() + 1.0 };
+    Some(px::extent64(most)).filter(|&most| most > 0)
+}
+
+/// The part of BOUNDS on whole device pixels at SCALE.
+fn on_pixels(bounds: Rect, scale: f32) -> Rect {
+    let edge = |x: f32, y: f32| {
+        let (x, y) = snap_glyph_origin(x * scale, y * scale);
+        (px::signed(i64::from(x)), px::signed(i64::from(y)))
+    };
+    let ((left, top), (right, bottom)) = (edge(bounds.x, bounds.y), edge(bounds.right(), bounds.bottom()));
+    Rect::new(left, top, right - left, bottom - top)
 }
 
 /// What A and B both cover.
-pub(super) fn both(a: Rect, b: Rect) -> Rect {
+fn both(a: Rect, b: Rect) -> Rect {
     let (left, top) = (a.x.max(b.x), a.y.max(b.y));
     Rect::new(left, top, (a.right().min(b.right()) - left).max(0.0), (a.bottom().min(b.bottom()) - top).max(0.0))
+}
+
+impl FilmMark {
+    /// Column COLUMN of FILM, at ENTRY of the atlas in SIZE, in CELL of a
+    /// target at SCALE, in what PAINT says.
+    pub(super) fn new((film, column): (&Arc<Film>, u32), (entry, size): (AnyAtlasEntry, Cell), (cell, scale): (Rect, f32), paint: FilmPaint) -> Self {
+        let FilmPaint { owner, clips, paint, boxed } = paint;
+        let clip = clips.into_iter().flatten().reduce(both);
+        let shown = clip.map_or(cell, |clip| both(cell, clip));
+        let reach = ((shown.y * scale).floor() / scale, (shown.bottom() * scale).ceil() / scale);
+        Self { owner, film: film.clone(), column, size, entry, cell, clip, reach, paint, boxed }
+    }
+
+    /// It, DY further down, painted as PAINT gives its owner's paint, else as it was.
+    pub(super) fn moved(&self, dy: f32, paint: Option<&dyn Fn(u32) -> Option<CoveragePaint>>) -> Self {
+        let down = |rect: Rect| Rect { y: rect.y + dy, ..rect };
+        let new = paint.and_then(|paint| paint(self.owner));
+        Self {
+            cell: down(self.cell),
+            clip: self.clip.map(down),
+            reach: (self.reach.0 + dy, self.reach.1 + dy),
+            paint: new.unwrap_or(self.paint),
+            boxed: self.boxed.filter(|_| new.is_none()),
+            ..self.clone()
+        }
+    }
+
+    pub(super) fn reach(&self) -> (f32, f32) { self.reach }
+
+    pub(super) fn entry(&self) -> AnyAtlasEntry { self.entry }
+
+    /// Add its quad in PARAMS' target at SCALE to OUT and its film to CAST:
+    /// neither where no pixel of it is drawn.
+    pub(super) fn draw(&self, params: &FrameParams<'_>, scale: f32, out: &mut PageRuns<CoverageGlyphInstance>, cast: &mut Cast) {
+        let cell = on_pixels(self.cell, scale);
+        let column = Rect { width: px::of(self.size.width), height: px::of(self.size.height), ..cell };
+        let clips = [Some(cell), self.clip.map(|clip| on_pixels(clip, scale)), Some(params.drawable)];
+        let shown = clips.into_iter().flatten().fold(column, both);
+        let (uv, (fg_color, bg_color)) = (self.entry.uv(), self.paint);
+        let whole = CoverageGlyphInstance {
+            bounds: [column.x, column.y, column.right(), column.bottom()],
+            uv: [uv.min()[0], uv.min()[1], uv.max()[0], uv.max()[1]],
+            fg_color, bg_color,
+        };
+        let Some(quad) = clip_coverage(whole, Some(&shown)) else { return };
+        let quad = CoverageGlyphInstance { bounds: quad.bounds.map(|edge| edge / scale), ..quad };
+        cast.show(&self.film, self.size, self.column);
+        let Some((window, base)) = self.boxed else { return out.push(self.entry, quad) };
+        let [left, top, right, bottom] = quad.bounds;
+        for (piece, color) in super::blocks::pieces(params, window, base, Rect::new(left, top, right - left, bottom - top)) {
+            let Some(part) = clip_coverage(quad, Some(&piece)) else { continue };
+            out.push(self.entry, CoverageGlyphInstance { bg_color: coverage_background_color(color), ..part });
+        }
+    }
 }
 
 impl WgpuRenderer {

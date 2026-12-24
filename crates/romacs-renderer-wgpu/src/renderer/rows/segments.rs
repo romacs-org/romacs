@@ -10,14 +10,20 @@
 //! frame: they span rows, or read where they are (a periodic fringe tiles
 //! from its absolute row).
 
+use std::sync::Arc;
+
 use romacs_display_protocol::display_rows::{FrameRow, FrameRows, PlacedRow, RowFilm};
 use romacs_display_protocol::frame_glyphs::FrameGlyph;
 use romacs_display_protocol::types::{DisplayWindowId, Rect};
+use romacs_motion::Film;
+
+use super::super::films::FilmRuns;
 
 /// A row's glyphs: a placed row's, or a run of the frame's own.
 pub(super) enum Glyphs<'f> {
     Placed(&'f PlacedRow),
-    Loose(Vec<&'f FrameGlyph>),
+    /// A run's, and the films they show, by their places in it.
+    Loose(Vec<&'f FrameGlyph>, Vec<RowFilm>),
 }
 
 /// One row of a frame.
@@ -37,11 +43,11 @@ impl Segment<'_> {
         self.window == window && self.top < bounds.y + bounds.height && bounds.y < self.bottom
     }
 
-    /// The films its glyphs show, by their places in it: a run's none.
+    /// The films its glyphs show, by their places in it.
     pub(super) fn films(&self) -> &[RowFilm] {
         match &self.glyphs {
             Glyphs::Placed(placed) => &placed.row.films,
-            Glyphs::Loose(_) => &[],
+            Glyphs::Loose(_, films) => films,
         }
     }
 
@@ -49,7 +55,7 @@ impl Segment<'_> {
     /// for it.
     pub(super) fn with_glyphs<T>(&self, with: impl FnOnce(&[&FrameGlyph]) -> T) -> T {
         match &self.glyphs {
-            Glyphs::Loose(glyphs) => with(glyphs),
+            Glyphs::Loose(glyphs, _) => with(glyphs),
             Glyphs::Placed(placed) => {
                 let owned: Vec<FrameGlyph> = placed.glyphs().collect();
                 crate::cost::add(crate::cost::GLYPHS_WALKED, owned.len());
@@ -77,10 +83,12 @@ pub(super) fn rows(frame: &FrameRows) -> Rows<'_> {
     for row in frame.rows() {
         match row {
             FrameRow::Placed(placed) => out.segments.extend(placed_segment(placed)),
-            FrameRow::Loose { glyphs, .. } => {
+            FrameRow::Loose { glyphs, films, .. } => {
                 crate::cost::add(crate::cost::GLYPHS_WALKED, glyphs.len());
-                for glyph in glyphs.iter() {
-                    out.add(glyph);
+                let films: Vec<_> = films.iter().map(|film| (0, film)).collect();
+                let mut films = FilmRuns(&films);
+                for (at, glyph) in glyphs.iter().enumerate() {
+                    out.add(glyph, films.at(at));
                 }
             }
         }
@@ -89,21 +97,24 @@ pub(super) fn rows(frame: &FrameRows) -> Rows<'_> {
 }
 
 impl<'f> Rows<'f> {
-    /// GLYPH, made one by one: on the run before it when they overlap.
-    fn add(&mut self, glyph: &'f FrameGlyph) {
+    /// GLYPH, made one by one, which shows FILM's column if any: on the run
+    /// before it when they overlap.
+    fn add(&mut self, glyph: &'f FrameGlyph, film: Option<(&Arc<Film>, u32)>) {
         let Some((window, cell)) = glyph.window_id().zip(cell(glyph)).filter(|_| !direct(glyph)) else {
             self.direct.push(glyph);
             return;
         };
         let (top, bottom, clip) = (cell.y, cell.y + cell.height, clip_rows(glyph));
         match self.segments.last_mut() {
-            Some(row @ Segment { glyphs: Glyphs::Loose(_), .. }) if row.window == window && top < row.bottom && bottom >= row.top => {
-                if let Glyphs::Loose(glyphs) = &mut row.glyphs { glyphs.push(glyph); }
+            Some(row @ Segment { glyphs: Glyphs::Loose(..), .. }) if row.window == window && top < row.bottom && bottom >= row.top => {
                 (row.top, row.bottom) = (row.top.min(top), row.bottom.max(bottom));
                 row.clip = (row.clip.0.max(clip.0), row.clip.1.min(clip.1));
             }
-            _ => self.segments.push(Segment { glyphs: Glyphs::Loose(vec![glyph]), window, top, bottom, clip }),
+            _ => self.segments.push(Segment { glyphs: Glyphs::Loose(vec![], vec![]), window, top, bottom, clip }),
         }
+        let Some(Segment { glyphs: Glyphs::Loose(glyphs, films), .. }) = self.segments.last_mut() else { return };
+        if let Some((film, column)) = film { RowFilm::show(films, u32::try_from(glyphs.len()).unwrap_or(u32::MAX), film, column); }
+        glyphs.push(glyph);
     }
 }
 

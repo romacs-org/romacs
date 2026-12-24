@@ -3,7 +3,6 @@
 //! overlay (mode-line/echo) text.
 
 use romacs_display_protocol::px;
-use romacs_motion::Cast;
 use super::geometry::add_rect;
 use romacs_display_protocol::types::{FaceId, Rect};
 
@@ -107,6 +106,7 @@ impl WgpuRenderer {
             cursor_inverse_video: None,
             device_scale,
             glyph_cull_bounds: Some(area),
+            drawable: area,
             offset: (0.0, 0.0),
         };
         let enable_subpixel = subpixel_allowed(atlas, frame);
@@ -116,7 +116,6 @@ impl WgpuRenderer {
             seen: None,
             glyph_face_cache: None,
             films: FilmRuns(&[]),
-            cast: Cast::default(),
         }.tessellate::<true>(&mut out, false);
         out.ink.unwrap_or_default()
     }
