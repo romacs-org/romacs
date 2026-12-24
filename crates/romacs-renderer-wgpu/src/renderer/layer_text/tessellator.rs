@@ -22,6 +22,7 @@ use super::super::films::{FilmMark, FilmPaint, FilmRuns, column_size};
 use super::super::frame_pass::FrameParams;
 use super::super::glyphs::{coverage_background_color, coverage_foreground_color};
 use super::super::overhang::{PageRuns, clip_coverage, push_coverage};
+use super::super::blocks::repainted;
 use super::super::text_geometry::snap_glyph_origin;
 
 /// One pass's glyph quad streams, split by pipeline and batched by atlas
@@ -45,6 +46,25 @@ pub(in crate::renderer) struct TextStreams {
 /// background, as a coverage instance carries them.
 pub(in crate::renderer) type CoveragePaint = ([f32; 4], [f32; 4]);
 
+/// A filled box cursor on a row, whose characters are drawn inverse.
+pub(in crate::renderer) struct Inverse<'c> {
+    /// Its box, in the target.
+    pub(in crate::renderer) body: Rect,
+    /// What the character of a place among the pass's is painted in, when it covers it.
+    pub(in crate::renderer) paint: &'c dyn Fn(u32) -> Option<CoveragePaint>,
+}
+
+impl Inverse<'_> {
+    /// QUAD, a covered character's in PAINT: its ink on the cursor's box
+    /// painted so, and what leans out of it as it was.
+    fn over(&self, quad: CoverageGlyphInstance, paint: CoveragePaint) -> impl Iterator<Item = CoverageGlyphInstance> {
+        let [left, top, right, bottom] = quad.bounds;
+        let own = (quad.fg_color, quad.bg_color);
+        repainted((Rect::new(left, top, right - left, bottom - top), own), self.body, paint)
+            .filter_map(move |(part, (fg_color, bg_color))| Some(CoverageGlyphInstance { fg_color, bg_color, ..clip_coverage(quad, Some(&part))? }))
+    }
+}
+
 impl TextStreams {
     /// Note that the character at INDEX drew every coverage quad not yet owned.
     fn own(&mut self, index: usize) {
@@ -55,17 +75,16 @@ impl TextStreams {
         }
     }
 
-    /// Add OTHER's quads after these, moved DY down, each coverage quad
-    /// painted as PAINT gives its owner's paint, else as it was.
-    pub(in crate::renderer) fn extend_moved(&mut self, other: &Self, dy: f32, paint: Option<&dyn Fn(u32) -> Option<CoveragePaint>>) {
+    /// Add OTHER's quads after these, moved DY down, those of the characters
+    /// CURSOR covers painted inverse on it.
+    pub(in crate::renderer) fn extend_moved(&mut self, other: &Self, dy: f32, cursor: Option<&Inverse<'_>>) {
         let streams = [(&mut self.mask, &other.mask), (&mut self.subpixel, &other.subpixel), (&mut self.overhang, &other.overhang)];
         for ((to, from), owners) in streams.into_iter().zip(&other.owners) {
-            to.extend_mapped(from, |at, quad| {
+            to.extend_parts(from, |at, quad, out| {
                 let quad = CoverageGlyphInstance { bounds: moved_bounds(quad.bounds, dy), ..quad };
-                match paint.zip(owners.get(at)).and_then(|(paint, &owner)| paint(owner)) {
-                    Some((fg_color, bg_color)) => CoverageGlyphInstance { fg_color, bg_color, ..quad },
-                    None => quad,
-                }
+                let inverse = cursor.zip(owners.get(at)).and_then(|(cursor, &owner)| Some((cursor, (cursor.paint)(owner)?)));
+                let Some((cursor, paint)) = inverse else { return out(quad) };
+                cursor.over(quad, paint).for_each(out);
             });
         }
         self.color.extend_mapped(&other.color, |_, vertices| vertices.map(|v| GlyphVertex { position: [v.position[0], v.position[1] + dy], ..v }));

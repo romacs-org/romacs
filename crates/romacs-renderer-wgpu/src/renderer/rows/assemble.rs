@@ -5,6 +5,7 @@
 
 use romacs_display_protocol::frame_glyphs::{FrameGlyph, FrameGlyphBuffer};
 use romacs_display_protocol::present_trace::Stage;
+use romacs_display_protocol::types::Rect;
 
 use super::super::super::glyph_atlas::WgpuGlyphAtlas;
 use super::super::cursor_presentation::InverseVideoCell;
@@ -14,7 +15,7 @@ use super::super::glyph_pass::{GlyphLayers, LayerUploads, Tessellated, Under, co
 use super::super::glyphs::{coverage_background_color, coverage_foreground_color};
 use super::super::layer_backgrounds::RowBgBands;
 use super::super::panes::PaneVertices;
-use super::super::layer_text::{CoveragePaint, SeenGlyphKeys};
+use super::super::layer_text::{CoveragePaint, Inverse, SeenGlyphKeys};
 use super::super::{GlyphRenderStats, WgpuRenderer};
 use super::key::{Paints, clipped_key, row_key};
 use super::segments::{Segment, opened, rows};
@@ -201,7 +202,8 @@ fn move_row<'f>((out, films): &mut (Tessellated, PlacedFilms), place: (&FramePar
     let paint: CoveragePaint = (coverage_foreground_color(fg, fg.a), coverage_background_color(bg));
     segment.with_glyphs(|glyphs| {
         let patch = |rank: u32| glyphs.get(rank as usize).filter(|glyph| inverse.covers(glyph)).map(|_| paint);
-        out.extend_moved(row, origin, Some(&patch));
+        let ((x, y, width, height), (dx, dy)) = (inverse.cursor.rect(), place.0.offset);
+        out.extend_moved(row, origin, Some(&Inverse { body: Rect::new(x + dx, y + dy, width, height), paint: &patch }));
         row.place_films(films, place, (segment, origin), Some(&patch));
     });
     cost::add(cost::CURSOR_ROWS, 1);

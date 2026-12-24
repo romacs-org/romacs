@@ -7,7 +7,7 @@ use super::geometry::add_rect;
 use romacs_display_protocol::types::{FaceId, Rect};
 
 mod tessellator;
-pub(super) use tessellator::{CoveragePaint, SeenGlyphKeys, TextStreams, TextTessellator, moved_bounds, subpixel_allowed};
+pub(super) use tessellator::{CoveragePaint, Inverse, SeenGlyphKeys, TextStreams, TextTessellator, moved_bounds, subpixel_allowed};
 
 use romacs_display_protocol::face::{FaceAttributes, UnderlineStyle};
 
