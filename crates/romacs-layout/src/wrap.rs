@@ -420,7 +420,7 @@ impl Walk<'_> {
             Shown::Image(image) => (px::signed(image.ascent), px::signed(image.ascent + image.descent)),
             Shown::Stretch(width) => width.rise(face),
             Shown::Inside => cluster,
-            _ => face,
+            Shown::Tab => face,
         }
     }
 
