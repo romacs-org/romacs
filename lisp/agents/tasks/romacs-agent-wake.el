@@ -562,13 +562,15 @@ MANIFEST is supplied on load.  A live attachment waits for replay."
         (when (and (plist-get (romacs-agent-options session) :parent)
                    (not (or (romacs-agent-cancelled session) (romacs-agent-events-p session)
                             (romacs-agent--recovering-ends-p session)))
-                   (> (romacs-agent-seq session) 0) (romacs-agent--owed-p session)
+                   (romacs-agent--owed-p session)
                    (not (romacs-agent--ring-host-p session)))
           (condition-case err
               (progn
+                (romacs-agent--check-result session manifest)
                 (when (and manifest (gethash session romacs-agent--turns-partial))
                   (setf (romacs-agent-ends session) nil))
-                (romacs-agent--read-owed-ends session (romacs-agent-tools--woken session) (1+ (romacs-agent-seq session))))
+                (when (> (romacs-agent-seq session) 0)
+                  (romacs-agent--read-owed-ends session (romacs-agent-tools--woken session) (1+ (romacs-agent-seq session)))))
             (error (romacs-agent--hold-ends session (error-message-string err)))))
       (remhash session romacs-agent--ends-partial)
       (romacs-agent--summary-stale (romacs-agent-id session)))))

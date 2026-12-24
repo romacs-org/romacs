@@ -593,15 +593,6 @@ the seq of SOURCE's the fork's last such note took it to, 0 for none."
   (romacs-mcp--object "type" "fork" "from" (romacs-agent-id source) "title" (romacs-agent-title source)
                       "seq" (romacs-agent-seq source) "turns" (romacs-agent-turns source) "after" after))
 
-(defun romacs-agent--fold-unseen (session)
-  "Fold into SESSION what its last supervisor journaled past the record
-last seen here (`romacs-agent--read-on-from-seen'): a note it wrote and
-exited before this server read it back is let go
-\(`romacs-agent--held-echoed') and applied, not held to go again."
-  (romacs-agent--read-on-from-seen session)
-  (romacs-agent--read-journal session (lambda (record) (romacs-agent--record-from-disk session record))
-                              (romacs-agent-journal-start session)))
-
 (defun romacs-agent--drop-held-forks (session)
   "Let go of SESSION's held fork notes: none was written, and the one
 queued now says how far the fork goes."

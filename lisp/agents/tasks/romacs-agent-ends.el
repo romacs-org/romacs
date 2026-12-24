@@ -26,6 +26,13 @@ ends wait to go to its parent till they are all there, in order."
 cold summary, a long journal's last turns): an end they owe their parent
 may be older (`romacs-agent--recover-owed-ends').")
 
+(defun romacs-agent--result-ahead (session status)
+  "Return STATUS's completed result seq if SESSION still lacks that record.
+A missing exit alone does not block delivery."
+  (when-let* (((and status (equal (gethash "state" status) "exited")))
+              (done (gethash "doneSeq" status)) ((integerp done)) ((> done (romacs-agent-seq session))))
+    done))
+
 (defun romacs-agent--finish-attachment (session)
   "Release SESSION's partial ends when its attachment is over.
 Live catch-up already runs the recovery observers.  A final disconnect
