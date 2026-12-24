@@ -118,7 +118,10 @@ as though it were Eshell syntax."
   ;; other members of `eshell-parse-argument-hook'.  We must avoid
   ;; misinterpreting a quoted `*|', `*<' or `*>' as indicating an
   ;; external pipeline, hence the structure of the loop in `findbeg1'.
-  (unless eshell-current-argument-plain
+  ;; That loop parses the rest of the input, and runs at every argument:
+  ;; enter it only when an operator is there to find.
+  (when (and (not eshell-current-argument-plain)
+             (save-excursion (re-search-forward "\\*[|<>]" nil t)))
     (cl-flet
         ((findbeg1 (pat &optional go (bound (point-max)))
            (let* ((start (point))
