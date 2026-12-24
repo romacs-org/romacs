@@ -80,7 +80,7 @@
 ;;;; Tests
 
 (ert-deftest library-ui-empty-library-guides-user ()
-  "An empty library shows the neutral one-sentence card and add/refresh/quit header."
+  "An empty library shows the neutral one-sentence card with no search line."
   (library-ui-tests--with-db nil
     (lambda (_ids _opened)
       (let ((text (buffer-string))
@@ -88,6 +88,7 @@
         (should (string-search "Your library is empty" text))
         (should (string-search "library-sources" text))
         (should-not (string-search "type:book" text))
+        (should-not (text-property-not-all (point-min) (point-max) 'library-ui-stop nil))
         (should-not (string-search "Continue" text))
         (should (string-search "add" hdr))
         (should (string-search "refresh" hdr))
@@ -174,24 +175,63 @@
   (library-ui-tests--with-db library-ui-tests--items
     (lambda (_ids _opened)
       ;; Lone type: query knows exact count immediately in the search line.
+      (should (string-search "4 items" (library-ui--header)))
       (library-ui--set-query "type:book")
       (let ((text (buffer-string)))
         (should (string-search "2 results" text))
         (should (string-search "p. 118" text))
-        ;; Selected row uses romacs-list-selection-box plus nested selected-tag overlays.
+        ;; Selected row uses left accent rail plus nested selected-tag overlays.
         (should-not (bound-and-true-p hl-line-mode))
         (should (consp library-ui--sel-ovs))
-        ;; Header keeps screen keys only; item keys live in the preview card.
+        (should (eq (plist-get (cdr library-ui--row-sel-box) :rail) 'romacs-ui-accent))
+        ;; Header drops total count in Results and keeps screen keys only.
         (let ((hdr (library-ui--header)))
+          (should-not (string-search "items" hdr))
           (should (string-search "preview" hdr))
           (should-not (string-search "cite" hdr))
           (should-not (string-search "done" hdr))
           (should (string-search "cite" text))
           (should (string-search "Book" text))
           (should (string-search "Left at p. 118 of 280" text)))
-        ;; Even when preview is off, header stays focused without c/d/t clutter.
-        (let ((library-ui-preview nil))
-          (should-not (string-search "cite" (library-ui--header)))))
+        ;; Toggling preview off and back on restores inline preview cleanly.
+        (library-ui-toggle-preview)
+        (should-not library-ui-preview)
+        (should-not (library-ui--inline-preview-p))
+        (library-ui-toggle-preview)
+        (should library-ui-preview)
+        (should (library-ui--inline-preview-p)))
+      ;; Middle-elision keeps late matches visible; early matches avoid elision.
+      (let* ((long "Lecture 04 Structural Timber Connections and Long Span Trusses Revised Working Notes")
+             (late (library-ui--fit-title long '("working" "notes") 42))
+             (early (library-ui--fit-title long '("lecture") 42))
+             (wpos (string-search "Working" late)))
+        (should (string-search " … " late))
+        (should wpos)
+        (should (eq (get-text-property wpos 'face late) 'library-ui-match))
+        (should-not (string-search " … " early)))
+      ;; Dynamic title room: rows without place/year claim that free space.
+      (let* ((base-title "A Very Long Botanical Monograph Title Extending Past Place Column")
+             (with-place (library-ui--result-row
+                          (list :title base-title :type 'book :year 2021
+                                :place '((page . 118)) :tags '("botany"))
+                          nil 100))
+             (no-place (library-ui--result-row
+                        (list :title base-title :type 'book :year 2021 :tags '("botany"))
+                        nil 100))
+             (no-year (library-ui--result-row
+                       (list :title base-title :type 'book :tags '("botany"))
+                       nil 100)))
+        (should (< (string-search "…" with-place) (string-search "…" no-place)))
+        (should (or (null (string-search "…" no-year))
+                    (< (string-search "…" no-place) (string-search "…" no-year)))))
+      ;; Completion rows lead with a space and tint tag icons in info colour.
+      (let* ((meta (let ((ht (make-hash-table :test #'equal)))
+                     (puthash "botany" '(12 . tag) ht) ht))
+             (row (car (library-ui--complete-rows '("botany") meta)))
+             (pref (cadr row)))
+        (should (string-prefix-p " " pref))
+        (should (or (= (length pref) 3)
+                    (eq (get-text-property 1 'face pref) 'romacs-ui-info))))
       ;; Row tags use soft fill with no border (:edge nil).
       (let* ((row (library-ui--result-row (library-item "demo:atlas") nil 100))
              (pos (string-search "botany" row))

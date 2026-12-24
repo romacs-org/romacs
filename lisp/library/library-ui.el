@@ -67,30 +67,14 @@
 
 ;;;; Result rows & preview card
 
-(defun library-ui--highlight-matches (title words &optional regexp)
-  "Return TITLE with query WORDS (or precompiled REGEXP) marked."
-  (let* ((out (copy-sequence (or title "")))
-         (ws (unless regexp (cl-remove-if-not (lambda (w) (and (stringp w) (length> w 0))) words)))
-         (pat (or regexp (and ws (regexp-opt (mapcar #'downcase ws))))))
-    (when (and pat (length> out 0))
-      (let* ((folded (library-query-fold out))
-             (hay (if (= (length folded) (length out)) folded (downcase out)))
-             (pos 0))
-        (while (string-match pat hay pos)
-          (add-face-text-property (match-beginning 0) (match-end 0) 'library-ui-match nil out)
-          (setq pos (match-end 0)))))
-    out))
-
 (defun library-ui--row-ctx (words width)
   "Precompute per-page formatting context for result rows of WIDTH."
   (let* ((tag-room (when (>= width 66) (max 12 (min 34 (/ width 3)))))
          (ycol (cond (tag-room (- width tag-room 8)) ((>= width 44) (- width 8)) (t (- width 3))))
-         (show-place (>= width 60))
          (ws (cl-remove-if-not (lambda (w) (and (stringp w) (length> w 0))) words))
          (sp (lambda (col) (propertize " " 'display `(space :align-to ,col)))))
     (list :re (and ws (regexp-opt (mapcar #'downcase ws))) :width width
-          :tag-room tag-room :title-room (max 10 (- (if show-place (- ycol 14) ycol) 7))
-          :show-place show-place :year-col ycol
+          :tag-room tag-room :show-place (>= width 60) :year-col ycol :tag-col (+ ycol 7)
           :year-sp (when (>= width 44) (funcall sp ycol))
           :tag-sp (when tag-room (funcall sp (+ ycol 7)))
           :icons (make-hash-table :test #'eq) :tags (make-hash-table :test #'equal))))
@@ -117,19 +101,27 @@
                    (puthash type (let ((s (library-ui--icon type 'romacs-ui-accent)))
                                    (if (string-empty-p s) " " s))
                             (plist-get ctx :icons))))
-         (title (library-ui--highlight-matches
-                 (or (plist-get item :title) (plist-get item :path) "") words (plist-get ctx :re)))
+         (lead (concat "   " icon "  "))
          (place (and (plist-get ctx :show-place) (not (plist-get item :done))
                      (library-place-text item)))
-         (year (plist-get item :year))
-         (chips (library-ui--row-tags (plist-get item :tags) ctx)))
-    (concat "   " icon "  " (romacs-truncate title (plist-get ctx :title-room))
-            (when place
-              (let* ((pstr (romacs-truncate place 11))
-                     (pcol (- (plist-get ctx :year-col) 3 (string-width pstr))))
-                (concat (propertize " " 'display `(space :align-to ,pcol))
-                        (propertize pstr 'face 'library-ui-muted))))
-            (when (and (integerp year) (plist-get ctx :year-sp))
+         (pstr (and place (romacs-truncate place 11)))
+         (ycol (plist-get ctx :year-col))
+         (pcol (and pstr (- ycol 3 (string-width pstr))))
+         (year (and (integerp (plist-get item :year)) (plist-get ctx :year-sp)
+                    (plist-get item :year)))
+         (chips (library-ui--row-tags (plist-get item :tags) ctx))
+         (end-col (cond (pcol (- pcol 2))
+                        (year (- ycol 2))
+                        ((and chips (length> chips 0)) (- (plist-get ctx :tag-col) 2))
+                        (t (- width 2))))
+         (title (library-ui--fit-title (or (plist-get item :title) (plist-get item :path) "")
+                                       words (max 10 (- end-col (string-width lead)))
+                                       (plist-get ctx :re))))
+    (concat lead title
+            (when pstr
+              (concat (propertize " " 'display `(space :align-to ,pcol))
+                      (propertize pstr 'face 'library-ui-muted)))
+            (when year
               (concat (plist-get ctx :year-sp)
                       (propertize (number-to-string year) 'face 'library-ui-muted)))
             (when (and chips (length> chips 0)) (concat (plist-get ctx :tag-sp) chips)))))
@@ -164,8 +156,8 @@
                                      cp))
                      "  ")))))
 
-(defun library-ui--preview-card (item width)
-  "Build a quiet `romacs-ui-card' with left accent rail previewing ITEM."
+(defun library-ui--preview-parts (item width)
+  "Build preview `(HEAD BODY-LINES FOOTER)' for ITEM within WIDTH columns."
   (let* ((type (plist-get item :type))
          (icon (if (eq library-icons 'emoji) (library-ui--icon type) (library-type-get type :icon)))
          (label (and type (library-type-get type :label)))
@@ -179,22 +171,27 @@
                             " · "))
          (prog (library-progress item))
          (bw (max 10 (- width 8)))
+         (head (romacs-ui-card-head (or (plist-get item :title) (plist-get item :path) "")
+                                    :look 'accent :icon icon))
          (body (delq nil (list (plist-get item :cover)
                                (and (length> meta 0) (propertize meta 'face 'library-ui-muted))
                                (if (plist-get item :done)
                                    (propertize "Finished" 'face 'romacs-ui-success)
                                  (library-ui--preview-place item))
-                               (and (numberp prog) (romacs-ui-progress prog bw))
+                               (and (numberp prog) (romacs-ui-progress prog bw nil nil 'top))
                                (library-ui--backlinks-line item width)
                                (romacs-ui-rule :width bw))))
          (footer (romacs-key-hints '((library-ui-cite . "cite") (library-ui-done . "done")
                                      (library-ui-tag . "tag"))
                                    'romacs-ui-card-note (max 20 bw))))
+    (list head body footer)))
+
+(defun library-ui--preview-card (item width)
+  "Build a quiet `romacs-ui-card' with left accent rail previewing ITEM."
+  (pcase-let ((`(,head ,body ,footer) (library-ui--preview-parts item width)))
     (romacs-ui-card (if body (string-join body "\n") " ")
-                    :head (romacs-ui-card-head
-                           (or (plist-get item :title) (plist-get item :path) "")
-                           :look 'accent :icon icon)
-                    :footer footer :look 'accent :quiet t :inset 2 :id 'library-preview)))
+                    :head head :footer footer :look 'accent
+                    :quiet t :inset 2 :id 'library-preview)))
 
 ;;;; Exact & bounded result count
 
@@ -339,8 +336,9 @@
 ;;;; Selection & preview sync
 
 (defconst library-ui--row-sel-box
-  (romacs-ui-row-box 'library-row 'library-ui-row-selected :edge nil :radius 0 :bleed '(0 . 0))
-  "Full-row calm selection box for the active Results row.")
+  (romacs-ui-row-box 'library-row 'library-ui-row-selected
+                     :edge nil :rail 'romacs-ui-accent :radius 0 :bleed '(0 . 0))
+  "Full-row calm selection box with left accent rail for the active Results row.")
 
 (defun library-ui--clear-result-sel ()
   "Delete active Results row and nested tag selection overlays."
@@ -386,11 +384,14 @@
                 ((and (vectorp cells) (stringp (aref cells 0)))))
       (or (and (> (length cells) 2) (aref cells 2)) (library-item (aref cells 0))))))
 
+(defun library-ui--short-results-p ()
+  "Whether Results count fits inline preview mode."
+  (and (length> library-ui--query 0) library-ui--result-meta (not (cdr library-ui--result-meta))
+       (<= 1 (or (car library-ui--result-meta) 0) library-ui-inline-preview-max)))
+
 (defun library-ui--inline-preview-p ()
   "Whether Results view shows the preview card inline below results."
-  (and library-ui-preview (length> library-ui--query 0) library-ui--result-meta
-       (not (cdr library-ui--result-meta))
-       (<= 1 (or (car library-ui--result-meta) 0) library-ui-inline-preview-max)))
+  (and library-ui-preview (library-ui--short-results-p)))
 
 (defun library-ui--sync-preview (item)
   "Sync inline and floating preview cards for ITEM."
@@ -408,18 +409,27 @@
           (with-silent-modifications (insert "\n\n" (propertize card 'library-ui-preview t) "\n"))
           (setq library-ui--inline-preview (cons (copy-marker start) path)))))))
   (let ((buf (cdr library-ui--preview-popup)))
-    (if (not (and (car library-ui--preview-popup) item (display-graphic-p) (not noninteractive)))
+    (if (not (and (car library-ui--preview-popup) (not (library-ui--short-results-p))
+                  item (display-graphic-p) (not noninteractive)))
         (when (buffer-live-p buf) (romacs-layer-hide buf))
       (let* ((win (or (get-buffer-window (current-buffer) t) (selected-window)))
-             (w (max 36 (min 84 (- (window-body-width win) 4))))
+             (w (max 36 (- (window-body-width win) 6)))
              (buf (if (buffer-live-p buf) buf
-                    (setcdr library-ui--preview-popup (get-buffer-create " *library-preview*")))))
+                    (setcdr library-ui--preview-popup (get-buffer-create " *library-preview*"))))
+             (rail (concat (romacs-ui-rail 'romacs-ui-accent)
+                           (propertize " " 'display '(space :width 2))))
+             (parts (library-ui--preview-parts item (+ w 2)))
+             (lines (delq nil (append (list (car parts)) (cadr parts) (list (caddr parts))))))
         (with-current-buffer buf
           (let ((inhibit-read-only t))
             (erase-buffer)
-            (setq-local cursor-type nil truncate-lines t)
-            (insert "\n" (library-ui--preview-card item w) "\n")))
-        (romacs-layer-show buf `(window-bottom ,win) :kind 'card :columns w)))))
+            (setq-local cursor-type nil truncate-lines t
+                        mode-line-format nil header-line-format nil)
+            (insert (mapconcat (lambda (l) (concat rail l)) lines "\n"))))
+        (romacs-layer-show buf :position `(window-bottom-center ,win 16 6 12)
+                           :columns w :lines (length lines)
+                           :parameters (romacs-layer-glass-parameters
+                                        romacs-layer-glass 'romacs-ui-surface 14 10))))))
 
 (defun library-ui--sync-selection (&rest _)
   "Sync selection highlight and preview card for Home or Results."
@@ -430,60 +440,6 @@
       (library-ui-home-clear-selection)
       (library-ui--highlight-result-row))
     (library-ui--sync-preview (library-ui--current-item))))
-
-;;;; Completion table
-
-(defun library-ui--complete-rows (cands meta)
-  "Format completion CANDS using META `(COUNT . ICON)' with right-aligned counts."
-  (let* ((max-name (apply #'max 0 (mapcar #'string-width cands)))
-         (cnts (mapcar (lambda (c) (if-let* ((n (car (gethash c meta))) ((integerp n)))
-                                       (library-ui--count n) ""))
-                       cands))
-         (max-cnt (apply #'max 0 (mapcar #'string-width cnts))))
-    (cl-mapcar
-     (lambda (cand cnt-s)
-       (let* ((glyph (library-ui--icon (cdr (gethash cand meta)) 'romacs-ui-accent))
-              (pad (+ 3 (- max-name (string-width cand)) (- max-cnt (string-width cnt-s)))))
-         (list cand (if (string-empty-p glyph) "  " (concat glyph " "))
-               (if (string-empty-p cnt-s) ""
-                 (concat (make-string pad ?\s) (propertize cnt-s 'face 'library-ui-muted))))))
-     cands cnts)))
-
-(defun library-ui--complete-table ()
-  "Return a completion table backed by `library-query-complete'."
-  (let ((meta (make-hash-table :test #'equal)))
-    (lambda (string pred action)
-      (pcase-let* ((`(,beg ,end ,cands) (library-query-complete string (length string)))
-                   (beg (or beg (length string))) (end (or end (length string)))
-                   (values (mapcar #'car cands)))
-        (pcase action
-          ('metadata
-           `(metadata (category . library-query) (display-sort-function . identity)
-                      (affixation-function . ,(lambda (cs) (library-ui--complete-rows cs meta)))))
-          (`(boundaries . ,suffix)
-           `(boundaries ,beg . ,(or (string-match-p "[[:space:]]" suffix) (length suffix))))
-          (_
-           (clrhash meta)
-           (dolist (e cands) (puthash (car e) (cons (cadr e) (caddr e)) meta))
-           (let ((tok (substring string beg (min end (length string)))))
-             (pcase action
-               ('nil (if (member tok values) t tok))
-               ('t (if pred (seq-filter pred values) values))
-               ('lambda (and (member tok values) t))))))))))
-
-(defun library-ui--complete-style-try (string _table _pred point)
-  "Keep STRING as typed with point at POINT."
-  (cons string point))
-
-(defun library-ui--complete-style-all (string table pred point)
-  "Return every candidate TABLE computes for STRING's token at POINT."
-  (when-let* ((before (substring string 0 point)) (all (all-completions before table pred)))
-    (nconc all (car (completion-boundaries before table pred "")))))
-
-(add-to-list 'completion-styles-alist
-             '(library-ui--complete-style library-ui--complete-style-try
-                                          library-ui--complete-style-all "Library query tokens."))
-(add-to-list 'completion-category-defaults '(library-query (styles library-ui--complete-style)))
 
 ;;;; Navigation, filtering & commands
 
@@ -520,10 +476,7 @@
               romacs-list-drawn-width (romacs-list-columns (current-buffer)))
         (romacs-list-rows-show (romacs-rows-sequence []))
         (library-ui-home-render library-ui--counts library-ui--total
-                                (library-ui--body-width) height
-                                (romacs-key-hints '((library-ui-filter . "filter"))
-                                                  'library-ui-muted)
-                                keep))
+                                (library-ui--body-width) height nil keep))
     (library-ui--render-results keep))
   (force-mode-line-update))
 
@@ -623,7 +576,7 @@
 (defun library-ui-toggle-preview ()
   "Toggle the preview card for the selected item."
   (interactive nil library-ui-mode)
-  (if (library-ui--inline-preview-p)
+  (if (library-ui--short-results-p)
       (progn (setq library-ui-preview (not library-ui-preview)) (library-ui--sync-selection))
     (setq library-ui--preview-popup
           (cons (not (car library-ui--preview-popup)) (cdr library-ui--preview-popup)))
@@ -684,15 +637,18 @@
       (when (derived-mode-p 'library-ui-mode) (library-ui--redraw t)))))
 
 (defun library-ui--header ()
-  "Header line with item count and focused screen key hints."
-  (let* ((lead (concat " " (propertize (format "%s items" (library-ui--count library-ui--total))
-                                       'face 'bold)
-                       "   "))
+  "Header line with item count on Home and focused screen key hints."
+  (let* ((home-p (string-empty-p library-ui--query))
+         (lead (if home-p
+                   (concat " " (propertize (format "%s items" (library-ui--count library-ui--total))
+                                           'face 'bold)
+                           "   ")
+                 " "))
          (hints (cond
                  ((= library-ui--total 0)
                   '((library-ui-add . "add") (library-ui-refresh . "refresh")
                     (quit-window . "quit")))
-                 ((string-empty-p library-ui--query)
+                 (home-p
                   '((library-ui-open . "open") (library-ui-filter . "filter")
                     (library-ui-refresh . "refresh") (quit-window . "quit")))
                  (t

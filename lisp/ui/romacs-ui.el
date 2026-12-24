@@ -183,16 +183,19 @@ rails on lines one under another meet with no notch."
       (propertize "▌" 'face face 'display '(space :width 1 :rule rail))
     (propertize "▌" 'face face)))
 
-(defun romacs-ui-progress (progress width &optional fill-face track-face)
+(defun romacs-ui-progress (progress width &optional fill-face track-face align)
   "A continuous progress bar WIDTH columns wide for PROGRESS in 0.0..1.0.
 Uses fractional-height `(space ...)' stretches on a graphic display and
-`━' characters underneath for batch and plain-text copy."
+`━' characters underneath for batch and plain-text copy.  ALIGN is
+`center' (default) to centre vertically on a stretch-only row, or `top'
+to sit close under the line above with air below."
   (let* ((w (max 2 width))
          (p (max 0.0 (min 1.0 (float progress))))
          (filled (max 1 (min w (round (* p w)))))
          (rest (- w filled))
          (ff (or fill-face 'romacs-ui-accent))
          (tf (or track-face 'romacs-ui-rule))
+         (anchor-h (if (eq align 'top) 0.28 0.58))
          (seg (lambda (n face)
                 (when (> n 0)
                   (if (display-graphic-p)
@@ -203,7 +206,8 @@ Uses fractional-height `(space ...)' stretches on a graphic display and
     (concat (funcall seg filled ff)
             (funcall seg rest tf)
             (when (display-graphic-p)
-              (propertize "\u200b" 'display '(space :width (1) :height 0.58 :ascent 100))))))
+              (propertize "\u200b"
+                          'display `(space :width (1) :height ,anchor-h :ascent 100))))))
 
 (defun romacs-ui-state-slots (glyphs)
   "Lay GLYPHS (strings or nil) in fixed two-column slots from column 1.

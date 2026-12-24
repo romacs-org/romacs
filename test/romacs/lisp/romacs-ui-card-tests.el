@@ -105,6 +105,8 @@
     (should (eq (plist-get (cdr qblk) :rail) 'romacs-ui-accent))
     (should (eql (plist-get (cdr qblk) :left) 2))
     (should (eql (plist-get (cdr qblk) :inset-right) 2)))
+  (let ((rbox (romacs-ui-row-box 'row 'romacs-ui-surface :rail 'romacs-ui-accent :radius 0)))
+    (should (eq (plist-get (cdr rbox) :rail) 'romacs-ui-accent)))
   (let* ((row (romacs-ui-cards (list (list "One") (list "Two")) :width 100))
          (base (get-text-property 0 'romacs-block row))
          (hi (romacs-ui-cards-highlight base 1)))

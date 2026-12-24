@@ -121,9 +121,8 @@ columns in from both window edges and indents its lines to match.  COLUMN
 stands the box in from the left, its lines written from there by the caller.
 ID names the box where its properties may be copied apart.  Ends in a
 newline; its caller leaves a blank line above and below."
-  (let* ((pad (if inset
-                  (make-string (+ inset (length romacs-ui-card--pad)) ?\s)
-                romacs-ui-card--pad))
+  (let* ((pad-w (+ (or inset 0) (length romacs-ui-card--pad)))
+         (pad (if (display-graphic-p) `(space :width ,pad-w) (make-string pad-w ?\s)))
          (text (concat (string-join
                         (delq nil (list head
                                         (and body (string-trim-right body "\n"))
@@ -341,12 +340,15 @@ RULED.  Each call is another row, so give one value to a whole row."
       `(,table ,@(and fill (list (box :face fill :bleed (plist-get (cdr table) :bleed))))
                ,@(and ruled (list (box :rule (plist-get (cdr table) :face))))))))
 
-(cl-defun romacs-ui-row-box (id face &key edge spaced left inset-right bleed extent radius)
+(cl-defun romacs-ui-row-box (id face &key edge rail spaced left inset-right bleed extent radius)
   "The `romacs-block' of the row ID of a list in FACE, outlined with EDGE.
-It stands clear of the next row's.  A row SPACED starts with a blank line,
-which its box leaves out.  LEFT and INSET-RIGHT inset the box horizontally;
-BLEED, EXTENT and RADIUS override the defaults."
-  `(romacs-block :id ,id :face ,face :edge ,edge :radius ,(or radius 8)
+It stands clear of the next row's.  RAIL draws a thin left accent bar in
+that face.  A row SPACED starts with a blank line, which its box leaves out.
+LEFT and INSET-RIGHT inset the box horizontally; BLEED, EXTENT and RADIUS
+override the defaults."
+  `(romacs-block :id ,id :face ,face :edge ,edge
+                 ,@(and rail (list :rail rail))
+                 :radius ,(or radius 8)
                  ,@(and extent (list :extent extent))
                  ,@(and left (list :left left))
                  ,@(and inset-right (list :inset-right inset-right))
