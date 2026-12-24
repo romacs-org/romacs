@@ -97,7 +97,10 @@ own subagent: a row as the session's record has it, or as its summary does."
 
 (defun romacs-agent-log-activity--model (row)
   "What delegated thread ROW runs on, as HARNESS@MODEL, or nil if not known."
-  (when-let* ((harness (plist-get row :harness)) (model (plist-get row :model)))
+  (when-let* ((harness (plist-get row :harness))
+              (model (plist-get row :model))
+              ((stringp model))
+              ((not (string-empty-p model))))
     (format "%s@%s" harness (romacs-agent-ui--instance nil harness model nil))))
 
 (defun romacs-agent-log-activity--running-p (row)

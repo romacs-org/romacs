@@ -381,7 +381,8 @@ said, and owed still: written at its next catching up."
         (romacs-agent--apply-driver-state session '(:window nil))))
     (unless (equal (plist-get after :provider) (plist-get before :provider))
       (setf (romacs-agent-limited session) nil))
-    (when model (setf (romacs-agent-model session) model))))
+    ;; Back on its harness's default, it runs on what the harness says next.
+    (when (or model (plist-get before :model)) (setf (romacs-agent-model session) model))))
 
 (defun romacs-agent--run-attempt (_session event)
   "What the run EVENT starts knows of its attempt's sign-in: its note's
