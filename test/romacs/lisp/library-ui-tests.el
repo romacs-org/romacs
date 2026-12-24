@@ -244,8 +244,28 @@ Idle timers run in no batch session by themselves."
          :type book))
     (library-ui-tests--keys "/ zephyr RET")
     (goto-char (point-min))
-    (should (re-search-forward "^.*Notes of the.*zephyr" nil t))
+    (should (re-search-forward "^.*Notes of .*zephyr" nil t))
     (should (<= (string-width (buffer-substring (pos-bol) (pos-eol))) (window-body-width)))))
+
+;; A window with a display property in its text is laid out whole for each key,
+;; at several times the cost of one without: who types feels one here.  The
+;; preview has two, its bar and its rule, and shows under a few rows only.
+(ert-deftest library-ui-results-are-plain-text ()
+  "Without a display property, and with titles that all end at one column."
+  (let ((library-ui-preview nil))
+    (library-ui-tests--with
+        (cl-loop for i from 1 to 4
+                 collect `(,(format "demo:%d" i) ,(concat "Ways of wood " (make-string 200 ?w))
+                           :type book :tags ("joinery") ,@(and (> i 2) '(:year 1990))
+                           ,@(and (= i 4) '(:opened 100.0 :place (page 5 pages 9)))))
+      (library-ui-tests--keys "/ wood RET")
+      (dolist (width '(nil 44))
+        (when width (split-window-right width) (library-ui-tests--keys "g"))
+        (goto-char (point-min))
+        (let ((ends (cl-loop while (re-search-forward "w…" nil t) collect (current-column))))
+          (should (= 4 (length ends)))
+          (should (= 1 (length (seq-uniq ends)))))
+        (should-not (text-property-not-all (point-min) (point-max) 'display nil))))))
 
 (ert-deftest library-ui-count-of-a-part-says-there-are-more ()
   (let ((library-ui-filter-limit 100))
@@ -419,7 +439,7 @@ Idle timers run in no batch session by themselves."
       `(("demo:one" "One" :type book :tags ,(cl-loop for i from 1 to 450 collect (format "topic-%03d" i))))
     (goto-char (point-min))
     (should (re-search-forward "Subjects +450 +\\+\\([0-9]+\\) more" nil t))
-    (should (= 450 (+ (string-to-number (match-string 1)) (how-many "topic-" (point-min) (point-max)))))))
+    (should (= 450 (+ (string-to-number (match-string 1)) (how-many "topic-" (point) (point-max)))))))
 
 (ert-deftest library-ui-home-in-a-narrow-window ()
   "Each card is a line of its own, no wider than the window."

@@ -21,10 +21,14 @@
   "The box of the selected row.")
 
 (defun library-ui-results--layout (words width)
-  "Where a row WIDTH columns wide has what, and the regexp of WORDS in it."
+  "Where a row WIDTH columns wide has what, and the regexp of WORDS in it.
+:end is the column every title ends before.  :place is that places end
+before, or nil: they show where titles have 30 columns beside them."
   (let* ((tags (and (>= width 66) (max 12 (min 34 (/ width 3)))))
-         (year (and (>= width 44) (- width 8 (or tags 0)))))
-    (list :width width :words (and words (regexp-opt words)) :tags tags :year year
+         (year (and (>= width 44) (- width 8 (or tags 0))))
+         (place (and (>= width 60) (>= (- year 16) 36) (- year 3))))
+    (list :width width :words (and words (regexp-opt words)) :tags tags :year year :place place
+          :end (cond (place (- place 13)) (year (- year 2)) (t (- width 2)))
           :icons (make-hash-table :test #'eq))))
 
 ;;;; A title
@@ -69,17 +73,27 @@ first would go with that, its middle."
 
 ;;;; A row
 
-(defun library-ui-results--to (column)
-  "What takes a line to COLUMN."
-  (propertize " " 'display `(space :align-to ,column)))
+(defun library-ui-results--joined (lead title &rest cells)
+  "LEAD and TITLE, then each of CELLS, (COLUMN . TEXT) or nil, at its column.
+Of plain spaces: text with a display property is drawn, and its window laid
+out again, in a way that takes several times as long for each key."
+  (let ((parts (list title lead)) (at (+ (string-width lead) (string-width title))))
+    (pcase-dolist (`(,column . ,text) (delq nil cells))
+      (let ((column (max (1+ at) column)))
+        (push (make-string (- column at) ?\s) parts)
+        (push text parts)
+        (setq at (+ column (string-width text)))))
+    (apply #'concat (nreverse parts))))
 
 (defvar library-ui-results--made (make-hash-table :test #'equal)
   "The boxes of some tags: many searches show the same.")
 
 (defun library-ui-results--chip (tag)
-  "TAG in a box, which has another face in the selected row."
+  "TAG in a box, which with its text has another face in the selected row."
   (let ((bleed '(0 . -3)))
-    (concat (propertize (romacs-ui-tag tag :face 'library-ui-tag-surface :edge nil :bleed bleed)
+    (concat (propertize (romacs-ui-tag (propertize tag 'face 'library-ui-tag)
+                                       :face 'library-ui-tag-surface :edge nil :bleed bleed)
+                        'romacs-list-selected-face 'library-ui-tag-current
                         'romacs-list-selected
                         (romacs-ui-box :id (cons 'library-tag tag) :face 'library-ui-tag-selected
                                        :radius 9 :extent 'inline :bleed bleed))
@@ -95,29 +109,28 @@ first would go with that, its middle."
              tags)
      room)))
 
+(defun library-ui-results--icon (type layout)
+  "The icon of TYPE, which LAYOUT keeps."
+  (with-memoization (gethash type (plist-get layout :icons))
+    (let ((icon (library-ui--icon type 'romacs-ui-accent)))
+      (if (string-empty-p icon) " " icon))))
+
 (defun library-ui-results-line (item layout)
-  "ITEM's line, as LAYOUT has it: the title takes what the others leave."
-  (let* ((width (plist-get layout :width)) (year-at (plist-get layout :year))
-         (type (plist-get item :type)) (year (plist-get item :year))
-         (icon (with-memoization (gethash type (plist-get layout :icons))
-                 (let ((icon (library-ui--icon type 'romacs-ui-accent)))
-                   (if (string-empty-p icon) " " icon))))
-         (place (and (>= width 60) (not (plist-get item :done)) (library-place-text item)))
-         (place (and place (library-ui--muted (romacs-truncate place 11))))
-         (place-at (and place (- year-at 3 (string-width place))))
-         (year (and year-at year (library-ui--muted (number-to-string year))))
-         (chips (library-ui-results--chips (plist-get item :tags) layout))
-         (lead (concat "   " icon "  "))
-         (end (cond (place (- place-at 2)) (year (- year-at 2)) (chips (+ year-at 5))
-                    (t (- width 2)))))
-    (concat lead
-            (propertize (library-ui-results--title (plist-get item :title)
-                                                   (max 10 (- end (string-width lead)))
-                                                   (plist-get layout :words))
-                        'mouse-face 'highlight 'help-echo "Open")
-            (and place (concat (library-ui-results--to place-at) place))
-            (and year (concat (library-ui-results--to year-at) year))
-            (and chips (concat (library-ui-results--to (+ year-at 7)) chips)))))
+  "ITEM's line, as LAYOUT has it."
+  (pcase-let* (((map :year :end :words (:place place-end)) layout)
+               (lead (concat "   " (library-ui-results--icon (plist-get item :type) layout) "  "))
+               (place (and place-end (not (plist-get item :done)) (library-place-text item)))
+               (place (and place (library-ui--muted (romacs-truncate place 11))))
+               (chips (library-ui-results--chips (plist-get item :tags) layout)))
+    (library-ui-results--joined
+     lead
+     (propertize (library-ui-results--title (plist-get item :title)
+                                            (max 10 (- end (string-width lead))) words)
+                 'mouse-face 'highlight 'help-echo "Open")
+     (and place (cons (- place-end (string-width place)) place))
+     (and year (plist-get item :year)
+          (cons year (library-ui--muted (number-to-string (plist-get item :year)))))
+     (and chips (cons (+ year 7) chips)))))
 
 ;;;; The rows
 

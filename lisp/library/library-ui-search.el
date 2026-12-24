@@ -155,7 +155,8 @@ IGNORED and COUNT, a text."
          (room (- width 6 (if (string-empty-p right) 0 (+ 3 (string-width right)))))
          (left (romacs-truncate (concat "   " icon "  " drawn)
                                 (max 10 room)))
-         (gap (propertize " " 'display `(space :align-to ,(- width 4 (string-width right))))))
+         ;; Plain spaces, as in the rows (`library-ui-results--joined').
+         (gap (make-string (max 1 (- width 4 (string-width right) (string-width left))) ?\s)))
     (propertize
      (concat "\n"
             (romacs-ui-block (library-ui--stop

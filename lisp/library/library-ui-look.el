@@ -44,16 +44,20 @@
   "Face for query word matches inside result titles."
   :group 'library-ui)
 
-(defface library-ui-ignored '((t :inherit romacs-ui-muted :strike-through t))
-  "Face for ignored unknown tokens in the search line."
+(defface library-ui-ignored '((t :strike-through t))
+  "Face for ignored unknown tokens in the search line: legible, struck out."
   :group 'library-ui)
 
 (defface library-ui-tag-surface '((t :inherit romacs-ui-surface))
-  "Chip and tag surface face, derived one step stronger on light themes."
+  "Chip surface face, derived one step stronger on light themes."
   :group 'library-ui)
 
-(defface library-ui-chip-focus '((t :inherit romacs-ui-surface-selected))
-  "Focused Home chip surface: keeps chip fill with a neutral focus border."
+(defface library-ui-tag '((t :inherit romacs-ui-muted))
+  "The text of a tag in a result's row, quieter than its title."
+  :group 'library-ui)
+
+(defface library-ui-tag-current '((t :inherit default))
+  "The text of a tag in the selected row."
   :group 'library-ui)
 
 (defface library-ui-tag-selected '((t :inherit romacs-ui-surface))
@@ -69,8 +73,6 @@
   (when-let* ((bg (romacs-color-hex (face-background 'default nil t)))
               (fg (romacs-color-hex (face-foreground 'default nil t))))
     (let* ((light (romacs-ui-faces-light-p bg))
-           (focus-edge (or (romacs-color-hex (face-foreground 'romacs-ui-surface-selected nil t))
-                           (romacs-color-mix bg fg 0.65)))
            (active (or (romacs-color-hex (face-background 'romacs-list-row nil t))
                        (romacs-color-band bg fg 1.25)))
            (fill (or (romacs-color-band bg fg (if light 1.28 1.18))
@@ -80,7 +82,12 @@
       (romacs-faces-derive 'library-ui-row-selected (list :background active))
       (romacs-faces-derive 'library-ui-tag-surface
                            (list :background fill :foreground (romacs-color-mix fill fg 0.24)))
-      (romacs-faces-derive 'library-ui-chip-focus (list :background fill :foreground focus-edge))
+      (romacs-faces-derive 'library-ui-tag
+                           (list :foreground (romacs-color-legible (romacs-color-mix fill fg 0.7)
+                                                                  fill)))
+      (romacs-faces-derive 'library-ui-tag-current (list :foreground fg))
+      (romacs-faces-derive 'library-ui-ignored
+                           (list :strike-through (romacs-color-mix bg fg 0.5)))
       (romacs-faces-derive 'library-ui-tag-selected
                            (list :background sel :foreground (romacs-color-mix sel fg 0.24))))))
 
@@ -113,13 +120,15 @@
 
 ;;;; Texts
 
+(defun library-ui-scale ()
+  "How large the screen's text is, 1 being the frame's own."
+  (if (bound-and-true-p text-scale-mode) (expt text-scale-mode-step text-scale-mode-amount) 1))
+
 (defun library-ui-width ()
   "The columns the screen has: its narrowest window's, of its own size of text."
   (let* ((windows (romacs-list-windows (current-buffer)))
-         (columns (if windows (apply #'min (mapcar #'window-body-width windows)) (frame-width)))
-         (scale (if (bound-and-true-p text-scale-mode)
-                    (expt text-scale-mode-step text-scale-mode-amount) 1)))
-    (max 16 (floor columns scale))))
+         (columns (if windows (apply #'min (mapcar #'window-body-width windows)) (frame-width))))
+    (max 16 (floor columns (library-ui-scale)))))
 
 (defun library-ui-height ()
   "The lines the screen has: its tallest window's, 24 at least."

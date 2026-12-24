@@ -28,7 +28,7 @@
   :group 'library-ui)
 
 (defconst library-ui-home--tags 400 "The most tags Home reads: more than a window shows.")
-(defvar library-ui-home--manuals nil "The titles of the Romacs manual's sections, once read.")
+(defvar library-ui-home--manuals nil "Romacs's own manual, `romacs-manual-contents'', once read.")
 
 ;;;; What it shows
 
@@ -41,8 +41,7 @@
             :tags (named (library-count-by 'tag nil library-ui-home--tags))
             :tag-count (library-count-values 'tag)
             :items (library-continue library-ui-continue-limit)
-            :manuals (cons "Tutorial"
-                           (with-memoization library-ui-home--manuals (romacs-manual-titles)))))))
+            :manuals (with-memoization library-ui-home--manuals (romacs-manual-contents))))))
 
 ;;;; The types
 
@@ -55,7 +54,7 @@
                                         'library-ui-tag-surface))
                  'library-ui-selected
                  (romacs-ui-box :id 'library-sel :edge t :radius 9 :extent 'inline :bleed bleed
-                                :face (if all (romacs-ui-selected-face) 'library-ui-chip-focus)))
+                                :face (romacs-ui-selected-face)))
      id help)))
 
 (defun library-ui-home--type (type count)
@@ -73,7 +72,7 @@
 
 (defun library-ui-home--aired (line)
   "LINE, of chips, with air under it: each box drawn at the line's top."
-  (let ((bleed '(0 . (-3 . -9))) (at 0) (line (copy-sequence line)))
+  (let ((bleed '(0 . (-4 . -12))) (at 0) (line (copy-sequence line)))
     (while (< at (length line))
       (let ((end (next-single-property-change at 'library-ui-stop line (length line))))
         (dolist (name '(romacs-block library-ui-selected))
@@ -82,7 +81,7 @@
                                (cons (car box) (plist-put (copy-sequence (cdr box)) :bleed bleed))
                                line)))
         (setq at end)))
-    (concat line (propertize " " 'display '(space :width (1) :height 1.3 :ascent 58)))))
+    (concat line (propertize " " 'display '(space :width (1) :height 1.4 :ascent 58)))))
 
 (defun library-ui-home--wrapped (chips room)
   "CHIPS on as many lines of ROOM columns as they take."
@@ -210,13 +209,20 @@
                   :head (romacs-ui-card-head "Your library is empty" :icon 'library) :inset 2
                   :id 'library-empty))
 
+(defun library-ui-home--example (facts)
+  "A search to type, of a type and a tag that FACTS has."
+  (let ((type (caar (plist-get facts :types))) (tag (caar (plist-get facts :tags))))
+    (string-join (delq nil (list (and type (library-query-term "type" (symbol-name type)))
+                                 (and tag (library-query-term "tag" tag)) "…"))
+                 " ")))
+
 (defun library-ui-home-text (facts width height)
   "Home, of FACTS, `library-ui-home-read''s, for a window WIDTH by HEIGHT."
   (pcase-let* (((map :total :tags :tag-count :items :manuals) facts)
                (columns (library-ui-home--columns-for (max (length tags) (length manuals)) width))
                (room (- (/ width columns) romacs-grid-gap 2))
-               (top (concat (library-ui-search-line width
-                                                    (library-ui--muted "type:book tag:anatomy …"))
+               (example (library-ui--muted (library-ui-home--example facts)))
+               (top (concat (library-ui-search-line width example)
                             (string-join (library-ui-home--types facts width) "\n") "\n"
                             (if items
                                 (library-ui-home--section
@@ -236,9 +242,11 @@
                          (library-ui-home--in-columns (library-ui-home--tag-cells shown room)
                                                       columns width))
                 "")
-              (apply #'library-ui-home--section "Romacs" (number-to-string (length manuals))
+              (apply #'library-ui-home--section "Romacs"
+                     ;; What the one selected is about shows after it.
+                     (propertize (number-to-string (length manuals)) 'library-ui-about t)
                      (library-ui-home--in-columns
-                      (mapcar (lambda (title)
+                      (mapcar (pcase-lambda (`(,title . ,_))
                                 (library-ui-home--entry title (cons 'manual title)
                                                         (format "Read %s" title)))
                               manuals)
@@ -252,7 +260,8 @@
 (defvar-local library-ui-home--column nil
   "The place in its line that motion up and down keeps to, and the stop it led
 to: (PLACE . ID).")
-(defvar-local library-ui-home--boxes nil "The box of each window's stop: ((WINDOW . OVERLAY)...).")
+(defvar-local library-ui-home--shown nil
+  "What each window shows of its stop: ((WINDOW BOX ABOUT)...), overlays.")
 
 (defun library-ui-home-index ()
   "Note where the stops are, once Home is drawn: a card where it starts."
@@ -354,22 +363,43 @@ A stop that is no more is taken for the one where it was."
               (next-single-property-change at 'romacs-block nil (point-max))
               (romacs-ui-cards-highlight boxes (cdr (library-ui-home--cell id))))))))
 
+(defun library-ui-home--about (id window)
+  "What the manual that the stop ID names is about, to show in WINDOW after
+their heading: (POSITION . TEXT), or nil for another stop."
+  (when-let* (((eq (car-safe id) 'manual))
+              (about (cdr (assoc (cdr id) library-ui-home--manuals)))
+              (at (text-property-any (point-min) (point-max) 'library-ui-about t))
+              (end (save-excursion (goto-char at) (pos-eol)))
+              (used (save-excursion (goto-char end) (current-column)))
+              (room (- (window-body-width window) used 6))
+              ((> room 10)))
+    (cons end (concat "  " (library-ui--muted (romacs-truncate about room))))))
+
+(defun library-ui-home--show (window at overlays)
+  "Show in WINDOW alone that the stop AT is selected, with OVERLAYS, (BOX
+ABOUT), those it has or nil; return them."
+  (pcase-let* ((`(,beg ,end ,look) (library-ui-home--box at))
+               (`(,box ,about) (or overlays (list (make-overlay at at) (make-overlay at at))))
+               (`(,place . ,text) (or (library-ui-home--about (library-ui-home-stop at) window)
+                                      (list at))))
+    (move-overlay box beg end)
+    (overlay-put box 'romacs-block look)
+    (move-overlay about place place)
+    (overlay-put about 'after-string text)
+    (dolist (overlay (list box about)) (overlay-put overlay 'window window))
+    (list box about)))
+
 (defun library-ui-home-highlight ()
   "Show in each window on Home the stop it is at; none once it is not drawn."
   (let ((windows (and library-ui-home--grid (get-buffer-window-list nil nil t))))
-    (pcase-dolist (`(,window . ,overlay) library-ui-home--boxes)
-      (unless (memq window windows) (delete-overlay overlay)))
-    (setq library-ui-home--boxes
+    (pcase-dolist (`(,window . ,overlays) library-ui-home--shown)
+      (unless (memq window windows) (mapc #'delete-overlay overlays)))
+    (setq library-ui-home--shown
           (cl-loop for window in windows
                    for at = (if (eq window (selected-window)) (point) (window-point window))
                    when (library-ui-home-stop at)
-                   collect (pcase-let ((`(,beg ,end ,box) (library-ui-home--box at))
-                                       (overlay (or (alist-get window library-ui-home--boxes)
-                                                    (make-overlay at at))))
-                             (move-overlay overlay beg end)
-                             (overlay-put overlay 'window window)
-                             (overlay-put overlay 'romacs-block box)
-                             (cons window overlay))))))
+                   collect (cons window (library-ui-home--show
+                                         window at (alist-get window library-ui-home--shown)))))))
 
 (defun library-ui-home-leave ()
   "Forget the stops: Home is not shown."
