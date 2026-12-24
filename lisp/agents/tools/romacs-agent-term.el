@@ -289,19 +289,20 @@ Signals `user-error' if BUFFER is not running."
 
 (defun romacs-agent-term--check-empty-prompt (buffer session state &optional waited)
   "Require an empty prompt in BUFFER for SESSION, with OSC marks if WAITED."
-  (unless (and (plist-get state :shell-foreground) (not (plist-get state :alternate)))
-    (user-error "Terminal %s is not at a shell prompt" (buffer-name buffer)))
-  (let* ((mark (car (last (ignore-errors (romacs--term-marks session)))))
-         (input (nth 1 mark)))
-    (with-current-buffer buffer
-      (save-restriction
-        (widen)
-        (let ((known (and (integerp input) (<= (point-min) input (point-max)))))
-          (when (or (nth 2 mark) (and waited (or (not known) (nth 3 mark) (nth 4 mark))))
-            (user-error "Terminal %s needs an idle shell prompt%s"
-                        (buffer-name) (if waited " with OSC 133 integration" "")))
-          (when (and known (not (string-blank-p (buffer-substring-no-properties input (point-max)))))
-            (user-error "Terminal %s has non-empty input at prompt" (buffer-name))))))))
+  (let ((hint (if waited "" " (pass require_prompt: false to send anyway)")))
+    (unless (and (plist-get state :shell-foreground) (not (plist-get state :alternate)))
+      (user-error "Terminal %s is not at a shell prompt%s" (buffer-name buffer) hint))
+    (let* ((mark (car (last (ignore-errors (romacs--term-marks session)))))
+           (input (nth 1 mark)))
+      (with-current-buffer buffer
+        (save-restriction
+          (widen)
+          (let ((known (and (integerp input) (<= (point-min) input (point-max)))))
+            (when (or (nth 2 mark) (and waited (or (not known) (nth 3 mark) (nth 4 mark))))
+              (user-error "Terminal %s needs an idle shell prompt%s"
+                          (buffer-name) (if waited " with OSC 133 integration" hint)))
+            (when (and known (not (string-blank-p (buffer-substring-no-properties input (point-max)))))
+              (user-error "Terminal %s has non-empty input at prompt%s" (buffer-name) hint))))))))
 
 (defvar-local romacs-agent-term--pending-run nil
   "A waited run (SESSION . STATE) until both its command and wait end.")

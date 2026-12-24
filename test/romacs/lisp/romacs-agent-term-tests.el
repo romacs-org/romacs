@@ -251,9 +251,12 @@
                   ((symbol-function 'romacs--term-send) (lambda (_s bytes) (push bytes sent)))
                   ((symbol-function 'romacs--term-close) #'ignore))
           ;; Default `require_prompt: true' blocks when TUI/subcommand is foreground.
-          (should-error
-           (romacs-agent-term--run (romacs-mcp--object "buffer" (buffer-name buf) "command" "ls"))
-           :type 'user-error)
+          (let* ((args (romacs-mcp--object "buffer" (buffer-name buf) "command" "ls"))
+                 (err (should-error (romacs-agent-term--run args) :type 'user-error)))
+            (should (string-match-p "require_prompt: false" (error-message-string err)))
+            (puthash "wait_ms" 1000 args)
+            (setq err (should-error (romacs-agent-term--run args) :type 'user-error))
+            (should-not (string-match-p "require_prompt: false" (error-message-string err))))
           (should-not sent)
           ;; Explicit `require_prompt: false' sends anyway.
           (let ((res (romacs-agent-term--run
