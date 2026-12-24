@@ -200,11 +200,12 @@ before a worker's, as it is what `romacs-agent-board-approve' allows."
           ((eq (romacs-agent-summary-user-wait-kind summary) 'plan) "presents its plan")
           (t (nth 2 (romacs-agent-ui--state-of (plist-get row :key)))))))
 
-(defun romacs-agent-board--note (row)
+(defun romacs-agent-board--note (row room)
   "ROW's second line, or nil: its project and what it asks, when it needs
-the user; what a thread at work says it is after."
+the user; what a thread at work says it is after.  Of ROOM columns a
+project's name takes a third at most, for what is asked to show."
   (cond ((romacs-agent-board--tone row)
-         (concat (propertize (concat (or (plist-get row :project) "") " · ") 'face 'romacs-agent-board-meta)
+         (concat (propertize (concat (romacs-truncate (or (plist-get row :project) "") (/ room 3)) " · ") 'face 'romacs-agent-board-meta)
                  (romacs-agent-board--small (romacs-agent-board--ask row))))
         ((memq (plist-get row :key) '(working waiting))
          (when-let* ((objective (romacs-agent-summary-objective (plist-get row :summary)))
@@ -224,7 +225,7 @@ the user, `error' when it failed or never started, else nil."
   "The `romacs-block' of ROW: a box in FACE, with an outline when EDGE.
 It stands clear of the next row's, and of the blank line over a heading."
   `(romacs-block :id ,(plist-get row :id) :face ,face :edge ,edge :radius 8
-                 :bleed (0 . ,(if (eq (plist-get row :kind) 'section) (cons (- 1 (default-line-height)) 0) '(-1 . -1)))))
+                 :bleed (0 . ,(if (eq (plist-get row :kind) 'section) (cons (- 1 (default-line-height)) 0) '(-2 . -2)))))
 
 (defun romacs-agent-board--selected-box (row)
   "The `romacs-block' of ROW at point: the fill still says its state, the
@@ -255,7 +256,7 @@ outline that point is here."
 has room for another tool's name."
   (let ((status (romacs-agent-board--status row)))
     (if (not (eq (plist-get row :key) 'working)) status
-      (let ((width (min 24 (max 15 (string-width status)))))
+      (let ((width (min 24 (max 12 (string-width status)))))
         (cl-flet ((cell (row) (romacs-agent-board--right-cell (romacs-agent-board--status row) width)))
           (propertize (cell row) 'romacs-list-live (list #'cell width)))))))
 
@@ -270,8 +271,8 @@ has room for another tool's name."
                 (concat (romacs-agent-board--lead (romacs-agent-board-state row))
                         (propertize (romacs-truncate (romacs-agent-board-title row) room) 'romacs-agent-board-title t))
                 right width t))
-         (note (romacs-agent-board--note row))
          (small (romacs-agent-board--small-room (- width romacs-agent-board--text-column 1)))
+         (note (romacs-agent-board--note row small))
          (text (if (not note) line
                  (concat line "\n" (romacs-agent-board--lead "") (romacs-truncate note small)))))
     (if-let* ((tone (romacs-agent-board--tone row)))
@@ -279,9 +280,9 @@ has room for another tool's name."
       text)))
 
 (defun romacs-agent-board--counts-text (counts)
-  "COUNTS, (WORKING . DONE), small and in their states' colours."
+  "COUNTS, (WORKING . DONE), small: what works in its colour, what ended quiet."
   (cl-flet ((said (n word face) (and (> n 0) (romacs-agent-board--small (format "%d %s" n word) face))))
-    (string-join (delq nil (list (said (car counts) "working" 'romacs-agent-running) (said (cdr counts) "done" 'romacs-agent-done)))
+    (string-join (delq nil (list (said (car counts) "working" 'romacs-agent-running) (said (cdr counts) "done" 'romacs-ui-card-note)))
                  (propertize "  " 'face 'romacs-agent-board-small))))
 
 (defun romacs-agent-board--section-line (row width)

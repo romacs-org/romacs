@@ -290,7 +290,7 @@ a plan only when it is offered to proceed with (`romacs-agent-plan-offer')."
 (defun romacs-agent-ui--aim-moved-p (session)
   "Note SESSION's objective and return whether it is another than before."
   (let ((aim (plist-get (romacs-agent-options session) :objective)))
-    (unless (equal aim (gethash session romacs-agent-ui--aims))
+    (unless (equal aim (gethash session romacs-agent-ui--aims 'unknown))
       (puthash session aim romacs-agent-ui--aims)
       t)))
 

@@ -448,7 +448,8 @@ Record each chat shown in `shown' as (SESSION ACTION)."
   (romacs-agent-board-tests--with
     (let ((session (mk "a" "a" 'running 10)))
       (cl-flet ((moved () (romacs-agent-ui--state-moved-p session '(:type changed))))
-        (moved)
+        ;; What was drawn before the first is not known.
+        (should (moved))
         (should-not (moved))
         (dolist (options '((:objective "Read the parser") nil))
           (setf (romacs-agent-options session) options)
@@ -470,7 +471,10 @@ Record each chat shown in `shown' as (SESSION ACTION)."
       (cl-letf (((symbol-function 'read-from-minibuffer) (lambda (&rest _) (signal 'quit nil))))
         (romacs-agent-board-filter))
       (should (equal romacs-agent-board--words '("theme")))
-      ;; Every section is open: folding one would show only once it is gone.
+      ;; All it finds shows: folding would show only once it is gone.
+      (let ((romacs-agent-board-finished-limit 0))
+        (romacs-agent-board--redraw)
+        (should-not (cl-find 'fold (romacs-list-shown-rows) :key (lambda (row) (plist-get row :kind)))))
       (should-error (romacs-agent-board-toggle-fold) :type 'user-error)
       (should-not romacs-agent-board--folds))))
 
@@ -531,7 +535,9 @@ Record each chat shown in `shown' as (SESSION ACTION)."
         (let* ((ask-row (funcall by-id "ask"))
                (lines (split-string (substring-no-properties (romacs-agent-board--line ask-row 54)) "\n")))
           (should (string-match-p (concat "\\` +" (romacs-agent-glyph 'chip-you) " +Approve build") (car lines)))
-          (should (string-match-p "\\` +one · Needs approval" (cadr lines))))
+          (should (string-match-p "\\` +one · Needs approval" (cadr lines)))
+          ;; A long name leaves room for what `a' would allow.
+          (should (string-search "Needs" (romacs-agent-board--line (plist-put (copy-sequence ask-row) :project (make-string 60 ?p)) 36))))
         ;; News has a mark in its colour; what rests a quiet one.
         (should (eq (get-text-property 0 'face (romacs-agent-board-state (funcall by-id "done"))) 'romacs-agent-done))
         (dolist (row (list (funcall by-id "seen") (funcall by-id "archived" t)))
@@ -642,6 +648,8 @@ Record each chat shown in `shown' as (SESSION ACTION)."
       (mk "w" "Worker" 'waiting-approval 5 :options '(:parent "p") :driver-state '(:asks ("r")))
       (mk "b" "Beta" 'running 20)
       (romacs-agent-board-tests--board
+        ;; One that waits is not said to work too.
+        (should (string-search " 1 needs you · 1 working" (substring-no-properties header-line-format)))
         (setq romacs-list--ticker (run-at-time 3600 nil #'ignore))
         (romacs-agent--raise parent '(:type tool :state started :name "Bash"))
         (setf (romacs-agent-turn-start parent) (- (float-time) 7200))

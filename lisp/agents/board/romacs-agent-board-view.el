@@ -348,12 +348,14 @@ Each row is a plist of :kind (`thread', `history', `more', or `reading'),
 ;;; Header
 
 (defun romacs-agent-board--at-work (rows)
-  "How many threads of ROWS need the user and how many work, or nil."
-  (let* ((needs (cl-count 'needs rows :key (lambda (row) (plist-get row :section))))
-         (working (car (romacs-agent-board--counts rows)))
-         (said (delq nil (list (and (> needs 0) (format "%d need%s you" needs (if (= needs 1) "s" "")))
-                               (and (> working 0) (format "%d working" working))))))
-    (and said (string-join said " · "))))
+  "How many threads of ROWS need the user and how many others work, or nil."
+  (let* ((others (cl-remove 'needs rows :key #'romacs-agent-board--own-section))
+         (needs (- (length rows) (length others)))
+         (working (car (romacs-agent-board--counts others)))
+         (said (delq nil (list (and (> needs 0) (propertize (format "%d need%s you" needs (if (= needs 1) "s" ""))
+                                                            'face 'romacs-agent-approval))
+                               (and (> working 0) (propertize (format "%d working" working) 'face 'romacs-popup-also))))))
+    (and said (string-join said (propertize " · " 'face 'romacs-popup-also)))))
 
 (defun romacs-agent-board--header (width rows)
   "Name the view and count its ROWS on one line WIDTH columns wide."
@@ -372,9 +374,8 @@ Each row is a plist of :kind (`thread', `history', `more', or `reading'),
          ;; Those the store holds past the ones drawn count too.
          (count (+ (cl-count-if (lambda (r) (memq (plist-get r :kind) '(thread history))) rows)
                    romacs-agent-board--more-sessions))
-         (right (propertize (or (romacs-agent-board--at-work rows)
-                                (format "%d session%s" count (if (= count 1) "" "s")))
-                            'face 'romacs-popup-also)))
+         (right (or (romacs-agent-board--at-work rows)
+                    (propertize (format "%d session%s" count (if (= count 1) "" "s")) 'face 'romacs-popup-also))))
     (romacs-agent-board--align-right (romacs-truncate title (max 8 (- width (string-width right) 3))) right width)))
 
 ;;; Drawing
@@ -521,10 +522,9 @@ left point on, unless the user moves off it.  With nil, give up."
 but for one project alone, and for Settled, by time."
   (setq romacs-agent-board--rows rows)
   (if (or romacs-agent-board--settled romacs-agent-board--project) rows
-    (romacs-agent-board--arranged rows (romacs-agent-board--sections)
-                                  (if romacs-agent-board--words (mapcar (lambda (section) (cons section 'open)) (romacs-agent-board--sections))
-                                    romacs-agent-board--folds)
-                                  at)))
+    ;; What a filter finds shows, all of it.
+    (let ((romacs-agent-board-finished-limit (unless romacs-agent-board--words romacs-agent-board-finished-limit)))
+      (romacs-agent-board--arranged rows (romacs-agent-board--sections) (unless romacs-agent-board--words romacs-agent-board--folds) at))))
 
 (defun romacs-agent-board--first-thread ()
   "The id of the first thread shown, or nil."

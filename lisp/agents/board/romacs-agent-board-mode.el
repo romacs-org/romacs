@@ -407,6 +407,11 @@ after it."
   (setq romacs-agent-board--window-size nil romacs-agent-board--order nil
         romacs-agent-board--history-stale t romacs-agent-board--listing nil
         romacs-agent-board--wanted nil)
+  ;; A project's sessions may have recorded other directories since.
+  (pcase romacs-agent-board--project
+    (`(,directory ,label . ,recorded)
+     (setq romacs-agent-board--project
+           (cl-list* directory label (seq-union recorded (romacs-agent-board--directories (car recorded)))))))
   (romacs-agent-board--compare))
 
 (defun romacs-agent-board--revert (&rest _)
@@ -592,10 +597,10 @@ Another machine's is not: its connection is gone."
 (defun romacs-agent-board--restore (_what how)
   "Fill the board as HOW says, then know what others recorded."
   (require 'romacs-agent-board)
+  (setq romacs-agent-board--project (plist-get how :only))
   (romacs-agent-board--start-over)
   (setq romacs-agent-board--settled (plist-get how :settled)
         romacs-agent-board--words (plist-get how :words)
-        romacs-agent-board--project (plist-get how :only)
         romacs-agent-board--folds (plist-get how :folds)
         romacs-agent-board--all-history (plist-get how :all-history)
         romacs-agent-board--window-size (plist-get how :window))

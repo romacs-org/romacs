@@ -44,17 +44,20 @@ recorded, which the abbreviation may not expand back to.")
       (when-let* ((summary (plist-get row :summary))) (romacs-agent-summary-cwd summary))
       (plist-get (plist-get row :item) :cwd)))
 
+(defun romacs-agent-board--directories (recorded)
+  "Every directory a session of RECORDED's project recorded, RECORDED first."
+  (let ((home (romacs-agent-project-home recorded)))
+    (seq-uniq
+     (cons recorded
+           (ignore-error romacs-agent-store-unread
+             (cl-loop for (cwd) in (romacs-agent-index-directories)
+                      when (equal (romacs-agent-project-home cwd) home) collect cwd))))))
+
 (defun romacs-agent-board--project-of (row)
   "ROW's project to show alone (`romacs-agent-board--project')."
   (when-let* ((directory (plist-get row :cwd)))
-    (let* ((recorded (or (romacs-agent-board--recorded row) (expand-file-name directory)))
-           (home (romacs-agent-project-home recorded)))
-      (cl-list* directory (plist-get row :project)
-                (seq-uniq
-                 (cons recorded
-                       (ignore-error romacs-agent-store-unread
-                         (cl-loop for (cwd) in (romacs-agent-index-directories)
-                                  when (equal (romacs-agent-project-home cwd) home) collect cwd))))))))
+    (cl-list* directory (plist-get row :project)
+              (romacs-agent-board--directories (or (romacs-agent-board--recorded row) (expand-file-name directory))))))
 
 ;;; Sections
 

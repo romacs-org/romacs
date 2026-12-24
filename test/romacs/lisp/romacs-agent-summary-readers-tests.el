@@ -76,7 +76,7 @@
 (defun romacs-agent-summary-readers--board ()
   (with-temp-buffer
     (romacs-agent-board-mode)
-    (romacs-agent-board--render (current-buffer) 100)
+    (let ((romacs-agent-board-finished-limit nil)) (romacs-agent-board--render (current-buffer) 100))
     (mapcar
      (lambda (row)
        (let* ((id (plist-get row :id))
@@ -115,40 +115,40 @@
 (defconst romacs-agent-summary-readers--golden-board
   '(("approval" approval
      "    approval                                                                                    now"
-     "    one  Needs approval")
+     "    one · Needs approval")
     ("question" question
      "    question                                                                                    now"
-     "    one  Asks you")
+     "    one · Asks you")
     ("failed" failed
      "    failed                                                                                      now"
-     "    one  Failed")
+     "    one · Failed")
     ("working" working
-     "    working                                                                               Read  20s"
+     "    working                                                                              Read   20s"
      nil)
     ("workers" waiting
-     "    workers                                                                            waiting  now"
+     "    workers                                                                           waiting   now"
      nil)
     ("watching" watching
-     "    watching                                                                    waiting: a job  now"
+     "    watching                                                                   waiting: a job   now"
      nil)
     ("idle" idle
-     "    idle                                                                                  Idle  now"
+     "    idle                                                                                 Idle   now"
      nil)
     ("parent" idle
-     "    parent                                                                                Idle  now"
+     "    parent                                                                               Idle   now"
      nil)
     ("stored" idle
-     "    stored                                                                                Idle  now"
+     "    stored                                                                               Idle   now"
      nil)
     ("selection" idle
-     "    selection                                                                             Idle  now"
+     "    selection                                                                            Idle   now"
      nil)
     ("cancelled" ended
-     "    cancelled                                                                            Ended  now"
+     "    cancelled                                                                           Ended   now"
      nil)))
 (defconst romacs-agent-summary-readers--golden-remote
   '(("remote" working
-     "    remote                                                                                Edit  15s"
+     "    remote                                                                               Edit   15s"
      nil)))
 (defconst romacs-agent-summary-readers--golden-annotations
   '("  Idle claude · reported one"

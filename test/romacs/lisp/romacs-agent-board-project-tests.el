@@ -116,6 +116,12 @@ directory recorded, which the abbreviation shown may not expand back to."
           (should (equal (mapcar (lambda (row) (plist-get row :id)) (romacs-list-shown-rows)) '("a")))
           (should (string-search "Agents › a/api " (substring-no-properties header-line-format)))
           (should (equal (nth 2 (romacs-agent-board--scope romacs-agent-log-local)) '(("/mnt/src/a/api"))))
-          (romacs-agent-board-narrow-project))))))
+          (romacs-agent-board-narrow-project))
+        ;; A directory of it recorded since is asked for once drawn anew.
+        (romacs-agent-board-narrow-project)
+        (cl-letf (((symbol-function 'romacs-agent-index-directories) (lambda () '(("/mnt/src/a/api") ("/mnt/src/a/api-two") ("/mnt/src/b"))))
+                  ((symbol-function 'romacs-agent-project-home) (lambda (cwd) (if (string-search "/a/" cwd) "/mnt/src/a/api" cwd))))
+          (romacs-agent-board--start-over)
+          (should (equal (cddr romacs-agent-board--project) '("/mnt/src/a/api" "/mnt/src/a/api-two"))))))))
 
 ;;; romacs-agent-board-project-tests.el ends here
