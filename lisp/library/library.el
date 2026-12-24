@@ -303,10 +303,7 @@ for those it begins and one nothing has being unknown."
   "The page of up to N items that meet CONDITION in the stretch at ANCHOR."
   (let* ((backward (or (eq anchor 'last) (eq (car-safe anchor) 'before)))
          (end (library--stretch-end (and (consp anchor) (cddr anchor)) backward))
-         (all (library--and condition
-                           ;; The first is one the index ends at, the second is exact.
-                           (and end (cons (if backward "words >= ? AND (words, path) >= (?, ?)" "words <= ? AND (words, path) <= (?, ?)")
-                                          (cons (car end) end)))))
+         (all (library--and condition (and end (cons (format "(words, path) %s (?, ?)" (if backward ">=" "<=")) end))))
          (page (romacs-rows-ask (library--rows-of "items INDEXED BY items_words" (car all) (cdr all)) nil anchor n #'ignore)))
     ;; What is past the stretch is still to see.
     (cond ((or (null end) (plist-get page (if backward :less :more))) page)
@@ -352,11 +349,11 @@ without one count as nil.  Of the items QUERY finds alone it looks at each
 of them, which is too much to do at every key."
   (let* ((name (symbol-name field)) (where (and query (library-query-where query)))
          (counts (if (null (car where)) (library--counts name)
-                   (sqlite-select (library--database)
-                                  (format (if (eq field 'tag) "SELECT tag, count(*) FROM items JOIN tags USING (path) WHERE %s GROUP BY 1 ORDER BY 2 DESC, 1"
-                                            (format "SELECT ifnull(%s, ''), count(*) FROM items WHERE %%s GROUP BY 1 ORDER BY 2 DESC, 1" name))
-                                          (car where))
-                                  (cdr where)))))
+                   (apply #'library--select
+                          (format (if (eq field 'tag) "SELECT tag, count(*) FROM items JOIN tags USING (path) WHERE %s GROUP BY 1 ORDER BY 2 DESC, 1"
+                                    (format "SELECT ifnull(%s, ''), count(*) FROM items WHERE %%s GROUP BY 1 ORDER BY 2 DESC, 1" name))
+                                  (car where))
+                          (cdr where)))))
     (mapcar (pcase-lambda (`(,value ,n)) (cons (unless (equal value "") (if (eq field 'type) (intern value) value)) n)) counts)))
 
 (defun library--states ()
