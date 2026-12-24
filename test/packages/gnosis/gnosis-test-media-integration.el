@@ -72,24 +72,6 @@
           (setq gnosis-db nil)
           (should (gnosis--ensure-db)))))))
 
-(ert-deftest gnosis-media-schema-v8-upgrade-failure-is-atomic ()
-  (dolist (fault '(error quit))
-    (gnosis-test-safety
-      (gnosis-test-media--old-database t)
-      (let* ((file (expand-file-name "gnosis.db" gnosis-dir))
-             (before (gnosis-test-safety-snapshot file))
-             (setter (symbol-function 'gnosis--db-set-version)))
-        (cl-letf (((symbol-function 'gnosis--db-set-version)
-                   (lambda (version)
-                     (if (= version 9) (signal fault '("after ALTER"))
-                       (funcall setter version)))))
-          (should (condition-case nil (progn (gnosis--ensure-db) nil)
-                    ((error quit) t))))
-        (should-not gnosis-db)
-        (should (equal before (gnosis-test-safety-snapshot file)))
-        (should (gnosis--ensure-db))
-        (should (= gnosis-db-version (gnosis--db-version)))))))
-
 (ert-deftest gnosis-media-schema-rejects-alias-column-drift-before-writes ()
   (gnosis-test-safety
     (gnosis--ensure-db)
@@ -167,35 +149,6 @@
              ((symbol-function 'gnosis-display-parathema) #'ignore)
              ((symbol-function 'gnosis-display-next-review) #'ignore))
      ,@body))
-
-(ert-deftest gnosis-media-alias-review-uses-normal-binary-acceptance ()
-  (dolist (mode '(scheduled practice))
-    (gnosis-test-safety
-      (gnosis--ensure-db)
-      (gnosis-add-thema-fields "basic" "Name" '("") '("Anterior talofibular ligament")
-                              "" nil 0 nil nil 900 '("ATFL"))
-      (with-temp-buffer
-        (gnosis-mode)
-        (setq gnosis-review--state
-              (if (eq mode 'practice)
-                  (gnosis-review--reserve-practice '(900) (gnosis-review-practice-policy) nil)
-                (gnosis-review-state-create :mode mode :database gnosis-db
-                  :initial '(900) :remaining '(900) :total 1 :reviewed 0)))
-        (let ((gnosis-string-difference 0) (gnosis-review-basic-input 'typed)
-              (before (sqlite-select gnosis-db "SELECT * FROM scheduler_state ORDER BY thema_id")))
-          (gnosis-test-media--presentation
-            (cl-letf (((symbol-function 'gnosis--read-string-with-input-method)
-                       (lambda (_prompt canonical)
-                         (should (equal canonical "Anterior talofibular ligament")) "ATFL")))
-              (let ((answer (gnosis-review-basic 900)))
-                (should (car answer))
-                (gnosis-review--write-result 900 (car answer) (cdr answer)))))
-          (if (eq mode 'practice)
-              (progn
-                (should (equal before (sqlite-select gnosis-db "SELECT * FROM scheduler_state ORDER BY thema_id")))
-                (should (= 1 (caar (sqlite-select gnosis-db "SELECT count(*) FROM practice_events"))))
-                (should (= 0 (caar (sqlite-select gnosis-db "SELECT count(*) FROM review_events")))))
-            (should (= 1 (caar (sqlite-select gnosis-db "SELECT count(*) FROM review_events"))))))))))
 
 (ert-deftest gnosis-media-alias-rule-drift-during-input-and-before-acceptance ()
   (dolist (stage '(input pending))

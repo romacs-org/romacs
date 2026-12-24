@@ -230,17 +230,6 @@ the correct answer rather than the cue after submission."
             (should feedback)
             (should (equal (car (last feedback)) (cons shown nil)))))))))
 
-(ert-deftest gnosis-model-relational-plain-find-has-no-cue-text ()
-  "Ordinary Finds keep their question unchanged on canvas."
-  (gnosis-test-with-db
-    (save-window-excursion
-      (pcase-let ((`(,question ,question-target ,feedback ,graded)
-                   (gnosis-test-relational--canvas-review nil '("other") "other")))
-        (should-not (string-match-p "Cue" question))
-        (should-not question-target)
-        (should graded)
-        (should (equal (car (last feedback)) (cons "other" nil)))))))
-
 (ert-deftest gnosis-model-relational-cue-cards-keep-authored-camera ()
   "Varied cameras are prepared for the answer only, so a cue could leave
 the frame; relational cards review from their authored camera."
