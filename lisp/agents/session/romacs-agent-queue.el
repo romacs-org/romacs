@@ -123,7 +123,7 @@ take their single row off the queue before launching."
               (assq-delete-all parts (gethash session romacs-agent--unconfirmed)))
         (dolist (part parts) (setf (romacs-agent-item-held part) nil))
         (when marked (romacs-agent--save-delivery session parts))
-        (when early (romacs-agent--keep-item session (car parts)))))))
+        (when early (romacs-agent--keep-queued session (car parts)))))))
 
 (defvar romacs-agent--delivering (make-hash-table :test #'eq)
   "Groups still reserved by their session while delivery callbacks run.")
@@ -156,6 +156,14 @@ take their single row off the queue before launching."
   "IDs awaiting their live group's echo in SESSION."
   (cl-loop for group in (gethash session romacs-agent--unconfirmed)
            append (mapcar #'romacs-agent-item-id (car group))))
+
+(defun romacs-agent--keep-queued (session item &optional done)
+  "Keep ITEM of SESSION's queue (`romacs-agent--keep-item', DONE as there)
+unless, as its row is written, it neither waits nor awaits its echo."
+  (romacs-agent--keep-item session item done
+                           (lambda () (or (memq item (romacs-agent-queue session))
+                                          (cl-some (lambda (group) (memq item (car group)))
+                                                   (gethash session romacs-agent--unconfirmed))))))
 
 (defun romacs-agent--inactive-rows (session saved)
   "Rows of SAVED neither queued nor awaiting an echo in SESSION."
@@ -638,7 +646,7 @@ selection's restart under way brings it back itself."
   (push item (romacs-agent-queue session))
   (cl-incf (romacs-agent-queue-length session))
   (unless (romacs-agent-queue-tail session) (setf (romacs-agent-queue-tail session) (romacs-agent-queue session)))
-  (prog1 (romacs-agent--keep-item session item done)
+  (prog1 (romacs-agent--keep-queued session item done)
     (unless romacs-agent--queue-quiet (romacs-agent--changed session))))
 
 (defun romacs-agent--enqueue (session item)
@@ -654,7 +662,7 @@ selection's restart under way brings it back itself."
         (setcdr (romacs-agent-queue-tail session) cell)
       (setf (romacs-agent-queue session) cell))
     (setf (romacs-agent-queue-tail session) cell))
-  (prog1 (romacs-agent--keep-item session item)
+  (prog1 (romacs-agent--keep-queued session item)
     (unless romacs-agent--queue-quiet (romacs-agent--changed session))))
 
 (defun romacs-agent--restored-order (waiting kept)

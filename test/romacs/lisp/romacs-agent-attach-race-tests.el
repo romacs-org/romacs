@@ -168,6 +168,41 @@
             (should (equal (mapcar #'car (romacs-agent-unconfirmed-messages fresh))
                            (unless (eq when-ack 'echo) '("retry"))))))))))
 
+(ert-deftest romacs-agent-attach-race-sent-while-it-is-saved ()
+  ;; A message waits in the queue before its row is written.  Sent, or let
+  ;; go, in that time, it is never one a restart finds unsent.
+  (dolist (meanwhile '(sent echoed dropped waiting))
+    (romacs-agent-attach-race-tests--replay
+      (let ((temporary (symbol-function 'romacs-mcp-private-temporary))
+            (item (romacs-agent-item "once" :id "once" :user t))
+            (romacs-agent--dispatching nil) writes)
+        (process-put old 'ring-host t)
+        (process-put old 'host-run "same")
+        (setf (romacs-agent-caught-up session) t)
+        (cl-letf (((symbol-function 'process-send-string) (lambda (p _) (push p writes)))
+                  ((symbol-function 'run-at-time) #'ignore)
+                  ((symbol-function 'romacs-mcp-private-temporary)
+                   (lambda (file)
+                     (when (and (not paused) (equal (file-name-nondirectory file) "queued.json"))
+                       (setq paused t)
+                       (pcase meanwhile
+                         ((or 'sent 'echoed) (romacs-agent--dispatch session))
+                         ('dropped (should (romacs-agent-queue-drop session item))))
+                       (when (eq meanwhile 'echoed)
+                         (romacs-agent--confirm-input session (romacs-mcp--object "romacsQueued" "once"))))
+                     (funcall temporary file))))
+          (romacs-agent--enqueue session item)
+          (should paused)
+          (should (equal writes (and (memq meanwhile '(sent echoed)) (list old))))
+          (let ((fresh (romacs-agent--make :id id :dir dir :state 'ended :harness 'claude)))
+            (romacs-agent--restore-queue fresh nil)
+            (should (equal (mapcar #'car (romacs-agent-queue fresh)) (and (eq meanwhile 'waiting) '("once"))))
+            (should (equal (mapcar #'car (romacs-agent-unconfirmed-messages fresh)) (and (eq meanwhile 'sent) '("once")))))
+          ;; Its echo, come later, leaves nothing kept.
+          (when (eq meanwhile 'sent)
+            (romacs-agent--confirm-input session (romacs-mcp--object "romacsQueued" "once"))
+            (should-not (romacs-agent-store-queued id))))))))
+
 (ert-deftest romacs-agent-attach-race-stop-during-recovery ()
   (dolist (close-during '(t nil))
     (let* ((romacs-agent--unit-stops (make-hash-table :test #'equal))

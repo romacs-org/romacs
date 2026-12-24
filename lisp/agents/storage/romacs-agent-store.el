@@ -183,7 +183,7 @@ Lisp caller's string can hold) goes to no harness and no store."
                       "messages" (vconcat (mapcar #'romacs-agent--message-json (romacs-agent-item-messages item)))
                       "own" (or (romacs-agent-item-own item) :null)
                       "user" (if (romacs-agent-item-user item) t :false)
-                      "sending" (if (eq (romacs-agent-item-held item) 'sending) t :false)
+                      "sending" (if (memq (romacs-agent-item-held item) '(sending written)) t :false)
                       ;; An interrupt's: still first, and alone, after a restart.
                       "front" (if (romacs-agent-item-front item) t :false)))
 
@@ -354,14 +354,15 @@ Calls DONE with `(ok t)' or `(error ERR)'."
     (when done (funcall done answer))
     answer))
 
-(defun romacs-agent-store-queued-put (id item &optional done)
-  "Keep ITEM, waiting in the queue of the session ID names, in `DIR/queued.json'."
+(defun romacs-agent-store-queued-put (id item &optional done wanted)
+  "Keep ITEM, waiting in the queue of the session ID names, in `DIR/queued.json'.
+WANTED, when given, is asked as the row is written: nil writes none."
   (romacs-agent-store--queued-mutate
    id
    (lambda (items)
      (let ((item-id (romacs-agent-item-id item)))
        (append (cl-remove-if (lambda (row) (equal (romacs-agent-item-id row) item-id)) items)
-               (list item))))
+               (and (or (null wanted) (funcall wanted)) (list item)))))
    done))
 
 (defun romacs-agent-store--replace-queued (rows items)
@@ -447,25 +448,28 @@ Call DONE with the result of the single write."
 prompt either, written at once or not at all."
   (not (or (romacs-agent-item-delivered item) (romacs-agent-item-valid item) (romacs-agent-item-token item))))
 
-(defun romacs-agent--keep-item (session item &optional done)
+(defun romacs-agent--keep-item (session item &optional done wanted)
   "Keep ITEM, waiting in SESSION's queue, across a restart in `DIR/queued.json'
 when the agents' state root exists.  Marks the session (`romacs-agent-mark')
 and sets ITEM kept only once the durable write succeeds.  DONE, when given,
 receives `(ok VALUE)' or `(error ERR)', or `(ok nil)' when nothing is written;
-returns that same answer."
+returns that same answer.  The write can wait while ITEM is sent or let
+go: WANTED, when given, says as it is made whether to keep ITEM still."
   (if (not (and (romacs-agent--keepable-p item) (not (romacs-agent-item-kept item))
                 (file-directory-p (romacs-agent--state-root)) (romacs-agent--encodable-p item)))
       (progn (when done (funcall done '(ok nil))) '(ok nil))
     (setf (romacs-agent-item-id item) (or (romacs-agent-item-id item) (romacs-agent--uuid)))
-    (let ((result nil))
+    (let ((result nil) (keep t))
       (romacs-agent-store-queued-put
        (romacs-agent-id session) item
        (lambda (answer)
          (setq result answer)
-         (when (eq (car answer) 'ok)
-           (romacs-agent-mark (romacs-agent-id session) 'queued t)
-           (setf (romacs-agent-item-kept item) t))
-         (when done (funcall done answer))))
+         (when (and keep (eq (car answer) 'ok))
+           ;; Before the mark, whose write can wait.
+           (setf (romacs-agent-item-kept item) t)
+           (romacs-agent-mark (romacs-agent-id session) 'queued t))
+         (when done (funcall done answer)))
+       (lambda () (setq keep (or (null wanted) (funcall wanted)))))
       (or result '(ok t)))))
 
 (defun romacs-agent--unkeep-items (session items)
