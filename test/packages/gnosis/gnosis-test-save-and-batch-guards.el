@@ -13,6 +13,7 @@
 (require 'gnosis-agent)
 (require 'gnosis-review)
 (require 'gnosis-inbox)
+(require 'gnosis-leech)
 
 ;;; Scheduled batches
 
@@ -213,6 +214,116 @@ BODY runs in the inbox view."
       (gnosis-inbox-accept)
       (should (equal '("New card" "Old card")
                      (sort (gnosis-select 'keimenon 'themata nil t) #'string<))))))
+
+(ert-deftest gnosis-guards-inbox-keeps-what-another-writer-changed ()
+  "Adding and accepting refuse a file another agent rewrote meanwhile."
+  (gnosis-test-guards--with-proposal target
+    (cl-flet* ((text () (gnosis-inbox--read (gnosis-inbox-file)))
+               (add (question)
+                 (gnosis-inbox-propose-rework
+                  target (list (list :type "basic" :keimenon question :answer '("new")
+                                     :span question))
+                  :agent "test" :reason "rework"))
+               (refuses (writer other action)
+                 (let ((original (symbol-function writer)) theirs)
+                   (cl-letf (((symbol-function writer)
+                              (lambda (&rest args)
+                                (cl-letf (((symbol-function writer) original))
+                                  (unless theirs
+                                    (funcall other)
+                                    (setq theirs (text)))
+                                  (apply original args)))))
+                     (should-error (funcall action) :type 'user-error))
+                   (should (equal theirs (text))))))
+      (refuses 'gnosis-inbox--validate-in-scratch
+               (lambda () (add "Theirs")) (lambda () (add "Mine")))
+      (gnosis-inbox-reload)
+      (gnosis-inbox-skip)
+      ;; The other agent shortens the entry before the one being accepted.
+      (refuses 'gnosis-save-thema
+               (lambda () (write-region (string-replace "New card" "New" (text)) nil
+                                        (gnosis-inbox-file) nil 'silent))
+               #'gnosis-inbox-accept)
+      ;; The card is saved: reload, then close its entry without a second one.
+      (should-error (gnosis-inbox-accept) :type 'user-error)
+      (gnosis-inbox-accept)
+      (should (equal '("Old card" "Theirs")
+                     (sort (gnosis-select 'keimenon 'themata nil t) #'string<)))
+      (should (equal '(pending applied)
+                     (mapcar (lambda (entry) (plist-get entry :state))
+                             (gnosis-inbox-parse (text))))))))
+
+(ert-deftest gnosis-guards-inbox-never-accepts-into-another-database ()
+  (gnosis-test-guards--with-proposal target
+    (let ((text (gnosis-inbox--read gnosis-inbox--file))
+          (file gnosis-inbox--file))
+      (gnosis-test-with-db
+        ;; The same card is there too, so only the database tells them apart.
+        (gnosis-test--add-basic-thema "Old card" "old" nil nil target)
+        (should-error (gnosis-inbox-accept) :type 'user-error)
+        (should (equal '("Old card") (gnosis-select 'keimenon 'themata nil t))))
+      (should (equal text (gnosis-inbox--read file))))))
+
+(ert-deftest gnosis-guards-split-inbox-draft-saves-whole-or-not-at-all ()
+  (gnosis-test-guards--with-proposal _target
+    (gnosis-inbox-edit)
+    (goto-char (point-max))
+    (let ((start (point)) (draft (current-buffer)) (file (gnosis-inbox-file))
+          (execute (symbol-function 'sqlite-execute)))
+      (gnosis-export--insert-thema "NEW" "basic" "Second half" nil "two")
+      ;; Editing again must not write into the open draft.
+      (let ((text (buffer-string)))
+        (with-current-buffer "*Gnosis Inbox*"
+          (should-error (gnosis-inbox-edit) :type 'user-error))
+        (set-buffer draft)
+        (should (equal text (buffer-string))))
+      (narrow-to-region start (point-max))
+      ;; An agent rewrites the entry just as the save begins.
+      (let ((proposal (gnosis-inbox--read file)))
+        (cl-letf (((symbol-function 'sqlite-execute)
+                   (lambda (db sql &rest args)
+                     (prog1 (apply execute db sql args)
+                       (when (equal sql "BEGIN IMMEDIATE")
+                         (write-region (string-replace "New card" "Their card" proposal)
+                                       nil file nil 'silent))))))
+          (should-error (gnosis-save) :type 'user-error))
+        (should (equal '("Old card") (gnosis-select 'keimenon 'themata nil t)))
+        (write-region proposal nil file nil 'silent))
+      (gnosis-save)
+      (should (equal '("New card" "Old card" "Second half")
+                     (sort (gnosis-select 'keimenon 'themata nil t) #'string<))))))
+
+(ert-deftest gnosis-guards-annotation-changes-only-the-explanation ()
+  (gnosis-test-with-db
+    (let* ((basic (gnosis-add-thema-fields "basic" "Question" '("") '("answer") "Note."
+                                           '("test") 0 nil nil nil '("alias")))
+           (open (gnosis-add-thema-fields "agent-eval" "Explain" '("") '("reference") "Note."
+                                          '("test") 0 nil nil nil nil "Rubric"))
+           (_ (sqlite-execute gnosis-db "UPDATE themata SET source_guid = 'origin'"))
+           (stored (lambda () (list (sqlite-select gnosis-db "SELECT * FROM themata ORDER BY id")
+                                    (gnosis-select '* 'thema-tag))))
+           (before (funcall stored))
+           (propose (lambda (id key value)
+                      (should (equal '(added)
+                                     (mapcar (lambda (result) (plist-get result :status))
+                                             (gnosis-leech-propose
+                                              id (list (plist-put (gnosis-leech-annotation-draft
+                                                                   id (format "More on %s." key))
+                                                                  key value))
+                                              :kind "rework-annotate" :agent "test" :reason "x"))))
+                      (car (last (gnosis-inbox-parse
+                                  (gnosis-inbox--read (gnosis-inbox-file))))))))
+      (pcase-dolist (`(,id ,key ,value) `((,basic :aliases ("other"))
+                                          (,basic :tags ("other"))
+                                          (,open :rubric "Easier rubric")))
+        (ert-info ((format "%s" key))
+          (should-error (gnosis-inbox-apply (funcall propose id key value)) :type 'user-error)
+          (should (equal before (funcall stored)))))
+      (dolist (id (list basic open))
+        (gnosis-inbox-apply (funcall propose id :parathema "Note.\n\nMore."))
+        (should (equal "Note.\n\nMore." (gnosis-get 'parathema 'extras `(= id ,id)))))
+      ;; Its import origin included.
+      (should (equal before (funcall stored))))))
 
 (provide 'gnosis-test-save-and-batch-guards)
 ;;; gnosis-test-save-and-batch-guards.el ends here

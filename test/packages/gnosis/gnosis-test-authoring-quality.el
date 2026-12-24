@@ -181,7 +181,10 @@
         (cl-letf (((symbol-function 'sqlite-execute)
                    (lambda (db sql &rest args)
                      (prog1 (apply execute db sql args)
-                       (when (equal sql "COMMIT") (setq quit-flag t))))))
+                       (when (equal sql "COMMIT")
+                         (setq quit-flag t)
+                         ;; Any later wait may notice the key.
+                         (sit-for 0))))))
           (should (eq 'quit (car (condition-case condition
                                     (gnosis-test-authoring-quality--key draft "C-c C-c")
                                   (quit condition))))))

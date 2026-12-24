@@ -90,6 +90,21 @@
       (drain)
       (gnosis-test-dashboard--assert-marks nil))))
 
+(ert-deftest gnosis-dashboard-marks-saved-card-keeps-its-highlight ()
+  "Saving a card redraws its row, highlighted only if it is marked."
+  (gnosis-test-with-db
+    (dolist (id '(1 2 3))
+      (gnosis-test--add-basic-thema (number-to-string id) "Answer" nil nil id))
+    (gnosis-test-dashboard--with-view
+      (gnosis-dashboard-output-themata '(1 2 3))
+      (drain)
+      (gnosis-dashboard--goto-id 2)
+      (call-interactively (local-key-binding (kbd "m")))
+      (dolist (id '(1 2 3))
+        (gnosis-update 'themata '(= keimenon "Updated") `(= id ,id))
+        (gnosis-dashboard-update-entry id)
+        (gnosis-test-dashboard--assert-marks '(2))))))
+
 (ert-deftest gnosis-dashboard-marks-sorted-actions ()
   "Delete and suspend change exactly the rows advertised after native sorting."
   (dolist (action '("d" "s"))
