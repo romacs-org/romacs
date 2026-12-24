@@ -116,7 +116,7 @@ impl Relay {
     pub(super) fn ask_later(state: &mut State, call: &mut Call, now: Instant) -> bool {
         let since = match call.place {
             Place::Lost { since, .. } => since,
-            Place::Written if question(call, &question_id(call.admission)).is_some() => now,
+            Place::Written(_) if question(call, &question_id(call.admission)).is_some() => now,
             _ => return false,
         };
         state.tokens += 1;
@@ -284,7 +284,7 @@ mod tests {
             let (queue, lines) = std::sync::mpsc::sync_channel(4);
             let control = sent.try_clone().unwrap();
             state.upstream = Some(super::super::Upstream { number: 1, since: Instant::now(), queue, control });
-            (lost.admission, lost.place) = (1, Place::Written);
+            (lost.admission, lost.place) = (1, Place::Written(Instant::now()));
             assert!(Relay::ask_later(&mut state, &mut lost, Instant::now()));
             state.calls.insert(lost);
             assert!(Relay::ask(&mut state, &wire));
@@ -299,6 +299,42 @@ mod tests {
         let mut text = String::new();
         editor.read_to_string(&mut text).unwrap();
         (relay, wire, text)
+    }
+
+    #[test]
+    fn a_burst_and_its_recovery_leave_room_for_control() {
+        let relay = std::sync::Arc::new(relay(30));
+        let (control, _editor) = std::os::unix::net::UnixStream::pair().unwrap();
+        let (queue, lines) = std::sync::mpsc::sync_channel(64);
+        relay.lock().upstream = Some(super::super::Upstream { number: 1, since: Instant::now(), queue, control });
+        for id in 1..=20 {
+            relay.from_harness(&json!({"jsonrpc":"2.0","id":id,"method":"tools/call","params":{"name":"t"}}).to_string());
+        }
+        relay.from_harness(r#"{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":20}}"#);
+        relay.from_harness(r#"{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":99}}"#);
+        let sent: Vec<_> = lines.try_iter().collect();
+        assert_eq!(sent.len(), 13);
+        assert!(sent.last().unwrap().text.contains("99"));
+        let mut state = relay.lock();
+        assert!(state.calls.get(&Id::token("20")).is_none());
+        for line in &sent[..12] {
+            let wire = &line.call.as_ref().unwrap().0;
+            let mut lost = state.calls.remove(wire).unwrap();
+            lost.place = Place::Written(Instant::now());
+            assert!(Relay::ask_later(&mut state, &mut lost, Instant::now()));
+            state.calls.insert(lost);
+        }
+        Relay::send_held(&mut state);
+        let questions: Vec<_> = lines.try_iter().collect();
+        assert_eq!(questions.len(), 12);
+        assert!(questions.iter().all(|line| line.text.contains(TOOL)));
+        let refused = json!({"error":{"code":-32000,"message":"Request not executed: too many calls waiting"}});
+        let answer = relay.looked_up(&mut state, &question_id(1), Some(&refused)).unwrap();
+        assert!(matches!(answer, Looked::Answer(text) if text.contains("outcome unknown")));
+        Relay::send_held(&mut state);
+        let next = lines.try_recv().unwrap();
+        assert_eq!(next.call.unwrap().0, Id::token("13"));
+        assert!(lines.try_recv().is_err());
     }
 
     #[test]

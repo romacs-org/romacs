@@ -462,6 +462,15 @@ impl Relay {
             drop(state);
             return self.to_harness(&invalid(&call.id, DUPLICATE));
         }
+        if call.method == "tools/call" {
+            if state.calls.full() {
+                drop(state);
+                return self.to_harness(&refusal(&call.id, &call.method, "not executed: too many outstanding calls"));
+            }
+            call.place = Place::Held;
+            state.calls.insert(call);
+            return Self::send_held(&mut state);
+        }
         let queued = Self::send(&state, call.text.clone(), Some((call.wire.clone(), call.token)));
         if call.method == "initialize" && let Some(m) = message {
             state.handshake.offered(call.admission, &call.wire, &call.text, m, queued);
@@ -480,22 +489,6 @@ impl Relay {
             if call.method == "tools/list" { self.listed_locally(); }
         } else {
             self.to_harness(&refusal(&call.id, &call.method, NOT_EXECUTED));
-        }
-    }
-
-    /// Send the held calls to the server now listening, in the order they
-    /// came, and ask it about the lost ones (`outcome`); what its queue has
-    /// no room for waits for the next tick.
-    fn send_held(state: &mut State) {
-        for wire in state.calls.select(|call| call.held() || call.lost()) {
-            let Some(call) = state.calls.get(&wire) else { continue };
-            if call.lost() {
-                if !Self::ask(state, &wire) { return; }
-                continue;
-            }
-            let (text, token) = (call.text.clone(), call.token);
-            if !Self::send(state, text, Some((wire.clone(), token))) { return; }
-            if let Some(call) = state.calls.get_mut(&wire) { call.place = Place::Queued; }
         }
     }
 
@@ -695,7 +688,7 @@ impl Relay {
                     state.rewire_next = true;
                 } else if !call.lost() {
                     // A lost call's line is its question (`outcome`).
-                    call.place = Place::Written;
+                    call.place = Place::Written(Instant::now());
                 }
             }
             if stream.write_all(format!("{}\n", line.text).as_bytes()).is_err() {
