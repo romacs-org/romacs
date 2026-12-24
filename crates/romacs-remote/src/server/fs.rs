@@ -405,13 +405,14 @@ pub fn copy_file(from: &Path, to: &Path, replace: bool, preserve_time: bool) -> 
     }
     fs::copy(from, to).map_err(|e| RpcError::from_io(&e))?;
     if preserve_time {
-        let _ = set_times(
+        set_times(
             to,
             src_meta.atime(),
             src_meta.atime_nsec().try_into().unwrap_or(0),
             src_meta.mtime(),
             src_meta.mtime_nsec().try_into().unwrap_or(0),
-        );
+        )
+        .map_err(|e| RpcError { message: format!("copied without its times: {}", e.message), ..e })?;
     }
     Ok(Response::Ok)
 }
