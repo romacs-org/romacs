@@ -96,35 +96,52 @@ A phone is an S21 too, or S20-S23, and an S01E05 is no whole series."
               (and (string-match (concat dated "\\(?:[]._ )]\\|\\'\\)") rest) (library-scan--year (match-string 1 rest)))
               nil)))))
 
-(defun library-scan-name (name)
+(defun library-scan--read (name series)
+  "What a form that NAME has says, or nil.  SERIES as for `library-scan-name'."
+  (cl-flet ((dated (form group read)
+              (when-let* (((string-match form name)) (title (match-string 1 name)) (year (library-scan--year (match-string group name))))
+                (list (funcall read title) year nil))))
+    (or (library-scan--read-catalogued name)
+        (and series (or (library-scan--read-seasons name)
+                        (and (string-match library-scan--numbered name) (list (match-string 1 name) nil nil))))
+        (dated library-scan--released 3 #'library-scan--undotted)
+        (dated library-scan--dated 2 #'library-scan--spaced))))
+
+(defun library-scan--title-p (title)
+  "Whether TITLE has a letter or digit that is in no brackets."
+  (string-match-p "[[:alnum:]]" (replace-regexp-in-string "\\[[^]]*\\]" "" title)))
+
+(defun library-scan-name (name &optional series)
   "What NAME, a folder's or a file's less its extension, says.
 Returns (TITLE YEAR AUTHOR).  YEAR and AUTHOR are nil unless the form of
-NAME makes them certain, and TITLE is then as near NAME as reading it allows."
+NAME makes them certain, and TITLE is then as near NAME as reading it allows.
+Only what is of a SERIES is read for seasons."
   (let* ((case-fold-search t)
          (short (if (string-match library-scan--digest name) (substring name 0 (match-beginning 0)) name))
-         (name (if (equal short "") name short)))
-    (cl-flet ((dated (form group read)
-                (when-let* (((string-match form name)) (title (match-string 1 name)) (year (library-scan--year (match-string group name))))
-                  (list (funcall read title) year nil))))
-      (or (library-scan--read-catalogued name)
-          (library-scan--read-seasons name)
-          (and (string-match library-scan--numbered name) (list (match-string 1 name) nil nil))
-          (dated library-scan--released 3 #'library-scan--undotted)
-          (dated library-scan--dated 2 #'library-scan--spaced)
-          (list (library-scan--spaced name) nil nil)))))
+         (short (if (equal short "") name short)) (read (library-scan--read short series)) (spaced (library-scan--spaced short)))
+    (cond ((and read (library-scan--title-p (car read))) read)
+          ((and (null read) (library-scan--title-p spaced)) (list spaced nil nil))
+          (t (list name nil nil)))))
 
-(defun library-scan-parsed (path)
-  "What the name of what is at PATH says, as `library-scan-name' returns it."
+(defun library-scan-parsed (path &optional type)
+  "What the name of what is at PATH says, as `library-scan-name' returns it.
+TYPE is that of its source."
   (let ((name (file-name-nondirectory (directory-file-name path))))
-    (library-scan-name (if (directory-name-p path) name (file-name-sans-extension name)))))
+    (library-scan-name (if (directory-name-p path) name (file-name-sans-extension name)) (eq type 'series))))
 
 (defun library-scan-tags (names)
   "The tags called NAMES, sorted, each once."
   (sort (delete-dups (seq-remove #'string-empty-p (mapcar #'library-query-tag names))) #'string<))
 
+(defconst library-scan--order
+  (concat "\\`\\(?:[0-9]+[.):][-._:) ]+\\|0[0-9]+[-_ ][-._:) ]*\\|[0-9]+ +- +\\)\\(?1:[[:alnum:]].*\\)"
+          "\\|\\`[0-9]+[.):]\\(?1:[[:alpha:]].*\\)")
+  "A number that says the order of folders: 5., 5), 05- or 5 - before a name.
+A year or a count, as in 2015-exam, does not.")
+
 (defun library-scan--unnumbered (name)
   "NAME, a folder's, less the number that puts it in its place, as 05. or 01 -."
-  (if (string-match "\\`\\(?:[0-9]+ *[-._:)][-._:) ]*\\|0[0-9]+ +\\)\\([[:alpha:]].*\\)" name) (match-string 1 name) name))
+  (if (string-match library-scan--order name) (match-string 1 name) name))
 
 (defun library-scan--folder-tags (names tag-names)
   "The tags folders called NAMES give, by TAG-NAMES, as `library-tag-names'.
@@ -189,9 +206,9 @@ Its :subjects are `library-subjects' or the table of those."
     (seq-filter (lambda (folder) (and (string-prefix-p root folder) (not (equal root folder))))
                 (mapcar (lambda (folder) (library-scan--root (list :folder folder))) (plist-get plist :folders)))))
 
-(defun library-scan--row (root path)
-  "The row of what is at PATH under ROOT, from their names alone."
-  (pcase-let ((`(,title ,year ,author) (library-scan-parsed path))
+(defun library-scan--row (root path &optional type)
+  "The row of what is at PATH under ROOT, from their names and the source's TYPE."
+  (pcase-let ((`(,title ,year ,author) (library-scan-parsed path type))
               (folders (file-name-directory (directory-file-name (substring path (length root))))))
     (list path title :year year :author author :tags (and folders (split-string folders "/" t)))))
 
@@ -205,7 +222,7 @@ It is what a scan would find, told from names alone."
            (base (or holder root)) (depth (if holder 1 (plist-get plist :depth)))
            (parts (split-string (substring file (length base)) "/"))
            (path (if (and depth (> (length parts) depth)) (concat base (string-join (take depth parts) "/") "/") file)))
-      (library-scan-entry (library-scan--row root path) source))))
+      (library-scan-entry (library-scan--row root path (plist-get plist :type)) source))))
 
 (defun library-scan--holders (plist)
   "The folders of the source PLIST that only hold items."
@@ -252,7 +269,7 @@ folders it is in.  What is in another source's folder is not this one's."
       (walk root (plist-get plist :depth)))
     ;; The folder a missing disk is mounted on is there, and empty.
     (unless (or paths (seq-some #'file-directory-p apart)) (error "Nothing in %s" root))
-    (mapcar (lambda (path) (library-scan--row root path)) paths)))
+    (mapcar (lambda (path) (library-scan--row root path (plist-get plist :type))) paths)))
 
 ;;;; What an item is made of
 
@@ -433,18 +450,34 @@ ENTRIES are by path.  What two sources have is the first's."
                    (unless (equal new tags) (puthash path (list path title words type year nil new nil) entries))))))
            known))
 
+(defun library-scan--true (folder)
+  "The true name of FOLDER, or its own when links make a circle.
+The scan of that source tells what is wrong."
+  (file-name-as-directory (condition-case nil (file-truename folder) (error (expand-file-name folder)))))
+
+(defun library-scan--resolved (plist folders)
+  "PLIST, a source's, with :folders those of FOLDERS in its own, as it names them.
+FOLDERS are true names, so that a link hides none."
+  (if-let* (((plist-get plist :folder)) (root (library-scan--root plist)) (true (library-scan--true root)))
+      `(:folders ,(cl-loop for folder in folders when (string-prefix-p true folder) collect (concat root (substring folder (length true)))) ,@plist)
+    plist))
+
+(defun library-scan--told (sources)
+  "SOURCES with what they share made ready, once for a scan."
+  (let* ((shared (cdar sources)) (extensions (library-scan-extensions (plist-get shared :extensions))) (subjects (library-scan-subjects (plist-get shared :subjects)))
+         (folders (mapcar #'library-scan--true (plist-get shared :folders))))
+    (mapcar (pcase-lambda (`(,name . ,plist)) `(,name :extensions ,extensions :subjects ,subjects ,@(library-scan--resolved plist folders))) sources)))
+
 (defun library-scan-sources (file sources)
   "Scan SOURCES and compare what they have with the database FILE.
 Returns ((STEPS . MOVES) . FAILED), as `library-scan--plan' and
 `library-scan--entries' have them."
-  (pcase-let* ((extensions (and sources (library-scan-extensions (plist-get (cdar sources) :extensions))))
-               (subjects (library-scan-subjects (plist-get (cdar sources) :subjects)))
-               (`(,entries . ,failed)
-                (library-scan--entries (mapcar (pcase-lambda (`(,name . ,plist)) `(,name :extensions ,extensions :subjects ,subjects ,@plist)) sources)))
+  (pcase-let* ((sources (and sources (library-scan--told sources))) (shared (cdar sources))
+               (`(,entries . ,failed) (library-scan--entries sources))
                (database (sqlite-open file t)) (known (unwind-protect (library-scan--known database) (sqlite-close database))))
     ;; Without a source nobody told what the subjects are.
-    (when sources (library-scan--retag entries known subjects))
-    (cons (library-scan--plan entries known failed (mapcar #'car sources) extensions) failed)))
+    (when sources (library-scan--retag entries known (plist-get shared :subjects)))
+    (cons (library-scan--plan entries known failed (mapcar #'car sources) (plist-get shared :extensions)) failed)))
 
 ;;;; Handing it over
 

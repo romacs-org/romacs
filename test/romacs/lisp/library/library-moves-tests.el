@@ -283,6 +283,11 @@ Its digest says what it was."
         (unless (equal digest "")
           (should (seq-some (lambda (text) (and text (equal digest (library-moves--digest "" (list (cons "" text)))))) (plist-get user :seen))))))))
 
+(defun library-moves--owner (path)
+  "The name of the source that has PATH: Sub, if it is one, or its disk's."
+  (let ((name (file-relative-name path library-moves--root)))
+    (if (and (assoc "Sub" library-sources) (string-prefix-p "S/sub/" name)) "Sub" (substring name 0 1))))
+
 (defun library-moves--calm-scan ()
   "Read all that waits and scan with nothing in between: all is then as it should."
   (while (or library-moves--jobs library-moves--timers) (library-moves--turn) (library-moves--read) (library-moves--check))
@@ -294,7 +299,7 @@ Its digest says what it was."
     (should (equal (mapcar (lambda (user) (plist-get (cdr user) :path)) library-moves--users) due))
     ;; Each file is one item, and one that nobody used is there or out of sight.
     (let ((items (library--select "SELECT path, source, digest FROM items")))
-      (pcase-dolist (`(,path . ,_) (car seen)) (should (assoc path items)))
+      (pcase-dolist (`(,path . ,_) (car seen)) (should (equal (cadr (assoc path items)) (library-moves--owner path))))
       (pcase-dolist (`(,path ,source ,digest) items)
         (should (or digest (assoc path (car seen)) (and (assoc source library-sources) (not (member source (nth 2 seen))))))))))
 

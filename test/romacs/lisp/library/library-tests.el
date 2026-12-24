@@ -140,16 +140,8 @@ KNOWN is as `library-query-parse' takes it, by default the database's."
     ("Some Film (1982) [1080p]" "Some Film" 1982 nil)
     ("Some.Film.2049.2017.1080p.BluRay-GRP" "Some Film 2049" 2017 nil)
     ("Some Film 2021 BluRay 1080p REMUX-GRP" "Some Film" 2021 nil)
-    ("A.Show.of.Ours.S01-S03.1080p.WEBRip.x265-GRP" "A Show of Ours" nil nil)
-    ("Our Show (2021) S01 (1080p WEB x265 10bit)" "Our Show" 2021 nil)
     ("Our.Show.2021.S02.720p.WEB" "Our Show" 2021 nil)
-    ("Our Show - Season 01" "Our Show" nil nil)
-    ("Our.Show.S01-S07.WEB-DL" "Our Show" nil nil)
-    ("Our Show - Season 01 [2021] 1080p WEB" "Our Show" 2021 nil)
-    ("Our Show (2015) Complete Series S01-S04 (1080p)" "Our Show" 2015 nil)
     ("Some.Film.2009.1080p.2012.GRP" "Some Film" 2009 nil)
-    ("Our Show Season 1-3 (1999) [480p]" "Our Show" 1999 nil)
-    ("[Group] Our Show - 01-12 [720p]" "Our Show" nil nil)
     ("how-to-read-a-book" "how to read a book" nil nil)
     ("Field_Notes-0123456789abcdef0123456789abcdef" "Field Notes" nil nil)
     ;; A title may begin or end in a year, and be no year of its own.
@@ -165,17 +157,57 @@ KNOWN is as `library-query-parse' takes it, by default the database's."
     ("Our.Show.S01E05.1080p.WEB" "Our.Show.S01E05.1080p.WEB" nil nil)
     ("[Group] Our Show - 05 [720p]" "[Group] Our Show - 05 [720p]" nil nil)
     ("Season 01" "Season 01" nil nil)
+    ("____.1999.1080p" "____.1999.1080p" nil nil)
+    ("___ (1999)" "___ (1999)" nil nil)
     ("0123456789abcdef0123456789abcdef" "0123456789abcdef0123456789abcdef" nil nil))
-  "Names, each with its title, year and author.")
+  "Names, each with its title, year and author, whatever they are of.")
+
+(defconst library-tests--named-series
+  '(("A.Show.of.Ours.S01-S03.1080p.WEBRip.x265-GRP" "A Show of Ours" nil nil)
+    ("Our Show (2021) S01 (1080p WEB x265 10bit)" "Our Show" 2021 nil)
+    ("Our Show - Season 01" "Our Show" nil nil)
+    ("Our.Show.S01-S07.WEB-DL" "Our Show" nil nil)
+    ("Our Show - Season 01 [2021] 1080p WEB" "Our Show" 2021 nil)
+    ("Our Show (2015) Complete Series S01-S04 (1080p)" "Our Show" 2015 nil)
+    ("Our Show Season 1-3 (1999) [480p]" "Our Show" 1999 nil)
+    ("[Group] Our Show - 01-12 [720p]" "Our Show" nil nil)
+    ;; There may be no title at all.
+    ("(2021) S01" "(2021) S01" nil nil)
+    ("..2021.S01" "..2021.S01" nil nil)
+    ("[Group] S01-S03" "[Group] S01-S03" nil nil)
+    ("[Group] - Season 1" "[Group] - Season 1" nil nil)
+    ("[Group]   - 01-12 [720p]" "[Group]   - 01-12 [720p]" nil nil))
+  "The same of names in a source of series.")
+
+(defconst library-tests--named-books
+  '(("Open Season 2" "Open Season 2" nil nil)
+    ("Paper Appendix S01 (2022)" "Paper Appendix S01" 2022 nil)
+    ("Tables S01-S05 for a Study" "Tables S01-S05 for a Study" nil nil)
+    ("[2020] Our Lectures - 01-12" "[2020] Our Lectures - 01-12" nil nil))
+  "The same of names that no series has.")
 
 (ert-deftest library-scan-name-never-guesses ()
-  (pcase-dolist (`(,name . ,read) library-tests--named)
-    (should (equal (cons name (library-scan-name name)) (cons name read)))))
+  (pcase-dolist (`(,series . ,names) `((nil ,@library-tests--named ,@library-tests--named-books) (t ,@library-tests--named ,@library-tests--named-series)))
+    (pcase-dolist (`(,name . ,read) names)
+      (should (equal (cons name (library-scan-name name series)) (cons name read))))))
+
+(ert-deftest library-scan-reads-seasons-of-series-alone ()
+  "In a scan and in a visit."
+  (library-tests--here
+   (library-tests--with '("B/Tables S01-S05 for All.pdf" "T/Our.Show.S01-S03.WEB/1.pdf")
+       (list (library-tests--source "B") `("T" :type series :folder ,(expand-file-name "T" library-tests--root) :depth 1))
+    (cl-flet ((titles () (mapcar #'car (library--select "SELECT title FROM items ORDER BY title"))))
+      (should (equal (titles) '("Our Show" "Tables S01-S05 for All")))
+      (library--do "DELETE FROM items")
+      (library--found (expand-file-name "B/Tables S01-S05 for All.pdf" library-tests--root))
+      (library--found (expand-file-name "T/Our.Show.S01-S03.WEB/1.pdf" library-tests--root))
+      (should (equal (titles) '("Our Show" "Tables S01-S05 for All")))))))
 
 (ert-deftest library-scan-numbers-of-folders-are-no-tags ()
   (pcase-dolist (`(,folder . ,tags) '(("05.-survival-phrases" "survival-phrases") ("01 - Bones" "bones") ("02_Joints" "joints") ("03 Skin" "skin")
                                       ("7) anat" "anatomy") ("3d-graphics" "3d-graphics") ("20th-century" "20th-century") ("100 Days of Code" "100-days-of-code")
-                                      ("20-20-vision" "20-20-vision") ("2015") ("01. a")))
+                                      ("20-20-vision" "20-20-vision") ("2015-exam" "2015-exam") ("100-cases" "100-cases")
+                                      ("3.5-inch" "3.5-inch") ("05-arrays" "arrays") ("01 - 3d-graphics" "3d-graphics") ("5 - Skin" "skin") ("05. 20th-century" "20th-century") ("2015") ("01. a")))
     (should (equal (cons folder (library-scan--folder-tags (list folder) '(("anat" . "anatomy")))) (cons folder tags)))))
 
 (ert-deftest library-rows-find-what-a-search-says ()
@@ -247,6 +279,16 @@ KNOWN is as `library-query-parse' takes it, by default the database's."
       (should (equal (library-tests--titles "tag:notes") '("Internal Notes")))
       (should (equal (library-count-by 'tag) '(("anatomy" . 1) ("exam" . 1) ("notes" . 1))))
       (should (equal (plist-get (library-item anatomy) :tags) '("anatomy" "exam")))))))
+
+(ert-deftest library-source-in-a-source-by-another-name ()
+  "Through a link either may have, the outer still has none of it."
+  (library-tests--here
+   (library-tests--with '("Real/B/book.pdf" "Real/B/Course/lesson.pdf") nil
+    (make-symbolic-link (expand-file-name "Real" library-tests--root) (expand-file-name "Link" library-tests--root))
+    (dolist (names '(("Real/B" . "Link/B/Course") ("Link/B" . "Real/B/Course")))
+      (setq library-sources (list (library-tests--source (car names)) (library-tests--source (cdr names))))
+      (library-tests--refresh)
+      (should (equal (library--select "SELECT source, title FROM items ORDER BY title") `((,(car names) "book") (,(cdr names) "lesson"))))))))
 
 (ert-deftest library-source-in-a-source-is-its-own ()
   "The one around it has none of it, in any order of the two."

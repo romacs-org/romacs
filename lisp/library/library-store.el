@@ -48,7 +48,9 @@ Without a TAG a folder so named gives none.  A search for NAME finds TAG."
   "What words of titles say an item is about: each (TAG WORD...).
 An item whose title has one of the words has TAG, as if a folder said so.
 A WORD is whole, or a phrase of whole words; case and accents don't matter.
-Without any TAG itself is the word.  \\[library-refresh] brings what changed."
+Words are letters and digits, so C++ is c.  Without any TAG itself is the word.
+\\[library-refresh] brings what changed, but not to an item added with a
+source of its own, nor while `library-sources' is empty."
   :type '(alist :key-type string :value-type (repeat string)))
 
 (defvar library-refresh-hook nil "Run once what a scan found is written.")

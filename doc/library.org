@@ -93,11 +93,12 @@ name is left as it is.
 - =2015-The_Title-10e--First_Author+Second_Author.pdf=
 - =The Title (1982) [1080p]=
 - =The.Title.1982.1080p.more= and =The Title 1982 more 1080p=
-- =The.Title.S01-S03.1080p.more=, =The Title (1982) S01= and =The Title - Season 1=
-- =[Group] The Title - 01-12 [720p]=
+- =The.Title.S01-S03.1080p.more=, =The Title (1982) S01= and =The Title - Season 1=,
+  in a source of =:type series=
+- =[Group] The Title - 01-12 [720p]=, in one too
 
-A number before the name of a folder, as in =05.-phrases=, is no part of its
-tag.
+A number that orders folders, as in =05.-phrases= or =01 - Bones=, is no part of
+the tag. That of =2015-exam= is.
 
 A name that isn't valid text is not listed.
 
