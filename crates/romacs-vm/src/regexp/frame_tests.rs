@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 /// `ft-look` and `ft-match` call from one site each, which has run before:
 /// the first call of a site resolves it. `ft-seen` gets the debugger's
 /// condition and the calls of interest below it.
-const SETUP: &str = r##"(progn
+const SETUP: &str = r#"(progn
   (defvar ft-seen nil)
   (defvar ft-names '(looking-at string-match posix-looking-at posix-string-match ft-look ft-match ft-posix-look ft-posix-match))
   (defun ft-debugger (&rest args)
@@ -29,9 +29,9 @@ const SETUP: &str = r##"(progn
       (list value ft-seen)))
   (setq case-fold-search nil)
   (insert (make-string 40 ?a)) (goto-char 1)
-  (ft-look "a") (ft-match "a" "a") (ft-posix-look "a") (ft-posix-match "a" "a"))"##;
+  (ft-look "a") (ft-match "a" "a") (ft-posix-look "a") (ft-posix-match "a" "a"))"#;
 
-/// A pattern whose match in 40 `a's takes over a second, and is then given
+/// A pattern whose match in 40 times `a` takes over a second, and is then given
 /// up. No character it needs is missing, or it would fail at once.
 const SLOW: &str = r#""\\(a*\\)*\\1[bc]""#;
 /// One whose compilation takes seconds: wide ranges to fold.
@@ -148,7 +148,7 @@ fn an_inspection_names_the_match_once() {
             let start = Instant::now();
             let generation = crate::host::inspect_raise();
             let answer = loop {
-                if let Some(answer) = crate::host::inspect_answer_since(generation) { break Some(answer.json.to_string()); }
+                if let Some(answer) = crate::host::inspect_answer_since(generation) { break Some(answer.json.clone()); }
                 if start.elapsed() > Duration::from_secs(30) { break None; }
                 std::thread::sleep(Duration::from_millis(1));
             };
