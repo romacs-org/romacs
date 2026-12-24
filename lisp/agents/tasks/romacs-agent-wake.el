@@ -549,7 +549,7 @@ a turn of its own, nothing sent again."
   "Read SESSION's outstanding journal through its latest turn.
 MANIFEST is supplied on load.  A live attachment waits for replay."
   (when (and (gethash session romacs-agent--ends-partial)
-             (not (and manifest (romacs-agent-connection session))))
+             (not (and manifest (eq (gethash session romacs-agent--ends-partial) 'attaching))))
     (unwind-protect
         (when (and (plist-get (romacs-agent-options session) :parent)
                    (not (or (romacs-agent-cancelled session) (romacs-agent-events-p session)
@@ -568,7 +568,6 @@ MANIFEST is supplied on load.  A live attachment waits for replay."
 
 (add-hook 'romacs-agent-loaded-functions #'romacs-agent--recover-owed-ends -10)
 (add-hook 'romacs-agent-caught-up-functions #'romacs-agent--recover-owed-ends -10)
-(add-hook 'romacs-agent-replay-aborted-functions #'romacs-agent--recover-owed-ends -10)
 
 (defun romacs-agent--read-owed-ends (session woken stop)
   "Replay SESSION's ends after WOKEN up to but excluding STOP.
@@ -604,10 +603,10 @@ While reading or after a failure, keep the mark and hold delivery."
 
 (defun romacs-agent-tools--wake-replayed (session)
   "The turn ends SESSION, a delegated task, held from its parent while it
-replayed go on (`romacs-agent-tools--wake'): its replay over, or cut.
+replayed go on (`romacs-agent-tools--wake') once all are known.
 With none, its `owed' mark, kept while its ends were not known, goes
 when nothing is owed (`romacs-agent-tools--owed-paid')."
-  (when (plist-get (romacs-agent-options session) :parent)
+  (when (and (plist-get (romacs-agent-options session) :parent) (not (romacs-agent--partial-ends-p session)))
     (if (romacs-agent-tools--unhanded session) (romacs-agent-tools--wake session)
       (romacs-agent-tools--owed-paid session))))
 

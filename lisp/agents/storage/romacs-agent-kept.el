@@ -330,7 +330,12 @@ query finds it.  Non-nil when handled."
   "SESSION, made from MANIFEST and its kept state back: attached when its
 supervisor runs, else its journal read on here."
   (if (romacs-agent--supervisor-listens-p session)
-      (romacs-agent--attach session 0)
+      (progn
+        ;; Refusal can precede even the end of load.  Only catch-up
+        ;; proves which records to recover from this attachment.
+        (when (gethash session romacs-agent--ends-partial)
+          (puthash session 'attaching romacs-agent--ends-partial))
+        (romacs-agent--attach session 0))
     ;; No supervisor: what the journal says is all there is, kept once
     ;; read.  Read or not, its state is not a supervisor's.
     (unwind-protect
