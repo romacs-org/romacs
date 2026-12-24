@@ -175,6 +175,45 @@
               (should-not romacs-authenticator--overlay))
           (kill-buffer "*Authenticator*"))))))
 
+;; A passphrase prompt that takes a tile resizes the window under the code
+;; it unlocks.
+(ert-deftest romacs-authenticator-code-outlives-a-resize-alone ()
+  (let ((names '("otp/A" "otp/B")) (now 59) pending)
+    (cl-letf (((symbol-function 'romacs-pass-entries) (lambda () names))
+              ((symbol-function 'romacs-pass-with-entry) (lambda (_entry done) (setq pending done)))
+              ((symbol-function 'float-time) (lambda (&rest _) now)))
+      (save-window-excursion
+        (unwind-protect
+            (cl-flet ((over () (buffer-substring-no-properties
+                                (pos-bol) (overlay-start romacs-authenticator--overlay))))
+              (romacs-authenticator)
+              (romacs-list-next)
+              (romacs-authenticator-reveal)
+              (push "otp/0-first" names)
+              (romacs-authenticator--redraw)
+              (funcall pending romacs-pass-tests--uri)
+              (let ((until (cdr romacs-authenticator--request)))
+                (romacs-authenticator--redraw)
+                (should (string-match-p "\\` +B +\\'" (over)))
+                (should-not (string-search "996" (format "%S" (buffer-string))))
+                (should (= until (cdr romacs-authenticator--request) (+ 59 60))))
+              ;; Shown again, the list hides it.
+              (let ((codes romacs-authenticator--codes))
+                (romacs-list--shown-in (selected-window))
+                (should-not romacs-authenticator--overlay)
+                (dolist (pair codes) (should (romacs-pass-tests--wiped-p (car pair)))))
+              (romacs-authenticator-reveal)
+              (funcall pending romacs-pass-tests--uri)
+              (should romacs-authenticator--codes)
+              ;; Its account gone, it goes too, wiped.
+              (let ((codes romacs-authenticator--codes))
+                (setq names '("otp/A"))
+                (romacs-authenticator--redraw)
+                (should-not romacs-authenticator--overlay)
+                (should-not romacs-authenticator--timer)
+                (dolist (pair codes) (should (romacs-pass-tests--wiped-p (car pair))))))
+          (kill-buffer "*Authenticator*"))))))
+
 (ert-deftest romacs-authenticator-enrollment ()
   (romacs-pass-tests--with-store nil
     (should-error (romacs-authenticator--save "../bad" romacs-pass-tests--uri))
