@@ -99,6 +99,24 @@ read once from its `answered' file.")
   (and (> seq (romacs-agent-tools--woken session))
        (not (gethash seq (romacs-agent-tools--answered-table session)))))
 
+(defvar romacs-agent-tools--handed (make-hash-table :test #'eq :weakness 'key)
+  "A child to the seq of its last turn end handed to its parent's wake by
+this process.  Its ends stay in it until delivered
+\(`romacs-agent-tools--wanted-p'): a restart before then, its state kept,
+hands them on again.")
+
+(defvar romacs-agent-tools--pruned (make-hash-table :test #'eq :weakness 'key)
+  "A child to the delivered seq its ends were last pruned at: they are
+pruned again only once more of them are delivered.  An end answered goes
+as it is (`romacs-agent-tools--answer').")
+
+(defun romacs-agent-tools--unhanded (child)
+  "CHILD's turn ends not yet handed on by this process, oldest first: the
+newest of its ends, newest first, down to the last handed on."
+  (let ((handed (gethash child romacs-agent-tools--handed 0)) (new nil))
+    (cl-loop for end in (romacs-agent-ends child) while (> (car end) handed) do (push end new))
+    new))
+
 (defconst romacs-agent-tools--wake-rules '("end" "failure" "all" "none")
   "When a delegated task's end wakes its parent: each end; only a failed
 one; once every task of the parent's delegated with \"all\" has ended; never

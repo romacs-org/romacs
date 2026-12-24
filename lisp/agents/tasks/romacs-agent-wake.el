@@ -106,7 +106,8 @@ turn began with."
     (append (romacs-agent-make-message (concat "m-" (romacs-agent--uuid)) "child"
                                   (list :session id :name (or (romacs-agent-summary-title summary) id))
                                   (nth 3 end) result)
-            (list :wake (list :state (romacs-agent-tools--end-state summary end) :chars (length result))))))
+            (list :end-seq (car end)
+                  :wake (list :state (romacs-agent-tools--end-state summary end) :chars (length result))))))
 
 (defun romacs-agent-tools--wake-text (summary end)
   "The parent's message for the turn END, (SEQ RESULT FAILED), of the
@@ -188,24 +189,6 @@ on once; none while CHILD may move on at its usage limit
               (romacs-agent-tools--wake-held-p (romacs-agent-limited child)
                                                (and (process-live-p (romacs-agent-connection child)) (not (romacs-agent-caught-up child)))))
     (romacs-agent-tools--hand-on child)))
-
-(defvar romacs-agent-tools--handed (make-hash-table :test #'eq :weakness 'key)
-  "A child to the seq of its last turn end handed to its parent's wake by
-this process.  Its ends stay in it until delivered
-\(`romacs-agent-tools--wanted-p'): a restart before then, its state kept,
-hands them on again.")
-
-(defvar romacs-agent-tools--pruned (make-hash-table :test #'eq :weakness 'key)
-  "A child to the delivered seq its ends were last pruned at: they are
-pruned again only once more of them are delivered.  An end answered goes
-as it is (`romacs-agent-tools--answer').")
-
-(defun romacs-agent-tools--unhanded (child)
-  "CHILD's turn ends not yet handed on by this process, oldest first: the
-newest of its ends, newest first, down to the last handed on."
-  (let ((handed (gethash child romacs-agent-tools--handed 0)) (new nil))
-    (cl-loop for end in (romacs-agent-ends child) while (> (car end) handed) do (push end new))
-    new))
 
 (defun romacs-agent-tools--prune-ends (child &optional summary)
   "Let go of CHILD's ends its parent has, once more of them are delivered
@@ -324,10 +307,25 @@ which the chat reads."
 (defvar romacs-agent-tools--wait-claims (make-hash-table :test #'eq)
   "Children whose wait replies are in flight.  Their wakes stay ordered.")
 
+(defun romacs-agent--end-in-flight-p (child seq parent)
+  "Whether PARENT is sending CHILD's end SEQ or waiting for its echo.
+The queue owns the reservation.  Deferral or proof of non-delivery
+returns an unheld item whose validator will ask again."
+  (when-let* ((session (gethash parent romacs-agent--sessions)))
+    (cl-labels ((carries (item)
+                  (cl-loop for message in (romacs-agent-item-messages item)
+                           thereis (and (eql seq (plist-get message :end-seq))
+                                        (equal (romacs-agent-id child) (plist-get (plist-get message :from) :session))))))
+      (or (cl-loop for item in (romacs-agent-queue session)
+                   thereis (and (memq (romacs-agent-item-held item) '(sending written)) (carries item)))
+          (cl-loop for group in (gethash session romacs-agent--unconfirmed)
+                   thereis (cl-some #'carries (car group)))))))
+
 (defun romacs-agent-tools--claim-end (child seq parent)
   "Reserve CHILD's end SEQ for the current wait by PARENT until send."
-  (when (and (equal parent (plist-get (romacs-agent-options child) :parent))
-             (romacs-agent-tools--wanted-p child seq)
+  (when (and (romacs-agent-tools--wanted-p child seq)
+             (equal parent (plist-get (romacs-agent-options child) :parent))
+             (not (romacs-agent--end-in-flight-p child seq parent))
              (not (gethash child romacs-agent-tools--wait-claims)))
     (setq romacs-mcp-deferred-finish-function
           (lambda (sent)

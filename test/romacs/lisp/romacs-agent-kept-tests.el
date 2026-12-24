@@ -14,6 +14,7 @@
   (require 'romacs-agent)
   (require 'romacs-agent-claude)
   (require 'romacs-agent-codex))
+(require 'romacs-agent-test-attached)
 
 (defconst romacs-agent-kept-tests--id "c0ffee00-1111-4222-8333-444455556666")
 
@@ -77,6 +78,97 @@
   "Run every captured timer callback in order."
   (while romacs-agent-kept-tests--due
     (let ((timer (pop romacs-agent-kept-tests--due))) (apply (car timer) (cdr timer)))))
+
+(defun romacs-agent-kept-tests--retry-wait (parent)
+  "Retry the same delegation under PARENT and finish its wait reply."
+  (let* ((romacs-mcp-deferred-finish-function nil)
+         (args (romacs-mcp--object "task" "go" "mode" "wait" "clientRequestId" "same"))
+         (reply (cl-letf (((symbol-function 'romacs-agent-tools--caller) (lambda () (romacs-agent-id parent))))
+                  (car (funcall (cadr (romacs-agent-tools--delegate args)))))))
+    (should (equal (gethash "taskId" reply) romacs-agent-kept-tests--id))
+    (when romacs-mcp-deferred-finish-function (funcall romacs-mcp-deferred-finish-function t))
+    (gethash "result" reply)))
+
+(defun romacs-agent-kept-tests--lost-wake (parent missing)
+  "Reconnect PARENT with or without proof its last write is MISSING."
+  (let ((old (romacs-agent-connection parent)))
+    (process-put old 'host-run "original")
+    (delete-process old)
+    (romacs-agent-test-attach parent t)
+    (let ((host (romacs-agent-connection parent)))
+      (process-put host 'host-run (if missing "original" "replacement"))
+      (process-put host 'ring-host t)
+      (process-put host 'last-request 0)
+      ;; Replay finished idle, so even drivers without steering can dispatch again.
+      (setf (romacs-agent-state parent) 'idle)
+      (romacs-agent--recover-writes parent)
+      (should-not (gethash parent romacs-agent--unconfirmed))
+      (should (eq missing (and (romacs-agent-queue parent) t))))))
+
+(defun romacs-agent-kept-tests--retry-during-wake (parent phase)
+  "Flush a wake to PARENT and retry its wait at PHASE."
+  (let ((send (symbol-function 'process-send-string)) wire (reply 'not-polled) prepared)
+    (setf (romacs-agent-caught-up parent) (not (eq phase 'queued)))
+    (cl-letf (((symbol-function 'romacs-agent-checkpoint-before-input)
+               (lambda (session)
+                 (setq prepared t)
+                 (pcase phase
+                   ('preparing (setq reply (romacs-agent-kept-tests--retry-wait session)))
+                   ('deferred (setf (romacs-agent-caught-up session) nil)))
+                 nil))
+              ((symbol-function 'process-send-string)
+               (lambda (peer line)
+                 (when-let* ((journal (gethash "journal" (json-parse-string line))))
+                   (setq wire (json-parse-string journal))
+                   (when (eq phase 'writing) (setq reply (romacs-agent-kept-tests--retry-wait parent))))
+                 (funcall send peer line))))
+      (romacs-agent-tools--flush parent)
+      (should (eq prepared (not (eq phase 'queued))))
+      (if (memq phase '(queued deferred))
+          (should (and (not wire) (romacs-agent-queue parent)))
+        (should (string-match-p "hello" (json-serialize wire)))
+        (should (gethash parent romacs-agent--unconfirmed)))
+      (pcase phase
+        ((or 'missing 'unsure) (romacs-agent-kept-tests--lost-wake parent (eq phase 'missing)))
+        ('echoed (romacs-agent--record parent (romacs-mcp--object "seq" 1 "in" wire))))
+      (unless (memq phase '(preparing writing)) (setq reply (romacs-agent-kept-tests--retry-wait parent)))
+      (cond ((memq phase '(queued deferred missing))
+             (setf (romacs-agent-caught-up parent) t)
+             (romacs-agent--dispatch parent)
+             (should-not (romacs-agent-queue parent))
+             (should-not (gethash parent romacs-agent--unconfirmed)))
+            ((memq phase '(writing preparing sent))
+             (romacs-agent--record parent (romacs-mcp--object "seq" 1 "in" wire))))
+      reply)))
+
+(ert-deftest romacs-agent-kept-wait-retry-during-wake ()
+  (dolist (harness '(claude codex agy))
+    (dolist (phase '(sent queued preparing writing echoed deferred missing unsure))
+      (ert-info ((format "%s retry when %s" harness phase))
+        (romacs-agent-kept-tests--with
+          (let* ((romacs-agent--children (make-hash-table :test #'equal))
+                 (romacs-agent--requests (make-hash-table :test #'equal))
+                 (romacs-agent-tools--pending (make-hash-table :test #'equal))
+                 (romacs-agent-tools--answered (make-hash-table :test #'equal))
+                 (romacs-agent-tools--waking (make-hash-table :test #'equal))
+                 (id (romacs-agent--uuid))
+                 (parent (romacs-agent--make :id id :dir root :harness harness :harness-session "native"
+                                             :cwd root :state 'idle))
+                 (free (memq phase '(queued deferred missing unsure))))
+            (puthash id parent romacs-agent--sessions)
+            (puthash id t romacs-agent-tools--waking)
+            (romacs-agent--manifest-put (romacs-agent--make :dir dir)
+                                        "options" (romacs-mcp--object "parent" id "clientRequestId" "same"))
+            (romacs-agent-kept-tests--write dir (romacs-agent-kept-tests--claude))
+            (romacs-agent-mark romacs-agent-kept-tests--id 'owed t)
+            (romacs-agent-test-attach parent t)
+            (unwind-protect
+                (let ((child (romacs-agent--load dir)))
+                  (romacs-agent-tools--wake-missed)
+                  (should (equal (romacs-agent-kept-tests--retry-during-wake parent phase) (and free "hello")))
+                  (should (eq (gethash 5 (romacs-agent-tools--answered-table child)) (and free t)))
+                  (should (= (romacs-agent-tools--woken child) (if free 0 5))))
+              (delete-process (romacs-agent-connection parent)))))))))
 
 (ert-deftest romacs-agent-kept-journal-after-either-key-order ()
   (romacs-agent-kept-tests--with
