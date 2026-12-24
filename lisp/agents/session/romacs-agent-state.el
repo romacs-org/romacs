@@ -18,6 +18,7 @@
 (require 'romacs-agent-transport)
 (require 'romacs-agent-ends)
 (require 'romacs-agent-journal)
+(require 'romacs-agent-asks)
 (require 'romacs-agent-checkpoint)
 (require 'romacs-agent-status)
 (require 'romacs-agent-index)
@@ -423,9 +424,7 @@ A new run can be the first evidence that the earlier supervisor died."
     (if (romacs-agent--auto-answer-p session event)
         (when (and romacs-agent--auto-answer-function (romacs-agent--live-p session))
           (run-at-time 0 nil romacs-agent--auto-answer-function session id))
-      (romacs-agent--set-asks session (cons id (romacs-agent-asks session)))
-      (when (plist-get event :questions)
-        (romacs-agent--set-questions session (cons id (romacs-agent-questions session))))
+      (romacs-agent--add-ask session id event)
       (setf (romacs-agent-state session) 'waiting-approval))))
 
 (defun romacs-agent--apply-answered-event (session id)

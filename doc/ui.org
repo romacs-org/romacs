@@ -635,8 +635,16 @@ the words alone.
 - =romacs-ui-tag= is a small one within a line of buffer text.  Header and
   mode lines draw no boxes: a badge there is a pill or a chip.
 
+- =romacs-ui-table-box= is the card of a table, with a line between its
+  columns, and =romacs-ui-table-row= a row on it, filled or ruled.
+- =romacs-ui-row-box= is one row of a list, or a section's heading.
+
+A view asks for one of these and never writes a =romacs-block= itself: how
+far a box grows, how round it is and where its lines go is decided once.
+
 A box inside another is drawn on it.  Leave a blank line above and below a
-card: it grows a few pixels into each.
+card: it grows a few pixels into each, and stays inside its rows beside
+text.
 
 What a look says is the same everywhere.  The user's words are an accent
 bubble.  A message that came in is a card in its sender's hue, one that went
@@ -661,7 +669,9 @@ these, the outermost first and at most four, for a box inside a box.
 | =:extent=      | =full= (default) to the text area's right side, =fit= to the widest line, =inline= per row, behind the characters alone |
 | =:left=        | Where a =full= or =fit= box starts: columns, or =(PIXELS)=                    |
 | =:inset-right= | How far short of the right side a =full= box ends, in the same units          |
-| =:bleed=       | =(H . V)=, logical pixels the box reaches past its text, or stands inside it when negative; =V= is a number or =(UP . DOWN)= |
+| =:columns=     | Where hairlines in =:face='s foreground go down a =full= or =fit= box, over the boxes in it, as a list in =:left='s units |
+| =:rule=        | A face whose foreground draws a hairline along the last row of a =full= or =fit= box, across the round box it is in |
+| =:bleed=       | =(H . V)=, logical pixels the box reaches past its text, or stands inside it when negative; =V= is a number or =(UP . DOWN)=. Up and down it reaches over a blank row in sight, never over text |
 
 A background in the text's own faces, the region for one, draws over the
 box.  The colours are read from the faces at each redisplay, so a theme
@@ -795,8 +805,9 @@ a leaf.
   - A checkbox replaces its unordered bullet.  Progress, dates and tags
     stay as text.  The agenda highlights today and the current time.
     Turning presentation off preserves remote undo and columns.
-  - Tables fit each window.  Type in a table to edit its source.  Leave
-    the table to return to the formatted view.
+  - Tables fit each window.  Each stands on a card with a line between its
+    columns, its header on a band.  Type in a table to edit its source.
+    Leave the table to return to the formatted view.
   - Heading markers show folded sections and the active heading.  Move
     into emphasized text to see its delimiters.
 - *VC status:* header pills inherit =romacs-ui-pill=; ref chips through =romacs-ui-chip=,
@@ -809,13 +820,14 @@ a leaf.
 - *Lists and agents:* =romacs-list='s group rules are GPU rules over their
   =─= text; =romacs-list-rule= and =romacs-agent-rule= inherit =romacs-ui-rule=.
   =romacs-list-empty-mark=, an animation ID, puts a compact Romacs mark before
-  a list's empty text: the agents board's "All settled" carries it.  On
-  the board a session stands on a card only when it needs you: the warning
-  surface while it waits, the error surface when it failed or never started.
-  Every other session is plain text.  The selected one has an outline, the
-  only outline there is, so a fill always means state.  A project keeps one
-  hue: a rail beside each of its sessions, its name and its active sessions
-  counted in the header.  Rows change in
+  a list's empty text: the agents board's "All settled" carries it.  The
+  board shows a session in one line: a dot in its state's colour, its title,
+  and small at the right what it does and since when.  What needs you is on
+  top whatever its project, on the only cards there are: the warning surface
+  while it waits, the error surface when it failed or never started.  Below,
+  each project has a bold heading with its counts, and folds.  Titles are in
+  the text's own weight, dim at rest.  The selected row has an outline, the
+  only outline there is, so a fill always means state.  Rows change in
   place and move only when their thread needs you, fails, ends or starts work,
   together, and never within =romacs-agent-board-still-seconds= of a key.  Live
   session state keeps =romacs-working='s spinners, its one indication.

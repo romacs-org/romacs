@@ -12,6 +12,7 @@ struct Cell {
     at: usize,
     width: f32,
     height: f32,
+    ascent: Option<f32>,
     mixed: bool,
     first: bool,
     open: bool,

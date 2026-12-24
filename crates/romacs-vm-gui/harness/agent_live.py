@@ -576,15 +576,11 @@ def providers(args, base):
         a.idle(first)
         a.idle(other)
         started = {'default': a.config_dirs(first), 'claude2': a.config_dirs(other)}
-        # The board names each session's harness, its account on hover.
+        # The board's footer names a session's harness, its account on hover.
         hovers = parity_live.read_sexp(a.eval('(progn (require (quote romacs-agent-board)) (with-temp-buffer (romacs-agent-board-mode) '
-                                              '(romacs-list-draw (romacs-agent-board-rows (romacs-agent-summary nil) '
-                                              'nil (romacs-agent-board--view)) 120) '
-                                              '(let ((pos (point-min)) (found nil)) '
-                                              '(while (setq pos (next-single-property-change pos (quote help-echo))) '
-                                              '(let ((h (get-text-property pos (quote help-echo)))) '
-                                              '(when (and (stringp h) (string-prefix-p "account " h)) (push (substring h 8) found)))) '
-                                              'found)))'))
+                                              '(mapcar (lambda (row) (string-remove-prefix "account " '
+                                              '(get-text-property 0 (quote help-echo) (romacs-agent-board-details row)))) '
+                                              '(romacs-agent-board-rows (romacs-agent-summary nil) nil (romacs-agent-board--view)))))'))
         shown = sorted(set(hovers or []))
         a.eval(f'(romacs-agent-stop {a.s(other)})')
         until(lambda: a.state(other) in ('ended', 'detached'), 15, 'session ended')

@@ -23,6 +23,17 @@ pub struct TextBlock {
     /// The window's default background. Text painted on it here has no
     /// background of its own, so the box shows behind it.
     pub base: Color,
+    /// The round box a square one lies in: what is past its corners, or on
+    /// its outline, shows none of this one's fill.
+    pub within: Option<RoundBox>,
+}
+
+/// A box with round corners, and whether an outline goes round it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RoundBox {
+    pub bounds: Rect,
+    pub radius: f32,
+    pub edge: bool,
 }
 
 impl TextBlock {

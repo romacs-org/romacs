@@ -254,6 +254,9 @@ fn grid_draws_a_table() {
     let drawn = grid("| a | bb |\n|---|---|\n| ccc | d |\n", 40, true, &no_refs, &narrow).expect("a table");
     assert_eq!(drawn.text, "  a     bb  \n  ccc   d\n");
     assert_eq!(drawn.natural_width, 12);
+    assert_eq!(drawn.starts, [8]);
+    // In 6 columns each has a panel of its own.
+    assert!(grid("| a | bb |\n|---|---|\n| ccc | d |\n", 6, true, &no_refs, &narrow).expect("a table").starts.is_empty());
     let kinds_at = |needle: &str| {
         let at = drawn.text.find(needle).unwrap();
         drawn.runs.iter().find(|r| r.start <= at && at < r.end).map(|r| r.kinds.clone()).unwrap_or_default()
@@ -295,15 +298,15 @@ fn grid_wraps_wide_characters_within_the_width() {
 }
 
 #[test]
-fn grid_parts_its_rows_only_when_one_wraps() {
+fn grid_parts_its_rows() {
     let source = "| k | v |\n|---|---|\n| x | one two three |\n| y | z |";
     let drawn = grid(source, 16, true, &no_refs, &narrow).expect("a table");
     // No rule below the last row, nor a newline the source does not end in.
     assert_eq!(drawn.text, "  k    v        \n  x    one two\n       three    \n  y    z");
     assert!(drawn.rules.iter().all(|r| drawn.text[r.clone()].chars().count() == 16) && drawn.rules.len() == 2);
-    // A header that wraps parts nothing, and one alone still has its rule.
+    // One that wraps is ruled once, and a header alone still has its rule.
     let header = grid("| one two three |\n|---|\n| a |\n| b |\n", 12, true, &no_refs, &narrow).expect("a table");
-    assert_eq!(header.text, "  one two\n  three     \n  a\n  b\n");
+    assert_eq!(header.text, "  one two\n  three     \n  a         \n  b\n");
     assert_eq!(grid("| a |\n|---|", 12, true, &no_refs, &narrow).expect("a table").text, "  a   ");
 }
 
@@ -312,7 +315,7 @@ fn grid_stands_cells_as_the_source_aligns_them() {
     let source = "| left | right | mid |\n|:---|---:|:---:|\n| a | 中 | x |\n| b | 1,240 ms | five5 |\n";
     let wide = |c: char| if c == '中' { 2 } else { 1 };
     let drawn = grid(source, 60, true, &no_refs, &wide).expect("a table");
-    assert_eq!(drawn.text, "  left      right    mid   \n  a            中     x\n  b      1,240 ms   five5\n");
+    assert_eq!(drawn.text, "  left      right    mid   \n  a            中     x    \n  b      1,240 ms   five5\n");
     // A wrapped line's cut leaves no blank at its right.
     let wrapped = grid("| n |\n|--:|\n| abcd ab cdef |\n", 8, true, &no_refs, &narrow).expect("a table");
     assert_eq!(wrapped.text, "     n  \n  abcd\n    ab\n  cdef\n");
