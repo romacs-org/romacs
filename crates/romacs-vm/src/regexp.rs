@@ -2,7 +2,7 @@
 use crate::{coordinates::ByteOffset, data::Object, line_events::Registers, lstring::{OwnedStr, StrView}, threaded::Escape, variable_runtime::Places, HashMap, Primitive, Result, Value, Vm, data, prim};
 use search::{BufferSearch, Outcome, Subject};
 use romacs_regex::{self as regex, EmacsStr, EmacsText};
-use std::{ops::Range, sync::Arc};
+use std::{cell::Cell, ops::Range, sync::Arc};
 mod syntax;
 pub(crate) use syntax::{parse_syntax_descriptor, VmSyntax};
 
@@ -151,7 +151,8 @@ pub(crate) struct PatternCache {
     /// the next.
     quoted: Vec<u8>,
     /// The room of the registers before the last, for the next match.
-    registers: Registers,
+    // CELL(Plain)
+    registers: Cell<Registers>,
 }
 struct SearchSlots {
     preserve_match_data: usize,
@@ -423,7 +424,7 @@ impl Vm {
         let view = self.regexp_subject(string)?;
         let from = search::string_start(string, start, view.chars)?;
         let prepared = self.prepare_search(pattern, Subject::String(string), posix, view.multibyte)?;
-        let save = inhibit == Value::NIL && !self.regexp_preserve();
+        let save = inhibit == Value::NIL && !prepared.preserve;
         let mut registers = self.registers_room();
         let armed = self.arm_regexp_quit();
         let view = self.regexp_subject(string)?;
@@ -462,17 +463,18 @@ impl Vm {
             Subject::Literal(index)
         } else { Subject::Buffer(index) };
         let prepared = self.prepare_search(pattern, subject, posix, text.multibyte())?;
-        if search.looking && search::fast_reject(self.text_at(index)?, self.mutator_rest.regexp_cache.pattern(prepared.id)?) {
-            return Ok(Value::NIL);
-        }
-        let save = (!search.looking || bound == Value::NIL) && !self.regexp_preserve();
+        // One borrow and one cursor for the match, whose first chunk is looked up once.
+        let text = self.text_at(index)?;
+        let compiled = self.mutator_rest.regexp_cache.pattern(prepared.id)?;
+        let mut cursor = text.store_text().cursor();
+        if search.looking && search::fast_reject(text, &mut cursor, compiled) { return Ok(Value::NIL); }
+        let save = (!search.looking || bound == Value::NIL) && !prepared.preserve;
         let mut registers = self.registers_room();
         let armed = self.arm_regexp_quit();
-        let compiled = self.mutator_rest.regexp_cache.pattern(prepared.id)?;
         let syntax = prepared.source.map(|source| VmSyntax::new(self, source));
         let rebase = |base| { if let Some(s) = &syntax { s.set_base(base); } };
         let query = chunked::Query { pat: compiled, syntax: syntax::lookup(syntax.as_ref()), rebase: &rebase, quit: &|| armed.due() };
-        let outcome = search.run(self.text_at(index)?, query, save.then_some(&mut registers))?;
+        let outcome = search.run(text, &mut cursor, query, save.then_some(&mut registers))?;
         let due = armed.end();
         self.regexp_quit(due)?;
         // Even a failed repetition, or a search given up, publishes its last match.

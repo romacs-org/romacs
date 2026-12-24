@@ -44,8 +44,8 @@ pub(crate) struct LocalEntry {
 enum Place {
     /// A symbol slot's value cell: the variable's default.
     Slot(usize),
-    /// The buffer's local of the variable, this symbol.
-    Local(Value),
+    /// The buffer's local of the variable, at this position in its store.
+    Local(usize),
     /// A built-in's native storage.
     Native(forwarded::Fwd),
     /// Found at each read: an alias, a per-buffer or a tracked built-in.
@@ -442,7 +442,7 @@ impl Vm {
             }
             values[i] = match place {
                 Place::Slot(slot) => self.var(slot),
-                Place::Local(symbol) => locals.get(symbol)?,
+                Place::Local(at) => locals.value_at(at),
                 Place::Native(fwd) => self.forwarded.stored(fwd)?,
                 Place::Each => return None,
             };
@@ -454,6 +454,12 @@ impl Vm {
     /// with `variable_value`, and PLACES made theirs there.
     #[cold]
     pub(crate) fn find_places<const N: usize>(&mut self, places: &mut Places<N>) -> Result<[Value; N]> {
+        places.index = self.buffer_index()?;
+        places.buffer = self.buffer_cell();
+        // Taken before the reads, so that a change of the locals during them
+        // would make the next read find these places again.
+        places.version = self.objects.per_buffer(places.index).map_or(0, |b| b.locals().version());
+        places.epoch = self.forwarded.collection_epoch;
         let mut values = [Value::NIL; N];
         for (i, value) in values.iter_mut().enumerate() {
             let symbol = places.symbols[i];
@@ -461,10 +467,6 @@ impl Vm {
             // After the read, which resolves a lazy redirect.
             places.found[i] = (self.variable_redirects.get(symbol).copied().flatten(), self.variable_place(symbol)?);
         }
-        places.index = self.buffer_index()?;
-        places.buffer = self.buffer_cell();
-        places.version = self.objects.per_buffer(places.index).map_or(0, |b| b.locals().version());
-        places.epoch = self.forwarded.collection_epoch;
         Ok(values)
     }
     /// Where `variable_value` reads SLOT's value in the current buffer.
@@ -473,7 +475,7 @@ impl Vm {
         if slot == self.known_captured(crate::known::Known::EnableMultibyteCharacters) || self.indirect_variable(slot) != slot {
             return Ok(Place::Each);
         }
-        let local = matches!(self.binding(slot, false)?, Binding::Local(_)).then(|| Place::Local(Value::reference(slot + 1, 7)));
+        let local = if let Binding::Local(local) = self.binding(slot, false)? { Some(Place::Local(local.at)) } else { None };
         Ok(match self.native_forwarding(slot) {
             Some(fwd @ (Fwd::Obj(_) | Fwd::Bool(_) | Fwd::Int(_))) => local.unwrap_or(Place::Native(fwd)),
             Some(Fwd::Buffer(_) | Fwd::Stream(_) | Fwd::Tracked(_)) => Place::Each,

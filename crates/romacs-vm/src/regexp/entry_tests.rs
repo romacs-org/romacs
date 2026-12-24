@@ -386,3 +386,49 @@ fn a_buffer_search_does_work_linear_in_its_text() -> crate::Result<()> {
     }
     Ok(())
 }
+
+/// A raw byte is one byte in a unibyte pattern or text and two in a
+/// multibyte one: each finds the other, as in pinned GNU.
+#[test]
+fn a_raw_byte_matches_across_representations() -> crate::Result<()> {
+    let mut vm = Vm::new();
+    let found = vm.eval_source_raw(r#"(let ((case-fold-search nil) (byte "a\351b") (found nil))
+      (dolist (multibyte '(t nil))
+        (erase-buffer) (set-buffer-multibyte multibyte)
+        (insert (if multibyte (string-to-multibyte byte) byte)) (goto-char 1)
+        (dolist (pattern (list byte (string-to-multibyte byte) "aéb"))
+          (setq found (cons (looking-at pattern) found))))
+      (nreverse found))"#)?;
+    assert_eq!(vm.display(found)?, "(t t nil t t nil)");
+    Ok(())
+}
+
+/// Each repetition of a search has limits of its own: what those before
+/// it did is not counted against it.
+#[test]
+fn a_repetition_does_not_pay_for_those_before_it() -> crate::Result<()> {
+    let mut vm = Vm::new();
+    vm.eval_source_raw("(dotimes (_ 64) (insert \"aaaaaaaab\"))")?;
+    let mut spent = |form: &str| -> crate::Result<usize> {
+        super::WORK.set(0);
+        vm.eval_source_raw(&format!("(progn (goto-char 1) {form})"))?;
+        Ok(super::WORK.get())
+    };
+    let apart = spent("(dotimes (_ 64) (re-search-forward \"a+b\"))")?;
+    assert!(apart > 0);
+    assert_eq!(spent("(re-search-forward \"a+b\" nil nil 64)")?, apart);
+    Ok(())
+}
+
+/// `inhibit-changing-match-data` holds for each kind of search.
+#[test]
+fn a_search_keeps_the_match_data_when_told_to() -> crate::Result<()> {
+    let mut vm = Vm::new();
+    let kept = vm.eval_source_raw(r#"(progn
+      (insert "xab") (goto-char 1) (looking-at "x") (goto-char 2)
+      (let ((inhibit-changing-match-data t))
+        (list (looking-at "ab") (re-search-forward "b" nil t) (string-match "b" "aab")
+              (match-beginning 0) (match-end 0))))"#)?;
+    assert_eq!(vm.display(kept)?, "(t 4 2 1 2)");
+    Ok(())
+}
