@@ -171,7 +171,7 @@ with resume it goes on with that conversation of the instance's
          ;; A brief is sent: its answer waits for the task to have it.
          (briefed (let ((task (gethash "task" arguments))) (and (stringp task) (not (string-empty-p task))))))
     (cond (known (funcall answer known))
-          ((romacs-agent--cancelled-parent-p parent)
+          ((and delegating (romacs-agent-summary-cancelled delegating))
            (user-error "Cancelled task %s cannot delegate" parent))
           ((gethash "resume" arguments)
            (funcall answer (romacs-agent-tools--adopt arguments pinned start-options)))
@@ -228,13 +228,15 @@ romacs_task_list leaves out: advice, and progress romacs_task_status has.")
 (defun romacs-agent-tools--row (summary)
   "The task record of the session SUMMARY says, as romacs_task_list shows
 it: its result's head and length, its workers counted (workerCount, and
-activeWorkers still going on), and no advice."
+activeWorkers still going on), what it changes and shares with the
+caller (`romacs-agent-colleagues-describe'), and no advice."
   (let* ((task (romacs-agent-tools--task summary)) (result (gethash "result" task)))
     (dolist (key romacs-agent-tools--row-dropped) (remhash key task))
     (when-let* ((limit (gethash "limit" task)) ((hash-table-p limit)))
       (romacs-agent-tools--preview limit "text"))
     (puthash "workerCount" (length (romacs-agent-summary-children-rows summary)) task)
     (puthash "activeWorkers" (romacs-agent-task-read-workers-active summary) task)
+    (romacs-agent-colleagues-describe task (romacs-agent-summary-id summary) (romacs-agent-tools--caller))
     (when (stringp result)
       (puthash "resultChars" (length result) task)
       (romacs-agent-tools--preview task "result"))

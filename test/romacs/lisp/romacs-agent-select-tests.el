@@ -276,7 +276,9 @@
         (romacs-agent--settle session))
       (should (memq 'owed marks))
       (should-not (memq 'queued marks))
-      (should-not (romacs-agent--owed-p session))
+      ;; The limit is answered, but its queued continuation is work.
+      (should (equal (romacs-agent-item-own (car (romacs-agent-queue session))) romacs-agent--limit-continue))
+      (should (romacs-agent--owed-p session))
       (should (file-exists-p (expand-file-name "answered" dir))))))
 
 (ert-deftest romacs-agent-select-failed-resume-does-not-accept-more-messages ()

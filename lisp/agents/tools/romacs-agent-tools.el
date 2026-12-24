@@ -443,7 +443,7 @@ watching, limited, approval, question, completed, failed, idle...), activity, ac
 lastActivityAt, watchUnit, contextUsed of contextWindow, and workers: its delegated threads (taskId) and its harness's own subagents and \
 commands, each with kind, title, state and stateKey. sentMessages: your messages to it, waiting ones first, each {messageId, messageNumber, \
 state (queued, delivered, superseded by a replace, dropped, replied), turn (its turn that took it), replyId}. Sent numbered messages by its \
-parent: lastMessageRead, the last its last result's turn had (null: none known), and unreadMessages, those that result predates. queued: what waits for it, oldest first, each {firstLine, from, messageNumber, sentAt}; at its turn's end they go together as one turn. romacs_task_read reads its history."
+parent: lastMessageRead, the last its last result's turn had (null: none known), and unreadMessages, those that result predates. queued: what waits for it, oldest first, each {firstLine, from, messageNumber, sentAt}; at its turn's end they go together as one turn. work and sharedWithYou as romacs_task_list has them. romacs_task_read reads its history."
  (romacs-mcp--schema '(("instance" . "string") ("taskId" . "string") ("result" . "boolean")
                        ("resultOffset" . "integer") ("resultId" . "string")) '("taskId"))
  #'romacs-agent-tools--status-of
@@ -529,7 +529,9 @@ other delegated, your own among them), most recently active first: \
 each task's record with the first 300 characters of its result and resultChars, its whole length, its stateKey, \
 activeTool, watchUnit, lastActivityAt, workerCount and activeWorkers. status keeps those whose status or stateKey is \
 one given (active: running, waiting or watching); titleContains those whose title or objective (what the session \
-says it works on now, null when it said nothing or is not loaded since a restart) has it, in any case. They are kept \
+says it works on now, null when it said nothing or is not loaded since a restart) has it, in any case. \
+work: each worktree it changes, its branch and changedFiles since it left the trunk. sharedWithYou: where its changes \
+meet yours: deletedThere, deletedHere (moved ones too), sameFiles. They are kept \
 on disk, so a restarted Romacs or a lead that lost its context finds them again. A page at a time: limit rows \
 (default 50, at most 200) from offset; total counts them all and nextOffset reads on. Pass prefixId=nextPrefixId to detect reordering. \
 If restart is true start over. Offset alone can skip or repeat tasks as activity changes. Read one whole with \

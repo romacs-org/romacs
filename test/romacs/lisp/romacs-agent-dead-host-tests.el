@@ -191,9 +191,10 @@ wakes and events kept."
     (romacs-agent-stop session)
     (romacs-agent-dead-host-tests--wait "stopped result" (lambda () (romacs-agent-failed session)))
     (when (eq case 'wait)
-      (should (equal (gethash "result" (car (funcall poll))) "Stopped by the user"))
+      (should (equal (gethash "result" (should (car (funcall poll)))) "Stopped by the user"))
       (funcall romacs-mcp-deferred-finish-function t))
     (romacs-agent-dead-host-tests--settle)
+    (should-not (romacs-agent--owed-p session))
     (let ((task (romacs-agent-tools--status-of (romacs-mcp--object "taskId" (romacs-agent-id session)))))
       (should (equal (gethash "status" task) "failed"))
       (should (equal (gethash "result" task) "Stopped by the user")))
@@ -217,7 +218,7 @@ wakes and events kept."
         (should (= (romacs-agent-dead-host-tests--told run) count))))))
 
 (ert-deftest romacs-agent-dead-host-explicit-stop-ends-only-the-current-work ()
-  (dolist (pair '((claude first) (codex first) (agy first) (claude second) (codex none) (agy wait)))
+  (dolist (pair '((claude first) (codex first) (agy first) (claude second) (codex none) (agy wait) (claude wait) (codex wait)))
     (ert-info ((format "%S" pair))
       (let ((harness (car pair)) (case (cadr pair)))
         (romacs-agent-dead-host-tests--with
@@ -239,6 +240,16 @@ wakes and events kept."
                                       (concat (json-serialize (romacs-mcp--object "write" line)) "\n"))))
              (romacs-agent-dead-host-tests--wait
               "running" (lambda () (> (or (romacs-agent-input-seq session) 0) (romacs-agent-done-seq session))))
+             (when (and (eq case 'wait) (memq harness '(claude codex)))
+               (let ((opening (romacs-agent-input-seq session))
+                     (line (if (eq harness 'claude)
+                               (string-replace "u1" "u2" (cdar romacs-agent-dead-host-tests--prompts))
+                             "{\"method\":\"turn/steer\",\"id\":\"turn/steer:1\",\"params\":{\"threadId\":\"native\",\"expectedTurnId\":\"t1\",\"input\":[{\"type\":\"text\",\"text\":\"more\"}]}}")))
+                 (romacs-agent--mark-owed session)
+                 (process-send-string (romacs-agent-connection session)
+                                      (concat (json-serialize (romacs-mcp--object "write" line)) "\n"))
+                 (romacs-agent-dead-host-tests--wait
+                  "steer" (lambda () (> (romacs-agent-input-seq session) opening)))))
              (romacs-agent-dead-host-tests--stop-result run case))))))))
 
 (defun romacs-agent-dead-host-tests--finish-during-stop (session)

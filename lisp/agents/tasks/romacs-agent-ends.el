@@ -102,19 +102,28 @@ mark after checking the queue, the open turn and every older debt."
   "Whether reading SESSION's result journal failed this load."
   (eq (gethash session romacs-agent--recovering-ends) 'damaged))
 
-(defun romacs-agent--active-subagent-p (row time background)
-  "Whether ROW shows a recent subagent, using TIME as fallback.
+(defun romacs-agent--subagent-expiry (row time background)
+  "When running ROW expires, using TIME as fallback.
 For BACKGROUND, count only tasks continuing after turn end."
   (and (plist-get row :subagent) (equal (plist-get row :state) "running")
        (or (not background) (plist-get row :task))
-       (> (or (plist-get row :time) time 0) (- (float-time) (* 6 3600)))))
+       (+ (or (plist-get row :time) time 0) (* 6 3600))))
 
-(defun romacs-agent-live-subagent-p (session &optional background)
-  "Whether loaded SESSION has a subagent active in the last six hours.
+(defun romacs-agent--workers-until (session background)
+  "Last expiry among SESSION's running workers, or zero.
+BACKGROUND restricts this to tasks that can continue after turn end."
+  (let ((until 0))
+    (when-let* ((rows (romacs-agent-subagents session)))
+      (maphash (lambda (_ row)
+                 (when-let* ((expiry (romacs-agent--subagent-expiry row (romacs-agent-last-time session) background)))
+                   (setq until (max until expiry))))
+               rows))
+    until))
+
+(defun romacs-agent-live-subagent-p (session &optional background at)
+  "Whether SESSION has an active subagent at AT or now.
 For BACKGROUND, count only tasks that can continue after turn end."
-  (when-let* ((rows (romacs-agent-subagents session)))
-    (cl-loop for row being the hash-values of rows
-             thereis (romacs-agent--active-subagent-p row (romacs-agent-last-time session) background))))
+  (> (romacs-agent--workers-until session background) (or at (float-time))))
 
 (defun romacs-agent--note-end (session &optional told)
   "Keep SESSION's turn end for its parent, when it has one.
@@ -126,7 +135,8 @@ the opening message.  An end already TOLD wakes nobody."
              (romacs-agent--work-turn-p (romacs-agent-own-turn session)))
     (push (cl-list* (romacs-agent-done-seq session) (unless told (romacs-agent-reply session))
                     (and (not told) (romacs-agent-failed session)) (romacs-agent-answering session)
-                    (and (not (romacs-agent-failed session)) (romacs-agent-live-subagent-p session t) '(subagent)))
+                    (and (not (romacs-agent-failed session))
+                         (romacs-agent-live-subagent-p session t (romacs-agent-last-time session)) '(subagent)))
           (romacs-agent-ends session))))
 
 (defun romacs-agent--superseded-p (session end)
@@ -144,6 +154,33 @@ the opening message.  An end already TOLD wakes nobody."
   "A coordinator to its end held while the tasks it delegated worked
 \(`romacs-agent-tools--hand-on').  A restart loses none: the end stays
 unanswered and its `owed' mark loads it, handed on anew.")
+
+(declare-function romacs-agent--summary-stale "romacs-agent-summary-cache" (id))
+
+(defvar romacs-agent-worker-rows-functions nil
+  "Functions called with a session when worker rows change or expire.")
+
+(defvar romacs-agent--worker-alarm nil
+  "One (DEADLINE . TIMER) for the next task whose last worker expires.")
+
+(defun romacs-agent--watch-workers (session)
+  "If SESSION has active background work, arrange a check and return t."
+  (let ((until (romacs-agent--workers-until session t)) (now (float-time)))
+    (when (> until now)
+      (when (or (not romacs-agent--worker-alarm) (< until (car romacs-agent--worker-alarm)))
+        (when romacs-agent--worker-alarm (cancel-timer (cdr romacs-agent--worker-alarm)))
+        (setq romacs-agent--worker-alarm
+              (cons until (run-at-time (- until now) nil #'romacs-agent--expire-workers))))
+      t)))
+
+(defun romacs-agent--expire-workers ()
+  "Refresh worker holds and all-sibling wakes at the next expiry.
+A more recent progress event may have moved the expiry out."
+  (setq romacs-agent--worker-alarm nil)
+  (dolist (child (hash-table-values romacs-agent--sessions))
+    (when (and (romacs-agent-subagents child) (plist-get (romacs-agent-options child) :parent))
+      (romacs-agent--summary-stale (romacs-agent-id child))
+      (romacs-agent--run-hook 'romacs-agent-worker-rows-functions child))))
 
 (defun romacs-agent-tools--woken-file (session)
   (expand-file-name "woken" (romacs-agent-dir session)))
@@ -175,8 +212,6 @@ read or written here: an end is checked against it without reading it.")
         (or (gethash session romacs-agent-tools--woken-seqs)
             (puthash session (or seq 0) romacs-agent-tools--woken-seqs)))))
 
-(declare-function romacs-agent--summary-stale "romacs-agent-summary-cache" (id))
-
 (defun romacs-agent-tools--publish-ends (ends)
   "Publish all ENDS in memory and return the children with new receipts.
 Validation has already read each child's last receipt."
@@ -188,11 +223,12 @@ Validation has already read each child's last receipt."
         (romacs-agent--summary-stale (romacs-agent-id child))))
     (hash-table-keys changed)))
 
-(defun romacs-agent-tools--write-woken (child)
-  "Save CHILD's newest wake receipt after preparing the temporary file."
+(defun romacs-agent-tools--write-woken (child &optional temporary seq)
+  "Save CHILD's latest receipt, or SEQ using a prepared TEMPORARY."
   (romacs-mcp-write-private
    (romacs-agent-tools--woken-file child)
-   (lambda () (insert (number-to-string (gethash child romacs-agent-tools--woken-seqs))))))
+   (lambda () (insert (number-to-string (or seq (gethash child romacs-agent-tools--woken-seqs)))))
+   temporary))
 
 (defvar romacs-agent-tools--answered (make-hash-table :test #'equal)
   "A child's id to a table of its turn ends' seqs a `wait' answered with,
@@ -211,7 +247,17 @@ read once from its `answered' file.")
     ;; Never join a torn number to this one, or complete it by accident.
     (write-region (format "%s%d\n" (if (gethash :torn table) "!\n" "") seq)
                   nil (expand-file-name "answered" (romacs-agent-dir session)) t 'silent)
+    (puthash seq t table)
     (remhash :torn table)))
+
+(defun romacs-agent-tools--drop-answered (child handed answered)
+  "Let go of CHILD's ends whose seqs ANSWERED (a table) holds, all newer
+than HANDED: only its ends newer than that are walked."
+  (let ((kept nil) (rest (romacs-agent-ends child)))
+    (while (and rest (> (car (car rest)) handed))
+      (unless (gethash (car (car rest)) answered) (push (car rest) kept))
+      (setq rest (cdr rest)))
+    (setf (romacs-agent-ends child) (nconc (nreverse kept) rest))))
 
 (defun romacs-agent--unacknowledged-p (session seq)
   "Whether SESSION's end SEQ has neither a wake nor a wait receipt."
@@ -229,6 +275,15 @@ hands them on again.")
   "A child to the delivered seq its ends were last pruned at: they are
 pruned again only once more of them are delivered.  An end answered goes
 as it is (`romacs-agent-tools--answer').")
+
+(defun romacs-agent-tools--in-order (ends)
+  "ENDS, each (CHILD . END), with each child's in the order of their seqs,
+in the places its ends had: one given back to wait after a later end of
+its child came (`romacs-agent-tools--wake-still') still goes first."
+  (let ((sorted (make-hash-table :test #'eq)))
+    (dolist (end ends) (push end (gethash (car end) sorted)))
+    (maphash (lambda (child list) (puthash child (sort list (lambda (a b) (< (cadr a) (cadr b)))) sorted)) sorted)
+    (mapcar (lambda (end) (pop (gethash (car end) sorted))) ends)))
 
 (defun romacs-agent-tools--unhanded (child)
   "CHILD's turn ends not yet handed on by this process, oldest first: the

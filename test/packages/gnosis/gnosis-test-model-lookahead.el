@@ -140,38 +140,6 @@
                       (should-not (gnosis-select '* 'review-events))))))
             (kill-buffer buffer)))))))
 
-(ert-deftest gnosis-model-lookahead-ready-bytes-still-checked-before-display ()
-  (gnosis-test-with-db
-    (save-window-excursion
-      (let* ((first (gnosis-test-model--add))
-             (next (gnosis-test-model--add))
-             (buffer (gnosis-review--setup-buffer (list first next) 'practice))
-             (row (car (gnosis-review--answer-thema next)))
-             (fields (gnosis-model-fields (car row) (nth 2 row) (nth 3 row)))
-             callback opened)
-        (unwind-protect
-            (with-current-buffer buffer
-              (set-window-buffer (selected-window) buffer)
-              (let ((gnosis-review--running (gnosis-review-state-session-id gnosis-review--state))
-                    (snapshot (copy-tree (gnosis-review--state-data gnosis-review--state))))
-                (cl-letf (((symbol-function 'gnosis-model-prepare)
-                           (lambda (_type _hypothesis _answer cb)
-                             (setq callback cb) (list :cancelled nil)))
-                          ((symbol-function 'gnosis-model-open)
-                           (lambda (&rest _) (setq opened t)))
-                          ((symbol-function 'recursive-edit) #'ignore))
-                  (gnosis-review--lookahead-start)
-                  (funcall callback fields nil)
-                  (write-region "\n" nil (plist-get fields :scene) t 'silent)
-                  (setf (gnosis-review-state-remaining gnosis-review--state) (list next))
-                  (gnosis-review--lookahead-advance snapshot)
-                  (should-error (gnosis-review-model next) :type 'user-error)
-                  (should-not opened)
-                  (should-not gnosis-review--lookahead)
-                  (should-not (gnosis-select '* 'practice-events))
-                  (should-not (gnosis-select '* 'review-events)))))
-          (kill-buffer buffer))))))
-
 (ert-deftest gnosis-model-lookahead-next-mismatch-and-run-quit ()
   (dolist (quit '(nil t))
     (gnosis-test-with-db

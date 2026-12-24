@@ -293,7 +293,7 @@ record.  Its turn opening identifies the same end across reloads."
       (if ring
           (progn
             (setf (romacs-agent-seq session) (max (romacs-agent-seq session) (gethash "seq" status))
-                  (romacs-agent-input-seq session) (max turn (or (romacs-agent-input-seq session) 0)))
+                  (romacs-agent-input-seq session) turn)
             (romacs-agent--raise session (append romacs-agent--stop-exit
                                                  (list :seq turn :time (float-time)))))
         (romacs-agent--note session (romacs-mcp--object "type" "stopped" "turn" turn))))))

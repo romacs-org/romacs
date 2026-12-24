@@ -363,7 +363,7 @@ impl Vm {
     /// took (C-g, `debug-on-event`) and an escape leave the question,
     /// behind [`crate::quit::ESCAPED`] (`Vm::rows_fault` raises them
     /// again); redisplay's polls quit nothing.
-    fn iterator_refused(&mut self, fault: &crate::prim::Fault) -> Result<()> {
+    pub(super) fn iterator_refused(&mut self, fault: &crate::prim::Fault) -> Result<()> {
         if matches!(fault, crate::prim::Fault::Error(error) if error == romacs_layout_input::cancel::STOPPED) {
             return Err(romacs_layout_input::cancel::STOPPED.into());
         }

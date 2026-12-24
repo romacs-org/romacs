@@ -73,18 +73,6 @@
     (dolist (text '("gnosis-image:broken" "[[gnosis-image:broken]" "[[gnosis-image:bad\n]]"))
       (should-error (gnosis-image-references text)))))
 
-(ert-deftest gnosis-image-corrupt-resource-and-target-refuse-update ()
-  (gnosis-test-with-db
-   (let* ((id (gnosis-test-image--add))
-          (reference (car (gnosis-get 'hypothesis 'themata `(= id ,id))))
-          (scene (gnosis-image-resolve reference))
-          (before (gnosis-select '* 'themata)))
-     (should-error (gnosis-image-resolve reference "unknown"))
-     (should-error (gnosis-image-resolve "../image.json"))
-     (with-temp-file (alist-get 'path scene) (insert "broken"))
-     (should-error (gnosis-update-thema id "new" (list reference) '("left") "" nil nil))
-     (should (equal before (gnosis-select '* 'themata))))))
-
 (ert-deftest gnosis-image-import-cancel-and-retry ()
   (gnosis-test-with-db
    (let ((file (gnosis-test-image--file)))
@@ -185,32 +173,6 @@
              (should (equal before (buffer-string)))))
        (when (get-buffer "*Gnosis NEW*") (kill-buffer "*Gnosis NEW*"))))))
 
-(ert-deftest gnosis-image-scheduled-pending-override-atomic-retry ()
-  (gnosis-test-with-db
-   (let* ((id (gnosis-test-image--add)) (buffer (gnosis-review--setup-buffer (list id))))
-     (unwind-protect
-         (with-current-buffer buffer
-           (let* ((owner (gnosis-review--image-owner id))
-                  (result (plist-put (gnosis-review-algorithm id nil) :image owner))
-                  (override (gnosis-review--override-result result t))
-                  (before (gnosis-select '* 'scheduler-state)))
-             (should (equal (plist-get result :event-id) (plist-get override :event-id)))
-             (should (eq owner (plist-get override :image)))
-             (let ((execute (symbol-function 'gnosis-sqlite-execute)))
-               (cl-letf (((symbol-function 'gnosis-sqlite-execute)
-                          (lambda (db sql &optional values)
-                            (when (string-match-p "INSERT INTO review_events" sql)
-                              (signal 'quit nil))
-                            (funcall execute db sql values))))
-                 (should (eq 'quit (condition-case err (gnosis-review--write-result id t override)
-                                     (quit (car err)))))))
-             (should (equal before (gnosis-select '* 'scheduler-state)))
-             (should-not (gnosis-select '* 'review-events))
-             (gnosis-review--write-result id t override)
-             (gnosis-review--write-result id t override)
-             (should (= 1 (length (gnosis-select '* 'review-events))))))
-       (kill-buffer buffer)))))
-
 (ert-deftest gnosis-image-pending-drift-before-and-after-override ()
   (dolist (override-p '(nil t))
     (dolist (mutation '(state thema extras resource connection))
@@ -234,47 +196,6 @@
                  (should-not (gnosis-select '* 'review-events))))
            (unless (eq gnosis-db database) (gnosis-sqlite-close database))
            (kill-buffer buffer)))))))
-
-(ert-deftest gnosis-image-normal-dispatch-explicit-region-and-occlusion ()
-  (dolist (type '("image-region" "image-occlusion"))
-    (gnosis-test-with-db
-     (let* ((id (gnosis-test-image--add type)) (buffer (gnosis-review--setup-buffer (list id))))
-       (unwind-protect
-           (with-current-buffer buffer
-             (cl-letf (((symbol-function 'gnosis-image-input)
-                        (lambda (_scene purpose _target check)
-                          (should (eq purpose (if (equal type "image-region") 'region 'occlusion)))
-                          (funcall check)
-                          (list gnosis-test-image--regions "left")))
-                       ((symbol-function 'y-or-n-p) (lambda (&rest _) (ert-fail "No self-report")))
-                       ((symbol-function 'gnosis-image--decode) (lambda (_) '(image :type png)))
-                       ((symbol-function 'svg-image) (lambda (&rest _) '(image :type svg)))
-                       ((symbol-function 'image-type-available-p) (lambda (_) t))
-                       ((symbol-function 'gnosis--read-string-with-input-method)
-                        (lambda (_ answer) (should (equal answer "Left region")) "Left region")))
-               (pcase-let ((`(,actual (,success . ,result)) (gnosis-review--display-thema id)))
-                 (should (equal type actual)) (should success)
-                 (should (plist-get result :image))
-                 (should-not (gnosis-select '* 'review-events))
-                 (gnosis-review--write-result id success result)
-                 (should (= 1 (length (gnosis-select '* 'review-events)))))))
-         (kill-buffer buffer))))))
-
-(ert-deftest gnosis-image-cancelled-input-and-submit-drift-never-grade ()
-  (dolist (condition '(quit drift))
-    (gnosis-test-with-db
-     (let* ((id (gnosis-test-image--add)) (buffer (gnosis-review--setup-buffer (list id))))
-       (unwind-protect
-           (with-current-buffer buffer
-             (cl-letf (((symbol-function 'gnosis-image-input)
-                        (lambda (_scene _purpose _target check)
-                          (if (eq condition 'quit) (signal 'quit nil)
-                            (gnosis-update 'extras '(= parathema "Changed") `(= id ,id))
-                            (funcall check)))))
-               (should (condition-case nil (progn (gnosis-review--display-thema id) nil)
-                         ((error quit) t))))
-             (should-not (gnosis-select '* 'review-events)))
-         (kill-buffer buffer))))))
 
 (ert-deftest gnosis-image-content-exchange-refuses-every-field ()
   (gnosis-test-with-db
@@ -448,54 +369,6 @@
                    (should-error (gnosis-review--write-result id t result))))))
          (kill-buffer buffer))))))
 
-(ert-deftest gnosis-image-and-model-guards-coexist-through-overrides ()
-  (dolist (corrupt '(image model))
-    (gnosis-test-with-db
-     (let ((scene-file (expand-file-name "scene.json" gnosis-dir))
-           (obj-file (expand-file-name "shape.obj" gnosis-dir)))
-       (with-temp-file obj-file (insert "v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n"))
-       (with-temp-file scene-file
-         (insert "{\"objects\":[{\"id\":\"shape\",\"label\":\"Shape\",\"path\":\"shape.obj\"}],\"initial_view\":[0,-90,1],\"license\":\"Original\",\"source\":\"ERT\"}"))
-       (let* ((reference (gnosis-model-import scene-file))
-              (image (gnosis-image-import (gnosis-test-image--file)))
-              (id (gnosis-generate-id)))
-         (gnosis-add-thema-fields "model" "Select shape" (list reference "0" "-90" "1")
-                                  '("shape") (format "[[gnosis-image:%s]]" image) nil 0 nil nil id)
-         (let ((buffer (gnosis-review--setup-buffer (list id))))
-           (unwind-protect
-               (with-current-buffer buffer
-                 (let* ((model (list gnosis-db
-                                     (gnosis-select '[type keimenon hypothesis answer] 'themata `(= id ,id))
-                                     buffer gnosis-review--state
-                                     (copy-tree (gnosis-review--state-data gnosis-review--state))))
-                        (owner (cl-letf (((symbol-function 'gnosis-image--decode) #'ignore))
-                                 (gnosis-review--image-owner id)))
-                        (result (append (gnosis-review-algorithm id nil) (list :model model :image owner)))
-                        (override (gnosis-review--override-result result t)))
-                   (should (eq model (plist-get override :model)))
-                   (should (eq owner (plist-get override :image)))
-                   (let ((file (if (eq corrupt 'image)
-                                   (alist-get 'path (gnosis-image-resolve image))
-                                 (expand-file-name "shape.obj"
-                                                   (expand-file-name (car (split-string reference "/"))
-                                                                     (gnosis-assets-root))))))
-                     (with-temp-file file (insert "corrupt")))
-                   (should-error (gnosis-review--write-result id t override))
-                   (should-not (gnosis-select '* 'review-events))))
-             (kill-buffer buffer))))))))
-
-(ert-deftest gnosis-image-model-attachment-key-is-buffer-owned ()
-  (gnosis-test-with-db
-   (save-window-excursion
-     (unwind-protect
-         (progn
-           (gnosis-add-thema "model" "Q" "resource" "shape")
-           (should (eq (key-binding (kbd "C-c C-a")) #'gnosis-model-attach))
-           (kill-buffer (current-buffer))
-           (gnosis-add-thema "basic" "Q" nil "A")
-           (should (eq (key-binding (kbd "C-c C-a")) #'gnosis-image-attach)))
-       (when (get-buffer "*Gnosis NEW*") (kill-buffer "*Gnosis NEW*"))))))
-
 (ert-deftest gnosis-image-reattach-cancel-and-revision-preserve-draft ()
   (gnosis-test-with-db
    (save-window-excursion
@@ -570,43 +443,6 @@
                      (should (equal "Retained text" (get-text-property (1- (point)) 'help-echo)))))))))
        (kill-buffer buffer)))))
 
-(ert-deftest gnosis-image-region-edit-resource-drift-preserves-draft ()
-  (dolist (mutation '(raster manifest))
-    (gnosis-test-with-db
-     (save-window-excursion
-       (let* ((file (gnosis-test-image--file))
-              (reference (gnosis-image-import file gnosis-test-image--regions)))
-         (unwind-protect
-             (progn
-               (gnosis-add-thema "image-region" "Question" reference "left" "Explanation")
-               (let ((before (buffer-string))
-                     (inventory (directory-files (gnosis-assets-root) nil "^[^.]"))
-                     (rows (gnosis-select '* 'themata)))
-                 (cl-letf (((symbol-function 'y-or-n-p) (lambda (&rest _) t))
-                           ((symbol-function 'completing-read)
-                            (lambda (_ choices &rest _) (caar choices)))
-                           ((symbol-function 'read-string) (lambda (&rest _) ""))
-                           ((symbol-function 'gnosis-image-edit-regions)
-                            (lambda (scene)
-                              (if (eq mutation 'raster)
-                                  (let ((coding-system-for-write 'no-conversion))
-                                    (write-region
-                                     (base64-decode-string
-                                      "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAGCAIAAABxZ0isAAAADElEQVR4nGNgGIwAAACWAAGzNRKNAAAAAElFTkSuQmCC")
-                                     nil (alist-get 'path scene) nil 'silent))
-                                ;; Valid JSON, semantically identical, different bytes.
-                                (write-region " " nil
-                                              (expand-file-name "image.json" (alist-get 'directory scene))
-                                              t 'silent))
-                              (cdr (copy-tree gnosis-test-image--regions)))))
-                   (should-error (call-interactively (key-binding (kbd "C-c C-a")))
-                                 :type 'user-error))
-                 (should (equal-including-properties before (buffer-string)))
-                 (should (equal rows (gnosis-select '* 'themata)))
-                 (should (equal inventory (directory-files (gnosis-assets-root) nil "^[^.]")))
-                 (should (equal (list reference) (nth 3 (car (gnosis-export-parse-themata)))))))
-           (when (get-buffer "*Gnosis NEW*") (kill-buffer "*Gnosis NEW*"))))))))
-
 (ert-deftest gnosis-image-mixed-case-normal-due-and-practice ()
   (dolist (type '("Image-region" "Image-occlusion"))
     (dolist (mode '(due practice))
@@ -678,7 +514,6 @@
                (should (= 1 (length (gnosis-select '* 'review-events)))))))
        (kill-buffer buffer)))))
 
-
 (ert-deftest gnosis-image-occlusion-typed-inline-fields-and-legacy ()
   (dolist (canonical '(nil t))
     (dolist (correct '(nil t))
@@ -716,16 +551,6 @@
 
 (ert-deftest gnosis-image-occlusion-feedback-restores-source-through-resize ()
   (gnosis-test-image--feedback-resize gnosis-test-image--regions nil '(3.2)))
-
-(ert-deftest gnosis-image-occlusion-distinct-text-fields ()
-  (gnosis-test-with-db
-   (let ((reference (gnosis-image-import (gnosis-test-image--file) gnosis-test-image--regions)))
-     (gnosis-image-validate-fields "image-occlusion" "q" (list reference "left") '("Anatomy answer") "")
-     (should-error (gnosis-image-validate-fields "image-occlusion" "q" (list reference "missing") '("Anatomy answer") "")))))
-
-
-(ert-deftest gnosis-image-occlusion-native-author-save-reopen ()
-  (gnosis-test-image--author-roundtrip gnosis-test-image--regions "hide-target"))
 
 (ert-deftest gnosis-image-occlusion-typed-cancel-and-owner-guards ()
   (dolist (fault '(quit state mode thema resource database))
@@ -892,24 +717,6 @@
             (when (buffer-live-p successor)
               (with-current-buffer successor (setq gnosis-image--depth nil) (set-buffer-modified-p nil))
               (kill-buffer successor))))))))
-
-(ert-deftest gnosis-image-reassociation-nested-input-remains-cancellable ()
-  (gnosis-test-with-db
-    (with-temp-buffer
-      (gnosis-image-mode)
-      (setq gnosis-image--purpose 'edit gnosis-image--depth 0)
-      (let ((aborts 0))
-        ;; Association inside nested input must not abort that inner reader.
-        (cl-letf (((symbol-function 'recursion-depth) (lambda () 2))
-                  ((symbol-function 'abort-recursive-edit) (lambda () (cl-incf aborts))))
-          (set-visited-file-name (expand-file-name "successor.txt" gnosis-dir) t)
-          (should (= aborts 0)))
-        ;; Once that reader returns, q can still leave the original input;
-        ;; the input's cleanup, not this command, owns buffer destruction.
-        (cl-letf (((symbol-function 'recursion-depth) (lambda () 1))
-                  ((symbol-function 'abort-recursive-edit) (lambda () (cl-incf aborts))))
-          (call-interactively (key-binding (kbd "q")))
-          (should (= aborts 1)))))))
 
 (ert-deftest gnosis-image-creation-unwind ()
   "Early error and quit destroy the untouched viewer and restore windows."

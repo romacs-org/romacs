@@ -503,6 +503,8 @@ What the replay folded is kept, so the next start reads on from there."
                         (setq ended t)))
                  (romacs-agent--record-from-disk session record))
        (romacs-agent-journal-start session))
+      (when (eq (gethash session romacs-agent--ends-partial) 'attaching)
+        (romacs-agent--run-hook 'romacs-agent-replay-aborted-functions session))
       (when (and (not ended)
                  (let ((status (romacs-agent--read-status session)))
                    (and status (equal (gethash "state" status) "exited")

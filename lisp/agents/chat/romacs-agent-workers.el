@@ -33,9 +33,6 @@
   "The sessions whose rows are to be made again.")
 (defvar romacs-agent-ui--children-timer nil)
 
-(defvar romacs-agent-worker-rows-functions nil
-  "Functions called with a session once its worker rows are refreshed.")
-
 (defvar romacs-agent-ui-changed-hook nil
   "Run once per batch of events that may change sessions' states.
 The agent board and chat headers follow.")
