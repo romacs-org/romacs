@@ -113,13 +113,20 @@ in it, each time that changes."
          (or (string-match-p ":\\'\\|\\`-?year:[0-9.]*\\'" token)
              (nth 2 (library-ui-search--ask text at))))))
 
-(defun library-ui-search--box (text term)
-  "TEXT, TERM's of a search: a word as it is, a field and its values in a box."
+(defun library-ui-search--box (text term ignored)
+  "TEXT, TERM's of a search: a word as it is, a field and its values in a box.
+IGNORED are the spans of the whole search that nothing is known by."
   (if-let* ((field (plist-get term :field)))
-      (romacs-ui-tag text :bleed '(0 . -3)
-                     :look (if (plist-get term :not) 'warning
-                             (pcase field
-                               ("type" 'accent) ("tag" 'info) ("is" 'success) (_ 'muted))))
+      (let ((box (romacs-ui-tag text :bleed '(0 . -3)
+                                :look (if (plist-get term :not) 'warning
+                                        (pcase field
+                                          ("type" 'accent) ("tag" 'info) ("is" 'success)
+                                          (_ 'muted)))))
+            ;; A blank comes before TEXT.
+            (start (1- (plist-get term :beg))))
+        (pcase-dolist (`(,beg . ,end) ignored box)
+          (when (<= (plist-get term :beg) beg end (plist-get term :end))
+            (add-face-text-property (- beg start) (- end start) 'library-ui-ignored nil box))))
     text))
 
 (defun library-ui-search--drawn (text query at)
@@ -131,7 +138,7 @@ IGNORED is what nothing is known by, unless it is still typed AT it."
     (pcase-dolist ((and span `(,beg . ,end)) (plist-get query :unknown))
       (let ((typing (library-ui-search--typing-p text span at)))
         (unless typing
-          (push (substring-no-properties text beg end) ignored)
+          (push span ignored)
           (add-face-text-property beg end 'library-ui-ignored nil text))
         ;; One of a term's values is drawn with the term.
         (unless (seq-some (lambda (term) (<= (plist-get term :beg) beg end (plist-get term :end)))
@@ -142,8 +149,10 @@ IGNORED is what nothing is known by, unless it is still typed AT it."
                         (substring text beg end)))
                 parts))))
     (pcase-dolist ((and term (map :beg :end)) terms)
-      (push (cons beg (library-ui-search--box (substring text beg end) term)) parts))
-    (cons (mapconcat #'cdr (sort parts :key #'car) " ") (nreverse ignored))))
+      (push (cons beg (library-ui-search--box (substring text beg end) term ignored)) parts))
+    (cons (mapconcat #'cdr (sort parts :key #'car) " ")
+          (mapcar (pcase-lambda (`(,beg . ,end)) (substring-no-properties text beg end))
+                  (nreverse ignored)))))
 
 (defun library-ui-search-line (width drawn &optional ignored count)
   "The search line, WIDTH columns wide: DRAWN, and at its right the words
