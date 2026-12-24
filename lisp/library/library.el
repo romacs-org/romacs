@@ -60,6 +60,11 @@ Without a TAG a folder so named gives none.  A search for NAME finds TAG."
   "Seconds between saves of the places of items being read."
   :type 'natnum)
 
+(defcustom library-keep-visits t
+  "Whether a document or a recording is an item once it is opened anywhere.
+It is then listed and goes on where it was left.  Batch runs keep none."
+  :type 'boolean)
+
 (defvar library-refresh-hook nil "Run once what a scan found is written.")
 
 ;;;; The database
@@ -109,6 +114,12 @@ Of `tags', what is `mine' the user or an agent wrote and no scan touches.
     (let ((database (sqlite-open library-database)))
       (sqlite-pragma database "journal_mode = WAL")
       (sqlite-pragma database "synchronous = NORMAL")
+      ;; What a statement might have to undo is else a file of its own on the disk.
+      (sqlite-pragma database "temp_store = MEMORY")
+      ;; A checkpoint waits for the disk, so a scan's worker makes them
+      ;; (`library-scan-checkpoint') and the session only past 400 MB of log.
+      (sqlite-pragma database "wal_autocheckpoint = 100000")
+      (sqlite-pragma database "journal_size_limit = 33554432")
       ;; 16 MiB holds what a search reads of 50,000 items.
       (sqlite-pragma database "cache_size = -16384")
       (with-sqlite-transaction database (dolist (form library--schema) (sqlite-execute database form)))
@@ -125,12 +136,11 @@ Looking makes none: links are looked up for who never had a Library."
 
 ;;;; Scans
 
-(defvar library--scan nil "The scan under way, its worker's job or t while its changes are written.")
+(defvar library--scan nil "The scan under way, its worker's job.")
 
 (defun library--extensions ()
-  "The extensions of files that can be items."
-  (require 'documents) (require 'romacs-media-preview)
-  (append documents-extensions romacs-media-extensions))
+  "The extensions of files that can be items, as `library-scan-extensions' has them."
+  (list (bound-and-true-p documents-extensions) (bound-and-true-p romacs-media-extensions)))
 
 (defun library--sources ()
   "`library-sources' with what else a scan of each is told."
@@ -166,38 +176,39 @@ One made there meanwhile that is kept has the path."
     (library--do "UPDATE OR IGNORE items SET path = ? WHERE path = ? AND digest = ?" path old digest)
     (library--write-entry (cddr move))))
 
-(defun library--steps (results)
-  "What writes RESULTS, what scans found: a list of (FUNCTION . ARGUMENT)."
-  (cl-loop for (_ . result) in results
-           nconc (mapcar (lambda (move) (cons #'library--write-move move)) (plist-get result :moves))
-           nconc (mapcar (lambda (batch) (cons #'library--write-batch batch)) (plist-get result :written))
-           ;; One that is kept stays, to be found again.
-           nconc (mapcar (lambda (path) (cons (lambda (path) (library--do "DELETE FROM items WHERE path = ? AND digest IS NULL" path)) path))
-                         (plist-get result :gone))))
+(defun library--step (step)
+  "Take STEP, of `library-scan--compare'."
+  (pcase step
+    (`(write . ,batch) (library--write-batch batch))
+    (`(move . ,move) (library--write-move move))
+    ;; One that is kept stays, to be found again.
+    (`(gone . ,path) (library--do "DELETE FROM items WHERE path = ? AND digest IS NULL" path))))
 
-(defun library--write (steps)
-  "Take STEPS for a few milliseconds and the rest in later turns."
+(defun library--write (steps worker)
+  "Take STEPS for a few milliseconds and the rest in later turns.
+Then WORKER, which found them, sends more.  If one fails the scan ends."
   (condition-case err
       (let ((until (+ (float-time) 0.004)))
         (with-sqlite-transaction (library--database)
-          (while (and steps (< (float-time) until))
-            (pcase-let ((`(,function . ,argument) (pop steps))) (funcall function argument))))
-        (if steps (run-with-timer 0.005 nil #'library--write steps)
-          (setq library--scan nil)
-          (run-hooks 'library-refresh-hook)))
-    (error (setq library--scan nil)
-           (message "Library: %s" (error-message-string err)))))
+          (while (and steps (< (float-time) until)) (library--step (pop steps))))
+        (cond (steps (run-with-timer 0.005 nil #'library--write steps worker))
+              ((isolate-live-p worker) (isolate-send worker 'more))))
+    (error (message "Library: %s" (error-message-string err))
+           (isolate-kill worker))))
+
+(defun library--sent (sender message)
+  "Write the steps in MESSAGE if SENDER is the scan's worker."
+  (when (and library--scan (eq sender (isolate-future-isolate library--scan)) (eq (car-safe message) 'library-steps))
+    (run-with-timer 0 nil #'library--write (cdr message) sender)))
 
 (defun library--scanned (job)
-  "Write what JOB, a scan, found."
+  "Tell what JOB, a scan whose steps are all written, could not see."
+  (setq library--scan nil)
   (condition-case err
-      (let ((results (isolate-await job)))
-        (setq library--scan t)
-        (library--write (library--steps (seq-remove (pcase-lambda (`(,name . ,result))
-                                                      (and (stringp result) (message "Library: %s: %s" name result)))
-                                                    results))))
-    ((error quit) (setq library--scan nil)
-                  (message "Library: %s" (error-message-string err)))))
+      (pcase-dolist (`(,name . ,why) (isolate-await job)) (message "Library: %s: %s" name why))
+    ((error quit) (message "Library: %s" (error-message-string err))))
+  (isolate-retire (isolate-future-isolate job))
+  (run-hooks 'library-refresh-hook))
 
 ;;;###autoload
 (defun library-refresh ()
@@ -205,8 +216,10 @@ One made there meanwhile that is kept has the path."
   (interactive)
   (library--database)
   (if library--scan (message "The Library is being looked at already")
-    (setq library--scan (isolate-spawn 'library-scan-sources (expand-file-name library-database) (library--sources)
-                                       :require '(library-scan)))
+    (add-hook 'isolate-message-functions #'library--sent)
+    (setq library--scan (isolate-spawn 'library-scan-tell (expand-file-name library-database) (library--sources)
+                                       ;; One of its own: it waits while the session writes.
+                                       :isolate (isolate-create :name "Library" :require '(library-scan))))
     (isolate-on-done library--scan #'library--scanned)))
 
 ;;;; Items
@@ -341,6 +354,16 @@ and more to come.  QUERY is `library-query''s."
           (t (let ((plain (library--rows-of "items" nil nil)))
                (romacs-rows-source (lambda (_view anchor n _land) (library--looked-for where anchor n))
                                    :filters t :key (romacs-rows-source-key plain) :current (romacs-rows-source-current plain)))))))
+
+(defun library-count (query limit)
+  "How many items QUERY finds, or one more than LIMIT when there are more.
+It may read every item, which is too much to do at every key."
+  (let* ((where (library-query-where query)) (driver (and (car where) (file-exists-p library-database) (library--driver query)))
+         (all (library--and (and driver (cons (format "path IN (%s)" (car driver)) (cdr driver))) where)))
+    (or (caar (apply #'library--select (format "SELECT count(*) FROM (SELECT 1 FROM items %s LIMIT %d)"
+                                               (if (car all) (concat "WHERE " (car all)) "") (1+ limit))
+                     (cdr all)))
+        0)))
 
 (defun library-count-by (field &optional query)
   "How many items there are by FIELD, `type', `source' or `tag'.
@@ -619,7 +642,7 @@ PATH, PLACE and FIELDS are as `library--show' takes them."
 
 (defun library--visited ()
   "Make the file just visited an item, and show it where it was left."
-  (when (and buffer-file-name (not library--opening) (not (file-in-directory-p buffer-file-name temporary-file-directory)))
+  (when (and library-keep-visits (not noninteractive) buffer-file-name (not library--opening) (not (file-in-directory-p buffer-file-name temporary-file-directory)))
     ;; The file is visited whatever becomes of its item.
     (with-demoted-errors "Library: %S"
       (let* ((path (library--found buffer-file-name)) (id (library-id path)) (place (plist-get (library-item id) :place)))

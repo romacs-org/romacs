@@ -38,13 +38,16 @@ What there is to read, watch and hear, in one SQLite database: found by scans, s
 ## Tests
 
 `tools/test-ert` on `test/romacs/lisp/library/library-tests.el`. Workers' jobs run in
-its own VM but for one test. The probe
-`crates/romacs-vm-gui/harness/scaling/probes/library-rows.el` holds the cost of a key.
+its own VM but for one test. The probes
+`crates/romacs-vm-gui/harness/scaling/probes/library-rows.el` and
+`crates/romacs-vm-gui/harness/scaling/probes/library-scan.el` hold the cost of a key and of a piece of a scan.
 
 ## Traps
 
 - Tags hang on paths, and a trigger moves them. `counts` is kept by triggers too:
   delete and update rows in SQL and never write `counts`.
 - A saved place holds `library-scan-mark` for the item's path, so it moves with it.
-- The session writes what a scan found, so a commit waits for the disk there. On
-  a busy one a turn of a first scan of thousands took seconds, not its 4 ms.
+- Taking what a scan of 50,000 found as one message held the session for 126 ms.
+  The worker sends a piece and waits until it is written.
+- SQLite waits for the disk where one does not expect it: for what a statement may
+  undo (`temp_store`), in a checkpoint, and in the first write after one.

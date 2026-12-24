@@ -32,16 +32,35 @@ A worker took up to 25 seconds to start on a host with a load of 100."
 
 ;; A worker is long to start here, so what one does is done in its place, on
 ;; a copy as it would get.  The last test has a real one.
+(defvar library-tests--asked nil "Whether the session asked the worker for more.")
+
 (defun library-tests--spawn (function &rest arguments)
-  "What `isolate-spawn' of FUNCTION on ARGUMENTS would come to."
-  (condition-case err (list nil (apply function (read (prin1-to-string (take (- (length arguments) 2) arguments)))))
-    (error (list err))))
+  "A job that does FUNCTION on ARGUMENTS in a later turn.
+It is [ERROR VALUE CALLBACK]."
+  (let ((job (vector nil nil #'ignore)))
+    (run-with-timer 0 nil (lambda ()
+                            (condition-case err
+                                (aset job 1 (apply function (read (prin1-to-string (take (- (length arguments) 2) arguments)))))
+                              (error (aset job 0 err)))
+                            (funcall (aref job 2) job)))
+    job))
+
+(defun library-tests--receive ()
+  "Wait as a worker does until the session asks for more."
+  (while (not library-tests--asked) (accept-process-output nil 0.001))
+  (setq library-tests--asked nil))
 
 (defmacro library-tests--here (&rest body)
   "Evaluate BODY with workers' work done in this VM."
   `(cl-letf (((symbol-function 'isolate-spawn) #'library-tests--spawn)
-             ((symbol-function 'isolate-on-done) (lambda (job callback) (run-with-timer 0 nil callback job)))
-             ((symbol-function 'isolate-await) (lambda (job) (if (car job) (signal (caar job) (cdar job)) (cadr job)))))
+             ((symbol-function 'isolate-on-done) (lambda (job callback) (aset job 2 callback)))
+             ((symbol-function 'isolate-await) (lambda (job) (if (aref job 0) (signal (car (aref job 0)) (cdr (aref job 0))) (aref job 1))))
+             ((symbol-function 'isolate-create) #'ignore)
+             ((symbol-function 'isolate-retire) #'ignore)
+             ((symbol-function 'isolate-live-p) #'always)
+             ((symbol-function 'isolate-future-isolate) #'ignore)
+             ((symbol-function 'isolate-receive) #'library-tests--receive)
+             ((symbol-function 'isolate-send) (lambda (to message) (if (eq to 'parent) (library--sent nil message) (setq library-tests--asked t)))))
      ,@body))
 
 (defmacro library-tests--with (files sources &rest body)
@@ -152,6 +171,9 @@ KNOWN is as `library-query-parse' takes it, by default the database's."
                             anchor `(before nil . ,(plist-get page :first)))
                       (plist-get page :less)))
         (should (equal (mapcar #'caddr rows) (cl-loop for i to 40 collect (format "Filler %02d" i))))))
+    (should (equal (mapcar (lambda (search) (library-count (library-query (car search)) (cdr search)))
+                           '(("tag:anatomy" . 5) ("filler" . 5) ("filler" . 41) ("" . 3) ("zzz" . 5)))
+                   '(2 6 41 4 0)))
     (should (equal (library-count-by 'tag) '(("many" . 41) ("anatomy" . 2) ("art" . 1) ("atlas" . 1))))
     (should (equal (library-count-by 'tag (library-query "year:2015")) '(("anatomy" . 1) ("art" . 1) ("atlas" . 1))))
     (should (equal (library-query-complete "type:book tag:an" 16) '(14 16 (("anatomy" 2 tag) ("many" 41 tag))))))))
@@ -255,12 +277,49 @@ KNOWN is as `library-query-parse' takes it, by default the database's."
         (library-done id)
         (should (equal (mapcar (lambda (item) (plist-get item :title)) (library-continue 5)) '("B"))))))))
 
+(ert-deftest library-keeps-what-is-visited ()
+  "A file opened anywhere goes on where it was left, unless none are kept."
+  (library-tests--here
+   (library-tests--with nil nil
+    (let ((file (library-tests--file "B/a.txt" (make-string 500 ?x))))
+      (cl-flet ((visit (then) (with-current-buffer (find-file-noselect file)
+                                (library--visited) (prog1 (funcall then) (kill-buffer)))))
+        (visit #'ignore)
+        (let ((noninteractive nil))
+          (let ((library-keep-visits nil)) (visit #'ignore))
+          (should-not (library-item file))
+          (visit (lambda () (goto-char 300)))
+          (should (= (visit #'point) 300))
+          (should (equal (plist-get (library-item file) :title) "a"))))))))
+
+(ert-deftest library-saves-in-the-middle-of-a-scan ()
+  "What the user saves while a scan is being written is there after it."
+  (library-tests--here
+   (library-tests--with (cl-loop for i to 60 collect (format "B/Old/%02d.pdf" i)) (list (library-tests--source "B"))
+    (let* ((path (expand-file-name "B/Old/00.pdf" library-tests--root)) (id (library-id path)) (pieces 0) (library-scan--piece 1)
+           (take (symbol-function 'library--write)))
+      (library-tests--await #'library-tests--settled-p)
+      (let ((library-tag-names '(("old" . "ancient"))))
+        (cl-letf (((symbol-function 'library--write)
+                   (lambda (steps worker)
+                     (when (= (cl-incf pieces) 3)
+                       (library-tag id '("mid") nil)
+                       (library--do "UPDATE items SET place = '((page . 9))', opened = 5 WHERE id = ?" id))
+                     (funcall take steps worker))))
+          (library-tests--refresh)))
+      (should (> pieces 5))
+      (let ((item (library-item id)))
+        (should (equal (list (sort (plist-get item :tags) #'string<) (plist-get item :place) (plist-get item :opened))
+                       '(("ancient" "mid") ((page . 9)) 5.0))))
+      (should (equal (assoc "ancient" (library-count-by 'tag)) '("ancient" . 61)))))))
+
 (ert-deftest library-lookups-make-no-database ()
   "Who never used the Library has none for a link looked up in it."
   (let* ((folder (make-temp-file "library-tests-" t)) (library--connection nil)
          (library-database (expand-file-name "of/library.sqlite" folder)))
     (unwind-protect
         (progn
+          (should (= (library-count (library-query "tag:x bones") 5) 0))
           (should-not (or (library-item "0123456789ab") (library-continue 5) (library-count-by 'tag)
                           (library-count-by 'type (library-query "tag:x bones"))))
           (should (equal (mapcar #'cadr (nth 2 (library-query-complete "is:" 3))) '(0 0 0)))
