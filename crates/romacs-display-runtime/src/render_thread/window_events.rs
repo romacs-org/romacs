@@ -146,6 +146,7 @@ impl RenderApp {
         }
         if let Some(window) = self.frame_windows.get_mut(frame) {
             window.render.set_dirty(false);
+            window.render.compositor.text_animations.advance(plan.tick.sample());
         }
         let result = self.render_frame_window_hinted(frame, &plan);
         let finished = romacs_display_protocol::frame_time::observe_platform_now();

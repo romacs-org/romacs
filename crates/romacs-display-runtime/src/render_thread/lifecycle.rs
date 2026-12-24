@@ -324,8 +324,6 @@ impl RenderApp {
             self.presentation_observer.dispatch_deadline(now).map(EventTime::into_instant),
             self.model_deadline(instant),
             self.documents_busy().then(|| now.plus(super::documents::ENGINE_POLL).into_instant()),
-            self.service_text_animations(instant),
-            self.service_face_transitions(instant),
             self.surface_pointers.deadline().map(EventTime::into_instant),
             self.busy_toast_deadline().map(EventTime::into_instant),
             // Last, so the line counts this pass's requests.
@@ -334,23 +332,6 @@ impl RenderApp {
         .into_iter()
         .flatten()
         .min()
-    }
-
-    /// Advance each transition in its own window, waking at the earliest deadline.
-    fn service_face_transitions(&mut self, now: std::time::Instant) -> Option<std::time::Instant> {
-        self.frame_windows.windows.values_mut().filter_map(|window| {
-            if !window.render.compositor.face_transitions.redraw_pending() {
-                return None;
-            }
-            let period = super::frame_sched::frame_interval(Self::window_max_rate(window));
-            let compositor = &mut window.render.compositor;
-            if compositor.face_transitions.tick(now, period) {
-                compositor.current_scene_generation = super::frame_state::next_scene_generation();
-                window.render.mark_dirty();
-                window.request_redraw();
-            }
-            window.render.compositor.face_transitions.deadline(period)
-        }).min()
     }
 
     /// Draw a scene the evaluator just sent, now. The platform holds a redraw
@@ -413,7 +394,7 @@ impl RenderApp {
         self.frame_coordinator
             .prune_windows(|id| self.frame_windows.contains_native_id(id));
 
-        for (key, window) in &self.frame_windows.windows {
+        for (key, window) in &mut self.frame_windows.windows {
             let id = key.native_id();
             if window.window().is_none() {
                 // No outstanding request or deadline may survive to activation.
@@ -428,7 +409,9 @@ impl RenderApp {
                 shader,
                 || Self::window_max_rate(window),
             );
-            if action == PacingAction::RequestRedraw {
+            let motion = window.render.motion();
+            let paced = self.frame_coordinator.pace_motion(id, motion, || Self::window_max_rate(window), now);
+            if [action, paced].contains(&PacingAction::RequestRedraw) {
                 window.request_redraw();
             }
         }

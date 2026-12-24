@@ -36,6 +36,8 @@ mod lifecycle;
 mod media;
 mod models;
 mod monitors;
+mod motion_clock;
+mod motion_grid;
 mod documents;
 mod page_scenes;
 mod pointer_capture;

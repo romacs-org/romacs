@@ -3,9 +3,10 @@
 //!
 //! The producers: a scene from the evaluator (`Redisplay`), the busy logo,
 //! a child frame's reveal (`FiniteEffect`), animated shader surfaces at the
-//! display's rate, and external surfaces another process writes (a browser
-//! page, a game). Mailbox presentation paces nothing, so a standing demand
-//! runs on a display-period timer of its own.
+//! display's rate, text motion on the window's own clock (`motion_clock`),
+//! and external surfaces another process writes (a browser page, a game).
+//! Mailbox presentation paces nothing, so a standing demand runs on a
+//! display-period timer of its own.
 //!
 //! This module has no winit, wgpu, or wall-clock dependency. Every method
 //! takes `now` (or a [`FrameTick`]) explicitly, so scheduling decisions are
@@ -33,6 +34,8 @@ use std::num::NonZeroU16;
 use std::time::{Duration, Instant};
 
 use romacs_display_protocol::frame_time::{EventTime, FrameSample};
+
+use super::motion_clock::{Motion, MotionClock};
 
 /// The least expensive category of work capable of producing correct pixels,
 /// ordered by strength: merging two keeps the stronger, because every
@@ -115,6 +118,8 @@ pub(crate) enum DemandReason {
     /// A surface another process writes (`external_frames`) changed under a
     /// window that shows it.
     ExternalSurface,
+    /// Text animations and face transitions, on the window's motion clock.
+    Motion,
 }
 
 impl DemandReason {
@@ -305,7 +310,7 @@ fn next_max_rate_phase(anchor: EventTime, now: EventTime, period: Duration) -> E
 }
 
 /// Time to the next boundary of a nonzero period, a full period on a boundary.
-pub(super) fn phase_delay(elapsed: Duration, period: Duration) -> Duration {
+fn phase_delay(elapsed: Duration, period: Duration) -> Duration {
     let nanos = period.as_nanos();
     Duration::from_nanos_u128(nanos - elapsed.as_nanos() % nanos)
 }
@@ -363,6 +368,7 @@ struct WindowSched {
     /// A scene drew ahead of the redraw this coordinator asked for, and did
     /// its work: the platform's tick is still to come.
     served_ahead: bool,
+    motion: MotionClock,
 }
 
 impl WindowSched {
@@ -534,6 +540,26 @@ impl FrameCoordinator {
         self.window(id).next_scene_at = Some(now.plus(period));
     }
 
+    /// Keep the one standing deadline of all the motion in window ID, on an
+    /// HZ display. A frame already asked for carries it: until that is drawn
+    /// there is no wake, so none for a window the platform draws no more.
+    pub(crate) fn pace_motion(
+        &mut self,
+        id: NativeWindowId,
+        motion: Motion,
+        hz: impl FnOnce() -> NonZeroU16,
+        now: EventTime,
+    ) -> PacingAction {
+        let ws = self.window(id);
+        let due = if ws.request_pending || motion == Motion::default() { None } else { ws.motion.due(motion, hz().into()) };
+        let Some(at) = due else {
+            self.retract(id, DemandReason::Motion);
+            return PacingAction::Sleep;
+        };
+        let demand = FrameDemand { invalidation: Invalidation::Repaint, cadence: Cadence::At(at), reason: DemandReason::Motion };
+        self.submit_demand(id, demand, now)
+    }
+
     /// Withdraw a reason's demand (effect disabled, timer cancelled). Due
     /// work already merged from that reason stays merged; only its standing
     /// deadline and phase anchor are dropped.
@@ -620,6 +646,7 @@ impl FrameCoordinator {
             plan.work,
             ws.occluded
         );
+        ws.motion.drew(plan.tick.frame_time);
         match result {
             // The plan was consumed. Even when awaiting content, the next
             // committed frame will submit Redisplay, so there is no retry.
