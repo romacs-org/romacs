@@ -16,6 +16,9 @@
 ;; face gives the colour.  The text is what is copied, saved, searched and
 ;; read, and what shows wherever films do not.
 ;;
+;; Films are not drawn yet: a mark shows its text until the renderer plays
+;; them, so nothing loads this file by itself.
+;;
 ;; Marks need no registering or stopping: a mark is its text.  Any number of
 ;; them cost what one does, and those not on screen nothing.
 
@@ -23,7 +26,6 @@
 
 (require 'cl-lib)
 
-;;;###autoload
 (cl-defun define-film (name &key columns frames (still 0))
   "Define the symbol NAME as a film COLUMNS text columns wide.
 FRAMES is a list of drawings in the order they are shown, over and over.
