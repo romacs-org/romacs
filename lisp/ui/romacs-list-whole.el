@@ -29,9 +29,8 @@ that motion does not stop on."
       (when-let* ((next (and (< end (point-max)) (romacs-list-row-bounds end)))) (setq end (cdr next))))))
 
 (defun romacs-list-whole--start (row)
-  "Start the selected window at the row at ROW, past the blank lines over it:
-those part it from the row before, which does not show."
-  (let ((start (save-excursion (goto-char row) (skip-chars-forward "\n") (point))))
+  "Start the selected window at what the row starting at ROW says."
+  (let ((start (save-excursion (goto-char row) (romacs-list--to-text) (point))))
     (unless (= start (window-start)) (set-window-start nil start t))))
 
 (defun romacs-list-show-whole (&optional ahead)

@@ -499,22 +499,21 @@ after it."
                     (cons 'romacs-agent-board-history hist-label)
                     '(romacs-agent-board-toggle-settled . "inbox")))
       (delq nil
-            ;; What a key does to any row comes first and in one order, to
-            ;; stay in its place as point moves: open, settle, then the rest.
+            ;; What every thread has comes first, to stay in its place as
+            ;; point moves.
             (list (pcase kind
                     ('nil nil)
                     ('section (cons 'romacs-agent-board-open (if (plist-get row :closed) "open" "fold")))
-                    ('fold (cons 'romacs-agent-board-open (if (zerop (plist-get row :count)) "fewer" "show")))
+                    ('fold (cons 'romacs-agent-board-open (if (zerop (plist-get row :count)) "hide" "show")))
                     (_ '(romacs-agent-board-open . "open")))
-                  (cond ((eq kind 'thread) '(romacs-agent-board-settle . "settle"))
-                        (romacs-agent-board--has-finished '(romacs-agent-board-settle-finished . "settle finished")))
+                  (when (eq kind 'thread) '(romacs-agent-board-settle . "settle"))
                   (pcase key
                     ('approval '(romacs-agent-board-approve . "approve"))
                     ('question '(romacs-agent-board-approve . "answer")))
                   (when (plist-get row :worker-asks) '(romacs-agent-board-open-worker . "worker"))
                   (when romacs-agent-board--project '(romacs-agent-board-narrow-project . "all"))
                   (unless romacs-agent-board--project '(romacs-agent-board-narrow-project . "project"))
-                  (when (and (eq kind 'thread) romacs-agent-board--has-finished)
+                  (when romacs-agent-board--has-finished
                     '(romacs-agent-board-settle-finished . "settle finished"))
                   '(romacs-agent-board-toggle-settled . "settled")
                   (when romacs-agent-board--settled-undo '(romacs-agent-board-undo-settle . "undo"))
@@ -524,13 +523,19 @@ after it."
 (defun romacs-agent-board--footer-string (width row)
   "Pinned 1-line footer WIDTH columns wide for ROW: what can be done with
 it, and what the thread runs on."
-  (let* ((right (pcase (plist-get row :kind)
+  (let* ((specs (romacs-agent-board--footer-specs row))
+         (right (pcase (plist-get row :kind)
                   ('thread (romacs-truncate (propertize (romacs-agent-board-details row) 'face 'romacs-popup-also) (/ width 2)))
                   ;; No row to walk on from: the way out.
                   ('nil (romacs-key-hints '((quit-window . "close")) 'romacs-popup-also))
                   (_ "")))
          (limit (max 8 (- width (string-width right) 3)))
-         (left (romacs-key-hints (romacs-agent-board--footer-specs row) 'romacs-popup-also limit "  ")))
+         (hints (lambda (specs room) (romacs-key-hints specs 'romacs-popup-also room "  ")))
+         (left (if (not (memq (plist-get row :kind) '(section fold))) (funcall hints specs limit)
+                 ;; None to settle: the place stays empty, the rest where it is.
+                 (let ((first (concat (funcall hints (list (car specs)) limit) "  "
+                                      (make-string (+ 2 (string-width (funcall hints '((romacs-agent-board-settle . "settle")) nil))) ?\s))))
+                   (concat first (funcall hints (cdr specs) (max 0 (- limit (string-width first)))))))))
     (romacs-agent-board--band (concat " " left) right width)))
 
 (defun romacs-agent-board--footer ()

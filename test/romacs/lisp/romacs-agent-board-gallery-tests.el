@@ -84,7 +84,9 @@ WIDTH columns wide."
           (should (if (= step 1) (> (window-start) (point-min))
                     (<= (window-start) (car (romacs-list-row-bounds (romacs-list--find '(section . needs))))))))))))
 
-;; Defect: a window too short for a heading and its first thread cut that thread.
+;; Defects: a window too short for a heading and its first thread cut that
+;; thread; on a folded project point was on the blank line over it, which
+;; the window started after, and the next draw scrolled back to show it.
 (ert-deftest romacs-agent-board-gallery-shows-the-entry-in-the-shortest-window ()
   (romacs-agent-board-gallery-tests--with
     (save-window-excursion
@@ -92,11 +94,18 @@ WIDTH columns wide."
       (draw 55)
       (cl-letf (((symbol-function 'pos-visible-in-window-p)
                  (lambda (at &rest _) (<= (count-lines (window-start) at) 3))))
+        (setq romacs-agent-board--folds
+              (cl-loop for row in (romacs-list-shown-rows) for n from 0
+                       when (and (eq (plist-get row :kind) 'section) (cl-evenp n)) collect (cons (plist-get row :section) 'closed)))
+        (draw 55)
         (goto-char (point-min))
         (dotimes (_ (length (romacs-list-shown-rows)))
           (romacs-list-next)
           (romacs-list-show-whole)
           (should (<= (window-start) (point)))
+          (let ((shown (list (point) (window-start))))
+            (draw 55)
+            (should (equal shown (list (point) (window-start)))))
           (should (pos-visible-in-window-p (1- (cdr (romacs-list-row-bounds))))))))))
 
 ;; Defect: shown again by RET, not TAB, a project at the bottom had its
@@ -143,7 +152,11 @@ WIDTH columns wide."
     (dolist (row (romacs-list-shown-rows))
       (when (romacs-agent-board--stop-p row)
         (romacs-list-goto (plist-get row :id))
-        (should (string-match-p "\\` RET \\(?:open\\|show\\)  [sS] settle" (substring-no-properties (romacs-agent-board--footer))))))))
+        (let ((footer (substring-no-properties (romacs-agent-board--footer))))
+          (should (string-match-p "\\` RET \\(?:open\\|show\\)  \\(?:s settle\\|        \\)  " footer))
+          ;; What only some rows have comes between.
+          (unless (or (plist-get row :worker-asks) (memq (plist-get row :key) '(approval question)))
+            (should (string-prefix-p ". project" (substring footer 21)))))))))
 
 ;; Defect: kept from the draw before, a row still names the one project shown.
 (ert-deftest romacs-agent-board-gallery-settled-names-projects-only-among-others ()

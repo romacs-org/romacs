@@ -169,7 +169,14 @@ mark put over its first columns (`tabulated-list-put-tag') carries none."
                             (text-property-search-forward 'romacs-list-row id
                                                           (lambda (id row) (equal id (plist-get row :id)))))))
             (goto-char (prop-match-beginning at))
-            (pos-bol))))))
+            (goto-char (pos-bol))
+            (romacs-list--to-text)
+            (point))))))
+
+(defun romacs-list--to-text ()
+  "Move past the blank lines that open a multi-line row and part it from
+the one before: point and the window's start are on what the row says."
+  (when romacs-list-multiline (skip-chars-forward "\n")))
 
 (defun romacs-list-goto (id)
   "Move to the row named ID, when it shows; return where it starts."
@@ -222,7 +229,7 @@ list, snap to the start of a row motion stops on."
         (if (not (and snap-row romacs-list-multiline))
             (point)
           (if-let* ((bounds (romacs-list-row-bounds)))
-              (progn (goto-char (car bounds)) (romacs-list--to-stop) (point))
+              (progn (goto-char (car bounds)) (romacs-list--to-text) (romacs-list--to-stop) (point))
             (romacs-list-next 1)
             (unless (romacs-list-row) (romacs-list-previous 1))
             (point))))))
@@ -442,7 +449,7 @@ row, in a level past its heading.  REUSE is as in `romacs-list-render'."
            (when (and (romacs-list--level) (cadr rows)) (romacs-list-next 1)))
           (t (forward-line (max 1 (1- line)))
              (if-let* ((bounds (romacs-list-row-bounds)))
-                 (progn (goto-char (car bounds)) (romacs-list--to-stop))
+                 (progn (goto-char (car bounds)) (romacs-list--to-text) (romacs-list--to-stop))
                (romacs-list-next 1)
                (unless (romacs-list-row) (romacs-list-previous 1)))))))
 
@@ -691,7 +698,7 @@ is no stop (`romacs-list-stop-function')."
                 (not (if (> step 0) (eobp) (bobp))))
       (forward-line step))
     (if-let* (((romacs-list--stop-p)) (bounds (romacs-list-row-bounds)))
-        (goto-char (car bounds))
+        (progn (goto-char (car bounds)) (romacs-list--to-text))
       (goto-char start))))
 
 (defun romacs-list--to-stop ()
