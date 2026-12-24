@@ -43,6 +43,7 @@
 (require 'cl-lib)
 (require 'romacs-animate)
 (require 'romacs-theme)
+(require 'romacs-chrome)
 (require 'romacs-ui-faces)
 
 (defface romacs-working-idle '((t :inherit shadow)) "The working thread, idle.")
@@ -124,8 +125,8 @@ error's, so a warm theme keeps its amber for waiting."
 background, as its default spec: a theme's or the user's own spec still
 wins."
   (let ((colour (romacs-color-legible (romacs-working--running-colour))))
-    (face-spec-set 'romacs-working-running (if colour `((t :foreground ,colour)) '((t :inherit default)))
-                   'face-defface-spec)))
+    (romacs-faces-derive 'romacs-working-running
+                         (if colour (list :foreground colour) '(:inherit default)))))
 
 (add-hook 'romacs-chrome-faces-functions #'romacs-working--derive)
 (romacs-working--derive)
