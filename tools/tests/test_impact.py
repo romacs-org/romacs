@@ -26,7 +26,7 @@ def workspace(root):
         'Cargo.toml': '[workspace]\nmembers = ["crates/*"]\nresolver = "2"\n',
         'crates/romacs-vm/Cargo.toml': '[package]\nname = "romacs-vm"\nversion = "0.0.0"\nedition = "2021"\n',
         'crates/romacs-vm/src/lib.rs': '',
-        'crates/romacs-vm/src/gc.rs': '',
+        'crates/romacs-vm/src/gc.rs': '#[test]\nfn collects() {}\n',
         'crates/romacs-vm/tests/all/standalone.txt': 'plain: runs in a child process\n',
         'crates/romacs-vm/tests/quit_async.rs': '',
         'crates/romacs-vm/tests/pane_header.rs': '#[path = "support/gui_probe.rs"]\nmod gui_probe;\n',
@@ -384,6 +384,8 @@ class Select(unittest.TestCase):
                          ['tools/tests/test_cef_packaging.py', 'tools/tests/test_install.py'])
         paths = impact.quick_paths(['crates/romacs-vm-gui/harness/test_find_file_live.py'])
         self.assertEqual(paths, {'crates/romacs-vm-gui/tests/find_file.rs'})
+        self.assertEqual(impact.quick_paths(['test/gnu/ert_report.py', 'test/gnu/harness/romacs-real-ert-reporter.el']),
+                         {'crates/romacs-gnu-tests/tests/python_contract.rs'})
         self.assertFalse(impact.python_files(paths, quick=True))
 
     def test_quick_uses_direct_targets_and_keeps_unmapped_paths_visible(self):
@@ -407,6 +409,28 @@ class Select(unittest.TestCase):
         # Without its crate's manifest the lock file moved another dependency.
         self.assertEqual(impact.quick_runs(crate[1:] + ['Cargo.lock'], self.root, self.metadata), (plan, ['Cargo.lock']))
         self.assertEqual(impact.quick_runs(['Cargo.lock'], self.root, self.metadata), ([], ['Cargo.lock']))
+        # So does any other path that reaches everything.
+        self.assertEqual(impact.quick_runs([*crate, '.github/workflows/pr.yml'], self.root, self.metadata),
+                         (plan, ['.github/workflows/pr.yml']))
+
+    def test_quick_runs_the_test_files_where_no_unit_test_can_judge(self):
+        with tempfile.TemporaryDirectory() as home:
+            root = Path(home)
+            for path, text in {'src/lib.rs': '#[test]\nfn t() {}\n', 'src/bin/helper/main.rs': '', 'src/bin/helper/page.rs': ''}.items():
+                (root / 'crates/web' / path).parent.mkdir(parents=True, exist_ok=True)
+                (root / 'crates/web' / path).write_text(text)
+            targets = [{'name': 'web', 'kind': ['lib'], 'test': True, 'src_path': str(root / 'crates/web/src/lib.rs')},
+                       {'name': 'helper', 'kind': ['bin'], 'test': False, 'src_path': str(root / 'crates/web/src/bin/helper/main.rs')},
+                       {'name': 'drive', 'kind': ['test'], 'test': True, 'src_path': str(root / 'crates/web/tests/drive.rs')}]
+            package = {'id': 'web', 'name': 'web', 'manifest_path': str(root / 'crates/web/Cargo.toml'), 'dependencies': [], 'targets': targets}
+            metadata = {'workspace_root': home, 'workspace_members': ['web'], 'packages': [package]}
+            whole = [('web', ['--tests'], 'all()')]
+            self.assertEqual(impact.quick_runs(['crates/web/src/bin/helper/page.rs'], root, metadata), (whole, []))
+            self.assertEqual(impact.quick_runs(['crates/web/src/lib.rs'], root, metadata), ([('web', ['--lib'], 'all()')], []))
+            (root / 'crates/web/src/lib.rs').write_text('')
+            self.assertEqual(impact.quick_runs(['crates/web/src/lib.rs'], root, metadata), (whole, []))
+            package['targets'] = targets[:1]
+            self.assertEqual(impact.quick_runs(['crates/web/src/lib.rs'], root, metadata), ([], ['web']))
 
     def test_quick_rename_uses_only_the_live_folded_module(self):
         gone = 'crates/romacs-vm/tests/previous.rs'

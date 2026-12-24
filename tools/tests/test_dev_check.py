@@ -593,6 +593,16 @@ class Quick(unittest.TestCase):
             lint.assert_called_once()
             ert.assert_called_once_with(ROOT, {path}, 'BUILT')
 
+    def test_a_native_change_is_never_judged_on_a_given_editor(self):
+        path = 'lisp/editing/romacs-editing.el'
+        with patch.object(check, 'lint', return_value=('ok', '', [])), \
+             patch.object(check, 'tests', return_value=('ok', '', [])), \
+             patch.dict(os.environ, ROMACS_TEST_BINARY='/older/host'), \
+             patch.object(check, 'quick_ert', return_value=('ok', '', [])) as ert:
+            for extra, host in (((), None), (('crates/romacs-vm/src/gc.rs',), 'BUILT')):
+                self.assertEqual(self.quick(path, *extra), 0)
+                ert.assert_called_with(ROOT, {path}, host)
+
     def test_desktop_checks_propagate_results_without_rust(self):
         with patch.object(check, 'tests', side_effect=AssertionError), patch.object(check, 'python_stage') as stage:
             for status, code in [('ok', 0), ('SKIP', 2), ('FAIL', 1)]:
