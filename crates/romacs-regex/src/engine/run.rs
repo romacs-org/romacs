@@ -203,6 +203,7 @@ impl Matcher {
     /// come when they would after any other. What is left of the work since
     /// the last look is kept apart, so that many short ones look as often as
     /// a long one.
+    #[inline]
     pub(crate) fn renew(&mut self) {
         self.unlooked += QUANTUM - self.fuel;
         (self.fuel, self.filled) = (QUANTUM, QUANTUM);
@@ -223,6 +224,7 @@ impl Matcher {
 
     /// Go on at START in a window of SPAN bytes. What has failed in another window
     /// does not hold here: a position is another one, and so is the end.
+    #[inline]
     pub(crate) fn enter(&mut self, program: &Program, start: usize, span: usize) {
         gap::step(program.slots / 8);
         self.slots.clear();
@@ -243,6 +245,7 @@ impl Matcher {
     }
 
     /// Done with a window. Keep a little storage for the next.
+    #[inline]
     pub(crate) fn leave(&mut self) {
         self.settle(self.fuel);
         #[cfg(test)]

@@ -141,6 +141,7 @@ fn place_buffer_registers(text: TextRef<'_>, registers: &mut Registers) -> Searc
 
 impl BufferSearch {
     /// Check the side of point before clipping to the accessible text.
+    #[inline]
     pub(super) fn new(text: TextRef<'_>, p: Primitive, count: i64, bound: Option<i64>) -> SearchResult<Self> {
         let visible = text.accessible();
         let limit = if let Some(bound) = bound {
@@ -158,6 +159,7 @@ impl BufferSearch {
 
     /// What came of it. REGISTERS, if given and empty, get the last match
     /// even if a later one failed.
+    #[inline]
     pub(super) fn run<'a>(&self, text: TextRef<'a>, cursor: &mut Cursor<'a>, query: chunked::Query<'_>, mut registers: Option<&mut Registers>)
         -> SearchResult<Result<Outcome, Stop>> {
         let mut search = chunked::ChunkSearch::new(text);

@@ -203,6 +203,7 @@ impl<'a> Accessible<'a> {
 }
 
 impl<'a> ChunkSearch<'a> {
+    #[inline]
     pub(super) fn new(buffer: TextRef<'a>) -> Self {
         let visible = buffer.accessible();
         let of = Accessible {
@@ -251,6 +252,7 @@ impl<'a> ChunkSearch<'a> {
     /// Run `looking-at` or `count.unsigned_abs()` forward/backward searches,
     /// each a search of its own. REGISTERS, if given, keep the last match
     /// even when a later search fails. Only success supplies a new point.
+    #[inline]
     pub(super) fn run_repeat(&mut self, cur: &mut Cursor<'a>, q: Query<'_>, looking: bool, count: i64, limit: usize, mut registers: Option<&mut Registers>)
         -> Result<Option<usize>, Stop> {
         // `\=` still tests the original point on each repetition.
