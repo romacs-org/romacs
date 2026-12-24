@@ -619,5 +619,53 @@ shows is the message."
       (delete-directory root t)
       (delete-directory other t))))
 
+;;; Where the daemon is found
+
+(ert-deftest romacs-mail-e2e-the-daemon-is-found-without-a-runtime-directory ()
+  "As over some ssh logins and on macOS, or with the variable set empty.
+The daemon Lisp starts, and the next after a restart, are where Lisp looks."
+  (dolist (unset '("XDG_RUNTIME_DIR" "XDG_RUNTIME_DIR="))
+    (let* ((prog (romacs-mail-e2e--program))
+           (tmp (file-truename (make-temp-file "rmail-run-" t)))
+           (ancestors (symbol-function 'romacs-service-core-private-ancestors))
+           (process-environment (append (list unset (concat "HOME=" tmp) (concat "TMPDIR=" tmp)
+                                              (concat "XDG_DATA_HOME=" (expand-file-name "data" tmp)))
+                                        process-environment))
+           (default-directory (file-name-as-directory tmp)) (temporary-file-directory default-directory)
+           (romacs-mail-program prog) (romacs-mail-root (expand-file-name "Mail" tmp)) (romacs-mail-accounts nil)
+           (romacs-mail--status nil) (romacs-mail--conn nil) (romacs-mail--was-connected nil))
+      ;; What would be in /tmp is in TMP.
+      (cl-letf (((symbol-function 'romacs-service-core-private-ancestors)
+                 (lambda (runtime uid) (funcall ancestors (or runtime tmp) uid)))
+                ((symbol-function 'romacs-layer-notify) #'ignore))
+        (unwind-protect
+            (progn
+              (make-directory romacs-mail-root)
+              (romacs-mail-connect)
+              (should (romacs-mail-e2e--wait #'romacs-mail-connected-p))
+              (should (= #o700 (file-modes (file-name-directory (romacs-mail-socket-path)))))
+              (let ((first romacs-mail--conn))
+                (romacs-mail-restart-daemon)
+                (should (romacs-mail-e2e--wait (lambda () (and (romacs-mail-connected-p)
+                                                               (not (eq first romacs-mail--conn))))))))
+          (romacs-mail-disconnect)
+          (call-process prog nil nil nil "stop" "--socket" (romacs-mail-socket-path))
+          (delete-directory tmp t))))))
+
+(ert-deftest romacs-mail-another-user-s-socket-directory-is-refused ()
+  "In /tmp it could be made first by someone who would read the mail."
+  (let ((process-environment (cons "XDG_RUNTIME_DIR" process-environment))
+        (romacs-mail--conn nil) (romacs-mail--was-connected nil) (error nil) (toasts nil))
+    (skip-unless (not (eql (user-uid) (file-attribute-user-id (file-attributes "/usr")))))
+    (cl-letf (((symbol-function 'romacs-service-core-private-ancestors) (lambda (&rest _) '("/usr" "/usr/services")))
+              ((symbol-function 'romacs-layer-notify) (lambda (text &rest _) (push text toasts)))
+              ((symbol-function 'make-network-process) (lambda (&rest _) (ert-fail "Connected")))
+              ((symbol-function 'romacs-mail--spawn-daemon) (lambda () (ert-fail "Started a daemon"))))
+      (romacs-mail-request "status" nil (lambda (_ err) (setq error err)))
+      (should error)
+      (should (string-search "not owned" (car toasts)))
+      (should-not romacs-mail--conn)
+      (should-error (romacs-mail-send--spool-path)))))
+
 (provide 'romacs-mail-e2e-tests)
 ;;; romacs-mail-e2e-tests.el ends here

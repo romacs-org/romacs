@@ -530,8 +530,9 @@ end, `romacs-agent-caught-up-functions', and is done once then."
 ;;;###autoload
 (progn
   (defun romacs-agent--state-root ()
-    "Return the root directory for persisted agent session state."
-    (expand-file-name "romacs/agents/" (or (getenv "XDG_STATE_HOME") "~/.local/state")))
+    "The root of agent session state; a relative XDG_STATE_HOME counts as unset."
+    (let ((state (or (getenv "XDG_STATE_HOME") "")))
+      (expand-file-name "romacs/agents/" (if (file-name-absolute-p state) state "~/.local/state"))))
 
   (defun romacs-agent--runtime-root ()
     "Return the runtime directory for live agent sockets."
@@ -559,7 +560,6 @@ end, `romacs-agent-caught-up-functions', and is done once then."
       (when (file-exists-p file) (delete-file file)))))
 
 (defun romacs-agent--short (id) (substring id 0 (min 8 (length id))))
-
 (defun romacs-agent--key (id)
   "ID's name for its supervisor's socket directory and unit: its short
 form, readable, and a digest of all of it, since ids made close together

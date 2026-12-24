@@ -186,8 +186,7 @@ any message content."
 
 (defun romacs-mail-html--tmp-dir ()
   "Return the temporary directory used for hardened HTML email files."
-  (expand-file-name "romacs/mail/tmp"
-                    (or (getenv "XDG_RUNTIME_DIR") temporary-file-directory)))
+  (romacs-mail-runtime-file "tmp"))
 
 (defun romacs-mail-html--owned-temp-p (path dir)
   "Return non-nil for a generated file PATH under DIR or the default mail tmp dir."
@@ -206,13 +205,10 @@ any message content."
 
 (defun romacs-mail-html--write-temp (html)
   "Write the hardened HTML into a mode 0600 file in the mail tmp dir."
-  (let ((dir (romacs-mail-html--tmp-dir)))
-    (make-directory dir t)
-    (ignore-errors (set-file-modes dir #o700))
-    (let ((path (make-temp-file (expand-file-name "html-local-" dir) nil ".html")))
-      (set-file-modes path #o600)
-      (let ((coding-system-for-write 'utf-8)) (write-region html nil path nil 'silent))
-      path)))
+  (let ((path (make-temp-file (expand-file-name "html-local-" (romacs-mail-make-runtime-dir "tmp")) nil ".html")))
+    (set-file-modes path #o600)
+    (let ((coding-system-for-write 'utf-8)) (write-region html nil path nil 'silent))
+    path))
 
 (defun romacs-mail-html--cleanup-buffer ()
   "Delete this buffer's temporary HTML file when owned."
