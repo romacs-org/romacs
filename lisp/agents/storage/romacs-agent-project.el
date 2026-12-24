@@ -53,11 +53,15 @@ no longer there.  A remote CWD is CWD, never touched."
                 ((file-regular-p dot) (or (romacs-agent-project--main-checkout dot) top))
                 (t top)))))))
 
+(defconst romacs-agent-project--worktrees-asked 16
+  "How many entries of a directory say whether it keeps worktrees.
+One that does keeps little else, and one of a session gone may be /tmp.")
+
 (defun romacs-agent-project--of-worktrees (dir)
   "The repository whose linked worktrees DIR keeps side by side, or nil:
 one named as DIR is, as `romacs-agent-worktree-directory' lays them out."
   (when (file-directory-p dir)
-    (cl-loop for child in (directory-files dir t directory-files-no-dot-files-regexp t)
+    (cl-loop for child in (directory-files dir t directory-files-no-dot-files-regexp t romacs-agent-project--worktrees-asked)
              for dot = (expand-file-name ".git" child)
              for main = (and (file-regular-p dot) (romacs-agent-project--main-checkout dot))
              when main
