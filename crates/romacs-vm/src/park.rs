@@ -130,7 +130,7 @@ impl Vm {
         self.begin_turn()?;
         let outer = self.mutator.quit.busy_state();
         // As `host_command`'s run, its engine outermost so that it may park.
-        let outcome = self.run_parkable(id, "(romacs--run-host-command)");
+        let outcome = self.run_parkable(id, "(romacs--host-command)");
         let ran = host_outcome(self, (), outcome);
         self.settle_command(id, outer, ran)
     }

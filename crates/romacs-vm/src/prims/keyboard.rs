@@ -108,11 +108,6 @@ fn execute_kbd_macro(cx, macro_: Value; optional count: Value, loopfunc: Value) 
 defsubr! { name = "recursive-edit", gnu = "keyboard.c:781", effect = Global,
 fn recursive_edit(cx) -> Next { enter(cx, "romacs--recursive-edit", vec![]) }}
 
-// command_loop_2 one command at a time, for an embedder's loop (the GUI):
-// `romacs--host-command', which says what ran.
-defsubr! { name = "romacs--run-host-command", gnu = "keyboard.c:1158", effect = Global,
-fn run_host_command(cx) -> Next { host_command(cx) }}
-
 // keyboard.c command_loop_2 one command at a time, for a host whose own loop
 // calls this whenever input waits (the GUI): read one key sequence, from the
 // unread queues, a keyboard macro, then the host, and run its command as

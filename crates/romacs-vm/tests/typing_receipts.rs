@@ -162,7 +162,7 @@ impl Session {
 
     /// One command, as the GUI loop runs it.
     fn command(&mut self) {
-        let ran = self.eval("(romacs--run-host-command)");
+        let ran = self.eval("(romacs--host-command)");
         assert!(!ran.starts_with("VM-ERROR"), "command: {ran}");
     }
 
