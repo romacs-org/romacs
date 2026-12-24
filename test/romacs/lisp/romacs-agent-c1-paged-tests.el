@@ -13,6 +13,152 @@
 (require 'romacs-agent-log)
 (require 'romacs-agent-tools)
 
+(defun romacs-agent-c1-tests--pages (harness file budget)
+  "Read all of FILE as HARNESS in pages of BUDGET, keeping the event order."
+  (pcase-let ((`(,events . ,handle) (romacs-agent-history-open-logs harness (list file) budget)))
+    (when handle
+      (unwind-protect
+          (let ((more t))
+            (while more
+              (let ((page (romacs-agent-history-page harness handle budget t)))
+                (setq events (append (car page) events) more (cdr page)))))
+        (romacs-agent-history-close handle)))
+    events))
+
+(ert-deftest romacs-agent-c1-codex-saved-failure-and-interruption ()
+  (let ((file (make-temp-file "rollout")))
+    (unwind-protect
+        (progn
+          (with-temp-file file
+            (insert "{\"type\":\"event_msg\",\"timestamp\":\"2026-12-20T10:00:00Z\",\"payload\":{\"type\":\"user_message\",\"message\":\"test\"}}\n"
+                    "{\"type\":\"response_item\",\"payload\":{\"type\":\"custom_tool_call\",\"name\":\"exec\",\"call_id\":\"a\",\"input\":\"text(42)\"}}\n"
+                    "{\"type\":\"response_item\",\"payload\":{\"type\":\"custom_tool_call_output\",\"call_id\":\"a\",\"output\":\"42\"}}\n"
+                    "{\"type\":\"response_item\",\"payload\":{\"type\":\"custom_tool_call\",\"name\":\"exec\",\"call_id\":\"b\",\"input\":\"text((await tools.exec_command({cmd:'make check'})).output)\"}}\n"
+                    "{\"type\":\"event_msg\",\"payload\":{\"type\":\"item_completed\",\"item\":{\"type\":\"CommandExecution\",\"id\":\"c\",\"command\":[\"/bin/bash\",\"-lc\",\"make check\"],\"exit_code\":2,\"aggregated_output\":\"failed\"}}}\n"
+                    "{\"type\":\"response_item\",\"payload\":{\"type\":\"custom_tool_call_output\",\"call_id\":\"b\",\"output\":[{\"type\":\"input_text\",\"text\":\"failed\"}]}}\n"
+                    "{\"type\":\"event_msg\",\"timestamp\":\"2026-12-20T10:00:04Z\",\"payload\":{\"type\":\"turn_aborted\",\"reason\":\"interrupted\"}}\n"))
+          (dolist (budget '(nil (1 128 4096)))
+            (let* ((events (romacs-agent-c1-tests--pages 'codex file budget))
+                   (done (car (last events))))
+              (should (equal (mapcar (lambda (ev) (plist-get ev :id)) events) '(nil "a" "a" "c" "c" nil)))
+              (let ((text (romacs-agent-c1-tests--draw events)))
+                (should (string-search "✗ make check" text))
+                (should (= (romacs-agent-c1-tests--count "make check" text) 1)))
+              (should (plist-get (nth 3 events) :at))
+              (should (plist-get done :interrupted))
+              (should-not (plist-get done :provisional))))
+          (let* ((events (romacs-agent-codex-history--events
+                          (romacs-agent-transcript-read file 0 4096 #'romacs-agent-codex-history--keep)))
+                 (live (romacs-agent--codex-tool-events
+                        "c" (romacs-mcp--object "type" "commandExecution" "command" ["/bin/bash" "-lc" "make check"]
+                                                "exitCode" 2 "aggregatedOutput" "failed") t nil)))
+            (cl-mapc (lambda (saved expected)
+                       (should (equal (gethash "command" (plist-get saved :input))
+                                      (gethash "command" (plist-get expected :input))))
+                       (should (equal (plist-put (copy-sequence saved) :input nil)
+                                      (plist-put (copy-sequence expected) :input nil))))
+                     (seq-subseq events 3 5) live)
+            (should (= (plist-get (car (last events)) :duration) 4))))
+      (delete-file file))))
+
+(ert-deftest romacs-agent-c1-codex-keeps-distinct-wrapper-output ()
+  (let ((file (make-temp-file "rollout")))
+    (unwind-protect
+        (progn
+          (with-temp-file file
+            (insert "{\"type\":\"response_item\",\"payload\":{\"type\":\"custom_tool_call\",\"name\":\"exec\",\"call_id\":\"a\",\"input\":\"text(await tools.lookup())\"}}\n"
+                    "{\"type\":\"event_msg\",\"payload\":{\"type\":\"item_completed\",\"item\":{\"type\":\"McpToolCall\",\"id\":\"b\",\"server\":\"s\",\"tool\":\"lookup\",\"status\":\"failed\",\"error\":{\"message\":\"lost\"}}}}\n"
+                    "{\"type\":\"response_item\",\"payload\":{\"type\":\"custom_tool_call_output\",\"call_id\":\"a\",\"output\":\"alternative\"}}\n"
+                    "{\"type\":\"event_msg\",\"payload\":{\"type\":\"item_completed\",\"item\":{\"type\":\"FileChange\",\"id\":\"c\",\"changes\":[],\"status\":\"declined\"}}}\n"))
+          (let ((events (romacs-agent-c1-tests--pages 'codex file '(1 128 4096))))
+            (should (equal (mapcar (lambda (e) (plist-get e :name)) events)
+                           '("exec" "mcp__s__lookup" nil nil "Edit" nil)))
+            (should (equal (plist-get (nth 2 events) :output) "lost"))
+            (should (equal (plist-get (nth 3 events) :output) "alternative"))
+            (should (eq (plist-get (nth 5 events) :state) 'failed))))
+      (delete-file file))))
+
+(ert-deftest romacs-agent-c1-claude-interruptions-end-the-current-turn ()
+  (let ((file (make-temp-file "interrupt")))
+    (unwind-protect
+        (dolist (marker '("[Request interrupted by user]" "[Request interrupted by user for tool use]"))
+          (with-temp-file file
+            (insert "{\"type\":\"user\",\"timestamp\":\"2026-12-20T10:00:00Z\",\"message\":{\"content\":\"run\"}}\n"
+                    "{\"type\":\"user\",\"timestamp\":\"2026-12-20T10:00:01Z\",\"message\":{\"content\":[{\"type\":\"text\",\"text\":\"" marker "\"}]}}\n"
+                    "{\"type\":\"user\",\"timestamp\":\"2026-12-20T10:00:02Z\",\"promptId\":\"u\",\"message\":{\"content\":\"" marker "\"}}\n"))
+          (dolist (budget '(nil (1 64 4096)))
+            (let* ((events (romacs-agent-c1-tests--pages 'claude file budget))
+                   (inputs (cl-remove-if-not (lambda (e) (eq (plist-get e :type) 'input)) events)))
+              (should (equal (mapcar (lambda (e) (plist-get e :text)) inputs) (list "run" marker)))
+              (let ((end (cl-find 'done events :key (lambda (e) (plist-get e :type)))))
+                (should (plist-get end :interrupted))
+                (should (equal (plist-get end :reason) marker))))))
+      (delete-file file))))
+
+(defun romacs-agent-c1-tests--external (root harness n day mtime)
+  "Write transcript N of HARNESS in ROOT under DAY, modified at MTIME."
+  (let* ((id (format "%08x-2222-4333-8444-555566667777" n))
+         (path (expand-file-name (if (eq harness 'codex)
+                                     (format "sessions/2026/12/%02d/rollout-x-%s.jsonl" day id)
+                                   (format "projects/-p/%s.jsonl" id)) root)))
+    (make-directory (file-name-directory path) t)
+    (with-temp-file path
+      (if (eq harness 'codex)
+          (insert "{\"type\":\"session_meta\",\"payload\":{\"id\":\"" id "\",\"cwd\":\"/p\"}}\n"
+                  "{\"type\":\"event_msg\",\"payload\":{\"type\":\"user_message\",\"message\":\"hello\"}}\n")
+        (insert "{\"type\":\"user\",\"cwd\":\"/p\",\"message\":{\"content\":\"hello\"}}\n")))
+    (set-file-times path (seconds-to-time (+ 1796200000 mtime)))
+    (cons path id)))
+
+(ert-deftest romacs-agent-c1-external-history-refills-after-continuations ()
+  (let* ((root (make-temp-file "external" t))
+         (process-environment (cons (concat "XDG_STATE_HOME=" root "/state") process-environment))
+         (romacs-agent-history-limit 1)
+         (describe (symbol-function 'romacs-agent-history--native-items))
+         (passes 0)
+         (romacs-agent-history--descriptions (make-hash-table :test #'equal))
+         (romacs-agent-history--listing nil))
+    (unwind-protect
+        (dolist (h '(claude codex))
+          (let* ((romacs-agent--sessions (make-hash-table :test #'equal))
+                 (other (expand-file-name "other" root))
+                 (first (romacs-agent-c1-tests--external root h 1 1 1))
+                 (loaded (romacs-agent-c1-tests--external root h 2 2 2))
+                 (import (romacs-agent-c1-tests--external root h 3 2 3))
+                 (distinct (romacs-agent-c1-tests--external other h 2 2 4))
+                 (sid "00000001-1111-4111-8111-000000000001")
+                 (dir (expand-file-name sid (romacs-agent--state-root))))
+            (puthash "s" (romacs-agent--make :id "s" :harness h :config-dir root :harness-session (cdr loaded))
+                     romacs-agent--sessions)
+            (make-directory dir t)
+            (romacs-agent--write-json (expand-file-name "manifest.json" dir)
+                                      (romacs-mcp--object "id" sid "harness" (symbol-name h)
+                                                          "imported" (romacs-mcp--object "path" (car import))))
+            (cl-letf (((symbol-function 'romacs-agent-history--places)
+                       (lambda () (list (list root h "home" root) (list other h "away" other))))
+                      ((symbol-function 'romacs-agent-history--native-items)
+                       (lambda (&rest args) (cl-incf passes) (apply describe args))))
+              (dotimes (_ 2)
+                (setq passes 0)
+                (romacs-agent-history-list)
+                ;; One scan per home and at most one refill for the two continuations.
+                (should (<= 2 passes 3))
+                (should (equal (mapcar (lambda (item) (plist-get item :path)) (romacs-agent-history-items))
+                               (list (car distinct) (car first))))))))
+      (delete-directory root t))))
+
+(ert-deftest romacs-agent-c1-codex-history-orders-by-update ()
+  (let* ((root (make-temp-file "resumed" t))
+         (latest (romacs-agent-c1-tests--external root 'codex 1 1 100)))
+    (unwind-protect
+        (progn
+          (dotimes (n 64) (romacs-agent-c1-tests--external root 'codex (+ n 2) 2 n))
+          (dolist (limit '(1 8 50))
+            (let ((entries (romacs--agent-transcripts-scan (list (list root 'codex "home" root)) limit nil)))
+              (should (= (length entries) limit))
+              (should (equal (plist-get (car entries) :path) (car latest))))))
+      (delete-directory root t))))
+
 (defun romacs-agent-c1-tests--host ()
   "Return the path to the sibling `romacs-agent-host' binary, or nil."
   (let ((path (expand-file-name "romacs-agent-host" invocation-directory)))
@@ -42,6 +188,66 @@
     (while (setq pos (string-search needle haystack pos))
       (setq n (1+ n) pos (1+ pos)))
     n))
+
+(defun romacs-agent-c1-tests--draw (events)
+  "Draw Codex EVENTS in a chat and return its transcript."
+  (with-temp-buffer
+    (romacs-agent-log-mode)
+    (setq romacs-agent-log--session (romacs-agent--make :id "test" :harness 'codex :state 'running)
+          romacs-agent-log--end (copy-marker (point-min) t)
+          romacs-agent-log--input (point-min-marker))
+    (romacs-agent-log--separator t)
+    (dolist (event events) (romacs-agent-log-draw romacs-agent-log--session event))
+    (buffer-substring (point-min) romacs-agent-log--end)))
+
+(ert-deftest romacs-agent-c1-codex-direct-call-keeps-its-row ()
+  (cl-flet* ((line (kind &rest fields)
+               (romacs-mcp--object "type" kind "timestamp" "2026-12-20T10:00:00Z"
+                                   "payload" (apply #'romacs-mcp--object fields)))
+             (call (cmd) (line "response_item" "type" "function_call" "name" "exec_command" "call_id" "c"
+                               "arguments" (json-serialize (romacs-mcp--object "cmd" cmd))))
+             (output (text) (line "response_item" "type" "function_call_output" "call_id" "c" "output" text))
+             (item (cmd code) (line "event_msg" "type" "item_completed" "item"
+                                    (romacs-mcp--object "type" "CommandExecution" "id" "c"
+                                                        "command" (vector cmd) "exit_code" code)))
+             (draw (&rest lines) (romacs-agent-c1-tests--draw (romacs-agent-codex-history--events lines))))
+    (let* ((a (call "false")) (failed (item "false" 1)) (error-out (output "failure\ndetails"))
+           (b (call "true")) (succeeded (item "true" 0)) (ok (output "success"))
+           (local (line "response_item" "type" "local_shell_call" "id" "c"))
+           (first (line "event_msg" "type" "user_message" "message" "run"))
+           (next (line "event_msg" "type" "user_message" "message" "retry"))
+           (text (draw first a failed error-out next b succeeded ok)))
+      (should (equal (draw a failed error-out) (draw a error-out)))
+      (should (equal (draw failed a error-out) (draw a error-out)))
+      (should (equal (draw local failed) (draw local)))
+      (should (equal (draw failed error-out) (draw error-out)))
+      (should (string-search "✗ false" (draw failed)))
+      (should (equal text (draw first a error-out next b ok)))
+      (should (< (string-search "false" text) (string-search "true" text)))
+      (should (equal (cdr (get-text-property (string-search "false" text) 'romacs-agent-log-full text))
+                     "failure\ndetails"))
+      (should (equal (cdr (get-text-property (string-search "true" text) 'romacs-agent-log-full text))
+                     "success")))))
+
+(ert-deftest romacs-agent-c1-codex-metadata-after-an-interrupted-page ()
+  (cl-flet ((line (kind payload)
+              (romacs-mcp--object "type" kind "timestamp" "2026-12-20T10:00:00Z" "payload" payload)))
+    (let* ((prompt (line "event_msg" (romacs-mcp--object "type" "user_message" "message" "again")))
+           (abort (line "event_msg" (romacs-mcp--object "type" "turn_aborted")))
+           (model (line "turn_context" (romacs-mcp--object "model" "test")))
+           (usage (line "event_msg" (romacs-mcp--object "type" "token_count" "info"
+                                                        (romacs-mcp--object "last_token_usage"
+                                                                            (romacs-mcp--object "input_tokens" 42)))))
+           (blank (line "response_item" (romacs-mcp--object "type" "message" "role" "assistant" "content" "\n\n")))
+           (reply (line "response_item" (romacs-mcp--object "type" "message" "role" "assistant" "content" "ok")))
+           (first (romacs-agent-codex-history--events (list prompt abort) nil t))
+           (next (romacs-agent-codex-history--events (list model usage blank prompt) t t))
+           (text (romacs-agent-c1-tests--draw (append first next))))
+      (should (string-search "interrupted" text))
+      (should (= (romacs-agent-c1-tests--count (romacs-agent-glyph 'turn-end) text) 1))
+      (should (= (plist-get (cadr next) :context-used) 42))
+      (should (cl-find 'done (romacs-agent-codex-history--events (list model reply usage prompt) t t)
+                       :key (lambda (ev) (plist-get ev :type)))))))
 
 (defun romacs-agent-c1-tests--write-codex-rollout (path turns)
   "Write a synthetic Codex rollout JSONL at PATH for TURNS.
