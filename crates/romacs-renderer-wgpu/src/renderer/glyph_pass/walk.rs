@@ -132,11 +132,13 @@ impl WgpuRenderer {
     pub(in crate::renderer) fn push_glyph(&self, out: &mut Tessellated, params: &FrameParams<'_>, bands: &RowBgBands, glyph: &FrameGlyph) {
         Self::push_background(&mut out.backgrounds, params, bands, glyph);
         Self::push_border(&mut out.borders, glyph, params.offset);
-        out.media.extend(Media::of(glyph, params.offset));
-        if let Some(role) = glyph.row_role() {
-            let pass = usize::from(role.is_chrome());
-            Self::push_lines(&mut out.lines[pass], params, glyph);
-            out.vectors[pass].push(params, self.scale_factor, glyph);
+        let Some(role) = glyph.row_role() else { return };
+        let pass = usize::from(role.is_chrome());
+        Self::push_lines(&mut out.lines[pass], params, glyph);
+        match glyph {
+            FrameGlyph::Stretch { .. } => out.vectors[pass].push(params, self.scale_factor, glyph),
+            FrameGlyph::Image { .. } | FrameGlyph::Surface { .. } => out.media.extend(Media::of(glyph, params.offset)),
+            _ => {}
         }
     }
 
