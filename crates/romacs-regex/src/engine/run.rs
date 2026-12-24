@@ -18,7 +18,7 @@ use super::one_char::Reader;
 use super::parse::MAX_GROUP;
 use super::program::{Inst, Program};
 use super::search::Found;
-use super::facts::Subject;
+use super::facts::{Behind, Subject};
 use std::ops::Range;
 
 /// Entries a stack may hold: 24 MB of choices, 16 MB of saved slots.
@@ -326,9 +326,9 @@ impl Matcher {
         let bytes = self.covered + self.read.len() as u64;
         let work = self.work - self.apart;
         if self.scan.helps(program, pos) {
-            return work + START_WORK * self.starts <= SCAN_WORK.max((1 + u64::from(program.words)) * bytes / BYTES_PER_WORK);
+            return work + START_WORK * self.starts <= SCAN_WORK.max((1 + u64::from(program.behind.has(Behind::WORD | Behind::SYMBOL))) * bytes / BYTES_PER_WORK);
         }
-        work <= (FREE_WORK + self.scan.spent).max(WORK_PER_BYTE * bytes)
+        work <= (FREE_WORK + self.scan.free).max(WORK_PER_BYTE * bytes)
     }
 
     /// Whether an attempt may go on.

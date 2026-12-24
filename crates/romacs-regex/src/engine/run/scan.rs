@@ -85,8 +85,9 @@ pub(super) struct Scan {
     /// The states are of no use to this search.
     off: bool,
     pub(super) rest: Option<Rest>,
-    /// What attempts and scans had spent when the last one ended.
-    pub(super) spent: u64,
+    /// Work it allows attempts beside what any search may do: what they had done
+    /// when it ended, and some to do that again.
+    pub(super) free: u64,
     /// Some of these starts has a match, as a scan has shown.
     pub(super) some: Range<usize>,
     /// The states a test leaves room for, beside those without paths.
@@ -99,7 +100,7 @@ impl Scan {
     pub(super) fn renew(&mut self) {
         // Keep little for it.
         if self.rows.capacity().max(4 * self.paths.capacity()) > KEPT { self.rows = Vec::new(); self.paths = Vec::new(); }
-        (self.begun, self.off, self.rest, self.spent) = (false, false, None, 0);
+        (self.begun, self.off, self.rest, self.free) = (false, false, None, 0);
     }
 
     /// Another window: a place in it is another one.
@@ -222,16 +223,16 @@ impl Machine<'_> {
     #[inline(never)]
     pub(super) fn scan(&mut self, low: usize, high: usize) -> Result<Option<usize>, End> {
         let base = self.subject.base;
-        let scan = &mut self.matcher.scan;
-        if !scan.begun {
-            if !scan.kinds.begin(self.subject.pattern) {
+        if !self.matcher.scan.begun {
+            let few = self.begin_kinds()?;
+            let scan = &mut self.matcher.scan;
+            if !few {
                 scan.off = true;
                 return Err(End::Spent);
             }
             scan.begun = true;
             scan.clear();
-            let steps = PLACES / 8 + self.program.pool.len() + self.program.insts.len();
-            self.matcher.spend(steps);
+            self.matcher.spend(PLACES / 8);
         }
         let fresh = (low, self.idle_at(low));
         let rest = self.matcher.scan.rest.take().filter(|rest| (rest.from..=rest.at).contains(&(base + low)) && rest.at <= base + self.subject.stop);
@@ -239,8 +240,6 @@ impl Machine<'_> {
         let mut idle = low;
         loop {
             at = self.follow(at, high, &mut idle)?;
-            self.matcher.at = low;
-            self.matcher.saw(at.0);
             if at.1 == DEAD { return Ok(None); }
             if at.1 == MATCH { return Ok(Some(idle)); }
             if self.subject.more && at.0 >= self.subject.stop {
@@ -301,7 +300,7 @@ impl Machine<'_> {
     fn turn(&mut self, at: (usize, u16), map: usize, high: usize) -> Result<(usize, u16), End> {
         let (mut kind, len) = self.matcher.scan.kinds.known(map).at(self.subject.text, at.0, self.reader.multibyte);
         if kind == UNKNOWN {
-            let Some(sorted) = self.sort_out(map, at.0) else {
+            let Some(sorted) = self.sort_out(map, at.0)? else {
                 self.matcher.scan.off = true;
                 return Err(End::Spent);
             };
@@ -323,7 +322,7 @@ impl Machine<'_> {
 
     /// The state at D of no path.
     fn idle_at(&self, d: usize) -> u16 {
-        IDLE + u16::from(self.subject.behind(d, self.matcher.scan.kinds.behind).0)
+        IDLE + u16::from(self.subject.behind(d, self.program.behind).0)
     }
 
     /// STATE, once no later start counts.
@@ -376,7 +375,7 @@ impl Machine<'_> {
         if d >= self.subject.stop { return Ok((d, DEAD)); }
         let there = matcher.crowd.scattered(&mut matcher.scan.wanted);
         let there = there.unwrap_or_else(|| d + self.length(d));
-        let behind = self.subject.behind(there, self.matcher.scan.kinds.behind);
+        let behind = self.subject.behind(there, self.program.behind);
         gap::step(self.matcher.scan.wanted.len());
         let next = self.number(behind, joins)?;
         Ok((if next == DEAD { d } else { there }, next))

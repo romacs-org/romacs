@@ -6,7 +6,7 @@ use crate::engine::run::Stop;
 use crate::engine::search::{Search, Window};
 use crate::standard::Standard;
 use crate::syntax_class::SyntaxClass;
-use crate::test_utils::{by, find_within};
+use crate::test_utils::{by, find_within, lab};
 
 /// Paths that no filter tells to fail: with none allowed to attempts, a scan
 /// follows them. Before `q` or REST.
@@ -81,6 +81,44 @@ fn no_start_is_looked_for_past_the_stop() {
     for states in [None, Some(0)] {
         assert_eq!(first(&pattern, &text, 400, 320, states), Some(320), "{states:?}");
         assert_eq!(first(&pattern, &text, 400, 330, states), Some(320), "{states:?}");
+    }
+}
+
+/// What a pattern of thousands of classes asks of one character, and what it
+/// takes to begin with a long one, are done in pieces.
+#[test]
+fn a_scan_that_asks_much_hears_a_quit() {
+    // Each a union of four.
+    let classes: Vec<_> = ('\u{5000}'..).take(1000).map(|c| format!(r"\(?:[{c}\n]\|\s-\|\s_\|\cg\)q")).collect();
+    let long: String = ('a'..='z').cycle().take(15_000).collect();
+    let places = r"\b\B".repeat(16_000);
+    // Each character is a new one.
+    let text: String = ('\u{6000}'..).take(60).collect();
+    // With as many instructions as there may be, and then a long literal.
+    for source in [classes.join(r"\|"), places + &long] {
+        let pattern = regex_compile(&busy(&source), false, false).expect("compiles");
+        assert_eq!(first(&pattern, text.as_bytes(), text.len(), text.len(), None), None);
+    }
+}
+
+/// The work of a search of TEXT, with a scan or not.
+fn work(source: &str, text: &str, forward: bool, states: Option<usize>) -> u64 {
+    let pattern = regex_compile(source, false, false).expect("compiles");
+    let (start, range) = if forward { (0, text.len().cast_signed()) } else { (text.len(), -text.len().cast_signed()) };
+    lab(|lab| lab.states = states, || {
+        assert!(matches!(find_within(&pattern, text.as_bytes(), start, range, (text.len(), false), &Standard, 0), Ok(Some(_))));
+    }).1.work
+}
+
+/// A match there is costs a scan a few texts, and no attempts for what the
+/// scan has read.
+#[test]
+fn a_scan_that_sees_a_match_adds_little() {
+    for n in [1 << 16, 1 << 18] {
+        for (source, text, forward) in [(r"\(?:a\|aa\)*?q\|a+b[^x]*x", "a".repeat(40) + "b" + &"c".repeat(n) + "x", true), (r"xa+c\|a*a*a*q", format!("x{}c", "a".repeat(n)), false)] {
+            let [with, without] = [None, Some(0)].map(|states| work(source, &text, forward, states));
+            assert!(with <= without + 6 * n as u64, "{source} on {n}: {} a byte, {} without", with / n as u64, without / n as u64);
+        }
     }
 }
 

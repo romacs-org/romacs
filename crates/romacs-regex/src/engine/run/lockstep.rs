@@ -14,7 +14,7 @@ use super::super::gap;
 use super::super::program::{Inst, Mode, NO_NODE, Node};
 use super::super::search::Found;
 use super::super::facts::text_char;
-use super::{End, Flow, Machine, Matcher, Pace, STACK_KEPT, STRETCH, Stop, UNSET, slot_work};
+use super::{End, FREE_WORK, Flow, Machine, Matcher, Pace, STACK_KEPT, STRETCH, Stop, UNSET, slot_work};
 use std::ops::Range;
 
 /// The least a backward search looks back at once.
@@ -224,13 +224,23 @@ impl Machine<'_> {
     #[inline(never)]
     pub(super) fn look_ahead(&mut self, pos: usize, last: usize) -> Result<bool, Stop> {
         self.at_once();
+        let before = self.matcher.work;
         let seen = if last >= pos { self.scan_on(pos, last) } else { self.scan_back(pos, last) };
         self.end_at_once(pos);
+        self.matcher.apart += self.matcher.work - before;
         let (tried, some) = seen?;
         let first = if last >= pos { some.contains(&pos) } else { tried.is_empty() };
         let matcher = &mut *self.matcher;
         (matcher.crowd.tried, matcher.scan.some) = (tried, some);
-        matcher.scan.spent = matcher.work - matcher.apart;
+        // The first of them does again what it had done.
+        matcher.scan.free = matcher.work - matcher.apart + FREE_WORK;
+        // What only the scan has read, up to where attempts go on, allows them
+        // nothing.
+        let next = if last >= pos { matcher.scan.some.start.max(pos) } else { pos.min(matcher.crowd.tried.start) };
+        if !(matcher.read.start..=matcher.read.end).contains(&next) {
+            matcher.covered += matcher.read.len() as u64;
+            matcher.read = next..next;
+        }
         Ok(first)
     }
 
@@ -245,24 +255,39 @@ impl Machine<'_> {
         })
     }
 
-    /// The same backward, from POS down to LAST: some more at a time while
-    /// there are none, and then less.
+    /// The same backward, from POS down to LAST: more at a time while there
+    /// are none, and then ever nearer to the last that may have one. Each time
+    /// may read to the end of the text, but that is cheap, and they are few.
     fn scan_back(&mut self, pos: usize, last: usize) -> Result<(Range<usize>, Range<usize>), Stop> {
-        let (mut high, mut span, mut more) = (pos, SPAN, 4);
-        loop {
-            let low = self.char_from(if high - last <= span { last } else { high - span }, high);
-            let seen = self.scan(low, high);
-            // The next is of other starts.
-            self.matcher.scan.rest = None;
-            match seen {
-                Ok(None) if low == last => return Ok((low..pos + 1, 0..0)),
-                Ok(None) => (high, span) = (self.char_before(low), span * more),
-                Err(End::Stopped(Stop::Quit)) => return Err(Stop::Quit),
-                // Which start wants more text, or all there is to know, only
-                // the paths themselves can tell.
-                Ok(Some(_)) | Err(End::Stopped(_)) if high - low > BACK => (span, more) = ((high - low) / 8, 1),
-                _ => return Ok((high + 1..pos + 1, low..high + 1)),
-            }
+        let (mut low, mut high, mut span) = (pos, pos, SPAN);
+        let mut seen = Ok(false);
+        while let Ok(false) = seen {
+            if low < pos { high = self.char_before(low); }
+            low = self.char_from(if high - last <= span { last } else { high - span }, high);
+            seen = self.may_start(low, high);
+            if low == last && matches!(seen, Ok(false)) { return Ok((low..pos + 1, 0..0)); }
+            span *= 4;
+        }
+        while high - low > BACK && let Ok(_) = seen {
+            let there = self.char_from(low + (high - low) / 2, high);
+            seen = self.may_start(there, high);
+            // If none starts there, one does before.
+            match seen { Ok(true) => low = there, Ok(false) => high = self.char_before(there), Err(_) => {} }
+        }
+        if let Err(End::Stopped(stop)) = seen { return Err(stop); }
+        Ok((high + 1..pos + 1, low..high + 1))
+    }
+
+    /// Whether a match may start from LOW to HIGH, or needs more text to tell:
+    /// which start does, only the paths themselves can say.
+    fn may_start(&mut self, low: usize, high: usize) -> Result<bool, End> {
+        let seen = self.scan(low, high);
+        // The next is of other starts.
+        self.matcher.scan.rest = None;
+        match seen {
+            Ok(first) => Ok(first.is_some()),
+            Err(End::Stopped(Stop::More(_))) => Ok(true),
+            Err(end) => Err(end),
         }
     }
 

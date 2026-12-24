@@ -154,8 +154,9 @@ pub(crate) struct Program {
     /// nor does it count the turns of a loop over more than a character, which
     /// a set of paths does not know.
     pub(crate) scans: bool,
-    /// Asks where words or symbols begin or end.
-    pub(crate) words: bool,
+    /// What it asks of the character before a gap, and after it.
+    pub(crate) behind: Behind,
+    pub(crate) ahead: Behind,
     /// Asks where the caller's mark is.
     pub(crate) placed: bool,
     /// The slots a path keeps from one position to the next.
@@ -364,6 +365,7 @@ impl Program {
         let first = first_sets(&draft, fold);
         keep_all(&mut draft, &first);
         let has = |f: fn(&Inst) -> bool| draft.insts.iter().any(f);
+        let asks = |of: fn(Mark) -> Behind| draft.insts.iter().fold(Behind::default(), |all, inst| if let Inst::Assert(mark) = inst { all | of(*mark) } else { all });
         let captures = 2 * (draft.groups.min(super::parse::MAX_GROUP) + 1);
         let mut program = Self {
             backrefs: has(|inst| matches!(inst, Inst::Backref(_))),
@@ -372,7 +374,8 @@ impl Program {
             alone: false,
             counted: false,
             scans: !has(|inst| matches!(inst, Inst::Inc { .. })) && (!draft.nullable || has(|inst| matches!(inst, Inst::Assert(_)))),
-            words: has(|inst| matches!(inst, Inst::Assert(mark) if mark.asks_behind().has(Behind::WORD | Behind::SYMBOL))),
+            behind: asks(Mark::asks_behind),
+            ahead: asks(Mark::asks_ahead),
             placed: has(|inst| matches!(inst, Inst::Assert(Mark::Placed))),
             written: 0,
             kept: 0,

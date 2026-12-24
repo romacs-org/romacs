@@ -6,16 +6,17 @@
 
 use super::super::class::regex_unibyte_to_char;
 use super::super::facts::{Behind, text_char};
-use super::super::one_char::{Reader, char_equal};
-use super::super::pattern::CompiledPattern;
-use super::super::program::Inst;
-use super::Machine;
+use super::super::gap;
+use super::super::one_char::{Class, char_equal};
+use super::{Machine, Stop};
 use crate::emacs_char;
 
 /// The kinds there may be, and the number of none: not known yet.
 pub(super) const UNKNOWN: u8 = 63;
 /// The questions there may be. Each new character is asked them all.
 const QUESTIONS: usize = 1 << 10;
+/// The first of them: does it end a line, is it part of a word, of a symbol.
+const MARKS: [Behind; 3] = [Behind::NEWLINE, Behind::WORD, Behind::SYMBOL];
 /// Tables whose characters are remembered, and those past ASCII of each.
 const TABLES: usize = 4;
 const WIDE: usize = 64;
@@ -66,9 +67,6 @@ impl Map {
 pub(super) struct Kinds {
     /// The characters of the literals, each once.
     literals: Vec<u32>,
-    /// What the pattern asks of the character before a gap, and after it.
-    pub(super) behind: Behind,
-    ahead: Behind,
     /// The answers of each kind, so many words of them.
     answers: Vec<u64>,
     words: usize,
@@ -80,34 +78,6 @@ pub(super) struct Kinds {
 }
 
 impl Kinds {
-    /// Begin with PATTERN. False if it asks too much.
-    pub(super) fn begin(&mut self, pattern: &CompiledPattern) -> bool {
-        let program = &pattern.program;
-        (self.behind, self.ahead) = (Behind::default(), Behind::default());
-        for inst in &program.insts {
-            if let Inst::Assert(mark) = inst {
-                self.behind = self.behind | mark.asks_behind();
-                self.ahead = self.ahead | mark.asks_ahead();
-            }
-        }
-        self.maps.clear();
-        self.answers.clear();
-        self.oldest = 0;
-        self.literals.clear();
-        if program.pool.len() > QUESTIONS * 16 { return false; }
-        let mut at = 0;
-        while at < program.pool.len() {
-            let (code, len) = if pattern.multibyte() { emacs_char::string_char(&program.pool[at..]) } else { (regex_unibyte_to_char(program.pool[at]), 1) };
-            self.literals.push(code);
-            at += len;
-        }
-        self.literals.sort_unstable();
-        self.literals.dedup();
-        let questions = 3 + program.classes.len() + self.literals.len();
-        self.words = questions.div_ceil(64);
-        questions <= QUESTIONS
-    }
-
     /// The map of TABLE, one of the last few.
     pub(super) fn map(&mut self, table: u64) -> usize {
         if let Some(known) = self.maps.iter().position(|map| map.table == table) { return known; }
@@ -144,26 +114,53 @@ impl Kinds {
 }
 
 impl Machine<'_> {
+    /// Know no kinds yet, only the questions. False if they are too many.
+    pub(super) fn begin_kinds(&mut self) -> Result<bool, Stop> {
+        let (program, multibyte) = (self.program, self.subject.pattern.multibyte());
+        let kinds = &mut self.matcher.scan.kinds;
+        kinds.maps.clear();
+        kinds.answers.clear();
+        kinds.literals.clear();
+        kinds.oldest = 0;
+        if program.pool.len() > QUESTIONS * 16 { return Ok(false); }
+        let mut at = 0;
+        while at < program.pool.len() {
+            let (code, len) = if multibyte { emacs_char::string_char(&program.pool[at..]) } else { (regex_unibyte_to_char(program.pool[at]), 1) };
+            at += len;
+            let literals = &mut self.matcher.scan.kinds.literals;
+            if let Err(place) = literals.binary_search(&code) { literals.insert(place, code); }
+            if literals.len() > QUESTIONS { return Ok(false); }
+            self.matcher.spend(4);
+            self.matcher.breathe(&self.subject)?;
+        }
+        let kinds = &mut self.matcher.scan.kinds;
+        let questions = MARKS.len() + program.classes.len() + kinds.literals.len();
+        kinds.words = questions.div_ceil(64);
+        Ok(questions <= QUESTIONS)
+    }
+
     /// Ask of the character at D all there is, for MAP to know its kind.
     /// None if there are too many kinds.
-    pub(super) fn sort_out(&mut self, map: usize, d: usize) -> Option<u8> {
+    pub(super) fn sort_out(&mut self, map: usize, d: usize) -> Result<Option<u8>, Stop> {
         let (text, program) = (self.subject.text, self.program);
-        let (code, len) = text_char(text, d, self.reader.multibyte)?;
-        let asked = self.matcher.scan.kinds.behind | self.matcher.scan.kinds.ahead;
-        let marks = self.subject.behind(d + len, asked);
-        self.matcher.spend(program.classes.len() + self.matcher.scan.kinds.literals.len());
-        let kinds = &mut self.matcher.scan.kinds;
+        let Some((code, len)) = text_char(text, d, self.reader.multibyte) else { return Ok(None) };
+        let marks = self.subject.behind(d + len, program.behind | program.ahead);
+        // A class may be a union of thousands.
+        let asked = program.classes.iter().map(Class::tested).sum::<usize>() + self.matcher.scan.kinds.literals.len();
+        gap::step(self.matcher.scan.kinds.literals.len());
+        self.matcher.fuel -= asked.cast_signed() as i64;
+        self.matcher.breathe(&self.subject)?;
+        let (kinds, reader) = (&mut self.matcher.scan.kinds, &self.reader);
         kinds.asked.clear();
         kinds.asked.resize(kinds.words, 0);
-        let reader: &Reader<'_> = &self.reader;
-        let marks = [Behind::NEWLINE, Behind::WORD, Behind::SYMBOL].into_iter().map(|mark| marks.has(mark));
+        let marks = MARKS.into_iter().map(|mark| marks.has(mark));
         let classes = program.classes.iter().map(|class| class.step(reader, text, d) != 0);
         let literals = kinds.literals.iter().map(|&wanted| char_equal(reader, code, wanted));
         for (n, yes) in marks.chain(classes).chain(literals).enumerate() {
             kinds.asked[n / 64] |= u64::from(yes) << (n % 64);
         }
-        let kind = kinds.answered()?;
+        let Some(kind) = kinds.answered() else { return Ok(None) };
         kinds.maps[map].learn(code, kind);
-        Some(kind)
+        Ok(Some(kind))
     }
 }
