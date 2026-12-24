@@ -372,16 +372,13 @@ or why it failed, a string.  The last, named nil, is what other sources left."
 (defconst library-scan--piece 100 "The most steps the session is given at once.")
 (defconst library-scan--pieces 10 "How many pieces are written, some 130 MB of log, before a checkpoint.")
 
-(defun library-scan-checkpoint (file &optional empty)
+(defun library-scan-checkpoint (file)
   "Bring what was written into the database FILE itself.
 That waits for the disk, which the session must not.  It holds no lock that
-one who writes waits for, but for a moment to EMPTY the log after it.  A log
-that one still reads stays as it is."
+one who writes waits for."
   (when (file-exists-p file)
     (let ((database (sqlite-open file)))
-      (unwind-protect
-          (progn (sqlite-select database "PRAGMA wal_checkpoint(PASSIVE)")
-                 (when empty (sqlite-select database "PRAGMA wal_checkpoint(TRUNCATE)")))
+      (unwind-protect (sqlite-select database "PRAGMA wal_checkpoint(PASSIVE)")
         (sqlite-close database)))))
 
 (defun library-scan-tell (file sources)
@@ -390,18 +387,13 @@ It gets a piece at a time and asks for the next when it wrote that one.
 Returns what failed, ((NAME . WHY)...)."
   (let* ((results (library-scan-sources file sources))
          (steps (cl-loop for (_ . result) in results unless (stringp result) nconc result))
-         (written 0) (some steps))
+         (written 0))
     (while steps
       (isolate-send 'parent (cons 'library-steps (take library-scan--piece steps)))
       (setq steps (nthcdr library-scan--piece steps))
       (isolate-receive)
       ;; After one the session's next write waits for the disk, so they are few.
-      (when (and steps (= 0 (% (cl-incf written) library-scan--pieces))) (library-scan-checkpoint file)))
-    (when some
-      ;; An empty piece has the session commit what it still holds.
-      (isolate-send 'parent (list 'library-steps))
-      (isolate-receive)
-      (library-scan-checkpoint file t))
+      (when (or (null steps) (= 0 (% (cl-incf written) library-scan--pieces))) (library-scan-checkpoint file)))
     (seq-filter (lambda (result) (stringp (cdr result))) results)))
 
 (provide 'library-scan)

@@ -49,9 +49,6 @@ Without a TAG a folder so named gives none.  A search for NAME finds TAG."
 ;;;; The database
 
 (defvar library--connection nil "(FILE . DATABASE), or nil.")
-(defvar library--batch nil
-  "How many turns' work of a scan the open transaction holds, or nil without one.")
-(defvar library--scan nil "The scan under way, its worker's job.")
 
 (defun library--counting (name event field value sign)
   "A trigger NAME that at EVENT adds SIGN one to the count of FIELD's VALUE."
@@ -100,8 +97,6 @@ Of an item that is kept `digest' says what it is, empty until that is read, and
   (unless (and (equal (car library--connection) library-database) (sqlitep (cdr library--connection)))
     (make-directory (file-name-directory (expand-file-name library-database)) t)
     (let ((database (sqlite-open library-database)))
-      ;; A scan's worker holds the lock for a moment as it empties the log.
-      (sqlite-pragma database "busy_timeout = 5000")
       (sqlite-pragma database "journal_mode = WAL")
       (sqlite-pragma database "synchronous = NORMAL")
       ;; What a statement might have to undo is else a file of its own on the disk.
@@ -112,10 +107,8 @@ Of an item that is kept `digest' says what it is, empty until that is read, and
       (sqlite-pragma database "wal_autocheckpoint = 100000")
       ;; 16 MiB holds what a search reads of 50,000 items.
       (sqlite-pragma database "cache_size = -16384")
-      ;; What a scan's open transaction holds is written when it ends, not before.
-      (sqlite-pragma database "cache_spill = OFF")
       (with-sqlite-transaction database (dolist (form library--schema) (sqlite-execute database form)))
-      (setq library--batch nil library--connection (cons library-database database))))
+      (setq library--connection (cons library-database database))))
   (cdr library--connection))
 
 (defun library--select (sql &rest values)
@@ -124,39 +117,11 @@ Looking makes none: links are looked up for who never had a Library."
   (when (or (equal (car library--connection) library-database) (file-exists-p library-database))
     (sqlite-select (library--database) sql values)))
 
-(defun library--do (sql &rest values)
-  "Execute SQL with VALUES, in `library--saving' if it writes what is the user's."
-  (sqlite-execute (library--database) sql values))
-
-(defun library--commit ()
-  "Have the disk hold what a scan wrote since the last time."
-  (when library--batch
-    (setq library--batch nil)
-    (let ((done nil))
-      (unwind-protect (progn (sqlite-execute (library--database) "COMMIT") (setq done t))
-        (unless done (sqlite-rollback (library--database)))))))
-
-(defun library--call-saving (write)
-  "Call WRITE and have the disk hold what it wrote, or none of it if it fails.
-What a scan wrote before goes with it and is not undone."
-  (let ((database (library--database)) (batch library--batch) (done nil))
-    (unwind-protect
-        (prog1 (progn (sqlite-execute database "SAVEPOINT saving") (funcall write))
-          ;; This commits, unless a scan has a transaction open.
-          (sqlite-execute database "RELEASE saving")
-          (library--commit)
-          (setq done t))
-      (unless (or done (sqlite-execute-batch database "ROLLBACK TO saving; RELEASE saving") (null batch))
-        ;; SQLite undid the scan's work too, which the next scan does again.
-        (setq library--batch nil)
-        (when library--scan (isolate-kill (isolate-future-isolate library--scan)))))))
-
-(defmacro library--saving (&rest body)
-  "Evaluate BODY, which writes what is the user's, and have the disk hold it at once."
-  (declare (indent 0) (debug t))
-  `(library--call-saving (lambda () ,@body)))
+(defun library--do (sql &rest values) "Execute SQL with VALUES." (sqlite-execute (library--database) sql values))
 
 ;;;; Scans
+
+(defvar library--scan nil "The scan under way, its worker's job.")
 
 (defun library--extensions ()
   "The extensions of items, as `library-scan-extensions' has them."
@@ -208,28 +173,17 @@ One made there meanwhile that is kept has the path."
      ;; One that is kept stays, to be found again.
      (when digest (library--do "UPDATE items SET sought = 1 WHERE path = ? AND digest = ? AND digest <> ''" path digest)))))
 
-(defconst library--batched 40 "The turns of a scan that are committed as one.")
-
 (defun library--write (steps worker)
   "Take STEPS for a few milliseconds and the rest in later turns.
-Then WORKER, which found them, sends more, or ends if these are none.
-Any commit may wait long for a busy disk, so the transaction stays open for
-`library--batched' turns.  If one fails what it holds is undone and the scan
-ends."
-  (when (isolate-live-p worker)
-    (condition-case err
-        (let ((until (+ (float-time) 0.004)))
-          (cond ((null steps) (library--commit))
-                (library--batch (cl-incf library--batch))
-                (t (sqlite-execute (library--database) "BEGIN") (setq library--batch 1)))
-          (while (and steps (< (float-time) until)) (library--step (pop steps)))
-          (when (and library--batch (>= library--batch library--batched)) (library--commit))
-          (if steps (run-with-timer 0.005 nil #'library--write steps worker)
-            (isolate-send worker 'more)))
-      ((error quit)
-       (when library--batch (setq library--batch nil) (sqlite-rollback (library--database)))
-       (message "Library: %s" (error-message-string err))
-       (isolate-kill worker)))))
+Then WORKER, which found them, sends more.  If one fails the scan ends."
+  (condition-case err
+      (let ((until (+ (float-time) 0.004)))
+        (with-sqlite-transaction (library--database)
+          (while (and steps (< (float-time) until)) (library--step (pop steps))))
+        (cond (steps (run-with-timer 0.005 nil #'library--write steps worker))
+              ((isolate-live-p worker) (isolate-send worker 'more))))
+    (error (message "Library: %s" (error-message-string err))
+           (isolate-kill worker))))
 
 (defun library--sent (sender message)
   "Write the steps in MESSAGE if SENDER is the scan's worker."
@@ -239,7 +193,6 @@ ends."
 (defun library--scanned (job)
   "Tell what JOB, a scan whose steps are all written, could not see."
   (setq library--scan nil)
-  (with-demoted-errors "Library: %S" (library--commit))
   (condition-case err
       (pcase-dolist (`(,name . ,why) (isolate-await job)) (message "Library: %s: %s" name why))
     ((error quit) (message "Library: %s" (error-message-string err))))
@@ -459,7 +412,7 @@ Kept, it is found again when it moves, and its id with it."
   (pcase (library--select "SELECT id, digest FROM items WHERE path = ?" path)
     ('nil (user-error "The Library has no item %s" path))
     (`((,id ,digest))
-     (unless digest (library--saving (library--do "UPDATE items SET digest = '' WHERE path = ?" path)))
+     (unless digest (library--do "UPDATE items SET digest = '' WHERE path = ?" path))
      ;; What could not be read is tried again.
      (when (and (member digest '(nil "")) (not (gethash id library--reads))) (library--identify id path))
      id)))
@@ -474,7 +427,7 @@ PLIST may have :type, :year, :author, :tags, kept as the user's own, :source
 and :place, a bookmark record's alist to begin at.  An item that is there
 gains the :tags alone."
   (let ((entry (library-scan-entry (append (list path title :tags nil) plist) (list (plist-get plist :source)))))
-    (unless (library-item path) (library--saving (library--write-entry entry)))
+    (unless (library-item path) (with-sqlite-transaction (library--database) (library--write-entry entry)))
     (let ((id (library-id path)))
       (library-tag id (plist-get plist :tags) nil)
       id)))
@@ -484,7 +437,7 @@ gains the :tags alone."
 Its own tags follow it wherever it moves.  One its folder gives it cannot be
 taken off."
   (let* ((id (library--id id)) (path (plist-get (library-item id) :path)) (remove (library-scan-tags remove)))
-    (library--saving
+    (with-sqlite-transaction (library--database)
       (dolist (tag (library-scan-tags add))
         (library--do "INSERT INTO tags VALUES (?, ?, 0, 1) ON CONFLICT (tag, path) DO UPDATE SET mine = 1" tag path))
       (dolist (tag remove)
@@ -495,8 +448,7 @@ taken off."
 
 (defun library-done (id &optional undo)
   "Have the item ID be done, or with UNDO not; its place stays."
-  (let ((id (library--id id)))
-    (library--saving (library--do "UPDATE items SET done = ? WHERE id = ?" (unless undo (float-time)) id))))
+  (library--do "UPDATE items SET done = ? WHERE id = ?" (unless undo (float-time)) (library--id id)))
 
 ;;;; What is there
 
@@ -534,7 +486,7 @@ tells of another file."
   "Note what JOB found of READS, and read what waits."
   (setq library--reading nil)
   (let ((digests (with-demoted-errors "Library: %S" (isolate-await job))))
-    (library--saving (dolist (read reads) (library--identified read (cdr (assoc (cdr read) digests))))))
+    (dolist (read reads) (library--identified read (cdr (assoc (cdr read) digests)))))
   (library--read-next))
 
 (provide 'library-store)
