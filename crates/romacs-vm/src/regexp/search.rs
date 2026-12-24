@@ -3,6 +3,7 @@
 use super::{Fault, SearchResult, chunked, fixnum};
 use crate::{Primitive, Value, coordinates::{ByteOffset, CharOffset, text_count}, lstring::StrView, text_access::TextRef};
 use crate::line_events::Registers;
+use romacs_store::Cursor;
 use romacs_regex::{self as regex, Answer, CompiledPattern, Quit, Stop, SyntaxLookup};
 
 #[derive(Clone, Copy)]
@@ -101,12 +102,15 @@ pub(super) fn repeat_count(p: Primitive, repeat: Value) -> SearchResult<i64> {
     Ok(if matches!(p, Primitive::ReSearchBackward | Primitive::SearchBackward) { -count } else { count })
 }
 
-pub(super) fn fast_reject(text: TextRef<'_>, pattern: &CompiledPattern) -> bool {
+/// Whether PATTERN cannot match at TEXT's point for the byte there, which
+/// CURSOR reads: the chunk it finds is the one the match then starts in.
+#[inline]
+pub(super) fn fast_reject<'a>(text: TextRef<'a>, cursor: &mut Cursor<'a>, pattern: &CompiledPattern) -> bool {
     let point = text.point().0;
     let first = if point >= text.accessible().end.0 { None } else {
-        match text {
-            TextRef::Multibyte(b) => b.byte_at(point),
-            TextRef::Unibyte(b) => b.byte_at(point),
+        match cursor.internal_bytes_at(point) {
+            Some((bytes, start)) => bytes.get(point - start).copied(),
+            None => text.store_text().bytes(point..point + 1).first().copied(),
         }
     };
     pattern.rejects_first_byte(first)
@@ -154,10 +158,10 @@ impl BufferSearch {
 
     /// What came of it. REGISTERS, if given and empty, get the last match
     /// even if a later one failed.
-    pub(super) fn run(&self, text: TextRef<'_>, query: chunked::Query<'_>, mut registers: Option<&mut Registers>)
+    pub(super) fn run<'a>(&self, text: TextRef<'a>, cursor: &mut Cursor<'a>, query: chunked::Query<'_>, mut registers: Option<&mut Registers>)
         -> SearchResult<Result<Outcome, Stop>> {
         let mut search = chunked::ChunkSearch::new(text);
-        let point = search.run_repeat(query, self.looking, self.count, self.limit, registers.as_deref_mut());
+        let point = search.run_repeat(cursor, query, self.looking, self.count, self.limit, registers.as_deref_mut());
         if let Some(registers) = &mut registers { place_buffer_registers(text, registers)?; }
         Ok(match point {
             Err(stop) => Err(stop),

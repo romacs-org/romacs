@@ -117,6 +117,7 @@ impl Search {
     ///
     /// # Errors
     /// Why there is no answer.
+    #[inline]
     pub fn match_at(&mut self, pattern: &CompiledPattern, window: Window<'_>, at: usize) -> Answer {
         if at > window.text.len() { return Ok(None); }
         let (subject, program) = (subject(pattern, window), &pattern.program);
@@ -160,6 +161,7 @@ impl Search {
     }
 }
 
+#[inline]
 fn subject<'a>(pattern: &'a CompiledPattern, window: Window<'a>) -> Subject<'a> {
     // A host's limit may lie past the text.
     let Window { text, stop, syntax, point, quit, .. } = window;
