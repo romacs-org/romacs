@@ -176,6 +176,9 @@ KNOWN is as `library-query-parse' takes it, by default the database's."
                             anchor `(before nil . ,(plist-get page :first)))
                       (plist-get page :less)))
         (should (equal (mapcar #'caddr rows) (cl-loop for i to 40 collect (format "Filler %02d" i))))))
+    (should (equal (mapcar (lambda (search) (library-count (library-query (car search)) (cdr search)))
+                           '(("tag:anatomy" . 5) ("filler" . 5) ("filler" . 41) ("" . 3) ("zzz" . 5)))
+                   '(2 6 41 4 0)))
     ;; A count that is kept is what the search finds, and there is none of others.
     (dolist (search '("" "tag:anatomy" "type:book" "in:B" "type:film"))
       (should (equal (library-count-stored (library-query search)) (length (library-tests--titles search)))))
@@ -305,6 +308,7 @@ Each is a function that has it arrive."
               (setq probe (pop held)))
             (unless gone (rename-file path new))
             (library-tests--refresh)
+            (unless gone (library-tests--file "B/a.pdf" (make-string 400 ?z)))
             (library-tests--arrive probe)
             (library-tests--await (lambda () told))
             (should (bufferp (car told)))
