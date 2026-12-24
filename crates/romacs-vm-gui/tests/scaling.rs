@@ -30,7 +30,8 @@ fn batch_probes_scale_within_their_budgets() {
     let output = Command::new("python3")
         .arg("-B")
         .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("harness/scaling_live.py"))
-        .args(["--binary", env!("CARGO_BIN_EXE_romacs-vm-gui"), "--mode", "batch", "--output"])
+        .args(["--binary", env!("CARGO_BIN_EXE_romacs-vm-gui"), "--mode", "batch"])
+        .args(["--jobs", "4", "--output"]) // the threads-required .config/nextest.toml gives this test
         .arg(&out)
         .env_remove("WAYLAND_DISPLAY")
         .env_remove("DISPLAY")
