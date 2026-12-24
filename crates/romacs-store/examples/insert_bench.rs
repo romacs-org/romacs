@@ -126,12 +126,6 @@ impl Value for UnitV {
     fn is_nil(&self) -> bool {
         true
     }
-    fn key_list(_: &[romacs_store::Key]) -> Self {
-        Self
-    }
-    fn fixnum(_: u64) -> Self {
-        Self
-    }
 }
 
 fn rss_kib() -> usize {
@@ -160,7 +154,7 @@ fn run_retention() {
         let backings = piece.weak_backings();
         let mut b: Buffer<UnitV> = Buffer::new(&Piece::octets(b""), false);
         let mut place = Place::whole(0);
-        let op = b.insert_op(piece, None, None, &place);
+        let op = b.insert_op(piece, None, &place);
         b.apply(op, &mut place).expect("insert");
         let rss_full = rss_kib();
         b.apply(
@@ -206,7 +200,7 @@ fn run_paste(count: usize, fresh: bool) {
         } else {
             shared.clone()
         };
-        let op = b.insert_op(p, None, None, &place);
+        let op = b.insert_op(p, None, &place);
         b.apply(op, &mut place).expect("paste");
     }
     black_box(b.text().len_bytes());

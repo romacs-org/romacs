@@ -1,24 +1,17 @@
 //! A text: one version of what every buffer sharing it sees (an indirect
 //! buffer shares its base's). A clone is a snapshot (O(1)); edits are
-//! [`Op`]s applied through [`Buffer::apply`],
-//! which logs the op under the next version: `(text, version)` names it.
+//! [`Op`]s applied through [`Buffer::apply`], each making the next version.
 
 use crate::anchors::{AnchorId, Anchors, Bias, parked_ids};
 use crate::apply::Delta;
 use crate::internal::Unheld;
-use crate::oplog::{Chunk, OpLog};
-use crate::ops::{Change, Insert, Op};
+use crate::ops::{Insert, Op};
 use crate::overlays::{OverlayId, Overlays};
-use crate::props::{self, Inherit, Key, PropSet, Value};
+use crate::props::{self, Key, PropSet, Value};
 use crate::runs::Runs;
 use crate::text::{Piece, Text};
 use std::ops::Range;
 use std::sync::Arc;
-
-/// How many ops a buffer's log keeps for `since` at least: it trims a
-/// whole chunk of 64 at a time, so it holds at most `LOG_KEEP` + 64.
-pub const LOG_KEEP: usize = 4096;
-const _: () = assert!(LOG_KEEP.is_multiple_of(crate::oplog::CHUNK));
 
 /// The longest text, in bytes: the anchor and overlay trees hold positions
 /// as `u32`, and keep `u32::MAX` for none. An edit past it is refused
@@ -92,15 +85,6 @@ pub struct Buffer<V> {
     pub(crate) props: Runs<PropSet<V>>,
     pub(crate) markers: Arc<Anchors>,
     pub(crate) overlays: Arc<Overlays>,
-    /// None when nobody reads it (`unlogged`).
-    pub(crate) log: Option<OpLog<(u64, Op<V>)>>,
-    /// What the trimmed ops touched, as steps (version, low), oldest first,
-    /// `low` rising: no trimmed op after the version before a step touched
-    /// a position below its `low`. Steps whose lows share a power of two
-    /// are merged (keeping the lower), so there are at most 65.
-    pub(crate) dropped: Arc<Vec<(u64, usize)>>,
-    /// The newest version trimmed from the log.
-    pub(crate) dropped_upto: u64,
     pub(crate) version: u64,
 }
 
@@ -109,14 +93,6 @@ impl<V: Value> Buffer<V> {
     /// the VM refuses a longer file before it makes one.
     #[must_use]
     pub fn new(piece: &Piece, multibyte: bool) -> Self {
-        Self { log: Some(OpLog::default()), dropped: Arc::default(), ..Self::unlogged(piece, multibyte) }
-    }
-
-    /// As `new`, for a text whose ops nobody reads back: it counts versions
-    /// and keeps no op, so an erased insertion's bytes are freed at once.
-    /// `since` reaches back to no earlier version.
-    #[must_use]
-    pub fn unlogged(piece: &Piece, multibyte: bool) -> Self {
         let text = Text::new(piece, multibyte);
         let len = text.len_bytes();
         Self {
@@ -124,10 +100,6 @@ impl<V: Value> Buffer<V> {
             props: Runs::new(len, PropSet::default()),
             markers: Arc::default(),
             overlays: Arc::default(),
-            log: None,
-            // Any position may have moved in the ops it dropped.
-            dropped: Arc::new(vec![(u64::MAX, 0)]),
-            dropped_upto: 0,
             version: 0,
         }
     }
@@ -166,35 +138,35 @@ impl<V: Value> Buffer<V> {
         self.props.has_prop_key(key)
     }
 
-    /// Put all PAIRS over RANGE in one pass without op-log retention; returns whether anything changed.
+    /// Put all PAIRS over RANGE in one pass; returns whether anything changed.
     pub fn put_props(&mut self, range: Range<usize>, pairs: &[(Key, V, props::Typed)]) -> bool {
         self.props.put_props(range, pairs)
     }
 
-    /// Remove KEYS over RANGE without op-log retention; returns whether anything changed.
+    /// Remove KEYS over RANGE; returns whether anything changed.
     pub fn remove_props(&mut self, range: Range<usize>, keys: &[Key]) -> bool {
         self.props.remove_props(range, keys)
     }
 
-    /// Replace RANGE with a uniform property SET without op-log retention.
+    /// Replace RANGE with a uniform property SET.
     pub fn set_prop_set(&mut self, range: Range<usize>, set: PropSet<V>) -> bool {
         self.props.set_prop_set(range, set)
     }
 
-    /// Splice pre-built RUNS (whose length must equal `range.len()`) over RANGE without op-log retention.
+    /// Splice pre-built RUNS (whose length must equal `range.len()`) over RANGE.
     pub fn splice_props(&mut self, range: Range<usize>, runs: Runs<PropSet<V>>) {
         debug_assert_eq!(runs.len(), range.len());
         if range.is_empty() { return; }
         self.props.splice(range, runs);
     }
 
-    /// Clear every property in the buffer in O(1) without op-log retention.
+    /// Clear every property in the buffer in O(1).
     pub fn reset_props(&mut self) {
         if self.props_is_empty() { return; }
         self.props = Runs::new(self.text.len_bytes(), PropSet::default());
     }
 
-    /// Map each property run over RANGE without op-log retention; returns whether anything changed.
+    /// Map each property run over RANGE; returns whether anything changed.
     pub fn map_props_direct(&mut self, range: Range<usize>, f: impl FnMut(Range<usize>, &PropSet<V>) -> PropSet<V>) -> bool {
         self.props.map_changed(range, f)
     }
@@ -256,13 +228,13 @@ impl<V: Value> Buffer<V> {
         Ok(())
     }
 
-    /// Detach a marker directly without logging to the op log, returning its
+    /// Detach a marker directly, returning its
     /// last byte position when it was present.
     pub fn remove_marker(&mut self, id: AnchorId) -> Option<usize> {
         Arc::make_mut(&mut self.markers).remove_with_pos(id)
     }
 
-    /// Place, move, or detach a marker directly without logging to the op log.
+    /// Place, move, or detach a marker directly.
     ///
     /// # Errors
     /// `Error::Position` when POS is out of bounds or off a character boundary.
@@ -314,79 +286,17 @@ impl<V: Value> Buffer<V> {
         self.version
     }
 
-    /// The ops applied after version V, oldest first; None when the log no
-    /// longer reaches back to V.
-    #[must_use]
-    pub fn since(&self, v: u64) -> Option<Vec<&Op<V>>> {
-        if v > self.version {
-            return None;
-        }
-        let wanted = usize::try_from(self.version - v).ok()?;
-        let ops: Vec<&Op<V>> = self.log.iter().flat_map(OpLog::iter).take(wanted).map(|(_, op)| op).collect();
-        (ops.len() == wanted).then(|| ops.into_iter().rev().collect())
-    }
-
-    /// The text changes after version V, oldest first.
-    pub fn changes_since(&self, v: u64) -> Option<Vec<Change>> {
-        Some(self.since(v)?.into_iter().filter_map(Op::change).collect())
-    }
-
-    /// When the log no longer holds every op after version V: no position
-    /// below the first returned moved in the trimmed ops after V, and the
-    /// log holds every op after the second. A bound, never an overestimate.
-    #[must_use]
-    pub fn dropped_since(&self, v: u64) -> Option<(usize, u64)> {
-        if v >= self.dropped_upto {
-            return None;
-        }
-        let low = self
-            .dropped
-            .iter()
-            .find(|&&(upto, _)| upto > v)
-            .map_or(usize::MAX, |&(_, low)| low);
-        Some((low, self.dropped_upto))
-    }
-
-    /// The ops of GONE, the chunk the log let go, folded into the steps:
-    /// O(`CHUNK` + steps), whatever the log holds, without heap allocation.
-    fn fold_dropped(&mut self, gone: &Chunk<(u64, Op<V>)>) {
-        let mut touched = [(0u64, 0usize); crate::oplog::CHUNK];
-        let mut len = 0usize;
-        let mut last_v = None;
-        for (v, op) in gone.items() {
-            last_v = Some(*v);
-            let at = match op.change() {
-                Some(Change::Ins { at, .. } | Change::Del { at, .. } | Change::Overwrite { at, .. }) => at,
-                Some(Change::Recode) => 0,
-                None => continue,
-            };
-            touched[len] = (*v, at);
-            len += 1;
-        }
-        if let Some(v) = last_v {
-            self.dropped_upto = v;
-        }
-        fold_steps_into(Arc::make_mut(&mut self.dropped), &touched[..len]);
-    }
-
     /// An insertion of PIECE at PLACE's point, as GNU's `insert` makes it: the
-    /// text's own runs PROPS (none: no properties), or, given INHERIT
-    /// (`insert-and-inherit`), the sticky properties around point merged
-    /// under them.
+    /// text's own runs PROPS (none: no properties).
     #[must_use]
     pub fn insert_op(
         &self,
         piece: Piece,
         props: Option<Vec<(usize, PropSet<V>)>>,
-        inherit: Option<&Inherit<V>>,
         place: &Place,
     ) -> Op<V> {
         let at = place.point;
-        let own = props.unwrap_or_else(|| vec![(piece.len(), PropSet::default())]);
-        let props = match inherit {
-            Some(how) => self.inherited(at, own, how),
-            None => own,
-        };
+        let props = props.unwrap_or_else(|| vec![(piece.len(), PropSet::default())]);
         let mut op = Op::Insert(Insert {
             at,
             piece,
@@ -399,46 +309,13 @@ impl<V: Value> Buffer<V> {
     }
 
     /// Lower an insertion op's payload and property boundaries once to this
-    /// buffer's multibyte mode before applying or logging it.
+    /// buffer's multibyte mode before applying it.
     pub(crate) fn lower_op(&self, op: &mut Op<V>) {
         match op {
             Op::Insert(ins) => crate::text::lower_insert(ins, self.text.is_multibyte()),
             Op::Overwrite { piece, .. } => crate::text::lower_piece(piece, self.text.is_multibyte()),
             _ => {}
         }
-    }
-
-    fn inherited(
-        &self,
-        at: usize,
-        own: Vec<(usize, PropSet<V>)>,
-        how: &Inherit<V>,
-    ) -> Vec<(usize, PropSet<V>)> {
-        // The neighbours in the whole text: GNU inherits from text hidden by
-        // the narrowing too (review S8).
-        let left = if at > 0 {
-            self.props_at(at - 1)
-        } else {
-            PropSet::default()
-        };
-        let right = self.props_at(at);
-        // Inside a run GNU extends the interval: the text takes its set
-        // whole, stickiness properties included.
-        let sticky = if at > 0 && left == right {
-            left
-        } else {
-            props::inherit(&left, &right, how)
-        };
-        own.into_iter()
-            .map(|(len, set)| {
-                let merged = set
-                    .props()
-                    .iter()
-                    .rev()
-                    .fold(sticky.clone(), |acc, p| acc.put(p.key, &p.value, &p.typed));
-                (len, merged)
-            })
-            .collect()
     }
 
     /// A text LEN bytes long may be held.
@@ -497,8 +374,8 @@ impl<V: Value> Buffer<V> {
     }
 
     /// Apply OP through PLACE, the current buffer's (it is shifted, and
-    /// bounds the edit): change this version into the next one, whose number
-    /// names the op, and give what it changed. No transaction is involved.
+    /// bounds the edit): change this version into the next one, and give what
+    /// it changed.
     ///
     /// # Errors
     /// An op naming positions or ids the text does not hold, or an edit
@@ -511,22 +388,8 @@ impl<V: Value> Buffer<V> {
         }
         self.lower_op(&mut op);
         let delta = self.apply_op(&op, place)?;
-        self.log_op(op);
-        Ok(delta)
-    }
-
-    /// OP, applied, as the next version.
-    pub(crate) fn log_op(&mut self, op: Op<V>) {
         self.version += 1;
-        let Some(log) = &mut self.log else {
-            self.dropped_upto = self.version;
-            return;
-        };
-        let Some(gone) = log.push((self.version, op), LOG_KEEP) else { return };
-        self.fold_dropped(&gone);
-        if let Some(log) = &mut self.log {
-            log.recycle(gone);
-        }
+        Ok(delta)
     }
 }
 
@@ -540,81 +403,11 @@ fn parked(place: &Place) -> [(usize, Bias); 3] {
     ]
 }
 
-/// Fold TOUCHED `(version, position)` oldest-first into STEPS in place,
-/// keeping at most 65 entries without heap allocation once STEPS has capacity.
-fn fold_steps_into(steps: &mut Vec<(u64, usize)>, touched: &[(u64, usize)]) {
-    let band = |low: usize| low.checked_add(1).map_or(usize::BITS, usize::ilog2);
-    let mut out = [(0u64, 0usize); 65 + crate::oplog::CHUNK];
-    let mut out_len = steps.len().min(65);
-    out[..out_len].copy_from_slice(&steps[..out_len]);
-    for &(v, at) in touched {
-        while out_len > 0 && out[out_len - 1].1 >= at {
-            out_len -= 1;
-        }
-        out[out_len] = (v, at);
-        out_len += 1;
-    }
-    steps.clear();
-    if steps.capacity() < 65 {
-        steps.reserve_exact(65 - steps.capacity());
-    }
-    for &(v, low) in &out[..out_len] {
-        match steps.last_mut() {
-            Some(last) if band(last.1) == band(low) => last.0 = v,
-            _ => steps.push((v, low)),
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{Buffer, Piece, fold_steps_into};
+    use super::{Buffer, Piece};
     use crate::props::{self, Key, PropSet, Typed, tests::V};
     use crate::runs::Dir::{Backward, Forward};
-
-    #[test]
-    fn steps_never_claim_more_than_the_lowest_touch_since() {
-        let mut seed = 7_u64;
-        let mut next = |n: usize| {
-            seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
-            usize::try_from(seed >> 40).unwrap_or(0) % n
-        };
-        let (mut steps, mut all, mut v) = (Vec::new(), Vec::new(), 0_u64);
-        for _ in 0..50 {
-            let batch: Vec<(u64, usize)> = (0..200)
-                .map(|_| {
-                    v += 1 + next(3) as u64;
-                    (
-                        v,
-                        if next(5) == 0 {
-                            next(50)
-                        } else {
-                            1_000 + next(1 << 20)
-                        },
-                    )
-                })
-                .collect();
-            all.extend(batch.iter().copied());
-            fold_steps_into(&mut steps, &batch);
-            assert!(steps.len() <= 65);
-            let mut truth = vec![usize::MAX; all.len() + 1];
-            for i in (0..all.len()).rev() {
-                truth[i] = truth[i + 1].min(all[i].1);
-            }
-            for since in 0..v {
-                let first = all.partition_point(|&(u, _)| u <= since);
-                let bound = steps
-                    .iter()
-                    .find(|(u, _)| *u > since)
-                    .map_or(usize::MAX, |&(_, low)| low);
-                assert!(
-                    bound <= truth[first],
-                    "since {since}: {bound} > {}",
-                    truth[first]
-                );
-            }
-        }
-    }
 
     #[test]
     fn key_mask_skips_unrelated_runs_and_direct_edits_track_changes() {
