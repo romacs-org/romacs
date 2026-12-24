@@ -244,7 +244,7 @@ timers left, those they leave too; `floating' says which."
           (should (equal (romacs-agent-log--draft-raw) (if (stringp then) then "")))
           (should (equal (romacs-agent-log--draft-unsent) "image")))
         ;; It waits for the edit's end, never for a clock.
-        (should-not (cl-find #'romacs-agent-log--draft-put-back timers :key #'cadr))
+        (should-not (cl-find #'romacs-agent-log--draft-show-left timers :key #'cadr))
         (if (eq then 'close) (progn (kill-buffer chat) (setq chat (open)))
           (cl-letf (((symbol-function 'romacs-agent-log-queue--change) #'always)
                     ((symbol-function 'romacs-agent-log-queue--goto) #'ignore))
@@ -716,10 +716,9 @@ back, and `put-back' ends the edit as RET does."
       (when floating
         (type chat ", edited")
         (with-current-buffer chat
-          (pcase how
-            ('recalled (setq romacs-agent-log--prompts '("older prompt"))
-                       (romacs-agent-log-history-previous))
-            ('waiting (romacs-agent-log--draft-from-image "image" (+ (float-time) 1000)))))
+          (when (eq how 'recalled)
+            (setq romacs-agent-log--prompts '("older prompt"))
+            (romacs-agent-log-history-previous)))
         (let ((noninteractive nil) (this-command 'kill-buffer) (asked 0))
           (cl-letf (((symbol-function 'y-or-n-p) (lambda (_) (cl-incf asked) t))) (lose))
           (should (= asked 1)))

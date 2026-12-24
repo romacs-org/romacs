@@ -1648,6 +1648,7 @@ whether that is the chat's end."
 
 (ert-deftest romacs-agent-log-interrupt-and-send-while-admission-is-pending ()
   (romacs-agent-log-tests--with
+    (ignore #'draw)
     (let ((calls nil))
       (cl-letf (((symbol-function 'romacs-agent-submit)
                  (lambda (_ intent _callback) (push (plist-get intent :text) calls)))
