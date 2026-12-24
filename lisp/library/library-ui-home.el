@@ -143,14 +143,20 @@
   "How many columns COUNT short texts take in WIDTH."
   (max 1 (min 4 count (/ width 23))))
 
+(defun library-ui-home--column-width (columns width)
+  "What each of COLUMNS equal columns of WIDTH holds, 2 being the margin."
+  (- (/ (- width 2) columns) romacs-grid-gap))
+
 (defun library-ui-home--in-columns (cells columns width)
   "The lines of CELLS, texts, down COLUMNS equal columns of WIDTH, then across."
-  (let* ((cell (- (/ width columns) romacs-grid-gap))
+  (let* ((cell (library-ui-home--column-width columns width))
          (cells (mapcar (lambda (text)
-                          (let ((text (concat "  " (romacs-truncate text (- cell 2)))))
+                          (let ((text (romacs-truncate text cell)))
                             (concat text (make-string (- cell (string-width text)) ?\s))))
                         cells))
-         (blocks (seq-partition cells (max 1 (ceiling (length cells) columns)))))
+         (blocks (seq-partition cells (max 1 (ceiling (length cells) columns))))
+         ;; The margin is the first column's: the others are aligned to theirs.
+         (blocks (cons (mapcar (lambda (line) (concat "  " line)) (car blocks)) (cdr blocks))))
     (car (romacs-grid-pages blocks nil width (list (length blocks))))))
 
 (defun library-ui-home--entry (text id help)
@@ -164,7 +170,7 @@
   "TAGS, (NAME . COUNT), as cells of ROOM columns, their counts in a column."
   (let* ((counts (mapcar (lambda (tag) (library-ui--count (cdr tag))) tags))
          (count-width (seq-max (mapcar #'length counts)))
-         (name-width (min (max 8 (- room count-width 3))
+         (name-width (min (max 8 (- room count-width 2))
                           (seq-max (mapcar (lambda (tag) (string-width (car tag))) tags)))))
     (cl-mapcar (pcase-lambda (`(,tag . ,_) count)
                  (let* ((name (romacs-truncate tag name-width))
@@ -245,7 +251,7 @@
              (concat (library-ui--count count)
                      (if (> more 0) (format "  +%s more" (library-ui--count more)) ""))
              (library-ui-home--in-columns
-              (library-ui-home--tag-cells shown (- (/ width columns) romacs-grid-gap 2))
+              (library-ui-home--tag-cells shown (library-ui-home--column-width columns width))
               columns width)))))
 
 (defun library-ui-home-text (facts width height)

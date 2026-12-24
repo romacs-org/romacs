@@ -256,6 +256,17 @@ Idle timers run in no batch session by themselves."
 ;; A window with a display property in its text is laid out whole for each key,
 ;; at several times the cost of one without: who types feels one here.  The
 ;; preview has two, its bar and its rule, and shows under a few rows only.
+(ert-deftest library-ui-results-show-a-tag-however-long ()
+  "The first, cut if it must be, and how many more there are."
+  (let ((long "charts-and-sailing-directions-for-coastal-waters"))
+    (dolist (case `(((,long "reefs" "tides") . "charts-and-[a-z-]*… +\\+2 *\\'")
+                    ((,long) . "charts-and-[a-z-]*… *\\'")
+                    (("reefs" ,long) . "reefs +\\+1 *\\'")))
+      (let ((line (library-ui-results-line (list :title "Harbours" :tags (car case))
+                                           (library-ui-results--layout nil 100))))
+        (should (string-match-p (cdr case) line))
+        (should (<= (string-width line) 100))))))
+
 (ert-deftest library-ui-results-are-plain-text ()
   "Without a display property, and with titles that all end at one column."
   (let ((library-ui-preview nil))
@@ -446,6 +457,15 @@ Idle timers run in no batch session by themselves."
     (goto-char (point-min))
     (should (re-search-forward "Subjects +450 +\\+\\([0-9]+\\) more" nil t))
     (should (= 450 (+ (string-to-number (match-string 1)) (how-many "topic-" (point) (point-max)))))))
+
+(ert-deftest library-ui-home-names-a-subject-up-to-its-count ()
+  "The columns are part from each other by as little as a name is from that."
+  (let* ((name "charts-and-sailing-directions-for-coastal-waters")
+         (facts (list :tag-count 8 :tags (cl-loop for i below 8 collect (cons (format "%s-%d" name i) 120))))
+         (line (nth 3 (split-string (library-ui-home--subjects facts 4 2 138) "\n"))))
+    ;; Of 34 columns 5 part a name from what is next to it, and 3 are its count's.
+    (should (string-match-p "\\`  charts-and-sailing-direct… +120 " (substring-no-properties line)))
+    (should (= 4 (cl-count ?… line)))))
 
 (ert-deftest library-ui-home-tells-what-a-manual-is-about ()
   "On a line there is for it, but in a window with no room for one."

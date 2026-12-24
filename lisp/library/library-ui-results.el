@@ -101,13 +101,14 @@ out again, in a way that takes several times as long for each key."
             " ")))
 
 (defun library-ui-results--chips (tags layout)
-  "Those of TAGS that fit in LAYOUT, or nil."
+  "Those of TAGS that fit in LAYOUT, or nil: the first cut if it must be."
   (when-let* ((room (plist-get layout :tags)) (tags) (made library-ui-results--made))
     (when (> (hash-table-count made) 1000) (clrhash made))
     (romacs-ui-fit-chips
      (mapcar (lambda (tag)
                (with-memoization (gethash tag made) (library-ui-results--chip tag)))
-             tags)
+             ;; A box adds 3 columns, and the count of the others takes 4.
+             (cons (romacs-truncate (car tags) (- room 3 (if (cdr tags) 4 0))) (cdr tags)))
      room)))
 
 (defun library-ui-results--icon (type layout)
