@@ -109,6 +109,8 @@ With NESTED, another quiet coordinator sits between it and the held end."
   (cancel-timer (cdr romacs-agent--worker-alarm))
   (maphash (lambda (_ row) (setf (plist-get row :time) (- (float-time) 21601)))
            (romacs-agent-subagents child))
+  ;; Rows changed in place: the summary keeps what it made of the old list.
+  (romacs-agent-ui--make-rows child)
   (romacs-agent--expire-workers))
 
 (ert-deftest romacs-agent-results-quiet-worker-unloaded-middle ()
