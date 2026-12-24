@@ -16,7 +16,8 @@ use romacs_layout_input::{InlineImage, Stretch, StretchWidth};
 /// What a window shows, as `Leaf::shown_elements` delivers it: the
 /// elements, and beside them the images (`ShownKind::Image`) and the
 /// decorated stretches, trees' and ruled spaces' (`ShownKind::Tree`), each at byte 0.
-pub(crate) type Elements = (Vec<Shown>, Vec<InlineImage>, Vec<Stretch>);
+/// The final position is the buffer limit the iterator reached.
+pub(crate) type Elements = (Vec<Shown>, Vec<InlineImage>, Vec<Stretch>, i64);
 
 /// The face a display element shows in: the buffer's at a position (GNU
 /// `face_at_buffer_position`), or a string's own at STRPOS over that
@@ -130,11 +131,54 @@ fn glyphless_pixels(source: &mut Source<'_, '_>, e: &Elem) -> R<i64> {
     Ok(boxed.max(base))
 }
 
+fn hosted_kind(source: &mut Source<'_, '_>, e: &Elem, c: char, cursor: Value, images: &mut Vec<InlineImage>,
+               trees: &mut Vec<Stretch>, pixels: &mut Option<u32>) -> R<(ShownKind, bool)> {
+    // A space replaces when the buffer's display made it, not a string's.
+    let (kind, replaces) = match stretch_width(e.shape) {
+        Some((width, None)) => (ShownKind::Stretch(width), e.object == Value::NIL),
+        // A ruled stretch travels as a tree's does, the rule on it.
+        Some((width, rule)) => (side(trees, Stretch { byte: 0, width, tree: None, rule }), e.object == Value::NIL),
+        None if let Shape::Image(at) = e.shape => {
+            let image = source.image(at);
+            if let Some(left) = pixels {
+                let height = u32::try_from(image.ascent.saturating_add(image.descent)).unwrap_or(0);
+                *left = left.saturating_sub(height);
+            }
+            images.push(image);
+            (ShownKind::Image(images.len() - 1), e.object == Value::NIL)
+        }
+        None if let Shape::Tree { width, at } = e.shape => {
+            let tree = Stretch { byte: 0, width: StretchWidth::Width { width, zero_ok: false }, tree: Some(source.tree(at)), rule: None };
+            (side(trees, tree), e.object == Value::NIL)
+        }
+        None if let Shape::Glyphless { .. } = e.shape => {
+            let width = glyphless_pixels(source, e)?;
+            (ShownKind::Stretch(StretchWidth::Width { width, zero_ok: false }), e.object == Value::NIL)
+        }
+        None if let Shape::RelativeStretch { factor, .. } = e.shape => (ShownKind::Relative { factor, c }, e.object == Value::NIL),
+        None if e.object == Value::NIL && e.ellipsis.is_none() && e.method == Method::Buffer => (ShownKind::Buffer, true),
+        // An escape's or display table's glyphs stand for the
+        // buffer's character: point shows on the first.
+        None if e.object == Value::NIL && e.ellipsis.is_none() => (ShownKind::Other { cursor: false }, true),
+        None => {
+            let asks = match e.strpos { Some(k) if e.object != Value::NIL && !e.from_display =>
+                source.leaf().vm.property_textget(e.object, text_count(k), cursor)? != Value::NIL, _ => false };
+            (ShownKind::Other { cursor: asks }, e.from_display)
+        }
+    };
+    Ok((kind, replaces))
+}
+
 impl Leaf<'_> {
     /// The elements VIEW's window shows from FROM, a line start, through
     /// the last before TO (and the strings at TO, when it is ZV), as a
-    /// snapshot publishes them for the host to paint.
-    pub(super) fn shown_elements(&mut self, view: View, from: i64, to: i64) -> R<Elements> {
+    /// snapshot publishes them for the host to paint. For a screen,
+    /// pause at a delivered buffer newline once even stacking all
+    /// images could fill PIXELS. This only schedules a check. The
+    /// caller decides from the actual lines whether to stop.
+    pub(super) fn shown_elements(&mut self, view: View, from: i64, to: i64, mut pixels: Option<u32>) -> R<Elements> {
+        let mut end = to;
+        let buffer = view.buffer;
         let zv = view.zv;
         let cursor = self.intern("cursor");
         let mut source = Source::new(self, view, from)?;
@@ -144,44 +188,30 @@ impl Leaf<'_> {
             if runs_allowed() && let Some((charpos, byte, len)) = source.plain_run(index, to)? {
                 #[cfg(test)]
                 RUN_CHARS.set(RUN_CHARS.get() + len);
+                let mut len = len;
+                if pixels == Some(0) {
+                    let text = source.leaf().vm.shown_text(buffer).map_err(Fault::Error)?;
+                    if let Some(nl) = text.newline_after(byte, byte + len) {
+                        len = nl + 1 - byte;
+                        end = charpos + text_count(len);
+                    }
+                }
                 out.push(Shown { c: ' ', face: FaceKey::Buffer, charpos, kind: ShownKind::Run { byte, len }, replaces: true, whitespace: false });
+                if end < to { break; }
                 continue;
             }
             let Some(e) = source.slot(index)?.elem else { break };
             index += 1;
             if e.charpos > to || e.charpos == to && (to < zv || e.method == Method::Buffer) { break; }
             let Some(c) = host_char(&e) else { continue };
-            // A space replaces when the buffer's display made it, not a string's.
-            let (kind, replaces) = match stretch_width(e.shape) {
-                Some((width, None)) => (ShownKind::Stretch(width), e.object == Value::NIL),
-                // A ruled stretch travels as a tree's does, the rule on it.
-                Some((width, rule)) => (side(&mut trees, Stretch { byte: 0, width, tree: None, rule }), e.object == Value::NIL),
-                None if let Shape::Image(at) = e.shape => {
-                    images.push(source.image(at));
-                    (ShownKind::Image(images.len() - 1), e.object == Value::NIL)
-                }
-                None if let Shape::Tree { width, at } = e.shape => {
-                    let tree = Stretch { byte: 0, width: StretchWidth::Width { width, zero_ok: false }, tree: Some(source.tree(at)), rule: None };
-                    (side(&mut trees, tree), e.object == Value::NIL)
-                }
-                None if let Shape::Glyphless { .. } = e.shape => {
-                    let width = glyphless_pixels(&mut source, &e)?;
-                    (ShownKind::Stretch(StretchWidth::Width { width, zero_ok: false }), e.object == Value::NIL)
-                }
-                None if let Shape::RelativeStretch { factor, .. } = e.shape => (ShownKind::Relative { factor, c }, e.object == Value::NIL),
-                None if e.object == Value::NIL && e.ellipsis.is_none() && e.method == Method::Buffer => (ShownKind::Buffer, true),
-                // An escape's or display table's glyphs stand for the
-                // buffer's character: point shows on the first.
-                None if e.object == Value::NIL && e.ellipsis.is_none() => (ShownKind::Other { cursor: false }, true),
-                None => {
-                    let asks = match e.strpos { Some(k) if e.object != Value::NIL && !e.from_display =>
-                        source.leaf().vm.property_textget(e.object, text_count(k), cursor)? != Value::NIL, _ => false };
-                    (ShownKind::Other { cursor: asks }, e.from_display)
-                }
-            };
+            let (kind, replaces) = hosted_kind(&mut source, &e, c, cursor, &mut images, &mut trees, &mut pixels)?;
             out.push(Shown { c, face: face_key(&e), charpos: e.charpos, kind, replaces, whitespace: e.whitespace });
+            if pixels == Some(0) && c == '\n' && kind == ShownKind::Buffer && e.charpos + 1 < to {
+                end = e.charpos + 1;
+                break;
+            }
         }
-        Ok((out, images, trees))
+        Ok((out, images, trees, end))
     }
 }
 
