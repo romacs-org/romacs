@@ -4,7 +4,7 @@
 
 ;;; Commentary:
 ;; Focused ERT tests for `library-ui' and `library-manuals' backed by the
-;; real SQLite `library' core over isolated temporary databases.
+;; real SQLite `library' core and real Gnosis backlinks over isolated temp DBs.
 
 ;;; Code:
 
@@ -17,6 +17,10 @@
 (require 'which-key)
 (require 'romacs-editing-style)
 (require 'romacs-evil-views)
+(require 'org-id)
+(require 'gnosis)
+(require 'gnosis-nodes)
+(require 'gnosis-links)
 
 ;;;; Isolated real-core SQLite fixture helpers
 
@@ -38,16 +42,16 @@
 
 (defconst library-ui-tests--items
   '((:path "demo:atlas" :title "Atlas of Coastal Flora"
-     :type book :year 2021 :source "Books" :tags ("botany" "atlas")
+     :type book :year 2021 :source "Books" :tags ("botany" "atlas" "fieldwork" "ecology")
      :place ((page . 118) (pages . 280)) :opened 1798113900.0)
     (:path "demo:civic" :title "Foundations of Civic Architecture"
-     :type course :year 2019 :source "Courses" :tags ("architecture" "history")
+     :type course :year 2019 :source "Courses" :tags ("architecture" "history" "urbanism")
      :place ((part . 4) (parts-count . 16) (time . 870)) :opened 1798034000.0)
     (:path "demo:elements" :title "Éléments of Coastal Navigation"
-     :type book :year 2018 :source "Books" :tags ("botany" "coastal")
+     :type book :year 2018 :source "Books" :tags ("botany" "coastal" "cartography")
      :place ((page . 44)) :opened 1797950000.0)
     (:path "demo:harbor" :title "Lanterns Over Harbor"
-     :type film :year 2020 :source "Films" :tags ("cinema")
+     :type film :year 2020 :source "Films" :tags ("cinema" "lighting")
      :place nil :opened nil))
   "Invented fixture items for Library UI tests over real SQLite.")
 
@@ -92,9 +96,7 @@
         (should (string-search "Atlas of Coastal Flora" text))
         (should (string-search "Subjects" text))
         (should (string-search "botany" text))
-        ;; Sources match type plurals ("Books", "Courses", "Films"): quiet line omitted.
         (should-not (string-search "Sources:" text))
-        ;; Progress bars use `━', never fractional :height spaces.
         (should (string-search "━" text))
         (let ((pos (point-min)))
           (while (< pos (point-max))
@@ -102,60 +104,135 @@
               (when (eq (car-safe disp) 'space)
                 (should-not (plist-get (cdr disp) :height))))
             (setq pos (next-single-property-change pos 'display nil (point-max)))))
-        ;; Item 3 has page 44 without total pages: library-progress is nil -> no bar.
         (let* ((it3 (library-item "demo:elements"))
-               (card3 (library-ui--continue-card it3 34 nil)))
+               (card3 (library-ui--continue-card it3 34 2 3)))
           (should-not (library-progress it3))
           (should-not (seq-some (lambda (l) (string-search "━" l)) (plist-get card3 :lines))))
-        ;; RET right after open resumes the most recent Continue item.
         (library-ui-open)
         (should (equal (funcall opened-fn) (list (cdr (assoc "demo:atlas" ids)))))))))
 
-(ert-deftest library-ui-results-highlight-backlinks-unknown-and-sel-tags ()
-  "Results highlight folded matches, preserve selected tag boxes, show backlinks, and warn on unknown."
+(ert-deftest library-ui-home-2d-keyboard-navigation-and-selection ()
+  "Every chip, Continue card, and Subject is keyboard-reachable, selected, and actionable."
   (library-ui-tests--with-db library-ui-tests--items
-    (lambda (ids _opened)
-      (let* ((atlas-id (cdr (assoc "demo:atlas" ids)))
-             (library-backlinks-functions
-              (list (lambda (id)
-                      (when (equal id atlas-id)
-                        '(:nodes ("n1" "n2" "n3") :themata (1 2 3 4)
-                          :titles ("Salt marshes" "Dune flora")))))))
-        ;; Accented title match highlighting via real `library-query-fold'.
-        (library-ui--set-query "type:book elements")
-        (let* ((buf-str (buffer-string))
-               (pos (string-search "Éléments" buf-str)))
-          (should pos)
-          (should (eq (get-text-property pos 'face buf-str) 'library-ui-match)))
-        ;; Inline preview card with Gnosis backlinks, no query repeat in header, and nested tag boxes.
-        (library-ui--set-query "type:book coastal")
-        (let ((text (buffer-string)))
-          (should (string-search "3 notes" text))
-          (should (string-search "4 cards" text))
-          (should (string-search "Salt marshes, Dune flora" text))
-          (should-not (string-search "type:book" (library-ui--header)))
-          (should library-ui--sel-ov)
-          (should library-ui--sel-inner-ovs)
-          (dolist (ov library-ui--sel-inner-ovs)
-            (should (<= (length (overlay-get ov 'romacs-block)) 4))))
-        ;; Unknown field warns without signaling or hiding matches.
-        (library-ui--set-query "bogus:123 coastal")
-        (let ((text (buffer-string)))
-          (should (string-search "Unknown: bogus:123" text))
-          (should (string-search "Atlas of Coastal Flora" text)))))))
+    (lambda (ids opened-fn)
+      (cl-letf (((symbol-function 'library-ui--body-width) (lambda () 120)))
+        (library-ui--set-query "")
+        ;; Starts on Continue card 0, visibly highlighted in `library-ui--sel-ov'.
+        (should (eq (plist-get (library-ui--home-stop) :kind) 'card))
+        (should (eql (plist-get (library-ui--home-stop) :idx) 0))
+        (should (overlayp library-ui--sel-ov))
+        (let ((blk (overlay-get library-ui--sel-ov 'romacs-block)))
+          (should (eq (plist-get (cdr (nth 0 blk)) :face) 'romacs-ui-surface-selected))
+          (should (eq (plist-get (cdr (nth 1 blk)) :face) 'romacs-ui-surface)))
+        ;; Right steps across Continue cards.
+        (library-ui-right)
+        (should (eql (plist-get (library-ui--home-stop) :idx) 1))
+        (should (eq (plist-get (cdr (nth 1 (overlay-get library-ui--sel-ov 'romacs-block))) :face)
+                    'romacs-ui-surface-selected))
+        (library-ui-open)
+        (should (equal (car (funcall opened-fn)) (cdr (assoc "demo:civic" ids))))
+        ;; Up reaches Type chips keeping column 1 (`Books'), visibly selected; RET filters.
+        (library-ui-up)
+        (should (eq (plist-get (library-ui--home-stop) :kind) 'chip))
+        (should (equal (plist-get (library-ui--home-stop) :query) "type:book"))
+        (should (eq (plist-get (cdr (overlay-get library-ui--sel-ov 'romacs-block)) :face)
+                    'romacs-ui-surface-selected))
+        (library-ui-right)
+        (should (equal (plist-get (library-ui--home-stop) :query) "type:course"))
+        (library-ui-left)
+        (library-ui-open)
+        (should (equal library-ui--query "type:book"))
+        ;; Back Home: Down from Continue reaches Subjects grid, preserving column across rows.
+        (library-ui-home)
+        (library-ui-down)
+        (should (eq (plist-get (library-ui--home-stop) :kind) 'subject))
+        (library-ui-right)
+        (let ((col (cdr library-ui--home-pos)))
+          (should (= col 1))
+          (library-ui-down)
+          (should (eq (plist-get (library-ui--home-stop) :kind) 'subject))
+          (should (= (cdr library-ui--home-pos) col))
+          (let ((want-q (plist-get (library-ui--home-stop) :query)))
+            (should (string-prefix-p "tag:" want-q))
+            (should (eq (plist-get (cdr (overlay-get library-ui--sel-ov 'romacs-block)) :face)
+                        'romacs-ui-surface-selected))
+            (library-ui-open)
+            (should (equal library-ui--query want-q))))))))
+
+(ert-deftest library-ui-results-highlight-unknown-and-sel-tags ()
+  "Results highlight folded matches, keep selected tag boxes, omit header query repeat, and warn on unknown."
+  (library-ui-tests--with-db library-ui-tests--items
+    (lambda (_ids _opened)
+      (library-ui--set-query "type:book elements")
+      (let* ((buf-str (buffer-string))
+             (pos (string-search "Éléments" buf-str)))
+        (should pos)
+        (should (eq (get-text-property pos 'face buf-str) 'library-ui-match)))
+      (library-ui--set-query "type:book coastal")
+      (should-not (string-search "type:book" (library-ui--header)))
+      (should library-ui--sel-ov)
+      (should library-ui--sel-inner-ovs)
+      (dolist (ov library-ui--sel-inner-ovs)
+        (should (<= (length (overlay-get ov 'romacs-block)) 4)))
+      (library-ui--set-query "bogus:123 coastal")
+      (let ((text (buffer-string)))
+        (should (string-search "Unknown: bogus:123" text))
+        (should (string-search "Atlas of Coastal Flora" text))))))
+
+(ert-deftest library-ui-preview-shows-real-gnosis-backlinks ()
+  "Preview renders real Gnosis note and card backlinks through `library-backlinks-functions'."
+  (let* ((gdir (file-name-as-directory (make-temp-file "library-ui-gnosis-" t)))
+         (gnosis-dir gdir)
+         (gnosis-nodes-dir gdir)
+         (gnosis-testing t)
+         (gnosis-vc-auto-push nil)
+         (gnosis-db--failed-integrity (make-hash-table :test 'equal))
+         (gnosis--id-cache nil)
+         (org-id-locations (make-hash-table :test 'equal))
+         (org-id-files nil)
+         (org-id-locations-file (expand-file-name "org-ids" gdir))
+         (gnosis-db (gnosis-sqlite-open (expand-file-name "gnosis.db" gdir))))
+    (unwind-protect
+        (progn
+          (gnosis-db-init)
+          (library-ui-tests--with-db library-ui-tests--items
+            (lambda (ids _opened)
+              (let* ((atlas-id (cdr (assoc "demo:atlas" ids)))
+                     (note-file (expand-file-name "coastal-field-notes.org" gdir))
+                     (cite (format "[[library:%s::page=118][Atlas of Coastal Flora]]" atlas-id)))
+                (with-temp-file note-file
+                  (insert ":PROPERTIES:\n:ID: note-coastal-1\n:END:\n"
+                          "#+title: Salt Marsh Zonation Notes\n\n"
+                          "See " cite ".\n"))
+                (gnosis-nodes-update-file note-file)
+                (gnosis-add-thema-fields "basic" "What zone borders tidal flats?" nil '("Low marsh")
+                                         cite nil 0 (gnosis-extract-id-links cite))
+                (library-ui--set-query "type:book atlas")
+                (let ((text (buffer-string)))
+                  (should (string-search "1 note" text))
+                  (should (string-search "1 card" text))
+                  (should (string-search "Salt Marsh Zonation Notes" text)))))))
+      (gnosis-sqlite-close gnosis-db)
+      (delete-directory gdir t))))
 
 (ert-deftest library-ui-quiet-sources-only-when-distinct ()
   "Quiet Sources line shows only when source names convey info beyond types."
-  (should-not (library-ui--distinct-sources '(("Books" . 10) ("Films" . 2)) '((book . 10) (film . 2))))
-  (should (library-ui--distinct-sources '(("Research" . 10) ("Films" . 2)) '((book . 10) (film . 2)))))
+  (should-not (library-ui--quiet-sources-line '(("Books" . 10) ("Films" . 2)) '((book . 10) (film . 2)) 100))
+  (let ((line (library-ui--quiet-sources-line '(("Research" . 10) ("Films" . 2)) '((book . 10) (film . 2)) 100)))
+    (should line)
+    (should (string-search "Research" line))))
 
 (ert-deftest library-ui-narrow-window-stacks-and-fits ()
-  "Narrow windows stack cards, wrap type chips, and drop overflow columns cleanly."
+  "Narrow windows stack cards, wrap chips across reachable rows, and drop overflow columns."
   (library-ui-tests--with-db library-ui-tests--items
     (lambda (_ids _opened)
       (cl-letf (((symbol-function 'library-ui--body-width) (lambda () 42)))
         (library-ui--set-query "")
         (should (string-search "Atlas of Coastal Flora" (buffer-string)))
+        ;; Every stacked Continue card is on its own row and reachable via Down.
+        (should (eql (plist-get (library-ui--home-stop) :idx) 0))
+        (library-ui-down)
+        (should (eql (plist-get (library-ui--home-stop) :idx) 1))
         (library-ui--set-query "coastal")
         (let ((row (library-ui--result-row (library-item "demo:atlas") '("coastal") 42)))
           (should (<= (string-width row) 44))
@@ -164,15 +241,15 @@
 (ert-deftest library-ui-icon-styles-and-emoji-single-line ()
   "`library-icons' switches cleanly, emoji chips stay on one line at desktop width, and string :icon wins."
   (let ((library-icons 'emoji))
-    (should (equal (library-ui--type-icon 'book) "📖"))
-    (should (equal (library-ui--type-icon 'film) "🎬"))
+    (should (equal (library-ui--icon 'book) "📖"))
+    (should (equal (library-ui--icon 'film) "🎬"))
     (let ((lines (library-ui--type-chip-lines
                   '((book . 18420) (manual . 4120) (film . 518) (audiobook . 344) (course . 290) (series . 41))
-                  23733 nil 124)))
+                  23733 124)))
       (should (= 1 (length lines)))))
   (let ((library-icons 'icons)
         (library-types '((book :label "Book" :plural "Books" :icon "📚"))))
-    (should (equal (library-ui--type-icon 'book) "📚"))))
+    (should (equal (library-ui--icon 'book) "📚"))))
 
 (ert-deftest library-ui-completion-table-uses-real-core ()
   "Completion over real `library-query-complete' preserves boundaries, icons, and counts."
@@ -191,7 +268,7 @@
         (should (string-search "2" (nth 2 (car rows))))))))
 
 (ert-deftest library-ui-help-key-menu-which-key-and-evil ()
-  "`C-h i' dispatches per `library-info-command' and Evil list keys activate."
+  "`C-h i' dispatches per `library-info-command' and Evil h/j/k/l keys activate."
   (should (eq (keymap-lookup help-map "i") 'library-info-dispatch))
   (should (assoc '(nil . "\\`library-info-dispatch\\'") which-key-replacement-alist))
   (let (ran)
@@ -209,8 +286,10 @@
         (with-temp-buffer
           (library-ui-mode)
           (should romacs-evil-views--active)
-          (should (eq (key-binding "j") 'library-ui-next))
-          (should (eq (key-binding "k") 'library-ui-previous))
+          (should (eq (key-binding "h") 'library-ui-left))
+          (should (eq (key-binding "l") 'library-ui-right))
+          (should (eq (key-binding "j") 'library-ui-down))
+          (should (eq (key-binding "k") 'library-ui-up))
           (should (eq (key-binding "G") 'romacs-list-rows-last))
           (should (eq (key-binding "/") 'library-ui-filter))
           (should (eq (key-binding "g") 'library-ui-refresh))
