@@ -95,7 +95,7 @@
     (course . "🎓") (library-course . "🎓") (audiobook . "🎧") (library-audiobook . "🎧")
     (music . "🎵") (library-music . "🎵") (manual . "📘") (library-manual . "📘")
     (web . "🌐") (library-web . "🌐") (video . "▶") (library-video . "▶")
-    (library . "📚") (tag . "🏷") (search . "🔍") (scratch . "📝") (study . "🗂"))
+    (library . "📚") (tag . "🏷") (scratch . "📝") (study . "🗂"))
   "Emoji counterparts for Library item types and filter categories.")
 
 (defun library-ui--icon (spec &optional face)

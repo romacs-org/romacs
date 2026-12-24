@@ -144,12 +144,12 @@ IGNORED is what nothing is known by, unless it is still typed AT it."
 (defun library-ui-search-line (width drawn &optional ignored count)
   "The search line, WIDTH columns wide: DRAWN, and at its right the words
 IGNORED and COUNT, a text."
-  (let* ((icon (library-ui--icon 'search 'romacs-ui-accent))
+  (let* ((icon (or (romacs-icon 'search 'romacs-ui-accent) "/"))
          (notes (delq nil
                       (list (and ignored (concat (string-join ignored ", ") " ignored")) count)))
          (right (if (and notes (>= width 44)) (library-ui--muted (string-join notes " · ")) ""))
          (room (- width 6 (if (string-empty-p right) 0 (+ 3 (string-width right)))))
-         (left (romacs-truncate (concat "   " (if (string-empty-p icon) "/" icon) "  " drawn)
+         (left (romacs-truncate (concat "   " icon "  " drawn)
                                 (max 10 room)))
          (gap (propertize " " 'display `(space :align-to ,(- width 4 (string-width right))))))
     (concat "\n"
