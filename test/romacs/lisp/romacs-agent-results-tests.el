@@ -160,14 +160,15 @@ With NESTED, another quiet coordinator sits between it and the held end."
         (should (equal (mapcar #'car sent) (list id)))
         (should (string-search "report" (cdar sent)))))))
 
-(defun romacs-agent-results-tests--dispatch (parent driver)
-  "Dispatch PARENT's queued wakes through DRIVER and return the input."
+(defun romacs-agent-results-tests--dispatch (parent driver &optional idle)
+  "Dispatch PARENT's queued wakes through DRIVER and return the input.
+IDLE ends even a steerable Codex turn."
   (let ((send (symbol-function 'process-send-string)) wire text)
     (if (eq driver 'per-turn)
         (progn (delete-process (romacs-agent-connection parent))
                (setf (romacs-agent-connection parent) nil (romacs-agent-state parent) 'idle))
       (setf (romacs-agent-caught-up parent) t
-            (romacs-agent-state parent) (if (eq driver 'codex) 'running 'idle)
+            (romacs-agent-state parent) (if (and (not idle) (eq driver 'codex)) 'running 'idle)
             (romacs-agent-harness parent) driver
             (romacs-agent-driver-state parent) '(:ready t :thread "native" :turn "active")))
     (cl-letf (((symbol-function 'romacs-agent--per-turn-p)
@@ -217,20 +218,21 @@ With NESTED, another quiet coordinator sits between it and the held end."
   (dolist (driver '(claude codex agy per-turn))
     (ert-info ((symbol-name driver)) (romacs-agent-results-tests--sibling driver))))
 
-(defun romacs-agent-results-tests--claim (requeue)
-  "Fail a wait after one wake goes back to pending.  REQUEUE it before dispatch."
+(defun romacs-agent-results-tests--claim (requeue early)
+  "Fail a wait made EARLY or after both wakes queue.  REQUEUE before dispatch."
   (romacs-agent-results-tests--with
     (let ((a (romacs-agent-results-tests--task root parent))
           (romacs-mcp-deferred-finish-function nil))
       (romacs-agent-results-tests--queue parent)
       (romacs-agent-results-tests--done a 5 "older report")
       (romacs-agent-tools--flush parent)
-      (should (romacs-agent-tools--claim-end a 5 (romacs-agent-id parent)))
+      (when early (should (romacs-agent-tools--claim-end a 5 (romacs-agent-id parent))))
       (romacs-agent-results-tests--done a 7 "newer report")
       (romacs-agent-tools--flush parent)
+      (unless early (should (romacs-agent-tools--claim-end a 7 (romacs-agent-id parent))))
       (setf (romacs-agent-caught-up parent) t)
       (should (romacs-agent--dispatch-one parent))
-      (should (= 1 (romacs-agent-queue-length parent)))
+      (should (= (if early 0 1) (romacs-agent-queue-length parent)))
       (funcall romacs-mcp-deferred-finish-function nil)
       (setf (romacs-agent-caught-up parent) nil)
       (when requeue (romacs-agent-tools--flush parent))
@@ -249,7 +251,8 @@ With NESTED, another quiet coordinator sits between it and the held end."
           (should (= (romacs-agent-tools--woken a) 7)))))))
 
 (ert-deftest romacs-agent-results-claim-released-between-queued-wakes ()
-  (dolist (requeue '(nil t)) (romacs-agent-results-tests--claim requeue)))
+  (romacs-agent-results-tests--claim nil t)
+  (dolist (requeue '(nil t)) (romacs-agent-results-tests--claim requeue nil)))
 
 (ert-deftest romacs-agent-results-claim-splits-during-admission ()
   (romacs-agent-results-tests--with
@@ -306,6 +309,164 @@ With NESTED, another quiet coordinator sits between it and the held end."
 (ert-deftest romacs-agent-results-joined-echo-excludes-retry ()
   (dolist (driver '(claude codex agy per-turn))
     (ert-info ((symbol-name driver)) (romacs-agent-results-tests--joined driver))))
+
+(defun romacs-agent-results-tests--block (child until)
+  "Hold CHILD's pending interim result until UNTIL."
+  (pcase until
+    ((or 'done 'exit) (setf (romacs-agent-state child) 'running))
+    ((or 'worker 'expiry) (romacs-agent-results-tests--worker child nil))
+    ('claim (should (romacs-agent-tools--claim-end child 5 (plist-get (romacs-agent-options child) :parent))))
+    ('drain
+     (romacs-agent-test-attach child t)
+     (let ((process (romacs-agent-connection child)))
+       (process-put process 'romacs-agent child)
+       (process-put process 'frames (list "{\"seq\":7,\"t\":1}"))))))
+
+(defun romacs-agent-results-tests--release (child why)
+  "Release CHILD's hold by WHY, without explicitly requesting a wake."
+  (pcase why
+    ('done (romacs-agent--raise child '(:type done :seq 8 :text "final report")))
+    ('exit (romacs-agent--raise child '(:type exit :seq 8 :status 0)))
+    ('worker (romacs-agent-results-tests--finish-worker child))
+    ('expiry
+     (cancel-timer (cdr romacs-agent--worker-alarm))
+     (maphash (lambda (_ row) (setf (plist-get row :time) (- (float-time) 21601)))
+              (romacs-agent-subagents child))
+     (romacs-agent-ui--make-rows child)
+     (romacs-agent--expire-workers))
+    ('claim (funcall romacs-mcp-deferred-finish-function nil))
+    ('drain (romacs-agent--drain (romacs-agent-connection child)))))
+
+(defun romacs-agent-results-tests--blocked (until)
+  "Count attempts to resume a parent before and after UNTIL.
+Step the half-second wake timers, leaving no earlier timer to help."
+  (romacs-agent-results-tests--with
+    (let* ((a (romacs-agent-results-tests--task root parent))
+           (id (romacs-agent-id parent)) (romacs-mcp-deferred-finish-function nil)
+           (timer (symbol-function 'run-at-time)) due calls)
+      (unwind-protect
+          (cl-letf (((symbol-function 'run-at-time)
+                     (lambda (delay repeat fn &rest args)
+                       (if (equal delay 0.5) (push fn due) (apply timer delay repeat fn args))))
+                    ((symbol-function 'romacs-agent-tools--deliver)
+                     (lambda (_ text delivered &rest _) (push text calls) (funcall delivered))))
+            (romacs-agent-results-tests--worker a nil)
+            (romacs-agent-results-tests--done a 5 "interim")
+            (romacs-agent-results-tests--finish-worker a)
+            (while due (funcall (pop due)))
+            (romacs-agent-results-tests--block a until)
+            (remhash id romacs-agent-tools--waking)
+            (romacs-agent-tools--wake-soon parent)
+            (dotimes (_ 8) (when due (funcall (pop due))))
+            (should-not calls)
+            (should-not due)
+            (should (gethash id romacs-agent-tools--pending))
+            (romacs-agent-results-tests--release a until)
+            (dotimes (_ 8) (when due (funcall (pop due))))
+            (should (length= calls 1))
+            (should (string-search (if (eq until 'done) "final report" "interim") (car calls)))
+            (should-not (gethash id romacs-agent-tools--pending)))
+        (when-let* ((process (romacs-agent-connection a))) (delete-process process))))))
+
+(ert-deftest romacs-agent-results-no-wake-until-released ()
+  (dolist (until '(done exit worker expiry claim drain))
+    (ert-info ((symbol-name until)) (romacs-agent-results-tests--blocked until))))
+
+(defun romacs-agent-results-tests--broken (parent)
+  "Load a child of PARENT with its result cut from the journal."
+  (let* ((task (romacs-agent-results-tests--task (romacs-agent--state-root) parent))
+         (dir (romacs-agent-dir task)) (id (romacs-agent-id task)))
+    (romacs-agent--manifest task nil)
+    (romacs-agent--mark-owed task)
+    (romacs-agent--unpublish task)
+    (write-region "{\"seq\":1,\"note\":{\"type\":\"run\"}}\n{bad" nil
+                  (expand-file-name "journal.jsonl" dir) nil 'silent)
+    (romacs-agent--write-json (expand-file-name "host.json" dir) (romacs-mcp--object "coldAttach" t "pid" 99999999))
+    (romacs-agent--write-json (expand-file-name "status.json" dir)
+                              (romacs-mcp--object "state" "exited" "seq" 3 "doneSeq" 2 "turnSeq" 1 "turns" 1))
+    (let ((child (romacs-agent-load-session id)))
+      (should (romacs-agent--damaged-ends-p child))
+      (should (romacs-agent--owed-p child))
+      child)))
+
+(defun romacs-agent-results-tests--notice (driver phase)
+  "Settle DRIVER's session at PHASE relative to the missing result."
+  (romacs-agent-results-tests--with
+    (make-directory (romacs-agent--state-root) t)
+    (setq parent (romacs-agent-results-tests--task (romacs-agent--state-root) nil))
+    (setf (romacs-agent-harness parent) driver)
+    (romacs-agent--manifest parent nil)
+    (let ((id (romacs-agent-id parent)) launched)
+      (unless (eq phase 'after) (romacs-agent-settle-recorded id))
+      (if (eq phase 'cold) (romacs-agent--unpublish parent)
+        (romacs-agent-results-tests--queue parent)
+        (setf (romacs-agent-state parent) 'running))
+      (cl-letf (((symbol-function 'romacs-agent--launch-attempt) (lambda (&rest _) (setq launched t))))
+        (let ((child (romacs-agent-results-tests--broken parent)))
+          (should-not launched)
+          (if (eq phase 'cold)
+              (progn
+                (should-not (romacs-agent-loaded id))
+                (should (romacs-agent-settle-recorded id t))
+                (should launched)
+                (should (= (romacs-agent-queue-length (romacs-agent-loaded id)) 1)))
+            (when (eq phase 'after)
+              (should (= (romacs-agent-queue-length parent) 1))
+              (romacs-agent-settle-recorded id))
+            (should-not (romacs-agent-results-tests--dispatch parent driver t))
+            (should-not (romacs-agent-queue parent))
+            (setf (romacs-agent-caught-up parent) nil)
+            (romacs-agent-settle-recorded id t)
+            (should (string-search (romacs-agent-id child) (romacs-agent-results-tests--dispatch parent driver t)))
+            (romacs-agent-settle-recorded id)
+            (romacs-agent-settle-recorded id t)
+            (should-not (romacs-agent-queue parent)))
+          (should (romacs-agent--owed-p child)))))))
+
+(ert-deftest romacs-agent-results-notice-cold ()
+  (dolist (driver '(claude codex agy))
+    (ert-info ((symbol-name driver)) (romacs-agent-results-tests--notice driver 'cold))))
+
+(ert-deftest romacs-agent-results-notice-running ()
+  (dolist (driver '(claude codex agy))
+    (ert-info ((symbol-name driver)) (romacs-agent-results-tests--notice driver 'running))))
+
+(ert-deftest romacs-agent-results-notice-after-admission ()
+  (dolist (driver '(claude codex agy))
+    (ert-info ((symbol-name driver)) (romacs-agent-results-tests--notice driver 'after))))
+
+(ert-deftest romacs-agent-results-notice-cancelled ()
+  (romacs-agent-results-tests--with
+    (make-directory (romacs-agent--state-root) t)
+    (romacs-agent-results-tests--queue parent)
+    (setf (romacs-agent-cancelled parent) t)
+    (romacs-agent-results-tests--broken parent)
+    (should-not (romacs-agent-queue parent))))
+
+(ert-deftest romacs-agent-results-notice-after-restart ()
+  (romacs-agent-results-tests--with
+    (make-directory (romacs-agent--state-root) t)
+    (romacs-agent--manifest parent nil)
+    (romacs-agent-results-tests--queue parent)
+    (romacs-agent-settle parent)
+    (let* ((a (romacs-agent-results-tests--broken parent))
+           (b (romacs-agent-results-tests--broken parent)))
+      (should-not (romacs-agent-queue parent))
+      (dolist (child (list a b))
+        (romacs-agent--unpublish child)
+        (should (romacs-agent--damaged-ends-p (romacs-agent-load-session (romacs-agent-id child)))))
+      (should-not (romacs-agent-queue parent))
+      (romacs-agent-settle parent t)
+      (romacs-agent-settle parent t)
+      (should (= (romacs-agent-queue-length parent) 2))
+      (let ((text (romacs-agent-results-tests--dispatch parent 'claude)))
+        (setf (romacs-agent-caught-up parent) nil)
+        (romacs-agent--raise parent '(:type done :seq 2 :text "ok"))
+        (setq text (concat text (romacs-agent-results-tests--dispatch parent 'claude)))
+        (dolist (child (list a b))
+          (should (string-search (romacs-agent-id child) text))))
+      (romacs-agent-settle parent t)
+      (should-not (romacs-agent-queue parent)))))
 
 (provide 'romacs-agent-results-tests)
 ;;; romacs-agent-results-tests.el ends here

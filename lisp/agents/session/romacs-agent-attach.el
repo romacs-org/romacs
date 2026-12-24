@@ -121,15 +121,14 @@ inside itself.  Its end, once seen, waits for them
           (romacs-agent--filter-lines process until)
         (process-put process 'draining nil)
         ;; What is left goes on, however the slice ended (a quit in a handler).
-        (when (or (romacs-agent--output-waits-p process) (process-get process 'ended))
-          (romacs-agent--drain-soon process))))
+        (if (or (romacs-agent--output-waits-p process) (process-get process 'ended))
+            (romacs-agent--drain-soon process)
+          (when (process-get process 'worker-wait)
+            (process-put process 'worker-wait nil)
+            (romacs-agent--run-hook 'romacs-agent-worker-rows-functions (process-get process 'romacs-agent))))))
     (when (and (process-get process 'ended) (not (romacs-agent--output-waits-p process)))
       (process-put process 'ended nil)
       (romacs-agent--sentinel process nil))))
-
-(defun romacs-agent--output-waits-p (process)
-  "Whether a line of PROCESS's output waits to be handled."
-  (and (process-get process 'frames) t))
 
 (defun romacs-agent--let-go-p (process)
   "Whether PROCESS is an attachment this editor let go: ended, and another

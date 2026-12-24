@@ -125,6 +125,43 @@ whatever TMPDIR is); `delivered' collects wakes."
             (should (= (hash-table-count romacs-agent--sessions) 0))))
       (delete-directory invocation-directory t))))
 
+(defun romacs-agent-launch-tests--early-exit (harness)
+  "Start HARNESS with a brief it never gets to read, beside a finished task."
+  (let ((timer (symbol-function 'run-at-time)))
+    (romacs-agent-launch-tests--with
+      (let* ((process-environment (append (list (concat "HOME=" root) (concat "XDG_STATE_HOME=" root)
+                                                (concat "XDG_RUNTIME_DIR=" run)) process-environment))
+             (prog (expand-file-name "fake" root))
+             (romacs-agent-claude-program prog) (romacs-agent-codex-program prog) (romacs-agent-agy-program prog)
+             (romacs-agent-providers '(("claude") ("codex") ("agy")))
+             (options (list :parent (romacs-agent-id parent) :wake "all")))
+        (with-temp-file prog (insert "#!/bin/sh\nexit 1\n"))
+        (set-file-modes prog #o700)
+        (cl-letf (((symbol-function 'run-at-time) timer)
+                  ((symbol-function 'romacs-agent--launch-unit) #'ignore)
+                  ((symbol-function 'romacs-agent--check-config-dir) #'ignore))
+          (let ((task (romacs-agent-start root "do the work" "task" (symbol-name harness) options))
+                (until (+ (float-time) 5)))
+            (setf (romacs-agent-options child) options (romacs-agent-state child) 'running)
+            (romacs-agent--raise child '(:type done :text "sibling" :seq 7))
+            (while (and (not delivered) (< (float-time) until)) (accept-process-output nil 0.05))
+            (should (romacs-agent-failed task))
+            (should (equal (gethash "status" (car (funcall (cadr (romacs-agent-tools--wait task 60000 (float-time))))))
+                           "failed"))
+            (should (string-search "sibling" (car delivered)))
+            (should (string-search "harness exited" (car delivered)))
+            (romacs-agent--unpublish task)
+            (setq task (romacs-agent--load (romacs-agent-dir task)))
+            (romacs-agent-tools--wake-missed)
+            (should (equal (romacs-agent-tools--status (romacs-agent-summary-held task)) "failed"))
+            (should-not (romacs-agent-tools--all-pending-p parent))
+            (romacs-agent-tools--flush parent)
+            (should (length= delivered 1))))))))
+
+(ert-deftest romacs-agent-launch-early-exit-releases-siblings ()
+  (dolist (harness '(claude codex agy))
+    (ert-info ((symbol-name harness)) (romacs-agent-launch-tests--early-exit harness))))
+
 (ert-deftest romacs-agent-launch-never-started-is-a-failed-end ()
   (romacs-agent-launch-tests--with
     ;; The last look for its supervisor, with no record of one.

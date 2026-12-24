@@ -500,6 +500,63 @@ queuedMessages, each only when it waits on some; null unless waiting."
       (when-let* ((queued (plist-get waits :queued))) (puthash "queuedMessages" queued object))
       object)))
 
+(defconst romacs-agent-tools--wake-limit 16000
+  "Maximum result length in a wake.  romacs_task_status has the rest.")
+
+(defun romacs-agent-tools--wake-result (id result)
+  "RESULT, of task ID, as a wake carries it: whole, or its start and where
+the rest is."
+  (if (<= (length result) romacs-agent-tools--wake-limit) result
+    (format "%s\n[Result cut at %d of %d characters: romacs_task_status with taskId %s has it whole.]"
+            (substring result 0 romacs-agent-tools--wake-limit) romacs-agent-tools--wake-limit (length result) id)))
+
+(defun romacs-agent-tools--limit-note (summary)
+  "What a wake adds to the end at its usage limit of the session SUMMARY
+says: where it could go on."
+  (when-let* ((limited (romacs-agent-summary-limited summary)))
+    (let ((alternatives (romacs-agent-summary-alternatives summary))
+          (model (plist-get limited :model)))
+      (format "\n[Usage limit %s%s. %s]"
+              (if model (format "for %s on %s" model (plist-get limited :provider))
+                (format "on %s" (plist-get limited :provider)))
+              (if (plist-get limited :resets)
+                  (format-time-string " (resets %b %-d %H:%M)" (seconds-to-time (plist-get limited :resets))) "")
+              (if model
+                  (let ((lossless (cl-remove-if-not (lambda (a) (plist-get a :lossless)) alternatives))
+                        (handoffs (cl-remove-if (lambda (a) (plist-get a :lossless)) alternatives)))
+                    (format "Its other models run: romacs_task_switch with taskId and model goes on in place, \
+the same conversation%s%s."
+                            (if lossless
+                                (format ", or with provider (%s) on %s"
+                                        (mapconcat (lambda (a) (plist-get a :provider)) lossless ", ") model) "")
+                            (if handoffs
+                                (format "; %s take a handoff on a brief, on a model of their own"
+                                        (mapconcat (lambda (a) (plist-get a :provider)) handoffs ", ")) "")))
+              (if alternatives
+                  (concat "With room: "
+                          (mapconcat (lambda (a) (format "%s (%s)" (plist-get a :provider)
+                                                         (if (plist-get a :lossless) "the same conversation moves" "a handoff on a brief")))
+                                     alternatives ", ")
+                          ". romacs_task_switch with that provider goes on there.")
+                "No instance has room."))))))
+
+(defun romacs-agent-tools--wake-result-of (summary end)
+  "What the wake of the turn END of the session SUMMARY says, says of its
+result: with where it could go on at a limit, then, never cut, which of
+its parent's messages its turn had (`romacs-agent-sent-read-note')."
+  (concat (romacs-agent-tools--wake-result (romacs-agent-summary-id summary)
+                                           (concat (or (nth 1 end) "") (and (nth 2 end) (romacs-agent-tools--limit-note summary))))
+          (romacs-agent-sent-read-note (romacs-agent-summary-parent-messages summary) (car end))))
+
+(defun romacs-agent-tools--end-state (summary end)
+  "What a wake says of the turn END, (SEQ RESULT FAILED), of the session
+SUMMARY says, as its status says it: failed; waiting, its last end while
+the plan it offers waits on its user; else completed."
+  (cond ((nth 2 end) "failed")
+        ((and (romacs-agent-summary-plan-offer-waits summary)
+              (eql (car end) (romacs-agent-summary-done-seq summary))) "waiting")
+        (t "completed")))
+
 (defun romacs-agent-tools--limit-object (summary)
   "The last end at its instance's usage limit of the session SUMMARY says,
 with when it resets, when it resumes by itself (resumesAt, null when it

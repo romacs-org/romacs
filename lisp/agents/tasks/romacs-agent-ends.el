@@ -13,8 +13,8 @@
 (require 'romacs-agent-transport)
 
 (defvar romacs-agent--recovering-ends (make-hash-table :test #'eq :weakness 'key)
-  "Sessions whose older turn ends owed their parent are still being read
-back from their journal (`romacs-agent--recover-owed-ends').")
+  "Session to t during recovery, or (NOTICE . STATE) for a damaged journal.
+STATE is nil until offered, then sending, queued or told on delivery.")
 
 (defun romacs-agent--recovering-ends-p (session)
   "Whether SESSION's older owed turn ends are still being read back: its
@@ -97,6 +97,12 @@ A tentative local write (turn-open sent) is not proof of a new turn."
   (or (> (or (romacs-agent-input-seq session) 0) (romacs-agent-done-seq session))
       (eq (plist-get (romacs-agent-driver-state session) :turn-open) t)))
 
+(defun romacs-agent--unfinished-run-p (session)
+  "Whether SESSION exited with work open or before its first turn ended.
+A failed start can leave the brief queued, with no input to record."
+  (or (> (or (plist-get (romacs-agent-driver-state session) :run) 0) (romacs-agent-done-seq session))
+      (romacs-agent--open-work-p session)))
+
 (defconst romacs-agent--stop-exit '(:type exit :status "Stopped by the user" :stopped t))
 
 (defun romacs-agent--stop-note (session turn)
@@ -118,7 +124,7 @@ mark after checking the queue, the open turn and every older debt."
 
 (defun romacs-agent--damaged-ends-p (session)
   "Whether reading SESSION's result journal failed this load."
-  (eq (gethash session romacs-agent--recovering-ends) 'damaged))
+  (consp (gethash session romacs-agent--recovering-ends)))
 
 (defun romacs-agent--subagent-expiry (row time background)
   "When running ROW expires, using TIME as fallback.
@@ -161,12 +167,19 @@ the opening message.  An end already TOLD wakes nobody."
   "Whether SESSION finished a turn after its interim worker result END."
   (and (nth 4 end) (< (car end) (romacs-agent-done-seq session))))
 
-(defun romacs-agent--worker-pending-p (session)
-  "Whether SESSION still has a worker or its follow-up waiting to fold."
+(defun romacs-agent--output-waits-p (process)
+  "Whether a line of PROCESS's output waits to be handled."
+  (and (process-get process 'frames) t))
+
+(defun romacs-agent--worker-pending-p (session &optional wake)
+  "Whether SESSION still has a worker or its follow-up waiting to fold.
+For a WAKE blocked on buffered records, check again after the last slice."
   (or (memq (romacs-agent-state session) '(starting running waiting-approval))
       (romacs-agent-live-subagent-p session t)
       (when-let* ((process (romacs-agent-connection session)))
-        (or (process-get process 'draining) (process-get process 'frames)))))
+        (when (or (process-get process 'draining) (romacs-agent--output-waits-p process))
+          (when wake (process-put process 'worker-wait t))
+          t))))
 
 (defvar romacs-agent-tools--held (make-hash-table :test #'eq :weakness 'key)
   "A coordinator to its end held while the tasks it delegated worked
@@ -176,7 +189,7 @@ unanswered and its `owed' mark loads it, handed on anew.")
 (declare-function romacs-agent--summary-stale "romacs-agent-summary-cache" (id))
 
 (defvar romacs-agent-worker-rows-functions nil
-  "Functions called with a session when worker rows change or expire.")
+  "Functions called when worker rows change, expire or finish draining.")
 
 (defvar romacs-agent--worker-alarm nil
   "One (DEADLINE . TIMER) for the next task whose last worker expires.")
@@ -314,13 +327,16 @@ when that wait fails.  A receipt for a later end would erase it."
     oldest))
 
 (defun romacs-agent--wake-blocked-p (child end blocked)
-  "Whether CHILD's END must wait, recording that in BLOCKED for later ends."
+  "Whether CHILD's END must wait, recording that in BLOCKED for later ends.
+A claim or worker has a release event.  Return `recheck' for a queue
+inversion or superseded end: the releasing event can already be past."
   (let ((id (romacs-agent-id child)))
-    (or (< (gethash id blocked (car end)) (car end))
-        (when (or (gethash child romacs-agent-tools--wait-claims)
-                  (romacs-agent--superseded-p child end)
-                  (and (nth 4 end) (romacs-agent--worker-pending-p child)))
-          (puthash id (car end) blocked)))))
+    (if (< (gethash id blocked (car end)) (car end)) 'recheck
+      (when-let* ((reason (or (and (romacs-agent--superseded-p child end) 'recheck)
+                              (gethash child romacs-agent-tools--wait-claims)
+                              (and (nth 4 end) (romacs-agent--worker-pending-p child t)))))
+        (puthash id (car end) blocked)
+        reason))))
 
 (defun romacs-agent-tools--in-order (ends)
   "ENDS, each (CHILD . END), with each child's in the order of their seqs,
