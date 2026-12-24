@@ -63,7 +63,8 @@ When it was asked is no part of that, and a file's name is a whole one."
   (when library--item
     (let ((place (library--place (cdr library--item))))
       (when (and place (not (equal place library--saved)))
-        (library--do "UPDATE items SET place = ?, opened = ? WHERE id = ?" (prin1-to-string place) (float-time) (car library--item))
+        (library--saving
+          (library--do "UPDATE items SET place = ?, opened = ? WHERE id = ?" (prin1-to-string place) (float-time) (car library--item)))
         (setq library--saved place)))))
 
 (defun library--leave ()
@@ -78,7 +79,7 @@ When it was asked is no part of that, and a file's name is a whole one."
 
 (defun library--track (id path)
   "Keep the place of the item ID at PATH, which the current buffer shows."
-  (library--do "UPDATE items SET opened = ? WHERE id = ?" (float-time) id)
+  (library--saving (library--do "UPDATE items SET opened = ? WHERE id = ?" (float-time) id))
   ;; What it says before it has loaded is no place to keep.
   (setq library--item (cons id path) library--saved (library--place path))
   (add-hook 'kill-buffer-hook #'library--leave -90 t)
@@ -195,7 +196,7 @@ with the buffer that shows it, or nil and why not, a string."
   "Show what REQUEST asks for if JOB, its READ, tells of where it is now."
   (let ((probe (condition-case err (isolate-await job) ((error quit) (error-message-string err))))
         (current (eq request library--awaited)))
-    (library--identified read (car-safe probe))
+    (library--saving (library--identified read (car-safe probe)))
     (cond ((not current))
           ;; It moved meanwhile, and something else may be there.
           ((not (equal (cdr read) (plist-get (library-item (car read)) :path))) (library--probe request))
@@ -231,7 +232,7 @@ with the buffer that shows it, or nil and why not, a string."
       (let ((entry (or (seq-some (lambda (source) (library-scan-found source file)) (library--sources))
                        (pcase-let ((`(,title ,year ,author) (library-scan-parsed file)))
                          (library-scan-entry (list file title :year year :author author) '(nil))))))
-        (with-sqlite-transaction (library--database) (library--write-entry entry))
+        (library--saving (library--write-entry entry))
         (car entry))))
 
 (defun library--visited ()
