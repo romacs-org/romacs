@@ -69,10 +69,13 @@ frame background, from 0 to 0.3."
 
 (defconst romacs-style-flat
   '(:radius-pane 6 :radius-layer 8 :radius-band 4
-    :shadow-layer (18 6 0.55) :glow-layer (14 0.35) :dim-inactive 0.12)
+    :shadow-layer (18 6 0.55) :glow-layer (14 0.35) :dim-inactive 0.12
+    :motion-selection soft)
   "The `flat' style's tokens, which every style starts from: corners in
 pixels, a layer's shadow as (REACH DROP OPACITY) and its glow as (REACH
-OPACITY), and how far an unselected pane is blended into the frame.")
+OPACITY), how far an unselected pane is blended into the frame, and what a
+selection leaves behind as it moves: `trail', its own colour catching up,
+`soft', a weaker one, or nil for nothing.")
 
 (defconst romacs-style-modern nil
   "What the `modern' style changes of `romacs-style-flat'.")
@@ -154,7 +157,7 @@ colour scheme's own style, under `romacs-style-overrides'."
 (defun romacs-style--wire (style)
   "STYLE as the host reads it from the `romacs-style' frame parameter."
   (vconcat (list (plist-get style :radius-layer) (plist-get style :radius-band))
-           (plist-get style :shadow-layer) (plist-get style :glow-layer)))
+           (plist-get style :shadow-layer) (plist-get style :glow-layer) (list (plist-get style :motion-selection))))
 
 (defun romacs-style--option (option token style)
   "OPTION's value where the user changed it from flat's TOKEN, else STYLE's."

@@ -6,11 +6,17 @@
 ;;; Commentary:
 ;; The row at point of a list (romacs-list.el), shown in each window
 ;; showing it: in the selected one by `hl-line-mode', or by an overlay over
-;; the whole row in a multi-line list, and in each other one calmer.
+;; the whole row in a multi-line list, and in each other one calmer.  It
+;; is a box too (`romacs-ui-selection'), which slides from row to row: in
+;; each window, as a drawer that takes the keys is not the selected one.
 
 ;;; Code:
 
+(require 'cl-lib)
+
 (declare-function hl-line-highlight "hl-line" ())
+(declare-function romacs-ui-band "romacs-ui-card" (id face))
+(declare-function romacs-ui-selection "romacs-ui-card" (block))
 (defvar hl-line-overlay)
 (defvar hl-line-face)
 (defvar hl-line-overlay-buffer)
@@ -84,12 +90,25 @@ mark put over its first columns (`tabulated-list-put-tag') carries none."
   (when (overlayp romacs-list--selection-ov) (delete-overlay romacs-list--selection-ov))
   (setq romacs-list--selection-ov nil))
 
+(defun romacs-list--dress (overlay face block)
+  "Show OVERLAY in FACE on BLOCK.  It is written after every command, so
+only what changed is: the rest of its rows need no new look."
+  (cl-loop for (key value) on (list 'face face 'romacs-block block) by #'cddr
+           unless (equal (overlay-get overlay key) value) do (overlay-put overlay key value)))
+
+(defun romacs-list--slides (row face)
+  "The box of ROW, selected and shown in FACE, which the text's own cells
+cover: its tail is what shows.  Nil off a row."
+  (when row (romacs-ui-selection (romacs-ui-band (plist-get row :id) face))))
+
 (defun romacs-list--show-selected (overlay face)
   "Give OVERLAY the look of the row at point: the list's
 `romacs-list-selection-box', none off a row, or FACE in a list without."
-  (let ((row (get-text-property (overlay-start overlay) 'romacs-list-row)))
-    (overlay-put overlay 'romacs-block (and row romacs-list-selection-box (funcall romacs-list-selection-box row)))
-    (overlay-put overlay 'face (unless romacs-list-selection-box face))))
+  (let* ((row (get-text-property (overlay-start overlay) 'romacs-list-row))
+         (box (and row romacs-list-selection-box (funcall romacs-list-selection-box row))))
+    (if romacs-list-selection-box
+        (romacs-list--dress overlay nil (and box (romacs-ui-selection box)))
+      (romacs-list--dress overlay face (romacs-list--slides row face)))))
 
 (defun romacs-list--sync-selection ()
   "Update the multi-line row selection overlay at point, the only one its
@@ -146,14 +165,14 @@ does not highlight (`romacs-list--highlights-p')."
 
 (defun romacs-list--sync-cursor-face ()
   "Use `romacs-list-row-marked-active' on the focused cursor overlay when
-point is on a row marked with a `romacs-list-marked' overlay, else
-`romacs-list-row'."
-  (when (and (eq hl-line-face 'romacs-list-row)
-             (overlayp (bound-and-true-p hl-line-overlay)))
-    (let ((marked (seq-some (lambda (ov) (overlay-get ov 'romacs-list-marked))
-                            (overlays-at (pos-bol)))))
-      (overlay-put hl-line-overlay 'face
-                   (if marked 'romacs-list-row-marked-active 'romacs-list-row)))))
+point is on a row marked with a `romacs-list-marked' overlay, else the
+list's `hl-line-face', and let its box slide."
+  (when (overlayp (bound-and-true-p hl-line-overlay))
+    (let ((face (if (and (eq hl-line-face 'romacs-list-row)
+                         (seq-some (lambda (ov) (overlay-get ov 'romacs-list-marked)) (overlays-at (pos-bol))))
+                    'romacs-list-row-marked-active
+                  hl-line-face)))
+      (romacs-list--dress hl-line-overlay face (romacs-list--slides (romacs-list-row) face)))))
 
 (defun romacs-list--focus (&rest _)
   "Show the row at point of the selected window in `hl-line-face', in it
@@ -200,6 +219,7 @@ of the other windows showing the list are highlighted too.  Then run
   "Highlight the row at point, in the face the mode chose.  A list made
 in a buffer the selected window does not show takes no highlight from
 the buffer it does show."
+  (require 'romacs-ui-card)
   (if romacs-list-multiline
       (add-hook 'post-command-hook #'romacs-list--sync-selection nil t)
     (require 'hl-line)

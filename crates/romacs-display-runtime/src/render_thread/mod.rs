@@ -5,6 +5,7 @@
 mod app_handler;
 mod asset_commands;
 mod bootstrap;
+mod box_tails;
 mod external_frames;
 mod playing;
 pub(crate) mod busy_toast;

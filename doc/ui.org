@@ -671,11 +671,32 @@ these, the outermost first and at most four, for a box inside a box.
 | =:inset-right= | How far short of the right side a =full= box ends, in the same units          |
 | =:columns=     | Where hairlines in =:face='s foreground go down a =full= or =fit= box, over the boxes in it, as a list in =:left='s units |
 | =:rule=        | A face whose foreground draws a hairline along the last row of a =full= or =fit= box, across the round box it is in |
+| =:motion=      | =selection=: the box of the selected row or tile, which slides (below); any other value says nothing |
 | =:bleed=       | =(H . V)=, logical pixels the box reaches past its text, or stands inside it when negative; =V= is a number or =(UP . DOWN)=. Up and down it reaches over a blank row in sight, never over text |
 
 A background in the text's own faces, the region for one, draws over the
 box.  The colours are read from the faces at each redisplay, so a theme
 switch recolours the boxes.  A malformed value draws nothing.
+
+*** The selection slides
+
+A box with =:motion selection= is a window's one selected thing.  On an
+overlay it does not hide the row's own card: it lies over that card's
+fill, under its edge, its rail and the chips in it.  When it goes to
+another =:id=, it is on its new row in the key's own frame, and a tail in
+the old row's fill catches up behind it in some 90 ms: never the front, so a
+held key never shows a row late.  The tail is at most two steps of the row's
+own height.  A longer jump leaves none, and neither does another buffer, a
+scroll that shows none of the same rows, a theme switch, or
+=romacs-animation= off.  An =inline= box is a tile's: it slides left and
+right along its line of tiles, and jumps to another line.
+
+=romacs-list= gives every list's row at point such a box, and a picker's
+layer the row its =romacs-layer-selection= parameter names.  Any other view asks
+=romacs-ui-selection= for one, on an overlay of the selected row, with an
+=:id= of its own for each row.  How it moves is the theme's: =:motion-selection=
+in its style is =trail=, =soft= (a weaker tail, the default) or nil, and
+=romacs-style-overrides= wins over it.
 
 ** Faces
 

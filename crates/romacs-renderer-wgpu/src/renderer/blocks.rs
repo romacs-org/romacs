@@ -76,14 +76,15 @@ pub(super) fn bare(boxes: &[&TextBlock], glyph: &FrameGlyph, bg: Color, frame: C
 /// PARAMS' target, cut into parts that each stand on one colour.
 pub(super) fn pieces(params: &FrameParams<'_>, boxes: &[&TextBlock], base: Color, ink: Rect) -> Vec<(Rect, Color)> {
     let mut pieces = vec![(ink, base)];
-    for block in boxes.iter().filter(|block| block.base == base) {
-        let bounds = placed(block, params);
-        let Some(clip) = moved(Some(block.clip), params.offset).filter(|_| bounds.intersects(&ink)) else { continue };
-        let rail = Rect::new(bounds.x, bounds.y, RAIL.min(bounds.width), bounds.height);
-        for (rect, color) in [(bounds, block.fill), (rail, block.rail)] {
-            let Some((rect, color)) = columns(rect, clip).zip(color) else { continue };
-            pieces = pieces.into_iter().flat_map(|piece| repainted(piece, rect, color)).collect();
-        }
+    let mut paint = |block: &TextBlock, bounds: Rect, color: Option<Color>| {
+        let shown = moved(Some(block.clip), params.offset).filter(|_| bounds.intersects(&ink)).and_then(|clip| columns(bounds, clip));
+        let Some((rect, color)) = shown.zip(color) else { return };
+        pieces = std::mem::take(&mut pieces).into_iter().flat_map(|piece| repainted(piece, rect, color)).collect();
+    };
+    for nested in boxes.chunk_by(|a, b| a.depth == b.depth) {
+        let boxes = || nested.iter().filter(|block| block.base == base).map(|block| (block, placed(block, params)));
+        for (block, bounds) in boxes() { paint(block, bounds, block.fill); }
+        for (block, bounds) in boxes() { paint(block, Rect { width: RAIL.min(bounds.width), ..bounds }, block.rail); }
     }
     pieces
 }
@@ -110,7 +111,7 @@ pub(super) fn key(key: u64, frame: &FrameGlyphBuffer, segment: &Segment<'_>, ori
     let mut met = false;
     for block in frame.blocks.iter().filter(|block| segment.meets(block.window, block.bounds)) {
         // Its corners and outline are drawn apart from the rows.
-        let TextBlock { window: _, depth, bounds, clip, radius: _, fill, edge: _, rail, base, within: _ } = block;
+        let TextBlock { window: _, depth, bounds, clip, radius: _, fill, edge: _, rail, base, within: _, slide: _ } = block;
         let top = (bounds.y + REACH > segment.top).then(|| (bounds.y - origin).to_bits());
         let bottom = (bounds.bottom() - REACH < segment.bottom).then(|| (bounds.bottom() - origin).to_bits());
         (depth, top, bottom, [bounds.x, bounds.width, clip.x, clip.width].map(f32::to_bits)).hash(&mut h);
@@ -148,26 +149,30 @@ pub(super) struct BoxLayers {
     depths: Vec<Depth>,
 }
 
-/// The boxes of one depth, and the parts any of them has: all their fills
-/// are drawn, then their edges, then their rails.
+/// The boxes of one depth, those that move last, and the parts any of them
+/// has: all their fills are drawn, then their edges, then their rails.
 #[derive(Clone)]
 struct Depth {
+    level: u8,
     boxes: Range<u32>,
+    /// The first of those that move.
+    moving: u32,
     parts: [bool; 3],
 }
 
 impl BoxLayers {
-    /// The boxes of PARAMS' frame in its target.
-    pub(super) fn of(params: &FrameParams<'_>) -> Self {
-        let mut blocks: Vec<&TextBlock> = params.frame_glyphs.blocks.iter().collect();
-        blocks.sort_by_key(|block| block.depth);
+    /// BLOCKS, of PARAMS' frame, in its target.
+    pub(super) fn of(blocks: &[TextBlock], params: &FrameParams<'_>) -> Self {
+        let mut blocks: Vec<&TextBlock> = blocks.iter().collect();
+        blocks.sort_by_key(|block| (block.depth, block.slide.is_some()));
         let mut out = Self::default();
         for nested in blocks.chunk_by(|a, b| a.depth == b.depth) {
             let first = draw_count(&out.boxes);
             out.boxes.extend(nested.iter().map(|block| instance(block, params)));
             let has = |part: fn(&TextBlock) -> Option<Color>| nested.iter().any(|block| part(block).is_some());
             let parts = [has(|block| block.fill), has(|block| block.edge), has(|block| block.rail)];
-            out.depths.push(Depth { boxes: first..draw_count(&out.boxes), parts });
+            let moving = first + draw_count(&nested[..nested.partition_point(|block| block.slide.is_none())]);
+            out.depths.push(Depth { level: nested[0].depth, boxes: first..draw_count(&out.boxes), moving, parts });
         }
         out
     }
@@ -187,19 +192,31 @@ pub(super) struct BoxUploads {
 
 impl BoxUploads {
     /// Draw them in CTX's pass, their fills at OPACITY, their edges and
-    /// rails whole.
-    fn draw(&self, ctx: &mut FramePassCtx<'_, '_>, opacity: f32) {
-        let Some(upload) = &self.upload else { return };
+    /// rails whole. A tail among TAILS, of a box as deep, covers the fills
+    /// of the rows it passes, no outline and nothing of the box it follows.
+    fn draw(&self, ctx: &mut FramePassCtx<'_, '_>, tails: &Self, opacity: f32) {
         let share = f64::from(opacity);
         ctx.pass.set_blend_constant(wgpu::Color { r: share, g: share, b: share, a: share });
-        ctx.pass.set_vertex_buffer(0, upload.buffer_slice());
-        let pipelines = [ctx.pipes.box_fill(), ctx.pipes.box_edge(), ctx.pipes.box_rail()];
         for depth in &self.depths {
-            for (pipeline, _) in pipelines.iter().zip(depth.parts).filter(|(_, has)| *has) {
-                ctx.pass.set_pipeline(pipeline);
-                ctx.pass.draw(QUAD_VERTICES, depth.boxes.clone());
+            let all = depth.boxes.clone();
+            if let Some(tail) = tails.depths.iter().find(|tail| tail.level == depth.level) {
+                self.draw_part(ctx, depth, 0, all.start..depth.moving);
+                tails.draw_part(ctx, tail, 0, tail.boxes.clone());
+                self.draw_part(ctx, depth, 0, depth.moving..all.end);
+            } else {
+                self.draw_part(ctx, depth, 0, all.clone());
             }
+            self.draw_part(ctx, depth, 1, all.clone());
+            self.draw_part(ctx, depth, 2, all);
         }
+    }
+
+    /// Draw PART, a fill, an edge or a rail, of BOXES, of DEPTH.
+    fn draw_part(&self, ctx: &mut FramePassCtx<'_, '_>, depth: &Depth, part: usize, boxes: Range<u32>) {
+        let Some(upload) = self.upload.as_ref().filter(|_| depth.parts[part] && !boxes.is_empty()) else { return };
+        ctx.pass.set_vertex_buffer(0, upload.buffer_slice());
+        ctx.pass.set_pipeline([ctx.pipes.box_fill(), ctx.pipes.box_edge(), ctx.pipes.box_rail()][part]);
+        ctx.pass.draw(QUAD_VERTICES, boxes);
     }
 }
 
@@ -220,14 +237,14 @@ fn instance(block: &TextBlock, params: &FrameParams<'_>) -> BoxInstance {
 }
 
 /// Draw RECTS, the text rows' backgrounds, the first WINDOWS of them the
-/// windows' own, with BOXES between the two.
-pub(super) fn draw_backgrounds(ctx: &mut FramePassCtx<'_, '_>, (rects, windows): (Option<&Upload>, u32), boxes: &BoxUploads) {
+/// windows' own, with BOXES and their TAILS between the two.
+pub(super) fn draw_backgrounds(ctx: &mut FramePassCtx<'_, '_>, (rects, windows): (Option<&Upload>, u32), (boxes, tails): (&BoxUploads, &BoxUploads)) {
     let opacity = ctx.params.frame_glyphs.background_alpha;
     if boxes.depths.is_empty() {
         draw_background_quads(ctx, rects, opacity);
         return;
     }
     if let Some(rects) = rects { draw_background_range(ctx, rects, 0..windows, opacity); }
-    boxes.draw(ctx, opacity);
+    boxes.draw(ctx, tails, opacity);
     if let Some(rects) = rects { draw_background_range(ctx, rects, windows..rects.count, opacity); }
 }

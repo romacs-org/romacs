@@ -135,8 +135,7 @@ impl WgpuRenderer {
     /// Draw LAYERS into CTX's pass in z-order, the glyphs through ATLAS:
     ///   1. windows' backgrounds, text blocks, backgrounds of the text
     ///      rows, fringes, box fills
-    ///   2. filled-box cursor bodies, under the inverse-video text, then a
-    ///      child's selection band (which, as before, covers such a body)
+    ///   2. filled-box cursor bodies, under the inverse-video text
     ///   3. text rows' boxes, vectors, text and lines, then their media
     ///   4. chrome rows' backgrounds and pills, boxes, text, lines, images
     ///   5. front cursors (bar, hbar, hollow), their light, and borders
@@ -158,13 +157,13 @@ impl WgpuRenderer {
             &fresh
         };
         let chrome = self.chrome_layers(ctx.params, layers.borders.clone());
-        super::blocks::draw_backgrounds(ctx, (uploads.backgrounds.as_ref(), layers.windows), &uploads.boxes);
+        let tails = BoxLayers::of(&std::mem::take(&mut self.box_tails), ctx.params).upload(&self.device, &self.queue, &mut self.arenas.boxes);
+        super::blocks::draw_backgrounds(ctx, (uploads.backgrounds.as_ref(), layers.windows), (&uploads.boxes, &tails));
         if let Some(fringes) = &uploads.fringes {
             fringes.draw_quads(&mut ctx.pass, ctx.pipes.quad());
         }
         super::layer_backgrounds::draw_background_quads(ctx, uploads.box_fills[0].as_ref(), opacity);
         self.draw_pre_text_cursor_layers(ctx, &chrome.cursor_bg);
-        self.draw_selection_band(ctx);
         self.draw_text_and_overlay_passes(ctx, (layers, uploads), atlas, &mut stats);
         self.draw_cursor_layer(ctx, &chrome);
         self.pane_quads += uploads.panes.draw(ctx);

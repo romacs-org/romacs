@@ -7,6 +7,7 @@
 //! on the same frame (`frame_chrome.el`, `frame_chrome.gnu`).
 #[path = "support/tree_lisp.rs"]
 mod tree_lisp;
+use romacs_layout_input::Tail;
 use romacs_vm::Vm;
 use std::path::Path;
 include!("support/eval_ok.rs");
@@ -401,7 +402,13 @@ fn a_style_reaches_the_snapshot() {
     eval(&mut vm, "(set-frame-parameter nil 'romacs-style nil)");
     assert_eq!(style(&mut vm), flat);
     eval(&mut vm, "(set-frame-parameter nil 'romacs-style [12 6 24 10 0.45 16 0.25])");
-    assert_eq!(style(&mut vm), romacs_layout_input::Style { layer_radius: 12.0, band_radius: 6.0, shadow: [24.0, 10.0, 0.45], glow: [16.0, 0.25] });
+    assert_eq!(style(&mut vm), romacs_layout_input::Style { layer_radius: 12.0, band_radius: 6.0, shadow: [24.0, 10.0, 0.45], glow: [16.0, 0.25], ..flat });
+    // The eighth, what a selection trails, is a word of its own.
+    assert_eq!(flat.selection, Some(Tail::Soft));
+    for (word, tail) in [("trail", Some(Tail::Trail)), ("soft", Some(Tail::Soft)), ("nil", None)] {
+        eval(&mut vm, &format!("(set-frame-parameter nil 'romacs-style [12 6 24 10 0.45 16 0.25 {word}])"));
+        assert_eq!(style(&mut vm).selection, tail, "{word}");
+    }
     eval(&mut vm, "(set-frame-parameter nil 'romacs-style [6 24])");
     assert_eq!(style(&mut vm), flat);
 }

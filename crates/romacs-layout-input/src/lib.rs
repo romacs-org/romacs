@@ -8,6 +8,8 @@ mod films;
 pub use films::FilmRun;
 mod geometry;
 pub use geometry::{Goal, PointPlace, Row, RowCoverage, WindowEnd};
+mod style;
+pub use style::Style;
 mod bidi;
 pub use bidi::BidiPolicy;
 pub mod bands;
@@ -18,7 +20,7 @@ pub mod view;
 pub use advance::{stretch_advance, tab_advance};
 pub use fontset::{Alternative, Alternatives, FontDef, Fontset, FontsetMode, FontsetState, FontsetTarget, OpenedDefFont, OtfSpec};
 pub use view::{MotionRows, PlacedPos, Query, Reply, Slice, SliceView, SpanRows, TextView, Visibility, WindowCtx};
-pub use romacs_display_protocol::{RuleStyle, TreeNodeKind};
+pub use romacs_display_protocol::{RuleStyle, Slide, Tail, TreeNodeKind};
 pub use tree::TreeConnector;
 pub use bands::{BAND_ACCENT, BAND_PAD, BandMarks, HeaderShape, PaneHeaderSnapshot, PaneHeaders, Pill, Segment, band_columns};
 
@@ -169,25 +171,6 @@ pub struct FrameChrome {
     pub selected: u64,
     pub minibuffer: u64,
     pub style: Style,
-}
-
-/// The material a frame's layers are drawn in, from its `romacs-style`
-/// parameter (lisp/ui/romacs-chrome.el); the default is the `flat` style.
-/// `LAYER_RADIUS` is the corners of a layer that names none, `BAND_RADIUS` of a
-/// picker's selected row; SHADOW is a layer's (reach, drop, opacity), GLOW
-/// its (reach, opacity), in pixels.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Style {
-    pub layer_radius: f32,
-    pub band_radius: f32,
-    pub shadow: [f32; 3],
-    pub glow: [f32; 2],
-}
-
-impl Default for Style {
-    fn default() -> Self {
-        Style { layer_radius: 8.0, band_radius: 4.0, shadow: [18.0, 6.0, 0.55], glow: [14.0, 0.35] }
-    }
 }
 
 impl FrameChrome {

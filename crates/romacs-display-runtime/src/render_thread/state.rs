@@ -222,11 +222,11 @@ impl RenderApp {
             renderer.cursor_look = self.requested_visual_config.cursor_look.clone();
         }
         self.render_policy = next_policy;
-        if self.render_policy.face_transition().is_none() {
-            // Turned off: what is easing lands at once, not at its end.
-            for window in self.frame_windows.windows.values_mut() {
-                window.render.compositor.face_transitions.settle();
-            }
+        // Turned off: what is moving lands at once, not at its end.
+        for window in self.frame_windows.windows.values_mut() {
+            let compositor = &mut window.render.compositor;
+            if self.render_policy.face_transition().is_none() { compositor.face_transitions.settle(); }
+            if !self.render_policy.plays_move() { compositor.box_tails.settle(); }
         }
     }
 

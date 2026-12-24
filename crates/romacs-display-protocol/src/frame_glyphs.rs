@@ -9,7 +9,7 @@ use std::sync::Arc;
 pub use crate::cursor::CursorStyle;
 mod blocks;
 mod buffer;
-pub use blocks::{RoundBox, TextBlock};
+pub use blocks::{RoundBox, Slide, Tail, TextBlock};
 mod builder;
 mod elements;
 mod glyph;

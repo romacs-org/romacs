@@ -3,7 +3,7 @@
 //! whole does, while the boxes grow, move, recolour and go.
 use super::*;
 use romacs_display_protocol::FrameGlyphBuilder;
-use romacs_display_protocol::frame_glyphs::{RoundBox, StretchLook, TextBlock};
+use romacs_display_protocol::frame_glyphs::{RoundBox, Slide, StretchLook, Tail, TextBlock};
 use romacs_display_protocol::types::Rect;
 use romacs_renderer_wgpu::RowCache;
 
@@ -21,7 +21,7 @@ const BAND: Color = Color::rgb(1.0, 1.0, 0.0);
 const ROW: f32 = 10.0;
 
 fn block(bounds: Rect) -> TextBlock {
-    TextBlock { window: WINDOW, depth: 0, bounds, clip: Rect::new(4.0, 0.0, 88.0, 60.0), radius: 0.0, fill: Some(FILL), edge: None, rail: None, base: BASE, within: None }
+    TextBlock { window: WINDOW, depth: 0, bounds, clip: Rect::new(4.0, 0.0, 88.0, 60.0), radius: 0.0, fill: Some(FILL), edge: None, rail: None, base: BASE, within: None, slide: None }
 }
 
 /// LINES in one window at SCALE over BLOCKS, painted as text with no
@@ -379,6 +379,35 @@ fn a_placed_row_looks_through_the_boxes_once_however_far_apart_its_cells_are() {
         assert_eq!(call_count::of(cost::ROW_BOX_PICKS) - before, 1, "{what}, drawn whole");
         rows_equal_whole(&mut h, &mut RowCache::default(), shown, 1.0, false, what);
     }
+}
+
+/// A tail covers the cards it passes and no line of theirs: not a card's
+/// edge, not its rail, and not the box in front of it nor what is nested.
+#[test]
+fn a_tail_lies_over_the_fills_and_under_the_lines() {
+    let Some(mut h) = try_harness() else { eprintln!("SKIP: no GPU adapter"); return };
+    let card = TextBlock { edge: Some(EDGE), rail: Some(RAIL), ..block(Rect::new(10.0, 0.0, 60.0, 20.0)) };
+    let chip = TextBlock { depth: 1, fill: Some(BASE), ..block(Rect::new(40.0, 5.0, 10.0, 10.0)) };
+    let shown = frame(1.0, &BLANK, &[card, chip]);
+    let tail = TextBlock { fill: Some(BAND), ..block(Rect::new(10.0, 0.0, 60.0, 30.0)) };
+    let spots = [(11, 10), (20, 0), (20, 10), (45, 10), (20, 25), (20, 35)];
+    h.renderer.box_tails = vec![tail];
+    assert_eq!(colours(&mut h, &shown, 1.0, &spots), [RAIL, EDGE, BAND, BASE, BAND, BASE].map(rgb));
+    assert_eq!(colours(&mut h, &shown, 1.0, &spots), [RAIL, EDGE, FILL, BASE, BASE, BASE].map(rgb), "of one pass alone");
+}
+
+/// From a card of one colour to one of another: the tail, in the colour of
+/// the card it left, lies on that one, and the card it went to is as it
+/// will be at rest, though the tail starts from its middle.
+#[test]
+fn a_tail_lies_under_the_box_it_follows() {
+    let Some(mut h) = try_harness() else { eprintln!("SKIP: no GPU adapter"); return };
+    let [left, met] = [0.0, 24.0].map(|y| block(Rect::new(10.0, y, 60.0, 20.0)));
+    let slide = Slide { buffer: 1, row: 2, tail: Tail::Trail, across: false };
+    let selected = TextBlock { fill: Some(RAIL), slide: Some(slide), ..met };
+    let shown = frame(1.0, &BLANK, &[left, selected, met]);
+    h.renderer.box_tails = vec![TextBlock { fill: Some(BAND), ..block(Rect::new(10.0, 0.0, 60.0, 34.0)) }];
+    assert_eq!(colours(&mut h, &shown, 1.0, &[(20, 10), (20, 22), (20, 28), (20, 40)]), [BAND, BAND, RAIL, RAIL].map(rgb));
 }
 
 #[test]

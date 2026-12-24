@@ -266,6 +266,39 @@ level, that colour's alone."
       (romacs-list-tests-mode)
       (should-not hl-line-mode))))
 
+(ert-deftest romacs-list-slides-the-row-at-point ()
+  "The highlight is on the row by the end of its command, with a box named
+after the row, which slides: in each window that shows it, off a row none."
+  (save-window-excursion
+    (delete-other-windows)
+    (with-temp-buffer
+      (switch-to-buffer (current-buffer))
+      (romacs-list-tests-mode)
+      (romacs-list-render (current-buffer) '((:kind item :id one) (:kind item :id two)) 24)
+      (let ((shown (lambda ()
+                     (romacs-list-highlight)
+                     (list (overlay-get hl-line-overlay 'face)
+                           (plist-get (cdr (overlay-get hl-line-overlay 'romacs-block)) :id)
+                           (plist-get (cdr (overlay-get hl-line-overlay 'romacs-block)) :motion)))))
+        (romacs-list-goto 'one)
+        (should (equal (funcall shown) '(romacs-list-row one selection)))
+        (romacs-list-next 1)
+        (should (equal (funcall shown) '(romacs-list-row two selection)))
+        (let ((mark (make-overlay (pos-bol) (pos-eol))))
+          (overlay-put mark 'romacs-list-marked t)
+          (should (equal (funcall shown) '(romacs-list-row-marked-active two selection))))
+        (goto-char (point-max))
+        (should (equal (funcall shown) '(romacs-list-row nil nil)))
+        (romacs-list-goto 'two))
+      (let ((list (selected-window)))
+        (select-window (split-window))
+        (switch-to-buffer "*scratch*")
+        (with-current-buffer (window-buffer list)
+          (romacs-list-highlight)
+          ;; A drawer's list takes its first key out of the selected window.
+          (should (equal (overlay-get (cdr (assq list romacs-list--inactive-ovs)) 'romacs-block)
+                         '(romacs-block :id two :face romacs-list-row-inactive :radius 0 :motion selection))))))))
+
 (ert-deftest romacs-list-highlight-runs-its-hook-in-the-list ()
   "A list that marks its row itself is told after each draw."
   (with-temp-buffer
@@ -306,7 +339,7 @@ level, that colour's alone."
           (romacs-list-next 1)
           (should (eq (plist-get (romacs-list-row) :id) 'second))
           (romacs-list-highlight)
-          (should (equal (overlay-get romacs-list--selection-ov 'romacs-block) '(romacs-block :id second)))
+          (should (equal (overlay-get romacs-list--selection-ov 'romacs-block) '(romacs-block :id second :motion selection)))
           (should (string-search "sub-second"
                                  (buffer-substring-no-properties (overlay-start romacs-list--selection-ov)
                                                                  (overlay-end romacs-list--selection-ov))))
@@ -328,7 +361,7 @@ level, that colour's alone."
               (select-window (split-window))
               (switch-to-buffer "*scratch*")
               (should (equal (mapcar look '(((:kind item :id one)) nil ((:kind item :id two))))
-                             '(((romacs-block :id one) nil) (nil nil) ((romacs-block :id two) nil))))
+                             '(((romacs-block :id one :motion selection) nil) (nil nil) ((romacs-block :id two :motion selection) nil))))
               (should (= (length overlays) 1))
               ;; A command run in the window alone, as a drawer's is, moves the
               ;; one box there: the unfocused one does not stay behind.
@@ -340,7 +373,7 @@ level, that colour's alone."
                 (should (equal (cl-loop for overlay in (overlays-in (point-min) (point-max))
                                         when (and (eq (overlay-get overlay 'window) window) (overlay-get overlay 'romacs-block))
                                         collect it)
-                               '((romacs-block :id two))))))))
+                               '((romacs-block :id two :motion selection))))))))
       (romacs-working-stop (romacs-list--banner-id)))))
 
 (ert-deftest romacs-list-reuses-unchanged-multiline-rows-across-inserts-and-removals ()

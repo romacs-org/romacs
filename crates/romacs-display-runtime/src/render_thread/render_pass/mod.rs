@@ -148,7 +148,7 @@ fn acquire_frame(
     };
     native.renewed_at = None;
     let frame = render
-        .take_current_frame_for_render(&acquired, renderer.frame_sample())
+        .take_current_frame_for_render(&acquired, renderer.frame_sample(), px::narrow(native.scale_factor))
         .ok_or(FrameRenderFailure::AwaitingContent)?;
     romacs_display_protocol::present_trace::record(
         Stage::RenderStart,

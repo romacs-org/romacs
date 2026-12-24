@@ -53,7 +53,7 @@ impl RenderApp {
 
     fn ingest_root(&mut self, id: u64, frame: romacs_display_protocol::frame_glyphs::FrameGlyphBuffer) {
         let frame_id = frame.frame_placement.frame();
-        let face_transition = self.render_policy.face_transition();
+        let (face_transition, slides) = (self.render_policy.face_transition(), self.render_policy.plays_move());
         if let Some(root) = self
             .frame_windows
             .get_mut(id)
@@ -67,6 +67,7 @@ impl RenderApp {
                 }
                 None => transitions.settle(),
             }
+            if slides { root.compositor.box_tails.observe(&frame, romacs_display_protocol::frame_time::observe_platform_now()); }
             let presentation = Self::ingest_top_level_render_frame(root, frame);
             if let Some(activated) = presentation {
                 self.comms.send_input(
@@ -93,6 +94,7 @@ impl RenderApp {
                 .get(&frame_id.get())
                 .map(|entry| entry.frame.presentation_id);
             let new_presentation = frame.presentation_id;
+            if self.render_policy.plays_move() { ws.render.compositor.box_tails.observe(&frame, romacs_display_protocol::frame_time::observe_platform_now()); }
             if ws.render.update_child_frame(frame)
                 && let Some(activated) =
                     newly_active_presentation(old_presentation, new_presentation)

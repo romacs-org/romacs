@@ -26,6 +26,33 @@ pub struct TextBlock {
     /// The round box a square one lies in: what is past its corners, or on
     /// its outline, shows none of this one's fill.
     pub within: Option<RoundBox>,
+    /// It leaves a tail as it moves to another row.
+    pub slide: Option<Slide>,
+}
+
+/// What a box that moves from row to row is on. Its window holds one: with
+/// two, neither leaves a tail.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, romacs_snapshot::Snapshot)]
+pub struct Slide {
+    /// Its buffer, and its row in that: a new row of the same buffer is a
+    /// move, whatever became of the text.
+    pub buffer: u64,
+    pub row: u64,
+    pub tail: Tail,
+    /// Its rows are tiles side by side: it slides along a line of them and
+    /// jumps from line to line.
+    pub across: bool,
+}
+
+/// How the tail of a selection looks: the theme's `:motion-selection`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, romacs_snapshot::Snapshot, strum::EnumString)]
+#[strum(serialize_all = "kebab-case")]
+pub enum Tail {
+    /// As the box itself.
+    Trail,
+    /// Plainly weaker, so that the box alone reads as selected.
+    #[default]
+    Soft,
 }
 
 /// A box with round corners, and whether an outline goes round it.

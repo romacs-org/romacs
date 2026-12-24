@@ -12,13 +12,15 @@ use romacs_store::Dir::Forward;
 use rustc_hash::FxHashMap;
 use std::ops::Range;
 
+mod slide;
+
 /// How many boxes can nest.
 const NESTED: usize = 4;
 const RADIUS: f32 = 8.0;
 /// The most pixels a size can be; more is malformed.
 const LARGEST: f64 = 1.0e6;
 /// What a block's plist can hold.
-const MEMBERS: [&str; 11] = [":id", ":face", ":edge", ":rail", ":radius", ":extent", ":left", ":inset-right", ":bleed", ":columns", ":rule"];
+const MEMBERS: [&str; 12] = [":id", ":face", ":edge", ":rail", ":radius", ":extent", ":left", ":inset-right", ":bleed", ":columns", ":rule", ":motion"];
 type Members = [Option<Value>; MEMBERS.len()];
 
 /// What one level of a property value asks for: its own value, its `:id`
@@ -87,6 +89,7 @@ impl Vm {
             at = next_shown(shown, &mut segment, next);
         }
         self.leave_open(&mut reader, &open, &mut found, range.end, shown)?;
+        self.selections(&mut reader, &mut found, shown)?;
         shown.blocks = self.shown_blocks(&reader, found, shown)?;
         Ok(())
     }
@@ -95,27 +98,37 @@ impl Vm {
     /// the block a window starts inside. An ellipsis is no character's: it
     /// goes with the text after it.
     fn levels_before(&mut self, reader: &mut Reader, at: usize, shown: &mut ShownText) -> Result<Vec<Level>> {
+        self.seen_before(reader, at)?.map_or(Ok(vec![]), |before| self.block_levels(reader, before, shown))
+    }
+
+    /// Where the last character before AT that is not hidden is.
+    fn seen_before(&mut self, reader: &Reader, at: usize) -> Result<Option<usize>> {
         let begv = self.shown_text(reader.buffer)?.accessible().start.0;
         let mut end = at;
         while end > begv {
             let before = self.shown_text(reader.buffer)?.char_start_before(end);
-            if !self.hides_at(reader.window, reader.buffer, before)? { return self.block_levels(reader, before, shown); }
+            if !self.hides_at(reader.window, reader.buffer, before)? { return Ok(Some(before)); }
             end = self.hidden_run_start(reader.window, reader.buffer, before, begv)?;
             self.native_poll_text()?;
         }
-        Ok(vec![])
+        Ok(None)
     }
 
-    /// Mark the blocks OPEN at AT, the end of the text shown, that go on
-    /// in the first character from there that is not hidden.
-    fn leave_open(&mut self, reader: &mut Reader, open: &[Joined], found: &mut [Open], mut at: usize, shown: &mut ShownText) -> Result<()> {
-        if open.is_empty() { return Ok(()); }
+    /// Where the first character from AT that is not hidden is.
+    fn seen_from(&mut self, reader: &Reader, mut at: usize) -> Result<Option<usize>> {
         let zv = self.shown_text(reader.buffer)?.accessible().end.0;
         while at < zv && self.hides_at(reader.window, reader.buffer, at)? {
             at = self.hidden_run_end(reader.window, reader.buffer, at, zv)?;
             self.native_poll_text()?;
         }
-        if at >= zv { return Ok(()); }
+        Ok((at < zv).then_some(at))
+    }
+
+    /// Mark the blocks OPEN at AT, the end of the text shown, that go on
+    /// in the first character from there that is not hidden.
+    fn leave_open(&mut self, reader: &mut Reader, open: &[Joined], found: &mut [Open], at: usize, shown: &mut ShownText) -> Result<()> {
+        if open.is_empty() { return Ok(()); }
+        let Some(at) = self.seen_from(reader, at)? else { return Ok(()) };
         let after = self.block_levels(reader, at, shown)?;
         for ((last, block), level) in open.iter().zip(&after) {
             if let Some(block) = block { found[*block].look.open[1] = self.one_block(last, level); }
@@ -137,28 +150,31 @@ impl Vm {
         a.value == b.value || (a.id != Value::NIL && b.id != Value::NIL && self.equal_text(a.id, b.id).unwrap_or(false))
     }
 
-    /// The levels the character at AT asks for, each value read once.
+    /// The levels the character at AT asks for, each value read once, but
+    /// for a selection over it (`selections`).
     fn block_levels(&mut self, reader: &mut Reader, at: usize, shown: &mut ShownText) -> Result<Vec<Level>> {
-        let (value, _) = self.char_property_at_byte_masked(reader.buffer, at, Key::ROMACS_BLOCK.symbol(), Some(reader.window), Some(reader.mask))?;
+        let (value, _) = self.char_property_at_byte_from(reader.buffer, at, Key::ROMACS_BLOCK.symbol(), Some(reader.window), Some(reader.mask), |value| !self.selects(value))?;
         if value == Value::NIL { return Ok(vec![]); }
         if let Some(levels) = reader.levels.get(&value.0) { return Ok(levels.clone()); }
         self.note_read(value);
-        let head = Key::ROMACS_BLOCK.symbol();
         let specs = match self.cons_pair_if(value) {
-            Some((car, _)) if car == head => vec![value],
+            Some((car, _)) if car == Key::ROMACS_BLOCK.symbol() => vec![value],
             Some(_) => self.list_values(value).unwrap_or_default(),
             None => vec![],
         };
         let mut levels = vec![];
-        for spec in specs.into_iter().take(NESTED) {
-            let plist = self.cons_pair_if(spec).filter(|(car, _)| *car == head).and_then(|(_, plist)| self.list_values(plist).ok());
-            let members = self.block_members(plist.as_deref().unwrap_or_default());
-            let look = plist.filter(|plist| plist.len().is_multiple_of(2)).and_then(|_| self.block_look(&members, shown));
-            let id = members[0].unwrap_or(Value::NIL);
-            levels.push(Level { value: spec, id, look });
-        }
+        for spec in specs.into_iter().take(NESTED) { levels.push(self.block_level(reader, spec, shown)?); }
         reader.levels.insert(value.0, levels.clone());
         Ok(levels)
+    }
+
+    /// The level SPEC, a `(romacs-block . PLIST)`, asks for.
+    fn block_level(&mut self, reader: &Reader, spec: Value, shown: &mut ShownText) -> Result<Level> {
+        let plist = self.cons_pair_if(spec).filter(|(car, _)| *car == Key::ROMACS_BLOCK.symbol()).and_then(|(_, plist)| self.list_values(plist).ok());
+        let members = self.block_members(plist.as_deref().unwrap_or_default());
+        let mut look = plist.filter(|plist| plist.len().is_multiple_of(2)).and_then(|_| self.block_look(&members, shown));
+        if let Some(look) = &mut look { look.slide = self.block_slide(reader, &members)?; }
+        Ok(Level { value: spec, id: members[0].unwrap_or(Value::NIL), look })
     }
 
     fn block_symbol(&self, value: Value) -> Option<&str> {
@@ -177,7 +193,7 @@ impl Vm {
 
     /// The box MEMBERS describe; none when one is malformed or nothing in
     /// it paints.
-    fn block_look(&mut self, &[_, face, edge, rail, radius, extent, left, inset, bleed, columns, rule]: &Members, shown: &mut ShownText) -> Option<Block> {
+    fn block_look(&mut self, &[_, face, edge, rail, radius, extent, left, inset, bleed, columns, rule, _]: &Members, shown: &mut ShownText) -> Option<Block> {
         let extent = match extent.map(|v| self.block_symbol(v)) {
             None | Some(Some("full")) => Extent::Full,
             Some(Some("fit")) => Extent::Fit,
@@ -194,7 +210,7 @@ impl Vm {
         let columns = columns.map_or(Ok(vec![]), |v| self.list_values(v)).ok()?.into_iter().map(|v| self.block_width(Some(v))).collect::<Option<_>>()?;
         let [face, rail, rule] = [face, rail, rule].map(|face| face.map(|face| self.block_face(face, shown)));
         (face.is_some() || rail.is_some() || rule.is_some()).then_some(Block {
-            bytes: 0..0, depth: 0, face, edge: edge.is_some(), rail, extent, radius, left, inset_right, bleed, columns, rule, open: [false; 2],
+            bytes: 0..0, depth: 0, face, edge: edge.is_some(), rail, extent, radius, left, inset_right, bleed, columns, rule, open: [false; 2], slide: None,
         })
     }
 

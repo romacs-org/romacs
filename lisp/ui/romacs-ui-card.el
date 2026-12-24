@@ -11,6 +11,8 @@
 ;;   `romacs-ui-tag'     a state, or a key and its action, within a line
 ;;   `romacs-ui-table-box' a table's card, `romacs-ui-table-row' a row in it
 ;;   `romacs-ui-row-box'  a row of a list, or a section's heading
+;;   `romacs-ui-band'     a row's whole lines, square
+;;   `romacs-ui-selection' either, as the selected one: it moves
 ;;   `romacs-ui-box-code' the one look of a block of code, in an edited file,
 ;;                       and `romacs-ui-box-shown-code' in a view
 ;;
@@ -164,6 +166,17 @@ with a blank line, which its box leaves out."
   (let ((above (cond (spaced (- -1 (default-line-height))) (t -1)))
         (below (if card -7 0)))
     `(romacs-block :id ,id :face ,face :edge ,edge :radius 8 :bleed (0 . ,(cons above below)))))
+
+(defun romacs-ui-band (id face)
+  "The `romacs-block' of the row ID as FACE's background across its lines
+shows it: from side to side, with no edge and no corners."
+  (list 'romacs-block :id id :face face :radius 0))
+
+(defun romacs-ui-selection (block)
+  "BLOCK, a row's box or a tile's (`:extent inline'), as the selected one's.
+On an overlay it lies on the row's own card, and as it goes to another
+`:id' next to it, it leaves the tail the theme's `:motion-selection' says."
+  (append block '(:motion selection)))
 
 ;;;; Code, in a buffer
 

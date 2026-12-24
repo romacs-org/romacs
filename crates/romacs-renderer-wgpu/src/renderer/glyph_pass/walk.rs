@@ -98,7 +98,7 @@ impl Tessellated {
         let ([backgrounds, fringes, overlay_backgrounds], windows) = self.backgrounds.finish();
         GlyphLayers {
             backgrounds,
-            boxes: BoxLayers::of(params),
+            boxes: BoxLayers::of(&params.frame_glyphs.blocks, params),
             windows: u32::try_from(windows).unwrap_or(u32::MAX),
             fringes,
             overlay_backgrounds,
