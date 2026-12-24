@@ -943,7 +943,8 @@ was accepted on and, on =service-relay.sock=, from =agents/transport=.
   =ControlPersist=, so a reconnect costs a new channel, not a new
   handshake.  The master's socket is in the agents' runtime directory;
   where its name would not fit a socket's, there is no master.  When the
-  pipe ends the client connects again, after 0.25 s, doubled each time
+  service rejects the protocol major version, reconnect manually after
+  upgrading.  Otherwise the client retries a closed pipe after 0.25 s, doubled each time
   up to 30 s until the machine has listed its sessions; it says hello and watches the
   list and the sessions it follows afresh.  The client checks every 20 s for the
   first list page or a reply to its one outstanding ping.  While bytes

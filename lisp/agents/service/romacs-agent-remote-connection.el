@@ -79,7 +79,7 @@ id, while it connects the DIAL its one attempt is named by, the PROJECTS
 and PROVIDERS its service last listed (`agents/projects.list',
 `agents/providers.list'), and, while it is to be connected again, the
 RETRY timer and the seconds it waits (DELAY)."
-  name place client relay dial projects providers retry (delay romacs-agent-remote--retry-first)
+  name place client relay dial projects providers retry warned (delay romacs-agent-remote--retry-first)
   (sessions (make-hash-table :test #'equal))
   (chats (make-hash-table :test #'equal)))
 
@@ -195,7 +195,9 @@ the board left as it is."
   (let* ((place (or (cdr (assoc name (romacs-agent-remote--hosts)))
                     (user-error "No machine %s in `romacs-agent-machines'" name)))
          (source (romacs-agent-remote--host-source name place)))
-    (unless (or (romacs-agent-remote-client source) (romacs-agent-remote-dial source)
+    (unless (or (and (romacs-agent-remote-client source)
+                     (romacs-agent-client-live-p (romacs-agent-remote-client source)))
+                (romacs-agent-remote-dial source)
                 (timerp (romacs-agent-remote-retry source)))
       (romacs-agent-remote--open source))
     source))
@@ -295,7 +297,7 @@ A CLIENT ended already, or whose service stops answering
 \(`romacs-agent-remote--check'), is one that ended."
   (setf (romacs-agent-remote-client source) client)
   (if (not (romacs-agent-client-live-p client))
-      (romacs-agent-remote--again source)
+      (romacs-agent-remote--ended client)
     (romacs-agent-remote--lists source)
     (maphash (lambda (id buffer)
                (when (buffer-live-p buffer)
@@ -341,6 +343,13 @@ one attempt waits at a time."
 Once the list is whole its machine answers, and a connection that ends is
 tried again soon."
   (when-let* ((source (romacs-agent-remote--of client)))
+    (when-let* ((welcome (romacs-agent-client-server client))
+                (server (gethash "server" welcome)) ((hash-table-p server))
+                (failure (gethash "init_failure" server)) ((stringp failure))
+                (generation (gethash "generation" server))
+                ((not (equal generation (romacs-agent-remote-warned source)))))
+      (setf (romacs-agent-remote-warned source) generation)
+      (message "Agents on %s failed to initialize fully. %s" (romacs-agent-remote-name source) failure))
     (when (romacs-agent-client-revision client)
       (setf (romacs-agent-remote-delay source) romacs-agent-remote--retry-first))
     (when (eq source romacs-agent-remote--source) (romacs-agent-board--refresh))))
@@ -348,15 +357,17 @@ tried again soon."
 (add-hook 'romacs-agent-client-rows-functions #'romacs-agent-remote--rows-changed)
 
 (defun romacs-agent-remote--ended (client)
-  "CLIENT's connection ended: its machine, while this editor keeps it, is
-connected again a little later (`romacs-agent-remote--again'), and what
-its ssh said last is told."
+  "Report CLIENT's failure.  Retry unless the service rejected our version."
   (when-let* ((source (romacs-agent-remote--of client)))
-    (message "Agents on %s: the connection ended%s; connecting again in %g s"
-             (romacs-agent-remote-name source)
-             (if-let* ((said (romacs-agent-remote--said-last source))) (format " (%s)" said) "")
-             (romacs-agent-remote-delay source))
-    (romacs-agent-remote--again source)))
+    (let* ((error (romacs-agent-client-hello-error client))
+           (reason (and error (gethash "message" error)))
+           (name (romacs-agent-remote-name source)))
+      (if (equal (romacs-agent-client--error-kind error) "unsupported")
+          (message "Agents on %s: %s (service version %s)" name reason (gethash "served" (gethash "data" error)))
+        (message "Agents on %s: %s; connecting again in %g s" name
+                 (or (romacs-agent-remote--said-last source) reason "the connection ended")
+                 (romacs-agent-remote-delay source))
+        (romacs-agent-remote--again source)))))
 
 (add-hook 'romacs-agent-client-ended-functions #'romacs-agent-remote--ended)
 

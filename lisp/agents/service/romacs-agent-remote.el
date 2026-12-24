@@ -144,8 +144,9 @@ checked against it each time they are drawn."
                (romacs-agent-log--note nil (format "not followed: %s" (gethash "message" error)))))
             ('(ended)
              (romacs-agent-log--writing
-               (romacs-agent-log--note nil (substitute-command-keys
-                                            "the connection ended: connecting again"))))))))))
+               (romacs-agent-log--note nil (if-let* ((error (romacs-agent-client-hello-error client)))
+                                               (gethash "message" error)
+                                             "the connection ended: connecting again"))))))))))
 
 (add-hook 'romacs-agent-client-follow-functions #'romacs-agent-remote--followed)
 
