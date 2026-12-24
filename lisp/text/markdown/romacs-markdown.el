@@ -475,12 +475,24 @@ START leaves the line); an item's `:ordered'."
 (defun romacs-markdown--fence-prefix (start)
   "What the lines of the code block whose opening fence starts at START
 follow: the text before the fence on its line, a list item's marker as
-the spaces it stands for (a quote's `> ' stays)."
-  (replace-regexp-in-string
-   "\\(?:[-*+]\\|[0-9]+[.)]\\)[ \t]"
-   (lambda (marker)
-     (concat (make-string (1- (length marker)) ?\s) (substring marker -1)))
-   (buffer-substring-no-properties (save-excursion (goto-char start) (line-beginning-position)) start)))
+the spaces it stands for.  A quote gets its own space before a list."
+  (let ((marker "\\(?:[-*+]\\|[0-9]+[.)]\\)[ \t]")
+        (prefix (buffer-substring-no-properties
+                 (save-excursion (goto-char start) (line-beginning-position)) start)))
+    ;; Measure tabs at the original tab stops before inserting quote spaces.
+    (when (and (string-search "\t" prefix) (string-match-p (concat ">" marker) prefix))
+      (let ((chunks (split-string prefix "\t")))
+        (setq prefix (concat (mapconcat (lambda (text)
+                                         (concat text (make-string (- 4 (% (length text) 4)) ?\s)))
+                                       (butlast chunks) "")
+                             (car (last chunks))))))
+    (replace-regexp-in-string
+     (concat ">?" marker)
+     (lambda (text)
+       (concat (when (eq (aref text 0) ?>) ">")
+               (make-string (1- (length text)) ?\s)
+               (substring text -1)))
+     prefix)))
 
 (defun romacs-markdown--code-block (start stop plist)
   "The code block plist of `romacs-markdown-code-at' for the block of
