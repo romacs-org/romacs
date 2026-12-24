@@ -535,13 +535,6 @@ A full listener makes it wait, and CONN can be given up meanwhile.  A
         (when romacs-mail--was-connected
           (romacs-mail--schedule-reconnect))))))
 
-(defun romacs-mail--start-connection (conn)
-  "Try the socket for CONN, starting the daemon if necessary."
-  (unless (romacs-mail--try-socket conn)
-    (setf (romacs-mail--conn-spawned conn) (romacs-mail--spawn-daemon))
-    (romacs-mail--schedule-retry conn))
-  conn)
-
 (defun romacs-mail-connect ()
   "Ensure a non-blocking connection to the `romacs-mail' daemon is active."
   (if (and romacs-mail--conn
@@ -549,8 +542,12 @@ A full listener makes it wait, and CONN can be given up meanwhile.  A
                (romacs-mail--conn-connecting romacs-mail--conn)
                (romacs-mail--conn-retry-timer romacs-mail--conn)))
       romacs-mail--conn
-    (setq romacs-mail--conn (romacs-mail--conn-make))
-    (romacs-mail--start-connection romacs-mail--conn)))
+    (let ((conn (romacs-mail--conn-make)))
+      (setq romacs-mail--conn conn)
+      (unless (romacs-mail--try-socket conn)
+        (setf (romacs-mail--conn-spawned conn) (romacs-mail--spawn-daemon))
+        (romacs-mail--schedule-retry conn))
+      conn)))
 
 (defun romacs-mail--dispatch-request (conn method params callback &optional admit)
   "Write JSON-RPC request METHOD with PARAMS on CONN and record CALLBACK.
@@ -744,14 +741,19 @@ What waited for a daemon that retires is asked of the next one.  One that
 ended before it was ready would end so again: the next request starts it."
   (when (eq conn romacs-mail--conn)
     (let* ((unready (and (not (romacs-mail--conn-hello conn)) (romacs-mail--conn-refused conn)))
-           (next (and (romacs-mail--conn-retiring conn)
-                      (romacs-mail--conn-make :connecting t :queued (romacs-mail--conn-queued conn)))))
-      ;; The successor owns the queue before teardown or connect can wait.
-      (when next (setf (romacs-mail--conn-queued conn) nil))
-      (setq romacs-mail--conn next)
+           (retiring (romacs-mail--conn-retiring conn))
+           (waiting (and retiring (romacs-mail--take-queued conn))))
+      (setq romacs-mail--conn nil)
       (romacs-mail--teardown conn nil)
       (cond
-       (next (when (eq next romacs-mail--conn) (romacs-mail--start-connection next)))
+       (retiring
+        (let ((next (romacs-mail-connect)))
+          (if (eq next romacs-mail--conn)
+              (setf (romacs-mail--conn-queued next)
+                    (append (romacs-mail--conn-queued next) (nreverse waiting)))
+            ;; It was given up while its connect waited.
+            (romacs-mail--fail-callbacks
+             (mapcar #'caddr waiting) (romacs-mail--error "unavailable" "Mail daemon disconnected")))))
        ((null unready) (romacs-mail--schedule-reconnect))
        ((equal "upgrading" (gethash "kind" (gethash "data" unready)))
         (romacs-mail--notify "The mail daemon ended before the index was upgraded.  Nothing is lost: the next mail command tries again"
