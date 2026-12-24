@@ -4133,7 +4133,7 @@ def board_keys(args, base):
                f'(romacs-agent--index {a.s(sids[2])}) t)')
         for sid, at in zip(sids, (now - 30, now - 20, now - 10)):
             a.eval(f'(progn (setf (romacs-agent-last-time {a.s(sid)}) {at}) t)')
-        a.eval('(progn (setq romacs-agent-history-per-project 1) (delete-other-windows) t)')
+        a.eval('(progn (setq romacs-agent-board-history-limit 1) (delete-other-windows) t)')
         a.keyboard_ready()
         board = '(get-buffer-window "*romacs-agents*" t)'
         shown = lambda: a.eval(f'(and {board} (frame-visible-p (window-frame {board})) t)')

@@ -58,17 +58,16 @@ impl Vm {
     /// background is the window's default face's, whatever the theme gives
     /// `fringe` (VM2-PANE-CHROME); else the `fringe` face's, as GNU's.
     pub(crate) fn window_chrome(&mut self, window: Value, table: &TableRef, indicators: bool) -> Result<romacs_layout_input::WindowChrome> {
-        let [left_fringe, right_fringe] = self.window_fringe_widths(window)?;
-        let column = self.window_state.column;
+        let sides = self.window_sides(window)?;
+        let ([left_margin, right_margin], [left_fringe, right_fringe]) = (sides.margins, sides.fringes);
         let w = self.window(window)?;
-        let (left_margin, right_margin, outside_margins) = (w.left_margin * column, w.right_margin * column, w.fringes.outside_margins);
         let (x, frame, buffer, mini) = (w.x, w.frame, w.buffer, w.mini);
         let root_x = self.frame(frame).ok().and_then(|f| self.window(f.root).ok()).map_or(0, |r| r.x);
         let fringe_face = self.named(self.face_table(table), "fringe").unwrap_or_default();
         let top = self.top_frame(frame);
         let pane = self.frame_parameter_known(top, crate::known::Known::RomacsPaneChrome)?.is_some_and(|v| v != Value::NIL);
         let fringe_background = if pane { self.named(self.face_table(table), "default").unwrap_or_default() } else { fringe_face };
-        let [right_divider, bottom_divider] = self.window_dividers(window)?;
+        let [_, bottom_divider] = self.window_dividers(window)?;
         // A frame with right dividers draws them instead (gui_draw_vertical_border).
         let dividers = self.frame(frame).map_or(0, |f| f.dividers[0]);
         let border = if x > root_x && dividers == 0 { self.named(self.face_table(table), "vertical-border") } else { None };
@@ -79,8 +78,9 @@ impl Vm {
         };
         // Only a side without a fringe shows a truncation or continuation glyph.
         let line_glyphs = if left_fringe == 0 || right_fringe == 0 { self.line_glyphs(buffer)? } else { [None; 2] };
-        Ok(romacs_layout_input::WindowChrome { left_margin, right_margin, left_fringe, right_fringe, outside_margins,
-                                               fringe_face: fringe_background, border, indicators, right_divider, bottom_divider, line_glyphs })
+        Ok(romacs_layout_input::WindowChrome { left_margin, right_margin, left_fringe, right_fringe, line_glyphs,
+                                               outside_margins: sides.fringes_outside_margins, right_divider: sides.divider, bottom_divider,
+                                               fringe_face: fringe_background, border, indicators })
     }
 
     /// The truncation and continuation glyphs (slots 0 and 1) of BUFFER's

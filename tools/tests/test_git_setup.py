@@ -105,8 +105,11 @@ class GitSetupTests(unittest.TestCase):
         code, said = self.session('update-ref', master, ahead)
         self.assertNotEqual(code, 0)
         self.assertIn('promote', said)
-        for ref, target in [(master, intermediate), (master, apart), (master, '0' * 40), ('refs/heads/beta', base)]:
+        git(self.root, 'checkout', '-q', 'lane')
+        unlanded = self.commit('Not on beta')
+        for ref, target in [(master, unlanded), (master, apart), (master, '0' * 40), ('refs/heads/beta', base)]:
             self.assertNotEqual(self.session('update-ref', ref, target, land='1')[0], 0)
+        self.assertEqual(self.session('update-ref', master, intermediate, land='1')[0], 0)  # beta went on meanwhile
         self.assertEqual(self.session('update-ref', master, ahead, land='1')[0], 0)
         self.assertNotEqual(self.session('update-ref', master, base, land='1')[0], 0)
         self.assertEqual(self.session('pack-refs', '--all')[0], 0)                      # storage only

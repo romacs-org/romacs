@@ -28,6 +28,16 @@
        (goto-char (point-min))
        ,@body)))
 
+(defmacro org-display-headings-tests--with-graphic-ellipsis (&rest body)
+  "Run BODY with the graphical ellipsis on a batch frame."
+  (declare (indent 0))
+  `(let ((set-ellipsis (symbol-function 'romacs-org-chrome--set-ellipsis)))
+     (cl-letf (((symbol-function 'romacs-org-chrome--set-ellipsis)
+                (lambda (hide)
+                  (cl-letf (((symbol-function 'display-graphic-p) #'always))
+                    (funcall set-ellipsis hide)))))
+       ,@body)))
+
 (defun org-display-headings-tests--present (on)
   "Turn presentation ON or off in the current buffer as the option does."
   (let ((org-presentation on)) (org-display-refresh))
@@ -86,7 +96,7 @@
 (ert-deftest org-display-headings-setup-twice-then-teardown-restores ()
   "Repeated setup leaks nothing that teardown leaves behind."
   (let ((romacs-spell-exclude-faces '(keep)))
-    (cl-letf (((symbol-function 'display-graphic-p) #'always))
+    (org-display-headings-tests--with-graphic-ellipsis
       (org-display-headings-tests--with "#+title: T\n* One\ntext\n"
         (org-display-headings--setup)
         (should (equal (display-table-slot buffer-display-table 4) []))
@@ -105,7 +115,7 @@
 (ert-deftest org-display-headings-hides-ellipsis-in-a-private-table ()
   "The display table Org shares among buffers keeps its ellipsis."
   (let ((org-ellipsis "…") (org-display-table nil))
-    (cl-letf (((symbol-function 'display-graphic-p) #'always))
+    (org-display-headings-tests--with-graphic-ellipsis
       (org-display-headings-tests--with "* One\ntext\n"
         (should org-display-table)
         (should (equal (display-table-slot buffer-display-table 4) []))

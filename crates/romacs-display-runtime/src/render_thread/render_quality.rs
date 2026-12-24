@@ -32,6 +32,7 @@ impl RenderBackendProfile {
 pub(super) struct RenderQualityPolicy {
     software: bool,
     face_transition: Option<Duration>,
+    plays_move: bool,
 }
 
 impl RenderQualityPolicy {
@@ -40,12 +41,16 @@ impl RenderQualityPolicy {
         let dynamic = !profile.software || forced_layer_animation();
         let face_transition = (dynamic && !motion.reduced && motion.face_transition_ms > 0)
             .then(|| Duration::from_millis(u64::from(motion.face_transition_ms)));
-        Self { software: profile.software, face_transition }
+        Self { software: profile.software, face_transition, plays_move: dynamic && !motion.reduced }
     }
 
     pub(super) const fn allows_dynamic_effects(&self) -> bool {
         !self.software
     }
+
+    /// Whether what plays by itself moves, by the same rule as text that
+    /// changes face: else its still shows.
+    pub(super) const fn plays_move(&self) -> bool { self.plays_move }
 
     /// How long text that changes face in place takes to settle; None where
     /// it changes at once: motion reduced, 0 ms, or a software adapter

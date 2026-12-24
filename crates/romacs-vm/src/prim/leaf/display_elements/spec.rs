@@ -1,5 +1,5 @@
 //! The display replacement shared by the iterator and point adjustment.
-use super::{R, Replacement, Syms, unsupported};
+use super::{R, Replacement, Syms};
 use crate::Value;
 use crate::prim::Leaf;
 
@@ -41,29 +41,21 @@ impl Leaf<'_> {
         Ok(found.map(|r| match r { Replacement::Image(spec, text_area, _) => Replacement::Image(spec, text_area, slice), r => r }))
     }
 
-    /// `handle_single_display_spec`. A nested string's spec matters only
-    /// for `min-width`, which GNU applies before it stops there; FORM in
-    /// `(when FORM ...)` cannot change what a nested string shows.
+    /// A spec we cannot interpret leaves its text to the iterator. It
+    /// must not refuse the window's other replacements.
     fn single_display_spec(&mut self, s: &Syms, spec: Value, eval: bool, nested: bool) -> R<Option<Replacement>> {
         let mut spec = spec;
         if let Some((head, rest)) = self.pair(spec) && head == s.when {
             let Some((form, value)) = self.pair(rest) else { return Ok(None) };
             let form = if eval { form } else { Value::NIL };
-            if form == Value::NIL { return Ok(None); }
-            if form != Value::TRUE && !nested {
-                return Err(unsupported("of a `(when FORM ...)' display specification"));
-            }
+            if form != Value::TRUE { return Ok(None); }
             spec = value;
-        }
-        if let Some((head, rest)) = self.pair(spec) && head == s.min_width
-            && self.pair(rest).is_some_and(|(w, _)| self.pair(w).is_some()) {
-            return Err(unsupported("of a `(min-width ...)' display specification"));
         }
         if nested { return Ok(None); }
         if let Some((head, rest)) = self.pair(spec) {
             let has_arg = self.pair(rest).is_some();
             if has_arg && [s.height, s.space_width, s.raise].contains(&head) { return Ok(None); }
-            if head == s.slice { return Ok(None); }
+            if head == s.slice || head == s.min_width { return Ok(None); }
             if has_arg && (head == s.left_fringe || head == s.right_fringe) { return Ok(Some(Replacement::Nothing)); }
         }
         self.display_replacement(s, spec)

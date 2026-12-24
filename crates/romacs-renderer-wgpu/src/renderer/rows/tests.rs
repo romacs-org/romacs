@@ -1,12 +1,17 @@
 //! Row retention across atlas refusals and repeated frame submissions.
 
+use std::sync::Arc;
+use std::time::Duration;
+
 use romacs_display_protocol::call_count;
+use romacs_display_protocol::display_rows::{DisplayRow, Look, PlacedRow, RowFilm, RowGlyph, RowInk, RowKind};
 use romacs_display_protocol::face::BoxVerticalEdges;
 use romacs_display_protocol::frame_glyphs::{FrameGlyphBuffer, GlyphRowRole};
 use romacs_display_protocol::types::{Color, DisplayWindowId, FaceId};
 use romacs_display_protocol::{
     DeviceScale, GeometrySize, LogicalPixels, PresentMapping, PresentationExtent, SurfaceState,
 };
+use romacs_motion::{Cell, Film, Frame};
 
 use super::RowCache;
 use super::super::glyph_pass::{ChildContent, GlyphPicture};
@@ -150,4 +155,44 @@ fn a_child_whose_atlas_page_was_evicted_is_walked_again() {
     draw(&mut renderer, &mut atlas, &mut rows, &blank);
     assert_eq!(draw_child(&mut renderer, &mut atlas, &mut picture, &child), (0, 1), "walked whole");
     assert_eq!(draw_child(&mut renderer, &mut atlas, &mut picture, &child), (1, 0), "and kept again");
+}
+
+/// A film's block goes with its page and is made again, holding its
+/// picture, when the film is next drawn.
+#[test]
+fn a_film_whose_atlas_page_was_evicted_is_drawn_again() {
+    let mut renderer = test_gpu::renderer(SIZE, SIZE).expect("films need a GPU adapter");
+    let mut atlas = WgpuGlyphAtlas::new(renderer.device());
+    // One page per material, room for one film.
+    atlas.shrink(16, 1);
+    let mut rows = RowCache::default();
+    let mut draw = |frame: &FrameGlyphBuffer| {
+        let (before, refusals) = (call_count::of(cost::FILM_WRITES), atlas.refusals());
+        let (_, replayed) = draw(&mut renderer, &mut atlas, &mut rows, frame);
+        assert_eq!(atlas.refusals(), refusals, "the page is free to take");
+        (call_count::of(cost::FILM_WRITES) - before, replayed)
+    };
+    let (film, other) = (film_frame(7, 255), film_frame(8, 99));
+    assert_eq!(draw(&film), (1, 0));
+    assert_eq!(draw(&film), (0, 1), "its block holds the picture");
+    for _ in 0..2 {
+        assert_eq!(draw(&other), (1, 0), "another film takes the page");
+        assert_eq!(draw(&film), (1, 0), "and this one takes it back");
+        assert_eq!(draw(&film), (0, 1));
+    }
+}
+
+/// A frame of one character that shows a film of INK.
+fn film_frame(identity: u64, ink: u8) -> FrameGlyphBuffer {
+    let mut frame = frame(&[], identity);
+    let glyph = RowGlyph { x: 0.0, y: 0.0, dy: 0.0, width: 10.0, height: 14.0, ascent: 11.0, ch: 'x' as u32, byte: 0, slot: 0,
+                           kind: RowKind::Char, look: Look::new(BoxVerticalEdges::Both, RowInk::Face) };
+    let cell = Cell { width: 1, height: 1 };
+    let film = Film::new(1, cell, &[Frame { hold: Duration::from_millis(40), samples: vec![ink] }], 0).unwrap();
+    let shows = RowFilm { glyphs: 0..1, film: Arc::new(film), column: 0 };
+    frame.rows.place(PlacedRow {
+        origin: (2.0, 0.0), window: DisplayWindowId::new(1), role: GlyphRowRole::Text, clip: None, ink_clip: None, cell: (10.0, 14.0),
+        palette: Arc::from([FaceId::new(0); 3]), row: Arc::new(DisplayRow::new(vec![glyph], vec![]).showing(vec![shows]).lasting()),
+    });
+    frame
 }

@@ -180,8 +180,10 @@ TYPE `inner-edges' excludes a child frame's internal border."
           (- (+ top (frame-native-height frame)) inset))))
 
 (defun pgtk-mouse-absolute-pixel-position ()
-  "Return absolute position of mouse cursor in pixels, (0 . 0) on Wayland."
-  (cons 0 0))
+  "Return the mouse cursor's (X . Y) in pixels from the root frame's corner.
+That corner is the origin of `pgtk-frame-edges' too: a Wayland surface
+does not know where it is on its display.  (0 . 0) with no pointer."
+  (or (romacs--pointer) (cons 0 0)))
 
 (defun pgtk-set-mouse-absolute-pixel-position (_x _y)
   "Move mouse pointer to absolute pixel position; Wayland moves no pointer."

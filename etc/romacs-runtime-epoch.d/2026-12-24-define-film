@@ -1,0 +1,1 @@
+define-film (lisp/ui/romacs-film.el) reads its drawings through romacs--film-compile (prims/film.rs).
