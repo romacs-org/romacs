@@ -118,12 +118,7 @@ This value is repeated for each further nested element.
 Used only when `json-encoding-pretty-print' is non-nil.")
 
 (defvar json--print-indentation-prefix "\n"
-  "String used to start indentation during encoding.
-Used only when `json-encoding-pretty-print' is non-nil.")
-
-(defvar json--print-indentation-depth 0
-  "Current indentation level during encoding.
-Dictates repetitions of `json-encoding-default-indentation'.
+  "Newline and indentation that start a line at the current nesting.
 Used only when `json-encoding-pretty-print' is non-nil.")
 
 (defvar json--print-keyval-separator ":"
@@ -208,18 +203,18 @@ This macro sets up appropriate variable bindings for
 `json-encoding-pretty-print' is non-nil."
   (declare (debug t) (indent 0))
   `(let ((json--print-indentation-prefix
-          (if json-encoding-pretty-print json--print-indentation-prefix ""))
-         (json--print-keyval-separator (if json-encoding-pretty-print ": " ":"))
-         (json--print-indentation-depth (1+ json--print-indentation-depth)))
+          (if json-encoding-pretty-print
+              (concat json--print-indentation-prefix
+                      json-encoding-default-indentation)
+            ""))
+         (json--print-keyval-separator (if json-encoding-pretty-print ": " ":")))
      ,@body))
 
 (defun json--print-indentation ()
   "Insert the current indentation for JSON encoding at point.
 Has no effect if `json-encoding-pretty-print' is nil."
   (when json-encoding-pretty-print
-    (insert json--print-indentation-prefix)
-    (dotimes (_ json--print-indentation-depth)
-      (insert json-encoding-default-indentation))))
+    (insert json--print-indentation-prefix)))
 
 ;; Reader utilities
 
@@ -455,23 +450,29 @@ Return nil if KEYWORD is not recognized as a JSON keyword."
 
 ;; String encoding
 
+(defun json--escape-char (match)
+  "Return the JSON escape for the one-character string MATCH."
+  (let* ((char (aref match 0))
+         (special (car (rassq char json-special-chars))))
+    ;; Without a short escape, use the \uNNNN form.
+    (if special (string ?\\ special) (format "\\u%04x" char))))
+
 (defun json--print-string (string &optional from)
   "Insert a JSON representation of STRING at point.
 FROM is the index of STRING to start from and defaults to 0."
-  (insert ?\")
-  (goto-char (prog1 (point) (princ string)))
-  (and from (delete-char from))
-  ;; Escape only quotation mark, backslash, and the control
-  ;; characters U+0000 to U+001F (RFC 4627, ECMA-404).
-  (while (re-search-forward (rx (in ?\" ?\\ cntrl)) nil 'move)
-    (let ((char (preceding-char)))
-      (delete-char -1)
-      (insert ?\\ (or
-                   ;; Special JSON character (\n, \r, etc.).
-                   (car (rassq char json-special-chars))
-                   ;; Fallback: UCS code point in \uNNNN form.
-                   (format "u%04x" char)))))
-  (insert ?\")
+  (let ((text (substring-no-properties
+               ;; As `princ' prints it: a raw byte of unibyte text in octal.
+               (if (multibyte-string-p string) string
+                 (prin1-to-string string t))
+               from))
+        ;; Escape only quotation mark, backslash, and the control
+        ;; characters U+0000 to U+001F (RFC 4627, ECMA-404).
+        (special (rx (in ?\" ?\\ cntrl))))
+    (insert ?\"
+            (if (string-match-p special text)
+                (replace-regexp-in-string special #'json--escape-char text t t)
+              text)
+            ?\"))
   string)
 
 (defun json-encode-string (string)
