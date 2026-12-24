@@ -685,9 +685,7 @@ extending any keys already present."
       result)))
 
 (defun use-package--macroexp-compiling-p ()
-  (if (fboundp 'macroexp-compiling-p)
-      (macroexp-compiling-p)
-    (bound-and-true-p byte-compile-current-file)))
+  (macroexp-compiling-p))
 
 (defun use-package-normalize-keywords (name args)
   (let* ((name-symbol (if (stringp name) (intern name) name))
