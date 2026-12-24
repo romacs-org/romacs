@@ -21,7 +21,7 @@
                      ((symbol-function 'romacs-surface-destroy) #'ignore)
                      ((symbol-function 'documents--paint-marks) #'ignore))
              (setq-local bookmark-make-record-function #'documents-bookmark-record)
-             (documents-goto-page ,page ,top)
+             (when-let* ((start ,page)) (documents-goto-page start ,top))
              ,@body)
          (when documents-store--connection (sqlite-close (cdr documents-store--connection)))
          (delete-directory dir t)))))
@@ -37,6 +37,16 @@
     (documents--moved '(:page 1 :top 0 :goto 0))
     (should (equal '(1 . 123) (documents-places-tests--bookmark)))
     (should (equal '(:page 1 :top 123) (documents--desktop-data nil)))))
+
+(ert-deftest documents-places-ready-resumes-history-alone ()
+  (documents-places-tests--opening nil nil
+    (documents-store-visit documents--identity buffer-file-name documents--title 42)
+    (should-not documents--pending)
+    (documents--ready 50)
+    (documents--moved '(:page 1 :top 0 :goto 0))
+    (should (equal '(42 . 0) (documents-places-tests--bookmark)))
+    (documents--leave)
+    (should (= 42 (documents-store-page documents--identity)))))
 
 (ert-deftest documents-places-leave-before-the-jump-lands ()
   (documents-places-tests--opening 42 17
