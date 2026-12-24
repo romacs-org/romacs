@@ -528,7 +528,7 @@ left point on, unless the user moves off it.  With nil, give up."
           (cl-loop for (win . old) in before
                    for entry = (assq win romacs-agent-board--lost)
                    for now = (romacs-agent-board--window-id win)
-                   for lost = (if (and old (not (equal now old))) old
+                   for lost = (if (and old (not (eq old 'reading)) (not (equal now old))) old
                                 (and (equal old (cadr entry)) (nth 2 entry)))
                    when lost collect (list win now lost)))))
 

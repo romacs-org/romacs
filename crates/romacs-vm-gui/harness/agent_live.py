@@ -3635,8 +3635,8 @@ def history(args, base):
         result['ok'] = bool(
             home[0].split() == ['Agents', '0'] and 'All settled' in home[1] and '◇' not in home[1]
             and settled[0].split() == ['Settled', '2'] and 'AGENTS.md' not in settled[1]
-            and re.search(rf'◇ ▌list the files here .*\n +▌{re.escape(a.work.name)} · claude', settled[1])
-            and re.search(rf'◇ ▌count the lines of a\.txt .*\n +▌{re.escape(a.work.name)} · codex', settled[1])
+            and re.search(rf'◇  list the files here .*\n    {re.escape(a.work.name)} · claude', settled[1])
+            and re.search(rf'◇  count the lines of a\.txt .*\n    {re.escape(a.work.name)} · codex', settled[1])
             and all(v.split('|')[1] == 't' for v in views.values())
             and views[cid].startswith('*history: list the files here*')
             and order(views[cid], '❯ list the files here', 'Two files') and '\n  $ ls' in views[cid]
@@ -4216,6 +4216,8 @@ def board_keys(args, base):
         steps['gone'] = settled(lambda: [shown(), parity_live.read_sexp(a.eval('(current-message)'))],
                                 ['t', 'That thread is gone: the board is drawn again'])
         a.eval("(add-hook 'romacs-agent-ui-changed-hook #'romacs-agent-board--local-refresh)")
+        # A vanished thread guards its replacement until the user moves.
+        a.keys('-k', 'n')
         ret_on('say one')
         steps['after_gone'] = settled(showing, sids[0])
         open_board()
