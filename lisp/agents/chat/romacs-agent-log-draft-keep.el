@@ -58,11 +58,10 @@ queued message there is none until it is edited
 as it was sent or cleared away, the draft it found is one; that prompt,
 edited since, comes after it."
   (let ((text (romacs-agent-log--draft-text)) (recalled (car romacs-agent-log--recalled)))
-    (seq-remove (lambda (piece) (or (string-empty-p piece)
-                                   (and recalled (string-blank-p piece))
-                                   (romacs-agent-log--draft-queued-p piece)))
+    (seq-remove (lambda (piece) (or (string-empty-p piece) (romacs-agent-log--draft-queued-p piece)))
                 (list (or (and recalled romacs-agent-log--draft-kept) "")
-                      (if (equal text (car recalled)) "" text)))))
+                      (if (or (equal text (car recalled)) (and recalled (string-blank-p text)))
+                          "" text)))))
 
 (defun romacs-agent-log--draft-pieces ()
   "All this chat holds unsent, a list of texts: the composer's, then what
@@ -250,7 +249,11 @@ Update the file or a reopened composer if it still holds the saved draft."
                (when (romacs-agent-log--draft-same-p text (car (ignore-errors (romacs-agent-log--draft-of file))))
                  (romacs-agent-log--draft-hold file (or rest ""))))
               (t (with-current-buffer chat
-                   (cond (romacs-agent-log--recalled
+                   (cond (romacs-agent-log-queue--editing
+                          (when (romacs-agent-log--draft-same-p text romacs-agent-log--draft-loose)
+                            (setq romacs-agent-log--draft-loose rest)
+                            (romacs-agent-log--draft-take-unsent)))
+                         (romacs-agent-log--recalled
                           (when (romacs-agent-log--draft-same-p text romacs-agent-log--draft-kept)
                             (setq romacs-agent-log--draft-kept rest)
                             (romacs-agent-log--draft-take-unsent)))
