@@ -92,7 +92,9 @@ HEAD is text before it."
     (message "Fence face work %s (body bytes before append . counts): %S" language samples)
     (should-not
      (cl-loop for (_ . work) in samples
-              unless (and (zerop (plist-get work :outside))
+              ;; Lexing resumes a line back, whose newline may still move:
+              ;; the four faces of that line, however long the fence.
+              unless (and (<= (plist-get work :outside) (if rust 0 4))
                           (<= 1 (plist-get work :runs) 24)
                           (<= (plist-get work :native) 12)
                           (if rust
