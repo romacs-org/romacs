@@ -561,15 +561,23 @@ the same conversation%s%s."
                           ". romacs_task_switch with that provider goes on there.")
                 "No instance has room."))))))
 
+(defun romacs-agent-summary--stored-failure-reason (summary)
+  "Read host failure reason for an unloaded failed SUMMARY, or nil."
+  (when-let* ((dir (romacs-agent-summary-dir summary))
+              (status (romacs-agent--dir-status dir)))
+    (romacs-agent--host-failure-reason (romacs-agent--value (gethash "failed" status)))))
+
 (defun romacs-agent-summary-failure-reason (summary)
   "Short reason SUMMARY's last turn failed, or nil.
-Usage limits carry their own path and return nil here."
+Usage limits and interruptions return nil here."
   (and (not (romacs-agent-summary-limited summary))
        (not (romacs-agent-summary-cancelled summary))
        (let ((failed (romacs-agent-summary-failed summary)))
          (cond ((and (stringp failed) (not (string-blank-p failed))) failed)
-               ((and failed (memq (romacs-agent-summary-state summary) '(unstarted ended)))
-                (romacs-agent--failure-reason (romacs-agent-summary-reply summary)))))))
+               ((and failed (eq (romacs-agent-summary-state summary) 'unstarted))
+                (or (romacs-agent--failure-reason (romacs-agent-summary-reply summary))
+                    (and (eq failed 'stored) (romacs-agent-summary--stored-failure-reason summary))))
+               ((eq failed 'stored) (romacs-agent-summary--stored-failure-reason summary))))))
 
 (defun romacs-agent-tools--failure-in-reply-p (reason reply)
   "Whether REPLY already states failure REASON (or its truncated prefix)."

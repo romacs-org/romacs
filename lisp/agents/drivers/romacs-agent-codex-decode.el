@@ -455,18 +455,6 @@ Only an ordinary turn carries a change of effort."
                                  (and (plist-get state :compact-turn) '(:compact-turn nil))))
             (romacs-agent--codex-done turn reply (plist-get state :window))))))
 
-(defun romacs-agent--codex-error (object)
-  "Return why Codex OBJECT failed, preferring its message over codexErrorInfo."
-  (let ((err (romacs-agent--value (gethash "error" object))))
-    (cond ((hash-table-p err)
-           (let ((msg (romacs-agent--value (gethash "message" err)))
-                 (info (or (romacs-agent--value (gethash "codexErrorInfo" err))
-                           (romacs-agent--value (gethash "codex_error_info" err)))))
-             (cond ((and (stringp msg) (not (string-blank-p msg))) msg)
-                   ((and (stringp info) (not (string-blank-p info))) info)
-                   (t "error"))))
-          ((and (stringp err) (not (string-blank-p err))) err))))
-
 (defun romacs-agent--codex-done (turn reply window)
   "Decode the end of TURN using the prior REPLY and context WINDOW."
   (let* ((status (gethash "status" turn))

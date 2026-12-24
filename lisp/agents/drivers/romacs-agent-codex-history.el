@@ -206,15 +206,7 @@ on another.  Draw both in that case to avoid losing a distinct result."
 
 (defun romacs-agent-codex-history--complete (payload at)
   "Return failure flags for a `task_complete' PAYLOAD at AT, or nil."
-  (when-let* ((err (romacs-agent--value (gethash "error" payload)))
-              (reason (cond ((hash-table-p err)
-                             (let ((msg (romacs-agent--value (gethash "message" err)))
-                                   (info (or (romacs-agent--value (gethash "codex_error_info" err))
-                                             (romacs-agent--value (gethash "codexErrorInfo" err)))))
-                               (cond ((and (stringp msg) (not (string-blank-p msg))) msg)
-                                     ((and (stringp info) (not (string-blank-p info))) info)
-                                     (t "error"))))
-                            ((and (stringp err) (not (string-blank-p err))) err))))
+  (when-let* ((reason (romacs-agent--codex-error payload)))
     (romacs-agent-codex-history--tag (list :error t :reason reason) at)))
 
 (defun romacs-agent-codex-history--open-p (turn events)

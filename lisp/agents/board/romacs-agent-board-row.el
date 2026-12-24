@@ -206,9 +206,13 @@ before a worker's, as it is what `romacs-agent-board-approve' allows."
 the user; what a thread at work says it is after.  Of ROOM columns a
 project's name takes a third at most, for what is asked to show."
   (cond ((romacs-agent-board--tone row)
-         (let ((ask (romacs-agent-board--ask row)))
-           (concat (propertize (concat (romacs-truncate (or (plist-get row :project) "") (/ room 3)) " · ") 'face 'romacs-agent-board-meta)
-                   (propertize (romacs-agent-board--small ask) 'help-echo ask))))
+         (let* ((prefix (concat (romacs-truncate (or (plist-get row :project) "") (/ room 3)) " · "))
+                (ask (romacs-agent-board--ask row))
+                (text (romacs-agent-board--small ask)))
+           (concat (propertize prefix 'face 'romacs-agent-board-meta)
+                   (if (> (+ (string-width prefix) (string-width ask)) room)
+                       (propertize text 'help-echo ask)
+                     text))))
         ((memq (plist-get row :key) '(working waiting))
          (when-let* ((objective (romacs-agent-summary-objective (plist-get row :summary)))
                      ((not (member objective (list "" (romacs-agent-summary-title (plist-get row :summary)))))))

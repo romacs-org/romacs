@@ -36,6 +36,12 @@
                                        "[ \t,;:-]+")
                     "…")))))))
 
+(defun romacs-agent--host-failure-reason (value)
+  "Provider failure reason from host status VALUE, ignoring interruptions."
+  (when (and (stringp value)
+             (not (member (downcase (string-trim value)) '("interrupted" "cancelled"))))
+    (romacs-agent--failure-reason value)))
+
 (defun romacs-agent--message-sender-of (from)
   "Decode a journal message's FROM object into a plist.
 Decodes registered drivers' `:sender-fields' when available and always

@@ -140,14 +140,6 @@ from the bytes before alone, or nil."
   "Whether the session ROW is marked as owing its parent an end."
   (eql (nth 26 row) 1))
 
-(defun romacs-agent-store--row-failed (dir failed)
-  "Decode stored FAILED flag for session DIR, reading host status for its reason."
-  (when (eql failed 1)
-    (or (when-let* ((status (romacs-agent--dir-status dir))
-                    (why (romacs-agent--value (gethash "failed" status))))
-          (romacs-agent--failure-reason why))
-        t)))
-
 (defun romacs-agent-store--row-of (row)
   "The `romacs-agent' record constructed from session ROW alone, its turns
 uncounted (`romacs-agent--turns-partial') when ROW says none."
@@ -160,8 +152,7 @@ uncounted (`romacs-agent--turns-partial') when ROW says none."
                  id dir harness provider model title cwd config-dir
                  (append (and parent (list :parent parent)) (and effort (list :effort effort))
                          (and (eql plan 1) (list :plan t)) (and resume (list :resume-at resume)))
-                 (intern (or state "detached")) last cost input (or done 0) seen settled
-                 (romacs-agent-store--row-failed dir failed) mode used window
+                 (intern (or state "detached")) last cost input (or done 0) seen settled (and (eql failed 1) 'stored) mode used window
                  offer native)))
     (if turns (setf (romacs-agent-turns session) turns)
       (puthash session 0 romacs-agent--turns-partial))

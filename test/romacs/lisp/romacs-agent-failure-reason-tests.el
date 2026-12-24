@@ -4,6 +4,7 @@
 (require 'cl-lib)
 (require 'romacs-agent)
 (require 'romacs-agent-board)
+(require 'romacs-agent-service-list)
 (require 'romacs-agent-test-stored)
 
 (defconst romacs-agent-failure-reason-tests--cyber-message
@@ -272,7 +273,8 @@
       (should parsed)
       (should (string-prefix-p "[Failed: Policy violation]\n" (plist-get parsed :result)))
       (should (string-search "[Result cut at" (plist-get parsed :result)))))
-  ;; Unloaded failed row reads its reason from status.json without loading the session.
+  ;; Unloaded failed row does zero status.json I/O when building its row, and
+  ;; reads status.json on demand only when asked for its failure reason.
   (romacs-agent-test-with-store
     (let* ((romacs-agent--sessions (make-hash-table :test #'equal))
            (romacs-agent--summaries (make-hash-table :test #'equal))
@@ -280,18 +282,108 @@
            (dir (expand-file-name id (romacs-agent--state-root)))
            (s (romacs-agent--make :id id :harness 'codex :provider "codex" :title "Unloaded fail"
                                   :cwd "/tmp/romacs" :dir dir :state 'idle :done-seq 2 :seen-seq 0
-                                  :failed "Backend overloaded")))
+                                  :failed "Backend overloaded"))
+           (reads 0)
+           (orig (symbol-function 'romacs-agent--dir-status)))
       (romacs-agent-test-write-row s)
-      ;; Replace status.json failed field with the real provider error message host_ring writes.
       (let* ((file (expand-file-name "status.json" dir))
              (status (romacs-agent--read-json file)))
         (puthash "failed" "Backend overloaded" status)
         (romacs-agent--write-json file status))
-      (let* ((summary (romacs-agent-summary id))
-             (board (substring-no-properties (romacs-agent-failure-reason-tests--board-row summary))))
-        (should-not (gethash id romacs-agent--sessions))
-        (should (equal (romacs-agent-summary-failure-reason summary) "Backend overloaded"))
-        (should (string-search "Backend overloaded" board))))))
+      (cl-letf (((symbol-function 'romacs-agent--dir-status)
+                 (lambda (d) (cl-incf reads) (funcall orig d))))
+        (let ((summary (romacs-agent-summary id)))
+          (should-not (gethash id romacs-agent--sessions))
+          (should (eq (romacs-agent-summary-failed summary) 'stored))
+          (should (= reads 0))
+          (should (equal (romacs-agent-summary-failure-reason summary) "Backend overloaded"))
+          (should (= reads 1))
+          (should (string-search "Backend overloaded"
+                                 (substring-no-properties (romacs-agent-failure-reason-tests--board-row summary)))))))))
+
+(ert-deftest romacs-agent-failure-reason-string-failed-consumers ()
+  ;; String `failed' keeps boolean wire values and truthy consumers working.
+  (romacs-agent-failure-reason-tests--with (:harness 'codex :driver-state '(:turn "t1"))
+    (romacs-agent--record
+     session (romacs-mcp--object
+              "seq" 1 "t" 100.0
+              "out" (romacs-mcp--object
+                     "method" "turn/completed"
+                     "params" (romacs-mcp--object
+                               "threadId" "th"
+                               "turn" (romacs-mcp--object
+                                       "id" "t1" "status" "failed"
+                                       "error" (romacs-mcp--object "message" "Policy blocked"))))))
+    (let* ((summary (romacs-agent-summary id))
+           (end (car (romacs-agent-ends session)))
+           (service-row (romacs-agent-service-row summary)))
+      (should (equal (romacs-agent-failed session) "Policy blocked"))
+      (should (eq (gethash "failed" service-row) t))
+      (should (eq (romacs-agent-ui--state-key session) 'failed))
+      (should (eq (romacs-agent-doing session) 'failed))
+      (should (romacs-agent-tools--wakes-p session end))
+      (should (equal (romacs-agent-tools--end-state summary end) "failed")))))
+
+(ert-deftest romacs-agent-failure-reason-interrupted-not-provider-failure ()
+  ;; Interrupted turns (Codex interrupted, Agy cancelled, resumed cut, or stopped)
+  ;; must not read as a provider failure in parent wakes or romacs_task_status.
+  (dolist (spec `((codex "codex" (:turn "t1")
+                   ,(romacs-mcp--object
+                     "method" "turn/completed"
+                     "params" (romacs-mcp--object
+                               "threadId" "th"
+                               "turn" (romacs-mcp--object "id" "t1" "status" "interrupted"))))
+                  (agy "agy" (:session "s1" :prompt "session/prompt:1")
+                   ,(romacs-mcp--object
+                     "jsonrpc" "2.0" "id" "session/prompt:1"
+                     "result" (romacs-mcp--object "stopReason" "cancelled")))))
+    (pcase-let ((`(,harness ,provider ,dstate ,out) spec))
+      (romacs-agent-failure-reason-tests--with (:harness harness :provider provider :driver-state dstate)
+        (romacs-agent--record session (romacs-mcp--object "seq" 1 "t" 100.0 "out" out))
+        (let* ((summary (romacs-agent-summary id))
+               (wake (romacs-agent-tools--wake-text summary (car (romacs-agent-ends session))))
+               (parsed (romacs-agent-tools--wake-parse wake))
+               (task (romacs-agent-tools--task summary)))
+          (should (eq (romacs-agent-failed session) t))
+          (should (equal (plist-get parsed :state) "failed"))
+          (should-not (string-search "[Failed:" wake))
+          (should-not (string-search "Interrupted" wake))
+          (should-not (gethash "failureReason" task))))))
+  ;; User-stopped ended session with partial reply reports no provider failureReason.
+  (romacs-agent-failure-reason-tests--with (:harness 'codex :state 'running)
+    (setf (romacs-agent-reply session) romacs-agent-failure-reason-tests--first-sentence)
+    (romacs-agent--raise session '(:type exit :seq 2 :status 0))
+    (setf (romacs-agent-state session) 'ended (romacs-agent-failed session) t)
+    (romacs-agent--summary-stale id)
+    (should-not (gethash "failureReason" (romacs-agent-tools--task (romacs-agent-summary id)))))
+  ;; Host status.json with "interrupted" / "Interrupted" also yields nil reason.
+  (should-not (romacs-agent--host-failure-reason "interrupted"))
+  (should-not (romacs-agent--host-failure-reason "Interrupted"))
+  (should-not (romacs-agent--host-failure-reason "cancelled"))
+  (should (equal (romacs-agent--host-failure-reason "Backend overloaded") "Backend overloaded")))
+
+(ert-deftest romacs-agent-failure-reason-board-help-echo-only-when-truncated ()
+  ;; Short toned notes omit redundant help-echo; truncated notes attach full ask.
+  (romacs-agent-failure-reason-tests--with (:harness 'codex :driver-state '(:turn "t1"))
+    (romacs-agent--record
+     session (romacs-mcp--object
+              "seq" 1 "t" 100.0
+              "out" (romacs-mcp--object
+                     "method" "turn/completed"
+                     "params" (romacs-mcp--object
+                               "threadId" "th"
+                               "turn" (romacs-mcp--object
+                                       "id" "t1" "status" "failed"
+                                       "error" (romacs-mcp--object "message" "Short error"))))))
+    (let* ((summary (romacs-agent-summary id))
+           (wide (romacs-agent-failure-reason-tests--board-row summary 80))
+           (wide-pos (string-search "Short error" (substring-no-properties wide)))
+           (narrow (romacs-agent-failure-reason-tests--board-row summary 18))
+           (narrow-pos (string-search "Short" (substring-no-properties narrow))))
+      (should wide-pos)
+      (should-not (get-text-property wide-pos 'help-echo wide))
+      (should narrow-pos)
+      (should (equal (get-text-property narrow-pos 'help-echo narrow) "Short error")))))
 
 (provide 'romacs-agent-failure-reason-tests)
 ;;; romacs-agent-failure-reason-tests.el ends here
