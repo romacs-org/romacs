@@ -7,11 +7,13 @@ use super::program::First;
 use crate::emacs_char;
 use crate::engine::class::{
     CHARSET_CLASS_BIT_SPACE, CHARSET_CLASS_BIT_WORD, PosixClassCaseMode, posix_class_bits_read_ascii_syntax,
-    posix_class_bits_read_syntax, posix_class_matches, regex_char_to_unibyte, regex_scalar_char, regex_unibyte_to_char,
+    posix_class_bits_read_syntax, posix_class_matches, regex_char_to_unibyte, regex_scalar_char,
 };
-use crate::engine::syntax::{DefaultSyntaxLookup, SyntaxLookup};
+use crate::engine::facts::{Facts, Tables, class_at, text_char};
 use crate::engine::translate::{CaseTranslation, re_tr};
+use crate::standard::Standard;
 use crate::syntax_class::SyntaxClass;
+use std::ops::Range;
 
 #[derive(Clone)]
 pub(crate) enum Kind {
@@ -59,7 +61,9 @@ pub(crate) struct Class {
 #[derive(Clone, Copy)]
 pub(crate) struct Reader<'a> {
     pub(crate) translate: Option<&'a CaseTranslation>,
-    pub(crate) syntax: &'a dyn SyntaxLookup,
+    pub(crate) facts: Option<&'a Facts<'a>>,
+    /// Where the text begins in the whole, by which facts are asked for.
+    pub(crate) base: usize,
     pub(crate) multibyte: bool,
     pub(crate) kin: Option<&'a Kin>,
 }
@@ -80,6 +84,29 @@ impl Kin {
 }
 
 impl Reader<'_> {
+    /// The class of CODE, were it the character at D.
+    #[inline]
+    fn class(&self, code: u32, d: usize) -> SyntaxClass {
+        class_at(self.facts, code, self.base + d)
+    }
+
+    /// The class of CODE in TABLE.
+    #[inline]
+    pub(crate) fn class_in(&self, table: u64, code: u32) -> SyntaxClass {
+        self.facts.map_or_else(|| Standard.class(table, code), |facts| facts.class(table, code))
+    }
+
+    /// The table of the character at D, and how far around it holds.
+    pub(crate) fn stretch(&self, d: usize) -> (u64, Range<usize>) {
+        let Some(run) = self.facts.map(|facts| facts.run_at(self.base + d)) else { return (0, 0..usize::MAX) };
+        (run.table, run.start.saturating_sub(self.base)..run.end - self.base)
+    }
+
+    fn member(&self, set: u8, code: u32) -> bool {
+        let code = u32::from(regex_scalar_char(code));
+        self.facts.map_or_else(|| Standard.member(set, code), |facts| facts.member(set, code))
+    }
+
     /// The ASCII characters whose syntax can decide for CODE, itself ASCII.
     /// `None` if a character past ASCII decides.
     pub(crate) fn kin(&self, code: u8) -> Option<u128> {
@@ -260,11 +287,7 @@ impl Class {
     #[inline(never)]
     fn step_slow(&self, reader: &Reader<'_>, text: &[u8], d: usize) -> usize {
         gap::step(self.tested());
-        let (code, len) = if reader.multibyte {
-            emacs_char::string_char(&text[d..])
-        } else {
-            (regex_unibyte_to_char(text[d]), 1)
-        };
+        let Some((code, len)) = text_char(text, d, reader.multibyte) else { return 0 };
         if self.accepts(reader, code, d) { len } else { 0 }
     }
 
@@ -273,13 +296,8 @@ impl Class {
             Kind::Union(of) => of.iter().any(|class| class.accepts(reader, code, d)),
             Kind::Char(wanted) => char_equal(reader, code, *wanted),
             Kind::Any => re_tr(reader.translate, code) != u32::from(b'\n'),
-            Kind::Syntax { class, negate } => {
-                let c = emacs_char::EmacsChar::from_code_unchecked(code);
-                (reader.syntax.emacs_char_syntax_at(c, d) as u8 == *class) != *negate
-            }
-            Kind::Category { category, negate } => {
-                reader.syntax.char_has_category(regex_scalar_char(code), *category) != *negate
-            }
+            Kind::Syntax { class, negate } => (reader.class(code, d) as u8 == *class) != *negate,
+            Kind::Category { category, negate } => reader.member(*category, code) != *negate,
             Kind::Set { negate, .. } => in_set(&self.kind, reader, code, d) != *negate,
         }
     }
@@ -296,7 +314,7 @@ impl Fold<'_> {
     /// both cases, and a character folding out of ASCII is in the ranges.
     fn set_extras(&self, kind: &Kind, classes: u32) -> u128 {
         if classes == 0 && self.wide == 0 { return 0; }
-        let reader = Reader { translate: Some(self.table), syntax: &DefaultSyntaxLookup, multibyte: true, kin: None };
+        let reader = Reader { translate: Some(self.table), facts: None, base: 0, multibyte: true, kin: None };
         (0..0x80u32).filter(|&c| in_set(kind, &reader, c, 0)).fold(0, |set, c| set | 1 << c)
     }
 }
@@ -308,12 +326,14 @@ fn in_set(kind: &Kind, reader: &Reader<'_>, code: u32, d: usize) -> bool {
     let raw = !reader.multibyte && emacs_char::char_byte8_p(code);
     let folded = if raw { code } else { re_tr(reader.translate, code) };
     let mode = PosixClassCaseMode::from_translation(reader.translate);
-    let holds = |tested, classes| posix_class_matches((tested, code), classes, Some(d), reader.syntax, mode);
+    let holds = |tested, classes| posix_class_matches((tested, code), classes, || reader.class(tested, d), mode);
     if let Some(b) = regex_char_to_unibyte(folded) {
         // The bitmap shows every other class.
         let by_syntax = classes & (CHARSET_CLASS_BIT_SPACE | CHARSET_CLASS_BIT_WORD);
-        return bitmap[usize::from(b / 8)] >> (b % 8) & 1 != 0 || (b.is_ascii() && by_syntax != 0
-            && members(reader.kin.map_or(1 << b, |kin| kin.0[usize::from(b)])).any(|c| holds(u32::from(c), by_syntax)));
+        return bitmap[usize::from(b / 8)] >> (b % 8) & 1 != 0 || (b.is_ascii() && by_syntax != 0 && match reader.kin {
+            None => holds(folded, by_syntax),
+            Some(kin) => members(kin.0[usize::from(b)]).any(|c| holds(u32::from(c), by_syntax)),
+        });
     }
     let wide = if reader.multibyte { folded } else { code };
     let after = ranges.partition_point(|&(_, hi)| hi < wide);
@@ -344,17 +364,17 @@ mod tests {
     /// A table unlike the standard one: `a` is whitespace, space punctuation,
     /// `_` and `-` word constituents.
     struct Odd;
-    impl SyntaxLookup for Odd {
-        fn char_syntax(&self, c: char) -> SyntaxClass {
-            match c {
-                'a' => SyntaxClass::Whitespace,
-                ' ' => SyntaxClass::Punctuation,
-                '_' | '-' => SyntaxClass::Word,
-                _ => DefaultSyntaxLookup.char_syntax(c),
+    impl Tables for Odd {
+        fn class(&self, _: u64, code: u32) -> SyntaxClass {
+            match char::from_u32(code) {
+                Some('a') => SyntaxClass::Whitespace,
+                Some(' ') => SyntaxClass::Punctuation,
+                Some('_' | '-') => SyntaxClass::Word,
+                _ => Standard.class(0, code),
             }
         }
-        fn char_has_category(&self, c: char, cat: u8) -> bool {
-            DefaultSyntaxLookup.char_has_category(c, cat)
+        fn member(&self, set: u8, code: u32) -> bool {
+            Standard.member(set, code)
         }
     }
 
@@ -379,13 +399,13 @@ mod tests {
             for fold in [false, true] {
                 let pattern = regex_compile(&source, false, fold).expect("compiles");
                 for class in &pattern.program.classes {
-                    for syntax in [&DefaultSyntaxLookup as &dyn SyntaxLookup, &Odd] {
-                        let reader = Reader { translate: pattern.translation(), syntax, multibyte: true, kin: pattern.program.kin.as_ref() };
+                    for facts in [None, Some(&Facts::new(&Odd as &dyn Tables))] {
+                        let reader = Reader { translate: pattern.translation(), facts, base: 0, multibyte: true, kin: pattern.program.kin.as_ref() };
                         for byte in 0..0x80u8 {
                             let accepts = class.accepts(&reader, u32::from(byte), 0);
                             assert_eq!(class.step(&reader, &[byte], 0) == 1, accepts, "{source:?} fold={fold} {byte:#x}");
                             assert!(!accepts || class.first().has(byte), "{source:?} fold={fold} {byte:#x}");
-                            let admits = |(bytes, classes)| SyntaxLead { bytes, classes }.admits(byte, &mut LeadMemo::new(), &reader);
+                            let admits = |(bytes, classes)| SyntaxLead { bytes, classes }.admits(byte, 0, &mut LeadMemo::new(), &reader);
                             assert!(!accepts || class.lead().is_none_or(admits), "{source:?} fold={fold} {byte:#x}");
                         }
                     }

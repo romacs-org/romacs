@@ -13,7 +13,7 @@ use super::one_char::{Reader, char_equal};
 use super::parse::MAX_GROUP;
 use super::program::{Inst, Program};
 use super::search::Found;
-use super::subject::{Subject, text_char};
+use super::facts::{Subject, text_char};
 use crate::emacs_char;
 use crate::engine::class::regex_unibyte_to_char;
 use crate::engine::translate::re_tr;
@@ -397,7 +397,7 @@ impl Matcher {
 
     /// The match at POS, its groups left in `slots`. In lockstep, that of the
     /// first start from POS to LAST which has one.
-    pub(crate) fn candidate(&mut self, subject: &Subject<'_>, more: bool, pos: usize, last: usize) -> Result<Option<Found>, Stop> {
+    pub(crate) fn candidate(&mut self, subject: &Subject<'_>, pos: usize, last: usize) -> Result<Option<Found>, Stop> {
         let program = &subject.pattern.program;
         #[cfg(test)]
         { self.tried += 1; }
@@ -418,7 +418,7 @@ impl Matcher {
             if work == 0 { self.pace = Pace::Broke; }
         }
         let attempts = self.pace != Pace::Broke || program.alone || self.affords();
-        let mut machine = Machine { matcher: self, program, subject, reader, more, exact };
+        let mut machine = Machine { matcher: self, program, subject: *subject, reader, exact };
         let end = if attempts { machine.run::<false>(0, pos) } else { End::Spent };
         let found = match end {
             End::Found(end) => Found { start: pos, end },
@@ -469,10 +469,8 @@ fn limit(program: &Program) -> (u64, &'static str) {
 struct Machine<'a> {
     matcher: &'a mut Matcher,
     program: &'a Program,
-    subject: &'a Subject<'a>,
+    subject: Subject<'a>,
     reader: Reader<'a>,
-    /// More text follows `subject.stop`.
-    more: bool,
     /// Literals compare as bytes.
     exact: bool,
 }
@@ -582,8 +580,8 @@ impl Machine<'_> {
                         if count < limit as usize { flow!(self.set::<STEP>(slot, count + 1)); }
                         pc += 1;
                     }
-                    Inst::Assert(assertion) => {
-                        go = self.subject.holds(assertion, d);
+                    Inst::Assert(mark) => {
+                        go = self.subject.has(mark, d);
                         pc += 1;
                     }
                     Inst::Backref(group) => {
@@ -591,7 +589,7 @@ impl Machine<'_> {
                         pc += 1;
                     }
                     Inst::Match => {
-                        if self.more && d >= stop { return self.wants_more(); }
+                        if self.subject.more && d >= stop { return self.wants_more(); }
                         if !program.posix || d >= stop { return End::Found(d); }
                         if self.matcher.best.as_ref().is_none_or(|&(end, _)| d > end) {
                             gap::step(program.slots / 8);
@@ -604,7 +602,7 @@ impl Machine<'_> {
                 }
             }
             if !go {
-                if self.more && d >= stop { return self.wants_more(); }
+                if self.subject.more && d >= stop { return self.wants_more(); }
                 (pc, d) = flow!(self.retry::<STEP>());
             }
         }
@@ -619,7 +617,7 @@ impl Machine<'_> {
     #[cold]
     #[inline(never)]
     fn refuel(&mut self, d: usize) -> Flow<()> {
-        self.matcher.check(self.subject, d)
+        self.matcher.check(&self.subject, d)
     }
 
     /// The matches to try next, or the end of the candidate.
@@ -653,7 +651,7 @@ impl Machine<'_> {
             // No instruction runs between this choice and the next: pay for it
             // and for the character it looked at.
             self.matcher.fuel -= 2;
-            self.matcher.breathe(self.subject)?;
+            self.matcher.breathe(&self.subject)?;
         }
     }
 
@@ -664,7 +662,7 @@ impl Machine<'_> {
             let from = self.matcher.undo.len().saturating_sub(STRETCH).max(mark);
             self.matcher.spend(self.matcher.undo.len() - from);
             for (slot, value) in self.matcher.undo.drain(from..).rev() { self.matcher.slots[slot as usize] = value; }
-            self.matcher.breathe(self.subject)?;
+            self.matcher.breathe(&self.subject)?;
         }
         Ok(())
     }
@@ -705,7 +703,7 @@ impl Machine<'_> {
                 return if window == literal { (true, d + literal.len()) } else { (false, d) };
             }
             // Report the end of the text only if all before it matched.
-            return (false, if self.more && literal.starts_with(text) { d + text.len() } else { d });
+            return (false, if self.subject.more && literal.starts_with(text) { d + text.len() } else { d });
         }
         let (same, end) = self.folded_literal(literal, d);
         self.matcher.fuel -= ((end - d) / 4).cast_signed() as i64;
@@ -726,7 +724,7 @@ impl Machine<'_> {
     /// at D, if they are the same.
     #[inline]
     fn literal_char(&self, literal: &[u8], at: usize, d: usize) -> Option<(usize, usize)> {
-        let Subject { text, stop, pattern, .. } = *self.subject;
+        let (text, stop, pattern) = (self.subject.text, self.subject.stop, self.subject.pattern);
         if d >= stop { return None; }
         let (byte, wanted) = (text[d], literal[at]);
         if byte < 0x80 && wanted < 0x80 {
@@ -757,7 +755,7 @@ impl Machine<'_> {
             self.matcher.fuel -= (a.len() / 128).cast_signed() as i64;
             same = a == b;
             if !same { break; }
-            self.matcher.breathe(self.subject)?;
+            self.matcher.breathe(&self.subject)?;
         }
         Ok((same || (self.reader.translate.is_some() && self.folds_to(captured, window)?), next))
     }

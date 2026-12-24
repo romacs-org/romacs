@@ -1,11 +1,12 @@
 //! What a pattern reads beside its text. `CompiledPattern::reads_lookup`:
-//! which may consult the `SyntaxLookup` a search is given, so a host may pass
-//! the constant `DefaultSyntaxLookup` in place of the one it would prepare.
+//! which may ask the `Facts` a search is given, so a host may pass none in
+//! place of the ones it would prepare.
 //! `CompiledPattern::is_line_local`: which match within a line by characters
 //! alone.
 
 use crate::engine::pattern::regex_compile;
-use crate::engine::syntax::{DefaultSyntaxLookup, SyntaxLookup};
+use crate::engine::facts::Tables;
+use crate::standard::Standard;
 use crate::test_utils::{re_search};
 use crate::syntax_class::SyntaxClass;
 
@@ -13,30 +14,24 @@ use crate::syntax_class::SyntaxClass;
 /// else a word constituent, and each category flipped. Whatever reads it
 /// answers otherwise than the standard, on any character.
 struct Hostile;
-impl SyntaxLookup for Hostile {
-    fn char_syntax(&self, c: char) -> SyntaxClass {
-        if DefaultSyntaxLookup.char_syntax(c) == SyntaxClass::Word { SyntaxClass::Punctuation } else { SyntaxClass::Word }
+impl Tables for Hostile {
+    fn class(&self, _: u64, code: u32) -> SyntaxClass {
+        if Standard.class(0, code) == SyntaxClass::Word { SyntaxClass::Punctuation } else { SyntaxClass::Word }
     }
-    fn char_has_category(&self, c: char, cat: u8) -> bool {
-        !DefaultSyntaxLookup.char_has_category(c, cat)
-    }
-    fn position_dependent(&self) -> bool {
-        false
+    fn member(&self, set: u8, code: u32) -> bool {
+        !Standard.member(set, code)
     }
 }
 
 /// A table under which every character is a word constituent with every
 /// category: it moves word boundaries, which the inverted table keeps.
 struct AllWord;
-impl SyntaxLookup for AllWord {
-    fn char_syntax(&self, _c: char) -> SyntaxClass {
+impl Tables for AllWord {
+    fn class(&self, _: u64, _: u32) -> SyntaxClass {
         SyntaxClass::Word
     }
-    fn char_has_category(&self, _c: char, _cat: u8) -> bool {
+    fn member(&self, _: u8, _: u32) -> bool {
         true
-    }
-    fn position_dependent(&self) -> bool {
-        false
     }
 }
 
@@ -51,9 +46,9 @@ const PLAIN: &[&str] = &[
 ];
 const SUBJECTS: &[&str] = &["/tmp/ffc-none", "/: x", "a-b c", "file.gpg", "foo", "xx yy", "abc abc", "", "/ssh:host:"];
 
-fn first(pattern: &str, subject: &str, lookup: &dyn SyntaxLookup) -> Option<usize> {
+fn first(pattern: &str, subject: &str, tables: &dyn Tables) -> Option<usize> {
     let compiled = regex_compile(pattern, false, false).expect("pattern compiles");
-    re_search(&compiled, subject.as_bytes(), 0, subject.len().cast_signed(), lookup, usize::MAX).map(|(at, _)| at)
+    re_search(&compiled, subject.as_bytes(), 0, subject.len().cast_signed(), tables, usize::MAX).map(|(at, _)| at)
 }
 
 #[test]
@@ -70,8 +65,8 @@ fn each_construct_that_reads_the_table_says_so() {
 fn a_pattern_that_reads_no_table_matches_alike_under_any() {
     for pattern in PLAIN {
         for subject in SUBJECTS.iter().chain(&["\u{e9}", "\u{3042}", "\u{2014}", "9z", "X"]) {
-            assert_eq!(first(pattern, subject, &Hostile), first(pattern, subject, &DefaultSyntaxLookup), "{pattern} on {subject:?}");
-            assert_eq!(first(pattern, subject, &AllWord), first(pattern, subject, &DefaultSyntaxLookup), "{pattern} on {subject:?}");
+            assert_eq!(first(pattern, subject, &Hostile), first(pattern, subject, &Standard), "{pattern} on {subject:?}");
+            assert_eq!(first(pattern, subject, &AllWord), first(pattern, subject, &Standard), "{pattern} on {subject:?}");
         }
     }
 }
@@ -83,7 +78,7 @@ fn the_reading_patterns_do_see_the_table() {
     for pattern in READING {
         assert!(
             SUBJECTS.iter().chain(&["-", " ", "a", "\u{e9}", "\u{3042}", "\u{2014}"]).any(|subject| {
-                let standard = first(pattern, subject, &DefaultSyntaxLookup);
+                let standard = first(pattern, subject, &Standard);
                 first(pattern, subject, &Hostile) != standard || first(pattern, subject, &AllWord) != standard
             }),
             "{pattern}"

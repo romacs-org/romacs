@@ -5,7 +5,7 @@ use crate::EmacsStr;
 use crate::engine::gap;
 use crate::engine::pattern::{CompiledPattern, regex_compile_lisp_with_translation};
 use crate::engine::search::{STARTS, Search, Window};
-use crate::engine::syntax::DefaultSyntaxLookup;
+use crate::standard::Standard;
 use crate::engine::translate::CaseTranslation;
 use crate::test_utils::{Rng, find, lab, match_at};
 
@@ -19,7 +19,7 @@ fn searched(pattern: &CompiledPattern, text: &str, more: bool, allowance: Option
     let size = text.len().cast_signed();
     let each = |(start, range)| gap::longest(300, || {
         drop(lab(|lab| (lab.quit, lab.allowance) = (gap::look, allowance), || {
-            find(pattern, text.as_bytes(), start, range, &DefaultSyntaxLookup, 0, more)
+            find(pattern, text.as_bytes(), start, range, &Standard, 0, more)
         }));
     });
     each((0, size)).max(each((text.len(), -size)))
@@ -95,7 +95,7 @@ fn long_ways_back_are_looked_from() {
     let sparse = compile(r"\(?:[a-f]\|[a-f]\)*\(?:[a-f]\|[a-f]\)*[;,]", false).expect("compiles");
     let text = "x".repeat(4_000_000) + &"a".repeat(2_500_000);
     let passed = gap::longest(0, || drop(lab(|lab| lab.quit = gap::look, || {
-        find(&sparse, text.as_bytes(), text.len(), -text.len().cast_signed(), &DefaultSyntaxLookup, 0, false)
+        find(&sparse, text.as_bytes(), text.len(), -text.len().cast_signed(), &Standard, 0, false)
     })));
     assert!(undone <= 32_768 && passed <= 32_768, "{undone} undone, {passed} passed");
 }
@@ -107,7 +107,7 @@ fn undoing_one_choice_is_looked_from() {
     let pattern = compile(&format!(r"\(?:{body}\)\{{2000\}}x\|bz"), false).expect("compiles");
     let text = "bcde".repeat(16_000) + "y";
     let gap = gap::longest(300, || {
-        assert_eq!(lab(|lab| (lab.quit, lab.allowance) = (gap::look, Some(u64::MAX)), || match_at(&pattern, text.as_bytes(), 0, text.len(), &DefaultSyntaxLookup, 0, false)).0, Ok(None));
+        assert_eq!(lab(|lab| (lab.quit, lab.allowance) = (gap::look, Some(u64::MAX)), || match_at(&pattern, text.as_bytes(), 0, text.len(), &Standard, 0, false)).0, Ok(None));
     });
     assert!(gap <= 32_768, "{gap}");
 }
@@ -122,7 +122,7 @@ fn searches_without_a_start_look_together() {
             let text = "a".repeat(size);
             let looks = std::cell::Cell::new(0);
             for _ in 0..4_000_000 / size {
-                let window = Window { text: text.as_bytes(), stop: size, more: false, syntax: &DefaultSyntaxLookup, point: 0, quit: &|| { looks.set(looks.get() + 1); false } };
+                let window = Window { text: text.as_bytes(), stop: size, more: false, base: 0, facts: None, mark: 0, quit: &|| { looks.set(looks.get() + 1); false } };
                 assert_eq!(Search::default().find(&pattern, window, 0, size), Ok(None));
             }
             assert!(looks.get() >= 5, "{source} in {size} bytes: {} looks", looks.get());
@@ -151,7 +151,7 @@ fn searches_in_a_row_look_as_one_does() {
             let size = 1 + length.below(4096);
             let text = &texts(size)[length.below(4)];
             for _ in 0..24 {
-                assert!(match_at(&pattern, text.as_bytes(), 0, text.len(), &DefaultSyntaxLookup, 0, false).is_ok(), "{source}");
+                assert!(match_at(&pattern, text.as_bytes(), 0, text.len(), &Standard, 0, false).is_ok(), "{source}");
             }
         }
     }
@@ -162,7 +162,7 @@ fn searches_in_a_row_look_as_one_does() {
 fn a_search_over_many_windows_looks() {
     let text = "a".repeat(4096);
     let pattern = compile(r"\s-b", false).expect("compiles");
-    let window = |text| Window { text, stop: 4096, more: true, syntax: &DefaultSyntaxLookup, point: 0, quit: &gap::look };
+    let window = |text| Window { text, stop: 4096, more: true, base: 0, facts: None, mark: 0, quit: &gap::look };
     let gap = gap::longest(0, || {
         let mut search = Search::default();
         for _ in 0..1000 { assert_eq!(search.find(&pattern, window(text.as_bytes()), 0, 4096), Ok(None)); }

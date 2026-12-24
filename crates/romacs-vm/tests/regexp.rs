@@ -217,6 +217,34 @@ fn multi_chunk_seam_searches_match_pinned_gnu() {
     assert_matches_pinned_gnu(SEAMS.split("\n;;\n").map(str::trim));
 }
 
+/// Properties lie in the whole buffer, a search in the narrowed part of it,
+/// piece by piece: each is a descriptor, a table or neither, some across a
+/// seam.
+#[test]
+fn syntax_properties_in_a_narrowing_match_pinned_gnu() {
+    assert_matches_pinned_gnu([r#"(with-temp-buffer
+      (let ((parse-sexp-lookup-properties t) (table (copy-syntax-table)) (i 0) (out nil))
+        (modify-syntax-entry ?- "w" table)
+        (modify-syntax-entry ?e "_" table)
+        (while (< i 9000) (insert "é-d ef;-h\n") (setq i (1+ i)))
+        (setq i (- (point-max) 8))
+        (while (> i 40)
+          (put-text-property i (+ i 1 (% i 7)) 'syntax-table (nth (% i 4) (list '(2) table '(1) nil)))
+          (setq i (- i 11 (% i 13))))
+        (dolist (from '(5 40))
+          (narrow-to-region from (- (point-max) 6))
+          (dolist (rx '("\\`\\w" "\\w-+\\w" "\\_<\\w+\\_>" "\\s_+" "\\sw+;\\=?" "\\S-+$" "\\b;\\b"))
+            (let ((h 0) (n 0))
+              (goto-char (point-min))
+              (while (re-search-forward rx nil t)
+                (setq n (1+ n) h (% (+ (* h 31) (match-beginning 0) (* 7 (point))) 1000000007)))
+              (goto-char (point-max))
+              (while (re-search-backward rx nil t)
+                (setq n (1+ n) h (% (+ (* h 31) (match-end 0) (* 7 (point))) 1000000007)))
+              (setq out (cons (list from rx n h) out)))))
+        out))"#]);
+}
+
 #[test]
 fn point_anchored_backward_searches_match_pinned_gnu() {
     assert_matches_pinned_gnu([

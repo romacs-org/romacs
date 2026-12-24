@@ -4,7 +4,7 @@
 use crate::engine::pattern::regex_compile;
 use crate::engine::pattern::CompiledPattern;
 use crate::engine::required::{Required, derive};
-use crate::engine::syntax::DefaultSyntaxLookup;
+use crate::standard::Standard;
 use crate::test_utils::{every_start, re_search};
 
 fn required(pattern: &CompiledPattern) -> Option<u8> {
@@ -18,7 +18,7 @@ fn compile(source: &str, fold: bool) -> CompiledPattern {
 }
 
 fn found(pattern: &CompiledPattern, text: &[u8], start: usize, range: isize, point: usize) -> Found {
-    re_search(pattern, text, start, range, &DefaultSyntaxLookup, point)
+    re_search(pattern, text, start, range, &Standard, point)
         .map(|(at, regs)| (at, regs.start.to_vec(), regs.end.to_vec()))
 }
 

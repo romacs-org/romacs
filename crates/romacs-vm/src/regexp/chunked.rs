@@ -1,7 +1,7 @@
 //! Bounded-horizon regex search and match directly over `romacs_store::Text`
 //! chunks, eliminating the duplicate `SearchView`/`GapText` buffer copy.
 use crate::{line_events::Registers, regexp::SEARCH_MARGIN, text_access::TextRef};
-use romacs_regex::{self as regex, Answer, CompiledPattern, Found, Quit, Stop, SyntaxLookup};
+use romacs_regex::{self as regex, Answer, CompiledPattern, Facts, Found, Quit, Stop};
 use romacs_store::{Cursor, Slice, Text};
 use std::cell::RefCell;
 use std::ops::Range;
@@ -69,17 +69,14 @@ pub(crate) fn ceil_boundary(text: &Text, cur: &mut Cursor<'_>, low: usize, high:
     if text.byte_of_char(ch) == at { at } else { text.byte_of_char(ch + 1).min(high) }
 }
 
-#[inline]
-fn rel_point(point: usize, ws: usize, we: usize) -> usize {
-    if point >= ws && point <= we { point - ws } else { usize::MAX }
-}
-
 /// A chunk's bytes and the window (START, END) of the text they are.
 type Chunk<'a> = (&'a [u8], usize, usize);
 
-/// A search over pieces of the text, and where the last one starts.
+/// A search over pieces of the text from `low`, and where the last one
+/// starts.
 struct Asked {
     engine: regex::Search,
+    low: usize,
     base: usize,
 }
 
@@ -92,13 +89,12 @@ impl Asked {
     }
 }
 
-/// A search's pattern, the syntax it reads and how a chunk rebases it, and
-/// what may stop it.
+/// A search's pattern, what is known of the accessible text if it asks for
+/// that, and what may stop it.
 #[derive(Clone, Copy)]
 pub(super) struct Query<'a> {
     pub(super) pat: &'a CompiledPattern,
-    pub(super) syntax: &'a dyn SyntaxLookup,
-    pub(super) rebase: &'a dyn Fn(usize),
+    pub(super) facts: Option<&'a Facts<'a>>,
     pub(super) quit: Quit<'a>,
 }
 
@@ -116,10 +112,10 @@ impl Query<'_> {
     #[inline]
     fn ask(&self, search: &mut Asked, piece: &Piece<'_>, point: usize, ask: impl FnOnce(&mut regex::Search, regex::Window<'_>) -> Answer) -> Answer {
         let &Piece { bytes, start, stop, more } = piece;
-        (self.rebase)(start);
         search.base = start;
-        let point = rel_point(point, start, start + bytes.len());
-        match ask(&mut search.engine, regex::Window { text: bytes, stop: stop - start, more, syntax: self.syntax, point, quit: self.quit }) {
+        // Point may lie before the accessible text, where no gap is.
+        let (base, mark) = (start - search.low, point.wrapping_sub(search.low));
+        match ask(&mut search.engine, regex::Window { text: bytes, stop: stop - start, more, base, facts: self.facts, mark, quit: self.quit }) {
             Ok(found) => Ok(found.map(|found| Found { start: start + found.start, end: start + found.end })),
             Err(Stop::More(at)) => Err(Stop::More(start + at)),
             Err(stop) => Err(stop),
@@ -210,7 +206,7 @@ impl<'a> ChunkSearch<'a> {
             text: buffer.store_text(), low: visible.start.0, high: visible.end.0,
             multibyte: buffer.multibyte(), point: buffer.point().0,
         };
-        Self { of, scratch: Vec::new(), search: Asked { engine: regex::Search::default(), base: 0 } }
+        Self { of, scratch: Vec::new(), search: Asked { engine: regex::Search::default(), low: of.low, base: 0 } }
     }
 
     /// The match at `origin` (`looking-at`) that ends by `stop`: in most

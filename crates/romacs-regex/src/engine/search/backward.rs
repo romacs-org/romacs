@@ -2,6 +2,7 @@
 
 use super::starts::StartAnchor;
 use super::{End, Scan};
+use crate::engine::gap;
 use crate::engine::syntax_lead::{LeadMemo, SyntaxLead};
 use memchr::memmem::FinderRev;
 
@@ -16,15 +17,10 @@ impl Scan<'_, '_> {
             StartAnchor::None => {}
         }
         // What a match here would begin with is not all in the window.
-        if self.more && start >= subject.stop { return self.candidate(start); }
-        if let Some(lead) = &program.lead {
-            // Only the matcher can read a syntax property.
-            let plain = !subject.syntax.position_dependent()
-                || subject.syntax.plain_syntax_until(self.last) >= (start + 1).min(subject.text.len());
-            return if plain { self.syntax_backward(start, lead) } else { self.every_backward(start) };
-        }
+        if self.subject.more && start >= subject.stop { return self.candidate(start); }
+        if let Some(lead) = &program.lead { return self.syntax_backward(start, lead); }
         if let Some(finder) = subject.pattern.literals.backward(subject.pattern)
-            && (!self.more || finder.needle().len() <= subject.stop - start)
+            && (!self.subject.more || finder.needle().len() <= subject.stop - start)
         {
             return self.literal_backward(start, finder);
         }
@@ -58,7 +54,12 @@ impl Scan<'_, '_> {
         if start == text.len() && let Some(end) = self.candidate(start) { return Some(end); }
         let mut hi = (start + 1).min(text.len());
         while self.last < hi {
-            hi = self.last + text[self.last..hi].iter().rposition(|&b| lead.admits(b, &mut memo, &reader))?;
+            let (table, run) = reader.stretch(hi - 1);
+            let lo = run.start.max(self.last);
+            let found = text[lo..hi].iter().rposition(|&b| lead.admits(b, table, &mut memo, &reader));
+            gap::pass(hi - lo - found.unwrap_or(0));
+            let Some(index) = found else { hi = lo; continue };
+            hi = lo + index;
             if !self.inside_char(hi) && let Some(end) = self.candidate(hi) { return Some(end); }
         }
         None

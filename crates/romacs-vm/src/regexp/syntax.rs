@@ -2,7 +2,7 @@
 //! reads it; the borrow of the VM keeps it unchanged for that call.
 use super::{Fault, Object, Primitive, SearchResult, Value, Vm, regex};
 use crate::char_table::CharTable;
-use regex::{SyntaxClass, SyntaxLookup};
+use regex::{Run, SyntaxClass, Tables};
 
 pub(crate) fn parse_syntax_descriptor(description: &crate::lstring::OwnedStr) -> std::result::Result<Option<(i64, Option<u32>)>, String> {
     let first = description.bytes.first().copied().unwrap_or(0);
@@ -92,15 +92,15 @@ mod tests {
         );
         let source = vm.regexp_syntax(None).ok().unwrap();
         let before = VmSyntax::new(&vm, source);
-        assert_eq!(before.char_syntax('β'), SyntaxClass::Word);
-        assert_eq!(before.char_syntax('γ'), SyntaxClass::Punctuation);
+        assert_eq!(before.class(0, 'β'.into()), SyntaxClass::Word);
+        assert_eq!(before.class(0, 'γ'.into()), SyntaxClass::Punctuation);
         run(
             &mut vm,
             "(aset syntax-child 946 nil) (set-char-table-range syntax-parent '(128 . 4194303) '(3))",
         );
         let source = vm.regexp_syntax(None).ok().unwrap();
         let after = VmSyntax::new(&vm, source);
-        assert_eq!(after.char_syntax('β'), SyntaxClass::Symbol);
+        assert_eq!(after.class(0, 'β'.into()), SyntaxClass::Symbol);
         let value = run(&mut vm, r#"(string-match "\\s_" "β")"#);
         assert_eq!(value, Value::integer(0).unwrap());
     }
@@ -119,7 +119,7 @@ mod tests {
         );
         assert_eq!(vm.display(value).unwrap(), "((4 . 955) (4 . 41))");
         let source = vm.regexp_syntax(None).ok().unwrap();
-        assert_eq!(VmSyntax::new(&vm, source).char_syntax('β'), SyntaxClass::Open);
+        assert_eq!(VmSyntax::new(&vm, source).class(0, 'β'.into()), SyntaxClass::Open);
     }
 
     #[test]
@@ -166,7 +166,7 @@ impl SyntaxSource {
 }
 
 /// A string or buffer whose `syntax-table` properties a search reads, and
-/// the offset in it of the engine's first byte.
+/// where in it the text searched begins.
 #[derive(Clone, Copy)]
 struct PropertySubject {
     object: Value,
@@ -176,21 +176,15 @@ struct PropertySubject {
 pub(crate) struct VmSyntax<'a> {
     vm: &'a Vm,
     table: crate::char_table::TableReader<'a>,
-    /// The classes of the ASCII characters this call has read: an entry
-    /// is a cons a program may alter without writing the table, so its
-    /// class is read from it once a call, during which no program runs.
-    // CELL(Plain)
-    ascii: [std::cell::Cell<Option<SyntaxClass>>; 128],
     /// The current buffer's category table (else the standard one), which
     /// `\\cX` tests, as `CHAR_HAS_CATEGORY` reads `BVAR (current_buffer,
     /// category_table)`.
     // CELL(Passing): The category table's reader, borrowing the VM for one search, made at
     // its first `\\cX' test.
     categories: std::cell::OnceCell<Option<crate::char_table::TableReader<'a>>>,
-    /// The subject's base offset and `syntax-table` reader, for a buffer or string:
-    /// a search reads the property and unset bounds from one cached reader.
-    // CELL(Plain)
-    reader: Option<(std::cell::Cell<usize>, crate::store_val::StoreKeyReader<'a>)>,
+    /// Where the text begins in the subject, and the reader of its
+    /// `syntax-table` properties.
+    reader: Option<(usize, crate::store_val::StoreKeyReader<'a>)>,
 }
 /// The current buffer's category table, else the standard one; none before
 /// either exists (a bare VM), when the built-in default stands in.
@@ -216,94 +210,62 @@ impl<'a> VmSyntax<'a> {
                 Object::String(s) | Object::RawString(s) => crate::store_val::StoreKeyReader::new(s.properties.runs(), &vm.store_pool, crate::properties::Key::SYNTAX_TABLE),
                 _ => return None,
             };
-            Some((std::cell::Cell::new(s.base), r))
+            Some((s.base, r))
         });
         Self {
             vm,
             table: vm.char_table_reader(source.table),
-            // A constant, not `from_fn': its closure, called out of line
-            // for each slot, cost more than many searches.
-            ascii: [const { std::cell::Cell::new(None) }; 128],
             reader,
             categories: std::cell::OnceCell::new(),
         }
     }
-    /// Rebase the `syntax-table` property reader to a new slice start without
-    /// rebuilding the table or ASCII caches.
+    /// What a search is told of its text.
     #[inline]
-    pub(crate) fn set_base(&self, base: usize) {
-        if let Some((slot, _)) = &self.reader {
-            slot.set(base);
-        }
+    pub(super) fn facts(&self) -> regex::Facts<'_> {
+        regex::Facts::new(self)
     }
-    /// CODE's class in the table: an ASCII character's from the memo after
-    /// its first read in this call, as SYNTAX reads one array slot.
     #[inline]
-    fn class(&self, code: u32) -> SyntaxClass {
-        let Some(memo) = self.ascii.get(code as usize) else { return self.read_class(code) };
-        if let Some(class) = memo.get() { return class; }
-        let class = self.read_class(code);
-        memo.set(Some(class));
-        class
-    }
-    #[inline(never)]
-    fn read_class(&self, code: u32) -> SyntaxClass {
+    fn current_class(&self, code: u32) -> SyntaxClass {
         self.table.get(code).map_or(SyntaxClass::Whitespace, |entry| self.vm.syntax_entry_class(entry))
     }
-    /// The class a `syntax-table` property gives CODE at POS, if any.
-    #[inline]
-    fn property_class(&self, code: u32, pos: usize) -> Option<SyntaxClass> {
-        let (base, reader) = self.reader.as_ref()?;
-        self.subject_property_class(base.get(), reader, code, pos)
-    }
+
+    /// CODE's class by a property's VALUE, or the current table's where that
+    /// gives none. Out of the way of the reads most texts make.
     #[inline(never)]
-    fn subject_property_class(&self, base: usize, reader: &crate::store_val::StoreKeyReader<'_>, code: u32, pos: usize) -> Option<SyntaxClass> {
-        let value = reader.get(base + pos)?;
-        self.vm.regexp_property_class(value, code)
-    }
-}
-impl VmSyntax<'_> {
-    /// `char_syntax_at` for a character code, raw bytes included.
-    #[inline]
-    pub(crate) fn code_syntax_at(&self, code: u32, pos: usize) -> SyntaxClass {
-        self.property_class(code, pos).unwrap_or_else(|| self.class(code))
+    fn property_class(&self, value: Value, code: u32) -> SyntaxClass {
+        self.vm.regexp_property_class(value, code).unwrap_or_else(|| self.current_class(code))
     }
 }
 
-/// A plain cache hit never needs a VM table or subject properties.
-pub(super) fn lookup<'a>(syntax: Option<&'a VmSyntax<'_>>) -> &'a dyn SyntaxLookup {
-    match syntax { Some(s) => s, None => &regex::DefaultSyntaxLookup }
-}
+/// An entry is a cons a program may alter without writing its table. No
+/// program runs while a [`regex::Facts`] over these keeps what it was told.
+///
+/// Table 0 is the current one. Another is a property's value, a table or a
+/// descriptor, by its bits: no collection moves it in that time either.
+impl Tables for VmSyntax<'_> {
+    fn class(&self, table: u64, code: u32) -> SyntaxClass {
+        if table == 0 { self.current_class(code) } else { self.property_class(Value(table), code) }
+    }
 
-impl SyntaxLookup for VmSyntax<'_> {
-    fn char_syntax(&self, c: char) -> SyntaxClass {
-        self.class(c as u32)
-    }
-    fn char_syntax_at(&self, c: char, pos: usize) -> SyntaxClass {
-        self.code_syntax_at(c as u32, pos)
-    }
-    fn emacs_char_syntax(&self, c: regex::emacs_char::EmacsChar) -> SyntaxClass {
-        self.class(c.code())
-    }
-    fn emacs_char_syntax_at(&self, c: regex::emacs_char::EmacsChar, pos: usize) -> SyntaxClass {
-        self.code_syntax_at(c.code(), pos)
-    }
-    fn char_has_category(&self, c: char, cat: u8) -> bool {
+    fn member(&self, set: u8, code: u32) -> bool {
+        let Some(c) = char::from_u32(code) else { return false };
         let categories = self.categories.get_or_init(|| category_table(self.vm).map(|table| self.vm.char_table_reader(table)));
-        let Some(table) = categories else { return regex::default_char_has_category(c, cat) };
-        match table.get(c as u32).ok().and_then(|set| self.vm.object_if(set)) {
-            Some(Object::BoolVector(bits)) => bits.get(cat as usize).unwrap_or(false),
+        let Some(table) = categories else { return regex::default_char_has_category(c, set) };
+        match table.get(code).ok().and_then(|value| self.vm.object_if(value)) {
+            Some(Object::BoolVector(bits)) => bits.get(set as usize).unwrap_or(false),
             _ => false,
         }
     }
-    fn position_dependent(&self) -> bool {
+
+    fn varies(&self) -> bool {
         self.reader.is_some()
     }
-    fn plain_syntax_until(&self, pos: usize) -> usize {
-        let Some((base, reader)) = self.reader.as_ref() else { return usize::MAX };
-        let base = base.get();
-        let end = reader.unset_until(base + pos);
-        if end == usize::MAX { usize::MAX } else { end.saturating_sub(base).max(pos) }
+
+    fn run(&self, at: usize) -> Run {
+        let Some((base, reader)) = &self.reader else { return Run::ALL };
+        let (start, end, value) = reader.run(base + at);
+        let end = if end == usize::MAX { end } else { end - base };
+        Run { table: value.map_or(0, |value| value.0), start: start.saturating_sub(*base), end }
     }
 }
 impl Vm {

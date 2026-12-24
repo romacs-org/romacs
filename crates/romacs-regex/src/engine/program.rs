@@ -5,7 +5,7 @@ use super::gap;
 use super::parse::MAX_LITERAL;
 use super::one_char::{Class, Fold, Kin, first_word, literal_first};
 use super::search::starts::{ByteScan, StartAnchor};
-use super::subject::Assertion;
+use super::facts::Mark;
 use super::syntax_lead::SyntaxLead;
 
 /// How a one-character loop leaves its run.
@@ -40,7 +40,7 @@ pub(crate) enum Inst {
     Full { slot: u32, max: u16, exit: u32 },
     /// Count up to `limit` and no further.
     Inc { slot: u32, limit: u32 },
-    Assert(Assertion),
+    Assert(Mark),
     Backref(u8),
     Match,
     Fail,
@@ -289,8 +289,8 @@ fn first_sets(draft: &Draft, fold: Option<&Fold<'_>>) -> Vec<First> {
                     next(pc + 1).or(next(to as usize))
                 }
                 // Both are asked only before the end of the text.
-                Inst::Assert(Assertion::LineEnd) => First::new(1 << b'\n', false).and(next(pc + 1)),
-                Inst::Assert(Assertion::TextEnd) | Inst::Fail => First::default(),
+                Inst::Assert(Mark::LineEnd) => First::new(1 << b'\n', false).and(next(pc + 1)),
+                Inst::Assert(Mark::TextEnd) | Inst::Fail => First::default(),
                 Inst::Assert(_) | Inst::Save(_) | Inst::Open(_) | Inst::Zero(_) | Inst::Inc { .. } => next(pc + 1),
                 Inst::Backref(_) | Inst::Match => First::ALL,
             };

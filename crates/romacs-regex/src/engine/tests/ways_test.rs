@@ -5,10 +5,10 @@
 //! not trees: groups share a number, and any alternative may be empty.
 use crate::EmacsStr;
 use crate::case_table::CaseTable;
-use crate::emacs_char::EmacsChar;
 use crate::engine::pattern::{CompiledPattern, regex_compile_lisp_with_translation};
 use crate::engine::run::Stop;
-use crate::engine::syntax::{DefaultSyntaxLookup, SyntaxLookup};
+use crate::engine::facts::{Run, Tables};
+use crate::standard::Standard;
 use crate::engine::translate::CaseTranslation;
 use crate::syntax_class::SyntaxClass;
 use crate::test_utils::{Answer, Rng, find_within, lab, match_at};
@@ -25,35 +25,35 @@ impl CaseTable for Odd {
     }
 }
 
-/// Places that have a class of their own, as a text property gives one. The
-/// host may tell where the next is, or not.
+/// Places that have a table of their own, as a text property gives one. The
+/// host may tell how far each reaches, or of one character at a time.
 struct Placed { places: u64, tells: bool }
 
-impl SyntaxLookup for Placed {
-    fn char_syntax(&self, c: char) -> SyntaxClass {
-        DefaultSyntaxLookup.char_syntax(c)
+impl Placed {
+    /// Often the same for two or three in a row.
+    fn table(&self, at: usize) -> u64 {
+        if at >= 64 || self.places >> at & 1 == 0 { 0 } else { 1 + (at / 3 % 3) as u64 }
+    }
+}
+
+impl Tables for Placed {
+    fn class(&self, table: u64, code: u32) -> SyntaxClass {
+        match table { 0 => Standard.class(0, code), 1 => SyntaxClass::Word, 2 => SyntaxClass::Whitespace, _ => SyntaxClass::Symbol }
     }
 
-    fn char_syntax_at(&self, c: char, at: usize) -> SyntaxClass {
-        if at >= 64 || self.places >> at & 1 == 0 { return self.char_syntax(c); }
-        [SyntaxClass::Word, SyntaxClass::Whitespace, SyntaxClass::Symbol][at % 3]
+    fn member(&self, set: u8, code: u32) -> bool {
+        Standard.member(set, code)
     }
 
-    fn emacs_char_syntax_at(&self, c: EmacsChar, at: usize) -> SyntaxClass {
-        self.char_syntax_at(c.as_rust_char().unwrap_or('!'), at)
-    }
-
-    fn char_has_category(&self, c: char, category: u8) -> bool {
-        DefaultSyntaxLookup.char_has_category(c, category)
-    }
-
-    fn position_dependent(&self) -> bool {
+    fn varies(&self) -> bool {
         self.places != 0
     }
 
-    fn plain_syntax_until(&self, pos: usize) -> usize {
-        if !self.tells && self.places != 0 { return pos; }
-        (pos..64).find(|&at| self.places >> at & 1 != 0).unwrap_or(usize::MAX)
+    fn run(&self, at: usize) -> Run {
+        let table = self.table(at);
+        if !self.tells { return Run { table, start: at, end: at + 1 }; }
+        let other = |place: &usize| self.table(*place) != table;
+        Run { table, start: (0..at.min(65)).rev().find(other).map_or(0, |at| at + 1), end: (at..65).find(other).unwrap_or(usize::MAX) }
     }
 }
 
