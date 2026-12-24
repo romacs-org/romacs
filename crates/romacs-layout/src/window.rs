@@ -425,7 +425,7 @@ pub(crate) fn append_window(snapshot: &WindowSnapshot, mut paint: Paint<'_>, kep
     let area = Rect::new(ox, oy, px::of(snapshot.width), body_height);
     frame.set_draw_context(window, GlyphRowRole::Text, Some(area));
     let placing = frozen::Window { id: window, area, room: ink::Room::of(&snapshot.chrome, padding), ids };
-    if !snapshot.blocks.is_empty() { frame.blocks.extend(blocks(snapshot, &layout, (window, area), &view.placed, &mut pass, kept)?); }
+    if !snapshot.blocks.is_empty() { std::sync::Arc::make_mut(&mut frame.blocks).extend(blocks(snapshot, &layout, (window, area), &view.placed, &mut pass, kept)?); }
     for placed in view.placed {
         let rtl = placed.seen.rtl;
         let origin = (if rtl { ox + placed.shift } else { ox - placed.shift }, oy + placed.y);

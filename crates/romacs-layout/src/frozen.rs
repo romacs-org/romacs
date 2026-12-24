@@ -85,7 +85,7 @@ pub(crate) fn freeze(ops: &[Op], line: &LineText, start: usize) -> DisplayRow {
             ..frozen(RowKind::Shaped, (*x, 0.0, *dy), (*width, *height, *ascent), (Ink::Face(*slot), *edges))
         },
         Op::Stretch { x, y, dy, width, height, fill: colour, ink, edges, tree, rule } => RowGlyph {
-            ch: extra(RowExtra::Stretch { bg: fill(*colour), tree: tree.clone(), rule: *rule }),
+            ch: extra(RowExtra::Stretch { bg: fill(*colour), tree: tree.clone(), rule: *rule, ink: !matches!(colour, Fill::Background(_)) }),
             ..frozen(RowKind::Stretch, (*x, *y, *dy), (*width, *height, 0.0), (*ink, *edges))
         },
         Op::Image { image, x, y, dy, width, height, source, slot, face } => {

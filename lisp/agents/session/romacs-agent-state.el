@@ -163,10 +163,7 @@ loaded if a start left it a row."
 
 (defun romacs-agent--save-options (session)
   "Save SESSION's current options and announce the change."
-  ;; The write can wait while the harness refuses the mode: save until current.
-  (let ((saved 'none))
-    (while (not (eq saved (setq saved (romacs-agent-options session))))
-      (romacs-agent--manifest-put session "options" (romacs-agent--options-object saved))))
+  (romacs-agent--manifest-put session "options" (romacs-agent--options-object (romacs-agent-options session)))
   (romacs-agent--changed session))
 
 (defun romacs-agent--set-options (session options)
@@ -381,7 +378,8 @@ said, and owed still: written at its next catching up."
         (romacs-agent--apply-driver-state session '(:window nil))))
     (unless (equal (plist-get after :provider) (plist-get before :provider))
       (setf (romacs-agent-limited session) nil))
-    (when model (setf (romacs-agent-model session) model))))
+    ;; Back on its harness's default, it runs on what the harness says next.
+    (when (or model (plist-get before :model)) (setf (romacs-agent-model session) model))))
 
 (defun romacs-agent--run-attempt (_session event)
   "What the run EVENT starts knows of its attempt's sign-in: its note's

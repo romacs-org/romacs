@@ -143,19 +143,16 @@ Replay copies share a path with the recorded session and leave it alone."
   (let ((file (expand-file-name "manifest.json" (romacs-agent-dir session))))
     (when (and (not (romacs-agent--replay-copy-p session)) (file-readable-p file))
       ;; From the read to the write nothing waits, so no change is lost.
-      (let ((temporary (romacs-mcp-private-temporary file)))
-        (unwind-protect
-            ;; Read with null and false kept: they are written back.
-            (when-let* ((manifest (with-temp-buffer
-                                    (let ((coding-system-for-read 'utf-8)) (insert-file-contents file))
-                                    (ignore-errors (json-parse-buffer :object-type 'hash-table
-                                                                      :null-object :null :false-object :false))))
-                        (fields (if (functionp (car fields)) (funcall (car fields)) fields))
-                        ((cl-loop for (name value) on fields by #'cddr
-                                  thereis (not (equal (gethash name manifest) value)))))
-              (cl-loop for (name value) on fields by #'cddr do (puthash name value manifest))
-              (romacs-agent--write-json file manifest temporary))
-          (when (file-exists-p temporary) (delete-file temporary)))))))
+      ;; Null and false are kept as read: they are written back.
+      (when-let* ((manifest (with-temp-buffer
+                              (let ((coding-system-for-read 'utf-8)) (insert-file-contents file))
+                              (ignore-errors (json-parse-buffer :object-type 'hash-table
+                                                                :null-object :null :false-object :false))))
+                  (fields (if (functionp (car fields)) (funcall (car fields)) fields))
+                  ((cl-loop for (name value) on fields by #'cddr
+                            thereis (not (equal (gethash name manifest) value)))))
+        (cl-loop for (name value) on fields by #'cddr do (puthash name value manifest))
+        (romacs-agent--write-json file manifest)))))
 
 (defun romacs-agent--update-manifest (session &optional then)
   "Write SESSION's title back to its manifest.
@@ -763,7 +760,7 @@ record: a record an earlier definition made reads it the same."
   (when-let* ((dir (romacs-agent-dir session)))
     (file-exists-p (expand-file-name "stopped" dir))))
 
-(defun romacs-agent--set-stopped (session stopped &optional temporary)
+(defun romacs-agent--set-stopped (session stopped)
   "Mark SESSION STOPPED.  A string identifies the run and turn cut,
 `reaped' means asleep and nil removes the marker.
 Return non-nil when an existing stop marker was removed."
@@ -771,7 +768,7 @@ Return non-nil when an existing stop marker was removed."
     (let ((file (expand-file-name "stopped" dir)))
       (if stopped
           (let ((text (cond ((stringp stopped) stopped) ((eq stopped 'reaped) "reaped") (t ""))))
-            (romacs-mcp-write-private file (lambda () (insert text)) temporary))
+            (romacs-mcp-write-private file (lambda () (insert text))))
         (when (file-exists-p file)
           (delete-file file)
           t)))))

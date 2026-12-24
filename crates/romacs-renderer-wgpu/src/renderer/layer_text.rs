@@ -7,7 +7,7 @@ use super::geometry::add_rect;
 use romacs_display_protocol::types::{FaceId, Rect};
 
 mod tessellator;
-pub(super) use tessellator::{CoveragePaint, SeenGlyphKeys, TextStreams, TextTessellator, moved_bounds, subpixel_allowed};
+pub(super) use tessellator::{CoveragePaint, Inverse, SeenGlyphKeys, TextStreams, TextTessellator, moved_bounds, subpixel_allowed};
 
 use romacs_display_protocol::face::{FaceAttributes, UnderlineStyle};
 
@@ -103,7 +103,7 @@ impl WgpuRenderer {
             frame_glyphs: frame,
             faces: &frame.faces,
             cursor_visible: false,
-            cursor_inverse_video: None,
+            inverse: vec![],
             device_scale,
             glyph_cull_bounds: Some(area),
             drawable: area,
@@ -215,7 +215,7 @@ impl WgpuRenderer {
             out.underline.end();
         } else {
             let color = rf.underline_color.unwrap_or(rf.fg);
-            let geometry = out.underline.geometry((window_id.get(), gx, gy, *width), ul_position, rf.underline == UnderlineStyle::Wave,
+            let geometry = out.underline.geometry((window_id.get(), gx, baseline_y, *width), ul_position, rf.underline == UnderlineStyle::Wave,
                                                   || ul_position.resolve(gy, *height, baseline_y, ul_thick));
             underline_segments(rf.underline, (gx, *width), (geometry.top_y, geometry.thickness),
                                |x, y, w, h| add_rect(vertices, x, y, w, h, &color));
