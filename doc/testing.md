@@ -145,7 +145,11 @@ Check new lint findings with
 
 ## Resources and evidence
 
-Use `python3 tools/gate --help` to select resource bounds. Use
+Use `python3 tools/gate --help` to select resource bounds. The gate's job runs
+in `romacs-build.slice`, capped at 20 GiB (`--mem`) without swap. Running out
+of memory stops the job and leaves the run incomplete. `stages.json` in the run
+directory records the wall and CPU time and the peak memory of the build and of
+the tests, up to the stop if one came. Use
 `python3 tools/gate focused 'EXPR'` for a Nextest filter and
 `python3 tools/gate full` for acceptance. The gate freezes the submitted tree
 and binds receipts to it. Use `--staged` to check just the index. Supply the
@@ -160,8 +164,8 @@ body execution before raising limits or adding workers or caches.
 In `tools/dev-check`, `--threads` controls VM and support tests (default 8).
 Display packages run one test at a time, but `--quick` runs the unit tests of
 `romacs-vm-gui`, which open no display, with those workers too. Use
-`--threads 1` to serialize every package. The batch scaling test still has
-its own internal workers.
+`--threads 1` to serialize every package. The batch scaling test always
+runs four sessions side by side and takes four Nextest threads.
 
 Its macos stage runs `tools/check-macos`, which type-checks the macOS side from
 Linux when a change touches Rust or its build. It downloads Rust's macOS

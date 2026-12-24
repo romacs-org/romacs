@@ -20,7 +20,9 @@ the graphics limit and total worker count unchanged.
 The gate reads missing tool paths from environment.d/40-romacs-pins.conf.
 Each group has a locked mirror and build directory in ~/.cache/romacs-gate
 (override with ROMACS_GATE_CACHE). The gate freezes tracked and untracked inputs
-without modifying the checkout or index. A systemd scope caps memory at --mem.
+without modifying the checkout or index. A systemd scope in romacs-build.slice
+caps memory at --mem without swap. The run directory's stages.json gives the time,
+CPU and peak memory of the build and the tests.
 Tests use private HOME/XDG/TMPDIR and no inherited display or session bus.
 Receipts bind the verdict to the tree, gate, runner, oracle, environment and
 exact test outcomes. Reuse requires a complete green receipt, an identical
@@ -664,7 +666,7 @@ def nextest_options(run_dir, display_limit=None):
                       + override('(t1_leaf_bodies_cannot_reach_the_vm_or_use_unsafe|theme_internals_are_not_reachable_from_outside'
                                  '|a_stop_ends_a_long_prune_at_once)', 600)
                       + override('the_compiler_enforces_the_boundaries', 1800)
-                      + override('batch_probes_scale_within_their_budgets', 3600)
+                      + override('batch_probes_scale_within_their_budgets', 3600) + 'threads-required = 4\n'
                       + override(f'({tree}|{install})', 1800)
                       + 'threads-required = 4\n[[profile.default.overrides]]\n'
                       + f"filter = 'test(/(^|::){tree}$/)'\n"
@@ -871,11 +873,15 @@ def build_and_run(src, run_dir, expr, threads, run, t0, suites, repeat=1):
             raise SuiteFailure(str(error)) from error
         entries = nonincremental_tests(src) if run else set()
         suites.update(workspace_suites(metadata))
-        binaries = build_default_suites(src, run_dir, suites, nextest, flags, metadata, t0)
+        stages = frozen_module(src, 'stage_usage').Stages(
+            run_dir / 'stages.json', lambda line: print(f'gate: {line}', flush=True))
+        with stages('build'):
+            binaries = build_default_suites(src, run_dir, suites, nextest, flags, metadata, t0)
         if not run:
             return []
-        check_nonincremental_entries(src, run_dir, scratch, entries, binaries, nextest)
-        failed = run_default_suites(src, run_dir, scratch, suites, nextest, expr, workers, repeat, t0)
+        with stages('tests'):
+            check_nonincremental_entries(src, run_dir, scratch, entries, binaries, nextest)
+            failed = run_default_suites(src, run_dir, scratch, suites, nextest, expr, workers, repeat, t0)
         if failed is None:
             return incomplete_run(run_dir, 'test execution incomplete (see suite logs)')
         if plan:
@@ -924,6 +930,7 @@ def mirror_files(root):
 def frozen_module(root, name):
     """Load a selector from the submitted tree even if a local copy was imported."""
     import importlib.util
+    sys.dont_write_bytecode = True  # The mirror holds the frozen source alone.
     path = pathlib.Path(root) / 'tools/lib' / f'{name}.py'
     spec = importlib.util.spec_from_file_location(f'romacs_{name}', path)
     module = importlib.util.module_from_spec(spec)
@@ -1136,7 +1143,7 @@ def gate_main():
                     help='VM/support workers (default: scales with CPU count, up to 8)')
     ap.add_argument('--display-threads', type=int, default=default_display_threads(),
                     help='concurrent graphics tests (default: scales with CPU count, up to 4)')
-    ap.add_argument('--mem', default='34G', help='the job\'s memory cap (default: 34G)')
+    ap.add_argument('--mem', default='20G', help='the job\'s memory cap, without swap (default: 20G)')
     ap.add_argument('--oracle', metavar='PATH')
     ap.add_argument('--require', action='append', default=[], metavar='TEST')
     for hidden in ('--worktree', '--run-dir', '--tree'):
@@ -1203,8 +1210,10 @@ def gibibytes(value):
 def job_command(run_dir, mem, inner_argv):
     """The frozen gate as the inner gate INNER_ARGV, in a scope of its own
     capped at MEM (a runaway gate must not take the host), under the
-    deadline."""
-    return ['systemd-run', '--user', '--scope', '--quiet', '-p', f'MemoryMax={gibibytes(mem)}G', '--',
+    deadline. Running out of memory ends the whole job, so a test that
+    tolerates a killed child cannot pass."""
+    return ['systemd-run', '--user', '--scope', '--quiet', '--slice=romacs-build.slice',
+            '-p', f'MemoryMax={gibibytes(mem)}G', '-p', 'MemorySwapMax=0', '-p', 'OOMPolicy=stop', '--',
             'timeout', '--kill-after=60', f'{DEADLINE_MINUTES}m', sys.executable, str(run_dir / 'gate'), *inner_argv]
 
 
@@ -1277,7 +1286,11 @@ def launch(run_dir, group, args, inner_argv):
                 return 128 + pending[0]
             job.append(spawn(command, job_environment(group, args)))
             code = job[0].wait()
-            return code if code >= 0 else 128 - code
+            code = code if code >= 0 else 128 - code
+            if code > 2:  # not the inner gate's own exit, which explains itself
+                print(f'gate: RED (incomplete: the job was stopped, exit {code}: out of memory (--mem {args.mem}), '
+                      f'the {DEADLINE_MINUTES}-minute deadline or a cancel); logs in {run_dir}', flush=True)
+            return code
     finally:
         if job and job[0].poll() is None:  # this side went wrong: the job goes too
             job[0].terminate()

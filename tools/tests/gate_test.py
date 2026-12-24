@@ -11,7 +11,9 @@ loader = importlib.machinery.SourceFileLoader('gate', str(pathlib.Path(__file__)
 gate = importlib.util.module_from_spec(importlib.util.spec_from_loader('gate', loader))
 loader.exec_module(gate)
 
+FROZEN_MODULE = gate.frozen_module
 FIXTURE_PIN = '45b0f7699df36b3849edc3bdef37d4cb9e75b9ea'
+REPO = pathlib.Path(__file__).resolve().parents[2]
 
 
 def pinned_fixture(test, repo):
@@ -167,6 +169,8 @@ class BuildAndRun(unittest.TestCase):
             return self.modules
         self.modules = b''
         self.enterContext(mock.patch.object(gate, 'out', side_effect=source))
+        # The fixture trees hold no tools.
+        self.enterContext(mock.patch.object(gate, 'frozen_module', lambda src, name: FROZEN_MODULE(REPO, name)))
 
     def test_missing_feature_names_the_list_and_stops_before_building(self):
         root = pathlib.Path(self.enterContext(tempfile.TemporaryDirectory()))
@@ -463,6 +467,8 @@ class BuildAndRun(unittest.TestCase):
         runs.assert_not_called()
         self.assertEqual((root / 'failure-reason.txt').read_text().strip(),
                          'combined build failed (exit 1)')
+        stage, = json.loads((root / 'stages.json').read_text())
+        self.assertEqual((stage['stage'], stage['ended']), ('build', True))
 
     def test_inventory_failure_preserves_suite_and_exit(self):
         root = pathlib.Path(self.enterContext(tempfile.TemporaryDirectory()))
@@ -551,6 +557,8 @@ class GateArguments(unittest.TestCase):
         src = gate.CACHE / 'lanes/velocity-N4/src'
         src.mkdir(parents=True)
         (src / 'Cargo.toml').write_text('[profile.gate]\ninherits = "release"\n')
+        (src / 'tools/lib').mkdir(parents=True)
+        shutil.copy(REPO / 'tools/lib/stage_usage.py', src / 'tools/lib')
         self.oracle = pinned_fixture(self, self.root)
         (self.root / 'tools').mkdir()
         (self.root / 'tools/gate').write_bytes(pathlib.Path(gate.__file__).read_bytes())
@@ -705,7 +713,7 @@ class GateArguments(unittest.TestCase):
         self.assert_nextest_threads(self.slot_command([]), gate.default_threads(), gate.default_display_threads())
 
     def launch_args(self):
-        return argparse.Namespace(threads=1, display_threads=1, jobs=None, mem='34G')
+        return argparse.Namespace(threads=1, display_threads=1, jobs=None, mem='20G')
 
     def test_an_interrupt_reaches_the_job_once_and_its_exit_is_the_gate_s(self):
         ready = self.root / 'ready'
@@ -742,11 +750,15 @@ class GateArguments(unittest.TestCase):
         script = 'import os, signal; os.kill(os.getpid(), signal.SIGTERM)'
         with mock.patch.object(gate, 'spawn', lambda command, environment: subprocess.Popen(
                  [gate.sys.executable, '-c', script], start_new_session=True)):
-            self.assertEqual(gate.launch(run_dir, 'g', self.launch_args(), ['--inner', 'build']), 143)
+            with contextlib.redirect_stdout(io.StringIO()) as output:
+                self.assertEqual(gate.launch(run_dir, 'g', self.launch_args(), ['--inner', 'build']), 143)
+        self.assertIn('gate: RED (incomplete: the job was stopped, exit 143', output.getvalue())
 
     def test_the_memory_cap_reaches_the_job_s_scope(self):
         cap = lambda cmd: next(w for w in cmd if w.startswith('MemoryMax='))
-        self.assertEqual(cap(self.slot_command([])), 'MemoryMax=34G')
+        command = self.slot_command([])
+        self.assertEqual(cap(command), 'MemoryMax=20G')
+        self.assertLessEqual({'--slice=romacs-build.slice', 'MemorySwapMax=0', 'OOMPolicy=stop'}, set(command))
         self.assertEqual(cap(self.slot_command(['--mem', '9G'])), 'MemoryMax=9G')
         self.assertEqual(cap(self.slot_command(['--mem', '1500M'])), 'MemoryMax=2G')
         with self.assertRaises(SystemExit):
