@@ -7,7 +7,7 @@
 
 use std::ops::Range;
 
-use super::elements::{find_subslice, is_word_ident};
+use super::elements::{find_subslice, is_word_ident, line_bounds};
 use super::objects_scan::{
     emphasis_slot, is_emphasis_border, is_emphasis_post, is_emphasis_pre, match_pair_cached,
     try_entity, try_plain_link, try_statistics_cookie,
@@ -543,8 +543,10 @@ impl<'a, 'p, 's> ObjState<'a, 'p, 's> {
                     self.poll.tick()?;
                     j += 1;
                 }
-                Ok((j == self.bytes.len() || matches!(self.bytes[j], b'\n' | b'\r'))
-                    .then(|| (Object { kind: ObjectKind::LineBreak, begin: self.base + i, end: self.base + j }, j)))
+                let at_eol = j == self.bytes.len() || matches!(self.bytes[j], b'\n' | b'\r');
+                // The newline belongs to the line break.
+                let end = line_bounds(self.bytes, j).1;
+                Ok(at_eol.then(|| (Object { kind: ObjectKind::LineBreak, begin: self.base + i, end: self.base + end }, end)))
             }
             b'(' => Ok(self.find_subslice_cached(i + 2, b"\\)", FAIL_PAREN_LATEX)?.map(|rel| {
                 let end = i + 4 + rel;

@@ -16,7 +16,7 @@ use super::window::{
 use super::{OrgPrimConfig, R, align_byte_ceil, read_byte_slice};
 use crate::buffer::bulk_runs::ByteCharMapper;
 use crate::org::elements::{
-    Element, ElementKind, GreaterBlockKind, HeadlineData, is_planning_line, line_bounds,
+    Element, ElementKind, GreaterBlockKind, HeadlineData, is_blank_line, is_planning_line, line_bounds,
     parse_drawer_open, parse_headline,
 };
 use crate::org::scanner::{RangeStart, element_chain_at_in_polled};
@@ -278,7 +278,7 @@ impl Leaf<'_> {
             ElementKind::TableRow { is_rule } => {
                 self.org_build_table_row(view, mapper, syms, elem, *is_rule, p, children)?
             }
-            _ => return Ok(self.org_build_block_element(view, syms, &elem.kind, p, children)),
+            _ => return Ok(self.org_build_block_element(view, syms, elem, p, children)),
         };
         Ok(Some(node))
     }
@@ -335,35 +335,51 @@ impl Leaf<'_> {
         Ok(self.org_make_node(syms, syms.drawer, p, &[(syms.k_drawer_name, n), (syms.k_pre_blank, pb)], children))
     }
 
-    fn org_build_block_element(
+    /// Materialize a source or example block without switches.  Lisp reads the
+    /// switches, also those written against what follows, as in `-n10`, and
+    /// takes a language after a tab for a parameter.
+    fn org_build_code_block(
         &mut self,
         view: SliceView<'_>,
         syms: &OrgSyms,
         kind: &ElementKind,
         p: [Value; STD_LEN],
+    ) -> Option<Value> {
+        let (node_type, language, switches, parameters, value) = match kind {
+            ElementKind::SrcBlock { language, switches, parameters, value, .. } => {
+                (syms.src_block, language.as_ref(), switches, parameters.as_ref(), value)
+            }
+            ElementKind::ExampleBlock { switches, value } => (syms.example_block, None, switches, None, value),
+            _ => return None,
+        };
+        let glued = parameters.is_some_and(|r| matches!(view.sub(r).first(), Some(b'-' | b'+')));
+        let tabbed = language.is_some_and(|r| tab_before(view, r.start));
+        if switches.is_some() || glued || tabbed || has_comma_escape(view.sub(value)) {
+            return None;
+        }
+        let extra = [
+            (syms.k_language, opt_str(self, view, language)),
+            (syms.k_switches, Value::NIL),
+            (syms.k_parameters, opt_str(self, view, parameters)),
+            (syms.k_value, self.make_string(view.sub(value).to_vec(), true)),
+            (syms.k_preserve_indent, Value::NIL),
+            (syms.k_retain_labels, Value::TRUE),
+            (syms.k_use_labels, Value::TRUE),
+        ];
+        Some(self.org_make_node(syms, node_type, p, &extra, Value::NIL))
+    }
+
+    fn org_build_block_element(
+        &mut self,
+        view: SliceView<'_>,
+        syms: &OrgSyms,
+        elem: &Element,
+        p: [Value; STD_LEN],
         children: Value,
     ) -> Option<Value> {
-        match kind {
-            ElementKind::SrcBlock { language, switches, parameters, preserve_indent, value } => {
-                if switches.is_some() || has_comma_escape(view.sub(value)) {
-                    return None;
-                }
-                let lang_v = opt_str(self, view, language.as_ref());
-                let param_v = opt_str(self, view, parameters.as_ref());
-                let val_v = self.make_string(view.sub(value).to_vec(), true);
-                let pres_v = if *preserve_indent { Value::TRUE } else { Value::NIL };
-                let extra = [
-                    (syms.k_language, lang_v), (syms.k_switches, Value::NIL),
-                    (syms.k_parameters, param_v), (syms.k_value, val_v), (syms.k_preserve_indent, pres_v),
-                ];
-                Some(self.org_make_node(syms, syms.src_block, p, &extra, Value::NIL))
-            }
-            ElementKind::ExampleBlock { switches, value } => {
-                if switches.is_some() || has_comma_escape(view.sub(value)) {
-                    return None;
-                }
-                let val_v = self.make_string(view.sub(value).to_vec(), true);
-                Some(self.org_make_node(syms, syms.example_block, p, &[(syms.k_switches, Value::NIL), (syms.k_value, val_v)], Value::NIL))
+        match &elem.kind {
+            ElementKind::SrcBlock { .. } | ElementKind::ExampleBlock { .. } => {
+                self.org_build_code_block(view, syms, &elem.kind, p)
             }
             ElementKind::ExportBlock { backend, value } => {
                 let bk: Vec<u8> = view.sub(backend).iter().map(u8::to_ascii_uppercase).collect();
@@ -375,13 +391,16 @@ impl Leaf<'_> {
                 let val_v = self.make_string(view.sub(value).to_vec(), true);
                 Some(self.org_make_node(syms, syms.comment_block, p, &[(syms.k_value, val_v)], Value::NIL))
             }
-            ElementKind::GreaterBlock { kind, name, .. } => Some(match kind {
+            ElementKind::GreaterBlock { kind, .. } if *kind != GreaterBlockKind::Verse && opens_blank(view, elem) => None,
+            ElementKind::DynamicBlock { .. } if opens_blank(view, elem) => None,
+            ElementKind::GreaterBlock { kind, name, parameters } => Some(match kind {
                 GreaterBlockKind::Quote => self.org_make_node(syms, syms.quote_block, p, &[], children),
                 GreaterBlockKind::Center => self.org_make_node(syms, syms.center_block, p, &[], children),
                 GreaterBlockKind::Verse => self.org_make_node(syms, syms.verse_block, p, &[], children),
                 GreaterBlockKind::Special => {
                     let t = self.make_string(view.sub(name).to_vec(), true);
-                    self.org_make_node(syms, syms.special_block, p, &[(syms.k_type, t)], children)
+                    let params = opt_str(self, view, parameters.as_ref());
+                    self.org_make_node(syms, syms.special_block, p, &[(syms.k_type, t), (syms.k_parameters, params)], children)
                 }
             }),
             ElementKind::DynamicBlock { name, arguments } => {
@@ -639,6 +658,20 @@ fn headline_first_content(text: &romacs_store::Text, spec: &HeadlineSpec<'_>) ->
         return Ok(first_non_blank_in(&full, spec.after_line, spec.subtree_end));
     }
     Ok((cb, blanks))
+}
+
+/// Whether the blanks before the word at `pos` hold a tab.
+fn tab_before(view: SliceView<'_>, pos: usize) -> bool {
+    let before = view.sub(&(view.base..pos));
+    before[crate::org::elements::trim_end_ws(before).len()..].contains(&b'\t')
+}
+
+/// Whether `elem`'s contents open with a blank line, which Lisp makes a paragraph.
+fn opens_blank(view: SliceView<'_>, elem: &Element) -> bool {
+    elem.contents_begin.zip(elem.contents_end).is_some_and(|(begin, end)| {
+        let contents = view.sub(&(begin..end));
+        !contents.is_empty() && is_blank_line(&contents[..line_bounds(contents, 0).0])
+    })
 }
 
 fn peek_has_meta(peek: &[u8]) -> bool {

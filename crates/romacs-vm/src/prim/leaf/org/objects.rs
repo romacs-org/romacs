@@ -199,6 +199,25 @@ impl Leaf<'_> {
         Ok(ContainerRange::Fallback)
     }
 
+    /// The objects of `view` that `parent` may hold.
+    fn org_scan_objects(
+        &mut self,
+        view: SliceView<'_>,
+        syms: &OrgSyms,
+        org_cfg: &org::Config,
+        parent: Value,
+        in_link: bool,
+        poll: &mut OrgPoll<'_>,
+    ) -> R<Vec<Object>> {
+        let Ok(mut objs) = parse_objects_in_polled(view.bytes, view.base, org_cfg, in_link, poll) else {
+            return Err(self.org_handle_interrupted());
+        };
+        if let Some((holder, _)) = self.pair(parent) {
+            objs.retain(|obj| may_hold(syms, holder, &obj.kind));
+        }
+        Ok(objs)
+    }
+
     fn org_find_object_at(
         &mut self,
         mut view: SliceView<'_>,
@@ -215,12 +234,10 @@ impl Leaf<'_> {
             if depth >= MAX_OBJECT_DEPTH {
                 return Ok(syms.fallback);
             }
-            let Ok(objs) = parse_objects_in_polled(view.bytes, view.base, &cfg.org, in_link, &mut poll) else {
-                return Err(self.org_handle_interrupted());
-            };
+            let objs = self.org_scan_objects(view, syms, &cfg.org, parent, in_link, &mut poll)?;
             let mut chosen: Option<(Object, usize)> = None;
             for obj in objs {
-                let pb = trailing_hspaces(view, obj.end);
+                let pb = object_post_blank(view, &obj);
                 if target >= obj.begin && target < obj.end + pb {
                     chosen = Some((obj, pb));
                     break;
@@ -402,9 +419,7 @@ impl Leaf<'_> {
         }
         let stop = self.vm.native_stop();
         let mut poll = OrgPoll::new(Some(&stop));
-        let Ok(objs) = parse_objects_in_polled(view.bytes, view.base, &cfg.org, in_link, &mut poll) else {
-            return Err(self.org_handle_interrupted());
-        };
+        let objs = self.org_scan_objects(view, syms, &cfg.org, parent, in_link, &mut poll)?;
         let mut items: Vec<Value> = Vec::with_capacity(objs.len() * 2 + 1);
         let (mut cursor, end_abs) = (view.base, view.base + view.bytes.len());
         for (idx, obj) in objs.iter().enumerate() {
@@ -412,7 +427,7 @@ impl Leaf<'_> {
             if obj.begin > cursor {
                 items.push(self.org_plain_text(view.sub(&(cursor..obj.begin)), syms.k_parent, parent)?);
             }
-            let pb = trailing_hspaces(view, obj.end);
+            let pb = object_post_blank(view, obj);
             let Some(node) = self.org_build_object_node(view, mapper, syms, &cfg.org, obj, pb, parent)? else {
                 return Ok(None);
             };
@@ -466,6 +481,22 @@ fn object_inner_range(obj: &Object) -> Option<Range<usize>> {
         ObjectKind::RadioTarget { value } => Some(value.clone()),
         _ => None,
     }
+}
+
+/// Whether a `holder` node may hold an object of `kind` itself, per
+/// `org-element-object-restrictions`.  Otherwise it is plain text.
+fn may_hold(syms: &OrgSyms, holder: Value, kind: &ObjectKind) -> bool {
+    match kind {
+        ObjectKind::LineBreak => ![syms.headline, syms.table_cell, syms.radio_target].contains(&holder),
+        ObjectKind::StatisticsCookie { .. } => ![syms.table_cell, syms.radio_target].contains(&holder),
+        ObjectKind::Link { .. } | ObjectKind::Target { .. } | ObjectKind::RadioTarget { .. } => holder != syms.radio_target,
+        _ => true,
+    }
+}
+
+/// Blanks after `obj`.  A line break ends its line, so it has none.
+fn object_post_blank(view: SliceView<'_>, obj: &Object) -> usize {
+    if matches!(obj.kind, ObjectKind::LineBreak) { 0 } else { trailing_hspaces(view, obj.end) }
 }
 
 fn trailing_hspaces(view: SliceView<'_>, abs_pos: usize) -> usize {
