@@ -8,7 +8,7 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use std::ops::Range;
 
 use romacs_display_protocol::frame_glyphs::{FrameGlyph, FrameGlyphBuffer, GlyphRowRole, RoundBox, TextBlock};
-use romacs_display_protocol::types::{Color, DisplayWindowId, Rect};
+use romacs_display_protocol::types::{Color, Rect};
 
 use super::super::vertex::{BoxInstance, QUAD_VERTICES, draw_count};
 use super::clip::moved;
@@ -32,58 +32,21 @@ fn columns(bounds: Rect, clip: Rect) -> Option<Rect> {
     (left < right).then(|| Rect::new(left, bounds.y, right - left, bounds.height))
 }
 
-/// The boxes of a frame near the glyph last asked about, outer ones first.
-/// Glyphs arrive row by row, so each row looks through the frame's boxes
-/// once and its glyphs only through its own.
-pub(super) struct RowBoxes<'f> {
-    frame: &'f FrameGlyphBuffer,
-    /// The window and the rows BOXES were picked for.
-    row: Option<(DisplayWindowId, f32, f32)>,
-    boxes: Vec<&'f TextBlock>,
+/// The boxes of FRAME that SEGMENT, a row of text, or its ink may stand
+/// on, outer ones first.
+pub(super) fn under_row<'f>(frame: &'f FrameGlyphBuffer, segment: &Segment<'_>) -> Vec<&'f TextBlock> {
+    if frame.blocks.is_empty() { return vec![]; }
+    crate::cost::add(crate::cost::ROW_BOX_PICKS, 1);
+    let reach = |b: Rect| Rect::new(b.x, b.y - REACH, b.width, b.height + 2.0 * REACH);
+    let mut boxes: Vec<_> = frame.blocks.iter().filter(|block| segment.meets(block.window, reach(block.bounds))).collect();
+    boxes.sort_by_key(|block| block.depth);
+    boxes
 }
 
-impl<'f> RowBoxes<'f> {
-    pub(super) fn new(frame: &'f FrameGlyphBuffer) -> Self {
-        Self { frame, row: None, boxes: vec![] }
-    }
-
-    /// The boxes that may lie under GLYPH or its ink, REST the glyphs after
-    /// it: none under the window's chrome.
-    pub(super) fn under<'g>(&mut self, glyph: &FrameGlyph, rest: &(impl Iterator<Item = (usize, &'g FrameGlyph)> + Clone)) -> &[&'f TextBlock] {
-        if self.frame.blocks.is_empty() { return &[]; }
-        let Some((window, cell)) = text_cell(glyph) else { return &[] };
-        let kept = self.row.is_some_and(|(of, top, bottom)| of == window && top <= cell.y - REACH && cell.bottom() + REACH <= bottom);
-        if !kept { self.pick(window, row_extent(window, cell, rest.clone().map(|(_, glyph)| glyph))); }
-        &self.boxes
-    }
-
-    /// Pick the boxes of WINDOW a row from TOP to BOTTOM may stand on.
-    fn pick(&mut self, window: DisplayWindowId, (top, bottom): (f32, f32)) {
-        let (top, bottom) = (top - REACH, bottom + REACH);
-        crate::cost::add(crate::cost::ROW_BOX_PICKS, 1);
-        self.boxes.clear();
-        self.boxes.extend(self.frame.blocks.iter().filter(|block| block.window == window && top < block.bounds.bottom() && block.bounds.y < bottom));
-        self.boxes.sort_by_key(|block| block.depth);
-        self.row = Some((window, top, bottom));
-    }
-}
-
-/// A text row's GLYPH's window and cell: None for the window's chrome.
-fn text_cell(glyph: &FrameGlyph) -> Option<(DisplayWindowId, Rect)> {
-    if glyph.row_role().is_none_or(GlyphRowRole::is_chrome) { return None; }
-    glyph.window_id().zip(glyph.box_rect())
-}
-
-/// The top and bottom of the row of WINDOW that CELL starts, its other
-/// glyphs, of whatever size, the first of REST: those that reach into it.
-/// Rows that only touch, or overlap by less than a pixel, are two.
-fn row_extent<'g>(window: DisplayWindowId, cell: Rect, rest: impl Iterator<Item = &'g FrameGlyph>) -> (f32, f32) {
-    let mut extent = (cell.y, cell.bottom());
-    for (of, cell) in rest.filter_map(text_cell) {
-        if of != window || cell.y > extent.1 - 1.0 || cell.bottom() < extent.0 + 1.0 { break; }
-        extent = (extent.0.min(cell.y), extent.1.max(cell.bottom()));
-    }
-    extent
+/// Those of BOXES, its row's, GLYPH may stand on: none under the window's
+/// chrome.
+pub(super) fn under_glyph<'b, 'f>(boxes: &'b [&'f TextBlock], glyph: &FrameGlyph) -> &'b [&'f TextBlock] {
+    if glyph.row_role().is_none_or(GlyphRowRole::is_chrome) { &[] } else { boxes }
 }
 
 /// The background of the window whose BOXES show behind GLYPH, when one does.

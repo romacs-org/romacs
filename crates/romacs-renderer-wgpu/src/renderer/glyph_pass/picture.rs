@@ -174,7 +174,7 @@ impl WgpuRenderer {
             picture.replay(epoch);
         } else {
             let refusals = atlas.refusals();
-            let layers = self.collect_glyph_layers(params, atlas);
+            let layers = self.whole_layers(params, atlas);
             picture.show(under, params, (layers, atlas.refusals() == refusals), (&self.device, &self.queue), epoch);
         }
         picture.drawn()

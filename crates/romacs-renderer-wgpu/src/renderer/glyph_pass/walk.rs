@@ -1,13 +1,12 @@
-//! What a glyph pass draws of a run of its frame's glyphs (a row, or the
-//! whole frame): a survey of what only whole rows tell (background bands,
-//! box runs), then a walk emitting every layer glyph by glyph into buckets
-//! kept in draw order.
+//! What a glyph pass draws of a row of its frame's glyphs: a survey of
+//! what only the whole row tells (background bands, box runs), then a walk
+//! emitting every layer glyph by glyph into buckets kept in draw order.
 
 use romacs_display_protocol::frame_glyphs::{FrameGlyph, TextBlock};
 
 use super::super::super::glyph_atlas::{AnyAtlasEntry, WgpuGlyphAtlas};
 use super::super::super::vertex::RectInstance;
-use super::super::blocks::{BoxLayers, RowBoxes};
+use super::super::blocks::{BoxLayers, under_glyph};
 use super::super::frame_pass::{BoxSpan, BoxSpanAccumulator, FrameParams};
 use super::super::layer_backgrounds::{BackgroundBuckets, RowBgBands, RowBgBandsBuilder};
 use super::super::layer_media::Media;
@@ -82,12 +81,12 @@ impl Tessellated {
             + size_of_val(&*self.media)
     }
 
-    /// The layers a pass draws at SCALE, with STATS.
-    pub(in crate::renderer) fn finish(self, scale: f32, stats: GlyphRenderStats) -> GlyphLayers {
+    /// The layers a pass draws of PARAMS' frame at SCALE, with STATS.
+    pub(in crate::renderer) fn finish(self, params: &FrameParams<'_>, scale: f32, stats: GlyphRenderStats) -> GlyphLayers {
         let ([backgrounds, fringes, overlay_backgrounds], windows) = self.backgrounds.finish();
         GlyphLayers {
             backgrounds,
-            boxes: BoxLayers::default(),
+            boxes: BoxLayers::of(params),
             windows: u32::try_from(windows).unwrap_or(u32::MAX),
             fringes,
             overlay_backgrounds,
@@ -105,12 +104,13 @@ impl Tessellated {
 }
 
 impl WgpuRenderer {
-    /// Tessellate GLYPHS, some of PARAMS' frame's in its order, their text
+    /// Tessellate GLYPHS, a row of PARAMS' frame's over BOXES, their text
     /// through ATLAS, its keys counted in SEEN when the stats count them.
+    /// No cursor is drawn: it is put on as the row is moved to its place.
     pub(in crate::renderer) fn tessellate<'g>(
         &self,
         params: &FrameParams<'_>,
-        glyphs: impl Iterator<Item = &'g FrameGlyph> + Clone,
+        (glyphs, boxes): (impl Iterator<Item = &'g FrameGlyph> + Clone, &[&TextBlock]),
         atlas: &mut WgpuGlyphAtlas,
         seen: Option<&mut SeenGlyphKeys>,
     ) -> Tessellated {
@@ -119,11 +119,10 @@ impl WgpuRenderer {
         Self::push_box_spans((&mut out.box_fills, &mut out.box_edges), params, &spans);
         let enable_subpixel = subpixel_allowed(atlas, params.frame_glyphs);
         let mut text = TextTessellator { renderer: self, atlas, params, enable_subpixel, seen, glyph_face_cache: None };
-        let mut rows = RowBoxes::new(params.frame_glyphs);
         let mut glyphs = glyphs.enumerate().peekable();
         let mut previous = None;
         while let Some((index, glyph)) = glyphs.next() {
-            let boxes = rows.under(glyph, &glyphs);
+            let boxes = under_glyph(boxes, glyph);
             self.push_glyph(&mut out, params, (&bands, boxes), glyph);
             let next = glyphs.peek().map(|(_, g)| *g);
             text.tessellate_glyph(&mut out.text, (index, glyph), [previous, next], boxes);
@@ -144,18 +143,6 @@ impl WgpuRenderer {
             FrameGlyph::Image { .. } | FrameGlyph::Surface { .. } => out.media.extend(Media::of(glyph, params.offset)),
             _ => {}
         }
-    }
-
-    /// Every layer PARAMS' frame draws, tessellated whole, its text through ATLAS.
-    pub(in crate::renderer) fn collect_glyph_layers(&mut self, params: &FrameParams<'_>, atlas: &mut WgpuGlyphAtlas) -> GlyphLayers {
-        let glyphs = params.frame_glyphs.glyph_list();
-        let mut stats = GlyphRenderStats::new();
-        count_text(glyphs.iter(), &mut stats);
-        crate::cost::add(crate::cost::GLYPHS_WALKED, glyphs.len());
-        let mut seen = super::super::stats::stats_enabled().then(SeenGlyphKeys::default);
-        let tessellated = self.tessellate(params, glyphs.iter(), atlas, seen.as_mut());
-        (stats.unique_single_glyph_keys, stats.unique_composed_glyph_keys) = seen.map_or((0, 0), |seen| seen.counts());
-        GlyphLayers { boxes: BoxLayers::of(params), ..tessellated.finish(self.scale_factor, stats) }
     }
 }
 

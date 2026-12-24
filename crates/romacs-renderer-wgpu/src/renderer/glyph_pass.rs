@@ -212,7 +212,7 @@ impl WgpuRenderer {
             let (layers, uploads) = self.child_layers(&params, atlas, picture, epoch);
             (layers, Some(uploads))
         } else {
-            whole = self.collect_glyph_layers(&params, atlas);
+            whole = self.whole_layers(&params, atlas);
             (&whole, None)
         };
         let options = GlyphPassOptions { load: wgpu::LoadOp::Load, scissor };

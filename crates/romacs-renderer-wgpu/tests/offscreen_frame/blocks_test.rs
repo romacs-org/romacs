@@ -331,6 +331,56 @@ fn rows_kept_while_a_box_scrolls_equal_the_frame_drawn_whole() {
     }
 }
 
+/// Defect: a box cursor in the window's background, on a box in its
+/// foreground, whose character takes the box's colour for what it stands
+/// on and is drawn in that same colour.
+#[test]
+fn a_character_under_a_box_cursor_stands_on_the_cursor_and_not_on_a_box() {
+    let Some(mut h) = try_harness() else { eprintln!("SKIP: no GPU adapter"); return };
+    h.renderer.set_scale_factor(1.0);
+    let mut shown = frame(1.0, &TEXT, &[TextBlock { fill: Some(Color::WHITE), ..block(Rect::new(4.0, 0.0, 80.0, 50.0)) }]);
+    shown.window_cursors.push(WindowCursor {
+        window_id: WINDOW, x: 10.0, y: 30.0, width: 6.0, height: ROW, style: CursorStyle::FilledBox, color: BASE, cursor_fg: Color::WHITE, active: true,
+        char_cell: Some(romacs_display_protocol::CharCell { x: 10.0, width: 6.0, byte: None }),
+    });
+    h.atlas.set_current_frame_fonts(shown.font_bindings());
+    let root = whole(&mut h, &shown, 1.0, true);
+    let (texture, view) = make_tex(&h.renderer, "child");
+    h.renderer.render_frame_content(&view, &shown, &mut h.atlas, W, H, 0.0, 0.0, true, 0.0, None, 1.0);
+    let child = read_tex(&h.renderer, &texture);
+    for (what, drawn) in [("a root", &root), ("a child", &child)] {
+        let lit = (30..40).flat_map(|y| (10..16).map(move |x| (x, y))).filter(|&(x, y)| px(drawn, x, y)[0] > 128).count();
+        assert!((5..55).contains(&lit), "{what}: a W in white on the black box: {lit} of its 60 pixels");
+    }
+    rows_equal_whole(&mut h, &mut RowCache::default(), &shown, 1.0, true, "under a cursor");
+}
+
+/// Defect: a placed row of images that stand on the baseline and hang from
+/// it by turns, taken for a row each.
+#[test]
+fn a_placed_row_looks_through_the_boxes_once_however_far_apart_its_cells_are() {
+    use romacs_display_protocol::display_rows::{DisplayRow, Look, PlacedRow, RowGlyph, RowInk, RowKind};
+    let Some(mut h) = try_harness() else { eprintln!("SKIP: no GPU adapter"); return };
+    h.renderer.set_scale_factor(1.0);
+    let glyphs = (0..12_u8).map(|at| RowGlyph {
+        x: f32::from(at) * 7.0, y: f32::from(at % 2) * ROW, dy: 0.0, width: 7.0, height: ROW, ascent: 7.0, ch: u32::from('M'), byte: RowGlyph::NO_BYTE,
+        slot: 0, kind: RowKind::Char, look: Look::new(BoxVerticalEdges::Both, RowInk::Face),
+    }).collect();
+    let mut shown = frame(1.0, &[], &[block(Rect::new(4.0, 0.0, 80.0, 60.0))]);
+    shown.rows.place(PlacedRow { origin: (4.0, 20.0), window: WINDOW, role: GlyphRowRole::Text, clip: None, ink_clip: None, cell: (7.0, ROW),
+                                 palette: [FaceId::new(0); 3].into(), row: DisplayRow::new(glyphs, vec![]).into() });
+    // As it is, and as a mark that covers its first character leaves it.
+    let mut covered = shown.clone();
+    covered.rows.retain(|glyph| !matches!(glyph, FrameGlyph::Char { x, .. } if *x < 10.0));
+    for (what, shown) in [("placed", &shown), ("covered", &covered)] {
+        h.atlas.set_current_frame_fonts(shown.font_bindings());
+        let before = call_count::of(cost::ROW_BOX_PICKS);
+        whole(&mut h, shown, 1.0, false);
+        assert_eq!(call_count::of(cost::ROW_BOX_PICKS) - before, 1, "{what}, drawn whole");
+        rows_equal_whole(&mut h, &mut RowCache::default(), shown, 1.0, false, what);
+    }
+}
+
 #[test]
 fn a_row_looks_through_the_frame_s_boxes_at_most_once() {
     let Some(mut h) = try_harness() else { eprintln!("SKIP: no GPU adapter"); return };

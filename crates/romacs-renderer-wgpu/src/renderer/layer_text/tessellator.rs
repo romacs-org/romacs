@@ -191,7 +191,8 @@ impl TextTessellator<'_, '_> {
         }
     }
 
-    /// The face-derived paint of GLYPH, character INDEX, over BOXES.
+    /// The face-derived paint of GLYPH, character INDEX, over BOXES: a
+    /// cursor's is put on when its row is where it is drawn (`extend_moved`).
     fn char_paint<'g>(&mut self, index: usize, glyph: &'g FrameGlyph, boxes: &'g [&'g TextBlock]) -> Option<CharPaint<'g>> {
         let (FrameGlyph::Char { x, y, baseline, width, height, face_id, clip_rect, .. } | FrameGlyph::Shaped { x, y, baseline, width, height, face_id, clip_rect, .. }) = glyph else {
             return None;
@@ -207,9 +208,6 @@ impl TextTessellator<'_, '_> {
         // physical pixels: the atlas key must be position-invariant or
         // scrolling re-rasterizes every glyph.
         let (x_int, y_int) = snap_glyph_origin((*x + offset.0) * sf, (*baseline + offset.1) * sf);
-        // The character under a visible filled box cursor is drawn inverse.
-        let (fg, bg) = self.params.inverse.iter().find(|inverse| inverse.covers(glyph))
-            .map_or((rf.fg, rf.bg), |inverse| (inverse.paint.glyph_foreground, inverse.paint.body_background));
         Some(CharPaint {
             index,
             glyph,
@@ -218,10 +216,10 @@ impl TextTessellator<'_, '_> {
             origin: (px::signed(i64::from(x_int)), px::signed(i64::from(y_int))),
             strict: moved(*clip_rect, offset),
             ink_clip: moved(glyph.ink_clip(), offset),
-            fg: coverage_foreground_color(fg, fg.a),
-            bg: coverage_background_color(bg),
-            boxes: if super::super::blocks::behind(boxes, glyph, bg) { boxes } else { &[] },
-            base: bg,
+            fg: coverage_foreground_color(rf.fg, rf.fg.a),
+            bg: coverage_background_color(rf.bg),
+            boxes: if super::super::blocks::behind(boxes, glyph, rf.bg) { boxes } else { &[] },
+            base: rf.bg,
         })
     }
 
