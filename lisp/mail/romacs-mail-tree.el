@@ -52,7 +52,7 @@
 (defvar-local romacs-mail-tree--number nil "The index's number for that thread, by which events name it.")
 (defvar-local romacs-mail-tree--query nil "The search this tree was opened from, or nil.")
 (defvar-local romacs-mail-tree--viewer nil "The buffer showing an opened message of this thread.")
-(defvar-local romacs-mail-tree--own-changes 0 "`changed' events pending from tags this tree applied.")
+(defvar-local romacs-mail-tree--changed nil "Non-nil until the next fetch takes in a burst of changes.")
 
 (defvar romacs-mail-tree--filter-history nil "Tree filters read.")
 
@@ -155,6 +155,7 @@ tree has not read it, or found it gone."
 
 (defun romacs-mail-tree--fetch (&optional first)
   "Fetch this tree's rows; FIRST places point on the first unread row."
+  (setq romacs-mail-tree--changed nil)
   (let ((query romacs-mail-tree--query))
     (romacs-mail-view-request
      "tree" (apply #'romacs-agent-rpc-object
@@ -229,26 +230,28 @@ tree has not read it, or found it gone."
           (romacs-mail-tree--move-to-index (romacs-mail-tree--first-row romacs-mail-tree--visible)))))
     (force-mode-line-update)))
 
+(defun romacs-mail-tree--fetch-changed (buf)
+  "Refresh BUF once for all changes received together."
+  (when (and (buffer-live-p buf) (buffer-local-value 'romacs-mail-tree--changed buf))
+    (with-current-buffer buf (romacs-mail-tree--fetch))))
+
 (defun romacs-mail-tree--on-changed (params)
   "Read again the open trees whose thread is in `changed' PARAMS or was not found."
-  (let* ((vec (and (hash-table-p params) (gethash "threads" params)))
-         (ids (and (vectorp vec) (append vec nil))))
+  (let ((ids (and (hash-table-p params) (gethash "threads" params))))
     (dolist (buf (buffer-list))
       (with-current-buffer buf
-        (when (and (derived-mode-p 'romacs-mail-tree-mode) (not (romacs-desktop-view-refill))
-                   romacs-mail-tree--number
-                   (or (null ids) (memq romacs-mail-tree--number ids)))
-          (if (and ids (> romacs-mail-tree--own-changes 0))
-              (cl-decf romacs-mail-tree--own-changes)
-            (romacs-mail-tree--fetch)))))))
+        (when (and (derived-mode-p 'romacs-mail-tree-mode) romacs-mail-tree--number
+                   (not romacs-mail-tree--changed) (not (romacs-desktop-view-refill))
+                   (or (not (vectorp ids)) (zerop (length ids)) (seq-contains-p ids romacs-mail-tree--number)))
+          (setq romacs-mail-tree--changed t)
+          (run-at-time 0 nil #'romacs-mail-tree--fetch-changed buf))))))
 
 (defun romacs-mail-tree--on-reconnect ()
-  "Read every open tree again after the daemon reconnects, unless one has
-just asked.  The index there is now has numbers of its own."
+  "Forget old index numbers and refetch open trees unless already requested."
   (dolist (buf (buffer-list))
     (with-current-buffer buf
       (when (derived-mode-p 'romacs-mail-tree-mode)
-        (setq romacs-mail-tree--own-changes 0 romacs-mail-tree--number nil)
+        (setq romacs-mail-tree--changed nil romacs-mail-tree--number nil)
         (unless (or (romacs-mail-view-asked-p "tree") (romacs-desktop-view-refill) (null romacs-mail-tree--rows))
           (romacs-mail-tree--fetch))))))
 
@@ -286,11 +289,10 @@ just asked.  The index there is now has numbers of its own."
   romacs-mail-tree--viewer)
 
 (defun romacs-mail-tree--mark-read-locally (row)
-  "Show ROW read now; the daemon's `changed' for it is then not refetched."
+  "Show ROW read immediately, before the daemon answers."
   (when (romacs-mail-tree--unread-p row)
     (puthash "tags" (vconcat (remove "unread" (romacs-mail-message-tags row))) row)
     (setq romacs-mail-tree--summary-cache nil)
-    (cl-incf romacs-mail-tree--own-changes)
     (romacs-mail-tree--refresh-in-place (list (gethash "id" row)))))
 
 (defun romacs-mail-tree--mark-viewer ()
@@ -637,7 +639,6 @@ and `tag:T', their ancestors dim for context.  Empty TEXT shows all."
 (defun romacs-mail-tree-refresh ()
   "Fetch the tree again."
   (interactive nil romacs-mail-tree-mode)
-  (setq romacs-mail-tree--own-changes 0)
   (unless (romacs-desktop-view-refill) (romacs-mail-tree--fetch)))
 (defun romacs-mail-tree-toggle-view ()
   "Show this thread flat, every message in one buffer."
