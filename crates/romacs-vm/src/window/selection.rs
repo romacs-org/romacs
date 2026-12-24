@@ -241,7 +241,12 @@ impl Windows<'_> {
 
     pub(crate) fn set_window_point(&mut self, window: Value, pos: Value) -> Out {
         let v = self.live(window)?;
-        if v == self.vm.window_root_peek(SELECTED) {
+        let selected = v == self.vm.window_root_peek(SELECTED);
+        // GNU takes nil for a window that is not selected (`Fset_marker`).
+        if pos.integer_value().is_none() && self.vm.marker(pos).is_err() && (selected || pos != Value::NIL) {
+            return Err(Fault::Wrong("integer-or-marker-p", pos));
+        }
+        if selected {
             self.claim_window_point(v, pos)?;
         }
         let value = self.vm.prim_set_window_point(v, pos).map_err(internal)?;

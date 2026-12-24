@@ -27,7 +27,9 @@ tests explicitly or expect their form counts to be checked at the full gate.
 For a stacked branch pass `BASE=REV` to quick
 or gate-small. [The impact map](../tools/lib/impact.py) decides what a path
 can reach. An unmapped path can require the full gate. No matches give no
-evidence.
+evidence. After an edit to the root `Cargo.toml`, or to `Cargo.lock` without a
+crate's manifest, quick still tests the changed crates but ends incomplete:
+other crates may be affected.
 
 ## Rust
 
@@ -66,9 +68,7 @@ Omit `--test` on dev-loop to select library tests. It uses `dev-fast` by default
 `dev-fast`, such as compute-heavy loading and oracle tests: it compiles as
 `gate` does. It leaves out the tests in `tools/lib/nonincremental_tests.txt`,
 which only a `--profile gate` build judges. Landing does not run them, so run
-those your change affects before submitting. Under Forge the same three builds
-are `forge focus CRATE [FILTER]`, `forge focus CRATE [FILTER] --optimized` and,
-for the gate build, `forge check tests -p CRATE --lib` or `--test TARGET`.
+those your change affects before submitting.
 
 In romacs-vm and romacs-vm-gui the gate builds groups of integration files
 together. A test from `tests/FILE.rs` becomes `FILE::TEST_NAME` in `all`,
@@ -95,7 +95,9 @@ cargo clippy --locked --offline --workspace --all-targets -- -W clippy::pedantic
 ## Lisp
 
 Point `ROMACS_TEST_BINARY` at a prebuilt host or use the gate build in
-`CARGO_TARGET_DIR`. Reuse it for Lisp edits. The ERT command uses the current
+`CARGO_TARGET_DIR`. Without `ROMACS_TEST_BINARY`, `make quick` builds this
+tree's own host incrementally, which does nothing after a Lisp edit. Reuse a
+host for Lisp edits. The ERT command uses the current
 checkout's Lisp and runtime files even when launched from another installation.
 Check new lint findings with
 `python3 tools/romacs-lint FILE ...`. Use `--all` for existing findings or
@@ -129,7 +131,8 @@ Check new lint findings with
   `make check-MODULE`. The selectors are `SELECTOR=` and `TEST_FILES=`.
   Set `JOBS=` and `EMACS_TEST_TIMEOUT=` (seconds per file) to bound work.
   Each file starts a fresh process with a private HOME. Pass `--logs DIR`
-  to `tools/test-ert` to keep individual logs. The broader targets are
+  to `tools/test-ert` to keep individual logs. Its summary names each test
+  that used over a second of CPU in its own process. The broader targets are
   `make check`, `make check-expensive` and `make check-all`.
 - Check the runner with `make check-runner` and the GNU report parser with
   `python3 -m unittest discover -s test/gnu/tests -p test_ert_report.py`.
@@ -152,7 +155,8 @@ selection and cost before a broad run. Separate build time, bootstrap and
 body execution before raising limits or adding workers or caches.
 
 In `tools/dev-check`, `--threads` controls VM and support tests (default 8).
-Display packages run one test at a time, including in `--quick`. Use
+Display packages run one test at a time, but `--quick` runs the unit tests of
+`romacs-vm-gui`, which open no display, with those workers too. Use
 `--threads 1` to serialize every package. The batch scaling test still has
 its own internal workers.
 

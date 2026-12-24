@@ -371,7 +371,7 @@ inherited from the `org-tag' face) or a property list of attributes,
 like (:foreground \"blue\" :weight bold :underline t).
 If you set this variable through customize, it will immediately be effective
 in new buffers and in modified lines.
-If you set it with Lisp, a restart of Emacs is required to activate the
+If you set it with Lisp, a restart of Romacs is required to activate the
 changes."
   :group 'org-faces
   :group 'org-tags
@@ -444,9 +444,11 @@ This face applies to the #+TITLE:, #+SUBTITLE:, #+AUTHOR:,
 #+EMAIL: and #+DATE: keywords."
   :group 'org-faces)
 
-(defface org-block `((t :inherit shadow
-			,@(and (>= emacs-major-version 27) '(:extend t))))
+(defface org-block '((t :extend t))
   "Face used for text inside various blocks.
+
+A source, example or export block stands on a box of its own.  Give this
+face a background to have that instead.
 
 It is always used for source blocks.  You can refine what face
 should be used depending on the source block language by setting,
@@ -665,7 +667,7 @@ month and 365.24 days for a year)."
   :group 'org-faces)
 
 (defface org-agenda-diary '((t :inherit default))
-  "Face used for agenda entries that come from the Emacs diary."
+  "Face used for agenda entries that come from the diary."
   :group 'org-faces)
 
 (defface org-agenda-calendar-daterange '((t :inherit default))

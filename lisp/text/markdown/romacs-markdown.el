@@ -19,7 +19,7 @@
 ;;   `romacs-markdown-code-text' its code and `romacs-markdown-code-mode' the
 ;;   major mode its language names (romacs-markdown-code.el edits it).
 ;; - `romacs-markdown-string' returns a string's fontified copy.
-;; - `romacs-markdown-table-grid' draws a pipe table as a grid within a
+;; - `romacs-markdown-table-grid' draws a pipe table within a
 ;;   width, for text shown rather than edited (an agent's reply).
 ;;
 ;; A code block is coloured as its language: by the language's tree-sitter
@@ -31,7 +31,7 @@
 (declare-function romacs-markdown--fontify "markdown.rs" (beg end faces &optional from hide-links))
 (declare-function romacs-markdown--labels "markdown.rs" (beg end))
 (declare-function romacs-markdown--blocks "markdown.rs" (beg end))
-(declare-function romacs-markdown--table-grid "markdown.rs" (source width faces &optional literal labels))
+(declare-function romacs-markdown--table-grid "markdown.rs" (source width faces &optional literal labels links))
 (declare-function romacs-treesit-code-language-p "romacs-treesit-code" (language))
 (declare-function romacs-treesit-code-mode "romacs-treesit-code" (language))
 (declare-function romacs-markdown--block-at "markdown.rs" (pos))
@@ -42,7 +42,8 @@
 
 (require 'romacs-lexical)
 (require 'seq)
-(require 'romacs-theme)        ; `romacs-color-band'
+(require 'romacs-ui-faces)     ; a table's rules
+(require 'romacs-ui-card)      ; a code block's box
 
 (defgroup romacs-markdown nil
   "Markdown, parsed in Rust."
@@ -73,15 +74,13 @@
   "Strong emphasis: **text**.")
 (defface romacs-markdown-strike '((t :strike-through t))
   "Strikethrough: ~~text~~.")
-(defface romacs-markdown-code-block
-  '((((background dark)) :inherit fixed-pitch :background "#1f1f1f" :extend t)
-    (((background light)) :inherit fixed-pitch :background "#efefef" :extend t)
-    (t :inherit fixed-pitch :extend t))
-  "A code block, fences included: a band to the window's edge, a little
-apart from the text's background.")
-(defface romacs-markdown-code '((t :inherit (fixed-pitch font-lock-constant-face)))
+;; Code and tables are in the text's own font, monospace here: in another a
+;; table's columns are not those its rules and box are measured in.
+(defface romacs-markdown-code-block '((t))
+  "A code block's text, fences included.")
+(defface romacs-markdown-code '((t :inherit font-lock-constant-face))
   "An inline code span.")
-(defface romacs-markdown-language '((t :inherit font-lock-type-face))
+(defface romacs-markdown-language '((t :inherit romacs-ui-card-note))
   "A fenced code block's language.")
 (defface romacs-markdown-link '((t :inherit link))
   "A link's text, or an autolink.")
@@ -95,7 +94,7 @@ apart from the text's background.")
   "A task list item's box.")
 (defface romacs-markdown-quote '((t :inherit font-lock-doc-face))
   "A block quote.")
-(defface romacs-markdown-table '((t :inherit fixed-pitch))
+(defface romacs-markdown-table '((t))
   "A table.")
 (defface romacs-markdown-table-header '((t :inherit bold))
   "A table's header row.")
@@ -103,23 +102,6 @@ apart from the text's background.")
   "A thematic break.")
 (defface romacs-markdown-html '((t :inherit font-lock-comment-face))
   "An HTML block or inline HTML.")
-
-;; Its band where a theme gives none: from the theme's own background.
-(defun romacs-markdown--derive (&rest _)
-  "Make `romacs-markdown-code-block''s default spec a band: the text's
-background mixed toward its colour until they stand 1.15:1 apart, as
-`romacs-color-band' mixes, so lighter on a dark theme and darker on a
-light one.  A theme that styles the face replaces this spec."
-  (when-let* ((bg (romacs-color-hex (face-background 'default nil t)))
-              (fg (romacs-color-hex (face-foreground 'default nil t)))
-              (band (romacs-color-band bg fg)))
-    (face-spec-set 'romacs-markdown-code-block
-                   `((t :inherit fixed-pitch :background ,band :extend t))
-                   'face-defface-spec)))
-
-(add-hook 'enable-theme-functions #'romacs-markdown--derive)
-(add-hook 'disable-theme-functions #'romacs-markdown--derive)
-(romacs-markdown--derive)
 
 (defcustom romacs-markdown-faces
   '((markup . romacs-markdown-markup)
@@ -291,28 +273,89 @@ it has changed only from GROWN on and is coloured before that."
              (romacs-markdown--colour-code language beg end)))))
 
 (defun romacs-markdown--colour-codes (codes)
-  "Colour CODES, each (LANGUAGE BEG END GROWN) a code block's text in the
+  "Colour CODES, each (LANGUAGE BEG END GROWN . _) a code block's text in the
 current buffer, as their languages; GROWN, when not nil, is where that
 text has changed from since it was last coloured."
-  (pcase-dolist (`(,name ,beg ,end ,grown) codes)
+  (pcase-dolist (`(,name ,beg ,end ,grown . ,_) codes)
     (when-let* ((language (romacs-markdown--language name)) ((< beg end)))
       (cond ((not grown) (romacs-markdown--colour-code language beg end))
             ((< grown end) (romacs-markdown--colour-grown language beg end grown))))))
 
 ;;; Fontifying and structure
 
+(defun romacs-markdown--hide-fence-line (end)
+  "Hide all of the line END ends where nothing on it but blanks shows."
+  (save-excursion
+    (goto-char (1- end))
+    (forward-line 0)
+    (when (and (looking-at "[ \t]*[`~]\\{3,\\}[ \t]*\n")
+               (eq (get-text-property (progn (skip-chars-forward " \t") (point)) 'invisible) 'romacs-markdown-markup))
+      (put-text-property (pos-bol) end 'invisible 'romacs-markdown-markup))))
+
+;; One box a block: its fences and code are one stretch of it.
+(defun romacs-markdown--box (beg end left &optional hide marked)
+  "Draw BEG..END, a shown code block's whole lines, on one box, its
+text LEFT columns in, MARKED or not.  With HIDE, its marks being
+hidden, a fence that says nothing takes no line."
+  (when hide
+    (romacs-markdown--hide-fence-line (save-excursion (goto-char beg) (min end (1+ (pos-eol)))))
+    (when (eq (char-before end) ?\n) (romacs-markdown--hide-fence-line end)))
+  (romacs-ui-box-shown-code beg end left marked))
+
+(defconst romacs-markdown--quote-bar (propertize "▎" 'face 'romacs-markdown-markup)
+  "What a quote's `>' is drawn as where marks are hidden.")
+
+(defun romacs-markdown--bar-quotes (beg end)
+  "Draw the marks that open the lines of BEG..END's quotes as bars."
+  (save-excursion
+    (goto-char beg)
+    (while (re-search-forward "^[ \t]*>" end t)
+      (while (and (eq (char-before) ?>)
+                  (memq 'romacs-markdown-quote (ensure-list (get-text-property (1- (point)) 'face)))
+                  (memq 'romacs-markdown-markup (ensure-list (get-text-property (1- (point)) 'face))))
+        (put-text-property (1- (point)) (point) 'display romacs-markdown--quote-bar)
+        (skip-chars-forward " \t" end)
+        (when (< (point) end) (forward-char))))))
+
+(defun romacs-markdown--unbar (beg end)
+  "Take the bars of `romacs-markdown--bar-quotes' off BEG..END."
+  (while (setq beg (text-property-any beg end 'display romacs-markdown--quote-bar))
+    (remove-text-properties beg (1+ beg) '(display nil))
+    (setq beg (1+ beg))))
+
+(defun romacs-markdown--code-places (codes end)
+  "Where CODES, as `romacs-markdown--fontify' answers them, stand in the
+text faced up to END: each (START END COLUMN MARKED), its whole lines,
+where its text starts in them and whether a mark stands before it there.
+Front matter is no such block."
+  (save-excursion
+    (cl-loop for (_ _ _ _ block) in codes
+             when block
+             collect (list (progn (goto-char (car block)) (pos-bol))
+                           (progn (goto-char (cdr block)) (if (bolp) (point) (min end (1+ (pos-eol)))))
+                           (progn (goto-char (car block)) (current-column))
+                           (progn (skip-chars-backward " \t") (not (bolp)))))))
+
+(defun romacs-markdown--box-codes (codes end hide)
+  "Draw each of CODES on its box, END being where the text faced ends.
+HIDE is `romacs-markdown--box''s."
+  (pcase-dolist (`(,start ,stop ,left ,marked) (romacs-markdown--code-places codes end))
+    (romacs-markdown--box start stop left hide marked)))
+
 (defun romacs-markdown-fontify-region (beg end &optional from hide)
   "Face BEG..END of the current buffer as one Markdown document, in place.
-Only `face' changes unless HIDE is non-nil, and no undo is recorded.
+Only `face' and code blocks' boxes change unless HIDE is non-nil, and no
+undo is recorded.
 With FROM, a position or a marker, the text before FROM has not changed
 since the last call on this region: the blocks from the one before FROM's
 are refaced, the others are left as they are.  Code blocks are coloured
 as their language.  With HIDE, labelled link syntax is marked with
-`romacs-markdown-link' invisibility and `romacs-markdown-hide-markup'
-hides inline marks in what FROM or a changed face leaves to hide or show;
-HIDE a position or a marker stands for FROM in that alone.  Return the
-position the faces were rewritten from: the start of a top-level block,
-from which the region may be read again as a document of its own."
+`romacs-markdown-link' invisibility, a quote's marks are drawn as bars,
+and `romacs-markdown-hide-markup' hides inline marks in what FROM or a
+changed face leaves to hide or show; HIDE a position or a marker stands for
+FROM in that alone.  Return the position the faces were
+rewritten from: the start of a top-level block, from which the region
+may be read again as a document of its own."
   (with-silent-modifications
     (pcase-let* ((from (if (markerp from) (marker-position from) from))
                  (`(,start ,changed . ,codes)
@@ -322,7 +365,11 @@ from which the region may be read again as a document of its own."
       ;; they were.  A language's colours are no marks.
       (when hide
         (let ((same (if (eq hide t) from hide)))
-          (romacs-markdown-hide-markup (if same (max start (min same (or changed same))) start) end)))
+          (romacs-markdown-hide-markup (if same (max start (min same (or changed same))) start) end))
+        (romacs-markdown--unbar start end)
+        (romacs-markdown--bar-quotes start end))
+      (romacs-ui-unbox-code start end t)
+      (romacs-markdown--box-codes codes end hide)
       start)))
 
 (defun romacs-markdown--unended-blanks (end)
@@ -337,21 +384,31 @@ Such a line, its document ending in it, closes an open fence."
   "Face the text from FROM's line to END in an open fence of LANGUAGE.
 BEG is where the fence's code starts.  It lies in no list or quote, is
 faced already before FROM and ends with its document, at END: no line
-from FROM's on has a fence's marks.  The faces come out as
-`romacs-markdown-fontify-region' leaves them, the document not read."
+from FROM's on has a fence's marks.  The faces, the box and what is
+hidden come out as `romacs-markdown-fontify-region' with HIDE leaves
+them, the document not read."
   (with-silent-modifications
     (let ((grown (max beg (save-excursion (goto-char from) (pos-bol))))
           (code-end (max beg (romacs-markdown--unended-blanks end))))
       (put-text-property grown end 'face (alist-get 'code-block romacs-markdown-faces))
+      ;; A fence with no code yet has no box: its first code brings it.
+      (when (< grown end)
+        (if (not (get-text-property (1- beg) 'romacs-block))
+            (save-excursion
+              (goto-char (1- beg))
+              (romacs-markdown--box (pos-bol) end (current-indentation) t))
+          (dolist (key '(romacs-block line-prefix wrap-prefix))
+            (put-text-property grown end key (get-text-property (1- beg) key)))))
       (when (< code-end end)
         (add-face-text-property code-end end (alist-get 'markup romacs-markdown-faces)))
+      (romacs-markdown-hide-markup grown end)
       (romacs-markdown--colour-codes (list (list language beg code-end (and (< beg grown) grown)))))))
 
 (defun romacs-markdown--hidden-faces ()
   "The faces of the elements whose marks `romacs-markdown-hide-markup'
-hides: inline ones and headings."
+hides: inline ones, headings, and code blocks, whose box says as much."
   (delq nil (mapcar (lambda (kind) (alist-get kind romacs-markdown-faces))
-                    '(emphasis strong strike code heading-1 heading-2 heading-3 heading-4 heading-5 heading-6))))
+                    '(emphasis strong strike code code-block heading-1 heading-2 heading-3 heading-4 heading-5 heading-6))))
 
 (defun romacs-markdown-clear-link-invisibility (beg end)
   "Remove `romacs-markdown-link' invisibility in BEG..END without
@@ -366,11 +423,12 @@ touching other `invisible' values."
 
 (defun romacs-markdown-hide-markup (beg end)
   "Make invisible, as `romacs-markdown-markup', the marks BEG..END is
-written with around inline elements and before headings (`**', `_',
-`~~', backticks, `#'), as `romacs-markdown-fontify-region' faced them:
+written with around inline elements and code, and before headings
+\(`**', `_', `~~', backticks, `#'), as `romacs-markdown-fontify-region'
+faced them:
 the text reads as it renders.  Only those characters are hidden, never
 a line break or another element's syntax nested in them (a quote's `>',
-a link's brackets); marks of blocks (fences, quotes, tables) stay, as
+a link's brackets); marks of quotes and tables stay, as
 structure.  Link brackets and destinations carry their own
 `romacs-markdown-link' invisibility from `romacs-markdown-fontify-region'.
 A mark hidden before that is a mark no more shows again; text another
@@ -525,18 +583,24 @@ aliases and autoloads, else `fundamental-mode'."
   "Return normalized link reference definition labels in BEG..END."
   (romacs-markdown--labels beg end))
 
-(defun romacs-markdown-table-grid (source width &optional natural labels)
-  "SOURCE, a pipe table, as a grid at most WIDTH columns wide, faced.
+(defun romacs-markdown-table-grid (source width &optional labels links)
+  "SOURCE, a pipe table, drawn at most WIDTH columns wide, faced.
+Return (GRID NATURAL-WIDTH PIECES), or nil when SOURCE holds no table.
 Columns share the width by what they hold and cells wrap at spaces; a
 table too wide for its narrowest columns is drawn as panels of columns,
 each with its header.  Labelled links render descriptively while
 `romacs-markdown-link-descriptive' is non-nil; LABELS lists normalized
-reference labels defined outside SOURCE.  With NATURAL, return
-\(GRID . NATURAL-WIDTH).  Nil when SOURCE holds no table."
-  (let ((grid (romacs-markdown--table-grid source width romacs-markdown-faces
-                                           (not romacs-markdown-link-descriptive)
-                                           labels)))
-    (if natural grid (car grid))))
+reference labels defined outside SOURCE.  LINKS, SOURCE's as
+`romacs-markdown-links-in-string' returns them, are tagged with
+`romacs-markdown-link-target' where GRID shows them.  PIECES says where
+SOURCE's text is in GRID: a vector of each stretch's offset in GRID, its
+offset in SOURCE and its length."
+  (pcase-let ((`(,grid ,natural ,pieces ,rules)
+               (romacs-markdown--table-grid source width romacs-markdown-faces
+                                            (not romacs-markdown-link-descriptive) labels links)))
+    (pcase-dolist (`(,beg . ,end) rules)
+      (add-face-text-property beg end 'romacs-ui-ruled t grid))
+    (and grid (list grid natural pieces))))
 
 (provide 'romacs-markdown)
 ;;; romacs-markdown.el ends here

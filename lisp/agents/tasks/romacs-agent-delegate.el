@@ -224,16 +224,25 @@ romacs_task_list leaves out: advice, and progress romacs_task_status has.")
 (defun romacs-agent-tools--row (summary)
   "The task record of the session SUMMARY says, as romacs_task_list shows
 it: its result's head and length, its workers counted (workerCount, and
-activeWorkers still going on), and no advice."
+activeWorkers still going on), what it changes and shares with the
+caller (`romacs-agent-colleagues-describe'), and no advice."
   (let* ((task (romacs-agent-tools--task summary)) (result (gethash "result" task)))
     (dolist (key romacs-agent-tools--row-dropped) (remhash key task))
+    (when-let* ((limit (gethash "limit" task)) ((hash-table-p limit)))
+      (romacs-agent-tools--preview limit "text"))
     (puthash "workerCount" (length (romacs-agent-summary-children-rows summary)) task)
     (puthash "activeWorkers" (romacs-agent-task-read-workers-active summary) task)
+    (romacs-agent-colleagues-describe task (romacs-agent-summary-id summary) (romacs-agent-tools--caller))
     (when (stringp result)
       (puthash "resultChars" (length result) task)
-      (when (> (length result) romacs-agent-tools--row-result)
-        (puthash "result" (concat (substring result 0 romacs-agent-tools--row-result) "…") task)))
+      (romacs-agent-tools--preview task "result"))
     task))
+
+(defun romacs-agent-tools--preview (object key)
+  "Keep a list row's preview of KEY in OBJECT, including repeated limit text."
+  (let ((text (gethash key object)))
+    (when (and (stringp text) (> (length text) romacs-agent-tools--row-result))
+      (puthash key (concat (substring text 0 romacs-agent-tools--row-result) "…") object))))
 
 (defun romacs-agent-tools--list-statuses (status)
   "romacs_task_list's STATUS argument as the words it keeps, active
@@ -249,14 +258,16 @@ an array of strings: the schema's anyOf is the handler's to check."
 (defun romacs-agent-tools--list-filter (arguments)
   "A predicate on summaries for romacs_task_list's ARGUMENTS: status, a
 status or state key or a list of them (`romacs-agent-tools--list-statuses'),
-and titleContains, a part of the title in any case."
+and titleContains, a part of the title or of the objective in any case."
   (let* ((wanted (romacs-agent-tools--list-statuses (gethash "status" arguments)))
          (part (let ((part (gethash "titleContains" arguments))) (and (stringp part) (downcase part)))))
     (lambda (summary)
       (and (or (null wanted)
                (member (romacs-agent-tools--status summary) wanted)
                (member (symbol-name (or (romacs-agent-summary-state-key summary) 'idle)) wanted))
-           (or (null part) (string-search part (downcase (or (romacs-agent-summary-title summary) ""))))))))
+           (or (null part)
+               (seq-some (lambda (text) (and text (string-search part (downcase text))))
+                         (list (romacs-agent-summary-title summary) (romacs-agent-summary-objective summary))))))))
 
 (defun romacs-agent-tools--list-tasks (arguments upto)
   "(SUMMARIES . UNREAD): what romacs_task_list's ARGUMENTS ask for, filtered
@@ -279,6 +290,10 @@ tasks, or with all every delegated task."
                             (car scope))
           (cdr scope))))
 
+(defun romacs-agent-tools--prefix-id (sorted end)
+  "Identify the first END tasks of SORTED, in order."
+  (secure-hash 'sha256 (mapconcat #'romacs-agent-summary-id (seq-take sorted end) "\n")))
+
 (defun romacs-agent-tools--list (arguments)
   "The caller's tasks, or with all every session's, or with parent that
 task's own, filtered as ARGUMENTS ask (`romacs-agent-tools--list-tasks'),
@@ -294,11 +309,20 @@ all, those left unloaded as their rows have them."
                                               (or (romacs-agent-summary-last-time b) 0)))))
          (total (+ (length sorted) (cdr found)))
          ;; Rows made for the page alone: a long history stays one answer.
+         (prefix (gethash "prefixId" arguments))
+         (restart (and prefix (not (equal prefix (romacs-agent-tools--prefix-id sorted offset)))))
          (page (seq-take (nthcdr offset sorted) limit)))
-    (romacs-mcp--object
-     "tasks" (vconcat (mapcar #'romacs-agent-tools--row page))
-     "total" total
-     "nextOffset" (if (< (+ offset limit) total) (+ offset limit) :null))))
+    (let ((rows (vconcat (mapcar #'romacs-agent-tools--row page))))
+      (romacs-agent-page-fit
+       (length rows)
+       (lambda (n)
+         (let* ((end (+ offset n))
+                (reply (romacs-mcp--object "tasks" (substring rows 0 n) "total" total
+                                           "nextOffset" (if (< end total) end :null))))
+           (when (< end total)
+             (puthash "nextPrefixId" (romacs-agent-tools--prefix-id sorted end) reply))
+           (when restart (puthash "restart" t reply))
+           reply))))))
 
 (defconst romacs-agent-tools--list-page 50
   "The rows romacs_task_list answers by default: a page, not every task.")
@@ -596,14 +620,10 @@ result (resultChars says its length)."
          (id (if (stringp named) (romacs-agent-tools--resolve named)
                (or (romacs-agent-tools--caller) (user-error "Name a taskId: this caller is no session"))))
          (session (or (romacs-agent-get id) (user-error "No task %s" id)))
-         (page (romacs-agent-task-read session arguments))
          (task (progn (romacs-agent-tools--count-turns id)
-                      (romacs-agent-tools--task (romacs-agent-summary id))))
-         (result (gethash "result" task)))
-    (puthash "resultChars" (if (stringp result) (length result) 0) task)
-    (remhash "result" task)
-    (puthash "task" task page)
-    page))
+                      (romacs-agent-tools--task (romacs-agent-summary id)))))
+    (romacs-agent-tools--omit-result task)
+    (romacs-agent-task-read session arguments task)))
 
 (provide 'romacs-agent-delegate)
 ;;; romacs-agent-delegate.el ends here

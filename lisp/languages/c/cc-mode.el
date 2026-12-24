@@ -3127,7 +3127,7 @@ Key bindings:
   (message "Using CC Mode version %s" c-version)
   (c-keep-region-active))
 
-(defalias 'c-submit-bug-report #'report-emacs-bug)
+(defalias 'c-submit-bug-report #'romacs-report-bug)
 (cc-provide 'cc-mode)
 
 ;; Local Variables:

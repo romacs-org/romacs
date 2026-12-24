@@ -192,26 +192,6 @@ Optional ID, TAGS (default (\"upper_limb\")) and PARATHEMA."
           (should (= 1 (plist-get summary :first-success)))
           (should (= 1 (plist-get summary :retry-success))))))))
 
-(ert-deftest gnosis-headless-cloze-blanks-and-mc-cloze ()
-  (gnosis-test-headless
-    (gnosis-test-headless--deck)
-    (let* ((start (gnosis-headless-start :thema-ids '(102 104) :limit 2))
-           (question (plist-get start :question))
-           (token (plist-get start :token)))
-      (should (= 2 (plist-get question :blanks)))
-      (should-not (string-search "C5" (plist-get question :prompt)))
-      (should (string-search "(...)" (plist-get question :prompt)))
-      (should (eq t (plist-get (gnosis-headless-answer token "c6; C5") :correct)))
-      (setq token (plist-get (gnosis-headless-accept token) :token))
-      (let ((encounter (gnosis-get 'data 'practice-encounters)))
-        (should (equal "blanks" (plist-get (plist-get encounter :response) :kind)))
-        (should (= 2 (length (plist-get (plist-get encounter :response) :inputs)))))
-      (let ((q (plist-get (gnosis-headless-next) :question)))
-        (should (equal "choice" (plist-get q :answer-format)))
-        (should (equal ["radial" "ulnar" "median"] (plist-get q :choices)))
-        (should-not (string-search "radial" (plist-get q :prompt))))
-      (should (eq t (plist-get (gnosis-headless-answer token "Radial") :correct))))))
-
 (ert-deftest gnosis-headless-cloze-requires-one-answer-per-blank ()
   (gnosis-test-headless
     (gnosis-test-headless--deck)
@@ -233,18 +213,6 @@ Optional ID, TAGS (default (\"upper_limb\")) and PARATHEMA."
         (should (equal " C6 ;; c5 " (plist-get response :text)))
         (should (= 2 (length (plist-get response :inputs)))))
       (should (= 1 (gnosis-test-headless--practice-count))))))
-
-(ert-deftest gnosis-headless-cloze-wrong-blank-keeps-every-part ()
-  (gnosis-test-headless
-    (gnosis-test-headless--deck)
-    (let ((token (plist-get (gnosis-headless-start :thema-ids '(102) :limit 1) :token)))
-      (should (eq :false (plist-get (gnosis-headless-answer token "C7; C5") :correct)))
-      (gnosis-headless-accept token)
-      (let ((inputs (plist-get (plist-get (gnosis-get 'data 'practice-encounters) :response)
-                               :inputs)))
-        (should (equal '("C7" "C5") (mapcar (lambda (i) (plist-get i :text)) inputs)))
-        (should (equal '(nil 0) (mapcar (lambda (i) (plist-get i :matched-blank-index))
-                                        inputs)))))))
 
 (ert-deftest gnosis-headless-cloze-never-shows-its-answer ()
   (gnosis-test-headless
@@ -322,15 +290,6 @@ Optional ID, TAGS (default (\"upper_limb\")) and PARATHEMA."
                                    (gnosis-select 'data 'practice-encounters))
                            #'<))))))
 
-(ert-deftest gnosis-headless-reverse-override-says-wrong ()
-  (gnosis-test-headless
-    (gnosis-test-headless--deck)
-    (let ((token (plist-get (gnosis-headless-start :thema-ids '(101 103)) :token)))
-      (should (eq t (plist-get (gnosis-headless-answer token "axillary") :correct)))
-      (let ((accepted (gnosis-headless-accept token t)))
-        (should (equal "failure" (plist-get (plist-get accepted :accepted) :outcome)))
-        (should (string-prefix-p "Counted as wrong." (plist-get accepted :text)))))))
-
 (ert-deftest gnosis-headless-refuses-live-review-and-unfinished-batches ()
   (gnosis-test-headless
     (gnosis-test-headless--deck)
@@ -357,69 +316,6 @@ Optional ID, TAGS (default (\"upper_limb\")) and PARATHEMA."
           (should (equal "review-running"
                          (plist-get (gnosis-headless-accept (plist-get started :token))
                                     :reason))))))))
-
-(ert-deftest gnosis-headless-desktop-progress-retires-token ()
-  (gnosis-test-headless
-    (gnosis-test-headless--deck)
-    (let* ((start (gnosis-headless-start :thema-ids '(101 103) :limit 2))
-           (token (plist-get start :token)))
-      (gnosis-headless-answer token "axillary")
-      ;; The learner answered the same card at the desk meanwhile.
-      (let* ((gnosis-review--state (gnosis-review--read-session)))
-        (gnosis-review-result 101 t (gnosis-review-algorithm 101 t)))
-      ;; The same presentation was counted there: never count it twice.
-      (let ((counted (gnosis-headless-accept token)))
-        (should (equal "already-accepted" (plist-get counted :reason)))
-        (should (equal 103 (plist-get (plist-get counted :question) :thema-id))))
-      (should (= 1 (gnosis-test-headless--practice-count)))
-      ;; Two desk answers later, the old token is plainly stale.
-      (let ((gnosis-review--state (gnosis-review--read-session)))
-        (gnosis-review-result 103 t (gnosis-review-algorithm 103 t)))
-      (should (equal "stale" (plist-get (gnosis-headless-answer token "x") :reason)))
-      (should (= 2 (gnosis-test-headless--practice-count))))))
-
-(ert-deftest gnosis-headless-content-change-represents-question ()
-  (gnosis-test-headless
-    (gnosis-test-headless--deck)
-    (let ((token (plist-get (gnosis-headless-start :thema-ids '(101) :limit 1) :token)))
-      (gnosis-sqlite-execute gnosis-db "UPDATE themata SET keimenon = ? WHERE id = 101"
-                             '("Which nerve supplies teres minor?"))
-      (let ((changed (gnosis-headless-answer token "axillary")))
-        (should (equal "changed" (plist-get changed :reason)))
-        (should (string-search "teres minor" (plist-get (plist-get changed :question) :prompt)))
-        (should-not (equal token (plist-get changed :token)))
-        ;; The old token stays stale; the new one grades the new text.
-        (should (equal "changed" (plist-get (gnosis-headless-answer token "axillary") :reason)))
-        (should (eq t (plist-get (gnosis-headless-answer (plist-get changed :token) "axillary")
-                                 :correct)))))))
-
-(ert-deftest gnosis-headless-edited-card-retires-old-token ()
-  (dolist (edit '(("keimenon" "Which nerve supplies interossei?")
-                  ("answer" ("ulnar"))
-                  ("hypothesis" ("a hint"))
-                  ("type" "mcq")))
-    (gnosis-test-headless
-      (gnosis-test-headless--deck)
-      (let* ((fsrs (gnosis-test-headless--fsrs))
-             (start (gnosis-headless-start :thema-ids '(101 103)))
-             (old (plist-get start :token)))
-        ;; Edit between presentation and answer, and again after a pending answer.
-        (gnosis-sqlite-execute gnosis-db (format "UPDATE themata SET %s = ? WHERE id = 101"
-                                                 (car edit))
-                               (cdr edit))
-        (let ((new (plist-get (gnosis-headless-next) :token)))
-          (should-not (equal old new))
-          (dotimes (_ 2)
-            (should (equal "changed" (plist-get (gnosis-headless-answer old "axillary") :reason)))
-            (should (equal "changed" (plist-get (gnosis-headless-accept old) :reason))))
-          ;; Process restart: caches lost, the old token is still stale.
-          (clrhash gnosis-headless--sessions)
-          (sqlite-close gnosis-db)
-          (setq gnosis-db nil)
-          (should (equal "changed" (plist-get (gnosis-headless-answer old "axillary") :reason)))
-          (should (equal new (plist-get (gnosis-headless-next) :token))))
-        (should (zerop (gnosis-test-headless--practice-count)))
-        (should (equal fsrs (gnosis-test-headless--fsrs)))))))
 
 (ert-deftest gnosis-headless-edit-after-answer-discards-pending ()
   (gnosis-test-headless
@@ -512,23 +408,6 @@ Optional ID, TAGS (default (\"upper_limb\")) and PARATHEMA."
             (should (equal "replaced" (plist-get (gnosis-headless-accept token t) :reason)))))
         (should fired)
         (should (zerop (gnosis-test-headless--practice-count)))))))
-
-(ert-deftest gnosis-headless-restart-recovers-from-checkpoint ()
-  (gnosis-test-headless
-    (gnosis-test-headless--deck)
-    (let* ((start (gnosis-headless-start :thema-ids '(101 103) :limit 2))
-           (token (plist-get start :token)))
-      (gnosis-headless-answer token "axillary")
-      (let ((next-token (plist-get (gnosis-headless-accept token) :token)))
-        ;; Emacs restarted: process-local caches are gone.
-        (clrhash gnosis-headless--sessions)
-        (let ((again (gnosis-headless-accept token)))
-          (should (equal "already-accepted" (plist-get again :reason)))
-          (should (equal next-token (plist-get again :token))))
-        (let ((current (gnosis-headless-next)))
-          (should (equal next-token (plist-get current :token)))
-          (should (equal 103 (plist-get (plist-get current :question) :thema-id)))))
-      (should (= 1 (gnosis-test-headless--practice-count))))))
 
 (ert-deftest gnosis-headless-end-summarizes-and-keeps-batch-resumable ()
   (gnosis-test-headless

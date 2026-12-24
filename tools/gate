@@ -932,7 +932,8 @@ def frozen_module(root, name):
 
 
 def changed_checks(wt, tree, base='beta'):
-    """Use the submission for both path discovery and test selection."""
+    """The Rust tests the submission reaches, as a filter. Its live harnesses,
+    which no gate runs, are named on standard output."""
     with tempfile.TemporaryDirectory() as work:
         sh('tar', '-x', '-C', work, input=out('git', 'archive', tree, cwd=wt))
         names = frozen_module(work, 'git_changes').changed(wt, base, tree=tree)
@@ -942,7 +943,10 @@ def changed_checks(wt, tree, base='beta'):
             sh(sys.executable, '-B', 'tools/lib/python_tests.py', *files, cwd=work)
         if not selector.rust_needed(names):
             return ''
-        return selector.select(names, work, selector.metadata_of(work))['filter']
+        selected = selector.select(names, work, selector.metadata_of(work))
+        if selected['harnesses']:
+            print(f"gate: live harnesses separate, not run: {', '.join(sorted(selected['harnesses']))}", flush=True)
+        return selected['filter']
 
 
 def reuse(wt, args, group):

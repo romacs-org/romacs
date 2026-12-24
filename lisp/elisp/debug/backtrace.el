@@ -134,7 +134,7 @@ frames before its nearest activation frame are discarded."
 (defconst backtrace--font-lock-keywords
   '()
   "Expressions to fontify in Backtrace mode.
-Fontify these in addition to the expressions Emacs Lisp mode
+Fontify these in addition to the expressions `emacs-lisp-mode'
 fontifies.")
 
 (defconst backtrace-font-lock-keywords
@@ -168,7 +168,7 @@ and :print-gensym.")
 (defvar-local backtrace-insert-header-function nil
   "Function for inserting a header for the current Backtrace buffer.
 If nil, no header will be created.  Note that Backtrace buffers
-are fontified as in Emacs Lisp Mode, the header text included.")
+are fontified as in `emacs-lisp-mode', the header text included.")
 
 (defvar backtrace-revert-hook nil
   "Hook run before reverting a Backtrace buffer.

@@ -3,7 +3,8 @@
 //! it alone knows which rows show.  Each body's one-line snippet needs its
 //! file read, so snippets come after the rows (`read_snippets`).
 
-use crate::db::files::{head, par_map};
+use crate::db::files::{PATHS, par_map, paths, read_first};
+use crate::db::name::message_id;
 use crate::mime::msgid::plausible;
 use crate::mime::parse_snippet;
 use crate::model::MailError;
@@ -19,8 +20,8 @@ const SNIPPET_HEAD_BYTES: u64 = 16 * 1024;
 pub struct TreeMessage {
     /// Database message id.
     pub id: i64,
-    /// `Message-ID` without brackets.
-    pub message_id: String,
+    /// Its name.
+    pub mail: String,
     /// Stored `In-Reply-To` ids, space separated.
     pub in_reply_to: String,
     /// Stored `References` ids, space separated, oldest first.
@@ -45,8 +46,8 @@ pub struct Placed {
 pub struct TreeRow {
     /// Database message id.
     pub id: i64,
-    /// `Message-ID` without brackets.
-    pub message_id: String,
+    /// Its name.
+    pub mail: String,
     /// Parent's database id, or null for a root.
     pub parent: Option<i64>,
     /// Levels below its root.
@@ -79,7 +80,7 @@ pub fn layout(msgs: &[TreeMessage]) -> Vec<Placed> {
             None => roots.push(i),
         }
     }
-    let by_date = |list: &mut Vec<usize>| list.sort_by_key(|&i| (msgs[i].date, msgs[i].id));
+    let by_date = |list: &mut Vec<usize>| list.sort_by_key(|&i| (msgs[i].date, &msgs[i].mail));
     by_date(&mut roots);
     children.iter_mut().for_each(by_date);
 
@@ -128,8 +129,9 @@ impl DisjointSet {
 }
 
 fn resolve_parents(msgs: &[TreeMessage]) -> Vec<Option<usize>> {
+    // Of several with one Message-ID the first.
     let by_mid: FxHashMap<&str, usize> =
-        msgs.iter().enumerate().map(|(i, m)| (m.message_id.as_str(), i)).collect();
+        msgs.iter().enumerate().rev().map(|(i, m)| (message_id(&m.mail).unwrap_or(&m.mail), i)).collect();
     let mut parents: Vec<Option<usize>> = vec![None; msgs.len()];
     // Each unassigned `i` is the unique root of its component, so `p` descends
     // from `i` iff `i` and `p` already share a component.
@@ -177,18 +179,18 @@ struct DbRow {
     name: String,
     from: String,
     subject: String,
-    path: String,
+    paths: Vec<String>,
 }
 
-/// Message ids and file paths (empty when a message has none).
-pub type Files = Vec<(i64, String)>;
+/// Messages by name, and the paths of each.
+pub type Files = Vec<(String, Vec<String>)>;
 
-/// A thread's tree: its rows, and the file of each, both in display order.
+/// A thread's tree: its rows, and the files of each, both in display order.
 #[derive(Debug, Clone)]
 pub struct Tree {
     /// Rows in display order.
     pub rows: Vec<TreeRow>,
-    /// Each row's message id and file path (empty when it has none).
+    /// Each row's name and files.
     pub files: Files,
 }
 
@@ -205,14 +207,14 @@ pub fn thread_tree(conn: &Connection, thread_id: i64) -> Result<Tree, MailError>
     let msgs: Vec<TreeMessage> = rows.iter().map(|r| r.msg.clone()).collect();
     let placed = layout(&msgs);
     let subjects: Vec<String> = rows.iter().map(|r| normalize_subject(&r.subject)).collect();
-    let files = placed.iter().map(|p| (rows[p.index].msg.id, rows[p.index].path.clone())).collect();
+    let files = placed.iter().map(|p| (rows[p.index].msg.mail.clone(), rows[p.index].paths.clone())).collect();
     let rows = placed
         .into_iter()
         .map(|p| {
             let r = &rows[p.index];
             TreeRow {
                 id: r.msg.id,
-                message_id: r.msg.message_id.clone(),
+                mail: r.msg.mail.clone(),
                 parent: p.parent.map(|i| rows[i].msg.id),
                 depth: p.depth,
                 name: r.name.clone(),
@@ -227,44 +229,41 @@ pub fn thread_tree(conn: &Connection, thread_id: i64) -> Result<Tree, MailError>
     Ok(Tree { rows, files })
 }
 
-/// The snippets of `files`, by message id, in their order, read in
+/// The snippets of `files`, by name, in their order, read in
 /// parallel (`files::par_map`), until their JSON passes `budget` bytes.
 /// Empty ones are left out.
 #[must_use]
-pub fn read_snippets(files: &[(i64, String)], budget: usize) -> serde_json::Map<String, serde_json::Value> {
-    let snippets = par_map(files, |(_, path)| {
-        let head = head(path, SNIPPET_HEAD_BYTES);
-        if head.is_empty() { String::new() } else { parse_snippet(&head) }
+pub fn read_snippets(files: &[(String, Vec<String>)], budget: usize) -> serde_json::Map<String, serde_json::Value> {
+    let snippets = par_map(files, |(_, paths)| {
+        read_first(paths, SNIPPET_HEAD_BYTES).map(|(_, head)| parse_snippet(&head)).unwrap_or_default()
     });
     let mut out = serde_json::Map::new();
     let mut used = 0;
-    for ((id, _), snippet) in files.iter().zip(snippets) {
+    for ((mail, _), snippet) in files.iter().zip(snippets) {
         if snippet.is_empty() {
             continue;
         }
-        let key = id.to_string();
         // `"key":"text",` with the text's escapes.
-        used += key.len() + serde_json::to_string(&snippet).map_or(0, |t| t.len()) + 4;
+        used += [mail, &snippet].map(|text| serde_json::to_string(text).map_or(0, |t| t.len()) + 1).iter().sum::<usize>();
         if used > budget {
             break;
         }
-        out.insert(key, serde_json::Value::String(snippet));
+        out.insert(mail.clone(), serde_json::Value::String(snippet));
     }
     out
 }
 
 fn load_rows(conn: &Connection, thread_id: i64) -> Result<Vec<DbRow>, MailError> {
-    let mut stmt = conn.prepare_cached(
-        "SELECT m.id, m.message_id, m.in_reply_to, m.references_ids, m.date,
-                m.from_name, m.from_addr, m.subject,
-                COALESCE((SELECT f.path FROM files f WHERE f.message_id = m.id LIMIT 1), '')
-         FROM messages m WHERE m.thread_id = ?1 ORDER BY m.date ASC, m.id ASC",
-    )?;
+    let mut stmt = conn.prepare_cached(&format!(
+        "SELECT m.id, m.name, m.in_reply_to, m.references_ids, m.date,
+                m.from_name, m.from_addr, m.subject, {PATHS}
+         FROM messages m WHERE m.thread_id = ?1 ORDER BY m.date ASC, m.name ASC",
+    ))?;
     let iter = stmt.query_map([thread_id], |r| {
         Ok(DbRow {
             msg: TreeMessage {
                 id: r.get(0)?,
-                message_id: r.get(1)?,
+                mail: r.get(1)?,
                 in_reply_to: r.get(2)?,
                 references: r.get(3)?,
                 date: r.get(4)?,
@@ -272,7 +271,7 @@ fn load_rows(conn: &Connection, thread_id: i64) -> Result<Vec<DbRow>, MailError>
             name: r.get(5)?,
             from: r.get(6)?,
             subject: r.get(7)?,
-            path: r.get(8)?,
+            paths: paths(&r.get::<_, String>(8)?),
         })
     })?;
     iter.collect::<Result<_, _>>().map_err(MailError::from)
@@ -310,11 +309,12 @@ pub fn fit_reply(rows: &mut Vec<TreeRow>, budget: usize) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::db::name::name;
 
     fn tree_row(id: i64, name: &str) -> TreeRow {
         TreeRow {
             id,
-            message_id: format!("m{id}@example.org"),
+            mail: format!("m{id}@example.org"),
             parent: None,
             depth: 0,
             name: name.into(),
@@ -324,6 +324,15 @@ mod tests {
             subject: "Subject".into(),
             subject_changed: true,
         }
+    }
+
+    /// Numbers are other ones in an index made again; the order is not.
+    #[test]
+    fn mails_of_one_date_go_by_name() {
+        let one = |id: i64, mail: &str| TreeMessage { id, mail: mail.into(), in_reply_to: String::new(), references: String::new(), date: 0 };
+        let order = |msgs: &[TreeMessage]| layout(msgs).into_iter().map(|placed| msgs[placed.index].mail.clone()).collect::<Vec<_>>();
+        assert_eq!(order(&[one(1, "b~1"), one(2, "a~1")]), ["a~1", "b~1"]);
+        assert_eq!(order(&[one(1, "a~1"), one(2, "b~1")]), ["a~1", "b~1"]);
     }
 
     #[test]
@@ -345,10 +354,10 @@ mod tests {
         let mut files = Vec::new();
         for i in 1..=3 {
             let path = dir.join(format!("{i}.eml"));
-            std::fs::write(&path, format!("Subject: s\r\n\r\nBody number {i}.\r\n")).unwrap();
-            files.push((i, path.to_string_lossy().into_owned()));
+            std::fs::write(&path, format!("Date: Thu, 01 Jan 1970 00:00:0{i} +0000\r\n\r\nBody number {i}.\r\n")).unwrap();
+            files.push((i.to_string(), vec![path.to_string_lossy().into_owned()]));
         }
-        files.push((4, String::new()));
+        files.push(("4".into(), Vec::new()));
         let all = read_snippets(&files, 1 << 20);
         assert_eq!(all.len(), 3);
         assert_eq!(all["2"], "Body number 2.");
@@ -358,7 +367,7 @@ mod tests {
     }
 
     fn msg(id: i64, mid: &str, irt: &str, refs: &str) -> TreeMessage {
-        TreeMessage { id, message_id: mid.into(), in_reply_to: irt.into(), references: refs.into(), date: id }
+        TreeMessage { id, mail: name(mid, "", None), in_reply_to: irt.into(), references: refs.into(), date: id }
     }
 
     fn shape(msgs: &[TreeMessage]) -> Vec<(i64, usize)> {
@@ -430,7 +439,7 @@ mod tests {
             msg(6, "f@x", "f@x", ""),
         ];
         let by_mid: FxHashMap<&str, usize> =
-            msgs.iter().enumerate().map(|(i, m)| (m.message_id.as_str(), i)).collect();
+            msgs.iter().enumerate().map(|(i, m)| (message_id(&m.mail).unwrap_or(&m.mail), i)).collect();
         let mut expected: Vec<Option<usize>> = vec![None; msgs.len()];
         for (i, m) in msgs.iter().enumerate() {
             let cand = m

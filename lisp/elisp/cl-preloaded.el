@@ -416,8 +416,8 @@ regardless if `funcall' would accept to call them."
   "Type of those integers too large to fit in a `fixnum'.")
 (cl--define-built-in-type fixnum (integer)
   (format "Type of small (fixed-size) integers.
-The size depends on the Emacs version and compilation options.
-For this build of Emacs it's %dbit."
+The size depends on the Romacs version and build options.
+In this build it is %d bits."
           (1+ (logb (1+ most-positive-fixnum)))))
 (cl--define-built-in-type boolean (symbol)
   "Type of the canonical boolean values, i.e. either nil or t."
@@ -470,7 +470,7 @@ Their code is neither byte code nor native code (VM2-BYTECODE1).")
 (cl--define-built-in-type interpreted-function (closure)
   "Type of functions that have not been compiled.")
 (cl--define-built-in-type special-form (subr)
-  "Type of the core syntactic elements of the Emacs Lisp language.")
+  "Type of the core syntactic elements of the Lisp language.")
 (define-obsolete-function-alias 'subr-native-elisp-p #'native-comp-function-p "30.1")
 (cl--define-built-in-type native-comp-function (subr compiled-function)
   "Type of functions that have been compiled by the native compiler.")

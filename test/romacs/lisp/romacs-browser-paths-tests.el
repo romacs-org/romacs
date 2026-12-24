@@ -41,11 +41,16 @@
   "The browser's functions the open-URL paths call, each autoloaded.")
 
 (defun romacs-browser-paths-tests--serve (dir)
-  "A loopback HTTP server over DIR, and its base URL, as (PROCESS . URL)."
+  "A loopback HTTP server over DIR, and its base URL, as (PROCESS . URL).
+Python looks up the host's full name as it binds, which can outlast any
+wait where names resolve slowly: this one does not."
   (let* ((output "")
          (process (make-process :name "romacs-browser-paths-http" :connection-type 'pipe
-                                :command (list "python3" "-u" "-m" "http.server" "--bind" "127.0.0.1"
-                                               "--directory" dir "0")
+                                :command (list "python3" "-u" "-c"
+                                               "import runpy, socket
+socket.getfqdn = lambda name='': name
+runpy.run_module('http.server', run_name='__main__')"
+                                               "--bind" "127.0.0.1" "--directory" dir "0")
                                 :filter (lambda (_ text) (setq output (concat output text)))))
          (until (+ (float-time) 10)))
     (while (and (not (string-match "port \\([0-9]+\\)" output)) (< (float-time) until))

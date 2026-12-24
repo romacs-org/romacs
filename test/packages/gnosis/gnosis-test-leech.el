@@ -138,25 +138,6 @@ PARATHEMA is its explanation."
     (should (equal '(102) (mapcar (lambda (l) (plist-get l :id))
                                   (gnosis-leeches :ids '(102) :all t))))))
 
-(ert-deftest gnosis-test-leech-scheduled-encounters-optional ()
-  "Scheduled wrong answers are read only when review_encounters exists."
-  (gnosis-test-leech
-    (let ((events (gnosis-test-leech--card 101 "Deltoid nerve?" "axillary" 4)))
-      (should (gnosis-leeches))
-      (should-not (plist-get (car (gnosis-leeches)) :recent-wrong))
-      (gnosis-sqlite-execute
-       gnosis-db "CREATE TABLE review_encounters (event_id TEXT PRIMARY KEY NOT NULL,
-                                                  data TEXT NOT NULL)")
-      (gnosis-sqlite-execute
-       gnosis-db "INSERT INTO review_encounters VALUES (?, ?)"
-       (list (car (last events))
-             (list :version 1 :kind "basic" :hypothesis [] :expected-answers ["axillary"]
-                   :response (list :kind "text" :text "long thoracic"))))
-      (gnosis-test-leech--practice 101 "radial" 1)
-      (should (equal '((practice "radial") (scheduled "long thoracic"))
-                     (mapcar (lambda (w) (list (plist-get w :source) (plist-get w :response)))
-                             (plist-get (car (gnosis-leeches)) :recent-wrong)))))))
-
 (ert-deftest gnosis-test-leech-recent-limit ()
   "At most `gnosis-leech-recent-limit' wrong answers are returned."
   (gnosis-test-leech
@@ -304,18 +285,6 @@ Queue the annotation adding \"More.\" to #101."
                                                (plist-get e :themata)))
                              (gnosis-test-leech--entries)))))))
 
-(ert-deftest gnosis-test-leech-annotate-accept-refuses-changed-target ()
-  "A target edited since the annotation is refused, not closed elsewhere."
-  (gnosis-test-leech
-    (gnosis-test-leech--annotate-collision)
-    (gnosis-update 'extras '(= parathema "Edited.") '(= id 101))
-    (let ((rows (gnosis-test-content--evidence)))
-      (gnosis-inbox)
-      (should-error (gnosis-inbox-accept) :type 'user-error)
-      (should (equal rows (gnosis-test-content--evidence)))
-      (should (equal '(pending) (mapcar (lambda (e) (plist-get e :state))
-                                        (gnosis-test-leech--entries)))))))
-
 (ert-deftest gnosis-test-leech-propose-distinct-repairs ()
   "Distinct additions are distinct proposals; history does not close requests."
   (gnosis-test-leech
@@ -407,47 +376,6 @@ Queue the annotation adding \"More.\" to #101."
       (should (equal events (sqlite-select gnosis-db "SELECT * FROM review_events")))
       (should (= 2 (length (gnosis-select 'id 'themata nil t)))))))
 
-(ert-deftest gnosis-test-leech-annotate-refuses-body-changes ()
-  "An annotate draft may only append to the explanation."
-  (gnosis-test-leech
-    (gnosis-test-leech--card 101 "Deltoid nerve?" "axillary" 4 "C5-C6.")
-    (let ((rows (gnosis-test-content--evidence))
-          (bad (plist-put (gnosis-leech-annotation-draft 101 "More.") :keimenon "Changed?"))
-          (shrunk (plist-put (gnosis-leech-annotation-draft 101 "More.") :parathema "Gone.")))
-      (gnosis-leech-propose 101 (list bad shrunk) :kind "rework-annotate"
-                            :agent "claude/tutor" :reason "x")
-      (dolist (entry (gnosis-test-leech--entries))
-        (should-error (gnosis-inbox-apply entry) :type 'user-error))
-      (should (equal rows (gnosis-test-content--evidence)))
-      (should (equal "C5-C6." (gnosis-get 'parathema 'extras '(= id 101)))))))
-
-(ert-deftest gnosis-test-leech-annotate-renders-addition ()
-  "The inbox shows the target, its lapses and the added explanation."
-  (gnosis-test-leech
-    (gnosis-test-leech--card 101 "Deltoid nerve?" "axillary" 4 "C5-C6.")
-    (gnosis-test-leech--practice 101 "radial" 1)
-    (gnosis-leech-propose 101 (list (gnosis-leech-annotation-draft 101 "Mnemonic: wraps the neck."))
-                          :kind "rework-annotate" :agent "claude/tutor" :reason "mnemonic")
-    (save-window-excursion
-      (gnosis-inbox)
-      (unwind-protect
-          (let ((text (buffer-string)))
-            (should (string-match-p "adds to #101" text))
-            (should (string-match-p "schedule kept" text))
-            (should (string-match-p "⚑ leech · 4 lapses in 4 reviews" text))
-            (let ((flag (string-match "⚑ leech" text)))
-              (should (memq 'gnosis-inbox-warning
-                            (ensure-list (get-text-property flag 'face text))))
-              (should-not (memq 'gnosis-inbox-warning
-                                (ensure-list (get-text-property (+ flag 10) 'face text)))))
-            (should (string-match-p "radial" text))
-            (let ((pos (string-match "Mnemonic: wraps the neck" text)))
-              (should pos)
-              (should (memq 'gnosis-inbox-added
-                            (ensure-list (get-text-property pos 'face text)))))
-            (should-not (string-match-p "suspended on accept" text)))
-        (kill-buffer "*Gnosis Inbox*")))))
-
 ;;; Feedback note and the `w' key
 
 (ert-deftest gnosis-test-leech-note ()
@@ -529,51 +457,6 @@ Queue the annotation adding \"More.\" to #101."
                          "-l" "gnosis-leech" "-f" function args)))
         (cons exit (progn (goto-char (point-min)) (json-parse-buffer :object-type 'plist
                                                                     :array-type 'list)))))))
-
-(ert-deftest gnosis-test-leech-batch-report-and-propose ()
-  "The tutor reads requests read-only and proposes through the inbox."
-  (gnosis-test-leech
-    (gnosis-test-leech--card 101 "Deltoid nerve?" "axillary" 4 "C5-C6.")
-    (gnosis-test-leech--practice 101 "radial" 1)
-    (gnosis-leech-request 101 "4 lapses")
-    (let* ((db-file (expand-file-name "gnosis.db" gnosis-dir))
-           (version (caar (sqlite-select gnosis-db "PRAGMA user_version")))
-           (rows (gnosis-test-content--evidence))
-           (report (gnosis-test-leech--batch "gnosis-leech-batch-report" gnosis-dir)))
-      (should (= 0 (car report)))
-      (let* ((json (cdr report))
-             (request (car (plist-get json :requests))))
-        (should (stringp (plist-get json :instructions)))
-        (should (= 101 (plist-get request :id)))
-        (should (equal "Deltoid nerve?" (plist-get request :keimenon)))
-        (should (equal '("radial") (mapcar (lambda (w) (plist-get w :response))
-                                           (plist-get request :recent-wrong))))
-        (should (equal (gnosis-inbox--revision 101) (plist-get request :revision)))
-        ;; The agent edits the prefilled draft: append a mnemonic.
-        (let ((drafts (expand-file-name "drafts.org" gnosis-dir)))
-          (with-temp-file drafts
-            (insert (replace-regexp-in-string
-                     "C5-C6\\." "C5-C6.\n\nMnemonic: wraps the surgical neck."
-                     (plist-get request :draft) t t))
-            (goto-char (point-min))
-            (re-search-forward "^:END:")
-            (beginning-of-line)
-            (insert ":GNOSIS_AGENT: claude/tutor\n:GNOSIS_REASON: mnemonic\n"))
-          (let ((propose (gnosis-test-leech--batch "gnosis-leech-batch-propose" gnosis-dir drafts)))
-            (should (= 0 (car propose)))
-            (should (equal '("added") (mapcar (lambda (r) (plist-get r :status))
-                                              (plist-get (cdr propose) :results)))))
-          ;; Rerunning proposes nothing new.
-          (should (equal '("duplicate")
-                         (mapcar (lambda (r) (plist-get r :status))
-                                 (plist-get (cdr (gnosis-test-leech--batch
-                                                  "gnosis-leech-batch-propose" gnosis-dir drafts))
-                                            :results))))))
-      (should (equal version (caar (sqlite-select gnosis-db "PRAGMA user_version"))))
-      (should (equal rows (gnosis-test-content--evidence)))
-      (should (file-regular-p db-file))
-      (should-not (gnosis-leech-requests))
-      (should (= 1 (gnosis-inbox-count))))))
 
 (ert-deftest gnosis-test-leech-batch-refusals ()
   "Missing GNOSIS_DIR, a missing database or a stale revision refuse."

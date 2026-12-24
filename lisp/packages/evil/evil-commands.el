@@ -3483,7 +3483,7 @@ for the last window in each frame."
       (dolist (w wins) (ignore-errors (delete-window w))))))
 
 (evil-define-command evil-quit (&optional force)
-  "Close the current window, current frame, current tab, Emacs.
+  "Close the current window, current frame, current tab, Romacs.
 If the current frame belongs to some client the client connection
 is closed."
   :repeat nil
@@ -3508,7 +3508,7 @@ is closed."
                (save-buffers-kill-emacs))))))))))
 
 (evil-define-command evil-quit-all (&optional bang)
-  "Exit Emacs, asking for saving."
+  "Exit Romacs, asking for saving."
   :repeat nil
   (interactive "<!>")
   (if (null bang)
@@ -3522,9 +3522,9 @@ is closed."
         (kill-emacs)))))
 
 (evil-define-command evil-quit-all-with-error-code (&optional err-code _force)
-  "Exit Emacs without saving, returning an non-zero error code.
+  "Exit Romacs without saving, returning an non-zero error code.
 The FORCE argument is only there for compatibility and is ignored.
-This function fails with an error if Emacs is run in server mode."
+This function fails with an error if Romacs is run in server mode."
   :repeat nil
   (interactive "<N><!>")
   (if (bound-and-true-p server-buffer-clients)
@@ -3532,7 +3532,7 @@ This function fails with an error if Emacs is run in server mode."
     (kill-emacs (or err-code 1))))
 
 (evil-define-command evil-save-and-quit ()
-  "Save all buffers and exit Emacs."
+  "Save all buffers and exit Romacs."
   (save-buffers-kill-terminal t))
 
 (evil-define-command evil-save-and-close (file &optional bang)

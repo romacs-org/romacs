@@ -432,6 +432,6 @@ impl Leaf<'_> {
     }
 
     pub(crate) fn face_property(&mut self, face: Value, property: Value) -> super::super::Out {
-        self.vm.symbol_property(face, property).map_err(Fault::Error)
+        self.vm.symbol_property(face, property).map_err(|_| Fault::Wrong("symbolp", face))
     }
 }

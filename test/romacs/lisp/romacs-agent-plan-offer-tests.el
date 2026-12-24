@@ -70,7 +70,12 @@
     (with-temp-buffer
       (romacs-agent-board-mode)
       (romacs-agent-board--render (current-buffer) 100)
-      (should (string-match-p "Asks you +▌Plan fixture" (buffer-string))))
+      (should (string-match-p "Asks you +Plan fixture" (buffer-string)))
+      ;; "answer" opens the chat: the driver has no request to allow.
+      (let ((shown nil))
+        (cl-letf (((symbol-function 'romacs-agent-show) (lambda (session &rest _) (push session shown))))
+          (romacs-agent-board-approve))
+        (should (equal shown (list session)))))
     (should (= 0 (hash-table-count romacs-agent-log--chats)))))
 
 (ert-deftest romacs-agent-plan-offer-menu-waits-on-user ()

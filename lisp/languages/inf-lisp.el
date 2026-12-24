@@ -66,7 +66,7 @@
 
 
 (defgroup inferior-lisp nil
-  "Run an outside Lisp in an Emacs buffer."
+  "Run an outside Lisp in a buffer."
   :group 'lisp
   :version "22.1")
 
@@ -222,8 +222,8 @@ whichever process buffer you want to use.")
 
 (define-derived-mode inferior-lisp-mode comint-mode "Inferior Lisp"
   "Major mode for interacting with an inferior Lisp process.
-Runs a Lisp interpreter as a subprocess of Emacs, with Lisp I/O through an
-Emacs buffer.  Variable `inferior-lisp-program' controls which Lisp interpreter
+Runs a Lisp interpreter as a subprocess of Romacs, with Lisp I/O through a
+buffer.  Variable `inferior-lisp-program' controls which Lisp interpreter
 is run.  Variables `inferior-lisp-prompt', `inferior-lisp-filter-regexp' and
 `inferior-lisp-load-command' can customize this mode for different Lisp
 interpreters.

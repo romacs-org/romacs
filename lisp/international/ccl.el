@@ -1300,8 +1300,8 @@ is a list of CCL-BLOCKs."
 (defmacro declare-ccl-program (name &optional vector)
   "Declare NAME as a name of CCL program.
 
-This macro exists for backward compatibility.  In the old version of
-Emacs, to compile a CCL program which calls another CCL program not
+This macro exists for backward compatibility.  In older versions,
+to compile a CCL program which calls another CCL program not
 yet defined, it must be declared as a CCL program in advance.  But,
 now CCL program names are resolved not at compile time but before
 execution.

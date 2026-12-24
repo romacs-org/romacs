@@ -1,4 +1,4 @@
-;;; python.el --- Python's flying circus support for Emacs -*- lexical-binding: t -*-
+;;; python.el --- Python's flying circus support -*- lexical-binding: t -*-
 
 ;; Copyright (C) 2003-2026 Free Software Foundation, Inc.
 
@@ -303,7 +303,7 @@
 (add-to-list 'interpreter-mode-alist '("python[0-9.]*" . python-mode))
 
 (defgroup python nil
-  "Python Language's flying circus support for Emacs."
+  "Python Language's flying circus support."
   :group 'languages
   :version "24.3"
   :link '(emacs-commentary-link "python"))
@@ -329,7 +329,7 @@ To customize the Python interpreter for interactive use, modify
   "If non-nil, enable Python 2 support.
 Currently only affects highlighting.
 
-After customizing this variable, you must restart Emacs for it to take
+After customizing this variable, you must restart Romacs for it to take
 effect."
   :version "31.1"
   :type 'boolean
@@ -2944,7 +2944,7 @@ detection and just returns nil."
            :warning
            (concat
             "Python shell prompts cannot be detected.\n"
-            "If your emacs session hangs when starting python shells\n"
+            "If your session hangs when starting python shells\n"
             "recover with `keyboard-quit' and then try fixing the\n"
             "interactive flag for your interpreter by adjusting the\n"
             "`python-shell-interpreter-interactive-arg' or add regexps\n"
@@ -3435,8 +3435,8 @@ It is used when sending file names to remote Python processes.")
 
 (define-derived-mode inferior-python-mode comint-mode "Inferior Python"
   "Major mode for Python inferior process.
-Runs a Python interpreter as a subprocess of Emacs, with Python
-I/O through an Emacs buffer.  Variables `python-shell-interpreter'
+Runs a Python interpreter as a subprocess of Romacs, with Python
+I/O through a Romacs buffer.  Variables `python-shell-interpreter'
 and `python-shell-interpreter-args' control which Python
 interpreter is run.  Variables
 `python-shell-prompt-regexp',
@@ -3502,7 +3502,7 @@ process name the comint buffer will get.  After the comint buffer
 is created the `inferior-python-mode' is activated.  When
 optional argument SHOW is non-nil the buffer is shown.  When
 optional argument INTERNAL is non-nil this process is run on a
-buffer with a name that starts with a space, following the Emacs
+buffer with a name that starts with a space, following the
 convention for temporary/internal buffers, and also makes sure
 the user is not queried for confirmation when the process is
 killed."
@@ -6478,8 +6478,7 @@ to \"^python-\"."
 (defvar comint-last-prompt-overlay)     ; Shut up, byte compiler.
 
 (defun python-util-comint-last-prompt ()
-  "Return comint last prompt overlay start and end.
-This is for compatibility with Emacs < 24.4."
+  "Return comint last prompt overlay start and end."
   (cond ((bound-and-true-p comint-last-prompt-overlay)
          (cons (overlay-start comint-last-prompt-overlay)
                (overlay-end comint-last-prompt-overlay)))

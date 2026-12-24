@@ -509,7 +509,7 @@ be the executable that runs in the process."
 (defface proced-emacs-pid
   '((((class color) (min-colors 88)) (:foreground "purple"))
     (((class color)) (:foreground "magenta")))
-  "Face used in Proced buffers for the process ID of the current Emacs process."
+  "Face used in Proced buffers for the process ID of this Romacs process."
   :version "29.1")
 
 (defface proced-pid
@@ -2149,7 +2149,7 @@ runs the normal hook `proced-after-send-signal-hook'.
 For backward compatibility SIGNAL and PROCESS-ALIST may be nil.
 Then PROCESS-ALIST contains the marked processes or the process point is on
 and SIGNAL is queried interactively.  This noninteractive usage is still
-supported but discouraged.  It will be removed in a future version of Emacs."
+supported but discouraged.  It will be removed in a future version of Romacs."
   (interactive
    (let ((process-alist (proced-marked-processes)))
      (proced-with-processes-buffer
@@ -2331,7 +2331,7 @@ buffer.  You can use it to recover marks."
   (interactive "P" proced-mode)
   (undo-ignore-read-only arg)
   (message "Change in Proced buffer undone.
-Killed processes cannot be recovered by Emacs."))
+Killed processes cannot be recovered by Romacs."))
 
 (provide 'proced)
 

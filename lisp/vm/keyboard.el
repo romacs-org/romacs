@@ -84,12 +84,12 @@ ends the wait, so the host computes the deadline again."
         (romacs--wait-head (and (boundp 'timer-list) timer-list) nil)
         (romacs--wait-head (and (boundp 'timer-idle-list) timer-idle-list) t)))
 
+;; Batch GNU would block for the terminal forever instead.
 (defvar romacs-batch-read-horizon 1.0
   "Seconds a batch read with nothing queued waits for a timer to queue input.
 With no live process or file watch, the read ends in end of input once
 no timer or idle timer is due within this many seconds, or once it has
-waited this long since the last one went quiet: batch GNU would block
-for the terminal forever.")
+waited this long since the last one went quiet.")
 
 (defun romacs--batch-live-p ()
   "Non-nil while a file watch or a live process could still queue input."
@@ -104,7 +104,7 @@ for the terminal forever.")
 (defun romacs--batch-input-soon-p ()
   "Non-nil while something could queue input for a batch read soon.
 That is a live file watch or process, or a timer or idle timer due within
-`romacs-batch-read-horizon'.  Idle timers count once Emacs is idle."
+`romacs-batch-read-horizon'.  Idle timers count once Romacs is idle."
   (or (romacs--batch-live-p)
       (let ((delay (romacs--timer-delay)))
         (and delay (<= delay romacs-batch-read-horizon)))))
@@ -116,7 +116,7 @@ requeued, or SECONDS pass, or, without SECONDS, until no input may come
 soon: none queued within `romacs-batch-read-horizon' of the last live
 process or watch, and no timer due within it.  Return a user signal
 that wakes the wait, or nil.  Without SECONDS it idles for the wait,
-as GNU's read_char does before it blocks."
+as read_char does before it blocks."
   (let* ((pump (fboundp 'romacs--wait-reading-process-output))
          (start (float-time))
          (end (and seconds (+ start seconds)))
@@ -144,11 +144,11 @@ as GNU's read_char does before it blocks."
       (unless seconds (romacs--timer-stop-idle)))
     event))
 
+;; Batch GNU blocks for the terminal here.
 (defun romacs--batch-end-of-input ()
   "Signal end of input as a batch read does with nothing left to read.
-Batch GNU blocks for the terminal here.  With no input left, Romacs leaves
-the innermost recursive edit or minibuffer instead, so a command loop
-that reports errors cannot spin on this one."
+With no input left, leave the innermost recursive edit or minibuffer,
+so a command loop that reports errors cannot spin on this one."
   (if (> (recursion-depth) 0)
       (throw 'exit (lambda () (signal 'end-of-file '("Error reading from stdin"))))
     (signal 'end-of-file '("Error reading from stdin"))))
@@ -157,7 +157,7 @@ that reports errors cannot spin on this one."
   "The host's wait's `quit' once the frame has closed (the quit's data says
 so; read_char's wait in Rust takes a C-g's for the read's key).  It leaves the
 innermost recursive edit first, as end of input does: the command loop there
-reports every signal (GNU's C `error' handler), so it would read, and quit,
+reports every signal (the C `error' handler), so it would read, and quit,
 again.  Each level quits in turn, down to the host's command."
   (if (> (recursion-depth) 0)
       (throw 'exit (lambda () (signal 'quit nil)))
@@ -283,7 +283,7 @@ line (`romacs--band-string-at')."
 
 (defun romacs--pointer-event (pointer)
   "The mouse event of host event POINTER, (romacs-pointer PREFIX BASE X Y
-LINES AGE), as GNU's (NAME POSITION [COUNT [LINES]]).
+LINES AGE), as (NAME POSITION [COUNT [LINES]]).
 Outside a window a matching release ends a synchronous mouse read
 without generating a drag command for the command loop.
 A release where its press was is a click.  A wheel counts its turns
@@ -344,7 +344,7 @@ finds the queues empty ends input at once, as if no more could come.")
 (defun romacs--read-batch-input (seconds)
   "read_char's sources without a host keyboard, for the Rust reader: a user
 signal is an event (kbd_buffer_get_event), a special one running its
-binding; else batch GNU's wait in kbd_buffer_get_event, which runs
+binding; else the batch wait of kbd_buffer_get_event, which runs
 timers, process output and file notification events until SECONDS pass
 or, without SECONDS, for as long as one of them could queue input
 \=(`romacs--read-batch-wait'), then ends input.  Under an embedder's
@@ -409,7 +409,7 @@ declined (`romacs--decline-quit'), so a logout waiting on Romacs stops."
   "keyboard.c read_char for a special EVENT such as (focus-in FRAME): run
 its `special-event-map' binding at once, outside any key sequence, with
 EVENT as its keys.  Value: whether EVENT ran a command.  A VM without
-GNU's preloaded Lisp has the bindings but not frame.el's handlers.  A
+the preloaded Lisp has the bindings but not frame.el's handlers.  A
 keymap primitive comes first: a VM's first one binds `special-event-map'
 (keymap.rs `ensure_keymaps'), and a VM that reads no key has run none."
   (current-global-map)
@@ -457,17 +457,18 @@ the command loop handles, for `command-error-function'.")
 
 (defun romacs--c-half-p (function)
   "Whether FUNCTION is a private `romacs--' function: the Lisp half of
-something GNU writes in C, whose frames GNU never records."
+a C primitive, whose frames are never recorded."
   (and (symbolp function)
        (eq t (compare-strings "romacs--" nil nil (symbol-name function) 0 8))))
 
+;; Pinned GNU runs subr.el native-compiled, whose call to `signal' records
+;; no frame.
 (defun romacs--note-signaling-function (_error)
   "eval.c signal_or_quit's Vsignaling_function, from the frames below this
 handler: past the top one, and past `error' after it.  A `signal' frame
-whose caller is `error' or `user-error' is dropped first: pinned GNU runs
-subr.el native-compiled, whose call to `signal' records no frame.  A frame
+whose caller is `error' or `user-error' is dropped first.  A frame
 called by a C half, and the run of C halves under it, are dropped too:
-they are C in GNU, so its top frame is the primitive that called them."
+they count as C, so the top frame is the primitive that called them."
   (let ((frames nil) (n 0))
     (mapbacktrace (lambda (_evald function _args _flags)
                     (when (< n 16) (setq frames (cons function frames) n (1+ n))))
@@ -542,9 +543,9 @@ keyboard macro ends.  Value: nil."
   "keyboard.c command_loop_2: run the command loop until it returns.
 Each round enters it by its prologue turn, outside the handler; with
 ERRORS, any signal is reported by the next round's prologue and the loop
-goes on (a recursive edit, whose handler is GNU's C `error', which also
+goes on (a recursive edit, whose handler is the C `error', which also
 lets the debugger in); else only `minibuffer-quit' is (a keyboard macro),
-so any other signal leaves through the caller.  As GNU's cmd_error is the
+so any other signal leaves through the caller.  As cmd_error is the
 handler itself, a signal out of the report leaves the loop."
   (let ((entry nil) (again t))
     (while again

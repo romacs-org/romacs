@@ -55,7 +55,7 @@
 (defun url-do-setup ()
   "Setup the URL package.
 This is to avoid conflict with user settings if URL is dumped with
-Emacs."
+Romacs."
   (unless url-setup-done
 
     (mailcap-parse-mailcaps)

@@ -231,10 +231,10 @@ the `eval' call in your custom printer inside a `set-buffer' (and
 probably a `save-excursion').  `reporter-dump-variable' handles this
 properly.
 
-PRE-HOOKS is run after the Emacs version and PKGNAME are inserted, but
+PRE-HOOKS is run after the Romacs version and PKGNAME are inserted, but
 before the VARLIST is dumped.  POST-HOOKS is run after the VARLIST is
 dumped."
-  (insert "Emacs  : " (emacs-version) "\n")
+  (insert "Romacs : " (emacs-version) "\n")
   (and pkgname
        (insert "Package: " pkgname "\n"))
   (reporter--run-functions pre-hooks)

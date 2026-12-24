@@ -7,9 +7,10 @@
 //! some indexed message's sender address and no indexed message's id names
 //! an author, not a parent.
 
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, params};
 use rustc_hash::FxHashSet;
 
+use crate::db::name::mails_with_id;
 use crate::mime::ParsedForIndex;
 use crate::model::MailError;
 
@@ -64,8 +65,7 @@ pub fn is_sender(conn: &Connection, token: &str) -> Result<bool, MailError> {
 }
 
 fn is_message(conn: &Connection, token: &str) -> Result<bool, MailError> {
-    let mut stmt = conn.prepare_cached("SELECT 1 FROM messages WHERE message_id = ?1")?;
-    Ok(stmt.query_row([token], |_| Ok(())).optional()?.is_some())
+    Ok(!mails_with_id(conn, token)?.is_empty())
 }
 
 /// Drop author tokens from every stored message, for a whole index at once
@@ -144,9 +144,9 @@ mod tests {
         let conn = open_writer(&dir.path().join("index.sqlite")).expect("open");
         for &(id, mid, from, refs) in rows {
             conn.execute(
-                "INSERT INTO messages (id, message_id, thread_id, date, from_addr, from_name, to_addr, cc_addr, subject, references_ids)
-                 VALUES (?1, ?2, ?1, 0, ?3, '', '', '', '', ?4)",
-                params![id, mid, from, refs],
+                "INSERT INTO messages (id, message_id, thread_id, date, from_addr, from_name, to_addr, cc_addr, subject, references_ids, name)
+                 VALUES (?1, ?2, ?1, 0, ?3, '', '', '', '', ?4, ?5)",
+                params![id, mid, from, refs, crate::db::name::name(mid, from, Some(0))],
             )
             .expect("insert");
             conn.execute("INSERT INTO fts (rowid, subject, from_addr, to_addr, body) VALUES (?1, '', ?2, '', '')", params![id, from])

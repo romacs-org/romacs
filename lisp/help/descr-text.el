@@ -174,7 +174,7 @@ diagnostics.  If it is non-nil `describe-char' will print data
 looked up from it.  This facility is mostly of use to people doing
 multilingual development.
 
-This is a fairly large file, not typically present on GNU systems.
+This is a fairly large file, not typically installed.
 At the time of writing it is at the URL
 `https://www.unicode.org/Public/UNIDATA/UnicodeData.txt'."
   :group 'mule

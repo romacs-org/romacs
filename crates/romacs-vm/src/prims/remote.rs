@@ -26,7 +26,7 @@ fn remote_expand_file_name(cx, name: Value; optional default_dir: Value) {
 defsubr! { name = "romacs--remote-connected-p", gnu = "romacs:remote", effect = Reads,
 fn remote_connected_p(cx, filename: Value) { cx.remote_connected_p(filename) }}
 
-// Return Emacs `file-attributes' 12-element list for remote FILENAME, following symlinks if FOLLOW is non-nil.
+// Return the 12-element `file-attributes' list for remote FILENAME, following symlinks if FOLLOW is non-nil.
 defsubr! { name = "romacs--remote-stat", gnu = "romacs:remote", effect = Global,
 fn remote_stat(cx, filename: Value; optional follow: Value, id_format: Value) {
     cx.remote_stat(filename, follow != Value::NIL, id_format)
@@ -142,7 +142,7 @@ fn remote_exec(cx, dir: Value, program: Value, args: Value; optional env: Value,
     cx.remote_exec(dir, program, args, env, stdin, capture_stdout != Value::NIL, capture_stderr != Value::NIL)
 }}
 
-// Spawn a multiplexed remote process in DIR running ARGV and attach its bridged descriptors to Emacs process PROC.
+// Spawn a multiplexed remote process in DIR running ARGV and attach its bridged descriptors to process PROC.
 defsubr! { name = "romacs--remote-proc-spawn", gnu = "romacs:remote", effect = Global,
 #[expect(clippy::too_many_arguments, reason = "a fixed-arity primitive: its parameters are its Lisp arguments")]
 fn remote_proc_spawn(cx, proc: Value, dir: Value, argv: Value; optional env: Value, pty_cols: Value, pty_rows: Value, stderrproc: Value) {

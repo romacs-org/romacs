@@ -596,6 +596,9 @@ mod tests {
         assert_eq!(text(&mut vm, "r"), "open");
     }
 
+    // Linux alone counts threads in the process limit. macOS counts processes,
+    // and refuses to raise the limit again.
+    #[cfg(target_os = "linux")]
     #[test]
     fn a_client_connects_in_place_when_no_thread_can_start() {
         use rustix::process::{Resource, geteuid, getrlimit, setrlimit};

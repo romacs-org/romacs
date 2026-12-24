@@ -27,7 +27,6 @@
 (declare-function romacs-org--headlines "org.rs" (&optional beg end filter-str max-count mode config))
 (declare-function romacs-color-from-oklab "crates/romacs-vm/src/prims/colour.rs" (lab))
 (declare-function romacs-color--oklch "crates/romacs-vm/src/prims/colour.rs" (l chroma hue))
-(declare-function romacs-color-oklab "crates/romacs-vm/src/prims/colour.rs" (hex))
 
 (defvar org-display--active)
 
@@ -66,34 +65,19 @@ Nil keeps it breathing while the buffer has focus.")
 (defface romacs-org-chrome-meta-label '((t :inherit romacs-ui-kv-label :weight normal))
   "Uniform dimmed chrome label face for Org metadata keywords and block headers."
   :group 'org-faces)
-(defface romacs-org-chrome-src-band '((t :extend t))
-  "Subtle lifted surface for Org source and example blocks."
-  :group 'org-faces)
 (defface romacs-org-chrome-beacon '((t :inherit romacs-ui-accent))
   "Colour of the active Org section's breathing GPU beacon."
   :group 'org-faces)
 
-(defun romacs-org-chrome--surface-band (bg fg)
-  "Derive a subtle theme-undertone block surface off BG keeping FG legible."
-  (let* ((l (car (romacs-color-oklab bg)))
-         (dark (< l 0.5))
-         (frac (if dark 0.065 0.055))
-         (tint (romacs-color-mix bg fg frac)))
-    (when dark
-      (while (and (< (car (romacs-color-oklab tint)) 0.18) (< frac 0.25))
-        (setq frac (+ frac 0.015) tint (romacs-color-mix bg fg frac))))
-    tint))
-
 (defun romacs-org-chrome--refresh-faces (&rest _)
-  "Derive block bands, done-item dim, emphasis marker, and beacon faces from theme."
+  "Derive done-item dim, emphasis marker, and beacon faces from theme."
   (when-let* ((colours (romacs-ui-faces-colours))
               (bg (plist-get colours :bg))
               (fg (plist-get colours :fg)))
-    (let* ((band (romacs-org-chrome--surface-band bg fg))
+    (let* ((surface (romacs-ui-faces-surface bg fg))
            (done-fg (romacs-ui-faces--on (romacs-color-mix fg bg 0.36) (list bg) 4.5))
-           (marker-fg (romacs-ui-faces--on (romacs-color-mix fg bg 0.55) (list bg band) 2.6))
-           (label-fg (romacs-ui-faces--on (romacs-color-mix fg bg 0.39) (list bg band) 4.5)))
-      (romacs-faces-derive 'romacs-org-chrome-src-band `(:background ,band :extend t))
+           (marker-fg (romacs-ui-faces--on (romacs-color-mix fg bg 0.55) (list bg surface) 2.6))
+           (label-fg (romacs-ui-faces--on (romacs-color-mix fg bg 0.39) (list bg surface) 4.5)))
       (romacs-faces-derive 'romacs-org-chrome-done-item `(:foreground ,done-fg))
       (romacs-faces-derive 'romacs-org-chrome-emphasis-marker
                           `(:foreground ,marker-fg :weight normal :slant normal :underline nil :strike-through nil))

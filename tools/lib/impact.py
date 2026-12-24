@@ -48,7 +48,7 @@ that reaches romacs-vm-gui's binary or the runtime tree it reads calls for
 every standard harness (HARNESSES); HARNESS_RULES add others for their paths.
 
 For a landing (--landing), whole-package checks cover the changed
-packages and tree readers only. Forge runs ERT suites separately, so a
+packages and tree readers only. ERT suites run separately, so a
 changed suite reaches only Rust readers naming it or scanning its directory.
 Matching PATH_GATED tests run even outside the selected packages. Harnesses follow HARNESS_RULES
 and changes to the harness scripts or their imports. The post-landing suite
@@ -139,7 +139,7 @@ INSTALL = (r'crates/romacs-vm/src/(?:compiled_lisp/|world/store(?:\.rs$|/))'
            r'|crates/romacs-vm-gui/src/(?:batch|main)\.rs$')
 # End-to-end artifact tests also exercise load and input tracking, the
 # compile world, zygote identity and the predicates for a loaded closure.
-# Forge excludes gated Lisp from its light track, so only COMPILER names Lisp.
+# Only COMPILER names Lisp here: other Lisp reaches ERT, not these tests.
 COMPILED_LISP = re.compile(
     rf'^(?:{COMPILER}|{INSTALL}'
     r'|crates/romacs-vm/src/(?:world|loader|host/(?:env|isolate|record)|host_input|ir|function_codec|'
@@ -150,7 +150,7 @@ SCALING = re.compile(r'^crates/romacs-vm-gui/harness/(?:scaling/|scaling_live\.p
 # What the compiler, or a build script, makes a crate of.
 NATIVE = re.compile(r'\.(?:rs|c|h|m)$|(?:^|/)Cargo\.(?:toml|lock)$|^(?:rust-toolchain\.toml|tools/check-macos)$|^\.cargo/')
 # The serial batch scaling probes take 7–10 minutes. Landings run them for
-# scaling harness, probe or test edits. The full gate and Forge's post-landing
+# scaling harness, probe or test edits. The full gate and the post-landing
 # suite still run them to catch regressions in the operations being measured.
 PATH_GATED = {
     'romacs-vm-gui::scaling': SCALING,
@@ -809,13 +809,27 @@ def quick_files(root, package, targets, names, bootstrap=False):
     return flags, terms
 
 
+def quick_select(paths, root, metadata):
+    """`select`'s answer for the edit loop, and which of the workspace's own Cargo
+    files it leaves unjudged. They reach every package, but beside a crate's
+    changed manifest the lock file only records that crate's change."""
+    paths = [path for path in paths if path not in BOOTSTRAP_READERS]
+    answer = select(paths, root, metadata, direct=True)
+    unjudged = set(answer['reasons'])
+    if not unjudged or not unjudged <= {'Cargo.toml', 'Cargo.lock'}:
+        return answer, []
+    if any(re.fullmatch(r'crates/[^/]+/Cargo\.toml', path) for path in paths):
+        unjudged.discard('Cargo.lock')
+    return select([path for path in paths if path not in answer['reasons']], root, metadata, direct=True), sorted(unjudged)
+
+
 def quick_runs(paths, root, metadata):
-    """Return (focused runs, packages without a focused target).
+    """Return (focused runs, packages and Cargo files without a focused target).
     Select unit targets of directly changed crates, directly reached test
     files, the named readers of bootstrap Lisp (BOOTSTRAP_READERS) and, when
     romacs-vm or the VM source-rule tests changed, all SOURCE_RULES. No
     downstream expansion."""
-    answer = select([path for path in paths if path not in BOOTSTRAP_READERS], root, metadata, direct=True)
+    answer, unjudged = quick_select(paths, root, metadata)
     if answer['everything']:
         return [], []
     targets = {p['name']: p['targets'] for p in metadata['packages'] if p['id'] in metadata['workspace_members']}
@@ -839,13 +853,13 @@ def quick_runs(paths, root, metadata):
             runs.append((package, units + tests, 'all()' if everything else ' | '.join(unit_terms + test_terms)))
         else:
             missing.append(package)
-    return runs, missing
+    return runs, missing + unjudged
 
 
 def quick_exact(paths, root, metadata, entries):
     """Packages whose directly reached test files hold one of the ENTRIES that
     only a non-incremental build can judge."""
-    answer = select([path for path in paths if path not in BOOTSTRAP_READERS], root, metadata, direct=True)
+    answer, _ = quick_select(paths, root, metadata)
     reached = selected_nonincremental(entries, {**answer, 'everything': False, 'packages': {}})
     return {binary.partition('::')[0] for binary, _ in reached}
 

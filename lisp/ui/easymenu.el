@@ -102,7 +102,7 @@ optional KEYWORD and ARG pair should be one of the following:
     `substitute-command-keys' before it is used.
 
  :key-sequence KEYS
-    KEYS is a hint for speeding up Emacs's first display of the
+    KEYS is a hint for speeding up the first display of the
     menu.  It should be nil if you know that the menu item has no
     keyboard equivalent; otherwise it should be a string or
     vector specifying a keyboard equivalent for the menu item.
@@ -200,9 +200,7 @@ This is expected to be bound to a mouse event."
  "Convert MENU to the right thing to return from a menu filter.
 MENU is a menu as computed by `easy-menu-define' or `easy-menu-create-menu' or
 a symbol whose value is such a menu.
-In Emacs a menu filter must return a menu (a keymap), in XEmacs a filter must
-return a menu items list (without menu name and keywords).
-This function returns the right thing in the two cases.
+Here a menu filter must return a menu (a keymap).
 If NAME is provided, it is used for the keymap."
  (cond
   ((and (not (keymapp menu)) (consp menu))
@@ -497,11 +495,11 @@ To implement dynamic menus, either call this from
   (easy-menu-add-item map path (easy-menu-create-menu name items) before))
 
 (defalias 'easy-menu-remove #'ignore)
-(make-obsolete 'easy-menu-remove "this was always a no-op in Emacs \
+(make-obsolete 'easy-menu-remove "this was always a no-op \
 and can be safely removed." "28.1")
 
 (defalias 'easy-menu-add #'ignore)
-(make-obsolete 'easy-menu-add "this was always a no-op in Emacs \
+(make-obsolete 'easy-menu-add "this was always a no-op \
 and can be safely removed." "28.1")
 
 (defun add-submenu (menu-path submenu &optional before in-menu)

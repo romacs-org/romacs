@@ -74,6 +74,7 @@ pub(crate) fn reports_subr_arity(p: Primitive) -> bool {
         p,
         Op::Car | Op::Cdr | Op::Cons | Op::Length | Op::Nreverse | Op::Null | Op::Stringp | Op::Eq | Op::Memq | Op::Nth | Op::DeepEqual
             | Op::FormatModeLine | Op::Featurep | Op::Provide | Op::Consp | Op::CarSafe | Op::Symbolp
+            | Op::Apply | Op::Throw | Op::Signal
     )
 }
 
@@ -92,6 +93,22 @@ impl Vm {
             }
         }
         if tail == Value::NIL { TailEnd::Proper(count) } else { TailEnd::Dotted(tail) }
+    }
+
+    /// What GNU's `list_length` signals for LIST, which `apply` could not
+    /// spread: walked again, polled as the spread was (`walk_list`).
+    pub(crate) fn spread_fault(&mut self, list: Value) -> Result<Fault> {
+        let mut tail = list;
+        let mut walk = TailWalk::new(list);
+        while let Some((_, next)) = self.cons_pair_if(tail) {
+            tail = next;
+            match walk.checked_step(tail) {
+                Ok(steps) if tail_poll_due(steps) => self.kernel_poll::<true>()?,
+                Ok(_) => {}
+                Err(circular) => return Ok(circular),
+            }
+        }
+        Ok(Fault::Wrong("listp", tail))
     }
 
     fn is_array(&self, v: Value) -> bool {

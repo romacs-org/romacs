@@ -2332,7 +2332,7 @@ With optional NODE, go directly to that node."
   (interactive)
   (info (format "(reftex)%s" (or node ""))))
 
-(defalias 'reftex-report-bug #'report-emacs-bug)
+(defalias 'reftex-report-bug #'romacs-report-bug)
 
 ;;; Install the kill-buffer and kill-emacs hooks ------------------------------
 

@@ -37,6 +37,18 @@
   (expand-file-name "collections/demo.gnosis"
                     (file-name-directory (or load-file-name buffer-file-name))))
 
+(defun gnosis-test-random-items (list x)
+  "Select X random items from LIST."
+  (let ((shuffled-list (copy-sequence list))
+        selected-items)
+    (dotimes (_ x)
+      (let* ((index (random (length shuffled-list)))
+             (item (nth index shuffled-list)))
+        (setq selected-items (cons item selected-items))
+        (setq shuffled-list (append (butlast shuffled-list index)
+				    (nthcdr (1+ index) shuffled-list)))))
+    selected-items))
+
 (defun gnosis-test-db ()
   "Begin/End testing env.
 

@@ -1,6 +1,6 @@
 """agent_runner: workflows one at a time or several at once, each in its own
 base, process and session; their results in the order asked for, the files
-Forge reads; a crash or a failed exit fails only its own workflow, and
+a caller reads; a crash or a failed exit fails only its own workflow, and
 nothing a workflow started outlives it."""
 import atexit
 import contextlib
@@ -94,8 +94,7 @@ def sweep(base):
 
 
 def agent_results(folder, expected):
-    """Forge's reading of a run (projects/romacs/check): the failed
-    workflows, or None without complete, consistent evidence."""
+    """How a caller reads a run: the failed workflows, or None without complete, consistent evidence."""
     try:
         summary = json.loads((folder / 'summary.json').read_text())
         report = json.loads((folder / 'report.json').read_text())
@@ -220,9 +219,20 @@ class Run(unittest.TestCase):
         skip_summary = json.loads((out / 'summary.json').read_text())
         self.assertEqual(skip_status, 0)
         self.assertIsNone(skip_summary['skipped']['ok'])
-        self.assertEqual(json.loads((out / 'report.json').read_text()), {'status': 'PASS', 'failed': []})
+        self.assertEqual(json.loads((out / 'report.json').read_text()),
+                         {'status': 'PASS', 'failed': [], 'skipped': ['skipped']})
         self.assertEqual(agent_runner.report({'bad': {'ok': []}, 'raw': 'nope'}),
                          {'status': 'FAIL', 'failed': ['bad', 'raw']})
+        self.assertEqual(agent_runner.report({'bare': {'skipped': 'bus'}}),
+                         {'status': 'FAIL', 'failed': [], 'skipped': ['bare']})
+
+    def test_a_run_that_only_skipped_did_not_pass(self):
+        out = Path(self.enterContext(tempfile.TemporaryDirectory())) / 'out'
+        with contextlib.redirect_stdout(io.StringIO()):
+            status = agent_runner.run(['skipped'], workflow, sweep, types.SimpleNamespace(jobs=1), out)
+        self.assertEqual(status, 1)
+        self.assertEqual(json.loads((out / 'report.json').read_text()),
+                         {'status': 'FAIL', 'failed': [], 'skipped': ['skipped']})
 
     def test_all_passing(self):
         for jobs in (1, 3):

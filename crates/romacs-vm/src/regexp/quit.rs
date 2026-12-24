@@ -1,83 +1,84 @@
-//! The quit probe of a search or a compilation. The matcher asks a plain
-//! function, which reads what the VM armed for this thread, and only
-//! [`ArmedQuit::probe`] hands that function out: no search starts here
-//! without saying what may stop it.
+//! What may stop a search or a compilation. The matcher asks once it has
+//! done some work ([`ArmedQuit::due`]), and the caller once more as it ends
+//! ([`ArmedQuit::end`]): a search too short to ask costs one look.
 use super::Fault;
 use crate::{Vm, quit::NativeStop};
-use std::cell::{Cell, RefCell};
+use std::cell::{Cell, OnceCell};
 
-/// For a search's extent, what an inspection reads: the matcher touches
-/// none of it, and the search runs no Lisp.
-type Inspected = (*const crate::backtrace::Backtrace, *const Vec<crate::threaded::Frame>, *const Vec<String>);
+thread_local! {
+    /// Nothing stops the searches of this thread but their own limits.
+    static HELD: Cell<bool> = const { Cell::new(false) };
+}
 
-/// What the matcher's quit probe reads while a search runs on this thread
-/// (`Vm::arm_regexp_quit`), set and cleared once a search.
-struct Armed {
-    stop: NativeStop,
+/// Searches run on while this lives: their caller has nowhere to raise a
+/// quit, and a C-g waits for the next poll.
+pub(super) struct Held {
+    before: bool,
+}
+impl Held {
+    pub(super) fn new() -> Self {
+        Self { before: HELD.replace(true) }
+    }
+}
+impl Drop for Held {
+    fn drop(&mut self) {
+        HELD.set(self.before);
+    }
+}
+
+/// The quit of one search. No Lisp runs while the VM is borrowed, so what
+/// may stop the search is the same whenever it first asks.
+pub(crate) struct ArmedQuit<'v> {
+    vm: &'v Vm,
+    /// Made when first asked.
+    // CELL(Plain)
+    stop: OnceCell<NativeStop>,
     /// It said to stop. Input that did has arrived, whether or not the host
     /// still has it queued.
     // CELL(Plain)
     stopped: Cell<bool>,
-    /// Nothing may stop a search, nor one its caller runs meanwhile.
-    held: bool,
-    frames: Option<Inspected>,
 }
-impl Armed {
-    /// No search armed.
-    const fn idle() -> Self {
-        Self { stop: NativeStop::never(), stopped: Cell::new(false), held: false, frames: None }
+
+/// A quit is due after a search ([`Vm::regexp_quit`]).
+pub(crate) struct Due {
+    /// Input may be what is due.
+    input: bool,
+}
+
+impl ArmedQuit<'_> {
+    /// Whether to stop: a C-g, input, a debug event.
+    pub(crate) fn due(&self) -> bool {
+        if HELD.get() { return false; }
+        // An inspection leaves the match alone: only a real quit stops it.
+        if self.vm.mutator.process_signals && crate::host::inspect_enabled() && crate::host::inspect_pending() { self.inspect(); }
+        self.asked()
     }
 
-    fn due(&self) -> bool {
-        let due = self.stopped.get() || self.stop.due();
+    fn asked(&self) -> bool {
+        let due = self.stopped.get() || self.stop.get_or_init(|| self.vm.search_stop()).due();
         self.stopped.set(due);
         due
     }
-}
-thread_local! {
-    static ARMED: RefCell<Armed> = const { RefCell::new(Armed::idle()) };
-}
 
-/// Whether what the searching VM armed is due: a C-g, input, a debug event.
-/// No while none is armed.
-fn probe() -> bool {
-    ARMED.with_borrow(|armed| {
-        // An inspection leaves the match alone: only a real quit stops it.
-        if let Some((backtrace, frames, symbols)) = armed.frames && crate::host::inspect_pending() {
-            let generation = crate::host::inspect_generation();
-            // SAFETY: set for the extent of one search by the VM that owns them
-            // (`ArmedQuit`); nothing changes them while it matches.
-            let json = unsafe { crate::inspect::snapshot_names(&*backtrace, &*frames, &*symbols, "regexp") };
-            crate::host::inspect_publish(generation, json);
-        }
-        armed.due()
-    })
-}
-
-/// What may stop a search, until dropped; then again what might before it.
-pub(crate) struct ArmedQuit {
-    before: Armed,
-}
-impl ArmedQuit {
-    fn new(armed: Armed) -> Self {
-        Self { before: ARMED.replace(armed) }
+    #[cold]
+    fn inspect(&self) {
+        let vm = self.vm;
+        let generation = crate::host::inspect_generation();
+        let json = crate::inspect::snapshot_names(&vm.mutator.backtrace, &vm.mutator_rest.frames, &vm.symbol_names, "regexp");
+        crate::host::inspect_publish(generation, json);
     }
 
-    /// Nothing stops the search but its own limits: its caller has nowhere
-    /// to raise a quit, and a C-g waits for the next poll.
-    pub(crate) fn held() -> Self {
-        Self::new(Armed { held: true, ..Armed::idle() })
+    /// As the search ends: what stopped it, or is due now.
+    #[inline]
+    pub(super) fn end(self) -> Option<Due> {
+        if !self.stopped.get() && !self.vm.search_stop_possible() { return None; }
+        self.look()
     }
 
-    /// What the search asks, valid while this lives.
-    #[expect(clippy::unused_self, reason = "what it asks is armed only while there is one")]
-    pub(crate) fn probe(&self) -> fn() -> bool {
-        probe
-    }
-}
-impl Drop for ArmedQuit {
-    fn drop(&mut self) {
-        ARMED.set(std::mem::replace(&mut self.before, Armed::idle()));
+    #[cold]
+    fn look(self) -> Option<Due> {
+        let due = !HELD.get() && self.asked();
+        due.then(|| Due { input: self.stop.get().is_some_and(NativeStop::hears_input) })
     }
 }
 
@@ -85,24 +86,19 @@ impl Vm {
     /// Let the matcher poll during one search, as GNU's polls `maybe_quit`
     /// at its backtrack sites: only where the stop would be acted on
     /// ([`Self::search_stop`]), so an aborted search always ends in it.
-    pub(crate) fn arm_regexp_quit(&self) -> ArmedQuit {
-        if ARMED.with_borrow(|armed| armed.held) { return ArmedQuit::held(); }
-        let inspected = self.mutator.process_signals && crate::host::inspect_enabled();
-        ArmedQuit::new(Armed {
-            stop: self.search_stop(),
-            stopped: Cell::new(false),
-            held: false,
-            frames: inspected.then_some((&raw const self.mutator.backtrace, &raw const self.mutator_rest.frames, &raw const self.symbol_names)),
-        })
+    pub(crate) fn arm_regexp_quit(&self) -> ArmedQuit<'_> {
+        ArmedQuit { vm: self, stop: OnceCell::new(), stopped: Cell::new(false) }
     }
-    /// After an ARMED search: what the matcher may have stopped for, as
-    /// [`Self::maybe_quit`] raises it.
-    pub(super) fn regexp_quit(&mut self, armed: ArmedQuit) -> std::result::Result<(), Fault> {
-        let (due, input) = ARMED.with_borrow(|armed| (armed.due(), armed.stop.hears_input()));
-        drop(armed);
-        if !due { return Ok(()); }
+    /// Raise what was DUE as a search ended, as [`Self::maybe_quit`] does.
+    #[inline]
+    pub(super) fn regexp_quit(&mut self, due: Option<Due>) -> std::result::Result<(), Fault> {
+        due.map_or(Ok(()), |due| self.raise_regexp_quit(&due))
+    }
+
+    #[cold]
+    fn raise_regexp_quit(&mut self, due: &Due) -> std::result::Result<(), Fault> {
         let escape = self.maybe_quit().or_else(|| {
-            if !input { return None; }
+            if !due.input { return None; }
             self.note_input_for_throw();
             self.maybe_quit()
         });

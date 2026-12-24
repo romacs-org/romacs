@@ -106,20 +106,24 @@
 (defun perf-ui-tests--block-check (type)
   "Check the complete block of TYPE after ordinary Org fontification."
   (font-lock-ensure)
-  (let ((face (if (equal type "quote") 'org-presentation-blocks-quotation
-                'romacs-org-chrome-src-band)))
+  (let* ((quoted (equal type "quote"))
+         (face 'org-presentation-blocks-quotation)
+         (box (get-text-property 1 'romacs-block)))
+    (should (eq (not quoted) (not (null box))))
     (save-excursion
       (goto-char 1)
       (should (equal (get-text-property 1 'display)
                      (pcase type ("src" "emacs-lisp") ("quote" "Quote") (_ "Example"))))
       (forward-line)
       (while (not (looking-at (concat "#[+]end_" type)))
-        (should (memq face (ensure-list (get-text-property (point) 'face))))
+        (if quoted (should (memq face (ensure-list (get-text-property (point) 'face))))
+          (should (eq box (get-text-property (point) 'romacs-block))))
         (should-not (get-char-property (point) 'display))
         (should-not (invisible-p (point)))
         (forward-char))
       (should (stringp (get-text-property (point) 'display)))
       (forward-line)
+      (should-not (get-text-property (point) 'romacs-block))
       (should-not (memq face (ensure-list (get-text-property (point) 'face)))))
     (should-not (cl-some (lambda (ov) (overlay-get ov 'romacs-org-chrome))
                          (overlays-in 1 (point-max))))))
@@ -150,7 +154,7 @@
         (perf-ui-tests--block-check type)))))
 
 (ert-deftest perf-ui-org-chrome-block-syntax ()
-  "Source language faces survive the background, including in indented blocks."
+  "Source language faces stand on the block's box, in indented blocks too."
   (with-temp-buffer
     (insert "  #+BEGIN_SRC emacs-lisp\n  (message \"ok\")\n  #+END_SRC\n")
     (org-mode)
@@ -161,7 +165,7 @@
     (search-forward "ok")
     (let ((faces (get-text-property (1- (point)) 'face)))
       (should (memq 'font-lock-string-face faces))
-      (should (memq 'romacs-org-chrome-src-band faces)))))
+      (should (get-text-property (1- (point)) 'romacs-block)))))
 
 (ert-deftest perf-ui-org-chrome-edit-away-from-point ()
   "Edits to either delimiter remain visible and recolour with the block."
@@ -429,24 +433,23 @@
 
 ;;;; romacs-markdown-links
 
-(ert-deftest perf-ui-markdown-source-link-cells-two-pointer ()
-  "Two-pointer cell grouping handles multi-row tables, multi-link cells, escaped pipes, and unsorted links."
+(ert-deftest perf-ui-markdown-table-links-by-cell ()
+  "A table's links are tagged in their cells: several rows, several links in a
+cell, escaped pipes, and links given out of order."
   (let* ((source (concat "| [h0](u0) | [h1](u1) |\n"
                          "| --- | --- |\n"
                          "| [a](u2) and [b](u3) | x\\|y [c](u4) |\n"
                          "| [d](u5) | [e](u6) |"))
-         (links (romacs-markdown-links-in-string source))
-         (cells (romacs-markdown--source-link-cells source links))
-         (unsorted (romacs-markdown--source-link-cells source (reverse links))))
-    (should (equal (mapcar #'caddr (gethash '(0 . 0) cells)) '("h0")))
-    (should (equal (mapcar #'caddr (gethash '(0 . 1) cells)) '("h1")))
-    (should (equal (mapcar #'caddr (gethash '(1 . 0) cells)) '("a" "b")))
-    (should (equal (mapcar #'caddr (gethash '(1 . 1) cells)) '("c")))
-    (should (equal (mapcar #'caddr (gethash '(2 . 0) cells)) '("d")))
-    (should (equal (mapcar #'caddr (gethash '(2 . 1) cells)) '("e")))
-    ;; Defensive unsorted input maps every link to the same cell.
-    (should (= (hash-table-count unsorted) (hash-table-count cells)))
-    (should (equal (mapcar #'caddr (gethash '(1 . 0) unsorted)) '("b" "a")))))
+         (links (romacs-markdown-links-in-string source)))
+    (dolist (links (list links (reverse links)))
+      (let ((grid (car (romacs-markdown-table-grid source 80 nil links))) (at 0) (tagged nil))
+        (while (setq at (text-property-not-all at (length grid) 'romacs-markdown-link-target nil grid))
+          (let ((end (next-single-property-change at 'romacs-markdown-link-target grid (length grid))))
+            (push (cons (substring-no-properties grid at end) (get-text-property at 'romacs-markdown-link-target grid)) tagged)
+            (setq at end)))
+        (should (equal (nreverse tagged)
+                       '(("h0" "h0" . "u0") ("h1" "h1" . "u1") ("a" "a" . "u2") ("b" "b" . "u3")
+                         ("c" "c" . "u4") ("d" "d" . "u5") ("e" "e" . "u6"))))))))
 
 (provide 'perf-romacs-ui-vc-mail-tests)
 ;;; perf-romacs-ui-vc-mail-tests.el ends here

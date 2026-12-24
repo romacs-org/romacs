@@ -2,7 +2,7 @@
 
     python3 macos-journey.py EDITOR [--cef DIR]
 
-Types and saves with real keys, refuses and accepts AppKit's own request to
+Reads the application menu, types and saves with real keys, refuses and accepts AppKit's own request to
 quit, and quits with Command-Q. With --cef it also draws a page and plays a
 clip in the window. It needs leave to send keys (Accessibility); without it
 the first key fails the run.
@@ -38,6 +38,7 @@ def script(source, *language):
     done = subprocess.run(["osascript", *language, "-e", source], capture_output=True, text=True, timeout=30)
     if done.returncode:
         raise RuntimeError(done.stderr.strip())
+    return done.stdout
 
 
 class Editor:
@@ -66,7 +67,7 @@ class Editor:
                     pass
 
     def keys(self, keys):
-        script(FRONT.format(pid=self.process.pid, keys=keys))
+        return script(FRONT.format(pid=self.process.pid, keys=keys))
 
     def ask(self, step):
         (self.home / "ask" / step).touch()
@@ -105,6 +106,9 @@ def session(binary, home, drive):
 
 def everyday(editor, cef):
     probe = editor.home / "probe.txt"
+    menu = editor.keys("return name of every menu item of menu 1 of menu bar item 2 of menu bar 1 of editor")
+    if "Quit Romacs" not in menu:
+        raise RuntimeError(f"The application menu names another program: {menu}")
     editor.keys('keystroke "typed "\n  delay 0.5\n  keystroke "s" using command down')
     editor.until("Typed text saved with Command-S", lambda: probe.read_bytes() == b"typed original\n")
     if cef:

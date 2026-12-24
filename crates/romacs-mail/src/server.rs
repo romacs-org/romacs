@@ -2,7 +2,8 @@
 
 use crate::db::eval::Clock;
 use crate::db::fast_index::FastIndex;
-use crate::db::schema::{expand_tilde, load_config, open_reader, open_writer};
+use crate::db::name::refuse_gone;
+use crate::db::schema::{expand_tilde, load_config, open_reader, open_writer_telling};
 use crate::db::search::{clear_search_results, execute_count};
 use crate::db::tags::{folders, tag_counts};
 use crate::maildir::{resolve_sent_folder, write_sent_maildir_copy};
@@ -21,8 +22,11 @@ use crate::query::parser::{Expr, parse_query};
 use crate::sync::store::{CommitOutcome, SyncCommit};
 use crate::sync::{SyncHost, SyncManager, dry_run_accounts};
 use crossbeam_channel::{Receiver, Sender, TrySendError, bounded, unbounded};
+use retire::{Retirement, Session};
+use waiting::Waiting;
 use rusqlite::Connection;
 use serde_json::{Value, json};
+use std::cell::{Cell, RefCell};
 use std::io::{BufReader, Write};
 use std::os::unix::fs::DirBuilderExt;
 use std::os::unix::net::{UnixListener, UnixStream};
@@ -33,8 +37,11 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 mod find;
+mod identity;
 mod parts;
 mod rescan;
+mod retire;
+mod waiting;
 #[cfg(test)]
 mod tests;
 mod writer;
@@ -53,29 +60,13 @@ pub struct ServerPaths {
     pub tmp_dir: PathBuf,
 }
 
-/// Handle to a running server (used in tests for clean shutdown).
+/// Handle to a running server: serve until it retires, or stop it.
 pub struct ServerHandle {
-    accept_thread: JoinHandle<()>,
+    accept_thread: JoinHandle<Vec<Session>>,
     writer_thread: JoinHandle<()>,
     shared: Arc<SharedState>,
-}
-
-impl ServerHandle {
-    /// Signal shutdown and wait for the server threads to finish.
-    pub fn stop(self) {
-        let shared = Arc::clone(&self.shared);
-        shared.shutdown.store(true, Ordering::SeqCst);
-        shared.sync.stop_all();
-        let _ = UnixStream::connect(&shared.paths.socket_path);
-        let _ = shared.writer_tx.send(WriteCmd::Shutdown);
-        self.join();
-        let _ = std::fs::remove_file(&shared.paths.socket_path);
-    }
-
-    fn join(self) {
-        let _ = self.accept_thread.join();
-        let _ = self.writer_thread.join();
-    }
+    /// Held while this may write the index or send.
+    lock: std::fs::File,
 }
 
 type Reply<T> = Sender<Result<T, MailError>>;
@@ -130,7 +121,11 @@ struct SharedState {
     thread_count: AtomicI64,
     last_status_emit: Mutex<Option<Instant>>,
     fast_index: RwLock<FastIndex>,
+    /// No new clients.
+    closing: AtomicBool,
+    /// Nor any more commands for the writer.
     shutdown: AtomicBool,
+    retirement: Retirement,
     spam_training: AtomicBool,
     index_queued: AtomicBool,
     sync: SyncManager,
@@ -182,7 +177,9 @@ impl SharedState {
             thread_count: AtomicI64::new(counts.1),
             last_status_emit: Mutex::new(None),
             fast_index: RwLock::new(fast_index),
+            closing: AtomicBool::new(false),
             shutdown: AtomicBool::new(false),
+            retirement: Retirement::new(),
             spam_training: AtomicBool::new(false),
             index_queued: AtomicBool::new(false),
             find: find::FindState::default(),
@@ -317,22 +314,6 @@ impl SharedState {
     }
 }
 
-/// An exclusive lock on `<index>.lock`, held until the file is dropped.
-fn lock_beside(index: &Path) -> Result<std::fs::File, MailError> {
-    if let Some(parent) = index.parent() {
-        std::fs::create_dir_all(parent)?;
-    }
-    let mut name = index.as_os_str().to_owned();
-    name.push(".lock");
-    let file = std::fs::OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .write(true)
-        .open(name)?;
-    file.lock()?;
-    Ok(file)
-}
-
 /// Start the daemon in background threads (returns `None` if an existing daemon already answers).
 ///
 /// # Errors
@@ -349,24 +330,25 @@ pub fn start_server_with_rescan(
     paths: ServerPaths,
     rescan_interval: Duration,
 ) -> Result<Option<ServerHandle>, MailError> {
-    // A second `serve` waits here until the first has migrated and bound,
-    // then finds its socket alive.
-    let startup = lock_beside(&paths.index_path)?;
-    if UnixStream::connect(&paths.socket_path).is_ok() {
+    let Some(lock) = retire::become_the_daemon(&paths.index_path, &paths.socket_path)? else {
         return Ok(None);
-    }
+    };
     ensure_socket_dir(&paths.socket_path)?;
     if paths.socket_path.exists() {
         let _ = std::fs::remove_file(&paths.socket_path);
     }
-    let conn = open_writer(&paths.index_path)?;
-    clear_search_results(&conn)?;
-    let initial_cfg = load_config(&conn)?.unwrap_or_default();
+    let waiting = Waiting::open(&paths.socket_path)?;
+    let (conn, initial_cfg, fast_index) = match open_index(&paths.index_path, || waiting.say_upgrading()) {
+        Ok(index) => index,
+        Err(err) => {
+            waiting.fail(&err);
+            return Err(err);
+        }
+    };
     let counts = rescan::read_counts(&conn);
-    let fast_index = FastIndex::load(&conn)?;
-    let listener = UnixListener::bind(&paths.socket_path)?;
-    drop(startup);
+    let (listener, early) = waiting.close()?;
     crate::warm::spawn(&paths.index_path);
+    crate::temp_files::remove_old(&paths.tmp_dir);
 
     let (writer_tx, writer_rx) = unbounded();
     let shared = SharedState::new(paths, writer_tx, initial_cfg.clone(), counts, fast_index);
@@ -378,21 +360,31 @@ pub fn start_server_with_rescan(
     let writer = writer::Writer::new(conn, Arc::clone(&shared));
     let writer_thread = thread::spawn(move || writer.run(writer_rx, rescan_interval));
     let accept_shared = Arc::clone(&shared);
-    let accept_thread = thread::spawn(move || accept_loop(&listener, &accept_shared));
+    let accept_thread = thread::spawn(move || accept_loop(&listener, early, &accept_shared));
     Ok(Some(ServerHandle {
         accept_thread,
         writer_thread,
         shared,
+        lock,
     }))
 }
 
-/// Run the daemon in the foreground until interrupted (exits `Ok(())` if already running).
+fn open_index(path: &Path, upgrading: impl FnOnce()) -> Result<(Connection, MailConfig, FastIndex), MailError> {
+    let conn = open_writer_telling(path, upgrading)?;
+    clear_search_results(&conn)?;
+    let config = load_config(&conn)?.unwrap_or_default();
+    let fast_index = FastIndex::load(&conn)?;
+    Ok((conn, config, fast_index))
+}
+
+/// Run the daemon in the foreground until it is replaced (exits `Ok(())` if already running).
 ///
 /// # Errors
 /// Returns `MailError::Io` or `MailError::Db` on startup failure.
 pub fn run_serve(paths: ServerPaths) -> Result<(), MailError> {
     if let Some(handle) = start_server(paths)? {
-        handle.join();
+        // Freed as the process ends, and with it the last sync thread.
+        std::mem::forget(handle.serve());
     }
     Ok(())
 }
@@ -409,15 +401,23 @@ fn ensure_socket_dir(socket_path: &Path) -> Result<(), MailError> {
     Ok(())
 }
 
-fn accept_loop(listener: &UnixListener, shared: &Arc<SharedState>) {
-    for stream in listener.incoming() {
-        if shared.shutdown.load(Ordering::SeqCst) {
+/// Serve `early` and every client until `closing`; those there are then.
+fn accept_loop(listener: &UnixListener, early: Vec<UnixStream>, shared: &Arc<SharedState>) -> Vec<Session> {
+    let mut sessions: Vec<Session> = Vec::new();
+    for stream in early.into_iter().map(Ok).chain(listener.incoming()) {
+        if shared.closing.load(Ordering::SeqCst) {
             break;
         }
         let Ok(stream) = stream else { continue };
+        let Ok(served) = stream.try_clone() else { continue };
         let state = Arc::clone(shared);
-        thread::spawn(move || handle_client(stream, state));
+        sessions.retain(|session| !session.thread.is_finished());
+        sessions.push(Session {
+            stream,
+            thread: thread::spawn(move || handle_client(served, state)),
+        });
     }
+    sessions
 }
 
 fn handle_client(stream: UnixStream, shared: Arc<SharedState>) {
@@ -439,10 +439,15 @@ fn handle_client(stream: UnixStream, shared: Arc<SharedState>) {
         shared,
         out,
         reader,
+        named: Cell::new(false),
+        jobs: RefCell::default(),
     };
     client.serve(stream);
     if let Ok(mut clients) = client.shared.clients.lock() {
         clients.retain(|other| !other.same_channel(&client.out));
+    }
+    for job in client.jobs.take() {
+        let _ = job.join();
     }
     drop(client);
     let _ = writer.join();
@@ -454,6 +459,8 @@ fn client_write_loop(mut stream: UnixStream, rx: &Receiver<String>) {
             break;
         }
     }
+    // The accept loop has this socket too: closing it here is not enough.
+    let _ = stream.shutdown(std::net::Shutdown::Both);
 }
 
 fn reply(out: &Sender<String>, id: &Value, result: Result<Value, MailError>) -> bool {
@@ -470,6 +477,10 @@ struct Client {
     shared: Arc<SharedState>,
     out: Sender<String>,
     reader: Option<Connection>,
+    /// Whether it said `client`, and so gives no numbers.
+    named: Cell<bool>,
+    /// Its requests answered in the background.
+    jobs: RefCell<Vec<JoinHandle<()>>>,
 }
 
 impl Client {
@@ -499,11 +510,22 @@ impl Client {
     fn dispatch(&self, req: RpcRequest) -> bool {
         let params = &req.params;
         let shared = &self.shared;
+        // What a number names by now is no matter to a reader of before, which
+        // shows it, but a change would reach other mail.
+        if (self.named.get() || req.method == "tag")
+            && let Err(err) = identity::refuse_numbers(params)
+        {
+            return reply(&self.out, &req.id, Err(err));
+        }
         let result = match req.method.as_str() {
             "hello" => serde_json::to_value(make_hello(&shared.paths.index_path.to_string_lossy()))
                 .map_err(MailError::Json),
+            "client" => {
+                self.named.set(true);
+                Ok(json!({ "retiring": shared.retirement.asks(params) }))
+            }
             "status" => serde_json::to_value(shared.snapshot_status()).map_err(MailError::Json),
-            "search" => handle_search(params, shared),
+            "search" => self.query(params).and_then(|query| handle_search(query, params, shared)),
             "count" => self.count(params),
             "show" => parts::show(params, self),
             "tree" => return self.tree(&req),
@@ -513,7 +535,7 @@ impl Client {
             "tags" => self.tags(params),
             "part" => parts::part(params, self),
             "html" => parts::html(params, self),
-            "tag" => handle_tag(params, shared),
+            "tag" => self.query(params).and_then(|query| handle_tag(query, params, shared)),
             "send" => return self.background(req, handle_send),
             "configure" => handle_configure(req.params, shared),
             "sync" => handle_sync(params, shared),
@@ -530,21 +552,39 @@ impl Client {
     ) -> bool {
         let shared = Arc::clone(&self.shared);
         let out = self.out.clone();
-        thread::spawn(move || {
+        let mut jobs = self.jobs.borrow_mut();
+        jobs.retain(|job| !job.is_finished());
+        jobs.push(thread::spawn(move || {
             reply(&out, &req.id, handler(&req.params, &shared));
-        });
+        }));
         true
     }
 
-    /// If opening at accept failed, retry just for this request.
+    /// One state of the index for all of `read`: a number it finds stays
+    /// that mail's.  If opening at accept failed, retry just for this request.
     fn with_reader<T>(
         &self,
         read: impl FnOnce(&Connection) -> Result<T, MailError>,
     ) -> Result<T, MailError> {
         match &self.reader {
-            Some(conn) => read(conn),
-            None => read(&open_reader(&self.shared.paths.index_path)?),
+            Some(conn) => read(&*conn.unchecked_transaction()?),
+            None => read(&*open_reader(&self.shared.paths.index_path)?.unchecked_transaction()?),
         }
+    }
+
+    /// The query of `params`, or as `change` that of mail to change, which
+    /// `*`, all mail, cannot be a part of, nor a name no mail has.  An older
+    /// daemon knows no `change` and so changes nothing.
+    fn query<'a>(&self, params: &'a Value) -> Result<&'a str, MailError> {
+        let Some(change) = params["change"].as_str() else {
+            return req_str(params, "query");
+        };
+        let expr = parse_query(change)?;
+        if expr.leaves().contains(&&Expr::All) {
+            return Err(MailError::Query("`*' is all mail: name what to change".into()));
+        }
+        self.with_reader(|conn| refuse_gone(conn, &expr))?;
+        Ok(change)
     }
 
     fn count(&self, params: &Value) -> Result<Value, MailError> {
@@ -570,8 +610,8 @@ impl Client {
         })
     }
 
-    /// Rows go first, then snippets to this socket alone. Warm its filter
-    /// after the snippets, off the request thread.
+    /// Rows go first, then snippets to this socket alone.  Warm its filter after
+    /// the snippets, off the request thread.
     fn tree(&self, req: &RpcRequest) -> bool {
         let (thread, rows, files) = match find::tree(&req.params, self) {
             Ok(tree) => tree,
@@ -657,8 +697,7 @@ fn keep_sent_copy(
     Ok(())
 }
 
-fn handle_search(params: &Value, shared: &SharedState) -> Result<Value, MailError> {
-    let query = req_query(params)?;
+fn handle_search(query: &str, params: &Value, shared: &SharedState) -> Result<Value, MailError> {
     let replace = params.get("replace").and_then(Value::as_i64);
     let clock = clock(params);
     let result = if let CompiledSearch::Direct(reply) =
@@ -682,13 +721,12 @@ fn handle_search(params: &Value, shared: &SharedState) -> Result<Value, MailErro
     Ok(serde_json::to_value(result)?)
 }
 
-fn handle_tag(params: &Value, shared: &SharedState) -> Result<Value, MailError> {
-    let query = req_query(params)?.to_owned();
+fn handle_tag(query: &str, params: &Value, shared: &SharedState) -> Result<Value, MailError> {
     let add = opt_str_list(params, "add")?;
     let remove = opt_str_list(params, "remove")?;
     let count = shared.write(|reply| {
         WriteCmd::Tag(TagCmd {
-            query,
+            query: query.to_owned(),
             shown: params["shown"] == true,
             add,
             remove,
@@ -728,19 +766,6 @@ fn req_str<'a>(params: &'a Value, key: &str) -> Result<&'a str, MailError> {
         .get(key)
         .and_then(Value::as_str)
         .ok_or_else(|| MailError::Invalid(format!("missing string parameter '{key}'")))
-}
-
-/// The query of `params`, or as `change` that of mail to change, which `*`,
-/// all mail, cannot be a part of.  An older daemon knows no `change` and so
-/// changes nothing.
-fn req_query(params: &Value) -> Result<&str, MailError> {
-    let Some(change) = params["change"].as_str() else {
-        return req_str(params, "query");
-    };
-    if parse_query(change)?.leaves().contains(&&Expr::All) {
-        return Err(MailError::Query("`*' is all mail: name what to change".into()));
-    }
-    Ok(change)
 }
 
 fn req_i64(params: &Value, key: &str) -> Result<i64, MailError> {

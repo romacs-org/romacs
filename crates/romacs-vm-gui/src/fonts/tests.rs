@@ -162,7 +162,7 @@ fn a_font_opened_again_is_the_same_object() {
 /// xfaces.c `Fface_font`: on the display every face names the font
 /// painting draws it with, from the face's family and pixel size, and
 /// that font opens, so `window-font-width` (font.c `font-info` of
-/// `face-font`), by which a chat sizes its tables in `fixed-pitch`,
+/// `face-font`), by which a caller sizes text in a face,
 /// measures a face other than `default` instead of signalling. A face
 /// the display theme does not hold paints, and so names, the default
 /// face's font.
@@ -327,6 +327,8 @@ fn headless_arg_detection_skips_font_registration_only_for_headless_modes() {
     assert!(!headless(&["romacs", "--loadup", "--", "--batch"]));
     assert!(!headless(&["romacs", "--loadup", "--eval", "--batch"]));
     assert!(!headless(&["romacs", "--world-store", "--batch", "--loadup"]));
+    assert!(!headless(&["romacs", "--world-preload", "--batch", "--loadup"]));
+    assert!(headless(&["romacs", "--world-preload", "ert", "--batch"]));
     assert!(!headless(&["test-bin", "batch", "--exact"]));
 }
 

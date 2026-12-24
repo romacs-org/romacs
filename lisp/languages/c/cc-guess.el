@@ -530,8 +530,8 @@ is called with one argument, the guessed style."
 	    (cdr needs-markers)))))
 
 (defun c-guess-view (&optional with-name)
-  "Emit Emacs Lisp code which defines the last guessed style.
-So you can put the code into .emacs if you prefer the
+  "Emit Lisp code which defines the last guessed style.
+So you can put the code into your init file if you prefer the
 guessed code.
 \"STYLE NAME HERE\" is used as the name for the style in the
 emitted code. If WITH-NAME is given, it is used instead.

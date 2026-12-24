@@ -44,14 +44,14 @@
         (forward-line 1)))))
 
 (defun vc-change--queue-refine (hunk)
-  "Refine HUNK word by word when Emacs is next idle, unless done or queued."
+  "Refine HUNK word by word when Romacs is next idle, unless done or queued."
   (when (and (or vc-change-refine vc-change-syntax) (not (gethash hunk vc-change--refined)))
     (puthash hunk 'queued vc-change--refined)
     (push hunk vc-change--refine-queue)
     (vc-change--refine-later)))
 
 (defun vc-change--refine-later ()
-  "Refine the queued hunks when Emacs is next idle."
+  "Refine the queued hunks when Romacs is next idle."
   (unless vc-change--refine-timer
     (setq vc-change--refine-timer (run-with-idle-timer 0.1 nil #'vc-change--refine (current-buffer)))))
 

@@ -1,4 +1,4 @@
-;;; org-compat.el --- Compatibility Code for Older Emacsen -*- lexical-binding: t; -*-
+;;; org-compat.el --- Compatibility Code for Older Versions -*- lexical-binding: t; -*-
 
 ;; Copyright (C) 2004-2026 Free Software Foundation, Inc.
 
@@ -318,8 +318,7 @@ removed."
   (defun org--flatten-tree (tree)
     "Return a \"flattened\" copy of TREE.
 
-A `flatten-tree' polyfill for compatibility with Emacs versions
-older than 27.1"
+A `flatten-tree' polyfill."
     (let (elems)
       (while (consp tree)
         (let ((elem (pop tree)))
@@ -379,10 +378,7 @@ is nil)."
   (defalias 'org-newline-and-indent #'newline-and-indent))
 
 (defun org--set-faces-extend (faces extend-p)
-  "Set the :extend attribute of FACES to EXTEND-P.
-
-This is a no-op for Emacs versions lower than 27, since face
-extension beyond end of line was not controllable."
+  "Set the :extend attribute of FACES to EXTEND-P."
   (when (fboundp 'set-face-extend)
     (mapc (lambda (f) (set-face-extend f extend-p)) faces)))
 
@@ -776,7 +772,7 @@ Returns the newly created buffer."
 
 (defun org-compatible-face (inherits specs)
   "Make a compatible face specification.
-If INHERITS is an existing face and if the Emacs version supports
+If INHERITS is an existing face and if faces support
 it, just inherit the face.  If INHERITS is not given and SPECS
 is, use SPECS to define the face."
   (declare (indent 1))

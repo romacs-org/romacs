@@ -1,5 +1,6 @@
 //! One-time `notmuch dump` tag importer (drops `jev-*` and `new`).
 
+use crate::db::name::message_id;
 use crate::db::threads::rebuild_thread_rollups;
 use crate::mime::percent_decode;
 use crate::model::{MailError, excluded_mask_for_tags};
@@ -68,16 +69,18 @@ pub fn import_notmuch_dump<R: BufRead>(
                 continue;
             };
             stats.lines_read += 1;
-            let Some(&db_id) = mid_map.get(msg_id_str.as_str()) else {
+            let Some(ids) = mid_map.get(msg_id_str.as_str()) else {
                 continue;
             };
             stats.messages_matched += 1;
-            del_tags.execute([db_id])?;
             let excl = i64::from(excluded_mask_for_tags(&tags));
-            upd_excl.execute(params![excl, db_id])?;
-            for tag in tags {
-                ins_tag.execute(params![db_id, tag])?;
-                stats.tags_written += 1;
+            for id in ids {
+                del_tags.execute([id])?;
+                upd_excl.execute(params![excl, id])?;
+                for tag in &tags {
+                    ins_tag.execute(params![id, tag])?;
+                    stats.tags_written += 1;
+                }
             }
         }
     }
@@ -116,12 +119,13 @@ pub fn parse_notmuch_dump_line(line: &str) -> Option<(String, Vec<String>)> {
     Some((msg_id, tags))
 }
 
-fn load_message_id_map(conn: &Connection) -> Result<FxHashMap<String, i64>, MailError> {
-    let mut map = FxHashMap::default();
-    let mut stmt = conn.prepare("SELECT message_id, id FROM messages")?;
+fn load_message_id_map(conn: &Connection) -> Result<FxHashMap<String, Vec<i64>>, MailError> {
+    let mut map: FxHashMap<String, Vec<i64>> = FxHashMap::default();
+    let mut stmt = conn.prepare("SELECT name, id FROM messages")?;
     let mut rows = stmt.query([])?;
     while let Some(row) = rows.next()? {
-        map.insert(row.get(0)?, row.get(1)?);
+        let name: String = row.get(0)?;
+        map.entry(message_id(&name).unwrap_or(&name).to_owned()).or_default().push(row.get(1)?);
     }
     Ok(map)
 }

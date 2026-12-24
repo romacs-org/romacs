@@ -47,7 +47,7 @@
     ("f1" . "<f1>") ("f2" . "<f2>") ("f3" . "<f3>") ("f4" . "<f4>")
     ("f5" . "<f5>") ("f6" . "<f6>") ("f7" . "<f7>") ("f8" . "<f8>")
     ("f9" . "<f9>") ("f10" . "<f10>") ("f11" . "<f11>") ("f12" . "<f12>"))
-  "Case-insensitive logical key aliases mapped to Emacs `key-parse' syntax.")
+  "Case-insensitive logical key aliases mapped to Elisp `key-parse' syntax.")
 
 (defconst romacs-agent-term--mod-aliases
   '(("ctrl" . "C-") ("control" . "C-")
@@ -58,7 +58,7 @@
 ;;;; Pure validation and encoding
 
 (defun romacs-agent-term--normalize-plus-key (spec)
-  "Convert `ctrl+c'-style key SPEC into Emacs `key-parse' syntax."
+  "Convert `ctrl+c'-style key SPEC into Elisp `key-parse' syntax."
   (let* ((parts (split-string spec "+"))
          (mods (butlast parts))
          (base (car (last parts)))
@@ -72,7 +72,7 @@
     (concat (apply #'concat prefixes) mapped)))
 
 (defun romacs-agent-term--normalize-key (spec)
-  "Normalize logical key name SPEC into Emacs `key-parse' syntax."
+  "Normalize logical key name SPEC into Elisp `key-parse' syntax."
   (unless (and (stringp spec) (not (string-empty-p spec)))
     (user-error "Invalid terminal key: %S" spec))
   (cond ((and (> (length spec) 1) (string-search "+" spec))
@@ -81,7 +81,7 @@
         (t spec)))
 
 (defun romacs-agent-term--parse-key-event (spec)
-  "Parse single logical key name SPEC into one Emacs key event."
+  "Parse single logical key name SPEC into one Elisp key event."
   (let* ((normalized (romacs-agent-term--normalize-key spec))
          (parsed (condition-case nil (key-parse normalized) (error nil))))
     (unless (and parsed (= (length parsed) 1))
@@ -263,7 +263,7 @@ Signals `user-error' if BUFFER is not running."
                                     (plist-get entry :last-exit-code)
                                   :null))))
     (when (plist-get snap :note) (puthash "note" (plist-get snap :note) obj))
-    obj))
+    (romacs-agent-term-wait--fit obj)))
 
 (defun romacs-agent-term--send (arguments)
   "Send validated text and/or logical keys to ARGUMENTS' terminal."

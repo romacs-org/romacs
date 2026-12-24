@@ -354,7 +354,7 @@ and also do not show up in chapter numbers."
 (defcustom reftex-auto-recenter-toc 'frame
   "Non-nil means, turn automatic recentering of *TOC* window on.
 When active, the *TOC* window will always show the section you
-are currently working in.  Recentering happens whenever Emacs is idle for
+are currently working in.  Recentering happens whenever Romacs is idle for
 more than `reftex-idle-time' seconds.
 
 Value t means, turn on immediately when RefTeX gets started.  Then,
@@ -1683,7 +1683,7 @@ This feature can be turned on and off from the menu
                  (const :tag "in Other Window" window)))
 
 (defcustom reftex-idle-time 1.2
-  "Time (secs) Emacs has to be idle before automatic crossref display is done.
+  "Time (secs) Romacs has to be idle before automatic crossref display is done.
 Applies also to toc recentering."
   :group 'reftex-viewing-cross-references
   :type 'number)
@@ -1890,7 +1890,7 @@ The file MASTER.rel in the same directory as MASTER.tex is used to save the
 information.  When this variable is t,
 - accessing the parsing information for the first time in an editing session
   will read that file (if available) instead of parsing the document.
-- exiting Emacs or killing a buffer in `reftex-mode' will cause a new version
+- exiting Romacs or killing a buffer in `reftex-mode' will cause a new version
   of the file to be written."
   :group 'reftex-optimizations-for-large-documents
   :type 'boolean)
@@ -2078,7 +2078,7 @@ Supplying macro arguments applies when you insert such a macro interactively
 with \\[TeX-insert-macro].
 See the AUCTeX documentation for more information.
 RefTeX uses `fset' to take over the function calls.  Changing the variable
-may require a restart of Emacs in order to become effective."
+may require a restart of Romacs in order to become effective."
   :group 'reftex-miscellaneous-configurations
   :group 'LaTeX
   :type '(choice

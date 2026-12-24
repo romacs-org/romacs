@@ -104,7 +104,7 @@ fire repeatedly that many seconds apart."
 SECS may be an integer, floating point number, or a value in
 the internal time format returned by, e.g., `current-idle-time'.
 If optional third argument REPEAT is non-nil, make the timer
-fire each time Emacs is idle for that many seconds."
+fire each time Romacs is idle for that many seconds."
   (setf (timer--time timer) secs)
   (setf (timer--repeat-delay timer) repeat)
   timer)
@@ -193,7 +193,7 @@ SECS may be a fraction."
 
 (defun timer--insert-walking (timer timers reuse-cell idle)
   "Insert TIMER into TIMERS, `timer-idle-list' if IDLE else `timer-list'.
-GNU's walk, by `timer--time-less-p'; REUSE-CELL is the cell to use."
+Walk by `timer--time-less-p'; REUSE-CELL is the cell to use."
   (let (last)
     (while (and timers (timer--time-less-p (car timers) timer))
       (setq last timers
@@ -221,9 +221,9 @@ timers).  If nil, allocate a new cell."
 
 (defun timer-activate-when-idle (timer &optional dont-wait reuse-cell)
   "Insert TIMER into `timer-idle-list'.
-This arranges to activate TIMER whenever Emacs is next idle.
+This arranges to activate TIMER whenever Romacs is next idle.
 If optional argument DONT-WAIT is non-nil, set TIMER to activate
-immediately \(see below), or at the right time, if Emacs is
+immediately \(see below), or at the right time, if Romacs is
 already idle.
 
 REUSE-CELL, if non-nil, is a cons cell to reuse when inserting
@@ -279,7 +279,7 @@ and idle timers such as are scheduled by `run-with-idle-timer'."
 
 (defcustom timer-max-repeats 10
   "Maximum number of times to repeat a timer, if many repeats are delayed.
-Timer invocations can be delayed because Emacs is suspended or busy,
+Timer invocations can be delayed because Romacs is suspended or busy,
 or because the system's time changes.  If such an occurrence makes it
 appear that many invocations are overdue, this variable controls
 how many will really happen."
@@ -462,22 +462,22 @@ This function is for compatibility; see also `run-with-timer'."
   (run-with-timer secs repeat function object))
 
 (defun run-with-idle-timer (secs repeat function &rest args)
-  "Perform an action the next time Emacs is idle for SECS seconds.
+  "Perform an action the next time Romacs is idle for SECS seconds.
 The action is to call FUNCTION with arguments ARGS.
 SECS may be an integer, a floating point number, or the internal
 time format returned by, e.g., `current-idle-time'.
-If Emacs is currently idle, and has been idle for N seconds (N < SECS),
+If Romacs is currently idle, and has been idle for N seconds (N < SECS),
 then it will call FUNCTION in SECS - N seconds from now.  Using
 SECS <= N is not recommended if this function is invoked from an idle
 timer, because FUNCTION will then be called immediately.
 
-If REPEAT is non-nil, do the action each time Emacs has been idle for
-exactly SECS seconds (that is, only once for each time Emacs becomes idle).
+If REPEAT is non-nil, do the action each time Romacs has been idle for
+exactly SECS seconds (that is, only once for each time Romacs becomes idle).
 
 This function returns a timer object which you can use in `cancel-timer'."
   (interactive
    (list (read-from-minibuffer "Run after idle (seconds): " nil nil t)
-	 (y-or-n-p "Repeat each time Emacs is idle? ")
+	 (y-or-n-p "Repeat each time Romacs is idle? ")
 	 (intern (completing-read "Function: " obarray #'fboundp t))))
   (let ((timer (timer-create)))
     (timer-set-function timer function args)
@@ -491,7 +491,7 @@ This function returns a timer object which you can use in `cancel-timer'."
 (defmacro with-timeout (list &rest body)
   "Run BODY, but if it doesn't finish in SECONDS seconds, give up.
 If we give up, we run the TIMEOUT-FORMS and return the value of the last one.
-The timeout is checked whenever Emacs waits for some kind of external
+The timeout is checked whenever Romacs waits for some kind of external
 event (such as keyboard input, input from subprocesses, or a certain time);
 if the program loops without waiting in any way, the timeout will not
 be detected.

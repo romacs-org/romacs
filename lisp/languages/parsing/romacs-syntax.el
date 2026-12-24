@@ -13,7 +13,7 @@
 ;;; Code:
 
 (defvar romacs-inhibit-syntax-summaries nil
-  "Non-nil makes `parse-partial-sexp' scan every character, as GNU's does.
+  "Non-nil makes `parse-partial-sexp' scan every character.
 `romacs-syntax-summaries-stats' shows what the summaries served.")
 
 (defvar romacs-syntax-summaries-check nil

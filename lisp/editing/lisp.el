@@ -1,4 +1,4 @@
-;;; lisp.el --- Lisp editing commands for Emacs  -*- lexical-binding:t -*-
+;;; lisp.el --- Lisp editing commands  -*- lexical-binding:t -*-
 
 ;; Copyright (C) 1985-1986, 1994, 2000-2026 Free Software Foundation,
 ;; Inc.
@@ -1002,7 +1002,7 @@ and point is before (zot), \\[raise-sexp] will give you
 More accurately, check the narrowed part of the buffer for unbalanced
 expressions (\"sexps\") in general.  This is done according to the
 current syntax table and will find unbalanced brackets or quotes as
-appropriate.  (See Info node `(emacs)Parentheses'.)  If imbalance is
+appropriate.  If imbalance is
 found, an error is signaled and point is left at the first unbalanced
 character."
   (interactive)

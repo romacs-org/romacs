@@ -192,7 +192,7 @@ the list of RULEs doesn't need to contain the language symbol."
 
 This changes the current indent style of every C/C++ buffer and
 the default C/C++ indent style for `c-ts-mode' and `c++-ts-mode'
-in this Emacs session."
+in this session."
   (interactive (list (c-ts-mode--prompt-for-style)))
   (c-ts-mode--indent-style-setter 'c-ts-mode-indent-style style))
 

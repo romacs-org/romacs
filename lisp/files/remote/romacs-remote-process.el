@@ -33,7 +33,7 @@
 (defun romacs-remote--process-environment ()
   "Return the environment additions for a remote process started now.
 Only INSIDE_EMACS crosses to the remote host, tagged with `tramp-version'
-as GNU TRAMP tags it."
+as TRAMP tags it."
   (require 'tramp)
   (list (concat "INSIDE_EMACS="
                 (romacs-remote--inside-emacs
@@ -141,7 +141,7 @@ as GNU TRAMP tags it."
    :file-handler t))
 
 (defun romacs-remote--shell-command (command &optional output-buffer error-buffer)
-  "Handle `shell-command' on a remote host, as GNU's does locally.
+  "Handle `shell-command' on a remote host, as it does locally.
 COMMAND ending in `&' runs asynchronously; OUTPUT-BUFFER neither nil, a
 buffer nor a name inserts the output at point in the current buffer."
   (cond

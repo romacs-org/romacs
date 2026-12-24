@@ -352,7 +352,7 @@ buffers."
     "Toggle automatic diff hunk finer highlighting (Diff Auto Refine mode).
 
 Diff Auto Refine mode is a buffer-local minor mode used with
-`diff-mode'.  When enabled, Emacs automatically highlights
+`diff-mode'.  When enabled, Romacs automatically highlights
 changes in detail as the user visits hunks.  When transitioning
 from disabled to enabled, it tries to refine the current hunk, as
 well."
@@ -1118,7 +1118,7 @@ like \(diff-merge-strings \"b/foo\" \"b/bar\" \"/a/c/foo\")."
 	      (substring str (match-end 6) (match-end 5))))))
 
 (defun diff-tell-file-name (old name)
-  "Tell Emacs where the find the source file of the current hunk.
+  "Tell Romacs where the find the source file of the current hunk.
 If the OLD prefix arg is passed, tell the file NAME of the old file."
   (interactive
    (let* ((old current-prefix-arg)
@@ -2114,7 +2114,7 @@ OTHER-FILE, if non-nil, means to look at the diff's name and line
   if it's available.  If `diff-jump-to-old-file' is non-nil, the
   sense of this parameter is reversed.  If OTHER-FILE considered
   as a raw prefix argument has a numeric value bigger than 8,
-  toggle `diff-jump-to-old-file' for the remainder of this Emacs
+  toggle `diff-jump-to-old-file' for the remainder of this
   session, i.e., set it to nil if it's non-nil, non-nil if it's nil.
 REVERSE, if non-nil, switches the sense of SRC and DST (see below).
 NOPROMPT, if non-nil, means not to prompt the user.
@@ -2506,7 +2506,7 @@ non-nil) means to jump to the new source file, and the lack of one
 In addition, if you supply a prefix argument bigger than 8 (for example
 with \\[universal-argument] \\[universal-argument]), \
 the value of `diff-jump-to-old-file' is toggled for the
-remainder of this Emacs session (i.e., set to non-nil if nil, or
+remainder of this session (i.e., set to non-nil if nil, or
 set to nil if non-nil).  When called from Lisp this toggling
 happens when the value of optional argument OTHER-FILE considered
 as a prefix argument has a numeric value bigger than 8.

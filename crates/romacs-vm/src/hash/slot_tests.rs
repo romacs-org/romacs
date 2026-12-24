@@ -1,4 +1,5 @@
-use super::{HashTable, Test, Value, Weakness};
+use super::{HashTable, Native, Test, Value, Weakness};
+use crate::data::Object;
 
 #[test]
 fn empty_strong_and_weak_tables_keep_their_user_test_symbols() {
@@ -110,4 +111,39 @@ fn nested_keys_follow_markers_and_compare_properties_only_when_requested() {
                      (progn (set-marker a nil) (set-marker b nil) (equal a b)))))"#
     ).and_then(|v| vm.display(v));
     assert_eq!(result.as_deref(), Ok("(1 nil 2 nil t)"));
+}
+
+/// A key that stays put is hashed by what it contains, so a collection that
+/// moves only the contents must rebuild the index (`HashTable::forward`).
+/// The lookup key is a new cons: the stored one would be found by identity
+/// whenever the two hashes share a bucket.
+#[test]
+fn an_equal_key_is_found_after_only_its_contents_move() {
+    let object = |test| Object::HashTable(Box::new(HashTable::new(test, Weakness::None, 0)));
+    for test in [Test::Equal, Test::User(Value::NIL, Native::EqualIncludingProperties)] {
+        let mut vm = crate::Vm::new();
+        vm.set_gc_moving(true);
+        vm.collect(&mut []);
+        let still = vm.allocate_object(object(Test::Eq));
+        vm.allocate_object(object(Test::Eq));
+        let inner = vm.allocate_object(object(Test::Eq));
+        let key = vm.alloc_cons(inner, Value::NIL);
+        let content = vm.alloc_cons(Value::expect_fixnum(7), Value::NIL);
+        // One entry each: moved contents, stable contents, and an identity
+        // whose object stays put.
+        let tables = [(test, key), (test, content), (Test::Eq, still)].map(|(test, key)| {
+            let table = vm.allocate_object(object(test));
+            assert!(vm.hash_put(table, key, Value::TRUE).is_ok());
+            table
+        });
+        let mut roots = [still, inner, key, content, tables[0], tables[1], tables[2]];
+        vm.collect(&mut roots);
+        assert_eq!((roots[0], roots[2], roots[3]), (still, key, content), "the keys stay put");
+        assert_ne!(roots[1], inner, "what the first contains moves");
+        let stale = [4, 5, 6].map(|i| matches!(vm.object_if(roots[i]), Some(Object::HashTable(t)) if t.stale));
+        let equal = vm.alloc_cons(roots[1], Value::NIL);
+        assert_ne!(equal, key);
+        assert_eq!(vm.hash_get(roots[4], equal, Value::NIL).ok(), Some(Value::TRUE), "{test:?} finds its key");
+        assert_eq!(stale, [true, false, false], "only the first table's index is rebuilt");
+    }
 }

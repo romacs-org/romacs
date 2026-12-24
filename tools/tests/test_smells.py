@@ -129,6 +129,14 @@ fn after() { let _ = Vm::new(); }
 '''
         self.assertEqual(smells.vm_replacements(src), [11])
 
+    def test_only_what_a_test_attribute_covers_is_left_out(self):
+        for src, lines in (
+                ('struct S { #[cfg(test)] a: u8, b: u8 }\nfn f() { *vm = Vm::new(); }', [2, 2]),
+                ('#[test]\nfn t() { *vm = Vm::new(); }', []),
+                ('#[cfg(all(test, unix))]\nmod tests {\n fn t() { *vm = Vm::new(); }\n}\nfn f() { *vm = Vm::new(); }', [5, 5])):
+            with self.subTest(src):
+                self.assertEqual(smells.vm_replacements(src), lines)
+
     def test_the_engines_modules_are_its_own_files_less_tests(self):
         engine = [n for n in ('crates/romacs-vm/src/threaded.rs', 'crates/romacs-vm/src/threaded/hot.rs',
                               'crates/romacs-vm/src/threaded/lend/load.rs', 'crates/romacs-vm/src/threaded/reader_gc_tests.rs',

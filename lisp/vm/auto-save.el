@@ -76,7 +76,7 @@ SAVED-SIZE to be auto-saved over it; never with NO-MESSAGE."
 (defun romacs--auto-save-buffer (b saved-size old no-message announce)
   "Auto-save buffer B, SAVED-SIZE its `buffer-saved-size', unless its last
 failure is recent: `saved', `failed' (warned), `shrunk' (auto-saving off
-there until a real save, B left current, as GNU leaves it) or nil.
+there until a real save, B left current) or nil.
 ANNOUNCE says \"Auto-saving...\" first; OLD is current again after a save."
   (let ((before (time-convert nil 'integer)))
     (unless (with-current-buffer b (romacs--auto-save-failed-recently-p before))

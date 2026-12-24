@@ -103,8 +103,8 @@
 ;;;###autoload
 (define-minor-mode url-handler-mode
   ;; Can't use "\\[find-file]" below as it produces "[open]":
-  "Handle URLs as if they were file names throughout Emacs.
-After switching on this minor mode, Emacs file primitives handle
+  "Handle URLs as if they were file names throughout Romacs.
+After switching on this minor mode, Romacs file primitives handle
 URLs.  For instance:
 
   (file-exists-p \"https://www.gnu.org/\")

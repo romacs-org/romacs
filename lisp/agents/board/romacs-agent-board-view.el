@@ -31,14 +31,6 @@
 
 ;;; Faces and options
 
-(defface romacs-agent-board-row '((t :inherit romacs-layer-selection :extend t))
-  "The agent board's selected item across both of its lines."
-  :group 'romacs-agent)
-
-(defface romacs-agent-board-bar '((t :inherit (romacs-popup-key romacs-layer-selection)))
-  "The accent bar along the left edge of the selected board item."
-  :group 'romacs-agent)
-
 (defface romacs-agent-board-header '((t :inherit romacs-popup-title))
   "The agent board's header title."
   :group 'romacs-agent)
@@ -334,11 +326,11 @@ Each row is a plist of :kind (`thread', `history', `more', or `reading'),
     ('thread (romacs-agent-board--thread-line row width))
     ('history (romacs-agent-board--history-line row width))
     ('more (romacs-key-hint
-            (format "  %s %d more  (\\[romacs-agent-board-history] shows all)"
+            (format "   %s %d more  (\\[romacs-agent-board-history] shows all)"
                     (romacs-agent-glyph 'board-history) (plist-get row :count))
             'romacs-popup-also))
     ('reading (propertize
-               (romacs-truncate (concat "  " (romacs-agent-glyph 'board-history) " Reading sessions...")
+               (romacs-truncate (concat "   " (romacs-agent-glyph 'board-history) " Reading sessions...")
                                 (max 1 width))
                'face 'romacs-agent-dim))))
 
@@ -389,7 +381,7 @@ Each row is a plist of :kind (`thread', `history', `more', or `reading'),
          (chips (if (or romacs-agent-board--words romacs-agent-board--project) ""
                   (romacs-agent-board--project-chips rows (- room (string-width raw-title) 3))))
          (title (romacs-truncate (if (string-empty-p chips) raw-title (concat raw-title "  " chips)) room)))
-    (romacs-agent-board--align-right title right width 1)))
+    (romacs-agent-board--align-right title right width)))
 
 ;;; Drawing
 
@@ -536,7 +528,7 @@ left point on, unless the user moves off it.  With nil, give up."
           (cl-loop for (win . old) in before
                    for entry = (assq win romacs-agent-board--lost)
                    for now = (romacs-agent-board--window-id win)
-                   for lost = (if (and old (not (equal now old))) old
+                   for lost = (if (and old (not (eq old 'reading)) (not (equal now old))) old
                                 (and (equal old (cadr entry)) (nth 2 entry)))
                    when lost collect (list win now lost)))))
 

@@ -72,7 +72,7 @@ decoder, such as hexbin."
 This can be either \"inline\" or \"attachment\".")
 
 (defcustom mm-uu-emacs-sources-regexp "\\.emacs\\.sources"
-  "The regexp of Emacs sources groups."
+  "The regexp of Lisp source newsgroups."
   :version "22.1"
   :type 'regexp
   :group 'gnus-article-mime)
