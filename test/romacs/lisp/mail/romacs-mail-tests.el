@@ -1963,6 +1963,37 @@ clean Cc, and point on a dedicated blank reply line."
   ;; Narrow: one chip a line.
   (should (= (length (split-string (romacs-mail-home--tags-section '(("alpha" . 3) ("beta" . 4)) 12) "\n" t)) 2)))
 
+(ert-deftest romacs-mail-home-windows-keep-their-rows ()
+  "A count, the tags and a new layout leave each window on its own search
+or tag; one on a tag that a saved search asks for too stays on the tag."
+  (let ((romacs-mail--status nil)
+        (romacs-mail--tag-counts '(("inbox" . 4) ("work" . 2))))
+    (save-window-excursion
+      (delete-other-windows)
+      (unwind-protect
+          (let ((there (split-window)))
+            (switch-to-buffer (get-buffer-create romacs-mail-home-buffer-name))
+            (romacs-mail-home-mode)
+            (romacs-mail-home--build)
+            (set-window-buffer there (current-buffer))
+            (cl-labels ((at (window) (seq-take (romacs-mail-home--spot (window-point window)) 2))
+                        (tag (query) (romacs-mail-home--row (list query t 1)))
+                        (check (here-at there-at)
+                          (dolist (redraw (list (lambda () (romacs-mail-home--update-count "tag:inbox" 12345))
+                                                (lambda ()
+                                                  (push (cons "added" 7) romacs-mail--tag-counts)
+                                                  (romacs-mail-home--update-tags))
+                                                (lambda () (romacs-mail-home--build "tag:inbox"))))
+                            (funcall redraw)
+                            (should (equal (list (at (selected-window)) (at there)) (list here-at there-at))))))
+              (should (equal (at (selected-window)) '("tag:inbox" nil)))
+              (set-window-point there (tag "tag:work"))
+              (check '("tag:inbox" nil) '("tag:work" t))
+              (set-window-point there (tag "tag:inbox"))
+              (check '("tag:inbox" nil) '("tag:inbox" t))))
+        (with-current-buffer romacs-mail-home-buffer-name (romacs-mail-home--stop-working))
+        (kill-buffer romacs-mail-home-buffer-name)))))
+
 (ert-deftest romacs-mail-tree-opens-on-ret-without-auto-showing ()
   (let ((rows (romacs-mail-tests--tree-rows)))
     (romacs-mail-tests--with-daemon
