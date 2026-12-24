@@ -1,7 +1,6 @@
-//! url.el's HTTP retrieval in `romacs-vm-gui -Q --batch` against pinned GNU's
-//! `emacs -Q --batch`: two `url-retrieve-synchronously' calls to a local
+//! url.el's HTTP retrieval in `romacs-vm-gui -Q --batch`: two `url-retrieve-synchronously' calls to a local
 //! keep-alive server, so the second goes through url-http's pool of free
-//! connections, which url-http.el keys by `main-thread'.  Both print each
+//! connections, which url-http.el keys by `main-thread'.  It prints each
 //! response's status line and body.
 #[path = "support/installed.rs"]
 mod installed;
@@ -31,8 +30,7 @@ fn serve(listener: &TcpListener) {
 }
 
 #[test]
-fn url_retrieve_through_the_connection_pool_matches_pinned_gnu() {
-    let gnu = std::env::var("ROMACS_GNU_ORACLE").expect("pinned GNU oracle");
+fn url_retrieve_through_the_connection_pool() {
     let romacs = installed::romacs();
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
@@ -54,10 +52,8 @@ fn url_retrieve_through_the_connection_pool_matches_pinned_gnu() {
         (output.status.code(), String::from_utf8_lossy(&output.stdout).into_owned(),
          String::from_utf8_lossy(&output.stderr).lines().last().unwrap_or_default().to_owned())
     };
-    let expected = run(&gnu);
-    assert_eq!(expected.1, "HTTP/1.1 200 OK|served /one\nHTTP/1.1 200 OK|served /two\n", "pinned GNU: {expected:?}");
     let actual = run(romacs);
-    assert_eq!((actual.0, &actual.1), (expected.0, &expected.1), "Romacs stderr: {}", actual.2);
+    assert_eq!((actual.0, actual.1.as_str()), (Some(0), "HTTP/1.1 200 OK|served /one\nHTTP/1.1 200 OK|served /two\n"), "Romacs stderr: {}", actual.2);
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -82,8 +78,7 @@ fn serve_encoded(listener: &TcpListener) {
 /// url-vars.el asks for gzip when `zlib-available-p' says so, and url-http
 /// decompresses the body with `zlib-decompress-region' (decompress.c).
 #[test]
-fn url_retrieve_decompresses_a_gzip_body_as_pinned_gnu() {
-    let gnu = std::env::var("ROMACS_GNU_ORACLE").expect("pinned GNU oracle");
+fn url_retrieve_decompresses_a_gzip_body() {
     let romacs = installed::romacs();
     let dir = std::env::temp_dir().join(format!("romacs-url-gzip-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
@@ -105,9 +100,7 @@ fn url_retrieve_decompresses_a_gzip_body_as_pinned_gnu() {
         (output.status.code(), String::from_utf8_lossy(&output.stdout).into_owned(),
          String::from_utf8_lossy(&output.stderr).lines().last().unwrap_or_default().to_owned())
     };
-    let expected = run(&gnu);
-    assert_eq!(expected.1, "\"gzip\"|served gzip\n", "pinned GNU: {expected:?}");
     let actual = run(romacs);
-    assert_eq!((actual.0, &actual.1), (expected.0, &expected.1), "Romacs stderr: {}", actual.2);
+    assert_eq!((actual.0, actual.1.as_str()), (Some(0), "\"gzip\"|served gzip\n"), "Romacs stderr: {}", actual.2);
     let _ = std::fs::remove_dir_all(&dir);
 }

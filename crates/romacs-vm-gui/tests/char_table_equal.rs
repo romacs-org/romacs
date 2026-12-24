@@ -1,4 +1,4 @@
-//! `equal` and `sxhash-equal` on char-tables against pinned GNU in batch:
+//! `equal` and `sxhash-equal` on char-tables in batch:
 //! two tables are equal by what they hold (purpose, default, parent, extra
 //! slots, each character's value), so a full keymap is equal to its copy
 //! and an `equal` hash table finds a table by an equal one.
@@ -16,7 +16,6 @@ fn batch(binary: &str, dir: &std::path::Path, form: &str) -> String {
 
 #[test]
 fn char_tables_are_equal_by_what_they_hold() {
-    let gnu = std::env::var("ROMACS_GNU_ORACLE").expect("pinned GNU oracle");
     let romacs = installed::romacs();
     let dir = std::env::temp_dir().join(format!("romacs-char-table-equal-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
@@ -46,9 +45,7 @@ fn char_tables_are_equal_by_what_they_hold() {
   (let* ((a (unicode-property-table-internal 'general-category)) (b (copy-sequence a)))
     (list (equal a b)
           (progn (put-unicode-property-internal b 128 (get-unicode-property-internal b 128)) (equal a b)))))"#;
-    let expected = batch(&gnu, &dir, form);
-    assert_eq!(expected, "(t t t nil t nil t t nil nil nil nil t (t nil) t t found (t t))");
-    assert_eq!(batch(romacs, &dir, form), expected);
+    assert_eq!(batch(romacs, &dir, form), "(t t t nil t nil t t nil nil nil nil t (t nil) t t found (t t))");
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
