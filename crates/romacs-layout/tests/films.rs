@@ -218,6 +218,19 @@ fn a_kept_row_is_not_reused_under_other_columns() {
     show.after("(delete-region 3 4)");
 }
 
+/// A definition can have the memory of one that a collection freed.
+#[test]
+fn a_film_is_not_taken_for_one_a_collection_freed() {
+    let mut show = Show::new(40, r#"(insert "x" (mark 'three "......") "y")"#);
+    for round in 0..60 {
+        let columns = 1 + round % 4;
+        show.eval("(put 'three 'romacs-film nil)");
+        show.eval("(garbage-collect)");
+        let shown: String = "012345".chars().zip("0123".chars().take(columns).cycle()).map(|(_, column)| column).collect();
+        assert_eq!(show.reads(&format!(r#"(film 'three {columns} "{}")"#, &"0f8a"[..columns])), [format!("x{shown}y")], "round {round}");
+    }
+}
+
 /// Of a long truncated line only what the window can show is read.
 #[test]
 fn a_long_truncated_line_shows_its_marks_wherever_it_is_scrolled() {

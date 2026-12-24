@@ -1,4 +1,4 @@
-//! What a window shows of `define-film`'s films, defined over and over.
+//! What a window shows of `define-film`'s films as they are defined again.
 use romacs_vm::Vm;
 include!("support/eval_ok.rs");
 #[path = "support/gui_probe.rs"]
@@ -11,17 +11,14 @@ fn shown(vm: &mut Vm) -> Vec<u32> {
     frame.windows[0].snapshot.films.iter().map(|run| run.film.columns()).collect()
 }
 
-/// A film defined again shows at the next redisplay, also when its
-/// definition has the memory of one that a collection freed.
+/// A film defined again shows at the next redisplay, whatever else changed.
 #[test]
 fn a_window_shows_the_film_last_defined() {
     let mut vm = gui_probe::gnu_session();
     eval(&mut vm, "(progn (require 'romacs-film) (erase-buffer) (insert \"x\" (propertize \"......\" 'romacs-film 'wave) \"y\"))");
-    for round in 0..60 {
-        let columns = 1 + round % 4;
-        eval(&mut vm, "(progn (put 'wave 'romacs-film nil) (garbage-collect))");
+    for columns in 1..5 {
         eval(&mut vm, &format!("(define-film 'wave :columns {columns} :frames '((60 \"{}\")))", &"0f8a"[..columns]));
-        assert_eq!(shown(&mut vm), [u32::try_from(columns).unwrap()], "round {round}");
+        assert_eq!(shown(&mut vm), [u32::try_from(columns).unwrap()]);
     }
 }
 

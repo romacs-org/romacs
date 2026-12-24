@@ -7,7 +7,7 @@ use std::time::Duration;
 
 fn refused(why: impl std::fmt::Display) -> Fault { Fault::Error(format!("Bad film: {why}")) }
 
-/// The items of LIST, which can be of any length: refused as TOO_MANY says
+/// The items of LIST, which can be of any length: refused as `TOO_MANY` says
 /// past MAX of them, with no more read.
 fn items(cx: &mut Leaf<'_>, list: Value, max: usize, too_many: impl std::fmt::Display) -> Result<Vec<Value>, Fault> {
     let (mut items, mut tail) = (vec![], list);
