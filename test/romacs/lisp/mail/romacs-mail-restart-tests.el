@@ -146,14 +146,21 @@
              (romacs-mail--was-connected nil) (romacs-mail--autostart-timer nil)
              (romacs-mail--reconnect-timer nil) (failed nil))
         (cl-letf (((symbol-function 'romacs-mail--try-socket)
-                   (lambda (_) (when given-up (romacs-mail-disconnect)) t)))
-          (dolist (method '("tag" "search"))
+                   (lambda (_)
+                     (should (romacs-mail-sending-p))
+                     (romacs-mail-request "sync" nil)
+                     (when given-up (romacs-mail-disconnect))
+                     t)))
+          (dolist (method '("tag" "send" "search"))
             (push (list method nil (lambda (_ _err) (push method failed)) nil) (romacs-mail--conn-queued conn)))
           (romacs-mail--drop conn)
           (if given-up
-              (should (equal failed '("search" "tag")))
+              (progn
+                (should-not (romacs-mail-sending-p))
+                (should (equal failed '("search" "send" "tag"))))
             (should-not failed)
-            (should (equal (mapcar #'car (romacs-mail--take-queued romacs-mail--conn)) '("tag" "search")))))))))
+            (should (equal (mapcar #'car (romacs-mail--take-queued romacs-mail--conn))
+                           '("tag" "send" "search" "sync")))))))))
 
 (defvar gnus-message-archive-group)
 
