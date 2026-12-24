@@ -14,6 +14,7 @@
 (require 'cl-lib)
 (require 'subr-x)
 (require 'romacs-key-hint)
+(require 'romacs-list)
 (require 'romacs-remote)
 
 (declare-function romacs--remote-connections "remote.rs" ())
@@ -24,6 +25,7 @@
 (declare-function romacs--remote-ssh-hosts "remote.rs" ())
 (declare-function romacs--remote-deploy "remote.rs" (filename &optional local-bin))
 (declare-function romacs--remote-grep "remote.rs" (dir pattern &optional case-insensitive max-matches))
+(declare-function romacs-truncate "romacs-truncate" (string width &optional padding))
 (declare-function romacs-remote-open-term "romacs-remote-term" (&optional shell directory arg))
 
 (defface romacs-remote-heading '((t :inherit font-lock-keyword-face :weight bold))
@@ -50,20 +52,42 @@
     (define-key map (kbd "x") #'romacs-remote-ui-disconnect)
     (define-key map (kbd "X") #'romacs-remote-disconnect-all)
     (define-key map (kbd "g") #'romacs-remote-refresh)
-    (define-key map (kbd "n") #'next-line)
-    (define-key map (kbd "p") #'previous-line)
     (define-key map (kbd "P") #'romacs-remote-ui-ping)
     map)
   "Keymap for `romacs-remote-mode'.")
 
-(define-derived-mode romacs-remote-mode special-mode "Romacs-Remote"
-  "Major mode for inspecting and launching `romacs-remote' sessions."
-  (setq truncate-lines t))
+(defvar-local romacs-remote--peers nil "The Tailscale peers last heard of.")
+(defvar-local romacs-remote--answered nil "Whether Tailscale answered when last asked.")
+(defvar-local romacs-remote--asking nil
+  "The request Tailscale has not answered yet, (PROCESS), or nil.")
+(defvar-local romacs-remote--name-widths nil "The columns of a host's name, by section.")
+(defvar-local romacs-remote--landed nil "Whether point was put on a host once.")
+
+(define-derived-mode romacs-remote-mode romacs-list-mode "Romacs-Remote"
+  "Major mode for inspecting and launching `romacs-remote' sessions.
+\\{romacs-remote-mode-map}"
+  (setq-local romacs-list-redraw-function #'romacs-remote--redraw
+              romacs-list-line-function #'romacs-remote--line
+              romacs-list-group-kind 'section
+              romacs-list-stop-function #'romacs-remote--host-p
+              header-line-format '((:eval (romacs-remote--header))))
+  (add-hook 'kill-buffer-hook #'romacs-remote--stop-asking nil t)
+  (add-hook 'change-major-mode-hook #'romacs-remote--stop-asking nil t))
+
+(defun romacs-remote--header ()
+  "The dashboard's keys, those that fit."
+  (romacs-key-hints-after " " '((romacs-remote-ui-open . "open")
+                                (romacs-remote-ui-term . "term")
+                                (romacs-remote-ui-ping . "ping")
+                                (romacs-remote-ui-deploy . "deploy")
+                                (romacs-remote-ui-disconnect . "disconnect")
+                                (romacs-remote-refresh . "refresh"))
+                          'romacs-remote-dim))
 
 (defun romacs-remote--ui-row-target ()
-  "Return the remote path plist on the current dashboard line, or signal."
-  (or (get-text-property (line-beginning-position) 'romacs-remote-target)
-      (user-error "No remote host on this line")))
+  "The host's row on the current dashboard line, or signal."
+  (let ((row (romacs-list-row)))
+    (if (romacs-remote--host-p row) row (user-error "No remote host on this line"))))
 
 (defun romacs-remote--format-rtt (rtt-us)
   "Format microsecond RTT-US as a readable millisecond string."
@@ -76,116 +100,198 @@
   (let ((total (+ hits misses)))
     (if (zerop total) "-" (format "%d%% (%d/%d)" (/ (* 100 hits) total) hits total))))
 
-(defun romacs-remote--insert-row (text target)
-  "Insert dashboard line TEXT tagged with TARGET plist."
-  (let ((beg (point)))
-    (insert text "\n")
-    (put-text-property beg (point) 'romacs-remote-target target)))
+;;; Rows, from what is known of the hosts
 
-(defun romacs-remote--render-connections ()
-  "Insert the active connections section into the current buffer."
-  (insert (propertize "Active Connections\n" 'face 'romacs-remote-heading))
-  (let ((conns (romacs--remote-connections)))
-    (if (null conns)
-        (insert (propertize "  (none)\n" 'face 'romacs-remote-dim))
-      (dolist (c conns)
-        (let* ((key (plist-get c :key))
-               (path (format "/%s:%s" key (plist-get c :home)))
-               (alive (plist-get c :alive))
-               (badge (propertize (if alive "●" "○") 'face (if alive 'romacs-remote-online 'romacs-remote-offline)))
-               (line (format "  %s %-26s %-16s %-16s rtt %-9s rpcs %-5d cache %s"
-                             badge
-                             (propertize key 'face 'romacs-remote-host)
-                             (plist-get c :transport)
-                             (plist-get c :backend)
-                             (romacs-remote--format-rtt (plist-get c :rtt-us))
-                             (plist-get c :rpcs)
-                             (romacs-remote--format-cache (plist-get c :cache-hits) (plist-get c :cache-misses)))))
-          (romacs-remote--insert-row line (list :path path :key key)))))))
+(defun romacs-remote--host-p (row)
+  "Whether ROW is a host, not a section's heading or the note under one."
+  (eq (plist-get row :kind) 'host))
+
+(defun romacs-remote--host (id path name mark &rest cells)
+  "The row of the host NAME at PATH: MARK before it, CELLS after it.
+ID is (SECTION KEY . REST), KEY what the host's connection goes by.
+Each of CELLS is (TEXT . WIDTH), as `romacs-list-cells' takes a WIDTH."
+  (list :id id :kind 'host :key (cadr id) :path path :name name :mark mark :columns cells))
+
+(defun romacs-remote--mark (up)
+  "The mark of a host that is UP, or is not."
+  (if up (propertize "●" 'face 'romacs-remote-online) (propertize "○" 'face 'romacs-remote-offline)))
+
+(defun romacs-remote--connection-row (connection)
+  "The row of CONNECTION, one of `romacs--remote-connections'."
+  (cl-destructuring-bind (&key key home alive transport backend rtt-us rpcs cache-hits cache-misses &allow-other-keys)
+      connection
+    (romacs-remote--host (list 'connections key) (format "/%s:%s" key home) key (romacs-remote--mark alive)
+                         (cons transport 16) (cons backend 16)
+                         (cons (concat "rtt " (romacs-remote--format-rtt rtt-us)) 13)
+                         (cons (format "rpcs %d" rpcs) 11)
+                         (cons (concat "cache " (romacs-remote--format-cache cache-hits cache-misses)) 'fill))))
+
+(defun romacs-remote--peer-row (peer)
+  "The row of the Tailscale PEER.  Its address is in its id, as machines
+may share a name."
+  (cl-destructuring-bind (&key name online ip os relay &allow-other-keys) peer
+    (romacs-remote--host (list 'tailscale (concat "tailscale:" name) ip) (format "/tailscale:%s:~/" name)
+                         name (romacs-remote--mark online)
+                         (cons ip 16) (cons os 8)
+                         (cons (propertize (if (string-empty-p relay) "direct" (concat "relay:" relay))
+                                           'face 'romacs-remote-dim)
+                               'fill))))
+
+(defun romacs-remote--ssh-row (host)
+  "The row of HOST, an alias in `~/.ssh/config'."
+  (romacs-remote--host (list 'ssh (concat "ssh:" host)) (format "/ssh:%s:~/" host) host "·"))
+
+(defun romacs-remote--section (section title hosts note)
+  "SECTION's rows: its heading, TITLE, and HOSTS or without any NOTE."
+  (cons (list :id (list section) :kind 'section :name title)
+        (or hosts (list (list :id (list section 'note) :kind 'note :name note)))))
+
+(defun romacs-remote--rows (connections peers hosts note)
+  "The dashboard's rows of CONNECTIONS, Tailscale PEERS and ssh HOSTS.
+NOTE says why there is no peer."
+  (append (romacs-remote--section 'connections "Active Connections"
+                                  (mapcar #'romacs-remote--connection-row connections) "(none)")
+          (romacs-remote--section 'tailscale "Tailscale Peers" (mapcar #'romacs-remote--peer-row peers) note)
+          (romacs-remote--section 'ssh "SSH Config Hosts" (mapcar #'romacs-remote--ssh-row hosts) "(none)")))
+
+(defun romacs-remote--line (row width)
+  "ROW as a line WIDTH wide."
+  (let ((name (plist-get row :name)))
+    (pcase (plist-get row :kind)
+      ('section (romacs-truncate (propertize name 'face 'romacs-remote-heading) width))
+      ('note (romacs-truncate (propertize (concat "  " name) 'face 'romacs-remote-dim) width))
+      (_ (romacs-list-cells
+          (cons (cons (lambda (_) (propertize name 'face 'romacs-remote-host))
+                      (alist-get (car (plist-get row :id)) romacs-remote--name-widths))
+                (mapcar (lambda (cell) (cons (lambda (_) (car cell)) (cdr cell))) (plist-get row :columns)))
+          row width (concat "  " (plist-get row :mark) " "))))))
+
+(defun romacs-remote--name-widths (rows width)
+  "The columns of a name in each section of ROWS, in lines WIDTH wide.
+An alist by section: its longest name's, up to a third of the line."
+  (mapcar (lambda (group)
+            (cons (car group)
+                  (min (apply #'max 22 (mapcar (lambda (row) (string-width (plist-get row :name))) (cdr group)))
+                       (max 22 (/ width 3)))))
+          (seq-group-by (lambda (row) (car (plist-get row :id))) (seq-filter #'romacs-remote--host-p rows))))
+
+;;; Asking Tailscale
 
 (defvar romacs-remote--tailscale-timeout 5
   "Seconds to wait for `tailscale status'.")
+
+(defun romacs-remote--ask-tailscale (done)
+  "Ask the local Tailscale daemon for its peers, and return the process.
+As it ends, call DONE with the peers it knows, as plists, and whether it
+answered: it has `romacs-remote--tailscale-timeout' seconds."
+  (let* ((default-directory "/")
+         (output (generate-new-buffer " *tailscale-status*" t))
+         (timer nil)
+         (process
+          (make-process
+           :name "tailscale-status" :buffer output :noquery t :connection-type 'pipe :coding 'utf-8
+           :command '("/bin/sh" "-c" "exec tailscale status --json 2>/dev/null")
+           :sentinel
+           (lambda (process _event)
+             (when (and (not (process-live-p process)) (buffer-live-p output))
+               (when timer (cancel-timer timer))
+               (let ((status (with-current-buffer output (buffer-string))))
+                 (kill-buffer output)
+                 (funcall done (romacs--remote-tailscale-peers status)
+                          (and (eq (process-status process) 'exit) (zerop (process-exit-status process))))))))))
+    (setq timer (run-at-time romacs-remote--tailscale-timeout nil #'delete-process process))
+    process))
 
 (defun romacs-remote--tailscale-peers ()
   "Return the peers the local Tailscale daemon knows, as plists.
 None when it does not answer within `romacs-remote--tailscale-timeout'.
 Other turns run during the wait, and \\[keyboard-quit] ends it."
-  (with-temp-buffer
-    (let* ((default-directory "/")
-           (ended nil)
-           (process (make-process
-                     :name "tailscale-status" :buffer (current-buffer) :noquery t
-                     :connection-type 'pipe :coding 'utf-8
-                     :command '("/bin/sh" "-c" "exec tailscale status --json 2>/dev/null")
-                     :sentinel (lambda (_process _event) (setq ended t)))))
-      (unwind-protect
-          (with-timeout (romacs-remote--tailscale-timeout)
-            (while (not ended) (accept-process-output process 0.1)))
-        (delete-process process))
-      (romacs--remote-tailscale-peers (buffer-string)))))
+  (let* ((answer nil)
+         (process (romacs-remote--ask-tailscale (lambda (peers _answered) (setq answer (list peers))))))
+    (unwind-protect
+        (while (not answer) (accept-process-output process 0.1))
+      (delete-process process))
+    (car answer)))
 
 (put 'romacs-remote--tailscale-peers 'romacs-lint-cost '(wait . "waits for tailscale"))
 
-(defun romacs-remote--render-tailscale (peers)
-  "Insert the Tailscale PEERS into the current buffer."
-  (insert "\n" (propertize "Tailscale Peers\n" 'face 'romacs-remote-heading))
-  (if (null peers)
-      (insert (propertize "  (tailscale unavailable or no peers)\n" 'face 'romacs-remote-dim))
-    (dolist (p peers)
-      (let* ((name (plist-get p :name))
-             (online (plist-get p :online))
-             (badge (propertize (if online "●" "○") 'face (if online 'romacs-remote-online 'romacs-remote-offline)))
-             (path (format "/tailscale:%s:~/" name))
-             (line (format "  %s %-22s %-16s %-8s %s"
-                           badge
-                           (propertize name 'face 'romacs-remote-host)
-                           (plist-get p :ip)
-                           (plist-get p :os)
-                           (propertize (if (string-empty-p (plist-get p :relay)) "direct"
-                                         (format "relay:%s" (plist-get p :relay)))
-                                       'face 'romacs-remote-dim))))
-        (romacs-remote--insert-row line (list :path path :key (format "tailscale:%s" name)))))))
+(defun romacs-remote--stop-asking ()
+  "Wait for Tailscale no more: an answer still to come is dropped."
+  (when-let* ((request romacs-remote--asking))
+    (setq romacs-remote--asking nil)
+    (delete-process (car request))))
 
-(defun romacs-remote--render-ssh-hosts ()
-  "Insert discovered `~/.ssh/config' host aliases into the current buffer."
-  (insert "\n" (propertize "SSH Config Hosts\n" 'face 'romacs-remote-heading))
-  (let ((hosts (romacs--remote-ssh-hosts)))
-    (if (null hosts)
-        (insert (propertize "  (none)\n" 'face 'romacs-remote-dim))
-      (dolist (h hosts)
-        (let ((path (format "/ssh:%s:~/" h)))
-          (romacs-remote--insert-row
-           (format "  · %s" (propertize h 'face 'romacs-remote-host))
-           (list :path path :key (format "ssh:%s" h))))))))
+(defun romacs-remote--ask ()
+  "Ask Tailscale for the dashboard's peers: they are drawn as they come."
+  (romacs-remote--stop-asking)
+  (let ((dashboard (current-buffer))
+        (request (list nil)))
+    (setq romacs-remote--asking request)
+    (setcar request
+            (romacs-remote--ask-tailscale
+             (lambda (peers answered)
+               (when (and (buffer-live-p dashboard)
+                          (eq request (buffer-local-value 'romacs-remote--asking dashboard)))
+                 (with-current-buffer dashboard
+                   (setq romacs-remote--asking nil
+                         romacs-remote--peers peers
+                         romacs-remote--answered answered)
+                   (romacs-remote--redraw))))))))
+
+(defun romacs-remote--peers-note ()
+  "Why the dashboard shows no Tailscale peer."
+  (cond (romacs-remote--asking "(asking tailscale...)")
+        (romacs-remote--answered "(no peers)")
+        (t "(tailscale unavailable)")))
+
+;;; Drawing
+
+(defun romacs-remote--place (id)
+  "Move to the host's row ID.
+A host that is gone leaves point on its section's heading, never on the
+host that took its line: the keys here deploy to and disconnect the host
+at point, and none acts on a heading."
+  (cond ((not romacs-remote--landed)
+         (goto-char (point-min))
+         (romacs-list-next 1))
+        ((romacs-list-goto id))
+        ((romacs-list-goto (and id (list (car id)))))
+        (t (goto-char (point-min)))))
+
+(defun romacs-remote--redraw (&optional refresh)
+  "Draw the dashboard anew, each window showing it on the host it was on.
+With REFRESH, ask Tailscale for its peers too; until it answers, those
+last heard of stay."
+  (when refresh (romacs-remote--ask))
+  (let* ((rows (romacs-remote--rows (romacs--remote-connections) romacs-remote--peers
+                                    (romacs--remote-ssh-hosts) (romacs-remote--peers-note)))
+         (at (lambda (position) (save-excursion (goto-char position) (plist-get (romacs-list-row) :id))))
+         (here (funcall at (point)))
+         (windows (mapcar (lambda (window) (cons window (funcall at (window-point window))))
+                          (romacs-list-windows (current-buffer)))))
+    (setq romacs-remote--name-widths
+          (romacs-remote--name-widths rows (romacs-list-columns (current-buffer))))
+    (romacs-list-render (current-buffer) rows)
+    (pcase-dolist (`(,window . ,id) windows)
+      (set-window-point window (save-excursion (romacs-remote--place id) (point))))
+    (romacs-remote--place here)
+    (setq romacs-remote--landed (or romacs-remote--landed (and (seq-some #'romacs-remote--host-p rows) t)))
+    (romacs-list-highlight)))
 
 (defun romacs-remote-refresh ()
   "Refresh the `*romacs-remote*' dashboard buffer."
   (interactive nil romacs-remote-mode)
-  ;; Asking waits, in which the dashboard may be killed.
-  (let ((dashboard (current-buffer))
-        (peers (romacs-remote--tailscale-peers)))
-    (when (buffer-live-p dashboard)
-      (with-current-buffer dashboard (romacs-remote--render peers)))))
+  (romacs-remote--redraw t))
 
-(defun romacs-remote--render (peers)
-  "Fill the current dashboard buffer anew, with the Tailscale PEERS."
-  (let ((inhibit-read-only t)
-        (line (line-number-at-pos)))
-    (erase-buffer)
-    (insert (romacs-key-hints
-             '((romacs-remote-ui-open . "open")
-               (romacs-remote-ui-term . "term")
-               (romacs-remote-ui-ping . "ping")
-               (romacs-remote-ui-deploy . "deploy")
-               (romacs-remote-ui-disconnect . "disconnect")
-               (romacs-remote-refresh . "refresh"))
-             'romacs-remote-dim nil "  ")
-            "\n\n")
-    (romacs-remote--render-connections)
-    (romacs-remote--render-tailscale peers)
-    (romacs-remote--render-ssh-hosts)
-    (goto-char (point-min))
-    (forward-line (max 0 (1- line)))))
+;;; Commands
+
+(defun romacs-remote--act (function)
+  "Call FUNCTION with the host's row at point, refresh, return its value.
+FUNCTION may wait for the host, and the dashboard be killed meanwhile."
+  (let ((dashboard (current-buffer)))
+    (prog1 (funcall function (romacs-remote--ui-row-target))
+      (when (buffer-live-p dashboard)
+        (with-current-buffer dashboard (romacs-remote-refresh))))))
 
 (defun romacs-remote-ui-open ()
   "Open the remote directory on the current dashboard line."
@@ -200,26 +306,25 @@ Other turns run during the wait, and \\[keyboard-quit] ends it."
 (defun romacs-remote-ui-ping ()
   "Measure live RPC round-trip latency to the host on the current line."
   (interactive nil romacs-remote-mode)
-  (let* ((path (plist-get (romacs-remote--ui-row-target) :path))
-         (us (romacs--remote-ping path)))
-    (romacs-remote-refresh)
-    (message "Ping %s: %s" path (romacs-remote--format-rtt us))))
+  (message "%s" (romacs-remote--act
+                 (lambda (host)
+                   (let ((path (plist-get host :path)))
+                     (format "Ping %s: %s" path (romacs-remote--format-rtt (romacs--remote-ping path))))))))
 
 (defun romacs-remote-ui-deploy ()
   "Deploy the native `romacs-remote' binary to the host on the current line."
   (interactive nil romacs-remote-mode)
-  (let* ((path (plist-get (romacs-remote--ui-row-target) :path))
-         (res (romacs--remote-deploy path)))
-    (romacs-remote-refresh)
-    (message "Deployed native agent: %s" res)))
+  (message "Deployed native agent: %s"
+           (romacs-remote--act (lambda (host) (romacs--remote-deploy (plist-get host :path))))))
 
 (defun romacs-remote-ui-disconnect ()
   "Disconnect the remote connection on the current dashboard line."
   (interactive nil romacs-remote-mode)
-  (let ((key (plist-get (romacs-remote--ui-row-target) :key)))
-    (romacs--remote-disconnect key)
-    (romacs-remote-refresh)
-    (message "Disconnected %s" key)))
+  (message "Disconnected %s"
+           (romacs-remote--act (lambda (host)
+                                 (let ((key (plist-get host :key)))
+                                   (romacs--remote-disconnect key)
+                                   key)))))
 
 ;;;###autoload
 (defun romacs-remote ()
@@ -227,7 +332,7 @@ Other turns run during the wait, and \\[keyboard-quit] ends it."
   (interactive)
   (let ((buf (get-buffer-create "*romacs-remote*")))
     (with-current-buffer buf
-      (romacs-remote-mode)
+      (unless (derived-mode-p 'romacs-remote-mode) (romacs-remote-mode))
       (romacs-remote-refresh))
     (pop-to-buffer buf)))
 

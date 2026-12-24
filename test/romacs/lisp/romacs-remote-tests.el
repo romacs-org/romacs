@@ -383,15 +383,6 @@ nil fills *Shell Command Output*, and a trailing `&' starts a process."
       (kill-buffer output)
       (delete-directory tmp t))))
 
-(ert-deftest romacs-remote-test-dashboard-renders ()
-  "Interactive `romacs-remote' dashboard renders without error."
-  (save-window-excursion
-    (romacs-remote)
-    (with-current-buffer "*romacs-remote*"
-      (should (derived-mode-p 'romacs-remote-mode))
-      (should (string-match-p "Active Connections" (buffer-string))))
-    (kill-buffer "*romacs-remote*")))
-
 (defmacro romacs-remote-tests--with-tailscale (script &rest body)
   "Run BODY where the program `tailscale' is the shell SCRIPT."
   (declare (indent 1))
@@ -404,6 +395,16 @@ nil fills *Shell Command Output*, and a trailing `&' starts a process."
                 ,@body)
        (delete-directory bin t))))
 
+(ert-deftest romacs-remote-test-dashboard-renders ()
+  "Interactive `romacs-remote' dashboard renders without error."
+  (romacs-remote-tests--with-tailscale "exit 1\n"
+    (save-window-excursion
+      (romacs-remote)
+      (with-current-buffer "*romacs-remote*"
+        (should (derived-mode-p 'romacs-remote-mode))
+        (should (string-match-p "Active Connections" (buffer-string))))
+      (kill-buffer "*romacs-remote*"))))
+
 (ert-deftest romacs-remote-test-dashboard-lists-tailscale-peers ()
   "The dashboard shows the peers in what `tailscale status --json' prints."
   (romacs-remote-tests--with-tailscale
@@ -414,6 +415,7 @@ echo '{\"Peer\": {\"k\": {\"HostName\": \"far\", \"TailscaleIPs\": [\"100.64.0.7
       (unwind-protect
           (progn
             (romacs-remote)
+            (with-timeout (10) (while romacs-remote--asking (accept-process-output nil 0.05)))
             (should (string-match-p "● far +100\\.64\\.0\\.7 +linux" (buffer-string))))
         (kill-buffer "*romacs-remote*")))))
 
