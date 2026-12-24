@@ -859,10 +859,7 @@ quit the *xref* buffer."
          (xref-current-item xref))
     (xref--set-arrow)
     (xref--show-location (xref-item-location xref) (if quit 'quit t))
-    (if (fboundp 'next-error-found)
-        (next-error-found buffer (current-buffer))
-      ;; Emacs < 27
-      (setq next-error-last-buffer buffer))))
+    (next-error-found buffer (current-buffer))))
 
 (defun xref-quit-and-goto-xref ()
   "Quit *xref* buffer, then jump to xref on current line."
@@ -1285,13 +1282,6 @@ Return an alist of the form ((GROUP . (XREF ...)) ...)."
              (cdr pair)))
      alist)))
 
-(defun xref--ensure-default-directory (dd buffer)
-  ;; We might be in a let-binding which will restore the current value
-  ;; to a previous one (bug#53626).  So do this later.
-  (run-with-timer
-   0 nil
-   (lambda () (with-current-buffer buffer (setq default-directory dd)))))
-
 (defun xref--show-xref-buffer (fetcher alist)
   (cl-assert (functionp fetcher))
   (let* ((xrefs
@@ -1302,9 +1292,7 @@ Return an alist of the form ((GROUP . (XREF ...)) ...)."
          (dd default-directory)
          buf)
     (with-current-buffer (get-buffer-create xref-buffer-name)
-      (if (fboundp 'set-buffer-local-toplevel-value)
-          (set-buffer-local-toplevel-value 'default-directory dd)
-        (xref--ensure-default-directory dd (current-buffer)))
+      (set-buffer-local-toplevel-value 'default-directory dd)
       (xref--xref-buffer-mode)
       (xref--show-common-initialize xref-alist fetcher alist)
       (setq mode-line-process (list xref-mode-line-matches))
@@ -1314,10 +1302,7 @@ Return an alist of the form ((GROUP . (XREF ...)) ...)."
     buf))
 
 (defun xref--project-root (project)
-  (if (fboundp 'project-root)
-      (project-root project)
-    (with-no-warnings
-      (car (project-roots project)))))
+  (project-root project))
 
 (defun xref--show-common-initialize (xref-alist fetcher alist)
   (setq buffer-undo-list nil)
@@ -1431,9 +1416,7 @@ local keymap that binds `RET' to `xref-quit-and-goto-xref'."
       (setq xref-alist (xref--analyze xrefs))
 
       (with-current-buffer (get-buffer-create xref-buffer-name)
-        (if (fboundp 'set-buffer-local-toplevel-value)
-            (set-buffer-local-toplevel-value 'default-directory dd)
-          (xref--ensure-default-directory dd (current-buffer)))
+        (set-buffer-local-toplevel-value 'default-directory dd)
         (xref--transient-buffer-mode)
         (xref--show-common-initialize xref-alist fetcher alist)
         (pop-to-buffer (current-buffer)
@@ -1745,17 +1728,9 @@ The argument KIND is passed on to the latter function."
                (xref--prompt-p this-command))
            (let ((id
                   (completing-read
-                   ;; `format-prompt' is new in Emacs 28.1
-                   (if (fboundp 'format-prompt)
-                       (format-prompt (substring prompt 0 (string-match
-                                                           "[ :]+\\'" prompt))
-                                      def)
-                     (if def
-                         (format "%s (default %s): "
-                                 (substring prompt 0 (string-match
-                                                      "[ :]+\\'" prompt))
-                                 def)
-                       prompt))
+                   (format-prompt (substring prompt 0 (string-match
+                                                       "[ :]+\\'" prompt))
+                                  def)
                    (xref-backend-identifier-completion-table backend)
                    (xref-backend-identifier-completion-predicate backend kind)
                    nil nil

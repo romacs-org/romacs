@@ -118,12 +118,7 @@
   ;; since that's the best we can do anyway.
   ;; FIXME: Maybe the ELPA packages for those preloaded packages should
   ;; force-reload themselves eagerly when the package is activated!
-  (let ((reload (if (fboundp 'require-with-check) ;Emacs≥30
-                    #'require-with-check
-                  (lambda (feature &rest _)
-                    ;; Just blindly reload like we used to do before
-                    ;; `require-with-check'.
-                    (load (symbol-name feature) nil 'nomessage)))))
+  (let ((reload #'require-with-check))
 
     (funcall reload 'eldoc nil 'reload)
     (funcall reload 'seq nil 'reload)
@@ -1960,9 +1955,7 @@ in project `%s'."
 ;;;
 (defun eglot--format (format &rest args)
   "Like `format`, but substitutes quotes."
-  (apply #'format (if (fboundp 'substitute-quotes)
-                      (substitute-quotes format)
-                    format)
+  (apply #'format (substitute-quotes format)
          args))
 
 (defun eglot--error (format &rest args)
@@ -1996,10 +1989,7 @@ TYPE is a number indicating the message severity."
     (xref--goto-char beg)
     (pulse-momentary-highlight-region beg end 'highlight)))
 
-(defalias 'eglot--bol
-  (if (fboundp 'pos-bol) #'pos-bol
-    (lambda (&optional n) (let ((inhibit-field-text-motion t))
-                            (line-beginning-position n))))
+(defalias 'eglot--bol #'pos-bol
   "Return position of first character in current line.")
 
 (cl-defun eglot--request (server method params &key
@@ -2302,9 +2292,7 @@ and just return it.  PROMPT shouldn't end with a question mark."
 (defun eglot--plist-keys (plist) "Get keys of a plist."
   (cl-loop for (k _v) on plist by #'cddr collect k))
 
-(defalias 'eglot--ensure-list
-  (if (fboundp 'ensure-list) #'ensure-list
-    (lambda (x) (if (listp x) x (list x)))))
+(defalias 'eglot--ensure-list #'ensure-list)
 
 
 ;;; Minor modes
