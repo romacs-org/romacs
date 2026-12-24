@@ -293,6 +293,38 @@
       (romacs-agent--read-owed-ends session 0 5)
       (should (equal (mapcar #'car (romacs-agent-ends session)) '(4))))))
 
+(ert-deftest romacs-agent-kept-quiet-follow-up-supersedes-interim-on-disk ()
+  (dolist (large '(nil t))
+    (romacs-agent-kept-tests--with
+      (let* ((parent (romacs-agent--make :id "parent" :dir root :state 'idle :harness 'claude))
+             (romacs-agent-tools--pending (make-hash-table :test #'equal))
+             (romacs-agent-tools--waking (make-hash-table :test #'equal))
+             (records (romacs-agent-kept-tests--claude))
+             (seq 3))
+        (puthash "parent" parent romacs-agent--sessions)
+        (puthash "parent" t romacs-agent-tools--waking)
+        (romacs-agent--manifest-put (romacs-agent--make :dir dir)
+                                    "options" (romacs-mcp--object "parent" "parent"))
+        (cl-flet ((out (&rest fields) (romacs-agent-kept-tests--record (cl-incf seq) "out"
+                                                                      (apply #'romacs-mcp--object fields))))
+          (let ((rows (append (cl-subseq records 0 3)
+                              (list (out "type" "system" "subtype" "task_started" "task_type" "local_agent"
+                                         "tool_use_id" "tool" "task_id" "job")
+                                    (out "type" "result" "result" "interim")
+                                    (out "type" "system" "subtype" "task_notification" "task_id" "job" "status" "completed")
+                                    (out "type" "result" "result" "[quiet] final" "padding" (make-string (if large 300000 0) ?x))
+                                    (romacs-agent-kept-tests--record 8 "exit" 0)))))
+            (dolist (row rows) (puthash "t" (float-time) row))
+            (romacs-agent-kept-tests--write dir rows)))
+        (romacs-agent-mark romacs-agent-kept-tests--id 'owed t)
+        (romacs-agent-kept-tests--stepping
+          (let ((child (romacs-agent--load dir)))
+            (romacs-agent-tools--wake-missed)
+            (romacs-agent-kept-tests--step-all)
+            (should (equal (romacs-agent-reply child) "[quiet] final"))
+            (should-not (gethash "parent" romacs-agent-tools--pending))
+            (should-not (romacs-agent--owed-p child))))))))
+
 (defun romacs-agent-kept-tests--long-turns (dir)
   "Two turns in DIR whose opening messages precede the last page."
   (let* ((records (romacs-agent-kept-tests--claude))

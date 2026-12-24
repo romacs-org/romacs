@@ -23,6 +23,9 @@
 hash table), once it is known: what is kept there besides the session's
 own fields is taken back.")
 
+(defvar romacs-agent-replay-worker-functions nil
+  "Worker tracking alone while reading delegated results from disk.")
+
 ;;; A new server
 
 (defun romacs-agent--of-manifest (dir manifest)
@@ -237,7 +240,8 @@ a slice at a time for `romacs-agent--drain-turn', one at least: the byte
 to go on from, or nil once done."
   (let ((deadline (+ (float-time) romacs-agent--drain-turn))
         (romacs-agent--journal-slice 65536)
-        (romacs-agent-event-functions nil))
+        (romacs-agent--held nil)
+        (romacs-agent-event-functions romacs-agent-replay-worker-functions))
     (while (and (setq at (romacs-agent--fold-slice probe journal at stop)) (< (float-time) deadline)))
     at))
 
@@ -294,7 +298,8 @@ Signals on an unreadable journal; returns non-nil when handled."
     (let* ((attrs (file-attributes journal))
            (large (and attrs (integerp (file-attribute-size attrs)) (> (file-attribute-size attrs) 262144)))
            (page (romacs-agent--journal-page journal large))
-           (romacs-agent-event-functions nil))
+           (romacs-agent--held nil)
+           (romacs-agent-event-functions romacs-agent-replay-worker-functions))
       (if (not page) t
         (let* ((journal (romacs-agent-events-journal-page session (plist-get page :items) (plist-get page :hole)))
                (records (romacs-agent--page-records (if journal (cdr journal) (plist-get page :items)))))

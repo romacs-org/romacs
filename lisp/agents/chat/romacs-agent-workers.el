@@ -57,7 +57,8 @@ The agent board and chat headers follow.")
 RESET starts a silent `baseline' on restore or catch-up, or marks a
 subsequent completion `live' before that first row refresh.
 Otherwise a live change takes precedence over a sibling's catch-up."
-  (unless (romacs-agent--replaying-p session)
+  (unless (or (romacs-agent--replaying-p session)
+              (eq romacs-agent-event-functions romacs-agent-replay-worker-functions))
     (let ((pending (gethash session romacs-agent-ui--children-changed)))
       (puthash session (cond (reset reset)
                              ((eq pending 'baseline) 'baseline)
@@ -320,6 +321,8 @@ a switch of harness), which the run before it may have left unjournaled."
     ('done (romacs-agent-ui--end-subagents session nil nil (plist-get event :time)))
     (_ (when (romacs-agent-ui--harness-gone-p event)
          (romacs-agent-ui--end-subagents session nil t (plist-get event :time))))))
+
+(add-hook 'romacs-agent-replay-worker-functions #'romacs-agent-ui-track-workers)
 
 (defun romacs-agent-ui-running-workers (session)
   "The tool ids of SESSION's harness's workers that run, as rows say."
