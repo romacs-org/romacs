@@ -1,10 +1,12 @@
 //! Why a message matched: the line of its body that holds a query's
 //! words, clipped around the first, with each word's place in it.
-//! Words match as FTS5's `unicode61 remove_diacritics 2` tokens do (case
-//! and common accents folded, whole words, a trailing `*` a prefix), or,
-//! for a filter typed live, anywhere in a word.
+//! Words match as full-text search has them (whole, a trailing `*` a
+//! prefix), or, for a filter typed live, anywhere in a word.  Neither case
+//! nor accents count, where FTS5's `remove_diacritics` drops only Latin
+//! accents: a mark may show on a word the search itself would not find.
 
 use crate::mime::snippet::SNIPPET_CHARS;
+use romacs_core::search_fold::{fold, source_span, sources};
 use serde::Serialize;
 
 /// How a word is looked for.
@@ -52,12 +54,14 @@ impl Needles {
                 }
                 Mode::Words => {
                     let prefix = term.ends_with('*');
-                    let tokens: Vec<&str> = term.split(|c: char| !c.is_alphanumeric()).filter(|t| !t.is_empty()).collect();
+                    // Folded first: an accent of its own is no letter, but ends no word.
+                    let folded = fold(term);
+                    let tokens: Vec<&[char]> = folded.split(|c| !c.is_alphanumeric()).filter(|t| !t.is_empty()).collect();
                     let last = tokens.len().saturating_sub(1);
                     let words: Vec<Needle> = tokens
                         .into_iter()
                         .enumerate()
-                        .map(|(i, token)| Needle { word: fold(token), prefix: prefix && i == last })
+                        .map(|(i, token)| Needle { word: token.to_vec(), prefix: prefix && i == last })
                         .collect();
                     if words.len() > 1 {
                         phrases.push(words.clone());
@@ -103,6 +107,12 @@ impl Needles {
             }
             merge
         });
+        if !spans.is_empty() {
+            let sources = sources(line);
+            for span in &mut spans {
+                *span = source_span(&sources, *span);
+            }
+        }
         spans
     }
 
@@ -183,7 +193,9 @@ pub fn find(body: &str, needles: &Needles) -> Option<Hit> {
             (!spans.is_empty()).then(|| clip(&l, &spans))
         })
     };
-    first(true, true).or_else(|| first(false, true)).or_else(|| first(true, false)).or_else(|| first(false, false))
+    let phrases = || first(true, true).or_else(|| first(false, true));
+    let words = || first(true, false).or_else(|| first(false, false));
+    (!needles.phrases.is_empty()).then(phrases).flatten().or_else(words)
 }
 
 /// Whether `line` quotes another message.
@@ -218,38 +230,6 @@ fn clip(line: &str, spans: &[(usize, usize)]) -> Hit {
         .map(|(s, e)| (s - start + pre, e - start + pre))
         .collect();
     Hit { snippet, spans }
-}
-
-/// `text` with case and common Latin accents folded, one char per char,
-/// so offsets into it are offsets into `text`.
-#[must_use]
-pub fn fold(text: &str) -> Vec<char> {
-    text.chars().map(fold_char).collect()
-}
-
-fn fold_char(c: char) -> char {
-    let c = c.to_lowercase().next().unwrap_or(c);
-    if c.is_ascii() {
-        return c;
-    }
-    match c {
-        'à' | 'á' | 'â' | 'ã' | 'ä' | 'å' | 'ā' | 'ă' | 'ą' => 'a',
-        'ç' | 'ć' | 'č' => 'c',
-        'ď' | 'đ' => 'd',
-        'è' | 'é' | 'ê' | 'ë' | 'ē' | 'ę' | 'ě' => 'e',
-        'ğ' => 'g',
-        'ì' | 'í' | 'î' | 'ï' | 'ī' | 'ı' => 'i',
-        'ł' | 'ľ' => 'l',
-        'ñ' | 'ń' | 'ň' => 'n',
-        'ò' | 'ó' | 'ô' | 'õ' | 'ö' | 'ø' | 'ō' | 'ő' => 'o',
-        'ř' => 'r',
-        'ś' | 'š' | 'ş' => 's',
-        'ť' | 'ţ' => 't',
-        'ù' | 'ú' | 'û' | 'ü' | 'ū' | 'ů' | 'ű' => 'u',
-        'ý' | 'ÿ' => 'y',
-        'ź' | 'ż' | 'ž' => 'z',
-        other => other,
-    }
 }
 
 #[cfg(test)]
@@ -304,5 +284,17 @@ mod tests {
         let chars: Vec<char> = hit.snippet.chars().collect();
         assert_eq!(chars[s..e].iter().collect::<String>(), "needle");
         assert!(chars.len() <= SNIPPET_CHARS + 2);
+    }
+
+    /// Offsets are those of the text as it is, whichever way its accents
+    /// are written; a mark covers the accents of its last letter.
+    #[test]
+    fn decomposed_accents_are_found_and_marked_whole() {
+        let line = "Ο Αντω\u{301}νη\u{301}ς, Αντώνης"; // 11 characters to the comma
+        for typed in ["αντωνης", "Αντώνης", "ΑΝΤΩ\u{301}ΝΗΣ"] {
+            assert_eq!(Needles::new(&[typed], Mode::Words).spans(line), [(2, 11), (13, 20)], "{typed}");
+        }
+        assert_eq!(Needles::new(&["αντω"], Mode::Substring).spans(line), [(2, 7), (13, 17)]);
+        assert_eq!(Needles::new(&["αντωνης αντωνης"], Mode::Words).spans(line), [(2, 20)], "a phrase");
     }
 }

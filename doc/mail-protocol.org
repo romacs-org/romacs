@@ -214,8 +214,8 @@ for each of =threads= (a list's shown rows), the newest message the
 query matches there, its sender (=author=, as =from_addr=) and the line of its body that holds its =terms=:
 first a line its author wrote, else a quoted one, whitespace collapsed,
 cut to 160 characters around the first word (=…= where cut).  =spans=
-are character offsets of the words in =snippet=, matched as full text
-matches them (case and accents folded, whole words).  A thread whose
+are character offsets of the words in =snippet=, whole words with case
+and accents folded (full text folds only Latin accents).  A thread whose
 match is in no body line (a header, the subject), and every thread of a
 query without text terms, is left out.  The reply comes when its files
 are read; the connection serves others meanwhile.

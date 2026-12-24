@@ -536,6 +536,7 @@ fn chunked_rows_quit_before_they_make_anything() {
     reaches("make-string", "nil", "(list 50000 ?a)", "t");
     reaches("string-to-multibyte", "(setq s (string-to-unibyte (make-string 50000 ?a)))", "(list s)", "(not (multibyte-string-p s))");
     reaches("find-coding-systems-region-internal", "(setq s (make-string 50000 ?é))", "(list s nil)", "t");
+    reaches("romacs-search-fold", "(setq s (make-string 50000 ?É))", "(list s)", "t");
 }
 
 #[test]
