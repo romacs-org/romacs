@@ -21,15 +21,18 @@
 (defun gnosis-test-guards--own-p (buffer)
   "Return non-nil if BUFFER reviews, edits or lists this test's cards."
   (or (equal gnosis-review-buffer-name (buffer-name buffer))
-      (memq gnosis-db
-            (list (buffer-local-value 'gnosis--draft-db buffer)
-                  (buffer-local-value 'gnosis-inbox--db buffer)
-                  (car (buffer-local-value 'gnosis-review--summary-target buffer))))))
+      (and gnosis-db
+           (memq gnosis-db
+                 (list (buffer-local-value 'gnosis--draft-db buffer)
+                       (buffer-local-value 'gnosis-inbox--db buffer)
+                       (car (buffer-local-value 'gnosis-review--summary-target buffer)))))))
 
 (defmacro gnosis-test-guards--own-buffers (&rest body)
-  "Run BODY, restore windows and registers, and kill only this test's buffers."
+  "Run BODY, restore windows and registers, and kill only this test's buffers.
+BODY reviews in a buffer of its own name, never in the user's."
   (declare (indent 0) (debug t))
-  `(let ((register-alist nil))
+  `(let ((register-alist nil)
+         (gnosis-review-buffer-name (generate-new-buffer-name "*Gnosis Guards Test*")))
      (save-window-excursion
        (unwind-protect (progn ,@body)
          (dolist (buffer (buffer-list))
@@ -69,8 +72,7 @@
 
 (ert-deftest gnosis-guards-scheduled-after-practice-skips-buried-and-sibling ()
   (gnosis-test-with-db
-    (let ((gnosis-review-buffer-name (generate-new-buffer-name "*Gnosis Guards Test*"))
-          (gnosis-review--running nil)
+    (let ((gnosis-review--running nil)
           prompt started)
       (gnosis-test-guards--cards 101 102 103 104)
       (gnosis-db-set-family '(101 102) "double:x")
@@ -96,8 +98,7 @@
 Card 101 is already answered.  Each card's answer is \"a\"."
   (declare (indent 1) (debug t))
   `(gnosis-test-with-db
-     (let ((gnosis-review-buffer-name (generate-new-buffer-name "*Gnosis Guards Test*"))
-           (gnosis-review--running nil) (gnosis-agent--launches nil)
+     (let ((gnosis-review--running nil) (gnosis-agent--launches nil)
            (gnosis-monkeytype-enable nil) (gnosis-center-content nil))
        (gnosis-test-guards--cards 101 102 103)
        (gnosis-test-guards--own-buffers
