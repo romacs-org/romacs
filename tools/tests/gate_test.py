@@ -1598,7 +1598,8 @@ fn main() { tool("CUSTOM_TOOL"); }
         for name in ('CARGO_PROFILE_GATE_LTO', 'CARGO_INCREMENTAL',
                      'RUSTUP_TOOLCHAIN', 'NEXTEST_EXPERIMENTAL_LIBTEST_JSON',
                      'RUSTC_WRAPPER', 'SCCACHE_DIR', 'SCCACHE_LOG', 'SCCACHE_ERROR_LOG',
-                     'SCCACHE_CONF', 'SCCACHE_CLIENT_SIDE', 'SCCACHE_CACHE_SIZE'):
+                     'SCCACHE_CONF', 'SCCACHE_CLIENT_SIDE', 'SCCACHE_CACHE_SIZE',
+                     'SCCACHE_MAX_FRAME_LENGTH'):
             with self.subTest(name=name), mock.patch.dict(os.environ, {name: 'ignored-override'}):
                 self.assertEqual(self.reuse(), 0)
                 effective = gate.env()

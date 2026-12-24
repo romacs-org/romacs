@@ -102,6 +102,9 @@ TOOLCHAIN = SETTINGS.get('ROMACS_TOOLCHAIN_BIN', str(pathlib.Path(shutil.which('
 NEXTEST = SETTINGS.get('ROMACS_NEXTEST_BIN', str(pathlib.Path(shutil.which('cargo-nextest') or '/usr/bin/cargo-nextest').parent))
 SCCACHE = SETTINGS.get('ROMACS_SCCACHE', shutil.which('sccache') or
                        shutil.which('sccache', path=str(HOME / '.nix-profile/bin')) or 'sccache')
+# The largest result a build sends its cache server, in bytes. The default
+# loses romacs-vm's library and five more, compiled again in every build.
+SCCACHE_FRAME = str(1 << 30)
 # A gate started inside Romacs gives tests the same environment as a shell.
 EDITOR_LAUNCH = ('DISPLAY', 'WAYLAND_DISPLAY', 'DBUS_SESSION_BUS_ADDRESS',
                  'ROMACS_RUNTIME_ROOT', 'ROMACS_LISP_DIR', 'ROMACS_SOURCE_DIRECTORY', 'ROMACS_USAGE_LOG',
@@ -216,7 +219,8 @@ def env(src=None, names=None):
     # Fingerprint the same cache and wrapper settings used by the build.
     e.update(RUSTC_WRAPPER=SCCACHE,
              SCCACHE_CLIENT_SIDE='1', SCCACHE_DIR=str(HOME / '.cache/sccache'),
-             SCCACHE_CACHE_SIZE='20G', SCCACHE_CONF='/dev/null')
+             SCCACHE_CACHE_SIZE='20G', SCCACHE_CONF='/dev/null',
+             SCCACHE_MAX_FRAME_LENGTH=SCCACHE_FRAME)
     e.pop('SCCACHE_ERROR_LOG', None)
     e.pop('SCCACHE_LOG', None)
     # Always build nonincrementally in the gate so declared cost and codegen
@@ -1124,7 +1128,8 @@ def start_sccache():
     one the job started would end with it, under another build still using
     it.  A server already running is left as it is."""
     environment = dict(os.environ, SCCACHE_CLIENT_SIDE='1', SCCACHE_DIR=str(HOME / '.cache/sccache'),
-                       SCCACHE_CACHE_SIZE='20G', SCCACHE_CONF='/dev/null')
+                       SCCACHE_CACHE_SIZE='20G', SCCACHE_CONF='/dev/null',
+                       SCCACHE_MAX_FRAME_LENGTH=SCCACHE_FRAME)
     environment.pop('SCCACHE_LOG', None)
     environment.pop('SCCACHE_ERROR_LOG', None)
     try:
