@@ -10,6 +10,7 @@
 
 ;;; Code:
 
+(require 'ert)
 (require 'romacs-agent)
 
 (defun romacs-agent-test-attach (session &optional ready)
