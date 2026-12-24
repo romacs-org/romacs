@@ -58,7 +58,7 @@
 (defconst romacs-agent-board--text-column 4
   "Where a title starts, past its mark.")
 
-(defconst romacs-agent-board--doing-columns 16
+(defconst romacs-agent-board--doing-columns 14
   "The most columns what a thread does takes: its title and time come first.")
 
 (defconst romacs-agent-board--time-columns 4 "The columns of a thread's time.")
@@ -84,8 +84,12 @@
             (/ (string-pixel-width (propertize (make-string 20 ?0) 'face 'romacs-agent-board-small)) 20.0))))
 
 (defun romacs-agent-board--small (text &optional face)
-  "TEXT small, in FACE's colour, by default the text's own."
-  (propertize text 'face (if face (list face 'romacs-agent-board-small) 'romacs-agent-board-small)))
+  "TEXT small, in FACE's colour, by default the text's own.
+What has a face of its own keeps it."
+  (let ((text (copy-sequence text)) (at 0) (face (if face (list face 'romacs-agent-board-small) 'romacs-agent-board-small)))
+    (while (setq at (text-property-any at (length text) 'face nil text))
+      (put-text-property at (next-single-property-change at 'face text (length text)) 'face face text))
+    text))
 
 (defun romacs-agent-board--columns (small)
   "The columns of the board's text that SMALL columns of small text take."
@@ -118,12 +122,12 @@ read a `%' of theirs as a construct."
   (subst-char-in-string ?\n ?\s text))
 
 (defun romacs-agent-board--cut (text width)
-  "TEXT in at most WIDTH columns, an ellipsis in the face of what it cuts:
-in the full size it would widen and push down a line of small text."
-  (let* ((cut (romacs-truncate text width)) (last (1- (length cut))))
-    (when (and (> last 0) (> (string-width text) width))
-      (put-text-property last (1+ last) 'face (get-text-property (1- last) 'face cut) cut))
-    cut))
+  "TEXT in at most WIDTH columns, right after its last word an ellipsis in
+the face of what it cuts: in the full size it would widen and push down a
+line of small text."
+  (if (<= (string-width text) width) text
+    (let ((kept (string-trim-right (truncate-string-to-width text (1- width)))))
+      (concat kept (propertize "…" 'face (get-text-property (max 0 (1- (length kept))) 'face kept))))))
 
 (defun romacs-agent-board--right-cell (text width)
   "Right-align small TEXT inside WIDTH columns."
@@ -213,7 +217,8 @@ before a worker's, as it is what `romacs-agent-board-approve' allows."
     (cond ((and (plist-get row :worker-asks) (not (memq (plist-get row :key) '(approval question)))) (concat "a worker asks: " (or (nth 2 (car (plist-get row :worker-asks))) "")))
           ((and (eq (plist-get row :key) 'failed)
                 (car (split-string (or (romacs-agent-summary-reply summary) "") "\n" t "[ \t]+"))))
-          ((cadr ask) (string-join (delq nil (list (romacs-agent-rows-name (cadr ask)) (cddr ask))) "  "))
+          ((cadr ask) (concat (propertize (romacs-agent-rows-name (cadr ask)) 'face 'romacs-agent-board-meta)
+                              (if (cddr ask) (concat (propertize " · " 'face 'romacs-agent-board-meta) (cddr ask)) "")))
           ((cddr ask))
           ((eq (romacs-agent-summary-user-wait-kind summary) 'plan) "presents its plan")
           (t (nth 2 (romacs-agent-ui--state-of (plist-get row :key)))))))
@@ -262,10 +267,11 @@ outline that point is here."
             mark
             (propertize (make-string (max 1 (- text before columns)) ?\s) 'display `(space :align-to ,text)))))
 
-(defun romacs-agent-board--indent ()
-  "The columns before a second line.  Small, as text of the full size would
-push the line down, away from its title and onto the edge of its box."
-  (propertize (make-string romacs-agent-board--text-column ?\s) 'face 'romacs-agent-board-small
+(defun romacs-agent-board--indent (row)
+  "The columns before ROW's second line.  Small, as text of the full size
+would push the line down, away from its title; on a card, with air below."
+  (propertize (make-string romacs-agent-board--text-column ?\s)
+              'face (if (romacs-agent-board--tone row) 'romacs-ui-row-tall 'romacs-agent-board-small)
               'display `(space :align-to ,romacs-agent-board--text-column)))
 
 (defun romacs-agent-board--status (row room)
@@ -302,7 +308,7 @@ Settled, sorted by time alone, names its project too."
   (let* ((line (romacs-agent-board--title-line row width))
          (room (romacs-agent-board--small-room (- width romacs-agent-board--text-column)))
          (note (romacs-agent-board--note row room))
-         (text (if note (concat line "\n" (romacs-agent-board--indent) (romacs-agent-board--cut note room)) line)))
+         (text (if note (concat line "\n" (romacs-agent-board--indent row) (romacs-agent-board--cut note room)) line)))
     (if-let* ((tone (romacs-agent-board--tone row)))
         (romacs-ui-on-block text (romacs-agent-board--box row (romacs-ui-surface-face tone)))
       text)))
@@ -318,7 +324,7 @@ Settled, sorted by time alone, names its project too."
 count or by what goes on there; open, its rows say that."
   (cond ((not (plist-get row :closed)) "")
         ((plist-get row :counts) (romacs-agent-board--counts-text (plist-get row :counts)))
-        (t (propertize (format "%d" (plist-get row :total)) 'face 'romacs-agent-board-meta))))
+        (t (romacs-agent-board--small (format "%d" (plist-get row :total)) 'romacs-agent-approval))))
 
 (defun romacs-agent-board--section-line (row width)
   "The heading of the section ROW, WIDTH columns wide, under a blank line

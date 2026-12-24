@@ -389,7 +389,7 @@ Record each chat shown in `shown' as (SESSION ACTION)."
                   (romacs-agent--summary-stale "p")))
         (ask "r1" "make\ninstall")
         (romacs-agent-board-tests--board
-          (should (string-search "one · Bash  make" (buffer-string)))
+          (should (string-search "one · Bash · make" (buffer-string)))
           (ask "r2" "rm -r build")
           (cl-letf (((symbol-function 'romacs-agent-respond) (lambda (_ id &rest _) (push id answered))))
             (romacs-agent-board-approve)
