@@ -349,8 +349,8 @@ codegen-units = 16
 incremental = false
 
 # profile.gate made incremental, for the edit loop: `tools/dev-loop --profile
-# stage`, and `forge focus --optimized` and `forge check ert` under Forge. Its
-# builds never decide a landing, an instruction count or a codegen test.
+# stage` and the editor that runs ERT while editing. Its builds never decide a
+# landing, an instruction count or a codegen test.
 [profile.stage]
 inherits = "gate"
 incremental = true

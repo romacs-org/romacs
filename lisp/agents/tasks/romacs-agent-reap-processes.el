@@ -1,5 +1,14 @@
 ;;; romacs-agent-reap-processes.el --- Detect shells owned by a supervisor -*- lexical-binding: t; -*-
 ;; SPDX-License-Identifier: GPL-3.0-or-later
+;; Maintainer: Thanos Apollo <public@thanosapollo.org>
+
+;;; Commentary:
+
+;; What still runs beside a session's supervisor: its unit's cgroup, or a
+;; detached one's descendants.  A session with a shell running is at work,
+;; so the reaper leaves it alone.  Nothing is stopped here.
+
+;;; Code:
 
 (require 'cl-lib)
 (require 'romacs-agent-relay)

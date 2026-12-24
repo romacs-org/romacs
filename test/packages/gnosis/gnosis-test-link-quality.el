@@ -202,5 +202,32 @@
             (gnosis-export--insert-themata '(1 2 3 4)))
           (should (equal (car (last checked)) '("shared_α" "other"))))))))
 
+(ert-deftest gnosis-test-link-quality-collector-characterization ()
+  "Collection preserves query order, duplicates, initial identity and errors."
+  (gnosis-test-with-db
+    (gnosis-add-thema-fields "basic" "One" nil '("A") "P" '("a" "α") 0 nil nil 1)
+    (gnosis-add-thema-fields "basic" "Two" nil '("A") "P" '("b" "a") 0 nil nil 2)
+    (gnosis-add-thema-fields "basic" "Three" nil '("A") "P" '("b") 0 nil nil 3)
+    (dolist (case '((nil nil) (("a") (1 2)) (("b" "a") (2 3 1 2))
+                    (("a" "a" "b") (1 2 1 2 2 3)) (("α" "missing") (1))))
+      (dolist (initial '(nil (99) (99 99 98)))
+        (let* ((tags (copy-tree (car case))) (before (copy-tree tags))
+               (ids (copy-tree initial))
+               (actual (gnosis-collect-tag-thema-ids tags ids)))
+          (should (equal actual (append initial (cadr case))))
+          (should (equal tags before))
+          (should (equal ids initial))
+          (unless tags (should (eq actual ids))))))
+    (should (equal (sort (gnosis-filter-by-tags '("a" "b") '("α")) #'<) '(2 3)))
+    (should (equal (gnosis-filter-by-tags nil '("a")) '(3)))
+    (let ((query (symbol-function 'gnosis-get-tag-themata)) calls)
+      (cl-letf (((symbol-function 'gnosis-get-tag-themata)
+                 (lambda (tag)
+                   (push tag calls)
+                   (if (equal tag "missing") (error "Injected query failure")
+                     (funcall query tag)))))
+        (should-error (gnosis-collect-tag-thema-ids '("a" "missing" "b"))))
+      (should (equal (reverse calls) '("a" "missing"))))))
+
 (provide 'gnosis-test-link-quality)
 ;;; gnosis-test-link-quality.el ends here
