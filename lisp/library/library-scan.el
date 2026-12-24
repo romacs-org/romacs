@@ -41,9 +41,8 @@
 (defconst library-scan--quality "[^[:alnum:]]\\(?:480\\|576\\|720\\|1080\\|2160\\)[pi]\\(?:[^[:alnum:]]\\|\\'\\)" "How a film or a series was made.")
 
 (defconst library-scan--released
-  "\\`\\(.+\\)\\([. ]\\)\\(19[0-9][0-9]\\|20[0-9][0-9]\\)\\(?4:\\2.*\\)\\'"
-  "The.Title.YEAR.and.more, or the same with spaces.
-It is a film's when `library-scan--quality' is in the last.")
+  (concat "\\`\\(.+\\)\\([. ]\\)\\(19[0-9][0-9]\\|20[0-9][0-9]\\)\\(?:\\2.*\\)?" library-scan--quality)
+  "The.Title.YEAR.and.more.1080p.and.more, or the same with spaces.")
 
 (defconst library-scan--seasons
   (concat "\\`\\(?:\\[[^]]*\\] *\\)?\\(.*?[^-._ ([]\\)[-._ ]*[._ ]"
@@ -91,7 +90,7 @@ A phone is an S21 too, or S20-S23, and an S01E05 is no whole series."
                    (and (or (match-string 5 name) (eq ?0 (aref (match-string 3 name) 0)))
                         (or (match-string 4 name) (string-match-p "\\`[-._ ]*\\(?:[[(]\\|\\'\\)" rest))))))
     (let ((dated "[._ ([]+\\(19[0-9][0-9]\\|20[0-9][0-9]\\)"))
-      (if-let* (((string-match (concat dated "[])]?\\'") title)) (year (library-scan--year (match-string 1 title))))
+      (if-let* (((string-match (concat dated "\\(?:[])].*\\)?\\'") title)) (year (library-scan--year (match-string 1 title))))
           (list (library-scan--undotted (substring title 0 (match-beginning 0))) year nil)
         (list (library-scan--undotted title)
               (and (string-match (concat dated "\\(?:[]._ )]\\|\\'\\)") rest) (library-scan--year (match-string 1 rest)))
@@ -110,8 +109,7 @@ NAME makes them certain, and TITLE is then as near NAME as reading it allows."
       (or (library-scan--read-catalogued name)
           (library-scan--read-seasons name)
           (and (string-match library-scan--numbered name) (list (match-string 1 name) nil nil))
-          (and (string-match library-scan--released name) (string-match-p library-scan--quality (match-string 4 name))
-               (dated library-scan--released 3 #'library-scan--undotted))
+          (dated library-scan--released 3 #'library-scan--undotted)
           (dated library-scan--dated 2 #'library-scan--spaced)
           (list (library-scan--spaced name) nil nil)))))
 
