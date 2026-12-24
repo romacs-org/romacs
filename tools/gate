@@ -463,7 +463,7 @@ def test_env(root, home, names=None):
              XDG_DATA_HOME=f'{home}/home/.local/share', XDG_STATE_HOME=f'{home}/home/.local/state',
              XDG_CACHE_HOME=f'{home}/home/.cache', XDG_RUNTIME_DIR=f'{home}/run', TMPDIR=f'{home}/tmp',
              MAIL=f'{home}/home/mail',  # mspools.el needs a spool path before startup.
-             CARGO_HOME=str(HOME / '.cargo'), CARGO_NET_OFFLINE='true', CARGO_WORKSPACE_DIR=str(root),
+             CARGO_HOME=str(HOME / '.cargo'), CARGO_NET_OFFLINE='true', ROMACS_WORKSPACE_DIR=str(root),
              RUST_MIN_STACK='134217728', ROMACS_FORCE_ORACLE_PATH=ORACLE,
              ROMACS_TEST_LABWC=LABWC, ROMACS_TEST_WTYPE=WTYPE, ROMACS_GNU_GUI_BINARY=GNU_GUI,
              FONTCONFIG_FILE=GUI_FONTCONFIG,
@@ -709,6 +709,9 @@ def build_default_suites(src, run_dir, scratch, suites, nextest, flags, metadata
     path = run_dir / 'all-binaries.json'
     with path.open('w') as f:
         environment = frozen_module(src, 'cached_cc').through_sccache(env(src), SCCACHE, scratch / 'cached-cc')
+        # As an argument: in the environment it would be in every sccache key.
+        if target := environment.pop('CARGO_TARGET_DIR', None):
+            command += ['--target-dir', target]
         rc = subprocess.call(command, stdout=f, env=environment, cwd=src)
     if rc:
         raise SuiteFailure(f'combined build failed (exit {rc})')
