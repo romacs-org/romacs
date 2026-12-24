@@ -68,10 +68,7 @@
 ;; cc-fix.el contains compatibility macros that should be used if
 ;; needed.
 (cc-conditional-require
- 'cc-fix (or (/= (regexp-opt-depth "\\(\\(\\)\\)") 2)
-	     (not (fboundp 'push))
-	     ;; XEmacs 21.4 doesn't have `delete-dups'.
-	     (not (fboundp 'delete-dups))))
+ 'cc-fix (/= (regexp-opt-depth "\\(\\(\\)\\)") 2))
 
 
 ;;; Variables also used at compile time.
@@ -165,9 +162,6 @@ See cc-defs.el for details."
 
 
 ;;; Macros.
-(or (fboundp 'cadar) (defsubst cadar (elt) (car (cdar elt))))
-(or (fboundp 'caddr) (defsubst caddr (elt) (car (cddr elt))))
-(or (fboundp 'cdddr) (defsubst cdddr (elt) (cdr (cddr elt))))
 
 (defmacro c--mapcan (fun liszt)
   ;; CC Mode equivalent of `mapcan' which bridges the difference
@@ -208,10 +202,7 @@ See cc-defs.el for details."
 (eval-and-compile
   (defmacro c--macroexpand-all (form &optional environment)
     (declare (debug t))
-    ;; Macro to smooth out the renaming of `cl-macroexpand-all' in Emacs 24.3.
-    (if (fboundp 'macroexpand-all)
-	`(macroexpand-all ,form ,environment)
-      `(cl-macroexpand-all ,form ,environment)))
+    `(macroexpand-all ,form ,environment))
 
   (defmacro c--delete-duplicates (cl-seq &rest cl-keys)
     ;; Macro to smooth out the renaming of `delete-duplicates' in Emacs 24.3.
@@ -223,9 +214,7 @@ See cc-defs.el for details."
 (defmacro c-font-lock-flush (beg end)
   "Declare the region BEG...END's fontification as out-of-date."
   (declare (debug t))
-  (if (fboundp 'font-lock-flush)
-      `(font-lock-flush ,beg ,end)
-    `(font-lock-fontify-region ,beg ,end)))
+  `(font-lock-flush ,beg ,end))
 
 (defmacro c-benign-error (format &rest args)
   ;; Formats an error message for the echo area and dings, i.e. like
@@ -466,8 +455,7 @@ to it is returned.  This function does not modify the point or the mark."
 (defmacro c-next-single-property-change (position prop &optional object limit)
   ;; See the doc string for either of the defuns expanded to.
   (declare (debug t))
-  (if (and c-use-extents
-	   (fboundp 'next-single-char-property-change))
+  (if c-use-extents
       ;; XEmacs >= 2005-01-25
       `(next-single-char-property-change ,position ,prop ,object ,limit)
     ;; Emacs and earlier XEmacs
@@ -476,8 +464,7 @@ to it is returned.  This function does not modify the point or the mark."
 (defmacro c-previous-single-property-change (position prop &optional object limit)
   ;; See the doc string for either of the defuns expanded to.
   (declare (debug t))
-  (if (and c-use-extents
-	   (fboundp 'previous-single-char-property-change))
+  (if c-use-extents
       ;; XEmacs >= 2005-01-25
       `(previous-single-char-property-change ,position ,prop ,object ,limit)
     ;; Emacs and earlier XEmacs
@@ -625,20 +612,7 @@ wouldn't be able to undo them.
 
 The return value is the value of the last form in BODY."
   (declare (debug let*) (indent 1))
-  (if (fboundp 'with-silent-modifications)
-      `(with-silent-modifications (let* ,varlist ,@body))
-    `(let* ((modified (buffer-modified-p)) (buffer-undo-list t)
-	    (inhibit-read-only t) (inhibit-point-motion-hooks t)
-	    before-change-functions after-change-functions
-	    deactivate-mark
-	    buffer-file-name buffer-file-truename ; Prevent primitives checking
-						  ; for file modification
-	    ,@varlist)
-       (unwind-protect
-	   (progn ,@body)
-	 (and (not modified)
-	      (buffer-modified-p)
-	      (set-buffer-modified-p nil))))))
+  `(with-silent-modifications (let* ,varlist ,@body)))
 
 (defmacro c-tentative-buffer-changes (&rest body)
   "Eval BODY and optionally restore the buffer contents to the state it
@@ -1233,8 +1207,7 @@ MODE is either a mode symbol or a list of mode symbols."
     ;; In Emacs 21 we got the `rear-nonsticky' property covered
     ;; by `text-property-default-nonsticky'.
     `(let ((-pos- ,pos))
-       ,@(when (and (fboundp 'syntax-ppss)
-		    (eq `,property 'syntax-table))
+       ,@(when (eq `,property 'syntax-table)
 	   `((setq c-syntax-table-hwm (min c-syntax-table-hwm -pos-))))
        (put-text-property -pos- (1+ -pos-) ',property ,value))))
 
@@ -1330,8 +1303,7 @@ MODE is either a mode symbol or a list of mode symbols."
 	 ;; In Emacs 21 we got the `rear-nonsticky' property covered
 	 ;; by `text-property-default-nonsticky'.
 	 `(let ((pos ,pos))
-	    ,@(when (and (fboundp 'syntax-ppss)
-			 (eq `,property 'syntax-table))
+	    ,@(when (eq `,property 'syntax-table)
 		    `((setq c-syntax-table-hwm (min c-syntax-table-hwm pos))))
 	    (remove-text-properties pos (1+ pos)
 				    '(,property nil))))
@@ -1372,8 +1344,7 @@ MODE is either a mode symbol or a list of mode symbols."
   (setq property (eval property))
   `(let ((-from- ,from))
 	 (progn
-	   ,@(when (and (fboundp 'syntax-ppss)
-			(eq `,property 'syntax-table))
+	   ,@(when (eq `,property 'syntax-table)
 	       `((setq c-syntax-table-hwm (min c-syntax-table-hwm -from-))))
 	   (put-text-property -from- ,to ',property ,value))))
 
@@ -1404,8 +1375,7 @@ MODE is either a mode symbol or a list of mode symbols."
 				(delete-extent ext)
 				nil) ; To prevent exit from `map-extents'.
 			    nil ret -to- nil nil ',property))
-	     ((and (fboundp 'syntax-ppss)
-		   (eq property 'syntax-table))
+	     ((eq property 'syntax-table)
 	      ;; Emacs 'syntax-table
 	      `(progn
 		     (setq c-syntax-table-hwm
@@ -1500,8 +1470,7 @@ point is then left undefined."
 	 (and
 	  (> place ,(or limit '(point-min)))
 	  (not (equal (c-get-char-property (1- place) ,property) ,value)))
-       (setq place (,(if (and c-use-extents
-			      (fboundp 'previous-single-char-property-change))
+       (setq place (,(if c-use-extents
 			 ;; XEmacs > 2005-01-25.
 			 'previous-single-char-property-change
 		       ;; Emacs and earlier XEmacs.
@@ -1528,7 +1497,7 @@ Return the position of the first removed property, if any, or nil."
 	       (not (equal (get-text-property place property) value)))
 	    (setq place (c-next-single-property-change place property nil to)))
 	  (< place to))
-      (when (and (fboundp 'syntax-ppss) (eq property 'syntax-table))
+      (when (eq property 'syntax-table)
 	(setq c-syntax-table-hwm (min c-syntax-table-hwm place)))
       (setq end-place (c-next-single-property-change place property nil to))
       (remove-text-properties place end-place (list property nil))
@@ -1736,8 +1705,7 @@ first char changed, if any, else nil."
        (goto-char ,from)
        (while (progn (skip-chars-forward skip-string -to-)
 		     (< (point) -to-))
-	 ,@(when (and (fboundp 'syntax-ppss)
-		      (eq (eval property) 'syntax-table))
+	 ,@(when (eq (eval property) 'syntax-table)
 	     `((setq c-syntax-table-hwm (min c-syntax-table-hwm (point)))))
 	 (c-put-char-property (point) ,property ,value)
 	 (when (not first) (setq first (point)))

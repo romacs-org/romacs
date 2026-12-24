@@ -607,9 +607,7 @@ rulesets defined previously with `define-peg-ruleset'."
 
 ;; characterp is new in Emacs 23.
 (defun peg-characterp (x)
-  (if (fboundp 'characterp)
-      (characterp x)
-    (integerp x)))
+  (characterp x))
 
 (cl-defmethod peg--macroexpand ((_ (eql list)) &rest args)
   (peg-normalize

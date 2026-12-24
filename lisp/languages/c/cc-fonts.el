@@ -190,17 +190,8 @@
   ;; Emacs and XEmacs have completely different face manipulation
   ;; routines. :P
   (copy-face oldface newface)
-  (cond ((fboundp 'face-inverse-video-p)
-	 ;; Emacs.  This only looks at the inverse flag in the current
-	 ;; frame.  Other display configurations might be different,
-	 ;; but it can only show if the same Emacs has frames on
-	 ;; e.g. a color and a monochrome display simultaneously.
-	 (unless (face-inverse-video-p oldface)
-	   (invert-face newface)))
-	((fboundp 'face-property-instance)
-	 ;; XEmacs.  Same pitfall here.
-	 (unless (face-property-instance oldface 'reverse)
-	   (invert-face newface)))))
+  (unless (face-inverse-video-p oldface)
+    (invert-face newface)))
 
 (defvar c-annotation-face 'c-annotation-face)
 
