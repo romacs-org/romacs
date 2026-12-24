@@ -401,8 +401,6 @@ Remove the DIRECTORY(ies), if they are empty.")
 	    (eshell-error (format "%s: %s: omitting directory\n"
 				  command (car files)))))
        ((and attr-target
-	     (or (not (eshell-under-windows-p))
-		 (eq system-type 'ms-dos))
 	     (setq attr (eshell-file-attributes (car files)))
 	     (file-attribute-inode-number attr-target)
 	     (file-attribute-inode-number attr)
@@ -938,9 +936,6 @@ Summarize disk usage of each FILE, recursively for directories.")
        (setq block-size (string-to-number block-size)))
      (when (stringp max-depth)
        (setq max-depth (string-to-number max-depth)))
-     ;; Filesystem support means nothing under MS-Windows.
-     (when (eshell-under-windows-p)
-       (setq only-one-filesystem nil))
      (let ((size 0.0)
            (seen-files (make-hash-table :test #'equal))
            (print-function

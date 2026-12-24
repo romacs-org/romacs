@@ -343,20 +343,6 @@ Used only on systems which do not support async subprocesses.")
     (when (file-remote-p default-directory)
       (push (concat "PATH=" real-path) process-environment)
       (setq tramp-remote-path (eshell-get-path t)))
-    ;; MS-Windows needs special setting of encoding/decoding, because
-    ;; (a) non-ASCII text in command-line arguments needs to be
-    ;; encoded in the system's codepage; and (b) because many Windows
-    ;; programs will always interpret any non-ASCII input as encoded
-    ;; in the system codepage.
-    (when (eq system-type 'windows-nt)
-      (or coding-system-for-read        ; Honor manual decoding settings
-          (setq coding-system-for-read
-                (coding-system-change-eol-conversion locale-coding-system
-                                                     'dos)))
-      (or coding-system-for-write       ; Honor manual encoding settings
-          (setq coding-system-for-write
-                (coding-system-change-eol-conversion locale-coding-system
-                                                     'unix))))
     (cond
      (eshell-supports-asynchronous-processes
       (unless (or ;; FIXME: It's not currently possible to use a
@@ -531,12 +517,6 @@ output."
                     ;; "Forbidden reentrant call of Tramp".
                     ((process-get proc 'remote-pid)
                      (run-at-time 0 nil #'signal-process proc 'SIGPIPE))
-                    ;; MS-Windows doesn't support SIGPIPE, so send
-                    ;; SIGTERM there instead; this is reasonably close
-                    ;; to the right behavior, since the default action
-                    ;; for SIGPIPE is to terminate the process.
-                    ((eq system-type 'windows-nt)
-                     (signal-process proc 'SIGTERM))
                     (t
                      (signal-process proc 'SIGPIPE)))))))
           (process-put proc :eshell-busy nil))))))
