@@ -1,4 +1,4 @@
-"""Exercise the module ERT command with real GNU ERT and negative hosts."""
+"""Exercise the module ERT command with a built Romacs and negative hosts."""
 from contextlib import nullcontext
 import errno
 import hashlib
@@ -19,13 +19,24 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[2]
 
 
+def built_host():
+    """The Romacs to drive: ROMACS_TEST_BINARY, else this tree's newest build."""
+    if named := os.environ.get('ROMACS_TEST_BINARY'):
+        candidates = [Path(named)]
+    else:
+        target = ROOT / (os.environ.get('CARGO_TARGET_DIR') or 'target')
+        candidates = [target / profile / 'romacs-vm-gui' for profile in ('gate', 'stage', 'debug')]
+    built = [path for path in candidates if path.is_file()]
+    if not built:
+        raise RuntimeError('no built Romacs: neither ' + ' nor '.join(map(str, candidates))
+                           + ' exists; build romacs-vm-gui or name one in ROMACS_TEST_BINARY')
+    return max(built, key=lambda path: path.stat().st_mtime).resolve()
+
+
 class ModuleERT(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        binary = os.environ.get('ROMACS_GNU_ORACLE')
-        if not binary or not Path(binary).is_file():
-            raise RuntimeError('Set ROMACS_GNU_ORACLE to the pinned GNU executable')
-        cls.binary = Path(binary).resolve()
+        cls.binary = built_host()
 
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -329,7 +340,7 @@ with open({str(record)!r}, 'a') as runs:
 """)
         env = dict(os.environ, SELECTOR='', ROMACS_TEST_BINARY=str(self.binary))
         command = [sys.executable, str(ROOT / 'tools/test-ert'), '--file', str(self.fixture)]
-        result = subprocess.run(command, cwd=ROOT, env=env, capture_output=True, text=True, timeout=20)
+        result = subprocess.run(command, cwd=ROOT, env=env, capture_output=True, text=True, timeout=240)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn('selected=1 started=1 completed=1 passed=1', result.stdout)
 
@@ -506,7 +517,7 @@ signal.pause()
                 with self.subTest(root=expected, xdg=bool(xdg)):
                     try:
                         result = subprocess.run(command, env=env | xdg | runtime, capture_output=True,
-                                                text=True, timeout=20)
+                                                text=True, timeout=240)
                     except subprocess.TimeoutExpired as error:
                         self.fail(f'{error}\nstdout:\n{error.stdout!r}\nstderr:\n{error.stderr!r}')
                     output = f'stdout:\n{result.stdout}\nstderr:\n{result.stderr}'

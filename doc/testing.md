@@ -4,9 +4,9 @@ Run from the repository root in the prepared environment. The
 [root instructions](../AGENTS.md) cover working on a branch and landing it.
 
 Romacs owes GNU Emacs no match: a test states what Romacs, its packages and
-agents need. Some older tests still start GNU or compare with its recorded
-answers. They are being removed, so add none and do not repair one to keep the
-match.
+agents need. No test starts GNU. Some older ones still compare with its
+recorded answers. They are being removed, so add none and do not repair one to
+keep the match.
 
 ## Choose a check
 
@@ -71,7 +71,7 @@ name its JUnit file or a gate run's directory. State one above the test as
 Omit `--test` on dev-loop to select library tests. It uses `dev-fast` by default, keeps
 `CARGO_TARGET_DIR` and accepts `--jobs` and `--threads`. Both `dev-fast` and
 `stage` rebuild incrementally. Use `--profile stage` for tests too slow in
-`dev-fast`, such as compute-heavy loading and oracle tests: it compiles as
+`dev-fast`, such as compute-heavy loading tests: it compiles as
 `gate` does. It leaves out the tests in `tools/lib/nonincremental_tests.txt`,
 which only a `--profile gate` build judges. Landing does not run them, so run
 those your change affects before submitting.
@@ -141,9 +141,11 @@ Check new lint findings with
   to `tools/test-ert` to keep individual logs. Its summary names each test
   that used over a second of CPU in its own process. The broader targets are
   `make check`, `make check-expensive` and `make check-all`.
-- Check the runner with `make check-runner` and the GNU report parser with
+- Check the runner with `make check-runner`, which needs a built Romacs as the
+  ERT command does, and the ERT report parser with
   `python3 -m unittest discover -s test/gnu/tests -p test_ert_report.py`.
-- To exercise GNU's own ERT files through Romacs use
+- To exercise GNU's own ERT files through Romacs by hand, with
+  `ROMACS_GNU_ORACLE` naming the pinned GNU, use
   `python3 test/gnu/run.py run --harness real --bootstrap ert --ert-adapter romacs-batch --bin BINARY --out OUTPUT FILE ...`.
   The mini harness, real ERT and Romacs tests have different coverage.
 
@@ -156,8 +158,7 @@ directory records the wall and CPU time and the peak memory of the build and of
 the tests, up to the stop if one came. Use
 `python3 tools/gate focused 'EXPR'` for a Nextest filter and
 `python3 tools/gate full` for acceptance. The gate freezes the submitted tree
-and binds receipts to it. Use `--staged` to check just the index. Supply the
-pinned executable with `--oracle` if needed.
+and binds receipts to it. Use `--staged` to check just the index.
 
 Keep graphics serial with `--display-threads 1`. A full run with at least four
 VM workers lends two to batch work in the display suite. Count compiler
@@ -185,10 +186,8 @@ python3 tools/gate --display-threads 1 full
 python3 tools/dev-check --gate-run DIR
 ```
 
-Keep the same checkout and environment. If the gate used `--group NAME`
-or `--oracle PATH`, pass `--gate-group NAME` or `--oracle PATH` respectively.
-For example, `make gate-full` normally forwards a set `ROMACS_GNU_ORACLE`
-as an explicit override. Leave `EMACS_TEST_TIMEOUT` unset for both commands
+Keep the same checkout and environment. If the gate used `--group NAME`,
+pass `--gate-group NAME`. Leave `EMACS_TEST_TIMEOUT` unset for both commands
 or provide the same value to both. For lint use `--binary HOST` to avoid changing
 `ROMACS_TEST_BINARY` between commands.
 

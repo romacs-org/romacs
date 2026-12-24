@@ -711,8 +711,6 @@ def verified_receipt(root, args):
     command = [sys.executable, '-B', 'tools/gate']
     if args.gate_group is not None:
         command.extend(['--group', args.gate_group])
-    if args.oracle is not None:
-        command.extend(['--oracle', args.oracle])
     with tempfile.TemporaryDirectory() as snapshot:
         (Path(snapshot) / 'receipt.json').write_bytes(data)
         done = subprocess.run([*command, 'reuse', snapshot, 'full'], cwd=root,
@@ -758,13 +756,12 @@ def main():
     parser.add_argument('--threads', type=positive, default=8, help="test workers of the tests stage; one for a display package, but not for the editor's unit tests with --quick")
     mode.add_argument('--gate-run', type=Path, metavar='DIR', help='reuse a complete full gate on clean HEAD')
     parser.add_argument('--gate-group', help='group used by --gate-run (default: current branch)')
-    parser.add_argument('--oracle', help='explicit oracle used by --gate-run (default: gate pin)')
     parser.add_argument('--binary', help='the Romacs for lint and focused ERT; default $ROMACS_TEST_BINARY, else with --quick an incremental build of this tree, without it the gate build')
     args = parser.parse_args()
-    if '' in (args.gate_group, args.oracle):
-        parser.error('--gate-group and --oracle cannot be empty')
-    if (args.gate_group or args.oracle) and not args.gate_run:
-        parser.error('--gate-group and --oracle require --gate-run')
+    if args.gate_group == '':
+        parser.error('--gate-group cannot be empty')
+    if args.gate_group and not args.gate_run:
+        parser.error('--gate-group requires --gate-run')
     gate().prepare_shell()
     head = git(ROOT, 'rev-parse', 'HEAD').stdout if args.gate_run else None
     trunk = git_changes.trunk(ROOT, args.trunk)

@@ -107,7 +107,7 @@ class NonincrementalGate(unittest.TestCase):
         self.git('commit', '-qm', 'fixture')
         args = Namespace(worktree=str(self.src), run_dir=str(self.run_dir), group='fixture',
                          tree=self.git('rev-parse', 'HEAD^{tree}'), mode=mode,
-                         expr=expr, oracle='/bin/true', threads=1, display_threads=1, repeat=1, require=[])
+                         expr=expr, threads=1, display_threads=1, repeat=1, require=[])
         rc = GATE['inner'](args)
         return rc, json.loads((self.run_dir / 'receipt.json').read_text())
 

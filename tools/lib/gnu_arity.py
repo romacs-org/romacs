@@ -2,8 +2,8 @@
 """Record the arity of every DEFUN in GNU's src/*.c at the Lisp pin.
 
 `write` regenerates crates/romacs-vm/tests/fixtures/gnu_defun_arity.json from
-the pinned commit's Git objects; `check` (run by tools/check-derived)
-fails when the committed fixture differs. tests/gnu_arity_audit.rs compares
+the pinned commit's Git objects; `check` fails when the committed fixture
+differs. Both need GNU's source, so they are run by hand. tests/gnu_arity_audit.rs compares
 it with the arity of each function Romacs defines under a DEFUN's name.
 """
 import argparse
