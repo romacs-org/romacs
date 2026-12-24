@@ -303,7 +303,7 @@ mod tests {
 
     #[test]
     fn a_burst_and_its_recovery_leave_room_for_control() {
-        let relay = std::sync::Arc::new(relay(30));
+        let relay = std::sync::Arc::new(relay(60));
         let (control, _editor) = std::os::unix::net::UnixStream::pair().unwrap();
         let (queue, lines) = std::sync::mpsc::sync_channel(64);
         relay.lock().upstream = Some(super::super::Upstream { number: 1, since: Instant::now(), queue, control });
@@ -335,6 +335,10 @@ mod tests {
         let next = lines.try_recv().unwrap();
         assert_eq!(next.call.unwrap().0, Id::token("13"));
         assert!(lines.try_recv().is_err());
+        // The server is connected. Waiting for room is not an offline hold.
+        let mut answers = Vec::new();
+        relay.withdraw_late(&mut state, Instant::now() + HOLD, false, &mut answers);
+        assert!(answers.is_empty());
     }
 
     #[test]

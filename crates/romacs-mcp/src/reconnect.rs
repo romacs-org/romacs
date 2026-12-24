@@ -600,16 +600,17 @@ impl Relay {
     /// once, to ANSWERS, and the writer finds it gone.
     fn withdraw_late(&self, state: &mut State, now: Instant, restarting: bool, answers: &mut Vec<String>) {
         let restart_seen = state.restart_seen;
+        let offline = state.upstream.is_none();
         let late = state.calls.select(|call| {
             let held_since = restart_seen.map_or(call.sent, |seen| seen.max(call.sent));
             !call.discovery() && !call.lost() && call.cancel.is_none()
                 && (now.duration_since(call.sent) >= self.config.reply_timeout
-                    || (call.held() && !restarting && now.duration_since(held_since) >= HOLD))
+                    || (offline && call.held() && !restarting && now.duration_since(held_since) >= HOLD))
         });
         for wire in late {
             let Some(call) = state.calls.get(&wire) else { continue };
             if !call.written() {
-                let text = if call.held() { NOT_EXECUTED } else { WITHDRAWN };
+                let text = if offline && call.held() { NOT_EXECUTED } else { WITHDRAWN };
                 answers.push(refusal(&call.id, &call.method, text));
                 state.calls.remove(&wire);
                 continue;
