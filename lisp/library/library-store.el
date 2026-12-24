@@ -285,7 +285,7 @@ As `library-query-parse' has it, a tag or source nothing has being unknown."
   (library-query-parse text #'library--known))
 
 (defconst library--few 1000 "The most items looked at one by one rather than in order.")
-(defconst library--stretch 2000 "The items in order looked at, at once, for those a search finds.")
+(defconst library--stretch 30000 "The items in order looked at, at once, for those a search finds.")
 (defconst library--budget 0.002 "The seconds one page of a search is looked for.")
 
 (defun library--driver (query)
