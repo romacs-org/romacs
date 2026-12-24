@@ -6,6 +6,7 @@
 ;; More reads under the guard of romacs-agent-tools-summary-tests: only
 ;; the owner lookup by id (`romacs-agent-tools--ask-owner') is exempt in
 ;; resolving a task, and the pools and a wake's rule read summaries.
+;; Also what a refused or failed file edit leaves (romacs-agent-edit.el).
 
 ;;; Code:
 
@@ -13,6 +14,7 @@
 (require 'cl-lib)
 (let ((load-path (cons (file-name-directory load-file-name) load-path)))
   (require 'romacs-agent-tools-summary-tests))
+(require 'romacs-agent-edit)
 
 (ert-deftest romacs-agent-tools-guard-a-read-in-the-resolver-trips ()
   ;; A record read in the resolver, outside its owner lookup, is caught.
