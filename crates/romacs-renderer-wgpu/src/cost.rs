@@ -37,13 +37,16 @@ pub const FONT_IDENTITIES: &str = "render.font-identities";
 /// Times a glyph pass looked through a whole frame's boxes for those near a
 /// row of its text (`TextBlock`): at most once a row it tessellates.
 pub const ROW_BOX_PICKS: &str = "render.row-box-picks";
+/// Pictures of films written to the glyph atlas: at most one a frame for each
+/// film and size, however many characters show it.
+pub const FILM_WRITES: &str = "render.film-writes";
 /// Bytes written to the GPU: vertex arenas and glyph atlas pages.
 pub const BYTES_UPLOADED: &str = "render.bytes-uploaded";
 /// Instructions inside `Queue::submit`: wgpu's own and the driver's.
 pub const SUBMIT_INSTRUCTIONS: &str = "render.submit-instructions";
 
 /// Every count above.
-pub const COUNTS: [&str; 13] = [
+pub const COUNTS: [&str; 14] = [
     ROWS_TESSELLATED,
     ROWS_REUSED,
     CURSOR_ROWS,
@@ -55,6 +58,7 @@ pub const COUNTS: [&str; 13] = [
     GLYPHS_READ,
     FONT_IDENTITIES,
     ROW_BOX_PICKS,
+    FILM_WRITES,
     BYTES_UPLOADED,
     SUBMIT_INSTRUCTIONS,
 ];

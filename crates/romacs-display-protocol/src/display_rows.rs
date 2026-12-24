@@ -198,10 +198,29 @@ pub struct RowFilm {
 }
 
 impl RowFilm {
+    /// Have glyph AT, after all that FILMS have, show COLUMN of FILM.
+    pub fn show(films: &mut Vec<Self>, at: u32, film: &Arc<romacs_motion::Film>, column: u32) {
+        match films.last_mut() {
+            Some(last) if last.continues(at, film, column) => last.glyphs.end += 1,
+            _ => films.push(Self { glyphs: at..at + 1, film: film.clone(), column }),
+        }
+    }
+
     /// Whether glyph AT showing COLUMN of FILM is the next one of these.
-    #[must_use]
-    pub fn continues(&self, at: u32, film: &Arc<romacs_motion::Film>, column: u32) -> bool {
+    fn continues(&self, at: u32, film: &Arc<romacs_motion::Film>, column: u32) -> bool {
         self.glyphs.end == at && self.film == *film && self.film.column((self.column as usize) + self.glyphs.len()) == column
+    }
+
+    /// FILMS, where TO has each glyph go: one it has none for shows none.
+    fn moved(films: &[Self], to: impl Fn(usize) -> Option<usize>) -> Vec<Self> {
+        let mut out = vec![];
+        for Self { glyphs, film, column } in films {
+            for (nth, at) in glyphs.clone().enumerate() {
+                let Some(at) = to(at as usize).and_then(|at| u32::try_from(at).ok()) else { continue };
+                Self::show(&mut out, at, film, film.column(*column as usize + nth));
+            }
+        }
+        out
     }
 }
 

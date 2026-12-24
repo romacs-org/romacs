@@ -11,14 +11,19 @@
 //! frame: they span rows, or read where they are (a periodic fringe tiles
 //! from its absolute row).
 
-use romacs_display_protocol::display_rows::{FrameRow, FrameRows, PlacedRow, RowPlace};
-use romacs_display_protocol::frame_glyphs::FrameGlyph;
+use std::cell::OnceCell;
+
+use romacs_display_protocol::display_rows::{FrameRow, FrameRows, PlacedRow, RowFilm, RowPlace};
+use romacs_display_protocol::frame_glyphs::{FrameGlyph, FrameGlyphBuffer, TextBlock};
 use romacs_display_protocol::types::{DisplayWindowId, Rect};
+
+use super::super::blocks::{on_boxes, under_row};
 
 /// A row's glyphs: a placed row's, or a run of the frame's own.
 pub(super) enum Glyphs<'f> {
     Placed(&'f PlacedRow),
-    Loose(Vec<&'f FrameGlyph>),
+    /// A run's, and the films they show, by their places in it.
+    Loose(Vec<&'f FrameGlyph>, &'f [RowFilm]),
 }
 
 /// One row of a frame.
@@ -30,19 +35,47 @@ pub(in crate::renderer) struct Segment<'f> {
     pub(in crate::renderer) bottom: f32,
     /// The frame rows every clip of its glyphs lets through.
     pub(super) clip: (f32, f32),
+    /// The boxes it stands on, once asked for.
+    boxes: OnceCell<Vec<&'f TextBlock>>,
 }
 
-impl Segment<'_> {
+impl<'f> Segment<'f> {
+    /// GLYPHS of WINDOW from TOP to BOTTOM, seen where CLIP lets them.
+    fn new(glyphs: Glyphs<'f>, RowPlace { window, top, bottom }: RowPlace, clip: (f32, f32)) -> Self {
+        Self { glyphs, window, top, bottom, clip, boxes: OnceCell::new() }
+    }
+
+    /// The boxes of FRAME, whose row it is, that it may stand on.
+    pub(in crate::renderer) fn boxes(&self, frame: &'f FrameGlyphBuffer) -> &[&'f TextBlock] {
+        self.boxes.get_or_init(|| under_row(frame, self))
+    }
+
+    /// Whether any of it is a window's text, and not its chrome.
+    pub(in crate::renderer) fn has_text(&self) -> bool {
+        match &self.glyphs {
+            Glyphs::Placed(placed) => !placed.role.is_chrome(),
+            Glyphs::Loose(glyphs, _) => glyphs.iter().any(|glyph| on_boxes(glyph)),
+        }
+    }
+
     /// Whether it may hold a glyph in BOUNDS of WINDOW.
     pub(in crate::renderer) fn meets(&self, window: DisplayWindowId, bounds: Rect) -> bool {
         self.window == window && self.top < bounds.y + bounds.height && bounds.y < self.bottom
+    }
+
+    /// The films its glyphs show, by their places in it.
+    pub(super) fn films(&self) -> &[RowFilm] {
+        match &self.glyphs {
+            Glyphs::Placed(placed) => &placed.row.films,
+            Glyphs::Loose(_, films) => films,
+        }
     }
 
     /// WITH given its glyphs as the frame's, in order: a placed row's read
     /// for it.
     pub(super) fn with_glyphs<T>(&self, with: impl FnOnce(&[&FrameGlyph]) -> T) -> T {
         match &self.glyphs {
-            Glyphs::Loose(glyphs) => with(glyphs),
+            Glyphs::Loose(glyphs, _) => with(glyphs),
             Glyphs::Placed(placed) => {
                 let owned: Vec<FrameGlyph> = placed.glyphs().collect();
                 crate::cost::add(crate::cost::GLYPHS_WALKED, owned.len());
@@ -70,10 +103,10 @@ pub(super) fn rows(frame: &FrameRows) -> Rows<'_> {
     for row in frame.rows() {
         match row {
             FrameRow::Placed(placed) => out.segments.extend(placed_segment(placed)),
-            FrameRow::Loose { glyphs, place, .. } => {
+            FrameRow::Loose { glyphs, films, place, .. } => {
                 crate::cost::add(crate::cost::GLYPHS_WALKED, glyphs.len());
                 match place {
-                    Some(place) => out.segments.push(changed_segment(*place, glyphs)),
+                    Some(place) => out.segments.push(changed_segment(*place, glyphs, films)),
                     None => out.cut(glyphs),
                 }
             }
@@ -98,12 +131,12 @@ impl<'f> Rows<'f> {
         };
         let (top, bottom, clip) = (cell.y, cell.y + cell.height, clip_rows(glyph));
         match self.segments[first..].last_mut() {
-            Some(row @ Segment { glyphs: Glyphs::Loose(_), .. }) if row.window == window && top < row.bottom && bottom >= row.top => {
-                if let Glyphs::Loose(glyphs) = &mut row.glyphs { glyphs.push(glyph); }
+            Some(row @ Segment { glyphs: Glyphs::Loose(..), .. }) if row.window == window && top < row.bottom && bottom >= row.top => {
+                if let Glyphs::Loose(glyphs, _) = &mut row.glyphs { glyphs.push(glyph); }
                 (row.top, row.bottom) = (row.top.min(top), row.bottom.max(bottom));
                 row.clip = (row.clip.0.max(clip.0), row.clip.1.min(clip.1));
             }
-            _ => self.segments.push(Segment { glyphs: Glyphs::Loose(vec![glyph]), window, top, bottom, clip }),
+            _ => self.segments.push(Segment::new(Glyphs::Loose(vec![glyph], &[]), RowPlace { window, top, bottom }, clip)),
         }
     }
 }
@@ -112,16 +145,16 @@ impl<'f> Rows<'f> {
 /// when it has no glyph.
 fn placed_segment(placed: &PlacedRow) -> Option<Segment<'_>> {
     if placed.row.glyphs.is_empty() { return None; }
-    let RowPlace { window, top, bottom } = placed.place();
     let (clip, ink) = (rows_of(placed.clip), rows_of(placed.ink_clip));
     let clip = (clip.0.max(ink.0), clip.1.min(ink.1));
-    Some(Segment { glyphs: Glyphs::Placed(placed), window, top, bottom, clip })
+    Some(Segment::new(Glyphs::Placed(placed), placed.place(), clip))
 }
 
-/// The row of GLYPHS, a placed row's changed, which stood at PLACE.
-fn changed_segment(place: RowPlace, glyphs: &[FrameGlyph]) -> Segment<'_> {
+/// The row of GLYPHS, a placed row's changed, which stood at PLACE and
+/// shows FILMS.
+fn changed_segment<'f>(place: RowPlace, glyphs: &'f [FrameGlyph], films: &'f [RowFilm]) -> Segment<'f> {
     let clip = glyphs.iter().map(clip_rows).fold(rows_of(None), |(a, b), (c, d)| (a.max(c), b.min(d)));
-    Segment { glyphs: Glyphs::Loose(glyphs.iter().collect()), window: place.window, top: place.top, bottom: place.bottom, clip }
+    Segment::new(Glyphs::Loose(glyphs.iter().collect(), films), place, clip)
 }
 
 /// The frame rows CLIP lets through: all without one.

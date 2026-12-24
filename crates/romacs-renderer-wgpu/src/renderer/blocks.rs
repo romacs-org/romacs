@@ -33,14 +33,14 @@ fn columns(bounds: Rect, clip: Rect) -> Option<Rect> {
 }
 
 /// Whether boxes may lie under GLYPH: none do under the window's chrome.
-fn on_boxes(glyph: &FrameGlyph) -> bool {
+pub(super) fn on_boxes(glyph: &FrameGlyph) -> bool {
     glyph.row_role().is_some_and(|role| !role.is_chrome())
 }
 
-/// The boxes of FRAME that SEGMENT, a row of GLYPHS, or its ink may stand
-/// on, outer ones first.
-pub(super) fn under_row<'f>(frame: &'f FrameGlyphBuffer, segment: &Segment<'_>, glyphs: &[&FrameGlyph]) -> Vec<&'f TextBlock> {
-    if frame.blocks.is_empty() || !glyphs.iter().any(|glyph| on_boxes(glyph)) { return vec![]; }
+/// The boxes of FRAME that SEGMENT, a row of it, or its ink may stand on,
+/// outer ones first.
+pub(super) fn under_row<'f>(frame: &'f FrameGlyphBuffer, segment: &Segment<'_>) -> Vec<&'f TextBlock> {
+    if frame.blocks.is_empty() || !segment.has_text() { return vec![]; }
     crate::cost::add(crate::cost::ROW_BOX_PICKS, 1);
     let reach = |b: Rect| Rect::new(b.x, b.y - REACH, b.width, b.height + 2.0 * REACH);
     let mut boxes: Vec<_> = frame.blocks.iter().filter(|block| segment.meets(block.window, reach(block.bounds))).collect();

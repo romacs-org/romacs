@@ -1,8 +1,12 @@
 # Testing Romacs
 
-Run from the repository root in the prepared environment. Keep the configured
-GNU source mirror and oracle. The [root instructions](../AGENTS.md) cover
-working on a branch and landing it.
+Run from the repository root in the prepared environment. The
+[root instructions](../AGENTS.md) cover working on a branch and landing it.
+
+Romacs owes GNU Emacs no match: a test states what Romacs, its packages and
+agents need. Some older tests still start GNU or compare with its recorded
+answers. They are being removed, so add none and do not repair one to keep the
+match.
 
 ## Choose a check
 

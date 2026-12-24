@@ -97,6 +97,8 @@ pub(super) struct GlyphLayers {
     /// The frame's images and surfaces, whose pictures are looked up as they
     /// are drawn.
     pub(super) media: Vec<Media>,
+    /// The films its text draws.
+    pub(super) films: romacs_motion::Cast,
     /// The root frame's panes; a child frame draws none.
     pub(super) panes: super::panes::PaneVertices,
     /// The frame's glyph counts, before any is drawn.
@@ -204,6 +206,7 @@ impl WgpuRenderer {
             inverse: self.inverse_cells(frame, cursor_visible),
             device_scale,
             glyph_cull_bounds: scissor.map(|scissor| scissor.cull_bounds(device_scale)),
+            drawable: scissor.map_or(Rect::new(0.0, 0.0, px::of(width), px::of(height)), SurfaceScissor::bounds),
             offset: content.offset,
         };
         let whole;
@@ -215,6 +218,7 @@ impl WgpuRenderer {
             whole = self.whole_layers(&params, atlas);
             (&whole, None)
         };
+        self.play_films(&layers.0.films, atlas);
         let options = GlyphPassOptions { load: wgpu::LoadOp::Load, scissor };
         let mut encoder = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("Frame Content Encoder") });
         let pass = begin_glyph_pass(&mut encoder, view, &options, &draw, None);
