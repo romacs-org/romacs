@@ -155,7 +155,6 @@ tree has not read it, or found it gone."
 
 (defun romacs-mail-tree--fetch (&optional first)
   "Fetch this tree's rows; FIRST places point on the first unread row."
-  (setq romacs-mail-tree--changed nil)
   (let ((query romacs-mail-tree--query))
     (romacs-mail-view-request
      "tree" (apply #'romacs-agent-rpc-object
@@ -233,16 +232,16 @@ tree has not read it, or found it gone."
 (defun romacs-mail-tree--fetch-changed (buf)
   "Refresh BUF once for all changes received together."
   (when (and (buffer-live-p buf) (buffer-local-value 'romacs-mail-tree--changed buf))
-    (with-current-buffer buf (romacs-mail-tree--fetch))))
-
+    (with-current-buffer buf (romacs-mail-tree-refresh))))
 (defun romacs-mail-tree--on-changed (params)
   "Read again the open trees whose thread is in `changed' PARAMS or was not found."
   (let ((ids (and (hash-table-p params) (gethash "threads" params))))
     (dolist (buf (buffer-list))
       (with-current-buffer buf
-        (when (and (derived-mode-p 'romacs-mail-tree-mode) romacs-mail-tree--number
-                   (not romacs-mail-tree--changed) (not (romacs-desktop-view-refill))
-                   (or (not (vectorp ids)) (zerop (length ids)) (seq-contains-p ids romacs-mail-tree--number)))
+        (when (and (derived-mode-p 'romacs-mail-tree-mode) (not romacs-mail-tree--changed)
+                   (or (romacs-desktop-view-recipe)
+                       (and romacs-mail-tree--number
+                            (or (not (vectorp ids)) (zerop (length ids)) (seq-contains-p ids romacs-mail-tree--number)))))
           (setq romacs-mail-tree--changed t)
           (run-at-time 0 nil #'romacs-mail-tree--fetch-changed buf))))))
 
@@ -639,6 +638,7 @@ and `tag:T', their ancestors dim for context.  Empty TEXT shows all."
 (defun romacs-mail-tree-refresh ()
   "Fetch the tree again."
   (interactive nil romacs-mail-tree-mode)
+  (setq romacs-mail-tree--changed nil)
   (unless (romacs-desktop-view-refill) (romacs-mail-tree--fetch)))
 (defun romacs-mail-tree-toggle-view ()
   "Show this thread flat, every message in one buffer."

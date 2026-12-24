@@ -38,8 +38,9 @@ minibuffer's buffer behind its back is erased by the next idle pass."
   (let ((message-log-max nil)) (message "%s" text)))
 (declare-function romacs-popup-dismiss "romacs-popup" (&optional buffer))
 (declare-function romacs-layer-question "romacs-layer" (text))
-(defun romacs-gui-confirm-quit ()
+(defun romacs-gui-confirm-quit (&optional mail dirty)
   "Ask to confirm the quit with `y'/`n' in the current buffer's local map.
+MAIL warns of outgoing mail, DIRTY of unsaved changes as well.
 A menu taking keys is dismissed first: its map over every key would take
 the answer.  The question shows until `romacs-gui-answer-no', which every
 answer runs.  The answers are taken only once it shows: an error before
@@ -49,9 +50,11 @@ that leaves nothing for a `y' to consent to."
   (let ((question
          (substitute-command-keys
           (concat
-           (if (and (fboundp 'romacs-term-any-running-p) (romacs-term-any-running-p))
-               "Running terminals exist; close processes and discard changes?"
-             "Modified file buffers exist; discard unsaved changes?")
+           (and mail "Mail is still being sent and may be lost. ")
+           (cond ((and (fboundp 'romacs-term-any-running-p) (romacs-term-any-running-p))
+                  "Running terminals exist; close processes and discard changes?")
+                 ((and mail (not dirty)) "Quit Romacs anyway?")
+                 (t "Modified file buffers exist; discard unsaved changes?"))
            " (\\`y'/\\`n'; \\`C-g' cancels)"))))
     (when (fboundp 'romacs-layer-question) (romacs-layer-question question))
     (romacs-gui-echo question))
@@ -102,17 +105,18 @@ answer, ends the wait for that, not the quit."
                  (setq unread-command-events (cons answer unread-command-events)))))
       (when romacs-gui-pending (romacs-gui-answer-no))))
   (when romacs-gui-quit-requested (kill-emacs)))
+(declare-function romacs-mail-sending-p "romacs-mail-send" ())
 (defun romacs-gui-quit ()
-  "Quit, asking first while a file buffer is modified (any visit, as
-`save-buffers-kill-emacs' asks) or a terminal runs."
+  "Ask before quitting with modified files, running terminals or outgoing mail."
   (interactive)
-  (let ((buffers (buffer-list)) (dirty nil))
+  (let ((buffers (buffer-list)) (dirty nil)
+        (mail (and (not noninteractive) (fboundp 'romacs-mail-sending-p) (romacs-mail-sending-p))))
     (while buffers
       (with-current-buffer (car buffers)
         (when (and buffer-file-name (romacs-gui-dirty-p)) (setq dirty t)))
       (setq buffers (cdr buffers)))
-    (if (or dirty (and (fboundp 'romacs-term-any-running-p) (romacs-term-any-running-p)))
-        (romacs-gui-confirm-quit)
+    (if (or dirty mail (and (fboundp 'romacs-term-any-running-p) (romacs-term-any-running-p)))
+        (romacs-gui-confirm-quit mail dirty)
       (romacs-gui-quit-confirmed))))
 ;; M-x has nothing to answer, and GNU's name for quitting.
 (put 'romacs-gui-answer-yes 'completion-predicate 'ignore)
