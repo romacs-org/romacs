@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use crate::render_thread::cursor::CursorState;
 use crate::render_thread::frame_compositor::FrameCompositor;
+use crate::render_thread::motion_clock::Motion;
 use romacs_display_protocol::frame_glyphs::FrameGlyphBuffer;
 use romacs_display_protocol::{
     GeometrySize, LogicalPixels, PresentMapping, PresentationExtent, PresentationFramePoint,
@@ -376,6 +377,14 @@ impl GuiFrameRenderState {
 
     pub(in crate::render_thread) fn has_presentable_dirty_content(&self) -> bool {
         self.compositor.dirty && self.compositor.current_frame.is_some()
+    }
+
+    /// What the motion it draws asks of its window's clock; nothing before
+    /// it has a frame to draw.
+    pub(in crate::render_thread) fn motion(&mut self) -> Motion {
+        let pointer = self.pointer();
+        if self.present_mapping().is_none() { return Motion::default(); }
+        self.compositor.motion(pointer)
     }
 
     pub(in crate::render_thread) fn begin_presentable_render(&mut self) {

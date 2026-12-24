@@ -72,10 +72,10 @@ unloaded roots, or with nil every one; the number left out is the cdr."
     (romacs-agent-board-mode)
     (let ((romacs-agent-board-window-limit limit) (view (romacs-agent-index-window-tests--view settled words)))
       (setq romacs-agent-board--settled settled romacs-agent-board--words (plist-get view :words)
-            romacs-agent-board--project (plist-get view :project)
+            romacs-agent-board--project (and-let* ((dir (plist-get view :project))) (list dir "same" dir))
             romacs-agent-board--history-stale nil)
       (romacs-agent-board--redraw t)
-      (cons (romacs-agent-index-window-tests--threads (romacs-list-shown-rows) (or settled words))
+      (cons (romacs-agent-index-window-tests--threads romacs-agent-board--rows (or settled words))
             romacs-agent-board--more-sessions))))
 
 (defun romacs-agent-index-window-tests--always (every)
@@ -175,7 +175,8 @@ loaded, and those that wait on the user or a worker with all above them."
 (defun romacs-agent-index-window-tests--fill (first now &optional reading)
   "FIRST the ids the open board shows as it paints, waiting for nothing and
 saying so when READING; NOW those it shows once its own look is over."
-  (cl-flet ((ids () (mapcar (lambda (row) (string-to-number (substring (plist-get row :id) 0 8) 16)) (romacs-list-shown-rows))))
+  (cl-flet ((ids () (cl-loop for row in (romacs-list-shown-rows) when (eq (plist-get row :kind) 'thread)
+                             collect (string-to-number (substring (plist-get row :id) 0 8) 16))))
     (should (equal (ids) first))
     (should (eq (and (string-search "reading" header-line-format) t) reading))
     (let ((timer romacs-agent-board--know-timer))

@@ -37,15 +37,11 @@ fn frame() -> FrameGlyphBuffer {
 }
 
 #[test]
-fn one_shot_kinds_settle_and_ask_for_no_more_frames() {
-    let once = sweep(false);
-    assert!(once.next_frame(0.0, 60).is_some());
-    assert!(once.next_frame(SWEEP - 0.01, 60).is_some());
-    assert_eq!(once.next_frame(SWEEP, 60), None);
+fn one_shot_kinds_settle_and_loops_do_not() {
+    assert_eq!(sweep(false).settles_after(), Some(SWEEP));
     assert_eq!(sweep_head(SWEEP + 0.1, false), None, "settled: a still rule");
-    assert!(sweep(true).next_frame(100.0, 60).is_some(), "a looping sweep goes on");
-    let wash = flash(240);
-    assert_eq!(wash.next_frame(0.24, 60), None);
+    assert_eq!(sweep(true).settles_after(), None, "a looping sweep goes on");
+    assert_eq!(flash(240).settles_after(), Some(0.24));
     assert!((flash_alpha(0.0, 240) - FLASH_ALPHA).abs() < 1e-6);
     assert!(flash_alpha(0.24, 240) <= 0.0);
     let mut last = f32::MAX;
@@ -55,7 +51,7 @@ fn one_shot_kinds_settle_and_ask_for_no_more_frames() {
         last = alpha;
     }
     let beacon = TextAnimationKind::Beacon { epoch: 1, colour: ACCENT };
-    assert!(beacon.next_frame(1000.0, 30).is_some());
+    assert_eq!(beacon.settles_after(), None);
     assert!(!beacon.covers() || beacon.overlaid());
     assert!(!flash(240).covers() && flash(240).overlaid() && mark(MarkStyle::Spin, 1).covers());
 }
@@ -85,8 +81,8 @@ fn the_mark_glitches_breathes_and_spins_within_its_bounds() {
     let burst = (0..400).map(|k| 1.6 + f64::from(k) * 0.001).find(|&t| MarkSample::at(MarkStyle::Glitch, t).glitch.is_some());
     assert!(burst.is_some(), "a burst after the opening hold");
     // Between bursts it sleeps, not frame by frame.
-    let hold = mark(MarkStyle::Glitch, 1).next_frame(0.5, 60).unwrap();
-    assert!(hold > 0.5, "{hold}");
+    let hold = mark(MarkStyle::Glitch, 1).hold(0.5).unwrap();
+    assert!(hold > Duration::from_millis(500), "{hold:?}");
     for k in 0..240 {
         let t = f64::from(k) * 0.01;
         let fade = MarkSample::at(MarkStyle::Fade, t);

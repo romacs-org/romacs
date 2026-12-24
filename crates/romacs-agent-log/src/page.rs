@@ -104,7 +104,7 @@ pub enum Item {
 
 /// One page: its items in the file's order, and the hole read, under its
 /// own token, if any of it is left (before the lines reading up, after
-/// them reading down): what `romacs_store::rows`'s `replace` takes.
+/// them reading down).
 #[derive(Debug, Default)]
 pub struct Page {
     pub items: Vec<Item>,

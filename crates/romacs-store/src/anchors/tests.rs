@@ -2,7 +2,7 @@ use super::{AnchorId, Anchors, Bias, Cut};
 use std::cell::Cell;
 
 thread_local! {
-    /// Nodes visited by `next_after` and `prev_before` on this thread.
+    /// Nodes visited by `next_after` on this thread.
     pub(crate) static VISITS: Cell<usize> = const { Cell::new(0) };
 }
 
@@ -165,9 +165,7 @@ fn random_edits_agree_with_a_plain_model() {
                 assert_eq!(t.has_at(probe, bias), present, "seed {seed} at({probe}, {bias:?})");
             }
             let exp_next = m.0.iter().map(|&(_, p, _)| p).filter(|&p| p > probe).min();
-            let exp_prev = m.0.iter().map(|&(_, p, _)| p).filter(|&p| p < probe).max();
             assert_eq!(t.next_after(probe), exp_next, "seed {seed} next({probe})");
-            assert_eq!(t.prev_before(probe), exp_prev, "seed {seed} prev({probe})");
         }
     }
 }

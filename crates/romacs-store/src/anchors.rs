@@ -14,17 +14,15 @@ pub enum Bias {
     Right,
 }
 
-/// An anchor's origin and serial. The core uses origin zero. Transactions
-/// count up from one, leaving the top four origins to rows and parked places.
+/// An anchor's origin and serial. The core uses origin zero, and
+/// parked places the top three.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct AnchorId {
     pub origin: u32,
     pub serial: u32,
 }
 
-pub(crate) const ROW_ORIGIN: u32 = u32::MAX - 1;
-const PARKED_ORIGINS: [u32; 3] = [u32::MAX, ROW_ORIGIN - 1, ROW_ORIGIN - 2];
-pub(crate) const LAST_TXN_ORIGIN: u32 = PARKED_ORIGINS[2] - 1;
+const PARKED_ORIGINS: [u32; 3] = [u32::MAX, u32::MAX - 1, u32::MAX - 2];
 
 /// Keep the full key in each serial. Point, BEGV and ZV have distinct origins.
 pub(crate) fn parked_ids(key: u32) -> [AnchorId; 3] {
@@ -213,19 +211,7 @@ impl Anchors {
     /// The smallest anchor position strictly after POS, in O(log m).
     #[must_use]
     pub fn next_after(&self, pos: usize) -> Option<usize> {
-        self.nearest(narrow(pos), crate::Dir::Forward)
-    }
-
-    /// The largest anchor position strictly before POS, in O(log m).
-    #[must_use]
-    pub fn prev_before(&self, pos: usize) -> Option<usize> {
-        if pos == 0 { return None; }
-        self.nearest(narrow(pos), crate::Dir::Backward)
-    }
-
-    #[inline]
-    fn nearest(&self, key: u32, dir: crate::Dir) -> Option<usize> {
-        use crate::Dir::{Backward, Forward};
+        let key = narrow(pos);
         let mut best: Option<u32> = None;
         for (&root, &tagged) in self.index.roots.iter().zip(&self.index.has_tags) {
             let mut t = root;
@@ -236,17 +222,11 @@ impl Anchors {
                 let e = self.index.entry(t);
                 let p = if tagged { above.on(e.pos) } else { e.pos };
                 if tagged { above = e.tag.then(above); }
-                t = match dir {
-                    Forward if p > key => {
-                        best = Some(best.map_or(p, |b| b.min(p)));
-                        e.l
-                    }
-                    Backward if p < key => {
-                        best = Some(best.map_or(p, |b| b.max(p)));
-                        e.r
-                    }
-                    Forward => e.r,
-                    Backward => e.l,
+                t = if p > key {
+                    best = Some(best.map_or(p, |b| b.min(p)));
+                    e.l
+                } else {
+                    e.r
                 };
             }
         }

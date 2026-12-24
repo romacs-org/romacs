@@ -329,7 +329,7 @@ impl ByteBuffer {
         Ok(())
     }
     /// Empty this unibyte buffer without recording a modification and return
-    /// its text as a zero-copy [`Piece`] (dropping op-log retention).
+    /// its text as a zero-copy [`Piece`].
     pub(crate) fn take_piece_unmodified(&mut self) -> Result<Piece> {
         let len = self.len_bytes();
         // First, as it can fail, and by the bytes it still mirrors.
@@ -342,7 +342,7 @@ impl ByteBuffer {
         } else {
             self.store.markers().between(0, len).into_iter().map(|(id, _, bias)| (id, bias)).collect()
         };
-        self.store = StoreBuf::unlogged(&Piece::octets(&[]), false);
+        self.store = StoreBuf::new(&Piece::octets(&[]), false);
         for (id, bias) in markers {
             crate::text::apply_store_marker(&mut self.store, id, Some((0, bias)))?;
         }
@@ -377,7 +377,7 @@ impl ByteBuffer {
         let len = bytes.len();
         ByteBuffer {
             state,
-            store: StoreBuf::unlogged(&Piece::octets(bytes), false),
+            store: StoreBuf::new(&Piece::octets(bytes), false),
             syntax_table: Value::NIL,
             category_table: Value::NIL,
             case_tables: [Value::NIL; 4],

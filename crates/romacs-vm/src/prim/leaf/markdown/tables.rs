@@ -24,7 +24,7 @@ impl Leaf<'_> {
 
     /// SOURCE, a pipe table, drawn at most WIDTH columns wide, characters as
     /// wide as `string-width` counts them and kinds' faces from FACES, as
-    /// (GRID NATURAL-WIDTH PIECES RULES); nil when SOURCE holds no table.
+    /// (GRID NATURAL-WIDTH PIECES RULES STARTS); nil when SOURCE holds no table.
     /// Link syntax shows when LITERAL is non-nil. LABELS are defined outside
     /// SOURCE, and LINKS say where the links in it lead.
     pub(crate) fn markdown_table_grid(&mut self, [source, width, faces, literal, labels, links]: [Value; 6]) -> R<Value> {
@@ -53,7 +53,9 @@ impl Leaf<'_> {
         }
         let pieces = self.table_pieces(&grid, &text, &places)?;
         let natural = super::at(0, grid.natural_width)?;
-        Ok([rules, pieces, natural, string].into_iter().fold(Value::NIL, |list, value| self.cons(value, list)))
+        let starts = grid.starts.iter().map(|&at| super::at(0, at)).collect::<R<Vec<_>>>()?;
+        let starts = starts.into_iter().rev().fold(Value::NIL, |list, at| self.cons(at, list));
+        Ok([starts, rules, pieces, natural, string].into_iter().fold(Value::NIL, |list, value| self.cons(value, list)))
     }
 
     /// GRID's pieces of SOURCE, as a vector of each one's offset in the

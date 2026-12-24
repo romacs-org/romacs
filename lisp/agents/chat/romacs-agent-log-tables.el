@@ -41,12 +41,15 @@ less a margin."
   "Draw SOURCE at WIDTH with external reference LABELS and resolved LINKS.
 Keeps source, (NATURAL . SQUEEZED), length, descriptive-link mode,
 LABELS, LINKS and the pieces of SOURCE on `romacs-agent-log-table'."
-  (pcase-let ((`(,grid ,natural ,pieces) (romacs-markdown-table-grid source width labels links)))
+  (pcase-let ((`(,grid ,natural ,pieces ,starts ,rules) (romacs-markdown-table-grid source width labels links)))
     (when grid
-      (propertize (apply #'romacs-ui-block grid :extent 'fit (cdr (romacs-ui-card-look nil)))
-                  'romacs-agent-log-table
-                  (list source (cons natural (and (< width natural) width))
-                        (length grid) romacs-markdown-link-descriptive labels links pieces)))))
+      ;; A line in the middle of the three columns between two cells.
+      (let* ((table (romacs-ui-table-box (mapcar (lambda (start) (- start 1.5)) starts)))
+             (grid (propertize grid 'romacs-block table 'romacs-agent-log-table
+                               (list source (cons natural (and (< width natural) width))
+                                     (length grid) romacs-markdown-link-descriptive labels links pieces))))
+        (pcase-dolist (`(,beg . ,end) rules grid)
+          (put-text-property beg end 'romacs-block (romacs-ui-table-row table :ruled t) grid))))))
 
 (defconst romacs-agent-log-tables--drawn
   '(face invisible display fontified composition romacs-block romacs-agent-log-table romacs-markdown-link-target)

@@ -47,6 +47,9 @@ BODY may set), its events drawn by `draw', a reply by `reply'."
       (should (string-match-p "That's all\\." text)))
     ;; The grid keeps its cells' Markdown faces, its source on RET's side.
     (goto-char (point-min))
+    (search-forward "Name")
+    ;; A line stands in the middle of the space between its columns.
+    (should (equal '(7.5) (plist-get (cdar (get-text-property (1- (point)) 'romacs-block)) :columns)))
     (search-forward "ls")
     (should (memq 'romacs-markdown-code (ensure-list (get-text-property (1- (point)) 'face))))
     (search-forward "low")
@@ -212,21 +215,27 @@ BODY may set), its events drawn by `draw', a reply by `reply'."
       (setq width 22)
       (romacs-agent-log-tables-refit)
       (let* ((beg (text-property-not-all (point-min) romacs-agent-log--end 'romacs-block nil))
-             (end (next-single-property-change beg 'romacs-block)))
+             (end (next-single-property-change beg 'romacs-agent-log-table)))
         (should (= beg (point-min)))
-        (should (get-text-property (1- end) 'romacs-agent-log-table))
-        (should-not (get-text-property end 'romacs-agent-log-table))
         (should-not (text-property-not-all end romacs-agent-log--end 'romacs-block nil))
         ;; Its header is ruled below, from edge to edge.
         (goto-char beg)
         (search-forward "Cost")
-        (should (memq 'romacs-ui-ruled (ensure-list (get-text-property beg 'face))))
-        (should (memq 'romacs-ui-ruled (ensure-list (get-text-property (1- (line-end-position)) 'face))))
+        (should (plist-get (cdar (last (get-text-property beg 'romacs-block))) :rule))
+        (should (eq (get-text-property beg 'romacs-block) (get-text-property (1- (line-end-position)) 'romacs-block)))
         (forward-line 1)
-        (should-not (memq 'romacs-ui-ruled (ensure-list (get-text-property (point) 'face))))
+        (should (eq (get-text-property (point) 'romacs-block) (car (get-text-property beg 'romacs-block))))
         (romacs-agent-log-tables-restore beg end)
         (should-not (text-property-not-all (point-min) romacs-agent-log--end 'romacs-block nil))
         (should-not (text-property-not-all (point-min) romacs-agent-log--end 'display nil))))))
+
+;; Defect: rows sharing one value are one box, with a line under the last alone.
+(ert-deftest romacs-agent-log-tables-each-row-but-the-last-has-a-line-of-its-own ()
+  (let* ((grid (romacs-agent-log-tables--grid "| a |\n|---|\n| b |\n| c |\n| d |\n" 40))
+         (rows (cl-loop with at = 0 for end = (string-search "\n" grid at)
+                        while end collect (get-text-property (/ (+ at end) 2) 'romacs-block grid) do (setq at (1+ end)))))
+    (should (equal (mapcar (lambda (row) (and (plist-get (cdr-safe (cadr row)) :rule) t)) rows) '(t t t nil)))
+    (should (= 3 (length (seq-uniq (mapcar #'cadr (take 3 rows)) #'eq))))))
 
 (ert-deftest romacs-agent-log-tables-places-around-a-table-stay-around-it ()
   (dolist (held '(nil t))

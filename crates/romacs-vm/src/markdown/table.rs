@@ -24,6 +24,9 @@ pub(crate) struct Grid {
     pub links: Vec<(Range<usize>, usize)>,
     /// Each stretch of the source's own text, and where in the source it is.
     pub pieces: Vec<(Range<usize>, usize)>,
+    /// The column each of its columns but the first starts at; none where
+    /// it takes more panels than one.
+    pub starts: Vec<usize>,
 }
 
 /// The table read: its columns' alignments, and its rows, header first.
@@ -76,7 +79,9 @@ pub(crate) fn grid(source: &str, width: usize, descriptive_links: bool, known: &
         if n > 0 {
             out.grid.text.push('\n');
         }
-        draw(&mut out, &table, n * panel, &share(wants, width, minimum), columns);
+        let widths = share(wants, width, minimum);
+        draw(&mut out, &table, n * panel, &widths, columns);
+        if count <= panel { out.grid.starts = starts(&widths); }
     }
     let Out { mut grid, mut spans, .. } = out;
     if !source.ends_with('\n') {
@@ -98,6 +103,11 @@ fn text_width(text: &str, columns: &dyn Fn(char) -> usize) -> usize {
 /// The columns a panel with columns of WIDTHS takes, its insets included.
 fn drawn_width(widths: &[usize]) -> usize {
     2 * INSET + widths.iter().sum::<usize>() + GAP * widths.len().saturating_sub(1)
+}
+
+/// Where each column of a panel but the first starts, given their WIDTHS.
+fn starts(widths: &[usize]) -> Vec<usize> {
+    (1..widths.len()).map(|n| INSET + widths[..n].iter().sum::<usize>() + GAP * n).collect()
 }
 
 /// A grid being drawn, and the spans its runs come from.
@@ -149,15 +159,14 @@ impl Out {
     }
 }
 
-/// The columns of TABLE from FIRST with WIDTHS, as one panel. When a body
-/// cell takes more lines than one, a rule parts each row from the next.
+/// The columns of TABLE from FIRST with WIDTHS, as one panel, a rule
+/// between each two of its rows.
 fn draw(out: &mut Out, table: &Table, first: usize, widths: &[usize], columns: &dyn Fn(char) -> usize) {
     let cells = |row: &[Cell]| -> Vec<Vec<Range<usize>>> {
         widths.iter().enumerate().map(|(k, &w)| row.get(first + k).map_or_else(Vec::new, |cell| wrap(&cell.text, w, columns))).collect()
     };
     let wrapped: Vec<_> = table.rows.iter().map(|row| cells(row)).collect();
     let height = |lines: &[Vec<Range<usize>>]| lines.iter().map(Vec::len).max().unwrap_or(0).max(1);
-    let ruled = wrapped.iter().skip(1).any(|lines| height(lines) > 1);
     let mut cursors = vec![<[RangeCursor; 3]>::default(); widths.len()];
     for (r, (row, lines)) in table.rows.iter().zip(&wrapped).enumerate() {
         for RangeCursor { next, active } in cursors.iter_mut().flatten() {
@@ -184,7 +193,7 @@ fn draw(out: &mut Out, table: &Table, first: usize, widths: &[usize], columns: &
                 }
                 blanks += room - before + GAP;
             }
-            if l == last && (r == 0 || (ruled && r + 1 < table.rows.len())) {
+            if l == last && (r == 0 || r + 1 < table.rows.len()) {
                 out.rule(start, blanks - GAP + INSET);
             }
             out.grid.text.push('\n');

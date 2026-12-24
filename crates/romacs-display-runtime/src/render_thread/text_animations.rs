@@ -1,8 +1,9 @@
 //! The text animations a window draws over its evaluator frame
-//! (`romacs_display_protocol::text_animation`): their clock, their motion
+//! (`romacs_display_protocol::text_animation`): their pace, their motion
 //! time and the cells of the frame they reached.  Nothing here runs Lisp
-//! or waits for the evaluator; a tick only asks for a redraw, and every
-//! draw paints the cells over its copy of the current frame.
+//! or waits for the evaluator: the window's clock (`motion_clock`) asks for
+//! the frames, and every draw, whatever it is for, moves them on and paints
+//! them over its copy of the current frame.
 //!
 //! An animation moves only while Lisp says it may (`moving`) and the
 //! window has focus and is not occluded.  Motion stops at once, and starts
@@ -10,47 +11,40 @@
 //! focus costs nothing and is never caught up.
 //!
 //! Where the renderer allows dynamic effects (a GPU), an animation is drawn
-//! as a page scene (`page_scenes.rs`) over its blanked cells, at the display's
-//! rate; elsewhere, and if the GPU refuses the scene, as its cells.  An
-//! overlaid kind (a mark, a sweep, a flash, a beacon) is drawn by the GPU
-//! over the frame that shows its window, the root frame or a child frame
-//! (`MotionOverlay`), and elsewhere not at all: its text shows.  A one-shot
-//! kind that has settled, the landing among them, asks for no more frames;
-//! the landing's mark moves again only while it turns to the pointer.
-//! Under `ROMACS_DIAGNOSTICS=1` each change of how an animation is drawn
-//! (scene and where, cells, or out of view) is a line on stderr.
+//! as a page scene (`page_scenes.rs`) over its blanked cells; elsewhere, and
+//! if the GPU refuses the scene, as its cells.  An overlaid kind (a mark, a
+//! sweep, a flash, a beacon) is drawn by the GPU over the frame that shows
+//! its window, the root frame or a child frame (`MotionOverlay`), and
+//! elsewhere not at all: its text shows.  A one-shot kind that has settled,
+//! the landing among them, asks for no more frames; the landing's mark moves
+//! again only while it turns to the pointer. Under `ROMACS_DIAGNOSTICS=1`
+//! each change of how an animation is drawn (scene and where, cells, or out
+//! of view) is a line on stderr.
 use super::frame_stats::write_message;
 use romacs_display_protocol::display_rows::{FrameRow, RowKind};
 use romacs_display_protocol::face::FaceAttributes;
+use romacs_display_protocol::frame_time::{EventTime, FrameSample};
 use romacs_display_protocol::{FaceId, FrameGlyph, FrameGlyphBuffer, Rect};
 use romacs_display_protocol::types::Point;
-use romacs_display_protocol::text_animation::{MarkStyle, MotionOverlay, TextAnimation, TextAnimationKind, clear, paint};
+use romacs_display_protocol::text_animation::{MotionOverlay, TextAnimation, clear, paint};
 use romacs_renderer_wgpu::{WgpuGlyphAtlas, WgpuRenderer};
 use rustc_hash::FxHashSet;
 use std::collections::BTreeMap;
-use std::num::NonZeroU16;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
-use super::frame_sched::{frame_interval, phase_delay};
+use super::motion_clock::{LOOP_RATE, Motion};
 use super::page_scenes::{self, PageScene};
 
 /// Most motion one frame advances, however late it is.
 const MAX_STEP: Duration = Duration::from_millis(80);
 
-/// Actual samples advance motion. Late wakes must not move the display phase.
-#[derive(Clone, Copy)]
-struct MotionFrame {
-    at: Instant,
-    phase: Instant,
-}
-
 struct Running {
     animation: TextAnimation,
     /// Seconds of motion so far.
     moved: f64,
-    /// None after a stop.
-    last: Option<MotionFrame>,
+    /// The frame that last moved it; None after a stop.
+    last: Option<EventTime>,
     /// The cells for `moved`, computed once per frame reached.
     cells: Option<(f64, Vec<romacs_logo::Cell>)>,
     /// The scene drawing it on the GPU.
@@ -90,32 +84,31 @@ impl Running {
                 || self.drawn_as_scene() && self.scene.as_ref().is_some_and(|scene| scene.leans(pointer)))
     }
 
-    fn deadline(&self, now: Instant, rate: Option<NonZeroU16>) -> Option<Instant> {
-        let display = rate.filter(|_| self.gpu());
-        let fps = display.map_or(self.animation.fps, |hz| u32::from(hz.get()));
-        if fps == 0 { return None; }
-        let Some(last) = self.last else { return Some(now) };
-        // Glitch has its own burst boundaries. Even a wait exactly one
-        // frame long starts at the end of its hold, not the display phase.
-        let delay = match (&self.animation.kind, display) {
-            (TextAnimationKind::Mark { style: MarkStyle::Glitch, .. }, _) | (_, None) =>
-                Duration::from_secs_f64(self.animation.kind.next_frame(self.moved, fps)?),
-            (_, Some(hz)) => phase_delay(last.at - last.phase, frame_interval(hz)),
+    /// When it next changes what it shows, while it moves.  A loop keeps its
+    /// registered rate where that is lower than the clock's; one drawn only
+    /// by the GPU registers none.
+    fn motion(&self) -> Motion {
+        let kind = &self.animation.kind;
+        let moving = match self.animation.fps {
+            _ if self.gpu() && kind.settles_after().is_some() => Motion::one_shot(),
+            0 if self.gpu() => Motion::looping(LOOP_RATE),
+            fps => Motion::looping(fps),
         };
-        Some(last.at + delay)
+        match self.last.zip(kind.hold(self.moved)) {
+            Some((last, hold)) => moving.holding(last.plus(hold)),
+            None => moving,
+        }
     }
 
-    fn advance(&mut self, now: Instant, due: Instant) {
-        let phase = if let Some(last) = self.last {
-            // A wait it asked for is motion, not lateness.
-            let step = (now - last.at).min(MAX_STEP.max(due - last.at));
-            self.moved += step.as_secs_f64();
-            last.phase
-        } else {
-            // The first frame after a stop is the one it stopped at.
-            now
-        };
-        self.last = Some(MotionFrame { at: now, phase });
+    fn advance(&mut self, sample: FrameSample) {
+        // The first frame after a stop is the one it stopped at.
+        if let Some(last) = self.last {
+            // A wait it asked for, up to a refresh longer, is motion, not lateness.
+            let period = Duration::from_secs(1).checked_div(self.animation.fps).unwrap_or_default();
+            let asked = self.animation.kind.hold(self.moved).unwrap_or(period) + sample.interval();
+            self.moved += sample.since(last).min(MAX_STEP.max(asked)).as_secs_f64();
+        }
+        self.last = Some(sample.frame_time());
     }
 
     /// Whether the last painted frame drew it so a tick shows: not out of
@@ -210,7 +203,12 @@ impl TextAnimations {
 
     fn halt_if(&mut self, halted: bool, flag: impl Fn(&mut Self) -> &mut bool) {
         *flag(self) = halted;
-        if halted { for running in self.running.values_mut() { running.last = None; } }
+        if halted { self.stop(); }
+    }
+
+    /// Hold them where they are: the next frame drawn shows them there.
+    pub(crate) fn stop(&mut self) {
+        for running in self.running.values_mut() { running.last = None; }
     }
 
     /// The pointer's place in the window, none outside it.
@@ -218,26 +216,18 @@ impl TextAnimations {
 
     fn halted(&self) -> bool { self.unfocused || self.occluded }
 
-    fn needs_display_rate(&self) -> bool {
-        self.running.values().any(|r| r.gpu() && r.moves(self.halted(), self.pointer))
-    }
-
-    fn deadline(&self, now: Instant, rate: Option<NonZeroU16>) -> Option<Instant> {
+    /// What those that move ask of the window's clock.
+    pub(super) fn motion(&self) -> Motion {
         self.running.values().filter(|r| r.moves(self.halted(), self.pointer))
-            .filter_map(|r| r.deadline(now, rate)).min()
+            .fold(Motion::default(), |all, r| all.and(r.motion()))
     }
 
-    /// Advance every animation whose frame is due at NOW.
-    pub(crate) fn tick(&mut self, now: Instant, rate: Option<NonZeroU16>) -> bool {
-        let mut advanced = false;
+    /// Move them on to the frame about to be drawn.
+    pub(crate) fn advance(&mut self, sample: FrameSample) {
         let (halted, pointer) = (self.halted(), self.pointer);
         for running in self.running.values_mut().filter(|r| r.moves(halted, pointer)) {
-            if let Some(due) = running.deadline(now, rate).filter(|&due| due <= now) {
-                running.advance(now, due);
-                advanced = true;
-            }
+            running.advance(sample);
         }
-        advanced
     }
 
     /// Look up the frame's windows only when an overlay needs them.
@@ -450,39 +440,6 @@ fn clear_within_pruned(frame: &mut FrameGlyphBuffer, window: u64, rect: Rect) {
         |row| row_intersects_rect(row, window, rect),
         |_, glyph| if inside(glyph) && let FrameGlyph::Char { char, .. } = glyph { *char = ' '; },
     );
-}
-
-impl super::state::RenderApp {
-    /// Each root owns the motion of its scene and its children's overlays.
-    pub(super) fn service_text_animations(&mut self, now: Instant) -> Option<Instant> {
-        self.frame_windows.windows.values_mut()
-            .filter(|window| window.window().is_some() && window.render.present_mapping().is_some())
-            .filter_map(|window| service_window(window, now, Self::window_max_rate))
-            .min()
-    }
-}
-
-fn service_window(
-    window: &mut super::frame_windows::GuiFrameWindowState,
-    now: Instant,
-    rate: impl FnOnce(&super::frame_windows::GuiFrameWindowState) -> NonZeroU16,
-) -> Option<Instant> {
-    let pointer = window.render.pointer();
-    window.render.compositor.text_animations.point(pointer);
-    let rate = window.render.compositor.text_animations.needs_display_rate().then(|| rate(window));
-    let animations = &mut window.render.compositor.text_animations;
-    let advanced = animations.tick(now, rate);
-    let due = animations.deadline(now, rate);
-    if advanced { redraw(window); }
-    due
-}
-
-/// Redraw WINDOW whole: its scene changed with no new frame.
-fn redraw(window: &mut super::frame_windows::GuiFrameWindowState) {
-    let compositor = &mut window.render.compositor;
-    compositor.current_scene_generation = super::frame_state::next_scene_generation();
-    window.render.mark_dirty();
-    window.request_redraw();
 }
 
 #[cfg(test)]
