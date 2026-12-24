@@ -548,20 +548,23 @@ is; a message changed in place shows all the same, and so does usage."
         (should (= 3 (said)))))))
 
 (defun romacs-agent-log-queue-tests--dispatch (session via)
-  "Release SESSION's queued message VIA the filter or the idle timer."
-  (setf (romacs-agent-state session) 'idle)
-  (if (eq via 'filter)
-      (let ((host (romacs-agent-connection session)))
-        (setf (romacs-agent-caught-up session) nil)
-        (process-put host 'romacs-agent session)
-        (romacs-agent--filter host '("{\"attached\":1}")))
-    (romacs-agent--dispatch-soon session)
-    (let ((deadline (+ (float-time) 3)))
-      (while (and (memq session romacs-agent--dispatching) (< (float-time) deadline))
-        (accept-process-output nil 0.01)))))
+  "Release SESSION's queued message VIA the indicated dispatch path."
+  (unless (eq via 'completion) (setf (romacs-agent-state session) 'idle))
+  (pcase via
+    ('filter
+     (let ((host (romacs-agent-connection session)))
+       (setf (romacs-agent-caught-up session) nil)
+       (process-put host 'romacs-agent session)
+       (romacs-agent--filter host '("{\"attached\":1}"))))
+    ('renewal
+     (romacs-agent-renew--hold session 'test)
+     (romacs-agent-renew--release session 'test))
+    ('completion (romacs-agent--complete-turn session '(:type done :seq 1 :text "done")))
+    ('timer (romacs-agent--dispatch-soon session))))
 
 (ert-deftest romacs-agent-log-queue-failed-transport ()
-  (dolist (via '(filter timer admission))
+  (require 'romacs-agent-renew)
+  (dolist (via '(completion renewal filter timer admission))
     (dolist (harness '(claude codex agy))
       (romacs-agent-test-with-store
         (make-directory (romacs-agent--state-root) t)
@@ -581,6 +584,9 @@ is; a message changed in place shows all the same, and so does usage."
                   (progn
                     (romacs-agent-log-queue-tests--queue "later")
                     (romacs-agent-log-queue-tests--dispatch session via)
+                    (let ((deadline (+ (float-time) 3)))
+                      (while (and (not failed) (< (float-time) deadline))
+                        (accept-process-output nil 0.01)))
                     (should failed)
                     (should (equal (romacs-agent-log-queue-tests--rows) '("later")))
                     (should (equal (mapcar #'car (romacs-agent-store-queued id)) '("later")))

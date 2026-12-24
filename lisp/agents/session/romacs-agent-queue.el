@@ -89,10 +89,8 @@ Start at HEAD so results passing a queued draft stay together."
                  do (if (romacs-agent--wanted-item-p session item) (push item parts) (push item stale)))))
     (cons (nreverse parts) stale)))
 
-(defvar romacs-agent--failed nil
-  "While `romacs-agent--opened' dispatches a session: (SESSION . ITEMS),
-ITEMS the ones of SESSION whose write or delivery failed, as that failure
-leaves the dispatch (`romacs-agent--send-queue-group').  Nil otherwise.")
+(defvar romacs-agent--admitting-item nil
+  "The item whose synchronous sender must receive its own write error.")
 
 (defun romacs-agent--write-queue-group (session parts)
   "Write PARTS as one turn, restoring any uncommitted items on failure.
@@ -313,10 +311,11 @@ On a persistent connection keep the rows and callbacks until echoed."
                       (romacs-agent--finish-pending session))
                   (romacs-agent--observe (lambda () (romacs-agent--notify-delivered parts)))))))
           (romacs-agent--after-write "romacs-agent--changed" (lambda () (romacs-agent--changed session))))
-      ((error quit)
-       (when (eq (car romacs-agent--failed) session)
-         (setcdr romacs-agent--failed parts))
-       (signal (car err) (cdr err))))))
+      (error
+       (if (and (memq next (romacs-agent-queue session))
+                (not (memq romacs-agent--admitting-item parts)))
+           (throw 'queued-write-failed err)
+         (signal (car err) (cdr err)))))))
 
 (defun romacs-agent--dispatch-one (session)
   "Send or discard the next eligible item.  Return non-nil on progress:
@@ -325,7 +324,6 @@ is none: in no queue, it would be the next item again.
 A queued item is captured `sending' as it is chosen, before anything can
 wait (its validator), so nothing takes it out of the queue or changes it
 meanwhile; unwritten, it is let go again."
-  (when (eq (car romacs-agent--failed) session) (setcdr romacs-agent--failed nil))
   (let* ((romacs-agent--dispatch-connection (romacs-agent-connection session))
          (next (romacs-agent--next-item session)))
     (when next
@@ -369,11 +367,11 @@ Resume a stranded harness before writing any queued message."
         ((romacs-agent--stranded-p session) (romacs-agent--relaunch session))
         (t (setf (romacs-agent-dispatch session) 'busy)
            (unwind-protect
-               (let ((more t))
-                 (while more
-                   (setq more (or (romacs-agent--dispatch-one session)
-                                  (eq (romacs-agent-dispatch session) 'again)))
-                   (setf (romacs-agent-dispatch session) 'busy)))
+               (when-let* ((err (catch 'queued-write-failed
+                                  (while (or (romacs-agent--dispatch-one session)
+                                             (eq (romacs-agent-dispatch session) 'again))
+                                    (setf (romacs-agent-dispatch session) 'busy)))))
+                 (romacs-agent--raise session (list :type 'error :text (error-message-string err))))
              (setf (romacs-agent-dispatch session) nil)))))
 
 ;; Messages from other sessions that wait for a new turn go in one turn
@@ -422,9 +420,7 @@ first).  One timer for however many records come meanwhile."
     (push session romacs-agent--dispatching)
     (run-at-time 0 nil (lambda ()
                          (setq romacs-agent--dispatching (delq session romacs-agent--dispatching))
-                         (condition-case err
-                             (romacs-agent--dispatch session)
-                           (error (romacs-agent--raise session (list :type 'error :text (error-message-string err)))))))))
+                         (romacs-agent--dispatch session)))))
 
 ;;; Driver startup and queue progress
 
@@ -570,7 +566,7 @@ when given, is taken out of the queue should that fail, or its own write
 or delivery fail: its sender keeps it, and sends it again.  Another
 message's failure is not ITEM's: it is said on SESSION, a message whose
 write failed stays first for its next chance, and ITEM waits behind it."
-  (let ((romacs-agent--failed (list session)))
+  (let ((romacs-agent--admitting-item item))
     (condition-case err
         (progn
           ;; Not while its selection changes or something holds it: that resumes it.
@@ -578,10 +574,8 @@ write failed stays first for its next chance, and ITEM waits behind it."
             (romacs-agent--open session))
           (romacs-agent--dispatch session))
       (error
-       (if (and (cdr romacs-agent--failed) (not (memq item (cdr romacs-agent--failed))))
-           (romacs-agent--raise session (list :type 'error :text (error-message-string err)))
-         (when item (romacs-agent--dequeue session item))
-         (signal (car err) (cdr err)))))))
+       (when item (romacs-agent--dequeue session item))
+       (signal (car err) (cdr err))))))
 
 (defun romacs-agent-send (session text &optional delivered valid images messages user)
   "Send TEXT to SESSION's harness as the user's next message, then call
