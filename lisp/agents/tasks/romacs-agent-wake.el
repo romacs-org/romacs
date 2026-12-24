@@ -238,6 +238,8 @@ CHILD's, when read already."
             (romacs-agent--mark-owed child)
             ;; Newest first: an end is added in constant time.
             (push (cons child end) (gethash (romacs-agent-id parent) romacs-agent-tools--pending))))))
+      (when (or (gethash child romacs-agent-tools--held) (equal (romacs-agent-tools--wake-rule child) "all"))
+        (romacs-agent--watch-workers child))
       ;; They go at once, in one walk of the new ends alone.
       (when answered (romacs-agent-tools--drop-answered child handed answered))
       (romacs-agent-tools--wake-soon parent)

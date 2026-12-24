@@ -307,6 +307,36 @@
       (romacs-agent--read-owed-ends session 0 5)
       (should (equal (mapcar #'car (romacs-agent-ends session)) '(4))))))
 
+(ert-deftest romacs-agent-kept-worker-expiry-releases-without-reaping ()
+  (romacs-agent-kept-tests--with
+    (let* ((romacs-agent-reap-after nil)
+           (romacs-agent-tools--pending (make-hash-table :test #'equal))
+           (romacs-agent-tools--held (make-hash-table :test #'eq))
+           (romacs-agent-tools--waking (make-hash-table :test #'equal))
+           (child (romacs-agent--make :id romacs-agent-kept-tests--id :dir dir :state 'idle
+                                     :harness 'claude :options '(:parent "parent" :wake "all")))
+           (worker (romacs-mcp--object "type" "system" "subtype" "task_started" "task_type" "local_agent"
+                                        "tool_use_id" "x" "task_id" "job"))
+           (result (romacs-mcp--object "type" "result" "result" "interim"))
+           (time (- (float-time) 21598)))
+      (puthash "parent" (romacs-agent--make :id "parent" :dir root :state 'idle :harness 'claude) romacs-agent--sessions)
+      (puthash (romacs-agent-id child) child romacs-agent--sessions)
+      (puthash "parent" t romacs-agent-tools--waking)
+      (dolist (row (append (cl-subseq (romacs-agent-kept-tests--claude) 0 3)
+                           (list (romacs-agent-kept-tests--record 4 "out" worker)
+                                 (romacs-agent-kept-tests--record 5 "out" result))))
+        (puthash "t" time row)
+        (romacs-agent--record child row))
+      (romacs-agent-tools--wake child)
+      (should (gethash child romacs-agent-tools--held))
+      (should (equal "running" (romacs-agent-tools--status (romacs-agent-summary-held child))))
+      (let ((limit (+ (float-time) 6)))
+        (while (and (gethash child romacs-agent-tools--held) (< (float-time) limit))
+          (accept-process-output nil 0.1)))
+      (should-not (gethash child romacs-agent-tools--held))
+      (should (equal "completed" (romacs-agent-tools--status (romacs-agent-summary-held child))))
+      (should (equal (mapcar #'cadr (gethash "parent" romacs-agent-tools--pending)) '(5))))))
+
 (ert-deftest romacs-agent-kept-quiet-follow-up-supersedes-interim-on-disk ()
   (dolist (age '(28800 30))
     (romacs-agent-kept-tests--with
