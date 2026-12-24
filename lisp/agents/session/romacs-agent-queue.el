@@ -127,14 +127,20 @@ take their single row off the queue before launching."
         (when marked (romacs-agent--save-delivery session parts))
         (when early (romacs-agent--keep-item session (car parts)))))))
 
-(defun romacs-agent--notify-delivered (parts)
-  "Call each of PARTS' delivery callbacks and propagate the first failure."
-  (let ((failed nil))
-    (dolist (part parts)
-      (when-let* ((delivered (romacs-agent-item-delivered part)))
-        (condition-case err (funcall delivered)
-          ((error quit) (setq failed (or failed err))))))
-    (when failed (signal (car failed) (cdr failed)))))
+(defvar romacs-agent--delivering (make-hash-table :test #'eq)
+  "Groups still reserved by their session while delivery callbacks run.")
+
+(defun romacs-agent--notify-delivered (session parts)
+  "Run delivery callbacks for SESSION's PARTS and propagate the first failure."
+  (puthash parts session romacs-agent--delivering)
+  (unwind-protect
+      (let ((failed nil))
+        (dolist (part parts)
+          (when-let* ((delivered (romacs-agent-item-delivered part)))
+            (condition-case err (funcall delivered)
+              ((error quit) (setq failed (or failed err))))))
+        (when failed (signal (car failed) (cdr failed))))
+    (remhash parts romacs-agent--delivering)))
 
 (defun romacs-agent--queued-id-set (ids)
   "Index queued message IDS for lookup by value, or return nil for none."
@@ -199,7 +205,7 @@ take their single row off the queue before launching."
        "Confirming a message"
        (lambda ()
          (romacs-agent--unkeep-items session parts)
-         (romacs-agent--observe (lambda () (romacs-agent--notify-delivered parts))))))))
+         (romacs-agent--observe (lambda () (romacs-agent--notify-delivered session parts))))))))
 
 (defun romacs-agent--missing-write-p (session host group)
   "Whether SESSION's HOST proves it never stored GROUP.
@@ -311,7 +317,7 @@ On a persistent connection keep the rows and callbacks until echoed."
                 (if pending
                     (unless (eq (cadr pending) (romacs-agent-connection session))
                       (romacs-agent--finish-pending session))
-                  (romacs-agent--observe (lambda () (romacs-agent--notify-delivered parts)))))))
+                  (romacs-agent--observe (lambda () (romacs-agent--notify-delivered session parts)))))))
           (romacs-agent--after-write "romacs-agent--changed" (lambda () (romacs-agent--changed session))))
       ((error quit)
        (when (eq (car romacs-agent--failed) session) (setcdr romacs-agent--failed parts))

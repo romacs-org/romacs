@@ -315,7 +315,9 @@ returns an unheld item whose validator will ask again."
       (or (cl-loop for item in (romacs-agent-queue session)
                    thereis (and (memq (romacs-agent-item-held item) '(sending written)) (carries item)))
           (cl-loop for group in (gethash session romacs-agent--unconfirmed)
-                   thereis (cl-some #'carries (car group)))))))
+                   thereis (cl-some #'carries (car group)))
+          (cl-loop for parts being the hash-keys of romacs-agent--delivering using (hash-values owner)
+                   thereis (and (eq owner session) (cl-some #'carries parts)))))))
 
 (defun romacs-agent-tools--claim-end (child seq parent)
   "Reserve CHILD's end SEQ for the current wait by PARENT until send."
