@@ -48,9 +48,9 @@
     ("wide" "日本語のタイトル: ελληνικά και emoji 🚀 μαζί" running 4 :turn-start 45 :cwd "/w/gnosis/" :options (:objective "Schrift, 漢字かな交じり文 and Ελληνικά in one long line that has to be cut somewhere"))
     ("lines" "A title\nof two lines" running 4 :turn-start 45 :cwd "/w/gnosis/" :options (:objective "First line\nand a second"))
     ;; What ended.
-    ("done" "References to the old name" idle 180 :done-seq 3)
+    ("done" "References to the old name" idle 180 :done-seq 3 :reply "**Done.** All 14 references are gone, `beta` has it.\n\nMore")
     ("done-long" ,romacs-agent-board-gallery-long idle 7300 :done-seq 3)
-    ("idle" "forge: hardware" idle 18000 :cwd "/w/forge/")
+    ("idle" "forge: hardware" idle 18000 :cwd "/w/forge/" :reply "The new machine takes the heavy lanes.")
     ("ended" "forge: draining" ended 200000 :done-seq 3 :seen-seq 3 :cwd "/w/forge/")
     ("detached" "One letter" detached 9000000 :cwd "/w/forge/")
     ("namesake" "Another forge" idle 70 :cwd "/play/forge/")

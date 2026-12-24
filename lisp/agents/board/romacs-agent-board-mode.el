@@ -343,6 +343,15 @@ A parent:ID term matches threads directly delegated by session ID."
 
 ;;; Projects
 
+(defun romacs-agent-board--stop-p (row)
+  "Whether motion stops on ROW: not on the heading of what shows under it."
+  (or (not (eq (plist-get row :kind) 'section)) (plist-get row :closed)))
+
+(defun romacs-agent-board--goto-stop (id)
+  "Move to the row named ID, or past it when motion does not stop there."
+  (romacs-list-goto id)
+  (when-let* ((row (romacs-list-row)) ((not (romacs-agent-board--stop-p row)))) (romacs-list-next)))
+
 (defun romacs-agent-board-toggle-fold ()
   "Fold this item's project, or show it again; on the row of the finished
 threads it folds, show those, or fewer again."
@@ -356,26 +365,30 @@ threads it folds, show those, or fewer again."
     (when romacs-agent-board--words (user-error "A filter shows all it finds"))
     (setf (alist-get section romacs-agent-board--folds nil t #'equal) next)
     (romacs-agent-board--redraw)
-    (romacs-list-goto (or (and rest (eq next 'open)
-                               (cl-find-if-not (lambda (id) (member id shown))
-                                               (mapcar (lambda (row) (plist-get row :id)) (romacs-list-shown-rows))))
-                          (and rest (cons 'fold section))
-                          (cons 'section section)))
+    (romacs-agent-board--goto-stop
+     (or (and rest (eq next 'open)
+              (cl-find-if-not (lambda (id) (member id shown))
+                              (mapcar (lambda (row) (plist-get row :id)) (romacs-list-shown-rows))))
+         (and rest (cons 'fold section))
+         (cons 'section section)))
     (romacs-list-highlight)
     (romacs-agent-board--acknowledge)))
 
 (defun romacs-agent-board-next-project (&optional n)
-  "Move to the Nth next project's heading (previous, N negative)."
+  "Move to the first thread of the Nth next project (previous, N negative),
+or to the heading of a folded one."
   (interactive "p" romacs-agent-board-mode)
   (let* ((n (or n 1)) (rows (romacs-list-shown-rows))
-         (rest (memq (romacs-list-row) (if (< n 0) (nreverse rows) rows)))
-         (headings (cl-loop for row in (cdr rest) when (eq (plist-get row :kind) 'section) collect (plist-get row :id))))
-    (when headings
-      (romacs-list-goto (nth (1- (min (abs n) (length headings))) headings))
+         (starts (cl-loop for (row next) on rows when (eq (plist-get row :kind) 'section)
+                          collect (if (plist-get row :closed) row next)))
+         (rest (cdr (memq (romacs-list-row) (if (< n 0) (reverse rows) rows))))
+         (to (seq-filter (lambda (row) (memq row starts)) rest)))
+    (when to
+      (romacs-list-goto (plist-get (nth (1- (min (abs n) (length to))) to) :id))
       (romacs-list-highlight))))
 
 (defun romacs-agent-board-previous-project (&optional n)
-  "Move to the Nth previous project's heading."
+  "Move to the first thread of this project, or of the Nth previous one."
   (interactive "p" romacs-agent-board-mode)
   (romacs-agent-board-next-project (- (or n 1))))
 
@@ -571,6 +584,9 @@ it, and what the thread runs on."
               romacs-list-empty-function #'romacs-agent-board--empty
               romacs-list-empty-mark 'romacs-agent-board-mark
               romacs-list-banner 'rule
+              romacs-list-stop-function #'romacs-agent-board--stop-p
+              ;; A project's first thread shows with its heading.
+              scroll-margin 2
               romacs-list-live-function #'romacs-agent-board--live-p
               romacs-list-fresh-function #'romacs-agent-board--fresh)
   (add-hook 'pre-command-hook #'romacs-agent-board--key-pressed nil t)

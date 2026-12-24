@@ -72,17 +72,18 @@ section, a fold's as (more N), a thread's as its id."
         (romacs-agent-board--redraw)
         (cl-flet ((ids () (mapcar (lambda (row) (or (car-safe (plist-get row :id)) (plist-get row :id))) (romacs-list-shown-rows))))
           (should (equal (ids) '(section "a" "c" section "b")))
-          ;; From heading to heading, where the project folds and unfolds.
+          ;; From project to project, each of which folds and unfolds.
           (romacs-list-goto "c")
           (call-interactively (keymap-lookup romacs-agent-board-mode-map "M-n"))
-          (should (eq (plist-get (romacs-list-row) :kind) 'section))
+          (should (equal (plist-get (romacs-list-row) :id) "b"))
           (call-interactively (keymap-lookup romacs-agent-board-mode-map "M-p"))
-          (should (equal (plist-get (romacs-list-row) :id) (cons 'section "~/src/one")))
+          (should (equal (plist-get (romacs-list-row) :id) "a"))
           (call-interactively (keymap-lookup romacs-agent-board-mode-map "TAB"))
           (should (equal (ids) '(section section "b")))
           (should (eq (plist-get (romacs-list-row) :kind) 'section))
           (call-interactively (keymap-lookup romacs-agent-board-mode-map "RET"))
           (should (equal (ids) '(section "a" "c" section "b")))
+          (should (equal (plist-get (romacs-list-row) :id) "a"))
           (romacs-list-goto "c")
           (call-interactively (keymap-lookup romacs-agent-board-mode-map "."))
           ;; The project alone, not one whose name starts as its does.

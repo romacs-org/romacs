@@ -28,7 +28,8 @@ WIDTH columns wide."
   "The lines ROW is drawn in, but the blank one over a heading."
   (split-string (string-trim-left (substring-no-properties (funcall romacs-list-line-function row romacs-list-drawn-width)) "\n") "\n"))
 
-;; Defects: a title of two lines breaks its row; a long tool's name takes
+;; Defects: entries of unlike heights, whose box jumps in size as point
+;; moves; a title of two lines breaks its row; a long tool's name takes
 ;; the place of the time; a line runs past the drawer; no title, no words.
 (ert-deftest romacs-agent-board-gallery-keeps-every-line-whole ()
   (romacs-agent-board-gallery-tests--with
@@ -41,11 +42,22 @@ WIDTH columns wide."
             (dolist (row (romacs-list-shown-rows))
               (let ((lines (romacs-agent-board-gallery-tests--lines row)) (thread (eq (plist-get row :kind) 'thread)))
                 (ert-info ((format "%s at %d: %S" (plist-get row :id) width lines))
-                  (should (<= (length lines) (if thread 2 1)))
+                  (should (= (length lines) (if thread 2 1)))
                   (dolist (line lines) (should (<= (string-width line) width)))
                   (when thread
-                    ;; Words, then two columns of room, then when.
+                    ;; Words, then room, then when; under it, words.
+                    (should (string-match-p "[[:alnum:]]" (cadr lines)))
                     (should (string-match-p "[[:alpha:]].*  +\\(?:now\\|[0-9]+[smhd]\\)\\'" (car lines)))))))))))))
+
+;; Defect: moving stopped on headings, a box of another size between threads.
+(ert-deftest romacs-agent-board-gallery-moves-from-thread-to-thread ()
+  (romacs-agent-board-gallery-tests--with
+    (draw 55)
+    (let ((threads (cl-loop for row in (romacs-list-shown-rows)
+                            when (eq (plist-get row :kind) 'thread) collect (plist-get row :id))))
+      (romacs-list-goto (car threads))
+      (should (equal threads (cl-loop repeat (length threads)
+                                      collect (plist-get (romacs-list-row) :id) do (romacs-list-next)))))))
 
 ;; Defect: the counts of a folded project ran past a narrow drawer.
 (ert-deftest romacs-agent-board-gallery-folded-headings-fit ()
@@ -66,7 +78,8 @@ WIDTH columns wide."
     (draw 80)
     (romacs-list-goto "settled")
     (let ((project (romacs-agent-board--project-of (romacs-list-row))))
-      (cl-flet ((named () (string-search (cadr project) (buffer-substring (pos-bol) (pos-eol)))))
+      (cl-flet ((named () (let ((bounds (romacs-list-row-bounds)))
+                            (string-search (cadr project) (buffer-substring (car bounds) (cdr bounds))))))
         (should (named))
         (setq romacs-agent-board--project project)
         (romacs-agent-board--render (current-buffer) 80 t)

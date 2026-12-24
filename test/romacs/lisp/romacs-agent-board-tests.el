@@ -98,7 +98,7 @@ STATE AGE &rest FIELDS), and `rows' the board's rows for a VIEW plist."
     (setf (romacs-agent-state (romacs-agent-get "w1")) 'running)
     (let ((lead (car (rows))))
       (should (equal (romacs-agent-board-tests--ids (rows)) '("lead")))
-      (should (string-search "1 worker " (substring-no-properties (romacs-agent-board--line lead 80)))))))
+      (should (string-search "1 worker" (substring-no-properties (romacs-agent-board--line lead 80)))))))
 
 (ert-deftest romacs-agent-board-filters-by-words ()
   (romacs-agent-board-tests--with
@@ -137,10 +137,12 @@ STATE AGE &rest FIELDS), and `rows' the board's rows for a VIEW plist."
       (let ((lines (split-string (substring-no-properties (romacs-agent-board--line (car (rows)) width)) "\n")))
         (should (= (length lines) 2))
         (should (= (string-width (car lines)) (1- width)))
-        (should (string-match-p "\\` +Port the theme +working +now\\'" (car lines)))
-        (should (string-match-p "\\` +Name each colour's role\\'" (cadr lines)))))
-    ;; What one at rest was after is no news.
-    (should-not (string-search "\n" (romacs-agent-board--line (cadr (rows)) 100)))))
+        (should (string-match-p "\\` +Port the theme +now\\'" (car lines)))
+        (should (string-match-p "\\` +Name each colour's role +working\\'" (cadr lines)))))
+    ;; Over, it says how it ended: its reply's first line, plain.
+    (setf (romacs-agent-reply (romacs-agent-get "b")) "\n**Done.** It is `in`.\nMore")
+    (let ((romacs-agent-glyphs t))
+      (should (string-match-p "\n +Done\\. It is in\\. *\\'" (substring-no-properties (romacs-agent-board--line (cadr (rows)) 100)))))))
 
 (ert-deftest romacs-agent-board-project-names-disambiguate-same-basenames ()
   (romacs-agent-board-tests--with
@@ -211,11 +213,11 @@ Record each chat shown in `shown' as (SESSION ACTION)."
             (dolist (session (hash-table-values romacs-agent--sessions))
               (setf (romacs-agent-dir session) dir))
             (romacs-agent-board-tests--board
-              ;; Shown anew, on the first thread; n and p stop at rows and headings alone.
+              ;; Shown anew, on the first thread; n and p stop at threads alone.
               (should (equal (romacs-agent-board-tests--at) "a"))
               (romacs-list-previous 3)
-              (should (equal (romacs-agent-board-tests--at) '(section . "/p/one")))
-              (romacs-list-next 2)
+              (should (equal (romacs-agent-board-tests--at) "a"))
+              (romacs-list-next 1)
               (should (equal (romacs-agent-board-tests--at) "b"))
               (romacs-list-next 5)
               (should (equal (romacs-agent-board-tests--at) "b"))
@@ -389,7 +391,7 @@ Record each chat shown in `shown' as (SESSION ACTION)."
                   (romacs-agent--summary-stale "p")))
         (ask "r1" "make\ninstall")
         (romacs-agent-board-tests--board
-          (should (string-search "one · Bash · make" (buffer-string)))
+          (should (string-match-p "one · make\\_>.* Bash" (buffer-string)))
           (ask "r2" "rm -r build")
           (cl-letf (((symbol-function 'romacs-agent-respond) (lambda (_ id &rest _) (push id answered))))
             (romacs-agent-board-approve)
@@ -537,8 +539,8 @@ Record each chat shown in `shown' as (SESSION ACTION)."
         (keymap-set first "a" #'quit-window)
         (keymap-set second "b" #'quit-window)
         (use-local-map first)
-        ;; On a heading: on a thread its model stands there.
-        (romacs-list-previous 1)
+        ;; On a folded heading: on a thread its model stands there.
+        (romacs-agent-board-toggle-fold)
         (should (string-search "a close" (romacs-agent-board--footer)))
         ;; Changing maps here edits neither map.
         (use-local-map second)
