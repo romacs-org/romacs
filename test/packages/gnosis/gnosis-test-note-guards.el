@@ -15,7 +15,7 @@
 (require 'gnosis-library-cite)
 
 (defmacro gnosis-test-notes--with-vault (&rest body)
-  "Run BODY in a fresh vault, killing only the buffers it opened."
+  "Run BODY in a fresh vault, killing only the buffers of its files."
   (declare (indent 0) (debug t))
   `(gnosis-test-with-db
      (let* ((gnosis-nodes-dir (expand-file-name "nodes/" gnosis-dir))
@@ -23,13 +23,13 @@
             (gnosis-journal-file t) (gnosis-journal-todo-files nil)
             (gnosis-journal-new-entry-template nil)
             (gnosis-nodes-timestring nil) (org-id-track-globally nil)
-            (make-backup-files nil) (create-lockfiles nil)
-            (buffers (buffer-list)))
+            (make-backup-files nil) (create-lockfiles nil))
        (make-directory gnosis-journal-dir t)
        (save-window-excursion
          (unwind-protect (progn ,@body)
-           (dolist (buffer (seq-difference (buffer-list) buffers))
-             (when (buffer-live-p buffer)
+           (dolist (buffer (buffer-list))
+             (when-let* ((file (buffer-file-name buffer))
+                         ((file-in-directory-p file gnosis-dir)))
                (with-current-buffer buffer (set-buffer-modified-p nil))
                (kill-buffer buffer))))))))
 
@@ -76,12 +76,14 @@
   (gnosis-test-notes--with-vault
     (let ((gnosis-journal-templates '(("Ask" . (lambda () (signal 'quit nil)))))
           (gnosis-journal-new-entry-template "Ask")
-          (before (buffer-list)))
-      (should (eq 'quit (condition-case nil (gnosis-journal-capture "A long thought")
-                          (quit 'quit))))
-      (should (member "A long thought"
-                      (mapcar (lambda (buffer) (with-current-buffer buffer (buffer-string)))
-                              (seq-difference (buffer-list) before))))
+          draft)
+      (unwind-protect
+          (progn
+            (cl-letf (((symbol-function 'display-buffer) (lambda (buffer &rest _) (setq draft buffer))))
+              (should (eq 'quit (condition-case nil (gnosis-journal-capture "A long thought")
+                                  (quit 'quit)))))
+            (should (equal "A long thought" (with-current-buffer draft (buffer-string)))))
+        (when draft (kill-buffer draft)))
       (should-not (file-exists-p (gnosis-journal--file))))))
 
 (ert-deftest gnosis-notes-declined-task-id-changes-nothing ()

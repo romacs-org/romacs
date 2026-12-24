@@ -268,8 +268,8 @@ named, under today's implementation and the raised retention."
   "Run BODY in a fresh rendered exam view, killed afterwards."
   (declare (indent 0) (debug t))
   `(save-window-excursion
-     (gnosis-exam)
-     (let ((view (get-buffer gnosis-exam-buffer-name)))
+     (let* ((gnosis-exam-buffer-name (generate-new-buffer-name "*Gnosis Exams Test*"))
+            (view (progn (gnosis-exam) (current-buffer))))
        (unwind-protect
            (with-current-buffer view (goto-char (point-min)) ,@body)
          (when (buffer-live-p view)
