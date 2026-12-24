@@ -45,9 +45,8 @@ What there is to read, watch and hear, in one SQLite database: found by scans, s
 ## Tests
 
 `tools/test-ert` on `test/romacs/lisp/library/library-tests.el`. Workers' jobs run in
-its own VM but for one test. The probes
-`crates/romacs-vm-gui/harness/scaling/probes/library-rows.el` and
-`crates/romacs-vm-gui/harness/scaling/probes/library-scan.el` hold the cost of a key and of a piece of a scan.
+its own VM but for one test. The probes `library-rows.el` and `library-scan.el` in
+`crates/romacs-vm-gui/harness/scaling/probes` hold the cost of a key and of a piece of a scan.
 
 ## Traps
 
