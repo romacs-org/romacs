@@ -29,6 +29,9 @@ pub const SURFACE_REPAINTS: &str = "render.surface-repaints";
 /// root pass knows by its id is read as glyphs, and counted, only when it
 /// is tessellated or under the cursor.
 pub const GLYPHS_WALKED: &str = "render.glyphs-walked";
+/// Glyphs any pass read out of the frame's rows, whatever for: more than
+/// `GLYPHS_WALKED`, which counts what is handed to a glyph pass.
+pub use romacs_display_protocol::display_rows::GLYPHS_READ;
 /// A glyph's font identity hashed (`WgpuGlyphAtlas::glyph_font_identity_for_char`).
 pub const FONT_IDENTITIES: &str = "render.font-identities";
 /// Bytes written to the GPU: vertex arenas and glyph atlas pages.
@@ -37,7 +40,7 @@ pub const BYTES_UPLOADED: &str = "render.bytes-uploaded";
 pub const SUBMIT_INSTRUCTIONS: &str = "render.submit-instructions";
 
 /// Every count above.
-pub const COUNTS: [&str; 11] = [
+pub const COUNTS: [&str; 12] = [
     ROWS_TESSELLATED,
     ROWS_REUSED,
     CURSOR_ROWS,
@@ -46,6 +49,7 @@ pub const COUNTS: [&str; 11] = [
     ROWS_CACHE_BYTES,
     SURFACE_REPAINTS,
     GLYPHS_WALKED,
+    GLYPHS_READ,
     FONT_IDENTITIES,
     BYTES_UPLOADED,
     SUBMIT_INSTRUCTIONS,

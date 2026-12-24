@@ -9,11 +9,14 @@ use super::super::super::glyph_atlas::{AnyAtlasEntry, WgpuGlyphAtlas};
 use super::super::super::vertex::RectInstance;
 use super::super::frame_pass::{BoxSpan, BoxSpanAccumulator, FrameParams};
 use super::super::layer_backgrounds::{BackgroundBuckets, RowBgBands, RowBgBandsBuilder};
+use super::super::layer_media::Media;
 use super::super::layer_text::{
     CoveragePaint, PassLines, SeenGlyphKeys, TextStreams, TextTessellator, extend_moved_rects, subpixel_allowed,
 };
 use super::super::{GlyphRenderStats, WgpuRenderer};
+use super::super::panes::PaneVertices;
 use super::GlyphLayers;
+use super::vectors::StretchVectors;
 
 /// Every layer some of a frame's glyphs draw, kept apart by kind, each in
 /// glyph order: the text rows' lines, text and boxes apart from the chrome
@@ -27,6 +30,9 @@ pub(in crate::renderer) struct Tessellated {
     /// Box runs' fills (where an image leaves its slot bare) and edges.
     box_fills: [Vec<RectInstance>; 2],
     box_edges: [Vec<RectInstance>; 2],
+    /// Tree connectors and rules.
+    vectors: [StretchVectors; 2],
+    media: Vec<Media>,
 }
 
 impl Tessellated {
@@ -36,11 +42,13 @@ impl Tessellated {
     pub(in crate::renderer) fn extend_moved(&mut self, other: &Self, dy: f32, paint: Option<&dyn Fn(u32) -> Option<CoveragePaint>>) {
         self.backgrounds.extend_moved(&other.backgrounds, dy);
         extend_moved_rects(&mut self.borders, &other.borders, dy);
+        self.media.extend(other.media.iter().map(|media| media.moved(dy)));
         for pass in 0..2 {
             self.lines[pass].extend_moved(&other.lines[pass], dy);
             self.text[pass].extend_moved(&other.text[pass], dy, paint);
             extend_moved_rects(&mut self.box_fills[pass], &other.box_fills[pass], dy);
             extend_moved_rects(&mut self.box_edges[pass], &other.box_edges[pass], dy);
+            self.vectors[pass].extend_moved(&other.vectors[pass], dy);
         }
     }
 
@@ -56,6 +64,8 @@ impl Tessellated {
     pub(in crate::renderer) fn y_extent(&self) -> Option<(f32, f32)> {
         let rects = self.rects().map(|rect| (rect.bounds[1], rect.bounds[3]));
         rects.chain(self.text.iter().flat_map(TextStreams::y_extents))
+            .chain(self.vectors.iter().flat_map(StretchVectors::y_extents))
+            .chain(self.media.iter().filter_map(Media::y_extent))
             .reduce(|(top, bottom), (t, b)| (top.min(t), bottom.max(b)))
     }
 
@@ -67,7 +77,8 @@ impl Tessellated {
     /// The bytes it holds.
     pub(in crate::renderer) fn bytes(&self) -> usize {
         let rects = self.rects().count() * size_of::<RectInstance>();
-        rects + self.text.iter().map(TextStreams::bytes).sum::<usize>()
+        rects + self.text.iter().map(TextStreams::bytes).sum::<usize>() + self.vectors.iter().map(StretchVectors::bytes).sum::<usize>()
+            + size_of_val(&*self.media)
     }
 
     /// The layers a pass draws, with STATS.
@@ -83,6 +94,9 @@ impl Tessellated {
             box_edges: self.box_edges,
             text: self.text,
             lines: self.lines.map(PassLines::finish),
+            vectors: self.vectors,
+            media: self.media,
+            panes: PaneVertices::default(),
             stats,
         }
     }
@@ -106,7 +120,7 @@ impl WgpuRenderer {
         let mut glyphs = glyphs.enumerate().peekable();
         let mut previous = None;
         while let Some((index, glyph)) = glyphs.next() {
-            Self::push_glyph(&mut out, params, &bands, glyph);
+            self.push_glyph(&mut out, params, &bands, glyph);
             let next = glyphs.peek().map(|(_, g)| *g);
             text.tessellate_glyph(&mut out.text, index, glyph, [previous, next]);
             previous = Some(glyph);
@@ -114,12 +128,15 @@ impl WgpuRenderer {
         out
     }
 
-    /// Add GLYPH's background, border and lines, as BANDS make its row, to OUT.
-    pub(in crate::renderer) fn push_glyph(out: &mut Tessellated, params: &FrameParams<'_>, bands: &RowBgBands, glyph: &FrameGlyph) {
+    /// Add GLYPH's background, border, lines, vectors and media, as BANDS make its row, to OUT.
+    pub(in crate::renderer) fn push_glyph(&self, out: &mut Tessellated, params: &FrameParams<'_>, bands: &RowBgBands, glyph: &FrameGlyph) {
         Self::push_background(&mut out.backgrounds, params, bands, glyph);
         Self::push_border(&mut out.borders, glyph, params.offset);
+        out.media.extend(Media::of(glyph, params.offset));
         if let Some(role) = glyph.row_role() {
-            Self::push_lines(&mut out.lines[usize::from(role.is_chrome())], params, glyph);
+            let pass = usize::from(role.is_chrome());
+            Self::push_lines(&mut out.lines[pass], params, glyph);
+            out.vectors[pass].push(params, self.scale_factor, glyph);
         }
     }
 

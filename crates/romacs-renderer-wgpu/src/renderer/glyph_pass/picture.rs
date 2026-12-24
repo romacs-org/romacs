@@ -4,8 +4,9 @@
 //! text uploaded. The root pass keeps one beside its rows (`RowCache`);
 //! each child frame has one of its own.
 //!
-//! What is animated is not in it: cursors, a selection band, images,
-//! surfaces and motion overlays are read from the frame at every draw.
+//! What is animated is not in it: cursors, a selection band and motion
+//! overlays are read from the frame at every draw, and of an image or a
+//! surface it holds only which one draws where (`Media`).
 
 use romacs_display_protocol::font::FontCatalogGeneration;
 use romacs_display_protocol::frame_glyphs::FrameGlyphBuffer;

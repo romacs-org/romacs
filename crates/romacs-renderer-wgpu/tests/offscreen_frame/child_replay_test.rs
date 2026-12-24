@@ -3,6 +3,7 @@
 //! draw's. Whatever its instances depend on that changed walks it again.
 use super::*;
 use romacs_display_protocol::{RootSurfaceRect, call_count};
+use romacs_display_protocol::frame_glyphs::{RuleStyle, StretchLook, TreeConnector, TreeNodeKind};
 use romacs_renderer_wgpu::renderer::PreparedChildFrame;
 use romacs_renderer_wgpu::{GlyphPicture, SnapshotSize, cost};
 
@@ -19,7 +20,7 @@ struct Look {
 
 const PLAIN: Look = Look { scale: 1.0, x: 6.0, width: 60.0, radius: 0.0, alpha: 1.0, cursor: false };
 
-/// A child 60 by 40 of LINES, a filled box cursor on its first character
+/// A child 60 by 40 of LINES, each ending in a rule and a tree connector, a filled box cursor on its first character
 /// and a bar on another window's, with IDENTITY as its layout identity.
 fn child(lines: &[&str], identity: u64) -> FrameGlyphBuffer {
     let mut frame = FrameGlyphBuffer::with_size(60.0, 40.0);
@@ -32,6 +33,9 @@ fn child(lines: &[&str], identity: u64) -> FrameGlyphBuffer {
         for (x, char) in [4.0, 12.0, 20.0, 28.0].into_iter().zip(line.chars()) {
             builder.add_char(char, (x, y, builder.slot_row(y)), (8.0, 16.0, 12.0), FaceId::new(0), BoxVerticalEdges::Both);
         }
+        let tree = TreeConnector { step_px: 8, rails: 1, node: TreeNodeKind::Ring, rail_color: Color::GREEN, node_color: Color::WHITE, ..TreeConnector::default() };
+        let look = StretchLook { tree: Some(Box::new(tree)), rule: Some(RuleStyle::Hairline), ..StretchLook::default() };
+        builder.add_stretch((36.0, y, builder.slot_row(y)), (20.0, 16.0), Color::BLACK, FaceId::new(0), look);
     }
     let cursor = |id, x, style, active| WindowCursor {
         window_id: DisplayWindowId::new(id), x, y: 2.0, width: 8.0, height: 16.0, style,
@@ -89,7 +93,7 @@ fn an_unchanged_child_is_drawn_again_with_no_walk_and_no_text_uploaded() {
             let (_, [_, _, replayed]) = draw(&mut h, Some(&mut picture), &frame, look);
             // What is left is its box and cursors, whatever its text.
             let (_, [_, _, boxed]) = draw(&mut h, None, &child(&[], 0), look);
-            assert_eq!(replayed, boxed, "{label}: a replay uploads no text");
+            assert_eq!(replayed, boxed, "{label}: a replay uploads none of its text or marks");
             assert!(replayed < uploaded);
         }
     }

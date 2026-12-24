@@ -62,3 +62,58 @@ fn an_unchanged_child_under_a_changed_root_is_neither_walked_nor_uploaded() {
     drawn(&mut renderer, &mut render, &root);
     assert!(render.compositor.child_pictures.is_empty(), "its picture went with it");
 }
+
+/// A child warmed, its text taken out under a covering animation, dismissed
+/// into a ghost that keeps that picture, then shown again plain: each draws
+/// what a pass with no picture kept draws.
+#[test]
+fn a_covered_dismissed_and_reopened_child_never_draws_a_stale_picture() {
+    use super::motion_overlays::{drawer, marked_card};
+    use romacs_display_protocol::frame_time::observe_platform_now;
+    use romacs_display_protocol::text_animation::{MarkStyle, TextAnimation, TextAnimationKind};
+    use std::time::Duration;
+    let mut renderer = romacs_renderer_wgpu::gpu_policy::test_gpu::renderer(W, H).expect("GPU required for a child frame's replay");
+    let mut render = GuiFrameRenderState::new(42, renderer.device(), 1.0);
+    let mut root = FrameGlyphBuffer::with_size(96.0, 64.0);
+    crate::render_thread::place_frame(&mut root, DisplayFrameId::new(42), DisplayFrameId::new(0), 0.0, 0.0, 0, 0.0, Color::BLACK, 1.0);
+    render.set_current_frame(Some(root.clone()));
+    render.compositor.child_frames.set_motion(true);
+    let card = || { let mut card = marked_card(); card.layout_identity = 7; card };
+    let start = observe_platform_now();
+    let at = |ms| start.plus(Duration::from_millis(ms));
+    let draw_at = drawer(root.clone());
+    // The pixels at MS, those of a pass with no picture kept, and whether
+    // the child replayed.
+    let stage = |renderer: &mut WgpuRenderer, render: &mut GuiFrameRenderState, ms, label: &str| {
+        render.compositor.child_frames.advance_reveals(at(ms));
+        let kept = std::mem::take(&mut render.compositor.child_pictures);
+        let fresh = draw_at(renderer, render, at(ms));
+        render.compositor.child_pictures = kept;
+        let before = call_count::of(cost::CHILD_REPLAYS);
+        let drawn = draw_at(renderer, render, at(ms));
+        assert!(drawn == fresh, "{label}: the pixels of a fresh draw");
+        (drawn, call_count::of(cost::CHILD_REPLAYS) - before)
+    };
+    assert!(render.update_child_frame(card()));
+    render.compositor.child_frames.advance_reveals(start);
+    let (plain, _) = stage(&mut renderer, &mut render, 200, "warm");
+    assert_eq!(stage(&mut renderer, &mut render, 201, "again").1, 1, "the warm child replays");
+    let kind = TextAnimationKind::Mark { style: MarkStyle::Spin, epoch: 1, colour: [255; 3], accent: [0; 3] };
+    let mark = TextAnimation { window: 7, top: 0, cols: 2, rows: 1, anchor: Some(3), rise: Some((16.0, 16.0)), row_byte: Some(3),
+                               fps: 30, moving: true, still: false, kind };
+    render.compositor.text_animations.replace(vec![(1, mark)]);
+    render.compositor.text_animations.prepare_scenes(&root, true, None, 1.0, &mut renderer);
+    let (covered, _) = stage(&mut renderer, &mut render, 210, "covered");
+    assert!(covered != plain, "the mark shows");
+    render.compositor.text_animations.replace(Vec::new());
+    assert!(render.remove_child_frame(43));
+    for ms in [220, 230, 250] {
+        assert!(stage(&mut renderer, &mut render, ms, "its ghost").0 != plain);
+    }
+    render.show_child_frame(43);
+    assert!(render.update_child_frame(card()));
+    stage(&mut renderer, &mut render, 260, "reopened");
+    let (settled, _) = stage(&mut renderer, &mut render, 600, "settled");
+    assert!(settled == plain, "the card as it was");
+    assert_eq!(stage(&mut renderer, &mut render, 601, "settled again").1, 1, "and it replays");
+}

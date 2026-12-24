@@ -12,6 +12,7 @@ use super::super::glyph_atlas::{AnyAtlasEntry, WgpuGlyphAtlas};
 use super::super::vertex::RectInstance;
 use super::frame_pass::{FrameParams, FramePassCtx};
 use super::scissor::SurfaceScissor;
+use super::layer_media::Media;
 use super::layer_text::TextStreams;
 use super::{GlyphRenderStats, PassPipelines, WgpuRenderer};
 use super::super::vertex::Uniforms;
@@ -60,10 +61,12 @@ pub(super) struct ChildContent {
 
 mod picture;
 mod uploads;
+mod vectors;
 mod walk;
 pub use picture::GlyphPicture;
 pub(super) use picture::{Under, distinct_pages};
-pub(super) use uploads::{KeptArena, LayerUploads, Upload, upload};
+pub(super) use uploads::{KeptArena, LayerUploads, Upload, Uploading, upload};
+use vectors::StretchVectors;
 pub(super) use walk::{Tessellated, count_text};
 
 /// The layers a glyph pass draws, its cursors apart.
@@ -86,6 +89,13 @@ pub(super) struct GlyphLayers {
     pub(super) text: [TextStreams; 2],
     /// The text rows' underlines, overlines and strike-throughs, then the chrome rows'.
     pub(super) lines: [Vec<RectInstance>; 2],
+    /// The text rows' tree connectors and rules, then the chrome rows'.
+    vectors: [StretchVectors; 2],
+    /// The frame's images and surfaces, whose pictures are looked up as they
+    /// are drawn.
+    pub(super) media: Vec<Media>,
+    /// The root frame's panes; a child frame draws none.
+    pub(super) panes: super::panes::PaneVertices,
     /// The frame's glyph counts, before any is drawn.
     pub(super) stats: GlyphRenderStats,
 }
@@ -125,6 +135,7 @@ impl WgpuRenderer {
     ///   3. text rows' boxes, vectors, text and lines, then their media
     ///   4. chrome rows' backgrounds and pills, boxes, text, lines, images
     ///   5. front cursors (bar, hbar, hollow), their light, and borders
+    ///   6. the root's panes, over everything its windows drew (VM2-PANE-CHROME)
     ///
     /// Its rectangles and text are drawn from KEPT, uploaded before, when given.
     pub(super) fn draw_glyph_layers(
@@ -151,6 +162,7 @@ impl WgpuRenderer {
         self.draw_selection_band(ctx);
         self.draw_text_and_overlay_passes(ctx, (layers, uploads), atlas, &mut stats);
         self.draw_cursor_layer(ctx, &chrome);
+        self.pane_quads += uploads.panes.draw(ctx);
         stats.cache_hits = atlas.cache_hits_this_frame;
         stats.cache_misses = atlas.cache_misses_this_frame;
         stats.glyph_texture_uploads = atlas.cache_misses_this_frame;

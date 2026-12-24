@@ -9,9 +9,8 @@
 
 use super::geometry::add_rounded_rect;
 use super::super::vertex::RoundedRectVertex;
-use super::WgpuRenderer;
-use super::clip::{clip_geometry, clip_new_rounded_vertices};
-use romacs_display_protocol::frame_glyphs::{FrameGlyph, FrameGlyphBuffer, TreeConnector, TreeNodeKind};
+use super::clip::{clip_geometry, clip_new_rounded_vertices, moved};
+use romacs_display_protocol::frame_glyphs::{FrameGlyph, TreeConnector, TreeNodeKind};
 use romacs_display_protocol::types::{Color, Rect};
 
 /// A rail's width, a lit one's, and the left inset keeping a lane-0 node
@@ -167,36 +166,18 @@ impl Row<'_> {
     }
 }
 
-impl WgpuRenderer {
-    /// Add the vertices of every reply tree connector of FRAME's rows,
-    /// chrome rows' when CHROME, moved by OFFSET, to VERTICES: the
-    /// rounded-rect pipeline's solid style, a fill as a ring wider than its box.
-    pub(super) fn append_tree_connectors(&self, vertices: &mut Vec<RoundedRectVertex>, frame: &FrameGlyphBuffer, chrome: bool, (dx, dy): (f32, f32)) {
-        for glyph in frame.rows.glyphs_where(|flags| flags.marks) {
-            let FrameGlyph::Stretch { x, y, width, height, row_role, clip_rect, tree: Some(tree), .. } = &*glyph else { continue };
-            if row_role.is_chrome() != chrome { continue; }
-            let cell = Rect::new(x + dx, y + dy, *width, *height);
-            let clip = clip_rect.map(|c| Rect::new(c.x + dx, c.y + dy, c.width, c.height));
-            for piece in pieces(tree, cell, clip, self.scale_factor) {
-                let start = vertices.len();
-                let b = piece.bounds;
-                let ring = piece.ring.unwrap_or(b.width.max(b.height) + 1.0);
-                add_rounded_rect(vertices, b.x, b.y, b.width, b.height, ring, piece.radius, &piece.color);
-                clip_new_rounded_vertices(vertices, start, Some(&piece.clip));
-            }
-        }
-    }
-
-    /// Draw a frame's reply tree connectors of its text rows, or of its
-    /// chrome rows when `want_overlay`, over their rows' backgrounds.
-    pub(super) fn draw_tree_connectors(&mut self, ctx: &mut super::frame_pass::FramePassCtx<'_, '_>, want_overlay: bool) {
-        let mut vertices = Vec::new();
-        self.append_tree_connectors(&mut vertices, ctx.params.frame_glyphs, want_overlay, ctx.params.offset);
-        if let Some(upload) = self.arenas.rounded.upload(&self.device, &self.queue, &vertices) {
-            ctx.pass.set_pipeline(ctx.pipes.rounded_rect());
-            ctx.pass.set_vertex_buffer(0, upload.buffer_slice());
-            ctx.pass.draw(0..crate::vertex::draw_count(&vertices), 0..1);
-        }
+/// Add the vertices of GLYPH's reply tree connector, if it is a stretch
+/// with one, moved by OFFSET, to VERTICES, at SCALE: the rounded-rect
+/// pipeline's solid style, a fill as a ring wider than its box.
+pub(super) fn add_tree_connector(vertices: &mut Vec<RoundedRectVertex>, glyph: &FrameGlyph, offset: (f32, f32), scale: f32) {
+    let FrameGlyph::Stretch { x, y, width, height, clip_rect, tree: Some(tree), .. } = glyph else { return };
+    let cell = Rect::new(x + offset.0, y + offset.1, *width, *height);
+    for piece in pieces(tree, cell, moved(*clip_rect, offset), scale) {
+        let start = vertices.len();
+        let b = piece.bounds;
+        let ring = piece.ring.unwrap_or(b.width.max(b.height) + 1.0);
+        add_rounded_rect(vertices, b.x, b.y, b.width, b.height, ring, piece.radius, &piece.color);
+        clip_new_rounded_vertices(vertices, start, Some(&piece.clip));
     }
 }
 
