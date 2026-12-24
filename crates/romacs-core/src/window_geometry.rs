@@ -459,6 +459,16 @@ impl Sides {
     #[must_use]
     pub fn margin_pixels(margins: [u32; 2], column: u32) -> [u32; 2] { margins.map(|columns| columns.saturating_mul(column)) }
 
+    /// The sides of a window WIDTH wide whose text takes MEASURE pixels at
+    /// most: what it leaves over widens the margins alike, an odd pixel on
+    /// the right.
+    #[must_use]
+    pub fn centred(self, width: u32, measure: Option<u32>) -> Self {
+        let Some(measure) = measure else { return self };
+        let (room, [left, right]) = (self.shown_width(width).saturating_sub(measure), self.margins);
+        Self { margins: [left + room / 2, right + room.div_ceil(2)], ..self }
+    }
+
     /// Where the text starts, from the window's left edge.
     #[must_use]
     pub const fn start(self) -> u32 { self.margins[0].saturating_add(self.fringes[0]) }
@@ -885,6 +895,18 @@ mod tests {
         assert_eq!(sides.text_rect(Rect::new(10, 20, 200, 100), 2), Rect::new(28, 20, 150, 98));
         assert_eq!(sides.text_rect(Rect::new(10, 20, 40, 100), 2).width, 0);
         assert_eq!(stable_body_cells(200, 100, sides, 2, true, CELL), (15, 3));
+    }
+
+    #[test]
+    fn a_measure_centres_the_text_and_leaves_what_the_sides_already_take() {
+        let bare = Sides::default();
+        assert_eq!(bare.centred(961, Some(720)).margins, [120, 121]);
+        assert_eq!([719, 720, 721, 722].map(|width| bare.centred(width, Some(720)).margins), [[0, 0], [0, 0], [0, 1], [1, 1]]);
+        assert_eq!(bare.centred(961, None), bare);
+        let sides = Sides { margins: [30, 50], fringes: [8, 8], fringes_outside_margins: false, divider: 5 };
+        let wide = sides.centred(961, Some(720));
+        assert_eq!((wide.margins, wide.start(), wide.body_width(961)), ([100, 120], 108, 720));
+        assert_eq!(sides.centred(40, Some(720)), sides, "a window its sides already fill");
     }
 
     #[test]

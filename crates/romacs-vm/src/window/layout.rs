@@ -128,7 +128,7 @@ impl Vm {
     pub(crate) fn set_window_fringes(&mut self, v: Value, widths: [Value; 2], outside: bool, persistent: Option<bool>) -> Result<bool> {
         if !self.fringes_shown() { return Ok(false); }
         let new = widths.map(|width| width.integer_value().and_then(|n| u32::try_from(n).ok()));
-        let sides = self.window_sides(v)?;
+        let sides = self.own_sides(v)?;
         let fringes = self.fringe_widths_of(v, new)?;
         let column = self.window_state.column;
         let w = self.window_mut(v)?;
@@ -148,7 +148,29 @@ impl Vm {
 
     /// What stands beside V's text: every question of where the text starts
     /// or how wide it is asks this.
-    pub(crate) fn window_sides(&self, v: Value) -> Result<Sides> {
+    pub(crate) fn window_sides(&mut self, v: Value) -> Result<Sides> {
+        let width = self.window(v)?.width;
+        self.window_sides_at(v, width)
+    }
+
+    /// `window_sides` were V WIDTH wide.
+    fn window_sides_at(&mut self, v: Value, width: u32) -> Result<Sides> {
+        let measure = self.window_measure(v)?;
+        Ok(self.own_sides(v)?.centred(width, measure))
+    }
+
+    /// The pixels V's buffer keeps its lines within (`romacs-measure`, in
+    /// canonical columns), where it asks for that.
+    fn window_measure(&mut self, v: Value) -> Result<Option<u32>> {
+        let w = self.window(v)?;
+        if w.mini || !w.live() { return Ok(None); }
+        let columns = self.buffer_known(w.buffer, Known::RomacsMeasure)?;
+        let columns = columns.integer_value().and_then(|n| u32::try_from(n).ok()).filter(|&n| n > 0);
+        Ok(columns.map(|n| n.saturating_mul(self.window_state.column)))
+    }
+
+    /// V's sides as it was given them: its own margins and fringes, and its divider.
+    pub(crate) fn own_sides(&self, v: Value) -> Result<Sides> {
         let fringes = self.window_fringe_widths(v)?;
         let [divider, _] = self.window_dividers(v)?;
         let w = self.window(v)?;
@@ -298,7 +320,7 @@ impl Vm {
             return Ok(None);
         }
         let Some((_, rect)) = geometry.into_iter().find(|(v, _)| *v == window) else { return Ok(None) };
-        let sides = self.window_sides(window)?;
+        let sides = self.window_sides_at(window, rect.width)?;
         let [_, below] = self.window_dividers(window)?;
         let height = rect.height.saturating_sub(self.window_tab_line_height(window)?);
         Ok(Some(window_geometry::stable_body_cells(rect.width, height, sides, below, !self.headers_own_mode_line(window), cell)))

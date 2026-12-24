@@ -3792,6 +3792,15 @@ is copied instead of being cut."
 (global-set-key [mouse-3]	#'mouse-save-then-kill)
 (define-key function-key-map [right-fringe mouse-3] #'mouse--strip-first-event)
 (define-key function-key-map [left-fringe mouse-3] #'mouse--strip-first-event)
+;; A reading page's margins (`romacs-measure') are wide: a button there
+;; does what it does in the text, on the row beside it.
+(dolist (margin '(left-margin right-margin))
+  (pcase-dolist (`(,button . ,command) '((down-mouse-1 . mouse-drag-region)
+                                         (mouse-1 . mouse-set-point)
+                                         (drag-mouse-1 . mouse-set-region)
+                                         (mouse-2 . mouse-yank-primary)
+                                         (mouse-3 . mouse-save-then-kill)))
+    (global-set-key (vector margin button) command)))
 
 ;; By binding these to down-going events, we let the user use the up-going
 ;; event to make the selection, saving a click.

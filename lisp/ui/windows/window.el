@@ -480,6 +480,18 @@ Anything less might crash Romacs.")
   (* window-safe-min-width
      (frame-char-size (window-normalize-window window) t)))
 
+(defcustom romacs-measure nil
+  "The most columns a window showing this buffer gives its lines.
+A wider window centres the text and leaves the rest empty beside its
+margins, which keep the widths they were given.  `window-width' and
+`window-body-width' count the text's columns, `window-total-width' the
+whole window's.  Nil gives lines the whole window.  A mode sets it in
+its buffer, `(setq-local romacs-measure 72)'."
+  :type '(choice (const :tag "Whole window" nil) (natnum :tag "Columns"))
+  :safe (lambda (value) (or (null value) (natnump value)))
+  :local t
+  :group 'windows)
+
 (defcustom window-min-width 10
   "The minimum total width, in columns, of any window.
 The value has to accommodate two text columns as well as margins,
@@ -7468,7 +7480,8 @@ hold:
 	       ;; sense nowadays.  This can be done more intuitively by
 	       ;; setting up `split-width-threshold' appropriately.
 	       (numberp split-width-threshold)
-	       (>= (window-width window)
+	       ;; The room WINDOW has, not the part its buffer reads in.
+	       (>= (let ((romacs-measure nil)) (window-width window))
 		   (max split-width-threshold
 			(* 2 (max window-min-width 2)))))
 	;; A window can be split vertically when its height is not

@@ -1,0 +1,5 @@
+## Observable by a package
+
+| # | mechanism | GNU | romacs | why |
+|---|---|---|---|---|
+| VM2-MEASURE | A window's text narrower than its margins, fringes and dividers leave it; clicks on margins | The body is what those leave. `mouse-1`, `mouse-2` and `mouse-3` on a margin are undefined unless a map binds them, and dragging from one selects nothing | A buffer's `romacs-measure`, nil by default, caps its windows' text at that many canonical columns and widens both margins by the rest, an odd pixel on the right. `window-body-width`, `window-edges` and clicks answer for the text as shown, `window-margins` for the widths the window was given. The mini-window ignores it. The global map binds the margins' buttons to what they do in the text, on the row beside them | **Package-observable** only in a buffer that sets it, and by the margin's buttons | A page keeps a readable line in a wide window without Lisp setting margins at every resize | <!-- symbols: romacs-measure, window-body-width, window-margins, window-edges, mouse-set-point, mouse-drag-region -->
