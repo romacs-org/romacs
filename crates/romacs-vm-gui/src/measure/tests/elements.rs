@@ -28,11 +28,11 @@ fn word_wrap_classes_elements_by_the_text_under_them() {
 
 fn painted_rows(paint: &Paint, include: impl Fn(GlyphRowRole) -> bool) -> (Vec<String>, Vec<f32>) {
     let mut glyphs: Vec<_> = paint.glyphs.iter().filter(|g| include(g.5)).collect();
-    glyphs.sort_by(|a, b| (a.2, a.1).partial_cmp(&(b.2, b.1)).unwrap());
+    glyphs.sort_by(|a, b| (paint.row(a.2), a.1).partial_cmp(&(paint.row(b.2), b.1)).unwrap());
     let mut rows = vec![String::new(); paint.rows.len()];
     let mut right = vec![0.0f32; paint.rows.len()];
     for glyph in glyphs {
-        let row = paint.rows.iter().position(|r| same_row(r.y, glyph.2)).unwrap();
+        let row = paint.row(glyph.2).0;
         rows[row].push(glyph.0);
         right[row] = right[row].max(glyph.1 + glyph.3);
     }
