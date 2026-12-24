@@ -32,8 +32,6 @@
 
 (eval-when-compile (require 'cl-lib))
 
-(defvar dos-codepage)
-
 ;;; MULE related key bindings and menus.
 
 (defvar mule-keymap
@@ -87,8 +85,7 @@
     (define-key map [separator-3] menu-bar-separator)
     (define-key map [set-terminal-coding-system]
       '(menu-item "For Terminal" set-terminal-coding-system
-        :enable (null (memq initial-window-system '(x w32 ns haiku pgtk
-						    android)))
+        :enable (null (memq initial-window-system '(x ns pgtk android)))
         :help "How to encode terminal output"))
     (define-key map [set-keyboard-coding-system]
       '(menu-item "For Keyboard" set-keyboard-coding-system
@@ -1860,10 +1857,7 @@ The default status is as follows:
 
   (set-default-coding-systems nil)
   (setq default-sendmail-coding-system 'utf-8)
-  (setq default-file-name-coding-system (if (memq system-type
-                                                  '(windows-nt ms-dos))
-                                            'iso-latin-1-unix
-                                          'utf-8-unix))
+  (setq default-file-name-coding-system 'utf-8-unix)
   ;; Preserve eol-type from existing default-process-coding-systems.
   ;; On non-unix-like systems in particular, these may have been set
   ;; carefully by the user, or by the startup code, to deal with the
@@ -1879,10 +1873,8 @@ The default status is as follows:
 	(input-coding
 	 (condition-case nil
 	     (coding-system-change-text-conversion
-	      (cdr default-process-coding-system)
-	      (if (memq system-type '(windows-nt ms-dos)) 'iso-latin-1 'utf-8))
-	   (coding-system-error
-	    (if (memq system-type '(windows-nt ms-dos)) 'iso-latin-1 'utf-8)))))
+	      (cdr default-process-coding-system) 'utf-8)
+	   (coding-system-error 'utf-8))))
     (setq default-process-coding-system
 	  (cons output-coding input-coding)))
 
@@ -2033,7 +2025,7 @@ See `set-language-info-alist' for use in programs."
 
 (defun standard-display-european-internal ()
   ;; Actually set up direct output of non-ASCII characters.
-  (standard-display-8bit (if (eq window-system 'pc) 128 160) 255)
+  (standard-display-8bit 160 255)
   ;; Most X fonts used to do the wrong thing for latin-1 code 160.
   (unless (and (eq window-system 'x)
 	       ;; XFree86 4 has fixed the fonts.
@@ -2060,18 +2052,9 @@ See `set-language-info-alist' for use in programs."
 	 ;; `no-conversion'.  The default buffer-file-coding-system is set
 	 ;; to nil by reset-language-environment, and in that case we
 	 ;; want to have here the native EOL type for each platform.
-	 ;; FIXME: there should be a common code that runs both on
-	 ;; startup and here to set the default EOL type correctly.
-	 ;; Right now, DOS/Windows platforms set this on dos-w32.el,
-	 ;; which works only as long as the order of loading files at
-	 ;; dump time and calling functions at startup is not modified
-	 ;; significantly, i.e. as long as this function is called
-	 ;; _after_ the default buffer-file-coding-system was set by
-	 ;; dos-w32.el.
 	 (eol-type
           (coding-system-eol-type
-           (or (default-value 'buffer-file-coding-system)
-               (if (memq system-type '(windows-nt ms-dos)) 'dos 'unix)))))
+           (or (default-value 'buffer-file-coding-system) 'unix))))
     (when priority
       (set-default-coding-systems
        (if (memq eol-type '(0 1 2 unix dos mac))
@@ -2090,11 +2073,7 @@ See `set-language-info-alist' for use in programs."
 
 (defun set-language-environment-nonascii-translation (language-name)
   "Do unibyte/multibyte translation setup for language environment LANGUAGE-NAME."
-  ;; Note: For DOS, we assumed that the charset cpXXX is already
-  ;; defined.
   (let ((nonascii (get-language-info language-name 'nonascii-translation)))
-    (if (eq window-system 'pc)
-	(setq nonascii (intern (format "cp%d" dos-codepage))))
     (or (and (charsetp nonascii)
 	     (get-charset-property nonascii :ascii-compatible-p))
 	(setq nonascii 'iso-8859-1))
@@ -2602,16 +2581,9 @@ is returned.  Thus, for instance, if charset \"ISO8859-2\",
 ;; too, for setting things such as calendar holidays, ps-print paper
 ;; size, spelling dictionary.
 
-(declare-function w32-get-console-codepage "w32proc.c" ())
-(declare-function w32-get-console-output-codepage "w32proc.c" ())
-
 (defun get-locale-names ()
   "Return a list of locale names."
   (cond
-   ;; On Windows we have a built-in method to get the names.
-   ((and (fboundp 'w32-get-locale-info)
-         (fboundp 'w32-get-valid-locale-ids))
-    (delete-dups (mapcar #'w32-get-locale-info (w32-get-valid-locale-ids))))
    ;; Unix-ey hosts should have a command to output locales currently
    ;; defined by the OS.
    ((executable-find "locale")
@@ -2744,12 +2716,9 @@ See also `locale-charset-language-names', `locale-language-names',
           ;; and prioritizing available fonts for displaying
           ;; characters; see fontset.c.
 	  (setq current-iso639-language
-                ;; The call to 'downcase' is for w32, where the
-                ;; MS-Windows locale names are in caps, as in "ENU",
-                ;; the equivalent of the Posix "en_US".  Since the
-                ;; match mentioned above uses memq, and ':lang'
-                ;; properties have lower-case values, the letter-case
-                ;; must match exactly.
+                ;; That match uses memq, and ':lang' properties have
+                ;; lower-case values, so the letter-case must match
+                ;; exactly.
                 (intern (downcase (match-string 0 locale))))))
 
     (when locale
@@ -2824,38 +2793,6 @@ See also `locale-charset-language-names', `locale-language-names',
 	  ;; But it's not the time to do such a fundamental change.
 	  (setq default-sendmail-coding-system coding-system)
 	  (setq locale-coding-system coding-system))))
-
-    ;; On Windows, override locale-coding-system,
-    ;; default-file-name-coding-system, keyboard-coding-system,
-    ;; terminal-coding-system with the ANSI or console codepage.
-    (when (and (eq system-type 'windows-nt)
-               (boundp 'w32-ansi-code-page))
-      (let* ((ansi-code-page-coding
-              (intern (format "cp%d" w32-ansi-code-page)))
-             (code-page-coding
-              (if noninteractive
-                  (intern (format "cp%d" (w32-get-console-codepage)))
-                ansi-code-page-coding))
-             (output-coding
-              (if noninteractive
-                  (intern (format "cp%d" (w32-get-console-output-codepage)))
-                code-page-coding))
-             (multibyte-code-page-coding
-              (or (and (boundp 'w32-multibyte-code-page)
-                       (not (zerop w32-multibyte-code-page))
-                       (intern (format "cp%d" w32-multibyte-code-page)))
-                  code-page-coding))
-             (locale-coding
-              (if noninteractive
-                  code-page-coding
-                multibyte-code-page-coding)))
-	(when (and (coding-system-p code-page-coding)
-                   (coding-system-p locale-coding))
-          (or output-coding (setq output-coding code-page-coding))
-	  (unless frame (setq locale-coding-system locale-coding))
-	  (set-keyboard-coding-system code-page-coding frame)
-	  (set-terminal-coding-system output-coding frame inhibit-refresh)
-	  (setq default-file-name-coding-system ansi-code-page-coding))))
 
     (when (eq system-type 'darwin)
       ;; On Darwin, file names are always encoded in utf-8, no matter
