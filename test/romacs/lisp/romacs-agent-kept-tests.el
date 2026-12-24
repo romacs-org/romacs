@@ -390,6 +390,22 @@
                 (should (eq (romacs-agent--owed-p child)
                             (and (or broken (memq case '(both newer receipt empty))) t)))))))))))
 
+(ert-deftest romacs-agent-kept-adopter-cancelled-during-receipt ()
+  (romacs-agent-kept-tests--with
+    (let* ((old (romacs-agent--make :id "old" :state 'idle))
+           (new (romacs-agent--make :id "new" :state 'idle))
+           (child (romacs-agent--make :id romacs-agent-kept-tests--id :dir dir :state 'idle :harness 'claude
+                                      :options '(:parent "old") :done-seq 5 :ends '((5 "earlier" nil))))
+           (write (symbol-function 'romacs-mcp-write-private)))
+      (dolist (session (list old new child)) (puthash (romacs-agent-id session) session romacs-agent--sessions))
+      (cl-letf (((symbol-function 'romacs-mcp-write-private)
+                 (lambda (path &rest args)
+                   (when (string-suffix-p "/woken" path) (setf (romacs-agent-cancelled new) t))
+                   (apply write path args))))
+        (should-error (romacs-agent-adopt-session (romacs-agent-id child) "new" "all" t) :type 'user-error))
+      (should (romacs-agent-cancelled new))
+      (should (equal (romacs-agent-options child) '(:parent "old"))))))
+
 (ert-deftest romacs-agent-kept-failed-rename-leaves-previous-wake ()
   (romacs-agent-kept-tests--with
     (let* ((session (romacs-agent--make :id romacs-agent-kept-tests--id :dir dir))

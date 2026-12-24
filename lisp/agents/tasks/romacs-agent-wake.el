@@ -722,11 +722,6 @@ still waiting on its user that came while it replayed."
 (add-hook 'romacs-agent-caught-up-functions #'romacs-agent-tools--ask-parent-pending)
 
 ;;; Adopting a session
-;;
-;; A session goes under another, its parent from then on as if it had
-;; delegated it: the one parent its ends wake, the one that may message,
-;; answer or cancel it.  Its own tasks stay under it.  Its ends so far
-;; are no news to its new parent.
 
 (defun romacs-agent-tools--parent-id (id)
   "The id of session ID's parent, read without loading it, or nil."
@@ -742,13 +737,17 @@ ID (a loop among them ends the walk)."
       (setq id (romacs-agent-tools--parent-id id)))
     (equal id ancestor)))
 
+(defun romacs-agent-tools--check-adopter (parent)
+  "Refuse a cancelled PARENT before preparation and again after receipt I/O."
+  (when (romacs-agent--cancelled-parent-p parent) (user-error "Cancelled task %s cannot adopt" parent)))
+
 (defun romacs-agent-tools--check-adoption (child parent steal)
   "Check PARENT can adopt CHILD, taking it from another only with STEAL."
   (let ((id (romacs-agent-id child)) (old (plist-get (romacs-agent-options child) :parent)))
     (unless (romacs-agent-get parent t) (user-error "No session %s" parent))
     (when (romacs-agent-tools--under-p parent id)
       (user-error "Cannot adopt self or ancestor: %s is %s or runs under it" parent id))
-    (when (romacs-agent--cancelled-parent-p parent) (user-error "Cancelled task %s cannot adopt" parent))
+    (romacs-agent-tools--check-adopter parent)
     (when (and old (not (equal old parent)) (not steal))
       (user-error "Session %s belongs to session %s: pass steal true to take it over" id old))))
 
@@ -787,6 +786,7 @@ WAKE, when given.  Kept in its manifest: a restart keeps it.  The
         (when wake
           (romacs-agent--set-options child (plist-put (copy-sequence (romacs-agent-options child)) :wake wake)))
       (romacs-agent-tools--quiet-ends child old)
+      (romacs-agent-tools--check-adopter new-parent-id)
       (romacs-agent--reparent child new-parent-id (or wake (romacs-agent-tools--wake-rule child)))
       ;; Its parents' rows are made again by it: what frees OLD reads them.
       (romacs-agent--raise child (list :type 'reparented :from old))
