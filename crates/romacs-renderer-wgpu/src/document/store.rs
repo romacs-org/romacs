@@ -207,9 +207,14 @@ impl Doc {
     }
 
     fn scroll_by(&mut self, pixels: f32) {
+        let target = (self.target + pixels).clamp(0.0, self.column.most(self.surface().1));
+        // A key at the edge neither moves the view nor supersedes a jump.
+        if target - self.target == 0.0 {
+            return;
+        }
         self.goal = None;
         self.answer = None;
-        self.target = (self.target + pixels).clamp(0.0, self.column.most(self.surface().1));
+        self.target = target;
         self.glide = self.glide.map(|glide| glide.onward(self.top));
     }
 

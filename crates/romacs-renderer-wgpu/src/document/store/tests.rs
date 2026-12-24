@@ -131,6 +131,40 @@ fn opened(pages: usize) -> (DocumentStore, Arc<Source>, Host, Instant) {
 }
 
 #[test]
+fn clamped_scroll_does_not_claim_a_later_layout() {
+    for (page, lines) in [(1, -1.0), (10, 1.0)] {
+        for layout in [DocumentChange::Zoom(1.1), DocumentChange::Resize { width: 660, height: 800 }] {
+            let (mut store, _, mut host, now) = opened(10);
+            store.update(1, DocumentChange::Goto { page, y: None, center: false, sequence: 3 });
+            store.tick(now, &mut host);
+            store.tick(now, &mut host); // Take the last page's pictures.
+            store.take_events();
+            store.update(1, DocumentChange::Scroll { lines, pages: 0.0 });
+            assert!(!store.tick(now, &mut host).redrawn);
+            assert!(store.take_events().is_empty());
+            store.update(1, layout);
+            store.tick(now, &mut host);
+            let events = store.take_events();
+            assert!(matches!(events.as_slice(), [(1, DocumentEvent::Moved(p))] if p.goto == Some(0)), "{page}: {events:?}");
+        }
+    }
+}
+
+#[test]
+fn a_clamped_scroll_keeps_the_jump_or_zoom_in_the_same_frame() {
+    let (mut store, _, mut host, now) = opened(10);
+    store.take_events();
+    store.wheel(1, -40.0);
+    store.update(1, DocumentChange::Zoom(1.1));
+    store.tick(now, &mut host);
+    assert!(matches!(store.take_events().as_slice(), [(1, DocumentEvent::Moved(p))] if p.goto == Some(0)));
+    store.update(1, DocumentChange::Goto { page: 1, y: None, center: false, sequence: 7 });
+    store.update(1, DocumentChange::Scroll { lines: -1.0, pages: 0.0 });
+    store.tick(now, &mut host);
+    assert!(matches!(store.take_events().as_slice(), [(1, DocumentEvent::Moved(p))] if p.goto == Some(7)));
+}
+
+#[test]
 fn an_unchanged_jump_still_answers_the_latest_request() {
     let (mut store, _, mut host, now) = opened(10);
     assert!(matches!(store.take_events().last(), Some((1, DocumentEvent::Moved(place))) if place.goto == Some(0)));
@@ -139,6 +173,9 @@ fn an_unchanged_jump_still_answers_the_latest_request() {
     }
     store.tick(now, &mut host);
     assert!(matches!(store.take_events().as_slice(), [(1, DocumentEvent::Moved(place))] if place.page == 1 && place.goto == Some(9)));
+    store.update(1, DocumentChange::Invert(true));
+    store.tick(now, &mut host);
+    assert!(store.take_events().is_empty());
     store.update(1, DocumentChange::Goto { page: 1, y: None, center: false, sequence: 10 });
     store.wheel(1, 45.0);
     store.tick(now, &mut host);
