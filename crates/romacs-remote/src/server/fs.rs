@@ -3,7 +3,7 @@ use std::collections::VecDeque;
 use std::fs::{self, File, OpenOptions};
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom, Write};
 use std::os::unix::fs::{FileTypeExt, MetadataExt, OpenOptionsExt, PermissionsExt, symlink};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use romacs_remote_proto::frame::MAX_FRAME_LEN;
@@ -329,18 +329,22 @@ fn replaceable(meta: &fs::Metadata) -> bool {
 }
 
 fn replace_via_temp(target: &Path, data: &[u8], mode: Option<u32>) -> std::io::Result<()> {
-    let parent = target.parent().unwrap_or_else(|| Path::new("."));
-    let fname = target.file_name().and_then(|s| s.to_str()).unwrap_or("tmp");
-    let pid = std::process::id();
-    let nanos = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.subsec_nanos());
-    let tmp = parent.join(format!(".{fname}.romacs-tmp-{pid}-{nanos}"));
+    let tmp = temp_beside(target);
     let res = write_temp(&tmp, data, mode).and_then(|()| fs::rename(&tmp, target));
     if res.is_err() {
         let _ = fs::remove_file(&tmp);
     }
     res
+}
+
+/// A name for a file soon renamed over TARGET. TARGET's own is left out:
+/// with more added it could be too long.
+fn temp_beside(target: &Path) -> PathBuf {
+    let pid = std::process::id();
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.subsec_nanos());
+    target.with_file_name(format!(".romacs-tmp-{pid}-{nanos}"))
 }
 
 /// Writes DATA to a new file at TMP and syncs it. MODE also goes through
@@ -413,19 +417,29 @@ pub fn copy_file(from: &Path, to: &Path, replace: bool, preserve_time: bool) -> 
 }
 
 pub fn make_symlink(target: &Path, link_path: &Path, replace: bool) -> Result<Response, RpcError> {
-    if replace && link_path.symlink_metadata().is_ok() {
-        let _ = fs::remove_file(link_path);
-    }
-    symlink(target, link_path).map_err(|e| RpcError::from_io(&e))?;
-    Ok(Response::Ok)
+    make_link(link_path, replace, |name| symlink(target, name))
 }
 
 pub fn make_hard_link(target: &Path, link_path: &Path, replace: bool) -> Result<Response, RpcError> {
-    if replace && link_path.symlink_metadata().is_ok() {
-        let _ = fs::remove_file(link_path);
-    }
-    fs::hard_link(target, link_path).map_err(|e| RpcError::from_io(&e))?;
-    Ok(Response::Ok)
+    make_link(link_path, replace, |name| fs::hard_link(target, name))
+}
+
+/// Make `link_path` with MAKE. With REPLACE what is there gives way, but for a
+/// directory, and stays when MAKE fails.
+fn make_link(link_path: &Path, replace: bool, make: impl Fn(&Path) -> std::io::Result<()>) -> Result<Response, RpcError> {
+    let replaced = replace && link_path.symlink_metadata().is_ok_and(|meta| !meta.is_dir());
+    let made = if replaced { replace_link(link_path, make) } else { make(link_path) };
+    made.map(|()| Response::Ok).map_err(|e| RpcError::from_io(&e))
+}
+
+fn replace_link(link_path: &Path, make: impl Fn(&Path) -> std::io::Result<()>) -> std::io::Result<()> {
+    let tmp = temp_beside(link_path);
+    make(&tmp)?;
+    let renamed = fs::rename(&tmp, link_path);
+    // Still there after a failure, and when both were one file already:
+    // rename(2) then does nothing.
+    let _ = fs::remove_file(&tmp);
+    renamed
 }
 
 pub fn set_modes(path: &Path, mode: u32) -> Result<Response, RpcError> {
@@ -653,6 +667,40 @@ mod tests {
         save(&a, b"new");
         assert_eq!(fs::read(&b).unwrap(), b"new");
         assert_eq!(fs::metadata(&a).unwrap().nlink(), 2);
+    }
+
+    /// Replacing a name never costs the file it had: a link that fails, or
+    /// that is to the file itself, leaves it, and nothing else, behind.
+    #[test]
+    fn a_link_replaces_a_name_or_leaves_it_as_it_was() {
+        let dir = tempfile::tempdir().unwrap();
+        let at = |name: &str| dir.path().join(name);
+        for name in ["new", "old", "same"] {
+            fs::write(at(name), name).unwrap();
+        }
+        fs::create_dir(at("dir")).unwrap();
+        for refused in [make_hard_link(&at("new"), &at("dir"), true), make_symlink(Path::new("new"), &at("dir"), true)] {
+            assert_eq!(refused.unwrap_err().code, ErrorCode::AlreadyExists);
+        }
+
+        assert_eq!(make_hard_link(&at("missing"), &at("old"), true).unwrap_err().code, ErrorCode::NotFound);
+        assert_eq!(fs::read(at("old")).unwrap(), b"old");
+        // No file system keeps a link to nothing.
+        assert!(make_symlink(Path::new(""), &at("old"), true).is_err());
+        assert_eq!(fs::read(at("old")).unwrap(), b"old");
+        assert!(make_hard_link(&at("same"), &at("same"), true).is_ok());
+        assert_eq!(fs::read(at("same")).unwrap(), b"same");
+        // The second time both are one file already.
+        for _ in 0..2 {
+            assert!(make_hard_link(&at("new"), &at("old"), true).is_ok());
+            assert_eq!(fs::read(at("old")).unwrap(), b"new");
+        }
+        assert!(make_symlink(Path::new("new"), &at("old"), true).is_ok());
+        assert_eq!(fs::read_link(at("old")).unwrap(), Path::new("new"));
+
+        let mut names: Vec<_> = fs::read_dir(dir.path()).unwrap().map(|e| e.unwrap().file_name()).collect();
+        names.sort();
+        assert_eq!(names, ["dir", "new", "old", "same"]);
     }
 
     #[test]
