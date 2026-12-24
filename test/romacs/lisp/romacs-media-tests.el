@@ -213,6 +213,17 @@
             (should (one-window-p)))
         (when (buffer-live-p player) (kill-buffer player))))))
 
+(ert-deftest romacs-media-bookmark-goes-back-to-the-start ()
+  "One at the start has what plays already begin again."
+  (let ((sent nil))
+    (with-temp-buffer
+      (setq major-mode 'romacs-media-mode buffer-file-name "/c/1.mp4" romacs-media--time 60)
+      (cl-letf (((symbol-function 'romacs-media-client-command) (lambda (&rest command) (push command sent))))
+        (romacs-media-bookmark-jump '("One" (filename . "/c/1.mp4") (time . 0)))
+        (romacs-media--timed 61 100))
+      (setq buffer-file-name nil))
+    (should (equal sent '(("seek" "0" "absolute"))))))
+
 (ert-deftest romacs-media-bookmark-resumes-in-a-playlist ()
   "A bookmark goes on in its part, and the part before it can be reached."
   (let ((player nil) (played nil) (sent nil) (status nil))
