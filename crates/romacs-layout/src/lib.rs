@@ -498,14 +498,16 @@ fn cursor_span(snapshot: &WindowSnapshot, x: f32, width: f32) -> Option<(f32, f3
     Some((x + offset, end - x))
 }
 
-/// What the character under a box cursor of COLOR draws in: its window's
-/// background, or its foreground where that is the box's own colour (GNU's
-/// `x_set_cursor_gc`).
-fn cursor_ink(snapshot: &WindowSnapshot, color: Color) -> Color {
-    let of = |[red, green, blue]: [u8; 3]| Color::from_pixel(u32::from_be_bytes([0, red, green, blue]));
+/// What the character under a box cursor of colour CURSOR draws in: its window's
+/// background (GNU's `x_set_cursor_gc`), or its foreground where the
+/// background cannot be read on the box and the foreground stands out more.
+fn cursor_ink(snapshot: &WindowSnapshot, cursor: Color) -> Color {
+    /// The contrast text is read at, WCAG AA's.
+    const READS: f64 = 4.5;
     let Some(face) = snapshot.faces.first() else { return Color::BLACK };
-    let background = of(face.background);
-    if background == color { of(face.foreground) } else { background }
+    let on_box = [cursor.r, cursor.g, cursor.b].map(Color::linear_component_to_srgb_u8);
+    let [background, foreground] = [face.background, face.foreground].map(|ink| contrast(ink, on_box));
+    color(if background >= READS || background >= foreground { face.background } else { face.foreground })
 }
 
 /// The window's cursor at RECT, CURSOR saying whether the window is
