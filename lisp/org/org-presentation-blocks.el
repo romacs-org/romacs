@@ -97,7 +97,7 @@ theme or the user gives `org-block' a background of its own."
 
 ;;;; The box a block stands on
 
-(defun org-presentation-blocks--prefix (pos)
+(defun org-presentation-blocks-prefix (pos)
   "What the text of the section holding POS is shown after, a string or nil.
 `org-indent-mode' gives it by the section's level: read there, it is known
 before the mode has marked the line, and in a worker, which never does."
@@ -110,7 +110,7 @@ before the mode has marked the line, and in a worker, which never does."
 line's, or the left edge of its lines when one starts before that."
   (save-excursion
     (goto-char beg)
-    (let ((indent (current-indentation)) (prefix (org-presentation-blocks--prefix beg)))
+    (let ((indent (current-indentation)) (prefix (org-presentation-blocks-prefix beg)))
       (+ (if (stringp prefix) (string-width prefix) 0)
          (if (and (> indent 0)
                   (re-search-forward (format "^[ \t]\\{0,%d\\}[^ \t\n]" (1- indent)) end t))

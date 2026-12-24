@@ -189,8 +189,8 @@ impl EndTree {
 }
 
 impl<V: crate::props::Value> crate::Buffer<V> {
-    /// Make overlay ID over RANGE with an initial 64-bit property mask, logging
-    /// the standard `OverlayEdit::Make` op without a second tree pass.
+    /// Make overlay ID over RANGE with an initial 64-bit property mask, in one
+    /// tree pass.
     ///
     /// # Errors
     /// `Error::Range` when RANGE is out of bounds or off character boundaries.
@@ -205,15 +205,12 @@ impl<V: crate::props::Value> crate::Buffer<V> {
     ) -> Result<(), crate::Error> {
         self.check_range(&range)?;
         std::sync::Arc::make_mut(&mut self.overlays)
-            .make_with_mask(id, range.clone(), front_advance, rear_advance, owner, mask);
-        self.log_op(crate::Op::Overlay {
-            id,
-            edit: crate::OverlayEdit::Make { range, front_advance, rear_advance, owner },
-        });
+            .make_with_mask(id, range, front_advance, rear_advance, owner, mask);
+        self.version += 1;
         Ok(())
     }
 
-    /// Update overlay ID's 64-bit property-presence mask directly without op-log retention.
+    /// Update overlay ID's 64-bit property-presence mask directly.
     pub fn set_overlay_prop_mask(&mut self, id: AnchorId, mask: u64) -> bool {
         std::sync::Arc::make_mut(&mut self.overlays).set_prop_mask(id, mask)
     }

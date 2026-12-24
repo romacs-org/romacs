@@ -90,7 +90,7 @@ the settled ones are still dots."
   (insert "\n")
   (romacs-ui-showcase--beacons)
   (insert "\n    " (romacs-ui-showcase--muted "Loading "))
-  (romacs-ui-rule-sweep-insert 'romacs-ui-showcase-loading :looping t :cols 40)
+  (romacs-ui-rule-sweep-insert 'romacs-ui-showcase-loading :looping t :cols 12)
   (insert "\n    " (romacs-ui-showcase--muted "Refresh "))
   (romacs-ui-rule-sweep-insert 'romacs-ui-showcase-sweep :cols 40)
   (insert "\n"))

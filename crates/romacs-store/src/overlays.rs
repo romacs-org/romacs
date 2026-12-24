@@ -416,21 +416,6 @@ impl Overlays {
         best
     }
 
-    /// The starts and ends of OWNER's overlays inside RANGE.
-    #[must_use]
-    pub fn ends_in(&self, owner: u32, range: Range<usize>) -> Vec<usize> {
-        let mut out = Vec::new();
-        if let Some(tree) = self.tree(owner) {
-            let Some(last) = range.end.checked_sub(1) else {
-                return out;
-            };
-            tree.walk(range.start, 0..=last, &mut |h| {
-                out.extend([h.begin, h.end].into_iter().filter(|p| range.contains(p)));
-            });
-        }
-        out
-    }
-
     /// Every owner's starts and ends, in no order.
     #[must_use]
     pub fn positions(&self) -> Vec<usize> {
@@ -593,11 +578,6 @@ mod tests {
                 ),
                 (next, prev)
             );
-            let mut got = o.ends_in(owner, beg..end);
-            let mut want: Vec<_> = ends.filter(|p| (beg..end).contains(p)).collect();
-            got.sort_unstable();
-            want.sort_unstable();
-            assert_eq!(got, want);
         }
     }
 

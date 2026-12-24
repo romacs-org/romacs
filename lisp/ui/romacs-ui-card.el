@@ -9,6 +9,8 @@
 ;;   `romacs-ui-card'    a head (icon, title, state, meta), a body, a footer
 ;;   `romacs-ui-bubble'  a short message on a box as wide as its words
 ;;   `romacs-ui-tag'     a state, or a key and its action, within a line
+;;   `romacs-ui-table-box' a table's card, `romacs-ui-table-row' a row in it
+;;   `romacs-ui-row-box'  a row of a list, or a section's heading
 ;;   `romacs-ui-box-code' the one look of a block of code, in an edited file,
 ;;                       and `romacs-ui-box-shown-code' in a view
 ;;
@@ -21,6 +23,9 @@
 ;; Batch shows the text.
 ;; A header or mode line draws no box: a badge there is a pill or a chip
 ;; of lisp/ui/romacs-ui.el, drawn by its face.
+
+;; A view says which of these it shows.  How far a box grows, how round it
+;; is and where its lines go is decided here alone.
 
 ;;; Code:
 
@@ -123,6 +128,34 @@ ID is as `romacs-ui-card's.  Ends in a newline."
            `(,@(and id (list :id id)) :face ,(romacs-ui-surface-face look) :edge t :radius 10 :extent fit
              ;; Its left edge on the text's, as a card's is.
              :left ,(or column '(14)) :bleed (14 . ,(if column 0 romacs-ui-card--bleed))))))
+
+;;;; Rows
+
+(cl-defun romacs-ui-table-box (columns &key (face 'romacs-ui-table-surface) left filled)
+  "The `romacs-block' of a whole table in FACE: a card with a hairline down
+at each of COLUMNS, and starting at LEFT, both in the units of `:left'.
+Its rows are FILLED when some are drawn in a face of their own: they then
+go from edge to edge of it, else it leaves air over the first."
+  `(romacs-block :face ,face :edge t :radius 8 :extent fit ,@(and left (list :left left)) :columns ,columns
+                 :bleed (0 . ,(if filled '(0 . 3) romacs-ui-card--bleed))))
+
+(cl-defun romacs-ui-table-row (table &key fill ruled)
+  "The `romacs-block' of one row of TABLE, a `romacs-ui-table-box': on the
+table's own card, drawn in the face FILL, with a hairline under it when
+RULED.  Each call is another row, so give one value to a whole row."
+  (cl-flet ((box (&rest look) `(romacs-block :radius 0 :extent fit :left ,(plist-get (cdr table) :left) ,@look)))
+    ;; A fill grows as the table does.  Over the next row's text none does,
+    ;; so the last one alone goes on to the card's foot.
+    (if (not (or fill ruled)) table
+      `(,table ,@(and fill (list (box :face fill :bleed (plist-get (cdr table) :bleed))))
+               ,@(and ruled (list (box :rule (plist-get (cdr table) :face))))))))
+
+(cl-defun romacs-ui-row-box (id face &key edge spaced)
+  "The `romacs-block' of the row ID of a list in FACE, outlined with EDGE.
+It stands clear of the next row's.  A row SPACED starts with a blank line,
+which its box leaves out."
+  `(romacs-block :id ,id :face ,face :edge ,edge :radius 8
+                 :bleed (0 . ,(if spaced (cons (- 1 (default-line-height)) 0) '(-2 . -2)))))
 
 ;;;; Code, in a buffer
 

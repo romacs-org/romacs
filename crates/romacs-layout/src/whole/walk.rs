@@ -12,7 +12,7 @@ use super::script::{Prefixes, Scripts};
 use super::{WordBreaks, shown_advance, shown_at, shown_rise, shows_box};
 use crate::chrome::Chrome;
 use crate::fringe::RowMarks;
-use crate::wrap::AT_ROW_TOP;
+use crate::wrap::{AT_ROW_TOP, Baseline};
 use crate::{BoxStep, CursorRect, Glyphs, Shown, advance, box_step, color, edges, escaped, face_at,
             glyph, ink, publish_selected_glyph, px, relief_strips, set_glyph_box_edges, settle_row,
             shows_glyphs, tree};
@@ -61,6 +61,7 @@ impl Pen {
 struct Ink {
     first: usize,
     settle: bool,
+    baseline: Baseline,
     images: Vec<(usize, f32)>,
     box_open: bool,
     inside: usize,
@@ -185,7 +186,7 @@ impl<'a> Walk<'a> {
             breaks: WordBreaks { row: start, continued: None, next: None, done: mode != LineWrap::Word, boxes, box_open: false },
             pen: Pen { start: snapshot.start_byte, x0, x: x0, y: -px::of(snapshot.vscroll_px), height, hpos: 0,
                        shift: shift(snapshot, point_line, start), continued: 0.0, cut: None, continuation: !drawing, drawing },
-            ink: Ink { first: frame.rows.len(), settle: false, images: vec![], box_open: false, inside: 0, cluster_rise: (ascent, height) },
+            ink: Ink { first: frame.rows.len(), settle: false, baseline: Baseline::default(), images: vec![], box_open: false, inside: 0, cluster_rise: (ascent, height) },
             cursor: Cursor::default(),
             end: WindowEnd { id: snapshot.id, end: snapshot.start_byte, visible_end: snapshot.start_byte,
                              body_height: area.height, rows: vec![], visual_spans: vec![], origin_y: area.y, point: None },
@@ -279,7 +280,7 @@ impl<'a> Walk<'a> {
             self.end.visible_end = next;
         }
         if kind == Break::End && pen.y >= area.height { return; }
-        pen.height = settle_row(frame, ink.first, (area.y + pen.y, pen.height), ink.settle, &ink.images,
+        pen.height = settle_row(frame, ink.first, (area.y + pen.y, pen.height), ink.settle || ink.baseline.mixed, &ink.images,
                                 (chrome.metrics, chrome.face_base), (&mut self.cursor.rect, pen.y));
         let truncated = kind != Break::Wrap && pen.cut.is_some();
         let rtl = self.direction == Some(true);
@@ -298,6 +299,7 @@ impl<'a> Walk<'a> {
         }
         ink.first = frame.rows.len();
         ink.settle = false;
+        ink.baseline = Baseline::default();
         ink.images.clear();
     }
 }
@@ -318,6 +320,12 @@ struct Character<'s> {
     height: f32,
     step: BoxStep,
     opening: bool,
+}
+
+impl Character<'_> {
+    fn baseline(&self) -> Option<f32> {
+        (!matches!(self.shown, Shown::Image(_))).then_some(self.ascent)
+    }
 }
 
 impl Walk<'_> {
@@ -374,7 +382,7 @@ impl Walk<'_> {
         let pen = &mut self.pen;
         pen.height = pen.height.max(item.height);
         let (ascent, height, ..) = chrome.metrics[item.index];
-        self.ink.settle |= (item.ascent, item.height) != (ascent, height) && !matches!(item.shown, Shown::Image(_));
+        self.ink.baseline.meet(item.baseline(), (item.ascent, item.height) != (ascent, height));
         let visible = pen.drawing && chrome.area.height > 0.0 && pen.y < chrome.area.height
             && (pen.y + item.height > 0.0 || item.stretch.is_some_and(|s| s.tree.is_some())) && pen.x - pen.shift < chrome.area.width;
         if truncate && pen.x + width > self.last_x + pen.shift && item.shown.truncates(Px(pen.x) == Px(pen.x0)) {
@@ -404,6 +412,7 @@ impl Walk<'_> {
             self.finish_row(frame, item.byte, Break::Wrap);
             self.pen.start = item.byte;
         }
+        self.ink.baseline.begin_row();
         let pen = &mut self.pen;
         pen.continuation = true;
         pen.continued += if breaking && matches!(item.shown, Shown::Tab) { self.last_x } else { pen.x };

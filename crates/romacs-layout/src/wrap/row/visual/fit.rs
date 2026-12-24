@@ -55,7 +55,7 @@ impl Walk<'_> {
             cluster_end = cluster_end.max(shaped.map_or(end, |s| s.cluster_end));
             let rule = self.context.mode == Mode::Truncate && line.stretch_at(at).is_some_and(|s| s.rule.is_some());
             let width = tree::rule_fit(self.advance_at(pen, &item), pen.x, rule.then_some(self.context.last_x + self.context.shift));
-            cells.push(Cell { at, width, height: item.height, mixed: item.mixed, first, open: pen.state.box_open });
+            cells.push(Cell { at, width, height: item.height, ascent: item.baseline(), mixed: item.mixed, first, open: pen.state.box_open });
             pen.x += width;
             pen.state.at = end;
             pen.state.box_open = item.step.open;
@@ -70,7 +70,7 @@ impl Walk<'_> {
         }
         for cell in &cells {
             pen.row_height = pen.row_height.max(cell.height);
-            pen.mixed |= cell.mixed;
+            pen.baseline.meet(cell.ascent, cell.mixed);
         }
         Ok(cells)
     }

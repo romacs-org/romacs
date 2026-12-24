@@ -155,61 +155,20 @@ fn an_unchanged_frame_keeps_running_transitions_and_a_deleted_cell_drops_its_own
 }
 
 #[test]
-fn redraws_are_paced_and_one_lands_the_settled_colour() {
-    let t0 = Instant::now();
-    let mut transitions = observed(&[(frame(1, &[("ab", 1)]), t0), (frame(1, &[("ab", 2)]), t0)]);
-    assert_eq!(transitions.deadline(FRAME), Some(t0 + FRAME), "the commit itself draws the first frame");
-    assert!(!transitions.tick(t0 + 5 * MS, FRAME), "not yet due");
-    assert!(transitions.tick(t0 + FRAME, FRAME));
-    assert_eq!(transitions.deadline(FRAME), Some(t0 + FRAME * 2));
-    assert!(transitions.tick(t0 + 95 * MS, FRAME), "the settled colour is drawn once");
-    assert_eq!(transitions.deadline(FRAME), None, "no idle wakeups");
-    assert!(!transitions.tick(t0 + 200 * MS, FRAME));
-}
-
-#[test]
-fn overlapping_starts_keep_the_first_redraw() {
+fn redraws_are_owed_until_one_draws_every_transition_settled() {
     let t0 = Instant::now();
     let mut transitions = observed(&[
         (frame(1, &[("a", 1), ("b", 1)]), t0),
         (frame(1, &[("a", 2), ("b", 1)]), t0),
         (frame(1, &[("a", 2), ("b", 2)]), t0 + MS),
     ]);
-    assert_eq!(transitions.active.len(), 2);
-    assert!(transitions.tick(t0 + FRAME, FRAME));
-    assert!(transitions.tick(t0 + DURATION, FRAME));
-    assert_eq!(transitions.active.len(), 1);
-    assert!(transitions.tick(t0 + DURATION + FRAME, FRAME));
-    assert!(!transitions.redraw_pending());
-}
-
-#[test]
-fn changing_monitors_uses_the_last_serviced_boundary() {
-    let t0 = Instant::now();
-    let mut transitions = observed(&[(frame(1, &[("ab", 1)]), t0), (frame(1, &[("ab", 2)]), t0)]);
-    assert!(transitions.tick(t0 + 21 * MS, 20 * MS));
-    assert_eq!(transitions.deadline(5 * MS), Some(t0 + 25 * MS));
-    assert!(transitions.tick(t0 + 26 * MS, 5 * MS));
-    assert_eq!(transitions.deadline(20 * MS), Some(t0 + 45 * MS));
-    assert!(!transitions.tick(t0 + 30 * MS, 20 * MS));
-}
-
-#[test]
-fn late_wakes_skip_missed_frames_without_shifting_phase() {
-    use crate::render_thread::{RenderApp, frame_sched::frame_interval};
-
-    let t0 = Instant::now();
-    for rate in [60_000, 120_000, 164_802, 240_000] {
-        let period = frame_interval(RenderApp::display_rate_limit(Some(rate)));
-        let mut transitions = observed(&[(frame(1, &[("ab", 1)]), t0), (frame(1, &[("ab", 2)]), t0)]);
-        assert_eq!(transitions.deadline(period), Some(t0 + period));
-        let late = t0 + period * 3 + MS;
-        assert!(transitions.tick(late, period));
-        assert_eq!(transitions.deadline(period), Some(t0 + period * 4));
-        assert!(!transitions.tick(late, period));
-        assert!(transitions.tick(t0 + period * 4, period));
-        assert_eq!(transitions.deadline(period), Some(t0 + period * 5));
+    for (at, active) in [(FRAME, 2), (DURATION, 1)] {
+        transitions.paint(&mut frame(1, &[("a", 2), ("b", 2)]), t0 + at);
+        assert_eq!(transitions.active.len(), active);
+        assert_eq!(transitions.motion(), Motion::one_shot());
     }
+    transitions.paint(&mut frame(1, &[("a", 2), ("b", 2)]), t0 + DURATION + MS);
+    assert_eq!(transitions.motion(), Motion::default(), "no idle wakeups");
 }
 
 #[test]
@@ -222,13 +181,13 @@ fn off_reduced_or_unfocused_nothing_eases() {
     let mut transitions = observed(&[(frame(1, &[("ab", 1)]), t0), (frame(1, &[("ab", 2)]), t0)]);
     transitions.settle();
     assert!(!transitions.is_active() && transitions.cells.is_empty(), "turned off, it settles at once");
-    assert!(transitions.tick(t0 + FRAME, FRAME), "and the settled colour is drawn");
-    assert!(!transitions.redraw_pending());
+    assert_eq!(transitions.motion(), Motion::one_shot(), "and the settled colour is drawn");
     let mut transitions = observed(&[(frame(1, &[("ab", 1)]), t0), (frame(1, &[("ab", 2)]), t0)]);
     transitions.focus(false);
     assert!(!transitions.is_active());
-    assert!(transitions.tick(t0 + FRAME, FRAME), "the settled colour is still drawn");
-    assert!(!transitions.redraw_pending());
+    assert_eq!(transitions.motion(), Motion::one_shot(), "the settled colour is still drawn");
+    transitions.paint(&mut frame(1, &[("ab", 2)]), t0 + FRAME);
+    assert_eq!(transitions.motion(), Motion::default());
     transitions.observe(&frame(1, &[("ab", 5)]), t0 + FRAME, DURATION);
     assert!(!transitions.is_active());
     transitions.focus(true);
@@ -262,11 +221,9 @@ fn an_eased_face_keeps_its_id_and_its_characters_fonts() {
 fn a_draw_that_lands_the_settled_colour_owes_no_more_redraws() {
     let t0 = Instant::now();
     let mut transitions = observed(&[(frame(1, &[("ab", 1)]), t0), (frame(1, &[("ab", 2)]), t0)]);
-    assert!(transitions.tick(t0 + 83 * MS, FRAME));
     let mut drawn = frame(1, &[("ab", 2)]);
     assert!(!transitions.paint(&mut drawn, t0 + 95 * MS), "a platform redraw after the end draws it settled");
-    assert!(!transitions.tick(t0 + 100 * MS, FRAME), "so no tick asks for it again");
-    assert_eq!(transitions.deadline(FRAME), None);
+    assert_eq!(transitions.motion(), Motion::default(), "so none is asked for again");
 }
 
 #[test]
@@ -298,7 +255,6 @@ fn a_bulk_refontification_keeps_at_most_the_cap_of_candidates() {
 fn a_settled_scene_drawn_after_observe_owes_no_more_redraws() {
     let t0 = Instant::now();
     let mut transitions = observed(&[(frame(1, &[("ab", 1)]), t0), (frame(1, &[("ab", 2)]), t0)]);
-    assert!(transitions.tick(t0 + 83 * MS, FRAME));
     // An unchanged scene arrives after the end: observing it settles the
     // transition, and drawing it shows the settled colours.
     transitions.observe(&frame(1, &[("ab", 2)]), t0 + 95 * MS, DURATION);
@@ -307,8 +263,7 @@ fn a_settled_scene_drawn_after_observe_owes_no_more_redraws() {
     let mut drawn = Arc::clone(&scene);
     assert!(!transitions.paint(&mut drawn, t0 + 95 * MS));
     assert!(Arc::ptr_eq(&drawn, &scene), "drawn without a copy");
-    assert!(!transitions.tick(t0 + 100 * MS, FRAME));
-    assert_eq!(transitions.deadline(FRAME), None);
+    assert_eq!(transitions.motion(), Motion::default());
 }
 
 /// One frame of window 1's ROWS beside window 2's OTHER.
@@ -349,14 +304,12 @@ fn finished_transitions_do_not_count_towards_the_cap() {
     let (x, word) = ("x".repeat(MAX_BULK_CELLS), "recolours");
     let mut transitions = observed(&[(frame(1, &[(&x, 1), (word, 1)]), t0), (frame(1, &[(&x, 2), (word, 1)]), t0)]);
     assert_eq!(transitions.active.len(), MAX_BULK_CELLS);
-    // Past their end, before a tick pruned them, a word is recoloured.
+    // Past their end, before a draw pruned them, a word is recoloured.
     let now = t0 + 95 * MS;
     let mut scene = frame(1, &[(&x, 2), (word, 2)]);
     transitions.observe(&scene, now, DURATION);
     assert_eq!(transitions.active.len(), word.len(), "the word eases");
     assert!(transitions.paint(&mut scene, now));
-    assert!(!transitions.tick(now, FRAME), "the commit served the previous fade's final redraw");
-    assert_eq!(transitions.deadline(FRAME), Some(now + FRAME));
 }
 
 #[test]

@@ -4,14 +4,18 @@
 
 ;;; Commentary:
 ;; The pure half of `org-table-display': theme-derived table faces, inline
-;; cell markup, column widths solved for a budget, and rows rendered as
-;; propertized display strings.  No buffer, window or overlay state.
+;; cell markup, column widths solved for a budget, rows rendered as
+;; propertized display strings, and the boxes they stand on.  A table is one
+;; card with a hairline between its columns; its header, every other row and
+;; the row at point have a box of their own in it.  The boxes paint, the
+;; rows' text has no background.  No buffer, window or overlay state.
 
 ;;; Code:
 
 (require 'cl-lib)
 (require 'romacs-ui)
 (require 'romacs-ui-faces)
+(require 'romacs-ui-card)
 
 (declare-function romacs-color-from-oklab "crates/romacs-vm/src/prims/colour.rs" (lab))
 (declare-function romacs-color--oklch "crates/romacs-vm/src/prims/colour.rs" (l chroma hue))
@@ -27,14 +31,15 @@
 
 ;;;; Faces
 
-(defface romacs-org-table-header '((t :inherit (romacs-ui-pill bold))) "Header row surface of a styled Org table.")
-(defface romacs-org-table-header-ruled '((t :inherit romacs-org-table-header)) "Header row surface with a flush bottom accent rule.")
+(defface romacs-org-table-header '((t :inherit bold)) "A header's text in a styled Org table.")
 (defface romacs-org-table-cell '((t :inherit default)) "Default foreground for styled Org table body cells.")
-(defface romacs-org-table-row-alt '((t :inherit default)) "Alternating zebra row surface of a styled Org table.")
-(defface romacs-org-table-row-active '((t :inherit romacs-ui-band)) "Subtle high-contrast highlight for the table row at point while navigating.")
-(defface romacs-org-table-bottom-rule '((t :inherit default)) "Quiet bottom border applied to the final visual line of a styled table.")
-(defface romacs-org-table-rule '((t :inherit romacs-ui-rule)) "Horizontal rule colour for interior table separators.")
+(defface romacs-org-table-rule '((t :inherit romacs-ui-rule)) "The outline of a styled Org table, and the lines in it.")
 (defface romacs-org-table-arrow '((t :inherit romacs-ui-rule-label)) "Prettified directional arrow inside a styled Org table cell.")
+
+;; Drawn as boxes: their backgrounds alone show.
+(defface romacs-org-table-row-header '((t :inherit romacs-ui-surface)) "The box of an Org table's header row.")
+(defface romacs-org-table-row-alt '((t :inherit romacs-ui-surface)) "The box of every other row of an Org table.")
+(defface romacs-org-table-row-active '((t :inherit romacs-ui-surface-selected)) "The box of the Org table row at point.")
 
 (defun romacs-org-table--step-bg (bg fg dark-step dark-floor light-step hue chroma)
   "A surface band off BG in Oklch HUE at CHROMA keeping FG legible."
@@ -69,23 +74,18 @@ in Oklch lightness so bands stay visible on pure-black backgrounds."
   (let ((bg (plist-get colours :bg)) (fg (plist-get colours :fg)) (accent (plist-get colours :accent)))
     (when (and bg fg)
       (let* ((hue (romacs-ui-faces--hue accent))
-             (header-bg (romacs-org-table--mix-step bg fg 0.11 0.075 0.22))
-             (alt-bg (romacs-org-table--mix-step bg fg 0.06 0.045 0.175))
+             (header-bg (romacs-org-table--mix-step bg fg 0.14 0.12 0.23))
+             (alt-bg (romacs-org-table--mix-step bg fg 0.075 0.07 0.185))
              (active-bg (romacs-org-table--step-bg bg fg 0.055 0.20 -0.042 hue 0.042))
              (header-fg (romacs-ui-faces--on (or accent fg) (list header-bg) 7.0))
-             (cell-fg (romacs-ui-faces--on fg (list bg alt-bg) 7.0))
-             (active-fg (romacs-ui-faces--on fg (list active-bg) 7.0))
-             (rule-col (romacs-ui-faces--on (romacs-color-mix bg fg 0.24) (list bg alt-bg) 1.6))
-             (accent-col (romacs-ui-faces--on (or accent fg) (list header-bg bg) 3.0)))
-        `((romacs-org-table-header :background ,header-bg :foreground ,header-fg :weight bold)
-          (romacs-org-table-header-ruled
-           :background ,header-bg :foreground ,header-fg :weight bold
-           :underline (:color ,accent-col :position t))
+             (cell-fg (romacs-ui-faces--on fg (list bg alt-bg active-bg) 7.0))
+             (rule-col (romacs-ui-faces--on (romacs-color-mix bg fg 0.24) (list bg alt-bg header-bg) 1.6)))
+        `((romacs-org-table-header :foreground ,header-fg :weight bold)
           (romacs-org-table-cell :foreground ,cell-fg)
-          (romacs-org-table-row-alt :background ,alt-bg :foreground ,cell-fg)
-          (romacs-org-table-row-active :background ,active-bg :foreground ,active-fg)
-          (romacs-org-table-rule :foreground ,rule-col)
-          (romacs-org-table-bottom-rule :underline (:color ,rule-col :position t)))))))
+          (romacs-org-table-row-header :background ,header-bg)
+          (romacs-org-table-row-alt :background ,alt-bg)
+          (romacs-org-table-row-active :background ,active-bg)
+          (romacs-org-table-rule :foreground ,rule-col))))))
 
 (defun romacs-org-table-faces-refresh (&rest _)
   "Refresh derived Org table surface faces for the current theme."
@@ -306,46 +306,63 @@ remaining space weighted by their typical and max widths."
   (let ((pad (make-string (max 0 (- width (romacs-org-table--display-width text))) ?\s)))
     (if right (concat pad text) (concat text pad))))
 
-(defun romacs-org-table--render-line (cells widths right row-face bottom-face indent)
-  "Pad CELLS to WIDTHS per RIGHT flags and apply ROW-FACE and BOTTOM-FACE."
-  (let* ((parts (cl-loop for text in cells for width in widths
-                         collect (romacs-org-table--pad text width (pop right))))
-         (line (concat " " (string-join parts (romacs-org-table--gutter (length widths))) " ")))
-    (add-face-text-property 0 (length line) row-face t line)
-    (when bottom-face (add-face-text-property 0 (length line) bottom-face t line))
+(defun romacs-org-table--starts (widths)
+  "The column each column of WIDTHS starts at in a row, and its right edge."
+  (let ((gap (length (romacs-org-table--gutter (length widths)))) (at 1))
+    (nconc (cl-loop for width in widths collect at do (cl-incf at (+ width gap)))
+           (list (1+ (- at gap))))))
+
+(defun romacs-org-table--render-line (cells widths right face indent places)
+  "CELLS after INDENT, padded to WIDTHS per RIGHT flags and in FACE.
+Each ends where PLACES has the next one start, so a glyph wider than its
+columns moves no cell after it."
+  (let ((line (apply #'concat " "
+                     (cl-loop for text in cells for width in widths
+                              for (start next) on (romacs-org-table--starts widths) for place = (pop places)
+                              collect (romacs-org-table--pad text width (pop right))
+                              for gap = (make-string (- next start width) ?\s)
+                              collect (if place (propertize gap 'display `(space :align-to (,place))) gap)))))
+    (add-face-text-property 0 (length line) face t line)
     (concat indent line)))
 
-(defun romacs-org-table-render-row (cells widths &optional kind indent bottom-p right)
+(defun romacs-org-table-render-row (cells widths &optional kind indent right places)
   "Render formatted CELLS into WIDTHS as a (possibly multi-line) display string.
-KIND is `header', `header-ruled', `alt', `active', or nil.  INDENT is leading
-whitespace.  RIGHT lists per-column right alignment flags.
-When BOTTOM-P is non-nil, add a quiet bottom rule on the last line."
+KIND is `header', `alt' or nil.  INDENT is leading whitespace, RIGHT
+per-column right alignment flags, PLACES where in pixels the cell after
+each starts."
   (let* ((wrapped (cl-mapcar #'romacs-org-table-wrap-cell cells widths))
          (height (apply #'max 1 (mapcar #'length wrapped)))
-         (row-face (pcase kind
-                     ((or 'header 'header-ruled) 'romacs-org-table-header)
-                     ('alt 'romacs-org-table-row-alt) ('active 'romacs-org-table-row-active)
-                     (_ 'romacs-org-table-cell))))
+         (face (if (eq kind 'header) 'romacs-org-table-header 'romacs-org-table-cell)))
     (string-join
      (cl-loop for r from 1 to height
               for row = (cl-loop for tail on wrapped collect (or (pop (car tail)) ""))
               collect (romacs-org-table--render-line
-                       row widths right
-                       (if (and (= r height) (eq kind 'header-ruled))
-                           'romacs-org-table-header-ruled row-face)
-                       (and (= r height) bottom-p 'romacs-org-table-bottom-rule) indent))
+                       row widths right face indent places))
      "\n")))
 
 (defun romacs-org-table--span (widths)
   "Total display column width of a rendered table for column WIDTHS."
   (+ (apply #'+ widths) (romacs-org-table--overhead (length widths))))
 
-(defun romacs-org-table-render-hline (widths &optional indent)
-  "Render a fallback string for an interior table rule of WIDTHS."
-  (concat (or indent "")
-          (propertize (make-string (romacs-org-table--span widths) ?─)
-                      'face 'romacs-org-table-rule)))
+(defun romacs-org-table-look (widths left unit)
+  "How a table with columns of WIDTHS, LEFT columns in, stands in a window
+whose text's columns are UNIT pixels wide: (CARD . PLACES).  CARD is its
+`romacs-ui-table-box', with a line in the middle of the space before each
+column.  PLACES are where the cell after each starts, in pixels."
+  (let ((half (/ (length (romacs-org-table--gutter (length widths))) 2.0))
+        (starts (cl-loop for start in (cdr (romacs-org-table--starts widths)) collect (+ left start))))
+    (cons (romacs-ui-table-box (cl-loop for start in (butlast starts) collect (list (* unit (- start half))))
+                               :face 'romacs-org-table-rule :left (list (* unit left)) :filled t)
+          (cl-loop for start in starts collect (* unit start)))))
 
+(defun romacs-org-table-row-block (look &optional kind ruled)
+  "The `romacs-block' of a row of KIND in a table of LOOK: `header', `alt',
+`active' at point, or nil.  A line goes under one RULED."
+  (romacs-ui-table-row (car look) :ruled ruled
+                       :fill (pcase kind
+                               ('header 'romacs-org-table-row-header)
+                               ('alt 'romacs-org-table-row-alt)
+                               ('active 'romacs-org-table-row-active))))
 
 (provide 'org-table-display-render)
 ;;; org-table-display-render.el ends here

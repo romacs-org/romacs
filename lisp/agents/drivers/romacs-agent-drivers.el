@@ -182,9 +182,9 @@ instances) is derived again when it changes.")
       `rate-limit' snapshot (`romacs-agent-usage'), or with nil and a
       string saying why it is not known now.  It reads the sign-in its
       harness keeps and never renews it: only the harness's own
-      sessions do, or a renewal rotates the tokens under them.  An
-      account at its limit is asked again and again
-      (`romacs-agent-room-check-interval'), any by `romacs-agent-refresh';
+      sessions do, or a renewal rotates the tokens under them.
+      `romacs-agent-refresh' asks on demand.  Set
+      `romacs-agent-room-check-interval' to poll accounts at their limit;
   :usage-probe (INSTANCE)   optional, in place of :usage: how INSTANCE's
       program is asked its account's usage with no session, as
       :models-probe, its :read's answer (:report EVENT), a `rate-limit'
