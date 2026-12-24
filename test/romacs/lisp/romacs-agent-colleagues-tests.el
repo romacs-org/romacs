@@ -196,10 +196,9 @@ edits, of those who work elsewhere."
       (romacs-agent-colleagues-tests--git main "rm" "-q" "both.el")
       (romacs-agent-colleagues-tests--git main "commit" "-qam" "land more")
       (romacs-agent-colleagues-tests--git two "merge" "-q" "--no-ff" "--no-commit" "master")
-      (romacs-agent-colleagues-tests--write main "both.el" "the user's")
-      (romacs-agent-colleagues-tests--git main "add" "both.el")
+      (romacs-agent-colleagues-tests--edit main "old.el" 9)
       (dotimes (_ 3) (romacs-agent-colleagues-tests--works sweep one))
-      (dolist (root (list one main)) (romacs-agent-colleagues-tests--works reader root))
+      (dolist (root (list one main main)) (romacs-agent-colleagues-tests--works reader root))
       (romacs-agent-colleagues-tests--works sweep main)
       (romacs-agent-colleagues-tests--works reader two)
       (romacs-agent-colleagues-tests--round)
@@ -210,6 +209,8 @@ edits, of those who work elsewhere."
       ;; Nor does ONE become the reader's once its author is gone.
       (romacs-agent-colleagues-tests--works reader one)
       (setf (romacs-agent-cancelled sweep) t)
+      (romacs-agent--changed sweep)
+      (should-not (romacs-agent-colleagues--present-p romacs-agent-colleagues-tests--a))
       (romacs-agent-colleagues-tests--round)
       (should-not (member one (romacs-agent-colleagues--worktrees romacs-agent-colleagues-tests--b))))))
 
