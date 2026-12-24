@@ -280,7 +280,7 @@ fn a_flash_replays_its_text_and_repaints_its_wash() {
     let mut previous = None;
     for ms in [0, 25, 50, 75, 100] {
         let animations = &mut render.compositor.text_animations;
-        assert!(animations.tick(start.plus(Duration::from_millis(ms)).into_instant(), std::num::NonZeroU16::new(60)));
+        animations.advance(romacs_display_protocol::frame_time::FrameSample::new(start.plus(Duration::from_millis(ms)), Duration::ZERO));
         let mut frame = Arc::clone(&root);
         animations.paint(&mut frame);
         assert_eq!(frame.motion_overlays.len(), usize::from(ms < 100));

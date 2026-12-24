@@ -154,21 +154,12 @@ impl TextAnimationKind {
         }
     }
 
-    /// The seconds from MOVED to its next frame at FPS frames a second;
-    /// None once it has settled.  A glitching mark holds still between
-    /// bursts.
+    /// How much longer it shows what it shows at MOVED, for a kind that holds
+    /// still between changes (a glitching mark); None for any other.
     #[must_use]
-    pub fn next_frame(&self, moved: f64, fps: u32) -> Option<f64> {
-        if self.settles_after().is_some_and(|end| moved >= end) {
-            return None;
-        }
-        let frame = 1.0 / f64::from(fps.max(1));
-        match *self {
-            Self::Mark { style: MarkStyle::Glitch, .. } => {
-                Some(crate::busy_logo::BusyLogoSample::at(seconds(moved)).next.as_secs_f64().max(frame))
-            }
-            _ => Some(frame),
-        }
+    pub fn hold(&self, moved: f64) -> Option<Duration> {
+        matches!(self, Self::Mark { style: MarkStyle::Glitch, .. })
+            .then(|| crate::busy_logo::BusyLogoSample::at(seconds(moved)).next)
     }
 }
 
