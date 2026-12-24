@@ -62,14 +62,11 @@ impl Vm {
             && let Some((id, _)) = cache.touch(slot, None) {
             return Ok(id);
         }
-        let run = |vm: &mut Self| {
-            let armed = vm.arm_regexp_quit();
-            let compiled = regex::regex_compile_lisp_with_translation(&pattern, posix, translation(), &|| armed.due());
-            // One that ended leaves a press to the next poll.
-            if compiled.as_ref().is_err_and(regex::RegexCompileError::is_quit) { let due = armed.end(); vm.regexp_quit(due)?; }
-            compiled.map_err(|e| if e.is_quit() { Fault::Signal("quit", Vec::new()) } else { Fault::Text("invalid-regexp", e.to_string()) })
-        };
-        let compiled = if crate::host::inspect_enabled() { self.with_site_leaf(run) } else { run(self) }?;
+        let armed = self.arm_regexp_quit();
+        let compiled = regex::regex_compile_lisp_with_translation(&pattern, posix, translation(), &|| armed.due());
+        // One that ended leaves a press to the next poll.
+        if compiled.as_ref().is_err_and(regex::RegexCompileError::is_quit) { let due = armed.end(); self.regexp_quit(due)?; }
+        let compiled = compiled.map_err(|e| if e.is_quit() { Fault::Signal("quit", Vec::new()) } else { Fault::Text("invalid-regexp", e.to_string()) })?;
         // Not the spaces of `[ \t]*`, which no value of the variable replaces.
         let spaced = pattern.emacs_bytes().contains(&b' ') && expand_spaces(pattern.emacs_bytes(), b" ") != Ok(None);
         let entry = CachedPattern { source: pattern.emacs_bytes().into(), spaced,

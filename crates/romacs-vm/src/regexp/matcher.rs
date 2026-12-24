@@ -110,42 +110,40 @@ impl Vm {
     }
 
     /// The byte where PATTERN's first match in TEXT starts, its GROUPS if
-    /// given. The matcher answers inspections with the calling leaf's frame.
-    /// No Lisp runs while it borrows the subject or the compiled pattern.
+    /// given. No Lisp runs while it borrows the subject or the compiled pattern.
     fn native_search(&mut self, pattern: NativePattern, text: MatcherText<'_>, groups: Option<&mut Registers>)
         -> std::result::Result<Option<usize>, prim::Fault> {
-        let run = |vm: &mut Self| -> SearchResult<_> {
-            let multibyte = match text {
-                MatcherText::String(string) => vm.regexp_subject(string)?.multibyte,
-                MatcherText::Multibyte(_) => true,
-            };
-            let source = match pattern {
-                NativePattern::Cached(id, source) => {
-                    vm.mutator_rest.regexp_cache.aim(id, multibyte)?;
-                    source
-                }
-                NativePattern::FileName(slot) => {
-                    vm.file_name_patterns.aim(slot, multibyte);
-                    None
-                }
-            };
-            let armed = vm.arm_regexp_quit();
-            let bytes = match text {
-                MatcherText::String(string) => vm.regexp_subject(string)?.bytes,
-                MatcherText::Multibyte(bytes) => bytes,
-            };
-            let compiled = match pattern {
-                NativePattern::Cached(id, _) => vm.mutator_rest.regexp_cache.pattern(id)?,
-                NativePattern::FileName(slot) => vm.file_name_patterns.plain(slot).ok_or_else(|| Fault::Internal(STALE.into()))?,
-            };
-            let syntax = source.map(|source| syntax::VmSyntax::new(vm, source));
-            let found = search::find(&|| armed.due(), compiled, syntax::lookup(syntax.as_ref()), bytes, 0, groups);
-            let due = armed.end();
-            vm.regexp_quit(due)?;
-            Ok(found?.map(|found| found.start))
+        self.search_native(pattern, text, groups).map_err(|fault| self.regexp_fault(fault))
+    }
+    fn search_native(&mut self, pattern: NativePattern, text: MatcherText<'_>, groups: Option<&mut Registers>) -> SearchResult<Option<usize>> {
+        let multibyte = match text {
+            MatcherText::String(string) => self.regexp_subject(string)?.multibyte,
+            MatcherText::Multibyte(_) => true,
         };
-        let found = if crate::host::inspect_enabled() { self.with_site_leaf(run) } else { run(self) };
-        found.map_err(|fault| self.regexp_fault(fault))
+        let source = match pattern {
+            NativePattern::Cached(id, source) => {
+                self.mutator_rest.regexp_cache.aim(id, multibyte)?;
+                source
+            }
+            NativePattern::FileName(slot) => {
+                self.file_name_patterns.aim(slot, multibyte);
+                None
+            }
+        };
+        let armed = self.arm_regexp_quit();
+        let bytes = match text {
+            MatcherText::String(string) => self.regexp_subject(string)?.bytes,
+            MatcherText::Multibyte(bytes) => bytes,
+        };
+        let compiled = match pattern {
+            NativePattern::Cached(id, _) => self.mutator_rest.regexp_cache.pattern(id)?,
+            NativePattern::FileName(slot) => self.file_name_patterns.plain(slot).ok_or_else(|| Fault::Internal(STALE.into()))?,
+        };
+        let syntax = source.map(|source| syntax::VmSyntax::new(self, source));
+        let found = search::find(&|| armed.due(), compiled, syntax::lookup(syntax.as_ref()), bytes, 0, groups);
+        let due = armed.end();
+        self.regexp_quit(due)?;
+        Ok(found?.map(|found| found.start))
     }
 
     /// Excluded handlers can skip a search only for known plain patterns.

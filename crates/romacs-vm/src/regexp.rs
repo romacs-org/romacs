@@ -28,6 +28,8 @@ mod cache_tests;
 mod plain_tests;
 #[cfg(test)]
 mod quit_tests;
+#[cfg(test)]
+mod frame_tests;
 
 #[cfg(test)]
 thread_local! {

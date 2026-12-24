@@ -194,14 +194,15 @@ fn a_cached_pattern_costs_no_copy_and_no_translation_table() {
     let mut vm = Vm::new();
     vm.install_lisp_prelude().unwrap();
     let buffer = "with-temp-buffer (dotimes (_ 200) (insert \"  (defun example (arg) ;; comment here\\n\")) (goto-char 400)";
-    // 950 for the failed prefix test, 2752 and 2621 for a hit with and
-    // without its match data, 2023 for the string match. They were 1163,
+    // 823 for the failed prefix test, 2632 and 2495 for a hit with and
+    // without its match data, 1896 for the string match. They were 1163,
     // 3152, 2915 and 2180 while a search copied the places of its variables
-    // and its groups, and asked for `search-spaces-regexp` for `[ \t]`.
+    // and its groups, asked for `search-spaces-regexp` for `[ \t]` and
+    // recorded a backtrace frame.
     // GNU takes 1146 for the first and 1702 for the last.
     for (body, bound) in [
-        ("(looking-at \"[ \\t]*(def\")", 1050.0), ("(looking-at \"example (arg\")", 3000.0), ("(looking-at \"example (arg\" t)", 2800.0),
-        ("(string-match \"b+\" \"aabbcc\")", 2150.0),
+        ("(looking-at \"[ \\t]*(def\")", 900.0), ("(looking-at \"example (arg\")", 2850.0), ("(looking-at \"example (arg\" t)", 2700.0),
+        ("(string-match \"b+\" \"aabbcc\")", 2050.0),
     ] {
         let cost = per_call_in(&mut vm, buffer, body);
         println!("{body}: {cost:.1}");
@@ -223,7 +224,7 @@ fn a_string_match_counts_from_its_start() {
     eval(&mut vm, "(setq call-cost-long (concat (make-string 100000 ?λ) \"abc\" (make-string 100000 ?λ)))");
     let cost = per_call(&mut vm, "(string-match \"b\\\\(c\\\\)\" call-cost-long 100000)");
     println!("a match past 200 kB: {cost:.1}");
-    assert!(cost > 0.0 && cost < 3150.0, "string-match costs {cost:.0} instructions a call");
+    assert!(cost > 0.0 && cost < 2950.0, "string-match costs {cost:.0} instructions a call");
     assert_eq!(eval(&mut vm, "(list (string-match \"b\\\\(c\\\\)\" call-cost-long 100000) (match-data))"), "(100001 (100001 100003 100002 100003))");
 }
 
