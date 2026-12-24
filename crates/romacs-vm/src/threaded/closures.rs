@@ -7,7 +7,7 @@ use super::{
 use super::calls::{GENERAL_ENTRY, live_code};
 use super::continuation::{K_ARGS_N, k_width};
 use super::frames::{DERIVED, frame_room};
-use super::program::{EntryTarget, lower_function};
+use super::program::{EntryTarget, ensure_lowered};
 use super::symbols::{SymbolTarget, remember_symbol_entry};
 use super::trace::{arm_debug_on_call, enter_native, trace_call};
 use super::unwind::closure_arity_error;
@@ -194,18 +194,7 @@ pub(super) fn t2_enter_closure(mut e: Eng<'_, '_>, pc: Pc<'_>, target: Value, st
     let Some(function) = live_code(en, closure.function) else {
         return Value::UNBOUND;
     };
-    if en.code.get(function).is_none_or(Code::is_none)
-        && let Err(error) = lower_function(
-            en.vm,
-            &mut en.code,
-            &mut en.entries,
-            &mut en.inline_bodies,
-            &mut en.free_entries,
-            function,
-        )
-    {
-        en.fatal_image_failure = true;
-        en.error = Some(error);
+    if en.code.get(function).is_none_or(Code::is_none) && !ensure_lowered(en, function) {
         return Value::UNBOUND;
     }
     let simple_arity = simple_arity(&en.vm.functions[function]);
