@@ -221,6 +221,12 @@ or split across pages.  A partial match could hide a distinct result."
   (let ((name (gethash "model" payload)))
     (and (stringp name) (not (equal name previous)) name)))
 
+(defun romacs-agent-codex-history--open-p (turn events)
+  "Whether TURN needs a closing rule after drawing EVENTS on this page."
+  (if (eq turn 'above)
+      (cl-some (lambda (ev) (not (eq (plist-get ev :type) 'meta))) events)
+    turn))
+
 (defun romacs-agent-codex-history--events (objects &optional above below)
   "Read OBJECTS, possibly tagged with (SEGMENT . OFFSET), as chat events.
 ABOVE and BELOW indicate earlier and later pages.  A turn still open
@@ -229,7 +235,7 @@ at the end of the last page closes provisionally."
          (direct (romacs-agent-codex-history--direct-calls lines))
          (events nil) (turn (and above 'above)) last model completed (messages 0))
     (cl-flet ((close (&optional flags)
-                (when (or (plist-get flags :interrupted) (if (eq turn 'above) events turn))
+                (when (or (plist-get flags :interrupted) (romacs-agent-codex-history--open-p turn events))
                   (push (append (list :type 'done :duration (romacs-agent-transcript-duration turn last)) flags) events))
                 (setq turn nil))
               (emit (batch at)

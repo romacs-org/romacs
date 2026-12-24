@@ -212,6 +212,25 @@
             (should (eq (< (string-search "✗ false" text) (string-search "middle" text))
                         (eq (car lines) call)))))))))
 
+(ert-deftest romacs-agent-c1-codex-metadata-after-an-interrupted-page ()
+  (cl-flet ((line (kind payload)
+              (romacs-mcp--object "type" kind "timestamp" "2026-12-20T10:00:00Z" "payload" payload)))
+    (let* ((prompt (line "event_msg" (romacs-mcp--object "type" "user_message" "message" "again")))
+           (abort (line "event_msg" (romacs-mcp--object "type" "turn_aborted")))
+           (model (line "turn_context" (romacs-mcp--object "model" "test")))
+           (usage (line "event_msg" (romacs-mcp--object "type" "token_count" "info"
+                                                        (romacs-mcp--object "last_token_usage"
+                                                                            (romacs-mcp--object "input_tokens" 42)))))
+           (reply (line "response_item" (romacs-mcp--object "type" "message" "role" "assistant" "content" "ok")))
+           (first (romacs-agent-codex-history--events (list prompt abort) nil t))
+           (next (romacs-agent-codex-history--events (list model usage prompt) t t))
+           (text (romacs-agent-c1-tests--draw (append first next))))
+      (should (string-search "interrupted" text))
+      (should (= (romacs-agent-c1-tests--count (romacs-agent-glyph 'turn-end) text) 1))
+      (should (= (plist-get (cadr next) :context-used) 42))
+      (should (cl-find 'done (romacs-agent-codex-history--events (list model reply usage prompt) t t)
+                       :key (lambda (ev) (plist-get ev :type)))))))
+
 (defun romacs-agent-c1-tests--write-codex-rollout (path turns)
   "Write a synthetic Codex rollout JSONL at PATH for TURNS.
 Each turn is `(TID PROMPT TOOL-ID TOOL-CMD TOOL-OUT REPLY)'."
