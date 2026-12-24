@@ -84,7 +84,7 @@ impl Leaf<'_> {
     /// it stopped.
     /// Nothing is copied. A raw byte shows as `\NNN`: four columns, like a
     /// C1 control; a unibyte buffer's byte above 127 likewise; another
-    /// placeholder as its character (`TextBody::column_code`).
+    /// placeholder as its character.
     fn line_column(&mut self, start: usize, rule: &crate::width_rule::WidthRule, stop: &crate::quit::NativeStop) -> std::result::Result<Option<usize>, Fault> {
         let index = self.vm.buffer_index().map_err(Fault::Error)?;
         let mut column = 0;

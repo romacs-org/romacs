@@ -376,7 +376,7 @@ fn cache_closure(en: &mut Engine<'_>, pc: Pc<'_>, target: Value) -> bool {
 }
 
 /// `EntryCache::simple_arity` of a leaf site, plus its argument count; the
-/// leaf's body is in `function` (`prim::site_leaf`).
+/// leaf's body is in `cached` (`prim::site_leaf`).
 pub(super) const LEAF_ENTRY: usize = usize::MAX / 2;
 /// `EntryCache::simple_arity` of a generic site that remembered its symbol's
 /// leaf (`remember_leaf`), plus its argument count.
