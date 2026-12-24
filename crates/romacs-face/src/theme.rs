@@ -22,8 +22,8 @@ use crate::attr::{Attribute, Attrs, Height, Slot, Value};
 use crate::datum::{BoundedDatum, Datum};
 use crate::spec::{Background, Collapsed, FaceDef, FaceError};
 
-/// Identity of one immutable face table. Minted only when a [`Theme`] (or a
-/// [`crate::Remap`]) is constructed; never reused, never bumped by hand.
+/// Identity of one immutable face table. Minted only when a [`Theme`] is
+/// constructed; never reused, never bumped by hand.
 #[must_use]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, romacs_snapshot::Snapshot)]
 pub struct Generation(NonZeroU64);
