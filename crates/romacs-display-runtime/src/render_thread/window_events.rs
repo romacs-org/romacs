@@ -130,7 +130,14 @@ impl RenderApp {
     pub(super) fn draw_window(&mut self, window_id: WindowId) {
         self.complete_pending_scale_change(window_id);
         frame_stats::count(&frame_stats::REDRAW_EVENTS);
-        let Some(frame) = self.frame_windows.event_frame_for_winit(window_id) else { return };
+        if let Some(frame) = self.frame_windows.event_frame_for_winit(window_id) { self.draw_frame(frame); }
+    }
+
+    /// Draw FRAME's window, whatever asked for it.  Its animations move on
+    /// first: their scenes are prepared before the surface is acquired.  A
+    /// draw that fails stops them, so however many fail in a row, they lose
+    /// at most the one step since the last frame seen.
+    pub(super) fn draw_frame(&mut self, frame: u64) {
         let id = NativeWindowId(frame);
         let plan = self.redraw_plan(id, romacs_display_protocol::frame_time::observe_platform_now());
         frame_stats::count_plan(&plan);
@@ -149,6 +156,9 @@ impl RenderApp {
             window.render.compositor.text_animations.advance(plan.tick.sample());
         }
         let result = self.render_frame_window_hinted(frame, &plan);
+        if result != SubmissionResult::Submitted && let Some(window) = self.frame_windows.get_mut(frame) {
+            window.render.compositor.text_animations.stop();
+        }
         let finished = romacs_display_protocol::frame_time::observe_platform_now();
         self.finish_redraw(id, &plan, result, finished);
     }

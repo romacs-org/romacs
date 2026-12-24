@@ -541,8 +541,9 @@ impl FrameCoordinator {
     }
 
     /// Keep the one standing deadline of all the motion in window ID, on an
-    /// HZ display. A frame already asked for carries it: until that is drawn
-    /// there is no wake, so none for a window the platform draws no more.
+    /// HZ display. A frame already asked for, or the recovery of a draw that
+    /// failed, carries it: until that is drawn there is no wake, so none for
+    /// a window the platform draws no more.
     pub(crate) fn pace_motion(
         &mut self,
         id: NativeWindowId,
@@ -646,7 +647,7 @@ impl FrameCoordinator {
             plan.work,
             ws.occluded
         );
-        ws.motion.drew(plan.tick.frame_time);
+        if result == SubmissionResult::Submitted { ws.motion.drew(plan.tick.frame_time) } else { ws.motion.failed() }
         match result {
             // The plan was consumed. Even when awaiting content, the next
             // committed frame will submit Redisplay, so there is no retry.

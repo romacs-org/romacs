@@ -89,13 +89,14 @@ impl Running {
     /// by the GPU registers none.
     fn motion(&self) -> Motion {
         let kind = &self.animation.kind;
-        if let Some((last, hold)) = self.last.zip(kind.hold(self.moved)) {
-            return Motion::holding_until(last.plus(hold));
-        }
-        match self.animation.fps {
+        let moving = match self.animation.fps {
             _ if self.gpu() && kind.settles_after().is_some() => Motion::one_shot(),
             0 if self.gpu() => Motion::looping(LOOP_RATE),
             fps => Motion::looping(fps),
+        };
+        match self.last.zip(kind.hold(self.moved)) {
+            Some((last, hold)) => moving.holding(last.plus(hold)),
+            None => moving,
         }
     }
 
@@ -202,7 +203,12 @@ impl TextAnimations {
 
     fn halt_if(&mut self, halted: bool, flag: impl Fn(&mut Self) -> &mut bool) {
         *flag(self) = halted;
-        if halted { for running in self.running.values_mut() { running.last = None; } }
+        if halted { self.stop(); }
+    }
+
+    /// Hold them where they are: the next frame drawn shows them there.
+    pub(crate) fn stop(&mut self) {
+        for running in self.running.values_mut() { running.last = None; }
     }
 
     /// The pointer's place in the window, none outside it.
