@@ -3,7 +3,7 @@
 //! only. One checksum line, or one per pattern with `each`. A pattern is the
 //! hex of its text as Emacs holds it, raw bytes and all; one that does not
 //! compile is reported.
-use romacs_regex::{DefaultSyntaxLookup, EmacsStr, Search, Stop, Window, regex_compile_lisp};
+use romacs_regex::{EmacsStr, Search, Stop, Window, regex_compile_lisp};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let a: Vec<String> = std::env::args().skip(1).collect();
@@ -25,7 +25,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let mut at = if forward { 0 } else { text.len() };
         if way != "c" { loop {
             let (end, last) = if forward { (text.len(), text.len()) } else { (at, 0) };
-            let window = Window { text: &text, stop: end, more: false, syntax: &DefaultSyntaxLookup, point: 0, quit: &|| false };
+            let window = Window { text: &text, stop: end, more: false, base: 0, facts: None, mark: 0, quit: &|| false };
             let mut search = Search::default();
             let r = match search.find(&pattern, window, at, last) {
                 Ok(Some(_)) => search.registers(),

@@ -4,7 +4,8 @@
 //! nothing is compiled, fused, filtered or remembered.
 
 use crate::engine::pattern::{MatchRegisters, register_position};
-use crate::engine::syntax::{DefaultSyntaxLookup, SyntaxLookup};
+use crate::engine::facts::Tables;
+use crate::standard::Standard;
 use crate::syntax_class::SyntaxClass;
 use std::cell::Cell;
 
@@ -40,15 +41,12 @@ impl Changed {
     }
 }
 
-impl SyntaxLookup for Changed {
-    fn char_syntax(&self, c: char) -> SyntaxClass {
-        self.of(c).unwrap_or_else(|| DefaultSyntaxLookup.char_syntax(c))
+impl Tables for Changed {
+    fn class(&self, _: u64, code: u32) -> SyntaxClass {
+        char::from_u32(code).and_then(|c| self.of(c)).unwrap_or_else(|| Standard.class(0, code))
     }
-    fn char_has_category(&self, c: char, category: u8) -> bool {
-        DefaultSyntaxLookup.char_has_category(c, category)
-    }
-    fn position_dependent(&self) -> bool {
-        false
+    fn member(&self, set: u8, code: u32) -> bool {
+        Standard.member(set, code)
     }
 }
 

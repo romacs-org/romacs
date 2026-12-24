@@ -3,10 +3,9 @@
 //!
 //! GNU's `analyze_first` gives up on a leading `\sC` ("this match depends
 //! on text properties"), and `re_search_2` then enters the matcher at every
-//! position. The class of a character is the table's wherever no
-//! `syntax-table` property applies, and the host says where that is
-//! ([`SyntaxLookup::plain_syntax_until`]), so there a search passes the
-//! characters no path can start with.
+//! position. Here the caller says how far one table reaches
+//! ([`Run`](super::facts::Run)), and over each such stretch a search passes
+//! the characters no path can start with.
 
 use super::one_char::{Reader, members};
 use super::program::{First, Inst, Program};
@@ -19,7 +18,7 @@ pub(crate) struct SyntaxLead {
     pub(crate) classes: u16,
 }
 
-/// The answers for the ASCII bytes one search has asked about.
+/// The answers for the ASCII bytes one search has asked about, by table 0.
 pub(crate) struct LeadMemo([Option<bool>; 128]);
 
 impl LeadMemo {
@@ -55,14 +54,18 @@ impl SyntaxLead {
         (lead.classes != 0 && lead.classes != u16::MAX).then_some(lead)
     }
 
-    /// Whether a match can start with BYTE, where the table alone gives its
-    /// class. A bracket class may test the characters that fold with it.
+    /// Whether a match can start with BYTE where TABLE gives its class. A
+    /// bracket class may test the characters that fold with it.
     #[inline]
-    pub(crate) fn admits(&self, byte: u8, memo: &mut LeadMemo, reader: &Reader<'_>) -> bool {
-        byte >= 0x80
-            || *memo.0[usize::from(byte)].get_or_insert_with(|| {
-                let leads = |c| self.classes >> (reader.syntax.char_syntax(char::from(c)) as u16) & 1 != 0;
-                self.bytes >> byte & 1 != 0 || reader.kin(byte).is_none_or(|kin| members(kin).any(leads))
-            })
+    pub(crate) fn admits(&self, byte: u8, table: u64, memo: &mut LeadMemo, reader: &Reader<'_>) -> bool {
+        if byte >= 0x80 { return true; }
+        if table != 0 { return self.leads(byte, table, reader); }
+        *memo.0[usize::from(byte)].get_or_insert_with(|| self.leads(byte, table, reader))
+    }
+
+    #[inline(never)]
+    fn leads(&self, byte: u8, table: u64, reader: &Reader<'_>) -> bool {
+        let leads = |c| self.classes >> (reader.class_in(table, u32::from(c)) as u16) & 1 != 0;
+        self.bytes >> byte & 1 != 0 || if reader.kin.is_none() { leads(byte) } else { reader.kin(byte).is_none_or(|kin| members(kin).any(leads)) }
     }
 }

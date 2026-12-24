@@ -10,7 +10,7 @@ mod judge;
 mod takeover;
 
 use crate::engine::pattern::{CompiledPattern, MatchRegisters, regex_compile};
-use crate::engine::syntax::DefaultSyntaxLookup;
+use crate::standard::Standard;
 use crate::test_utils::{Rng, re_match, re_search, allowing};
 use crate::syntax_class::SyntaxClass;
 use plain::{Boundary, Changed, Plain, Set, Tree};
@@ -241,7 +241,7 @@ fn compare(pattern: &CompiledPattern, plain: &Plain<'_>, place: Place, tally: &m
     // A window that ends early, where the text goes on.
     let [start, stop, back, point] = [place.start, place.stop, place.back, place.point].map(|at| plain.byte(at));
     let early = |how| allowing(how, || {
-        let (bytes, syntax) = (text.as_bytes(), plain.table as &dyn crate::engine::syntax::SyntaxLookup);
+        let (bytes, syntax) = (text.as_bytes(), plain.table as &dyn crate::engine::facts::Tables);
         [
             crate::test_utils::find_within(pattern, bytes, start, (stop - start).cast_signed(), (stop, true), syntax, point),
             crate::test_utils::find_within(pattern, bytes, start, -(start - back).cast_signed(), (stop, true), syntax, point),
@@ -323,7 +323,7 @@ fn an_empty_iteration_bars_only_the_paths_that_made_it() {
     let source = r"\(\(?:\<\)\{2\}\(?:\|xx\|\)\(b[[:alpha:]]??\|\)*\)\{2\}\_>";
     let pattern = regex_compile(source, false, false).expect("compiles");
     for how in WAYS {
-        let regs = allowing(how, || re_search(&pattern, b"b\nK", 0, 3, &DefaultSyntaxLookup, 0)).expect("matches").1;
+        let regs = allowing(how, || re_search(&pattern, b"b\nK", 0, 3, &Standard, 0)).expect("matches").1;
         assert_eq!((&regs.start[..], &regs.end[..]), (&[0, 0, 1][..], &[1, 1, 1][..]), "{how:?}");
     }
 }
@@ -335,7 +335,7 @@ fn a_leading_run_entered_again_passes_over_no_start() {
     for source in [r"\(a+..b\)+c", r"\(a+..b\)+?c", r"\(a*..b\)+c"] {
         for posix in [false, true] {
             let pattern = regex_compile(source, posix, false).expect("compiles");
-            let regs = re_search(&pattern, b"axababc", 0, 7, &DefaultSyntaxLookup, 0).expect("matches").1;
+            let regs = re_search(&pattern, b"axababc", 0, 7, &Standard, 0).expect("matches").1;
             assert_eq!([regs.start[0], regs.end[0], regs.start[1], regs.end[1]], [2, 7, 2, 6], "{source} posix={posix}");
         }
     }

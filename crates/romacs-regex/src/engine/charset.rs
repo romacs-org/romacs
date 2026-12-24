@@ -9,7 +9,7 @@ use crate::engine::class::{
 };
 use crate::engine::gap;
 use crate::engine::parse::RegexCompileError;
-use crate::engine::subject::Quit;
+use crate::engine::facts::Quit;
 use crate::engine::translate::CaseTranslation;
 
 /// The set after a `[`, and whether it is negated.

@@ -2,7 +2,7 @@
 //! timed) through the entries the host calls, in both directions.
 use crate::engine::pattern::regex_compile;
 use crate::engine::run::Stop;
-use crate::engine::syntax::DefaultSyntaxLookup;
+use crate::standard::Standard;
 use crate::test_utils::{Lab, find, gave_up, lab};
 
 /// Five doublings from FIRST.
@@ -45,7 +45,7 @@ fn run(pattern: &str, text: &str, forward: bool, allowance: Option<u64>) -> (Lab
     let size = text.len().cast_signed();
     let (start, range) = if forward { (0, size) } else { (text.len(), -size) };
     let (answer, done) = lab(|lab| lab.allowance = allowance, || {
-        find(&compiled, text.as_bytes(), start, range, &DefaultSyntaxLookup, 0, false)
+        find(&compiled, text.as_bytes(), start, range, &Standard, 0, false)
     });
     (done, gave_up(&answer).is_some())
 }
@@ -144,7 +144,7 @@ fn a_pattern_too_large_gives_up_and_says_why() {
     ] {
         let compiled = regex_compile(&pattern, false, false).expect("pattern compiles");
         for (start, range) in [(0, 40), (40, -40)] {
-            let (answer, done) = lab(|_| (), || find(&compiled, text.as_bytes(), start, range, &DefaultSyntaxLookup, 0, false));
+            let (answer, done) = lab(|_| (), || find(&compiled, text.as_bytes(), start, range, &Standard, 0, false));
             let said = gave_up(&answer);
             assert!(done.work > 1 << 15 && (why.is_none() || done.work < 1 << 20), "{pattern}: {}", done.work);
             assert!(match why { Some(why) => said.is_some_and(|said| said.contains(why)), None => answer == Ok(None) }, "{pattern}: {answer:?}");
@@ -157,7 +157,7 @@ fn a_pattern_too_large_gives_up_and_says_why() {
 fn a_tentative_end_stops_at_the_first_candidate_that_reaches_it() {
     let compiled = regex_compile("a*a*a*;", false, false).expect("pattern compiles");
     let text = "a".repeat(131_072);
-    let (found, done) = lab(|_| (), || find(&compiled, text.as_bytes(), 0, 131_072, &DefaultSyntaxLookup, 0, true));
+    let (found, done) = lab(|_| (), || find(&compiled, text.as_bytes(), 0, 131_072, &Standard, 0, true));
     assert_eq!(found, Err(Stop::More(0)));
     assert!(done.work < 4 * 131_072);
 }
@@ -246,7 +246,7 @@ fn a_program_of_many_states_keeps_to_the_limit() {
 fn a_back_reference_gives_up_and_says_why() {
     let compiled = regex_compile(r"\(a*\)*\1b", false, false).expect("pattern compiles");
     let text = "a".repeat(3000);
-    let (answer, done) = lab(|_| (), || find(&compiled, text.as_bytes(), 0, 3000, &DefaultSyntaxLookup, 0, false));
+    let (answer, done) = lab(|_| (), || find(&compiled, text.as_bytes(), 0, 3000, &Standard, 0, false));
     assert!(done.work < 1 << 29);
     assert!(gave_up(&answer).is_some_and(|why| why.contains("back reference")), "{answer:?}");
 }
