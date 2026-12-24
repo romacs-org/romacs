@@ -63,12 +63,13 @@ fn bootstrap_script(serve: Serve) -> String {
         Serve::Deploy => (NO_AGENT, "deploying romacs-remote needs python3, which the remote host lacks"),
         Serve::Stdio | Serve::Daemon => (FIND_AGENT, "neither romacs-remote nor python3 found on remote host"),
     };
+    let mode = if serve == Serve::Deploy { " deploy" } else { "" };
     format!(
         "{find}if [ -n \"$BIN\" ]; then exec \"$BIN\" {}; fi; \
          if command -v python3 >/dev/null 2>&1; then \
          printf 'RMPY3\\n'; \
          exec python3 -u -c 'import sys; n=int(sys.stdin.buffer.readline()); \
-         exec(compile(sys.stdin.buffer.read(n),\"<romacs-remote>\",\"exec\"))'; \
+         exec(compile(sys.stdin.buffer.read(n),\"<romacs-remote>\",\"exec\"))'{mode}; \
          fi; \
          echo 'romacs-remote: {missing}' >&2; exit 127",
         serve.subcommand()
@@ -447,6 +448,35 @@ mod tests {
         crate::client::ops::install(&conn, b"#!/bin/sh\necho deployed >&2\n".to_vec(), &mut || false).expect("install");
         let deployed = connect(Serve::Stdio, &path).map(drop).expect_err("no agent");
         assert!(deployed.message.ends_with("deployed"), "{deployed:?}");
+    }
+
+    #[test]
+    fn a_failed_start_leaves_the_host_usable() {
+        use crate::client::ops::install;
+
+        let (home, connect) = old_host("");
+        std::fs::remove_file(home.path().join("romacs-remote")).expect("Python-only host");
+        let path = std::env::var("PATH").expect("path");
+        for tool in ["sh", "python3"] {
+            let program = std::env::split_paths(&path).map(|dir| dir.join(tool)).find(|bin| bin.is_file()).expect("tool");
+            std::os::unix::fs::symlink(program, home.path().join(tool)).expect("link");
+        }
+        let conn = connect(Serve::Deploy, &path).expect("deploy");
+        let bad = b"#!/no/such/interpreter\n".to_vec();
+        install(&conn, bad.clone(), &mut || false).expect_err("missing loader");
+        assert_eq!(connect(Serve::Stdio, "/nonexistent").expect("fallback").hello.backend, "python3-fallback");
+
+        let good = b"#!/bin/sh\nif [ \"$1\" = stdio ]; then exit 1; fi\nexec cat\n";
+        let bin = install(&conn, good.to_vec(), &mut || false).expect("install");
+        conn.close();
+        assert!(connect(Serve::Stdio, &path).is_err());
+        assert_eq!(std::fs::read(&bin).expect("survives disconnect"), good);
+        let mut running = Command::new(&bin).stdin(Stdio::piped()).spawn().expect("another session");
+        let next = connect(Serve::Deploy, &path).expect("redeploy");
+        install(&next, bad, &mut || false).expect_err("missing loader");
+        assert_eq!(std::fs::read(&bin).expect("previous installation"), good);
+        assert!(running.try_wait().expect("status").is_none());
+        assert!(running.wait().expect("close stdin").success());
     }
 
     #[test]

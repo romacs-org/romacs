@@ -218,7 +218,9 @@ def _handle_read_file(path, offset, max_bytes, if_hash):
 def _handle_write_file(path, data_b64, offset, append, atomic, mode):
     data = base64.b64decode(data_b64)
     replace = atomic and not append and offset is None
-    if replace:
+    deploying = sys.argv[1:] == ["deploy"]
+    meta = None
+    if replace and not deploying:
         link = os.path.islink(path)
         if link:
             path = os.path.realpath(path)
@@ -227,19 +229,24 @@ def _handle_write_file(path, data_b64, offset, append, atomic, mode):
         except FileNotFoundError:
             if link:
                 raise
-            meta = None
         replace = meta is None or (meta.st_nlink == 1 and meta.st_uid == os.geteuid())
     if replace:
         existing_mode = stat.S_IMODE(meta.st_mode) if meta else 0o644
         parent = os.path.dirname(path) or "."
         tmp = os.path.join(parent, f".{os.path.basename(path)}.romacs-tmp-{os.getpid()}-{time.time_ns()}")
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, mode if mode is not None else existing_mode)
         try:
-            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, mode if mode is not None else existing_mode)
             with os.fdopen(fd, "wb") as stream:
                 stream.write(data)
                 stream.flush()
                 if mode is not None or meta:
                     os.fchmod(fd, mode if mode is not None else existing_mode)
+            if deploying:
+                # Check exec before publication. Only our private file can
+                # be removed on failure, even if another deploy races us.
+                with subprocess.Popen([tmp, "stdio"], stdin=subprocess.DEVNULL,
+                                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as probe:
+                    probe.kill()
             os.replace(tmp, path)
         except Exception:
             try:
