@@ -62,9 +62,9 @@ recorded, which the abbreviation may not expand back to.")
 ;;; Sections
 
 (defun romacs-agent-board--counts (rows)
-  "How many of ROWS work and how many ended, as (WORKING . DONE)."
-  (cons (cl-count-if (lambda (row) (memq (plist-get row :key) romacs-agent-ui--live-keys)) rows)
-        (cl-count-if (lambda (row) (memq (plist-get row :key) romacs-agent-board--over-keys)) rows)))
+  "How many of ROWS work, are at their limit and ended, as (WORKING LIMITED DONE)."
+  (mapcar (lambda (keys) (cl-count-if (lambda (row) (memq (plist-get row :key) keys)) rows))
+          (list romacs-agent-ui--live-keys '(limited) romacs-agent-board--over-keys)))
 
 (defun romacs-agent-board--folded (section rows fold keep)
   "ROWS of SECTION, those that ended past the limit in one row at the end.
@@ -93,13 +93,15 @@ FOLD `open' shows them all; the row KEEP, by its id, never goes."
             (if project (romacs-agent-board--folded section rows fold keep) rows)))))
 
 (defun romacs-agent-board--arranged (rows sections folds keep)
-  "ROWS, each naming its :section, under headings in the order of SECTIONS.
+  "ROWS, each naming its :section, under headings in the order of SECTIONS,
+the first of them marked so.
 FOLDS are `romacs-agent-board--folds'; KEEP is the id of the row at point."
-  (let ((of (make-hash-table :test #'equal)))
-    (dolist (row rows) (push row (gethash (plist-get row :section) of)))
-    (cl-loop for section in sections
-             for its = (nreverse (gethash section of))
-             when its append (romacs-agent-board--section section its folds keep))))
+  (let* ((of (make-hash-table :test #'equal))
+         (shown (progn (dolist (row rows) (push row (gethash (plist-get row :section) of)))
+                       (cl-loop for section in sections
+                                for its = (nreverse (gethash section of))
+                                when its append (romacs-agent-board--section section its folds keep)))))
+    (when shown (cons (append (car shown) '(:first t)) (cdr shown)))))
 
 (provide 'romacs-agent-board-project)
 ;;; romacs-agent-board-project.el ends here

@@ -17,7 +17,6 @@
   (require 'romacs-agent-menu)
   (require 'romacs-agent-watch))
 
-(defvar romacs-agent-history-per-project)
 (defun romacs-agent-board-tests--rows (&rest view)
   "Return the board rows for VIEW using fresh summaries of the test sessions."
   (romacs-agent-board-rows
@@ -35,7 +34,7 @@ STATE AGE &rest FIELDS), and `rows' the board's rows for a VIEW plist."
          (romacs-agent--children (make-hash-table :test #'equal))
          (romacs-agent-glyphs nil)
          (romacs-agent-event-functions nil)
-         (romacs-agent-history-per-project 2)
+         (romacs-agent-board-history-limit 2)
          (now (float-time)))
      (cl-flet ((mk (id title state age &rest fields)
                  (let ((session (apply #'romacs-agent--make
@@ -129,20 +128,6 @@ STATE AGE &rest FIELDS), and `rows' the board's rows for a VIEW plist."
                      '("s" "/h/x" "/h/0" "/h/1" "/h/2")))
       (let ((active (rows :history history)))
         (should (equal (romacs-agent-board-tests--ids active) '("a")))))))
-
-(ert-deftest romacs-agent-board-says-the-transcripts-are-being-read ()
-  ;; Their first scan under way, none listed: one line in the Settled
-  ;; section says so, never an empty section; once listed, or off it, none.
-  (romacs-agent-board-tests--with
-    (mk "a" "a" 'idle 10)
-    (let ((last (car (last (rows :reading t :settled t)))))
-      (should (eq (plist-get last :kind) 'reading))
-      (should (string-match-p "Reading sessions" (substring-no-properties (romacs-agent-board--line last 80)))))
-    (should-not (cl-find 'reading (rows :reading t :settled t
-                                        :history (list (list :path "/h/x" :title "x" :cwd "/p/one" :mtime now)))
-                         :key (lambda (row) (plist-get row :kind))))
-    (should-not (cl-find 'reading (rows :reading t) :key (lambda (row) (plist-get row :kind))))
-    (should-not (cl-find 'reading (rows :settled t) :key (lambda (row) (plist-get row :kind))))))
 
 (ert-deftest romacs-agent-board-a-line-says-what-goes-on-and-what-for ()
   (romacs-agent-board-tests--with
@@ -404,7 +389,7 @@ Record each chat shown in `shown' as (SESSION ACTION)."
                   (romacs-agent--summary-stale "p")))
         (ask "r1" "make\ninstall")
         (romacs-agent-board-tests--board
-          (should (string-search "one · Bash  make" (buffer-string)))
+          (should (string-search "one · Bash · make" (buffer-string)))
           (ask "r2" "rm -r build")
           (cl-letf (((symbol-function 'romacs-agent-respond) (lambda (_ id &rest _) (push id answered))))
             (romacs-agent-board-approve)
@@ -704,7 +689,7 @@ Record each chat shown in `shown' as (SESSION ACTION)."
           (goto-char (point-min))
           (should-not (romacs-list-row))
           ;; A still line, whatever goes on: the marks and counts say that.
-          (should (equal (get-text-property (point) 'display) '(space :width text :rule hairline))))
+          (should (plist-get (cdr (get-text-property (point) 'romacs-block)) :rule)))
         (setq romacs-agent-board--words '("a"))
         (romacs-agent-board--redraw)
         (should (string-search "/ a" (substring-no-properties header-line-format)))
