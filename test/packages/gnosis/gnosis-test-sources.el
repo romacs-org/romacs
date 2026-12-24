@@ -21,6 +21,20 @@
                        (list file))
        ,@body)))
 
+(ert-deftest gnosis-sources-ignore-incomplete-links ()
+  "A missing ID or empty place must not create a backlink or review entry."
+  (gnosis-test-sources--with-item
+    (let ((text "[[library:::page=2]] [[library:book::]] [[library:book::page=7]] [[id:note]]"))
+      (cl-letf (((symbol-function 'library-id) (lambda (_) (ert-fail "Kept an incomplete link"))))
+        (let ((edited '("NEW" "basic" "Q" ("") ("A") "[[library:book::]]" ("t"))))
+          (should (equal edited (gnosis-lecture-keep-citation file edited)))))
+      (should (equal (gnosis-extract-id-links text) '("book" "note")))
+      (should (equal (mapcar #'cdr (gnosis-lecture-sources text)) '((library "book" "page=7"))))
+      (with-temp-buffer
+        (org-mode)
+        (insert ":PROPERTIES:\n:ID: root\n:END:\n" text)
+        (should (equal (gnosis-org-collect-id-links) '(("book" . "root") ("note" . "root"))))))))
+
 (ert-deftest gnosis-sources-survive-link-maintenance ()
   "Citations have no source note.  Cleaning broken links must keep both indexes."
   (gnosis-test-sources--with-item

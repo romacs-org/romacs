@@ -19,6 +19,7 @@
 (require 'documents)
 (require 'gnosis-image)
 (require 'gnosis-links)
+(require 'gnosis-org)
 (require 'ol)
 (require 'org-element)
 (require 'url-util)
@@ -93,15 +94,22 @@ For PREVIEW use the catalog ID without asking the Library to keep FILE."
   "Keep FILE if THEMA still cites it, returning THEMA with the confirmed ID.
 Preserve the author's description, page and any other citations."
   (require 'library)
-  (if-let* ((item (library-item (expand-file-name file)))
+  (if-let* ((text (nth 5 thema))
+            (item (library-item (expand-file-name file)))
             (id (plist-get item :id))
-            (text (nth 5 thema))
-            (pattern (concat "\\[\\[library:" (regexp-quote id) "\\(]\\|::\\)"))
-            (_ (string-match-p pattern text))
-            (kept (library-id (plist-get item :path)))
-            (_ (not (equal id kept))))
-      (let ((copy (copy-sequence thema)))
-        (setf (nth 5 copy) (replace-regexp-in-string pattern (concat "[[library:" kept "\\1") text t))
+            (prefix (concat "[[library:" id))
+            (_ (string-search prefix text)))
+      (let ((copy (copy-sequence thema)) kept)
+        (setf (nth 5 copy)
+              (replace-regexp-in-string
+               gnosis-links--id-link-regexp
+               (lambda (link)
+                 (if (equal id (gnosis-links--matched-item link))
+                     (progn
+                       (unless kept (setq kept (library-id (plist-get item :path))))
+                       (concat "[[library:" kept (substring link (length prefix))))
+                   link))
+               text t t))
         copy)
     thema))
 
@@ -234,15 +242,12 @@ Yield until the source can own the return key.  Cancel on quit or stale review."
 
 (defun gnosis-lecture--source-candidate (type path)
   "Return a source completion candidate for Org link TYPE and PATH, or nil."
-  (when (and (equal type "fuzzy") (string-prefix-p "library:" path))
-    (setq type "library" path (string-remove-prefix "library:" path)))
-  (if (not (equal type "library"))
-      (gnosis-lecture--path-candidate type path)
-    (require 'library)
-    (pcase-let* ((`(,id ,fields) (split-string path "::"))
-                 (title (or (plist-get (library-item id) :title) id)))
-      (list (concat "Source: " title (and fields (concat " · " fields)))
-            'library id fields))))
+  (if-let* ((target (gnosis-org-library-link type path)))
+      (pcase-let* ((`(,id . ,fields) target)
+                   (title (or (plist-get (library-item id) :title) id)))
+        (list (concat "Source: " title (and fields (concat " · " fields)))
+              'library id fields))
+    (gnosis-lecture--path-candidate type path)))
 
 (defun gnosis-lecture--path-candidate (type path)
   "Return a lecture candidate for path-based Org link TYPE and PATH, or nil."

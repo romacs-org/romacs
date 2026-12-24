@@ -29,6 +29,7 @@
 (require 'gnosis-db)
 (require 'gnosis-vc)
 (require 'gnosis-utils)
+(require 'gnosis-org)
 (require 'gnosis-sqlite)
 
 ;; Runtime dependencies from gnosis.el (loaded before interactive use)
@@ -60,20 +61,27 @@ A preview alone must never initialize a Gnosis database."
 
 (defconst gnosis-links--id-link-regexp
   (concat "\\[\\[\\(?:id:\\([^]\n]+\\)"
-          "\\|library:\\([^]:\n]+\\)\\(?:::[^]\n]*\\)?\\)"
+          "\\|library:\\([^]\n]+\\)\\)"
           "\\]\\(?:\\[\\|\\]\\)")
   "Regexp matching a bracketed ID link or a library source citation.
-Group 1 is an ID link's target, group 2 a citation's source ID.")
+Group 1 is an ID link's target, group 2 a citation's full path.")
+
+(defun gnosis-links--matched-item (text)
+  "Return the item ID of a `gnosis-links--id-link-regexp' match in TEXT."
+  (when-let* ((path (match-string 2 text)))
+    (car (gnosis-org-library-link "library" path))))
 
 (defun gnosis-extract-id-links (input &optional start)
   "Extract bracketed Org ID link targets from INPUT in order.
 Handle links with or without descriptions.  A `library' link
 yields its library source ID, its fields left out.  START is the
 optional zero-based search starting position."
-  (let ((start (or start 0)))
-    (cl-loop while (string-match gnosis-links--id-link-regexp input start)
-             collect (or (match-string 1 input) (match-string 2 input))
-             do (setq start (match-end 0)))))
+  (let ((start (or start 0)) ids)
+    (while (string-match gnosis-links--id-link-regexp input start)
+      (setq start (match-end 0))
+      (when-let* ((id (or (match-string 1 input) (gnosis-links--matched-item input))))
+        (push id ids)))
+    (nreverse ids)))
 
 ;;; Node graph selection
 
