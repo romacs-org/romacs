@@ -180,7 +180,18 @@ KNOWN is as `library-query-parse' takes it, by default the database's."
                            '(("tag:anatomy" . 5) ("filler" . 5) ("filler" . 41) ("" . 3) ("zzz" . 5)))
                    '(2 6 41 4 0)))
     ;; A count that is kept is what the search finds, and there is none of others.
-    (dolist (search '("" "tag:anatomy" "type:book" "in:B" "type:film"))
+    ;; An entry of no source, or of one without a name, is in the source "" of a search.
+    (library-add "https://a.org" "Loose" :source "")
+    (should (equal (library-tests--titles (library-query-term "in" nil)) '("Loose")))
+    (should (equal (library-tests--titles "in:B,\"\" loose") '("Loose")))
+    ;; An index finds them, not a look at every item.
+    (dolist (search '("in:\"\"" "in:B,\"\""))
+      (pcase-let ((`((,sql . ,values)) (library-query-drivers (library-query search))))
+        (let ((plan (mapcar (lambda (row) (nth 3 row)) (sqlite-select (library--database) (concat "EXPLAIN QUERY PLAN " sql) values))))
+          (should (seq-some (lambda (step) (string-search "USING INDEX items_source" step)) plan))
+          (should-not (seq-some (lambda (step) (string-prefix-p "SCAN" step)) plan)))))
+    (dolist (half '("in: loose" "in:\" loose" "in:\u0301 loose")) (should (plist-get (library-query half) :unknown)))
+    (dolist (search '("" "tag:anatomy" "type:book" "in:B" "type:film" "in:\"\""))
       (should (equal (library-count-stored (library-query search)) (length (library-tests--titles search)))))
     (dolist (search '("tag:ana,art" "-tag:art" "tag:man" "bones" "year:2015" "tag:art type:book"))
       (should-not (library-count-stored (library-query search))))
@@ -403,6 +414,91 @@ Each is a function that has it arrive."
         (library--step `(move ,(at "B/sub/one.pdf") "3:what it was" . ,(library-scan-entry (list (at "B/new.pdf") "New") '(nil))))
         (should (equal (plist-get (library-item one) :path) (at "B/sub/one.pdf"))))))))
 
+;; What happens between the plan and the write.  Each `(library-tests--planned
+;; BODY...)' scans and does BODY once all is planned and nothing written.
+(defmacro library-tests--planned (&rest body)
+  "Scan, and evaluate BODY when that is planned."
+  `(let ((scan (symbol-function 'library-scan-sources)))
+     (cl-letf (((symbol-function 'library-scan-sources) (lambda (&rest arguments) (prog1 (apply scan arguments) ,@body))))
+       (library-tests--refresh))))
+
+(ert-deftest library-move-is-off-when-another-is-known-the-same ()
+  "Identical files, and which one was renamed is learned after the plan."
+  (library-tests--here
+   (library-tests--with nil (list (library-tests--source "B"))
+    (cl-flet ((at (name) (expand-file-name (concat "B/" name) library-tests--root)))
+      (dolist (name '("B/a.pdf" "B/b.pdf")) (library-tests--file name "same"))
+      (library-tests--refresh)
+      (let ((a (library-id (at "a.pdf"))) (b nil) (late nil))
+        (library-tests--await #'library-tests--settled-p)
+        (library--write-place '((page . 42)) (float-time) a)
+        (library-tests--held held
+          (setq b (library-id (at "b.pdf")))
+          (library-tests--await (lambda () held))
+          (setq late (pop held)))
+        (delete-file (at "a.pdf"))
+        (rename-file (at "b.pdf") (at "q.pdf"))
+        (library-tests--planned (library-tests--arrive late))
+        (should (equal (mapcar (lambda (id) (plist-get (library-item id) :path)) (list a b)) (list (at "a.pdf") (at "b.pdf"))))
+        (should-not (plist-get (library-tests--at "B/q.pdf") :place)))))))
+
+(ert-deftest library-move-is-off-when-the-files-changed-since ()
+  "It is back where it was, or another is where it had gone to."
+  (library-tests--here
+   (library-tests--with '("B/a.pdf") (list (library-tests--source "B"))
+    (cl-flet ((at (name) (expand-file-name (concat "B/" name) library-tests--root)))
+      (let ((id (library-id (at "a.pdf"))))
+        (library-tests--await #'library-tests--settled-p)
+        (rename-file (at "a.pdf") (at "p.pdf"))
+        (library-tests--planned (copy-file (at "p.pdf") (at "a.pdf")))
+        (should (equal (plist-get (library-item id) :path) (at "a.pdf")))
+        (delete-file (at "p.pdf"))
+        (rename-file (at "a.pdf") (at "q.pdf"))
+        (library-tests--planned (rename-file (at "q.pdf") (at "a.pdf")) (library-tests--file "B/q.pdf" "unrelated"))
+        (should (equal (plist-get (library-item id) :path) (at "a.pdf")))
+        ;; Nor to one that is another by now, though nothing is where it was.
+        (delete-file (at "q.pdf"))
+        (library-tests--refresh)
+        (rename-file (at "a.pdf") (at "r.pdf"))
+        (library-tests--planned (library-tests--file "B/r.pdf" "unrelated"))
+        (should (equal (plist-get (library-item id) :path) (at "a.pdf")))
+        (should (library-tests--at "B/r.pdf")))))))
+
+(ert-deftest library-move-is-off-when-another-writer-has-its-path ()
+  "It scanned later and saw two files the same, so it moved nothing."
+  (library-tests--here
+   (library-tests--with '("B/a.pdf") (list (library-tests--source "B"))
+    (cl-flet ((at (name) (expand-file-name (concat "B/" name) library-tests--root)))
+      (let ((id (library-id (at "a.pdf"))))
+        (library-tests--await #'library-tests--settled-p)
+        (rename-file (at "a.pdf") (at "q.pdf"))
+        (library-tests--planned
+         (copy-file (at "q.pdf") (at "twin.pdf"))
+         (let ((other (sqlite-open library-database)))
+           (dolist (name '("q" "twin"))
+             (sqlite-execute other "INSERT INTO items (path, title, words, type, source, id) VALUES (?, ?1, ?1, 'book', 'B', ?1)"
+                             (list (at (concat name ".pdf")))))
+           (sqlite-close other)))
+        (should (equal (plist-get (library-item id) :path) (at "a.pdf")))
+        (should (library-tests--at "B/q.pdf")))))))
+
+(ert-deftest library-moves-of-one-group-do-not-share ()
+  "Each is judged by what those before it in the transaction left."
+  (library-tests--here
+   (library-tests--with '("B/one.pdf" "B/two.pdf" "B/three.pdf" "B/four.pdf") (list (library-tests--source "B"))
+    (cl-flet ((at (name) (expand-file-name (concat "B/" name ".pdf") library-tests--root)))
+      (let ((ids (mapcar (lambda (name) (library-id (at name))) '("one" "two" "three" "four")))
+            (library--scan (vector nil nil #'ignore nil)) (library-tests--asked nil))
+        (cl-mapc (lambda (id digest) (library--do "UPDATE items SET digest = ? WHERE id = ?" digest id)) ids '("1:x" "1:y" "1:same" "1:same"))
+        (clrhash library--reads)
+        (library--write (mapcar (pcase-lambda (`(,from ,digest ,to)) `(move ,(at from) ,digest . ,(library-scan-entry (list (at to) to) '("B"))))
+                                '(("one" "1:x" "new") ("two" "1:y" "new") ("three" "1:same" "other") ("four" "1:same" "other")))
+                        library--scan)
+        (library-tests--await (lambda () library-tests--asked))
+        ;; Two for one path, and two known the same.
+        (should (equal (mapcar (lambda (id) (plist-get (library-item id) :path)) ids) (mapcar #'at '("new" "two" "three" "four"))))
+        (should (library-tests--at "B/other.pdf")))))))
+
 (ert-deftest library-scan-that-ended-writes-nothing-more ()
   (library-tests--here
    (library-tests--with '("B/a.pdf") (list (library-tests--source "B"))
@@ -424,6 +520,11 @@ Each is a function that has it arrive."
   "Whatever a callback opens and whatever a viewer does."
   (library-tests--here
    (library-tests--with nil nil
+    ;; One that is no more is answered as any other.
+    (let ((told nil))
+      (library-open "0123456789ab" nil (lambda (&rest what) (push what told)))
+      (library-tests--await (lambda () told))
+      (should (equal told '((nil "The Library has no item 0123456789ab")))))
     (let ((told nil) (ids (mapcar (lambda (name) (library-add (library-tests--file name (concat name " text")) name)) '("a.txt" "b.txt" "c.txt"))))
       (cl-flet ((then (name) (lambda (buffer why) (push (list name (and buffer (buffer-name buffer)) why) told))))
         (library-open (nth 0 ids) nil (lambda (&rest what)
@@ -626,7 +727,7 @@ Each is a function that has it arrive."
           (should-not (or (library-item "0123456789ab") (library-continue 5) (library-count-by 'tag)
                           (library-count-by 'type (library-query "tag:x bones"))))
           (should (equal (mapcar #'cadr (nth 2 (library-query-complete "is:" 3))) '(0 0 0)))
-          (should-error (library-follow "0123456789ab::page=1") :type 'user-error)
+          (should-not (library-follow "0123456789ab::page=1"))
           (should-not (directory-files folder nil "of"))
           (library-add "https://example.org/" "A page")
           (should (file-exists-p library-database)))

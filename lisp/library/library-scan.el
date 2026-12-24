@@ -98,7 +98,7 @@ A number or a lone letter sorts folders and tells nothing of an item."
   (pcase-let* ((`(,path ,title . ,more) row) (type (or (plist-get more :type) (plist-get (cdr source) :type))))
     (list path title
           (library-query-fold (string-join (delq nil (list title (plist-get more :author))) " "))
-          (and type (symbol-name type)) (plist-get more :year) (car source)
+          (and type (symbol-name type)) (plist-get more :year) (unless (equal (car source) "") (car source))
           (library-scan--folder-tags (plist-get more :tags) (plist-get (cdr source) :tag-names))
           (and-let* ((place (plist-get more :place))) (prin1-to-string (library-scan-swap place path library-scan-mark))))))
 
@@ -261,12 +261,13 @@ EXTENSIONS is as `library-scan-extensions' takes it."
 
 (defun library-scan--moves (gone new extensions)
   "Which of the entries NEW each item of GONE, (PATH . DIGEST), is now.
-Each move is (OLD DIGEST . ENTRY).  Where one digest is gone twice or new
-twice nothing moves: the user can tell them apart."
+Each move is (OLD DIGEST . ENTRY).  Where a digest is new twice nothing
+moves, and where two items have it the write refuses: the user can tell
+them apart."
   (let ((kinds (make-hash-table :test #'equal)) (olds (make-hash-table :test #'equal)) (news (make-hash-table :test #'equal)))
     (pcase-dolist (`(,path . ,digest) gone)
       (puthash (car (split-string digest ":")) t kinds)
-      (push path (gethash digest olds)))
+      (puthash digest path olds))
     (dolist (entry (and gone new))
       (when-let* (((file-name-absolute-p (car entry)))
                   ((gethash (ignore-errors (library-scan--kind (car entry))) kinds))
@@ -274,8 +275,20 @@ twice nothing moves: the user can tell them apart."
                   ((gethash digest olds)))
         (push entry (gethash digest news))))
     (cl-loop for digest being the hash-keys of news using (hash-values entries)
-             for paths = (gethash digest olds)
-             unless (or (cdr entries) (cdr paths)) collect (cons (car paths) (cons digest (car entries))))))
+             unless (cdr entries) collect (cons (gethash digest olds) (cons digest (car entries))))))
+
+(defun library-scan--checked (move extensions)
+  "The step for MOVE, (OLD DIGEST . ENTRY), as the files are now.
+It is a write of ENTRY alone if they changed since the plan."
+  ;; Only a file replaced between this and the commit of its group is missed,
+  ;; the time to look at the others of the group and to write them.  Nothing
+  ;; but a lock on it could tell; to the Library it is then the same item,
+  ;; replaced in place.
+  (pcase-let ((`(,old ,digest . ,entry) move))
+    (if (and (not (file-exists-p old))
+             (equal digest (ignore-errors (library-scan-identify (car entry) extensions))))
+        (cons 'move move)
+      (cons 'write (library-scan-batch (list entry))))))
 
 (defun library-scan--known (database)
   "What DATABASE has, by path: each (TITLE WORDS TYPE YEAR SOURCE TAGS DIGEST).
@@ -301,11 +314,11 @@ In the order of their paths each batch changes few pages of an index."
   (mapcar #'library-scan-batch (seq-partition (sort entries :key #'car) 10)))
 
 (defun library-scan--plan (entries known failed names extensions)
-  "The steps that make KNOWN, of `library-scan--known', what ENTRIES say.
+  "What makes KNOWN, of `library-scan--known', what ENTRIES say: (STEPS . MOVES).
 ENTRIES, by path, are of all sources at once, but for those FAILED tell
 nothing of.  NAMES are all the sources'.  Each step is (KIND . ARGUMENT):
-\(write . BATCH), (gone . PATH) for an item nobody used, and last of all
-\(move OLD DIGEST . ENTRY) for one that is kept.
+\(write . BATCH) or (gone . PATH) for an item nobody used.  MOVES, of
+`library-scan--moves', are of those kept and come after.
 An item is gone if its source was seen and no source has its path."
   (let ((new nil) (changed nil) (dropped nil) (gone nil) (moved (make-hash-table :test #'equal)))
     (maphash (lambda (path entry)
@@ -317,14 +330,14 @@ An item is gone if its source was seen and no source has its path."
                (pcase-let ((`(,source ,_ ,digest) (nthcdr 4 item)))
                  (unless (or (null source) (assoc source failed) (gethash path entries))
                    (cond ((null digest) (push path dropped))
-                         ((and (member source names) (not (equal digest "")) (not (file-exists-p path))) (push (cons path digest) gone))))))
+                         ((and (member source names) (not (equal digest ""))) (push (cons path digest) gone))))))
              known)
     (let ((moves (library-scan--moves gone new extensions)))
       (dolist (move moves) (puthash (caddr move) t moved))
-      (nconc (mapcar (lambda (batch) (cons 'write batch))
-                     (library-scan--batches (nconc changed (seq-remove (lambda (entry) (gethash (car entry) moved)) new))))
-             (mapcar (lambda (path) (cons 'gone path)) dropped)
-             (mapcar (lambda (move) (cons 'move move)) moves)))))
+      (cons (nconc (mapcar (lambda (batch) (cons 'write batch))
+                           (library-scan--batches (nconc changed (seq-remove (lambda (entry) (gethash (car entry) moved)) new))))
+                   (mapcar (lambda (path) (cons 'gone path)) dropped))
+            moves))))
 
 (defun library-scan--entries (sources)
   "What SOURCES have and why some failed: (ENTRIES . ((NAME . WHY)...)).
@@ -332,7 +345,8 @@ ENTRIES are by path.  What two sources have is the first's."
   (let ((entries (make-hash-table :test #'equal)) (failed nil))
     (dolist (source sources)
       (condition-case err
-          (dolist (row (funcall (or (plist-get (cdr source) :scan) #'library-scan-folder) (cdr source)))
+          (dolist (row (if (member (car source) '(nil "")) (error "A source needs a name")
+                         (funcall (or (plist-get (cdr source) :scan) #'library-scan-folder) (cdr source))))
             ;; A name with bytes that are no text cannot be written, or found.
             (unless (or (gethash (car row) entries) (string-match-p "[\x3fff80-\x3fffff]" (car row)))
               (puthash (car row) (library-scan-entry row source) entries)))
@@ -341,8 +355,8 @@ ENTRIES are by path.  What two sources have is the first's."
 
 (defun library-scan-sources (file sources)
   "Scan SOURCES and compare what they have with the database FILE.
-Returns (STEPS . FAILED), as `library-scan--plan' and `library-scan--entries'
-have them."
+Returns ((STEPS . MOVES) . FAILED), as `library-scan--plan' and
+`library-scan--entries' have them."
   (pcase-let* ((extensions (and sources (library-scan-extensions (plist-get (cdar sources) :extensions))))
                (`(,entries . ,failed)
                 (library-scan--entries (mapcar (pcase-lambda (`(,name . ,plist)) `(,name :extensions ,extensions ,@plist)) sources)))
@@ -354,6 +368,10 @@ have them."
 ;;;; Handing it over
 
 (defconst library-scan--piece 100 "The most steps the session is given at once.")
+(defconst library-scan--group 10
+  "The most moves looked at again and given at once.
+With one at a time there are ten times the commits, and any may wait for the
+disk.")
 (defconst library-scan--pieces 10 "How many pieces are written, some 130 MB of log, before a checkpoint.")
 
 (defun library-scan-checkpoint (file)
@@ -368,14 +386,17 @@ one who writes waits for."
 (defun library-scan-tell (file sources)
   "Scan SOURCES as `library-scan-sources' does and send the session the steps.
 It gets a piece at a time and asks for the next when it wrote that one.
+Moves come in small groups, each looked at again just before.
 Returns what failed, ((NAME . WHY)...)."
-  (pcase-let ((`(,steps . ,failed) (library-scan-sources file sources)) (written 0))
-    (while steps
-      (isolate-send 'parent (cons 'library-steps (take library-scan--piece steps)))
-      (setq steps (nthcdr library-scan--piece steps))
-      (isolate-receive)
-      ;; After one the session's next write waits for the disk, so they are few.
-      (when (or (null steps) (= 0 (% (cl-incf written) library-scan--pieces))) (library-scan-checkpoint file)))
+  (pcase-let* ((`((,steps . ,moves) . ,failed) (library-scan-sources file sources))
+               (extensions (and moves (library-scan-extensions (plist-get (cdar sources) :extensions)))))
+    (cl-flet ((tell (steps) (isolate-send 'parent (cons 'library-steps steps)) (isolate-receive)))
+      (cl-loop for piece in (seq-partition steps library-scan--piece) for told from 1 do (tell piece)
+               ;; After one the session's next write waits for the disk, so they are few.
+               when (= 0 (% told library-scan--pieces)) do (library-scan-checkpoint file))
+      (dolist (group (seq-partition moves library-scan--group))
+        (tell (mapcar (lambda (move) (library-scan--checked move extensions)) group))))
+    (when (or steps moves) (library-scan-checkpoint file))
     failed))
 
 (provide 'library-scan)

@@ -223,8 +223,7 @@ A worker reads it first, so a disk that sleeps or is gone keeps nothing
 waiting, and this returns at once.  THEN, if a function, is called once,
 with the buffer that shows it, or nil and why not, a string."
   (library--save-left)
-  (let ((last library--awaited)
-        (request (library--request (plist-get (library--item-or-lose id-or-path) :id) fields then)))
+  (let ((last library--awaited) (request (library--request id-or-path fields then)))
     ;; The last is told when this one is in its place: it may open another.
     (setq library--awaited request)
     (when last (library--finish last nil "Cancelled"))
@@ -234,7 +233,9 @@ with the buffer that shows it, or nil and why not, a string."
 (defun library--probe (request)
   "Read what REQUEST asks for where it is now, then show it."
   (library--going-on request
-    (pcase-let (((map :id :path :title) (or (library-item (library--request-id request)) (error "The Library has it no more"))))
+    (pcase-let (((map :id :path :title) (library--item-or-lose (library--request-id request))))
+      ;; Asked for by its path it may be elsewhere by the next look.
+      (setf (library--request-id request) id)
       (if (not (file-name-absolute-p path)) (library--show request nil)
         (message "Opening %s..." title)
         (let ((job (isolate-spawn 'library-scan-probe path (library--extensions) :require '(library-scan))) (read (library--read id path)))
