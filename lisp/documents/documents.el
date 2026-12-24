@@ -24,7 +24,7 @@
 (require 'cl-lib)
 (require 'keymap-popup)
 (require 'documents-store)
-(require 'documents-places)
+(require 'documents-viewport)
 
 (declare-function romacs-document--create "prims/document.rs" (path password width height))
 (declare-function romacs-document--scroll "prims/document.rs" (id lines pages))
@@ -46,6 +46,8 @@
 (declare-function documents-follow-link "documents-notes" ())
 (declare-function documents-add-note "documents-notes" (note))
 (declare-function documents-goto-note "documents-notes" ())
+(declare-function documents-point-to-register "documents-places" (register))
+(declare-function documents-bookmark-record "documents-places" ())
 
 (define-error 'document-error "Document error")
 
@@ -78,9 +80,7 @@
 (defface documents-page '((t :inherit shadow)) "The page's number and label.")
 (defface documents-problem '((t :inherit error)) "Why a document is not shown.")
 
-(defvar-local documents--id nil "The view's surface id, or nil.")
 (defvar-local documents--password nil "The document's password, or nil.")
-(defvar-local documents--pages nil "How many pages it has, once open.")
 (defvar-local documents--title nil "The document's title, once known.")
 (defvar-local documents--labels 'unknown "The pages' labels, or `unknown'.")
 (defvar-local documents--outline 'unknown "The document's outline, or `unknown'.")
@@ -359,10 +359,6 @@ Each is (:id :page :label :quote :note :areas :author)."
   documents--notes)
 
 ;;;; Going about
-
-(defun documents--live ()
-  "This buffer's view, which must be open."
-  (or (and documents--pages documents--id) (user-error "The document is still opening")))
 
 (defun documents--navigation-page ()
   "Return the last requested page or the reported viewport page."

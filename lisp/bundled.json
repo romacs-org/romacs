@@ -86,6 +86,7 @@
     "lisp/documents/documents-search.el",
     "lisp/documents/documents-store.el",
     "lisp/documents/documents-study.el",
+    "lisp/documents/documents-viewport.el",
     "lisp/documents/documents.el",
     "lisp/graphics/ob-wgsl.el",
     "lisp/languages/lean/lean-goal.el",
