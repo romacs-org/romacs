@@ -35,7 +35,7 @@
 
 (defconst romacs-idioms-test--libraries
   '(romacs-agent-ui romacs-agent-board romacs-agent-history romacs-attach romacs-model
-    romacs-shader-playground romacs-shaders romacs-surface romacs-mcp)
+    romacs-shader-playground romacs-shaders romacs-surface romacs-mcp romacs-pass)
   "The libraries with keymaps a session does not load by itself.")
 
 (defconst romacs-idioms-test--anywhere
