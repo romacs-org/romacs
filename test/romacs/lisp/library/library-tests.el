@@ -321,7 +321,12 @@ Each is a function that has it arrive."
       (library-tests--file "B/copy.pdf" "edition one")
       (library-tests--refresh)
       (should (string-suffix-p "/two.pdf" (plist-get (library-item id) :path)))
-      (should-not (plist-get (library-tests--at "B/copy.pdf") :tags))))))
+      (should-not (plist-get (library-tests--at "B/copy.pdf") :tags))
+      ;; Read where the item was, after it moved: that is what took its place.
+      (library--identified (library--read id a) "of another file")
+      (rename-file (expand-file-name "B/two.pdf" library-tests--root) (expand-file-name "B/three.pdf" library-tests--root))
+      (library-tests--refresh)
+      (should (string-suffix-p "/three.pdf" (plist-get (library-item id) :path)))))))
 
 (ert-deftest library-reads-again-what-could-not-be-read ()
   "A link follows its file though that was read late, or not at first."
@@ -491,6 +496,8 @@ Each is a function that has it arrive."
   "What a scan needs is there in a worker, which finds and tells files."
   (library-tests--with '("B/Anat/2015-Bones--Ann_Smith.pdf") (list (library-tests--source "B"))
     (should (equal (library-tests--titles "tag:anatomy smith") '("Bones")))
+    ;; The log is empty again, for it does not shrink by itself.
+    (should (eql 0 (file-attribute-size (file-attributes (concat library-database "-wal")))))
     (let ((told nil))
       (library-open (caar (library--select "SELECT path FROM items")) nil (lambda (&rest what) (setq told what)))
       (library-tests--await (lambda () told))

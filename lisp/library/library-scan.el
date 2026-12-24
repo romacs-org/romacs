@@ -372,13 +372,16 @@ or why it failed, a string.  The last, named nil, is what other sources left."
 (defconst library-scan--piece 100 "The most steps the session is given at once.")
 (defconst library-scan--pieces 10 "How many pieces are written, some 130 MB of log, before a checkpoint.")
 
-(defun library-scan-checkpoint (file)
+(defun library-scan-checkpoint (file &optional empty)
   "Bring what was written into the database FILE itself.
 That waits for the disk, which the session must not.  It holds no lock that
-one who writes waits for."
+one who writes waits for, but for a moment to EMPTY the log after it.  A log
+that one still reads stays as it is."
   (when (file-exists-p file)
     (let ((database (sqlite-open file)))
-      (unwind-protect (sqlite-select database "PRAGMA wal_checkpoint(PASSIVE)")
+      (unwind-protect
+          (progn (sqlite-select database "PRAGMA wal_checkpoint(PASSIVE)")
+                 (when empty (sqlite-select database "PRAGMA wal_checkpoint(TRUNCATE)")))
         (sqlite-close database)))))
 
 (defun library-scan-tell (file sources)
@@ -393,7 +396,7 @@ Returns what failed, ((NAME . WHY)...)."
       (setq steps (nthcdr library-scan--piece steps))
       (isolate-receive)
       ;; After one the session's next write waits for the disk, so they are few.
-      (when (or (null steps) (= 0 (% (cl-incf written) library-scan--pieces))) (library-scan-checkpoint file)))
+      (when (or (null steps) (= 0 (% (cl-incf written) library-scan--pieces))) (library-scan-checkpoint file (null steps))))
     (seq-filter (lambda (result) (stringp (cdr result))) results)))
 
 (provide 'library-scan)

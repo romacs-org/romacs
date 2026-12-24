@@ -4,8 +4,8 @@ What there is to read, watch and hear, in one SQLite database: found by scans, s
 
 ## Boundary
 
-- `lisp/library/library.el` owns the database, the only writes to it, the rows a
-  search finds, ids, the user's tags, places, opening and `library:` links.
+- `lisp/library/library-store.el` owns the database, scans, rows, ids and tags.
+- `lisp/library/library.el`, on top of it, has places, opening, visits and links.
 - `lisp/library/library-scan.el` is all that touches the disks items are on. It runs
   in a worker, takes and returns plain data and writes nothing.
 - `lisp/library/library-query.el` is pure: the grammar of a search, its SQL as text
@@ -45,9 +45,8 @@ What there is to read, watch and hear, in one SQLite database: found by scans, s
 ## Tests
 
 `tools/test-ert` on `test/romacs/lisp/library/library-tests.el`. Workers' jobs run in
-its own VM but for one test. The probes
-`crates/romacs-vm-gui/harness/scaling/probes/library-rows.el` and
-`crates/romacs-vm-gui/harness/scaling/probes/library-scan.el` hold the cost of a key and of a piece of a scan.
+its own VM but for one test. The probes `library-rows.el` and `library-scan.el` in
+`crates/romacs-vm-gui/harness/scaling/probes` hold the cost of a key and of a piece of a scan.
 
 ## Traps
 
@@ -57,4 +56,5 @@ its own VM but for one test. The probes
 - Taking what a scan of 50,000 found as one message held the session for 126 ms.
   The worker sends a piece and waits until it is written.
 - SQLite waits for the disk where one does not expect it: for what a statement may
-  undo (`temp_store`), in a checkpoint, and in the first write after one.
+  undo (`temp_store`), in a checkpoint, in the first write after one, and to cut
+  the log then (`journal_size_limit`).
