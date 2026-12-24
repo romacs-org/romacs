@@ -394,7 +394,7 @@ impl RenderApp {
         self.frame_coordinator
             .prune_windows(|id| self.frame_windows.contains_native_id(id));
 
-        let films_move = self.render_policy.films_move();
+        let plays_move = self.render_policy.plays_move();
         for (key, window) in &mut self.frame_windows.windows {
             let id = key.native_id();
             if window.window().is_none() {
@@ -410,7 +410,7 @@ impl RenderApp {
                 shader,
                 || Self::window_max_rate(window),
             );
-            let motion = window.render.motion(films_move);
+            let motion = window.render.motion(plays_move);
             let paced = self.frame_coordinator.pace_motion(id, motion, || Self::window_max_rate(window), now);
             if [action, paced].contains(&PacingAction::RequestRedraw) {
                 window.request_redraw();

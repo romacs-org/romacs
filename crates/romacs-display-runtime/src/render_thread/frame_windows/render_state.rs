@@ -381,10 +381,10 @@ impl GuiFrameRenderState {
 
     /// What the motion it draws, its films' where `FILMS_MOVE`, asks of its
     /// window's clock; nothing before it has a frame to draw.
-    pub(in crate::render_thread) fn motion(&mut self, films_move: bool) -> Motion {
+    pub(in crate::render_thread) fn motion(&mut self, plays_move: bool) -> Motion {
         let pointer = self.pointer();
         if self.present_mapping().is_none() { return Motion::default(); }
-        self.compositor.motion(pointer, films_move)
+        self.compositor.motion(pointer, plays_move)
     }
 
     pub(in crate::render_thread) fn begin_presentable_render(&mut self) {

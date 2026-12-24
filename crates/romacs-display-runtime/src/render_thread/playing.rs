@@ -2,28 +2,28 @@
 //! its next frame for them is due.
 //!
 //! The renderer draws them at the time given before a frame
-//! ([`RenderApp::set_film_time`]) and says when a picture shown next changes
-//! ([`RenderApp::note_film_change`]). Until then the window sleeps, and a frame
+//! ([`RenderApp::set_play_time`]) and says when a picture shown next changes
+//! ([`RenderApp::note_play_change`]). Until then the window sleeps, and a frame
 //! drawn for anything else shows them at its own time. Where they may not
 //! move they show their stills and ask for nothing; what they would ask is
 //! kept, so they go on at once when they may.
 
 use romacs_display_protocol::frame_time::EventTime;
-use romacs_renderer_wgpu::renderer::FilmTime;
+use romacs_renderer_wgpu::renderer::PlayTime;
 
 use super::RenderApp;
 use super::frame_sched::{FramePlan, NativeWindowId};
 use super::motion_clock::Motion;
 
 #[derive(Default)]
-pub(crate) struct FilmPlay {
+pub(crate) struct Playing {
     /// When a film the last frame drew changes: none if none does.
     change: Option<EventTime>,
     unfocused: bool,
     occluded: bool,
 }
 
-impl FilmPlay {
+impl Playing {
     pub(super) fn focus(&mut self, focused: bool) { self.unfocused = !focused; }
 
     pub(super) fn occlude(&mut self, occluded: bool) { self.occluded = occluded; }
@@ -42,16 +42,16 @@ mod tests;
 
 impl RenderApp {
     /// Have the frame PLAN draws in window ID show its films at its time.
-    pub(super) fn set_film_time(&mut self, id: NativeWindowId, plan: &FramePlan) {
+    pub(super) fn set_play_time(&mut self, id: NativeWindowId, plan: &FramePlan) {
         let Some((renderer, window)) = self.renderer.as_mut().zip(self.frame_windows.get(id.0)) else { return };
-        let (grid, at) = self.frame_coordinator.films_at(id, plan.tick, Self::window_max_rate(window));
-        let moving = window.render.compositor.films.moves(self.render_policy.films_move());
-        renderer.set_film_time(FilmTime { grid, at, moving });
+        let (grid, at) = self.frame_coordinator.grid_at(id, plan.tick, Self::window_max_rate(window));
+        let moving = window.render.compositor.films.moves(self.render_policy.plays_move());
+        renderer.set_play_time(PlayTime { grid, at, moving });
     }
 
     /// Keep when the films that frame drew next change.
-    pub(super) fn note_film_change(&mut self, id: NativeWindowId, plan: &FramePlan) {
+    pub(super) fn note_play_change(&mut self, id: NativeWindowId, plan: &FramePlan) {
         let Some((renderer, window)) = self.renderer.as_mut().zip(self.frame_windows.get_mut(id.0)) else { return };
-        window.render.compositor.films.change = renderer.take_film_wait().map(|wait| plan.tick.frame_time.plus(wait));
+        window.render.compositor.films.change = renderer.take_play_wait().map(|wait| plan.tick.frame_time.plus(wait));
     }
 }

@@ -15,7 +15,7 @@ const LATE: Duration = Duration::from_micros(300);
 /// A window showing films on an HZ display, every wake a little late.
 struct Window {
     coordinator: FrameCoordinator,
-    play: FilmPlay,
+    play: Playing,
     cast: Cast,
     /// What else moves in it.
     beside: Motion,
@@ -33,7 +33,7 @@ impl Window {
         let mut cast = Cast::default();
         for holds in holds { cast.show(&film(holds), Cell { width: 8, height: 16 }, 0); }
         let now = observe_platform_now();
-        let mut window = Self { coordinator: FrameCoordinator::new(), play: FilmPlay::default(), cast, beside: Motion::default(),
+        let mut window = Self { coordinator: FrameCoordinator::new(), play: Playing::default(), cast, beside: Motion::default(),
                                 allows: true, hz: NonZeroU16::new(hz).unwrap(), began: now, now, drawn: vec![] };
         window.draw();
         window
@@ -42,7 +42,7 @@ impl Window {
     fn draw(&mut self) {
         let tick = FrameTick { frame_time: self.now, estimated_interval: frame_interval(self.hz) };
         let plan = self.coordinator.begin_frame(ID, tick);
-        let (grid, at) = self.coordinator.films_at(ID, tick, self.hz);
+        let (grid, at) = self.coordinator.grid_at(ID, tick, self.hz);
         let shown = if self.play.moves(self.allows) { self.cast.play(grid, at) } else { self.cast.rest(grid, at) };
         self.play.change = shown.next.map(|next| self.now.plus(next.saturating_sub(at)));
         self.drawn.push((self.now.saturating_since(self.began), shown.pictures));
@@ -79,7 +79,7 @@ fn film(holds: &[u64]) -> Arc<Film> {
 fn a_frame_is_drawn_when_a_picture_changes_and_at_no_other_time() {
     for hz in [60, 75, 144, 165] {
         let mut window = Window::new(hz, &[&[60, 130, 400], &[90, 90]]);
-        let (grid, _) = window.coordinator.films_at(ID, FrameTick { frame_time: window.now, estimated_interval: SECOND }, window.hz);
+        let (grid, _) = window.coordinator.grid_at(ID, FrameTick { frame_time: window.now, estimated_interval: SECOND }, window.hz);
         let pictures = |tick| window.cast.play(grid, grid.start(tick)).pictures;
         let expected: Vec<_> = (1..4 * u64::from(hz)).take_while(|&tick| grid.start(tick) < SECOND * 4).filter(|&tick| pictures(tick) != pictures(tick - 1))
             .map(|tick| (grid.start(tick) + LATE, pictures(tick))).collect();

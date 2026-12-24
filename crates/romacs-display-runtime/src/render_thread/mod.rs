@@ -6,7 +6,7 @@ mod app_handler;
 mod asset_commands;
 mod bootstrap;
 mod external_frames;
-mod film_play;
+mod playing;
 pub(crate) mod busy_toast;
 pub(crate) mod child_frames;
 mod command_processing;

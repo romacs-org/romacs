@@ -22,7 +22,7 @@ mod documents;
 pub(crate) mod dynamic_buffer;
 pub mod external_surfaces;
 mod films;
-pub use films::FilmTime;
+pub use films::PlayTime;
 mod frame_submission;
 mod paint;
 mod panes;

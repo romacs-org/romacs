@@ -87,7 +87,7 @@ impl MotionClock {
 
     /// The grid films play on, on an HZ display, and where on it a frame
     /// drawn AT then is: the first starts it.
-    pub(super) fn films_at(&self, at: EventTime, hz: NonZeroU32) -> (Grid, Duration) {
+    pub(super) fn grid_at(&self, at: EventTime, hz: NonZeroU32) -> (Grid, Duration) {
         let cap = NonZeroU32::new(LOOP_RATE).unwrap_or(NonZeroU32::MIN);
         (Grid::new(hz, cap), at.saturating_since(self.start.unwrap_or(at)))
     }

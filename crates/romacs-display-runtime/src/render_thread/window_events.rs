@@ -155,9 +155,9 @@ impl RenderApp {
             window.render.set_dirty(false);
             window.render.compositor.text_animations.advance(plan.tick.sample());
         }
-        self.set_film_time(id, &plan);
+        self.set_play_time(id, &plan);
         let result = self.render_frame_window_hinted(frame, &plan);
-        if result == SubmissionResult::Submitted { self.note_film_change(id, &plan); }
+        if result == SubmissionResult::Submitted { self.note_play_change(id, &plan); }
         if result != SubmissionResult::Submitted && let Some(window) = self.frame_windows.get_mut(frame) {
             window.render.compositor.text_animations.stop();
         }

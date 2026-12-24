@@ -21,7 +21,7 @@ use super::text_geometry::snap_glyph_origin;
 
 /// The time every film of a frame is drawn at, and whether films move.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct FilmTime {
+pub struct PlayTime {
     pub grid: Grid,
     /// Since the grid began.
     pub at: Duration,
@@ -31,7 +31,7 @@ pub struct FilmTime {
 /// The films of a frame being drawn: without a time, their stills.
 #[derive(Default)]
 pub(super) struct FramePlay {
-    time: Option<FilmTime>,
+    time: Option<PlayTime>,
     next: Option<Duration>,
 }
 
@@ -94,13 +94,13 @@ pub(super) fn both(a: Rect, b: Rect) -> Rect {
 
 impl WgpuRenderer {
     /// Draw the films of the next frame, root and child frames alike, at TIME.
-    pub fn set_film_time(&mut self, time: FilmTime) {
+    pub fn set_play_time(&mut self, time: PlayTime) {
         self.films = FramePlay { time: Some(time), next: None };
     }
 
     /// How long after the frame's time a film it drew next changes; if films
     /// do not move, no time where one would.
-    pub fn take_film_wait(&mut self) -> Option<Duration> {
+    pub fn take_play_wait(&mut self) -> Option<Duration> {
         let FramePlay { time, next } = std::mem::take(&mut self.films);
         next.zip(time).map(|(next, time)| next.saturating_sub(time.at))
     }
@@ -108,7 +108,7 @@ impl WgpuRenderer {
     /// Have ATLAS hold the picture of each of CAST for the frame being drawn:
     /// before the pass that shows them is submitted.
     pub(super) fn play_films(&mut self, cast: &Cast, atlas: &mut WgpuGlyphAtlas) {
-        let Some(FilmTime { grid, at, moving }) = self.films.time else {
+        let Some(PlayTime { grid, at, moving }) = self.films.time else {
             for showing in cast.iter() { atlas.show_film(&self.queue, showing, showing.film().still()); }
             return;
         };

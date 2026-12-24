@@ -9,7 +9,7 @@ use std::time::Duration;
 use romacs_display_protocol::display_rows::{DisplayRow, Look, PlacedRow, RowFilm, RowGlyph, RowInk, RowKind};
 use romacs_display_protocol::{Rect, RootSurfaceRect, call_count};
 use romacs_motion::{Cell, Film, Frame, Grid};
-use romacs_renderer_wgpu::renderer::{FilmTime, PreparedChildFrame};
+use romacs_renderer_wgpu::renderer::{PlayTime, PreparedChildFrame};
 use romacs_renderer_wgpu::{GlyphPicture, RowCache, SnapshotSize, cost};
 
 const TICK: Duration = Duration::from_millis(34);
@@ -65,7 +65,7 @@ fn draw(h: &mut Harness, rows: Option<&mut RowCache>, frame: &FrameGlyphBuffer, 
         -> (Vec<u8>, [u64; 4], Option<Duration>) {
     let counts = || [cost::FILM_WRITES, cost::BYTES_UPLOADED, cost::GLYPHS_WALKED, cost::ROOT_REPLAYS].map(call_count::of);
     let (mapping, (texture, view)) = (mapping_for_scale(frame, W, H, scale), make_tex(&h.renderer, "films"));
-    h.renderer.set_film_time(FilmTime { grid: grid(), at, moving });
+    h.renderer.set_play_time(PlayTime { grid: grid(), at, moving });
     h.renderer.set_scale_factor(scale);
     h.atlas.set_scale_factor(scale);
     h.atlas.set_current_frame_fonts(frame.font_bindings());
@@ -78,7 +78,7 @@ fn draw(h: &mut Harness, rows: Option<&mut RowCache>, frame: &FrameGlyphBuffer, 
         h.renderer.render_frame_glyphs(&view, frame, &mut atlas, mapping, true);
     }
     let after = counts();
-    (read_tex(&h.renderer, &texture), std::array::from_fn(|at| after[at] - before[at]), h.renderer.take_film_wait())
+    (read_tex(&h.renderer, &texture), std::array::from_fn(|at| after[at] - before[at]), h.renderer.take_play_wait())
 }
 
 fn cursor(frame: &mut FrameGlyphBuffer, width: f32) {
@@ -189,7 +189,7 @@ fn a_child_frame_ticks_with_its_root() {
     let (mut kept, mut picture) = (RowCache::default(), GlyphPicture::default());
     let both = |h: &mut Harness, kept: Option<(&mut RowCache, &mut GlyphPicture)>, at: u32| {
         let (texture, view) = make_tex(&h.renderer, "both");
-        h.renderer.set_film_time(FilmTime { grid: grid(), at: TICK * at, moving: true });
+        h.renderer.set_play_time(PlayTime { grid: grid(), at: TICK * at, moving: true });
         h.atlas.set_current_frame_fonts(root.font_bindings());
         let counts = || [cost::FILM_WRITES, cost::GLYPHS_WALKED, cost::CHILD_REPLAYS].map(call_count::of);
         let before = counts();

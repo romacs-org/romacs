@@ -31,7 +31,7 @@ pub(crate) struct FrameCompositor {
     /// frame at every draw.
     pub(in crate::render_thread) face_transitions: super::face_transitions::FaceTransitions,
     /// The films the current frame shows.
-    pub(in crate::render_thread) films: super::film_play::FilmPlay,
+    pub(in crate::render_thread) films: super::playing::Playing,
     /// Unique generation of the composed editor scene. Frame replacement and
     /// renderer-owned terminal replacement both advance it, so face
     /// aggregation cannot observe stale state.
@@ -73,9 +73,9 @@ impl FrameCompositor {
 
     /// What the text animations, the pointer at POINTER, the face
     /// transitions and, where `FILMS_MOVE`, the films ask of the window's clock.
-    pub(in crate::render_thread) fn motion(&mut self, pointer: Option<Point>, films_move: bool) -> Motion {
+    pub(in crate::render_thread) fn motion(&mut self, pointer: Option<Point>, plays_move: bool) -> Motion {
         self.text_animations.point(pointer);
-        self.text_animations.motion().and(self.face_transitions.motion()).and(self.films.motion(films_move))
+        self.text_animations.motion().and(self.face_transitions.motion()).and(self.films.motion(plays_move))
     }
 
     /// A compositor holding no scene yet.
@@ -88,7 +88,7 @@ impl FrameCompositor {
             current_frame: None,
             text_animations: super::text_animations::TextAnimations::default(),
             face_transitions: super::face_transitions::FaceTransitions::default(),
-            films: super::film_play::FilmPlay::default(),
+            films: super::playing::Playing::default(),
             current_scene_generation: 0,
             child_frames: ChildFrameManager::new(),
             hidden_child_frames: HashSet::new(),
