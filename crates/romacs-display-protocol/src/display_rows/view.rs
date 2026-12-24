@@ -21,6 +21,8 @@ fn slot(placed: &PlacedRow, x: f32, y: f32) -> DisplaySlotId {
 
 /// GLYPH of PLACED's row, as a frame's.
 pub(super) fn glyph(placed: &PlacedRow, glyph: &RowGlyph) -> FrameGlyph {
+    #[cfg(test)]
+    crate::call_count::count("rows.glyphs-read");
     let (ex, ey) = placed.origin;
     let RowGlyph { x, y: top, dy, width, height, ascent, ch, byte, kind, look, .. } = *glyph;
     let edges = look.edges();
