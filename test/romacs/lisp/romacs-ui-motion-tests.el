@@ -18,7 +18,7 @@
 (defmacro romacs-ui-motion-tests--with (buffer &rest body)
   "Run BODY with no animation registered and BUFFER a new current buffer."
   (declare (indent 1))
-  `(let ((romacs-animate--animations nil) (romacs-animate--elements nil)
+  `(let ((romacs-animate--animations nil) (romacs-animate--awake nil) (romacs-animate--elements nil)
          (romacs-animate--timer nil) (romacs-animate--interval nil) (romacs-animate--retry nil)
          (post-command-hook nil) (window-size-change-functions nil)
          (after-focus-change-function #'ignore) (timer-list nil)
@@ -26,7 +26,7 @@
      (unwind-protect
          (with-current-buffer ,buffer ,@body)
        (set-window-buffer (selected-window) origin)
-       (mapc (lambda (animation) (romacs-animate-stop (romacs-animate--slot animation :id)))
+       (mapc (lambda (animation) (romacs-animate-stop (car animation)))
              (copy-sequence romacs-animate--animations))
        (when (buffer-live-p ,buffer) (kill-buffer ,buffer)))))
 
@@ -112,7 +112,7 @@
             (dolist (window (list (selected-window) (frame-root-window child)))
               (set-window-buffer window buffer)
               (dolist (animation romacs-animate--animations)
-                (romacs-animate-refresh (romacs-animate--slot animation :id)))
+                (romacs-animate-refresh (car animation)))
               (should (equal (funcall kinds) '(beacon flash mark rule-sweep)))
               (should (cl-every (lambda (e) (eq (nth 1 e) window)) romacs-animate--elements))
               (set-window-buffer window origin))

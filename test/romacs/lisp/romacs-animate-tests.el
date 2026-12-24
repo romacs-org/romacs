@@ -23,7 +23,7 @@
   "Run BODY with no animation registered, motion on and BUFFER a new buffer
 not shown."
   (declare (indent 1))
-  `(let ((romacs-animate--animations nil) (romacs-animate--elements nil)
+  `(let ((romacs-animate--animations nil) (romacs-animate--awake nil) (romacs-animate--elements nil)
          (romacs-animate--timer nil) (romacs-animate--interval nil) (romacs-animate--retry nil)
          (post-command-hook nil) (window-size-change-functions nil)
          (after-focus-change-function #'ignore) (timer-list nil)
@@ -31,7 +31,7 @@ not shown."
      (cl-letf (((symbol-function 'romacs-animate-motion-p) (lambda () t)))
        (unwind-protect (progn ,@body)
          (set-window-buffer (selected-window) origin)
-         (mapc (lambda (animation) (romacs-animate-stop (romacs-animate--slot animation :id)))
+         (mapc (lambda (animation) (romacs-animate-stop (car animation)))
                (copy-sequence romacs-animate--animations))
          (kill-buffer ,buffer)))))
 
@@ -57,7 +57,7 @@ not shown."
     (should (equal (romacs-animate-tests--woken) romacs-animate-tests--all))
     (funcall stop buffer)
     (should (equal (romacs-animate-tests--woken) romacs-animate-tests--none))
-    (should-not (with-current-buffer buffer (memq #'romacs-animate--wake window-buffer-change-functions)))))
+    (should-not (with-current-buffer buffer (memq #'romacs-animate--shown window-buffer-change-functions)))))
 
 (ert-deftest romacs-animate-holds-no-hook-for-a-hidden-animation ()
   (romacs-animate-tests--hidden-then-shown
@@ -121,15 +121,15 @@ not shown."
             (romacs-animate-start 'romacs-animate-tests-shown shown 25 #'ignore)
             (romacs-animate-tests--shown shown)
             (setq romacs-animate--elements (list (list (romacs-animate--slot (romacs-animate--get 'romacs-animate-tests-hidden) :key) 'window hidden)))
-            (romacs-animate--set (romacs-animate--get 'romacs-animate-tests-hidden) :hidden nil)
+            (setq romacs-animate--awake (copy-sequence romacs-animate--animations))
             (romacs-animate--wake)
             (should-not romacs-animate--elements)
             (cl-letf (((symbol-function 'romacs-animate--windows) (lambda (_) (cl-incf looked) nil)))
               (romacs-animate--wake)
               (should (< looked 5))
-              (should (romacs-animate--slot (romacs-animate--get 'romacs-animate-tests-hidden) :hidden))
+              (should-not (memq (romacs-animate--get 'romacs-animate-tests-hidden) romacs-animate--awake))
               (romacs-animate-tests--shown hidden)
-              (should-not (romacs-animate--slot (romacs-animate--get 'romacs-animate-tests-hidden) :hidden))))
+              (should (memq (romacs-animate--get 'romacs-animate-tests-hidden) romacs-animate--awake))))
         (kill-buffer hidden)))))
 
 ;; A refresh (a running tool's output) before any wake has seen the buffer
@@ -140,7 +140,7 @@ not shown."
       (romacs-animate-start 'romacs-animate-tests buffer 25 #'ignore
                             (lambda (_) (list :start 1 :cols 1 :rows 1 :kind 'x)))
       (romacs-animate--wake)
-      (should (romacs-animate--slot (romacs-animate--get 'romacs-animate-tests) :hidden))
+      (should-not romacs-animate--awake)
       (set-window-buffer (selected-window) buffer)
       (romacs-animate-refresh 'romacs-animate-tests)
       (should romacs-animate--elements)
@@ -169,11 +169,37 @@ not shown."
 
 (ert-deftest romacs-animate-wakes-as-a-layer-shows-its-buffer-again ()
   (romacs-animate-tests--with buffer
-    (should (memq #'romacs-animate--wake (default-value 'romacs-layer-show-functions)))
+    (should (memq #'romacs-animate--shown (default-value 'romacs-layer-show-functions)))
     (romacs-animate-start 'romacs-animate-tests buffer 25 #'ignore)
     (set-window-buffer (selected-window) buffer)
     (run-hook-with-args 'romacs-layer-show-functions (selected-frame))
     (should (equal (romacs-animate-tests--woken) romacs-animate-tests--all))))
+
+;; A hidden layer's frame may be made visible by itself, with no window
+;; change and no `romacs-layer-show-functions'.
+(ert-deftest romacs-animate-finds-a-layer-made-visible-directly ()
+  (romacs-animate-tests--with shown
+    (cl-letf (((symbol-function 'romacs-animate--display-p) (lambda () t)))
+      (let ((child (romacs--create-frame `((parent-frame . ,(selected-frame)) (width . 20) (height . 3))))
+            (layer (generate-new-buffer " *animate-test-layer*"))
+            (element (lambda (_) (list :start 1 :cols 1 :rows 1 :kind '(beacon 1 default)))))
+        (cl-flet ((drawn () (run-hooks 'post-command-hook)
+                    (and (memq (frame-root-window child) (mapcar #'cadr romacs-animate--elements)) t)))
+          (unwind-protect
+              (progn
+                (set-window-buffer (frame-root-window child) layer)
+                (romacs-animate-start 'romacs-animate-tests-shown shown 25 #'ignore element)
+                (romacs-animate-start 'romacs-animate-tests-layer layer 25 #'ignore element)
+                (romacs-animate-tests--shown shown)
+                (make-frame-visible child)
+                (should (drawn))
+                (make-frame-invisible child)
+                (romacs--window-change-record)
+                (should-not (drawn))
+                (make-frame-visible child)
+                (should (drawn)))
+            (delete-frame child)
+            (kill-buffer layer)))))))
 
 (ert-deftest romacs-animate-holds-the-hooks-while-one-of-many-is-shown ()
   (romacs-animate-tests--with shown
