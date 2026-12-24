@@ -489,17 +489,21 @@ and its approval event, or nil."
 (defun romacs-agent-service--chosen (event answers)
   "Decode wire ANSWERS for EVENT or refuse them before claiming the request."
   (when-let* ((questions (plist-get event :questions)))
-    ;; Agy sends an empty form as a cancellation.
-    (unless (and (hash-table-p answers) (> (hash-table-count answers) 0))
-      (user-error "Supply an answer"))
+    (unless (hash-table-p answers) (user-error "Supply an answer"))
     (let ((chosen (cl-loop for (text . props) in questions for q from 1
                            for id = (format "q%d" q)
                            for given = (gethash id answers :missing)
-                           unless (and (eq given :missing) (plist-get props :optional))
-                           collect (cons text (romacs-agent-service--choice id props given)))))
+                           for optional = (plist-get props :optional)
+                           unless (and optional (eq given :missing))
+                           collect (unless (and optional (hash-table-p given)
+                                                (equal (gethash "options" given) [])
+                                                (eq (gethash "text" given) :null))
+                                     (cons text (romacs-agent-service--choice id props given))))))
+      ;; Count explicit empty fields before dropping them.  Agy sends
+      ;; an entirely empty form as a cancellation.
       (unless (= (length chosen) (hash-table-count answers))
         (user-error "Unknown question"))
-      chosen)))
+      (or (delq nil chosen) (user-error "Supply an answer")))))
 
 (defun romacs-agent-service--answer-request (rpc params)
   "`agents/answer': session ID's request HANDLE answered: DECISION allow
