@@ -15,6 +15,8 @@
 //! drawn: its glyph indices name fonts the current atlas no longer has, and
 //! drawing it would resolve them against the wrong table.
 
+use std::collections::HashSet;
+
 use crate::render_thread::frame_stats;
 use romacs_display_protocol::call_count;
 use crate::render_thread::frame_windows::GuiFrameRenderState;
@@ -104,7 +106,8 @@ pub(super) fn render_frame_content_overlays(
     result?;
     // Only a pass that succeeded drew anything to fade or resume from.
     render.compositor.text_animations.finish_paint();
-    render.compositor.child_pictures.retain(|&id, _| drawn.iter().any(|(item, _)| item.id() == id));
+    let ids: HashSet<u64> = drawn.iter().map(|(item, _)| item.id()).collect();
+    render.compositor.child_pictures.retain(|id, _| ids.contains(id));
     render.compositor.child_frames.note_pass(sample, drawn, &unseen);
     if render.compositor.child_frames.animating() {
         render.mark_dirty();
