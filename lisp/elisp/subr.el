@@ -3384,8 +3384,7 @@ instead."
 		 (native-comp-available-p)
 		 (let* ((sans-ext (file-name-sans-extension elc-file))
 			(el-file
-			 (and (fboundp 'zlib-available-p)
-			      (zlib-available-p)
+			 (and (zlib-available-p)
 			      (concat sans-ext ".el.gz")))
 			(el-file-backup (concat sans-ext ".el")))
 		   (or (and el-file (file-exists-p el-file))
@@ -3455,8 +3454,6 @@ The process runs in `default-directory' if that is local (as
 determined by `unhandled-file-name-directory'), or \"~\"
 otherwise.  If you want to run a process in a remote directory
 use `start-file-process'."
-  (unless (fboundp 'make-process)
-    (error "Romacs was built without subprocess support"))
   (apply #'make-process
 	 (append (list :name name :buffer buffer)
 		 (if program

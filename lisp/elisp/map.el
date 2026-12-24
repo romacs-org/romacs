@@ -470,11 +470,7 @@ Returns non-nil if KEY is a valid index in MAP, ignoring TESTFN."
 Returns non-nil if MAP contains KEY, ignoring TESTFN.
 In a map that is a hash-table, the keys in the table serve as the map
 keys and the associated values are the key values."
-  ;; FIXME: use `hash-table-contains-p' from Compat when available.
-  (if (fboundp 'hash-table-contains-p)
-      (hash-table-contains-p key map)
-    (let ((v '(nil)))
-      (not (eq v (gethash key map v))))))
+  (hash-table-contains-p key map))
 
 (cl-defgeneric map-some (pred map)
   "Return the first non-nil value from applying PRED to elements of MAP.
