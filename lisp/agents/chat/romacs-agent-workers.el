@@ -33,6 +33,9 @@
   "The sessions whose rows are to be made again.")
 (defvar romacs-agent-ui--children-timer nil)
 
+(defvar romacs-agent-worker-rows-functions nil
+  "Functions called with a session once its worker rows are refreshed.")
+
 (defvar romacs-agent-ui-changed-hook nil
   "Run once per batch of events that may change sessions' states.
 The agent board and chat headers follow.")
@@ -54,7 +57,8 @@ The agent board and chat headers follow.")
 RESET starts a silent `baseline' on restore or catch-up, or marks a
 subsequent completion `live' before that first row refresh.
 Otherwise a live change takes precedence over a sibling's catch-up."
-  (unless (romacs-agent--replaying-p session)
+  (unless (or (romacs-agent--replaying-p session)
+              (eq romacs-agent-event-functions romacs-agent-replay-worker-functions))
     (let ((pending (gethash session romacs-agent-ui--children-changed)))
       (puthash session (cond (reset reset)
                              ((eq pending 'baseline) 'baseline)
@@ -88,6 +92,8 @@ follow, and the parent of one whose state that changed, in the next batch."
     (let* ((owner (or (romacs-agent-loaded (romacs-agent-id session)) session))
            (romacs-agent-ui--live-change (and romacs-agent-ui--live-change (eq session owner))))
       (romacs-agent-ui--summarize-children owner)
+      (when (eq owner session)
+        (romacs-agent--run-hook 'romacs-agent-worker-rows-functions owner))
       (when (romacs-agent-ui--worker-state-moved-p owner)
         (romacs-agent-ui--parent-changed owner))
       (romacs-agent-ui--header-refresh owner)
@@ -315,6 +321,8 @@ a switch of harness), which the run before it may have left unjournaled."
     ('done (romacs-agent-ui--end-subagents session nil nil (plist-get event :time)))
     (_ (when (romacs-agent-ui--harness-gone-p event)
          (romacs-agent-ui--end-subagents session nil t (plist-get event :time))))))
+
+(add-hook 'romacs-agent-replay-worker-functions #'romacs-agent-ui-track-workers)
 
 (defun romacs-agent-ui-running-workers (session)
   "The tool ids of SESSION's harness's workers that run, as rows say."

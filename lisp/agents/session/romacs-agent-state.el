@@ -16,6 +16,7 @@
 (require 'romacs-agent-providers)
 (require 'romacs-agent-room)
 (require 'romacs-agent-transport)
+(require 'romacs-agent-ends)
 (require 'romacs-agent-journal)
 (require 'romacs-agent-checkpoint)
 (require 'romacs-agent-status)
@@ -135,14 +136,14 @@ With ROW-ONLY, read just its index row instead."
 
 (defun romacs-agent--reparent (session parent wake)
   "Make session id PARENT SESSION's parent, its ends waking it by WAKE:
-in its options, its manifest (what a restart and the rows read) and the
-lookup tables.  The client request id it was started by was its old
-parent's, and goes."
+in memory and the lookup tables before saving the options.
+The old parent's client request id goes."
   (romacs-agent--unindex session)
-  (romacs-agent--set-options
+  (romacs-agent--take-options
    session (append (list :parent parent :wake wake)
                    (romacs-agent--without (romacs-agent-options session) '(:parent :wake :request))))
-  (romacs-agent--index session))
+  (romacs-agent--index session)
+  (romacs-agent--save-options session))
 
 (defun romacs-agent-requested (parent request)
   "The session PARENT started with client request id REQUEST, or nil;
@@ -251,9 +252,10 @@ when its parent has it already."
 cut in, that run's end told already: known here, or, by an editor before
 this one, given to its parent."
   (and (plist-get event :interrupted) (romacs-agent-interrupted session)
-       (> (max (romacs-agent-done-seq session)
-               (if (romacs-agent--live-p session) (funcall romacs-agent--delivered-seq-function session) 0))
-          (or (romacs-agent-input-seq session) 0))))
+       ;; A stopped ring has only its opening record to name the end.
+       (>= (max (romacs-agent-done-seq session)
+                (if (romacs-agent--live-p session) (funcall romacs-agent--delivered-seq-function session) 0))
+           (max 1 (or (romacs-agent-input-seq session) 0)))))
 
 (defun romacs-agent--complete-turn (session event)
   "Finish SESSION's turn from EVENT, then schedule any waiting work."
@@ -452,14 +454,21 @@ A new run can be the first evidence that the earlier supervisor died."
 
 (defun romacs-agent--apply-exit-event (session event)
   "End SESSION's run from EVENT and keep any failed turn for its parent."
-  (let ((transition (romacs-agent--exit-transition session event)))
+  (let ((transition (romacs-agent--exit-transition session event))
+        (open (romacs-agent--open-work-p session)))
     (setf (romacs-agent-interrupted session) (plist-get transition :interrupted)
           (romacs-agent-driver-state session) (romacs-agent--driver-anew session)
           (romacs-agent-startup-pending session) nil)
     (romacs-agent--clear-approvals session)
-    (when-let* ((failure (plist-get transition :failure)))
+    (when-let* ((failure (plist-get transition :failure))
+                ((or (not (plist-get (romacs-agent-options session) :parent))
+                     (and (not (romacs-agent-cancelled session))
+                          (not (romacs-agent-renewing session))
+                          (not (eq (plist-get (romacs-agent-pending-selection session) :state) 'restarting))
+                          (romacs-agent--work-turn-p (romacs-agent-own-turn session))
+                          open))))
       (setf (romacs-agent-failed session) t
-            (romacs-agent-reply session) failure
+            (romacs-agent-reply session) (if (plist-get event :stopped) (plist-get event :status) failure)
             (romacs-agent-done-seq session) (plist-get transition :seq))
       (romacs-agent--note-end session)))
   (setf (romacs-agent-state session) (romacs-agent--ended-state session)))
@@ -632,18 +641,6 @@ stream's increment (`romacs-agent--increments'), which only retimes it."
 caught up with counts as seen, not news."
   (unless (romacs-agent-seen-seq session) (romacs-agent-mark-seen session)))
 
-(defun romacs-agent--note-end (session &optional told)
-  "Keep SESSION's turn end for its parent, when it has one.
-Exclude Romacs's maintenance turns, but report work after a handoff or a
-usage limit.
-Each end is (SEQ RESULT FAILED ANSWERS), ANSWERS the id of the message
-the turn began with.  One TOLD already says nothing: it wakes nobody."
-  (when (and (plist-get (romacs-agent-options session) :parent)
-             (romacs-agent--work-turn-p (romacs-agent-own-turn session)))
-    (push (list (romacs-agent-done-seq session) (unless told (romacs-agent-reply session))
-                (and (not told) (romacs-agent-failed session)) (romacs-agent-answering session))
-          (romacs-agent-ends session))))
-
 ;;; Journal record folding and replay
 
 (defun romacs-agent--update-inventory (session event)
@@ -657,11 +654,22 @@ the turn began with.  One TOLD already says nothing: it wakes nobody."
                                                          (romacs-agent-harness session))
                                   (plist-get event :models))))))
 
+(defconst romacs-agent--stop-exit '(:type exit :status "Stopped by the user" :stopped t))
+
+(defun romacs-agent--stop-note (session turn)
+  "Honor a stop of SESSION's TURN only once, before a later run."
+  (when (and (integerp turn) (> turn (romacs-agent-done-seq session))
+             (romacs-agent--open-work-p session)
+             (< (or (plist-get (romacs-agent-driver-state session) :run) 0) turn)
+             (not (romacs-agent-cancelled session)))
+    romacs-agent--stop-exit))
+
 (defun romacs-agent--apply-record-event (session event &optional next)
   "Apply EVENT's bookkeeping and return its public event, if any.
 SESSION owns the bookkeeping.  NEXT names the parent of a streamed delta."
   (pcase (plist-get event :type)
     ('record-state (romacs-agent--apply-record-state session (plist-get event :state) (plist-get next :parent)) nil)
+    ('stopped (romacs-agent--stop-note session (plist-get event :turn)))
     ('record-status (list :type 'status :text (romacs-agent--format-record-status event)))
     ('cwd (romacs-agent--apply-cwd-event session event))
     ('selection-ack

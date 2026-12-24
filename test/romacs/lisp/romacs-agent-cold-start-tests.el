@@ -380,10 +380,8 @@ back from a record (`romacs-agent--harness-at')."
                    (romacs-agent--load dir))))
       (should (= scans 0)))))
 
-(ert-deftest romacs-agent-owed-ends-read-back-hold-the-mark-and-a-failure-lets-go ()
-  "While a session's owed ends are read back its `owed' mark stays; a
-read failing on a later slice lets its ends go on, and its mark with
-them when none is wanted; ends read at once, one wanted, keep it."
+(ert-deftest romacs-agent-owed-ends-read-back-hold-the-mark-and-a-failure-keeps-it ()
+  "A failed later slice withholds all results until a successful replay."
   (let* ((root (make-temp-file "romacs-cold-owed-" t))
          (session (romacs-agent--make :id "0bed0000-1111-4111-8111-111111111111" :harness 'agy :dir root
                                       :options (list :parent romacs-agent-cold-tests--parent-id)))
@@ -401,10 +399,10 @@ them when none is wanted; ends read at once, one wanted, keep it."
             (should (romacs-agent--recovering-ends-p session))
             (romacs-agent-tools--owed-paid session)
             (should (romacs-agent--owed-p session))
-            (romacs-agent-cold-tests--wait (lambda () (not (romacs-agent--recovering-ends-p session))) 2 "the failed slice")
+            (romacs-agent-cold-tests--wait (lambda () (= slices 2)) 2 "the failed slice")
             (should (= slices 2))
-            (should (= woken 1))
-            (should-not (romacs-agent--owed-p session))
+            (should (= woken 0))
+            (should (romacs-agent--owed-p session))
             ;; Read at once, an older end found: it is wanted, so marked still.
             (romacs-agent-mark (romacs-agent-id session) 'owed t)
             (cl-letf (((symbol-function 'romacs-agent--fold-slices)
@@ -413,7 +411,7 @@ them when none is wanted; ends read at once, one wanted, keep it."
             (should (assoc 7 (romacs-agent-ends session)))
             (should-not (romacs-agent--recovering-ends-p session))
             (should (romacs-agent--owed-p session))
-            (should (= woken 1)))
+            (should (= woken 0)))
         (delete-directory root t)))))
 
 (ert-deftest romacs-agent-a-steer-without-its-first-prompt-opens-no-turn ()

@@ -10,6 +10,7 @@
 
 (require 'cl-lib)
 (require 'romacs-agent-core)
+(require 'romacs-agent-transport)
 
 (defvar romacs-agent--recovering-ends (make-hash-table :test #'eq :weakness 'key)
   "Sessions whose older turn ends owed their parent are still being read
@@ -29,17 +30,27 @@ may be older (`romacs-agent--recover-owed-ends').")
   "Whether SESSION's `owed' mark says it has a turn end to give its parent."
   (file-exists-p (expand-file-name (format "%s.owed" (romacs-agent-id session)) (romacs-agent--marks-dir))))
 
+(defun romacs-agent--partial-ends-p (session)
+  "Whether SESSION still lacks the evidence to report its result."
+  (or (gethash session romacs-agent--ends-partial) (romacs-agent--recovering-ends-p session)))
+
 (defun romacs-agent--ends-unknown-p (session)
   "Whether SESSION's turn ends are not all known yet: still replayed
 \(`romacs-agent--replaying-p'), folded from its journal's end alone till
 its replay ends (`romacs-agent--ends-partial'), or older ones still read
 back (`romacs-agent--recovering-ends-p'): what it owes is not known."
-  (or (romacs-agent--replaying-p session) (gethash session romacs-agent--ends-partial)
-      (romacs-agent--recovering-ends-p session)))
+  (or (romacs-agent--replaying-p session) (romacs-agent--partial-ends-p session)))
 
 (defun romacs-agent--cancelled-on-disk-p (dir)
   "Whether session directory DIR holds a cancellation marker."
   (and dir (file-exists-p (expand-file-name "cancelled" dir))))
+
+(defun romacs-agent--cancelled-parent-p (parent)
+  "Whether PARENT was cancelled, even if unloaded during preparation."
+  (and parent
+       (if-let* ((session (gethash parent romacs-agent--sessions)))
+           (romacs-agent-cancelled session)
+         (romacs-agent--cancelled-on-disk-p (expand-file-name parent (romacs-agent--state-root))))))
 
 (defun romacs-agent--takes-ends-p (parent)
   "Whether the session PARENT, an id or nil, can still be given its
@@ -49,6 +60,75 @@ tasks' ends: recorded, and not cancelled."
            (not (romacs-agent-cancelled loaded))
          (let ((dir (expand-file-name parent (romacs-agent--state-root))))
            (and (file-directory-p dir) (not (romacs-agent--cancelled-on-disk-p dir)))))))
+
+(defun romacs-agent--mark-owed (session)
+  "Keep SESSION discoverable after a restart even without a live socket."
+  (with-demoted-errors "romacs-agent: could not mark a delegated result owed: %S"
+    (romacs-agent-mark (romacs-agent-id session) 'owed t)))
+
+(defun romacs-agent--stopped-work (session)
+  "SESSION's explicit stop identifying a run and turn, if any."
+  (when-let* ((dir (romacs-agent-dir session))
+              (marker (ignore-error file-missing (romacs-agent--read-json (expand-file-name "stopped" dir))))
+              ((hash-table-p marker)) ((gethash "run" marker)) ((integerp (gethash "turn" marker))))
+    marker))
+
+(defun romacs-agent--open-work-p (session)
+  "Whether SESSION has an input or a harness-opened turn still to end.
+A tentative local write (turn-open sent) is not proof of a new turn."
+  (or (> (or (romacs-agent-input-seq session) 0) (romacs-agent-done-seq session))
+      (eq (plist-get (romacs-agent-driver-state session) :turn-open) t)))
+
+(defun romacs-agent--owe-input (session own)
+  "Mark delegated work before SESSION sends OWN, including continuations.
+A deferred write is still owed.  Only payment or recovery clears the
+mark after checking the queue, the open turn and every older debt."
+  (when (and (romacs-agent--work-turn-p own)
+             (romacs-agent--takes-ends-p (plist-get (romacs-agent-options session) :parent))
+             (not (romacs-agent-cancelled session)))
+    (romacs-agent--mark-owed session)))
+
+(defun romacs-agent--damaged-ends-p (session)
+  "Whether reading SESSION's result journal failed this load."
+  (eq (gethash session romacs-agent--recovering-ends) 'damaged))
+
+(defun romacs-agent--active-subagent-p (row time background)
+  "Whether ROW shows a recent subagent, using TIME as fallback.
+For BACKGROUND, count only tasks continuing after turn end."
+  (and (plist-get row :subagent) (equal (plist-get row :state) "running")
+       (or (not background) (plist-get row :task))
+       (> (or (plist-get row :time) time 0) (- (float-time) (* 6 3600)))))
+
+(defun romacs-agent-live-subagent-p (session &optional background)
+  "Whether loaded SESSION has a subagent active in the last six hours.
+For BACKGROUND, count only tasks that can continue after turn end."
+  (when-let* ((rows (romacs-agent-subagents session)))
+    (cl-loop for row being the hash-values of rows
+             thereis (romacs-agent--active-subagent-p row (romacs-agent-last-time session) background))))
+
+(defun romacs-agent--note-end (session &optional told)
+  "Keep SESSION's turn end for its parent, when it has one.
+Exclude Romacs's maintenance turns, but report work after a handoff or a
+usage limit.
+Each end is (SEQ RESULT FAILED ANSWERS [SUBAGENT]), ANSWERS the id of the message
+the turn began with.  One TOLD already says nothing: it wakes nobody."
+  (when (and (plist-get (romacs-agent-options session) :parent)
+             (romacs-agent--work-turn-p (romacs-agent-own-turn session)))
+    (push (cl-list* (romacs-agent-done-seq session) (unless told (romacs-agent-reply session))
+                    (and (not told) (romacs-agent-failed session)) (romacs-agent-answering session)
+                    (and (not (romacs-agent-failed session)) (romacs-agent-live-subagent-p session t) '(subagent)))
+          (romacs-agent-ends session))))
+
+(defun romacs-agent--superseded-p (session end)
+  "Whether SESSION finished a turn after its interim worker result END."
+  (and (nth 4 end) (< (car end) (romacs-agent-done-seq session))))
+
+(defun romacs-agent--worker-pending-p (session)
+  "Whether SESSION still has a worker or its follow-up waiting to fold."
+  (or (memq (romacs-agent-state session) '(starting running waiting-approval))
+      (romacs-agent-live-subagent-p session t)
+      (when-let* ((process (romacs-agent-connection session)))
+        (or (process-get process 'draining) (process-get process 'frames)))))
 
 (defvar romacs-agent-tools--held (make-hash-table :test #'eq :weakness 'key)
   "A coordinator to its end held while the tasks it delegated worked
@@ -62,14 +142,47 @@ unanswered and its `owed' mark loads it, handed on anew.")
   "Each session's last turn end delivered to its parent, as its file was
 read or written here: an end is checked against it without reading it.")
 
+(defun romacs-agent--receipts (file &optional table)
+  "Read FILE's wake sequence, or collect complete wait receipts in TABLE."
+  (with-demoted-errors "romacs-agent: could not read receipts: %S"
+    (when (file-exists-p file)
+      (with-temp-buffer
+        (insert-file-contents file)
+        (goto-char (point-min))
+        (if table
+            (progn
+              (while (re-search-forward "^[0-9]+\n" nil t)
+                (puthash (string-to-number (match-string 0)) t table))
+              (goto-char (point-max))
+              (unless (bolp) (puthash :torn t table)))
+          (when (looking-at "[0-9]+\n?\\'")
+            (string-to-number (match-string 0))))))))
+
 (defun romacs-agent-tools--woken (session)
   "The journal seq of SESSION's last turn end delivered to its parent."
   (or (gethash session romacs-agent-tools--woken-seqs)
-      (puthash session
-               (or (ignore-errors (with-temp-buffer (insert-file-contents (romacs-agent-tools--woken-file session))
-                                                    (string-to-number (buffer-string))))
-                   0)
-               romacs-agent-tools--woken-seqs)))
+      (let ((seq (romacs-agent--receipts (romacs-agent-tools--woken-file session))))
+        (or (gethash session romacs-agent-tools--woken-seqs)
+            (puthash session (or seq 0) romacs-agent-tools--woken-seqs)))))
+
+(declare-function romacs-agent-tools--owed-paid "romacs-agent-wake" (session))
+(declare-function romacs-agent--summary-stale "romacs-agent-summary-cache" (id))
+
+(defun romacs-agent-tools--receive-ends (ends)
+  "Publish all ENDS in a wake before any receipt or settlement can wait.
+Validation already read each child's receipt.  Save just its newest."
+  (let ((changed (make-hash-table :test #'eq)))
+    (pcase-dolist (`(,child ,seq . ,_) ends)
+      (when (> seq (gethash child romacs-agent-tools--woken-seqs 0))
+        (puthash child seq romacs-agent-tools--woken-seqs)
+        (puthash child t changed)
+        (romacs-agent--summary-stale (romacs-agent-id child))))
+    (maphash (lambda (child _)
+               (romacs-mcp-write-private
+                (romacs-agent-tools--woken-file child)
+                (lambda () (insert (number-to-string (gethash child romacs-agent-tools--woken-seqs)))))
+               (romacs-agent-tools--owed-paid child))
+             changed)))
 
 (defvar romacs-agent-tools--answered (make-hash-table :test #'equal)
   "A child's id to a table of its turn ends' seqs a `wait' answered with,
@@ -78,19 +191,41 @@ read once from its `answered' file.")
 (defun romacs-agent-tools--answered-table (session)
   (or (gethash (romacs-agent-id session) romacs-agent-tools--answered)
       (let ((table (make-hash-table)) (file (expand-file-name "answered" (romacs-agent-dir session))))
-        (when (file-readable-p file)
-          (dolist (line (split-string (with-temp-buffer (insert-file-contents file) (buffer-string)) "\n" t))
-            (puthash (string-to-number line) t table)))
-        (puthash (romacs-agent-id session) table romacs-agent-tools--answered))))
+        (romacs-agent--receipts file table)
+        (or (gethash (romacs-agent-id session) romacs-agent-tools--answered)
+            (puthash (romacs-agent-id session) table romacs-agent-tools--answered)))))
 
 (defun romacs-agent-tools--write-answered (session seq)
   "Keep that SESSION's turn end SEQ is answered, in its `answered' file."
-  (write-region (format "%d\n" seq) nil (expand-file-name "answered" (romacs-agent-dir session)) t 'silent))
+  (let ((table (romacs-agent-tools--answered-table session)))
+    ;; Never join a torn number to this one, or complete it by accident.
+    (write-region (format "%s%d\n" (if (gethash :torn table) "!\n" "") seq)
+                  nil (expand-file-name "answered" (romacs-agent-dir session)) t 'silent)
+    (remhash :torn table)))
 
 (defun romacs-agent--unacknowledged-p (session seq)
   "Whether SESSION's end SEQ has neither a wake nor a wait receipt."
   (and (> seq (romacs-agent-tools--woken session))
-       (not (gethash seq (romacs-agent-tools--answered-table session)))))
+       (not (gethash seq (romacs-agent-tools--answered-table session)))
+       (not (romacs-agent--recovering-ends-p session))))
+
+(defvar romacs-agent-tools--handed (make-hash-table :test #'eq :weakness 'key)
+  "A child to the seq of its last turn end handed to its parent's wake by
+this process.  Its ends stay in it until delivered
+\(`romacs-agent-tools--wanted-p'): a restart before then, its state kept,
+hands them on again.")
+
+(defvar romacs-agent-tools--pruned (make-hash-table :test #'eq :weakness 'key)
+  "A child to the delivered seq its ends were last pruned at: they are
+pruned again only once more of them are delivered.  An end answered goes
+as it is (`romacs-agent-tools--answer').")
+
+(defun romacs-agent-tools--unhanded (child)
+  "CHILD's turn ends not yet handed on by this process, oldest first: the
+newest of its ends, newest first, down to the last handed on."
+  (let ((handed (gethash child romacs-agent-tools--handed 0)) (new nil))
+    (cl-loop for end in (romacs-agent-ends child) while (> (car end) handed) do (push end new))
+    new))
 
 (defconst romacs-agent-tools--wake-rules '("end" "failure" "all" "none")
   "When a delegated task's end wakes its parent: each end; only a failed

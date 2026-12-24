@@ -211,6 +211,7 @@ NOTES-ONLY is non-nil when the connection was opened for a notes host."
 (defun romacs-agent--record-note-events (note)
   "Translate the journal NOTE to events in order."
   (pcase (gethash "type" note)
+    ("stopped" (list (list :type 'stopped :turn (gethash "turn" note))))
     ("plan"
      (let ((on (eq (gethash "on" note) t)))
        (list (list :type 'plan-switch :on on)

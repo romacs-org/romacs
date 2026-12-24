@@ -122,6 +122,9 @@ known, with its private directory."
                          fields)))
     (make-directory (romacs-agent-dir session) t)
     (set-file-modes (romacs-agent-dir session) #o700)
+    ;; Preparation can wait.  From registration on, cancellation sees us.
+    (when (romacs-agent--cancelled-parent-p (plist-get (romacs-agent-options session) :parent))
+      (user-error "Cannot start a task for a cancelled parent"))
     (puthash id session romacs-agent--sessions)
     (romacs-agent--index session)
     session))
@@ -255,17 +258,83 @@ own: the task's parent merges the task's.  Return the new session."
     (setf (romacs-agent-driver-state session) (plist-put (romacs-agent-driver-state session) :relaunching nil)))
   (romacs-agent-renew--stop session))
 
+(defun romacs-agent--stop-work-p (session)
+  "Whether explicit Stop can end delegated work in SESSION."
+  (and (plist-get (romacs-agent-options session) :parent)
+       (romacs-agent--work-turn-p (romacs-agent-own-turn session))
+       (not (or (romacs-agent-cancelled session) (romacs-agent-renewing session)
+                (romacs-agent-queue session) (romacs-agent-pending-selection session)
+                (gethash session romacs-agent--relaunching)))))
+
+(defun romacs-agent--stop-marker (session)
+  "Identify the run and turn an explicit Stop may cut in SESSION."
+  (with-demoted-errors "romacs-agent: could not identify stopped work: %S"
+    (when-let* ((status (romacs-agent--read-status session))
+                (run (gethash "hostRun" status)) (turn (gethash "turnSeq" status))
+                ((and (integerp turn) (> turn (romacs-agent-done-seq session))
+                      (> turn (or (gethash "doneSeq" status) 0)))))
+      (json-serialize (romacs-mcp--object "run" run "turn" turn)))))
+
+(defun romacs-agent--record-stop (session turn run)
+  "After draining SESSION's RUN, record a failed end for its open TURN.
+A notes host numbers it after any final records.  A ring has no new
+record.  Its turn opening identifies the same end across reloads."
+  (let ((ring (romacs-agent--ring-host-p session)))
+    (unless ring (romacs-agent--caught-up-p session))
+    (when-let* ((status (romacs-agent--read-status session))
+                ((and (equal run (gethash "hostRun" status)) (eql turn (gethash "turnSeq" status))
+                      (> turn (or (gethash "doneSeq" status) 0))
+                      (romacs-agent-stopped session)
+                      (< (or (plist-get (romacs-agent-driver-state session) :run) 0) turn)
+                      (eq session (romacs-agent-loaded (romacs-agent-id session)))
+                      (romacs-agent--stop-work-p session) (not (romacs-agent-connection session))
+                      (memq (romacs-agent-state session) '(ended running waiting-approval))
+                      (> turn (romacs-agent-done-seq session)))))
+      (if ring
+          (progn
+            (setf (romacs-agent-seq session) (max (romacs-agent-seq session) (gethash "seq" status))
+                  (romacs-agent-input-seq session) (max turn (or (romacs-agent-input-seq session) 0)))
+            (romacs-agent--raise session (append romacs-agent--stop-exit
+                                                 (list :seq turn :time (float-time)))))
+        (romacs-agent--note session (romacs-mcp--object "type" "stopped" "turn" turn))))))
+
+(defun romacs-agent--finish-stop (session &optional tries)
+  "Recheck SESSION's explicit stop after attachment drain and death.
+Wait TRIES more tenths of a second for proof.  The marker also survives
+a restart before the turn end could be recorded."
+  (when-let* (((eq (romacs-agent-state session) 'ended))
+              ((romacs-agent--stop-work-p session))
+              (marker (romacs-agent--stopped-work session))
+              (run (gethash "run" marker)) (turn (gethash "turn" marker))
+              ((> turn (romacs-agent-done-seq session))))
+    (cond ((and (not (romacs-agent-connection session)) (romacs-agent--host-dead-p session))
+           (romacs-agent--record-stop session turn run))
+          ((> (or tries romacs-agent--exit-tries) 0)
+           (run-at-time 0.1 nil #'romacs-agent--finish-stop session (1- (or tries romacs-agent--exit-tries))))
+          (t (message "romacs-agent: cannot confirm stop of %s" (romacs-agent-id session))))))
+
+(defun romacs-agent--stop-event (session event)
+  "Reconcile a stopped SESSION on load or on its last attachment EVENT."
+  (when (or (hash-table-p event)
+            (and (eq (plist-get event :type) 'status) (equal (plist-get event :text) "stopped")))
+    (romacs-agent--finish-stop session)))
+
+(add-hook 'romacs-agent-event-functions #'romacs-agent--stop-event)
+(add-hook 'romacs-agent-loaded-functions #'romacs-agent--stop-event 20)
+
 (defun romacs-agent-stop (session &optional reaped temporary)
   "End SESSION: its unit stops, ending the harness and everything it started.
 It reads ended, not detached: its supervisor, stopped too, journals no end.
 REAPED: its task is done and it only sleeps (`romacs-agent-reaped-p'); it
 reads idle, and its next message resumes it.  TEMPORARY is a prepared
 marker file for a reaper that has just checked the attachment."
-  (unless reaped (romacs-agent--revoke session))
   (condition-case err
-      (progn
-        (unless reaped (romacs-agent-watch-stop session))
-        (romacs-agent--set-stopped session (if reaped 'reaped t) temporary))
+      (if reaped (romacs-agent--set-stopped session 'reaped temporary)
+        (let ((work (romacs-agent--stop-work-p session)))
+          (romacs-agent--revoke session)
+          (romacs-agent-watch-stop session)
+          (unless (romacs-agent--stopped-work session)
+            (romacs-agent--set-stopped session (or (and work (romacs-agent--stop-marker session)) t) temporary))))
     ((error quit)
      (when (romacs-agent-cancelled session) (romacs-agent--stop-harness session))
      (signal (car err) (cdr err))))

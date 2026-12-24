@@ -180,6 +180,7 @@ Both encodings use the same request id and turn uuid."
                             (romacs-agent--skill-spans body (length brief) skills))))
                     (funcall encode session body id)))))
       (setq turn-uuid (romacs-agent--value (gethash "uuid" wire)))
+      (romacs-agent--owe-input session own)
       (let ((fence (romacs-agent-checkpoint-before-input session)))
         (unwind-protect
             (progn (romacs-agent--commit-request session id) (setq fence nil))
@@ -218,6 +219,7 @@ on whatever becomes of this server."
     (setf (romacs-agent-state session) 'starting)
     (romacs-agent--changed session)
     (setf (romacs-agent-journal-start session) (romacs-agent--journal-end session))
+    (romacs-agent--owe-input session nil)
     (romacs-agent--launch session (let ((romacs-agent--message-images images)) (romacs-agent--argv session t))
                           input images)
     (romacs-agent--attach session romacs-agent--launch-tries)))
