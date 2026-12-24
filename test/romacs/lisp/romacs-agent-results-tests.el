@@ -372,6 +372,26 @@ Step the half-second wake timers, leaving no earlier timer to help."
   (dolist (until '(done exit worker expiry claim drain))
     (ert-info ((symbol-name until)) (romacs-agent-results-tests--blocked until))))
 
+(ert-deftest romacs-agent-results-claim-released-after-adoption ()
+  "A result held behind a wait's claim reaches the parent that took the child."
+  (romacs-agent-results-tests--with
+    (make-directory (romacs-agent--state-root) t)
+    (let* ((root (romacs-agent--state-root))
+           (child (romacs-agent-results-tests--task root parent "end"))
+           (other (romacs-agent-results-tests--task root nil))
+           (id (romacs-agent-id other)) (romacs-mcp-deferred-finish-function nil))
+      (romacs-agent--manifest child nil)
+      (romacs-agent-results-tests--done child 5 "first")
+      (should (romacs-agent-tools--claim-end child 5 (romacs-agent-id parent)))
+      (romacs-agent-adopt-session (romacs-agent-id child) id "end" t)
+      (romacs-agent-results-tests--done child 7 "second")
+      (romacs-agent-tools--flush other)
+      (should-not (romacs-agent-queue other))
+      (should (equal (mapcar #'cadr (gethash id romacs-agent-tools--pending)) '(7)))
+      (remhash id romacs-agent-tools--waking)
+      (funcall romacs-mcp-deferred-finish-function t)
+      (should (gethash id romacs-agent-tools--waking)))))
+
 (defun romacs-agent-results-tests--broken (parent)
   "Load a child of PARENT with its result cut from the journal."
   (let* ((task (romacs-agent-results-tests--task (romacs-agent--state-root) parent))

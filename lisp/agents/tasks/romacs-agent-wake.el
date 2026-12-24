@@ -278,8 +278,10 @@ returns an unheld item whose validator will ask again."
                   (romacs-agent-tools--answer child seq)
                   (romacs-agent-settle-delivered child seq parent))
               (remhash child romacs-agent-tools--wait-claims)
-              (when-let* (((gethash parent romacs-agent-tools--pending))
-                          (waiting (romacs-agent-get parent t)))
+              ;; Another parent can have adopted CHILD during the reply.
+              (when-let* ((id (plist-get (romacs-agent-options child) :parent))
+                          ((gethash id romacs-agent-tools--pending))
+                          (waiting (romacs-agent-get id t)))
                 (romacs-agent-tools--wake-soon waiting)))))
     (puthash child seq romacs-agent-tools--wait-claims)))
 
