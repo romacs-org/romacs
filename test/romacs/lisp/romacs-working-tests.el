@@ -93,9 +93,9 @@ then no timer runs.  A mark written over meanwhile is left as it is."
   (cl-letf (((symbol-function 'romacs-animate-motion-p) (lambda () t)) (romacs-working--turning nil) (romacs-working--turner nil))
     (with-temp-buffer
       (buffer-enable-undo)
-      (insert (romacs-working-mark 4) "a\n" (romacs-working-mark 1 nil t) "b\n" (romacs-working-mark 4 nil t) "c\n")
+      (insert (romacs-working-mark 4) "a\n" (romacs-working-mark 2 nil t) "b\n" (romacs-working-mark 4 nil t) "c\n")
       (set-buffer-modified-p nil)
-      (let ((undo buffer-undo-list) (marks '((1 . 4) (7 . 1) (10 . 4))))
+      (let ((undo buffer-undo-list) (marks '((1 . 4) (7 . 2) (11 . 4))))
         (cl-flet ((wound () (mapcar (lambda (mark)
                                       (should (>= (next-single-property-change (car mark) 'romacs-film) (+ (car mark) (cdr mark))))
                                       (get (get-text-property (car mark) 'romacs-film) 'romacs-working-wound))
@@ -108,7 +108,7 @@ then no timer runs.  A mark written over meanwhile is left as it is."
           ;; The line above it is written anew, as a list does.
           (with-silent-modifications
             (let ((text (delete-and-extract-region 1 7))) (goto-char 1) (insert text)))
-          (let ((inhibit-read-only t)) (with-silent-modifications (put-text-property 10 14 'romacs-film 'other)))
+          (let ((inhibit-read-only t)) (with-silent-modifications (put-text-property 11 15 'romacs-film 'other)))
           (romacs-working--turn-all)
           (should (timerp romacs-working--turner))
           (romacs-working--turn-all)
@@ -119,10 +119,10 @@ then no timer runs.  A mark written over meanwhile is left as it is."
 
 (ert-deftest romacs-working-thread-goes-round ()
   "What is drawn from the other end for half the loop is the thread itself."
-  (dolist (cols '(1 4))
+  (dolist (cols '(2 4))
     (let ((frames (romacs-working--frames cols 1.0)))
-      (should (= (length frames) 16))
-      (dolist (step '(9 12 15))
+      (should (= (length frames) 20))
+      (dolist (step '(11 15 19))
         (should (equal (cdr (nth step frames)) (romacs-working--picture cols step 1.0)))))))
 
 (ert-deftest romacs-working-still-frames-are-as-wide-as-asked ()
@@ -175,6 +175,10 @@ background near black."
   (romacs-working-tests--theme '((accent . "#d35f5f") (blue . "#d4605e") (cyan . "#5fafd7"))
       '((error . "#d35f5f") (warning . "#d7af5f"))
     (should (equal (romacs-working--running-colour) "#5fafd7")))
+  ;; A kind of work keeps its own colour unless that is nearly the error's.
+  (pcase-dolist (`(,own ,shown) '(("#d35f5f" "#5fafd7") ("#b395db" "#b395db")))
+    (romacs-working-tests--theme '((cyan . "#5fafd7")) `((error . "#d35f5f") (kind . ,own))
+      (should (equal (romacs-working-colour 'kind) shown))))
   ;; Omarchy matte black's palette: its yellow and orange are reds, its
   ;; amber is filed as green, its accent orange; running is no red.
   (let ((matte '((accent . "#e68e0d") (yellow . "#b91c1c") (orange . "#c63d3d") (green . "#ffc107")

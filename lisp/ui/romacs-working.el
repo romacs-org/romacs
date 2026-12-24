@@ -5,12 +5,12 @@
 ;;; Commentary:
 ;; A row at work, in a list or a chat, is marked by a text of its own:
 ;;
-;;   (insert (romacs-working-mark COLS))   ; a twisted thread, 1 or 4 columns
+;;   (insert (romacs-working-mark COLS))   ; a twisted thread, 2 or 4 columns
 ;;
 ;; It is a film (romacs-film.el), so any number of rows cost what one does
 ;; and none is registered.  Work nothing was heard of lately takes the same
-;; mark with SILENT, the thread pulled straight, and `romacs-working-turn'
-;; shows a mark just written unwind or wind to what it is.
+;; mark with SILENT, one loose strand, and `romacs-working-turn' shows a
+;; mark just written unwind or wind to what it is.
 ;;
 ;; The working thread: a row of cells in a buffer's text that the render
 ;; thread animates by itself (romacs-animate.el), so it moves while the
@@ -138,6 +138,11 @@ wins."
     (romacs-faces-derive 'romacs-working-running
                          (if colour (list :foreground colour) '(:inherit default)))))
 
+(defun romacs-working-colour (face)
+  "FACE's colour for a kind of work that runs; where the theme's error is
+nearly that, the colour of all work that runs."
+  (romacs-color-legible (romacs-working--colour (list (face-foreground face nil t) (romacs-working--running-colour)))))
+
 (add-hook 'romacs-chrome-faces-functions #'romacs-working--derive)
 (romacs-working--derive)
 
@@ -169,68 +174,83 @@ two, running a line the display sets moving."
               'face (romacs-working--face work)))
 
 ;;; The thread of rows at work
+;;
+;; A thread is COLS columns of 8 by 16 samples, wound from 0, at rest, to 1.
+;; At work two strands go round one another, once in 4 columns and half as
+;; often in 2, and meet at its ends.  At rest it lies a little slack, in less
+;; ink: a line that is neither a rule nor a cursor.
 
-(defun romacs-working--slice (at step twist long wide)
-  "The inks across a thread at sample AT of the LONG it is, WIDE across.
-Two strands go once round one another along it and meet at its ends;
-STEP of 16 turns them until each is where the other was.  TWIST says
-how far apart they swing, from 0, where they are one, to 1."
-  (let* ((turn (/ (* 2 float-pi) long)) (angle (- (* turn at) (/ (* step float-pi) 16)))
-         (end (min at (- long at))) (open (min 1.0 (/ end (* 0.28 long))))
-         (swing (* twist 0.325 wide open open (- 3 (* 2 open))))
-         ;; How far one is before the other, and where that one is.
-         (depth (abs (cos angle))) (near (* swing (sin angle) (if (< (cos angle) 0) -1 1)))
-         (lean (sqrt (1+ (expt (* swing turn depth) 2))))
-         (bold (/ (+ wide 8) 24.0)) (broad (* bold (+ 1 (* 0.3 depth twist)))) (thin (* bold (- 1 (* 0.38 depth)))))
-    (cl-flet ((ink (half middle across)
-                (max 0.0 (min 1.0 (- (+ half 0.5) (/ (abs (- across middle)) lean))))))
-      (cl-loop for across from (/ (- 1 wide) 2.0) repeat wide collect
-               ;; The one behind is thinner, and cut where the other passes.
-               (* (min 1.0 (/ end 2.5))
-                  (max (ink broad near across)
-                       (* (- 1 (* 0.3 depth)) (ink thin (- near) across) (- 1 (ink (+ broad 0.9) near across)))))))))
+(defun romacs-working--strand (at angle wound long)
+  "How far from its middle a strand of a thread LONG samples long is at AT.
+It is at ANGLE there round the other, and the thread is WOUND so far."
+  (let* ((open (min 1.0 (max 0.0 (/ (min at (- long at)) (* 0.3 long))))) (open (* open open (- 3 (* 2 open)))))
+    (* open (+ (* 1.5 (- 1 wound) (sin (/ (* 2 float-pi at) long)))
+               (* (min 4.0 (* 0.19 long)) wound (sin angle))))))
 
-(defun romacs-working--picture (cols step twist)
-  "The rows of a thread at STEP: along COLS columns, or down a single one."
-  (pcase-let* ((`(,long ,wide) (if (= cols 1) '(14 8) (list (* 8 cols) 16)))
-               (slices (cl-loop for at below long collect
-                                (mapcar (lambda (ink) (aref "0123456789abcdef" (round (* 15 ink))))
-                                        (romacs-working--slice (+ at 0.5) step twist long wide)))))
-    (if (= cols 1)
-        ;; Threads of rows one under the other do not touch.
-        `("        " ,@(mapcar #'concat slices) "        ")
-      (apply #'cl-mapcar #'string slices))))
+(defun romacs-working--strand-slice (at angle wound long half)
+  "Where a strand (`romacs-working--strand') of HALF a breadth is at AT.
+A function of a place across the thread and how much broader to take it: its
+ink there, from 0 to 1."
+  (let* ((by (/ float-pi long)) (middle (romacs-working--strand at angle wound long))
+         (climbs (- (romacs-working--strand (+ at 0.5) (+ angle by) wound long)
+                    (romacs-working--strand (- at 0.5) (- angle by) wound long)))
+         ;; Across a strand that climbs is more than its breadth.
+         (lean (sqrt (1+ (* climbs climbs)))))
+    (lambda (across more) (max 0.0 (min 1.0 (- (+ half more 0.5) (/ (abs (- across middle)) lean)))))))
 
-(defun romacs-working--frames (cols twist)
-  "The frames of a thread COLS columns wide wound to TWIST."
-  (if (zerop twist) `((1000 . ,(romacs-working--picture cols 0 twist)))
-    (let ((first (cl-loop for step to 8 collect (romacs-working--picture cols step twist))))
+(defun romacs-working--slice (at step wound long)
+  "The inks of the 16 samples across a thread LONG samples long at AT.
+STEP of 20 turns its strands until each is where the other was."
+  (let* ((angle (- (/ (* 2 float-pi at) long) (/ (* step float-pi) 20))) (depth (cos angle))
+         (angles (list angle (+ angle float-pi))) (angles (if (< depth 0) (nreverse angles) angles)) (depth (abs depth))
+         (near (romacs-working--strand-slice at (car angles) wound long (+ 0.75 (* 0.2 depth wound))))
+         (far (romacs-working--strand-slice at (cadr angles) wound long (- 0.75 (* 0.2 depth))))
+         (all (* (min 1.0 (/ (min at (- long at)) 2.5)) (+ 0.55 (* 0.45 wound)))) (behind (- 1 (* 0.25 depth))))
+    (cl-loop for across from -7.5 to 7.5 collect
+             ;; The one behind is thinner, and cut where the other passes.
+             (let ((ink (funcall far across 0)))
+               (* all (max (funcall near across 0)
+                           (if (zerop ink) 0 (* behind ink (- 1 (funcall near across 0.9))))))))))
+
+(defun romacs-working--picture (cols step wound)
+  "The rows of a thread COLS columns long at STEP."
+  (apply #'cl-mapcar #'string
+         (cl-loop with long = (* 8 cols) for at below long collect
+                  (mapcar (lambda (ink) (aref "0123456789abcdef" (round (* 15 ink))))
+                          (romacs-working--slice (+ at 0.5) step wound long)))))
+
+(defun romacs-working--frames (cols wound)
+  "The frames of a thread COLS columns long: a loop of two seconds.
+One on its way is seen for a moment, and has fewer."
+  (if (zerop wound) `((1000 . ,(romacs-working--picture cols 0 wound)))
+    (let* ((by (if (= wound 1) 1 2)) (hold (* 99 by))
+           (first (cl-loop for step from 0 to 10 by by collect (romacs-working--picture cols step wound))))
       ;; From there on it is what it was, seen from the other end.
-      (mapcar (lambda (rows) (cons 66 rows))
+      (mapcar (lambda (rows) (cons hold rows))
               (append first (mapcar (lambda (rows) (reverse (mapcar #'reverse rows)))
                                     (reverse (butlast (cdr first)))))))))
 
-(defconst romacs-working--twists [0.0 0.35 0.72 1.0]
-  "How far a thread is wound, from straight to at work.")
+(defconst romacs-working--wound [0.0 0.35 0.72 1.0]
+  "How far a thread is wound, from rest to work.")
 
 (defun romacs-working--film (cols wound)
-  "The film of a thread COLS columns wide at WOUND of `romacs-working--twists'."
+  "The film of a thread COLS columns long at WOUND of `romacs-working--wound'."
   (intern (format "romacs-working-%d-%d" cols wound)))
 
-(dolist (cols '(1 4))
-  (dotimes (wound (length romacs-working--twists))
+(dolist (cols '(2 4))
+  (dotimes (wound (length romacs-working--wound))
     (let ((film (romacs-working--film cols wound)))
-      (define-film film :columns cols :frames (romacs-working--frames cols (aref romacs-working--twists wound)))
+      (define-film film :columns cols :frames (romacs-working--frames cols (aref romacs-working--wound wound)))
       (put film 'romacs-working-wound wound))))
 
 (defun romacs-working-mark (cols &optional face silent)
-  "COLS characters, 1 or 4, that say work goes on here, in FACE.
-A thread of two strands the display turns, or with SILENT pulled
-straight, for work nothing was heard of lately.  It is its text:
+  "COLS characters, 2 or 4, that say work goes on here, in FACE.
+A thread of two strands the display turns, or with SILENT one that lies
+loose, for work nothing was heard of lately.  It is its text:
 nothing is registered, and any number cost what one does."
   (propertize (if silent (make-string cols ?⠤) (romacs-working-still cols 'running))
               'face (or face 'romacs-working-running)
-              'romacs-film (romacs-working--film cols (if silent 0 (1- (length romacs-working--twists))))))
+              'romacs-film (romacs-working--film cols (if silent 0 (1- (length romacs-working--wound))))))
 
 (defun romacs-working-mark-silent-p (text)
   "Whether the mark TEXT starts with is a silent one's."
@@ -268,7 +288,7 @@ A silent one unwinds and another is wound, in a few steps: all threads
 turn in step, so one looser is the same thread."
   (when (romacs-animate-motion-p)
     (let* ((goal (get (get-text-property start 'romacs-film) 'romacs-working-wound))
-           (from (- (1- (length romacs-working--twists)) goal)))
+           (from (- (1- (length romacs-working--wound)) goal)))
       (with-silent-modifications
         (put-text-property start (+ start cols) 'romacs-film (romacs-working--film cols from)))
       (push (list (copy-marker (+ start cols)) cols from goal) romacs-working--turning)

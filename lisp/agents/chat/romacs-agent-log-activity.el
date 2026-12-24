@@ -21,7 +21,15 @@
 (require 'romacs-working)
 
 (defface romacs-agent-log-subagent '((t :inherit font-lock-keyword-face :weight bold))
-  "The name and animation of a running harness subagent in chat.")
+  "The name and animation of a running harness subagent in chat.
+Its colour is derived from the theme (`romacs-working-colour').")
+
+(defun romacs-agent-log-activity--derive ()
+  "Make the subagent face's colour one that is not nearly the theme's error."
+  (romacs-faces-derive 'romacs-agent-log-subagent
+                       (list :weight 'bold :foreground (romacs-working-colour 'font-lock-keyword-face))))
+(add-hook 'romacs-chrome-faces-functions #'romacs-agent-log-activity--derive)
+(romacs-agent-log-activity--derive)
 
 (defface romacs-agent-log-delegated-work '((t :inherit font-lock-type-face))
   "The animation of a thread delegated by Romacs.")
@@ -157,7 +165,7 @@ With ACTIVITY-FACE, make room for the inactive state word before the title."
 (defun romacs-agent-log-activity--slot (row)
   "Draw the state of thread ROW, with a fixed gap before the icon."
   (concat (if-let* ((key (plist-get row :key)) ((eq key 'working)))
-              (romacs-agent-log-activity--mark row 1 'romacs-agent-log-delegated-work)
+              (romacs-agent-log-activity--mark row 2 'romacs-agent-log-delegated-work)
             (let ((glyph (romacs-agent-glyph (nth 1 (assq key romacs-agent-log-activity--delegated-states))))
                   (face (pcase key
                           ('failed 'romacs-agent-error)

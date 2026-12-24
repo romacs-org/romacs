@@ -829,9 +829,9 @@ twelve cells wide and six high, where it is back after 48 generations:
 (insert (propertize "life" 'romacs-film 'my-glider 'face 'success))
 #+end_src
 
-=romacs-working-mark= is the mark of a row at work, one or four columns wide:
-a thread of two strands that turns, and with SILENT the thread pulled
-straight, when nothing was heard of the work for a while.  Call
+=romacs-working-mark= is the mark of a row at work, two or four columns wide:
+a thread of two strands that turns, and with SILENT one that lies loose, when
+nothing was heard of the work for a while.  Call
 =romacs-working-turn= on a mark that changed from one to the other and it
 unwinds, or is wound.  A chat's subagents and threads use it.
 
