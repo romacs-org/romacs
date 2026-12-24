@@ -268,14 +268,18 @@ impl Plain<'_> {
                 path.groups[*group] = Some((at, end));
                 then(&path, end)
             }),
-            Tree::Loop { .. } => self.repeats(tree, 0, path, at, left, then),
+            Tree::Loop { id, .. } => {
+                let mut path = path.clone();
+                path.began[*id] = None;
+                self.repeats(tree, 0, &path, at, left, then)
+            }
         }
     }
 
     /// Go on with TREE, a loop, after COUNT iterations.
     ///
-    /// One the loop could do without is begun once per position. A loop does
-    /// not forget where that was when one around it enters it again.
+    /// One the loop could do without is begun once per position. A loop
+    /// entered again by one around it begins anew.
     fn repeats(&self, tree: &Tree, count: u32, path: &Path, at: usize, left: &Cell<u32>, then: Then<'_>) -> bool {
         let Tree::Loop { id, body, min, max, lazy } = tree else { unreachable!("not a loop") };
         let iterate = |path: &Path, then: Then<'_>| {

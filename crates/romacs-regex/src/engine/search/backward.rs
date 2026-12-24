@@ -15,6 +15,8 @@ impl Scan<'_, '_> {
             StartAnchor::Line => return self.lines_backward(start),
             StartAnchor::None => {}
         }
+        // What a match here would begin with is not all in the window.
+        if self.more && start >= subject.stop { return self.candidate(start); }
         if let Some(lead) = &program.lead {
             // Only the matcher can read a syntax property.
             let plain = !subject.syntax.position_dependent()
@@ -22,7 +24,7 @@ impl Scan<'_, '_> {
             return if plain { self.syntax_backward(start, lead) } else { self.every_backward(start) };
         }
         if let Some(finder) = subject.pattern.literals.backward(subject.pattern)
-            && (!self.more || finder.needle().len() <= subject.text.len() - start)
+            && (!self.more || finder.needle().len() <= subject.stop - start)
         {
             return self.literal_backward(start, finder);
         }

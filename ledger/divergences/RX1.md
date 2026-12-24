@@ -14,36 +14,38 @@ bounds the paths tried below that depth: `a*a*a*b` is cubic in a run of
 `a`s and `\(a*\)*b` exponential.
 
 **romacs** tries the same paths in the same order, so a match and its
-registers are GNU's. Three things differ:
+registers are GNU's, but for [RX2](RX2.md). Three things differ:
 
-- A search that has done much work for its text records the (state,
-  position) pairs that failed and does not try them again while the record
-  holds them. Most searches that take GNU forever then take time in
-  proportion to the text, over all the starts together.
+- A search that has done much work for its text goes on with every path at
+  once, a character at a time, best path first. Two paths in one state at
+  one position are one from there on, so its time is in proportion to the
+  text, over all the starts together.
 - A choice that can no longer matter is not kept, and the stack holds
-  1,048,576 entries, not 40,000 failure points. Most searches that overflow
-  in GNU are answered.
-- What is still too much is an error with its reason:
+  1,048,576 entries, not 40,000 failure points. A search that fills it goes
+  on with every path at once too. Searches that overflow in GNU are answered.
+- Two kinds of pattern cannot go on so: one with a back reference, and one
+  too large. What takes them too much is an error with its reason:
 
 | message | when |
 |---|---|
-| `Stack overflow in regexp matcher` | the choices to keep pass the stack's fixed size (GNU's wording, for the same event) |
-| `Regexp search gave up: its back reference takes too many tries on this text` | a pattern with a back reference, whose tries cannot be recorded by position, passes a fixed amount of work |
-| `Regexp search gave up: too much backtracking on this text` | the record does not hold enough of what failed, and work passed 64 units for each state and byte of text, or 2^28 and 4,096 a byte |
+| `Stack overflow in regexp matcher` | either kind of pattern leaves more choices than the stack's fixed size (GNU's wording, for the same event) |
+| `Regexp search gave up: its back reference takes too many tries on this text` | a pattern with a back reference passes 2^28 units of work and 64 a byte |
+| `Regexp search gave up: with its counts written out the pattern is too large for this text` | a pattern too large, with counts, passes 2^19 units and 64 a byte |
+| `Regexp search gave up: the pattern is too large for this text` | the same, without counts |
 
-What is promised is no more than this: the right answer or an explicit
-error, in bounded memory, interruptible throughout. The record has gaps, and
-through each a search can still backtrack until its limit on work:
+A pattern is too large by its own size, whatever the text, past any of these:
 
-- It holds 16 MB and drops what it knew of one stretch of a long text for
-  another.
-- An instruction inside counted loops is a state for each combination of
-  their counts. One with over 4,096 combinations, or past 16,384 states of
-  the whole pattern, is not recorded. So on 30 `a`s
-  `\(?:\(?:a\|aa\)\{1,K\}\)\{1,63\}b` is nil with K at 63 and gives up at 64.
-- What fails after a loop inside a counted one ended on an empty iteration
-  can hold for that path alone, and is not recorded.
-- A pattern with a back reference records nothing.
+- 8,192 instructions with its counts written out, if it has counts:
+  `\(?:a?a?\)\{900\}b` is answered, `\(?:a?a?\)\{1100\}b` may give up.
+- 65,536 states at one position, an instruction being one for each set of
+  counts and each depth of empty loops around it: 150 empty loops in each
+  other are answered, 200 may give up.
+- 72 MB for its paths and their groups.
+
+Of the 6,977 patterns of shipped Lisp, none is. What is promised: a search
+gives up only if its pattern has a back reference or is too large, and is
+in bounded memory and interruptible throughout. A pattern just small enough
+may take minutes for each megabyte of text, or even an hour or more.
 
 `(string-match PATTERN (make-string N ?a))`, GNU 32.0.50 (45b0f7699df):
 
@@ -60,9 +62,8 @@ ranges in one bracket expression, so more patterns compile: 70,000 literal
 characters do. `C-g` stops a compilation.
 
 **Captures.** The odd rule for a loop whose body matches empty (one empty
-iteration runs and keeps its registers) is reproduced, and no pattern is
-known whose registers differ from GNU's because of the matcher. Other
-answers do differ, for what the host tells it:
+iteration runs and keeps its registers) is reproduced, but for a loop
+entered again ([RX2](RX2.md)). Other answers differ for what the host tells it:
 
 - `\b`, `\B`, `\<` and `\>` see no boundary between word characters of two
   scripts (`a\>` does not match in "aλ").
@@ -96,6 +97,8 @@ Four answers differ because GNU's are wrong:
 
 **Tests**: `loops_test` (GNU's empty iterations, searches GNU gives up),
 `reference_test` (random patterns beside a plain second matcher),
-`bound_test` (work and memory), `romacs-regex/tools/regex_oracle.py` (chosen
+`ways_test` (both ways to search, over any text), `takeover_test`,
+`judge_test` and `bound_test` (work and memory), `gap_test` (`C-g`),
+`romacs-regex/tools/regex_oracle.py` (chosen
 cases in live GNU) and `regex_random.py` (random ones, valid or not),
 `test/romacs/lisp/regexp-host-tests.el`.

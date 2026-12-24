@@ -19,11 +19,11 @@
 //! GNU's backtracker is exponential on patterns that can match the same text
 //! many ways (`\(a*\)*`), and trying candidates one by one makes a failing
 //! scan quadratic even when each attempt is linear. This one tries matches in
-//! the same order and remembers most of what has failed, once a search has
-//! done more work than an ordinary one. It promises the right answer or an
-//! explicit [`Stop`], within fixed limits on work and memory, and it can be
-//! interrupted throughout. The differences from GNU are in
-//! `ledger/divergences` (RX1).
+//! the same order, and follows all of them at once when a search has done
+//! more work than an ordinary one. Only a pattern with a back reference or one
+//! too large may end in [`Stop::GaveUp`]. Memory is limited, and a search can
+//! be interrupted throughout. The differences from GNU are in
+//! `ledger/divergences` (RX1 and RX2).
 //!
 //! ## The API is the seam
 //!

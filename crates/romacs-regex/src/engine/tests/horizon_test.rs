@@ -1,11 +1,12 @@
 //! Differential tests for bounded-horizon chunked search and match:
 //! fixed splits (1 B, 7 B, 32 KiB) and randomized split points over GNU's
 //! regex corpus and font-lock keywords must agree with whole-slice search
-//! however the search finds its starts and records failures.
+//! however the search finds its starts and follows its paths.
 use crate::engine::pattern::{CompiledPattern, MatchRegisters, regex_compile, register_position};
-use crate::engine::run::{Recording, Stop};
+use crate::engine::run::Stop;
+use crate::engine::search::{Search, Window};
 use crate::engine::syntax::DefaultSyntaxLookup;
-use crate::test_utils::{every_start, find, match_at, re_match, re_search, recording};
+use crate::test_utils::{every_start, find, find_within, match_at, re_match, re_search, allowing};
 
 const MARGIN: usize = 16;
 
@@ -163,7 +164,7 @@ fn assert_all_ways((src, posix, fold): (&str, bool, bool), t: &[u8], bounds: &[u
     };
     run("as used");
     every_start(|| run("every start"));
-    recording(Recording::ALWAYS, || run("recording"));
+    allowing(Some(0), || run("lockstep"));
 }
 
 #[test]
@@ -274,5 +275,60 @@ fn randomized_split_points_over_gnu_corpus_and_font_lock_agree() {
         let point = floor_b(t, lcg(&mut seed) % (t.len() + 1));
         assert_all_ways((pat, idx % 7 == 0, idx % 3 == 1), t, &bounds, origin, t.len(), 0, point);
         assert_all_ways((pat, idx % 7 == 0, idx % 3 == 1), t, &bounds, origin, ceil_b(t, origin + 29), floor_b(t, origin.saturating_sub(29)), origin);
+    }
+}
+
+/// What a search has learnt of a place holds in one window of one text. The
+/// next window, or the next search with the same storage, has another there.
+#[test]
+fn what_failed_in_one_window_is_open_in_the_next() {
+    let place = |found: Option<crate::Found>| found.map(|found| (found.start, found.end));
+    let window = |text| Window { text, stop: 4, more: false, syntax: &DefaultSyntaxLookup, point: 0, quit: &|| false };
+    // One that goes on in lockstep, and one whose leading loop fails.
+    for (source, how) in [(r"\(?:a\|a\)*[c;]", Some(0)), (r"[ab]*[c;]", Some(1))] {
+        let pattern = regex_compile(source, false, false).expect("compiles");
+        for renewed in [false, true] {
+            let mut search = Search::default();
+            search.matcher().allowance = how;
+            assert_eq!(search.find(&pattern, window(b"aabb"), 0, 3), Ok(None));
+            if renewed { search.renew(); }
+            let found = search.find(&pattern, window(b"dacb"), 0, 3).expect("an answer");
+            assert_eq!(place(found), Some((1, 3)), "{source} {how:?} renewed {renewed}");
+        }
+    }
+}
+
+/// The leading loop fails wherever the last start's was entered, but only
+/// if nothing before it can tell the starts apart.
+#[test]
+fn an_anchored_run_leaves_where_a_later_start_failed() {
+    for (source, text, at) in [(r"^[^b]+\_<a", "cc\nac", Some(0)), (r"^[^b]*\_<a", "cc\nxac", None), (r"\_<[^b]+-a", "x-a-c", Some(0))] {
+        let pattern = regex_compile(source, false, false).expect("compiles");
+        let search = || find(&pattern, text.as_bytes(), text.len(), -text.len().cast_signed(), &DefaultSyntaxLookup, 0, false).expect("an answer");
+        let found = search();
+        assert_eq!(found, every_start(search), "{source}");
+        assert_eq!(found.map(|(at, _)| at), at, "{source}");
+    }
+}
+
+/// The first turn here leaves no exit to try, the second hundreds: what those
+/// show is no news of the starts between the two.
+#[test]
+fn a_later_turn_tells_nothing_of_the_starts_before_it() {
+    let pattern = regex_compile(r"\(?:[ab]*\(?:xy\|y[ab]+\|bc\)\)+;", false, false).expect("compiles");
+    let text = format!("xy{};", "b".repeat(600));
+    let found = find(&pattern, text.as_bytes(), 0, text.len().cast_signed(), &DefaultSyntaxLookup, 0, false).expect("an answer");
+    assert_eq!(found.map(|(at, registers)| (at, registers.end[0])), Some((1, 603)));
+}
+
+/// Backward too, a start whose text goes on past the limit is no failure,
+/// even if the caller's slice shows some of it.
+#[test]
+fn a_backward_filter_stops_at_the_limit() {
+    for (source, text, start, stop) in [(r"abc", "xxabc", 2, 4), (r"b\{2,\}", "axk", 2, 2), (r"\sw+", " !!", 1, 1), (r"\(?:a\|b\)c", "xacx", 2, 2)] {
+        let pattern = regex_compile(source, false, false).expect("compiles");
+        let search = || find_within(&pattern, text.as_bytes(), start, -start.cast_signed(), (stop, true), &DefaultSyntaxLookup, 0);
+        assert_eq!(search(), Err(Stop::More(start)), "{source}");
+        assert_eq!(every_start(search), Err(Stop::More(start)), "{source}");
     }
 }

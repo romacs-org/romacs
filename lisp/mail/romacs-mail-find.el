@@ -139,7 +139,7 @@ then MINIBUFFER's completions are shown again."
     (cond
      ((eq found 'wait) nil)
      (found (append found nil))
-     ((not (romacs-mail-find-capable-p "addresses")) nil)
+     ((and (romacs-mail-connected-p) (not (romacs-mail-find-capable-p "addresses"))) nil)
      (t
       (puthash text 'wait table)
       (romacs-mail-request

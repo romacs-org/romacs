@@ -111,10 +111,10 @@ nobody re-litigates them.
   differs from GNU only for keys mutated after insertion (undefined in GNU).
 - H7: `make-hash-table :size` is recorded exactly but slots are materialized on
   first use; `:size` ≥ 2^30 fails before allocating.
-- The regexp matcher records the (state, position) pairs that failed once a
-  search has done much work for its text, and tries none twice.  Same matches
-  and registers as GNU's backtracker; what it answers where GNU overflows or
-  never finishes is [RX1](RX1.md).
+- The regexp matcher follows every path at once, best first, when a search has
+  done much work for its text.  Same matches and registers as GNU's
+  backtracker; what it answers where GNU overflows or never finishes is
+  [RX1](RX1.md), and a loop entered again [RX2](RX2.md).
 
 ---
 
@@ -215,10 +215,11 @@ user's preferences. `defface` and `face-remapping-alist` remain supported.
 Reference: GNU Emacs 32.0.50, `src/regex-emacs.c` and `src/search.c` (the
 implementation, not the docstrings).
 
-**One, [RX1](RX1.md): searches GNU overflows on or never finishes.**
-It also lists the few answers that differ for another reason. Everything else
-the matcher returns is GNU's, its leftmost-first priority, registers and
-empty-loop rule included. `tools/regex_oracle.py` checks that against live GNU
+**Two. [RX1](RX1.md): searches GNU overflows on or never finishes.** It also
+lists the few answers that differ for another reason. **[RX2](RX2.md): a loop
+that can match empty begins anew when a loop around it enters it again.**
+Everything else the matcher returns is GNU's, its leftmost-first priority,
+registers and the rest of its empty-loop rule included. `tools/regex_oracle.py` checks that against live GNU
 on 106 chosen cases (fresh process each, byte-compiled) and
 `tools/regex_random.py` on as many random ones as asked.
 

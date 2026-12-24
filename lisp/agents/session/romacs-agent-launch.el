@@ -444,7 +444,9 @@ to it."
   (let* ((command (romacs-agent--host-command session argv input images))
          (tracking (romacs-agent--session-host-tracking session))
          (unit (format "romacs-agent-%s" (romacs-agent--key (romacs-agent-id session))))
-         (default-directory (file-name-as-directory (romacs-agent-cwd session))))
+         (default-directory (file-name-as-directory (romacs-agent-cwd session)))
+         ;; Read before the new supervisor writes its own status.
+         (last (romacs-agent--last-seq session)))
     (make-directory (file-name-directory (romacs-agent-host-socket session)) t)
     (set-file-modes (file-name-directory (romacs-agent-host-socket session)) #o700)
     ;; Arguments (paths, a directory) go out as UTF-8, whatever the locale:
@@ -463,7 +465,7 @@ to it."
           (apply #'call-process (car command) nil 0 nil (cdr command))))
       (setf (romacs-agent-unit session) nil))
     ;; It numbers its records from now on: notes wait for it to attach.
-    (puthash (romacs-agent-id session) (romacs-agent-seq session) romacs-agent--launched)
+    (puthash (romacs-agent-id session) last romacs-agent--launched)
     (romacs-agent--manifest session argv)
     (setf (romacs-agent-restored-tools session) nil)))
 

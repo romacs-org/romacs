@@ -1,18 +1,21 @@
 //! Random patterns over small texts, answered as [`plain`] answers them:
-//! every register, whatever the search records, in both directions and at
+//! every register, however the search goes, in both directions and at
 //! one position.
 
 #[path = "plain_test.rs"]
 mod plain;
+#[path = "judge_test.rs"]
+mod judge;
+#[path = "takeover_test.rs"]
+mod takeover;
 
 use crate::engine::pattern::{CompiledPattern, MatchRegisters, regex_compile};
-use crate::engine::run::Recording;
 use crate::engine::syntax::DefaultSyntaxLookup;
-use crate::test_utils::{Rng, re_match, re_search, recording};
+use crate::test_utils::{Rng, re_match, re_search, allowing};
 use crate::syntax_class::SyntaxClass;
 use plain::{Boundary, Changed, Plain, Set, Tree};
 
-const WAYS: [Recording; 3] = [Recording::WHEN_BUSY, Recording::ALWAYS, Recording::TINY];
+const WAYS: [Option<u64>; 7] = [None, Some(u64::MAX), Some(0), Some(3), Some(9), Some(25), Some(70)];
 
 type Answer = Option<(usize, MatchRegisters)>;
 
@@ -37,7 +40,7 @@ const LOOPS: &[(u32, Option<u32>, bool)] = &[
     (1, None, true), (0, Some(1), true), (0, Some(2), false), (2, None, false), (1, Some(3), false), (2, Some(2), false), (0, Some(0), false),
 ];
 
-const COUNTED: &[(u32, Option<u32>, bool)] = &[(0, None, false), (0, None, true), (0, Some(1), true), (2, Some(2), false), (2, None, false), (1, Some(3), false)];
+const COUNTED: &[(u32, Option<u32>, bool)] = &[(0, None, false), (0, None, true), (0, Some(1), true), (2, Some(2), false), (2, None, false), (1, Some(3), false), (3, None, false), (3, Some(3), false), (2, Some(5), false), (0, Some(3), false), (4, Some(6), false)];
 
 /// A pattern in the making.
 struct Maker<'r> {
@@ -207,6 +210,8 @@ struct Tally {
     too_long: usize,
     /// Backward searches to point that a tighter limit cut short.
     cut: usize,
+    /// Windows that end early and left the answer to the next.
+    more: usize,
 }
 
 /// A pattern that must end at point, searched back from it, has the same
@@ -229,10 +234,24 @@ fn compare(pattern: &CompiledPattern, plain: &Plain<'_>, place: Place, tally: &m
     };
     for how in WAYS {
         assert_eq!(
-            recording(how, || found(pattern, &text, plain, place)), expected,
+            allowing(how, || found(pattern, &text, plain, place)), expected,
             "{:?} (fold {}, posix {}, {:?}) {how:?} on {text:?}, {place:?}", plain.tree.source(), plain.fold, plain.posix, plain.table,
         );
     }
+    // A window that ends early, where the text goes on.
+    let [start, stop, back, point] = [place.start, place.stop, place.back, place.point].map(|at| plain.byte(at));
+    let early = |how| allowing(how, || {
+        let (bytes, syntax) = (text.as_bytes(), plain.table as &dyn crate::engine::syntax::SyntaxLookup);
+        [
+            crate::test_utils::find_within(pattern, bytes, start, (stop - start).cast_signed(), (stop, true), syntax, point),
+            crate::test_utils::find_within(pattern, bytes, start, -(start - back).cast_signed(), (stop, true), syntax, point),
+            crate::test_utils::match_at(pattern, bytes, start, stop, syntax, point, true),
+        ]
+    });
+    let (one, other) = (early(None), early(Some(0)));
+    assert_eq!(one, early(Some(12)), "early after 12 {:?} (fold {}, posix {}) on {text:?}, {place:?}", plain.tree.source(), plain.fold, plain.posix);
+    assert_eq!(one, other, "early {:?} (fold {}, posix {}) on {text:?}, {place:?}", plain.tree.source(), plain.fold, plain.posix);
+    tally.more += one.iter().filter(|answer| matches!(answer, Err(crate::engine::run::Stop::More(_)))).count();
     tally.compared += 1;
     tally.matched += usize::from(expected[0].is_some());
     if compare_to_point(pattern, &text, plain, tally).is_err() { tally.too_long += 1; }
@@ -304,7 +323,7 @@ fn an_empty_iteration_bars_only_the_paths_that_made_it() {
     let source = r"\(\(?:\<\)\{2\}\(?:\|xx\|\)\(b[[:alpha:]]??\|\)*\)\{2\}\_>";
     let pattern = regex_compile(source, false, false).expect("compiles");
     for how in WAYS {
-        let regs = recording(how, || re_search(&pattern, b"b\nK", 0, 3, &DefaultSyntaxLookup, 0)).expect("matches").1;
+        let regs = allowing(how, || re_search(&pattern, b"b\nK", 0, 3, &DefaultSyntaxLookup, 0)).expect("matches").1;
         assert_eq!((&regs.start[..], &regs.end[..]), (&[0, 0, 1][..], &[1, 1, 1][..]), "{how:?}");
     }
 }
