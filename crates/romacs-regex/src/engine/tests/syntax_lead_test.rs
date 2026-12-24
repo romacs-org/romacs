@@ -1,9 +1,10 @@
 //! The syntax-aware first-character set: a pattern that can start with
-//! `\sC` enters the matcher only at characters of that class, where the
-//! table alone gives the classes.
+//! `\sC` enters the matcher only at characters of that class, by the table
+//! of the stretch each is in.
 
 use crate::engine::pattern::{MatchRegisters, regex_compile};
-use crate::engine::syntax::{DefaultSyntaxLookup, SyntaxLookup, default_char_has_category};
+use crate::engine::facts::{Run, Tables};
+use crate::standard::Standard;
 use crate::test_utils::{attempts, every_start, find_within, re_match, re_search};
 use crate::syntax_class::SyntaxClass;
 
@@ -36,22 +37,33 @@ fn syntax_leads() {
     assert_eq!(lead_of("\\s|\\|a", true), Some((b"Aa".to_vec(), class(SyntaxClass::StringFence))));
 }
 
-/// The standard table with `syntax-table` properties at some positions.
+/// The standard table with `syntax-table` properties at some positions, each
+/// a table of one class.
 struct Propertized {
     properties: Vec<Option<SyntaxClass>>,
 }
-impl SyntaxLookup for Propertized {
-    fn char_syntax(&self, c: char) -> SyntaxClass {
-        crate::standard_syntax_class_for_char(c)
+impl Propertized {
+    fn property(&self, at: usize) -> Option<SyntaxClass> {
+        self.properties.get(at).copied().flatten()
     }
-    fn char_syntax_at(&self, c: char, pos: usize) -> SyntaxClass {
-        self.properties.get(pos).copied().flatten().unwrap_or_else(|| self.char_syntax(c))
+}
+impl Tables for Propertized {
+    fn class(&self, table: u64, code: u32) -> SyntaxClass {
+        if table == 0 { return Standard.class(0, code); }
+        self.property(usize::try_from(table).expect("a position") - 1).expect("a property")
     }
-    fn char_has_category(&self, c: char, cat: u8) -> bool {
-        default_char_has_category(c, cat)
+    fn member(&self, set: u8, code: u32) -> bool {
+        Standard.member(set, code)
     }
-    fn plain_syntax_until(&self, pos: usize) -> usize {
-        (pos..self.properties.len()).find(|&at| self.properties[at].is_some()).unwrap_or(usize::MAX)
+    fn varies(&self) -> bool {
+        true
+    }
+    /// A property's own value names it, from where it begins.
+    fn run(&self, at: usize) -> Run {
+        let (own, len) = (self.property(at), self.properties.len());
+        let start = (0..at.min(len)).rev().find(|&at| self.property(at) != own).map_or(0, |at| at + 1);
+        let end = (at..len).find(|&at| self.property(at) != own).unwrap_or(if own.is_none() { usize::MAX } else { len });
+        Run { table: own.map_or(0, |_| start as u64 + 1), start, end }
     }
 }
 
@@ -68,11 +80,11 @@ fn a_syntax_led_search_tries_its_classes_only() {
     let text = text.as_bytes();
     let size = text.len().cast_signed();
     let compiled = regex_compile("\\s|", false, false).unwrap();
-    let (found, tried) = attempts(|| re_search(&compiled, text, 0, size, &DefaultSyntaxLookup, 0));
+    let (found, tried) = attempts(|| re_search(&compiled, text, 0, size, &Standard, 0));
     assert!(found.is_none());
     assert!(tried <= 1, "{tried} starts tried with no candidate");
 
-    // Three propertied positions, one of them a fence: each is tried.
+    // Three propertied positions, one of them a fence: only that is tried.
     let mut properties = vec![None; text.len()];
     properties[100] = Some(SyntaxClass::Word);
     properties[2000] = Some(SyntaxClass::StringFence);
@@ -80,12 +92,12 @@ fn a_syntax_led_search_tries_its_classes_only() {
     let syntax = Propertized { properties };
     let (found, tried) = attempts(|| re_search(&compiled, text, 0, size, &syntax, 0));
     assert_eq!(found.map(|(at, _)| at), Some(2000));
-    assert!(tried <= 2, "{tried} starts tried for two propertied positions");
+    assert_eq!(tried, 1, "starts tried for one fence");
 }
 
-/// Random syntax-led patterns over texts with multibyte characters,
-/// properties and a propertize frontier, at every start and bound: the scan
-/// equals the exhaustive oracle.
+/// Random syntax-led patterns over texts with multibyte characters and
+/// properties, at every start and bound: the scan equals the exhaustive
+/// oracle.
 #[test]
 fn syntax_lead_fuzz_agrees_with_the_exhaustive_oracle() {
     let mut seed = 0x51a7_1ead_u64;
@@ -139,15 +151,12 @@ fn syntax_lead_fuzz_agrees_with_the_exhaustive_oracle() {
 #[test]
 fn a_folded_class_holds_both_cases_of_a_letter() {
     struct One(char);
-    impl SyntaxLookup for One {
-        fn char_syntax(&self, c: char) -> SyntaxClass {
-            if c == self.0 { SyntaxClass::Whitespace } else { crate::standard_syntax_class_for_char(c) }
+    impl Tables for One {
+        fn class(&self, _: u64, code: u32) -> SyntaxClass {
+            if code == u32::from(self.0) { SyntaxClass::Whitespace } else { Standard.class(0, code) }
         }
-        fn char_has_category(&self, c: char, cat: u8) -> bool {
-            default_char_has_category(c, cat)
-        }
-        fn position_dependent(&self) -> bool {
-            false
+        fn member(&self, set: u8, code: u32) -> bool {
+            Standard.member(set, code)
         }
     }
     for (changed, text, own) in [('a', "A", false), ('a', "a", true), ('A', "a", false), ('A', "A", true)] {

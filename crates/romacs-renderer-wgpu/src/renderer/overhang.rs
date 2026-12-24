@@ -56,9 +56,18 @@ impl<T> PageRuns<T> {
     where
         T: Copy,
     {
+        self.extend_parts(other, |at, quad, out| out(map(at, quad)));
+    }
+
+    /// Add OTHER's quads after these, on their own pages, each as the quads
+    /// CUT gives out of its place in OTHER and itself.
+    pub(super) fn extend_parts(&mut self, other: &Self, mut cut: impl FnMut(usize, T, &mut dyn FnMut(T)))
+    where
+        T: Copy,
+    {
         for (entry, quads) in other.runs() {
             for at in quads.start as usize..quads.end as usize {
-                self.push(entry, map(at, other.quads[at]));
+                cut(at, other.quads[at], &mut |quad| self.push(entry, quad));
             }
         }
     }

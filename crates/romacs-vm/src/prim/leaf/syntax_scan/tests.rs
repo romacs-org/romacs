@@ -488,6 +488,22 @@ fn every_syntax_value_written_is_watched() {
     assert!(stale.is_empty(), "{stale:#?}");
 }
 
+/// A `syntax-table` value that is a table answers to writes into it: a
+/// warm list scan and a parse going on from the last read it anew.
+#[test]
+fn a_write_to_a_table_a_property_names_reaches_a_warm_scan() {
+    let mut vm = Vm::new();
+    vm.install_lisp_prelude().unwrap();
+    vm.eval_source_raw(WATCHED_TEXT).unwrap();
+    let result = vm.eval_source_raw(r#"(let ((st (make-char-table 'syntax-table)) (state (lambda (to) (car (parse-partial-sexp 1 to)))) seen)
+      (set-char-table-parent st (standard-syntax-table))
+      (put-text-property 2000 2001 'syntax-table st)
+      (setq seen (list (scan) (funcall state 3000) (funcall state 3100)))
+      (modify-syntax-entry ?a ")" st)
+      (append seen (list (funcall state 3200) (scan))))"#).unwrap();
+    assert_eq!(vm.display(result).unwrap(), "(t 0 0 -1 error)");
+}
+
 #[test]
 fn a_property_edit_changes_a_warm_unbounded_sexp_scan() {
     let mut vm = Vm::new();

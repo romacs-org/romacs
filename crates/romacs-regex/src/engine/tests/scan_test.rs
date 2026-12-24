@@ -4,7 +4,7 @@
 use crate::emacs_char;
 use crate::engine::pattern::regex_compile;
 use crate::engine::search::STARTS;
-use crate::engine::syntax::DefaultSyntaxLookup;
+use crate::standard::Standard;
 use crate::engine::translate::CaseTranslation;
 use crate::test_utils::{attempts, every_start, find, re_search};
 
@@ -86,7 +86,7 @@ fn a_scan_agrees_with_every_start() {
                     for start in 0..=text.len() {
                         for limit in 0..=text.len() {
                             let range = limit.cast_signed() - start.cast_signed();
-                            let search = || re_search(&pattern, text, start, range, &DefaultSyntaxLookup, start);
+                            let search = || re_search(&pattern, text, start, range, &Standard, start);
                             assert_eq!(search(), every_start(search), "{source:?} fold={fold} multibyte={multibyte} {text:x?} {start} -> {limit}");
                         }
                     }
@@ -101,7 +101,7 @@ fn a_scan_agrees_with_every_start() {
 #[test]
 fn a_search_from_inside_a_character_starts_at_the_next_one() {
     let pattern = regex_compile(".", false, false).expect("compiles");
-    let (at, regs) = re_search(&pattern, "éa".as_bytes(), 1, 2, &DefaultSyntaxLookup, 0).expect("`.` matches the `a`");
+    let (at, regs) = re_search(&pattern, "éa".as_bytes(), 1, 2, &Standard, 0).expect("`.` matches the `a`");
     assert_eq!((at, regs.start[0], regs.end[0]), (2, 2, 3));
 }
 
@@ -121,7 +121,7 @@ fn a_long_scan_agrees_with_every_start() {
             for start in [text.len(), text.len() - 3, 340, 40, 20, 5, 0] {
                 for limit in [0, 3, 16, 300, text.len()] {
                     let range = limit.cast_signed() - start.cast_signed();
-                    let search = || re_search(&pattern, &text, start, range, &DefaultSyntaxLookup, start);
+                    let search = || re_search(&pattern, &text, start, range, &Standard, start);
                     assert_eq!(search(), every_start(search), "{source:?} fold={fold} {start} -> {limit}");
                 }
             }
@@ -136,7 +136,7 @@ fn a_stretch_cuts_no_literal() {
     for at in [STARTS - 3, STARTS, STARTS + 1, STARTS + 2] {
         let text = format!("{}xbcdefgh{}", "z".repeat(at), "z".repeat(100));
         for more in [false, true] {
-            let found = find(&pattern, text.as_bytes(), 0, text.len().cast_signed(), &DefaultSyntaxLookup, 0, more);
+            let found = find(&pattern, text.as_bytes(), 0, text.len().cast_signed(), &Standard, 0, more);
             assert_eq!(found.map(|found| found.map(|(start, _)| start)), Ok(Some(at)), "more={more}");
         }
     }
@@ -148,7 +148,7 @@ fn a_scan_tries_only_its_candidates() {
     let text = format!("{}(throw x)", "(cat (thr ".repeat(40));
     let tries = |source: &str, fold: bool| {
         let pattern = regex_compile(source, false, fold).expect("compiles");
-        attempts(|| re_search(&pattern, text.as_bytes(), 0, text.len().cast_signed(), &DefaultSyntaxLookup, 0).map(|(at, _)| at))
+        attempts(|| re_search(&pattern, text.as_bytes(), 0, text.len().cast_signed(), &Standard, 0).map(|(at, _)| at))
     };
     // One literal of several; then the first byte alone, folded or not.
     assert_eq!(tries("(\\(catch\\|throw\\)", false), (Some(400), 1));

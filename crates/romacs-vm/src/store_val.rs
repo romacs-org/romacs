@@ -362,6 +362,13 @@ impl<'a> StoreKeyReader<'a> {
         if self.unset_until(byte) > byte { None } else { self.cached.get().2 }
     }
 
+    /// The stretch around BYTE with one value, or none: its start, end and
+    /// value.
+    pub(crate) fn run(&self, byte: usize) -> (usize, usize, Option<Value>) {
+        self.unset_until(byte);
+        self.cached.get()
+    }
+
     #[inline]
     pub(crate) fn unset_until(&self, byte: usize) -> usize {
         let (start, end, val) = self.cached.get();

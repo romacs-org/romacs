@@ -6,11 +6,11 @@
 ;;; Commentary:
 ;; Every thread has one shape, so that the box at point never changes its
 ;; size and a part is always found in its corner: after its state's mark
-;; its title, and since when at the right; under it, small, what it is
-;; about, and what it does at the right.  Threads that need the user have
-;; a card's fill, the only one there is, and name their project and what
-;; is asked.  Titles are in the text's own weight
-;; and dim at rest: headings alone are bold.
+;; its title, and since when at the right; under it, small, the harness
+;; and model it runs on, and what it does at the right.  What it is about
+;; shows on hover.  Threads that need the user have a card's fill, the
+;; only one there is, and name their project and what is asked.  Titles
+;; are in the text's own weight and dim at rest: headings alone are bold.
 ;; The rows are made in romacs-agent-board-view.el and put under headings
 ;; in romacs-agent-board-project.el.
 
@@ -39,7 +39,7 @@
   :group 'romacs-agent)
 
 (defface romacs-agent-board-meta '((t :inherit (romacs-agent-board-small romacs-ui-card-note)))
-  "What a thread on the board does, since when, and what it is after."
+  "What a thread on the board does, since when, and what it runs on."
   :group 'romacs-agent)
 
 (defface romacs-agent-board-heading '((t :weight bold))
@@ -154,12 +154,13 @@ makes it ROW's.  Empty when words stand for marks."
                          'help-echo (nth 2 (romacs-agent-ui--state-of key)))))))
 
 (defun romacs-agent-board-title (row)
-  "ROW's title: in the text's own colour, dim at rest."
+  "ROW's title: in the text's own colour, dim at rest.  On hover it is
+whole, with what the thread is about."
   (let* ((title (if-let* ((summary (plist-get row :summary))) (romacs-agent-summary-title summary)
                   (plist-get (plist-get row :item) :title)))
          (text (if (string-blank-p (or title "")) "Untitled" (romacs-agent-board--one-line title))))
     (romacs-agent-board--level
-     (propertize text 'help-echo text
+     (propertize text 'help-echo (string-join (delq nil (list text (romacs-agent-board--about row))) "\n")
                  'face (if (memq (plist-get row :key) '(nil settled idle ended detached))
                            'romacs-agent-board-settled 'default)))))
 
@@ -205,18 +206,17 @@ Returns nil below `romacs-agent-board--context-threshold' percent."
     (format "%d%%" pct)))
 
 (defun romacs-agent-board-instance (row)
-  "ROW's harness and model; its account on hover."
+  "ROW's harness and model, the harness by name where it has no icon or
+the model is not known; its account on hover."
   (let* ((summary (plist-get row :summary))
          (harness (romacs-agent-summary-harness summary))
          (model (or (romacs-agent-summary-model summary) (romacs-agent-summary-selected-model summary)))
          (icon (and romacs-agent-glyphs (fboundp 'romacs-agent-ui--harness-icon) (romacs-agent-ui--harness-icon harness)))
-         (text (romacs-agent-ui--instance (and (not icon) harness (symbol-name harness)) harness model nil)))
+         ;; An icon the font lacks is the name already.
+         (name (and harness (not (and icon (or model (equal icon (symbol-name harness))))) (symbol-name harness)))
+         (text (romacs-agent-ui--instance name harness model nil)))
     (propertize (string-join (delq nil (list icon (and (not (string-empty-p text)) text))) " ")
                 'help-echo (format "account %s" (romacs-agent-summary-provider summary)))))
-
-(defun romacs-agent-board-details (row)
-  "What the footer says of thread ROW: its harness, model and full context."
-  (string-join (delq nil (list (romacs-agent-board-instance row) (romacs-agent-board-context row))) " "))
 
 (defun romacs-agent-board-time (row)
   "How long ROW's turn has run, else how long ago it last did something."
@@ -260,20 +260,23 @@ request comes first, as it is what `romacs-agent-board-approve' allows."
 
 (defun romacs-agent-board--about (row)
   "What ROW is about: while it goes on what it is after, once over what it
-last said; else what it runs on, so that each has its second line."
+last said, or nil."
   (let ((over (memq (plist-get row :key) (cons 'settled romacs-agent-board--over-keys))))
     (or (and over (romacs-agent-board--reply row))
         (romacs-agent-board--objective row)
-        (romacs-agent-board--reply row)
-        (and (plist-get row :summary) (romacs-agent-board-instance row))
-        (nth 2 (romacs-agent-ui--state-of 'history)))))
+        (romacs-agent-board--reply row))))
+
+(defun romacs-agent-board--runs-on (row)
+  "What ROW runs on; a transcript of no known thread says it is one."
+  (if (plist-get row :summary) (romacs-agent-board-instance row)
+    (nth 2 (romacs-agent-ui--state-of 'history))))
 
 (defun romacs-agent-board--note (row)
   "What ROW's second line says, whole and small, as (PROJECT . TEXT): its
 project where no heading says it, or nil, and what it asks of the user or
-is about."
+runs on."
   (let* ((tone (romacs-agent-board--tone row))
-         (text (romacs-agent-board--one-line (if tone (romacs-agent-board--ask row) (romacs-agent-board--about row)))))
+         (text (romacs-agent-board--one-line (if tone (romacs-agent-board--ask row) (romacs-agent-board--runs-on row)))))
     (cons (when (or tone (romacs-agent-board--names-project-p))
             (romacs-agent-board--small (concat (plist-get row :project) " · ") 'romacs-ui-card-note))
           (romacs-agent-board--small text (unless tone 'romacs-ui-card-note)))))
@@ -355,7 +358,7 @@ while ROW works."
      time width t)))
 
 (defun romacs-agent-board--note-line (row width)
-  "The second line of ROW, WIDTH columns wide: what it is about, and what
+  "The second line of ROW, WIDTH columns wide: what it runs on, and what
 it does at the right, where a tool that comes and goes moves nothing."
   (let* ((doing (romacs-agent-board-doing row))
          (note (romacs-agent-board--note row))
