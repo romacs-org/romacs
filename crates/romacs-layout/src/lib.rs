@@ -199,13 +199,27 @@ impl Store {
         let before = self.check.then(|| frame.clone());
         let end = self.kept(columns, |kept| window::append_window(snapshot, window::Paint::Whole(frame, next_face), kept, origin, padding, cursor))?;
         if let Some(mut whole) = before {
+            if !snapshot.films.is_empty() { self.check_films(snapshot, frame, whole.clone(), (origin, padding), columns)?; }
             let oracle = whole::append_window(snapshot, &mut FrameGlyphBuilder::new(&mut whole), self.resolver()?, origin, padding, cursor, no_font)?;
             // Its blocks are measured on the kept rows alone (`blocks`).
             whole.blocks.clone_from(&frame.blocks);
+            // It draws the text of the films, which `check_films` compares.
+            if whole.rows.glyphs().eq(frame.rows.glyphs()) { whole.rows = frame.rows.clone(); }
             if oracle != end { self.mismatch(&format!("window {} ends {end:?}, whole {oracle:?}", snapshot.id)); }
             else if whole != *frame { self.mismatch(&format!("window {} paints otherwise than whole: {}", snapshot.id, differ(&whole, frame))); }
         }
         Ok(end)
+    }
+
+    /// Compare the films FRAME shows with those SNAPSHOT's window, laid out
+    /// with nothing kept, adds to BEFORE.
+    fn check_films(&mut self, snapshot: &WindowSnapshot, frame: &FrameGlyphBuffer, mut before: FrameGlyphBuffer, (origin, padding): ((f32, f32), ink::Room), columns: &dyn Columns) -> Result<(), String> {
+        let cache = std::mem::take(&mut self.cache);
+        let laid = self.kept(columns, |kept| window::append_window(snapshot, window::Paint::Whole(&mut before, &mut 0), kept, origin, padding, None));
+        self.cache = cache;
+        laid?;
+        if !before.rows.films().eq(frame.rows.films()) { self.mismatch(&format!("window {} shows other films than laid out afresh", snapshot.id)); }
+        Ok(())
     }
 
     /// Every pass releases its cache pins, including an interrupted one.

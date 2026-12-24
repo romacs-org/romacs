@@ -429,11 +429,17 @@ impl FrameRows {
 }
 
 impl FrameRows {
-    /// The films its placed rows show, in order.
-    fn films(&self) -> impl Iterator<Item = &RowFilm> {
-        self.rows().filter_map(|row| match row {
-            FrameRow::Placed(placed) => Some(placed.row.films.iter()),
-            FrameRow::Loose { .. } => None,
+    /// The films its placed rows show, in order, each with how many glyphs
+    /// are before its row.
+    pub fn films(&self) -> impl Iterator<Item = (usize, &RowFilm)> {
+        self.rows().scan(0, |glyphs, row| {
+            let before = *glyphs;
+            *glyphs += row.len();
+            let films = match row {
+                FrameRow::Placed(placed) => &*placed.row.films,
+                FrameRow::Loose { .. } => &[],
+            };
+            Some(films.iter().map(move |film| (before, film)))
         }).flatten()
     }
 }

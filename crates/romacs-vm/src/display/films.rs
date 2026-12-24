@@ -5,6 +5,7 @@ use super::{ByteOffset, Result, Value, Vm};
 use crate::properties::Key;
 use crate::store_val::store_key;
 use romacs_layout_input::FilmRun;
+use rustc_hash::FxHashMap;
 use std::ops::Range;
 use std::sync::Arc;
 
@@ -21,7 +22,7 @@ pub(super) struct Marked {
 #[derive(Default, romacs_snapshot::Snapshot)]
 pub(super) struct Films {
     collections: u64,
-    read: Vec<(u64, Option<Arc<romacs_motion::Film>>)>,
+    read: FxHashMap<u64, Option<Arc<romacs_motion::Film>>>,
 }
 
 /// Add to MARKED the text at display bytes DISPLAY, which is the buffer's
@@ -76,11 +77,11 @@ impl Vm {
         let compiled = self.symbol_property(name, Key::ROMACS_FILM.symbol())?;
         let films = &mut self.display_state.films;
         if films.collections != self.gc.stats.collections {
-            *films = Films { collections: self.gc.stats.collections, read: vec![] };
+            *films = Films { collections: self.gc.stats.collections, read: FxHashMap::default() };
         }
-        if let Some((_, film)) = films.read.iter().find(|(seen, _)| *seen == compiled.0) { return Ok(film.clone()); }
+        if let Some(film) = films.read.get(&compiled.0) { return Ok(film.clone()); }
         let film = crate::prim::prims::film::read(self, compiled).map(Arc::new);
-        self.display_state.films.read.push((compiled.0, film.clone()));
+        self.display_state.films.read.insert(compiled.0, film.clone());
         Ok(film)
     }
 }

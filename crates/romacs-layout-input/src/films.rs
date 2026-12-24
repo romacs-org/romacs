@@ -21,10 +21,4 @@ impl FilmRun {
         let passed = text[self.bytes.start..start].chars().count();
         Self { bytes: start..self.bytes.end, film: self.film.clone(), column: self.film.column(self.column as usize + passed) }
     }
-
-    /// Its characters in TEXT: the byte and the film's column of each.
-    pub fn characters<'a>(&'a self, text: &'a str) -> impl Iterator<Item = (usize, char, u32)> + 'a {
-        text[self.bytes.clone()].char_indices().enumerate()
-            .map(|(nth, (at, ch))| (self.bytes.start + at, ch, self.film.column(self.column as usize + nth)))
-    }
 }

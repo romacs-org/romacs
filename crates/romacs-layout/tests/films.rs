@@ -87,6 +87,31 @@ fn a_mark_counts_from_its_start_or_its_lines() {
     let mut show = Show::new(10, r#"(insert "ab" (mark 'three "................\n....") "z")"#);
     assert_eq!(show.reads("nil"), ["ab01201201\\", "20120120", "0120z"]);
     assert_eq!(show.reads("(progn (goto-char 13) (set-window-start nil 13))"), ["120120", "0120z"]);
+    assert_eq!(show.reads("(progn (goto-char 21) (set-window-start nil 21))"), ["120z"]);
+}
+
+/// Lines scrolled into view join those a window kept, their marks at their
+/// own places.
+#[test]
+fn lines_scrolled_into_view_show_their_marks() {
+    let mut show = Show::new(40, r#"(let ((n 0)) (while (< n 60) (insert (format "%02d" n) (mark 'three "....") "\n") (setq n (1+ n))))"#);
+    for top in [0, 1, 4, 9, 3] {
+        let rows = show.reads(&format!("(progn (goto-char {0}) (set-window-start nil {0}))", 1 + 7 * top));
+        assert!(rows.len() > 5, "{rows:?}");
+        let expected: Vec<String> = (top..).take(rows.len()).map(|line| format!("{line:02}0120")).collect();
+        assert_eq!(rows, expected);
+    }
+}
+
+/// In right to left text a mark still counts in reading order, whichever
+/// way its glyphs go.
+#[test]
+fn bidirectional_text_shows_each_character_its_column() {
+    let mut show = Show::new(40, r#"(insert "\u05d0" (mark 'three "\u2824\u2824\u2824") "\u05d1")"#);
+    let island = show.reads("nil");
+    assert!(island[0].contains("012"), "{island:?}");
+    let turned = show.reads(r#"(progn (erase-buffer) (insert "a\u202e" (mark 'three "\u2824\u2824\u2824\u2824") "\u202c"))"#);
+    assert!(turned[0].contains("0210"), "{turned:?}");
 }
 
 /// Faces split the property runs a mark is stored in, not the mark.
@@ -102,6 +127,21 @@ fn faces_and_overlays_do_not_restart_a_mark() {
     assert_eq!(show.reads("(progn (goto-char 70) (set-window-start nil 70))"), ["20"]);
 }
 
+/// A mark on another line is another picture of the same text.
+#[test]
+fn frames_of_one_text_differ_by_where_its_films_are() {
+    let mut show = Show::new(40, r#"(insert (mark 'three "...") "\n...")"#);
+    let mut painted = |form: &str| {
+        show.eval(form);
+        let frame = Rc::new(show.vm.frame_snapshot(show.size.0, show.size.1).unwrap());
+        show.engine.layout_frame(&frame, 1, None).unwrap().0.rows.clone()
+    };
+    let first = painted("nil");
+    let second = painted("(progn (remove-text-properties 1 4 '(romacs-film nil)) (put-text-property 5 8 'romacs-film 'three))");
+    assert!(first.glyphs().eq(second.glyphs()));
+    assert_ne!(first, second);
+}
+
 /// Every character of a mark counts, whatever hides it and whatever it
 /// looks like. A string among them is not of the mark, even one that reads
 /// as the character it stands before.
@@ -115,7 +155,8 @@ fn what_shows_no_film_still_counts() {
     assert_eq!(show.reads("(put-text-property 7 8 'display \"xyz\")"), ["0120e12xyz1"]);
     let wide = r#"(progn (delete-overlay (car (overlays-in 1 9))) (erase-buffer) (insert (mark 'three "a\u754cbc\u0001de") "\n" (mark 'three "a\u0301bc")))"#;
     let rows = show.reads(wide);
-    assert!(rows[0].starts_with('0') && rows[0].ends_with("20^A20"), "{rows:?}");
+    assert_eq!(rows[0], "0\u{754c}20^A20");
+    // Whether the first is one glyph or two is the font's.
     assert!(rows[1].ends_with("20"), "{rows:?}");
 }
 

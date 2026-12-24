@@ -169,6 +169,13 @@ fn snapshot(rng: &mut Rng, id: u64) -> WindowSnapshot {
         cursor: CursorKinds::default(), stretches, images, wrap_flips, prefixes: vec![], blocks: vec![], films: vec![], line_numbers, chrome, underline_rules: UnderlineRules::default(), band_stretches: BandStretches::default(), header_line_rule: None }
 }
 
+/// TEXT's second line marked with a film of three columns from its first `e`.
+fn marked(text: &str) -> Vec<romacs_layout_input::FilmRun> {
+    let drawing = romacs_motion::Frame { hold: std::time::Duration::from_millis(60), samples: vec![0, 1, 2] };
+    let film = romacs_motion::Film::new(3, romacs_motion::Cell { width: 1, height: 1 }, &[drawing], 0).unwrap();
+    text[5..].find('e').map(|at| romacs_layout_input::FilmRun { bytes: 5 + at..text.rfind('\n').unwrap(), film: film.into(), column: 0 }).into_iter().collect()
+}
+
 fn frame(windows: Vec<WindowSnapshot>) -> FrameSnapshot {
     let width = windows.iter().map(|w| w.width + w.chrome.left_fringe + w.chrome.right_fringe).max().unwrap_or(1);
     let mut y = 0;
@@ -276,6 +283,8 @@ fn edits_to_a_long_line_lay_out_as_whole() {
             window.point_byte = at.min(window.text.utf8.len());
             while !window.text.utf8.is_char_boundary(window.point_byte) { window.point_byte -= 1; }
             window.start_byte = if step % 3 == 0 { 5 } else { 0 };
+            // A word moves the columns after it: no row there is as it was.
+            if wrap != LineWrap::Word { window.films = marked(&window.text.utf8); }
             both(&mut engine, &frame(vec![window.clone()]), step + 1);
         }
         let counts = engine.counts().0;

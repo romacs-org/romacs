@@ -2,7 +2,7 @@
 //! limits of romacs-motion's films.
 use super::{Fault, Leaf, Value};
 use crate::Vm;
-use romacs_motion::{Cell, Film, Frame, MAX_SAMPLES, Refusal};
+use romacs_motion::{Cell, Film, Frame, MAX_FRAMES, MAX_SAMPLES, Refusal};
 use std::time::Duration;
 
 fn refused(why: impl std::fmt::Display) -> Fault { Fault::Error(format!("Bad film: {why}")) }
@@ -40,13 +40,17 @@ fn frame(cx: &mut Leaf<'_>, at: usize, drawing: Value, before: usize) -> Result<
 /// The film of COMPILED, what `film_compile` made of a definition: none for
 /// anything else.
 pub(crate) fn read(vm: &Vm, compiled: Value) -> Option<Film> {
-    let parts = vm.list_values(compiled).ok()?;
+    // Any Lisp can put anything there: read no more than a film can have.
+    let (parts, Value::NIL) = vm.conses().take_list::<Value>(compiled, 4 + MAX_FRAMES).ok()? else { return None };
     let ([columns, width, height, still], frames) = parts.split_first_chunk::<4>()?;
     let count = |value: &Value| value.integer_value().and_then(|count| u32::try_from(count).ok());
+    let mut left = MAX_SAMPLES;
     let frames: Vec<Frame> = frames.iter().map(|&frame| {
         let (ms, samples) = vm.cons_pair_if(frame)?;
         let hold = Duration::from_millis(u64::try_from(ms.integer_value()?).ok()?);
-        Some(Frame { hold, samples: vm.str_view(samples).filter(|samples| !samples.multibyte)?.bytes.to_vec() })
+        let samples = vm.str_view(samples).filter(|samples| !samples.multibyte)?.bytes;
+        left = left.checked_sub(samples.len())?;
+        Some(Frame { hold, samples: samples.to_vec() })
     }).collect::<Option<_>>()?;
     Film::new(count(columns)?, Cell { width: count(width)?, height: count(height)? }, &frames, count(still)? as usize).ok()
 }

@@ -3638,6 +3638,7 @@ dependencies = [
  "romacs-font",
  "romacs-icon-font",
  "romacs-layout-input",
+ "romacs-motion",
  "romacs-store",
  "romacs-vm",
  "rustc-hash 2.1.3",

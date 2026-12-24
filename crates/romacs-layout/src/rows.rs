@@ -139,7 +139,7 @@ fn first_difference(a: &LineText, b: &LineText) -> usize {
     at.min(first_listed(&a.raw, &b.raw, |&byte| byte)).min(first_listed(&a.flips, &b.flips, |&byte| byte))
         .min(first_listed(&a.labels, &b.labels, |label| label.0))
         .min(first_listed(&a.stretches, &b.stretches, |s| s.byte)).min(first_listed(&a.images, &b.images, |i| i.byte))
-        .min(first_listed(&a.films, &b.films, |run| run.bytes.start))
+        .min(films::first_difference(&a.films, &b.films))
 }
 
 /// The byte of the first entry where lists A and B, by byte, differ.
