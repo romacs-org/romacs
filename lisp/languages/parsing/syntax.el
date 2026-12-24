@@ -75,6 +75,9 @@ properties won't work properly.")
 
 (defvar syntax-propertize-chunk-size 500)
 
+(defvar syntax-propertize-slice-size 16000
+  "How many characters `syntax-propertize' does before it moves its frontier.")
+
 (defvar-local syntax-propertize-extend-region-functions
   '(syntax-propertize-wholelines)
   "Special hook run just before proceeding to propertize a region.
@@ -393,7 +396,8 @@ It's also used so that `syntax-ppss-flush-cache' can be used from within
 (defvar-local syntax-ppss--updated-cache nil)
 
 (defun syntax-propertize (pos)
-  "Ensure that syntax-table properties are set until POS (a buffer point)."
+  "Ensure that syntax-table properties are set until POS (a buffer point).
+A quit or a throw on the way keeps the slices finished."
   (when (< syntax-propertize--done pos)
     (if (memq syntax-propertize-function '(nil ignore))
         (setq syntax-propertize--done (max (point-max) pos))
@@ -417,50 +421,50 @@ It's also used so that `syntax-ppss-flush-cache' can be used from within
             (make-local-variable 'syntax-propertize--done) ;Just in case!
             ;; Make sure we let-bind it only buffer-locally.
             (make-local-variable 'syntax-ppss--updated-cache)
-            (let* ((start (max (min syntax-propertize--done (point-max))
-                               (point-min)))
-                   (end (max pos
-                             (min (point-max)
-                                  (+ start syntax-propertize-chunk-size))))
-                   (first t)
-                   (repeat t)
-                   (syntax-ppss--updated-cache nil))
-              (while repeat
-                (setq repeat nil)
-                (run-hook-wrapped
-                 'syntax-propertize-extend-region-functions
-                 (lambda (f)
-                   ;; Bind `syntax-propertize--done' to avoid recursion!
-                   (let* ((syntax-propertize--done most-positive-fixnum)
-                          (new (save-match-data (funcall f start end))))
-                     (if (or (null new)
-                             (and (>= (car new) start) (<= (cdr new) end)))
-                         nil
-                       (setq start (car new))
-                       (setq end (cdr new))
-                       ;; If there's been a change, we should go through the
-                       ;; list again since this new position may
-                       ;; warrant a different answer from one of the funs we've
-                       ;; already seen.
-                       (unless first (setq repeat t))))
-                   (setq first nil))))
-              ;; Flush ppss cache between the original value of `start' and that
-              ;; set above by syntax-propertize-extend-region-functions.
-              (syntax-ppss-flush-cache start)
-              ;; Callers of `syntax-ppss' read groups after it.
-              (save-match-data (syntax-propertize--run start end)))))))))
+            (while (< syntax-propertize--done pos)
+              (syntax-propertize--slice pos))))))))
 
-(defun syntax-propertize--run (start end)
-  "Propertize START to END, positions `syntax-propertize' has settled on.
+(defun syntax-propertize--slice (pos)
+  "Propertize the next slice of the text up to POS.
+A mode may search a string or comment the slice starts in from its
+opener again: twice as far each time, that costs its length, not its square."
+  (let* ((start (max (min syntax-propertize--done (point-max)) (point-min)))
+         (opener (let ((syntax-propertize--done most-positive-fixnum)) ; No recursion.
+                   (nth 8 (syntax-ppss start))))
+         (far (+ start (max syntax-propertize-slice-size syntax-propertize-chunk-size
+                            (if opener (* 2 (- start opener)) 0))))
+         (end (if (< far (min pos (point-max))) far
+                (max pos (min (point-max) (+ start syntax-propertize-chunk-size)))))
+         (first t) (repeat t) (syntax-ppss--updated-cache nil))
+    (while repeat
+      (setq repeat nil)
+      (run-hook-wrapped
+       'syntax-propertize-extend-region-functions
+       (lambda (f)
+         ;; Bind `syntax-propertize--done' to avoid recursion!
+         (let* ((syntax-propertize--done most-positive-fixnum)
+                (new (save-match-data (funcall f start end))))
+           (unless (or (null new)
+                       (and (>= (car new) start) (<= (cdr new) end)))
+             (setq start (car new) end (cdr new))
+             ;; Another function already seen may answer otherwise now.
+             (unless first (setq repeat t))))
+         (setq first nil))))
+    ;; Flush the ppss cache from where the functions moved START to.
+    (syntax-ppss-flush-cache start)
+    ;; Callers of `syntax-ppss' read groups after it.
+    (save-match-data (syntax-propertize--run start end pos))))
+
+(defun syntax-propertize--run (start end pos)
+  "Propertize START to END, a slice on the way to POS.
 A quit or a throw (`while-no-input') puts the frontier back where it was,
-at START at most; an error leaves it at END."
+at START at most; an error leaves the text up to POS plain and done."
   (let ((frontier syntax-propertize--done) (over nil))
     (unwind-protect
-        (handler-bind ((error (lambda (_) (setq over t))))
+        (handler-bind ((error (lambda (_) (setq over 'error))))
           ;; Move the limit before calling the function, so it's
           ;; done in case of errors.
           (setq syntax-propertize--done end)
-          ;; (message "syntax-propertizing from %s to %s" start end)
           (remove-text-properties start end
                                   '(syntax-table nil syntax-multiline nil))
           ;; Bind `syntax-propertize--done' to avoid recursion!
@@ -478,7 +482,11 @@ at START at most; an error leaves it at END."
               ;; can happen.
               (syntax-ppss-flush-cache start)))
           (setq over t))
-      (unless over (syntax-ppss-flush-cache frontier)))))
+      (cond ((null over) (syntax-ppss-flush-cache frontier))
+            ((and (eq over 'error) (< end pos))
+             (remove-text-properties end (min pos (point-max))
+                                     '(syntax-table nil syntax-multiline nil))
+             (setq syntax-propertize--done pos))))))
 
 ;;; Link syntax-propertize with syntax.c.
 

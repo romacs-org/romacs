@@ -3,8 +3,8 @@
 ;;; Commentary:
 
 ;; A quit or a throw out of `syntax-propertize' leaves the frontier where
-;; the pass began, so that the next exact caller propertizes what it did
-;; not; an error leaves it past the text, as in GNU.
+;; its slice began, so that the slices before it are kept and the next exact
+;; caller propertizes what it did not; an error leaves it past the text.
 
 ;;; Code:
 
@@ -14,6 +14,7 @@
 (require 'jit-lock)
 (require 'eldoc)
 (require 'python)
+(require 'perl-mode)
 
 (defconst syntax-propertize-cut-tests--texts
   `((emacs-lisp-mode . ,(mapconcat (lambda (i) (format "(defun f%d (a)\n  \"Doc %d.\"\n  `(,a ,@b ?\\N{DASH} #s(r 1) (g x 'c)))\n\n" i i))
@@ -86,6 +87,55 @@
           (should (syntax-propertize-cut-tests--end name (lambda () (syntax-propertize (point-max)))))
           (should (<= syntax-propertize--done before))
           (should (syntax-propertize-cut-tests--exact-p)))))))
+
+(defun syntax-propertize-cut-tests--from (place exit)
+  "The mode's propertizer, but one that calls EXIT once it reaches PLACE."
+  (let ((real syntax-propertize-function) (left 1))
+    (lambda (start end)
+      (when (and (= left 1) (> end place))
+        (setq left 0)
+        (funcall exit))
+      (funcall real start end))))
+
+(ert-deftest syntax-propertize-cut-keeps-the-slices-before-it ()
+  (pcase-dolist (`(,name . ,exit) syntax-propertize-cut-tests--exits)
+    (ert-info ((symbol-name name))
+      (syntax-propertize-cut-tests--each
+        (let ((place (/ (point-max) 2)) (syntax-propertize-slice-size 2000))
+          (setq syntax-propertize-function (syntax-propertize-cut-tests--from place exit))
+          (should (syntax-propertize-cut-tests--end name (lambda () (syntax-propertize (point-max)))))
+          (should (< (- place 5000) syntax-propertize--done (1+ place)))
+          (should (syntax-propertize-cut-tests--exact-p)))))))
+
+(ert-deftest syntax-propertize-cut-error-in-an-early-slice-ends-no-scan ()
+  ;; The scan mutes the error and needs the frontier past where it stopped;
+  ;; no property of an earlier pass stays in the text given up.
+  (with-temp-buffer
+    (insert "(" (make-string 30000 ?a) ")")
+    (put-text-property 20000 20001 'syntax-table '(5))
+    (setq-local syntax-propertize-function
+                (syntax-propertize-cut-tests--from 5000 (lambda () (error "Rule"))))
+    (setq-local parse-sexp-lookup-properties t)
+    (should-error (syntax-propertize 25000))
+    (should (>= syntax-propertize--done 25000))
+    (should-not (get-text-property 20000 'syntax-table))
+    (should (= (scan-lists 1 1 0) (point-max)))))
+
+(ert-deftest syntax-propertize-cut-a-long-string-costs-its-length ()
+  ;; Perl looks for the end of `q{' from its opener in each slice.
+  (with-temp-buffer
+    (insert "$x = q{\n" (make-string 600000 ?a) "\n};\n")
+    (goto-char 1000)
+    (while (progn (insert "\n") (forward-char 60) (< (point) 590000)))
+    (perl-mode)
+    (let ((read 0) (real syntax-propertize-function))
+      (setq syntax-propertize-function
+            (lambda (start end)
+              (setq read (+ read (- end (or (nth 8 (syntax-ppss start)) start))))
+              (funcall real start end)))
+      (syntax-propertize (point-max))
+      (should (< read (* 5 (point-max))))
+      (should-not (nth 3 (syntax-ppss (point-max)))))))
 
 (ert-deftest syntax-propertize-cut-by-an-error-is-done ()
   (syntax-propertize-cut-tests--each
