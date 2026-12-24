@@ -184,7 +184,6 @@ impl Vm {
             Op::YankFinalize => self.yank_finalize(start, n),
             Op::YankPropertyRun => self.yank_property_run(start, n),
             Op::YankFontLockFace | Op::YankCategory => self.yank_properties(op, start, n),
-            Op::InsertInherit => self.annotation_insert_inherit(start, n, false),
             Op::BufferSubstring => self.annotation_substring(start, n),
             Op::Get | Op::Put => {
                 if n != if op == Op::Get { 2 } else { 3 } {
