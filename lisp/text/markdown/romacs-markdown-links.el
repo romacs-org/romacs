@@ -105,8 +105,8 @@ non-Markdown buffers do not build a whole-buffer block index."
 (defun romacs-markdown-link-at (pos &optional beg end)
   "Return the Markdown link holding POS as (START END LABEL DEST), or nil.
 When BEG and END are given, parse BEG..END as a standalone document;
-otherwise use the current buffer's block index and fall back to a full
-native parse only for external reference links."
+otherwise use the current buffer's block index, and a full native parse
+for a reference link the text outside its block may define."
   (if (and beg end)
       (seq-find (pcase-lambda (`(,lbeg ,lend . ,_)) (and (<= lbeg pos) (< pos lend)))
                 (romacs-markdown-links-in-region beg end))
@@ -125,7 +125,9 @@ native parse only for external reference links."
                                   (buffer-substring-no-properties (point-min) (point-max)) lbeg lend)))
                        (label (if has-invis (romacs-markdown--link-label-in-buf lbeg lend) (car parsed)))
                        (inline-p (if has-invis (romacs-markdown--inline-link-at-p lbeg lend) (cdr parsed))))
-            (when (and (string-empty-p dest) (not inline-p))
+            ;; The document's first definition of a label is the one.
+            (when (and (not inline-p) (= (char-after lbeg) ?\[)
+                       (or (> bbeg (point-min)) (string-empty-p dest)))
               (when-let* ((full (seq-find (pcase-lambda (`(,fbeg ,fend . ,_))
                                             (and (= fbeg lbeg) (= fend lend)))
                                           (romacs-markdown--links (point-min) (point-max)))))

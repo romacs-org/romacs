@@ -97,6 +97,161 @@ killed after, should BODY not close it."
         (romacs-markdown-code-finish))
       (should (equal (buffer-string) text)))))
 
+(defconst romacs-markdown-code-tests--tabbed
+  '(("  ~~~python\n  if True:\n\tpass|\n  x\n  ~~~\n" . "  ~~~python\n  if True:\n    pass\n  x\n  ~~~\n")
+    ("- ```python\n  if True:\n\tpass|\n  x\n  ```\n" . "- ```python\n  if True:\n    pass\n  x\n  ```\n")
+    ("> ~~~python\n> if True:\n>\tpass|\n> x\n> ~~~\n" . "> ~~~python\n> if True:\n>   pass\n> x\n> ~~~\n")
+    ;; No space after the quote's mark at the fence.
+    (">~~~python\n>if True:\n>\tpass|\n>x\n>~~~\n" . ">~~~python\n>if True:\n>   pass\n>x\n>~~~\n"))
+  "Blocks a tab indents past their prefix, and the same once edited.")
+
+(ert-deftest romacs-markdown-code-tab-past-the-prefix-is-code ()
+  "What a tab has left past the prefix is code, once, edited or not."
+  (pcase-dolist (`(,text . ,written) romacs-markdown-code-tests--tabbed)
+    (romacs-markdown-code-tests--with text
+      (dolist (edited '(nil t t))
+        (set-buffer-modified-p nil)
+        (should (equal (romacs-markdown-code-tests--code) '("python" "if True:\n  pass\nx\n")))
+        (romacs-markdown-code-tests--editing
+          ;; Point after `pass', there and back.
+          (should (= (point) (+ (point-min) (length "if True:\n  pass"))))
+          (when edited
+            (save-excursion (goto-char (point-max)) (insert "y\n")))
+          (romacs-markdown-code-finish))
+        (should (looking-back "pass" (line-beginning-position)))
+        (if (not edited)
+            (progn (should (equal (buffer-string) (string-replace "|" "" text)))
+                   (should-not (buffer-modified-p)))
+          (should (string-prefix-p (substring written 0 (string-search "x\n" written)) (buffer-string)))
+          (save-excursion
+            (should (re-search-forward "^.*y\n" nil t))
+            (replace-match "")))))))
+
+(ert-deftest romacs-markdown-code-unchanged-edit-leaves-the-source ()
+  "Finishing an edit that changed nothing changes no byte of the block,
+and takes point to its place in it."
+  (dolist (text '("- ~~~\n\t|pass\n  ~~~\n"
+                  "  ~~~\n  a\n\t|\n  b\n  ~~~\n"
+                  "> ~~~\n> a\n>\t|\n>\tb\n> ~~~\n"
+                  "- ~~~\r\n  a\r\n\t\r\n\tb|c\r\n  ~~~\r\n"
+                  "- ~~~\n\ta\n\tb|"
+                  "> ~~~|\n> ~~~\n"))
+    (romacs-markdown-code-tests--with text
+      (let ((source (buffer-string)) (at (point)))
+        (set-buffer-modified-p nil)
+        (romacs-markdown-code-tests--editing
+          (romacs-markdown-code-finish))
+        (should (equal (buffer-string) source))
+        (should-not (buffer-modified-p))
+        (unless (string-search "~~~|" text) (should (= (point) at)))))))
+
+(ert-deftest romacs-markdown-code-tabbed-lines-edited ()
+  "A line a tab indents is dedented, blanked and indented as others are."
+  (pcase-dolist (`(,text . ,_) romacs-markdown-code-tests--tabbed)
+    (romacs-markdown-code-tests--with text
+      (romacs-markdown-code-tests--editing
+        (erase-buffer)
+        (insert "if True:\npass\nx\n")
+        (romacs-markdown-code-finish))
+      (should (equal (romacs-markdown-code-text (romacs-markdown-code-at (point))) "if True:\npass\nx\n"))))
+  ;; A blank line of a tab alone keeps what it had.
+  (romacs-markdown-code-tests--with "  ~~~\n  a|\n\t\n  b\n  ~~~\n"
+    (romacs-markdown-code-tests--editing
+      (should (equal (buffer-string) "a\n  \nb\n"))
+      (romacs-markdown-code-finish))
+    (should (equal (romacs-markdown-code-text (romacs-markdown-code-at (point))) "a\n  \nb\n")))
+  ;; A tab the prefix takes whole stays, and adds no indentation.
+  (let ((text "1.  ~~~\n    a|\n\t  b\n    ~~~\n"))
+    (romacs-markdown-code-tests--with text
+      (romacs-markdown-code-tests--editing
+        (should (equal (buffer-string) "a\n  b\n"))
+        (romacs-markdown-code-finish))
+      (should (equal (buffer-string) (string-replace "|" "" text)))))
+  ;; TAB counts the columns the tab gave the code.
+  (romacs-markdown-code-tests--with "- ```elisp\n  (defun f ()\n\t|x)\n  ```\n"
+    (dotimes (_ 2)
+      (romacs-markdown-indent)
+      (should (equal (buffer-string) "- ```elisp\n  (defun f ()\n    x)\n  ```\n"))
+      (should (looking-at "x)")))))
+
+(ert-deftest romacs-markdown-code-edit-tabbed-list-marker ()
+  "An inserted line stays in the fence when the list marker ends in a tab."
+  (pcase-dolist (`(,open ,body ,close ,prefix)
+                 '(("- ~~~\n" "  a|\n" "  ~~~\n" "  ")
+                   ("-\t~~~\n" "\ta|\n" "\t~~~\n" " \t")
+                   ("- \t~~~\n" "\ta|\n" "" "  \t")
+                   ("- outer\n  -\t~~~\n" "\ta|\n" "\t~~~\n" "   \t")
+                   ("> -\t~~~\n" ">   a|\n" ">   ~~~\n" ">  \t")))
+    (romacs-markdown-code-tests--with (concat open body close)
+      (romacs-markdown-code-tests--editing
+        (goto-char (point-max))
+        (insert "-\t\n")
+        (romacs-markdown-code-finish))
+      (should (equal (buffer-string) (concat open (string-replace "|" "" body) prefix "-\t\n" close)))
+      (goto-char (point-min))
+      (search-forward "~~~")
+      (should (equal (romacs-markdown-code-text (romacs-markdown-code-at (point))) "a\n-\t\n")))))
+
+(ert-deftest romacs-markdown-code-edit-list-marker-change-and-undo ()
+  "Undo restores a no-op, while an edit to a literal marker is written."
+  (romacs-markdown-code-tests--with "- ~~~\n\tpass\n  - |\n  ~~~\n"
+    (let ((source (current-buffer))
+          (original (buffer-string))
+          (source-undo buffer-undo-list))
+      (romacs-markdown-code-tests--editing
+        (undo-boundary)
+        (delete-char -1)
+        (insert "\t")
+        (undo-boundary)
+        (undo)
+        (romacs-markdown-code-finish))
+      (should (equal (buffer-string) original))
+      (should (eq buffer-undo-list source-undo))
+      (goto-char (point-min))
+      (search-forward "- \n")
+      (backward-char)
+      (romacs-markdown-code-tests--editing
+        (delete-char -1)
+        (insert "\t")
+        (with-current-buffer source
+          (goto-char (point-min))
+          (search-forward "pa")
+          (undo-boundary)
+          (insert "x")
+          (undo-boundary)
+          (undo)
+          (should (equal (buffer-string) original)))
+        (romacs-markdown-code-finish))
+      (should (equal (buffer-string) "- ~~~\n    pass\n  -\t\n  ~~~\n")))))
+
+(ert-deftest romacs-markdown-code-edit-after-its-source-changed ()
+  "An unchanged edit writes nothing over a source changed meanwhile, and a
+changed one is refused, for the fence's indentation as for the body."
+  (pcase-dolist (`(,text ,from ,to ,source)
+                 '(("  ~~~\n\t|pass\n  ~~~\n" "  ~~~" " ~~~" " ~~~\n\tpass\n  ~~~\n")
+                   ("  ~~~\n\t|pass\n  ~~~\n" "\tpass" "\tfail" "  ~~~\n\tfail\n  ~~~\n")
+                   ("  ~~~\n\t|pass\n  ~~~\n" "\tpass" "    pass" "  ~~~\n    pass\n  ~~~\n")
+                   ("  ~~~\n\t|pass\n  ~~~\n" "  ~~~\n\tpass\n  ~~~\n" "gone\n" "gone\n")
+                   ;; A marker as long, its tab wider.
+                   ("- ~~~\n\t|pass\n\t~~~\n" "- " "-\t" "-\t~~~\n\tpass\n\t~~~\n")))
+    (dolist (edited '(nil t))
+      (romacs-markdown-code-tests--with text
+        (let ((markdown (current-buffer)))
+          (romacs-markdown-code-tests--editing
+            (should (equal (buffer-string) "  pass\n"))
+            (with-current-buffer markdown
+              (goto-char (point-min))
+              (search-forward from)
+              (replace-match to t t)
+              (set-buffer-modified-p nil))
+            (if (not edited)
+                (romacs-markdown-code-finish)
+              (insert "x")
+              (should-error (romacs-markdown-code-finish) :type 'user-error)
+              (should (buffer-live-p edit))))
+          (should (equal (buffer-string) source))
+          (should-not (buffer-modified-p)))))))
+
 ;;; The language's mode
 
 (ert-deftest romacs-markdown-code-mode-by-language ()
@@ -467,6 +622,16 @@ killed after, should BODY not close it."
     (romacs-markdown-code-tests--with "```elisp\n(format \"a\\n```\\nb\")|\n```\n"
       (romacs-markdown-ctrl-c-ctrl-c)
       (should (string-search "````results\n" (buffer-string))))))
+
+(ert-deftest romacs-markdown-code-execute-reads-a-tab-as-indentation ()
+  (require 'ob-core)
+  (romacs-markdown-code-tests--with "- ```python\n  if True:\n\tpass|\n  ```\n"
+    (let (body)
+      (cl-letf (((symbol-function 'romacs-markdown-code--babel-executor)
+                 (lambda (_) (cons "python" (lambda (code _params) (setq body code) ""))))
+                ((symbol-function 'org-babel-confirm-evaluate) #'always))
+        (romacs-markdown-execute-code))
+      (should (equal body "if True:\n  pass\n")))))
 
 (ert-deftest romacs-markdown-code-execute-shell-and-rerun ()
   (let ((org-confirm-babel-evaluate nil))

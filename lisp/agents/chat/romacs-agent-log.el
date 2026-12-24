@@ -607,7 +607,7 @@ Markdown without its bars, its positions the transcript's, or nil."
           (let ((body (from (car (plist-get code :body)))))
             (append (list :start (from (plist-get code :start)) :end (to (plist-get code :end))
                           :body (cons body (max body (to (cdr (plist-get code :body)))))
-                          :lines (mapcar (pcase-lambda (`(,b . ,e)) (cons (from b) (to e)))
+                          :lines (mapcar (pcase-lambda (`(,b ,e . ,pad)) `(,(from b) ,(to e) . ,pad))
                                          (plist-get code :lines)))
                     code)))))))
 
