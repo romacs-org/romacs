@@ -109,7 +109,7 @@ fn a_dismissed_childs_ghost_fades_with_its_overlays_then_draws_nothing() {
 
 /// A pass drawing ROOT and its child frames at a given moment, presented
 /// at once, through the opacity picture where one is needed; its pixels.
-fn drawer(root: FrameGlyphBuffer) -> impl Fn(&mut WgpuRenderer, &mut GuiFrameRenderState, romacs_display_protocol::frame_time::EventTime) -> Vec<u8> {
+pub(super) fn drawer(root: FrameGlyphBuffer) -> impl Fn(&mut WgpuRenderer, &mut GuiFrameRenderState, romacs_display_protocol::frame_time::EventTime) -> Vec<u8> {
     use romacs_display_protocol::frame_time::FrameSample;
     use std::sync::Arc;
     let root = Arc::new(root);
@@ -132,7 +132,7 @@ fn drawer(root: FrameGlyphBuffer) -> impl Fn(&mut WgpuRenderer, &mut GuiFrameRen
 /// painted over it, frozen, its text still taken out under it, though the
 /// animation stopped with the child: it fades with the card, never
 /// dropping back to the glyph beneath.
-fn marked_card() -> FrameGlyphBuffer {
+pub(super) fn marked_card() -> FrameGlyphBuffer {
     use romacs_display_protocol::FrameGlyph;
     use romacs_display_protocol::face::BoxVerticalEdges;
     // The card: window 7's text "ab R cd" on a row at Y 16.

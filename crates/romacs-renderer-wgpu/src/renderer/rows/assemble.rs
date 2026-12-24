@@ -8,14 +8,15 @@ use romacs_display_protocol::present_trace::Stage;
 
 use super::super::super::glyph_atlas::WgpuGlyphAtlas;
 use super::super::frame_pass::FrameParams;
-use super::super::glyph_pass::{GlyphLayers, LayerUploads, Tessellated, count_text};
+use super::super::glyph_pass::{GlyphLayers, LayerUploads, Tessellated, Under, count_text};
 use super::super::glyphs::{coverage_background_color, coverage_foreground_color};
 use super::super::layer_backgrounds::RowBgBands;
+use super::super::panes::PaneVertices;
 use super::super::layer_text::{CoveragePaint, SeenGlyphKeys};
 use super::super::{GlyphRenderStats, WgpuRenderer};
 use super::key::{Paints, clipped_key, row_key};
 use super::segments::{Segment, opened, rows};
-use super::{Row, RowCache, Under};
+use super::{Row, RowCache};
 use crate::cost;
 
 /// Where a row's instances come from.
@@ -50,25 +51,24 @@ impl WgpuRenderer {
     pub(in crate::renderer) fn row_layers<'c>(&self, params: &FrameParams<'_>, atlas: &mut WgpuGlyphAtlas, cache: &'c mut RowCache, epoch: u64)
                                               -> (&'c GlyphLayers, &'c LayerUploads) {
         let frame = params.frame_glyphs;
-        cache.begin(Under::of(self.scale_factor, frame, atlas));
+        let under = Under::of(self.scale_factor, frame, atlas);
+        cache.begin(under);
         if frame.has_surfaces() {
             cost::add(cost::SURFACE_REPAINTS, 1);
         }
-        if cache.repeats(params, atlas) {
+        if cache.picture.repeats(under, params, atlas) {
             cost::add(cost::ROOT_REPLAYS, 1);
-            cache.kept.drawn_in(epoch);
-            cache.layers.stats.glyph_vertex_buffer_creations = 0;
-            cache.layers.stats.buffers_created = 0;
+            cache.picture.replay(epoch);
         } else {
             cache.frame += 1;
             let refusals = atlas.refusals();
             let mut layers = self.assemble(params, atlas, cache);
-            cache.uploads = LayerUploads::kept(&mut layers, frame.background_alpha, (&self.device, &self.queue), &mut cache.kept, epoch);
-            cache.show(params, layers, atlas.refusals() == refusals);
+            layers.panes = PaneVertices::of(frame, self.scale_factor);
+            cache.picture.show(under, params, (layers, atlas.refusals() == refusals), (&self.device, &self.queue), epoch);
             cache.evict();
         }
         cost::add(cost::ROWS_CACHE_BYTES, cache.bytes);
-        (&cache.layers, &cache.uploads)
+        cache.picture.drawn()
     }
 
     /// PARAMS' frame's layers, from CACHE's rows and new ones through ATLAS.
@@ -97,7 +97,7 @@ impl WgpuRenderer {
         stats.rows_tessellated = rows.segments.len() - kept;
         cost::add(cost::ROWS_REUSED, kept);
         cost::add(cost::ROWS_TESSELLATED, stats.rows_tessellated);
-        let mut out = Self::direct_layers(params, &rows.direct);
+        let mut out = self.direct_layers(params, &rows.direct);
         for (segment, key) in rows.segments.iter().zip(keys) {
             if let Some(row) = cache.rows.get(&key) {
                 move_row(&mut out, params, (segment, origin(segment.top, period)), &row.layers);
@@ -150,10 +150,10 @@ impl WgpuRenderer {
     }
 
     /// The layers of PARAMS' frame's DIRECT glyphs, drawn apart from its rows.
-    fn direct_layers(params: &FrameParams<'_>, direct: &[&FrameGlyph]) -> Tessellated {
+    fn direct_layers(&self, params: &FrameParams<'_>, direct: &[&FrameGlyph]) -> Tessellated {
         let (mut out, bands) = (Tessellated::default(), RowBgBands::default());
         for &glyph in direct {
-            Self::push_glyph(&mut out, params, &bands, glyph);
+            self.push_glyph(&mut out, params, &bands, glyph);
         }
         out
     }

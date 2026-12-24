@@ -135,21 +135,22 @@ impl WgpuRenderer {
             let want_overlay = pass == 1;
             // === Step 3: buffer media, then overlay backgrounds before overlay text ===
             if want_overlay {
-                self.draw_buffer_media(ctx);
+                self.draw_buffer_media(ctx, &layers.media);
                 self.draw_overlay_background_layer(ctx, uploads.box_fills[1].as_ref(), uploads.overlay_backgrounds.as_ref());
             }
             // Box runs' edges, under the pass's text.
             if let Some(edges) = &uploads.box_edges[pass] {
                 edges.draw_quads(&mut ctx.pass, ctx.pipes.quad());
             }
-            self.draw_stretch_vectors(ctx, want_overlay);
+            // Tree connectors and rules, over their rows' backgrounds.
+            uploads.vectors[pass].draw(ctx);
             Self::draw_text_glyph_batches(ctx, glyph_atlas, streams, &uploads.text[pass], stats);
             // Underlines, overlines and strike-throughs, over the glyphs.
             if let Some(lines) = &uploads.lines[pass] {
                 lines.draw_quads(&mut ctx.pass, ctx.pipes.quad());
             }
         }
-        if ctx.params.frame_glyphs.has_images() { self.draw_inline_images(ctx, true); }
+        self.draw_inline_images(ctx, &layers.media, true);
     }
 }
 

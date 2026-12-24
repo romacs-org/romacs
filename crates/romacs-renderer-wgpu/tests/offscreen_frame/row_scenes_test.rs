@@ -8,7 +8,8 @@
 use super::*;
 use romacs_display_protocol::FrameGlyphBuilder;
 use romacs_display_protocol::face::UnderlineStyle;
-use romacs_display_protocol::frame_glyphs::{FringeBitmapData, FringeSide, WindowCursor};
+use romacs_display_protocol::frame_glyphs::{FringeBitmapData, FringeSide, RuleStyle, StretchLook, TreeConnector, TreeNodeKind, WindowCursor};
+use romacs_display_protocol::{Rect, SurfaceId, SurfacePresentation};
 use romacs_display_protocol::display_rows::{DisplayRow, FrameRow, FrameRows, INKS_PER_SLOT, Look, PlacedRow, RowExtra, RowGlyph, RowInk, RowKind};
 use romacs_renderer_wgpu::RowCache;
 use std::sync::Arc;
@@ -355,7 +356,17 @@ fn freeze(glyphs: &[FrameGlyph], top: f32, cell: (f32, f32), kept: &mut Vec<Arc<
                 let at = u32::try_from(extras.len() - 1).unwrap_or(u32::MAX);
                 row_glyph(RowKind::Stretch, at, (*x, *y, *width, *height, 0.0), *box_vertical_edges)
             }
-            _ => unreachable!("a scene's text rows hold characters and stretches"),
+            FrameGlyph::Image { x, y, width, height, image_id, source_rect, slot_rect, box_vertical_edges, .. } => {
+                extras.push(RowExtra::Image { image: *image_id, source: *source_rect, slot: [slot_rect.x, slot_rect.y - top, slot_rect.width, slot_rect.height] });
+                let at = u32::try_from(extras.len() - 1).unwrap_or(u32::MAX);
+                row_glyph(RowKind::Image, at, (*x, *y, *width, *height, 0.0), *box_vertical_edges)
+            }
+            FrameGlyph::Surface { x, y, width, height, surface_id, presentation, box_vertical_edges, .. } => {
+                extras.push(RowExtra::Surface(*surface_id, *presentation));
+                let at = u32::try_from(extras.len() - 1).unwrap_or(u32::MAX);
+                row_glyph(RowKind::Surface, at, (*x, *y, *width, *height, 0.0), *box_vertical_edges)
+            }
+            _ => unreachable!("a scene's text rows hold no other glyph"),
         });
     }
     let row = DisplayRow::new(frozen, extras);
@@ -372,7 +383,9 @@ fn freeze(glyphs: &[FrameGlyph], top: f32, cell: (f32, f32), kept: &mut Vec<Arc<
 fn placed(frame: &FrameGlyphBuffer, kept: &mut Vec<Arc<DisplayRow>>) -> FrameGlyphBuffer {
     let line = |glyph: &FrameGlyph| match glyph {
         FrameGlyph::Char { row_role: GlyphRowRole::Text, window_id, y, .. }
-        | FrameGlyph::Stretch { row_role: GlyphRowRole::Text, window_id, y, .. } => Some((*window_id, y.to_bits())),
+        | FrameGlyph::Stretch { row_role: GlyphRowRole::Text, window_id, y, .. }
+        | FrameGlyph::Image { row_role: GlyphRowRole::Text, window_id, y, .. }
+        | FrameGlyph::Surface { row_role: GlyphRowRole::Text, window_id, y, .. } => Some((*window_id, y.to_bits())),
         _ => None,
     };
     let (glyphs, mut out) = (frame.glyph_list(), FrameGlyphBuffer { rows: FrameRows::default(), ..frame.clone() });
@@ -427,6 +440,64 @@ fn a_frame_of_placed_rows_equals_it_drawn_whole() {
 #[test]
 fn a_frame_of_placed_rows_equals_it_drawn_whole_at_a_fractional_scale() {
     placed_rows_equal_whole(1.5);
+}
+
+const MEDIA: u32 = 9;
+
+/// A window's text rows, placed, OFF pixels scrolled under a clip that cuts
+/// the first and last: characters, then an image, a surface or a rule and
+/// a tree connector. IDENTITY is the frame's layout identity.
+fn mixed_frame(off: f32, identity: u64, kept: &mut Vec<Arc<DisplayRow>>) -> FrameGlyphBuffer {
+    let mut frame = FrameGlyphBuffer::with_size(px::of(W), px::of(H));
+    (frame.char_width, frame.char_height, frame.layout_identity) = (CELL, ROW, identity);
+    face(&mut frame, NORMAL, Color::WHITE, Color::BLACK);
+    let mut builder = FrameGlyphBuilder::new(&mut frame);
+    builder.set_draw_context(DisplayWindowId::new(1), GlyphRowRole::Text, Some(Rect::new(0.0, 4.0, px::of(W), 36.0)));
+    for (line, text) in ["ab", "cd", "ef", "gh", "ij"].into_iter().enumerate() {
+        let y = px::count(line) * ROW - off;
+        for (col, ch) in text.chars().enumerate() {
+            builder.add_char(ch, (px::count(col) * CELL, y, builder.slot_row(y)), (CELL, ROW, 9.0), FaceId::new(NORMAL), BoxVerticalEdges::Both);
+        }
+        let (at, id) = ((20.0, y, builder.slot_row(y)), FaceId::new(NORMAL));
+        match line {
+            0 | 3 => builder.add_image((ImageId::new(MEDIA), ImageSourceRect::FULL), at, (16.0, ROW), Rect::new(20.0, y, 16.0, ROW), id),
+            1 | 4 => builder.add_surface((SurfaceId::new(MEDIA), SurfacePresentation::default()), at, (16.0, ROW), id),
+            _ => {
+                let tree = TreeConnector { step_px: 8, rails: 1, node: TreeNodeKind::Ring, rail_color: Color::GREEN, node_color: Color::RED, ..TreeConnector::default() };
+                let look = StretchLook { tree: Some(Box::new(tree)), rule: Some(RuleStyle::Double), ..StretchLook::default() };
+                builder.add_stretch(at, (16.0, ROW), Color::BLACK, id, look);
+            }
+        }
+    }
+    placed(&frame, kept)
+}
+
+/// Rows of text with media and marks among it are read once, when they are
+/// tessellated: a replay reads no glyph of them, and shows what the image
+/// and the surface hold by then.
+#[test]
+fn a_replay_reads_no_glyph_of_rows_mixing_text_with_media_and_marks() {
+    let Some(mut h) = try_harness() else {
+        eprintln!("SKIP: no GPU adapter");
+        return;
+    };
+    let (mut rows, mut kept) = (RowCache::default(), Vec::new());
+    let frame = mixed_frame(0.0, 1, &mut kept);
+    rows_equal_whole(&mut h, &mut rows, &frame, 1.0, false, "nothing loaded");
+    let empty = super::row_cache_test::whole(&mut h, &frame, 1.0, false);
+    upload_test_image(&mut h.renderer, MEDIA, (2, 2), [255, 0, 0, 255].repeat(4));
+    let texture = romacs_renderer_wgpu::renderer::external_surfaces::texture(h.renderer.device(), (8, 8), wgpu::TextureFormat::Bgra8UnormSrgb);
+    super::row_cache_test::paint_surface(&h, &texture, [255, 0, 0, 255]);
+    h.renderer.install_external_surface(MEDIA, texture).expect("installed");
+    let loaded = rows_equal_whole(&mut h, &mut rows, &frame, 1.0, false, "loaded since");
+    assert_eq!((loaded.replayed, loaded.read), (1, 0), "media that arrived shows with no walk");
+    assert!(super::row_cache_test::whole(&mut h, &frame, 1.0, false) != empty, "the media shows");
+    for (identity, off) in (2..).zip([5.0, 12.0, 29.0, 0.0]) {
+        let frame = mixed_frame(off, identity, &mut kept);
+        rows_equal_whole(&mut h, &mut rows, &frame, 1.0, false, "scrolled");
+        let replay = rows_equal_whole(&mut h, &mut rows, &frame, 1.0, false, "scrolled, again");
+        assert_eq!((replay.replayed, replay.read), (1, 0), "at {off}");
+    }
 }
 
 #[test]
