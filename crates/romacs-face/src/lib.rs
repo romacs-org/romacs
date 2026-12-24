@@ -11,9 +11,8 @@
 //!   depth/size-bounded [`BoundedDatum`] at every data boundary.
 //! * Every theme, remapping and palette carries a [`Generation`] minted at
 //!   construction. Changing anything yields a new value with a new
-//!   generation, so caches keyed by generation ([`FaceCache`]) cannot serve
+//!   generation, so caches keyed by generation cannot serve
 //!   stale data and need no manually bumped counter.
-//! * Switching themes swaps one value for another ([`ActiveTheme`]).
 //!
 //! This crate depends on no evaluator and no layout engine. It holds no
 //! Lisp handles: the moving collector has nothing here to trace.
@@ -24,20 +23,16 @@
 //! are the reference model the parity tests hold against pinned GNU.
 
 pub mod attr;
-pub mod cache;
 pub mod datum;
 pub mod palette;
-pub mod remap;
 pub mod registry;
+pub mod remap;
 pub mod spec;
 pub mod theme;
 
 pub use attr::{Attribute, Attrs, AttrsBuilder, Height, Slot, Value};
-pub use cache::FaceCache;
 pub use datum::{BoundedDatum, Datum, DatumError, LispGraph, NodeView};
 pub use palette::{Palette, PaletteError, PaletteValue};
 pub use remap::{FaceRef, FaceSource, LiveView, Remap, View};
 pub use spec::{Background, Collapsed, FaceDef, FaceError};
-pub use theme::{
-    ActiveTheme, Base, Deffaces, Generation, Inherit, Theme, ThemeSpec, UserOverrides,
-};
+pub use theme::{Base, Deffaces, Generation, Inherit, Theme, ThemeSpec, UserOverrides};

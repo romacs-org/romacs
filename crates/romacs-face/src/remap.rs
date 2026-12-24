@@ -4,8 +4,8 @@
 //! linked list of "named merge points" on the C stack. Here a remapping is
 //! a value with its own [`Generation`]; binding to a [`Theme`] produces an
 //! immutable [`View`]. C merge points are replayed iteratively, preserving
-//! transitive remapping barriers. [`crate::FaceCache`] memoizes each realized
-//! face. Cycles between distinct remapping entries are rejected at binding;
+//! transitive remapping barriers.
+//! Cycles between distinct remapping entries are rejected at binding;
 //! inheritance backreferences use GNU's normal/remap hiding rules.
 
 use std::sync::Arc;
