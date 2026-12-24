@@ -9,6 +9,8 @@ use romacs_display_protocol::text_animation::{LogoColours, MarkStyle, TextAnimat
 use std::collections::VecDeque;
 use std::num::NonZeroU16;
 
+mod covers;
+
 const MS: Duration = Duration::from_millis(1);
 
 /// A frame drawn at AT on a 60 Hz display.

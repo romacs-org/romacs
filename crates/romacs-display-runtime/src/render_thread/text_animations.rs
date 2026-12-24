@@ -25,7 +25,7 @@ use romacs_display_protocol::display_rows::{FrameRow, RowKind};
 use romacs_display_protocol::frame_time::{EventTime, FrameSample};
 use romacs_display_protocol::{FrameGlyph, FrameGlyphBuffer};
 use romacs_display_protocol::types::Point;
-use romacs_display_protocol::text_animation::{MotionOverlay, TextAnimation, clear, paint};
+use romacs_display_protocol::text_animation::{Block, MotionOverlay, TextAnimation, clear, paint};
 use romacs_renderer_wgpu::{WgpuGlyphAtlas, WgpuRenderer};
 use rustc_hash::FxHashSet;
 use std::collections::BTreeMap;
@@ -33,7 +33,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use super::motion_clock::{LOOP_RATE, Motion};
-use covers::Covers;
+use covers::{Covers, Under};
 use super::page_scenes::{self, PageScene};
 
 mod covers;
@@ -245,21 +245,21 @@ impl TextAnimations {
         self.covers.begin_pass();
         if self.running.is_empty() { return; }
         let windows = self.overlay_windows(frame).unwrap_or_default();
-        let halted = self.halted();
-        for running in self.running.values_mut() {
-            let window = running.animation.window;
-            if running.animation.kind.overlaid() {
-                if !windows.contains(&window) {
-                    running.awaiting_child = true;
-                    continue;
-                }
-                if let Some(overlay) = running.overlay(frame, self.dynamic, halted) {
-                    apply_overlay(Arc::make_mut(frame), window, overlay, &mut self.covers);
-                }
-            } else {
-                let frame = Arc::make_mut(frame);
-                running.paint_cells(frame);
-                frame.layout_identity = 0;
+        let (dynamic, halted) = (self.dynamic, self.halted());
+        let mut running: Vec<&mut Running> = self.running.values_mut().collect();
+        running.retain_mut(|r| {
+            r.awaiting_child = r.animation.kind.overlaid() && !windows.contains(&r.animation.window);
+            !r.awaiting_child
+        });
+        // Cells and scenes change what overlays after them are placed on.
+        if running.iter().any(|r| !r.animation.kind.overlaid()) {
+            Arc::make_mut(frame).layout_identity = 0;
+        }
+        for alike in running.chunk_by_mut(|a, b| a.animation.kind.overlaid() == b.animation.kind.overlaid()) {
+            if !alike[0].animation.kind.overlaid() {
+                for running in alike { running.paint_cells(Arc::make_mut(frame)); }
+            } else if let Some(over) = Overlaid::over(frame, alike, &mut self.covers, dynamic, halted) {
+                over.apply(Arc::make_mut(frame));
             }
         }
     }
@@ -268,17 +268,13 @@ impl TextAnimations {
     /// cells stay the root frame's.
     pub(crate) fn painted_child(&mut self, child: &FrameGlyphBuffer) -> Option<FrameGlyphBuffer> {
         let windows = self.overlay_windows(child)?;
-        let halted = self.halted();
-        let mut painted = None;
-        for running in self.running.values_mut() {
-            let window = running.animation.window;
-            if running.animation.kind.overlaid() && windows.contains(&window)
-                && let Some(overlay) = running.overlay(painted.as_ref().unwrap_or(child), self.dynamic, halted)
-            {
-                apply_overlay(painted.get_or_insert_with(|| child.clone()), window, overlay, &mut self.covers);
-            }
-        }
-        painted
+        let (dynamic, halted) = (self.dynamic, self.halted());
+        let mut running: Vec<&mut Running> = self.running.values_mut()
+            .filter(|r| r.animation.kind.overlaid() && windows.contains(&r.animation.window)).collect();
+        let over = Overlaid::over(child, &mut running, &mut self.covers, dynamic, halted)?;
+        let mut painted = child.clone();
+        over.apply(&mut painted);
+        Some(painted)
     }
 
     /// Only after the live children paint do we know which overlays
@@ -329,22 +325,23 @@ impl Running {
         if let Some((_, cells)) = &self.cells { paint(frame, &placed, cells); }
     }
 
-    /// Report visibility even when the frame needs no write.
-    fn overlay(&mut self, frame: &FrameGlyphBuffer, dynamic: bool, halted: bool) -> Option<MotionOverlay> {
-        let animation = &self.animation;
-        let settled = animation.kind.settles_after().is_some_and(|end| self.moved >= end);
-        if !dynamic || (settled && !animation.kind.covers()) {
-            self.report(Drawn::Cells);
-            return None;
-        }
-        let still = animation.still || !self.runs(halted, None);
-        let Some(overlay) = animation.overlay(frame, self.moved, still) else {
+    /// Whether a frame that shows its text draws it over that: not without
+    /// a GPU, nor a flash that has settled.
+    fn drawn_over(&self, dynamic: bool) -> bool {
+        let kind = &self.animation.kind;
+        dynamic && (kind.covers() || kind.settles_after().is_none_or(|end| self.moved < end))
+    }
+
+    /// Its overlay in BLOCK, None where the frame does not show it.
+    fn overlay(&mut self, block: Option<Block>, halted: bool) -> Option<MotionOverlay> {
+        let Some(block) = block else {
             self.report(Drawn::Hidden);
             return None;
         };
-        let r = overlay.rect;
+        let still = self.animation.still || !self.runs(halted, None);
+        let r = block.0;
         self.report(Drawn::Overlay(kurbo::Rect::new(f64::from(r.x), f64::from(r.y), f64::from(r.right()), f64::from(r.bottom()))));
-        Some(overlay)
+        Some(self.animation.overlay(block, self.moved, still))
     }
 
     /// Keep how this frame draws it; say so when that changed.  Once it is
@@ -367,14 +364,35 @@ impl Running {
     }
 }
 
-/// Draw OVERLAY over WINDOW's text in FRAME. A flash washes over the glyph
-/// pass, so FRAME's retained picture stays valid; one that covers its text
-/// takes it out through COVERS, which names what is left.
-fn apply_overlay(frame: &mut FrameGlyphBuffer, window: u64, overlay: MotionOverlay, covers: &mut Covers) {
-    if overlay.kind.covers() {
-        covers.take_out(frame, window, overlay.rect);
+/// What a frame's overlaid animations draw over it. A flash washes over the
+/// glyph pass, so the frame's retained picture stays valid; those that cover
+/// their text take it out (`covers`), which names what is left.
+struct Overlaid {
+    overlays: Vec<MotionOverlay>,
+    under: Arc<Under>,
+}
+
+impl Overlaid {
+    /// RUNNING over FRAME, each telling how it is drawn; None where FRAME
+    /// shows none of them.
+    fn over(frame: &FrameGlyphBuffer, running: &mut [&mut Running], covers: &mut Covers, dynamic: bool, halted: bool) -> Option<Self> {
+        let mut drawn = Vec::with_capacity(running.len());
+        for running in running {
+            if running.drawn_over(dynamic) { drawn.push(running); } else { running.report(Drawn::Cells); }
+        }
+        if drawn.is_empty() { return None; }
+        let under = covers.under(frame, &drawn.iter().map(|r| &r.animation).collect::<Vec<_>>());
+        let overlays: Vec<_> = drawn.into_iter().zip(&under.blocks)
+            .filter_map(|(running, block)| running.overlay(*block, halted)).collect();
+        (!overlays.is_empty()).then_some(Self { overlays, under })
     }
-    frame.motion_overlays.push(overlay);
+
+    fn apply(self, frame: &mut FrameGlyphBuffer) {
+        if let Some((rows, identity)) = &self.under.left {
+            (frame.rows, frame.layout_identity) = (rows.clone(), *identity);
+        }
+        frame.motion_overlays.extend(self.overlays);
+    }
 }
 
 /// Windows whose text rows show at least one character in FRAME, without

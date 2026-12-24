@@ -1,58 +1,133 @@
-//! The text a covering overlay takes out of the frame it is drawn over.
+//! The text covering overlays take out of the frame they are drawn over.
 //!
-//! What is left is told by the frame's layout, its background and the
-//! block covered, none of which moves with the overlay: the last pass's
-//! are kept, each under a layout identity of its own, so a mark that goes
-//! on turning over an unchanged frame clears nothing again and the frame
-//! it is drawn over replays.
+//! What is left is told by the frame's layout, its background and what
+//! places each block, none of which moves with the overlays: the last
+//! pass's is kept, one a frame, under a layout identity of its own, so
+//! marks that go on turning over an unchanged frame read and clear nothing
+//! again and the frame they are drawn over replays.
 use romacs_display_protocol::display_rows::{FrameRow, FrameRows};
 use romacs_display_protocol::face::FaceAttributes;
-use romacs_display_protocol::types::Color;
+use romacs_display_protocol::text_animation::{Block, TextAnimation};
+use romacs_display_protocol::types::{Color, DisplayFrameId};
 use romacs_display_protocol::{FaceId, FrameGlyph, FrameGlyphBuffer, Rect};
 use rustc_hash::FxHashSet;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-/// A frame with one block of text taken out.
-struct Cover {
-    /// The layout it was taken out of, itself another's when blocks went
-    /// before; its background, which a child's identity does not tell and
-    /// which decides what cells go; the window and the block in it.
-    of: (u64, Color, u64, Rect),
-    rows: FrameRows,
-    /// The layout identity of what is left.
-    identity: u64,
+/// What decides where a frame lays an animation's block
+/// (`TextAnimation::anchored_block`), and whether the text there goes.
+#[derive(PartialEq)]
+struct Ask {
+    window: u64,
+    rise: Option<(f32, f32)>,
+    row_byte: Option<u32>,
+    size: (u32, u32),
+    covers: bool,
+}
+
+impl Ask {
+    fn of(animation: &TextAnimation) -> Self {
+        let &TextAnimation { window, rise, row_byte, cols, rows, ref kind, .. } = animation;
+        Self { window, rise, row_byte, size: (cols, rows), covers: kind.covers() }
+    }
+}
+
+/// A frame under its overlays.
+pub(super) struct Under {
+    /// Each overlay's block, None where the frame does not show it.
+    pub(super) blocks: Vec<Option<Block>>,
+    /// The frame's rows without the text covered and their layout identity,
+    /// 0 where the frame had none; None where none was covered.
+    pub(super) left: Option<(FrameRows, u64)>,
+}
+
+/// What the last pass drew over one frame.
+struct Kept {
+    frame: DisplayFrameId,
+    /// The frame's layout, and its background, which a child's identity
+    /// does not tell and which decides what cells go.
+    source: (u64, Color),
+    asks: Vec<Ask>,
+    under: Arc<Under>,
     /// Whether this pass drew it.
     drawn: bool,
 }
 
+impl Kept {
+    /// The blocks taken out, in order.
+    fn covered(&self) -> impl Iterator<Item = (u64, Rect)> {
+        covered(&self.asks, &self.under.blocks)
+    }
+}
+
 /// The covers of the last pass over a window's root and child frames.
 #[derive(Default)]
-pub(super) struct Covers(Vec<Cover>);
+pub(super) struct Covers(Vec<Kept>);
 
 impl Covers {
-    /// Begin a pass: a cover the last one did not draw goes.
+    /// Begin a pass: a frame the last one did not draw goes.
     pub(super) fn begin_pass(&mut self) {
-        self.0.retain_mut(|cover| std::mem::take(&mut cover.drawn));
+        self.0.retain_mut(|kept| std::mem::take(&mut kept.drawn));
     }
 
-    /// Take WINDOW's text inside RECT out of FRAME, as last time where that
-    /// was from the same frame. One of no known identity stays so.
-    pub(super) fn take_out(&mut self, frame: &mut FrameGlyphBuffer, window: u64, rect: Rect) {
+    /// FRAME under OVERLAID, each placed over what those before it left: as
+    /// last time where FRAME and what places them are the same. Nothing is
+    /// kept of a frame of no known identity.
+    pub(super) fn under(&mut self, frame: &FrameGlyphBuffer, overlaid: &[&TextAnimation]) -> Arc<Under> {
         if frame.layout_identity == 0 {
-            clear_within_pruned(frame, window, rect);
-            return;
+            return Arc::new(take_out(frame, overlaid));
         }
-        let of = (frame.layout_identity, frame.background, window, rect);
-        let at = self.0.iter().position(|cover| cover.of == of).unwrap_or_else(|| {
-            clear_within_pruned(frame, window, rect);
-            self.0.push(Cover { of, rows: frame.rows.clone(), identity: next_identity(), drawn: true });
-            self.0.len() - 1
-        });
-        let cover = &mut self.0[at];
-        cover.drawn = true;
-        frame.rows = cover.rows.clone();
-        frame.layout_identity = cover.identity;
+        let (id, source) = (frame.frame_placement.frame(), (frame.layout_identity, frame.background));
+        let last = self.0.iter().position(|kept| kept.frame == id).map(|at| self.0.swap_remove(at))
+            .filter(|kept| kept.source == source);
+        let mut kept = match last {
+            Some(kept) if kept.asks.len() == overlaid.len() && kept.asks.iter().zip(overlaid).all(|(ask, now)| *ask == Ask::of(now)) => kept,
+            last => fresh(frame, overlaid, last.as_ref()),
+        };
+        kept.drawn = true;
+        let under = kept.under.clone();
+        self.0.push(kept);
+        under
     }
+}
+
+/// FRAME under OVERLAID, computed. What is left keeps LAST's identity where
+/// the same blocks went from the same frame: a flash over them came or went.
+fn fresh(frame: &FrameGlyphBuffer, overlaid: &[&TextAnimation], last: Option<&Kept>) -> Kept {
+    let asks: Vec<Ask> = overlaid.iter().map(|animation| Ask::of(animation)).collect();
+    let mut under = take_out(frame, overlaid);
+    if let Some((_, identity)) = &mut under.left {
+        *identity = last.filter(|last| last.covered().eq(covered(&asks, &under.blocks)))
+            .and_then(|last| last.under.left.as_ref())
+            .map_or_else(next_identity, |(_, identity)| *identity);
+    }
+    Kept {
+        frame: frame.frame_placement.frame(),
+        source: (frame.layout_identity, frame.background),
+        asks,
+        under: Arc::new(under),
+        drawn: true,
+    }
+}
+
+/// The window and block of each of ASKS that covers its text.
+fn covered(asks: &[Ask], blocks: &[Option<Block>]) -> impl Iterator<Item = (u64, Rect)> {
+    asks.iter().zip(blocks).filter(|(ask, _)| ask.covers)
+        .filter_map(|(ask, block)| block.map(|(rect, ..)| (ask.window, rect)))
+}
+
+/// Place OVERLAID over FRAME one after the other, taking out the text each
+/// covers: one whose anchor went under another is not shown.
+fn take_out(frame: &FrameGlyphBuffer, overlaid: &[&TextAnimation]) -> Under {
+    let mut left: Option<FrameGlyphBuffer> = None;
+    let blocks = overlaid.iter().map(|animation| {
+        let block = animation.anchored_block(left.as_ref().unwrap_or(frame))?;
+        if animation.kind.covers() {
+            clear_within_pruned(left.get_or_insert_with(|| frame.clone()), animation.window, block.0);
+        }
+        Some(block)
+    }).collect();
+    Under { blocks, left: left.map(|frame| (frame.rows, 0)) }
 }
 
 /// An identity no other frame has: layout counts its own up from one, and
