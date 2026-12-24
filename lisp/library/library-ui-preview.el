@@ -4,10 +4,10 @@
 
 ;;; Commentary:
 ;; What the Library screen tells of the item selected, more than its row:
-;; `library-ui-preview-lines' says it.  `library-ui-preview-card' puts it on a
-;; card, text under a list with room for it.  Elsewhere `library-ui-preview-float'
-;; has a layer over the window's last rows, whole ones, and the list goes on
-;; above it.
+;; `library-ui-preview-lines' says it, and `library-ui-preview-card' puts it on
+;; a card, text under a list with room for it.  Elsewhere the same card is in a
+;; layer over the window's last rows (`library-ui-preview-float'), whole ones as
+;; they are displayed, and the list goes on above it.
 
 ;;; Code:
 
@@ -30,10 +30,12 @@ the notes' titles.")
                (names (and type
                            (list (library-type-get type :label) (library-type-get type :plural))))
                (fields (delq nil (list (and year (number-to-string year)) (car names)
-                                       ;; A source called as its type says nothing more.
-                                       (and source (not (member-ignore-case source names)) source)
-                                       (and tags (string-join tags ", "))))))
-    (and fields (library-ui--muted (string-join fields " · ")))))
+                                       ;; One called as its type says nothing more.
+                                       (and source (not (member-ignore-case source names))
+                                            source))))
+               (parts (append (mapcar #'library-ui--muted fields)
+                              (and tags (list (string-join tags (library-ui--muted ", ")))))))
+    (and parts (string-join parts (library-ui--muted " · ")))))
 
 (defun library-ui-preview--place (item)
   "Where ITEM was left, in words, or nil."
@@ -64,7 +66,8 @@ the notes' titles.")
 (defun library-ui-preview-lines (item width commands)
   "What to tell of ITEM, lines WIDTH columns wide at most: its title first and
 last the keys, here, of COMMANDS, as `romacs-key-hints' has them."
-  (let ((progress (library-progress item)) (icon (library-ui--icon (plist-get item :type))))
+  (let ((progress (library-progress item)) (links (library-ui-preview--links item width))
+        (icon (library-ui--icon (plist-get item :type))))
     (delq nil
           (list (romacs-ui-card-head (romacs-truncate (plist-get item :title) (max 8 (- width 3)))
                                      :look 'accent :icon (unless (string-empty-p icon) icon))
@@ -72,8 +75,9 @@ last the keys, here, of COMMANDS, as `romacs-key-hints' has them."
                   (romacs-truncate fields width))
                 (library-ui-preview--place item)
                 (and progress (romacs-ui-progress progress width nil nil 'top))
-                (library-ui-preview--links item width)
-                (romacs-ui-rule :width width)
+                links
+                ;; The bar parts the keys from the rest as well.
+                (and (or links (not progress)) (romacs-ui-rule :width width))
                 (romacs-key-hints commands 'romacs-ui-card-note (max 20 width))))))
 
 (defun library-ui-preview-card (lines)
@@ -93,48 +97,98 @@ last the keys, here, of COMMANDS, as `romacs-key-hints' has them."
     (kill-buffer library-ui-preview--layer))
   (setq library-ui-preview--layer nil))
 
-(defun library-ui-preview--fill (lines)
-  "Write LINES, each after a rail, in the current buffer."
-  (let ((inhibit-read-only t)
-        (rail (concat (romacs-ui-rail 'romacs-ui-accent)
-                      (propertize " " 'display '(space :width 2)))))
-    (setq-local cursor-type nil truncate-lines t mode-line-format nil header-line-format nil)
-    (erase-buffer)
-    (insert (mapconcat (lambda (line) (concat rail line)) lines "\n"))))
+(defconst library-ui-preview--air 14
+  "The pixels below the card in its layer: its box's own edge, then a gap.")
+
+(defconst library-ui-preview--edge 1 "The pixel left at the foot, of the window's own frame.")
+
+(defvar-local library-ui-preview--lines 0 "How many lines the card in this layer has.")
+(defvar-local library-ui-preview--put-at nil "Where this layer was put last.")
+
+(defun library-ui-preview--row (window y)
+  "The row WINDOW displays at the pixel Y of its text, or nil: (POSITION . TOP)."
+  (when-let* ((over (- (nth 1 (window-inside-pixel-edges window))
+                       (nth 1 (window-pixel-edges window))))
+              ;; It counts from above the header.
+              (posn (posn-at-x-y 0 (+ y over) window)) (at (posn-point posn))
+              (at (with-current-buffer (window-buffer window)
+                    (save-excursion (goto-char at) (pos-bol))))
+              (top (posn-at-point at window)))
+    (cons at (cdr (posn-x-y top)))))
 
 (defun library-ui-preview--room (window lines)
-  "How a layer of LINES covers the last rows of WINDOW, whole ones:
-\(ROWS PADDING . GAP), the rows above it, pixels inside its edges and below it."
-  (let* ((row (with-selected-window window (default-line-height)))
-         (text (* lines (frame-char-height (window-frame window))))
-         (all (window-body-height window t))
-         (rows (max 1 (/ (- all text (* 2 14)) row)))
-         (rest (max 0 (- all text (* rows row)))))
-    `(,rows ,(/ rest 2) . ,(% rest 2))))
+  "The first row the layer of a card of LINES covers in WINDOW.
+It is as `library-ui-preview--row' has it, the lowest that leaves the card
+its place."
+  (let* ((y (max 0 (- (window-body-height window t) library-ui-preview--air
+                      ;; A line over the card, for the box's edge and a gap.
+                      (* (1+ lines) (frame-char-height (window-frame window))))))
+         (row (library-ui-preview--row window y)))
+    ;; Where the text has ended there is no row to keep whole.
+    (if (and row (< (car row) (with-current-buffer (window-buffer window) (point-max))))
+        row
+      (cons (if row (car row) (window-end window)) y))))
 
-(defun library-ui-preview--uncover (window rows)
-  "Scroll WINDOW so that its point is on one of its first ROWS rows."
+(defun library-ui-preview--uncover (window from)
+  "Have the row at WINDOW's point be above the one at FROM, the first covered.
+A command that scrolls takes point along, and any other the window."
   (with-selected-window window
-    (let ((below (- (count-lines (window-start) (pos-bol)) (1- rows))))
-      (when (> below 0)
-        (set-window-start window (save-excursion
-                                   (goto-char (window-start))
-                                   (forward-line below)
-                                   (point)))))))
+    (cond ((< (point) (window-start)) (set-window-start window (pos-bol)))
+          ((>= (point) from)
+           (let ((lines (1+ (count-lines from (pos-bol)))))
+             (if (and (symbolp this-command) (get this-command 'scroll-command))
+                 (forward-line (- lines))
+               (set-window-start window (save-excursion (goto-char (window-start))
+                                                        (forward-line lines)
+                                                        (point)))))))))
+
+(defun library-ui-preview-keep-clear (window)
+  "Have this screen's layer, if it has one, cover no part of the row at
+WINDOW's point and of no other row a part, as they are displayed now."
+  (when-let* ((layer library-ui-preview--layer) ((buffer-live-p layer))
+              (lines (buffer-local-value 'library-ui-preview--lines layer)))
+    (library-ui-preview--uncover window (car (library-ui-preview--room window lines)))
+    (library-ui-preview--put window lines)))
+
+(defun library-ui-preview--breathe (slack)
+  "Share SLACK, the pixels the card in the current buffer leaves, over and
+under it.  No line is lower than one of text."
+  (let ((over (max 1.0 (/ slack 2.0 (frame-char-height)))) (inhibit-read-only t))
+    (put-text-property (point-min) (1+ (point-min)) 'display
+                       `(space :width (1) :height ,over :ascent 58))))
+
+(defun library-ui-preview--put (window lines)
+  "Put the layer, of a card of LINES, over WINDOW from a row to its foot."
+  (pcase-let* ((top (cdr (library-ui-preview--room window lines)))
+               (`(,left ,edge . ,_) (window-edges window t nil t))
+               (width (window-body-width window t)) (height (- (window-body-height window t) top
+                          library-ui-preview--edge))
+               (place (list window left edge top width height)))
+    (unless (equal place (buffer-local-value 'library-ui-preview--put-at library-ui-preview--layer))
+      (with-current-buffer library-ui-preview--layer
+        (setq library-ui-preview--put-at place)
+        (library-ui-preview--breathe
+         (- height (* lines (frame-char-height (window-frame window))))))
+      (let ((frame (romacs-layer-show library-ui-preview--layer
+                                      :position `(pixel ,left ,(+ edge top))
+                                      :root (window-frame window)
+                                      :columns (window-body-width window) :lines (1+ lines)
+                                      :parameters `((child-frame-border-width . 0)
+                                                    (romacs-layer-anchor . ,window)))))
+        (set-frame-size frame width height t)))))
 
 (defun library-ui-preview-float (lines window)
-  "Show LINES, `library-ui-preview-lines'', in a layer at the foot of WINDOW.
-It covers whole rows, and never the one at WINDOW's point."
+  "Show LINES, `library-ui-preview-lines'', in a layer at the foot of WINDOW,
+on the card and in the place there that they have under a few rows."
   (unless (buffer-live-p library-ui-preview--layer)
     (setq library-ui-preview--layer (generate-new-buffer " *library-preview*")))
-  (with-current-buffer library-ui-preview--layer (library-ui-preview--fill lines))
-  (pcase-let ((`(,rows ,padding . ,gap) (library-ui-preview--room window (length lines))))
-    (romacs-layer-show library-ui-preview--layer
-                       :position `(window-bottom-center ,window 16 ,gap)
-                       :columns (max 30 (- (window-body-width window) 6)) :lines (length lines)
-                       :parameters (romacs-layer-glass-parameters romacs-layer-glass
-                                                                  'romacs-ui-surface padding 10))
-    (library-ui-preview--uncover window rows)))
+  (with-current-buffer library-ui-preview--layer
+    (let ((inhibit-read-only t))
+      (setq-local cursor-type nil truncate-lines t mode-line-format nil header-line-format nil)
+      (erase-buffer)
+      (insert " \n" (library-ui-preview-card lines)))
+    (setq library-ui-preview--lines (length lines) library-ui-preview--put-at nil))
+  (library-ui-preview-keep-clear window))
 
 (provide 'library-ui-preview)
 ;;; library-ui-preview.el ends here

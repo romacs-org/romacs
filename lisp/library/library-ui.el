@@ -170,13 +170,15 @@ selected item, `few' under a few results alone, or nil."
   (unless (library-ui--results-p)
     (library-ui-home-settle)
     (library-ui-home-highlight))
+  ;; Whatever moved, the text or its size.
+  (when-let* ((window (get-buffer-window))) (library-ui-preview-keep-clear window))
   (library-ui--tell (and (library-ui--screen-preview library-ui--now) (library-ui--item))))
 
 (defun library-ui--tell (item)
   "Tell of ITEM: under the rows when they are a few, all there and leave room,
 else over the last rows if the screen is to tell of any.  Of nil, not at all."
   (let* ((held (romacs-list-rows-held)) (window (get-buffer-window))
-         (height (and window (window-body-height window)))
+         (height (and window (floor (window-body-height window) (library-ui-scale))))
          (few (and (library-ui--results-p) (cdr held)
                    (<= (car held) library-ui-inline-preview-max)))
          (told (and item (list item few (car held) (library-ui-width) height))))
@@ -184,19 +186,20 @@ else over the last rows if the screen is to tell of any.  Of nil, not at all."
     (unless (and told (equal told library-ui--told))
       (setq library-ui--told told)
       (let* ((asked (eq (library-ui--screen-preview library-ui--now) t))
-             (under (and few (library-ui--lines item 8)))
+             (under (and few (library-ui--lines item (library-ui-width))))
              (under (and under (or (null height) (<= (+ 7 (car held) (length under)) height))
                          under))
              (over (and item asked window (not under) (display-graphic-p)
-                        (library-ui--lines item 12))))
+                        ;; Its text is the frame's size, whatever the screen's.
+                        (library-ui--lines item (window-body-width window)))))
         (romacs-list-rows-frame
          'foot (and under (concat "\n\n" (library-ui-preview-card under) "\n")))
         (if over (library-ui-preview-float over window) (library-ui-preview-hide))
         (setq library-ui--telling (and (or under over) t))))))
 
-(defun library-ui--lines (item less)
-  "What to tell of ITEM, LESS columns than the screen wide."
-  (and item (library-ui-preview-lines item (max 20 (- (library-ui-width) less))
+(defun library-ui--lines (item width)
+  "What to tell of ITEM on a card in a window WIDTH columns wide."
+  (and item (library-ui-preview-lines item (max 20 (- width 8))
                                       '((library-ui-cite . "cite") (library-ui-done . "done")
                                         (library-ui-tag . "tag")))))
 
@@ -425,21 +428,17 @@ in the Library since."
 (romacs-mode-menu-register 'library-ui-mode 'library-ui-mode-map)
 
 (defun library-ui--header ()
-  "The header line: how many items there are, on Home, and the keys to know."
-  (let* ((results (library-ui--results-p))
-         (total (and (not results) (plist-get (library-ui--facts) :total)))
-         (hints (cond (results '((library-ui-open . "open") (library-ui-filter . "filter")
-                                 (library-ui-home . "home")
-                                 (library-ui-toggle-preview . "preview") (quit-window . "quit")))
-                      ((= total 0)
-                       '((library-ui-add . "add") (library-ui-refresh . "refresh")
-                         (quit-window . "quit")))
-                      (t '((library-ui-open . "open") (library-ui-filter . "filter")
-                           (library-ui-refresh . "refresh") (quit-window . "quit"))))))
-    (romacs-key-hints-after
-     (if results " "
-       (format " %s   " (propertize (concat (library-ui--count total) " items") 'face 'bold)))
-     hints 'library-ui-muted)))
+  "The header line: the keys to know."
+  (romacs-key-hints-after
+   " "
+   (cond ((library-ui--results-p)
+          '((library-ui-open . "open") (library-ui-filter . "filter") (library-ui-home . "home")
+            (library-ui-toggle-preview . "preview") (quit-window . "quit")))
+         ((= (plist-get (library-ui--facts) :total) 0)
+          '((library-ui-add . "add") (library-ui-refresh . "refresh") (quit-window . "quit")))
+         (t '((library-ui-open . "open") (library-ui-filter . "filter")
+              (library-ui-refresh . "refresh") (quit-window . "quit"))))
+   'library-ui-muted))
 
 (defun library-ui--none ()
   "What the list says when it has no row."
