@@ -212,7 +212,9 @@ the model is not known; its account on hover."
          (harness (romacs-agent-summary-harness summary))
          (model (or (romacs-agent-summary-model summary) (romacs-agent-summary-selected-model summary)))
          (icon (and romacs-agent-glyphs (fboundp 'romacs-agent-ui--harness-icon) (romacs-agent-ui--harness-icon harness)))
-         (text (romacs-agent-ui--instance (and harness (not (and icon model)) (symbol-name harness)) harness model nil)))
+         ;; An icon the font lacks is the name already.
+         (name (and harness (not (and icon (or model (equal icon (symbol-name harness))))) (symbol-name harness)))
+         (text (romacs-agent-ui--instance name harness model nil)))
     (propertize (string-join (delq nil (list icon (and (not (string-empty-p text)) text))) " ")
                 'help-echo (format "account %s" (romacs-agent-summary-provider summary)))))
 

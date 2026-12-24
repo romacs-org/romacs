@@ -194,6 +194,7 @@
         (run-hooks 'after-setting-font-hook)
         (romacs-agent-board--refresh)
         (should (string-search "codex" (buffer-string)))
+        (should-not (string-search "codex codex" (buffer-string)))
         (should-not (string-search "Z" (buffer-string)))
         (setq romacs-agent-glyphs nil)
         (romacs-agent-board--refresh)
