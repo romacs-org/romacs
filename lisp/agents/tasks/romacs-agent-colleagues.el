@@ -150,39 +150,41 @@ Its end marks the worktree again, which the call may have changed."
     (not (or (romacs-agent-summary-cancelled summary) (eq (romacs-agent-summary-state-key summary) 'settled)))))
 
 (defun romacs-agent-colleagues--count ()
-  "Worktree roots to ((LEAD . CALLS)...)."
+  "Leads to ((ROOT . CALLS)...), where they and their tasks work."
   (let ((counts (make-hash-table :test #'equal)))
     (maphash (lambda (id place)
                (let ((lead (romacs-agent-colleagues--lead id)))
                  (pcase-dolist (`(,root ,calls ,_) (car place))
-                   (cl-incf (alist-get lead (gethash root counts) 0 nil #'equal) calls))))
+                   (cl-incf (alist-get root (gethash lead counts) 0 nil #'equal) calls))))
              (romacs-agent-colleagues--all))
     counts))
 
-(defun romacs-agent-colleagues--leave-main (roots)
-  "ROOTS of one lead without a main checkout, where it only looks around
-when it has a linked worktree of the repository too."
+(defun romacs-agent-colleagues--looked-at-p (root counts)
+  "Whether ROOT of COUNTS, one lead's, is a main checkout it only looks
+around in, having a linked worktree of the repository too."
   (cl-flet ((common (root)
               (when-let* ((changes (romacs-agent-changes-of root))) (romacs-agent-changes-common changes))))
-    (cl-remove-if (lambda (root)
-                    (and (equal (common root) (expand-file-name ".git" root))
-                         (cl-some (lambda (other) (and (not (equal other root)) (equal (common other) (common root))))
-                                  roots)))
-                  roots)))
+    (and (equal (common root) (expand-file-name ".git" root))
+         (cl-loop for (other . calls) in counts
+                  thereis (and (>= calls romacs-agent-colleagues--uses) (not (equal other root))
+                               (equal (common other) (common root)))))))
 
 (defun romacs-agent-colleagues--assign ()
   "Say again which lead works where: who made most calls there.
 One no longer at work leaves it no one's, not a later reader's."
-  (let ((owners (make-hash-table :test #'equal)) (roots (make-hash-table :test #'equal)))
-    (maphash (lambda (root counts)
-               (pcase-let ((`(,lead . ,calls) (car (sort counts (lambda (a b) (> (cdr a) (cdr b)))))))
-                 (when (and (>= calls romacs-agent-colleagues--uses) (romacs-agent-colleagues--present-p lead))
-                   (push root (gethash lead roots)))))
+  (let ((most (make-hash-table :test #'equal))
+        (owners (make-hash-table :test #'equal)) (roots (make-hash-table :test #'equal)))
+    (maphash (lambda (lead counts)
+               (pcase-dolist (`(,root . ,calls) counts)
+                 (when (and (>= calls romacs-agent-colleagues--uses) (> calls (cdr (gethash root most '(nil . 0))))
+                            (not (romacs-agent-colleagues--looked-at-p root counts)))
+                   (puthash root (cons lead calls) most))))
              (romacs-agent-colleagues--count))
-    (maphash (lambda (lead all)
-               (dolist (root (puthash lead (romacs-agent-colleagues--leave-main all) roots))
-                 (puthash root lead owners)))
-             roots)
+    (maphash (lambda (root best)
+               (when (romacs-agent-colleagues--present-p (car best))
+                 (puthash root (car best) owners)
+                 (push root (gethash (car best) roots))))
+             most)
     (setq romacs-agent-colleagues--owners owners romacs-agent-colleagues--roots roots)))
 
 (defun romacs-agent-colleagues--compare ()

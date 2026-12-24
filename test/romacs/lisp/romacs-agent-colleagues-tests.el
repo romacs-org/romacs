@@ -206,6 +206,11 @@ edits, of those who work elsewhere."
       (should (= 0 (hash-table-count (romacs-agent-changes-files (romacs-agent-changes-of two)))))
       (should-not (romacs-agent-colleagues--sharing romacs-agent-colleagues-tests--a))
       (should-not (romacs-agent-colleagues--sharing romacs-agent-colleagues-tests--b))
+      ;; Who looks around there most does not hide who works there.
+      (let ((user (romacs-agent-colleagues-tests--session "c0113a90-0000-4000-8000-000000000003" 'claude "User" main)))
+        (romacs-agent-colleagues-tests--works user main)
+        (romacs-agent-colleagues-tests--round)
+        (should (equal (romacs-agent-colleagues--worktrees (romacs-agent-id user)) (list main))))
       ;; Nor does ONE become the reader's once its author is gone.
       (romacs-agent-colleagues-tests--works reader one)
       (setf (romacs-agent-cancelled sweep) t)
