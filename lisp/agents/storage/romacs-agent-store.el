@@ -356,13 +356,14 @@ Calls DONE with `(ok t)' or `(error ERR)'."
 
 (defun romacs-agent-store-queued-put (id item &optional done wanted)
   "Keep ITEM, waiting in the queue of the session ID names, in `DIR/queued.json'.
-WANTED, when given, is asked as the row is written: nil writes none."
+WANTED, when given, is asked as the row is written: nil leaves the rows alone."
   (romacs-agent-store--queued-mutate
    id
    (lambda (items)
-     (let ((item-id (romacs-agent-item-id item)))
-       (append (cl-remove-if (lambda (row) (equal (romacs-agent-item-id row) item-id)) items)
-               (and (or (null wanted) (funcall wanted)) (list item)))))
+     (if (and wanted (not (funcall wanted))) items
+       (let ((item-id (romacs-agent-item-id item)))
+         (append (cl-remove-if (lambda (row) (equal (romacs-agent-item-id row) item-id)) items)
+                 (list item)))))
    done))
 
 (defun romacs-agent-store--replace-queued (rows items)
@@ -448,45 +449,56 @@ Call DONE with the result of the single write."
 prompt either, written at once or not at all."
   (not (or (romacs-agent-item-delivered item) (romacs-agent-item-valid item) (romacs-agent-item-token item))))
 
-(defun romacs-agent--keep-item (session item &optional done wanted)
+(defvar romacs-agent-store--saving nil
+  "Saves under way (`romacs-agent--keep-item'), each (ITEM . WANTED).
+A save can wait while its item is sent or dropped: WANTED is nil once it
+is let go (`romacs-agent--unkeep-items'), which finds no row to remove.")
+
+(defun romacs-agent--keep-item (session item &optional done)
   "Keep ITEM, waiting in SESSION's queue, across a restart in `DIR/queued.json'
 when the agents' state root exists.  Marks the session (`romacs-agent-mark')
 and sets ITEM kept only once the durable write succeeds.  DONE, when given,
 receives `(ok VALUE)' or `(error ERR)', or `(ok nil)' when nothing is written;
-returns that same answer.  The write can wait while ITEM is sent or let
-go: WANTED, when given, says as it is made whether to keep ITEM still."
+returns that same answer."
   (if (not (and (romacs-agent--keepable-p item) (not (romacs-agent-item-kept item))
                 (file-directory-p (romacs-agent--state-root)) (romacs-agent--encodable-p item)))
       (progn (when done (funcall done '(ok nil))) '(ok nil))
     (setf (romacs-agent-item-id item) (or (romacs-agent-item-id item) (romacs-agent--uuid)))
-    (let ((result nil) (keep t))
-      (romacs-agent-store-queued-put
-       (romacs-agent-id session) item
-       (lambda (answer)
-         (setq result answer)
-         (when (and keep (eq (car answer) 'ok))
-           ;; Before the mark, whose write can wait.
-           (setf (romacs-agent-item-kept item) t)
-           (romacs-agent-mark (romacs-agent-id session) 'queued t))
-         (when done (funcall done answer)))
-       (lambda () (setq keep (or (null wanted) (funcall wanted)))))
+    (let ((result nil) (save (cons item t)))
+      (push save romacs-agent-store--saving)
+      (unwind-protect
+          (romacs-agent-store-queued-put
+           (romacs-agent-id session) item
+           (lambda (answer)
+             (setq result answer)
+             (when (and (cdr save) (eq (car answer) 'ok))
+               ;; Before the mark, whose write can wait too.
+               (setf (romacs-agent-item-kept item) t)
+               (romacs-agent-mark (romacs-agent-id session) 'queued t))
+             (when done (funcall done answer)))
+           (lambda () (cdr save)))
+        (setq romacs-agent-store--saving (delq save romacs-agent-store--saving)))
       (or result '(ok t)))))
 
 (defun romacs-agent--unkeep-items (session items)
   "Remove ITEMS from SESSION's saved queue in one write.
 Clear their kept flags only on success.  Leave the mark while any
-message remains on disk, including those of uncertain delivery."
+message remains on disk, including those of uncertain delivery.
+One still being saved is not saved then, unless this fails."
   (let* ((id (romacs-agent-id session))
+         (saves (cl-remove-if-not (lambda (save) (memq (car save) items)) romacs-agent-store--saving))
          (ids (cl-loop for item in items for key = (romacs-agent-item-id item)
                        when (and key (or (romacs-agent-item-kept item)
                                          (and (romacs-agent--keepable-p item)
                                               (file-directory-p (romacs-agent--state-root)))))
                        collect key)))
     (if (null ids) '(ok nil)
+      (dolist (save saves) (setcdr save nil))
       (romacs-agent-store-queued-delete
        id ids
        (lambda (answer)
-         (when (eq (car answer) 'ok)
+         (if (eq (car answer) 'error)
+             (dolist (save saves) (setcdr save t))
            (dolist (item items) (setf (romacs-agent-item-kept item) nil))
            (unless (or (cl-some #'romacs-agent-item-kept (romacs-agent-queue session))
                        (condition-case nil (romacs-agent-store-queued id)

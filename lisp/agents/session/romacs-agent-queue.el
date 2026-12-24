@@ -112,8 +112,8 @@ take their single row off the queue before launching."
                 (apply #'romacs-agent-store-queued-update (romacs-agent-id session) parts)
               ;; Cancellation can clear the file while its replacement is prepared.
               (user-error (if (romacs-agent-cancelled session) (throw 'defer-input nil)
-                            (signal (car err) (cdr err)))))
-            (setq marked t))
+                            (signal (car err) (cdr err))))))
+          (setq marked t)
           (let ((romacs-agent--writing (cons session parts)))
             (romacs-agent--write session (romacs-agent--joined parts) (delq nil (mapcar #'romacs-agent-item-id (cdr parts))))
             ;; A driver can finish without going through `romacs-agent--sent'.
@@ -122,8 +122,9 @@ take their single row off the queue before launching."
         (setf (gethash session romacs-agent--unconfirmed)
               (assq-delete-all parts (gethash session romacs-agent--unconfirmed)))
         (dolist (part parts) (setf (romacs-agent-item-held part) nil))
+        ;; With no mark made here, a first save can have kept one meanwhile.
         (when marked (romacs-agent--save-delivery session parts))
-        (when early (romacs-agent--keep-queued session (car parts)))))))
+        (when early (romacs-agent--keep-item session (car parts)))))))
 
 (defvar romacs-agent--delivering (make-hash-table :test #'eq)
   "Groups still reserved by their session while delivery callbacks run.")
@@ -156,14 +157,6 @@ take their single row off the queue before launching."
   "IDs awaiting their live group's echo in SESSION."
   (cl-loop for group in (gethash session romacs-agent--unconfirmed)
            append (mapcar #'romacs-agent-item-id (car group))))
-
-(defun romacs-agent--keep-queued (session item &optional done)
-  "Keep ITEM of SESSION's queue (`romacs-agent--keep-item', DONE as there)
-unless, as its row is written, it neither waits nor awaits its echo."
-  (romacs-agent--keep-item session item done
-                           (lambda () (or (memq item (romacs-agent-queue session))
-                                          (cl-some (lambda (group) (memq item (car group)))
-                                                   (gethash session romacs-agent--unconfirmed))))))
 
 (defun romacs-agent--inactive-rows (session saved)
   "Rows of SAVED neither queued nor awaiting an echo in SESSION."
@@ -267,8 +260,7 @@ A ring may prune an input but never lowers its request counter."
           (if (and (pop missing) (not (romacs-agent-cancelled session)))
               (progn
                 (romacs-agent--undo-write session group)
-                (when (process-get (cadr group) 'ring-host) (setq marks (append parts marks)))
-                (setq retry (append parts retry)))
+                (setq marks (append parts marks) retry (append parts retry)))
             (dolist (item parts) (romacs-agent--draft-unsure (romacs-agent-item-id item)))
             (setq unsure (append parts unsure)))))
       ;; Publish the entire queue before a store wait or a change hook.
@@ -646,7 +638,7 @@ selection's restart under way brings it back itself."
   (push item (romacs-agent-queue session))
   (cl-incf (romacs-agent-queue-length session))
   (unless (romacs-agent-queue-tail session) (setf (romacs-agent-queue-tail session) (romacs-agent-queue session)))
-  (prog1 (romacs-agent--keep-queued session item done)
+  (prog1 (romacs-agent--keep-item session item done)
     (unless romacs-agent--queue-quiet (romacs-agent--changed session))))
 
 (defun romacs-agent--enqueue (session item)
@@ -662,7 +654,7 @@ selection's restart under way brings it back itself."
         (setcdr (romacs-agent-queue-tail session) cell)
       (setf (romacs-agent-queue session) cell))
     (setf (romacs-agent-queue-tail session) cell))
-  (prog1 (romacs-agent--keep-queued session item)
+  (prog1 (romacs-agent--keep-item session item)
     (unless romacs-agent--queue-quiet (romacs-agent--changed session))))
 
 (defun romacs-agent--restored-order (waiting kept)
@@ -763,20 +755,28 @@ With SIGNAL-FAILURE, signal a user error on a failed delete."
 (defun romacs-agent-queue-move (session item delta)
   "Move ITEM by DELTA in SESSION's queue, saving both positions together.
 Return nil if ITEM is gone, not editable or the new place is out of bounds.
-Signal a storage error before changing the queue."
+Neither message goes while their places are saved.  Signal a storage
+error before changing the queue."
   (let* ((queue (romacs-agent-queue session))
          (at (and (romacs-agent--queue-mine session item) (cl-position item queue)))
          (to (and at (+ at delta))))
-    (when (and at (<= 0 to) (< to (length queue)))
-      (let* ((other (nth to queue)) (a (copy-sequence item)) (b (copy-sequence other))
-             (inhibit-quit t))
-        (romacs-agent--swap-places a b)
-        (romacs-agent-store-queued-update (romacs-agent-id session) a b)
-        (romacs-agent--swap-places item other)
-        (setf (nth at queue) other (nth to queue) item)
-        (romacs-agent--dispatch-soon session)
-        (romacs-agent--changed session)
-        t))))
+    (when-let* ((at) ((<= 0 to)) (other (nth to queue))
+                ((not (memq (romacs-agent-item-held other) '(sending written)))))
+      (let ((a (copy-sequence item)) (b (copy-sequence other)) (inhibit-quit t))
+        (setf (romacs-agent-item-held item) t (romacs-agent-item-held other) t)
+        (unwind-protect
+            (progn (romacs-agent--swap-places a b)
+                   (romacs-agent-store-queued-update (romacs-agent-id session) a b))
+          (setf (romacs-agent-item-held item) (romacs-agent-item-held a)
+                (romacs-agent-item-held other) (romacs-agent-item-held b))
+          (romacs-agent--dispatch-soon session))
+        ;; The queue can have changed meanwhile.
+        (when-let* ((queue (romacs-agent-queue session)) (here (memq item queue)) (there (memq other queue)))
+          (romacs-agent--swap-places item other)
+          (setcar here other)
+          (setcar there item)
+          (romacs-agent--changed session)
+          t)))))
 
 (defun romacs-agent--clear-queue (session)
   "Take every message out of SESSION's queue, and every one kept for it,
