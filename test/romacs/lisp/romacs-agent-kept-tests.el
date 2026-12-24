@@ -439,6 +439,7 @@
     (let ((session (romacs-agent--make :id romacs-agent-kept-tests--id :dir dir :state 'ended
                                        :harness 'claude :input-seq 3 :options '(:parent "parent"))))
       (romacs-agent--set-stopped session t)
+      (puthash (romacs-agent-id session) session romacs-agent--sessions)
       (should (equal "failed" (romacs-agent-tools--status (romacs-agent-summary-held session)))))))
 
 (ert-deftest romacs-agent-kept-journal-after-either-key-order ()
