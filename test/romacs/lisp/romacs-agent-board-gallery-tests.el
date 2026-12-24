@@ -47,6 +47,20 @@ WIDTH columns wide."
                     ;; Words, then two columns of room, then when.
                     (should (string-match-p "[[:alpha:]].*  +\\(?:now\\|[0-9]+[smhd]\\)\\'" (car lines)))))))))))))
 
+;; Defect: kept from the draw before, a row still names the one project shown.
+(ert-deftest romacs-agent-board-gallery-settled-names-projects-only-among-others ()
+  (romacs-agent-board-gallery-tests--with
+    (setq romacs-agent-board--settled t)
+    (draw 80)
+    (romacs-list-goto "settled")
+    (let ((project (romacs-agent-board--project-of (romacs-list-row))))
+      (cl-flet ((named () (string-search (cadr project) (buffer-substring (pos-bol) (pos-eol)))))
+        (should (named))
+        (setq romacs-agent-board--project project)
+        (romacs-agent-board--render (current-buffer) 80 t)
+        (romacs-list-goto "settled")
+        (should-not (named))))))
+
 ;; Defect: `%' is a construct of the mode line, which showed none.
 (ert-deftest romacs-agent-board-gallery-bands-show-a-percent-sign ()
   (romacs-agent-board-gallery-tests--with

@@ -62,9 +62,9 @@ recorded, which the abbreviation may not expand back to.")
 ;;; Sections
 
 (defun romacs-agent-board--counts (rows)
-  "How many of ROWS work and how many ended, as (WORKING . DONE)."
-  (cons (cl-count-if (lambda (row) (memq (plist-get row :key) romacs-agent-ui--live-keys)) rows)
-        (cl-count-if (lambda (row) (memq (plist-get row :key) romacs-agent-board--over-keys)) rows)))
+  "How many of ROWS work, are at their limit and ended, as (WORKING LIMITED DONE)."
+  (mapcar (lambda (keys) (cl-count-if (lambda (row) (memq (plist-get row :key) keys)) rows))
+          (list romacs-agent-ui--live-keys '(limited) romacs-agent-board--over-keys)))
 
 (defun romacs-agent-board--folded (section rows fold keep)
   "ROWS of SECTION, those that ended past the limit in one row at the end.

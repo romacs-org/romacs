@@ -274,11 +274,19 @@ would push the line down, away from its title; on a card, with air below."
               'face (if (romacs-agent-board--tone row) 'romacs-ui-row-tall 'romacs-agent-board-small)
               'display `(space :align-to ,romacs-agent-board--text-column)))
 
+(defun romacs-agent-board--names-project-p ()
+  "Whether a thread's line names its project: Settled is by time alone."
+  (and romacs-agent-board--settled (not romacs-agent-board--project)))
+
 (defun romacs-agent-board--status (row room)
-  "What ROW does, in ROOM columns at most, and since when, small."
-  (let ((doing (unless (romacs-agent-board--tone row) (romacs-agent-board-doing row))))
+  "What ROW does, in ROOM columns at most, and since when, small.
+The time has columns of its own where its width would shift what is before."
+  (let ((doing (unless (romacs-agent-board--tone row) (romacs-agent-board-doing row)))
+        (time (romacs-agent-board-time row)))
     (concat (if doing (concat (romacs-agent-board--cut doing room) (propertize "  " 'face 'romacs-agent-board-small)) "")
-            (romacs-agent-board--right-cell (romacs-agent-board-time row) romacs-agent-board--time-columns))))
+            (if (or doing (romacs-agent-board--names-project-p))
+                (romacs-agent-board--right-cell time romacs-agent-board--time-columns)
+              time))))
 
 (defun romacs-agent-board--status-cell (row width)
   "ROW's status on a line of WIDTH columns: one that works is asked again in
@@ -292,7 +300,7 @@ the same columns, so it has room for another tool's name."
 (defun romacs-agent-board--title-line (row width)
   "The first line of ROW, WIDTH columns wide: its mark, title and status.
 Settled, sorted by time alone, names its project too."
-  (let* ((project (if (and romacs-agent-board--settled (not romacs-agent-board--project))
+  (let* ((project (if (romacs-agent-board--names-project-p)
                       (propertize (concat (romacs-agent-board--cut (or (plist-get row :project) "") (/ width 3)) "  ")
                                   'face 'romacs-agent-board-meta)
                     ""))
@@ -314,10 +322,12 @@ Settled, sorted by time alone, names its project too."
       text)))
 
 (defun romacs-agent-board--counts-text (counts)
-  "COUNTS, (WORKING . DONE), small: what works in its colour, what ended quiet."
-  (cl-flet ((said (n word face) (and (> n 0) (romacs-agent-board--small (format "%d %s" n word) face))))
-    (string-join (delq nil (list (said (car counts) "working" 'romacs-agent-running) (said (cdr counts) "done" 'romacs-ui-card-note)))
-                 (propertize "  " 'face 'romacs-agent-board-small))))
+  "COUNTS, (WORKING LIMITED DONE), small, each in its state's colour."
+  (string-join (cl-loop for n in counts
+                        for (word face) in '(("working" romacs-agent-running) ("limited" romacs-agent-limited)
+                                             ("done" romacs-ui-card-note))
+                        when (> n 0) collect (romacs-agent-board--small (format "%d %s" n word) face))
+               (propertize "  " 'face 'romacs-agent-board-small)))
 
 (defun romacs-agent-board--section-said (row)
   "What the heading ROW says at the right: folded, what is in it, by its
@@ -342,7 +352,7 @@ but for the first, right under the header's rule."
 (defun romacs-agent-board--fold-line (row)
   "The line of ROW, the finished threads a project folds."
   (concat (romacs-agent-board--lead (propertize (romacs-agent-glyph 'board-closed) 'face 'romacs-agent-dim))
-          (propertize (if (zerop (plist-get row :count)) "Show fewer" (format "%d more done" (plist-get row :count)))
+          (propertize (if (zerop (plist-get row :count)) "Show fewer" (format "%d more" (plist-get row :count)))
                       'face 'romacs-agent-board-meta)))
 
 (provide 'romacs-agent-board-row)

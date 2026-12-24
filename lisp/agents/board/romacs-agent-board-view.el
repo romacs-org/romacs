@@ -66,6 +66,7 @@ always takes precedence."
   :type '(choice integer float)
   :group 'romacs-agent)
 
+(define-obsolete-variable-alias 'romacs-agent-history-per-project 'romacs-agent-board-history-limit "0.3.0")
 (defcustom romacs-agent-board-history-limit 20
   "Transcripts shown in the Settled view before `h' expands all of them."
   :type 'natnum
@@ -439,21 +440,24 @@ another machine's, listed for every view at once, always do."
         (romacs-agent-board--draw-paced draw)
       (funcall draw))))
 
-(defvar-local romacs-agent-board--drawn-glyphs nil "Snapshot of the glyph settings at the last draw.")
+(defvar-local romacs-agent-board--drawn-look nil "Snapshot of `romacs-agent-board--look' at the last draw.")
 
 (defun romacs-agent-board--font-changed ()
   "Measure and draw the board's text afresh on its next refresh."
   (setq romacs-agent-board--small-width nil)
   (when-let* ((buffer (get-buffer romacs-agent-board--name)))
-    (with-current-buffer buffer (setq romacs-agent-board--drawn-glyphs nil))))
+    (with-current-buffer buffer (setq romacs-agent-board--drawn-look nil))))
 
 (add-hook 'after-setting-font-hook #'romacs-agent-board--font-changed)
 
-(defun romacs-agent-board--glyph-snapshot ()
-  "Copy the board's glyph choices so in-place edits invalidate row reuse."
-  (cons romacs-agent-glyphs
-        (mapcar (lambda (entry) (cons (car entry) (copy-sequence (cdr entry))))
-                romacs-agent-glyph-alist)))
+(defun romacs-agent-board--look ()
+  "What a line shows that its row does not hold: a change draws all anew."
+  (cl-list* romacs-agent-glyphs romacs-agent-board--settled (car romacs-agent-board--project) romacs-agent-glyph-alist))
+
+(defun romacs-agent-board--look-snapshot ()
+  "Copy `romacs-agent-board--look', whose glyphs may be edited in place."
+  (mapcar (lambda (part) (if (consp part) (cons (car part) (copy-sequence (cdr part))) part))
+          (romacs-agent-board--look)))
 
 (defvar-local romacs-agent-board--wanted nil
   "Where a restored board returns once the store is read, as (ID . AT):
@@ -533,9 +537,8 @@ On REFRESH keep unchanged rows of the same source and layout."
                   (list source romacs-agent-board--settled romacs-agent-board--words romacs-agent-board--project)))
            (width (or columns (romacs-list-columns buffer)))
            (at (romacs-agent-board--row-id)) (on-row (romacs-list-row))
-           (glyphs (cons romacs-agent-glyphs romacs-agent-glyph-alist))
            (reuse (and refresh (eq source romacs-agent-board--drawn-source)
-                       (equal-including-properties glyphs romacs-agent-board--drawn-glyphs))))
+                       (equal-including-properties (romacs-agent-board--look) romacs-agent-board--drawn-look))))
       (setq romacs-agent-board--drawn-source 'drawing
             romacs-agent-board--has-finished
             (and (not romacs-agent-board--settled) (romacs-agent-log-source-commands-p source)
@@ -550,7 +553,7 @@ On REFRESH keep unchanged rows of the same source and layout."
       (if (not (and (eq listing (cddr romacs-agent-board--listing)) (equal view (romacs-agent-board--view))))
           (romacs-agent-board--render buffer columns)
         (romacs-agent-board--show-news rows)
-        (unless reuse (setq romacs-agent-board--drawn-glyphs (romacs-agent-board--glyph-snapshot)))
+        (unless reuse (setq romacs-agent-board--drawn-look (romacs-agent-board--look-snapshot)))
         (setq romacs-agent-board--drawn-source source
               header-line-format (romacs-agent-board--header width rows))
         (force-mode-line-update)
@@ -561,29 +564,35 @@ On REFRESH keep unchanged rows of the same source and layout."
   "Know what others recorded once the current board has painted, and draw it."
   (romacs-agent-board--know-soon #'romacs-agent-board--draw-read))
 
+(defun romacs-agent-board--first-row ()
+  "Where the first row starts, past the banner."
+  (or (text-property-not-all (point-min) (point-max) 'romacs-list-row nil) (point-min)))
+
+(defun romacs-agent-board--windows-at-top ()
+  "The windows that show the board from its start, point on its first row."
+  (let ((first (get-text-property (romacs-agent-board--first-row) 'romacs-list-row)))
+    (seq-filter (lambda (window)
+                  (and (= (window-start window) (point-min))
+                       (eq (get-text-property (window-point window) 'romacs-list-row) first)))
+                (romacs-list-windows (current-buffer)))))
+
 (defun romacs-agent-board--draw-read ()
   "Draw the current board again, more of it read.  A Settled view still at
 the top of what it drew while it was read stays there, its newest thread
 selected, not the one that stood first meanwhile; a restored one is on its
 way to its row."
   (let ((top (and romacs-agent-board--settled (romacs-agent-board--reading-p)
-                  (not romacs-agent-board--wanted)
-                  (seq-filter (lambda (window)
-                                (and (= (window-start window) (point-min))
-                                     (eq (get-text-property (window-point window) 'romacs-list-row)
-                                         (car (romacs-list-shown-rows)))))
-                              (romacs-list-windows (current-buffer)))))
-        first)
+                  (not romacs-agent-board--wanted) (romacs-agent-board--windows-at-top))))
     (setq romacs-agent-board--listing nil romacs-agent-board--unread nil)
     (when (romacs-list-windows (current-buffer)) (romacs-agent-board--redraw))
     (when top
-      (setq first (or (text-property-not-all (point-min) (point-max) 'romacs-list-row nil) (point-min)))
-      (dolist (window top)
-        (set-window-point window first)
-        (set-window-start window (point-min) t))
-      ;; Another window's place is not the selected one's.
-      (when (or (memq (selected-window) top) (not (eq (window-buffer) (current-buffer))))
-        (goto-char first))
+      (let ((first (romacs-agent-board--first-row)))
+        (dolist (window top)
+          (set-window-point window first)
+          (set-window-start window (point-min) t))
+        ;; Another window's place is not the selected one's.
+        (when (or (memq (selected-window) top) (not (eq (window-buffer) (current-buffer))))
+          (goto-char first)))
       (romacs-list-highlight))))
 
 (defun romacs-agent-board--fresh (row)
