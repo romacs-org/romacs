@@ -161,7 +161,7 @@ impl Chrome<'_> {
 fn band_advance(width: StretchWidth, x: f32, text_left: f32) -> f32 {
     let width = match width {
         StretchWidth::AlignTo(target) => StretchWidth::AlignTo(target.saturating_add(px::truncate(text_left))),
-        StretchWidth::Width { .. } => width,
+        StretchWidth::Width { .. } | StretchWidth::Sized { .. } => width,
     };
     px::narrow(stretch_advance(width, f64::from(x), f64::from(x), None))
 }
