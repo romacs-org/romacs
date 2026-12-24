@@ -75,7 +75,9 @@ WIDTH columns wide."
             (romacs-list-next step)
             (romacs-list-show-whole)
             (let ((start (window-start)))
-              (should (or (= start (point-min)) (= start (car (romacs-list-row-bounds start)))))
+              ;; On an entry's first words, past the blank line over a heading.
+              (should (string-blank-p (buffer-substring (car (romacs-list-row-bounds start)) start)))
+              (should-not (eq (char-after start) ?\n))
               (should (<= start (point)))
               (should (pos-visible-in-window-p (1- (cdr (romacs-list-row-bounds)))))))
           ;; It did scroll, and shows the first heading again once back.
@@ -128,6 +130,20 @@ WIDTH columns wide."
         ;; A box of the size a thread has.
         (should (= (length lines) 2))
         (dolist (line lines) (ert-info (line) (should (<= (string-width line) 32))))))))
+
+;; Defect: the keys under the list changed places at each press of n.
+(ert-deftest romacs-agent-board-gallery-footer-keeps-its-places ()
+  (romacs-agent-board-gallery-tests--with
+    (draw 55)
+    (setq romacs-agent-board--folds
+          (cl-loop for row in (romacs-list-shown-rows) for n from 0
+                   when (and (eq (plist-get row :kind) 'section) (cl-evenp n)) collect (cons (plist-get row :section) 'closed)))
+    (draw 55)
+    (romacs-list-goto (plist-get (car (romacs-list-shown-rows)) :id))
+    (dolist (row (romacs-list-shown-rows))
+      (when (romacs-agent-board--stop-p row)
+        (romacs-list-goto (plist-get row :id))
+        (should (string-match-p "\\` RET \\(?:open\\|show\\)  [sS] settle" (substring-no-properties (romacs-agent-board--footer))))))))
 
 ;; Defect: kept from the draw before, a row still names the one project shown.
 (ert-deftest romacs-agent-board-gallery-settled-names-projects-only-among-others ()

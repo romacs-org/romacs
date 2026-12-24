@@ -536,15 +536,13 @@ Record each chat shown in `shown' as (SESSION ACTION)."
     (romacs-agent-board-tests--board
       (let ((first (make-sparse-keymap))
             (second (make-sparse-keymap)))
-        (keymap-set first "a" #'quit-window)
-        (keymap-set second "b" #'quit-window)
+        (keymap-set first "a" #'romacs-agent-board-open)
+        (keymap-set second "b" #'romacs-agent-board-open)
         (use-local-map first)
-        ;; On a folded heading: on a thread its model stands there.
-        (romacs-agent-board-toggle-fold)
-        (should (string-search "a close" (romacs-agent-board--footer)))
+        (should (string-search "a open" (romacs-agent-board--footer)))
         ;; Changing maps here edits neither map.
         (use-local-map second)
-        (should (string-search "b close" (romacs-agent-board--footer)))))))
+        (should (string-search "b open" (romacs-agent-board--footer)))))))
 
 (ert-deftest romacs-agent-board-footer-offers-settle-finished ()
   (romacs-agent-board-tests--with

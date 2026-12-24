@@ -369,7 +369,7 @@ Each row is a plist of :kind (`thread', `history' or `more'),
                     (propertize (format "%d session%s" count (if (= count 1) "" "s")) 'face 'romacs-popup-also))))
     (concat (romacs-agent-board--band (romacs-truncate title (max 8 (- width (string-width right) 3))) right width)
             ;; Air under it, which stays as the rows scroll below.
-            (propertize " " 'face 'romacs-ui-row-tall 'display '(space :width 1)))))
+            (propertize " " 'face '(:height 1.7) 'display '(space :width 1)))))
 
 ;;; Drawing
 

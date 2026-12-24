@@ -271,24 +271,24 @@ last said; else what it runs on, so that each has its second line."
 (defun romacs-agent-board--note (row)
   "What ROW's second line says, whole and small, as (PROJECT . TEXT): its
 project where no heading says it, or nil, and what it asks of the user or
-is about.  What the cut takes of it is a hover away."
+is about."
   (let* ((tone (romacs-agent-board--tone row))
-         (whole (if tone (romacs-agent-board--ask row) (romacs-agent-board--about row)))
-         ;; A model says its account there instead.
-         (text (romacs-agent-board--one-line (if (text-property-not-all 0 (length whole) 'help-echo nil whole) whole
-                                               (propertize whole 'help-echo whole)))))
+         (text (romacs-agent-board--one-line (if tone (romacs-agent-board--ask row) (romacs-agent-board--about row)))))
     (cons (when (or tone (romacs-agent-board--names-project-p))
             (romacs-agent-board--small (concat (plist-get row :project) " · ") 'romacs-ui-card-note))
           (romacs-agent-board--small text (unless tone 'romacs-ui-card-note)))))
 
 (defun romacs-agent-board--note-in (note room)
   "NOTE, as `romacs-agent-board--note' answers it, in ROOM columns.
-Its project is cut to what the rest leaves, but for a third."
-  (pcase-let ((`(,project . ,text) note))
+Its project is cut to what the rest leaves, but for a third; a text that
+is cut is whole on hover."
+  (pcase-let* ((`(,project . ,text) note)
+               (most (max (/ room 3) (- room (string-width text) 3)))
+               (project (if project (concat (romacs-agent-board--cut (substring project 0 -3) most) (substring project -3)) "")))
     (romacs-agent-board--cut
-     (if (null project) text
-       (let ((most (max (/ room 3) (- room (string-width text) 3))) (name (substring project 0 -3)))
-         (concat (romacs-agent-board--cut name most) (substring project -3) text)))
+     (concat project (if (> (+ (string-width project) (string-width text)) room)
+                         (propertize text 'help-echo (substring-no-properties text))
+                       text))
      room)))
 
 ;;; Boxes

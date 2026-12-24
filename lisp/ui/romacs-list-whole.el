@@ -28,6 +28,12 @@ that motion does not stop on."
     (dotimes (_ ahead end)
       (when-let* ((next (and (< end (point-max)) (romacs-list-row-bounds end)))) (setq end (cdr next))))))
 
+(defun romacs-list-whole--start (row)
+  "Start the selected window at the row at ROW, past the blank lines over it:
+those part it from the row before, which does not show."
+  (let ((start (save-excursion (goto-char row) (skip-chars-forward "\n") (point))))
+    (unless (= start (window-start)) (set-window-start nil start t))))
+
 (defun romacs-list-show-whole (&optional ahead)
   "Scroll the selected window by whole rows until the row at point shows
 with AHEAD more after it, two by default, and one before it: what comes
@@ -38,16 +44,16 @@ next shows either way."
                          ((romacs-list-row-bounds (1- top)) (romacs-list-whole--top (1- top)))
                          ;; What stands over the first row.
                          (t (save-excursion (goto-char (1- top)) (pos-bol)))))
-           (was (window-start)) (bounds (romacs-list-row-bounds was))
-           (start (min before (if bounds (car bounds) was))))
-      (unless (= start was) (set-window-start nil start t))
+           (was (window-start))
+           (start (min before (or (car (romacs-list-row-bounds was)) was))))
+      (romacs-list-whole--start start)
       (while (and (< start top) (not (pos-visible-in-window-p (1- end))))
-        (setq start (min top (cdr (or (romacs-list-row-bounds start)
-                                      (cons nil (save-excursion (goto-char start) (forward-line 1) (point)))))))
-        (set-window-start nil start t))
+        (setq start (min top (or (cdr (romacs-list-row-bounds start))
+                                 (save-excursion (goto-char start) (forward-line 1) (point)))))
+        (romacs-list-whole--start start))
       ;; Too short for its heading too: the row itself comes first.
       (unless (pos-visible-in-window-p (1- (cdr (romacs-list-row-bounds))))
-        (set-window-start nil (car (romacs-list-row-bounds)) t)))))
+        (romacs-list-whole--start (car (romacs-list-row-bounds)))))))
 
 (provide 'romacs-list-whole)
 ;;; romacs-list-whole.el ends here
