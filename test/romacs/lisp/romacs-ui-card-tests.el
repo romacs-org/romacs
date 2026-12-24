@@ -49,5 +49,47 @@
   (dolist (look (append (list nil) romacs-ui-surface-tones romacs-ui-who-faces nil))
     (should (facep (romacs-ui-surface-face look)))))
 
+(ert-deftest romacs-ui-cards-side-by-side-and-narrow-stack ()
+  (let* ((cards (list (list "BOOK" "First Title" "p. 12")
+                      (list "FILM" "Second Title" "0:42")
+                      (list "COURSE" "Third Title" "Lecture 3")))
+         (wide (romacs-ui-cards cards :width 120 :min-width 28 :max-columns 3))
+         (narrow (romacs-ui-cards cards :width 44 :min-width 28 :max-columns 3))
+         (wide-blk (get-text-property 0 'romacs-block wide)))
+    ;; Wide: 3 cards share one row of 3 visual lines, each with distinct :left.
+    (should (= 3 (length (split-string (string-trim-right wide "\n") "\n"))))
+    (should (= 3 (length wide-blk)))
+    (should (< (plist-get (cdar wide-blk) :left)
+               (plist-get (cdr (nth 1 wide-blk)) :left)
+               (plist-get (cdr (nth 2 wide-blk)) :left)))
+    ;; Narrow: stacks 1 per row with a blank line separating rows for bleed.
+    (should (string-match-p "\n\n" narrow))
+    (should (eq 'romacs-block (car (get-text-property 0 'romacs-block narrow))))))
+
+(ert-deftest romacs-ui-cards-enforces-four-box-limit-and-truncates ()
+  (let* ((tagged (list (list (romacs-ui-tag "book" :look 'accent) "Very Long Title That Should Be Cut Before Neighbor")
+                       (list (romacs-ui-tag "film" :look 'info) "Two")
+                       (list (romacs-ui-tag "course" :look 'success) "Three")
+                       (list (romacs-ui-tag "paper" :look 'warning) "Four")))
+         ;; Even if caller asks for 4 columns, inner tag forces <= 3 per row (total <= 4).
+         (out (romacs-ui-cards tagged :width 180 :min-width 20 :max-columns 4)))
+    (should (string-match-p "\n\n" out))
+    (let ((at 0) (len (length out)))
+      (while (< at len)
+        (let* ((blk (get-text-property at 'romacs-block out))
+               (depth (cond ((null blk) 0) ((eq (car blk) 'romacs-block) 1) (t (length blk)))))
+          (should (<= depth 4)))
+        (setq at (next-single-property-change at 'romacs-block out len))))
+    ;; Long line truncated cleanly in a narrow card.
+    (let ((cut (romacs-ui-cards (list (list "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789")) :width 24 :left 2)))
+      (should (string-match-p "…" (substring-no-properties cut))))))
+
+(ert-deftest romacs-ui-cards-accepts-cover-and-selection ()
+  (let* ((out (romacs-ui-cards (list (list :cover "[cover]" :lines '("Title" "Meta") :selected t))
+                               :width 60))
+         (blk (get-text-property 0 'romacs-block out)))
+    (should (string-prefix-p "[cover]" (string-trim-left (substring-no-properties out))))
+    (should (eq (plist-get (cdr blk) :face) 'romacs-ui-surface-selected))))
+
 (provide 'romacs-ui-card-tests)
 ;;; romacs-ui-card-tests.el ends here
