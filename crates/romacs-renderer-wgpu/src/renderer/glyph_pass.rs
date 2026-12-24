@@ -202,6 +202,7 @@ impl WgpuRenderer {
             cursor_inverse_video: self.active_cursor_inverse_video(frame, cursor_visible),
             device_scale,
             glyph_cull_bounds: scissor.map(|scissor| scissor.cull_bounds(device_scale)),
+            drawable: scissor.map_or(Rect::new(0.0, 0.0, px::of(width), px::of(height)), SurfaceScissor::bounds),
             offset: content.offset,
         };
         let whole;

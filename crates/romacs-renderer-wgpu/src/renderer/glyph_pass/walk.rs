@@ -36,15 +36,12 @@ pub(in crate::renderer) struct Tessellated {
     /// What draws tree connectors and rules.
     marks: [Vec<Mark>; 2],
     media: Vec<Media>,
-    /// The films its text draws.
-    pub(in crate::renderer) films: Cast,
 }
 
 impl Tessellated {
     /// Add OTHER's layers after these, each after its own kind, moved DY
     /// down; its characters' coverage painted as PAINT gives the paint of
-    /// each by its place among them, when it gives one. Its films are left
-    /// to be joined for all the rows at once (`Cast::union`).
+    /// each by its place among them, when it gives one.
     pub(in crate::renderer) fn extend_moved(&mut self, other: &Self, dy: f32, paint: Option<&dyn Fn(u32) -> Option<CoveragePaint>>) {
         self.backgrounds.extend_moved(&other.backgrounds, dy);
         extend_moved_rects(&mut self.borders, &other.borders, dy);
@@ -87,8 +84,10 @@ impl Tessellated {
             + size_of_val(&*self.media)
     }
 
-    /// The layers a pass draws at SCALE, with STATS.
-    pub(in crate::renderer) fn finish(self, scale: f32, stats: GlyphRenderStats) -> GlyphLayers {
+    /// The layers a pass draws in PARAMS' target at SCALE, with STATS.
+    pub(in crate::renderer) fn finish(mut self, params: &FrameParams<'_>, scale: f32, stats: GlyphRenderStats) -> GlyphLayers {
+        let mut films = Cast::default();
+        for text in &mut self.text { text.place_films(params, scale, &mut films); }
         let ([backgrounds, fringes, overlay_backgrounds], windows) = self.backgrounds.finish();
         GlyphLayers {
             backgrounds,
@@ -102,7 +101,7 @@ impl Tessellated {
             lines: self.lines.map(PassLines::finish),
             vectors: self.marks.map(|marks| StretchVectors::of(&marks, scale)),
             media: self.media,
-            films: self.films,
+            films,
             panes: PaneVertices::default(),
             stats,
         }
@@ -125,7 +124,7 @@ impl WgpuRenderer {
         let mut out = Tessellated::default();
         Self::push_box_spans((&mut out.box_fills, &mut out.box_edges), params, &spans);
         let enable_subpixel = subpixel_allowed(atlas, params.frame_glyphs);
-        let mut text = TextTessellator { renderer: self, atlas, params, enable_subpixel, seen, glyph_face_cache: None, films: FilmRuns(films), cast: Cast::default() };
+        let mut text = TextTessellator { renderer: self, atlas, params, enable_subpixel, seen, glyph_face_cache: None, films: FilmRuns(films) };
         let mut glyphs = glyphs.enumerate().peekable();
         let mut previous = None;
         while let Some((index, glyph)) = glyphs.next() {
@@ -134,7 +133,6 @@ impl WgpuRenderer {
             text.tessellate_glyph(&mut out.text, index, glyph, [previous, next]);
             previous = Some(glyph);
         }
-        out.films = text.cast;
         out
     }
 
@@ -162,7 +160,7 @@ impl WgpuRenderer {
         let films: Vec<_> = params.frame_glyphs.rows.films().collect();
         let tessellated = self.tessellate(params, glyphs.iter(), &films, atlas, seen.as_mut());
         (stats.unique_single_glyph_keys, stats.unique_composed_glyph_keys) = seen.map_or((0, 0), |seen| seen.counts());
-        tessellated.finish(self.scale_factor, stats)
+        tessellated.finish(params, self.scale_factor, stats)
     }
 }
 

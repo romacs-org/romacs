@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use super::{DisplayRow, FrameRow, FrameRows, Look, PlacedRow, RowExtra, RowGlyph, RowInk, RowKind};
+use super::{DisplayRow, FrameRow, FrameRows, Look, PlacedRow, RowExtra, RowFilm, RowGlyph, RowInk, RowKind};
 use crate::face::BoxVerticalEdges;
 use crate::frame_glyphs::{DisplaySlotId, FrameGlyph, GlyphRowRole};
 use crate::types::{Color, DisplayWindowId, FaceId, Rect};
@@ -122,4 +122,47 @@ fn shaped_rows_preserve_contextual_forms_and_logical_cursor_identity() {
         let wire = serde_json::to_string(&item).expect("serialize glyph");
         assert_eq!(serde_json::from_str::<FrameGlyph>(&wire).expect("read glyph"), item);
     }
+}
+
+/// A run of glyphs that was a placed row shows the films it showed, those of
+/// the glyphs that are gone, blank or other characters aside, and reads as
+/// the same whichever way its films are cut.
+#[test]
+fn a_row_changed_in_part_keeps_the_films_of_the_rest() {
+    let frames = [romacs_motion::Frame { hold: std::time::Duration::from_millis(60), samples: vec![1, 2, 3] }];
+    let film = Arc::new(romacs_motion::Film::new(3, romacs_motion::Cell { width: 1, height: 1 }, &frames, 0).unwrap());
+    // `a` and five blanks, which show the film.
+    let ch = |at: u8| u32::from(if at == 0 { 'a' } else { ' ' });
+    let glyphs = (0..6).map(|at| glyph(RowKind::Char, (f32::from(at) * 8.0, 0.0, 0.0), ch(at), (0, RowInk::Face))).collect();
+    let row = DisplayRow::new(glyphs, vec![]).showing(vec![RowFilm { glyphs: 1..6, film: film.clone(), column: 1 }]);
+    let mut whole = FrameRows::default();
+    whole.place(placed((0.0, 0.0), row));
+    let shown = |rows: &FrameRows| rows.films().map(|(_, run)| (run.glyphs.clone(), run.column)).collect::<Vec<_>>();
+    let at = |glyph: &FrameGlyph| match glyph { FrameGlyph::Char { x, .. } => crate::px::extent(x / 8.0), _ => 99 };
+    let after = |change: &dyn Fn(&mut FrameRows)| {
+        let mut rows = whole.clone();
+        change(&mut rows);
+        // Changed again it is a run already.
+        rows.update(0..1, |_, glyph| if let FrameGlyph::Char { face_id, .. } = glyph { *face_id = FaceId::new(9); });
+        shown(&rows)
+    };
+    let recolour = |rows: &mut FrameRows, nth| rows.update(nth..nth + 1, |_, glyph| if let FrameGlyph::Char { face_id, .. } = glyph { *face_id = FaceId::new(7); });
+    assert_eq!(after(&|rows| recolour(rows, 0)), [(1..6, 1)]);
+    assert_eq!(after(&|rows| recolour(rows, 3)), [(1..6, 1)]);
+    let other = |rows: &mut FrameRows| rows.update(3..4, |_, glyph| if let FrameGlyph::Char { char, .. } = glyph { *char = 'z'; });
+    assert_eq!(after(&other), [(1..3, 1), (4..6, 1)], "another character shows itself");
+    assert_eq!(after(&|rows| { recolour(rows, 0); other(rows); }), [(1..3, 1), (4..6, 1)]);
+    assert_eq!(after(&|rows| rows.retain(|glyph| at(glyph) != 0)), [(0..5, 1)]);
+    assert_eq!(after(&|rows| rows.retain(|glyph| at(glyph) != 2)), [(1..2, 1), (2..5, 0)]);
+    assert_eq!(after(&|rows| rows.retain_from(2, |glyph| at(glyph) != 3)), [(1..3, 1), (3..5, 1)]);
+    assert_eq!(after(&|rows| drop(rows.remove(1))), [(1..5, 2)]);
+    assert_eq!(after(&|rows| rows.blank_rows(|_| true, |glyph| at(glyph) == 4)), [(1..4, 1), (5..6, 2)], "a blank blanked is covered too");
+    let mut cut = whole.clone();
+    recolour(&mut cut, 0);
+    assert_ne!(cut, whole);
+    cut.update(0..1, |_, glyph| if let FrameGlyph::Char { face_id, .. } = glyph { *face_id = FaceId::default(); });
+    if let Some(FrameGlyph::Char { face_id: was, .. }) = whole.get(0) {
+        cut.update(0..1, |_, glyph| if let FrameGlyph::Char { face_id, .. } = glyph { *face_id = was; });
+    }
+    assert_eq!(cut, whole);
 }
