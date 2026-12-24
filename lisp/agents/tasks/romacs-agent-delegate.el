@@ -171,7 +171,7 @@ with resume it goes on with that conversation of the instance's
          ;; A brief is sent: its answer waits for the task to have it.
          (briefed (let ((task (gethash "task" arguments))) (and (stringp task) (not (string-empty-p task))))))
     (cond (known (funcall answer known))
-          ((romacs-agent--cancelled-parent-p parent)
+          ((and delegating (romacs-agent-summary-cancelled delegating))
            (user-error "Cancelled task %s cannot delegate" parent))
           ((gethash "resume" arguments)
            (funcall answer (romacs-agent-tools--adopt arguments pinned start-options)))
