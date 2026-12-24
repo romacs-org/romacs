@@ -144,6 +144,34 @@ fn rows_kept_across_scrolls_equal_fresh_rows_at_fractional_scales() {
     }
 }
 
+/// Marks stand on whole device rows told by where they are in the frame: a
+/// kept row's fall where they do drawn whole, however far it scrolled, at
+/// scales with no span of whole pixels that is one of whole device pixels.
+/// Rails on rows one under another meet, as do connectors' lanes.
+#[test]
+fn marks_of_rows_that_scrolled_round_as_drawn_whole_at_any_scale() {
+    let mut h = try_harness().expect("marks at fractional scales require a GPU adapter");
+    for scale in [1.05, 1.2, 1.25, 1.3, 1.5] {
+        h.renderer.set_scale_factor(scale);
+        for (tall, rule) in [(15.0, RuleStyle::Rail), (20.0, RuleStyle::Hairline), (9.0, RuleStyle::Double)] {
+            let mut rows = RowCache::default();
+            for off in 0..24_u8 {
+                let mut frame = FrameGlyphBuffer::with_size(px::of(W) / scale, px::of(H) / scale);
+                (frame.char_width, frame.char_height, frame.background) = (6.0, tall, BG);
+                frame.set_face_with_font(FaceId::new(0), Color::WHITE, Some(BG), "monospace", 400, false, 10.0, 0, None, 0, None, 0, None);
+                let mut builder = romacs_display_protocol::FrameGlyphBuilder::new(&mut frame);
+                builder.set_draw_context(DisplayWindowId::new(1), GlyphRowRole::Text, Some(Rect::new(0.0, 5.0, 60.0, 47.0)));
+                for at in 0..9_u8 {
+                    let y = f32::from(at) * tall - f32::from(off);
+                    let look = StretchLook { rule: Some(rule), ..mark(usize::from(at)) };
+                    builder.add_stretch((8.0, y, builder.slot_row(y)), (40.0, tall), BG, FaceId::new(0), look);
+                }
+                rows_equal_whole(&mut h, &mut rows, &frame, scale, false, &format!("{rule:?} {off} up"));
+            }
+        }
+    }
+}
+
 #[test]
 fn rows_moved_at_a_fractional_scale_leave_no_seam() {
     // Bands seven tall at 1.25 end on no whole device pixel; scrolled, each
