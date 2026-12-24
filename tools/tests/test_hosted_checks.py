@@ -34,22 +34,21 @@ class HostedChecksTests(unittest.TestCase):
 
     def test_every_job_must_pass_in_one_run(self):
         self.assertEqual(self.judged(run())[0], checks.PASSED)
-        # d6c679a8d4's run: only the macOS job failed.
-        state, text = self.judged(run(build='failure'))
+        state, text = self.judged(run(check='failure'))
         self.assertEqual(state, checks.FAILED)
-        self.assertIn('macOS build: failure', text)
-        halves = self.judged(run(8, build='cancelled'), run(7, release='cancelled'))
+        self.assertIn('macOS check: failure', text)
+        halves = self.judged(run(8, check='cancelled'), run(7, release='cancelled'))
         self.assertEqual(halves[0], checks.INCOMPLETE)
-        self.assertEqual(self.judged(run(8, build='no runner'), run(7))[0], checks.PASSED)
+        self.assertEqual(self.judged(run(8, check='no runner'), run(7))[0], checks.PASSED)
 
     def test_what_did_not_run_never_passes(self):
         self.assertEqual(self.judged()[0], checks.INCOMPLETE)
         for said in (None, 'skipped', 'cancelled', 'in_progress', 'no runner'):
-            self.assertEqual(self.judged(run(build=said))[0], checks.INCOMPLETE, said)
-        # 50892049697: no macOS runner. A job that failed is not hidden by one that never ran.
-        self.assertIn('gh run rerun 7 --failed', self.judged(run(build='no runner'))[1])
-        self.assertEqual(self.judged(run(build='no runner', release='failure'))[0], checks.FAILED)
-        self.assertEqual(self.judged(run(8, build='no runner'), run(7, build='timed_out'))[0], checks.FAILED)
+            self.assertEqual(self.judged(run(check=said))[0], checks.INCOMPLETE, said)
+        # A job that failed is not hidden by one that never ran.
+        self.assertIn('gh run rerun 7 --failed', self.judged(run(check='no runner'))[1])
+        self.assertEqual(self.judged(run(check='no runner', release='failure'))[0], checks.FAILED)
+        self.assertEqual(self.judged(run(8, check='no runner'), run(7, check='timed_out'))[0], checks.FAILED)
 
     def test_the_required_jobs_are_the_workflows(self):
         text = (ROOT / '.github/workflows/pr.yml').read_text()
@@ -57,7 +56,7 @@ class HostedChecksTests(unittest.TestCase):
         self.assertEqual(sorted(names), sorted((*checks.REQUIRED, 'Source checks')))
 
     def test_only_a_run_of_the_commit_itself_qualifies_it(self):
-        self.assertTrue(checks.full_run(dict(event='push', head_branch='beta')))
+        self.assertFalse(checks.full_run(dict(event='push', head_branch='beta')))
         self.assertFalse(checks.full_run(dict(event='push', head_branch='master')))
         self.assertFalse(checks.full_run(dict(event='pull_request', head_branch='ci/full')))
         self.assertTrue(checks.full_run(dict(event='push', head_branch='ci/full')))
