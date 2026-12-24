@@ -1553,9 +1553,7 @@ context.  See the individual commands for more information."
             (or (gui-get-selection value 'UTF8_STRING)
                 (gui-get-selection value 'COMPOUND_TEXT)
                 (gui-get-selection value 'STRING)
-                (gui-get-selection value 'TEXT)))))
-        ((and (eq window-system 'w32) (fboundp 'w32-get-clipboard-data))
-         (w32-get-clipboard-data))))
+                (gui-get-selection value 'TEXT)))))))
 
 
 ;;; Region compatibility

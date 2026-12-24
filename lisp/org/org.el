@@ -1418,16 +1418,6 @@ The system \"open\" is known as a default, but we use X11 applications
 for some files for which the OS does not have a good default.
 See `org-file-apps'.")
 
-(defconst org-file-apps-windowsnt
-  (list '(remote . emacs)
-	(cons 'system (lambda (file _path)
-			(with-no-warnings (w32-shell-execute "open" file))))
-	(cons t (lambda (file _path)
-		  (with-no-warnings (w32-shell-execute "open" file)))))
-  "Default file applications on a Windows NT system.
-The system \"open\" is used for most files.
-See `org-file-apps'.")
-
 (defcustom org-file-apps
   '((auto-mode . emacs)
     (directory . emacs)
@@ -1524,7 +1514,6 @@ Possible values for the command are:
 
 For more examples, see the system specific constants
 `org-file-apps-macos'
-`org-file-apps-windowsnt'
 `org-file-apps-gnu'."
   :group 'org
   :package-version '(Org . "9.4")
@@ -8420,7 +8409,6 @@ This is saved in case the need arises to restore it.")
   "Return the default applications for this operating system."
   (pcase system-type
     (`darwin org-file-apps-macos)
-    (`windows-nt org-file-apps-windowsnt)
     (_ org-file-apps-gnu)))
 
 (defun org--file-apps-entry-locator-p (entry)
