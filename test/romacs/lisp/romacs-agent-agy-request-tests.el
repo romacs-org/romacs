@@ -179,6 +179,9 @@
                       :type 'user-error)
         (should (equal (romacs-agent-service--chosen event (romacs-mcp--object "q2" answer))
                        '(("Target" "Stage"))))
+        (should (equal (romacs-agent-service--chosen
+                        event (romacs-mcp--object "q1" (romacs-mcp--object "options" []) "q2" answer))
+                       '(("Target" "Stage"))))
         (cl-letf (((symbol-function 'romacs-agent-service--command)
                    (lambda (_rpc _method _params run) (funcall run)))
                   ((symbol-function 'romacs-agent-service--live-session) (lambda (_) session))

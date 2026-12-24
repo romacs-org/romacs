@@ -496,8 +496,8 @@ and its approval event, or nil."
                            for optional = (plist-get props :optional)
                            unless (and optional (eq given :missing))
                            collect (unless (and optional (hash-table-p given)
-                                                (equal (gethash "options" given) [])
-                                                (eq (gethash "text" given) :null))
+                                                (equal (gethash "options" given []) [])
+                                                (eq (gethash "text" given :null) :null))
                                      (cons text (romacs-agent-service--choice id props given))))))
       ;; Count explicit empty fields before dropping them.  Agy sends
       ;; an entirely empty form as a cancellation.
