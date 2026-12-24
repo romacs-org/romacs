@@ -7456,7 +7456,9 @@ consistent with the cache."
         (unless (and org-element-use-cache
                      org-element-cache-persistent
                      (derived-mode-p 'org-mode)
-                     (equal (secure-hash 'md5 (current-buffer))
+                     ;; Hash as `org-persist' does, whatever the file's coding.
+                     (equal (let ((coding-system-for-write 'emacs-internal))
+                              (secure-hash 'md5 (current-buffer)))
                             (plist-get associated :hash)))
           (org-element--cache-log-message "Cache is not current (or persistence is disabled) in %s" (plist-get associated :file))
           'forbid)))))
