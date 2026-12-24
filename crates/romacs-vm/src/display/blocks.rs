@@ -192,9 +192,9 @@ impl Vm {
         let left = self.block_width(left)?;
         let inset_right = self.block_width(inset)?;
         let columns = columns.map_or(Ok(vec![]), |v| self.list_values(v)).ok()?.into_iter().map(|v| self.block_width(Some(v))).collect::<Option<_>>()?;
-        let [face, rail] = [face, rail].map(|face| face.map(|face| self.block_face(face, shown)));
-        (face.is_some() || rail.is_some()).then_some(Block {
-            bytes: 0..0, depth: 0, face, edge: edge.is_some(), rail, extent, radius, left, inset_right, bleed, columns, rule: rule.is_some(), open: [false; 2],
+        let [face, rail, rule] = [face, rail, rule].map(|face| face.map(|face| self.block_face(face, shown)));
+        (face.is_some() || rail.is_some() || rule.is_some()).then_some(Block {
+            bytes: 0..0, depth: 0, face, edge: edge.is_some(), rail, extent, radius, left, inset_right, bleed, columns, rule, open: [false; 2],
         })
     }
 

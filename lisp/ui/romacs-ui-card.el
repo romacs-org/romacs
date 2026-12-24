@@ -143,13 +143,12 @@ go from edge to edge of it, else it leaves air over the first."
   "The `romacs-block' of one row of TABLE, a `romacs-ui-table-box': on the
 table's own card, drawn in the face FILL, with a hairline under it when
 RULED.  Each call is another row, so give one value to a whole row."
-  (cl-flet ((box (face &rest look)
-              `(romacs-block :face ,face :radius 0 :extent fit :left ,(plist-get (cdr table) :left) ,@look)))
+  (cl-flet ((box (&rest look) `(romacs-block :radius 0 :extent fit :left ,(plist-get (cdr table) :left) ,@look)))
     ;; A fill grows as the table does.  Over the next row's text none does,
     ;; so the last one alone goes on to the card's foot.
     (if (not (or fill ruled)) table
-      `(,table ,@(and fill (list (box fill :bleed (plist-get (cdr table) :bleed))))
-               ,@(and ruled (list (box (plist-get (cdr table) :face) :rule t)))))))
+      `(,table ,@(and fill (list (box :face fill :bleed (plist-get (cdr table) :bleed))))
+               ,@(and ruled (list (box :rule (plist-get (cdr table) :face))))))))
 
 (cl-defun romacs-ui-row-box (id face &key edge spaced)
   "The `romacs-block' of the row ID of a list in FACE, outlined with EDGE.

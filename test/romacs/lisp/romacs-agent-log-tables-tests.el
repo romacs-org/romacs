@@ -229,6 +229,14 @@ BODY may set), its events drawn by `draw', a reply by `reply'."
         (should-not (text-property-not-all (point-min) romacs-agent-log--end 'romacs-block nil))
         (should-not (text-property-not-all (point-min) romacs-agent-log--end 'display nil))))))
 
+;; Defect: rows sharing one value are one box, with a line under the last alone.
+(ert-deftest romacs-agent-log-tables-each-row-but-the-last-has-a-line-of-its-own ()
+  (let* ((grid (romacs-agent-log-tables--grid "| a |\n|---|\n| b |\n| c |\n| d |\n" 40))
+         (rows (cl-loop with at = 0 for end = (string-search "\n" grid at)
+                        while end collect (get-text-property (/ (+ at end) 2) 'romacs-block grid) do (setq at (1+ end)))))
+    (should (equal (mapcar (lambda (row) (and (plist-get (cdr-safe (cadr row)) :rule) t)) rows) '(t t t nil)))
+    (should (= 3 (length (seq-uniq (mapcar #'cadr (take 3 rows)) #'eq))))))
+
 (ert-deftest romacs-agent-log-tables-places-around-a-table-stay-around-it ()
   (dolist (held '(nil t))
     (with-temp-buffer

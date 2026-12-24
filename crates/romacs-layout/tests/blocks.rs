@@ -21,7 +21,7 @@ fn cell() -> (f32, f32) {
 }
 
 fn block(bytes: Range<usize>, extent: Extent) -> Block {
-    Block { bytes, depth: 0, face: Some(FaceHandle(1)), edge: false, rail: None, extent, radius: 8.0, left: 0.0, inset_right: 0.0, bleed: (0.0, [0.0; 2]), columns: vec![], rule: false, open: [false; 2] }
+    Block { bytes, depth: 0, face: Some(FaceHandle(1)), edge: false, rail: None, extent, radius: 8.0, left: 0.0, inset_right: 0.0, bleed: (0.0, [0.0; 2]), columns: vec![], rule: None, open: [false; 2] }
 }
 
 /// TEXT in a window 20 columns wide and ROWS tall, with BLOCKS.
@@ -121,6 +121,8 @@ fn a_box_grows_over_blank_rows_alone() {
     };
     assert_eq!(grows("ab\n\ncd\n\nef\n", 4..7), [Px(1.5), Px(3.5)]);
     assert_eq!(grows("ab\ncd\nef\n", 3..6), [Px(1.0), Px(2.0)]);
+    // At the window's top its edge stays in sight.
+    assert_eq!(grows("ab\n\ncd\n", 0..3), [Px(0.0), Px(1.5)]);
     // It stands inside its rows whatever is beside them.
     let inside = Block { bleed: (0.0, [-0.25 * line; 2]), ..block(3..6, Extent::Full) };
     assert_eq!(cells(boxes(&window("ab\ncd\nef\n", 6, vec![inside]))[0].bounds)[2..], [Px(1.25), Px(1.75)]);
@@ -128,10 +130,13 @@ fn a_box_grows_over_blank_rows_alone() {
 
 #[test]
 fn a_rule_goes_along_the_last_row_of_a_box() {
-    let made = boxes(&window("ab\ncdef\ngh\nij\n", 6, vec![Block { rule: true, radius: 0.0, ..block(3..10, Extent::Fit) }]));
-    let (whole, rule) = (made[0].bounds, made[1].bounds);
-    assert_eq!((made.len(), rule.x.to_bits(), rule.width.to_bits(), Px(rule.y)), (2, whole.x.to_bits(), whole.width.to_bits(), Px(whole.bottom() - 1.0)));
-    assert!(rule.height < 0.1 && made[1].fill == Some(Color::from_pixel(0x00c8_6432)));
+    // A table's first row: it paints nothing itself, and its line goes on
+    // to the sides of the wider table, inside its corners.
+    let row = Block { face: None, rule: Some(FaceHandle(1)), radius: 0.0, depth: 1, ..block(0..3, Extent::Fit) };
+    let made = boxes(&window("ab\ncdef\n", 6, vec![block(0..8, Extent::Fit), row]));
+    let (table, rule) = (made[0].bounds, &made[1]);
+    assert_eq!((made.len(), rule.bounds.x.to_bits(), rule.bounds.width.to_bits(), Px(rule.bounds.y)), (2, table.x.to_bits(), table.width.to_bits(), Px(cell().0 - 1.0)));
+    assert!(rule.bounds.height < 0.1 && rule.fill == Some(Color::from_pixel(0x00c8_6432)) && rule.within.is_some_and(|round| round.bounds == table));
 }
 
 #[test]

@@ -35,14 +35,15 @@ pub struct Block {
     pub left: f32,
     pub inset_right: f32,
     /// How far the box grows past its rows: on each side, then up and
-    /// down, over a blank row alone. Negative, how far it stands inside
+    /// down, over a blank row shown. Negative, how far it stands inside
     /// them.
     pub bleed: (f32, [f32; 2]),
     /// Where hairlines in the edge's colour go down the whole box, over the
     /// boxes nested in it: from where `left` is measured.
     pub columns: Vec<f32>,
-    /// A hairline in the edge's colour goes along its last row, inside it.
-    pub rule: bool,
+    /// Whose foreground is the hairline along its last row, across the box
+    /// it is in; none for none.
+    pub rule: Option<FaceHandle>,
     /// The block goes on above the first byte of the window's text, and
     /// below the last.
     pub open: [bool; 2],
@@ -57,7 +58,7 @@ pub fn blocks_fit(blocks: &[Block], text: &str, faces: usize) -> bool {
         block.bytes.start < block.bytes.end
             && text.is_char_boundary(block.bytes.start)
             && text.is_char_boundary(block.bytes.end)
-            && block.face.into_iter().chain(block.rail).all(|face| (face.0 as usize) < faces)
+            && block.face.into_iter().chain(block.rail).chain(block.rule).all(|face| (face.0 as usize) < faces)
             && sizes.iter().chain(&block.columns).all(|size| size.is_finite())
     })
 }

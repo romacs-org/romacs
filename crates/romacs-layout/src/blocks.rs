@@ -4,7 +4,7 @@
 use crate::color;
 use romacs_display_protocol::display_rows::{DisplayRow, RowGlyph};
 use romacs_display_protocol::{DisplayWindowId, Rect, RoundBox, TextBlock};
-use romacs_layout_input::{Block, Extent, WindowSnapshot};
+use romacs_layout_input::{Block, Extent, FaceHandle, WindowSnapshot};
 use std::ops::Range;
 use std::sync::Arc;
 
@@ -74,7 +74,8 @@ pub(crate) fn boxes(snapshot: &WindowSnapshot, (window, area, gutter): (DisplayW
         if whole.radius > 0.0 { round.push((block, RoundBox { bounds: whole.bounds, radius: whole.radius, edge: whole.edge.is_some() })); } else {
             whole.within = round.iter().rev().find(|(outer, _)| outer.depth < block.depth && holds(&outer.bytes, &block.bytes)).map(|(_, round)| *round);
         }
-        if whole.shown().is_some() { out.push(whole); }
+        // A row's line alone paints no box.
+        if whole.shown().is_some() && (whole.fill.is_some() || whole.edge.is_some() || whole.rail.is_some()) { out.push(whole); }
         let start = if block.extent == Extent::Fit { lines[first].origin } else { area.x };
         out.extend(columns(snapshot, block, start + gutter, &whole));
     }
@@ -86,13 +87,17 @@ fn holds(outer: &Range<usize>, inner: &Range<usize>) -> bool { outer.start <= in
 /// The lines between the columns of BLOCK, and the one along its bottom,
 /// where its box is WHOLE and its text area's left edge is LEFT.
 fn columns(snapshot: &WindowSnapshot, block: &Block, left: f32, whole: &TextBlock) -> Vec<TextBlock> {
-    let Some(face) = block.face else { return vec![] };
-    let fill = Some(color(snapshot.faces[face.0 as usize].foreground));
-    let line = |bounds: Rect| TextBlock { depth: COLUMN_DEPTH, bounds, radius: 0.0, fill, edge: None, rail: None, within: None, ..*whole };
+    let line = |bounds: Rect, face: FaceHandle, within| {
+        let fill = Some(color(snapshot.faces[face.0 as usize].foreground));
+        TextBlock { depth: COLUMN_DEPTH, bounds, radius: 0.0, fill, edge: None, rail: None, within, ..*whole }
+    };
     let down = block.columns.iter().map(|column| Rect { x: left + column, width: HAIRLINE, ..whole.bounds })
-        .filter(|line| line.x > whole.bounds.x && line.right() < whole.bounds.right());
-    let along = block.rule.then(|| Rect { y: whole.bounds.bottom() - 1.0, height: HAIRLINE, ..whole.bounds });
-    down.chain(along).map(line).filter(|line| line.shown().is_some()).collect()
+        .filter(|line| line.x > whole.bounds.x && line.right() < whole.bounds.right())
+        .filter_map(|bounds| Some(line(bounds, block.face?, None)));
+    let round = whole.within.or((whole.radius > 0.0).then_some(RoundBox { bounds: whole.bounds, radius: whole.radius, edge: whole.edge.is_some() }));
+    // From side to side of a table, though its own row is no wider than its text.
+    let along = Rect { y: whole.bounds.bottom() - 1.0, height: HAIRLINE, ..round.map_or(whole.bounds, |round| round.bounds) };
+    down.chain(block.rule.map(|face| line(along, face, round))).filter(|line| line.shown().is_some()).collect()
 }
 
 /// The top and bottom of BLOCK over the lines COVERED of LINES, past them
@@ -175,11 +180,11 @@ fn reordered(line: &Line, row: &DisplayRow, bytes: &Range<usize>) -> Vec<(f32, f
     out
 }
 
-/// How far up and down BLOCK grows past the lines COVERED of LINES: not
-/// over a line with text of its own.
+/// How far up and down BLOCK grows past the lines COVERED of LINES: over a
+/// blank one alone.  Past the first or last one shown it would lose its edge.
 fn reach(block: &Block, lines: &[Line], covered: Range<usize>) -> [f32; 2] {
     let [up, down] = block.bleed.1;
-    let least = |by: f32, line: Option<&Line>| if line.is_some_and(|line| line.text_end > line.bytes.start) { by.min(0.0) } else { by };
+    let least = |by: f32, line: Option<&Line>| if line.is_some_and(|line| line.text_end == line.bytes.start) { by } else { by.min(0.0) };
     [least(up, covered.start.checked_sub(1).map(|above| &lines[above])), least(down, lines.get(covered.end))]
 }
 
