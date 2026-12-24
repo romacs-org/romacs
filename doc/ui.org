@@ -823,8 +823,9 @@ a leaf.
   a list's empty text: the agents board's "All settled" carries it.  The
   board shows a session in one line: a dot in its state's colour, its title,
   and small at the right what it does and since when.  What needs you is on
-  top whatever its project, on the only cards there are: the warning surface
-  while it waits, the error surface when it failed or never started.  Below,
+  top whatever its project: what asks and what failed or never started, on
+  the only cards there are (the warning and the error surface), then what
+  ended and is still unread.  The header says when nothing does.  Below,
   each project has a bold heading and folds; its counts show once it is
   folded, as its rows say them while it is open.  Titles are in
   the text's own weight, dim at rest.  The selected row has an outline, the
