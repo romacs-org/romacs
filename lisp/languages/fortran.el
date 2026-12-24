@@ -2168,8 +2168,7 @@ arg DO-SPACE prevents stripping the whitespace."
     ["72-column Window" fortran-window-create :active t
      :help "Set window width to Fortran line length"]
     ["Full Width Window"
-     (enlarge-window-horizontally (- (frame-width) (window-width)
-                                     (/ (window-measure-room) (frame-char-width))))
+     (enlarge-window-horizontally (- (frame-width) (window-width)))
      :active (not (window-full-width-p))
      :help "Make window full width"]
     ["Momentary 72-Column Window" fortran-window-create-momentarily

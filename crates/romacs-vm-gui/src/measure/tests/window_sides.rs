@@ -147,12 +147,41 @@ fn windows_are_resized_by_their_own_width_not_their_measure() {
     h.eval("(delete-other-windows)");
     let columns = [split("nil"), split("40")].map(|form| h.eval(&form).parse::<i64>().unwrap());
     assert!((columns[0] - 90).abs() <= 1 && (columns[1] - 90).abs() <= 1, "{columns:?}");
+    // The bindings' own columns: a mode line's and a divider's are the
+    // window's, measured or not, the text's start where it does.
+    h.eval("(modify-frame-parameters nil '((bottom-divider-width . 6)))");
+    let bound = |area: &str, measure: &str| format!("(progn (delete-other-windows) (setq romacs-measure {measure}) (split-window-below) (redisplay t)
+        (let* ((edges (window-pixel-edges)) (y (cl-loop for y downfrom (1- (nth 3 edges)) to (nth 1 edges) if (eq (posn-area (posn-at-x-y 500 y nil t)) '{area}) return y))
+               (at (posn-at-x-y (* 50 (frame-char-width)) y nil t)))
+          (funcall (key-binding [{area} C-mouse-2] nil nil at) (list 'C-mouse-2 at 1 at))
+          (window-total-width)))");
+    for area in ["mode-line", "bottom-divider"] {
+        let columns = ["nil", "40"].map(|measure| h.eval(&bound(area, measure)));
+        assert_eq!(columns[0], columns[1], "{area}");
+    }
+    h.eval("(progn (delete-other-windows) (modify-frame-parameters nil '((bottom-divider-width . 0))) (setq romacs-measure 40) (split-window-right 90))");
+    assert_eq!(h.eval("(let ((split-width-threshold 60)) (list (window-width) (window-splittable-p (selected-window) t)))"), "(40 t)");
     // `body-columns', a swap and a preserved width, 40 columns read of each.
     h.eval("(progn (window-resize nil (- 700 (window-pixel-width)) t t t) (window-preserve-size nil t t))");
     assert_eq!(h.eval("(list (window-size-fixed-p nil t) (progn (window-resize nil 40 t t t) (window-size-fixed-p nil t)) (window-width))"), "(t nil 40)");
     assert_eq!(h.eval("(let* ((a (selected-window)) (b (next-window)) (size (lambda (w) (- (window-pixel-width w) (window-right-divider-width w)))) (old (list (funcall size a) (funcall size b))))
         (window-swap-states a b t) (list (/= (car old) (cadr old)) (equal (list (funcall size b) (funcall size a)) old)))"), "(t t)");
     assert_eq!(h.eval("(let ((w (display-buffer-in-direction (current-buffer) '((direction . right) (window-width . (body-columns . 50)))))) (list (window-width w) (/ (+ (window-body-width w t) (window-measure-room w)) (frame-char-width))))"), "(40 50)");
+}
+
+/// Asked how much room its text wants, a measured window answers for the
+/// measure it will show it in: longer lines take more rows, not columns.
+#[test]
+fn a_measured_text_is_fitted_in_its_measure() {
+    let mut h = beside();
+    h.eval("(progn (setq window-resize-pixelwise t fit-window-to-buffer-horizontally t romacs-measure 40) (erase-buffer) (insert (make-string 90 ?x)))");
+    let cell = |columns: &str, lines: usize| format!("(equal (window-text-pixel-size nil nil nil {columns}) (cons (* 40 (frame-char-width)) (* {lines} (frame-char-height))))");
+    assert_eq!(h.eval(&cell("nil", 3)), "t");
+    assert_eq!(h.eval(&cell("(* 100 (frame-char-width))", 3)), "t");
+    assert_eq!(h.eval("(progn (window-resize nil 100 t t t) (fit-window-to-buffer) (list (window-body-width) (window-measure-room)))"), "(40 0)");
+    // Another buffer's text is measured as that buffer is shown.
+    assert_eq!(h.eval("(with-temp-buffer (insert (make-string 45 ?x)) (window-resize nil 200 t t t)
+        (mapcar (lambda (limit) (/ (car (buffer-text-pixel-size nil nil limit)) (frame-char-width))) '(nil t)))"), "(45 45)");
 }
 
 /// The mini-window grows for the rows its text takes between its margins.

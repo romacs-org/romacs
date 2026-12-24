@@ -691,15 +691,19 @@ fn pointer_key_ends_a_run_of_clicks() {
 }
 
 /// A press and release in the room centring leaves beside a page does what
-/// it does in the text, on the row beside it, but never follows a link that
-/// starts the row. The margins of a window without a measure do what their
-/// bindings say: here nothing.
+/// it does in the text, on the row beside it, and nothing else: no link,
+/// button or keymap of the row's text answers there, on either side. The
+/// margins of a window without a measure do what their bindings say: here
+/// nothing.
 #[test]
 fn pointer_beside_a_measured_page_is_on_its_row_and_in_a_margin_is_not() {
     with_display(|vm, host| {
         setup(vm, host, "single");
         vm.eval_source(r#"(progn (setq side-pressed 0) (erase-buffer) (insert "first\nsecond row\n")
-            (insert-text-button "link" 'action (lambda (_) (setq side-pressed (1+ side-pressed))) 'follow-link t) (insert " and more\n") (set-window-margins nil 2 2))"#).unwrap();
+            (insert-text-button "link" 'action (lambda (_) (setq side-pressed (1+ side-pressed))) 'follow-link t) (insert " and more\n")
+            (insert-text-button (make-string 90 ?w) 'action (lambda (_) (setq side-pressed (1+ side-pressed))) 'follow-link t)
+            (insert "\n" (propertize "a row\n" 'keymap (define-keymap "<mouse-1>" (lambda () (interactive) (setq side-pressed (+ 10 side-pressed))))))
+            (set-window-margins nil 2 2))"#).unwrap();
         // X pixels from the window's left, or its right if negative, on POS's row.
         let mut press = |measure: &str, x: i32, pos: usize| {
             std::thread::sleep(Duration::from_millis(550));
@@ -712,5 +716,8 @@ fn pointer_beside_a_measured_page_is_on_its_row_and_in_a_margin_is_not() {
         assert_eq!([press("nil", 5, 7), press("nil", -5, 7)], ["(1 nil 0)"; 2], "a plain window's margins");
         assert_eq!([press("40", 30, 7), press("40", -30, 7)], ["(7 nil 0)", "(17 nil 0)"], "beside the second row");
         assert_eq!([press("40", 30, 18), press("40", 300, 18)], ["(18 nil 0)", "(20 nil 1)"], "beside the link and on it");
+        // The button wraps: its second row starts at 72.
+        assert_eq!([press("40", 30, 80), press("40", -30, 80), press("40", 300, 80)], ["(72 nil 1)", "(111 nil 1)", "(74 nil 2)"], "beside a wrapped button and on it");
+        assert_eq!([press("40", 30, 124), press("40", -30, 124), press("40", 300, 124)], ["(123 nil 2)", "(128 nil 2)", "(125 nil 12)"], "beside a row's own keymap and on it");
     });
 }

@@ -849,8 +849,11 @@ This command must be bound to a mouse click."
   (let ((start (event-start click)))
     (select-window (posn-window start))
     (let* ((room (/ (window-measure-room) (frame-char-width)))
-	   ;; A centred text starts after half of its room.
-	   (new-width (+ 1 (/ room 2) (car (posn-col-row (event-end click)))))
+	   (end (event-end click))
+	   ;; A column of a centred text starts after half of its room; one of
+	   ;; the mode line or a divider is the window's.
+	   (new-width (+ 1 (if (posn-area end) 0 (/ room 2))
+                         (car (posn-col-row end))))
 	   (first-col window-min-width)
 	   (last-col (- (+ (window-width) room) window-min-width)))
       (if (< last-col first-col)
@@ -1797,6 +1800,17 @@ Example: mouse clicks in the fringe come with a position in
 don't look up that position's properties!  Likewise for
 the other event areas.")
 
+(defun mouse-beside-text-p (pos)
+  "Return non-nil if POS is in the room `romacs-measure' leaves beside text.
+POS is a click position, as `event-start' returns it.  It names the row
+it is beside, so a click there places point or selects, but it is on none
+of the row's characters: their links, buttons and keymaps leave it alone."
+  (let ((window (and (consp pos) (posn-window pos)))
+        (x (and (consp pos) (car (posn-x-y pos)))))
+    (and x (window-live-p window) (not (posn-area pos))
+         (> (window-measure-room window) 0)
+         (not (<= 0 x (1- (window-body-width window t)))))))
+
 (defun mouse-posn-property (pos property)
   "Look for a property at click position.
 POS may be either a buffer position or a click position like
@@ -1807,7 +1821,8 @@ the corresponding buffer position is searched for PROPERTY.
 If PROPERTY is encountered in one of those places,
 its value is returned.  Mouse events in areas listed in
 `mouse-event-areas-with-no-buffer-positions' always return nil
-because such events do not contain buffer positions."
+because such events do not contain buffer positions, and so do
+those beside a text (`mouse-beside-text-p')."
   (if (consp pos)
       (let ((w (posn-window pos)) (pt (posn-point pos))
 	    (str (posn-string pos)))
@@ -1819,6 +1834,7 @@ because such events do not contain buffer positions."
                  (< (cdr str) (length (car str)))
 		 (get-text-property (cdr str) property (car str)))
             (and pt
+                 (not (mouse-beside-text-p pos))
                  (not (memq (posn-area pos)
                             ;; Don't return position of these mouse
                             ;; events because they don't describe the
@@ -1865,8 +1881,7 @@ click is the local or global binding of that event.
 at the same position."
   (let* ((area (and (consp pos) (posn-area pos)))
          (action
-	  (and ;; Not left of the text, in the room beside a centred row.
-               (or (not (consp pos)) area (>= (or (car (posn-x-y pos)) 0) 0))
+	  (and (not (mouse-beside-text-p pos))
                (or (not (consp pos))
 		   mouse-1-click-in-non-selected-windows
 		   (eq (selected-window) (posn-window pos)))

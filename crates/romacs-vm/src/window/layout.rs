@@ -163,8 +163,15 @@ impl Vm {
     /// canonical columns), where it asks for that.
     fn window_measure(&mut self, v: Value) -> Result<Option<u32>> {
         let w = self.window(v)?;
-        if w.mini || !w.live() { return Ok(None); }
+        if !w.live() { return Ok(None); }
         let buffer = w.buffer;
+        self.measure_showing(v, buffer)
+    }
+
+    /// `window_measure` were V showing BUFFER. A batch session has nobody
+    /// reading: its windows give their text all they have.
+    pub(crate) fn measure_showing(&mut self, v: Value, buffer: Value) -> Result<Option<u32>> {
+        if self.window(v)?.mini || !self.ui.window_system_open() { return Ok(None); }
         let slot = self.known_slot(Known::RomacsMeasure);
         let columns = self.value_in_buffer_or_nil(slot, buffer)?;
         let columns = columns.integer_value().and_then(|n| u32::try_from(n).ok()).filter(|&n| n > 0);
