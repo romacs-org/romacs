@@ -494,8 +494,7 @@ impl Leaf<'_> {
     }
     /// The line of the first element AREA's window shows of the current
     /// buffer from POS: past text there it hides or replaces with nothing.
-    /// Where the iterator refuses what it finds first (a `(when FORM ...)`
-    /// display specification), the row starts at POS.
+    /// An iterator error falls back to the line containing POS.
     fn shown_line(&mut self, area: &TextArea, pos: i64) -> std::result::Result<i64, Fault> {
         let buffer = self.vm.buffer_cell();
         let (begv, zv) = self.accessible_positions(buffer)?;

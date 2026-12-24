@@ -52,7 +52,7 @@ impl super::DisplayState {
 
 /// The buffer-local variables a window's text, faces, start or mode line
 /// read, besides its buffer's text and the window itself.
-pub(super) const DISPLAY_VARIABLES: [&str; 48] = [
+pub(super) const DISPLAY_VARIABLES: [&str; 47] = [
     "mode-line-format", "header-line-format", "truncate-lines", "word-wrap", "tab-width",
     // HOST(delayed-variable): the window record's display variables, read through variable_value,
     // which checks the fence
@@ -69,7 +69,7 @@ pub(super) const DISPLAY_VARIABLES: [&str; 48] = [
     // (`set-buffer-redisplay'), which republishes the windows showing a
     // buffer whose own value changed, and every window for a default one.
     "ctl-arrow", "nobreak-char-display", "nobreak-char-ascii-display", "display-raw-bytes-as-hex",
-    "unibyte-display-via-language-environment", "word-wrap-by-category", "char-property-alias-alist", "default-text-properties",
+    "word-wrap-by-category", "char-property-alias-alist", "default-text-properties",
     "standard-display-table", "glyphless-char-display", "char-width-table",
     "bidi-display-reordering", "bidi-paragraph-direction", "bidi-paragraph-start-re",
     "bidi-paragraph-separate-re", "redisplay--inhibit-bidi", "bidi-inhibit-bpa", "line-prefix", "wrap-prefix",

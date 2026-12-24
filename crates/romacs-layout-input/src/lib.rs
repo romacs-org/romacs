@@ -615,7 +615,7 @@ pub struct LineNumbers {
 
 /// A `(space ...)` display specification the host lays out in place of
 /// the character of a window's text at BYTE (a placeholder space in the
-/// stretch's face, which gives its height and background; TREE the tree's, RULE its midline rule's).
+/// stretch's face, which gives its default height and background; TREE the tree's, RULE its midline rule's).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, romacs_snapshot::Snapshot)]
 pub struct Stretch { pub byte: usize, pub width: StretchWidth, pub tree: Option<TreeConnector>, pub rule: Option<RuleStyle> }
 
@@ -701,7 +701,12 @@ impl CursorKinds {
 /// (GNU's `produce_stretch_glyph`): `:width`, which may be zero when `ZERO_OK`,
 /// or `:align-to` TARGET pixels from the text area's left edge.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, romacs_snapshot::Snapshot)]
-pub enum StretchWidth { Width { width: i64, zero_ok: bool }, AlignTo(i64) }
+pub enum StretchWidth {
+    Width { width: i64, zero_ok: bool },
+    AlignTo(i64),
+    /// Fixed width with an explicit pixel height and optional percentage ascent.
+    Sized { width: i64, height: u32, ascent: Option<u8> },
+}
 
 /// GNU's `it->line_wrap': `truncate-lines' (or a partial-width window
 /// under `truncate-partial-width-windows') truncates, `word-wrap'

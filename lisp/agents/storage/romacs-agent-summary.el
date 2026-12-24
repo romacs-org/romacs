@@ -561,13 +561,51 @@ the same conversation%s%s."
                           ". romacs_task_switch with that provider goes on there.")
                 "No instance has room."))))))
 
+(defun romacs-agent-summary--stored-failure-reason (summary)
+  "Read host failure reason for an unloaded failed SUMMARY, or nil."
+  (when-let* ((dir (romacs-agent-summary-dir summary))
+              (status (romacs-agent--dir-status dir)))
+    (romacs-agent--host-failure-reason (romacs-agent--value (gethash "failed" status)))))
+
+(defun romacs-agent-summary-failure-reason (summary)
+  "Short reason SUMMARY's last turn failed, or nil.
+Usage limits and interruptions return nil here."
+  (and (not (romacs-agent-summary-limited summary))
+       (not (romacs-agent-summary-cancelled summary))
+       (let ((failed (romacs-agent-summary-failed summary)))
+         (cond ((and (stringp failed) (not (string-blank-p failed))) failed)
+               ((and failed (eq (romacs-agent-summary-state summary) 'unstarted))
+                (or (romacs-agent--failure-reason (romacs-agent-summary-reply summary))
+                    (and (eq failed 'stored) (romacs-agent-summary--stored-failure-reason summary))))
+               ((eq failed 'stored) (romacs-agent-summary--stored-failure-reason summary))))))
+
+(defun romacs-agent-tools--failure-in-reply-p (reason reply)
+  "Whether REPLY already states failure REASON (or its truncated prefix)."
+  (or (string-search reason reply)
+      (and (string-suffix-p "…" reason)
+           (> (length reason) 1)
+           (string-search (substring reason 0 (1- (length reason))) reply))))
+
+(defun romacs-agent-tools--failure-note (summary end)
+  "Leading failure-reason line for END of SUMMARY, or nil."
+  (when-let* (((not (romacs-agent-summary-limited summary)))
+              (reason (nth 2 end))
+              ((and (stringp reason) (not (string-blank-p reason))))
+              ((not (romacs-agent-tools--failure-in-reply-p reason (or (nth 1 end) "")))))
+    (format "[Failed: %s]" reason)))
+
 (defun romacs-agent-tools--wake-result-of (summary end)
   "What the wake of the turn END of the session SUMMARY says, says of its
-result: with where it could go on at a limit, then, never cut, which of
-its parent's messages its turn had (`romacs-agent-sent-read-note')."
-  (concat (romacs-agent-tools--wake-result (romacs-agent-summary-id summary)
-                                           (concat (or (nth 1 end) "") (and (nth 2 end) (romacs-agent-tools--limit-note summary))))
-          (romacs-agent-sent-read-note (romacs-agent-summary-parent-messages summary) (car end))))
+result: with its failure reason or where it could go on at a limit, then,
+never cut, which of its parent's messages its turn had
+\(`romacs-agent-sent-read-note')."
+  (let* ((reply (or (nth 1 end) ""))
+         (note (romacs-agent-tools--failure-note summary end))
+         (body (cond ((and note (not (string-empty-p reply))) (concat note "\n" reply))
+                     (note)
+                     (t (concat reply (and (nth 2 end) (romacs-agent-tools--limit-note summary)))))))
+    (concat (romacs-agent-tools--wake-result (romacs-agent-summary-id summary) body)
+            (romacs-agent-sent-read-note (romacs-agent-summary-parent-messages summary) (car end)))))
 
 (defun romacs-agent-tools--end-state (summary end)
   "What a wake says of the turn END, (SEQ RESULT FAILED), of the session
