@@ -462,6 +462,15 @@ impl Relay {
             drop(state);
             return self.to_harness(&invalid(&call.id, DUPLICATE));
         }
+        if call.method == "tools/call" {
+            if state.calls.full() {
+                drop(state);
+                return self.to_harness(&refusal(&call.id, &call.method, "not executed: too many outstanding calls"));
+            }
+            call.place = Place::Held;
+            state.calls.insert(call);
+            return Self::send_held(&mut state);
+        }
         let queued = Self::send(&state, call.text.clone(), Some((call.wire.clone(), call.token)));
         if call.method == "initialize" && let Some(m) = message {
             state.handshake.offered(call.admission, &call.wire, &call.text, m, queued);
@@ -480,22 +489,6 @@ impl Relay {
             if call.method == "tools/list" { self.listed_locally(); }
         } else {
             self.to_harness(&refusal(&call.id, &call.method, NOT_EXECUTED));
-        }
-    }
-
-    /// Send the held calls to the server now listening, in the order they
-    /// came, and ask it about the lost ones (`outcome`); what its queue has
-    /// no room for waits for the next tick.
-    fn send_held(state: &mut State) {
-        for wire in state.calls.select(|call| call.held() || call.lost()) {
-            let Some(call) = state.calls.get(&wire) else { continue };
-            if call.lost() {
-                if !Self::ask(state, &wire) { return; }
-                continue;
-            }
-            let (text, token) = (call.text.clone(), call.token);
-            if !Self::send(state, text, Some((wire.clone(), token))) { return; }
-            if let Some(call) = state.calls.get_mut(&wire) { call.place = Place::Queued; }
         }
     }
 
@@ -607,16 +600,17 @@ impl Relay {
     /// once, to ANSWERS, and the writer finds it gone.
     fn withdraw_late(&self, state: &mut State, now: Instant, restarting: bool, answers: &mut Vec<String>) {
         let restart_seen = state.restart_seen;
+        let offline = state.upstream.is_none();
         let late = state.calls.select(|call| {
             let held_since = restart_seen.map_or(call.sent, |seen| seen.max(call.sent));
             !call.discovery() && !call.lost() && call.cancel.is_none()
                 && (now.duration_since(call.sent) >= self.config.reply_timeout
-                    || (call.held() && !restarting && now.duration_since(held_since) >= HOLD))
+                    || (offline && call.held() && !restarting && now.duration_since(held_since) >= HOLD))
         });
         for wire in late {
             let Some(call) = state.calls.get(&wire) else { continue };
             if !call.written() {
-                let text = if call.held() { NOT_EXECUTED } else { WITHDRAWN };
+                let text = if offline && call.held() { NOT_EXECUTED } else { WITHDRAWN };
                 answers.push(refusal(&call.id, &call.method, text));
                 state.calls.remove(&wire);
                 continue;
@@ -695,7 +689,7 @@ impl Relay {
                     state.rewire_next = true;
                 } else if !call.lost() {
                     // A lost call's line is its question (`outcome`).
-                    call.place = Place::Written;
+                    call.place = Place::Written(Instant::now());
                 }
             }
             if stream.write_all(format!("{}\n", line.text).as_bytes()).is_err() {

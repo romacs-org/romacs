@@ -149,24 +149,38 @@ use their `:describe' hook.  I/O failures are never cached."
              romacs-agent-history--descriptions)
     entries))
 
+(defun romacs-agent-history--native-items (entries from-t3 stores)
+  "Describe native ENTRIES, keeping unchanged heads and titles."
+  (cl-loop for entry in entries
+           for path = (plist-get entry :path)
+           for size = (plist-get entry :size)
+           for mtime = (plist-get entry :mtime)
+           for description = (if (plist-get entry :cached)
+                                 (cddr (gethash path romacs-agent-history--descriptions))
+                               (let ((desc (romacs-agent-history--native-desc (plist-get entry :harness) entry)))
+                                 (unless (plist-get entry :unreadable)
+                                   (puthash path (cons size (cons mtime desc)) romacs-agent-history--descriptions))
+                                 desc))
+           for item = (romacs-agent-history--build-item
+                       from-t3 stores path size mtime
+                       (plist-get entry :provider) (plist-get entry :config-dir) description)
+           when item collect item))
+
 (defun romacs-agent-history--scan-native (places from-t3 stores)
-  "Scan Claude and Codex PLACES natively via `romacs--agent-transcripts-scan'."
-  (when places
-    (cl-loop for entry in (romacs--agent-transcripts-scan
-                           places romacs-agent-history-limit (romacs-agent-history--cache-entries))
-             for path = (plist-get entry :path)
-             for size = (plist-get entry :size)
-             for mtime = (plist-get entry :mtime)
-             for description = (if (plist-get entry :cached)
-                                   (cddr (gethash path romacs-agent-history--descriptions))
-                                 (let ((desc (romacs-agent-history--native-desc (plist-get entry :harness) entry)))
-                                   (unless (plist-get entry :unreadable)
-                                     (puthash path (cons size (cons mtime desc)) romacs-agent-history--descriptions))
-                                   desc))
-             for item = (romacs-agent-history--build-item
-                         from-t3 stores path size mtime
-                         (plist-get entry :provider) (plist-get entry :config-dir) description)
-             when item collect item)))
+  "Fill each native directory's quota with external transcripts.
+Widen only a full scan that left too few after filtering.  Each pass
+reuses unchanged heads but revisits every file, so widen eightfold."
+  (when (and places (> romacs-agent-history-limit 0))
+    (let ((cache (romacs-agent-history--cache-entries)))
+      (cl-loop for place in places append
+               (let ((limit romacs-agent-history-limit) entries items)
+                 (while (progn
+                          (setq entries (romacs--agent-transcripts-scan (list place) limit cache)
+                                items (romacs-agent-history--external
+                                       (romacs-agent-history--native-items entries from-t3 stores)))
+                          (and (length= entries limit) (length< items romacs-agent-history-limit)))
+                   (setq limit (* 8 limit) cache (romacs-agent-history--cache-entries)))
+                 (seq-take items romacs-agent-history-limit))))))
 
 (defun romacs-agent-history--scan-custom (places from-t3 stores)
   "Scan non-native harness PLACES via their Lisp `:files' and `:describe' hooks."
@@ -235,21 +249,26 @@ continues its conversation, KEY its identity (`romacs-agent--native-key')."
                                                              (romacs-agent-harness-session session)))))
                     (romacs-agent-index-named 'conversation (plist-get item :id))))))
 
-(defun romacs-agent-history-items ()
-  "The listed transcripts no Romacs session continues, loaded or recorded,
+(defun romacs-agent-history--external (items)
+  "The transcripts of ITEMS no Romacs session continues, loaded or recorded,
 newest first."
-  (when romacs-agent-history--listing
+  (when items
     (let* ((keyed (mapcar (lambda (item)
                             (cons (romacs-agent--native-key (plist-get item :harness) (plist-get item :config-dir)
                                                             (plist-get item :id))
                                   item))
-                          romacs-agent-history--listing))
+                          items))
            (left (cl-remove-if (lambda (entry) (romacs-agent-history--recorded-p (cdr entry) (car entry))) keyed))
            ;; Read after the recorded, which may wait.
            (loaded (romacs-agent-history--loaded)))
       (sort (cl-loop for (key . item) in left
                      unless (or (gethash key loaded) (gethash (plist-get item :path) loaded)) collect item)
             (lambda (a b) (> (plist-get a :mtime) (plist-get b :mtime)))))))
+
+(defun romacs-agent-history-items ()
+  "The listed transcripts no Romacs session continues, newest first."
+  ;; Sessions may have started since the last scan.
+  (romacs-agent-history--external romacs-agent-history--listing))
 
 ;;; Reading transcripts
 

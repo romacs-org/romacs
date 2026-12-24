@@ -473,16 +473,6 @@ keeps across runs (`:rolled-back', `:resume-at', `:renew-block', and
             (cl-loop for key in '(:rolled-back :resume-at :renew-block :renew-continuation :checkpoint-ready :checkpoint-record :checkpoint-attempt)
                      when (plist-member old key) append (list key (plist-get old key))))))
 
-(defun romacs-agent--ring-launch-p (session)
-  "Launch target for SESSION in `--ring' mode: log path string, t, or nil.
-Returns the log path its harness's `:log-path' names (Claude, a resumed
-Codex thread), t when none exists yet and it declares `:ring t' (a fresh
-Codex thread), or nil otherwise (agy, per-turn harnesses)."
-  (unless (romacs-agent--per-turn-p session)
-    (let ((log-fn (romacs-agent--harness-get session :log-path)))
-      (or (and log-fn (funcall log-fn session))
-          (and (romacs-agent--harness-get session :ring) t)))))
-
 (defun romacs-agent--steer-deferred-p (session)
   "Whether SESSION's driver places steers from journal order instead of
 drawing them optimistically on submit."

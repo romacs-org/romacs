@@ -60,6 +60,9 @@ Return nil if the server closes the connection without replying."
                          (romacs-mcp--object "instance" instance "code" "(make-string 30000 27)")))))
             (should reply)
             (should (equal 1 (gethash "id" reply)))
+            (let ((reason (gethash "message" (gethash "error" reply))))
+              (should (string-match-p "[0-9]+ bytes" reason))
+              (should (string-match-p "effects" reason)))
             (should (= -32603 (gethash "code" (gethash "error" reply)))))
           ;; A raw byte in a tool's text is U+FFFD, one for one: the result
           ;; is sent, not refused.

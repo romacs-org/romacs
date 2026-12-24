@@ -51,7 +51,7 @@ ROWS by id and REVISION, the requests waiting on a reply (PENDING, id to
 callback), the next request id, the WATCH under way (nil, or (STAGE .
 NOTICES): the rows its pages staged and the notifications held), and
 whether another must follow it (AGAIN: t, or `whole' for all the list)."
-  rpc server
+  rpc server hello-error
   (rows (make-hash-table :test #'equal))
   (revision nil)
   (pending (make-hash-table :test #'eql))
@@ -102,7 +102,9 @@ error goes to the buffer STDERR.  The client."
                                                                 "instance" (romacs-agent-client--instance))
                               "capabilities" [])
      (lambda (result error)
-       (if error (romacs-agent-client-close client)
+       (if error
+           (progn (setf (romacs-agent-client-hello-error client) error)
+                  (romacs-agent-client-close client))
          (setf (romacs-agent-client-server client) result)
          (romacs-agent-client--watch client))))
     client))

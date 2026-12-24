@@ -292,10 +292,10 @@ ABOVE holds ancestor IDs to guard against cycles."
       (require 'romacs-agent-remote)
       (let* ((here (or (car (romacs-agent-machine-here)) (system-name)))
              (others (mapcar #'car (romacs-agent-remote--hosts)))
-             (names (delete-dups (append (list here) (and shown (list shown)) others)))
+             (names (delete-dups (append (list here) (and shown (list shown)) others nil)))
              (name (romacs-agent--read-ordered (or prompt "Run on machine: ") names nil nil t nil nil (or shown here))))
         (cond ((equal name here) romacs-agent-log-local)
-              ((equal name shown) board)
+              ((and (equal name shown) (not (member name others))) board)
               (t (romacs-agent-remote-source name)))))))
 
 (cl-defgeneric romacs-agent-board-source-new (source cwd)

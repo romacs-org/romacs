@@ -3739,6 +3739,7 @@ name = "romacs-relay"
 version = "0.3.0"
 dependencies = [
  "httparse",
+ "rustix",
  "rustls",
  "serde_json",
  "tungstenite",

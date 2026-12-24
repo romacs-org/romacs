@@ -253,13 +253,14 @@ when it goes on in the same class (a string's escapes, a char's)."
         (cons (list last-from to class) (cdr spans))
       (cons span spans))))
 
-(defun romacs-lexical--line-in (at next spans)
+(defun romacs-lexical--line-in (at next spans end)
   "The last line start after a newline of AT..NEXT, plain code lexed after
 SPANS, newest first, that text to come can change nothing before: nil for
-none.  A definition's head looks past its line for its name."
+none.  A definition's head looks past its line for its name.
+Exclude END itself: streamed text can arrive before its final newline."
   (save-excursion
-    (goto-char next)
-    (when (search-backward "\n" at t)
+    (goto-char (min next (max at (1- end))))
+    (when (and (> (point) at) (search-backward "\n" at t))
       (let ((line (1+ (point))))
         (pcase (car spans)
           ;; A name found past the line, or still looked for there.
@@ -276,7 +277,7 @@ last line start it may be lexed again from, or nil, and DEFINING there."
         (before nil) (spans nil) (line nil) (line-defining nil))
     ;; What comes before the first mark is in the first state.
     (when (and keep (or (null runs) (< beg (caar runs))))
-      (when-let* ((kept (romacs-lexical--line-in beg (if runs (caar runs) end) nil)))
+      (when-let* ((kept (romacs-lexical--line-in beg (if runs (caar runs) end) nil end)))
         (setq line kept line-defining defining)))
     (while runs
       (pcase-let* ((`(,at . ,state) (car runs))
@@ -289,7 +290,7 @@ last line start it may be lexed again from, or nil, and DEFINING there."
             (push name spans)
             (setq defining t)))
         (when (and keep (memq state '(code bol)))
-          (when-let* ((kept (romacs-lexical--line-in at next spans)))
+          (when-let* ((kept (romacs-lexical--line-in at next spans end)))
             (setq line kept line-defining defining)))
         (setq before state runs (cdr runs))))
     (cons (nreverse spans) (cons line line-defining))))

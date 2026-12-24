@@ -1676,11 +1676,11 @@ connected the way a machine is, and the one the board shows."
 
 (ert-deftest romacs-agent-machines-reach-the-owning-romacs-only ()
   ;; A catalog machine's relay connects to the service its Romacs serves,
-  ;; named for the far shell to expand, and starts none of its own.
+  ;; with --service for older relays, and starts none of its own.
   (require 'romacs-agent-remote)
   (let ((command (romacs-agent-remote--ssh-command '(:ssh "box" :relay "romacs-relay" :owner t) nil)))
-    (should (equal (last command 4)
-                   (list "romacs-relay" "stdio" "--service" romacs-agent-remote--owner-socket)))
+    (should (equal (last command 5)
+                   (list "romacs-relay" "stdio" "--owner" "--service" romacs-agent-remote--owner-socket)))
     (should (string-prefix-p "\"$XDG_RUNTIME_DIR\"/" romacs-agent-remote--owner-socket)))
   ;; One named the old way still may start a service there.
   (should (equal (last (romacs-agent-remote--ssh-command '(:ssh "box") nil) 2) '("romacs-relay" "stdio"))))

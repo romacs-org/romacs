@@ -10,6 +10,7 @@ name = "romacs-relay"
 path = "src/main.rs"
 
 [dependencies]
+rustix = { workspace = true, features = ["process"] }
 serde_json = { workspace = true }
 httparse = "1"
 # Blocking WebSocket, its TLS rustls on ring as the workspace's rustls builds.

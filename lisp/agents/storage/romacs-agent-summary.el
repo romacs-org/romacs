@@ -95,6 +95,17 @@ SETTLED (`romacs-agent-ui--shown-key')."
                                                            (romacs-agent-failed child)))))
     row))
 
+(defvar romacs-agent-summary--worker-rows (make-hash-table :test #'eq :weakness 'key)
+  "Rows by source list.  A child refresh replaces that list.")
+
+(defun romacs-agent-summary--workers (rows settled)
+  ;; Settled leads also consult the children's current delivery state.
+  (when rows
+    (or (and (not settled) (gethash rows romacs-agent-summary--worker-rows))
+        (let ((data (romacs-agent-summary--plain
+                     (mapcar (lambda (row) (romacs-agent-summary--worker row settled)) rows))))
+          (if settled data (puthash rows data romacs-agent-summary--worker-rows))))))
+
 (cl-defgeneric romacs-agent-summary--entries (source id)
   "SOURCE's session ID, nil when none is known by ID, else with ID nil
 every session SOURCE shows, as a list of (ID STAMP KNOWN . MAKE): STAMP
@@ -234,8 +245,6 @@ known of its parent."
             :context-window (romacs-agent-context-window session)
             :activity doing :turn-start (romacs-agent-turn-start session)
             :children-summary (romacs-agent-children-summary session)
-            :children-rows (mapcar (lambda (row) (romacs-agent-summary--worker row (eq key 'settled)))
-                                    (romacs-agent-children-rows session))
             :pending-selection (romacs-agent--without (romacs-agent-pending-selection session) '(:timer))
             :waiting-count (hash-table-count (romacs-agent-approvals session))
             :queue-length (romacs-agent-queue-length session)
@@ -266,6 +275,8 @@ its user: as data, its reply shared, not copied
           (romacs-agent-summary-turns summary) (romacs-agent-turns session)
           (romacs-agent-summary-turns-uncounted summary) (and (gethash session romacs-agent--turns-partial) t)
           (romacs-agent-summary-cancelled summary) (romacs-agent-cancelled session)
+          (romacs-agent-summary-children-rows summary)
+          (romacs-agent-summary--workers (romacs-agent-children-rows session) (eq (romacs-agent-summary-state-key summary) 'settled))
           (romacs-agent-summary-objective summary) (romacs-agent-summary--plain (plist-get options :objective))
           (romacs-agent-summary-role summary) (romacs-agent-summary--plain (plist-get options :role))
           (romacs-agent-summary-worktree summary) (romacs-agent-summary--plain (plist-get options :worktree))
@@ -277,6 +288,15 @@ its user: as data, its reply shared, not copied
           (romacs-agent-summary--plain (romacs-agent--without (romacs-agent-limited session) '(:moving :moving-since)))
           (romacs-agent-summary-reply summary) (romacs-agent-summary--shared (romacs-agent-reply session))
           (romacs-agent-summary-watches summary) (romacs-agent-summary--plain (romacs-agent-watch-waits session)))
+    (when (plist-get options :parent)
+      (cond ((romacs-agent--damaged-ends-p session)
+             (setf (romacs-agent-summary-failed summary) t (romacs-agent-summary-reply summary) nil))
+            ((or (romacs-agent--partial-ends-p session)
+                 (and (eq (romacs-agent-state session) 'ended) (not (romacs-agent-cancelled session))
+                      (romacs-agent--open-work-p session) (romacs-agent--stopped-work session))
+                 (and (eq (romacs-agent-state session) 'idle) (not (romacs-agent-failed session))
+                      (romacs-agent-live-subagent-p session t)))
+             (setf (romacs-agent-summary-state summary) 'running (romacs-agent-summary-reply summary) nil))))
     ;; Its cancellation read first, above.
     ;; Of the ends it keeps for its parent alone: a seq a note advanced is
     ;; none, and one with no ends kept reads no file.
@@ -408,18 +428,24 @@ waits on (`romacs-agent-tools--waits') it is waiting, not completed."
           ((eq state 'ended) "failed")
           (t (symbol-name state)))))
 
-(defun romacs-agent-tools--delegates-working-p (summary)
+(defun romacs-agent-tools--delegates-working-p (summary &optional sessions-only)
   "Whether a task the session SUMMARY says delegated will yet wake that
 session with its end: it is at work, or its end waits to be delivered.
 A turn of the session's ending then is not its own task's end.  Only a
 task whose every end wakes it (rule end or all) counts: one that wakes
-it only on failure, or never, may end and leave it asleep."
+it only on failure, or never, may end and leave it asleep.  A harness
+subagent counts while its own background task is still running, unless
+SESSIONS-ONLY (an older end with no such worker of its own)."
   (cl-some (lambda (row)
-             (when-let* ((id (plist-get row :id)) (child (romacs-agent-summary id)))
-               (and (member (or (romacs-agent-summary-wake-rule child) "end") '("end" "all"))
-                    (or (romacs-agent-tools--at-work-p child)
-                        ;; Ended, its end not yet in this session's harness.
-                        (romacs-agent-summary-undelivered child)))))
+             (if (plist-get row :subagent)
+                 (and (not sessions-only)
+                      (> (or (romacs-agent--subagent-expiry row (romacs-agent-summary-last-time summary) t) 0)
+                         (float-time)))
+               (when-let* ((id (plist-get row :id)) (child (romacs-agent-summary id)))
+                 (and (member (or (romacs-agent-summary-wake-rule child) "end") '("end" "all"))
+                      (or (romacs-agent-tools--at-work-p child)
+                          ;; Ended, its end not yet in this session's harness.
+                          (romacs-agent-summary-undelivered child))))))
            (romacs-agent-summary-children-rows summary)))
 
 (defun romacs-agent-tools--waits (summary)
@@ -473,6 +499,63 @@ queuedMessages, each only when it waits on some; null unless waiting."
         (when-let* ((values (plist-get waits key))) (puthash name (vconcat values) object)))
       (when-let* ((queued (plist-get waits :queued))) (puthash "queuedMessages" queued object))
       object)))
+
+(defconst romacs-agent-tools--wake-limit 16000
+  "Maximum result length in a wake.  romacs_task_status has the rest.")
+
+(defun romacs-agent-tools--wake-result (id result)
+  "RESULT, of task ID, as a wake carries it: whole, or its start and where
+the rest is."
+  (if (<= (length result) romacs-agent-tools--wake-limit) result
+    (format "%s\n[Result cut at %d of %d characters: romacs_task_status with taskId %s has it whole.]"
+            (substring result 0 romacs-agent-tools--wake-limit) romacs-agent-tools--wake-limit (length result) id)))
+
+(defun romacs-agent-tools--limit-note (summary)
+  "What a wake adds to the end at its usage limit of the session SUMMARY
+says: where it could go on."
+  (when-let* ((limited (romacs-agent-summary-limited summary)))
+    (let ((alternatives (romacs-agent-summary-alternatives summary))
+          (model (plist-get limited :model)))
+      (format "\n[Usage limit %s%s. %s]"
+              (if model (format "for %s on %s" model (plist-get limited :provider))
+                (format "on %s" (plist-get limited :provider)))
+              (if (plist-get limited :resets)
+                  (format-time-string " (resets %b %-d %H:%M)" (seconds-to-time (plist-get limited :resets))) "")
+              (if model
+                  (let ((lossless (cl-remove-if-not (lambda (a) (plist-get a :lossless)) alternatives))
+                        (handoffs (cl-remove-if (lambda (a) (plist-get a :lossless)) alternatives)))
+                    (format "Its other models run: romacs_task_switch with taskId and model goes on in place, \
+the same conversation%s%s."
+                            (if lossless
+                                (format ", or with provider (%s) on %s"
+                                        (mapconcat (lambda (a) (plist-get a :provider)) lossless ", ") model) "")
+                            (if handoffs
+                                (format "; %s take a handoff on a brief, on a model of their own"
+                                        (mapconcat (lambda (a) (plist-get a :provider)) handoffs ", ")) "")))
+              (if alternatives
+                  (concat "With room: "
+                          (mapconcat (lambda (a) (format "%s (%s)" (plist-get a :provider)
+                                                         (if (plist-get a :lossless) "the same conversation moves" "a handoff on a brief")))
+                                     alternatives ", ")
+                          ". romacs_task_switch with that provider goes on there.")
+                "No instance has room."))))))
+
+(defun romacs-agent-tools--wake-result-of (summary end)
+  "What the wake of the turn END of the session SUMMARY says, says of its
+result: with where it could go on at a limit, then, never cut, which of
+its parent's messages its turn had (`romacs-agent-sent-read-note')."
+  (concat (romacs-agent-tools--wake-result (romacs-agent-summary-id summary)
+                                           (concat (or (nth 1 end) "") (and (nth 2 end) (romacs-agent-tools--limit-note summary))))
+          (romacs-agent-sent-read-note (romacs-agent-summary-parent-messages summary) (car end))))
+
+(defun romacs-agent-tools--end-state (summary end)
+  "What a wake says of the turn END, (SEQ RESULT FAILED), of the session
+SUMMARY says, as its status says it: failed; waiting, its last end while
+the plan it offers waits on its user; else completed."
+  (cond ((nth 2 end) "failed")
+        ((and (romacs-agent-summary-plan-offer-waits summary)
+              (eql (car end) (romacs-agent-summary-done-seq summary))) "waiting")
+        (t "completed")))
 
 (defun romacs-agent-tools--limit-object (summary)
   "The last end at its instance's usage limit of the session SUMMARY says,

@@ -142,13 +142,23 @@ and live give a request the same."
                                         '(:decision "deny" :scope "once")))))))
     request))
 
-(defun romacs-agent-wire--asked (request)
-  "What of an approval event REQUEST (`romacs-agent-wire-request') holds."
+(defun romacs-agent-wire--asked (request &optional cuts)
+  "What of an approval event REQUEST (`romacs-agent-wire-request') holds.
+CUTS names strings shortened in an enclosing record."
   (let* ((get (lambda (object key) (and (hash-table-p object) (romacs-agent-wire--decoded (gethash key object :null) nil))))
          (handle (funcall get request "handle")) (tool (funcall get request "tool"))
-         (kind (funcall get request "kind")) (questions (funcall get request "questions")))
+         (kind (funcall get request "kind")) (questions (funcall get request "questions"))
+         (input (funcall get tool "input")) (reason (funcall get tool "reason"))
+         (truncated (or cuts (funcall get request "truncated")))
+         (oversize (funcall get request "oversize"))
+         (warning (when (or truncated oversize)
+                    (if (equal kind "question") "Incomplete question. Answer on the agent’s host."
+                      "Incomplete request. Review on the agent’s host before allowing."))))
     (list :request-id (funcall get handle "id") :run (funcall get handle "run")
-          :tool (funcall get tool "name") :input (funcall get tool "input") :description (funcall get tool "reason")
+          :tool (funcall get tool "name")
+          :input (if warning (romacs-agent-wire-value (list :warning warning :partial-input input)) input)
+          :description (if warning (string-join (delq nil (list warning reason)) "\n") reason)
+          :truncated truncated :oversize oversize
           :questions (and (vectorp questions)
                           (cl-loop for q across questions
                                    for options = (append (funcall get q "options") nil)
@@ -216,7 +226,7 @@ over, and one missing is nil."
             (mapcan (lambda (field)
                       (pcase-let ((`(,name . ,kind) (romacs-agent-wire--field field)))
                         (pcase kind
-                          ('request (romacs-agent-wire--asked (gethash "request" object)))
+                          ('request (romacs-agent-wire--asked (gethash "request" object) (gethash "truncated" object)))
                           ('handle (let ((handle (gethash "handle" object)))
                                      (list :request-id (and (hash-table-p handle) (gethash "id" handle))
                                            :run (and (hash-table-p handle) (gethash "run" handle)))))
