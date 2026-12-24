@@ -7,7 +7,7 @@
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::ops::Range;
 
-use romacs_display_protocol::frame_glyphs::{FrameGlyph, FrameGlyphBuffer, GlyphRowRole, RoundBox, TextBlock};
+use romacs_display_protocol::frame_glyphs::{FrameGlyph, FrameGlyphBuffer, RoundBox, TextBlock};
 use romacs_display_protocol::types::{Color, Rect};
 
 use super::super::vertex::{BoxInstance, QUAD_VERTICES, draw_count};
@@ -32,10 +32,15 @@ fn columns(bounds: Rect, clip: Rect) -> Option<Rect> {
     (left < right).then(|| Rect::new(left, bounds.y, right - left, bounds.height))
 }
 
-/// The boxes of FRAME that SEGMENT, a row of text, or its ink may stand
+/// Whether boxes may lie under GLYPH: none do under the window's chrome.
+fn on_boxes(glyph: &FrameGlyph) -> bool {
+    glyph.row_role().is_some_and(|role| !role.is_chrome())
+}
+
+/// The boxes of FRAME that SEGMENT, a row of GLYPHS, or its ink may stand
 /// on, outer ones first.
-pub(super) fn under_row<'f>(frame: &'f FrameGlyphBuffer, segment: &Segment<'_>) -> Vec<&'f TextBlock> {
-    if frame.blocks.is_empty() { return vec![]; }
+pub(super) fn under_row<'f>(frame: &'f FrameGlyphBuffer, segment: &Segment<'_>, glyphs: &[&FrameGlyph]) -> Vec<&'f TextBlock> {
+    if frame.blocks.is_empty() || !glyphs.iter().any(|glyph| on_boxes(glyph)) { return vec![]; }
     crate::cost::add(crate::cost::ROW_BOX_PICKS, 1);
     let reach = |b: Rect| Rect::new(b.x, b.y - REACH, b.width, b.height + 2.0 * REACH);
     let mut boxes: Vec<_> = frame.blocks.iter().filter(|block| segment.meets(block.window, reach(block.bounds))).collect();
@@ -43,10 +48,9 @@ pub(super) fn under_row<'f>(frame: &'f FrameGlyphBuffer, segment: &Segment<'_>) 
     boxes
 }
 
-/// Those of BOXES, its row's, GLYPH may stand on: none under the window's
-/// chrome.
+/// Those of BOXES, its row's, GLYPH may stand on.
 pub(super) fn under_glyph<'b, 'f>(boxes: &'b [&'f TextBlock], glyph: &FrameGlyph) -> &'b [&'f TextBlock] {
-    if glyph.row_role().is_none_or(GlyphRowRole::is_chrome) { &[] } else { boxes }
+    if on_boxes(glyph) { boxes } else { &[] }
 }
 
 /// The background of the window whose BOXES show behind GLYPH, when one does.

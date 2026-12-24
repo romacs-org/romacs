@@ -140,8 +140,8 @@ impl WgpuRenderer {
     /// clips open top and bottom when OPEN, its cursor not drawn.
     fn tessellate_row(&self, params: &FrameParams<'_>, segment: &Segment<'_>, open: bool,
                       atlas: &mut WgpuGlyphAtlas, seen: Option<&mut SeenGlyphKeys>) -> Tessellated {
-        let boxes = under_row(params.frame_glyphs, segment);
         segment.with_glyphs(|glyphs| {
+            let boxes = under_row(params.frame_glyphs, segment, glyphs);
             if open {
                 let opened: Vec<FrameGlyph> = glyphs.iter().map(|glyph| opened(glyph)).collect();
                 return self.tessellate(params, (opened.iter(), &boxes), atlas, seen);

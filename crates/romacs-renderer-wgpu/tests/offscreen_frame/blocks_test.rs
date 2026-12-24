@@ -385,9 +385,13 @@ fn a_placed_row_looks_through_the_boxes_once_however_far_apart_its_cells_are() {
 fn a_row_looks_through_the_frame_s_boxes_at_most_once() {
     let Some(mut h) = try_harness() else { eprintln!("SKIP: no GPU adapter"); return };
     h.renderer.set_scale_factor(1.0);
-    // Each row in a box of its own, small characters before its large ones.
+    // Each row in a box of its own, small characters before its large ones,
+    // and a mode line, which stands on none.
     let blocks: Vec<_> = (0..5_u8).map(|row| block(Rect::new(4.0, f32::from(row) * ROW, 80.0, ROW))).collect();
     let mut shown = frame(1.0, &TEXT, &blocks);
+    let mut builder = FrameGlyphBuilder::new(&mut shown);
+    builder.set_draw_context(WINDOW, GlyphRowRole::ModeLine, None);
+    builder.add_char('M', (20.0, 52.0, builder.slot_row(52.0)), (6.0, ROW, 7.0), FaceId::new(1), BoxVerticalEdges::Both);
     shown.edit_glyphs(|glyph| if let FrameGlyph::Char { x, y, height, .. } = glyph && *x < 12.0 { (*y, *height) = (*y + 7.0, 2.0); });
     h.atlas.set_current_frame_fonts(shown.font_bindings());
     let before = call_count::of(cost::ROW_BOX_PICKS);
