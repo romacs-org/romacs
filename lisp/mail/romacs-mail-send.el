@@ -231,12 +231,13 @@ Prompts when PROMPT-P is non-nil and more than one account is configured."
           (overlay-put romacs-mail-send--sep-overlay 'evaporate t)
           romacs-mail-send--sep-overlay)))))
 
-(defun romacs-mail-send--decorate-separator (&optional window)
-  "Style `mail-header-separator' as a hairline fitted to WINDOW."
-  (when-let* ((overlay (romacs-mail-send--separator-overlay))
-              (win (or window (get-buffer-window (current-buffer)) (selected-window)))
-              (width (max 16 (1- (window-body-width win)))))
-    (overlay-put overlay 'display (romacs-ui-rule :width width))))
+(defun romacs-mail-send--decorate-separator (&optional _window)
+  "Show `mail-header-separator' as a rule across the text area.
+The rule's own stretch and face go on the overlay: within a string shown
+in place of text a stretch is not drawn, but its characters, with gaps."
+  (when-let* ((overlay (romacs-mail-send--separator-overlay)))
+    (cl-loop for (property value) on (text-properties-at 0 (romacs-ui-rule)) by #'cddr
+             do (overlay-put overlay property value))))
 
 (defun romacs-mail-send--fold-threading-headers ()
   "Fold `In-Reply-To' and `References' headers behind a compact summary."

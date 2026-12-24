@@ -21,8 +21,8 @@
               (overlay-put romacs-mail-send--sep-overlay 'display "short")))
           (set-window-buffer (selected-window) (current-buffer))
           (romacs--run-window-change-functions)
-          (should (= (length (overlay-get romacs-mail-send--sep-overlay 'display))
-                     (max 16 (1- (window-body-width)))))
+          (should (equal (overlay-get romacs-mail-send--sep-overlay 'display)
+                         (get-text-property 0 'display (romacs-ui-rule))))
           (with-current-buffer hidden
             (should (equal (overlay-get romacs-mail-send--sep-overlay 'display) "short"))))))))
 
@@ -41,7 +41,8 @@
                    (push (with-temp-buffer (insert-file-contents (gethash "path" params)) (buffer-string)) sent))))
         (save-window-excursion
           (romacs-mail-compose "a@example.org" "s")
-          (should (string-prefix-p "─" (overlay-get romacs-mail-send--sep-overlay 'display)))
+          (should (equal (overlay-get romacs-mail-send--sep-overlay 'display)
+                         (get-text-property 0 'display (romacs-ui-rule))))
           (message-goto-body)
           (insert "typed words\n")
           (message-send)
