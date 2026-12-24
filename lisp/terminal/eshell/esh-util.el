@@ -768,8 +768,8 @@ gid format.  Valid values are `string' and `integer', defaulting to
   (file-attributes file id-format))
 
 (defsubst eshell-processp (proc)
-  "If the `processp' function does not exist, PROC is not a process."
-  (and (fboundp 'processp) (processp proc)))
+  "Return non-nil if PROC is a process."
+  (processp proc))
 
 (cl-defgeneric eshell-task-p (_object)
   "Return non-nil if OBJECT is a task.
