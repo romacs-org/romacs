@@ -257,15 +257,6 @@ impl RemoteCache {
         }
     }
 
-    pub fn clear(&mut self) {
-        self.stats.clear();
-        self.dirs.clear();
-        self.truenames.clear();
-        self.probes.clear();
-        self.files.clear();
-        self.files_bytes = 0;
-    }
-
     pub fn counters(&self) -> (u64, u64) {
         (self.hits.load(Ordering::Relaxed), self.misses.load(Ordering::Relaxed))
     }
