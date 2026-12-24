@@ -463,7 +463,9 @@ single-line lists keep emoji slack."
     (overlay-put overlay 'face (unless romacs-list-selection-box face))))
 
 (defun romacs-list--sync-selection ()
-  "Update the multi-line row selection overlay at point."
+  "Update the multi-line row selection overlay at point, the only one its
+window shows: a command may run in a window selected for it alone, as a
+drawer's, and no window change function then says that it is."
   (if-let* ((bounds (romacs-list-row-bounds)))
       (progn
         (if (overlayp romacs-list--selection-ov)
@@ -473,6 +475,7 @@ single-line lists keep emoji slack."
         (overlay-put romacs-list--selection-ov 'window (selected-window))
         (overlay-put romacs-list--selection-ov 'priority -50))
     (romacs-list--clear-selection))
+  (when romacs-list--inactive-ovs (romacs-list--unfocus (romacs-list--other-windows)))
   (force-mode-line-update))
 
 (defun romacs-list--window-row (window)
