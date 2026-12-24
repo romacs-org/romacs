@@ -46,10 +46,7 @@ pub(crate) fn of_row(glyphs: &[RowGlyph], line: &LineText, start: usize) -> Vec<
         let byte = start + glyph.byte as usize;
         let Some(run) = run_at(&line.films, byte).filter(|_| takes_a_film(glyph, line, byte)) else { continue };
         let column = run.film.column(run.column as usize + place.go(&line.text, run.bytes.start, byte));
-        match films.last_mut() {
-            Some(last) if last.continues(at, &run.film, column) => last.glyphs.end += 1,
-            _ => films.push(RowFilm { glyphs: at..at + 1, film: run.film.clone(), column }),
-        }
+        RowFilm::show(&mut films, at, &run.film, column);
     }
     films
 }

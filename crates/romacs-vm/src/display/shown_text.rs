@@ -86,6 +86,18 @@ impl ShownText {
         };
         display_in(segs, buffer).unwrap_or(len)
     }
+    /// The first and last display bytes that show buffer byte BUFFER where
+    /// strings stand at it: the first string's start, and BUFFER's own byte
+    /// after them or the last character of the string that replaces it.
+    pub(crate) fn strings_at(&self, buffer: usize) -> Option<[usize; 2]> {
+        let segs = self.segments.as_deref()?;
+        let segs = &segs[segs.partition_point(|s| if s.string { s.buffer < buffer } else { s.buffer + s.len <= buffer })..];
+        let strings = segs.iter().take_while(|s| s.string && s.buffer == buffer).count();
+        let (first, last) = (segs[..strings].first()?, segs[..strings].last()?);
+        if let Some(own) = segs.get(strings).filter(|s| s.buffer == buffer) { return Some([first.display, own.display]); }
+        let text = &self.text.utf8[last.display..last.display + last.len];
+        Some([first.display, last.display + text.char_indices().next_back().map_or(0, |(at, _)| at)])
+    }
     pub(crate) fn line_numbers(&self) -> Option<&romacs_layout_input::LineNumbers> { self.line_numbers.as_ref() }
     pub(crate) fn published_faces(&self, vm: &Vm) -> romacs_layout_input::Faces { self.faces.published(vm.face_table(&self.table)) }
     pub(crate) fn has_segments(&self) -> bool { self.segments.is_some() }

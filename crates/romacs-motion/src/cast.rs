@@ -23,8 +23,8 @@ impl Showing {
     }
 }
 
-/// The distinct films a row or a frame draws. Nothing about when they
-/// change: a kept row outlives any such time.
+/// The distinct films a frame draws. Nothing about when they change: a kept
+/// frame outlives any such time.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Cast(Vec<Showing>);
 
@@ -47,21 +47,6 @@ impl Cast {
         }
     }
 
-    /// Everything CASTS draw.
-    #[must_use]
-    pub fn union<'a>(casts: impl IntoIterator<Item = &'a Self>) -> Self {
-        let mut all: Vec<_> = casts.into_iter().flat_map(Self::iter).collect();
-        all.sort_by(|a, b| a.order(&b.film, b.cell));
-        let mut union: Vec<Showing> = vec![];
-        for shown in all {
-            match union.last_mut() {
-                Some(last) if last.order(&shown.film, shown.cell).is_eq() => last.columns |= shown.columns,
-                _ => union.push(shown.clone()),
-            }
-        }
-        Self(union)
-    }
-
     pub fn iter(&self) -> impl Iterator<Item = &Showing> { self.0.iter() }
 
     /// What is shown T after GRID began.
@@ -70,6 +55,15 @@ impl Cast {
         let tick = grid.tick(t);
         let (pictures, changes): (_, Vec<_>) = self.iter().map(|shown| shown.film.at(grid, tick, shown.columns)).unzip();
         Play { pictures, next: changes.into_iter().flatten().min().map(|tick| grid.start(tick)) }
+    }
+
+    /// What is shown T after GRID began where nothing moves: each film's
+    /// still. If a film would move, `next` is T itself, so that who lets it
+    /// move again draws at once.
+    #[must_use]
+    pub fn rest(&self, grid: Grid, t: Duration) -> Play {
+        let next = self.play(grid, t).next.map(|_| t);
+        Play { pictures: self.iter().map(|shown| shown.film.still()).collect(), next }
     }
 }
 
@@ -85,25 +79,6 @@ mod tests {
         let mut cast = Cast::default();
         for &(film, cell, column) in shown { cast.show(film, cell, column); }
         cast
-    }
-
-    /// Rows can be joined in any order and grouping, a film decoded twice is
-    /// one, and what a row draws is all that a frame's cast knows.
-    #[test]
-    fn casts_are_a_monoid_under_union() {
-        let [wave, dot, again] = [&[(30, &[1, 2][..]), (30, &[2, 1])][..], &[(50, &[5]), (50, &[6])], &[(30, &[1, 2]), (30, &[2, 1])]].map(|frames| Arc::new(film(frames)));
-        let rows = [cast(&[]), cast(&[(&wave, SMALL, 0)]), cast(&[(&again, SMALL, 1), (&dot, LARGE, 0)]), cast(&[(&dot, SMALL, 0), (&dot, LARGE, 0), (&wave, SMALL, 0)])];
-        let join = |a: &Cast, b: &Cast| Cast::union([a, b]);
-        for a in &rows {
-            assert_eq!((&join(a, &rows[0]), &join(&rows[0], a), &join(a, a)), (a, a, a));
-            for b in &rows {
-                assert_eq!(join(a, b), join(b, a));
-                for c in &rows { assert_eq!(join(&join(a, b), c), Cast::union([a, b, c])); }
-            }
-        }
-        let all = Cast::union(&rows);
-        assert_eq!(all.iter().count(), 3);
-        assert_eq!(all, cast(&[(&dot, LARGE, 0), (&wave, SMALL, 1), (&dot, SMALL, 0), (&wave, SMALL, 0)]));
     }
 
     /// The pictures hold from the time asked until the time named, films of

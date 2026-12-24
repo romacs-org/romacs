@@ -13,8 +13,7 @@ Keep the root free of .el files. Keep library names stable when moving files.
 - Ask `romacs_dev_guide` or evaluate `(romacs-dev-guide "QUERY")` before
   writing Lisp. Look up names, docstrings, primitive effects and owners.
 - Read `tools/lisp-upstream digest` and port useful changes with
-  `tools/lisp-upstream port`. The pinned GNU binary remains the oracle.
-  A package-visible port is a divergence until the oracle includes it.
+  `tools/lisp-upstream port`. Port what Romacs or its packages need.
 
 ## Contracts
 - Give public definitions and commands in Romacs Lisp accurate docstrings.

@@ -114,9 +114,10 @@ Follow a row from left to right. Links to tests open the examples.
   integration tests and hosts the VM-free source rules, and
   [`romacs-vm-gui-test-build`](crates/romacs-vm-gui-test-build/src/lib.rs)
   collects GUI integration tests at build time.
+  [`romacs-compile-fail`](crates/romacs-compile-fail/src/lib.rs) checks programs
+  the compiler must refuse with the libraries their test links.
 - [Bundled Lisp](lisp/bundled.json) lists runtime and package directories.
-  [Upstream changes](tools/lisp-upstream), [pins](ledger/) and
-  [deliberate differences](ledger/divergences/) track GNU compatibility.
+  [Upstream changes](tools/lisp-upstream) finds GNU Lisp changes worth porting.
 - [Commands](tools/), [shared checks](tools/lib/) and [their tests](tools/tests/)
   live together. See [benchmark inputs](test/bench/), [runtime data](etc/),
   [packaging](nix/), [release tooling](tools/package-release) and [docs](doc/).
@@ -156,7 +157,6 @@ not.
   tests that lay out what a real VM publishes.
 - `test/gnu/test/` is byte-identical to GNU's test suite at the pin, less
   its declared exclusions; `tools/check-derived` verifies it.
-- A deliberate difference from GNU is one file in `ledger/divergences/`.
 
 ## Cross-cutting concerns
 
@@ -167,7 +167,7 @@ not.
   itself with `UNSAFE(reason)`.
 - [Source checks](tools/lib/smells.py) require [every Rust target](doc/testing.md#rust)
   to build without compiler or Clippy warnings, including pedantic lints.
-- **GNU:** a source of behaviour, not of architecture.
+- **GNU:** a source of Lisp and ideas. Romacs owes it no match.
 - **Other languages:** the machine stays Rust and Emacs Lisp, one build with
   no foreign runtime. Another ecosystem (Pandoc, Python, the BEAM) comes in
   as an optional external service over a unix socket, or as a short C call

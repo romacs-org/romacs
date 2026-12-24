@@ -267,7 +267,7 @@ impl Leaf<'_> {
     /// `Fvertical_motion` (indent.c:2207): move point LINES screen lines (or,
     /// for (COLS . LINES), to column COLS of that line) as WINDOW (default
     /// the selected one) shows the current buffer, over paint's rows
-    /// (`Vm::rows_vertical_motion`); the screen lines moved. A window
+    /// (`Vm::rows_point_motion`); the screen lines moved. A window
     /// showing another buffer shows the current one for it. CUR-COL is
     /// checked, then the motion starts from point's row, as GNU's does
     /// without it. With no layout host, by the buffer's lines.
@@ -291,7 +291,7 @@ impl Leaf<'_> {
             let byte = self.byte_of(buffer, pt)?;
             let moved = self.vm.showing(area.window, buffer, |vm| {
                 let origin = vm.caret_byte(area.window, buffer, byte)?;
-                vm.rows_vertical_motion(area.window, origin, lines, goal)
+                vm.rows_point_motion(area.window, origin, lines, goal)
             });
             moved.map_err(|error| self.vm.rows_fault(error))?.map(|(byte, moved)| self.position_of(buffer, byte).map(|at| (at, moved))).transpose()?
         } else {

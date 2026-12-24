@@ -15,15 +15,22 @@ use romacs_layout_input::{Goal, LineWrap, Query, Reply, Visibility};
 
 /// Exact row requests (recenter) and a screen budget differ when
 /// individual rows are taller than the default face.
+#[derive(Clone, Copy)]
 pub(crate) enum Below { Rows(usize), Screen(usize) }
 
-/// One shown motion step: (point, its byte), lines left, the goal column
-/// and whether it reached a row start.
+/// One shown motion step: (the byte starting the row reached, the byte at
+/// the goal x on it), the rows moved, the next row's start and whether
+/// there can be more.
 type MotionStep = ((usize, usize), i64, Option<usize>, bool);
 
 /// The rows a motion goes between quit polls, at most.
 const MOTION_STEP: i64 = 1024;
 const ZERO_VSCROLL: QueryOpts = QueryOpts { width: None, body_height: None, vscroll_px: Some(0), point_byte: None };
+
+/// Where a motion over rows starts from its byte: the row showing it, the
+/// row it starts, or the far side of the strings standing at it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Origin { Point, Row, Strings }
 
 impl Vm {
     /// Current window geometry, independent of the last submitted frame.
@@ -71,18 +78,29 @@ impl Vm {
         Ok(self.rows_vertical_motion_next(window, pt, lines, goal_x)?.map(|(p, m, _)| (p, m)))
     }
 
-    pub(crate) fn rows_vertical_motion_next(&mut self, window: Value, pt: usize, lines: i64, goal_x: Option<f32>) -> Result<Option<(usize, i64, Option<usize>)>> {
-        if !self.ui.has_layout() { return Ok(None); }
-        self.with_window_buffer(window, |vm, buffer| vm.vertical_motion_in(window, buffer, pt, lines, goal_x, false))
+    /// Point's motion over those rows. Strings can show PT on several of
+    /// them, so rows away can be PT again and point would never get past:
+    /// it then goes to the row beyond them, if there is one.
+    pub(crate) fn rows_point_motion(&mut self, window: Value, pt: usize, lines: i64, goal_x: Option<f32>) -> Result<Option<(usize, i64)>> {
+        let motion = self.rows_vertical_motion(window, pt, lines, goal_x)?;
+        let Some((at, moved)) = motion else { return Ok(None) };
+        if at != pt || moved == 0 { return Ok(motion); }
+        let beyond = self.with_window_buffer(window, |vm, buffer| vm.vertical_motion_in(window, buffer, pt, lines.signum(), goal_x, Origin::Strings))?;
+        Ok(beyond.filter(|&(to, ..)| if lines > 0 { to > pt } else { to < pt }).map(|(to, ..)| (to, moved)).or(motion))
     }
 
-    fn vertical_motion_in(&mut self, window: Value, buffer: Value, pt: usize, lines: i64, goal_x: Option<f32>, from_row: bool) -> Result<Option<(usize, i64, Option<usize>)>> {
+    pub(crate) fn rows_vertical_motion_next(&mut self, window: Value, pt: usize, lines: i64, goal_x: Option<f32>) -> Result<Option<(usize, i64, Option<usize>)>> {
+        if !self.ui.has_layout() { return Ok(None); }
+        self.with_window_buffer(window, |vm, buffer| vm.vertical_motion_in(window, buffer, pt, lines, goal_x, Origin::Point))
+    }
+
+    fn vertical_motion_in(&mut self, window: Value, buffer: Value, pt: usize, lines: i64, goal_x: Option<f32>, origin: Origin) -> Result<Option<(usize, i64, Option<usize>)>> {
         if self.plain_measurement(window, buffer, pt..pt)?
-            && let Some(reply) = self.plain_vertical_motion(window, buffer, pt, lines, goal_x, from_row)?
+            && let Some(reply) = self.plain_vertical_motion(window, buffer, pt, lines, goal_x, origin == Origin::Row)?
         {
             return Ok(Some(reply));
         }
-        self.shown_vertical_motion(window, buffer, pt, lines, goal_x, from_row)
+        self.shown_vertical_motion(window, buffer, pt, lines, goal_x, origin)
     }
 
     fn plain_vertical_motion(&mut self, window: Value, buffer: Value, pt: usize, lines: i64, goal_x: Option<f32>, from_row: bool) -> Result<Option<(usize, i64, Option<usize>)>> {
@@ -114,9 +132,9 @@ impl Vm {
         Ok(Some((at, moved, next)))
     }
 
-    fn shown_vertical_motion(&mut self, window: Value, buffer: Value, pt: usize, lines: i64, goal_x: Option<f32>, from_row: bool) -> Result<Option<(usize, i64, Option<usize>)>> {
+    fn shown_vertical_motion(&mut self, window: Value, buffer: Value, pt: usize, lines: i64, goal_x: Option<f32>, origin: Origin) -> Result<Option<(usize, i64, Option<usize>)>> {
         let (begv, start) = self.motion_bounds(window, buffer)?;
-        if !from_row {
+        if origin == Origin::Point {
             let line = self.visible_line_start(window, buffer, pt)?;
             let anchor = if line < start && start <= pt { start } else { line };
             let (fast_at, fast_moved) = if lines == 0 { (anchor, 0) } else { self.line_motion(buffer, if lines > 0 { anchor } else { pt }, lines)? };
@@ -128,23 +146,21 @@ impl Vm {
             }
         }
         let (mut at, mut moved) = (pt, 0i64);
-        let (mut shows, mut next);
+        let (mut goal, mut next);
         loop {
             let step = (lines - moved).clamp(-MOTION_STEP, MOTION_STEP);
-            let Some(((reached, first), taken, next_row, more)) = self.shown_motion_step(window, buffer, at, step, from_row || moved != 0, begv, start)? else { return Ok(None) };
-            (at, moved, shows, next) = (reached, moved + taken, first, next_row);
+            let Some(((reached, on_row), taken, next_row, more)) = self.shown_motion_step(window, buffer, at, step, goal_x, if moved == 0 { origin } else { Origin::Row }, begv, start)? else { return Ok(None) };
+            (at, moved, goal, next) = (reached, moved + taken, on_row, next_row);
             if !more || taken == 0 || moved == lines { break; }
             self.native_poll_text()?;
         }
-        if let Some(gx) = goal_x {
-            let Some(byte) = self.shown_row_goal(window, buffer, shows, gx)? else { return Ok(None) };
-            at = byte;
-        }
+        if goal_x.is_some() { at = goal; }
         Ok(Some((at, moved, next)))
     }
 
     #[expect(clippy::too_many_arguments, reason = "internal step helper for ShownText motion fallback")]
-    fn shown_motion_step(&mut self, window: Value, buffer: Value, pt: usize, lines: i64, row_start: bool, begv: usize, win_start: usize) -> Result<Option<MotionStep>> {
+    fn shown_motion_step(&mut self, window: Value, buffer: Value, pt: usize, lines: i64, goal_x: Option<f32>, origin: Origin, begv: usize, win_start: usize) -> Result<Option<MotionStep>> {
+        let row_start = origin == Origin::Row;
         let zv = self.shown_text(buffer)?.accessible().end.0;
         let line = if row_start { pt } else { self.visible_line_start(window, buffer, pt)? };
         let anchor = if !row_start && line < win_start && win_start <= pt { win_start } else { line };
@@ -173,13 +189,23 @@ impl Vm {
             let to = self.visible_line_end(window, buffer, to, zv)?;
             let shown = self.shown_query_span(window, buffer, from..to, Some(pt))?;
             let anchor = (lines >= 0 && from > shown.range.start).then(|| shown.display_byte(from));
-            let q = Query::Rows { from: shown.point_byte, n: lines, anchor, row_start };
+            let strings = if origin == Origin::Strings { shown.strings_at(pt) } else { None };
+            let from_byte = strings.map_or(shown.point_byte, |at| at[usize::from(lines > 0)]);
+            let q = Query::Rows { from: from_byte, n: lines, anchor, row_start };
             let Some(Reply::Rows(r)) = self.query_shown(window, buffer, &shown, ZERO_VSCROLL, q)? else { return Ok(None) };
             let hit_edge = if lines >= 0 { to >= zv } else { from <= begv };
             if hit_edge || (r.moved == lines && (lines < 0 || r.pos < shown.text.utf8.len())) {
+                let empty = lines < 0 && from <= begv && r.pos == 0 && shown.buffer_byte(0) >= zv;
+                // On the row reached: a string's rows share one buffer byte.
+                let goal = match goal_x {
+                    Some(gx) if !empty => match self.query_shown(window, buffer, &shown, ZERO_VSCROLL, Query::PositionAt { row_start: r.pos, goal: Goal::Text(gx) })? {
+                        Some(Reply::PositionAt(byte)) => byte,
+                        _ => return Ok(None),
+                    },
+                    _ => r.pos,
+                };
                 let b = self.shown_text(buffer)?;
-                let first = if lines < 0 && from <= begv && r.pos == 0 && shown.buffer_byte(0) >= zv { (zv, zv) }
-                    else { (shown_row_start(&shown, b, from, r.pos), shown.buffer_byte(r.pos)) };
+                let first = if empty { (zv, zv) } else { (shown_row_start(&shown, b, from, r.pos), shown.buffer_byte(goal)) };
                 let next_row = r.next.map(|o| if o < shown.text.utf8.len() { shown_row_start(&shown, b, from, o) } else { to });
                 return Ok(Some((first, r.moved, next_row, !hit_edge && r.moved == lines)));
             }
@@ -253,7 +279,7 @@ impl Vm {
     pub(crate) fn rows_end(&mut self, window: Value, start: usize, rows: usize) -> Result<Option<usize>> {
         if !self.ui.has_layout() { return Ok(None); }
         let n = i64::try_from(rows).unwrap_or(i64::MAX);
-        self.with_window_buffer(window, |vm, buffer| Ok(vm.vertical_motion_in(window, buffer, start, n, None, true)?.map(|(pos, _, _)| pos)))
+        self.with_window_buffer(window, |vm, buffer| Ok(vm.vertical_motion_in(window, buffer, start, n, None, Origin::Row)?.map(|(pos, _, _)| pos)))
     }
 
     /// `window-end` with UPDATE over paint's rows: first byte at or below BODY pixels, or ZV.
@@ -301,7 +327,7 @@ impl Vm {
                     _ => None,
                 });
             }
-            Ok(vm.shown_vertical_motion(window, buffer, from, n, None, false)?.map(|(b, _, _)| b))
+            Ok(vm.shown_vertical_motion(window, buffer, from, n, None, Origin::Point)?.map(|(b, _, _)| b))
         })
     }
     /// Pure `centre`: window start putting `pos` on visual `row` (or middle
