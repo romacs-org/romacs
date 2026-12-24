@@ -66,7 +66,7 @@ fn search(pattern: &CompiledPattern, text: &[u8], start: usize) -> Result<Option
     let window = Window { text, stop: text.len(), more: false, syntax: &DefaultSyntaxLookup, point: 0, quit: &|| false };
     let mut search = Search::default();
     match search.find(pattern, window, start, text.len()) {
-        Ok(found) => Ok(found.map(|found| search.registers(found))),
+        Ok(found) => Ok(found.map(|_| search.registers())),
         Err(Stop::GaveUp(why)) => Err(why),
         Err(stop) => unreachable!("a whole text and no quit: {stop:?}"),
     }

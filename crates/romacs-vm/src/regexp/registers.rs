@@ -141,8 +141,8 @@ impl Vm {
         Ok(())
     }
     /// Empty registers for a search to fill.
-    pub(super) fn registers_room(&mut self) -> Registers {
-        let mut room = std::mem::take(&mut self.mutator_rest.regexp_cache.registers);
+    pub(super) fn registers_room(&self) -> Registers {
+        let mut room = self.mutator_rest.regexp_cache.registers.take();
         room.clear();
         room
     }
@@ -156,7 +156,7 @@ impl Vm {
             std::mem::swap(&mut state.groups, &mut registers);
             state.succeeded = true;
         }
-        self.mutator_rest.regexp_cache.registers = registers;
+        self.mutator_rest.regexp_cache.registers.set(registers);
         if !matched { return; }
         let slot = self.search_slots().match_buffer;
         self.set_var(slot, buffer);

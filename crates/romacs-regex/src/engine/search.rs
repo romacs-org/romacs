@@ -87,17 +87,17 @@ impl Search {
         self.matcher.as_mut().expect("only `drop` takes it")
     }
 
-    /// The groups of FOUND, the match last answered, the whole match first:
-    /// where each lies, or None for one that took no part.
-    pub fn groups(&self, found: Found) -> impl Iterator<Item = Option<(usize, usize)>> + '_ {
-        std::iter::once(Some((found.start, found.end))).chain(self.matcher.iter().flat_map(|matcher| matcher.groups()))
+    /// The groups of the match last answered, the whole match first: where
+    /// each lies in its window, or None for one that took no part.
+    pub fn groups(&mut self) -> impl Iterator<Item = Option<(usize, usize)>> + '_ {
+        self.matcher().groups()
     }
 
     /// [`Search::groups`] as a caller keeps them.
     #[must_use]
-    pub fn registers(&self, found: Found) -> MatchRegisters {
+    pub fn registers(&mut self) -> MatchRegisters {
         let mut registers = MatchRegisters::default();
-        for group in self.groups(found) {
+        for group in self.groups() {
             let (start, end) = group.map_or((-1, -1), |(start, end)| (register_position(start), register_position(end)));
             registers.start.push(start);
             registers.end.push(end);
@@ -109,6 +109,7 @@ impl Search {
     ///
     /// # Errors
     /// Why there is no answer.
+    #[inline]
     pub fn match_at(&mut self, pattern: &CompiledPattern, window: Window<'_>, at: usize) -> Answer {
         if at > window.text.len() { return Ok(None); }
         let (subject, program) = (subject(pattern, window), &pattern.program);
@@ -152,6 +153,7 @@ impl Search {
     }
 }
 
+#[inline]
 fn subject<'a>(pattern: &'a CompiledPattern, window: Window<'a>) -> Subject<'a> {
     // A host's limit may lie past the text.
     let Window { text, stop, syntax, point, quit, .. } = window;

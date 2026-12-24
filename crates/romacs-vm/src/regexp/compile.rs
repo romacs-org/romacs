@@ -13,17 +13,19 @@ use romacs_regex::{self as regex, EmacsStr, EmacsText};
 pub(super) struct Prepared {
     pub(super) id: PatternId,
     pub(super) source: Option<syntax::SyntaxSource>,
+    /// `inhibit-changing-match-data` keeps the match data as it is.
+    pub(super) preserve: bool,
 }
 
 impl Vm {
     /// A cached pattern independent of syntax and category tables needs
     /// no syntax prepared for either a string or a buffer.
     pub(super) fn prepare_search(&mut self, pattern: Value, subject: Subject, posix: bool, multibyte: bool) -> SearchResult<Prepared> {
-        let folded = self.regexp_case_fold()?;
+        let (folded, preserve) = (self.regexp_case_fold()?, self.regexp_preserve());
         let key = if folded { Translation::Standard } else { Translation::None };
         let literal = matches!(subject, Subject::Literal(_));
         if !literal && let Some(id) = self.regexp_plain_hit(pattern, posix, key, Some(multibyte)) {
-            return Ok(Prepared { id, source: None });
+            return Ok(Prepared { id, source: None, preserve });
         }
         let source = match subject {
             Subject::String(string) => self.regexp_syntax(Some(string))?,
@@ -34,7 +36,7 @@ impl Vm {
         } else {
             self.regexp_compiled_string(pattern, multibyte, posix, folded)?
         };
-        Ok(Prepared { id, source: Some(source) })
+        Ok(Prepared { id, source: Some(source), preserve })
     }
     /// PATTERN compiled, for the longest match when POSIX, with the
     /// TRANSLATION KEY names (built as TRANSLATION), its spaces read as
