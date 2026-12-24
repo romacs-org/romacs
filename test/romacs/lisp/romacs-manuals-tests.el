@@ -24,6 +24,7 @@ Emacs
 
 Individual utilities
 * ls: (coreutils)ls invocation.       List directory contents.
+* config.status: (autoconf)config.status Invocation. Recreating configurations.
 * dir: (coreutils)ls invocation.      List directories briefly.
 "
   "An Info directory: a text on two lines and two names for one node.")
@@ -56,11 +57,13 @@ nothing (1)          - (unknown subject)
       (should (equal (rows 'guides) '(("(coreutils)Top" "Coreutils" "Core (file, text) utilities")
                                       ("(editor)Top" "Editor" "Edits text, and more text"))))
       (should (equal (rows 'more-guides) '(("(other)Top" "Other" "Another program's guide"))))
-      (should (equal (rows 'chapters) '(("(coreutils)ls invocation" "dir(coreutils)" "List directories briefly")
+      (should (equal (rows 'chapters) '(("(autoconf)config.status Invocation" "config.status(autoconf)" "Recreating configurations")
+                                        ("(coreutils)ls invocation" "dir(coreutils)" "List directories briefly")
                                         ("(coreutils)ls invocation" "ls(coreutils)" "List directory contents"))))
-      (should (equal (mapcar #'car (rows 'commands)) '("els(1)" "exit(1)" "false(1)" "ls(1)" "nothing(1)")))
+      (should (equal (mapcar #'car (rows 'commands)) '("els(1)" "exit(1)" "false(1)" "ls(1)" "nothing(1)" "quit(1)")))
       (should (equal (rows 'administration) '(("lsof(8)" "lsof(8)" "list open files"))))
-      (should (equal (rows 'programming) '(("fclose(3p)" "fclose(3p)" "close a stream")))))))
+      (should (equal (rows 'programming) '(("fclose(3p)" "fclose(3p)" "close a stream")
+                                           ("fcloseall(3p)" "fcloseall(3p)" "close a stream")))))))
 
 (ert-deftest romacs-manuals-filters-best-first-and-opens ()
   (let ((romacs-manuals--installed (romacs-manuals-tests--read)) opened)
@@ -85,7 +88,13 @@ nothing (1)          - (unknown subject)
           (should (equal (plist-get (romacs-list-row) :id) '(man "els(1)" "els")))
           (should (string-search "Guide chapters" (buffer-string)))
           (romacs-list-rows-last)
-          (should (romacs-manuals--stop-p (plist-get (romacs-list-row) :cells))))))
+          (should (romacs-manuals--stop-p (plist-get (romacs-list-row) :cells)))
+          ;; The top is this window's to go to, not the others'.
+          (let ((other (split-window)) (here (point)))
+            (set-window-point other here)
+            (romacs-list-rows-first)
+            (should (equal (plist-get (romacs-list-row) :id) '(man "ls(1)" "ls")))
+            (should (= (window-point other) here))))))
     (should (equal opened '("ls(1)" tutorial)))))
 
 (provide 'romacs-manuals-tests)

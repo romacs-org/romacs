@@ -554,6 +554,8 @@ narrowed list only when ASKED: it is widened."
 (defun romacs-list-rows--shown ()
   "Bring the list, shown again, up to its source: its `romacs-list-shown-function'."
   (if (romacs-list-rows-current-p) (romacs-list-rows--freshen) (romacs-list-rows-redraw))
+  ;; Drawn while no window showed it, a window's place is one of the draw before.
+  (romacs-list-rows--windows-to-stops)
   (romacs-list-rows--schedule))
 
 (defun romacs-list-rows--renewal (id)
@@ -713,7 +715,8 @@ and put the mark on it, so the pop goes there."
   (push-mark)
   (romacs-list-rows--until
    (lambda ()
-     (romacs-list-rows--place (point-min))
+     (goto-char (point-min))
+     (romacs-list--to-stop)
      (or (buffer-narrowed-p) (not (plist-get romacs-list-rows--ends :less))))
    'less))
 

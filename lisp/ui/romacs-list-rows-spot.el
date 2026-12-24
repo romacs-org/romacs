@@ -14,10 +14,15 @@
 (require 'romacs-list)
 
 (defun romacs-list-rows--place (position)
-  "Point, and the list's windows, at POSITION, or past the heading there."
+  "Point, and the list's windows, at POSITION, or the stop nearest it."
   (goto-char position)
-  (when (and (romacs-list-row) (not (romacs-list--stop-p))) (romacs-list-next 1))
+  (romacs-list--to-stop)
   (dolist (window (romacs-list-windows (current-buffer))) (set-window-point window (point))))
+
+(defun romacs-list-rows--windows-to-stops ()
+  "Move each window showing the list off a row that is no stop."
+  (dolist (window (romacs-list-windows (current-buffer)))
+    (set-window-point window (save-excursion (goto-char (window-point window)) (romacs-list--to-stop) (point)))))
 
 (defun romacs-list-rows--here-p (where)
   "Whether WHERE is as it was left: a window that shows the list, a marker

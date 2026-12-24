@@ -24,6 +24,7 @@
 (declare-function romacs-tutorial "romacs-tutorial" (&optional restart))
 (defvar Info-directory-list)
 (defvar Info-additional-directory-list)
+(defvar Man-notify-method)
 
 (defconst romacs-manuals--groups
   '((romacs "Romacs" romacs) (guides "Guides" book) (commands "Commands" term)
@@ -43,6 +44,7 @@ A QUIET one lists its manuals only when filtered.")
 (defvar romacs-manuals--reading nil "What reads the system's manuals now, or nil.")
 (defvar romacs-manuals--error nil "Why they could not be read, or nil.")
 (defvar-local romacs-manuals--shown [] "The list's rows, as last filtered.")
+(defvar-local romacs-manuals--found 0 "How many manuals there are, or match the filter.")
 
 ;;;; Romacs's own
 
@@ -118,6 +120,8 @@ Groups keep their order, but one that has what FILTER names comes first."
        (unless (and rows (equal filter (plist-get view :filter)))
          (setq filter (plist-get view :filter)
                romacs-manuals--shown (romacs-manuals--rows manuals filter)
+               romacs-manuals--found (if filter (seq-count #'romacs-manuals--stop-p romacs-manuals--shown)
+                                       (cl-loop for (_ . rows) in manuals sum (length rows)))
                rows (romacs-rows-sequence romacs-manuals--shown)))
        (romacs-rows-ask rows nil anchor n land))
      :filters t :current #'always :key (lambda (_row first n) (+ first n)))))
@@ -134,17 +138,19 @@ With KEEP, its filter and each window's row stay."
 
 (defun romacs-manuals--came (job)
   "JOB has read the system's manuals: show them."
-  (condition-case err
-      (let ((manuals (isolate-await job)))
-        (setq romacs-manuals--error nil)
-        ;; Frozen, tens of thousands of rows are shown as they came.
-        (when manuals
-          (setq romacs-manuals--installed manuals)
-          (when-let* ((buffer (get-buffer "*Manuals*")))
-            (with-current-buffer buffer (romacs-manuals--show t)))))
-    (error (setq romacs-manuals--error (error-message-string err))))
-  (setq romacs-manuals--reading nil)
-  (force-mode-line-update t))
+  (unwind-protect
+      (condition-case err
+          (let ((manuals (isolate-await job)))
+            (setq romacs-manuals--error nil)
+            ;; Frozen, tens of thousands of rows are shown as they came.
+            (when manuals
+              (setq romacs-manuals--installed manuals)
+              (when-let* ((buffer (get-buffer "*Manuals*")))
+                (with-current-buffer buffer (romacs-manuals--show t)))))
+        (error (setq romacs-manuals--error (error-message-string err))))
+    ;; A quit too leaves it to be read again.
+    (setq romacs-manuals--reading nil)
+    (force-mode-line-update t)))
 
 (defun romacs-manuals-refresh ()
   "Read again which manuals the system has."
@@ -166,7 +172,8 @@ With KEEP, its filter and each window's row stay."
     (`(romacs nil ,_) (romacs-tutorial))
     (`(romacs ,section ,_) (romacs-manual section))
     (`(info ,node ,_) (info node))
-    (`(man ,page ,_) (man page))
+    ;; Another way to show a page is for one asked for elsewhere.
+    (`(man ,page ,_) (let ((Man-notify-method 'friendly)) (man page)))
     (_ (user-error "No manual on this line"))))
 
 (defun romacs-manuals-open (&optional event)
@@ -224,14 +231,12 @@ With KEEP, its filter and each window's row stay."
   (propertize "  No manual matches the filter." 'face 'shadow))
 
 (defun romacs-manuals--said ()
-  "How many manuals there are, or the filter and how many match it."
-  (if-let* ((filter (romacs-list-rows-filter-text)))
-      (concat (propertize (concat "/" (string-replace "%" "%%" filter)) 'face 'romacs-manuals-heading) "  "
-              (propertize (concat (romacs-manuals--count (seq-count #'romacs-manuals--stop-p romacs-manuals--shown)) " found")
-                          'face 'bold))
-    (propertize (concat (romacs-manuals--count (cl-loop for (_ . rows) in (cdr romacs-manuals--installed) sum (length rows)))
-                        " manuals")
-                'face 'bold)))
+  "How many manuals there are, or the filter and how many it found."
+  (let ((count (romacs-manuals--count romacs-manuals--found)))
+    (if-let* ((filter (romacs-list-rows-filter-text)))
+        (concat (propertize (concat "/" (string-replace "%" "%%" filter)) 'face 'romacs-manuals-heading) "  "
+                (propertize (concat count " found") 'face 'bold))
+      (propertize (concat count " manuals") 'face 'bold))))
 
 (defun romacs-manuals--header ()
   "The header line: what goes on, then hints in what is left."

@@ -697,6 +697,12 @@ is no stop (`romacs-list-stop-function')."
         (goto-char (car bounds))
       (goto-char start))))
 
+(defun romacs-list--to-stop ()
+  "Move off a row that is no stop, to the next one that is, else the last."
+  (when (and (romacs-list-row) (not (romacs-list--stop-p)))
+    (romacs-list--step 1)
+    (unless (romacs-list--stop-p) (romacs-list--step -1))))
+
 (defun romacs-list-next (&optional n)
   "Move to the Nth next row (previous, N negative)."
   (interactive "p" romacs-list-mode)

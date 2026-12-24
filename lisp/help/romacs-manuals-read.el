@@ -19,12 +19,13 @@
 (require 'subr-x)
 
 (defconst romacs-manuals-read--info
-  "^\\* +\\([^\n]+?\\): *(\\([^)\n]+\\))\\([^.\n]*\\)\\.[ \t]*\\(.*\\(?:\n[ \t]+[^ \t\n].*\\)*\\)"
+  "^\\* +\\([^\n]+?\\): *(\\([^)\n]+\\))\\([^\n]*?\\)\\.\\(?:[ \t]+\\|$\\)\\(.*\\(?:\n[ \t]+[^ \t\n].*\\)*\\)"
   "An entry of an Info directory: its name, file, node and text.")
 
 (defconst romacs-manuals-read--man
-  "^\\([^ \t\n,(]+\\)[^\n(]*(\\([^)\n]+\\))\\(?:,[^\n]*?\\)? +-+ +\\(.*?\\)\\.?$"
-  "A line of `man -k': a page's name, section and text.")
+  "^\\([^\n(]+\\)(\\([^)\n]+\\))\\(,[^\n]*?\\)?[ \t]+-+[ \t]+\\(.*?\\)\\.?$"
+  "A line of `man -k': a page's names, their section, more of them, each
+with its own, and what they are about.")
 
 (defun romacs-manuals-read--text (text)
   "TEXT on one line, without its final period."
@@ -74,15 +75,23 @@ Guides to another editor and its packages are not offered first."
   "The group of a man page in SECTION."
   (pcase (aref section 0) (?1 'commands) (?8 'administration) (?5 'formats) (?7 'concepts) (_ 'programming)))
 
+(defun romacs-manuals-read--names (names section more)
+  "The pages a line names, each (NAME . SECTION).
+NAMES are in SECTION, and MORE, or nil, are each with its own."
+  (nconc (mapcar (lambda (name) (cons name section)) (split-string names "," t "[ \t]+"))
+         (cl-loop for start = 0 then (match-end 0)
+                  while (and more (string-match "\\([^ \t,(]+\\) *(\\([^)]+\\))" more start))
+                  collect (cons (match-string 1 more) (match-string 2 more)))))
+
 (defun romacs-manuals-read--pages ()
   "The man pages the buffer's `man -k' lists, each (GROUP . ROW)."
   (goto-char (point-min))
   (cl-loop while (re-search-forward romacs-manuals-read--man nil t)
-           collect (let ((name (match-string 1)) (section (match-string 2)))
-                     (cons (romacs-manuals-read--man-group section)
-                           (romacs-manuals-read-row
-                            'man (concat name "(" section ")") name section
-                            (unless (equal (match-string 3) "(unknown subject)") (match-string 3)))))))
+           nconc (let ((text (unless (equal (match-string 4) "(unknown subject)") (match-string 4))))
+                   (cl-loop for (name . section) in (save-match-data
+                                                      (romacs-manuals-read--names (match-string 1) (match-string 2) (match-string 3)))
+                            collect (cons (romacs-manuals-read--man-group section)
+                                          (romacs-manuals-read-row 'man (concat name "(" section ")") name section text))))))
 
 (defun romacs-manuals-read (directories program &optional stamp)
   "The manuals in the Info DIRECTORIES and those the man PROGRAM lists.
