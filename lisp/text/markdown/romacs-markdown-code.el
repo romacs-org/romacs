@@ -133,10 +133,16 @@ given per-line PREFIXES."
 
 (defvar-local romacs-markdown-code--source nil
   "Plist tracking the source Markdown block for this edit buffer:
-`:start', `:beg', `:end' markers, `:open' opening fence line, `:close'
-closing fence text, and `:text' the code this buffer was opened with.  Nil
-for a copy.  Outlives a change of major mode.")
+`:start', `:beg', `:end' markers, `:raw' the source including fences and
+prefixes, and `:text' the parsed code.  Nil for a copy.  Outlives a change
+of major mode.")
 (put 'romacs-markdown-code--source 'permanent-local t)
+
+(defun romacs-markdown-code--raw (code)
+  "Source text of CODE, including its opening line's container prefix."
+  (save-excursion
+    (goto-char (plist-get code :start))
+    (buffer-substring-no-properties (line-beginning-position) (plist-get code :end))))
 
 (defun romacs-markdown-code--buffer (code)
   "A new buffer holding CODE's code, a block of the current buffer, in its
@@ -245,10 +251,7 @@ read-only buffer opens as a copy (`romacs-markdown-code-open')."
                       (list :start (copy-marker start)
                             :beg (copy-marker (car body))
                             :end (copy-marker (cdr body) t)
-                            :open (save-excursion
-                                    (goto-char start)
-                                    (buffer-substring-no-properties start (line-end-position)))
-                            :close (buffer-substring-no-properties (cdr body) (plist-get code :end))
+                            :raw (romacs-markdown-code--raw code)
                             :text (romacs-markdown-code-text code)))))
         ;; In the edit buffer, current as it is shown.
         (romacs-markdown-code-open code)
@@ -271,18 +274,12 @@ Signal a `user-error' if the block was deleted or modified since editing began."
          (end (marker-position (plist-get source :end)))
          (current (and start (<= (point-min) start) (<= start (point-max))
                        (romacs-markdown-code-at start)))
-         (cur-body (and current (plist-get current :body)))
-         (cur-open (and current
-                        (save-excursion
-                          (goto-char start)
-                          (buffer-substring-no-properties start (line-end-position))))))
+         (cur-body (and current (plist-get current :body))))
     (unless (and current
                  (= (plist-get current :start) start)
                  (= (car cur-body) beg)
                  (= (cdr cur-body) end)
-                 (string= cur-open (plist-get source :open))
-                 (string= (buffer-substring-no-properties end (plist-get current :end))
-                          (plist-get source :close))
+                 (string= (romacs-markdown-code--raw current) (plist-get source :raw))
                  (string= (romacs-markdown-code-text current) (plist-get source :text)))
       (user-error "The code block is gone or changed in its buffer"))
     current))

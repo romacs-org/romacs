@@ -478,7 +478,8 @@ follow: the text before the fence on its line, a list item's marker as
 the spaces it stands for (a quote's `> ' stays)."
   (replace-regexp-in-string
    "\\(?:[-*+]\\|[0-9]+[.)]\\)[ \t]"
-   (lambda (marker) (make-string (length marker) ?\s))
+   (lambda (marker)
+     (concat (make-string (1- (length marker)) ?\s) (substring marker -1)))
    (buffer-substring-no-properties (save-excursion (goto-char start) (line-beginning-position)) start)))
 
 (defun romacs-markdown--code-block (start stop plist)

@@ -174,12 +174,54 @@ and takes point to its place in it."
       (should (equal (buffer-string) "- ```elisp\n  (defun f ()\n    x)\n  ```\n"))
       (should (looking-at "x)")))))
 
+(ert-deftest romacs-markdown-code-edit-tabbed-list-marker ()
+  "An inserted line stays in the fence when the list marker ends in a tab."
+  (pcase-dolist (`(,open ,body ,close ,prefix)
+                 '(("- ~~~\n" "  a|\n" "  ~~~\n" "  ")
+                   ("-\t~~~\n" "\ta|\n" "\t~~~\n" " \t")
+                   ("- \t~~~\n" "\ta|\n" "" "  \t")
+                   ("- outer\n  -\t~~~\n" "\ta|\n" "\t~~~\n" "   \t")
+                   ("> -\t~~~\n" ">   a|\n" ">   ~~~\n" ">  \t")))
+    (romacs-markdown-code-tests--with (concat open body close)
+      (romacs-markdown-code-tests--editing
+        (goto-char (point-max))
+        (insert "-\t\n")
+        (romacs-markdown-code-finish))
+      (should (equal (buffer-string) (concat open (string-replace "|" "" body) prefix "-\t\n" close)))
+      (goto-char (point-min))
+      (search-forward "~~~")
+      (should (equal (romacs-markdown-code-text (romacs-markdown-code-at (point))) "a\n-\t\n")))))
+
+(ert-deftest romacs-markdown-code-edit-list-marker-change-and-undo ()
+  "Undo restores a no-op, while an edit to a literal marker is written."
+  (romacs-markdown-code-tests--with "- ~~~\n\tpass\n  - |\n  ~~~\n"
+    (let ((original (buffer-string))
+          (source-undo buffer-undo-list))
+      (romacs-markdown-code-tests--editing
+        (undo-boundary)
+        (delete-char -1)
+        (insert "\t")
+        (undo-boundary)
+        (undo)
+        (romacs-markdown-code-finish))
+      (should (equal (buffer-string) original))
+      (should (eq buffer-undo-list source-undo))
+      (goto-char (point-min))
+      (search-forward "- \n")
+      (backward-char)
+      (romacs-markdown-code-tests--editing
+        (delete-char -1)
+        (insert "\t")
+        (romacs-markdown-code-finish))
+      (should (equal (buffer-string) "- ~~~\n    pass\n  -\t\n  ~~~\n")))))
+
 (ert-deftest romacs-markdown-code-edit-after-its-source-changed ()
   "An unchanged edit writes nothing over a source changed meanwhile, and a
 changed one is refused, for the fence's indentation as for the body."
   (pcase-dolist (`(,text ,from ,to ,source)
                  '(("  ~~~\n\t|pass\n  ~~~\n" "  ~~~" " ~~~" " ~~~\n\tpass\n  ~~~\n")
                    ("  ~~~\n\t|pass\n  ~~~\n" "\tpass" "\tfail" "  ~~~\n\tfail\n  ~~~\n")
+                   ("  ~~~\n\t|pass\n  ~~~\n" "\tpass" "    pass" "  ~~~\n    pass\n  ~~~\n")
                    ("  ~~~\n\t|pass\n  ~~~\n" "  ~~~\n\tpass\n  ~~~\n" "gone\n" "gone\n")
                    ;; A marker as long, its tab wider.
                    ("- ~~~\n\t|pass\n\t~~~\n" "- " "-\t" "-\t~~~\n\tpass\n\t~~~\n")))
