@@ -14,6 +14,7 @@
 (require 'romacs-agent-launch)
 (require 'romacs-agent-room)
 (require 'romacs-agent-sent)
+(require 'romacs-agent-calls)
 (require 'romacs-agent-service-commands)
 (require 'romacs-attach)
 (require 'romacs-browser-url)
@@ -98,6 +99,25 @@
 
 (defun turn-stress-pairs--command (key)
   (lambda (_file) (romacs-agent-service--command-put key "digest" "{}" (float-time))))
+
+;; A session's call log, long enough to be compacted as it is read.
+
+(defun turn-stress-pairs--call-log ()
+  (let ((session (turn-stress-pairs--id)))
+    (make-directory (romacs-agent-tools--dir session) t)
+    (setq romacs-agent-tools--kept 2)
+    (write-region (mapconcat (lambda (n) (format "{\"key\":\"r:%d\",\"state\":\"running\"}\n" n)) '(1 2 3) "")
+                  nil (romacs-agent-tools--log-file session) nil 'silent)
+    session))
+
+(defun turn-stress-pairs--call-ends (session)
+  (romacs-agent-tools--note session "r:3" (romacs-mcp--object "state" "done" "failed" :false "result" "ok")))
+
+(defun turn-stress-pairs--call-state (session)
+  "The state of the call that ended, as SESSION's log has it."
+  (let ((table (make-hash-table :test #'equal)))
+    (romacs-agent-tools--read-log (romacs-agent-tools--log-file session) table)
+    (gethash "state" (gethash "r:3" table))))
 
 ;; What is known of an account's limits.
 
@@ -216,6 +236,8 @@
      ,(lambda (_session) (sort (copy-sequence turn-stress-pairs--numbers) #'<)) atomic)
     ("commands: put, put" turn-stress-pairs--commands ,(turn-stress-pairs--command "a") ,(turn-stress-pairs--command "b")
      ,(lambda (file) (sort (hash-table-keys (romacs-agent--read-json file)) #'string<)) atomic)
+    ("call log: compact, end" turn-stress-pairs--call-log romacs-agent-tools--load turn-stress-pairs--call-ends
+     turn-stress-pairs--call-state atomic)
     ("usage: report, report" turn-stress-pairs--room ,(turn-stress-pairs--report "five_hour") ,(turn-stress-pairs--report "seven_day")
      turn-stress-pairs--limits)
     ("usage: merge, report" turn-stress-pairs--room-of-another ,(turn-stress-pairs--report "five_hour" "claude")
