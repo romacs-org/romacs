@@ -109,6 +109,23 @@
           (should (< (- (/ place 2) 2000) syntax-propertize--done (1+ place)))
           (should (syntax-propertize-cut-tests--exact-p)))))))
 
+;; Each call starts at the first slice's size again: short rounds, as an
+;; idle job has while the user types, must still arrive.
+(ert-deftest syntax-propertize-cut-again-and-again-arrives ()
+  (syntax-propertize-cut-tests--each
+    (let ((real syntax-propertize-function) (syntax-propertize-slice-size 200) (slices 0) (cuts 0))
+      (setq syntax-propertize-function
+            (lambda (start end)
+              (when (= (cl-incf slices) 3) (signal 'quit nil))
+              (funcall real start end)))
+      (while (let ((before syntax-propertize--done))
+               (setq slices 0)
+               (when (syntax-propertize-cut-tests--end 'quit (lambda () (syntax-propertize (point-max))))
+                 (cl-incf cuts)
+                 (should (< before syntax-propertize--done)))))
+      (should (< 3 cuts))
+      (should (syntax-propertize-cut-tests--exact-p)))))
+
 (ert-deftest syntax-propertize-cut-error-in-an-early-slice-ends-no-scan ()
   ;; The scan mutes the error and needs the frontier past where it stopped;
   ;; no property of an earlier pass stays in the text given up.
