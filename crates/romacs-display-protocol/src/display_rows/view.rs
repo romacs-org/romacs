@@ -40,9 +40,9 @@ pub(super) fn glyph(placed: &PlacedRow, glyph: &RowGlyph) -> FrameGlyph {
             window_id, row_role, clip_rect, ink_clip: placed.ink_clip, slot_id, span: span.clone(), x, y,
             baseline: y + ascent, width, height, ascent, face_id, box_vertical_edges: edges, byte,
         },
-        (RowKind::Stretch, Some(RowExtra::Stretch { bg, tree, rule })) => FrameGlyph::Stretch {
+        (RowKind::Stretch, Some(RowExtra::Stretch { bg, tree, rule, ink })) => FrameGlyph::Stretch {
             window_id, row_role, clip_rect, slot_id, x, y, width, height, bg: *bg, face_id, box_vertical_edges: edges,
-            tree: tree.clone(), rule: *rule,
+            tree: tree.clone(), rule: *rule, ink: *ink,
         },
         (RowKind::Image, Some(RowExtra::Image { image, source, slot: [sx, sy, sw, sh] })) => FrameGlyph::Image {
             window_id, row_role, clip_rect, slot_id: Some(slot_id), image_id: *image, source_rect: *source,

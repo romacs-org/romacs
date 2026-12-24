@@ -203,13 +203,13 @@ impl SyntaxIndex {
         polled.map_or(Ok(at), Err)
     }
 
-    /// `parse`, and under `romacs-syntax-summaries-check` (CHECK) the
+    /// `answer`, and under `romacs-syntax-summaries-check` (CHECK) the
     /// scanner's parse too: their difference as an error. STATE changes
     /// only once both are done, so a poll in either leaves it as it was.
     pub(crate) fn parse_checked<T: Text>(&mut self, scanner: &mut Scanner<'_, T>, chars: usize, context: Context,
                                          (from, to, target): (i64, i64, i64), state: &mut ParseState, check: bool) -> R<Result<bool, String>> {
         let mut parsed = state.clone();
-        let summarized = self.parse(scanner, chars, context, (from, to, target), &mut parsed)?;
+        let summarized = self.answer(scanner, chars, context, (from, to, target), &mut parsed)?;
         if summarized && check {
             let mut plain = state.clone();
             scanner.scan_sexps_forward(&mut plain, scanner.text.pos(from), to, target, false, 0)?;

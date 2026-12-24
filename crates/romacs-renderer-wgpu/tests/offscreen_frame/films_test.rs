@@ -8,6 +8,7 @@ use std::time::Duration;
 
 use romacs_display_protocol::display_rows::{DisplayRow, Look, PlacedRow, RowFilm, RowGlyph, RowInk, RowKind};
 use romacs_display_protocol::{Rect, RootSurfaceRect, call_count};
+use romacs_font::subpixel::FontconfigSubpixelOrder;
 use romacs_motion::{Cell, Film, Frame, Grid};
 use romacs_renderer_wgpu::renderer::{PlayTime, PreparedChildFrame};
 use romacs_renderer_wgpu::{GlyphPicture, RowCache, SnapshotSize, cost};
@@ -385,7 +386,7 @@ fn a_film_mixes_with_what_is_behind_it_and_keeps_to_its_window() {
     for (nth, top) in [16.0_f32, 2.0, 30.0, 16.0].into_iter().enumerate() {
         let placed = PlacedRow { clip: Some(clip), ink_clip: Some(clip), ..row(top, 4, (7.0, 12.0), Some(&half)) };
         let mut frame = frame(vec![placed], 1.0, 100 + u64::try_from(nth).unwrap());
-        frame.blocks.push(TextBlock {
+        Arc::make_mut(&mut frame.blocks).push(TextBlock {
             window: DisplayWindowId::new(1), depth: 0, bounds: Rect::new(3.0, top - 20.0, 50.0, 26.0), clip, radius: 0.0,
             fill: Some(Color::rgb(0.0, 1.0, 0.0)), edge: None, rail: None, base: BG, within: None,
         });
@@ -418,7 +419,7 @@ fn alike_rows_of_two_windows_have_each_its_own_box_behind_their_films() {
         for (id, y) in [(1, 4.0), (2, 36.0)] {
             let (window, clip) = (DisplayWindowId::new(id), Rect::new(0.0, y - 4.0, 90.0, 32.0));
             frame.rows.place(PlacedRow { origin: (3.0, y), window, clip: Some(clip), ink_clip: Some(clip), ..alike.clone() });
-            frame.blocks.push(TextBlock { window, depth: 0, bounds: Rect::new(3.0, y, 60.0, 16.0), clip, radius: 0.0, fill: Some(Color::GREEN),
+            Arc::make_mut(&mut frame.blocks).push(TextBlock { window, depth: 0, bounds: Rect::new(3.0, y, 60.0, 16.0), clip, radius: 0.0, fill: Some(Color::GREEN),
                                           edge: None, rail: None, base: BG, within: None });
         }
         if !lasts { frame.blank_glyphs(|glyph| matches!(glyph, FrameGlyph::Char { x, .. } if *x < 8.0)); }
@@ -459,4 +460,34 @@ fn a_thin_line_shows_at_every_step_in_every_cell() {
             }
         }
     }
+}
+
+/// A letter that leans into the cell of a film before it keeps all its ink
+/// there, over what the film draws, in grayscale too: its masks and the
+/// film's are drawn as one there.
+#[test]
+fn a_film_leaves_the_ink_that_leans_into_its_cell() {
+    let mut h = try_harness().expect("films need a GPU adapter");
+    h.atlas.set_subpixel_order(FontconfigSubpixelOrder::None);
+    let faint = film(1, 1, |_, _, _| 17);
+    let mut leaning = 0;
+    for (family, letter) in [("monospace", 'j'), ("monospace", 'p'), ("serif", 'j'), ("serif", 'y')] {
+        let pixels = [Some(&faint), None].map(|film| {
+            let mut placed = row(2.0, 2, (12.0, 26.0), film);
+            let content = Arc::make_mut(&mut placed.row);
+            if film.is_some() { content.films = vec![RowFilm { glyphs: 0..1, film: faint.clone(), column: 0 }].into(); }
+            (content.glyphs[0].ch, content.glyphs[1].ch, content.glyphs[1].slot) = (u32::from(' '), u32::from(letter), 1);
+            placed.palette = Arc::from([0, 0, 0, 1, 1, 1].map(FaceId::new));
+            let mut frame = frame(vec![placed], 1.0, 0);
+            frame.set_face_with_font(FaceId::new(1), Color::GREEN, Some(BG), family, 400, true, 20.0, 0, None, 0, None, 0, None);
+            draw(&mut h, Some(&mut RowCache::default()), &frame, 1.0, (TICK, true)).0
+        });
+        for (x, y) in (2..28).flat_map(|y| (3..15).map(move |x| (x, y))) {
+            let [with, without] = [0, 1].map(|at| px(&pixels[at], x, y)[1]);
+            leaning += u32::from(without > 40);
+            assert!(with.saturating_add(2) >= without, "{family} {letter} at {x}, {y}: {with} of {without}");
+        }
+    }
+    assert!(!h.atlas.subpixel_enabled(), "the letters were drawn in grayscale");
+    assert!(leaning > 0, "no letter leans into the cell before it");
 }

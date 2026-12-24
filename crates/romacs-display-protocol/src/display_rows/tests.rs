@@ -37,7 +37,7 @@ fn a_raised_glyph_keeps_its_unraised_slot() {
 /// A stretch reads its fill from its extra, a composed character its text.
 #[test]
 fn extras_read_back_whole() {
-    let extras = vec![RowExtra::Stretch { bg: Color::BLUE, tree: None, rule: None }, RowExtra::Composed { text: "e\u{301}".into(), base: 'e' }];
+    let extras = vec![RowExtra::Stretch { bg: Color::BLUE, tree: None, rule: None, ink: true }, RowExtra::Composed { text: "e\u{301}".into(), base: 'e' }];
     let row = DisplayRow::new(vec![glyph(RowKind::Stretch, (0.0, 0.0, 0.0), 0, (0, RowInk::Face)), glyph(RowKind::Composed, (8.0, 0.0, 0.0), 1, (0, RowInk::Face))], extras);
     assert!(row.flags.composed && !row.flags.images);
     let glyphs: Vec<_> = placed((0.0, 0.0), row).glyphs().collect();
@@ -73,7 +73,11 @@ fn rows_compare_and_change_as_glyphs() {
     let rows: Vec<_> = packed.rows().collect();
     let kept_rows: Vec<_> = kept.rows().collect();
     assert!(matches!((rows[0], kept_rows[0]), (FrameRow::Placed(a), FrameRow::Placed(b)) if Arc::ptr_eq(&a.row, &b.row)));
-    assert!(matches!(rows[1], FrameRow::Loose { .. }));
+    // It stands where it stood, and no glyph added later joins it.
+    assert!(matches!(rows[1], FrameRow::Loose { place: Some(place), .. } if matches!(kept_rows[1], FrameRow::Placed(was) if was.place() == *place)));
+    let mut longer = packed.clone();
+    longer.push(packed.get(0).unwrap());
+    assert_eq!(longer.rows().map(FrameRow::len).collect::<Vec<_>>(), [2, 2, 1]);
     assert_eq!(packed.glyphs_from(1).count(), 3);
     assert_eq!(packed.glyphs_from(3).count(), 1);
     assert_eq!(packed.get(3).and_then(|glyph| if let FrameGlyph::Char { char, .. } = glyph { Some(char) } else { None }), Some('z'));

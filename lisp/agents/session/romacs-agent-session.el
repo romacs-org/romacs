@@ -324,19 +324,18 @@ a restart before the turn end could be recorded."
 (add-hook 'romacs-agent-event-functions #'romacs-agent--stop-event)
 (add-hook 'romacs-agent-loaded-functions #'romacs-agent--stop-event 20)
 
-(defun romacs-agent-stop (session &optional reaped temporary)
+(defun romacs-agent-stop (session &optional reaped)
   "End SESSION: its unit stops, ending the harness and everything it started.
 It reads ended, not detached: its supervisor, stopped too, journals no end.
 REAPED: its task is done and it only sleeps (`romacs-agent-reaped-p'); it
-reads idle, and its next message resumes it.  TEMPORARY is a prepared
-marker file for a reaper that has just checked the attachment."
+reads idle, and its next message resumes it."
   (condition-case err
-      (if reaped (romacs-agent--set-stopped session 'reaped temporary)
+      (if reaped (romacs-agent--set-stopped session 'reaped)
         (let ((work (romacs-agent--stop-work-p session)))
           (romacs-agent--revoke session)
           (romacs-agent-watch-stop session)
           (unless (romacs-agent--stopped-work session)
-            (romacs-agent--set-stopped session (or (and work (romacs-agent--stop-marker session)) t) temporary))))
+            (romacs-agent--set-stopped session (or (and work (romacs-agent--stop-marker session)) t)))))
     ((error quit)
      (when (romacs-agent-cancelled session) (romacs-agent--stop-harness session))
      (signal (car err) (cdr err))))

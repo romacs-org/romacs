@@ -1,19 +1,21 @@
 //! A frame's layers assembled from its rows: each looked up, the pages of
 //! those kept pinned, the rest tessellated, then all moved to where they
 //! are, in frame order, the character under a filled box cursor painted
-//! inverse as it is moved.
+//! inverse as it is moved. A frame drawn whole is the same with no row kept.
 
-use romacs_display_protocol::frame_glyphs::FrameGlyph;
+use romacs_display_protocol::frame_glyphs::{FrameGlyph, FrameGlyphBuffer};
 use romacs_display_protocol::present_trace::Stage;
+use romacs_display_protocol::types::Rect;
 
 use super::super::super::glyph_atlas::WgpuGlyphAtlas;
+use super::super::cursor_presentation::InverseVideoCell;
 use super::super::films::PlacedFilms;
 use super::super::frame_pass::FrameParams;
 use super::super::glyph_pass::{GlyphLayers, LayerUploads, Tessellated, Under, count_text};
 use super::super::glyphs::{coverage_background_color, coverage_foreground_color};
 use super::super::layer_backgrounds::RowBgBands;
 use super::super::panes::PaneVertices;
-use super::super::layer_text::{CoveragePaint, SeenGlyphKeys};
+use super::super::layer_text::{CoveragePaint, Inverse, SeenGlyphKeys};
 use super::super::{GlyphRenderStats, WgpuRenderer};
 use super::key::{Paints, clipped_key, row_key};
 use super::segments::{Segment, opened, rows};
@@ -78,18 +80,11 @@ impl WgpuRenderer {
         let _tessellate = crate::diagnostics::Span::new(Stage::TessellateStart, Stage::TessellateEnd,
                                                         frame.frame_placement.frame().get(), frame.presentation_id);
         let rows = rows(&frame.rows);
-        let mut stats = GlyphRenderStats::new();
-        let stats_on = super::super::stats::stats_enabled();
-        // Counting reads every glyph: only for the stats.
-        if stats_on {
-            count_text(frame.glyph_list().iter(), &mut stats);
-            cost::add(cost::GLYPHS_WALKED, frame.len());
-        }
+        let (mut stats, mut seen) = counted(frame);
         let period = period(self.scale_factor);
         let mut paints = Paints::new(frame);
         // Every kept row's pages are pinned before any row is tessellated.
         let looks: Vec<Look> = rows.segments.iter().map(|segment| cache.look(segment, &mut paints, period, atlas)).collect();
-        let mut seen = stats_on.then(SeenGlyphKeys::default);
         let kept = looks.iter().filter(|look| matches!(look, Look::Kept(_))).count();
         let keys: Vec<u64> = rows.segments.iter().zip(looks)
             .map(|(segment, look)| self.fill(params, (segment, origin(segment.top, period)), look, atlas, (cache, seen.as_mut())))
@@ -104,13 +99,27 @@ impl WgpuRenderer {
                 move_row(&mut out, (params, self.scale_factor), (segment, origin(segment.top, period)), &row.layers);
             }
         }
-        out.0.finish(self.scale_factor, out.1, stats)
+        out.0.finish((params, self.scale_factor), out.1, stats)
+    }
+
+    /// The layers PARAMS' frame draws, each of its rows tessellated through
+    /// ATLAS for them and none kept.
+    pub(in crate::renderer) fn whole_layers(&self, params: &FrameParams<'_>, atlas: &mut WgpuGlyphAtlas) -> GlyphLayers {
+        let rows = rows(&params.frame_glyphs.rows);
+        let (mut stats, mut seen) = counted(params.frame_glyphs);
+        let mut out = (self.direct_layers(params, &rows.direct), PlacedFilms::default());
+        for segment in &rows.segments {
+            let row = self.tessellate_row(params, segment, false, atlas, seen.as_mut());
+            move_row(&mut out, (params, self.scale_factor), (segment, 0.0), &row);
+        }
+        (stats.unique_single_glyph_keys, stats.unique_composed_glyph_keys) = seen.map_or((0, 0), |seen| seen.counts());
+        out.0.finish((params, self.scale_factor), out.1, stats)
     }
 
     /// The key of SEGMENT's row from ORIGIN as LOOK found it, tessellating
     /// it through ATLAS into CACHE unless kept, its keys counted in SEEN.
-    fn fill(&self, params: &FrameParams<'_>, (segment, origin): (&Segment<'_>, f32), look: Look,
-            atlas: &mut WgpuGlyphAtlas, (cache, mut seen): (&mut RowCache, Option<&mut SeenGlyphKeys>)) -> u64 {
+    fn fill<'f>(&self, params: &FrameParams<'f>, (segment, origin): (&Segment<'f>, f32), look: Look,
+                atlas: &mut WgpuGlyphAtlas, (cache, mut seen): (&mut RowCache, Option<&mut SeenGlyphKeys>)) -> u64 {
         let (key, open) = match look {
             Look::Kept(key) => return key,
             Look::Open(key) => (key, true),
@@ -118,7 +127,7 @@ impl WgpuRenderer {
         };
         if cache.drawn(key).is_none() {
             let refusals = atlas.refusals();
-            let row = self.tessellate_row(params, (segment, origin), open, atlas, seen.as_deref_mut());
+            let row = self.tessellate_row(&from_origin(params, origin), segment, open, atlas, seen.as_deref_mut());
             cache.insert(key, Row::new(row, cache.frame, atlas.refusals() == refusals));
         }
         let clip = (segment.clip.0 - origin, segment.clip.1 - origin);
@@ -128,27 +137,17 @@ impl WgpuRenderer {
         self.fill(params, (segment, origin), Look::Cut(clipped_key(key, segment, origin)), atlas, (cache, seen))
     }
 
-    /// SEGMENT's row tessellated from ORIGIN through ATLAS, under clips
-    /// open top and bottom when OPEN, its cursor not drawn.
-    fn tessellate_row(&self, params: &FrameParams<'_>, (segment, origin): (&Segment<'_>, f32), open: bool,
-                      atlas: &mut WgpuGlyphAtlas, seen: Option<&mut SeenGlyphKeys>) -> Tessellated {
-        let row_params = FrameParams {
-            frame_glyphs: params.frame_glyphs,
-            faces: params.faces,
-            cursor_visible: false,
-            cursor_inverse_video: None,
-            device_scale: params.device_scale,
-            glyph_cull_bounds: None,
-            drawable: params.drawable,
-            offset: (params.offset.0, params.offset.1 - origin),
-        };
-        let films: Vec<_> = segment.films().iter().map(|film| (0, film)).collect();
+    /// SEGMENT's row tessellated as PARAMS place it through ATLAS, under
+    /// clips open top and bottom when OPEN, its cursor not drawn.
+    fn tessellate_row<'f>(&self, params: &FrameParams<'f>, segment: &Segment<'f>, open: bool,
+                          atlas: &mut WgpuGlyphAtlas, seen: Option<&mut SeenGlyphKeys>) -> Tessellated {
+        let boxes = segment.boxes(params.frame_glyphs);
         segment.with_glyphs(|glyphs| {
             if open {
                 let opened: Vec<FrameGlyph> = glyphs.iter().map(|glyph| opened(glyph)).collect();
-                return self.tessellate(&row_params, opened.iter(), &films, atlas, seen);
+                return self.tessellate(params, (opened.iter(), segment.films(), boxes), atlas, seen);
             }
-            self.tessellate(&row_params, glyphs.iter().copied(), &films, atlas, seen)
+            self.tessellate(params, (glyphs.iter().copied(), segment.films(), boxes), atlas, seen)
         })
     }
 
@@ -156,31 +155,56 @@ impl WgpuRenderer {
     fn direct_layers(&self, params: &FrameParams<'_>, direct: &[&FrameGlyph]) -> Tessellated {
         let (mut out, bands) = (Tessellated::default(), RowBgBands::default());
         for &glyph in direct {
-            self.push_glyph(&mut out, params, &bands, glyph);
+            self.push_glyph(&mut out, params, (&bands, &[]), glyph);
         }
         out
     }
 }
 
+/// What the stats count of FRAME, and where its glyph keys are: nothing
+/// unless they are on, as counting reads every glyph.
+fn counted(frame: &FrameGlyphBuffer) -> (GlyphRenderStats, Option<SeenGlyphKeys>) {
+    let mut stats = GlyphRenderStats::new();
+    if !super::super::stats::stats_enabled() { return (stats, None); }
+    count_text(frame.glyph_list().iter(), &mut stats);
+    cost::add(cost::GLYPHS_WALKED, frame.len());
+    (stats, Some(SeenGlyphKeys::default()))
+}
+
+/// PARAMS for a row drawn from ORIGIN to be kept: all of it.
+fn from_origin<'f>(params: &FrameParams<'f>, origin: f32) -> FrameParams<'f> {
+    FrameParams {
+        frame_glyphs: params.frame_glyphs,
+        faces: params.faces,
+        cursor_visible: false,
+        inverse: vec![],
+        device_scale: params.device_scale,
+        glyph_cull_bounds: None,
+        drawable: params.drawable,
+        offset: (params.offset.0, params.offset.1 - origin),
+    }
+}
+
 /// Add ROW, SEGMENT's tessellated from ORIGIN, to OUT where the segment
-/// is, its films in its window in the target of PLACE: the character a
-/// visible filled box cursor covers painted inverse.
-fn move_row((out, films): &mut (Tessellated, PlacedFilms), place: (&FrameParams<'_>, f32), (segment, origin): (&Segment<'_>, f32), row: &Tessellated) {
-    let (params, window) = (place.0, |_| Some(segment.window));
-    let covered = params.cursor_inverse_video.filter(|inverse| {
+/// is, its films in the target of PLACE: each character a visible filled
+/// box cursor covers painted inverse.
+fn move_row<'f>((out, films): &mut (Tessellated, PlacedFilms), place: (&FrameParams<'f>, f32), (segment, origin): (&Segment<'f>, f32), row: &Tessellated) {
+    let on_row = |inverse: &&InverseVideoCell| {
         inverse.cursor.inverse_bounds().is_some_and(|bounds| segment.meets(inverse.cursor.window_id, bounds))
-    });
-    let Some(inverse) = covered else {
+    };
+    // A segment is one window's, which has one cursor.
+    let Some(inverse) = place.0.inverse.iter().find(on_row) else {
         out.extend_moved(row, origin, None);
-        row.place_films(films, place, origin, None, window);
+        row.place_films(films, place, (segment, origin), None);
         return;
     };
     let (fg, bg) = (inverse.paint.glyph_foreground, inverse.paint.body_background);
     let paint: CoveragePaint = (coverage_foreground_color(fg, fg.a), coverage_background_color(bg));
     segment.with_glyphs(|glyphs| {
         let patch = |rank: u32| glyphs.get(rank as usize).filter(|glyph| inverse.covers(glyph)).map(|_| paint);
-        out.extend_moved(row, origin, Some(&patch));
-        row.place_films(films, place, origin, Some(&patch), window);
+        let ((x, y, width, height), (dx, dy)) = (inverse.cursor.rect(), place.0.offset);
+        out.extend_moved(row, origin, Some(&Inverse { body: Rect::new(x + dx, y + dy, width, height), paint: &patch }));
+        row.place_films(films, place, (segment, origin), Some(&patch));
     });
     cost::add(cost::CURSOR_ROWS, 1);
 }
