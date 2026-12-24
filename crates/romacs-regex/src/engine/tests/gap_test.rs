@@ -100,6 +100,36 @@ fn long_ways_back_are_looked_from() {
     assert!(undone <= 32_768 && passed <= 32_768, "{undone} undone, {passed} passed");
 }
 
+/// So is one frame's undoing longer than a look may wait for.
+#[test]
+fn undoing_one_choice_is_looked_from() {
+    let body = r"\(b\)\(c\)\(d\)\(e\)".repeat(8);
+    let pattern = compile(&format!(r"\(?:{body}\)\{{2000\}}x\|bz"), false).expect("compiles");
+    let text = "bcde".repeat(16_000) + "y";
+    let gap = gap::longest(300, || {
+        assert_eq!(lab(|lab| (lab.quit, lab.allowance) = (gap::look, Some(u64::MAX)), || match_at(&pattern, text.as_bytes(), 0, text.len(), &DefaultSyntaxLookup, 0, false)).0, Ok(None));
+    });
+    assert!(gap <= 32_768, "{gap}");
+}
+
+/// Searches whose filters find no start look together, long ones or short.
+#[test]
+fn searches_without_a_start_look_together() {
+    // One byte, a set, a literal and a class.
+    for source in ["b", "[b-z]", "bcd", r"\s-b"] {
+        let pattern = compile(source, false).expect("compiles");
+        for size in [100, 100_000] {
+            let text = "a".repeat(size);
+            let looks = std::cell::Cell::new(0);
+            for _ in 0..4_000_000 / size {
+                let window = Window { text: text.as_bytes(), stop: size, more: false, syntax: &DefaultSyntaxLookup, point: 0, quit: &|| { looks.set(looks.get() + 1); false } };
+                assert_eq!(Search::default().find(&pattern, window, 0, size), Ok(None));
+            }
+            assert!(looks.get() >= 5, "{source} in {size} bytes: {} looks", looks.get());
+        }
+    }
+}
+
 /// Bytes a filter passes over are cheap, and it looks once in a stretch.
 #[test]
 fn filters_look_once_in_a_stretch() {

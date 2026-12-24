@@ -388,14 +388,20 @@ impl Matcher {
             + self.crowd.bytes()
     }
 
+    /// The bytes a filter passes over on its way to POS are cheap, but not
+    /// free.
+    #[inline]
+    pub(crate) fn pass_over(&mut self, pos: usize) {
+        self.fuel -= 1 + (pos.abs_diff(self.at) / 64).cast_signed() as i64;
+    }
+
     /// The match at POS, its groups left in `slots`. In lockstep, that of the
     /// first start from POS to LAST which has one.
     pub(crate) fn candidate(&mut self, subject: &Subject<'_>, more: bool, pos: usize, last: usize) -> Result<Option<Found>, Stop> {
         let program = &subject.pattern.program;
         #[cfg(test)]
         { self.tried += 1; }
-        // The bytes a filter has passed over are cheap, but not free.
-        self.fuel -= 1 + (pos.abs_diff(self.at) / 64).cast_signed() as i64;
+        self.pass_over(pos);
         self.at = pos;
         if (!self.filters_off() && pos < subject.stop && !program.first[0].has(subject.text[pos])) || self.busy() && self.is_past(program, pos) {
             // Many in a row must still hear `C-g`.

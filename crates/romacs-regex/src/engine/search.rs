@@ -148,6 +148,7 @@ impl Search {
             && required::rejects(pattern, subject.text, lowest, subject.stop);
         let mut scan = Scan { subject, matcher, more: window.more, last, end: last };
         let found = if hopeless { None } else { scan.run(start, last, forward) };
+        if found.is_none() { matcher.pass_over(last); }
         matcher.leave();
         found.transpose()
     }
