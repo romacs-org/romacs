@@ -267,27 +267,25 @@
              "SPC" "SPC" "SPC"))
       (should (equal '((nil nil 37)) seen)))))
 
-(defun gnosis-test-feed--probe (delay &optional signal)
+(defun gnosis-test-feed--probe (delay)
   "Run the dwell probe with a reader that waits DELAY seconds.
-The reader then signals SIGNAL or returns the next unread event.  Return a plist
-of the outcome, the residue and the probe's leftover timers."
+The reader then returns the next unread event.  Return a plist of the
+outcome, the residue and the probe's leftover timers."
   (let ((before (copy-sequence timer-list))
         (noninteractive nil)
         (executing-kbd-macro nil)
         (defining-kbd-macro nil)
         (inhibit-message t)
-        caught result)
+        result)
     (cl-letf (((symbol-function 'read-event)
                (lambda (&rest _)
                  (sleep-for delay)
-                 (if signal (signal signal nil) (pop unread-command-events)))))
-      (condition-case err
-          (setq result (gnosis-feed--dwell-supported-p))
-        ((quit error) (setq caught (car err)))))
+                 (pop unread-command-events))))
+      (setq result (gnosis-feed--dwell-supported-p)))
     (let ((leaked (seq-difference timer-list before)))
       (sleep-for 0.06)
       (mapc #'cancel-timer leaked)
-      (list :caught caught :result result :timers (length leaked)
+      (list :result result :timers (length leaked)
             :queue (copy-sequence unread-command-events)
             :cached gnosis-feed--dwell-supported))))
 

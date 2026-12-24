@@ -83,6 +83,28 @@
 
 ;;; Dedupe
 
+(ert-deftest gnosis-inbox-dedupes-same-source-span ()
+  (gnosis-test-with-db
+    (should (equal (gnosis-test-inbox--statuses (gnosis-inbox-add (list (gnosis-test-inbox--draft))))
+                   '(added)))
+    (let ((before (gnosis-inbox--read (gnosis-inbox-file))))
+      ;; Re-run, reworded question with the same answers on the same page,
+      ;; and a duplicate inside one batch.
+      (should (equal (gnosis-test-inbox--statuses
+                      (gnosis-inbox-add
+                       (list (gnosis-test-inbox--draft)
+                             (gnosis-test-inbox--draft
+                              :keimenon "In the mitochondria, ALA synthase uses glycine.")
+                             (gnosis-test-inbox--mcq) (gnosis-test-inbox--mcq))))
+                     '(duplicate duplicate added duplicate)))
+      (should-not (equal before (gnosis-inbox--read (gnosis-inbox-file)))))
+    ;; A different page or explicit span is a different proposal.
+    (should (equal (gnosis-test-inbox--statuses
+                    (gnosis-inbox-add (list (gnosis-test-inbox--draft :page 16)
+                                            (gnosis-test-inbox--draft :span "second card"))))
+                   '(added added)))
+    (should (= 4 (gnosis-inbox-count)))))
+
 (ert-deftest gnosis-inbox-caps-per-source ()
   (gnosis-test-with-db
     (let ((gnosis-inbox-max-per-source 2))
@@ -385,6 +407,33 @@
         (gnosis-sqlite-close db2)
         (delete-directory dir2 t)))))
 
+(ert-deftest gnosis-inbox-reject-prompt-same-owner-and-quit ()
+  (gnosis-test-with-db
+    (gnosis-inbox-add (list (gnosis-test-inbox--draft)))
+    (let ((text (gnosis-inbox--read (gnosis-inbox-file))))
+      (gnosis-test-inbox--ui
+        (cl-letf (((symbol-function 'read-string) (lambda (&rest _) (signal 'quit nil))))
+          (let ((current-prefix-arg '(4)))
+            (should (eq 'quit (condition-case nil
+                                   (progn (call-interactively #'gnosis-inbox-reject) 'done)
+                                 (quit 'quit)))))))
+      (should (equal text (gnosis-inbox--read (gnosis-inbox-file)))))
+    (gnosis-test-inbox--ui
+      ;; Changing the shown entry during the prompt refuses too.
+      (cl-letf (((symbol-function 'read-string)
+                 (lambda (&rest _) (gnosis-inbox-add (list (gnosis-test-inbox--mcq))) "x")))
+        (let ((current-prefix-arg '(4)))
+          (should-error (call-interactively #'gnosis-inbox-reject) :type 'user-error))))
+    (should (equal '(pending pending)
+                   (mapcar (lambda (e) (plist-get e :state)) (gnosis-test-inbox--entries))))
+    (gnosis-test-inbox--ui
+      (cl-letf (((symbol-function 'read-string) (lambda (&rest _) "too easy")))
+        (let ((current-prefix-arg '(4)))
+          (call-interactively #'gnosis-inbox-reject))))
+    (should (eq 'rejected (plist-get (car (gnosis-test-inbox--entries)) :state)))
+    (should (string-match-p ":GNOSIS_REJECT_REASON: too easy"
+                            (gnosis-inbox--read (gnosis-inbox-file))))))
+
 (ert-deftest gnosis-inbox-accept-refuses-provenance-errors ()
   (dolist (edit '(("^:GNOSIS_AGENT:.*\n" . "")
                   ("^:GNOSIS_REASON:.*\n" . "")
@@ -515,6 +564,20 @@ renamed back only so `gnosis-test-inbox--ui' can clean it up."
   (with-current-buffer "*Gnosis Inbox*"
     (set-visited-file-name nil)
     (set-buffer-modified-p nil)))
+
+(ert-deftest gnosis-inbox-reject-prompt-refuses-file-association ()
+  (dolist (detach '(nil t))
+    (gnosis-test-with-db
+      (gnosis-inbox-add (list (gnosis-test-inbox--draft)))
+      (let ((inbox (gnosis-inbox--read (gnosis-inbox-file))))
+        (gnosis-test-inbox--ui
+          (cl-letf (((symbol-function 'read-string)
+                     (lambda (&rest _) (gnosis-test-inbox--associate detach) "old reason")))
+            (let ((current-prefix-arg '(4)))
+              (should-error (call-interactively #'gnosis-inbox-reject) :type 'user-error)))
+          (should (equal inbox (gnosis-inbox--read (gnosis-inbox-file))))
+          (should (equal "SUCCESSOR DRAFT" (buffer-string)))
+          (gnosis-test-inbox--detach))))))
 
 (ert-deftest gnosis-inbox-retired-view-refuses-every-command ()
   (dolist (retire '(file detach))
