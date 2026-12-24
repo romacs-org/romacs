@@ -183,8 +183,8 @@ legacy! {
     WindowBuffer = "window-buffer", (0, Some(1));
     WindowStart = "window-start", (0, Some(1));
     WindowPoint = "window-point", (0, Some(1));
-    FramePixelWidth = "frame-pixel-width", (0, Some(1));
-    FramePixelHeight = "frame-pixel-height", (0, Some(1));
+    FramePixelWidth = "#:vm2-frame-pixel-width", (0, Some(1));
+    FramePixelHeight = "#:vm2-frame-pixel-height", (0, Some(1));
     Fset = "fset", (2, Some(2));
     WindowVscroll = "window-vscroll", (0, Some(2));
     SetWindowVscroll = "set-window-vscroll", (2, Some(4));

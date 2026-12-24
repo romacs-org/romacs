@@ -32,7 +32,7 @@ impl Primitive {
             | Op::LookupKey | Op::InsertInherit | Op::Widen | Op::HashTableKeys | Op::HashTableValues
             | Op::HashTableContainsP | Op::HashNext | Op::HashKeyAt | Op::HashValueAt | Op::CustomVariableP
             | Op::KillNew | Op::CurrentKill | Op::YankPart | Op::YankFinalize | Op::YankPropertyRun
-            | Op::WindowChild => |_, p, _, _| Err(format!("retired primitive {}", p.name())),
+            | Op::WindowChild | Op::FramePixelWidth | Op::FramePixelHeight => |_, p, _, _| Err(format!("retired primitive {}", p.name())),
             Op::ClosureMetadata | Op::ClosureDocument | Op::MakeInterpretedClosure => Vm::interpreted_closure_primitive,
             Op::MakeObsolete | Op::MakeObsoleteVariable | Op::SetAdvertisedCallingConvention => Vm::metadata_primitive,
             Op::SymbolValue | Op::SpecialVariableP | Op::MakeVariableBufferLocal
@@ -69,8 +69,8 @@ fn editor_kernel(p: Op) -> Kernel {
         | Op::StringToBytes | Op::IsMultibyte | Op::InsertFileBytes | Op::EncodeBufferUtf8
         | Op::DecodeBufferUtf8 => Vm::buffer_primitive,
         Op::DefineError | Op::ErrorMessage => |_, _, _, _| Err("wrong primitive arity".into()),
-        Op::DisplayDefineFace | Op::SelectedFrame | Op::FramePixelWidth | Op::FramePixelHeight
-        | Op::WindowVscroll | Op::SetWindowVscroll | Op::DisplayError => Vm::display_primitive,
+        Op::DisplayDefineFace | Op::SelectedFrame | Op::WindowVscroll
+        | Op::SetWindowVscroll | Op::DisplayError => Vm::display_primitive,
         Op::SelectedWindow | Op::WindowBuffer | Op::WindowStart | Op::WindowPoint | Op::DeleteWindowInternal
         | Op::FrameSelectedWindow | Op::MinibufferWindow | Op::SetWindowMargins | Op::SetWindowParameter
         | Op::SetWindowPoint | Op::SetWindowStart | Op::WindowTotalHeight | Op::SplitWindowInternal
