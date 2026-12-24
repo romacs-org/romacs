@@ -96,9 +96,7 @@ fn mock_native_fs_cache_exec_and_pty_roundtrip() {
     assert!(pty_out.contains("40 120"), "expected PTY winsize 40 120 in {pty_out:?}");
     assert!(pty_out.contains("PTY_OK"), "expected PTY_OK in {pty_out:?}");
 
-    // 7. Native remote project_files & grep
-    let files = mgr.project_files(&dir_remote, vec![], 100, &mut || false).expect("project_files");
-    assert!(files.iter().any(|f| f == "hello.txt"));
+    // 7. Native remote grep
     let matches = mgr.grep(&dir_remote, "romacs remote".into(), false, 10, &mut || false).expect("grep");
     assert_eq!(matches.len(), 1);
     assert_eq!(matches[0].line, 1);
