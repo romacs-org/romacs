@@ -227,7 +227,7 @@ fn font_put(cx, font: Value, prop: Value, val: Value) {
 
 defsubr! { name = "list-fonts", gnu = "font.c:4394", effect = Reads,
 fn list_fonts(cx, font_spec: Value; optional frame: Value, num: Value, prefer: Value) {
-    cx.windows().check_live_frame(frame)?;
+    cx.windows().live_frame(frame)?;
     FontKind::Spec.require(cx, font_spec)?;
     let limit = if num == Value::NIL { usize::MAX } else {
         let n = num.integer_value().ok_or_else(|| Fault::Wrong("fixnump", num))?;
@@ -243,7 +243,7 @@ fn list_fonts(cx, font_spec: Value; optional frame: Value, num: Value, prefer: V
 
 defsubr! { name = "find-font", gnu = "font.c:4466", effect = Reads,
 fn find_font(cx, font_spec: Value; optional frame: Value) {
-    cx.windows().check_live_frame(frame)?;
+    cx.windows().live_frame(frame)?;
     FontKind::Spec.require(cx, font_spec)?;
     let query = query_of(cx, font_spec);
     let first = cx.with_font_host(|host| host.list_fonts(&query).into_iter().next()).flatten();
@@ -252,7 +252,7 @@ fn find_font(cx, font_spec: Value; optional frame: Value) {
 
 defsubr! { name = "font-family-list", gnu = "font.c:4442", effect = Reads,
 fn font_family_list(cx; optional frame: Value) {
-    cx.windows().check_live_frame(frame)?;
+    cx.windows().live_frame(frame)?;
     let families = cx.with_font_host(crate::display_host::DisplayHost::font_families).unwrap_or_default();
     let mut list = Value::NIL;
     for family in families.iter().rev() { let name = cx.string(family); list = cx.cons(name, list); }
@@ -507,7 +507,7 @@ defsubr! { name = "font-info", gnu = "font.c:5594", effect = Reads,
 fn font_info(cx, name: Value; optional frame: Value) {
     let is_font = FontKind::of(cx, name).is_some();
     if !is_font && !matches!(cx.kind(name), Kind::String | Kind::Bytes) { return Err(Fault::Wrong("stringp", name)); }
-    cx.windows().check_live_frame(frame)?;
+    cx.windows().live_frame(frame)?;
     if !cx.has_font_host() {
         // The initial terminal's one font is "tty" (VM2-WIN5), whose
         // metrics are the frame's canonical character, which the host lays
