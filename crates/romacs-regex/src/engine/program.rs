@@ -105,6 +105,8 @@ const MAX_PASSES: usize = 32;
 pub(crate) struct Program {
     pub(crate) insts: Vec<Inst>,
     pub(crate) pool: Vec<u8>,
+    /// The pool is ASCII, which reads the same in unibyte and multibyte text.
+    pub(crate) ascii: bool,
     pub(crate) classes: Vec<Class>,
     pub(crate) kin: Option<Kin>,
     pub(crate) first: Vec<First>,
@@ -344,6 +346,7 @@ impl Program {
             states: 0,
             first,
             insts: draft.insts,
+            ascii: draft.pool.is_ascii(),
             pool: draft.pool,
             kin: Kin::of(&draft.classes, fold),
             classes: draft.classes,

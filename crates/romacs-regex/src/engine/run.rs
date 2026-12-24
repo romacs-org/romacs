@@ -364,7 +364,7 @@ impl Matcher {
         }
         self.reset();
         let reader = subject.reader();
-        let exact = reader.translate.is_none() && subject.pattern.multibyte() == reader.multibyte;
+        let exact = reader.translate.is_none() && (program.ascii || subject.pattern.multibyte() == reader.multibyte);
         let mut machine = Machine { matcher: self, program, subject, reader, more, exact };
         let mut end = if machine.matcher.memo.is_some() { machine.run::<true>(0, pos) } else { machine.run::<false>(0, pos) };
         if let End::Record(pc, d) = end {
