@@ -804,8 +804,7 @@ SUCCESS controls the face used when overriding a previous display."
 
 (declare-function gnosis-lecture-sources "gnosis-lecture" (text))
 (declare-function gnosis-lecture-open "gnosis-lecture" (path &optional argument validate))
-(declare-function gnosis-library-cite-open "gnosis-library-cite" (path &optional argument validate))
-(declare-function gnosis-library-cite-target "gnosis-library-cite" (path))
+(declare-function gnosis-lecture-open-item "gnosis-lecture" (id fields validate))
 
 (defvar gnosis-link-view--entry nil
   "Entry occurrence consumed by the next source-view initialization.")
@@ -829,19 +828,19 @@ SUCCESS controls the face used when overriding a previous display."
       (when (eq owner gnosis-link-view--owner)
         (gnosis-link-view-mode -1)))))
 
-(defun gnosis-link-view--uncited (ids sources)
-  "Return IDS less the library sources that SOURCES cite by page."
-  (let ((cited (cl-loop for (_label . target) in sources
-                        when (eq (car-safe target) 'cite)
-                        collect (car (gnosis-library-cite-target (cdr target))))))
-    (seq-remove (lambda (node) (member node cited)) ids)))
+(defun gnosis-link-view--sources (id)
+  "Return external sources cited in the question or explanation of thema ID."
+  (require 'gnosis-lecture)
+  (gnosis-lecture-sources
+   (concat (gnosis-get 'keimenon 'themata `(= id ,id)) "\n"
+           (gnosis-get 'parathema 'extras `(= id ,id)))))
 
 (defun gnosis-link-view--visit (target validate)
   "Visit source TARGET: a lecture path, a library citation or a node ID.
 Pass VALIDATE to the document navigation."
   (pcase target
     (`(lecture . ,path) (gnosis-lecture-open path nil validate))
-    (`(cite . ,path) (gnosis-library-cite-open path nil validate))
+    (`(library ,id ,fields) (gnosis-lecture-open-item id fields validate))
     (_ (gnosis-nodes-goto-id target))))
 
 (defun gnosis-view-linked-node (id &optional validate)
@@ -850,12 +849,10 @@ When there is one source, visit it directly; otherwise ask with completion.
 A cited library source is offered at its page, not again as a node.
 When non-nil, call VALIDATE before and after navigation callbacks."
   (when validate (funcall validate))
-  (let* ((cited (progn
-                  (require 'gnosis-lecture)
-                  (gnosis-lecture-sources
-                   (gnosis-get 'parathema 'extras `(= id ,id)))))
-         (ids (gnosis-link-view--uncited
-               (gnosis-select 'dest 'thema-links `(= source ,id) t) cited))
+  (let* ((cited (gnosis-link-view--sources id))
+         (items (cl-loop for (_label . target) in cited
+                         when (eq (car-safe target) 'library) collect (cadr target)))
+         (ids (seq-difference (gnosis-select 'dest 'thema-links `(= source ,id) t) items))
          (sources (delete-dups
                    (append (and ids (gnosis-study-topic-candidates ids)) cited)))
          (labels (mapcar #'car sources))
@@ -3524,8 +3521,7 @@ Return unchanged (SUCCESS . RESULT) after source navigation."
 			 (gnosis-review--check-result-content thema result)))))
       (funcall validate)
       (if (or (gnosis-get-linked-nodes thema)
-              (progn (require 'gnosis-lecture)
-                     (gnosis-lecture-sources (gnosis-get 'parathema 'extras `(= id ,thema)))))
+              (gnosis-link-view--sources thema))
           (condition-case err
               (let ((entry (gnosis-view-linked-node thema validate)))
 		(unwind-protect
