@@ -201,6 +201,7 @@ Idle timers run in no batch session by themselves."
   "By itself once in a session, though they have nothing, and never in batch."
   (library-ui-tests--with nil
     (let* ((library-sources `(("Shelf" :type book :folder ,dir))) (library-ui--looked nil)
+           (library--scan nil)
            (open (lambda (batch) (let ((noninteractive batch)) (library-ui)) library--scan)))
       (should-not (funcall open t))
       (should (funcall open nil))
@@ -507,7 +508,7 @@ Idle timers run in no batch session by themselves."
                       (cl-letf (((symbol-function 'window-width) (lambda (&rest _) 120)))
                         (substring-no-properties (eval (cadar header-line-format) t)))))))
       (let ((keys (funcall header one)))
-        (should (string-search "open" keys))
+        (should (string-prefix-p " RET open" keys))
         (library-ui-tests--keys "C-v")
         (should (string-search "type:book · 90 results" (funcall header one)))
         (should (string-suffix-p (string-trim keys) (funcall header one)))
