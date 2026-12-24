@@ -37,6 +37,9 @@ pub struct Block {
     /// How far the box grows past its rows: on each side, then up and
     /// down. Negative, how far it stands inside them.
     pub bleed: (f32, [f32; 2]),
+    /// Where hairlines in the edge's colour go down the whole box, over the
+    /// boxes nested in it: from where `left` is measured.
+    pub columns: Vec<f32>,
     /// The block goes on above the first byte of the window's text, and
     /// below the last.
     pub open: [bool; 2],
@@ -52,6 +55,6 @@ pub fn blocks_fit(blocks: &[Block], text: &str, faces: usize) -> bool {
             && text.is_char_boundary(block.bytes.start)
             && text.is_char_boundary(block.bytes.end)
             && block.face.into_iter().chain(block.rail).all(|face| (face.0 as usize) < faces)
-            && sizes.iter().all(|size| size.is_finite())
+            && sizes.iter().chain(&block.columns).all(|size| size.is_finite())
     })
 }

@@ -104,12 +104,12 @@ pub(super) struct BlockVertices {
     pub(super) rails: Vec<RoundedRectVertex>,
 }
 
-/// BLOCK's box in PARAMS' target, its sides on whole device pixels.
+/// BLOCK's box in PARAMS' target, its sides on whole device pixels, one apart at least.
 fn placed(block: &TextBlock, params: &FrameParams<'_>) -> Rect {
     let ((dx, dy), scale, b) = (params.offset, params.device_scale.get(), block.bounds);
     let snap = |v: f32| (v * scale).round() / scale;
     let (x, y) = (snap(b.x + dx), snap(b.y + dy));
-    Rect::new(x, y, snap(b.right() + dx) - x, snap(b.bottom() + dy) - y)
+    Rect::new(x, y, (snap(b.right() + dx) - x).max(1.0 / scale), snap(b.bottom() + dy) - y)
 }
 
 /// PARAMS' frame's boxes by depth, each cut to its window's text area.

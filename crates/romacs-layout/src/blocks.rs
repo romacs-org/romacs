@@ -35,6 +35,11 @@ impl Line {
     }
 }
 
+/// The least width a box can have, drawn one device pixel wide.
+const HAIRLINE: f32 = 0.5;
+/// Past any block's: a line between columns lies over the boxes of its rows.
+const COLUMN_DEPTH: u8 = 8;
+
 /// Where a line's byte starts, from the line's number and the byte.
 type Edge<'a> = dyn FnMut(usize, usize) -> Result<f32, String> + 'a;
 
@@ -63,9 +68,24 @@ pub(crate) fn boxes(snapshot: &WindowSnapshot, (window, area, gutter): (DisplayW
             Extent::Fit => fitted(block, area, (gutter, first..end), lines, edge)?,
             Extent::Full | Extent::Inline => (area.x + gutter + block.left, area.right() - block.inset_right),
         };
-        if width.0 < width.1 { add(grown(block, width, rows)); }
+        if width.0 >= width.1 { continue; }
+        let bounds = grown(block, width, rows);
+        add(bounds);
+        let start = if block.extent == Extent::Fit { lines[first].origin } else { area.x };
+        out.extend(columns(snapshot, block, start + gutter, &text_block(snapshot, block, window, bounds, area)));
     }
     Ok(out)
+}
+
+/// The lines between the columns of BLOCK, whose box is WHOLE and whose
+/// text area's left edge is LEFT.
+fn columns(snapshot: &WindowSnapshot, block: &Block, left: f32, whole: &TextBlock) -> Vec<TextBlock> {
+    let Some(face) = block.face else { return vec![] };
+    let fill = Some(color(snapshot.faces[face.0 as usize].foreground));
+    let line = |&column: &f32| TextBlock {
+        depth: COLUMN_DEPTH, bounds: Rect { x: left + column, width: HAIRLINE, ..whole.bounds }, radius: 0.0, fill, edge: None, rail: None, ..*whole
+    };
+    block.columns.iter().map(line).filter(|line| line.bounds.right() < whole.bounds.right() && line.shown().is_some()).collect()
 }
 
 /// The top and bottom of BLOCK over the lines COVERED of LINES, past them

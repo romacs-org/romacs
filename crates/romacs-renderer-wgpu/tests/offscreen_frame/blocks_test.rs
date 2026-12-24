@@ -81,6 +81,19 @@ fn an_edge_is_a_device_pixel_and_a_rail_three_logical_ones() {
 }
 
 #[test]
+fn a_line_between_columns_is_a_device_pixel() {
+    let Some(mut h) = try_harness() else { eprintln!("SKIP: no GPU adapter"); return };
+    let line = TextBlock { depth: 8, fill: Some(EDGE), ..block(Rect::new(20.0, 4.0, 0.5, 20.0)) };
+    for (scale, at) in [(1.0, 20), (1.5, 30), (2.0, 40)] {
+        let seen = colours(&mut h, &frame(scale, &BLANK, &[line]), scale, &[(at - 1, 20), (at, 20), (at + 1, 20)]);
+        assert_eq!(seen, [BASE, EDGE, BASE].map(rgb), "{scale}");
+    }
+    // Where its two sides fall on one device pixel.
+    let line = TextBlock { bounds: Rect::new(21.0, 4.0, 0.5, 20.0), ..line };
+    assert_eq!(colours(&mut h, &frame(1.5, &BLANK, &[line]), 1.5, &[(31, 20), (32, 20), (33, 20)]), [BASE, EDGE, BASE].map(rgb));
+}
+
+#[test]
 fn a_corner_is_round_where_the_box_ends_and_square_where_it_is_cut() {
     let Some(mut h) = try_harness() else { eprintln!("SKIP: no GPU adapter"); return };
     let round = TextBlock { radius: 8.0, rail: Some(RAIL), ..block(Rect::new(10.0, 10.0, 60.0, 40.0)) };

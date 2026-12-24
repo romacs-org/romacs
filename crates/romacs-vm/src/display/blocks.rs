@@ -18,7 +18,7 @@ const RADIUS: f32 = 8.0;
 /// The most pixels a size can be; more is malformed.
 const LARGEST: f64 = 1.0e6;
 /// What a block's plist can hold.
-const MEMBERS: [&str; 9] = [":id", ":face", ":edge", ":rail", ":radius", ":extent", ":left", ":inset-right", ":bleed"];
+const MEMBERS: [&str; 10] = [":id", ":face", ":edge", ":rail", ":radius", ":extent", ":left", ":inset-right", ":bleed", ":columns"];
 type Members = [Option<Value>; MEMBERS.len()];
 
 /// What one level of a property value asks for: its own value, its `:id`
@@ -177,7 +177,7 @@ impl Vm {
 
     /// The box MEMBERS describe; none when one is malformed or nothing in
     /// it paints.
-    fn block_look(&mut self, &[_, face, edge, rail, radius, extent, left, inset, bleed]: &Members, shown: &mut ShownText) -> Option<Block> {
+    fn block_look(&mut self, &[_, face, edge, rail, radius, extent, left, inset, bleed, columns]: &Members, shown: &mut ShownText) -> Option<Block> {
         let extent = match extent.map(|v| self.block_symbol(v)) {
             None | Some(Some("full")) => Extent::Full,
             Some(Some("fit")) => Extent::Fit,
@@ -191,9 +191,10 @@ impl Vm {
         };
         let left = self.block_width(left)?;
         let inset_right = self.block_width(inset)?;
+        let columns = columns.map_or(Ok(vec![]), |v| self.list_values(v)).ok()?.into_iter().map(|v| self.block_width(Some(v))).collect::<Option<_>>()?;
         let [face, rail] = [face, rail].map(|face| face.map(|face| self.block_face(face, shown)));
         (face.is_some() || rail.is_some()).then_some(Block {
-            bytes: 0..0, depth: 0, face, edge: edge.is_some(), rail, extent, radius, left, inset_right, bleed, open: [false; 2],
+            bytes: 0..0, depth: 0, face, edge: edge.is_some(), rail, extent, radius, left, inset_right, bleed, columns, open: [false; 2],
         })
     }
 

@@ -21,7 +21,7 @@ fn cell() -> (f32, f32) {
 }
 
 fn block(bytes: Range<usize>, extent: Extent) -> Block {
-    Block { bytes, depth: 0, face: Some(FaceHandle(1)), edge: false, rail: None, extent, radius: 8.0, left: 0.0, inset_right: 0.0, bleed: (0.0, [0.0; 2]), open: [false; 2] }
+    Block { bytes, depth: 0, face: Some(FaceHandle(1)), edge: false, rail: None, extent, radius: 8.0, left: 0.0, inset_right: 0.0, bleed: (0.0, [0.0; 2]), columns: vec![], open: [false; 2] }
 }
 
 /// TEXT in a window 20 columns wide and ROWS tall, with BLOCKS.
@@ -89,6 +89,21 @@ fn a_fitted_box_is_as_wide_as_its_widest_shown_row() {
     // The wide row is below the window.
     let made = boxes(&window(text, 2, vec![block(0..text.len(), Extent::Fit)]));
     assert_eq!(cells(made[0].bounds)[1], Px(5.0));
+}
+
+#[test]
+fn lines_between_columns_go_down_the_whole_box_over_the_boxes_in_it() {
+    let column = cell().1;
+    let table = Block { columns: vec![2.0 * column, 4.0 * column, 9.0 * column], ..block(3..13, Extent::Fit) };
+    let head = Block { depth: 1, ..block(3..8, Extent::Fit) };
+    let made = boxes(&window("ab\ncdefg\nhijk\nl\n", 6, vec![table, head]));
+    let lines: Vec<_> = made.iter().filter(|made| made.bounds.width < 1.0).collect();
+    // The third is past the box.
+    assert_eq!(lines.iter().map(|line| cells(line.bounds)[0]).collect::<Vec<_>>(), [Px(2.0), Px(4.0)]);
+    for line in lines {
+        assert_eq!(cells(line.bounds)[2..], cells(made[0].bounds)[2..]);
+        assert!(line.fill == Some(Color::from_pixel(0x00c8_6432)) && made.iter().all(|made| made.bounds.width < 1.0 || made.depth < line.depth));
+    }
 }
 
 #[test]
