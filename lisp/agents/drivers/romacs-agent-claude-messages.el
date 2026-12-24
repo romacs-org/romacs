@@ -136,6 +136,32 @@ a subagent, else nil."
              (and (hash-table-p block) (equal (gethash "type" block) "tool_result")))
            blocks))
 
+(defconst romacs-agent--claude-injected-width 280
+  "Columns of a text Claude Code injected that its row shows.")
+
+(defconst romacs-agent--claude-injected-head
+  "\\`\\(?:[ \t]*\n\\|Base directory for this skill:.*\n\\|#+ .*\n\\)*"
+  "What opens a loaded skill's text before its first paragraph.")
+
+(defun romacs-agent--claude-injected-paragraph (text)
+  "The first paragraph of TEXT, a skill's or another Claude Code injected,
+on one line, cut to `romacs-agent--claude-injected-width' columns."
+  (string-match romacs-agent--claude-injected-head text)
+  (let* ((start (match-end 0))
+         (start (if (< start (length text)) start 0))
+         (end (string-match "\n[ \t]*\n" text start)))
+    (truncate-string-to-width
+     (string-trim (replace-regexp-in-string "[ \t\n]+" " " (substring text start end)))
+     romacs-agent--claude-injected-width nil nil (truncate-string-ellipsis))))
+
+(defun romacs-agent--claude-text-status (text parent synthetic)
+  "The `status' event of TEXT, a user line's block, from PARENT.
+A long one Claude Code wrote itself (SYNTHETIC), as a loaded skill is, says
+its first paragraph, the whole of it in :full."
+  (if (and synthetic (> (length text) romacs-agent--claude-injected-width))
+      (list :type 'status :text (romacs-agent--claude-injected-paragraph text) :full text :parent parent)
+    (list :type 'status :text text :parent parent)))
+
 (defun romacs-agent--claude-user-events (line parent compacting)
   "Decode a Claude Code user LINE from PARENT, with its prior COMPACTING state."
   (let ((content (gethash "content" (gethash "message" line))))
@@ -166,7 +192,8 @@ a subagent, else nil."
                                :output (if failed (romacs-agent--claude-tool-error raw) raw)
                                :parent parent))
                when (equal btype "text")
-               collect (list :type 'status :text (gethash "text" block) :parent parent))))))
+               collect (romacs-agent--claude-text-status (gethash "text" block) parent
+                                                         (eq (gethash "isSynthetic" line) t)))))))
 
 (provide 'romacs-agent-claude-messages)
 ;;; romacs-agent-claude-messages.el ends here

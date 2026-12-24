@@ -836,7 +836,8 @@ Served: =send=, =answer=, =interrupt=, =start=, =select=,
 | =tool= | =id name state input output parent subagent= (=state=: =started=, =completed=, =failed=; =subagent=: ={title, type}= when the tool spawns a harness subagent) |
 | =tool-output= | =id text= (streamed command output, live only) |
 | =task= | =id task state background activity summary title subagent= (=subagent= is true for work delegated by the harness) |
-| =status=, =error= | =text parent= |
+| =status= | =text full parent= (=full=: the whole of what =text= excerpts, else =null=) |
+| =error= | =text parent= |
 | =done= | =text error limit interrupted duration cost reason= |
 | =exit= | =status= |
 | =compacted=, =plan= | =text= |
