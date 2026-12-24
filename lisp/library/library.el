@@ -303,10 +303,7 @@ for those it begins and one nothing has being unknown."
   "The page of up to N items that meet CONDITION in the stretch at ANCHOR."
   (let* ((backward (or (eq anchor 'last) (eq (car-safe anchor) 'before)))
          (end (library--stretch-end (and (consp anchor) (cddr anchor)) backward))
-         (all (library--and condition
-                           ;; The first is one the index ends at, the second is exact.
-                           (and end (cons (if backward "words >= ? AND (words, path) >= (?, ?)" "words <= ? AND (words, path) <= (?, ?)")
-                                          (cons (car end) end)))))
+         (all (library--and condition (and end (cons (format "(words, path) %s (?, ?)" (if backward ">=" "<=")) end))))
          (page (romacs-rows-ask (library--rows-of "items INDEXED BY items_words" (car all) (cdr all)) nil anchor n #'ignore)))
     ;; What is past the stretch is still to see.
     (cond ((or (null end) (plist-get page (if backward :less :more))) page)

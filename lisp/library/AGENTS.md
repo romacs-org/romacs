@@ -42,7 +42,6 @@ its own VM but for one test. The probe
 
 ## Traps
 
-- SQLite ends an index scan at `words <= ?` and not at a bound on two columns.
 - Tags hang on paths, and a trigger moves them. `counts` is kept by triggers too:
   delete and update rows in SQL and never write `counts`.
 - A saved place holds `library-scan-mark` for the item's path, so it moves with it.

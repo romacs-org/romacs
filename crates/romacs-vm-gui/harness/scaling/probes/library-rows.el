@@ -6,8 +6,7 @@
 ;; reads the search, asks for its first page and makes its rows items, for a
 ;; budget of no time, so that a page is one stretch of the items in order.
 ;; An index leads to the rest, so a key costs the same in any Library; held
-;; by its slope, instructions an item for all of them together.  Reading
-;; every item once is some 1,500 instructions an item.
+;; by its slope, instructions an item for all of them together.
 (scaling-probe library-rows :n 5000 :slope 20
   :setup (progn
            (require 'library)
