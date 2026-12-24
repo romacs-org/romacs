@@ -372,17 +372,25 @@ relays as run never crowd out one."
     (set-process-sentinel peer #'romacs-mcp--sentinel)))
 
 (defun romacs-mcp-private-temporary (file)
-  "Make an empty file beside FILE for `romacs-mcp-write-private'."
-  (make-temp-file (concat file ".") nil ".tmp"))
+  "Make an empty file beside FILE for `romacs-mcp-write-private'.
+Unlike `make-temp-file' it lets no other turn run: a write to a regular
+file never waits."
+  (let ((temporary (format "%s.%d-%x.tmp" (expand-file-name file) (emacs-pid) (random most-positive-fixnum)))
+        ;; Not the current buffer's, which may not write.
+        (coding-system-for-write 'no-conversion))
+    (write-region "" nil temporary nil 'silent nil 'excl)
+    ;; Not `with-file-modes': other threads make files meanwhile.
+    (set-file-modes temporary #o600)
+    temporary))
 
 (defun romacs-mcp-write-private (file insert &optional temporary)
   "Write FILE, readable only by the user, atomically: what INSERT, called
 in an empty buffer, puts there, through a temporary file of this write's
 own beside FILE, so two processes writing FILE at once never take each
 other's.  An error leaves FILE as it was, and no temporary behind.
-Making the temporary file can let another turn run, nothing after it: a
-caller that reads FILE to change it makes TEMPORARY first
-(`romacs-mcp-private-temporary')."
+No other turn runs meanwhile: a caller that reads FILE, or the state it
+keeps, and then writes it here loses no change made in between.
+TEMPORARY is a file from `romacs-mcp-private-temporary' made already."
   (let ((temporary (or temporary (romacs-mcp-private-temporary file))))
     (condition-case err
         (progn

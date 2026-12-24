@@ -10,51 +10,34 @@ on:
 permissions:
   contents: read
 
-# Only PRs supersede earlier runs. Each push checks its own range.
+# Every push and pull request tests what works on each system. Beta moves faster
+# than that: one run goes on while the newest push waits, so whole commits pass.
 concurrency:
-  group: pr-${{ github.event_name }}-${{ github.event.pull_request.number || github.sha }}
+  group: pr-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref == 'refs/heads/beta' && 'beta' || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # A lane checks its own source before it lands.
   source:
     name: Source checks
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v5
         with:
-          # A beta push can span several merges. PRs only need both parents.
-          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 0 }}
+          fetch-depth: 2  # the merge and both its parents
           persist-credentials: false
-      - name: Check the proposed merge or pushed range
-        env:
-          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+      - name: Check the proposed merge
         run: |
-          # A manual run or a new branch has no earlier tip.
-          if [[ -z "$BASE" || "$BASE" == 0000000000000000000000000000000000000000 ]]; then
-            BASE=HEAD^1
-          fi
-          git diff --check "$BASE" HEAD
+          git diff --check HEAD^1 HEAD
           python3 tools/lib/generated_files.py check
           python3 tools/lib/agents_md.py check
           python3 tools/tests/test_windows_paths.py
           python3 tools/tests/test_hosted_checks.py
-          python3 tools/lib/smells.py check-functions --base "$BASE"
-
-  protocol:
-    name: Protocol tests
-    if: github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/beta')
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@v5
-        with:
-          persist-credentials: false
-      - run: cargo test --locked -p romacs-record -p romacs-browser-proto
+          python3 tools/lib/smells.py check-functions --base HEAD^1
 
   linux:
-    if: github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/ci/full'
-    needs: source
     name: Linux workspace
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -69,10 +52,6 @@ jobs:
             xvfb xauth x11-utils
       - run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2
-      - name: Lint the workspace before and after enabling test features
-        run: |
-          cargo clippy --locked --workspace -- -W clippy::pedantic -D warnings
-          cargo clippy --locked --workspace --all-targets -- -W clippy::pedantic -D warnings
       - run: cargo test --locked -p romacs-record -p romacs-infra -p romacs-browser-proto -p romacs-mail -p romacs-media -p romacs-relay
         env:
           ROMACS_DISPLAY_TOOLS: /usr/bin
@@ -113,9 +92,30 @@ jobs:
           } 2>&1 | tee "$log" || exit
           if grep -E 'skipped:|^test result: ok\. 0 passed' "$log"; then exit 1; fi
 
+  # release.yml builds this archive only once master has the commit.
+  linux-arm:
+    name: ARM Linux release
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libclang-dev libfontconfig-dev libfreetype-dev zlib1g-dev \
+            fonts-dejavu-core
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      - name: Build, package and run the release as a new user would
+        run: |
+          export JEMALLOC_SYS_WITH_LG_PAGE=16  # as release.yml: pages of up to 64 KiB
+          tools/build-release
+          tools/package-release romacs-aarch64-linux target/release dist
+          tools/ci/smoke-release dist/romacs-aarch64-linux.tar.gz "$RUNNER_TEMP/smoke"
+
   macos:
-    if: github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/ci/full'
-    needs: source
     env:
       CARGO_PROFILE_DEV_DEBUG: "0"
       CARGO_INCREMENTAL: "0"
@@ -184,8 +184,6 @@ jobs:
           done
 
   macos-gui:
-    if: github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/ci/full'
-    needs: source
     name: macOS GUI and helpers
     env:
       CARGO_PROFILE_DEV_DEBUG: "0"

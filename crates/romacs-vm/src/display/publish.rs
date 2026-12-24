@@ -52,7 +52,7 @@ impl super::DisplayState {
 
 /// The buffer-local variables a window's text, faces, start or mode line
 /// read, besides its buffer's text and the window itself.
-pub(super) const DISPLAY_VARIABLES: [&str; 48] = [
+pub(super) const DISPLAY_VARIABLES: [&str; 47] = [
     "mode-line-format", "header-line-format", "truncate-lines", "word-wrap", "tab-width",
     // HOST(delayed-variable): the window record's display variables, read through variable_value,
     // which checks the fence
@@ -69,7 +69,7 @@ pub(super) const DISPLAY_VARIABLES: [&str; 48] = [
     // (`set-buffer-redisplay'), which republishes the windows showing a
     // buffer whose own value changed, and every window for a default one.
     "ctl-arrow", "nobreak-char-display", "nobreak-char-ascii-display", "display-raw-bytes-as-hex",
-    "unibyte-display-via-language-environment", "word-wrap-by-category", "char-property-alias-alist", "default-text-properties",
+    "word-wrap-by-category", "char-property-alias-alist", "default-text-properties",
     "standard-display-table", "glyphless-char-display", "char-width-table",
     "bidi-display-reordering", "bidi-paragraph-direction", "bidi-paragraph-start-re",
     "bidi-paragraph-separate-re", "redisplay--inhibit-bidi", "bidi-inhibit-bpa", "line-prefix", "wrap-prefix",
@@ -238,7 +238,7 @@ pub(super) struct Shown {
     pub(super) key: ShownKey,
     pub(super) point: i64,
     pub(super) mini: bool,
-    /// The published text's length, and whether it reaches ZV.
+    pub(super) source_end: usize,
     pub(super) len: usize,
     pub(super) at_zv: bool,
     /// The face table its handles index: a remapping changes the table with
@@ -335,8 +335,8 @@ impl Vm {
         if !w.live() { return Err("window deleted during snapshot".into()); }
         let (id, buffer, mini, view_generation) = (w.id, w.buffer, w.mini, w.shows);
         self.set_var(slot, buffer);
-        let mut shown = self.window_text(window, height, None)?;
-        // The mini-window shows its overlay strings (icomplete's candidates).
+        let mut shown = self.window_text(window, width, height)?;
+        let source_end = shown.range.end;
         if mini && !shown.has_segments() { shown.segments = self.splice_mini_window(window, buffer, &mut shown)?; }
         // No version bump here: this runs once per WINDOW, and
         // `display_state.width/height` is frame-wide, so each window's own
@@ -354,7 +354,7 @@ impl Vm {
         // The frame on screen names what it named until a frame built with
         // this snapshot is submitted.
         let band = self.band_stamp(key.buffer);
-        self.display_state.shown.insert(id, Shown { band, view_generation, text_revision: self.text_revision(self.var(slot)), reported_start: key.start, key, point, mini, len, at_zv, table: table_id, ended: None, read, strings, images, elements: marks.and_then(|published| self.display_state.walks.get(&id).map(|walk| walk.elements_of(published))) });
+        self.display_state.shown.insert(id, Shown { band, source_end, view_generation, text_revision: self.text_revision(self.var(slot)), reported_start: key.start, key, point, mini, len, at_zv, table: table_id, ended: None, read, strings, images, elements: marks.and_then(|published| self.display_state.walks.get(&id).map(|walk| walk.elements_of(published))) });
         self.display_state.laid.remove(&id);
         Ok(snapshot)
     }
@@ -377,7 +377,7 @@ impl Vm {
             Some(segments) => { self.display_state.segments.insert(id, segments); }
             None => { self.display_state.segments.remove(&id); }
         }
-        let ShownText { text, start_byte, point_byte, faces, base: _, range, at_zv, table, merged: _, segments: _, stretches, images, wrap_flips, prefixes, blocks, line_numbers, marks } = shown;
+        let ShownText { text, start_byte, point_byte, faces, base: _, range, at_zv, table, merged: _, segments: _, stretches, images, wrap_flips, prefixes, blocks, films, line_numbers, marks } = shown;
         let (mode_line, header_line, band_stretches) = self.band_slices(root, &table, bands, band_face, header_face)?;
         let header_line_rule = self.header_line_rule(window, &table, header_line.is_some())?;
         // Before FACES is published: what it asks for is realised as it asks.
@@ -398,7 +398,7 @@ impl Vm {
             wrap: self.window_line_wrap(window, buffer)?,
             cursor_off: self.window(window)?.cursor_off,
             cursor: self.window_cursor_kinds(window, buffer)?,
-            stretches, images, wrap_flips, prefixes, blocks, line_numbers, chrome,
+            stretches, images, wrap_flips, prefixes, blocks, films, line_numbers, chrome,
             underline_rules: self.buffer_underline_rules(buffer),
             band_stretches, header_line_rule,
         };

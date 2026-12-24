@@ -172,8 +172,8 @@ fn publication_reaches_what_the_rows_show() {
 /// The approximations stay within what the window shows: a measure
 /// ending before it starts is empty, a vertically scrolled window's end
 /// answers, a position rows below the text area is not visible, the
-/// recorded end stays within the text, a refusal counts the queried
-/// buffer's mode, and a unibyte buffer measures by its lines.
+/// recorded end stays within the text, and a unibyte buffer measures
+/// by its lines.
 #[test]
 fn approximations_stay_within_what_the_window_shows() {
     let mut h = hosted();
@@ -200,24 +200,50 @@ fn approximations_stay_within_what_the_window_shows() {
     h.eval("(progn (erase-buffer) (set-buffer-multibyte t))");
 }
 
-/// Over text the iterator refuses (a `(when FORM ...)` display spec)
-/// motion goes to the end past the last line: a line scroll near the end
-/// still advances the start, and the last line ends the motion.
+/// A conditional display the iterator cannot evaluate shows its text.
+/// Motion and replacements elsewhere in the window still work.
 #[test]
-fn motion_over_refused_text_ends_past_the_last_line() {
+fn motion_and_replacements_past_an_unsupported_condition() {
     let mut h = hosted();
     h.eval("(progn (erase-buffer) (kill-all-local-variables) (insert \"ab\\ncd\\nlast\") (put-text-property 1 2 'display '(when (bobp) . \"x\")) (goto-char 1) (set-window-start nil 1))");
     assert_eq!(h.eval("(condition-case e (consp (window-text-pixel-size)) (error (car (cdr e))))"), "t");
     assert_eq!(h.eval("(progn (goto-char 4) (list (vertical-motion 5) (point)))"), "(1 11)", "TO_THE_END_PAST_THE_LAST_LINE");
     assert_eq!(h.eval("(progn (goto-char (point-max)) (set-window-start nil 1) (scroll-up 1) (window-start))"), "4", "SCROLL_NEAR_THE_END");
-    // The refusal is what these answers come from: another line's
-    // `display' string shows as its characters while the refused
-    // spec is in view, and as itself once it is gone.
     let shown = |h: &mut Hosted| h.vm.frame_snapshot(h.width, h.height).unwrap().windows[0].snapshot.text.utf8.clone();
     h.eval("(progn (put-text-property 4 6 'display \"ZZ\") (goto-char 1) (set-window-start nil 1))");
-    assert!(shown(&mut h).starts_with("ab\ncd\n"), "REFUSED_WINDOW_SHOWS_ITS_CHARACTERS: {:?}", shown(&mut h));
+    assert!(shown(&mut h).starts_with("ab\nZZ\n"), "ONLY_THE_CONDITION_IS_IGNORED: {:?}", shown(&mut h));
     h.eval("(remove-text-properties 1 2 '(display nil))");
     assert!(shown(&mut h).starts_with("ab\nZZ\n"), "ORDINARY_LAYOUT_SHOWS_THE_STRING: {:?}", shown(&mut h));
+}
+
+#[test]
+fn a_fractional_stretch_and_its_neighbors_survive_an_unsupported_width() {
+    let mut h = hosted();
+    h.eval(r#"(progn
+      (insert "a" (propertize " " 'display '(space :align-to 20)) "z"
+              (propertize " " 'display '(space :width 5 :height 0.25)) "\n"
+              (propertize " " 'display '(space :width (2 . mm))) "z"
+              (propertize " " 'display '(space :width 5 :height 0.25 :ascent 100)))
+      (goto-char 1))"#);
+    let [line, column] = ["(frame-char-height)", "(frame-char-width)"].map(|form| h.eval(form).parse::<i64>().unwrap());
+    assert_eq!(h.eval("(car (window-text-pixel-size))"), (26 * column).to_string());
+    let paint = h.paint();
+    let stretches: Vec<_> = paint.glyphs.iter().filter(|g| g.0 == '\t' && g.5 == GlyphRowRole::Text).collect();
+    let sizes: Vec<_> = stretches.iter().map(|g| (px::truncate(g.3), px::truncate(g.4))).collect();
+    let short = (5 * column, line / 4);
+    assert_eq!(sizes, [(19 * column, line), short, (column, line), short]);
+    assert!(stretches[3].2 - paint.rows[1].y < stretches[1].2 - paint.rows[0].y, "100% ascent raises the space");
+}
+
+#[test]
+fn a_tall_space_below_the_baseline_moves_the_next_row() {
+    let mut h = hosted();
+    h.eval(r#"(progn (insert "a" (propertize " " 'display '(space :width 5 :height 2 :ascent 0)) "\nz") (goto-char 1))"#);
+    let paint = h.paint();
+    let height = px::truncate(paint.rows[0].height);
+    assert!(height > 2 * h.eval("(frame-char-height)").parse::<i64>().unwrap());
+    assert_eq!(h.eval("(cdr (window-text-pixel-size nil 1 3))"), height.to_string());
+    assert_eq!(h.eval("(cdr (nth 2 (posn-at-point 4)))"), height.to_string());
 }
 
 /// Composed text (a `composition` property, in the buffer or in a

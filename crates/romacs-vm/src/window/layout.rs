@@ -699,6 +699,7 @@ impl Vm {
             changes.push((index, b.len_chars() - end_char));
             bytes.push(end);
         }
+        self.check_painted_rows(ends);
         self.display_state.hosted = true;
         for (end, &byte) in ends.iter().zip(&bytes) { self.display_state.painted_rows(end, byte); }
         for (index, distance) in changes {
