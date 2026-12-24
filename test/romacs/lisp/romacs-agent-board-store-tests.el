@@ -75,7 +75,8 @@ views asked for, `known' the looks for new sessions, `drawn' row draws,
              (unwind-protect (progn ,@body) (romacs-agent-board--know-stop))))))))
 
 (defun romacs-agent-board-store-tests--ids ()
-  (mapcar (lambda (row) (plist-get row :id)) (romacs-list-shown-rows)))
+  "The threads shown, whatever headings they are under."
+  (cl-loop for row in (romacs-list-shown-rows) unless (memq (plist-get row :kind) '(section fold)) collect (plist-get row :id)))
 
 (defun romacs-agent-board-store-tests--after-paint ()
   "Run the board's pending look for new sessions as its idle timer would."
@@ -200,7 +201,7 @@ views asked for, `known' the looks for new sessions, `drawn' row draws,
       (romacs-agent-board--show)
       (should (= romacs-agent-board--more-sessions 4))
       ;; The header counts them all: three loaded, six stored.
-      (should (string-suffix-p "9" (string-trim-right (substring-no-properties header-line-format))))
+      (should (string-suffix-p "9 sessions" (string-trim-right (substring-no-properties header-line-format))))
       (setq romacs-agent-board--window-size 4)
       (romacs-agent-board--redraw)
       (should (= (length (romacs-agent-board-store-tests--ids)) 7))

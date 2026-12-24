@@ -4,8 +4,8 @@
 ;; Maintainer: Thanos Apollo <public@thanosapollo.org>
 
 ;;; Commentary:
-;; A drawer of unsettled root sessions across projects, ordered by urgency
-;; and recency. Delegated children stay in their parent chat and can be
+;; A drawer of unsettled root sessions by project, those that need the user
+;; first. Delegated children stay in their parent chat and can be
 ;; reached via a `parent:ID' filter. Settling moves a thread to the Settled
 ;; view and records it for undo. Harness transcripts count as settled.
 ;; On graphic displays the default drawer floats over the left edge of the
@@ -72,15 +72,16 @@
   (romacs-agent-show session romacs-agent-board--here romacs-agent-board-source))
 
 (defun romacs-agent-board--open-row (row)
-  "Open ROW, a thread, transcript, or \"more\" row."
+  "Open ROW, a thread or transcript, or show or fold what it stands for."
   (pcase (plist-get row :kind)
+    ((or 'section 'fold) (romacs-agent-board-toggle-fold))
     ('thread (romacs-agent-board--show-chat (romacs-agent-board--live (plist-get row :summary))))
     ('history (romacs-agent-history-open (plist-get row :item) romacs-agent-board--here))
     ('more (romacs-agent-board-history))))
 
 (defun romacs-agent-board-open ()
   "Open the thread on this item, the transcript read-only, or expand
-all transcripts."
+all transcripts.  A project's heading folds it, or shows it again."
   (interactive nil romacs-agent-board-mode)
   (romacs-agent-board--open-row (or (romacs-agent-board--selected-row) (user-error "Nothing on this line"))))
 
@@ -130,14 +131,16 @@ all transcripts."
 
 (defun romacs-agent-board-approve ()
   "Allow the tool call this thread waits on; a question opens its chat.
-Only a row that shows the approval allows it: a tool may have come since
-the row was drawn."
+Only a row that shows that very call allows it: another may have come
+since the row was drawn."
   (interactive nil romacs-agent-board-mode)
   (let* ((session (romacs-agent-board--session))
          (key (plist-get (romacs-list-row) :key))
          (asks (romacs-agent-asks session))
-         (tool (car (seq-difference asks (romacs-agent-questions session)))))
-    (cond ((and tool (eq key 'approval)) (romacs-agent-respond session tool t nil 'user))
+         (tool (car (seq-difference asks (romacs-agent-questions session))))
+         (shown (car (romacs-agent-summary-ask (plist-get (romacs-list-row) :summary)))))
+    (cond ((and tool (eq key 'approval) (member shown (list nil tool)))
+           (romacs-agent-respond session tool t nil 'user))
           ((or asks (eq key 'question)) (romacs-agent-board--show-chat session))
           (t (user-error "%s waits on no approval" (romacs-agent-title session))))))
 
@@ -243,10 +246,10 @@ ABOVE holds ancestor IDs to guard against cycles."
                                   (romacs-agent-store-row-owed-p (romacs-agent-index-one id))))))))))))
 
 (defun romacs-agent-board-settle-finished ()
-  "Settle the finished threads shown that are still done after confirmation."
+  "Settle the view's finished threads, folded ones too, once confirmed."
   (interactive nil romacs-agent-board-mode)
   (romacs-agent-board--acting)
-  (let ((finished (cl-loop for row in (romacs-list-shown-rows)
+  (let ((finished (cl-loop for row in romacs-agent-board--rows
                            for summary = (plist-get row :summary)
                            when (and (romacs-agent-board--looks-finished-p row)
                                      (romacs-agent-board--finished-p summary))
@@ -277,7 +280,7 @@ ABOVE holds ancestor IDs to guard against cycles."
          (cwd (and (eq source shown)
                    (cond ((plist-get row :summary) (romacs-agent-summary-cwd (plist-get row :summary)))
                          ((plist-get row :item) (plist-get (plist-get row :item) :cwd))
-                         ((plist-get row :cwd))))))
+                         ((plist-get row :cwd) (expand-file-name (plist-get row :cwd)))))))
     (romacs-agent-board-source-new source cwd)))
 
 (declare-function romacs-agent-remote--hosts "romacs-agent-remote-connection" ())
@@ -333,11 +336,48 @@ A parent:ID term matches threads directly delegated by session ID."
   (let ((row (romacs-list-row)))
     (setq romacs-agent-board--project
           (unless romacs-agent-board--project
-            (or (plist-get row :cwd) (user-error "No project on this line")))
-          romacs-agent-board--project-row (and romacs-agent-board--project row))
+            (or (romacs-agent-board--project-of row) (user-error "No project on this line"))))
     (romacs-agent-board--show-view)
-    (romacs-list-goto (plist-get row :id))
+    (or (romacs-list-goto (plist-get row :id)) (romacs-list-goto (romacs-agent-board--first-thread)))
     (romacs-list-highlight)))
+
+;;; Projects
+
+(defun romacs-agent-board-toggle-fold ()
+  "Fold this item's project, or show it again; on the row of the finished
+threads it folds, show those, or fewer again."
+  (interactive nil romacs-agent-board-mode)
+  (let* ((row (romacs-list-row)) (section (plist-get row :section)) (rest (eq (plist-get row :kind) 'fold))
+         (was (cdr (assoc section romacs-agent-board--folds)))
+         (next (pcase was ('closed nil) ('open (unless rest 'closed)) (_ (if rest 'open 'closed))))
+         (shown (mapcar (lambda (row) (plist-get row :id)) (romacs-list-shown-rows))))
+    (unless (and section (not (or romacs-agent-board--settled romacs-agent-board--project)))
+      (user-error "No project on this line"))
+    (setf (alist-get section romacs-agent-board--folds nil t #'equal) next)
+    (romacs-agent-board--redraw)
+    (romacs-list-goto (or (and rest (eq next 'open)
+                               (cl-find-if-not (lambda (id) (member id shown))
+                                               (mapcar (lambda (row) (plist-get row :id)) (romacs-list-shown-rows))))
+                          (and rest (cons 'fold section))
+                          (cons 'section section)))
+    (romacs-list-highlight)
+    (romacs-agent-board--acknowledge)))
+
+(defun romacs-agent-board-next-project (&optional n)
+  "Move to the Nth next project's heading (previous, N negative)."
+  (interactive "p" romacs-agent-board-mode)
+  (let ((step (if (< (or n 1) 0) -1 1)))
+    (dotimes (_ (abs (or n 1)))
+      (let ((from (point)) (before nil))
+        (while (and (not (eql before (point)))
+                    (progn (setq before (point)) (romacs-list-next step)
+                           (not (eq (plist-get (romacs-list-row) :kind) 'section)))))
+        (unless (eq (plist-get (romacs-list-row) :kind) 'section) (goto-char from))))))
+
+(defun romacs-agent-board-previous-project (&optional n)
+  "Move to the Nth previous project's heading."
+  (interactive "p" romacs-agent-board-mode)
+  (romacs-agent-board-next-project (- (or n 1))))
 
 (defun romacs-agent-board-toggle-settled ()
   "Switch between the active todo inbox and the Settled view."
@@ -373,6 +413,7 @@ after it."
   "Draw the board again, as the store is now (`romacs-agent-board--start-over')."
   (unless (romacs-desktop-view-refill)
     (romacs-agent-board--acknowledge)
+    (romacs-agent-project-forget)
     (romacs-agent-board--start-over)
     (romacs-agent-board--redraw t)
     (romacs-agent-board--catch-up)))
@@ -432,7 +473,11 @@ after it."
                   (pcase key
                     ('approval '(romacs-agent-board-approve . "approve"))
                     ('question '(romacs-agent-board-approve . "answer")))
-                  (when row '(romacs-agent-board-open . "open"))
+                  (pcase kind
+                    ('nil nil)
+                    ('section (cons 'romacs-agent-board-open (if (plist-get row :closed) "unfold" "fold")))
+                    ('fold (cons 'romacs-agent-board-open (if (zerop (plist-get row :count)) "fewer" "show")))
+                    (_ '(romacs-agent-board-open . "open")))
                   (when (eq kind 'thread) '(romacs-agent-board-settle . "settle"))
                   (unless romacs-agent-board--project '(romacs-agent-board-narrow-project . "project"))
                   (when romacs-agent-board--has-finished
@@ -443,11 +488,14 @@ after it."
                   '(romacs-agent-board-new . "new"))))))
 
 (defun romacs-agent-board--footer-string (width row)
-  "Pinned 1-line footer WIDTH columns wide for ROW."
-  (let* ((close (romacs-key-hints '((quit-window . "close")) 'romacs-popup-also))
-         (limit (max 8 (- width (string-width close) 3)))
+  "Pinned 1-line footer WIDTH columns wide for ROW: what can be done with
+it, and what the thread runs on."
+  (let* ((right (if (eq (plist-get row :kind) 'thread)
+                    (romacs-truncate (propertize (romacs-agent-board-details row) 'face 'romacs-popup-also) (/ width 2))
+                  (romacs-key-hints '((quit-window . "close")) 'romacs-popup-also)))
+         (limit (max 8 (- width (string-width right) 3)))
          (left (romacs-key-hints (romacs-agent-board--footer-specs row) 'romacs-popup-also limit "  ")))
-    (romacs-agent-board--align-right (concat " " left) close width)))
+    (romacs-agent-board--align-right (concat " " left) right width)))
 
 (defun romacs-agent-board--footer ()
   "Cached pinned bottom footer for the board's `mode-line-format'."
@@ -455,7 +503,9 @@ after it."
          (width (or romacs-list-drawn-width 55))
          (undo (and romacs-agent-board--settled-undo t))
          (key (list (romacs-key-hint-generation) romacs-agent-board--settled
-                    romacs-agent-board--project romacs-agent-board--all-history undo (plist-get row :kind) (plist-get row :key)
+                    romacs-agent-board--project romacs-agent-board--all-history undo
+                    (plist-get row :kind) (plist-get row :key) (plist-get row :id) (plist-get row :closed)
+                    (plist-get row :summary)
                     (and (plist-get row :worker-asks) t) width)))
     (unless (equal key (car romacs-agent-board--footer-cache))
       (setq romacs-agent-board--footer-cache
@@ -475,6 +525,8 @@ after it."
   "s" #'romacs-agent-board-settle "S" #'romacs-agent-board-settle-finished
   "u" #'romacs-agent-board-undo-settle "/" #'romacs-agent-board-filter
   "." #'romacs-agent-board-narrow-project
+  "TAB" #'romacs-agent-board-toggle-fold
+  "M-n" #'romacs-agent-board-next-project "M-p" #'romacs-agent-board-previous-project
   "M-RET" #'romacs-agent-board-toggle-settled
   "<escape>" #'romacs-agent-board-close "C-g" #'romacs-agent-board-close
   "C-x C-a a" #'romacs-agent-board-close
@@ -495,9 +547,11 @@ after it."
   :group "Settle" romacs-agent-board-settle "Settle session"
   romacs-agent-board-settle-finished "Settle finished" romacs-agent-board-undo-settle "Undo settle"
   :group "Board" romacs-agent-board-filter "Filter"
-  romacs-agent-board-narrow-project "This project, or all" romacs-agent-board-toggle-settled "Show active or settled")
+  romacs-agent-board-toggle-settled "Show active or settled"
+  :group "Projects" romacs-agent-board-next-project "Next" romacs-agent-board-previous-project "Previous"
+  romacs-agent-board-toggle-fold "Fold or show" romacs-agent-board-narrow-project "This one alone, or all")
 (define-derived-mode romacs-agent-board-mode romacs-list-mode "Agents"
-  "The agent board: every unsettled thread across projects, urgent first.
+  "The agent board: every unsettled thread by project, what needs you first.
 \\{romacs-agent-board-mode-map}"
   :interactive nil
   (setq-local cursor-type nil
@@ -532,7 +586,7 @@ Another machine's is not: its connection is gone."
     `(board :window ,romacs-agent-board--window-size
             :row ,(romacs-agent-board--row-id)
             :settled ,romacs-agent-board--settled :words ,romacs-agent-board--words
-            :project ,romacs-agent-board--project :project-row ,(romacs-agent-board--project-saved)
+            :only ,romacs-agent-board--project :folds ,romacs-agent-board--folds
             :all-history ,romacs-agent-board--all-history)))
 
 (defun romacs-agent-board--restore (_what how)
@@ -541,8 +595,8 @@ Another machine's is not: its connection is gone."
   (romacs-agent-board--start-over)
   (setq romacs-agent-board--settled (plist-get how :settled)
         romacs-agent-board--words (plist-get how :words)
-        romacs-agent-board--project (plist-get how :project)
-        romacs-agent-board--project-row (plist-get how :project-row)
+        romacs-agent-board--project (plist-get how :only)
+        romacs-agent-board--folds (plist-get how :folds)
         romacs-agent-board--all-history (plist-get how :all-history)
         romacs-agent-board--window-size (plist-get how :window))
   (romacs-agent-board--render (current-buffer))
@@ -598,7 +652,7 @@ those recorded by others that want it."
 
 ;;;###autoload
 (defun romacs-agents ()
-  "Show the agent board: all unsettled sessions across projects as a todo list.
+  "Show the agent board: all unsettled sessions, by project.
 On graphic displays, opens as a floating glass side drawer by default
 \(`romacs-agent-board-display'); calling it while the drawer is open
 closes it.  A `display-buffer-alist' entry for `*romacs-agents*' overrides

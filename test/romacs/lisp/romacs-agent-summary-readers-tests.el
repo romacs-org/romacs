@@ -84,7 +84,7 @@
               (lines (mapcar #'string-trim-right
                              (split-string (buffer-substring-no-properties (car bounds) (1- (cdr bounds))) "\n"))))
          (list id (plist-get row :key) (car lines) (cadr lines))))
-     (romacs-list-shown-rows))))
+     (seq-filter (lambda (row) (eq (plist-get row :kind) 'thread)) (romacs-list-shown-rows)))))
 
 (defun romacs-agent-summary-readers--labels ()
   (mapcar (lambda (label) (substring-no-properties (funcall label)))
@@ -114,42 +114,42 @@
 
 (defconst romacs-agent-summary-readers--golden-board
   '(("approval" approval
-     " Needs ap…  approval                                                                            now"
-     "            one · claude · reported")
+     "    approval                                                                                    now"
+     "    one  Needs approval")
     ("question" question
-     " Asks you   question                                                                            now"
-     "            one · claude · reported")
+     "    question                                                                                    now"
+     "    one  Asks you")
     ("failed" failed
-     " Failed     failed                                                                              now"
-     "            one · claude · reported")
+     "    failed                                                                                      now"
+     "    one  Failed")
     ("working" working
-     " Working    working                                                                             20s"
-     "            one · Read · claude · reported")
+     "    working                                                                               Read  20s"
+     nil)
     ("workers" waiting
-     " Waiting …  workers                                                                             now"
-     "            one · claude · reported")
+     "    workers                                                                            waiting  now"
+     nil)
     ("watching" watching
-     " waiting:…  watching                                                                            now"
-     "            one · claude · reported")
+     "    watching                                                                    waiting: a job  now"
+     nil)
     ("idle" idle
-     "            idle                                                                                now"
-     "            one · claude · reported")
+     "    idle                                                                                  Idle  now"
+     nil)
     ("parent" idle
-     "            parent                                                                              now"
-     "            one · 1 completed · claude · reported")
+     "    parent                                                                                Idle  now"
+     nil)
     ("stored" idle
-     "            stored                                                                              now"
-     "            one · claude · reported")
+     "    stored                                                                                Idle  now"
+     nil)
     ("selection" idle
-     "            selection                                                                           now"
-     "            one · claude · reported")
+     "    selection                                                                             Idle  now"
+     nil)
     ("cancelled" ended
-     " Ended      cancelled                                                                           now"
-     "            one · claude · reported")))
+     "    cancelled                                                                            Ended  now"
+     nil)))
 (defconst romacs-agent-summary-readers--golden-remote
   '(("remote" working
-     " Working    remote                                                                              15s"
-     "            project · Edit · codex · remote")))
+     "    remote                                                                                Edit  15s"
+     nil)))
 (defconst romacs-agent-summary-readers--golden-annotations
   '("  Idle claude · reported one"
     "  Working claude · reported one"

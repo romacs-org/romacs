@@ -194,6 +194,13 @@ session that switched harness.  Non-nil when folded."
     (romacs-agent--apply-status session status)
     t))
 
+(defun romacs-agent--load-row (session row)
+  "Give SESSION what its store ROW says and its status file does not: an
+ended session replays no event that would."
+  (setf (romacs-agent-plan-offer session) (romacs-agent-plan-offer row)
+        (romacs-agent-last-time session) (or (romacs-agent-last-time session) (romacs-agent-last-time row))
+        (romacs-agent-model session) (or (romacs-agent-model session) (romacs-agent-model row))))
+
 (defun romacs-agent--load (dir)
   "Load the session recorded in DIR, attaching when its supervisor runs."
   (let ((manifest (romacs-agent--read-json (expand-file-name "manifest.json" dir))))
@@ -201,9 +208,8 @@ session that switched harness.  Non-nil when folded."
       (let* ((session (romacs-agent--of-manifest dir manifest))
              ;; Looked for before the load, which removes a dead one.
              (untold (or (file-exists-p (romacs-agent-host-socket session)) (romacs-agent--owed-p session))))
-        (setf (romacs-agent-plan-offer session)
-              (and-let* ((row (romacs-agent-index-session (romacs-agent-id session))))
-                (romacs-agent-plan-offer row)))
+        (when-let* ((row (romacs-agent-index-session (romacs-agent-id session))))
+          (romacs-agent--load-row session row))
         (when (and untold (plist-get (romacs-agent-options session) :parent))
           (puthash session t romacs-agent--ends-partial))
         (puthash (romacs-agent-id session) session romacs-agent--sessions)
