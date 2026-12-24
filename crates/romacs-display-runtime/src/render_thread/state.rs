@@ -131,6 +131,7 @@ pub(super) struct RenderApp {
     pub(super) surface_pointers: super::surface_pointer::SurfacePointers,
     /// The modifier keys the key edges saw down (`input::MODIFIER_KEYS`).
     pub(super) edge_modifier_keys: u8,
+    pub(super) layout_script: super::latin_letter::LayoutScript,
     pub(super) key_repeats: super::key_repeat::KeyRepeats,
     /// The frame counters' diagnostic lines (`frame_stats.rs`).
     pub(super) stats_lines: super::frame_stats::StatsLines,
@@ -295,6 +296,7 @@ impl RenderApp {
             key_edges: false,
             surface_pointers: super::surface_pointer::SurfacePointers::default(),
             edge_modifier_keys: 0,
+            layout_script: super::latin_letter::LayoutScript::default(),
             key_repeats: super::key_repeat::KeyRepeats::default(),
             stats_lines: super::frame_stats::StatsLines::default(),
             busy_toast: super::busy_toast::BusyToast::default(),
