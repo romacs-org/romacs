@@ -118,19 +118,20 @@ fn buffer_position(text: TextRef<'_>, byte: usize) -> SearchResult<usize> {
     Ok(text.char_of_byte(ByteOffset(byte))?.0 + 1)
 }
 
-/// Pay for one store position lookup per match. The rest of the
-/// registers lie close together, so count within the matched text.
+/// Bytes are characters in most texts. In another, pay for one store
+/// position lookup per match: the rest of the registers lie close together,
+/// so count within the matched text.
 fn place_buffer_registers(text: TextRef<'_>, registers: &mut Registers) -> SearchResult<()> {
+    if !text.multibyte() || text.store_text().is_ascii() {
+        place_registers(registers, |byte| byte + 1);
+        return Ok(());
+    }
     let mut groups = registers.iter().flatten();
     let Some(&whole) = groups.next() else { return Ok(()) };
     let (first, last) = groups.fold(whole, |(lo, hi), &(start, end)| (lo.min(start), hi.max(end)));
     let base = buffer_position(text, first)?;
-    if text.multibyte() {
-        let bytes = text.store_text().bytes(first..last);
-        place_registers(registers, |byte| base + characters_in(&bytes[..byte - first]));
-    } else {
-        place_registers(registers, |byte| base + (byte - first));
-    }
+    let bytes = text.store_text().bytes(first..last);
+    place_registers(registers, |byte| base + characters_in(&bytes[..byte - first]));
     Ok(())
 }
 
