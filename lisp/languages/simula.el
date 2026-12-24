@@ -1,4 +1,4 @@
-;;; simula.el --- SIMULA 87 code editing commands for Emacs  -*- lexical-binding: t; -*-
+;;; simula.el --- SIMULA 87 code editing commands  -*- lexical-binding: t; -*-
 
 ;; Copyright (C) 1992-2026 Free Software Foundation, Inc.
 
@@ -1550,14 +1550,8 @@ If not nil and not t, move to limit of search and return nil."
 
 ;; obsolete
 
-(defconst simula-mode-help-address "bug-gnu-emacs@gnu.org"
-  "Address accepting submission of `simula-mode' bug reports.")
-
-(make-obsolete-variable 'simula-mode-help-address 'report-emacs-bug-address
-			"24.4")
-
 (define-obsolete-function-alias 'simula-submit-bug-report
-  #'report-emacs-bug "24.4")
+  #'romacs-report-bug "24.4")
 
 (defun simula-popup-menu (_e)
   "Pops up the SIMULA menu."

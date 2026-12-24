@@ -27,7 +27,7 @@ pub(crate) enum Adapter {
     Condition,
     /// The hash table primitives: `Vm::hash_call`'s signal.
     Hash,
-    /// The search primitives: `Vm::regexp_call`'s signal.
+    /// The search primitives: `Vm::regexp_call`'s escape.
     Regexp,
 }
 

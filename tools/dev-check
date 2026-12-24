@@ -6,7 +6,11 @@
               stale, runtime Lisp lint and ERT, Rust unit targets in changed
               crates, directly reached integration tests, the Rust tests that
               read subr.el or files.el, and for romacs-vm its source-only
-              rules. No landing verdict. Unmapped changes need an explicit check.
+              rules. Rust builds incrementally (profile stage), except a
+              package whose changed test file measures instructions or stack.
+              A deleted path selects the checks of what still uses it, and is
+              named when nothing does. No landing verdict. Unmapped changes
+              need an explicit check.
   forecast    the merge with the trunk, made in memory. A conflicting file is
               `additive` (both sides add at the same place: keep both), an
               `overlap` (both rewrote the same lines) or `whole` (one side
@@ -26,7 +30,8 @@
               Rust do not rise.
   lint        tools/romacs-lint on the runtime Lisp files the change touches:
               what it adds since the merge-base, as the Lisp tier holds it.
-              It runs a Romacs: --binary, else what tools/romacs-lint finds.
+              It runs a Romacs: --binary, else $ROMACS_TEST_BINARY, else with
+              --quick this tree's own build and without it the gate build.
   epoch       etc/romacs-runtime-epoch.d holds well-formed fragment names.
   macos       the macOS side of the workspace type-checks from this host
               (tools/check-macos), when the change touches Rust or its build.
@@ -40,8 +45,9 @@
               The gate profile is non-incremental. Only an explicit incremental
               build needs a sibling target for codegen-sensitive tests.
               Python tools with dedicated suites run those files directly.
-              The rules that run the compiler (SLOW_RULES) and the live
-              harnesses are left to tools/gate, and the summary names them.
+              The rules that run the compiler (SLOW_RULES) are left to
+              tools/gate. The live harnesses run separately
+              (crates/romacs-vm-gui/harness/NAME_live.py). The summary names both.
               A change the map cannot place reaches everything: the stage runs
               the structural and non-incremental tests here and leaves the full
               check to tools/gate.
@@ -282,14 +288,16 @@ def lint_command(root, files, base, binary):
     return [sys.executable, '-B', str(root / 'tools/romacs-lint'), '--base', base, *(['--binary', binary] if binary else []), *files]
 
 
-def lint(root, names, trunk, binary, *, required=False):
+def lint(root, names, trunk, binary):
     """(STATUS, SUMMARY, FINDINGS) of the lint on the Lisp among the changed paths NAMES:
     what the branch adds since its merge-base with TRUNK, the base the paths were taken from."""
     base = git(root, 'merge-base', 'HEAD', trunk).stdout.strip()
     files = lisp_files(names, root, moved_unchanged(root, base))
     if not files:
-        return 'SKIP' if required else 'ok', 'no runtime Lisp file changed', []
-    done = subprocess.run(lint_command(root, files, base, binary), cwd=root, capture_output=True, text=True,
+        return 'ok', 'no runtime Lisp file changed', []
+    # Inside Romacs the environment names the running session's Lisp, not this tree's.
+    env = {k: v for k, v in os.environ.items() if k not in gate().EDITOR_LAUNCH}
+    done = subprocess.run(lint_command(root, files, base, binary), cwd=root, env=env, capture_output=True, text=True,
                           errors='replace', stdin=subprocess.DEVNULL)
     return lint_stage(done.returncode, done.stdout, done.stderr)
 
@@ -335,11 +343,11 @@ def plan(answer, root, structural=None):
     return impact.runs(answer, root, leave=impact.SLOW_RULES, structural=structural)
 
 
-def gate_runs(answer):
-    """What tools/gate runs of ANSWER that this check does not, as text."""
+def left(answer):
+    """What this check does not run of ANSWER, as text: tools/gate's and the live harnesses."""
     slow = ', '.join(name.split('::')[1] for name in impact.SLOW_RULES)
     harnesses = ', '.join(sorted(answer['harnesses']))
-    return f'the gate runs {slow}' + (f' and the harnesses {harnesses}' if harnesses else '')
+    return f'the gate runs {slow}' + (f'; live harnesses separate: {harnesses}' if harnesses else '')
 
 
 def toolchain_path(env):
@@ -389,10 +397,10 @@ def build_errors(log, limit=4):
     return list(dict.fromkeys(found))[:limit]
 
 
-def log_path(root):
+def log_path(root, name='tests'):
     cache = Path(os.environ.get('XDG_CACHE_HOME') or Path.home() / '.cache') / 'romacs/dev-check'
     cache.mkdir(parents=True, exist_ok=True)
-    return cache / (re.sub(r'[^A-Za-z0-9_.-]', '-', str(root).strip('/')) + '-tests.log')
+    return cache / (re.sub(r'[^A-Za-z0-9_.-]', '-', str(root).strip('/')) + f'-{name}.log')
 
 
 def tests(root, names, threads, *, focused=False):
@@ -430,37 +438,40 @@ def test_environment(scratch, environ=os.environ):
 
 
 # The editor runs these programs from beside its own binary (romacs-keeper.el,
-# romacs-agent.el, browser_service.rs). Cargo builds a package's own binaries for its tests, never
-# another package's, so a run of the editor's tests builds them first.
+# romacs-agent.el, romacs-attach.el, browser_service.rs). Cargo builds a package's
+# own binaries for its tests, never another package's, so a run of the editor's
+# tests builds them first.
 HOST = 'romacs-vm-gui'
 COMPANIONS = {
     'romacs-mcp': ('romacs-mcp', 'romacs-agent-host'),
+    'romacs-attach': ('romacs-attach-tool',),
     'romacs-keeper': ('romacs-keeper',),
     'romacs-browser': ('romacs-browser',),
 }
 
 
-def companion_build(runs):
-    """The command that builds the editor's companions into the gate profile's
+def companion_build(runs, profile='gate'):
+    """The command that builds the editor's companions into PROFILE's
     directory before RUNS, or None when no run is the editor's. Cargo makes it
     a no-op once they are built."""
     if all(package != HOST for package, _, _ in runs):
         return None
-    return ['cargo', 'build', '--profile', 'gate', '--locked', '--offline',
+    return ['cargo', 'build', '--profile', profile, '--locked', '--offline',
             *(flag for package in COMPANIONS for flag in ('-p', package)),
             *(flag for names in COMPANIONS.values() for name in names for flag in ('--bin', name))]
 
 
-def commands(runs, threads):
-    """Run each display package serially and give other packages THREADS workers."""
-    build = companion_build(runs)
+def commands(runs, threads, profile='gate', units=()):
+    """Run each display package serially and give other packages and UNITS THREADS workers."""
+    build = companion_build([*runs, *units], profile)
     display = gate().DISPLAY_PACKAGES
+    workers = [(run, 1 if run[0] in display else threads) for run in runs] + [(run, threads) for run in units]
     return ([build] if build else []) + [
-        ['cargo', 'nextest', 'run', '--cargo-profile', 'gate', '--locked', '--offline', '-p', package, *flags,
-         '--test-threads', str(1 if package in display else threads), '--no-fail-fast', '--retries', '0', '--no-tests=fail',
+        ['cargo', 'nextest', 'run', '--cargo-profile', profile, '--locked', '--offline', '-p', package, *flags,
+         '--test-threads', str(count), '--no-fail-fast', '--retries', '0', '--no-tests=fail',
          '--message-format', 'human', '--color', 'never',
          '--status-level', 'fail', '--final-status-level', 'fail', '-E', rule]
-        for package, flags, rule in runs]
+        for (package, flags, rule), count in workers]
 
 
 def split_runs(runs, entries):
@@ -503,24 +514,26 @@ def run_tests(root, names, threads):
         return 'SKIP', f'the change reaches everything ({why}): the structural rules and non-incremental tests hold ({spent}); tools/gate runs the full check', [
             'fix: run `python3 tools/gate full` for the whole suite here']
     reached = f'{len(answer["packages"])} package(s) and {len(answer["files"])} test file(s) reached'
-    return 'ok', f'{reached} hold ({spent}); {gate_runs(answer)}', []
+    return 'ok', f'{reached} hold ({spent}); {left(answer)}', []
 
 
-def execute(root, runs, threads, separate, target, *, nonincremental=False):
+def execute(root, runs, threads, separate, target):
     """Run each selection, sharing builds with the same codegen. Return (FAILED, LOG, SPENT)."""
-    log, started = log_path(root), time.monotonic()
+    if separate and os.environ.get('CARGO_INCREMENTAL') != '1':
+        return run_builds(root, [(commands(runs + separate, threads), {'CARGO_INCREMENTAL': '0'})])
+    sibling = Path(target).with_name(Path(target).name + '-nonincremental')
+    return run_builds(root, [(commands(runs, threads), {}), (commands(separate, threads), {
+        'CARGO_INCREMENTAL': '0', 'CARGO_TARGET_DIR': str(sibling)})])
+
+
+def run_builds(root, builds, name='tests'):
+    """Run BUILDS, each its commands and what they change in the tests'
+    environment, logged as NAME. Return (FAILED, LOG, SPENT)."""
+    log, started = log_path(root, name), time.monotonic()
     with log.open('w', encoding='utf-8', errors='replace') as sink, \
          tempfile.TemporaryDirectory(prefix='rdc-', dir=log.parent) as scratch:
         env = test_environment(scratch)
-        if nonincremental or (separate and env.get('CARGO_INCREMENTAL') != '1'):
-            env['CARGO_INCREMENTAL'] = '0'
-            runs, separate = runs + separate, []
-        codes = run_commands(root, commands(runs, threads), env, sink)
-        if separate:
-            sibling = Path(target).with_name(Path(target).name + '-nonincremental')
-            sink.write(f'\nNon-incremental tests in {sibling}\n')
-            codes.extend(run_commands(root, commands(separate, threads),
-                                      {**env, 'CARGO_INCREMENTAL': '0', 'CARGO_TARGET_DIR': str(sibling)}, sink))
+        codes = [code for work, changes in builds for code in run_commands(root, work, env | changes, sink)]
     return any(codes), log, f'{time.monotonic() - started:.0f} s, log {log}'
 
 
@@ -558,6 +571,42 @@ def python_stage(root, files):
     return status, done.stdout.strip() or 'Python runner did not finish', done.stderr.splitlines()
 
 
+def editor_units(runs):
+    """RUNS without the editor's unit tests, and those: they open no display, so
+    they need not run one at a time as its integration tests do."""
+    mixed = [run for run in runs if run[0] == HOST and '--lib' in run[1]]
+    rest = [run for run in runs if run not in mixed]
+    rest += [(package, flags, f'({rule}) & kind(test)') for package, flags, rule in mixed if '--test' in flags]
+    return rest, [(package, flags, f'({rule}) & not kind(test)') for package, flags, rule in mixed]
+
+
+def quick_builds(runs, entries, exact, threads):
+    """RUNS as builds: incremental without ENTRIES, whose costs and code only a
+    non-incremental build shows, and that build for the EXACT packages."""
+    incremental = [run for run in runs if run[0] not in exact]
+    for package in sorted({run[0] for run in incremental}):
+        if any(binary.partition('::')[0] == package for binary, _ in entries):
+            print(f'quick: {package}: quick runs none of its instruction, stack and '
+                  f'machine code tests ({impact.NONINCREMENTAL_TESTS})', flush=True)
+    normal, _ = split_runs(incremental, entries)
+    normal, units = editor_units(normal)
+    return [(commands(normal, threads, 'stage', units), {'CARGO_INCREMENTAL': '1'}),
+            (commands([run for run in runs if run[0] in exact], threads), {'CARGO_INCREMENTAL': '0'})]
+
+
+def quick_host(root):
+    """Build this tree's editor and its companions incrementally, a no-op once built.
+    Return (HOST, FINDINGS): lint and ERT against an older editor would judge other Rust."""
+    build = [companion_build([(HOST, [], '')], 'stage'),
+             ['cargo', 'build', '--profile', 'stage', '--locked', '--offline', '-p', HOST, '--bin', HOST]]
+    print('quick: building the editor for lint and ERT', flush=True)
+    failed, log, spent = run_builds(root, [(build, {'CARGO_INCREMENTAL': '1'})], 'editor')
+    if failed:
+        return None, [f'{error}; fix: make it compile' for error in build_errors(log.read_text(errors='replace'))] or [f'fix: read {log}']
+    print(f'quick: the editor is built ({spent})', flush=True)
+    return str(Path(impact.metadata_of(root)['target_directory']) / 'stage' / HOST), []
+
+
 def quick_rust(root, names, threads):
     metadata = impact.metadata_of(root)
     runs, missing = impact.quick_runs(names, root, metadata)
@@ -567,7 +616,9 @@ def quick_rust(root, names, threads):
         return 'SKIP', skipped, [fix]
     for package, flags, rule in runs:
         print('quick:', package, *flags, '-E', rule, flush=True)
-    failed, log, spent = execute(root, runs, threads, [], metadata['target_directory'], nonincremental=True)
+    entries = impact.nonincremental_tests(root)
+    exact = impact.quick_exact(names, root, metadata, entries)
+    failed, log, spent = run_builds(root, quick_builds(runs, entries, exact, threads))
     if failed:
         status, summary, findings = failed_runs(log.read_text(errors='replace'), spent)
         if missing:
@@ -594,24 +645,43 @@ def quick_ert(root, paths, binary):
     return 'ok', 'focused suites', []
 
 
+def quick_lisp(root, paths, trunk, binary, native):
+    """The lint and ERT stages of PATHS, on BINARY or this tree's own editor: always
+    its own after a NATIVE change, which an editor built before may lack."""
+    given = binary or os.environ.get('ROMACS_TEST_BINARY')
+    if given and native:
+        print(f'quick: native source changed, so not on {given}', flush=True)
+    if native or not given:
+        binary, findings = quick_host(root)
+        if findings:
+            return [('ert', 'FAIL', 'the editor did not build', findings)]
+    stages = [('lint', *lint(root, paths, trunk, binary))] if lisp_files(paths, root) else []
+    return [*stages, ('ert', *quick_ert(root, paths, binary))]
+
+
 def quick(root, names, trunk, binary, threads):
     """Report only checks actually run. Never turn an empty selection into a pass."""
     stages = []
+    native = any(impact.NATIVE.search(name) for name in names)
+    names, deleted, unused = impact.settle_deleted(names, root)
+    for path in unused:
+        print(f'quick: deleted, nothing else uses it: {path}', flush=True)
     names = impact.quick_paths(names)
-    files = impact.python_files(names, quick=True)
+    files = [f for f in impact.python_files(names | deleted, quick=True) if (root / f).is_file()]
     if files:
         print('quick:', *files, flush=True)
         stages.append(('python', *python_stage(root, files)))
     inventories = {'agents': agents, 'epoch': epoch, 'gaps': gaps}
-    stages.extend((name, *inventories[name](root)) for name in impact.quick_inventories(names))
+    stages.extend((name, *inventories[name](root)) for name in impact.quick_inventories(names | deleted))
     ert = impact.quick_ert(names)
     if ert:
-        if lisp_files(ert, root):
-            stages.append(('lint', *lint(root, ert, trunk, binary, required=True)))
-        stages.append(('ert', *quick_ert(root, ert, binary)))
+        stages.extend(quick_lisp(root, ert, trunk, binary, native))
     other = set(names) - (ert - impact.BOOTSTRAP_READERS.keys()) - impact.QUICK_TOOLS.keys()
     if impact.rust_needed(other):
         stages.append(('tests', *tests(root, other, threads, focused=True)))
+    if not stages and deleted and not names:
+        print('quick: ok (only deletions, nothing left to check)')
+        return 0
     if not stages:
         print('quick: no focused checks selected')
         return 2
@@ -685,11 +755,11 @@ def main():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument('--quick', action='store_true', help='run focused checks only')
     mode.add_argument('--no-tests', action='store_true', help='leave the tests out; the macos stage still type-checks')
-    parser.add_argument('--threads', type=positive, default=8, help='test workers of the tests stage, one for a display package')
+    parser.add_argument('--threads', type=positive, default=8, help="test workers of the tests stage; one for a display package, but not for the editor's unit tests with --quick")
     mode.add_argument('--gate-run', type=Path, metavar='DIR', help='reuse a complete full gate on clean HEAD')
     parser.add_argument('--gate-group', help='group used by --gate-run (default: current branch)')
     parser.add_argument('--oracle', help='explicit oracle used by --gate-run (default: gate pin)')
-    parser.add_argument('--binary', help='the Romacs for lint and focused ERT; default as tools/romacs-lint: $ROMACS_TEST_BINARY, else the gate build')
+    parser.add_argument('--binary', help='the Romacs for lint and focused ERT; default $ROMACS_TEST_BINARY, else with --quick an incremental build of this tree, without it the gate build')
     args = parser.parse_args()
     if '' in (args.gate_group, args.oracle):
         parser.error('--gate-group and --oracle cannot be empty')

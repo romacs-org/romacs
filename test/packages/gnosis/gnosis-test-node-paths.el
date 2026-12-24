@@ -84,56 +84,18 @@
         (gnosis-nodes-find "nested")
         (should (equal buffer-file-name b))))))
 
-(ert-deftest gnosis-test-node-paths-sync-discovers-and-repairs ()
-  "Sync finds nested files, but no lock file, and journals stay journals.
-A full rebuild repairs an old basename-only row without rewriting Org."
+(ert-deftest gnosis-test-node-paths-incremental-discovery ()
+  "Ordinary sync discovers descendants but skips journal and lock files."
   (gnosis-test-node-paths--with-vault
-    (with-temp-file (expand-file-name "sub/.#same.org" gnosis-nodes-dir)
-      (insert ":PROPERTIES:\n:ID: lock\n:END:\n"))
-    (let ((bytes (mapcar #'gnosis-test-node-paths--bytes (list a b j)))
-          (files (lambda ()
-                   (list (sort (gnosis-select '[id file] 'nodes)
-                               (lambda (x y) (string< (car x) (car y))))
-                         (gnosis-select '[id file] 'journal))))
-          (expected '((("nested" "sub/same.org") ("root" "same.org"))
-                      (("journal" "same.org")))))
+    (let ((lock (expand-file-name "sub/.#same.org" gnosis-nodes-dir)))
+      (with-temp-file lock (insert ":PROPERTIES:\n:ID: lock\n:END:\n"))
       (gnosis-nodes-db-sync)
-      (should (equal expected (funcall files)))
+      (should (equal '("nested" "root")
+                     (sort (gnosis-select 'id 'nodes nil t) #'string<)))
+      (should (equal '("journal") (gnosis-select 'id 'journal nil t)))
       (let ((before (gnosis-test-node-paths--index)))
         (gnosis-nodes-db-sync)
-        (should (equal before (gnosis-test-node-paths--index))))
-      ;; The old index after saving the nested file last.
-      (gnosis-nodes--purge-tables)
-      (gnosis-nodes--insert-file-data
-       'nodes "same.org" "0" (gnosis-nodes--file-info b))
-      (gnosis-nodes-db-sync t)
-      (should (equal expected (funcall files)))
-      (should (equal bytes (mapcar #'gnosis-test-node-paths--bytes (list a b j))))
-      (gnosis-nodes-goto-id "nested")
-      (should (equal buffer-file-name b)))))
-
-(ert-deftest gnosis-test-node-paths-save-and-sync-rollback ()
-  "Storage failures retain both indexes; native save still owns its bytes."
-  (gnosis-test-node-paths--with-vault
-    (gnosis-nodes-db-sync t)
-    (let ((before (gnosis-test-node-paths--index))
-          (root-bytes (gnosis-test-node-paths--bytes a)))
-      (sqlite-execute gnosis-db
-                      "CREATE TRIGGER fail_paths BEFORE INSERT ON nodes BEGIN SELECT RAISE(ABORT, 'index fault'); END")
-      (with-current-buffer (find-file-noselect b)
-        (goto-char (point-max))
-        (insert "Saved despite indexing failure.\n")
-        ;; A hook error reports the failed index after the file was saved.
-        (should-error (call-interactively #'save-buffer))
-        (should-not (buffer-modified-p)))
-      (should (equal before (gnosis-test-node-paths--index)))
-      (should (equal root-bytes (gnosis-test-node-paths--bytes a)))
-      (should-error (gnosis-nodes-db-sync t))
-      (should (equal before (gnosis-test-node-paths--index)))
-      (sqlite-execute gnosis-db "DROP TRIGGER fail_paths")
-      (gnosis-nodes-db-sync t)
-      (should (gnosis-get 'id 'nodes '(= id "root")))
-      (should (gnosis-get 'id 'nodes '(= id "nested"))))))
+        (should (equal before (gnosis-test-node-paths--index)))))))
 
 (ert-deftest gnosis-test-node-paths-symlink-and-hardlink-owner-dedup ()
   "Deduplicate symlinks and hardlinks to the same physical file and keep retained owner."

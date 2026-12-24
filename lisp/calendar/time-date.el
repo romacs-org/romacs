@@ -175,7 +175,7 @@ If DATE lacks time zone information, local time is assumed."
 
 ;;;###autoload
 (defun days-to-time (days)
-  "Convert Emacs-epoch DAYS into a time value.
+  "Convert DAYS since 1970-01-01 into a time value.
 Note that this does not use the same epoch as `time-to-days'; you
 must subtract (time-to-days 0) first to convert, and may get nil
 if the result is before the start."

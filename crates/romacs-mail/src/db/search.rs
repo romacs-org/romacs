@@ -3,7 +3,7 @@
 use crate::db::eval::{self, Clock};
 use crate::db::fast_index::FastIndex;
 use crate::model::{MailError, SearchReply, ThreadRow};
-use crate::query::compiler::{CompiledSearch, SqlParam, compile_search};
+use crate::query::compiler::{CompiledSearch, SqlParam, THREAD_OF, compile_search, first_message_of};
 use crate::query::date::parse_date_range;
 use crate::query::parser::{Expr, Term, parse_query};
 use rusqlite::{Connection, types::Value};
@@ -109,6 +109,8 @@ pub fn execute_search(
         (None, CompiledSearch::Direct(_)) => None,
     };
     Ok(SearchReply {
+        mail: first_message_of("search_result_rows"),
+        thread: THREAD_OF.into(),
         from: "search_result_rows".into(),
         where_clause: "_search_id = ?".into(),
         args: vec![serde_json::Value::from(search_id)],
@@ -246,58 +248,15 @@ pub fn read_thread_page(
         format!(" WHERE ({})", reply.where_clause)
     };
     let sql = format!(
-        "SELECT id, newest, subject, authors, total, unread, tags, attach
+        "SELECT id, newest, subject, authors, total, unread, tags, attach, {}
          FROM {}{where_part}
          ORDER BY newest DESC, id ASC
          LIMIT {limit}",
-        reply.from
+        reply.mail, reply.from
     );
     let vals = json_args_to_values(&reply.args);
     let mut rows = Vec::with_capacity(limit);
     collect_rows(conn, &sql, vals, &mut rows)?;
-    Ok(rows)
-}
-
-/// Read a subsequent keyset page past `(last_newest, last_id)` as `romacs-rows-sql` does.
-///
-/// # Errors
-/// Returns `MailError::Db` on `SQLite` failure.
-pub fn read_thread_page_after(
-    conn: &Connection,
-    reply: &SearchReply,
-    last_newest: i64,
-    last_id: i64,
-    limit: usize,
-) -> Result<Vec<ThreadRow>, MailError> {
-    let base_where = if reply.where_clause.is_empty() {
-        "1 = 1"
-    } else {
-        reply.where_clause.as_str()
-    };
-    let mut rows = Vec::with_capacity(limit);
-    let arm1 = format!(
-        "SELECT id, newest, subject, authors, total, unread, tags, attach
-         FROM {} WHERE ({base_where}) AND (newest = ?) AND (id > ?)
-         ORDER BY newest DESC, id ASC LIMIT {limit}",
-        reply.from
-    );
-    let mut vals1 = json_args_to_values(&reply.args);
-    vals1.push(Value::Integer(last_newest));
-    vals1.push(Value::Integer(last_id));
-    collect_rows(conn, &arm1, vals1, &mut rows)?;
-
-    if rows.len() < limit {
-        let rem = limit - rows.len();
-        let arm2 = format!(
-            "SELECT id, newest, subject, authors, total, unread, tags, attach
-             FROM {} WHERE ({base_where}) AND (newest < ?)
-             ORDER BY newest DESC, id ASC LIMIT {rem}",
-            reply.from
-        );
-        let mut vals2 = json_args_to_values(&reply.args);
-        vals2.push(Value::Integer(last_newest));
-        collect_rows(conn, &arm2, vals2, &mut rows)?;
-    }
     Ok(rows)
 }
 
@@ -318,6 +277,7 @@ fn collect_rows(
             unread: row.get(5)?,
             tags: row.get(6)?,
             attach: row.get(7)?,
+            mail: row.get(8)?,
         })
     })?;
     for r in iter {

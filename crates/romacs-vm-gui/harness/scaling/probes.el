@@ -37,6 +37,11 @@
 ;;           and a display pass ran after any follow-up timer (such as
 ;;           `jit-lock-force-redisplay'), so the step's follow-up redisplay
 ;;           counts in it regardless of host load.
+;;   :work-only  count a GUI probe's steps, the timers they set off and
+;;           redisplay, not the event loop's wakes while the runner waits
+;;           for a paint: a loaded host has more of those, and a tight
+;;           :slope is smaller than their spread.  Work the event loop does
+;;           by itself (process output, say) is left out too.
 ;;   :idle   a GUI probe whose steps change nothing shown: each step's
 ;;           instructions are reported apart, and the harness counts the
 ;;           steps no paint followed (the host repaints for reasons of its
@@ -113,6 +118,18 @@ not run them)."
   "A command of its own, the I-th: a key-hint card shows one row for each
 key bound to it, where keys bound to one command share a row."
   (defalias (intern (format "scaling-card-%d" i)) #'forward-char))
+
+(defun scaling--cards (name n)
+  "Show a new buffer NAME of N cards, point at its end; return it."
+  (let ((buffer (switch-to-buffer (get-buffer-create name))))
+    (dotimes (i n)
+      (let ((card (list 'romacs-block :id i :face 'highlight :edge t :rail 'warning))
+            (chip (list 'romacs-block :id 'chip :face 'region :extent 'inline)))
+        (insert (propertize "a card's first line\n" 'romacs-block card)
+                (propertize "chip" 'romacs-block (list card chip))
+                (propertize " and its second\n" 'romacs-block card)
+                "\n")))
+    buffer))
 
 (defun scaling--lines-buffer (name n)
   "A buffer NAME of N numbered lines of prose."
@@ -690,6 +707,23 @@ A stale check requests a cycle that may still be waiting for a paint in flight."
     (+ (alist-get 'cycles stats)
        (- (alist-get 'trigger-checks stats 0) (alist-get 'trigger-stale stats 0)))))
 
+(defvar scaling--spent nil
+  "Instructions a `:work-only' probe's steps took so far, or nil when not counting.")
+
+(defun scaling--shown (&optional reset)
+  "Instructions redisplay and its checks took since the last reset; RESET resets."
+  (let ((stats (romacs--display-stats reset)))
+    (+ (alist-get 'instructions stats) (alist-get 'trigger-instructions stats 0))))
+
+(defun scaling--spend (run &rest args)
+  "Call RUN with ARGS, adding what it ran to `scaling--spent' when counting.
+Redisplay inside it is left to `scaling--shown', and so counted once."
+  (if (null scaling--spent)
+      (apply run args)
+    (let ((start (romacs-instructions)) (shown (scaling--shown)))
+      (prog1 (let ((scaling--spent nil)) (apply run args))
+        (cl-incf scaling--spent (- (romacs-instructions) start (- (scaling--shown) shown)))))))
+
 (defun scaling--gui-steps (name n out plist it)
   "Run the steps of GUI probe NAME, PLIST, at size N on IT, each from a timer
 after the host's redisplay of the step before; with `:settle', also wait for
@@ -701,6 +735,7 @@ pass to finish.  Then write the count to OUT and kill Emacs (`scaling-gui-start'
          (idle (plist-get plist :idle))
          (settle (and (plist-get plist :settle) (not idle)))
          (ready (or (plist-get plist :ready) #'always))
+         (work-only (plist-get plist :work-only))
          (start (romacs-instructions)) (i 0) readings owed step laid-out timer-track)
     (setq laid-out
           (scaling--guard
@@ -714,21 +749,25 @@ pass to finish.  Then write the count to OUT and kill Emacs (`scaling-gui-start'
                           (funcall ready))
                      (funcall step)
                    (run-with-timer gap nil laid-out)))))
-    (when settle
+    (when (and work-only start)
+      (scaling--shown t)
+      (setq scaling--spent 0))
+    (when (or settle work-only)
       (setq timer-track
             (lambda (run timer)
               (if (eq (timer--function timer) laid-out)
                   (funcall run timer)
-                (setq owed (scaling--display-passes))
-                (funcall run timer))))
+                (when settle (setq owed (scaling--display-passes)))
+                (scaling--spend run timer))))
       (advice-add 'timer-event-handler :around timer-track))
     (setq step (lambda ()
                  ;; An :idle probe's steps are counted one by one.
                  (when idle (push (romacs-instructions) readings))
+                 (when scaling--spent (cl-incf scaling--spent (scaling--shown t)))
                  (if (< i steps)
                      (progn (setq owed nil)
                             (scaling--mark (list :scaling "step" :i i))
-                            (funcall body n it i) (setq i (1+ i))
+                            (scaling--spend body n it i) (setq i (1+ i))
                             (romacs--redisplay-since-mark t)
                             (run-with-timer gap nil laid-out))
                    (when timer-track
@@ -737,7 +776,7 @@ pass to finish.  Then write the count to OUT and kill Emacs (`scaling-gui-start'
                      (scaling--mark (list :scaling "end"))
                      (with-temp-file out
                        (insert (json-encode
-                                `(:name ,(symbol-name name) :n ,n :instructions ,(and start end (- end start))
+                                `(:name ,(symbol-name name) :n ,n :instructions ,(if work-only scaling--spent (and start end (- end start)))
                                   ,@(and idle (list :steps (scaling--differences (nreverse readings))))))))
                      (kill-emacs 0)))))
     (funcall step)))

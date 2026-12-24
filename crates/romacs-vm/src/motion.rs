@@ -185,7 +185,7 @@ impl Vm {
     }
 
     pub(crate) fn visible_line_end(&mut self, window: Value, buffer: Value, mut to: usize, zv: usize) -> Result<usize> {
-        while to < zv && to > 0 && self.hides_newline(window, buffer, to - 1)? {
+        while to < zv && to > 0 && self.hides_at(window, buffer, to - 1)? {
             let run_end = self.hidden_run_end(window, buffer, to - 1, zv)?;
             to = self.shown_text(buffer)?.newline_after(run_end, zv).map_or(zv, |nl| nl + 1);
             self.native_poll_text()?;
@@ -486,7 +486,7 @@ impl Vm {
     /// shows; none when every newline to ZV is hidden.
     fn next_visible_line(&mut self, window: Value, buffer: Value, mut at: usize, zv: usize) -> Result<Option<usize>> {
         while let Some(newline) = self.shown_text(buffer)?.newline_after(at, zv) {
-            if !self.hides_newline(window, buffer, newline)? { return Ok(Some(newline + 1)); }
+            if !self.hides_at(window, buffer, newline)? { return Ok(Some(newline + 1)); }
             at = self.hidden_run_end(window, buffer, newline, zv)?;
             self.native_poll_text()?;
         }
@@ -500,7 +500,7 @@ impl Vm {
             Ok((begv, crate::window::line_start(b, begv, at)))
         };
         let (begv, mut start) = line_start(self, at)?;
-        while start > begv && self.hides_newline(window, buffer, start - 1)? {
+        while start > begv && self.hides_at(window, buffer, start - 1)? {
             let run = self.hidden_run_start(window, buffer, start - 1, begv)?;
             start = line_start(self, run)?.1;
             self.native_poll_text()?;
@@ -508,14 +508,15 @@ impl Vm {
         Ok(start)
     }
 
-    fn hides_newline(&mut self, window: Value, buffer: Value, at: usize) -> Result<bool> {
+    /// Whether WINDOW hides the character at AT of BUFFER.
+    pub(crate) fn hides_at(&mut self, window: Value, buffer: Value, at: usize) -> Result<bool> {
         let invisible = self.known_symbol(Known::Invisible);
         if self.char_property_absent(buffer, invisible, at..at + 1) { return Ok(false); }
         let property = self.char_property_at_byte(buffer, at, invisible, Some(window))?.0;
         Ok(crate::prim::Leaf::new(self).invisible_kind(property).map_err(crate::watchers::fault_text)? != 0)
     }
 
-    fn hidden_run_start(&mut self, window: Value, buffer: Value, at: usize, begv: usize) -> Result<usize> {
+    pub(crate) fn hidden_run_start(&mut self, window: Value, buffer: Value, at: usize, begv: usize) -> Result<usize> {
         let saved = self.replace_buffer_cell(buffer);
         let out = self.hidden_run_start_in(window, buffer, at, begv);
         self.set_buffer_cell(saved);
@@ -526,10 +527,10 @@ impl Vm {
         let invisible = self.known_symbol(Known::Invisible);
         let initial = self.char_property_at_byte(buffer, at, invisible, Some(window))?.0;
         let (start, floor) = match self.object_if(buffer) {
-            Some(crate::data::Object::Buffer(_)) => (ByteOffset(at + 1), ByteOffset(begv)),
+            Some(crate::data::Object::Buffer(_)) => (ByteOffset(self.shown_text(buffer)?.char_end_at(at)), ByteOffset(begv)),
             Some(crate::data::Object::ByteBuffer(_)) => {
                 let shown = self.shown_text(buffer)?;
-                (ByteOffset(shown.char_of_byte(ByteOffset(at + 1))?.0), ByteOffset(shown.char_of_byte(ByteOffset(begv))?.0))
+                (ByteOffset(shown.char_of_byte(ByteOffset(shown.char_end_at(at)))?.0), ByteOffset(shown.char_of_byte(ByteOffset(begv))?.0))
             }
             _ => return Err("buffer required".into()),
         };
@@ -548,7 +549,7 @@ impl Vm {
         }
     }
 
-    fn hidden_run_end(&mut self, window: Value, buffer: Value, at: usize, zv: usize) -> Result<usize> {
+    pub(crate) fn hidden_run_end(&mut self, window: Value, buffer: Value, at: usize, zv: usize) -> Result<usize> {
         let saved = self.replace_buffer_cell(buffer);
         let out = self.hidden_run_end_in(window, buffer, at, zv);
         self.set_buffer_cell(saved);

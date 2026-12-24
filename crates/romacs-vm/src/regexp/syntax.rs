@@ -577,8 +577,7 @@ impl Vm {
     }
 
     fn modify_syntax_entry(&mut self, args: &[Value; 4]) -> SearchResult<Value> {
-        // Patterns compiled against a table may have read the old classes.
-        self.forget_table_bound_patterns();
+        self.forget_completion_patterns();
         let (from, to) = if args[0].tag() == 3 {
             let (a, b) = self.cons_pair(args[0])?;
             (super::fixnum(a)?, super::fixnum(b)?)

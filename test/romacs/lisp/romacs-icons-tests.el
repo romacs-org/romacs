@@ -289,4 +289,12 @@
         (should (eq (plist-get (cdr clause) :inherit) 'romacs-icon)))
       (should (eq (plist-get (cdr (assq face romacs-theme-face-table)) :inherit) 'romacs-icon)))))
 
+(ert-deftest romacs-icons-every-role-names-a-private-use-glyph ()
+  ;; Romacs Icons maps only Private Use codepoints.
+  (should romacs-icons-alist)
+  (should-not (mapcar #'car (seq-remove (lambda (entry)
+                                          (and (integerp (cadr entry))
+                                               (or (<= #xE000 (cadr entry) #xF8FF) (>= (cadr entry) #xF0000))))
+                                        romacs-icons-alist))))
+
 ;;; romacs-icons-tests.el ends here

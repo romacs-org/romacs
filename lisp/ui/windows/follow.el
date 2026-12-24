@@ -241,9 +241,6 @@ After that, changing the prefix key requires manipulating keymaps."
   :group 'follow
   :version "31.1")
 
-(defun follow--prefix-key (key)
-  (concat follow-mode-prefix-key " " key))
-
 (defvar-keymap follow-mode-submap
   "C-v" #'follow-scroll-up
   "M-v" #'follow-scroll-down
@@ -325,7 +322,7 @@ in the non-selected windows of a window group.
 
 This variable takes effect when `follow-mode' is initialized.
 
-Due to limitations in Emacs, this only operates on the followers
+Due to limitations in Romacs, this only operates on the followers
 of the selected window."
   :type 'boolean
   :group 'follow)
@@ -501,8 +498,8 @@ If `scroll-preserve-screen-position' is non-nil and active, DEST will be
 in the same screen position as before the scroll.  WINDOWS is the list of
 windows in the follow chain.
 
-This function attempts to duplicate the point placing from
-`window_scroll_line_based' in the Emacs core source window.c.
+This function attempts to duplicate the point placing of
+line-based window scrolling.
 
 Return the new position."
   (if (and scroll-preserve-screen-position

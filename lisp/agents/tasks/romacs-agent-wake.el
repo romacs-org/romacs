@@ -16,97 +16,51 @@
 (require 'romacs-agent-incoming)
 (autoload 'romacs-agent-settle-delivered "romacs-agent-settle")
 
-(defun romacs-agent-tools--mark-woken (session seq)
-  "SESSION's turn ends through SEQ are delivered (never moving back): the
-parent's harness takes them in order."
-  (when (> seq (romacs-agent-tools--woken session))
-    (with-temp-file (romacs-agent-tools--woken-file session) (insert (number-to-string seq)))
-    (puthash session seq romacs-agent-tools--woken-seqs)
-    (romacs-agent-tools--owed-paid session)
-    ;; Its summary says whether an end waits to be delivered.
-    (romacs-agent--summary-stale (romacs-agent-id session))))
+(defun romacs-agent-tools--receive-ends (ends)
+  "Publish all ENDS before the first receipt write can wait."
+  (dolist (child (romacs-agent-tools--publish-ends ends))
+    (romacs-agent-tools--write-woken child)
+    (romacs-agent-tools--owed-paid child)))
+
+(defun romacs-agent-tools--mark-woken (session seq &optional temporary)
+  "Retire SESSION's ends through SEQ.
+A delivered wake is already paid.  During adoption, write the prepared
+TEMPORARY first so a failed rename leaves the old owner its result."
+  (when (> seq (if temporary (gethash session romacs-agent-tools--woken-seqs 0)
+                 (romacs-agent-tools--woken session)))
+    (let ((ends (list (list session seq))))
+      (if temporary
+          (progn (romacs-agent-tools--write-woken session temporary seq)
+                 (romacs-agent-tools--publish-ends ends))
+        (romacs-agent-tools--receive-ends ends)))))
 
 (setq romacs-agent--delivered-seq-function #'romacs-agent-tools--woken)
 
 (defun romacs-agent-tools--owed-paid (session)
-  "SESSION's `owed' mark goes once none of its ends is still to be given
-to its parent (`romacs-agent-tools--hand-on'), or it has none to give
-them to (`romacs-agent--takes-ends-p'), or is cancelled: a newer end
-answered leaves an older one still on its way, or not yet known, marked."
+  "Clear SESSION's mark on cancellation, loss of its parent or full payment.
+Queued work, unresolved writes and unknown ends all keep the mark."
   (unless (and (not (romacs-agent-cancelled session))
                (romacs-agent--takes-ends-p (plist-get (romacs-agent-options session) :parent))
-               (or (gethash session romacs-agent-tools--held) (romacs-agent--ends-unknown-p session)
-                   (cl-some (lambda (end) (romacs-agent-tools--wanted-p session (car end))) (romacs-agent-ends session))))
+               (or (memq (romacs-agent-state session) '(starting running waiting-approval))
+                   (romacs-agent--open-work-p session)
+                   (romacs-agent-queue session) (romacs-agent--pending-renewal-input session)
+                   (gethash session romacs-agent--unconfirmed)
+                   (gethash session romacs-agent-tools--held)
+                   (cl-some (lambda (end) (romacs-agent-tools--wanted-p session (car end))) (romacs-agent-ends session))
+                   (romacs-agent--ends-unknown-p session)))
     (romacs-agent-mark (romacs-agent-id session) 'owed nil)))
-
-(defconst romacs-agent-tools--wake-limit 16000
-  "The most of a child's result a wake carries: the rest is
-romacs_task_status's.")
-
-(defun romacs-agent-tools--wake-result (id result)
-  "RESULT, of task ID, as a wake carries it: whole, or its start and where
-the rest is."
-  (if (<= (length result) romacs-agent-tools--wake-limit) result
-    (format "%s\n[Result cut at %d of %d characters: romacs_task_status with taskId %s has it whole.]"
-            (substring result 0 romacs-agent-tools--wake-limit) romacs-agent-tools--wake-limit (length result) id)))
-
-(defun romacs-agent-tools--limit-note (summary)
-  "What a wake adds to the end at its usage limit of the session SUMMARY
-says: where it could go on."
-  (when-let* ((limited (romacs-agent-summary-limited summary)))
-    (let ((alternatives (romacs-agent-summary-alternatives summary))
-          (model (plist-get limited :model)))
-      (format "\n[Usage limit %s%s. %s]"
-              (if model (format "for %s on %s" model (plist-get limited :provider))
-                (format "on %s" (plist-get limited :provider)))
-              (if (plist-get limited :resets)
-                  (format-time-string " (resets %b %-d %H:%M)" (seconds-to-time (plist-get limited :resets))) "")
-              (if model
-                  (let ((lossless (cl-remove-if-not (lambda (a) (plist-get a :lossless)) alternatives))
-                        (handoffs (cl-remove-if (lambda (a) (plist-get a :lossless)) alternatives)))
-                    (format "Its other models run: romacs_task_switch with taskId and model goes on in place, \
-the same conversation%s%s."
-                            (if lossless
-                                (format ", or with provider (%s) on %s"
-                                        (mapconcat (lambda (a) (plist-get a :provider)) lossless ", ") model) "")
-                            (if handoffs
-                                (format "; %s take a handoff on a brief, on a model of their own"
-                                        (mapconcat (lambda (a) (plist-get a :provider)) handoffs ", ")) "")))
-              (if alternatives
-                  (concat "With room: "
-                          (mapconcat (lambda (a) (format "%s (%s)" (plist-get a :provider)
-                                                         (if (plist-get a :lossless) "the same conversation moves" "a handoff on a brief")))
-                                     alternatives ", ")
-                          ". romacs_task_switch with that provider goes on there.")
-                "No instance has room."))))))
-
-(defun romacs-agent-tools--wake-result-of (summary end)
-  "What the wake of the turn END of the session SUMMARY says, says of its
-result: with where it could go on at a limit, then, never cut, which of
-its parent's messages its turn had (`romacs-agent-sent-read-note')."
-  (concat (romacs-agent-tools--wake-result (romacs-agent-summary-id summary)
-                                           (concat (or (nth 1 end) "") (and (nth 2 end) (romacs-agent-tools--limit-note summary))))
-          (romacs-agent-sent-read-note (romacs-agent-summary-parent-messages summary) (car end))))
-
-(defun romacs-agent-tools--end-state (summary end)
-  "What a wake says of the turn END, (SEQ RESULT FAILED), of the session
-SUMMARY says, as its status says it: failed; waiting, its last end while
-the plan it offers waits on its user; else completed."
-  (cond ((nth 2 end) "failed")
-        ((and (romacs-agent-summary-plan-offer-waits summary)
-              (eql (car end) (romacs-agent-summary-done-seq summary))) "waiting")
-        (t "completed")))
 
 (defun romacs-agent-tools--wake-message (summary end)
   "The record (`romacs-agent-make-message') of the wake of the turn END of
 the session SUMMARY says: a child's result, answering the message its
 turn began with."
-  (let ((result (romacs-agent-tools--wake-result-of summary end))
-        (id (romacs-agent-summary-id summary)))
-    (append (romacs-agent-make-message (concat "m-" (romacs-agent--uuid)) "child"
-                                  (list :session id :name (or (romacs-agent-summary-title summary) id))
-                                  (nth 3 end) result)
-            (list :wake (list :state (romacs-agent-tools--end-state summary end) :chars (length result))))))
+  (let* ((result (romacs-agent-tools--wake-result-of summary end))
+         (id (romacs-agent-summary-id summary))
+         (message (romacs-agent-make-message (concat "m-" (romacs-agent--uuid)) "child"
+                                              (list :session id :name (or (romacs-agent-summary-title summary) id))
+                                              (nth 3 end) result)))
+    (puthash message (car end) romacs-agent-tools--wake-seqs)
+    (nconc message (list :wake (list :state (romacs-agent-tools--end-state summary end) :chars (length result))))))
 
 (defun romacs-agent-tools--wake-text (summary end)
   "The parent's message for the turn END, (SEQ RESULT FAILED), of the
@@ -145,15 +99,6 @@ down to it: a wait answers its newest end."
         (while (and (cdr cell) (> (car (cadr cell)) seq)) (setq cell (cdr cell)))
         (when (and (cdr cell) (eql (car (cadr cell)) seq)) (setcdr cell (cddr cell)))))))
 
-(defun romacs-agent-tools--drop-answered (child handed answered)
-  "Let go of CHILD's ends whose seqs ANSWERED (a table) holds, all newer
-than HANDED: only its ends newer than that are walked."
-  (let ((kept nil) (rest (romacs-agent-ends child)))
-    (while (and rest (> (car (car rest)) handed))
-      (unless (gethash (car (car rest)) answered) (push (car rest) kept))
-      (setq rest (cdr rest)))
-    (setf (romacs-agent-ends child) (nconc (nreverse kept) rest))))
-
 (defvar romacs-agent-tools--pending (make-hash-table :test #'equal)
   "A parent's id to the ends of its children waiting to wake it, newest
 first, each (CHILD . END): ends close together, those an \"all\" task
@@ -184,28 +129,10 @@ it catches up or its attachment goes: `romacs-agent-tools--on-event')."
 rule says; an end no rule lets wake it is done with.  Each end is handed
 on once; none while CHILD may move on at its usage limit
 \=(`romacs-agent-tools--wake-held-p'), nor while its older ends are read back."
-  (unless (or (romacs-agent--recovering-ends-p child)
+  (unless (or (romacs-agent--ends-unknown-p child)
               (romacs-agent-tools--wake-held-p (romacs-agent-limited child)
                                                (and (process-live-p (romacs-agent-connection child)) (not (romacs-agent-caught-up child)))))
     (romacs-agent-tools--hand-on child)))
-
-(defvar romacs-agent-tools--handed (make-hash-table :test #'eq :weakness 'key)
-  "A child to the seq of its last turn end handed to its parent's wake by
-this process.  Its ends stay in it until delivered
-\(`romacs-agent-tools--wanted-p'): a restart before then, its state kept,
-hands them on again.")
-
-(defvar romacs-agent-tools--pruned (make-hash-table :test #'eq :weakness 'key)
-  "A child to the delivered seq its ends were last pruned at: they are
-pruned again only once more of them are delivered.  An end answered goes
-as it is (`romacs-agent-tools--answer').")
-
-(defun romacs-agent-tools--unhanded (child)
-  "CHILD's turn ends not yet handed on by this process, oldest first: the
-newest of its ends, newest first, down to the last handed on."
-  (let ((handed (gethash child romacs-agent-tools--handed 0)) (new nil))
-    (cl-loop for end in (romacs-agent-ends child) while (> (car end) handed) do (push end new))
-    new))
 
 (defun romacs-agent-tools--prune-ends (child &optional summary)
   "Let go of CHILD's ends its parent has, once more of them are delivered
@@ -228,26 +155,33 @@ CHILD's, when read already."
         (summary (and (romacs-agent-ends child) (romacs-agent-summary-held child)))
         (answered nil))
     (romacs-agent-tools--prune-ends child summary)
-    (when parent
+    (when (and parent (not (romacs-agent-cancelled parent)) (not (romacs-agent--ends-unknown-p child))
+               (equal (romacs-agent-id parent) (plist-get (romacs-agent-options child) :parent)))
+      ;; Even a quiet result can keep a coordinator waiting.
+      (romacs-agent--watch-workers child)
       (dolist (end ends)
         (puthash child (car end) romacs-agent-tools--handed)
-        ;; A newer end of it: one held before is superseded.
-        (remhash child romacs-agent-tools--held)
+        ;; One held before is superseded: its receipt never stops END.
+        (when-let* ((held (gethash child romacs-agent-tools--held)))
+          (remhash child romacs-agent-tools--held)
+          (with-demoted-errors "romacs-agent: receipt: %S" (romacs-agent-tools--answer child (car held))))
         (when (romacs-agent-tools--wanted-p child (car end) summary)
           (cond
-           ((not (romacs-agent-tools--wakes-p child end summary))
+           ((or (romacs-agent--superseded-p child end)
+                (not (romacs-agent-tools--wakes-p child end summary)))
             ;; Done with on its own: an earlier end still waiting stays wanted.
             (romacs-agent-tools--mark-answered child (car end))
             (puthash (car end) t (or answered (setq answered (make-hash-table)))))
            ;; A coordinator whose own tasks still work: its turn after
            ;; theirs ends its task; held till then, should none wake it.
-           ((and (not (nth 2 end)) (romacs-agent-tools--delegates-working-p summary))
-            (romacs-agent-mark (romacs-agent-id child) 'owed t)
-            (puthash child end romacs-agent-tools--held))
+           ((and (not (nth 2 end)) (or (and (nth 4 end) (romacs-agent-live-subagent-p child t))
+                                       (romacs-agent-tools--delegates-working-p summary (not (nth 4 end)))))
+            (puthash child end romacs-agent-tools--held)
+            (romacs-agent--mark-owed child))
            (t
             ;; Owed to its parent till delivered: a restart meanwhile
             ;; loads it (its mark), and hands it on again.
-            (romacs-agent-mark (romacs-agent-id child) 'owed t)
+            (romacs-agent--mark-owed child)
             ;; Newest first: an end is added in constant time.
             (push (cons child end) (gethash (romacs-agent-id parent) romacs-agent-tools--pending))))))
       ;; They go at once, in one walk of the new ends alone.
@@ -265,7 +199,9 @@ end is its task's."
               ((not (gethash (romacs-agent-id coordinator) romacs-agent-tools--pending)))
               ((not (memq (romacs-agent-state coordinator) '(starting running waiting-approval))))
               ((not (romacs-agent-tools--delegates-working-p (romacs-agent-summary-held coordinator))))
-              (parent (romacs-agent-load-session (plist-get (romacs-agent-options coordinator) :parent))))
+              (parent (romacs-agent-load-session (plist-get (romacs-agent-options coordinator) :parent)))
+              ((eq end (gethash coordinator romacs-agent-tools--held)))
+              ((not (romacs-agent--superseded-p coordinator end))))
     (remhash coordinator romacs-agent-tools--held)
     (push (cons coordinator end) (gethash (romacs-agent-id parent) romacs-agent-tools--pending))
     (romacs-agent-tools--wake-soon parent)))
@@ -281,29 +217,21 @@ meanwhile go with it.  A settled parent's ends stay pending."
       (puthash id t romacs-agent-tools--waking)
       (run-at-time 0.5 nil (lambda ()
                              (remhash id romacs-agent-tools--waking)
-                             (when (and (eq (gethash id romacs-agent--sessions) parent)
-                                        (romacs-agent--goes-on-p parent))
-                               (romacs-agent-tools--flush parent)))))))
+                             (when-let* (((gethash id romacs-agent-tools--pending))
+                                         (current (romacs-agent-load-session id))
+                                         ((romacs-agent--goes-on-p current)))
+                               (romacs-agent-tools--flush current)))))))
 
 (defun romacs-agent-tools--all-pending-p (parent)
-  "Whether a task PARENT delegated with the \"all\" rule is at work, or
-has ended without its end handed on yet."
+  "Whether PARENT still awaits work or an unpaid end from an \"all\" task."
   (cl-some (lambda (child)
              (let ((summary (romacs-agent-summary-held child)))
                (and (equal (romacs-agent-summary-wake-rule summary) "all")
                     (or (romacs-agent-tools--at-work-p summary)
-                        (romacs-agent-tools--unhanded child)
+                        (cl-some (lambda (end) (romacs-agent-tools--wanted-p child (car end) summary))
+                                 (romacs-agent-tools--unhanded child))
                         (gethash (romacs-agent-id child) romacs-agent-tools--scheduled)))))
            (romacs-agent-children parent)))
-
-(defun romacs-agent-tools--in-order (ends)
-  "ENDS, each (CHILD . END), with each child's in the order of their seqs,
-in the places its ends had: one given back to wait after a later end of
-its child came (`romacs-agent-tools--wake-still') still goes first."
-  (let ((sorted (make-hash-table :test #'eq)))
-    (dolist (end ends) (push end (gethash (car end) sorted)))
-    (maphash (lambda (child list) (puthash child (sort list (lambda (a b) (< (cadr a) (cadr b)))) sorted)) sorted)
-    (mapcar (lambda (end) (pop (gethash (car end) sorted))) ends)))
 
 (defun romacs-agent-tools--wake-content (ends copies)
   "A wake of ENDS, each (CHILD . END), with its tasks' COPIES, as (TEXT .
@@ -319,13 +247,29 @@ which the chat reads."
             (append (mapcar (lambda (end) (romacs-agent-tools--wake-message (summary (car end)) (cdr end))) ends)
                     (mapcar (lambda (copy) (romacs-agent-tools--copy-message (car copy) (cdr copy))) copies))))))
 
-(defvar romacs-agent-tools--wait-claims (make-hash-table :test #'eq)
-  "Children whose wait replies are in flight.  Their wakes stay ordered.")
+(defun romacs-agent--end-in-flight-p (child seq parent)
+  "Whether PARENT is sending CHILD's end SEQ or waiting for its echo.
+The queue owns the reservation.  Deferral or proof of non-delivery
+returns an unheld item whose validator will ask again."
+  (when-let* ((session (gethash parent romacs-agent--sessions)))
+    (cl-labels ((carries (item)
+                  (cl-loop for message in (romacs-agent-item-messages item)
+                           thereis (and (eql seq (gethash message romacs-agent-tools--wake-seqs))
+                                        (equal (romacs-agent-id child) (plist-get (plist-get message :from) :session))))))
+      (or (cl-loop for item in (romacs-agent-queue session)
+                   thereis (and (memq (romacs-agent-item-held item) '(sending written)) (carries item)))
+          (cl-loop for group in (gethash session romacs-agent--unconfirmed)
+                   thereis (cl-some #'carries (car group)))
+          (cl-loop for parts being the hash-keys of romacs-agent--delivering using (hash-values owner)
+                   thereis (and (eq owner session) (cl-some #'carries parts)))))))
 
 (defun romacs-agent-tools--claim-end (child seq parent)
   "Reserve CHILD's end SEQ for the current wait by PARENT until send."
-  (when (and (equal parent (plist-get (romacs-agent-options child) :parent))
-             (romacs-agent-tools--wanted-p child seq)
+  (when (and (romacs-agent-tools--wanted-p child seq)
+             (not (romacs-agent--ends-unknown-p child))
+             (equal parent (plist-get (romacs-agent-options child) :parent))
+             (not (romacs-agent--end-in-flight-p child seq parent))
+             (not (and (nth 4 (car (romacs-agent-ends child))) (romacs-agent--worker-pending-p child)))
              (not (gethash child romacs-agent-tools--wait-claims)))
     (setq romacs-mcp-deferred-finish-function
           (lambda (sent)
@@ -333,13 +277,18 @@ which the chat reads."
                 (when (and sent (equal parent (plist-get (romacs-agent-options child) :parent)))
                   (romacs-agent-tools--answer child seq)
                   (romacs-agent-settle-delivered child seq parent))
-              (remhash child romacs-agent-tools--wait-claims))))
+              (remhash child romacs-agent-tools--wait-claims)
+              ;; Another parent can have adopted CHILD during the reply.
+              (when-let* ((id (plist-get (romacs-agent-options child) :parent))
+                          ((gethash id romacs-agent-tools--pending))
+                          (waiting (romacs-agent-get id t)))
+                (romacs-agent-tools--wake-soon waiting)))))
     (puthash child seq romacs-agent-tools--wait-claims)))
 
 (defun romacs-agent-tools--delivered-ends (parent ends)
   "Record the ENDS written to PARENT before retiring successful tasks."
+  (romacs-agent-tools--receive-ends ends)
   (dolist (end ends)
-    (romacs-agent-tools--mark-woken (car end) (cadr end))
     (romacs-agent-settle-delivered (car end) (cadr end) parent)))
 
 (defun romacs-agent-tools--flush (parent)
@@ -353,14 +302,16 @@ last.  Its tasks' copies ride it, given back should it go unwanted."
          (summaries (make-hash-table :test #'eq))
          (summary (lambda (child) (with-memoization (gethash child summaries)
                                     (romacs-agent-summary-held child))))
-         (held nil) (ready nil))
+         (blocked (make-hash-table :test #'equal))
+         (held nil) (ready nil) (superseded nil))
     ;; One pass, oldest first: the ends still wanted, held or ready.
-    (dolist (item (reverse (gethash id romacs-agent-tools--pending)))
+    (dolist (item (romacs-agent-tools--in-order (reverse (gethash id romacs-agent-tools--pending))))
       (when (romacs-agent-tools--wanted-p (car item) (cadr item) (funcall summary (car item)))
-        (if (and hold (equal (romacs-agent-summary-wake-rule (funcall summary (car item))) "all"))
-            (push item held)
-          (push item ready))))
-    (setq ready (romacs-agent-tools--in-order (nreverse ready)))
+        (cond ((romacs-agent--superseded-p (car item) (cdr item)) (push item superseded))
+              ((romacs-agent--wake-blocked-p (car item) (cdr item) blocked) (push item held))
+              ((and hold (equal (romacs-agent-summary-wake-rule (funcall summary (car item))) "all")) (push item held))
+              (t (push item ready)))))
+    (setq ready (nreverse ready))
     (puthash id held romacs-agent-tools--pending)
     (when ready
       ;; Its copies ride this wake alone: a wake after it waits with it.
@@ -370,37 +321,47 @@ last.  Its tasks' copies ride it, given back should it go unwanted."
                     parent (car content)
                     ;; Delivered only once the parent's harness has it.
                     (lambda () (romacs-agent-tools--delivered-ends id (car state)))
-                    (lambda () (romacs-agent-tools--wake-still parent item state))
+                    (lambda ()
+                      ;; Admission can dispatch before delivery returns the item.
+                      (unless item
+                        (setq item (cl-find (cdr content) (romacs-agent-queue parent) :key #'romacs-agent-item-messages)))
+                      (romacs-agent-tools--wake-still parent item state))
                     (cdr content)
                     ;; The queue joins results until the driver can accept them.
-                    'next))))))
+                    'next))))
+    (dolist (item superseded)
+      (with-demoted-errors "romacs-agent: receipt: %S" (romacs-agent-tools--answer (car item) (cadr item))))))
 
 (defun romacs-agent-tools--wake-still (parent item state)
-  "Whether PARENT's wake ITEM goes, asked as it would: STATE, (ENDS .
-COPIES), says what it carries.  It goes while PARENT goes on (not
-settled: its ends wait till it is brought back) with the ends still
-wanted, rebuilt in its place should a wait have answered one, so each
-child's ends still go in order.  Else it is dropped, and, once, the
-ends still wanted wait with its copies for the next wake."
-  (let ((wanted (cl-remove-if-not (lambda (end) (romacs-agent-tools--wanted-p (car end) (cadr end))) (car state))))
-    (if (and wanted (romacs-agent--goes-on-p parent) (or item (equal wanted (car state)))
-             (not (cl-some (lambda (end) (gethash (car end) romacs-agent-tools--wait-claims)) wanted)))
-        (progn
-          (unless (equal wanted (car state))
-            (let ((content (romacs-agent-tools--wake-content wanted (cdr state))))
-              (setf (car state) wanted
-                    (romacs-agent-item-text item) (car content)
-                    (romacs-agent-item-messages item) (cdr content))))
-          t)
-      (let ((id (romacs-agent-id parent)))
-        ;; Older than any end come since: the pending list's tail.
-        (puthash id (append (gethash id romacs-agent-tools--pending) (reverse wanted)) romacs-agent-tools--pending)
+  "Keep the ready ends in PARENT's wake ITEM, described by STATE.
+Give back blocked ends and later ends of the same child.  Copies travel
+with the ready part, or go back too when nothing can be sent."
+  (let* ((id (romacs-agent-id parent))
+         (later (and (cl-some (lambda (entry) (cdr (romacs-agent-ends (car entry)))) (car state))
+                     (cdr (memq item (romacs-agent-queue parent)))))
+         (blocked (romacs-agent--wake-barriers (gethash id romacs-agent-tools--pending) later))
+         (ready nil) (held nil) (recheck nil))
+    (dolist (entry (car state))
+      (pcase-let ((`(,child . ,end) entry))
+        (when (and (romacs-agent-tools--wanted-p child (car end))
+                   (equal id (plist-get (romacs-agent-options child) :parent)))
+          (pcase (or (not (romacs-agent--goes-on-p parent)) (romacs-agent--wake-blocked-p child end blocked))
+            ('recheck (setq recheck t) (push entry held))
+            ('nil (push entry ready))
+            (_ (push entry held))))))
+    (when held
+      (puthash id (append (gethash id romacs-agent-tools--pending) held) romacs-agent-tools--pending)
+      (when recheck (romacs-agent-tools--wake-soon parent)))
+    (setq ready (nreverse ready))
+    (unless (equal ready (car state))
+      (setcar state ready)
+      (if ready
+          (let ((content (romacs-agent-tools--wake-content ready (cdr state))))
+            (setf (romacs-agent-item-text item) (car content)
+                  (romacs-agent-item-messages item) (cdr content)))
         (puthash id (append (cdr state) (gethash id romacs-agent-tools--copies)) romacs-agent-tools--copies)
-        ;; Given back: a check asked again finds nothing left to give.
-        (setcar state nil)
-        (setcdr state nil)
-        (when wanted (romacs-agent-tools--wake-soon parent)))
-      nil)))
+        (setcdr state nil)))
+    (and ready t)))
 
 (defun romacs-agent-tools--deliver (session text delivered &optional valid messages kind)
   "Give SESSION's harness TEXT as its next message, then call DELIVERED;
@@ -430,7 +391,6 @@ launches' failures, each numbered as the first, so the next one wakes
 its parent again."
   (delete-file (romacs-agent-tools--woken-file child))
   (remhash child romacs-agent-tools--woken-seqs)
-  (romacs-agent-mark (romacs-agent-id child) 'owed nil)
   (delete-file (expand-file-name "answered" (romacs-agent-dir child)))
   (remhash (romacs-agent-id child) romacs-agent-tools--answered)
   (remhash child romacs-agent-tools--handed)
@@ -451,9 +411,11 @@ its queue (`romacs-agent-tools--pending')."
              (not (plist-get (romacs-agent-driver-state session) :run)))
     (romacs-agent-tools--forget-ends session))
   ;; A parent brought back: its ends kept meanwhile go (one at work has them queued).
-  (when (and (eq (plist-get event :type) 'settled)
-             (gethash (romacs-agent-id session) romacs-agent-tools--pending))
-    (romacs-agent-tools--wake-soon session))
+  (when (and (eq (plist-get event :type) 'settled) (romacs-agent--goes-on-p session))
+    (when (gethash (romacs-agent-id session) romacs-agent-tools--pending)
+      (romacs-agent-tools--wake-soon session))
+    (dolist (child (romacs-agent-children session))
+      (romacs-agent--tell-damage child)))
   (when (and (plist-get (romacs-agent-options session) :parent) (not (romacs-agent--replaying-p session))
              (or (memq (plist-get event :type) '(done unstarted))
                  (and (eq (plist-get event :type) 'exit) (romacs-agent-failed session)
@@ -494,25 +456,36 @@ its parent's end held while it worked may go now
   "The events of a turn under way, which never end a task's work.")
 
 (defun romacs-agent-tools--released (session event)
-  "Wake SESSION's parent soon when SESSION, delegated with the \"all\" rule,
-is no longer at work after EVENT (`romacs-agent-tools--at-work-p': a plan
-offer withdrawn or settled, an ask gone, its run ended) while ends wait
-for that parent: the ends it held may go now."
+  "Recheck ends after EVENT frees an all-rule sibling or an interim result."
   (when-let* (((not (memq (plist-get event :type) romacs-agent-tools--streaming-events)))
               (parent (plist-get (romacs-agent-options session) :parent))
-              ((gethash parent romacs-agent-tools--pending))
+              (pending (gethash parent romacs-agent-tools--pending))
               (summary (romacs-agent-summary-held session))
-              ((equal (romacs-agent-summary-wake-rule summary) "all"))
-              ((not (romacs-agent-tools--at-work-p summary)))
-              (waiting (romacs-agent-loaded parent)))
+              ((or (and (equal (romacs-agent-summary-wake-rule summary) "all")
+                        (not (romacs-agent-tools--at-work-p summary)))
+                   (and (nth 5 (assq session pending)) (not (romacs-agent--worker-pending-p session t)))))
+              (waiting (romacs-agent-load-session parent)))
     (romacs-agent-tools--wake-soon waiting)))
 
 (add-hook 'romacs-agent-event-functions #'romacs-agent-tools--released)
 
+(defun romacs-agent-tools--workers-refreshed (session)
+  "Recheck SESSION and its coordinators once the last worker finishes."
+  (when (and (plist-get (romacs-agent-options session) :parent)
+             (not (romacs-agent--watch-workers session)))
+    ;; A quiet coordinator can unload while its child still works.
+    (let ((id (romacs-agent-id session)) seen)
+      (while (and id (not (member id seen)))
+        (push id seen)
+        (when-let* ((loaded (romacs-agent-loaded id)))
+          (romacs-agent-tools--release-held loaded)
+          (romacs-agent-tools--released loaded nil))
+        (setq id (when-let* ((row (romacs-agent-summary id))) (romacs-agent-summary-parent row)))))))
+
+(add-hook 'romacs-agent-worker-rows-functions #'romacs-agent-tools--workers-refreshed)
+
 (defun romacs-agent-tools--say-unsure (session event)
-  "Tell SESSION's parent, when it has one, EVENT's error saying messages
-kept for SESSION may not have reached it (`romacs-agent--delivery-status'):
-a turn of its own, nothing sent again."
+  "Tell SESSION's parent of EVENT's uncertain delivery."
   (when-let* (((eq (plist-get event :type) 'error)) ((plist-get event :unsure))
               (parent (romacs-agent-load-session (plist-get (romacs-agent-options session) :parent))))
     (romacs-agent-tools--deliver parent (plist-get event :text) #'ignore nil nil 'next)))
@@ -521,98 +494,95 @@ a turn of its own, nothing sent again."
 
 ;;; Recover results across a restart
 
-(defun romacs-agent--recover-owed-ends (session)
-  "SESSION, its ends partial (`romacs-agent--ends-partial'), takes back
-the turn ends it owes its parent from before those it folded, its last
-run's or an earlier one's: from its last delivered
-\(`romacs-agent-tools--woken') on, read from its journal a slice at a
-time (`romacs-agent--read-owed-ends').  Run at its replay's end, before
-its ends go on, or when it was cut."
-  (when (gethash session romacs-agent--ends-partial)
-    (remhash session romacs-agent--ends-partial)
-    (when (and (plist-get (romacs-agent-options session) :parent)
-               (not (romacs-agent-events-p session)) (romacs-agent--owed-p session))
-      (let* ((woken (romacs-agent-tools--woken session))
-             (ends (romacs-agent-ends session))
-             ;; Older than the oldest folded, else than all it has.
-             (stop (if ends (caar (last ends))
-                     (1+ (max (romacs-agent-done-seq session) (romacs-agent-seq session))))))
-        (when (< (1+ woken) stop)
-          (romacs-agent--read-owed-ends session woken stop))))))
+(defun romacs-agent--tell-damage (child)
+  "Tell CHILD's parent of its missing result when it can go on.
+Reserve the notice across load and admission.  Only delivery pays it."
+  (when-let* ((notice (gethash child romacs-agent--recovering-ends))
+              ((consp notice)) ((not (cdr notice)))
+              (id (plist-get (romacs-agent-options child) :parent)))
+    (setcdr notice 'sending)
+    (with-demoted-errors "romacs-agent: could not notify parent: %S"
+      (unwind-protect
+          (when-let* (((romacs-agent--takes-ends-p id))
+                      (row (romacs-agent-get id t)) ((romacs-agent--goes-on-p row))
+                      (parent (romacs-agent-load-session id)))
+            (let ((valid (lambda ()
+                           (or (and (eq parent (romacs-agent-loaded id))
+                                    (equal id (plist-get (romacs-agent-options child) :parent))
+                                    (romacs-agent--goes-on-p parent))
+                               (setcdr notice nil)))))
+              (when (funcall valid)
+                (romacs-agent-tools--deliver parent (car notice) (lambda () (setcdr notice 'told)) valid nil 'next)
+                (when (eq (cdr notice) 'sending) (setcdr notice 'queued)))))
+        (when (eq (cdr notice) 'sending) (setcdr notice nil))))))
 
+(defun romacs-agent--hold-ends (session reason)
+  "Keep SESSION's mark and tell its parent once this load about REASON."
+  (unless (romacs-agent--damaged-ends-p session)
+    (let ((text (format "Could not read back the result of task %s (%s). Use romacs_task_read for its history."
+                        (romacs-agent-id session) reason)))
+      (puthash session (list text) romacs-agent--recovering-ends)
+      (romacs-agent--summary-stale (romacs-agent-id session))
+      (message "%s" text)
+      (romacs-agent--tell-damage session))))
+
+(defun romacs-agent--recover-owed-ends (session &optional manifest)
+  "Read SESSION's outstanding journal through its latest turn.
+MANIFEST is supplied on load.  A live attachment waits for replay."
+  (when (eq (gethash session romacs-agent--ends-partial) t)
+    (unwind-protect
+        (when (and (plist-get (romacs-agent-options session) :parent)
+                   (not (or (romacs-agent-cancelled session) (romacs-agent-events-p session)
+                            (romacs-agent--recovering-ends-p session)))
+                   (romacs-agent--owed-p session)
+                   (not (romacs-agent--ring-host-p session)))
+          (condition-case err
+              (progn
+                (romacs-agent--check-result session manifest)
+                (when (and manifest (gethash session romacs-agent--turns-partial))
+                  (setf (romacs-agent-ends session) nil))
+                (when (> (romacs-agent-seq session) 0)
+                  (romacs-agent--read-owed-ends session (romacs-agent-tools--woken session) (1+ (romacs-agent-seq session)))))
+            (error (romacs-agent--hold-ends session (error-message-string err)))))
+      (remhash session romacs-agent--ends-partial)
+      (romacs-agent--summary-stale (romacs-agent-id session)))))
+
+(add-hook 'romacs-agent-loaded-functions #'romacs-agent--recover-owed-ends -10)
 (add-hook 'romacs-agent-caught-up-functions #'romacs-agent--recover-owed-ends -10)
 (add-hook 'romacs-agent-replay-aborted-functions #'romacs-agent--recover-owed-ends -10)
 
 (defun romacs-agent--read-owed-ends (session woken stop)
-  "Read SESSION's turn ends after its record WOKEN and before STOP back
-from its journal into a copy, `romacs-agent--drain-turn' at a time on a
-timer: its ends and `owed' mark wait (`romacs-agent--recovering-ends-p').
-Read, or failed, they join its own, and go on when not read at once.
-The copy's harness is its start's, its run notes telling each switch."
+  "Fold SESSION from the start to STOP (exclusive), retaining ends past WOKEN.
+While reading or after a failure, keep the mark and hold delivery."
+  (puthash session t romacs-agent--recovering-ends)
+  (romacs-agent--summary-stale (romacs-agent-id session))
   (let* ((probe (romacs-agent--scratch session))
          (journal (expand-file-name "journal.jsonl" (romacs-agent-dir session)))
-         (switched (romacs-agent--switched-from session))
-         ;; Its place looked for near the end alone; else read from the start.
-         (after (and (> woken 0) (not switched) (romacs-agent--journal-file-after session woken (* 2 1024 1024))))
-         (at (if (integerp after) after 0))
+         (at 0)
          (late nil) (step nil))
-    (setf (romacs-agent-ends probe) nil)
-    (romacs-agent--place probe (if switched (intern switched) (romacs-agent-harness session)))
-    (setq step (lambda ()
-                 (condition-case err
-                     (when (setq at (romacs-agent--fold-slices probe journal at stop))
-                       (puthash session t romacs-agent--recovering-ends)
-                       (run-at-time 0 nil step))
-                   (error (setq at nil)
-                          (message "romacs-agent: reading back %s's owed ends failed: %s"
-                                   (romacs-agent-id session) (error-message-string err))))
-                 (unless at
-                   (remhash session romacs-agent--recovering-ends)
-                   (romacs-agent--merge-ends session woken (romacs-agent-ends probe))
-                   (when late (romacs-agent-tools--wake-replayed session))
-                   (romacs-agent-tools--owed-paid session))))
+    (setf (romacs-agent-ends probe) nil (romacs-agent-answering probe) nil
+          (romacs-agent-state probe) 'detached (romacs-agent-interrupted probe) nil
+          (romacs-agent-reply probe) nil (romacs-agent-failed probe) nil
+          (romacs-agent-own-turn probe) nil)
+    (romacs-agent--place probe (romacs-agent--start-harness session))
+    (setq step
+          (lambda ()
+            (condition-case err
+                (if (setq at (romacs-agent--fold-slices probe journal at stop))
+                    (run-at-time 0 nil step)
+                  (romacs-agent--restore-ends session probe woken)
+                  (remhash session romacs-agent--recovering-ends)
+                  (romacs-agent--summary-stale (romacs-agent-id session)))
+              (error (romacs-agent--hold-ends session (error-message-string err))))
+            (when (and late (not (romacs-agent--recovering-ends-p session)))
+              (romacs-agent-tools--wake-replayed session)
+              (romacs-agent--changed session))))
     (funcall step)
     (setq late t)))
 
-(defun romacs-agent--fold-slices (probe journal at stop)
-  "Fold JOURNAL's records from byte AT into PROBE, up to its record STOP,
-a slice at a time for `romacs-agent--drain-turn', one at least: the byte
-to go on from, or nil once done."
-  (let ((deadline (+ (float-time) romacs-agent--drain-turn))
-        (romacs-agent--journal-slice 65536)
-        (romacs-agent-event-functions nil))
-    (while (and (setq at (romacs-agent--fold-slice probe journal at stop)) (< (float-time) deadline)))
-    at))
-
-(defun romacs-agent--fold-slice (probe journal at stop)
-  "Fold a slice of JOURNAL's records from byte AT into PROBE, up to its
-record STOP: the byte after it, or nil once done."
-  (when-let* ((page (romacs-agent--journal-lines journal at)))
-    (catch 'stop
-      (dolist (line (car page) (cdr page))
-        (when-let* ((record (romacs-agent--parse-line line)) ((hash-table-p record)))
-          (when (>= (or (gethash "seq" record) 0) stop) (throw 'stop nil))
-          (romacs-agent--record probe record))))))
-
-(defun romacs-agent--merge-ends (session woken found)
-  "Merge FOUND after WOKEN into SESSION's ends, newest first.
-Keep SESSION's own results for any sequence it already has."
-  (let ((ends (romacs-agent-ends session))
-        (present (make-hash-table)))
-    (dolist (end ends) (puthash (car end) t present))
-    (setf (romacs-agent-ends session)
-          (sort (append ends (cl-loop for end in found
-                                      for seq = (car end)
-                                      when (and (> seq woken) (not (gethash seq present)))
-                                      collect end))
-                :key #'car :lessp #'>))))
-
 (defun romacs-agent-tools--wake-replayed (session)
-  "The turn ends SESSION, a delegated task, held from its parent while it
-replayed go on (`romacs-agent-tools--wake'): its replay over, or cut.
-With none, its `owed' mark, kept while its ends were not known, goes
-when nothing is owed (`romacs-agent-tools--owed-paid')."
-  (when (plist-get (romacs-agent-options session) :parent)
+  "Hand on SESSION's known ends or retire its mark after replay."
+  (when (and (plist-get (romacs-agent-options session) :parent) (not (romacs-agent--partial-ends-p session)))
     (if (romacs-agent-tools--unhanded session) (romacs-agent-tools--wake session)
       (romacs-agent-tools--owed-paid session))))
 
@@ -678,7 +648,7 @@ a sibling's message, sent to TARGET."
             "\nAnswer it with romacs_task_answer, or leave it to the user in its chat.")))
 
 (defvar romacs-agent-tools--asked-parents (make-hash-table :test #'equal)
-  "(TASK-ID . REQUEST-ID) its parent was told of this process: once.")
+  "(TASK-ID . REQUEST-ID) to its newest notice of this process, (PARENT-ID).")
 
 (defun romacs-agent-tools--forget-ask (session request-id)
   "Forget SESSION's notice to its parent about REQUEST-ID."
@@ -689,7 +659,7 @@ a sibling's message, sent to TARGET."
 (defun romacs-agent-tools--ask-parent (session event)
   "Tell SESSION's parent the request EVENT, live, that waits on SESSION's
 user, once, unless SESSION's rule wakes no one or the parent is settled
-\(the user sees it in SESSION's chat): dropped once it is answered."
+\(the user sees it in SESSION's chat): dropped once answered or adopted away."
   (when (eq (plist-get event :type) 'answered)
     (romacs-agent-tools--forget-ask session (plist-get event :request-id)))
   (when-let* (((eq (plist-get event :type) 'approval))
@@ -697,15 +667,17 @@ user, once, unless SESSION's rule wakes no one or the parent is settled
               ((romacs-agent--live-p session))
               (id (plist-get event :request-id))
               (key (cons (romacs-agent-id session) id))
-              ((not (gethash key romacs-agent-tools--asked-parents)))
+              ((not (equal parent-id (car (gethash key romacs-agent-tools--asked-parents)))))
               ((romacs-agent--user-answers-p session id))
               ((not (equal (romacs-agent-tools--wake-rule session) "none")))
               (parent (romacs-agent-load-session parent-id))
               ((romacs-agent--goes-on-p parent)))
-    (puthash key t romacs-agent-tools--asked-parents)
-    (romacs-agent-tools--deliver parent (romacs-agent-tools--question-text session event) #'ignore
-                                 (lambda () (and (gethash id (romacs-agent-approvals session)) t))
-                                 nil 'next)))
+    (let ((notice (puthash key (list parent-id) romacs-agent-tools--asked-parents)))
+      (romacs-agent-tools--deliver parent (romacs-agent-tools--question-text session event) #'ignore
+                                   (lambda () (and (gethash id (romacs-agent-approvals session))
+                                                   (eq notice (gethash key romacs-agent-tools--asked-parents))
+                                                   (equal parent-id (plist-get (romacs-agent-options session) :parent))))
+                                   nil 'next))))
 
 (add-hook 'romacs-agent-event-functions #'romacs-agent-tools--ask-parent)
 
@@ -720,11 +692,6 @@ still waiting on its user that came while it replayed."
 (add-hook 'romacs-agent-caught-up-functions #'romacs-agent-tools--ask-parent-pending)
 
 ;;; Adopting a session
-;;
-;; A session goes under another, its parent from then on as if it had
-;; delegated it: the one parent its ends wake, the one that may message,
-;; answer or cancel it.  Its own tasks stay under it.  Its ends so far
-;; are no news to its new parent.
 
 (defun romacs-agent-tools--parent-id (id)
   "The id of session ID's parent, read without loading it, or nil."
@@ -741,22 +708,31 @@ ID (a loop among them ends the walk)."
     (equal id ancestor)))
 
 (defun romacs-agent-tools--check-adoption (child parent steal)
-  "Refuse CHILD going under PARENT, a session id: none is PARENT's, PARENT
-is CHILD or runs under it, or CHILD is another session's and not STEAL."
+  "Check PARENT can adopt CHILD, taking it from another only with STEAL."
   (let ((id (romacs-agent-id child)) (old (plist-get (romacs-agent-options child) :parent)))
     (unless (romacs-agent-get parent t) (user-error "No session %s" parent))
     (when (romacs-agent-tools--under-p parent id)
       (user-error "Cannot adopt self or ancestor: %s is %s or runs under it" parent id))
+    (when (romacs-agent--cancelled-parent-p parent) (user-error "Cancelled task %s cannot adopt" parent))
     (when (and old (not (equal old parent)) (not steal))
       (user-error "Session %s belongs to session %s: pass steal true to take it over" id old))))
 
-(defun romacs-agent-tools--quiet-ends (child old)
-  "Let CHILD's ends so far wake no one: those waiting for OLD, the id of
-its parent till now (nil: none), go, and its last turn's end counts as
-delivered, kept so across a restart (`romacs-agent-tools--mark-woken')."
-  (romacs-agent-tools--drop-pending child old)
-  (remhash child romacs-agent-tools--held)
-  (romacs-agent-tools--mark-woken child (romacs-agent-done-seq child)))
+(defun romacs-agent-tools--transfer (child old parent wake steal)
+  "Transfer CHILD from OLD to PARENT with WAKE, checking STEAL after I/O."
+  (romacs-agent-tools--woken child)
+  (let ((temp (romacs-mcp-private-temporary (romacs-agent-tools--woken-file child))))
+    (unwind-protect
+        (progn
+          (romacs-agent-tools--check-adoption child parent steal)
+          (unless (equal old (plist-get (romacs-agent-options child) :parent))
+            (user-error "Task changed parents during adoption"))
+          ;; With the file prepared, nothing waits until reparent saves.
+          (romacs-agent-tools--mark-woken child (romacs-agent-done-seq child) temp)
+          (romacs-agent-tools--drop-pending child old)
+          (remhash child romacs-agent-tools--held)
+          (romacs-agent--reparent child parent (or wake (romacs-agent-tools--wake-rule child)))
+          (romacs-agent-tools--owed-paid child))
+      (when (file-exists-p temp) (delete-file temp)))))
 
 (defun romacs-agent-tools--free-parent (old)
   "OLD, a parent's id, lost a task: its own end held while that task
@@ -770,7 +746,8 @@ worked may go, and ends of its other tasks held for it with it."
 delegated it: CHILD-ID's turn ends wake it by WAKE, a rule of
 `romacs-agent-tools--wake-rules' (by default its rule so far, else
 \"end\"), and it may message, answer or cancel CHILD-ID.  CHILD-ID's own
-tasks stay under it.  Its ends so far wake no one.  Refused when
+tasks stay under it.  Its ends so far wake no one; what it asks now, its
+new parent is told.  Refused when
 NEW-PARENT-ID is CHILD-ID or runs under it, and when another session owns
 CHILD-ID, unless STEAL: then that one's ends of it waiting go, and its
 own end held while CHILD-ID worked may go.  Adopting it again only sets
@@ -783,11 +760,11 @@ WAKE, when given.  Kept in its manifest: a restart keeps it.  The
     (if (equal old new-parent-id)
         (when wake
           (romacs-agent--set-options child (plist-put (copy-sequence (romacs-agent-options child)) :wake wake)))
-      (romacs-agent-tools--quiet-ends child old)
-      (romacs-agent--reparent child new-parent-id (or wake (romacs-agent-tools--wake-rule child)))
+      (romacs-agent-tools--transfer child old new-parent-id wake steal)
       ;; Its parents' rows are made again by it: what frees OLD reads them.
       (romacs-agent--raise child (list :type 'reparented :from old))
-      (when old (romacs-agent-tools--free-parent old)))
+      (when old (romacs-agent-tools--free-parent old))
+      (romacs-agent-tools--ask-parent-pending child))
     child))
 
 (provide 'romacs-agent-wake)

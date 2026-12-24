@@ -70,6 +70,7 @@ class ModuleERT(unittest.TestCase):
         result = self.invoke('--selector', 'fixture-skip')
         self.assertEqual(result.returncode, 2)
         self.assertIn('All selected tests skipped', result.stderr)
+        self.assertRegex(result.stdout, r'(?m)^SKIP ')
 
     def test_empty_invalid_selectors_and_load_errors(self):
         for selector in ['"absent"', '(invalid-selector)', '"["']:
@@ -157,7 +158,7 @@ while not (own.exists() and orphan.exists()):
         self.assertNotIn('Traceback', result.stderr)
         self.assertIn('ERT complete:', result.stdout)
         escapees = sorted(self.home.glob('*.pid'))
-        self.assertEqual(len(escapees), 4, 'two from the world build, two from the file')
+        self.assertEqual(len(escapees), 6, 'two from each world build tried, two from the file')
         for pidfile in escapees:
             state = Path(f'/proc/{int(pidfile.read_text())}/stat')
             alive = state.exists() and state.read_text().rsplit(')', 1)[1].split()[0] != 'Z'
@@ -281,7 +282,7 @@ print("ORPHAN", "gone" if not state.exists() else "left", flush=True)
     def test_changed_uses_the_same_ert_roots_as_quick(self):
         runner = runpy.run_path(str(ROOT / 'tools/test-ert'))
         suite = 'test/romacs/lisp/line-move-tests.el'
-        paths = [suite, 'test/romacs/romacs-test/other.el', 'test/gnu/helper.el']
+        paths = [suite, 'test/romacs/other.el', 'test/gnu/helper.el']
         args = unittest.mock.Mock(changed=True, base='beta', transitive=False)
         with patch.object(runner['impact'], 'changed', return_value=paths):
             files, coverage = runner['focused'](args)
@@ -300,7 +301,7 @@ with open({str(record)!r}, 'a') as runs:
         with patch.dict(os.environ, ROMACS_LISP_DIR='/outer/lisp', ROMACS_RUNTIME_ROOT='/outer'):
             self.invoke(binary=fake)
         self.assertEqual([json.loads(line) for line in record.read_text().splitlines()],
-                         [[str(ROOT), str(ROOT / 'lisp')]] * 2)
+                         [[str(ROOT), str(ROOT / 'lisp')]] * 3, 'two world builds tried, then the file')
 
     def test_list_finds_packages_and_library_patterns(self):
         result = subprocess.run([sys.executable, '-IB', 'tools/test-ert', '--list'], cwd=ROOT,
@@ -413,8 +414,8 @@ raise SystemExit(1)
             result = self.invoke(binary=fake)
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn('incomplete=1', result.stdout)
-        world, suite = [json.loads(line) for line in record.read_text().splitlines()]
-        self.assertEqual(world, suite)
+        *worlds, suite = [json.loads(line) for line in record.read_text().splitlines()]
+        self.assertEqual(worlds, [suite] * 2, 'each world build tried and the file share one')
         runtime, mode = Path(suite[0]), suite[1]
         parent = Path(f'/run/user/{os.getuid()}')
         self.assertIn(runtime.parent, (parent, Path('/tmp')))
@@ -561,7 +562,7 @@ signal.pause()
         interrupted = (self.home / 'driver.el').exists
         with (patch.object(tempfile, 'TemporaryDirectory', return_value=nullcontext(self.home)),
               patch.object(subprocess, 'Popen') as spawn):
-            result = run_suite(self.fixture, "'t", None, self.binary, 120, [], None,
+            result = run_suite(self.fixture, "'t", None, self.binary, 120, [], None, [],
                                str(self.home), False, interrupted)
         self.assertTrue(interrupted())
         spawn.assert_not_called()
@@ -572,7 +573,7 @@ signal.pause()
         run_suite = runpy.run_path(str(ROOT / 'tools/test-ert'))['run_suite']
         with patch.object(subprocess, 'Popen') as spawn:
             spawn.return_value.returncode = None
-            result = run_suite(self.fixture, "'t", None, self.binary, 120, [], None,
+            result = run_suite(self.fixture, "'t", None, self.binary, 120, [], None, [],
                                str(self.home), False, lambda: spawn.called)
         self.assertEqual(result['status'], 'incomplete')
         self.assertEqual(result['reason'], 'interrupted')
@@ -593,7 +594,7 @@ signal.pause()
             return submit(pool, fn, path, *args)
 
         with patch.object(executor, 'submit', record), patch.dict(
-                run.__globals__, prepared_store=lambda *a: (None, 'fixture'),
+                run.__globals__, prepared_store=lambda *a: (None, [], 'fixture'),
                 run_suite=lambda path, *a: path, report=lambda path, logs: reported.append(path)):
             results = run(args, files, self.binary, [], lambda: False)
         self.assertEqual(submitted, [files[1], files[2], files[0]])
@@ -635,6 +636,34 @@ signal.pause()
                   if line.startswith('ERT-SCOREBOARD ')]
         self.assertEqual([row['event'] for row in events], ['selected', 'started', 'result', 'started'])
         self.assertEqual(events[-1]['test'], 'interrupted')
+
+    def test_the_summary_names_a_test_over_a_second_of_cpu(self):
+        self.fixture.write_text(''';;; -*- lexical-binding: t -*-
+(ert-deftest busy () (let ((start (float-time (get-internal-run-time))))
+  (while (< (- (float-time (get-internal-run-time)) start) 1.1))))
+(ert-deftest asleep () (sleep-for 1.1))
+''')
+        result = self.invoke('--file', str(self.fixture))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        slow = [line for line in result.stdout.splitlines() if line.startswith('ERT slow:')]
+        self.assertEqual(len(slow), 1, result.stdout)
+        self.assertRegex(slow[0], r'^ERT slow: 1\.\ds CPU busy \(')
+
+    def test_a_name_json_cannot_hold_keeps_the_file_s_counts(self):
+        self.fixture.write_text(r''';;; -*- lexical-binding: t -*-
+(dolist (name (list "caf\u00e9" "caf\303\251" "\351" (string-to-multibyte "\351") "#codes 233"
+                    "#codes \u00e9" "#codes \351"))
+  (let ((symbol (intern name)))
+    (ert-set-test symbol (make-ert-test :name symbol :body (lambda () (should t))
+                                        :file-name (or load-file-name buffer-file-name)))))
+''')
+        logs = self.home / 'logs'
+        result = self.invoke('--file', str(self.fixture), '--logs', str(logs))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn('selected=7 started=7 completed=7', result.stdout)
+        said = next(logs.iterdir()).read_text()
+        for name in ('caf\u00e9', '#codes unibyte 99 97 102 195 169', '#codes unibyte 233', '#codes 4194281'):
+            self.assertIn(f'"event":"started","test":"{name}"', said)
 
     def test_empty_requires_a_complete_zero_report_and_clean_exit(self):
         verdict = runpy.run_path(str(ROOT / 'tools/test-ert'))['verdict']
@@ -704,11 +733,25 @@ if {builds!r} and '--world-build' in sys.argv:
             json.loads(line) for line in record.read_text().splitlines()]
         store = prepare[prepare.index('--world-store') + 1]
         self.assertEqual(store, str(self.home / 'relative' / 'worlds'))
-        self.assertEqual(prepare[-2:], ['--world-build', '--batch'])
+        self.assertEqual(prepare[2:], ['--world-build', '--batch'], 'a preloaded ERT would be source')
         self.assertEqual(run[:4], ['--world-store', store, '-Q', '--batch'])
         self.assertEqual((world, run_world), (None, None))
         self.assertEqual(run_store, store, 'a Romacs the test starts inherits the world store')
         self.assertEqual(compiled, 'on', 'files load compiled Lisp through the store')
+
+    def test_a_suite_that_starts_a_romacs_has_the_ordinary_world_prepared_too(self):
+        fake, record = self.recording_host(builds=True)
+        self.fixture.write_text('(ert-deftest child () (call-process invocation-name nil t nil "--batch"))')
+        self.invoke(binary=fake)
+        prepares = [json.loads(line)[0][2:] for line in record.read_text().splitlines() if '--world-build' in line]
+        self.assertEqual(prepares, [['--world-preload', 'ert', '--world-build', '--batch'], ['--world-build', '--batch']])
+
+    def test_a_host_with_no_preloaded_world_restores_the_ordinary_one(self):
+        fake, record = self.recording_host(builds=True)
+        fake.write_text(fake.read_text() + "if '--world-preload' in sys.argv: sys.exit(1)\n")
+        self.assertIn('ERT batch world: prepared', self.invoke(binary=fake).stdout)
+        *_, (run, *_) = [json.loads(line) for line in record.read_text().splitlines()]
+        self.assertEqual(run[2:4], ['-Q', '--batch'])
 
     def test_runtime_root_is_implicit_for_local_builds_and_explicit_for_reused_hosts(self):
         runner = runpy.run_path(str(ROOT / 'tools/test-ert'))
@@ -741,7 +784,7 @@ if {builds!r} and '--world-build' in sys.argv:
         with patch.dict(os.environ, ROMACS_WORLD_STORE=str(self.home / 'outer')):
             result = self.invoke(binary=fake)
         self.assertIn('ERT batch world: none', result.stdout)
-        _, (run, run_world, compiled, run_store) = [json.loads(line) for line in record.read_text().splitlines()]
+        *_, (run, run_world, compiled, run_store) = [json.loads(line) for line in record.read_text().splitlines()]
         self.assertEqual(run[:2], ['-Q', '--batch'])
         self.assertEqual((run_world, compiled, run_store), ('off', 'off', None),
                          'no store, none inherited from the runner')

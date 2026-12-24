@@ -297,6 +297,29 @@ HOME and global config, signing off."
       (should (stringp (plist-get work :error)))
       (should-not (string-blank-p (plist-get work :error))))))
 
+(ert-deftest vc-review-git-trunk-says-why-git-failed ()
+  (vc-review-tests--with-repo
+    (should (string-match-p "not a git repository"
+                            (plist-get (vc-review-tests--wait (lambda (cb) (vc-git-review-trunk scratch cb))) :error)))))
+
+(ert-deftest vc-review-git-work-without-a-process-for-detached-heads ()
+  "It is answered all the same, and leaves no buffer."
+  (dolist (signal '((error "Too many open files") (quit)))
+    (vc-review-tests--with-repo
+      (vc-review-tests--git repo "worktree" "add" "-q" "--detach" (expand-file-name "loose" scratch))
+      (let* ((make (symbol-function 'make-process)) (before (buffer-list))
+             (work (cl-letf (((symbol-function 'make-process)
+                              (lambda (&rest args)
+                                (if (member "log" (plist-get args :command)) (signal (car signal) (cdr signal)) (apply make args)))))
+                     (let ((result nil) (end (+ (float-time) 5)))
+                       (vc-git-review-work repo "main" (lambda (value) (push value result)))
+                       (while (and (not result) (< (float-time) end))
+                         (condition-case nil (accept-process-output nil 0.05) ((error quit) nil)))
+                       (should (= (length result) 1))
+                       (car result)))))
+        (should (= (length (plist-get work :worktrees)) 2))
+        (should-not (seq-difference (buffer-list) before))))))
+
 (ert-deftest vc-review-opens-on-a-repository-and-logs-a-branch ()
   (vc-review-tests--with-repo
     (let ((tree (expand-file-name "tree" scratch)))
@@ -413,6 +436,13 @@ dirty, an even one clean."
                                     (lambda (_) (error "Stale answer applied")))))
       (vc-review-refresh)
       (funcall late '(:worktrees nil :branches nil)))))
+
+(ert-deftest vc-review-list-says-why-there-is-no-trunk ()
+  (dolist (case '((nil . "No trunk found") ((:error "fatal: no luck") . "fatal: no luck")))
+    (cl-letf (((symbol-function 'vc-fake-review-trunk) (lambda (_root callback) (funcall callback (car case)))))
+      (vc-review-tests--with-list
+        (should (string-search (cdr case) (buffer-string)))
+        (should-not vc-review--loading)))))
 
 (ert-deftest vc-review-list-toggles-settled-work ()
   (cl-letf (((symbol-function 'vc-fake-review-work)

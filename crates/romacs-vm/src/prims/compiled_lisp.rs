@@ -32,7 +32,7 @@ fn compiled_lisp_background(cx, on: Value, delay: Value) {
 // artifact's key).
 //
 // `:store' is the store and `:identity' the compile identity that keys
-// it, each nil while unknown.  Not in GNU.
+// it, each nil while unknown.
 defsubr! { name = "romacs-compiled-lisp-stats", gnu = "romacs:compiled-lisp", effect = Reads,
 fn compiled_lisp_stats(cx) -> Value {
     let (stats, store, identity) = crate::compiled_lisp::stats();
@@ -65,7 +65,7 @@ fn compiled_lisp_stats(cx) -> Value {
 // process's compiled Lisp, made now when nothing has asked it yet; nil
 // without a store, or when it cannot be made yet, which a later load asks
 // again.  A zygote asks it before it forks, so each child inherits it
-// instead of making it at its first compiled load.  Not in GNU.
+// instead of making it at its first compiled load.
 defsubr! { name = "romacs--compiled-lisp-identity", gnu = "romacs:compiled-lisp", effect = Global,
 fn compiled_lisp_identity(cx) -> Value {
     crate::compiled_lisp::identity().map_or(Value::NIL, |identity| cx.string(identity))

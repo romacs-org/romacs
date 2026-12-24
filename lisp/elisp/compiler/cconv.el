@@ -1,4 +1,4 @@
-;;; cconv.el --- Closure conversion for statically scoped Emacs Lisp. -*- lexical-binding: t -*-
+;;; cconv.el --- Closure conversion for statically scoped Lisp. -*- lexical-binding: t -*-
 
 ;; Copyright (C) 2011-2026 Free Software Foundation, Inc.
 
@@ -135,36 +135,6 @@ Returns a form where all lambdas don't have any free variables."
   (let ((res '()))
     (dolist (x s1)
       (unless (memq x s2) (push x res)))
-    (nreverse res)))
-
-(defun cconv--set-diff-map (s m)
-  "Return elements of set S that are not in Dom(M)."
-  (let ((res '()))
-    (dolist (x s)
-      (unless (assq x m) (push x res)))
-    (nreverse res)))
-
-(defun cconv--map-diff (m1 m2)
-  "Return the submap of map M1 that has Dom(M2) removed."
-  (let ((res '()))
-    (dolist (x m1)
-      (unless (assq (car x) m2) (push x res)))
-    (nreverse res)))
-
-(defun cconv--map-diff-elem (m x)
-  "Return the map M minus any mapping for X."
-  ;; Here we assume that X appears at most once in M.
-  (let* ((b (assq x m))
-         (res (if b (remq b m) m)))
-    (cl-assert (null (assq x res))) ;; Check the assumption was warranted.
-    res))
-
-(defun cconv--map-diff-set (m s)
-  "Return the map M minus any mapping for elements of S."
-  ;; Here we assume that X appears at most once in M.
-  (let ((res '()))
-    (dolist (b m)
-      (unless (memq (car b) s) (push b res)))
     (nreverse res)))
 
 (defun cconv--convert-function (args body env parentform &optional docstring)

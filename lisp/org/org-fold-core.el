@@ -289,8 +289,8 @@
                                  'overlays)
   "Internal implementation detail used to hide folded text.
 Can be either `text-properties' or `overlays'.
-The former is faster on large files in Emacs <29, while the latter is
-generally less error-prone with regard to third-party packages.
+The latter is generally less error-prone with regard to third-party
+packages.
 
 Important: This variable must be set before loading Org."
   :group 'org
@@ -315,7 +315,7 @@ When set to non-nil, must be a list containing one or multiple the
 following symbols:
 
 - `grab-invisible': Use `invisible' text property to hide text.  This
-  will reduce the load on Emacs display engine and one may use it if
+  will reduce the load on the display engine and one may use it if
   moving point across folded regions becomes slow.  However, as a side
   effect, some external packages extracting i.e. headlings from folded
   parts of buffer may keep the text invisible.
@@ -337,7 +337,7 @@ following symbols:
   latter is rarely used in practice).
 
 - `ignore-indirect': Do not decouple folding state in the indirect
-  buffers.  This can speed up Emacs display engine (and thus motion of
+  buffers.  This can speed up the display engine (and thus motion of
   point), especially when large number of indirect buffers is being
   used.
 
@@ -400,12 +400,12 @@ The following properties are known:
 (defvar-local org-fold-core--spec-symbols nil
   "Alist holding buffer spec symbols and aliases.
 
-This variable is defined to reduce load on Emacs garbage collector
+This variable is defined to reduce load on the garbage collector
 reducing the number of transiently allocated variables.")
 (defvar-local org-fold-core--spec-list nil
   "List holding buffer spec symbols, but not aliases.
 
-This variable is defined to reduce load on Emacs garbage collector
+This variable is defined to reduce load on the garbage collector
 reducing the number of transiently allocated variables.")
 
 (defvar-local org-fold-core-extend-changed-region-functions nil
@@ -497,7 +497,7 @@ If GLOBAL is non-nil, do not make the property unique in the BUFFER."
 
 The first element of the list is always the current buffer.
 
-This variable is needed to work around Emacs bug#46982, while Emacs
+This variable is needed to work around bug#46982, while Romacs
 does not provide a way `after-change-functions' in any other buffer
 than the buffer where the change was actually made.")
 

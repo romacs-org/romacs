@@ -181,10 +181,9 @@ committed options."
                   (let* ((num (romacs-agent-request-id session))
                          (obj (romacs-agent--agy-config-request session num config-id value)))
                     (cons (gethash "id" obj) obj))))
-        (append (when (and model (not (equal model (plist-get now :model))))
-                  (list (req "model" model)))
-                (when (and effort (not (equal effort (plist-get now :effort))))
-                  (list (req "thought_level" effort)))))))))
+        ;; The model reply reports the new family's effective effort.
+        (cond ((and model (not (equal model (plist-get now :model)))) (list (req "model" model)))
+              ((and effort (not (equal effort (plist-get now :effort)))) (list (req "thought_level" effort)))))))))
 
 (defun romacs-agent--agy-plan (session on from)
   "The request putting SESSION in plan mode when ON, else back in FROM."
@@ -271,6 +270,11 @@ Further mentions remain ordinary text."
   (and (plist-get (romacs-agent-driver-state session) :prompt)
        (zerop (hash-table-count (romacs-agent-approvals session)))))
 
+(defun romacs-agent--agy-held-messages (session)
+  "The texts of SESSION's user's messages that wait for its open reply to end."
+  (cl-loop for event in (plist-get (romacs-agent-driver-state session) :deferred-steers)
+           unless (or (plist-get event :messages) (plist-get event :own)) collect (plist-get event :text)))
+
 (defun romacs-agent--agy-background-waiting-p (session)
   "Whether SESSION's open ACP prompt is parked waiting on background work."
   (let ((state (romacs-agent-driver-state session)))
@@ -354,6 +358,13 @@ Further mentions remain ordinary text."
                   :bypass (romacs-agent--agy-bypass-p session)
                   :reply (romacs-agent-reply session)
                   :interrupted (romacs-agent-interrupted session))
+            (when-let* ((switch (romacs-agent-pending-selection session))
+                        ((member id (plist-get switch :waiting))))
+              (list :switch-effort (plist-get switch :effort)))
+            (when (equal rpc-method "session/prompt")
+              (list :prompt-requests
+                    (cl-loop for handle being the hash-keys of (romacs-agent-approvals session) using (hash-values wire)
+                             when (equal (nth 3 wire) id) collect handle)))
             (when session-resp (list :snapshot-seen t))
             (when (or session-resp (and prompt-resp (plist-get state :subagents)))
               (when-let* ((ids (romacs-agent--agy-existing-subagent-ids session sid)))
@@ -423,6 +434,7 @@ Further mentions remain ordinary text."
   :input #'romacs-agent--agy-input :compact-input 'prompt
   :steerable #'romacs-agent--agy-steerable-p
   :steer-deferred t
+  :held-messages #'romacs-agent--agy-held-messages
   :background-waiting #'romacs-agent--agy-background-waiting-p
   :clear-background-waiting #'romacs-agent--agy-clear-background-waiting
   :interrupt #'romacs-agent--agy-interrupt
@@ -442,19 +454,22 @@ Further mentions remain ordinary text."
       (when (and (null (plist-get state :subagents))
                  (or (null (plist-get state :prompt))
                      (not (plist-get state :seen-seeded))))
-        (let* ((seen (plist-get state :seen-subagents))
+        (let* ((connection (romacs-agent-connection session))
+               (seen (plist-get state :seen-subagents))
                (next-seen (romacs-agent--agy-keep-seen
                            seen (romacs-agent--agy-existing-subagent-ids session)))
                (retired (plist-get state :retired-subagents))
-               (next-retired (if retired retired
-                               (romacs-agent--agy-merge-retired
-                                nil nil (romacs-agent--agy-resumable-subagents session))))
+               (next-retired (or retired
+                                 (and (romacs-agent--same-attachment-p session connection)
+                                      (romacs-agent--agy-merge-retired
+                                       nil nil (romacs-agent--agy-resumable-subagents session)))))
                (next (plist-put (copy-sequence state) :seen-seeded t)))
           (unless (equal next-seen seen)
             (setq next (plist-put next :seen-subagents next-seen)))
           (unless (equal next-retired retired)
             (setq next (plist-put next :retired-subagents next-retired)))
-          (setf (romacs-agent-driver-state session) next))))))
+          (when (romacs-agent--same-attachment-p session connection)
+            (setf (romacs-agent-driver-state session) next)))))))
 
 (add-hook 'romacs-agent-caught-up-functions #'romacs-agent--agy-caught-up)
 

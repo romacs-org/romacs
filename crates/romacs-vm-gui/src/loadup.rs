@@ -1,60 +1,32 @@
-//! Drive GNU's `lisp/loadup.el` in its own order, as far as the VM gets.
+//! Drive a loadup file (lisp/session/romacs-loadup-bootstrap.el, the chain
+//! GNU's `lisp/loadup.el` runs, in its order) form by form, and report what
+//! each of its load sites did.
 //!
-//! GNU's dump runs `temacs -l loadup`: every top-level form of loadup.el in
-//! order, each `(load "FILE")` call loading FILE the way `readevalloop` does.
-//! This module runs THE SAME FILE's forms, read from `ROMACS_LISP_DIR`, in the
-//! same order, with loadup's own conditions (`featurep`, `fboundp`,
-//! `system-type`, `condition-case`) decided by the VM. Its production deviations
-//! are stated here and in the loadup report:
+//! GNU's dump runs `temacs -l loadup`: every top-level form in order, each
+//! `(load "FILE")` call loading FILE the way `readevalloop` does. This module
+//! runs the file's own forms the same way, with one deviation: **a failed load
+//! site does not end the run.** GNU's dump aborts at the first error. Here
+//! each `(load ...)` call written in the file is rewritten to
+//! `(romacs-loadup--load SITE ...)`, which calls the real `load` and, if it
+//! signals anything other than a `file-error`, records the failure and returns
+//! nil, so the NEXT load site still runs. `file-error` is re-signalled because
+//! the file's own handler for it must still see it. Likewise a top-level form
+//! that signals is recorded and the next top-level form runs. Inside each
+//! loaded file, loading is GNU's: the file stops at its first form that
+//! signals, so a file is COMPLETE only if `load` returned normally.
 //!
-//! 1. **A failed load site does not end the run.** GNU's dump aborts at the
-//!    first error. Here each `(load ...)` call written in loadup.el is
-//!    rewritten to `(romacs-loadup--load SITE ...)`, which calls the real
-//!    `load` and, if it signals anything other than a `file-error`, records the
-//!    failure and returns nil, so the NEXT load site still runs. `file-error`
-//!    is re-signalled because loadup.el's own handler for it
-//!    (`(condition-case nil (load "loaddefs") (file-error (load
-//!    "ldefs-boot.el")))`) must still see it. Likewise a top-level loadup form
-//!    that signals is recorded and the next top-level form runs.
-//! 2. **Native declarations replace Custom and faces.** The `custom`,
-//!    `cus-face`, and `faces` sites are reported as NATIVE, not complete.
-//!    Before `simple`, GNU's `inline` and `derived` libraries supply its
-//!    Lisp-owned macro dependencies. Inside each loaded file, loading is GNU's:
-//!    the file stops at its first form that signals. At the pin GNU has no
-//!    per-form fallback in eager mode either: `internal-macroexpand-for-load`
-//!    (macroexp.el:947) signals "Eager macro-expansion failure" and the load
-//!    aborts (measured on GNU 32.0.50 with evidence/loadup/gnu-probe/q.el). So a file is COMPLETE
-//!    only if `load` returned normally, which means every form
-//!    was read and evaluated without error.
-//!
-//! 3. **The drive ends at `(eval top-level t)`; its `subdirs.el` step is
-//!    done in Rust.** loadup.el's last form calls `normal-top-level`
-//!    (startup.el), which starts the session: the session's own startup
-//!    (lisp/session/romacs-gui-loadup.el) takes those steps, so the drive
-//!    does not evaluate the form, and the built world holds the runtime
-//!    alone, nothing of a session's HOME or command line. Of
-//!    `normal-top-level` it keeps one step: loading `subdirs.el` from each
-//!    `load-path` directory (startup.el:612-638), which is how GNU's path
-//!    grows past loadup.el's 7 directories to `org/`, `calendar/`,
-//!    `obsolete/`... [`apply_subdirs`] does it. The entries
-//!    are what GNU's build writes into each `subdirs.el` ([`update_subdirs`],
-//!    a port of `build-aux/update-subdirs`, applied where `lisp/Makefile.in`
-//!    applies it), spliced exactly as `normal-top-level-add-to-load-path`
-//!    (startup.el:472) splices them. ledger/divergences VM2-LP1 says why this is
-//!    Rust rather than GNU's own Lisp.
-//!
-//! Load sites are found in loadup.el's text by [`load_sites`]: an open paren,
+//! Load sites are found in the file's text by [`load_sites`]: an open paren,
 //! the symbol `load`, then whitespace, outside strings, comments and character
 //! literals. Their number and names are cross-checked against GNU's own reader
 //! by evidence/loadup/gnu-probe/sites.el.
+//!
+//! [`installed_load_path`] is GNU's `load-path` when `ROMACS_LISP_DIR` names
+//! GNU's original tree: ledger/divergences VM2-LP1.
 use romacs_vm::Vm;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
-// The VM's window probe also includes this driver by path.
-#[path = "loadup/forms.rs"]
 mod forms;
-#[path = "loadup/report.rs"]
 mod report;
 use forms::scan_forms;
 pub use report::Report as Loadup;
@@ -84,8 +56,6 @@ pub enum Outcome {
     Partial { forms: usize, failed: usize, line: usize, source: String, error: String, total: Total },
     /// `load` with NOERROR found no file (GNU returns nil the same way).
     Absent,
-    /// Native declarations own this subsystem; the GNU file was not loaded.
-    Native,
     /// `load` signalled `file-missing` before reading a form: the file is not
     /// in this tree (GNU generates some of these at build time).
     Missing { error: String },
@@ -129,42 +99,27 @@ pub struct FormFailure {
 /// Returns an error for unbalanced lists, a top-level atom or string,
 /// or a load site whose file name is not a literal string.
 pub fn load_sites(source: &str) -> Result<(Vec<Span>, Vec<Site>), String> {
-    scan_forms(source, true)
-}
-
-/// Read top-level form spans `(start, end, line)` without interpreting nested load calls.
-///
-/// # Errors
-/// Returns an error for unbalanced lists or a top-level atom or string.
-pub fn form_spans(source: &str) -> Result<Vec<Span>, String> {
-    scan_forms(source, false).map(|(spans, _)| spans)
+    scan_forms(source)
 }
 
 /// The wrapper every rewritten load site calls. Plain functions only, defined
 /// before GNU's byte-run.el replaces `defun`. Each site appends one entry to
 /// `romacs-loadup--log`: (SITE . ok), (SITE . absent) or (SITE error DATA).
-/// `romacs-loadup--adapt` enables raw loadup.el's two adaptations (deviation
-/// 2); the shared bootstrap states its own, so it runs every site as written.
-const WRAPPER: &str = r#"
+const WRAPPER: &str = r"
 (setq romacs-loadup--log nil)
 (defun romacs-loadup--load (site file &optional noerror nomessage nosuffix must-suffix)
   (condition-case romacs-loadup--error
-      (if (and romacs-loadup--adapt (member file '("custom" "cus-face" "faces")))
-          (progn (setq romacs-loadup--log (cons (cons site 'native) romacs-loadup--log)) nil)
-        (when (and romacs-loadup--adapt (equal file "simple"))
-          (load "inline")
-          (load "derived"))
-        (if (load file noerror nomessage nosuffix must-suffix)
-            (progn (setq romacs-loadup--log (cons (cons site 'ok) romacs-loadup--log)) t)
-          (setq romacs-loadup--log (cons (cons site 'absent) romacs-loadup--log))
-          nil))
+      (if (load file noerror nomessage nosuffix must-suffix)
+          (progn (setq romacs-loadup--log (cons (cons site 'ok) romacs-loadup--log)) t)
+        (setq romacs-loadup--log (cons (cons site 'absent) romacs-loadup--log))
+        nil)
     (error
      (setq romacs-loadup--log
            (cons (cons site (cons 'error romacs-loadup--error)) romacs-loadup--log))
      (if (memq (car romacs-loadup--error) '(file-error file-missing))
          (signal (car romacs-loadup--error) (cdr romacs-loadup--error)))
      nil)))
-"#;
+";
 
 /// Rewrite every load site of `form_text` (which starts at `offset` in
 /// loadup.el) to call the wrapper with its site index.
@@ -181,43 +136,6 @@ fn rewrite(form_text: &str, offset: usize, sites: &[Site]) -> String {
     out
 }
 
-/// Run loadup.el of the Lisp tree `dir` in this VM. For GNU's original
-/// tree `load-path` is `(DIR)`, as GNU's temacs has it before loadup.el adds
-/// its own subdirectories, and grows by the subdirs step; a runtime tree's
-/// is the one its layout declares (`lisp_layout::own_load_path`), where
-/// loadup.el is a library like any other.
-///
-/// # Errors
-/// Fails if the tree or driver cannot be read, the VM cannot run the driver
-/// or recover its load log, or the fallback command definitions cannot be loaded.
-/// Individual load site and top-level errors are recorded in the report.
-pub fn drive(vm: &mut Vm, dir: &Path) -> Result<Loadup, String> {
-    let begun = std::time::Instant::now();
-    let dir = dir.canonicalize().map_err(|e| format!("GNU lisp directory {}: {e}", dir.display()))?;
-    let gnu = crate::lisp_layout::gnu_original(&dir);
-    let search = if gnu { vec![dir.clone()] } else { crate::lisp_layout::own_load_path(&dir)? };
-    let file = crate::lisp_layout::locate(&search, "loadup").ok_or_else(|| format!("{}: no loadup.el", dir.display()))?;
-    vm.set_load_path(&search)?;
-    let mut loadup = run_recorded(vm, &file, &search, true)?;
-    let mut path: Vec<PathBuf> = load_path(vm)?.into_iter().map(PathBuf::from).collect();
-    if gnu {
-        // normal-top-level's subdirs loop, the one step of it the drive keeps.
-        let (grown, applied, subdirs_skipped) = apply_subdirs(load_path(vm)?, &dir);
-        path = grown.into_iter().map(PathBuf::from).collect();
-        vm.set_load_path(&path)?;
-        loadup.subdirs = applied;
-        loadup.subdirs_skipped = subdirs_skipped;
-    }
-    loadup.load_path_len = path.len();
-    if loadup.rows.iter().any(|row| row.site.name == "simple" && matches!(row.outcome, Outcome::Partial { .. })) {
-        let simple = resolve(&path, "simple").ok_or("no simple.el on the load path")?;
-        let source = std::fs::read_to_string(simple).map_err(|e| e.to_string())?;
-        loadup.command_definitions = load_line_command_definitions(vm, &source)?;
-    }
-    loadup.seconds = begun.elapsed().as_secs_f64();
-    Ok(loadup)
-}
-
 /// GNU's installed `load-path` for the Lisp directory `dir`: for GNU's
 /// original tree (`lisp_layout::gnu_original`), `(DIR)` grown by
 /// `normal-top-level`'s subdirs loop ([`apply_subdirs`]), as a dumped GNU
@@ -228,7 +146,7 @@ pub fn drive(vm: &mut Vm, dir: &Path) -> Result<Loadup, String> {
 /// Returns an error when the root cannot be resolved or an entry has
 /// subdirectories outside the domain reproduced by [`apply_subdirs`].
 pub fn installed_load_path(dir: &Path) -> Result<Vec<PathBuf>, String> {
-    let dir = dir.canonicalize().map_err(|e| format!("GNU lisp directory {}: {e}", dir.display()))?;
+    let dir = dir.canonicalize().map_err(|e| format!("Lisp directory {}: {e}", dir.display()))?;
     if !crate::lisp_layout::gnu_original(&dir) { return Ok(vec![]); }
     let (path, _, skipped) = apply_subdirs(vec![dir.to_string_lossy().into_owned()], &dir);
     if let Some((entry, why)) = skipped.first() { return Err(format!("subdirs.el of {entry}: {why}")); }
@@ -236,10 +154,7 @@ pub fn installed_load_path(dir: &Path) -> Result<Vec<PathBuf>, String> {
 }
 
 /// Run `bootstrap` (lisp/session/romacs-loadup-bootstrap.el, the chain the batch
-/// package runner preloads) on `load_path`, as that runner does: the path is
-/// already GNU's installed one, so the drive adds no subdirs step and no
-/// adaptation of its own; the file's adaptations are its forms. Deviation 1
-/// still holds: a failing site is recorded and the next form runs.
+/// package runner preloads) on `load_path`, as that runner does.
 ///
 /// # Errors
 /// Fails if the load path or prelude cannot be installed, the file cannot be
@@ -247,33 +162,25 @@ pub fn installed_load_path(dir: &Path) -> Result<Vec<PathBuf>, String> {
 pub fn drive_bootstrap(vm: &mut Vm, bootstrap: &Path, load_path: &[PathBuf]) -> Result<Loadup, String> {
     let begun = std::time::Instant::now();
     vm.set_load_path(load_path)?;
-    let mut loadup = run_recorded(vm, bootstrap, load_path, false)?;
+    let mut loadup = run_recorded(vm, bootstrap, load_path)?;
     loadup.load_path_len = load_path.len();
     loadup.seconds = begun.elapsed().as_secs_f64();
     Ok(loadup)
 }
 
-/// Whether the top-level FORM is loadup.el's `(eval top-level)`, with or
-/// without its dialect argument (GNU 27.1 has none), as the reader reads it.
-/// A form the reader refuses is not it: its own evaluation reports that.
-fn starts_session(vm: &mut Vm, form: &str) -> bool {
-    let test = format!("(let ((f (quote {form}\n))) (and (eq (car-safe f) 'eval) (eq (car-safe (cdr f)) 'top-level) (null (nthcdr 3 f))))");
-    vm.eval_source(&test).is_ok_and(|answer| answer != romacs_vm::Fixed::NIL)
-}
-
 /// `run`, with the loader's steps its report reads recorded for the run
 /// only: the session after it keeps no record of them.
-fn run_recorded(vm: &mut Vm, file: &Path, search: &[PathBuf], adapt: bool) -> Result<Loadup, String> {
+fn run_recorded(vm: &mut Vm, file: &Path, search: &[PathBuf]) -> Result<Loadup, String> {
     let recording = vm.recording_load_steps();
     vm.record_load_steps(true);
-    let loadup = run(vm, file, search, adapt);
+    let loadup = run(vm, file, search);
     vm.record_load_steps(recording);
     loadup
 }
 
 /// Every top-level form of `file` in order, its load sites through the
 /// wrapper; each site's file is found on `search` as `load` finds it.
-fn run(vm: &mut Vm, file: &Path, search: &[PathBuf], adapt: bool) -> Result<Loadup, String> {
+fn run(vm: &mut Vm, file: &Path, search: &[PathBuf]) -> Result<Loadup, String> {
     // Through the host boundary, so a world build records the file it ran.
     let loadup = romacs_vm::host::canonicalize(file).map_err(|e| format!("{}: {e}", file.display()))?;
     let source = romacs_vm::host::read_to_string(&loadup).map_err(|e| format!("{}: {e}", loadup.display()))?;
@@ -282,18 +189,24 @@ fn run(vm: &mut Vm, file: &Path, search: &[PathBuf], adapt: bool) -> Result<Load
     // Romacs's own runtime (its Lisp-written primitives), as every GUI path installs.
     vm.install_lisp_prelude()?;
     vm.eval_source(WRAPPER)?;
-    vm.eval_source(&format!("(setq romacs-loadup--adapt {})", if adapt { "t" } else { "nil" }))?;
     let trace = evaluate_forms(vm, &loadup, &source, &spans, &sites, search)?;
     let rows = trace.rows(vm, sites, search, &file_name)?;
-    Ok(Loadup { loadup, forms: spans.len(), rows, form_failures: trace.failures, seconds: 0.0, subdirs: vec![],
-                subdirs_skipped: vec![], load_path_len: 0, command_definitions: vec![] })
+    Ok(Loadup { loadup, forms: spans.len(), rows, form_failures: trace.failures, seconds: 0.0, load_path_len: 0 })
 }
 
 #[derive(Default)]
 struct Trace {
     failures: Vec<FormFailure>,
-    // Steps of the VM's loader, per site invocation: (site, from, to).
-    windows: Vec<(usize, usize, usize)>,
+    windows: Vec<Window>,
+}
+
+/// One invocation of a load site: the file `load` found for it, and the
+/// steps of the VM's loader from its first to the next site's.
+struct Window {
+    site: usize,
+    path: Option<PathBuf>,
+    from: usize,
+    to: usize,
 }
 
 fn evaluate_forms(
@@ -305,8 +218,6 @@ fn evaluate_forms(
         let (inside, rest) = remaining.split_at(remaining.partition_point(|site| site.form == k));
         remaining = rest;
         let form = &source[start..end];
-        // The session's own startup runs what this form starts (deviation 3).
-        if starts_session(vm, form) { continue; }
         let text = rewrite(form, start, inside);
         let from = vm.load_steps().len();
         let logged = log_len(vm)?;
@@ -319,11 +230,10 @@ fn evaluate_forms(
         let mut cursor = from;
         for site in invoked {
             let path = resolve(search, &sites[site - 1].name);
-            match first_step(vm, cursor, to, path.as_deref()) {
-                Some(begin) => { trace.windows.push((site, begin, to)); cursor = begin + 1; }
-                // No step of its own (missing file, or stopped before form 1).
-                None => trace.windows.push((site, to, to)),
-            }
+            let first = first_step(vm, cursor, to, path.as_deref());
+            if let Some(begin) = first { cursor = begin + 1; }
+            // None: no step of its own (missing file, or stopped before form 1).
+            trace.windows.push(Window { site, path, from: first.unwrap_or(to), to });
         }
         if let Err(error) = outcome {
             trace.failures.push(FormFailure { form: k, line, source: form.to_owned(), error });
@@ -332,8 +242,8 @@ fn evaluate_forms(
     // Close each site's window at the next site's own start.
     let windows = &mut trace.windows;
     for i in 0..windows.len() {
-        if let Some(next) = windows[i + 1..].iter().map(|w| w.1).find(|&n| n > windows[i].1) {
-            windows[i].2 = windows[i].2.min(next);
+        if let Some(next) = windows[i + 1..].iter().map(|w| w.from).find(|&n| n > windows[i].from) {
+            windows[i].to = windows[i].to.min(next);
         }
     }
     Ok(trace)
@@ -345,26 +255,28 @@ impl Trace {
             file: vm.load_step_file(step).to_string_lossy().into_owned(), ordinal: step.ordinal, line: step.line,
             ok: step.status == romacs_vm::LoadStepStatus::Ok, error: step.error.clone(), source: step.source.clone(),
         }).collect();
-        // GNU's directory leads the path in both regimes.
+        // The Lisp directory leads the path.
         let gnu = search.first().map_or(Path::new(""), PathBuf::as_path);
         let mut rows = vec![];
         for site in sites {
             let entry = log_entry(vm, site.index)?;
-            let path = resolve(search, &site.name);
-            let window = self.windows.iter().find(|w| w.0 == site.index).map(|w| (w.1, w.2));
-            let (own, nested) = match (window, path.as_ref()) {
-                (Some((from, to)), Some(path)) => split_steps(&steps[from.min(steps.len())..to.min(steps.len())], path, gnu),
+            // A site called again has the steps of its first call and, as
+            // its outcome in the log, the file its last call found.
+            let calls = || self.windows.iter().filter(|w| w.site == site.index);
+            let window = calls().next();
+            let path = calls().next_back().and_then(|w| w.path.as_deref());
+            let (own, nested) = match (window, path) {
+                (Some(w), Some(path)) => split_steps(&steps[w.from.min(steps.len())..w.to.min(steps.len())], path, gnu),
                 _ => (vec![], vec![]),
             };
             let outcome = match entry.as_deref() {
                 None => self.not_reached(&site, file),
                 Some("ok") => Outcome::Complete { forms: own.iter().filter(|s| s.ok).count() },
                 Some("absent") => Outcome::Absent,
-                Some("native") => Outcome::Native,
                 Some(error) if own.is_empty() && path.is_none() && error.starts_with("(file-missing") => {
                     Outcome::Missing { error: error.to_owned() }
                 }
-                Some(error) => partial(vm, &own, error, path.as_deref()),
+                Some(error) => partial(vm, &own, error, path),
             };
             rows.push(Row { site, outcome, nested });
         }
@@ -389,45 +301,6 @@ fn partial(vm: &mut Vm, own: &[Done], error: &str, path: Option<&Path>) -> Outco
     let total = path.map_or(Total::Forms(0), |p| total_forms(vm, p));
     let error = if step_error.is_empty() { error.to_owned() } else { format!("{step_error} | condition {error}") };
     Outcome::Partial { forms, failed: forms + 1, line, source, error, total }
-}
-
-fn load_line_command_definitions(vm: &mut Vm, source: &str) -> Result<Vec<(String, usize)>, String> {
-    let mut loaded = vec![];
-    let (spans, _) = load_sites(source)?;
-    let declarations = [
-        ("defcustom", "track-eol"), ("defcustom", "goal-column"),
-        ("defvar", "temporary-goal-column"), ("defcustom", "line-move-ignore-invisible"),
-        ("defcustom", "line-move-visual"),
-        ("defun", "line-move"), ("defun", "line-move-visual"), ("defun", "line-move-1"),
-        ("defun", "move-beginning-of-line"), ("defun", "move-end-of-line"),
-    ];
-    for (kind, name) in declarations {
-        let predicate = if kind == "defun" { "fboundp" } else { "boundp" };
-        if vm.eval_source(&format!("({predicate} '{name})"))?.display()? != "nil" { continue; }
-        let prefix = format!("({kind} {name}");
-        let definitions: Vec<_> = spans.iter().filter(|&&(start, end, _)| {
-            source[start..end].strip_prefix(&prefix)
-                .is_some_and(|tail| tail.starts_with(char::is_whitespace))
-        }).collect();
-        if definitions.len() > 1 { return Err(format!("ambiguous GNU definition: {name}")); }
-        if let Some(&&(start, end, line)) = definitions.first() {
-            vm.eval_source(&source[start..end])?;
-            loaded.push((name.to_owned(), line));
-        }
-    }
-    Ok(loaded)
-}
-
-/// `load-path` as strings.
-///
-/// # Errors
-/// Fails if the VM cannot report the length or a path entry as a string.
-pub fn load_path(vm: &mut Vm) -> Result<Vec<String>, String> {
-    let n: usize = vm.eval_source("(length load-path)")?.display()?.parse().map_err(|e| format!("load-path length: {e}"))?;
-    (0..n).map(|i| {
-        let printed = vm.eval_source(&format!("(nth {i} load-path)"))?.display()?;
-        serde_json::from_str::<String>(&printed).map_err(|e| format!("load-path element {i} {printed}: {e}"))
-    }).collect()
 }
 
 /// Reproduce GNU's `build-aux/update-subdirs DIR` run in the C locale
@@ -581,13 +454,13 @@ fn invoked_since(vm: &mut Vm, before: usize) -> Result<Vec<usize>, String> {
 /// "ok", "absent", the printed error data, or None when never called.
 fn log_entry(vm: &mut Vm, site: usize) -> Result<Option<String>, String> {
     let v = vm.eval_source(&format!(
-        "(let ((e (assq {site} romacs-loadup--log))) (cond ((null e) nil) ((eq (cdr e) 'ok) \"ok\") ((eq (cdr e) 'absent) \"absent\") ((eq (cdr e) 'native) \"native\") (t (format \"%S\" (cdr (cdr e))))))"
+        "(let ((e (assq {site} romacs-loadup--log))) (cond ((null e) nil) ((eq (cdr e) 'ok) \"ok\") ((eq (cdr e) 'absent) \"absent\") (t (format \"%S\" (cdr (cdr e))))))"
     ));
     let v = match v {
         Ok(v) => v,
         // `format` may itself be broken by a partly loaded GNU file; fall back to prin1 of the data.
         Err(_) => vm.eval_source(&format!(
-            "(let ((e (assq {site} romacs-loadup--log))) (cond ((null e) nil) ((eq (cdr e) 'ok) \"ok\") ((eq (cdr e) 'absent) \"absent\") ((eq (cdr e) 'native) \"native\") (t (prin1-to-string (cdr (cdr e))))))"
+            "(let ((e (assq {site} romacs-loadup--log))) (cond ((null e) nil) ((eq (cdr e) 'ok) \"ok\") ((eq (cdr e) 'absent) \"absent\") (t (prin1-to-string (cdr (cdr e))))))"
         ))?,
     };
     if v == romacs_vm::Fixed::NIL { return Ok(None); }

@@ -88,7 +88,6 @@
 
 (eval-when-compile (require 'cl-lib))
 
-(declare-function widget-put "wid-edit" (widget property value))
 
 ;;; Completion table manipulation
 
@@ -700,9 +699,8 @@ for use at QPOS."
     ;; Make sure `requote' worked.
     (if (equal (funcall unquote qstring) completion)
 	(cons qstring qpoint)
-      ;; If requote failed (e.g. because sifn-requote did not handle
-      ;; Tramp's "/foo:/bar//baz -> /foo:/baz" truncation), then at least
-      ;; try requote properly.
+      ;; If requote failed (e.g. on Tramp's "/foo:/bar//baz -> /foo:/baz"
+      ;; truncation), then at least try requote properly.
       (let ((qstr (funcall qfun completion)))
 	(cons qstr (length qstr))))))
 
@@ -791,7 +789,6 @@ for use at QPOS."
 
 (defgroup minibuffer nil
   "Controlling the behavior of the minibuffer."
-  :link '(custom-manual "(emacs)Minibuffer")
   :group 'environment)
 
 (defvar minibuffer-message-properties nil
@@ -813,7 +810,7 @@ for use at QPOS."
 (defun minibuffer-message (message &rest args)
   "Temporarily display MESSAGE at the end of minibuffer text.
 This function is designed to be called from the minibuffer, i.e.,
-when Emacs prompts the user for some input, and the user types
+when Romacs prompts the user for some input, and the user types
 into the minibuffer.  If called when the current buffer is not
 the minibuffer, this function just calls `message', and thus
 displays MESSAGE in the echo-area.
@@ -1076,7 +1073,7 @@ Intended to be called via `clear-message-function'."
 
 (defun minibuffer-completion-contents ()
   "Return the user input in a minibuffer before point as a string.
-In Emacs 22, that was what completion commands operated on.
+Completion commands once operated on that string.
 If the current buffer is not a minibuffer, return everything before point."
   (declare (obsolete nil "24.4"))
   (buffer-substring (minibuffer-prompt-end) (point)))
@@ -3784,57 +3781,6 @@ same as `substitute-in-file-name'."
     (setq filename (substring filename (1+ (match-beginning 0)))))
   (substitute-in-file-name filename))
 
-(defun completion--sifn-requote (upos qstr)
-  ;; We're looking for (the largest) `qpos' such that:
-  ;; (equal (substring (substitute-in-file-name qstr) 0 upos)
-  ;;        (substitute-in-file-name (substring qstr 0 qpos)))
-  ;; Big problem here: we have to reverse engineer substitute-in-file-name to
-  ;; find the position corresponding to UPOS in QSTR, but
-  ;; substitute-in-file-name can do anything, depending on file-name-handlers.
-  ;; substitute-in-file-name does the following kind of things:
-  ;; - expand env-var references.
-  ;; - turn backslashes into slashes.
-  ;; - truncate some prefix of the input.
-  ;; - rewrite some prefix.
-  ;; Some of these operations are written in external libraries and we'd rather
-  ;; not hard code any assumptions here about what they actually do.  IOW, we
-  ;; want to treat substitute-in-file-name as a black box, as much as possible.
-  ;; Kind of like in rfn-eshadow-update-overlay, only worse.
-  ;; Example of things we need to handle:
-  ;; - Tramp (substitute-in-file-name "/foo:~/bar//baz") => "/scpc:foo:/baz".
-  ;; - Cygwin (substitute-in-file-name "C:\bin") => "/usr/bin"
-  ;;          (substitute-in-file-name "C:\") => "/"
-  ;;          (substitute-in-file-name "C:\bi") => "/bi"
-  (let* ((ustr (substitute-in-file-name qstr))
-         (uprefix (substring ustr 0 upos))
-         qprefix)
-    (if (eq upos (length ustr))
-        ;; Easy and common case.  This not only speed things up in a very
-        ;; common case but it also avoids problems in some cases (bug#53053).
-        (cons (length qstr) #'minibuffer-maybe-quote-filename)
-      ;; Main assumption: nothing after qpos should affect the text before upos,
-      ;; so we can work our way backward from the end of qstr, one character
-      ;; at a time.
-      ;; Second assumption: If qpos is far from the end this can be a bit slow,
-      ;; so we speed it up by doing a first loop that skips a word at a time.
-      ;; This word-sized loop is careful not to cut in the middle of env-vars.
-      (while (let ((boundary (string-match "\\(\\$+{?\\)?\\w+\\W*\\'" qstr)))
-               (and boundary
-                    ;; Try and make sure we keep the largest `qpos' (bug#72176).
-                    (not (string-match-p "/[/~]" qstr boundary))
-                    (progn
-                      (setq qprefix (substring qstr 0 boundary))
-                      (string-prefix-p uprefix
-                                       (substitute-in-file-name qprefix)))))
-        (setq qstr qprefix))
-      (let ((qpos (length qstr)))
-        (while (and (> qpos 0)
-                    (string-prefix-p uprefix
-                                     (substitute-in-file-name
-                                      (substring qstr 0 (1- qpos)))))
-          (setq qpos (1- qpos)))
-        (cons qpos #'minibuffer-maybe-quote-filename)))))
-
 (defun completion--sifn-boundaries (string table pred suffix)
   "Return completion boundaries on file name STRING.
 
@@ -4284,7 +4230,7 @@ Like `internal-complete-buffer', but removes BUFFER from the completion list."
 
 (defun completion--merge-suffix (completion point suffix)
   "Merge end of COMPLETION with beginning of SUFFIX.
-Simple generalization of the \"merge trailing /\" done in Emacs-22.
+Simple generalization of the \"merge trailing /\" in completion.
 Return the new suffix."
   (if (and (not (zerop (length suffix)))
            (string-match "\\(.+\\)\n\\1" (concat completion "\n" suffix)
@@ -4360,7 +4306,7 @@ Some arcane rules:
 If `]' is in this string, it must come first.
 If `^' is in this string, it must not come first.
 If `-' is in this string, it must come first or right after `]'.
-In other words, if S is this string, then `[S]' must be a valid Emacs regular
+In other words, if S is this string, then `[S]' must be a valid Lisp regular
 expression (not containing character ranges like `a-z')."
   :set (lambda (symbol value)
          (set-default symbol value)

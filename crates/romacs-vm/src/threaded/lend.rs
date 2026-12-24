@@ -733,9 +733,6 @@ pub(super) fn loader_error(e: &mut Engine<'_>, p: Primitive, start: usize, argc:
     if error == "native stack exhausted while compiling Lisp" {
         native_stack_failure(e, &error);
     } else {
-        if let Some((condition, data)) = e.vm.primitive_condition(p, start, argc, &error) {
-            e.escape = Some(Escape::Signal(condition, data));
-        }
-        e.error = Some(error);
+        super::primitives::legacy_failed(e, p, start, argc, error);
     }
 }

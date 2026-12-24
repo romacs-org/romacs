@@ -80,14 +80,16 @@ pub(crate) fn watch_syntax_properties(
 ) -> Result<(), crate::quit::Stopped> {
     if text.syntax.borrow().watched_prop_gen == text.syntax_value_gen { return Ok(()); }
     let key = crate::store_val::store_key(crate::properties::Key::SYNTAX_TABLE);
-    // A text without the key has no run to read.
-    let end = if text.store().has_prop_key(key) { text.len_bytes() } else { 0 };
+    let (props, bit) = (text.store().props(), romacs_store::props::key_bit(key));
     let mut steps = crate::quit::Steps::default();
-    for (_, props) in text.store().prop_runs(0..end) {
+    let mut at = 0;
+    // Only the runs carrying the key are read, however many others there are.
+    while let Some((run, set)) = props.find_first_in(at..props.len(), bit, |_| true) {
+        at = run.end;
         #[cfg(test)]
         WATCHED.with(|runs| runs.set(runs.get() + 1));
         if steps.tick() && stop.due() { return Err(crate::quit::Stopped); }
-        let Some(prop) = props.get(key) else { continue };
+        let Some(prop) = set.get(key) else { continue };
         if let Some(i) = pool.resolve(&prop.value).index_if(3).filter(|&i| i < conses.len()) {
             conses.watch.watch(i, crate::list_index::Kind::Syntax as usize);
         }

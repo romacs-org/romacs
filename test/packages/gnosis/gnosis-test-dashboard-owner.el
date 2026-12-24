@@ -129,27 +129,6 @@
         (should (equal successor-text (buffer-string)))
         (should (equal original (gnosis-test-dashboard-owner--snapshot original-db)))))))
 
-(ert-deftest gnosis-dashboard-owner-delete-cancel-and-success ()
-  "Cancel preserves rows and selection; confirmed deletion remains physical."
-  (gnosis-test-dashboard-owner--with-databases
-    (gnosis-dashboard-output-themata '(42 43))
-    (call-interactively (local-key-binding (kbd "m")))
-    (let ((before (buffer-string))
-          (original (gnosis-test-dashboard-owner--snapshot original-db))
-          (successor (gnosis-test-dashboard-owner--snapshot successor-db)))
-      (cl-letf (((symbol-function 'y-or-n-p) (lambda (&rest _) nil)))
-        (call-interactively (local-key-binding (kbd "d"))))
-      (should (equal '(42) gnosis-dashboard--selected-ids))
-      (should (equal before (buffer-string)))
-      (should (equal original (gnosis-test-dashboard-owner--snapshot original-db)))
-      (cl-letf (((symbol-function 'y-or-n-p) (lambda (&rest _) t)))
-        (call-interactively (local-key-binding (kbd "d"))))
-      (should-not (gnosis-get 'keimenon 'themata '(= id 42)))
-      (should (equal "Unrelated" (gnosis-get 'keimenon 'themata '(= id 43))))
-      (should (equal '(43) gnosis-dashboard-themata-current-ids))
-      (should-not gnosis-dashboard--selected-ids)
-      (should (equal successor (gnosis-test-dashboard-owner--snapshot successor-db))))))
-
 (ert-deftest gnosis-dashboard-owner-projection-keeps-producing-database ()
   "Mode hooks cannot relabel original rows as belonging to a new database."
   (gnosis-test-dashboard-owner--with-databases
@@ -270,6 +249,55 @@ When AT-NODE is non-nil, replace ownership during node selection instead."
   "Final no and quit preserve selection; yes links only selected themata."
   (dolist (change '(no quit success))
     (gnosis-test-dashboard-owner--bulk-link change)))
+
+(ert-deftest gnosis-dashboard-owner-question-keeps-its-rows ()
+  "Marking another row while a question is open does not retarget the command."
+  (dolist (key '("d" "s" "t" "b"))
+    (gnosis-test-dashboard-owner--with-databases
+      (gnosis--insert-into 'nodes '(["node-1" "disposable.org" "Target" "0" nil nil nil]))
+      (gnosis-update 'themata '(= keimenon "Original too") '(= id 43))
+      (gnosis-dashboard-output-themata '(42 43))
+      (call-interactively (local-key-binding (kbd "m")))
+      (cl-flet ((row () (list (gnosis-select '* 'themata '(= id 43))
+                              (gnosis-select '* 'thema-tag '(= thema-id 43))
+                              (gnosis-select '* 'scheduler-state '(= thema-id 43))))
+                (other () (gnosis-dashboard--goto-id 43)
+                  (unless (member 43 gnosis-dashboard--selected-ids)
+                    (call-interactively (local-key-binding (kbd "m"))))))
+        (let ((before (row))
+              (original (gnosis-test-dashboard-owner--snapshot original-db)))
+          (cl-letf (((symbol-function 'y-or-n-p) (lambda (&rest _) (other) t))
+                    ((symbol-function 'read-string) (lambda (&rest _) (other) "Original"))
+                    ((symbol-function 'gnosis-completing-read) (lambda (&rest _) "Target"))
+                    ((symbol-function 'completing-read-multiple)
+                     (lambda (&rest _) (other) '("+new"))))
+            (ert-info ((concat "Key " key))
+              (call-interactively (local-key-binding (kbd key)))
+              (should (equal before (row)))
+              (should-not (equal original
+                                 (gnosis-test-dashboard-owner--snapshot original-db))))))))))
+
+(ert-deftest gnosis-dashboard-owner-redrawn-for-successor ()
+  "A view redrawn from another database during a question is not edited."
+  (dolist (key '("t" "r"))
+    (gnosis-test-dashboard-owner--with-databases
+      (cl-flet ((draw () (if (equal key "t") (gnosis-dashboard-output-themata '(42))
+                           (gnosis-dashboard-output-tags))))
+        (draw)
+        (let ((original (gnosis-test-dashboard-owner--snapshot original-db))
+              (successor (gnosis-test-dashboard-owner--snapshot successor-db)))
+          (cl-letf* ((answer (lambda (value)
+                               (setq gnosis-db successor-db gnosis-dir successor-dir)
+                               (draw)
+                               value))
+                     ((symbol-function 'read-string)
+                      (lambda (&rest _) (funcall answer "renamed")))
+                     ((symbol-function 'completing-read-multiple)
+                      (lambda (&rest _) (funcall answer '("+new")))))
+            (should-error (call-interactively (local-key-binding (kbd key)))
+                          :type 'user-error))
+          (should (equal original (gnosis-test-dashboard-owner--snapshot original-db)))
+          (should (equal successor (gnosis-test-dashboard-owner--snapshot successor-db))))))))
 
 (provide 'gnosis-test-dashboard-owner)
 ;;; gnosis-test-dashboard-owner.el ends here

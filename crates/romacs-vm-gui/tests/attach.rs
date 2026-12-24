@@ -13,31 +13,31 @@ use romacs_vm_gui::{fonts, startup};
 use romacs_vm::Vm;
 #[path = "support/home.rs"]
 mod home;
+#[path = "support/ert.rs"]
+mod ert;
 
 const LINE: u32 = 20;
 
-/// The helper as the workspace built it beside this test, if it did.
-fn helper() -> Option<std::path::PathBuf> {
-    let deps = std::env::current_exe().ok()?.parent()?.to_path_buf();
-    [deps.join("romacs-attach-tool"), deps.parent()?.join("romacs-attach-tool")].into_iter().find(|p| p.is_file())
+/// The helper, another package's binary, as the workspace built it beside this test.
+fn helper() -> std::path::PathBuf {
+    let test = std::env::current_exe().unwrap();
+    let tool = test.ancestors().nth(2).unwrap().join("romacs-attach-tool");
+    assert!(tool.is_file(), "no {}; fix: build it in this profile: cargo build -p romacs-attach --bins", tool.display());
+    tool
 }
 
 #[test]
 fn romacs_attach_lisp_tests_pass() {
-    let summary = on_evaluator(move || {
+    let tool = helper();
+    let failures = on_evaluator(move || {
         let mut vm = Vm::new();
         vm.set_frame_geometry(1280, 800, LINE, 10).unwrap();
         vm.set_display_host(Some(Box::new(fonts::Display::new().unwrap())));
         home::private_home(&mut vm, "attach");
-        startup::initialize_loadup(&mut vm, startup::Launch::Loadup, None).unwrap();
+        startup::initialize_loadup(&mut vm, None).unwrap();
         assert!(vm.open_display());
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-        let tool = helper().map_or("nil".to_owned(), |p| format!("{:?}", p.display().to_string()));
-        printed(&mut vm, &format!("(setq romacs-attach-test-helper {tool})"));
-        for file in ["lisp/elisp/test/romacs-test.el", "crates/romacs-vm-gui/tests/romacs-attach-test.el"] {
-            vm.load_file(&root.join(file)).unwrap_or_else(|e| panic!("{file}: {e}"));
-        }
-        printed(&mut vm, "(let ((s (romacs-test-run t))) (format \"%S\" s))")
+        printed(&mut vm, &format!("(setq romacs-attach-test-helper \"{}\")", tool.display()));
+        ert::failures(&mut vm, "crates/romacs-vm-gui/tests/romacs-attach-test.el")
     });
-    assert!(summary.contains(":failed 0") && summary.contains(":errors 0"), "{summary}");
+    assert_eq!(failures, "nil");
 }

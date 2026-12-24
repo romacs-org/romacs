@@ -3,7 +3,9 @@
 ;;; Code:
 
 (require 'org)
-(require 'romacs-ui-faces)
+(require 'romacs-ui-card)
+
+(defvar org-indent--text-line-prefixes)
 
 (defface org-presentation-blocks-quotation
   '((t :slant italic))
@@ -14,6 +16,20 @@
   '((t :inherit romacs-ui-accent :weight semibold))
   "Language and callout names."
   :group 'org-faces)
+
+(defface org-presentation-blocks-surface
+  '((t :inherit romacs-ui-code-surface))
+  "The surface a source, example or export block stands on: none where the
+theme or the user gives `org-block' a background of its own."
+  :group 'org-faces)
+
+(defun org-presentation-blocks--derive-surface (&rest _)
+  "Leave the blocks' look to an `org-block' with a background."
+  (romacs-faces-derive 'org-presentation-blocks-surface
+                       (list :inherit (if (face-background 'org-block nil t) 'default 'romacs-ui-code-surface))))
+
+(add-hook 'romacs-chrome-faces-functions #'org-presentation-blocks--derive-surface)
+(org-presentation-blocks--derive-surface)
 
 (defvar-local org-presentation-blocks--editing nil
   "Marker on the delimiter currently revealed for editing.")
@@ -75,11 +91,69 @@
           (put-text-property end (1+ end) 'font-lock-multiline t)
           (when (eq (char-after (1+ end)) ?\n) (setq end (1+ end))))
         (org-presentation-blocks--delimiter (point) end " "))
-      (when (and (member type '("src" "example")) (facep 'romacs-org-chrome-src-band))
-        (add-face-text-property beg close 'romacs-org-chrome-src-band))
       (when (and quote-p (< body close))
         (add-face-text-property body close 'org-presentation-blocks-quotation t)
         (put-text-property body close 'org-presentation-blocks 'quotation)))))
+
+;;;; The box a block stands on
+
+(defun org-presentation-blocks--prefix (pos)
+  "What the text of the section holding POS is shown after, a string or nil.
+`org-indent-mode' gives it by the section's level: read there, it is known
+before the mode has marked the line, and in a worker, which never does."
+  (if (bound-and-true-p org-indent-mode)
+      (aref org-indent--text-line-prefixes (save-excursion (goto-char pos) (or (org-current-level) 0)))
+    (get-text-property pos 'line-prefix)))
+
+(defun org-presentation-blocks--column (beg end)
+  "The column the text of the block BEG..END is shown from: its first
+line's, or the left edge of its lines when one starts before that."
+  (save-excursion
+    (goto-char beg)
+    (let ((indent (current-indentation)) (prefix (org-presentation-blocks--prefix beg)))
+      (+ (if (stringp prefix) (string-width prefix) 0)
+         (if (and (> indent 0)
+                  (re-search-forward (format "^[ \t]\\{0,%d\\}[^ \t\n]" (1- indent)) end t))
+             0
+           indent)))))
+
+(defun org-presentation-blocks--box-end (close)
+  "Where the box of the block whose last line starts at CLOSE ends: before
+that line while it is shown as a blank separator, else after its text."
+  (save-excursion
+    (goto-char close)
+    (skip-chars-forward " \t")
+    (if (get-text-property (point) 'display) close (pos-eol))))
+
+(defun org-presentation-blocks--box (type beg lang close)
+  "Stand the block of TYPE from BEG to its last line, at CLOSE, on one box.
+A face of the user's own for LANG (`org-src-block-faces') is its look
+instead.  Return the box's (START . END), or nil for none."
+  (when (and (member type '("src" "example" "export"))
+             (not (assoc-string (or lang "") (bound-and-true-p org-src-block-faces) t)))
+    (let ((end (org-presentation-blocks--box-end close)))
+      (romacs-ui-box-code beg end (org-presentation-blocks--column beg close) 'org-presentation-blocks-surface)
+      (cons beg end))))
+
+(defun org-presentation-blocks--follow-prefix (pos)
+  "Fit the box of the line at POS, its first or a later one, to the prefix
+the line has just been given."
+  (when-let* (((romacs-ui-code-at pos))
+              (end (next-single-property-change pos 'romacs-block nil (point-max))))
+    (if (and (> pos (point-min)) (romacs-ui-code-at (1- pos)))
+        (romacs-ui-join-code pos (min end (save-excursion (goto-char pos) (pos-bol 2))))
+      (romacs-ui-box-code pos end (org-presentation-blocks--column pos end)
+                          'org-presentation-blocks-surface))))
+
+(defun org-presentation-blocks--box-closer (start shown)
+  "Take the last line of a block, its text at START, into the block's box
+when SHOWN, else out of it."
+  (save-excursion
+    (goto-char start)
+    (let* ((bol (pos-bol)) (block (and (> bol (point-min)) (romacs-ui-code-at (1- bol)))))
+      (cond ((null block))
+            (shown (romacs-ui-join-code bol (pos-eol)))
+            (t (romacs-ui-unbox-code bol (pos-eol)))))))
 
 (defun org-presentation-blocks--clear (beg end)
   (let ((pos beg))
@@ -100,7 +174,8 @@
     (when (and (stringp label) (if hide (null display) (eq display label)))
       (let ((end (next-single-property-change start 'org-presentation-blocks nil (point-max))))
         (with-silent-modifications
-          (put-text-property start end 'display (and hide label)))))))
+          (put-text-property start end 'display (and hide label))
+          (when (equal label " ") (org-presentation-blocks--box-closer start (not hide))))))))
 
 (defun org-presentation-blocks--reveal ()
   (save-restriction

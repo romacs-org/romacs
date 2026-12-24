@@ -29,7 +29,6 @@
 (declare-function romacs--remote-mkdir "remote.rs" (filename &optional parents mode))
 (declare-function romacs--remote-delete "remote.rs" (filename &optional recursive is-dir))
 (declare-function romacs--remote-symlink "remote.rs" (target linkname &optional replace))
-(declare-function romacs--remote-hard-link "remote.rs" (target linkname &optional replace))
 (declare-function romacs--remote-set-modes "remote.rs" (filename mode))
 (declare-function romacs--remote-set-times "remote.rs" (filename asec ansec msec mnsec))
 (declare-function romacs--remote-statvfs "remote.rs" (filename))
@@ -42,6 +41,7 @@
 (declare-function romacs--remote-deploy "remote.rs" (filename &optional local-bin))
 (declare-function romacs--remote-system-processes "remote.rs" (dir))
 (declare-function romacs-remote--insert-file-contents "romacs-remote-io" (filename &optional visit beg end replace))
+(declare-function romacs-remote--visited-attributes "romacs-remote-io" (file))
 (declare-function romacs-remote--write-region "romacs-remote-io" (start end filename &optional append visit lockname mustbenew))
 (declare-function romacs-remote--insert-directory "romacs-remote-io" (filename switches &optional wildcard full-directory-p))
 (declare-function romacs-remote--copy-file "romacs-remote-io" (file newname &optional ok-if-already-exists keep-time preserve-uid-gid preserve-permissions))
@@ -203,10 +203,21 @@ The local name is FILE's tail and keeps its text properties."
   "Handle `file-attributes' for remote FILENAME in ID-FORMAT."
   (romacs--remote-stat (expand-file-name filename) nil id-format))
 
+(defun romacs-remote--mode-bits (modes)
+  "Return as a number the permissions MODES lists, as in \"-rwxr-xr-x\"."
+  (let ((bits 0))
+    (dotimes (i 9)
+      (let ((char (aref modes (1+ i))))
+        (unless (memq char '(?- ?S ?T))
+          (setq bits (logior bits (ash #o400 (- i)))))
+        (when (memq char '(?s ?S ?t ?T))
+          (setq bits (logior bits (ash #o4000 (- (/ i 3))))))))
+    bits))
+
 (defun romacs-remote--file-modes (filename &optional flag)
   "Handle `file-modes' for remote FILENAME with optional FLAG."
   (when-let* ((attr (romacs--remote-stat (expand-file-name filename) (not (eq flag 'nofollow)))))
-    (file-modes-symbolic-to-number (nth 8 attr))))
+    (romacs-remote--mode-bits (nth 8 attr))))
 
 (defun romacs-remote--file-newer-than-file-p (file1 file2)
   "Handle `file-newer-than-file-p' for FILE1 and FILE2."
@@ -216,17 +227,6 @@ The local name is FILE's tail and keeps its text properties."
           ((null a2) t)
           (t (time-less-p (file-attribute-modification-time a2)
                           (file-attribute-modification-time a1))))))
-
-(defun romacs-remote--file-equal-p (file1 file2)
-  "Handle `file-equal-p' for FILE1 and FILE2."
-  (let ((p1 (romacs-remote--prefix (expand-file-name file1)))
-        (p2 (romacs-remote--prefix (expand-file-name file2))))
-    (and (equal p1 p2)
-         (let ((a1 (file-attributes file1))
-               (a2 (file-attributes file2)))
-           (and a1 a2
-                (equal (file-attribute-inode-number a1) (file-attribute-inode-number a2))
-                (equal (file-attribute-device-number a1) (file-attribute-device-number a2)))))))
 
 (defun romacs-remote--file-in-directory-p (file dir)
   "Handle `file-in-directory-p' for FILE and DIR."
@@ -307,11 +307,6 @@ again, with a message: saving it asks too, and has more to do after."
       (signal 'file-error (list string "Permission denied" expanded))))
   nil)
 
-(defun romacs-remote--visited-attributes (file)
-  "Read fresh target attributes for FILE even when its link is cached."
-  (romacs--remote-invalidate file)
-  (romacs--remote-stat file t))
-
 (defun romacs-remote--verify-visited-file-modtime (&optional buf)
   "Handle `verify-visited-file-modtime' for remote buffer BUF."
   (with-current-buffer (or buf (current-buffer))
@@ -370,7 +365,7 @@ the answers to them all come with the list.")
 (defconst romacs-remote--handler-alist
   `((abbreviate-file-name . romacs-remote--abbreviate-file-name)
     (access-file . romacs-remote--access-file)
-    (add-name-to-file . ,(lambda (file newname &optional ok) (romacs--remote-hard-link (romacs-remote--localname (expand-file-name file)) (expand-file-name newname) ok)))
+    (add-name-to-file . romacs-remote--add-name-to-file)
     (copy-directory . romacs-remote--copy-directory)
     (copy-file . romacs-remote--copy-file)
     (delete-directory . ,(lambda (dir &optional rec _trash) (romacs--remote-delete (expand-file-name dir) rec t)))
@@ -434,11 +429,11 @@ the answers to them all come with the list.")
     (vc-registered . romacs-remote--vc-registered)
     (verify-visited-file-modtime . romacs-remote--verify-visited-file-modtime)
     (write-region . romacs-remote--write-region))
-  "Dispatch alist from Emacs file-name operations to `romacs-remote' handlers.")
+  "Dispatch alist from file-name operations to `romacs-remote' handlers.")
 
 ;;;###autoload
 (defun romacs-remote-file-name-handler (operation &rest args)
-  "Dispatch Emacs file-name OPERATION on ARGS to the native remote client."
+  "Dispatch file-name OPERATION on ARGS to the native remote client."
   (if (not romacs-remote-mode)
       (let ((inhibit-file-name-handlers (cons #'romacs-remote-file-name-handler inhibit-file-name-handlers))
             (inhibit-file-name-operation operation))

@@ -92,7 +92,7 @@ weight and underline, no background, so it holds under the row band."
   "The course tag the sources are filtered by, or nil for all.")
 
 (defvar-local gnosis-library-ui--filter nil
-  "Text the sources are narrowed by (title, author or tag), or nil.")
+  "Text the sources are narrowed by (title, author, file name or tag), or nil.")
 
 (defvar-local gnosis-library-ui--search nil
   "The search shown, or nil for the sources: a plist of :text, :scope
@@ -121,16 +121,19 @@ A column none has is left out, its room the titles'.")
         #'string<))
 
 (defun gnosis-library-ui--matches-p (source tag filter)
-  "Whether SOURCE carries TAG (nil: any) and contains FILTER (nil: any)."
+  "Whether SOURCE carries TAG (nil: any) and contains FILTER (nil: any).
+FILTER is sought in the title, author, tags and the file's own name, not
+the directories it is in."
   (and (or (null tag) (member tag (plist-get source :tags)))
        (or (null filter) (string-empty-p filter)
-           (let ((case-fold-search t)
-                 (text (mapconcat (lambda (v) (format "%s" v))
-                                  (delq nil (append (list (plist-get source :title)
-                                                          (plist-get source :author)
-                                                          (plist-get source :file))
-                                                    (plist-get source :tags)))
-                                  " ")))
+           (let* ((case-fold-search t)
+                  (file (plist-get source :file))
+                  (text (mapconcat (lambda (v) (format "%s" v))
+                                   (delq nil (append (list (plist-get source :title)
+                                                           (plist-get source :author)
+                                                           (and file (file-name-nondirectory file)))
+                                                     (plist-get source :tags)))
+                                   " ")))
              (string-match-p (regexp-quote filter) text)))))
 
 (defun gnosis-library-ui--visible (sources tag filter)
@@ -714,8 +717,8 @@ With none, say that no WHAT cites it."
   (gnosis-library-ui--redraw))
 
 (defun gnosis-library-ui-filter ()
-  "Narrow the sources to those whose title, author or tags contain the
-text typed, as it is typed."
+  "Narrow the sources to those whose title, author, file name or tags
+contain the text typed, as it is typed."
   (interactive nil gnosis-library-ui-mode)
   (when gnosis-library-ui--search (setq gnosis-library-ui--search nil))
   (romacs-list-read-filter gnosis-library-ui--filter

@@ -75,7 +75,7 @@ Distribution date of this version of MULE (multilingual environment).")
 		    (not (aref emacs-mule-charset-table from-id)))
 	  (setq from-id (1+ from-id)))
 	(if (= from-id to-id)
-	    (error "No more room for the new Emacs-mule charset"))
+	    (error "No more room for the new `emacs-mule' charset"))
 	(setq emacs-mule-id from-id)))
     (if (> (- private-char-area-1-max private-char-area-1-min) total)
 	(setq code-offset private-char-area-1-min
@@ -167,7 +167,7 @@ compatibility.
 
 VALUE must be a nonnegative integer that can be used as an invalid
 code point of the charset.  If the minimum code is 0 and the maximum
-code is greater than Emacs's maximum integer value, `:invalid-code'
+code is greater than the maximum integer value, `:invalid-code'
 should not be omitted.
 
 `:code-offset'
@@ -477,7 +477,7 @@ Return -1 if charset isn't an ISO 2022 one."
 (defun make-char-internal (charset-id &optional code1 code2)
   (let ((charset (aref emacs-mule-charset-table charset-id)))
     (or charset
-	(error "Invalid Emacs-mule charset ID: %d" charset-id))
+	(error "Invalid `emacs-mule' charset ID: %d" charset-id))
     (make-char charset code1 code2)))
 
 (defun char-displayable-p (char)
@@ -677,7 +677,7 @@ byte sequence to a character sequence) and a rule to encode (the
 opposite of decoding).
 
 The decoding is done by at most 3 steps; the first is to convert
-a byte sequence to a character sequence by one of Emacs'
+a byte sequence to a character sequence by one of the
 internal routines specified by `:coding-type' attribute.  The
 optional second step is to convert the character sequence (the
 result of the first step) by a translation table specified
@@ -692,7 +692,7 @@ function specified by `:pre-write-conversion' attribute.  The
 optional second step converts the above result by a translation
 table specified by `:encode-translation-table' attribute.  The
 third step converts the above result to a byte sequence by one
-of the Emacs's internal routines specified by the `:coding-type'
+of the internal routines specified by the `:coding-type'
 attribute.
 
 The following attributes have special meanings.  Those labeled as
@@ -727,8 +727,8 @@ sequences conforming to ISO/IEC 2022.  See also the documentation
 of the attributes `:charset-list', `:flags', and `:designation'.
 
 If VALUE is `emacs-mule', the coding system is for handling
-byte sequences which Emacs 20 and 21 used for their internal
-representation of characters.
+byte sequences in the internal representation of characters used by
+old versions.
 
 If VALUE is `shift-jis', the coding system is for handling byte
 sequences of Shift_JIS format.  See also the attribute `:charset-list'.
@@ -746,7 +746,7 @@ VALUE is the EOL (end-of-line) format of the coding system.  It must be
 one of `unix', `dos', `mac'.  The symbol `unix' means Unix-like EOL
 \(i.e., a single LF character), `dos' means DOS-like EOL \(i.e., a sequence
 of CR followed by LF), and `mac' means Mac-like EOL \(i.e., a single CR).
-If omitted, Emacs detects the EOL format automatically when decoding.
+If omitted, Romacs detects the EOL format automatically when decoding.
 
 `:charset-list' (required if `:coding-type' is `charset' or `shift-jis')
 
@@ -903,27 +903,27 @@ as an encoding result.
 
 `:inhibit-null-byte-detection'
 
-VALUE non-nil means Emacs should ignore null bytes on code detection.
+VALUE non-nil means Romacs should ignore null bytes on code detection.
 See the variable `inhibit-null-byte-detection'.  This attribute
 is meaningful only when `:coding-type' is `undecided'.
-If VALUE is t, Emacs will ignore null bytes unconditionally while
-detecting encoding.  If VALUE is non-nil and not t, Emacs will
+If VALUE is t, Romacs will ignore null bytes unconditionally while
+detecting encoding.  If VALUE is non-nil and not t, Romacs will
 ignore null bytes if `inhibit-null-byte-detection' is non-nil.
 
 `:inhibit-iso-escape-detection'
 
-VALUE non-nil means Emacs should ignore ISO-2022 escape sequences on
+VALUE non-nil means Romacs should ignore ISO-2022 escape sequences on
 code detection.  See the variable `inhibit-iso-escape-detection'.
 This attribute is meaningful only when `:coding-type' is
 `undecided'.
-If VALUE is t, Emacs will ignore escape sequences unconditionally
-while detecting encoding.  If VALUE is non-nil and not t, Emacs
+If VALUE is t, Romacs will ignore escape sequences unconditionally
+while detecting encoding.  If VALUE is non-nil and not t, Romacs
 will ignore escape sequences if `inhibit-iso-escape-detection' is
 non-nil.
 
 `:prefer-utf-8'
 
-VALUE non-nil means Emacs prefers UTF-8 on code detection for
+VALUE non-nil means Romacs prefers UTF-8 on code detection for
 non-ASCII files.  This attribute is meaningful only when
 `:coding-type' is `undecided'."
   (declare (indent defun))
@@ -1040,7 +1040,7 @@ If CODING-SYSTEM supports all emacs-mule charsets, return `emacs-mule'."
 
 (defun coding-system-get (coding-system prop)
   "Extract a value from CODING-SYSTEM's property list for property PROP.
-For compatibility with Emacs 20/21, this accepts old-style symbols
+For compatibility, this accepts old-style symbols
 like `mime-charset' as well as the current style like `:mime-charset'."
   (or (plist-get (coding-system-plist coding-system) prop)
       (if (not (keywordp prop))
@@ -1119,7 +1119,7 @@ formats (e.g. iso-latin-1-unix, koi8-r-dos)."
 
 (defun transform-make-coding-system-args (name type &optional doc-string props)
   "For internal use only.
-Transform XEmacs style args for `make-coding-system' to Emacs style.
+Transform property arguments of `make-coding-system' to positional ones.
 Value is a list of transformed arguments."
   (declare (obsolete nil "28.1"))
   (let ((mnemonic (string-to-char (or (plist-get props 'mnemonic) "?")))
@@ -1196,7 +1196,7 @@ Value is a list of transformed arguments."
 	      (,(plist-get props 'decode) . ,(plist-get props 'encode))
 	      ,properties ,eol-type))
      (t
-      (error "Unsupported XEmacs style make-coding-style arguments: %S"
+      (error "Unsupported property arguments of make-coding-system: %S"
 	     `(,name ,type ,doc-string ,props))))))
 
 (defun merge-coding-systems (first second)
@@ -1491,8 +1491,6 @@ This is set at startup based on the locale.
 Setting this variable directly does not take effect;
 use either \\[customize] or \\[set-keyboard-coding-system]."
   :type '(coding-system :tag "Coding system")
-  :link '(info-link "(emacs)Terminal Coding")
-  :link '(info-link "(emacs)Unibyte Mode")
   :set (lambda (_symbol value)
 	 ;; Don't load encoded-kb unnecessarily.
 	 (if (or value (boundp 'encoded-kbd-setup-display))
@@ -1841,9 +1839,9 @@ current buffer, but should not modify it in any way.  The buffer
 will contain the text of parts of the file.  Each function
 should take one argument, SIZE, which says how many characters
 \(starting from point) it should look at.  The function might be
-called both when the file is visited and Emacs wants to decode
+called both when the file is visited and Romacs wants to decode
 its contents, and when the file's buffer is about to be saved
-and Emacs wants to determine how to encode its contents.
+and Romacs wants to determine how to encode its contents.
 
 The name of the file is provided to the function via the variable
 `auto-coding-file-name'.
@@ -1860,7 +1858,7 @@ functions, so they won't be called at all."
 
 (defvar set-auto-coding-for-load nil
   "Non-nil means respect a \"unibyte: t\" entry in file local variables.
-Emacs binds this variable to t when loading or byte-compiling Emacs Lisp
+Romacs binds this variable to t when loading or byte-compiling Lisp
 files.")
 
 (defun auto-coding-alist-lookup (filename)

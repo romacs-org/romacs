@@ -1,4 +1,4 @@
-;;; loadup.el --- load up always-loaded Lisp files for Emacs  -*- lexical-binding: t; -*-
+;;; loadup.el --- load up always-loaded Lisp files for Romacs  -*- lexical-binding: t; -*-
 
 ;; Copyright (C) 1985-1986, 1992, 1994, 2001-2026 Free Software
 ;; Foundation, Inc.
@@ -127,21 +127,9 @@
 (load "faces")  ; after here, `defface' may be used.
 
 
-;; We don't want to store loaddefs.el in the repository because it is
-;; a generated file; but it is required in order to compile the lisp files.
-;; When bootstrapping, we cannot generate loaddefs.el until an
-;; emacs binary has been built.  We therefore compromise and keep
-;; ldefs-boot.el in the repository.  This does not need to be updated
-;; as often as the real loaddefs.el would.  Bootstrap should always
-;; work with ldefs-boot.el.  Therefore, whenever a new autoload cookie
-;; gets added that is necessary during bootstrapping, ldefs-boot.el
-;; should be updated by overwriting it with an up-to-date copy of
-;; loaddefs.el that is not corrupted by local changes.
-;; admin/update_autogen can be used to update ldefs-boot.el periodically.
-(condition-case nil
-    (load "loaddefs")
-  (file-error
-   (load "ldefs-boot.el")))
+;; loaddefs.el is generated, but stays in the repository because this loads
+;; it before anything could make it.  tools/lisp-loaddefs makes it.
+(load "loaddefs")
 
 (load "button")                  ;After loaddefs, because of define-minor-mode!
 
@@ -352,7 +340,7 @@ lost after dumping")))
 ;; in non-ASCII directories is to manipulate unibyte strings in the
 ;; current locale's encoding.
 (if (and dump-mode (multibyte-string-p default-directory))
-    (error "default-directory must be unibyte when dumping Emacs!"))
+    (error "default-directory must be unibyte when dumping Romacs!"))
 
 ;; Determine which build number to use
 ;; based on the executables that now exist.
@@ -431,7 +419,7 @@ Internal use only.")
 
 (defun load--fixup-all-elns ()
   "Fix all compilation unit filename.
-This to have it working when installed or if Emacs source
+This to have it working when installed or if the Romacs source
 directory got moved.  This is set to be a pair in the form of:
 \(rel-filename-from-install-bin . rel-filename-from-local-bin)."
   (when (and load--bin-dest-dir load--eln-dest-dir)

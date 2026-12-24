@@ -7,8 +7,8 @@
 //! are each process's: a restored launch sets its frame's geometry and
 //! floor, attaches its hosts, sets its launch font (`LaunchFont`, as GNU's
 //! `--font` is), runs `romacs-world-restart`, which takes the startup steps,
-//! and continues with the interactive session (`startup::start_session`)
-//! and the workspace. One world serves every launch of this executable over
+//! and continues with the interactive session (`startup::start_session`).
+//! One world serves every launch of this executable over
 //! this Lisp tree.
 //!
 //! A live `--loadup` launch uses a world unless `ROMACS_WORLD=off`: in
@@ -446,8 +446,8 @@ fn build_world(dir: &std::path::Path) -> Result<(Vm, Carry, serde_json::Value), 
     vm.set_frame_geometry(80, 25, 1, 1)?;
     vm.eval_source(INTERPROGRAM)?;
     // A world holds no launch font (`LaunchFont`).
-    let loadup = startup::initialize_chain(&mut vm, startup::Launch::Loadup, None, dir)?;
-    startup::install_session_definitions(&mut vm, startup::Launch::Loadup, dir)?;
+    let loadup = startup::initialize_chain(&mut vm, None, dir)?;
+    startup::install_session_definitions(&mut vm, dir)?;
     // Romacs's Lisp that failed in the build, for the manifest: each session
     // restored from the world shows the same errors itself.
     let events = json!({"lisp_errors": startup::noted_lisp_errors(&mut vm)?});
@@ -586,7 +586,7 @@ mod tests {
             vm.eval_source("(romacs-world-restart)").unwrap();
             // `romacs-world-restart` skipped `romacs-batch-startup` on the attached GUI display.
             assert_ne!(vm.eval_source("(listp custom-delayed-init-variables)").unwrap(), romacs_vm::Fixed::NIL);
-            startup::resume_loadup(&mut vm, startup::Launch::Loadup, loadup).unwrap();
+            startup::resume_loadup(&mut vm, loadup).unwrap();
             let state = vm.eval_source(
                 "(progn
                    (defvar romacs-test-late-set nil)

@@ -17,10 +17,7 @@
 //!   an `ITERS = 0` run of the same workload subtracted
 //!   (`tools/regex_bench.py`).  No GC exists on this side: the crate has no
 //!   Lisp heap.
-use romacs_regex::{
-    CompiledPattern, DefaultSyntaxLookup, MatchRegisters, re_search, regex_compile,
-    take_matcher_overflow,
-};
+use romacs_regex::{CompiledPattern, DefaultSyntaxLookup, EmacsStr, MatchRegisters, Search, Stop, Window, regex_compile, regex_compile_lisp};
 use std::io::{BufRead, Write};
 
 fn unhex(s: &str) -> Vec<u8> {
@@ -64,15 +61,21 @@ fn match_data(text: &[u8], registers: &MatchRegisters) -> Vec<i64> {
     data
 }
 
-fn search(pattern: &CompiledPattern, text: &[u8], start: usize) -> Option<(usize, MatchRegisters)> {
-    re_search(
-        pattern,
-        text,
-        start,
-        (text.len() - start).cast_signed(),
-        &DefaultSyntaxLookup,
-        0,
-    )
+/// The first match from START on, or `Err` when the search gave up.
+fn search(pattern: &CompiledPattern, text: &[u8], start: usize) -> Result<Option<MatchRegisters>, &'static str> {
+    let window = Window { text, stop: text.len(), more: false, syntax: &DefaultSyntaxLookup, point: 0, quit: &|| false };
+    let mut search = Search::default();
+    match search.find(pattern, window, start, text.len()) {
+        Ok(found) => Ok(found.map(|_| search.registers())),
+        Err(Stop::GaveUp(why)) => Err(why),
+        Err(stop) => unreachable!("a whole text and no quit: {stop:?}"),
+    }
+}
+
+fn answer(subject: &[u8], registers: &MatchRegisters) -> String {
+    let positions = match_data(subject, registers).into_iter();
+    let shown: Vec<_> = positions.map(|v| if v < 0 { "nil".to_owned() } else { v.to_string() }).collect();
+    format!("({})", shown.join(" "))
 }
 
 fn probe() {
@@ -81,38 +84,18 @@ fn probe() {
     for line in stdin.lock().lines() {
         let line = line.expect("stdin");
         let fields: Vec<&str> = line.split('\t').collect();
-        let pattern = String::from_utf8(unhex(fields[0])).expect("UTF-8 pattern");
+        let pattern = unhex(fields[0]);
         let subject = unhex(fields[1]);
         let start: usize = fields[2].parse().expect("start");
         let fold = fields[3] == "1";
         let posix = fields[4] == "1";
-        let reply = match regex_compile(&pattern, posix, fold) {
-            Err(_) => "invalid".to_string(),
-            Ok(compiled) => {
-                let _ = take_matcher_overflow();
-                let found = search(&compiled, &subject, byte_index(&subject, start));
-                if take_matcher_overflow() {
-                    "overflow".to_string()
-                } else {
-                    match found {
-                        None => "nil".to_string(),
-                        Some((_, regs)) => {
-                            let data = match_data(&subject, &regs);
-                            format!(
-                                "({})",
-                                data.iter()
-                                    .map(|v| if *v < 0 {
-                                        "nil".to_string()
-                                    } else {
-                                        v.to_string()
-                                    })
-                                    .collect::<Vec<_>>()
-                                    .join(" ")
-                            )
-                        }
-                    }
-                }
-            }
+        let reply = match regex_compile_lisp(&EmacsStr::multibyte(&pattern), posix, fold) {
+            Err(_) => "invalid".to_owned(),
+            Ok(compiled) => match search(&compiled, &subject, byte_index(&subject, start)) {
+                Err(_) => "overflow".to_owned(),
+                Ok(None) => "nil".to_owned(),
+                Ok(Some(registers)) => answer(&subject, &registers),
+            },
         };
         writeln!(out, "{reply}").expect("stdout");
     }
@@ -147,13 +130,14 @@ fn bench(args: &[String]) {
             at_char
         };
         loop {
-            let _ = take_matcher_overflow();
-            let found = search(&compiled, &text, start);
-            if take_matcher_overflow() {
-                checksum = checksum.wrapping_add(1 << 40);
-                break;
-            }
-            let Some((_, regs)) = found else { break };
+            let regs = match search(&compiled, &text, start) {
+                Ok(Some(registers)) => registers,
+                Ok(None) => break,
+                Err(_) => {
+                    checksum = checksum.wrapping_add(1 << 40);
+                    break;
+                }
+            };
             matches += 1;
             let begin = usize::try_from(regs.start[0]).expect("matched group zero");
             let end = usize::try_from(regs.end[0]).expect("matched group zero");

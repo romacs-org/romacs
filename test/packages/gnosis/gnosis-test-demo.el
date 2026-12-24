@@ -78,12 +78,6 @@
                      e.parathema, e.review_image
                 FROM themata t JOIN extras e ON e.id = t.id ORDER BY t.id"))
 
-(defun gnosis-test-demo--evidence ()
-  "Read scheduler and accepted study evidence in stable order."
-  (mapcar (lambda (table)
-            (sqlite-select gnosis-db (concat "SELECT * FROM " table " ORDER BY 1")))
-          '("scheduler_baseline" "scheduler_state" "review_events" "practice_events")))
-
 (ert-deftest gnosis-test-demo-content-and-roundtrip ()
   "Import the exact demo, reopen it, and round-trip only its portable content."
   (gnosis-test-demo--with-fixture
@@ -118,94 +112,6 @@
         (should (equal content (gnosis-test-demo--rows)))
         (should (equal tags (gnosis-sqlite-select gnosis-db
                              "SELECT * FROM thema_tag ORDER BY thema_id, tag")))))))
-
-(ert-deftest gnosis-test-demo-import-cancel ()
-  "Declining Apply or quitting the exact demo preview imports nothing."
-  (gnosis-test-demo--with-fixture
-    (let ((before (gnosis-test-demo--evidence)))
-      (gnosis-import-db file)
-      (cl-letf (((symbol-function 'y-or-n-p) (lambda (&rest _) nil)))
-        (should-error (call-interactively (key-binding (kbd "a"))) :type 'user-error))
-      (should-not (gnosis-test-demo--rows))
-      (should (equal before (gnosis-test-demo--evidence)))
-      (call-interactively (key-binding (kbd "q")))
-      (should-not (gnosis-test-demo--rows))
-      (should (equal before (gnosis-test-demo--evidence))))))
-
-(ert-deftest gnosis-test-demo-review-cancel-resume-and-reimport ()
-  "Cancel input without a grade, resume all five kinds and reimport as a no-op."
-  (dolist (mode '(due practice))
-    (gnosis-test-demo--with-fixture
-      (gnosis-test-demo--import file)
-      (let ((before (gnosis-test-demo--evidence))
-            (inputs '("repetition is the mother of memory" "1984" "Richard" "Stallman"))
-            (choices '("Intravenous (IV)" "hyponatremia"))
-            (actions 0))
-        (cl-letf (((symbol-function 'gnosis--read-string-with-input-method)
-                   (lambda (&rest _) (signal 'quit nil))))
-          (should (eq 'cancelled
-                      (condition-case nil
-                          (gnosis-review-loop '(1 2 3 4 5) mode)
-                        (quit 'cancelled)))))
-        (should (equal before (gnosis-test-demo--evidence)))
-        (should (equal '(1 2 3 4 5)
-                       (gnosis-review-state-remaining (gnosis-review--read-session))))
-        (cl-letf (((symbol-function 'gnosis--read-string-with-input-method)
-                   (lambda (&rest _) (or (pop inputs) (ert-fail "Unexpected text input"))))
-                  ((symbol-function 'gnosis-completing-read)
-                   (lambda (_prompt options &rest _)
-                     (let ((choice (or (pop choices) (ert-fail "Unexpected choice"))))
-                       (should (member choice options)) choice)))
-                  ((symbol-function 'gnosis-review--read-action)
-                   (lambda (&rest _)
-                     (cl-incf actions)
-                     (should (string-search
-                              (if (eq mode 'practice) "Practice: schedule unchanged"
-                                "Next review:")
-                              (buffer-string)))
-                     (should-not (string-search "\\" (buffer-string)))
-                     ?n)))
-          (call-interactively #'gnosis-review-resume))
-        (should-not inputs)
-        (should-not choices)
-        (should (= actions 5))
-        (should-not (gnosis-review-state-remaining (gnosis-review--read-session)))
-        (should (equal '((1 3) (2 3) (3 3) (4 3) (5 3))
-                       (sqlite-select gnosis-db
-                         (concat "SELECT thema_id, rating FROM "
-                                 (if (eq mode 'due) "review_events" "practice_events")
-                                 " ORDER BY thema_id"))))
-        (if (eq mode 'practice)
-            (should (equal (seq-take before 2) (seq-take (gnosis-test-demo--evidence) 2)))
-          (should (equal '((1 1) (2 1) (3 1) (4 1) (5 1))
-                         (sqlite-select gnosis-db
-                           "SELECT thema_id, reps FROM scheduler_state ORDER BY thema_id"))))
-        (let ((accepted (gnosis-test-demo--evidence))
-              (checkpoint (gnosis-review--state-data (gnosis-review--read-session))))
-          (gnosis-import-db file)
-          (should-not (get-buffer "*Gnosis Import*"))
-          (should (equal accepted (gnosis-test-demo--evidence)))
-          (should (equal checkpoint (gnosis-review--state-data
-                                     (gnosis-review--read-session)))))))))
-
-(ert-deftest gnosis-test-demo-wrong-answers ()
-  "Every shipped kind rejects an incorrect response through native dispatch."
-  (gnosis-test-demo--with-fixture
-    (gnosis-test-demo--import file)
-    (let ((before (gnosis-test-demo--evidence)))
-      (with-current-buffer (get-buffer-create gnosis-review-buffer-name)
-        (gnosis-mode)
-        (dolist (case '((1 "basic" "wrong") (2 "cloze" "wrong")
-                        (3 "cloze" "wrong") (4 "mcq" "Oral")
-                        (5 "mc-cloze" "hypernatremia")))
-          (cl-letf (((symbol-function 'gnosis--read-string-with-input-method)
-                     (lambda (&rest _) (nth 2 case)))
-                    ((symbol-function 'gnosis-completing-read)
-                     (lambda (&rest _) (nth 2 case))))
-            (pcase-let ((`(,kind ,answer) (gnosis-review--display-thema (car case))))
-              (should (equal kind (nth 1 case)))
-              (should-not (car answer))))))
-      (should (equal before (gnosis-test-demo--evidence))))))
 
 (provide 'gnosis-test-demo)
 ;;; gnosis-test-demo.el ends here

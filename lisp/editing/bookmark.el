@@ -58,14 +58,14 @@
 
 
 (defcustom bookmark-save-flag t
-  "Controls when Emacs saves bookmarks to a file.
+  "Controls when Romacs saves bookmarks to a file.
 --> nil means never save bookmarks, except when `bookmark-save' is
     explicitly called (\\[bookmark-save]).
---> t means save bookmarks when Emacs is killed.
+--> t means save bookmarks when Romacs is killed.
 --> Otherwise, it should be a number that is the frequency with which
     the bookmark list is saved (i.e.: the number of times which
-    Emacs's bookmark list may be modified before it is automatically
-    saved.).  If it is a number, Emacs will also automatically save
+    Romacs's bookmark list may be modified before it is automatically
+    saved.).  If it is a number, Romacs will also automatically save
     bookmarks when it is killed.
 
 Therefore, the way to get it to save every time you make or delete a
@@ -93,7 +93,7 @@ To specify the file in which to save them, modify the variable
   "If non-nil reload the default bookmark file if it was changed.
 If this file has changed on disk since it was last loaded, query the user
 whether to load it again.  If the value is `silent' reload without querying.
-This file defaults to `bookmark-default-file'.  But during an Emacs session,
+This file defaults to `bookmark-default-file'.  But during a session,
 `bookmark-load' and `bookmark-save' can redefine the current default file."
   :version "27.1"
   :type '(choice (const :tag "Suggest to reload bookmark file if changed" t)
@@ -697,7 +697,7 @@ old one."
   "The text from BEG to END as a bookmark's context, nil when it may be secret.
 Romacs: the bookmark file is no place for text marked `romacs-secret', nor
 for any of a buffer that holds decrypted text."
-  (unless (or (romacs-decrypted-buffer-p) (text-property-not-all beg end 'romacs-secret nil))
+  (unless (or (romacs-decrypted-buffer-p) (romacs-secret-in beg end))
     (buffer-substring-no-properties beg end)))
 
 (defun bookmark-make-record-default (&optional no-file no-context posn)
@@ -1611,7 +1611,7 @@ confirmation."
 
 (defun bookmark-time-to-save-p (&optional final-time)
   "Return t if it is time to save bookmarks to disk, nil otherwise.
-Optional argument FINAL-TIME means this is being called when Emacs
+Optional argument FINAL-TIME means this is being called when Romacs
 is being killed, so save even if `bookmark-save-flag' is a number and
 is greater than `bookmark-alist-modification-count'."
   ;; By Gregory M. Saunders <saunders{_AT_}cis.ohio-state.edu>
@@ -1639,7 +1639,7 @@ is greater than `bookmark-alist-modification-count'."
 FILE defaults to `bookmark-default-file'.
 With prefix PARG, query user for a file to save in.
 If MAKE-DEFAULT is non-nil (interactively with prefix \\[universal-argument] \\[universal-argument])
-the file we save in becomes the new default in the current Emacs
+the file we save in becomes the new default in the current
 session (without affecting the value of `bookmark-default-file'.).
 
 When you want to load in the bookmarks from a file, use
@@ -1787,14 +1787,14 @@ If DEFAULT is non-nil make FILE the new bookmark file to watch.
 Interactively, a prefix arg makes OVERWRITE and DEFAULT non-nil.
 
 If you load a file that doesn't contain a proper bookmark alist, you
-will corrupt Emacs's bookmark list.  Generally, you should only load
+will corrupt Romacs's bookmark list.  Generally, you should only load
 in files that were created with the bookmark functions in the first
 place.  Your own personal bookmark file, specified by the variable
-`bookmark-default-file', is maintained automatically by Emacs; you
+`bookmark-default-file', is maintained automatically by Romacs; you
 shouldn't need to load it explicitly.
 
 If you load a file containing bookmarks with the same names as
-bookmarks already present in your Emacs, the new bookmarks will get
+bookmarks already present, the new bookmarks will get
 unique numeric suffixes \"<2>\", \"<3>\", etc."
   (interactive
    (let ((default (abbreviate-file-name
@@ -2025,7 +2025,7 @@ deletion, or > if it is flagged for displaying."
 
 (define-derived-mode bookmark-bmenu-mode tabulated-list-mode "Bookmark Menu"
   "Major mode for editing a list of bookmarks.
-Each line describes one of the bookmarks in Emacs.
+Each line describes one of the bookmarks in Romacs.
 Letters do not insert themselves; instead, they are commands.
 Bookmark names preceded by a \"*\" have annotations.
 
@@ -2637,10 +2637,10 @@ strings returned are not."
 
 ;; Exit Hook, called from kill-emacs-hook
 (defvar bookmark-exit-hook nil
-  "Hook run when Emacs exits.")
+  "Hook run when Romacs exits.")
 
 (defun bookmark-exit-hook-internal ()
-  "Save bookmark state, if necessary, at Emacs exit time.
+  "Save bookmark state, if necessary, at Romacs exit time.
 This also runs `bookmark-exit-hook'."
   (run-hooks 'bookmark-exit-hook)
   (and (bookmark-time-to-save-p t)

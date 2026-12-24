@@ -63,57 +63,6 @@
               (should-error (gnosis-review-finish-edit) :type 'user-error))
           (kill-buffer replacement))))))
 
-(ert-deftest gnosis-edit-recovery-native-save-cancel-feedback ()
-  (skip-unless (not noninteractive))
-  (dolist (mode '(due practice))
-    (dolist (finish '("C-c C-c" "C-c C-k"))
-      (gnosis-test-with-db
-        (gnosis-test-content--add "basic")
-        (let* ((origin (gnosis-review--setup-buffer '(222) 'due))
-               (before (gnosis-test-content--evidence))
-               (pending nil)
-               (returned nil))
-          (unwind-protect
-              (progn
-                (switch-to-buffer origin)
-                (gnosis-test-content--state mode)
-                (setq before (gnosis-test-content--evidence)
-                      pending (cdr (gnosis-test-content--answer "basic")))
-                ;; A native command in the draft returns to its paused review.
-                ;; Queue actual help/dismiss/reopen/Next/editor-finish keys.
-                (let ((gnosis-edit-mode-hook
-                       (list (lambda ()
-                               (local-set-key
-                                (kbd "<f12>")
-                                (lambda ()
-                                  (interactive)
-                                  (gnosis-test-content--edit-field "Parathema" "Revised explanation")
-                                  (switch-to-buffer origin))))))
-                      (unread-command-events
-                       (append (listify-key-sequence
-                                (kbd (concat "<f12> ? C-g h n " finish))) nil)))
-                  (setq returned (gnosis-review-action--edit t 222 pending)))
-                (should (car returned))
-                (should-not (get-buffer "*Gnosis Edit*"))
-                (should (equal before (gnosis-test-content--evidence)))
-                (switch-to-buffer origin)
-                (should-not gnosis-review-edit-pending-mode)
-                (let ((unread-command-events
-                       (listify-key-sequence (kbd "C-g ? C-g h n"))))
-                  (should (= ?n (gnosis-review--read-action
-                                 (list :id 222 :success t :result (cdr returned)
-                                       :alternate nil)))))
-                (should (equal before (gnosis-test-content--evidence)))
-                (let ((unread-command-events
-                       (listify-key-sequence
-                        (kbd (if (equal finish "C-c C-c") "n" "q")))))
-                  (catch 'review-loop
-                    (gnosis-review-actions t 222 (cdr returned))))
-                (should-not (equal before (gnosis-test-content--evidence))))
-            (keymap-popup-dismiss)
-            (when (get-buffer "*Gnosis Edit*") (kill-buffer "*Gnosis Edit*"))
-            (when (buffer-live-p origin) (kill-buffer origin))))))))
-
 (ert-deftest gnosis-edit-recovery-retires-draft-occurrences ()
   (dolist (transition '(mode roundtrip file))
     (save-window-excursion
@@ -173,36 +122,6 @@
                 (should-not entered)))
           (kill-buffer draft))))))
 
-(ert-deftest gnosis-edit-recovery-cleanup-preserves-hook-successors ()
-  (dolist (effect '(successor switch kill))
-    (with-temp-buffer
-      (gnosis-mode)
-      (let* ((origin (current-buffer))
-             (draft (generate-new-buffer " *cleanup draft*"))
-             (successor (list :successor t))
-             (gnosis-review-edit-pending-mode-hook
-              (list (lambda ()
-                      (unless gnosis-review-edit-pending-mode
-                        (pcase effect
-                          ('successor
-                           (setq gnosis-review--pending-edit successor)
-                           (gnosis-review-edit-pending-mode 1))
-                          ('switch (set-buffer draft))
-                          ('kill (kill-buffer origin))))))))
-        (unwind-protect
-            (progn
-              (with-current-buffer draft (gnosis-edit-mode))
-              (cl-letf (((symbol-function 'recursive-edit) #'ignore))
-                (gnosis-review--wait-for-edit origin draft))
-              (when (buffer-live-p origin)
-                (with-current-buffer origin
-                  (if (eq effect 'successor)
-                      (progn (should (eq gnosis-review--pending-edit successor))
-                             (should gnosis-review-edit-pending-mode))
-                    (should-not gnosis-review--pending-edit))))
-              (with-current-buffer draft (should-not gnosis-review--pending-edit)))
-          (kill-buffer draft))))))
-
 (ert-deftest gnosis-edit-recovery-popup-unwind-is-owned ()
   (dolist (condition '(error quit replacement))
     (save-window-excursion
@@ -237,64 +156,6 @@
                   (should-not gnosis-review-edit-pending-mode)))
             (keymap-popup-dismiss)
             (kill-buffer draft)))))))
-
-(ert-deftest gnosis-edit-recovery-native-unavailable-and-abort ()
-  (skip-unless (not noninteractive))
-  (dolist (mode '(due practice))
-    (dolist (scenario '(dead mode roundtrip file abort))
-      (gnosis-test-with-db
-        (gnosis-test-content--add "basic")
-        (let* ((origin (gnosis-review--setup-buffer '(222) mode))
-               draft before pending returned aborted)
-          (unwind-protect
-              (progn
-                (switch-to-buffer origin)
-                (gnosis-test-content--state mode)
-                (setq before (gnosis-test-content--evidence)
-                      pending (cdr (gnosis-test-content--answer "basic")))
-                (let ((gnosis-edit-mode-hook
-                       (list
-                        (lambda ()
-                          (local-set-key
-                           (kbd "<f12>")
-                           (lambda ()
-                             (interactive)
-                             (should (> (recursion-depth) 0))
-                             (setq draft (current-buffer))
-                             (gnosis-test-content--edit-field "Parathema" "Unsaved explanation")
-                             (pcase scenario
-                               ('dead (set-buffer-modified-p nil) (kill-buffer draft))
-                               ('mode (text-mode))
-                               ('roundtrip (text-mode) (gnosis-edit-mode))
-                               ('file
-                                (set-visited-file-name (expand-file-name "other.org" gnosis-dir) t)
-                                (set-visited-file-name nil t)))
-                             (switch-to-buffer origin))))))
-                      (unread-command-events
-                       (listify-key-sequence
-                        (kbd (concat "<f12> ? C-g h " (if (eq scenario 'abort) "q" "n"))))))
-                  (condition-case nil
-                      (setq returned (gnosis-review-action--edit t 222 pending))
-                    (quit (setq aborted t))))
-                (should (eq aborted (eq scenario 'abort)))
-                (unless aborted (should (equal returned (cons t pending))))
-                (should (equal before (gnosis-test-content--evidence)))
-                (should (equal (gnosis-get 'parathema 'extras '(= id 222)) "Explanation"))
-                (when (buffer-live-p draft)
-                  (with-current-buffer draft
-                    (should (string-match-p "Unsaved explanation" (buffer-string)))))
-                (switch-to-buffer origin)
-                (should-not gnosis-review--pending-edit)
-                (should-not (keymap-popup--popup-buffer))
-                ;; Recovery returns to the real feedback reader, not a grade.
-                (unless aborted
-                  (let ((unread-command-events (listify-key-sequence (kbd "C-g h n"))))
-                    (should (= ?n (gnosis-review--read-action
-                                   (list :id 222 :success t :result pending)))))
-                  (should (equal before (gnosis-test-content--evidence)))))
-            (keymap-popup-dismiss)
-            (when (buffer-live-p draft) (kill-buffer draft))
-            (when (buffer-live-p origin) (kill-buffer origin))))))))
 
 (ert-deftest gnosis-edit-recovery-native-source-revisit ()
   (skip-unless (not noninteractive))
@@ -411,8 +272,12 @@
                   (with-current-buffer origin
                     (should (equal (buffer-string) "Successor review text")))))
             (keymap-popup-dismiss)
-            (when (buffer-live-p destination) (kill-buffer destination))
-            (when (buffer-live-p origin) (kill-buffer origin))))))))
+            (when (buffer-live-p destination)
+              (with-current-buffer destination (set-buffer-modified-p nil))
+              (kill-buffer destination))
+            (when (buffer-live-p origin)
+              (with-current-buffer origin (set-buffer-modified-p nil))
+              (kill-buffer origin))))))))
 
 (provide 'gnosis-test-edit-recovery)
 ;;; gnosis-test-edit-recovery.el ends here

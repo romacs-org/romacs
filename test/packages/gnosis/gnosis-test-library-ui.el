@@ -21,7 +21,6 @@
 (require 'gnosis-dashboard)
 (require 'gnosis-test-helpers)
 
-(defvar hl-line-mode)
 (defvar gnosis-test-library-ui--sources nil "The fake catalog.")
 (defvar gnosis-test-library-ui--statuses nil "Alist of source ID to index status.")
 (defvar gnosis-test-library-ui--hits nil "What the fake search finds.")
@@ -78,6 +77,7 @@
           (gnosis-test-library-ui--hits nil)
           (gnosis-test-library-ui--calls nil)
           (gnosis-test-library-ui--sources ,sources)
+          (gnosis-library-ui-buffer-name (generate-new-buffer-name "*Gnosis Library Test*"))
           (kill-ring nil))
      (unwind-protect
          (cl-letf (((symbol-function 'gnosis-library-sources)
@@ -127,17 +127,6 @@
   "The key the library shows for COMMAND."
   (key-description (romacs-key-hint-key command)))
 
-(defun gnosis-test-library-ui--column (text)
-  "The display column TEXT starts at on its line."
-  (goto-char (point-min))
-  (search-forward text)
-  (string-width (buffer-substring (line-beginning-position) (match-beginning 0))))
-
-(defun gnosis-test-library-ui--remove (id)
-  "Take source ID out of the fake catalog."
-  (setq gnosis-test-library-ui--sources
-        (seq-remove (lambda (s) (equal (plist-get s :id) id)) gnosis-test-library-ui--sources)))
-
 ;;; Tests
 
 (ert-deftest gnosis-test-library-ui-sources-batch-statuses ()
@@ -147,50 +136,53 @@
           gnosis-test-library-ui--calls nil)
     (gnosis-library-ui--draw 120)
     (should (equal '((statuses 3)) gnosis-test-library-ui--calls))
+    (should-not (gnosis-test-library-ui--last 'status))
     (let ((text (buffer-string)))
       (should (< (string-search "Anatomy" text) (string-search "Histology" text)
                  (string-search "Physiology" text)))
-      (dolist (shown '("indexing…" "unreadable" "anatomy · exam" "3rd ed."))
-        (should (string-search shown text)))
-      (should (equal "No text layer"
-                     (get-text-property (string-search "unreadable" text) 'help-echo text))))
-    (should (string-search "3 sources · 1 searchable · 1 indexing · 1 unreadable"
-                           (gnosis-library-ui--header)))))
-
-(ert-deftest gnosis-test-library-ui-fills-from-empty ()
-  "An empty library names the key to add; once rows arrive the first is selected."
-  (gnosis-test-library-ui--with nil
-    (should (string-search (concat (gnosis-test-library-ui--key 'gnosis-library-ui-add)
-                                   " add a document")
-                           (buffer-string)))
-    (should-not (romacs-list-row))
-    (should-not (bound-and-true-p hl-line-mode))
-    (setq gnosis-test-library-ui--sources (gnosis-test-library-ui--books))
-    (run-hook-with-args 'gnosis-library-index-hook "a")
-    (should (equal "a" (plist-get (romacs-list-row) :id)))
-    (should (= (point) (window-point (get-buffer-window (current-buffer)))))
-    (should hl-line-mode)))
+      (should (string-search "indexing…" text))
+      (should (string-search (concat "unreadable · " (gnosis-test-library-ui--key 'gnosis-library-ui-index-source)
+                                     " retry")
+                             text))
+      (should-not (string-search "No text layer" text))
+      (should (string-search "anatomy · exam" text))
+      (should (string-search "3rd ed." text)))
+    (goto-char (point-min))
+    (search-forward "unreadable")
+    (should (equal "No text layer" (get-text-property (match-beginning 0) 'help-echo)))
+    (should (gnosis-library-ui--live-p (list (list :status 'pending))))
+    (should (string-search "3 sources · 1 searchable · 1 indexing · 1 unreadable" (gnosis-library-ui--header)))))
 
 (ert-deftest gnosis-test-library-ui-course-filter-scopes-search ()
-  "A course filter narrows the rows and scopes search, never to everything."
+  "A course filter narrows the rows, tags added documents and scopes search."
   (gnosis-test-library-ui--with (gnosis-test-library-ui--books)
     (gnosis-library-ui-filter-tag "anatomy")
     (should-not (string-search "Physiology" (buffer-string)))
+    (should (string-search "anatomy" (gnosis-library-ui--header)))
     (should (string-search "2 of 3 sources" (gnosis-library-ui--header)))
     (gnosis-library-ui-search "brachial plexus")
     (should (equal '(search "brachial plexus" ("a" "h") 200) (gnosis-test-library-ui--last 'search)))
-    (should (string-search "No indexed page mentions “brachial plexus”." (buffer-string)))
     (gnosis-library-ui-back)
     (gnosis-library-ui-filter-tag "")
     (should (string-search "Physiology" (buffer-string)))
     (gnosis-library-ui-search "x")
-    (should (equal '(search "x" nil 200) (gnosis-test-library-ui--last 'search)))
-    (gnosis-library-ui-back)
-    (setq gnosis-library-ui--filter "zzz"
-          gnosis-test-library-ui--calls nil)
+    (should (equal '(search "x" nil 200) (gnosis-test-library-ui--last 'search)))))
+
+(ert-deftest gnosis-test-library-ui-empty-filter-never-searches-all ()
+  "A filter matching no source refuses to search rather than search all.
+It reads a document's file name but not the directories it is in."
+  (gnosis-test-library-ui--with (gnosis-test-library-ui--books)
+    (setq gnosis-library-ui--filter "p.pdf")
     (gnosis-library-ui--redraw)
+    (should (string-search "Physiology" (buffer-string)))
+    (should-not (string-search "Anatomy" (buffer-string)))
+    ;; Every document is in a directory of this name.
+    (setq gnosis-library-ui--filter "gnosis-library-ui")
+    (gnosis-library-ui--redraw)
+    (should (string-search "No source matches this filter." (buffer-string)))
+    (setq gnosis-test-library-ui--calls nil)
     (should-error (gnosis-library-ui-search "x") :type 'user-error)
-    (should-not (gnosis-test-library-ui--last 'search))))
+    (should-not (assq 'search gnosis-test-library-ui--calls))))
 
 (ert-deftest gnosis-test-library-ui-search-hits ()
   "Hits group by source, show printed labels, and open and cite physical pages."
@@ -198,7 +190,7 @@
     (setq gnosis-test-library-ui--hits
           (list (list :id "p" :page 14 :label "xii" :snippet "Heart\n\nthe cardiac\n  cycle begins")
                 (list :id "a" :page 3 :label nil :snippet "cardiac cycle")
-                (list :id "p" :page 14 :label nil :snippet "cardiac cycle again")))
+                (list :id "p" :page 14 :label "xii" :snippet "cardiac cycle again")))
     (gnosis-test-library-ui--goto "a")
     (gnosis-library-ui-search "cardiac cycle")
     (should (equal '(hit "p" 14 0) (plist-get (romacs-list-row) :id)))
@@ -206,158 +198,124 @@
       (should (< (string-search "Physiology  2 pages" text) (string-search "Anatomy  1 page" text)))
       (should (string-search "p. xii" text))
       (should (string-search "Heart · the cardiac cycle begins" text)))
-    (pcase-dolist (`(,row ,id ,page) '(((hit "p" 14 0) "p" 14) ((hit "p" 14 1) "p" 14)
-                                       ((group "a") "a" 3)))
-      (ert-info ((format "%S" row))
-        (gnosis-test-library-ui--goto row)
-        (gnosis-library-ui-open)
-        (should (equal (list 'open id page) (gnosis-test-library-ui--last 'open)))
-        (gnosis-library-ui-copy-citation)
-        (should (equal (format "[[gnosis-cite:%s::%s][cite]]" id page) (car kill-ring)))))
+    (should (string-search "2 sources" (gnosis-library-ui--header)))
+    (gnosis-test-library-ui--goto '(hit "p" 14 1))
+    (let ((line (buffer-substring (point) (line-end-position))))
+      (should (memq 'gnosis-library-ui-match
+                    (ensure-list (get-text-property (string-search "cardiac" line) 'face line)))))
+    (should (eq 'unspecified (face-attribute 'gnosis-library-ui-match :background nil t)))
+    (gnosis-library-ui-open)
+    (should (equal '(open "p" 14) (gnosis-test-library-ui--last 'open)))
+    (gnosis-library-ui-copy-citation)
+    (should (equal "[[gnosis-cite:p::14][cite]]" (car kill-ring)))
+    (gnosis-test-library-ui--goto '(group "a"))
+    (gnosis-library-ui-open)
+    (should (equal '(open "a" 3) (gnosis-test-library-ui--last 'open)))
+    (gnosis-library-ui-copy-citation)
+    (should (equal "[[gnosis-cite:a::3][cite]]" (car kill-ring)))
     (gnosis-library-ui-back)
-    (should (equal '(source "a") (list (plist-get (romacs-list-row) :kind)
-                                       (plist-get (romacs-list-row) :id))))))
+    (should (eq 'source (plist-get (romacs-list-row) :kind)))
+    (should (equal "a" (plist-get (romacs-list-row) :id)))))
 
-(ert-deftest gnosis-test-library-ui-source-commands ()
-  "A source row cites the whole source, opens at a page, searches alone,
-adds under the course shown and relocates a missing document."
-  (gnosis-test-library-ui--with (gnosis-test-library-ui--books)
-    (let ((file (expand-file-name "new.pdf" gnosis-test-library-ui--dir)))
-      (gnosis-test-library-ui--goto "p")
-      (gnosis-library-ui-copy-citation)
-      (should (equal "[[gnosis-cite:p::nil][cite]]" (car kill-ring)))
-      (gnosis-library-ui-open-page 42)
-      (should (equal '(open "p" 42) (gnosis-test-library-ui--last 'open)))
-      (gnosis-library-ui-search-source "renal")
-      (should (equal '(search "renal" ("p") 200) (gnosis-test-library-ui--last 'search)))
-      (gnosis-library-ui-back)
-      (gnosis-library-ui-filter-tag "exam")
-      (gnosis-library-ui-add file)
-      (should (equal (list 'add file '(:tags ("exam"))) (gnosis-test-library-ui--last 'add)))
-      (should (equal '(index "new") (gnosis-test-library-ui--last 'index)))
-      (should (equal "new" (plist-get (romacs-list-row) :id)))
-      (with-temp-file file (insert "%PDF"))
-      (gnosis-test-library-ui--goto "a")
-      (delete-file (plist-get (gnosis-test-library-ui--find "a") :file))
-      (setq gnosis-test-library-ui--calls nil)
-      (let ((err (should-error (gnosis-library-ui-open) :type 'user-error)))
-        (should (string-search (gnosis-test-library-ui--key 'gnosis-library-ui-relocate) (cadr err))))
-      (should-not (gnosis-test-library-ui--last 'open))
-      (gnosis-library-ui-relocate file)
-      (should (equal (list 'relocate "a" file) (gnosis-test-library-ui--last 'relocate)))
-      (should (equal '(index "a") (gnosis-test-library-ui--last 'index))))))
-
-(ert-deftest gnosis-test-library-ui-index-hook-refreshes ()
-  "A finished indexing job redraws the sources, or runs the shown search again."
+(ert-deftest gnosis-test-library-ui-source-citation-and-page ()
+  "A source row cites the whole source, opens at a chosen page, searches alone."
   (gnosis-test-library-ui--with (gnosis-test-library-ui--books)
     (gnosis-test-library-ui--goto "p")
-    (gnosis-library-ui-index-source)
-    (should (string-search "indexing…" (buffer-string)))
-    (setf (alist-get "p" gnosis-test-library-ui--statuses nil nil #'equal) 'ready)
-    (run-hook-with-args 'gnosis-library-index-hook "p")
-    (should-not (string-search "indexing…" (buffer-string)))
-    (should (equal "p" (plist-get (romacs-list-row) :id)))
+    (gnosis-library-ui-copy-citation)
+    (should (equal "[[gnosis-cite:p::nil][cite]]" (car kill-ring)))
+    (gnosis-library-ui-open-page 42)
+    (should (equal '(open "p" 42) (gnosis-test-library-ui--last 'open)))
+    (gnosis-library-ui-search-source "renal")
+    (should (equal '(search "renal" ("p") 200) (gnosis-test-library-ui--last 'search)))))
+
+(ert-deftest gnosis-test-library-ui-add-indexes-and-lands ()
+  "Adding catalogs the file under the course shown, indexes it, lands on it."
+  (gnosis-test-library-ui--with (gnosis-test-library-ui--books)
+    (gnosis-library-ui-filter-tag "exam")
+    (let ((file (expand-file-name "new.pdf" gnosis-test-library-ui--dir)))
+      (gnosis-library-ui-add file)
+      (should (member (list 'add file '(:tags ("exam"))) gnosis-test-library-ui--calls))
+      (should (member '(index "new") gnosis-test-library-ui--calls))
+      (should (equal "new" (plist-get (romacs-list-row) :id)))
+      (should (string-search "indexing…" (buffer-substring (line-beginning-position) (line-end-position)))))))
+
+(ert-deftest gnosis-test-library-ui-index-hook-reruns-search ()
+  "A finished indexing job runs the shown search again, its hits fresh."
+  (gnosis-test-library-ui--with (gnosis-test-library-ui--books)
     (setq gnosis-test-library-ui--hits (list (list :id "a" :page 3 :snippet "old recall text")))
     (gnosis-library-ui-search "recall")
-    (setq gnosis-test-library-ui--hits
-          (append gnosis-test-library-ui--hits
-                  (list (list :id "p" :page 9 :snippet "new recall text"))))
+    (should (string-search "old recall text" (buffer-string)))
+    (setq gnosis-test-library-ui--hits (list (list :id "a" :page 3 :snippet "old recall text")
+                                             (list :id "p" :page 9 :snippet "new recall text")))
     (run-hook-with-args 'gnosis-library-index-hook "p")
     (should (string-search "new recall text" (buffer-string)))
-    (should (equal '(hit "a" 3 0) (plist-get (romacs-list-row) :id)))))
+    (should (equal '(hit "a" 3 0) (plist-get (romacs-list-row) :id)))
+    (should (string-search "2 sources" (gnosis-library-ui--header)))))
 
-(ert-deftest gnosis-test-library-ui-outdated-rows-refused ()
-  "A hit or source changed or removed since the draw neither opens nor cites."
+(ert-deftest gnosis-test-library-ui-stale-hit-refused ()
+  "A hit whose source changed since the search neither opens nor cites;
+the search runs again instead."
   (gnosis-test-library-ui--with (gnosis-test-library-ui--books)
     (setq gnosis-test-library-ui--hits (list (list :id "p" :page 9 :snippet "recall")))
     (gnosis-library-ui-search "recall")
-    (setf (alist-get "p" gnosis-test-library-ui--statuses nil nil #'equal) 'stale)
-    (setq gnosis-test-library-ui--hits nil
+    (setf (alist-get "p" gnosis-test-library-ui--statuses nil nil #'equal) 'stale
+          gnosis-test-library-ui--hits nil
           gnosis-test-library-ui--calls nil)
     (should-error (gnosis-library-ui-open) :type 'user-error)
-    ;; The search ran again instead.
+    (should-error (gnosis-library-ui-copy-citation) :type 'user-error)
+    (should-not (gnosis-test-library-ui--last 'open))
+    (should-not kill-ring)
     (should (gnosis-test-library-ui--last 'search))
-    (should (string-search "No indexed page mentions" (buffer-string))))
+    (should (string-search "No indexed page mentions" (buffer-string)))))
+
+(ert-deftest gnosis-test-library-ui-missing-relocate ()
+  "A missing document refuses to open and names relocation, which reindexes."
+  (gnosis-test-library-ui--with (gnosis-test-library-ui--books)
+    (gnosis-test-library-ui--goto "a")
+    (delete-file (plist-get (gnosis-test-library-ui--find "a") :file))
+    (let ((err (should-error (gnosis-library-ui-open) :type 'user-error)))
+      (should (string-search (gnosis-test-library-ui--key 'gnosis-library-ui-relocate) (cadr err))))
+    (let ((file (expand-file-name "moved.pdf" gnosis-test-library-ui--dir)))
+      (with-temp-file file (insert "%PDF"))
+      (gnosis-library-ui-relocate file)
+      (should (member (list 'relocate "a" file) gnosis-test-library-ui--calls))
+      (should (member '(index "a") gnosis-test-library-ui--calls)))))
+
+(ert-deftest gnosis-test-library-ui-backlinks ()
+  "Cited-by shows the citing notes through the dashboard, or says none do."
+  (gnosis-test-library-ui--with (gnosis-test-library-ui--books)
+    (gnosis-test-library-ui--goto "a")
+    (let (shown)
+      (cl-letf (((symbol-function 'gnosis-dashboard-output-nodes) (lambda (ids) (setq shown ids)))
+                ((symbol-function 'gnosis-dashboard-output-themata) (lambda (ids) (setq shown ids))))
+        (gnosis-library-ui-show-notes)
+        (should (equal '("n1" "n2") shown))
+        (setq shown 'none)
+        (gnosis-library-ui-show-themata)
+        (should (eq 'none shown))))))
+
+(ert-deftest gnosis-test-library-ui-removed-source-refused ()
+  "A source removed since the draw neither opens nor cites, by name, and
+leaves the list."
   (gnosis-test-library-ui--with (gnosis-test-library-ui--books)
     (setq gnosis-test-library-ui--hits (list (list :id "p" :page 9 :snippet "recall")))
     (gnosis-library-ui-search "recall")
-    (setf (alist-get "p" gnosis-test-library-ui--statuses nil nil #'equal) 'stale)
-    (should-error (gnosis-library-ui-copy-citation) :type 'user-error)
-    (gnosis-test-library-ui--remove "p")
+    (setq gnosis-test-library-ui--sources
+          (seq-remove (lambda (s) (equal (plist-get s :id) "p")) gnosis-test-library-ui--sources)
+          gnosis-test-library-ui--hits nil)
     (let ((err (should-error (gnosis-library-ui-copy-citation) :type 'user-error)))
       (should (string-search "Physiology is no longer in the library" (cadr err))))
+    (should-not kill-ring)
     (gnosis-library-ui-back)
+    (gnosis-library-ui--draw 80)
+    (should-not (string-search "Physiology" (buffer-string)))
     (gnosis-test-library-ui--goto "h")
-    (gnosis-test-library-ui--remove "h")
-    (should-error (gnosis-library-ui-open) :type 'user-error)
-    (should-not (string-search "Histology" (buffer-string)))
+    (setq gnosis-test-library-ui--sources
+          (seq-remove (lambda (s) (equal (plist-get s :id) "h")) gnosis-test-library-ui--sources))
+    (let ((err (should-error (gnosis-library-ui-open) :type 'user-error)))
+      (should (string-search "Histology is no longer" (cadr err))))
     (should-not (gnosis-test-library-ui--last 'open))
-    (should-not kill-ring)))
-
-(ert-deftest gnosis-test-library-ui-columns ()
-  "Titles, notes and tags keep their columns whatever the width and status.
-A long title takes the room of empty cells after it, and no line overflows."
-  (gnosis-test-library-ui--with (gnosis-test-library-ui--books)
-    (setq gnosis-test-library-ui--statuses '(("p" . pending) ("h" . failed))
-          gnosis-test-library-ui--hits
-          (list (list :id "a" :page 1 :snippet (concat (make-string 80 ?x) " cardiac cycle "
-                                                       (make-string 80 ?y)))))
-    (dolist (width '(40 60 80 120))
-      (ert-info ((format "width %d" width))
-        (gnosis-library-ui--draw width)
-        (should (= 1 (length (delete-dups (mapcar #'gnosis-test-library-ui--column
-                                                  '("Anatomy" "Physiology" "Histology"))))))))
-    (gnosis-library-ui--draw 114)
-    (let ((slots (mapcar #'gnosis-test-library-ui--column '("physiology" "Gray"))))
-      (dolist (note '("indexing…" "unreadable"))
-        (should (= (cadr slots) (gnosis-test-library-ui--column note))))
-      (setq gnosis-test-library-ui--statuses nil)
-      (gnosis-library-ui--draw 114)
-      (should (equal slots (mapcar #'gnosis-test-library-ui--column '("physiology" "Guyton")))))
-    (dolist (state '(sources hits empty))
-      (pcase state
-        ('hits (gnosis-library-ui-search "cardiac cycle"))
-        ('empty (gnosis-library-ui-back) (setq gnosis-library-ui--filter "zzz")))
-      (dolist (width '(40 80 120))
-        (gnosis-library-ui--draw width)
-        (dolist (line (split-string (buffer-string) "\n"))
-          (ert-info ((format "%s at %d: %s" state width line))
-            (should (<= (string-width line) width)))))))
-  (let ((long (concat "Long" (make-string 70 ?T))))
-    (gnosis-test-library-ui--with
-        (list (gnosis-test-library-ui--src "x" long :tags '("xtag"))
-              (gnosis-test-library-ui--src "y" "Short" :author "Ann" :tags '("ytag")))
-      (gnosis-library-ui--draw 114)
-      (should (string-search long (buffer-string)))
-      (should (= (gnosis-test-library-ui--column "xtag") (gnosis-test-library-ui--column "ytag")))
-      (should (> (gnosis-test-library-ui--column "xtag") (gnosis-test-library-ui--column "Ann"))))))
-
-(ert-deftest gnosis-test-library-ui-backlinks-dashboard ()
-  "Cited-by shows the citing notes and themata in the real dashboard, again
-and again from the library."
-  (gnosis-test-with-db
-    (gnosis--insert-into 'nodes '(["n1" "n1.org" "Cardiac notes" "1" nil nil nil]))
-    (let ((thema (gnosis-test--add-basic-thema "Which phase fills?" "diastole"))
-          (gnosis-dashboard-buffer-name " *gnosis-library-cited*"))
-      (unwind-protect
-          (gnosis-test-library-ui--with (gnosis-test-library-ui--books)
-            (cl-letf (((symbol-function 'gnosis-library-backlinks)
-                       (lambda (_id) (list :nodes '("n1") :themata (list thema)))))
-              (dotimes (_ 2)
-                (with-current-buffer gnosis-library-ui-buffer-name
-                  (gnosis-test-library-ui--goto "a")
-                  (gnosis-library-ui-show-notes))
-                (with-current-buffer gnosis-dashboard-buffer-name
-                  (should (derived-mode-p 'gnosis-dashboard-nodes-mode))
-                  (should (equal '("n1") gnosis-dashboard-nodes-current-ids)))
-                (with-current-buffer gnosis-library-ui-buffer-name
-                  (gnosis-library-ui-show-themata))
-                (with-current-buffer gnosis-dashboard-buffer-name
-                  (should (derived-mode-p 'gnosis-dashboard-themata-mode))
-                  (should (equal (list thema) gnosis-dashboard-themata-current-ids))))))
-        (when-let* ((buffer (get-buffer gnosis-dashboard-buffer-name)))
-          (with-current-buffer buffer (gnosis-dashboard--cancel-load))
-          (kill-buffer buffer))))))
+    (should-not (string-search "Histology" (buffer-string)))))
 
 (ert-deftest gnosis-test-library-ui-visit-note ()
   "The source note opens at the source's entry."

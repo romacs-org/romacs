@@ -18,6 +18,7 @@
 (require 'subr-x)
 (require 'romacs-agent-board-view)
 (require 'romacs-agent-session)
+(require 'romacs-agent-settle)
 (require 'romacs-agent-summary)
 (require 'romacs-desktop-view)
 (require 'romacs-key-hint)
@@ -38,10 +39,30 @@
                (romacs-agent-log-source-commands-p (or romacs-agent-board--drawn-source romacs-agent-board-source)))
     (user-error "These sessions are another machine's: shown, not acted on from here")))
 
+(defun romacs-agent-board--acknowledge (&optional window ids)
+  "Accept WINDOW's row, with IDS only if this command removed one of them."
+  (when-let* ((entry (assq (or window (selected-window)) romacs-agent-board--lost))
+              ((or (not ids) (member (nth 2 entry) ids))))
+    (setq romacs-agent-board--lost (delq entry romacs-agent-board--lost))))
+
+(defun romacs-agent-board--select ()
+  "Accept a deliberate move, even at the last row."
+  (when-let* ((entry (assq (selected-window) romacs-agent-board--lost))
+              ((or (memq this-command '(romacs-list-next romacs-list-previous))
+                   (not (equal (cadr entry) (plist-get (romacs-list-row) :id))))))
+    (romacs-agent-board--acknowledge)))
+
+(defun romacs-agent-board--selected-row ()
+  "Require a deliberate selection if the previous row disappeared."
+  (romacs-agent-board--select)
+  (when (assq (selected-window) romacs-agent-board--lost)
+    (user-error "That thread left the board. Move to a row or refresh to select it"))
+  (romacs-list-row))
+
 (defun romacs-agent-board--session ()
   "The session on this item, to act on."
   (romacs-agent-board--acting)
-  (romacs-agent-board--live (or (plist-get (romacs-list-row) :summary) (user-error "No thread on this line"))))
+  (romacs-agent-board--live (or (plist-get (romacs-agent-board--selected-row) :summary) (user-error "No thread on this line"))))
 
 (defconst romacs-agent-board--here '(display-buffer-same-window)
   "Where what the board opens shows: in its window (or the user's, from a drawer).")
@@ -61,27 +82,45 @@
   "Open the thread on this item, the transcript read-only, or expand
 all transcripts."
   (interactive nil romacs-agent-board-mode)
-  (romacs-agent-board--open-row (or (romacs-list-row) (user-error "Nothing on this line"))))
+  (romacs-agent-board--open-row (or (romacs-agent-board--selected-row) (user-error "Nothing on this line"))))
+
+(defun romacs-agent-board--worker-waits-p (id root source)
+  "Whether ID still asks under ROOT on SOURCE."
+  (when-let* ((worker (romacs-agent-summary id source))
+              ((memq (romacs-agent-summary-state-key worker) '(approval question))))
+    (let ((parent (romacs-agent-summary-parent worker)) (seen (list id)))
+      (while (and parent (not (equal parent root)) (not (member parent seen)))
+        (push parent seen)
+        (setq parent (when-let* ((summary (romacs-agent-summary parent source)))
+                       (romacs-agent-summary-parent summary))))
+      (equal parent root))))
+
+(defun romacs-agent-board-open-worker ()
+  "Open a worker waiting for you under this thread, without answering it."
+  (interactive nil romacs-agent-board-mode)
+  (let* ((row (romacs-agent-board--selected-row))
+         (source romacs-agent-board-source)
+         (asks (or (plist-get row :worker-asks) (user-error "No worker waiting for you")))
+         (choices (mapcar (pcase-lambda (`(,_ ,id ,title)) (cons (format "%s  %s" (or title "") id) id)) asks))
+         (id (if (cdr choices)
+                 (cdr (assoc (completing-read "Waiting worker: " choices nil t) choices))
+               (cdar choices)))
+         (worker (and id (romacs-agent-board-source-live source id))))
+    (unless (and worker (eq source romacs-agent-board--drawn-source) (eq source romacs-agent-board-source)
+                 (romacs-agent-board--worker-waits-p id (plist-get row :id) source))
+      (user-error "That worker is no longer waiting here"))
+    (romacs-agent-board--show-chat worker)))
 
 (defun romacs-agent-board-mouse-open (event)
   "Select and open the board item clicked by mouse EVENT."
   (interactive "e" romacs-agent-board-mode)
-  (when-let* ((pos (posn-point (event-start event))))
-    (goto-char pos)
+  (when (numberp (posn-point (event-start event)))
+    (posn-set-point (event-start event))
     (when-let* ((bounds (romacs-list-row-bounds)))
       (goto-char (car bounds))
       (romacs-list-highlight)
+      (romacs-agent-board--acknowledge)
       (romacs-agent-board-open))))
-
-(defun romacs-agent-board-scroll-up ()
-  "Scroll the board forward by a few lines."
-  (interactive nil romacs-agent-board-mode)
-  (ignore-errors (scroll-up 4)))
-
-(defun romacs-agent-board-scroll-down ()
-  "Scroll the board backward by a few lines."
-  (interactive nil romacs-agent-board-mode)
-  (ignore-errors (scroll-down 4)))
 
 (defun romacs-agent-board--live (summary)
   "The session of SUMMARY as it is now, unless gone: then redraw the board."
@@ -90,13 +129,16 @@ all transcripts."
              (user-error "That thread is gone: the board is drawn again"))))
 
 (defun romacs-agent-board-approve ()
-  "Allow the tool call this thread waits on; a question opens its chat."
+  "Allow the tool call this thread waits on; a question opens its chat.
+Only a row that shows the approval allows it: a tool may have come since
+the row was drawn."
   (interactive nil romacs-agent-board-mode)
   (let* ((session (romacs-agent-board--session))
+         (key (plist-get (romacs-list-row) :key))
          (asks (romacs-agent-asks session))
          (tool (car (seq-difference asks (romacs-agent-questions session)))))
-    (cond (tool (romacs-agent-respond session tool t nil 'user))
-          (asks (romacs-agent-board--show-chat session))
+    (cond ((and tool (eq key 'approval)) (romacs-agent-respond session tool t nil 'user))
+          ((or asks (eq key 'question)) (romacs-agent-board--show-chat session))
           (t (user-error "%s waits on no approval" (romacs-agent-title session))))))
 
 (defun romacs-agent-board-interrupt ()
@@ -115,7 +157,7 @@ all transcripts."
   "Resume this thread, or go on with this transcript as a thread."
   (interactive nil romacs-agent-board-mode)
   (romacs-agent-board--acting)
-  (let ((row (romacs-list-row)))
+  (let ((row (romacs-agent-board--selected-row)))
     (if (eq (plist-get row :kind) 'history)
         (romacs-agent-history-resume (plist-get row :item) romacs-agent-board--here)
       (romacs-agent-resume (romacs-agent-board--session)))))
@@ -131,7 +173,8 @@ all transcripts."
   "Hide this thread in Settled or restore it.  Keep unfinished drafts open."
   (interactive nil romacs-agent-board-mode)
   (romacs-agent-board--acting)
-  (let* ((row (romacs-list-row))
+  (let* ((win (selected-window))
+         (row (romacs-agent-board--selected-row))
          (summary (or (plist-get row :summary) (user-error "No thread on this line")))
          (id (romacs-agent-summary-id summary))
          (was-settled (eq (plist-get row :key) 'settled)))
@@ -139,6 +182,7 @@ all transcripts."
     (unless was-settled
       (push (list id) romacs-agent-board--settled-undo))
     (romacs-agent-board--redraw t)
+    (romacs-agent-board--acknowledge win (list id))
     (unless was-settled
       (if (romacs-agent-board--live-workers-p summary)
           (message "Delegated tasks are still at work. Their results will wait until you bring this thread back.")
@@ -166,25 +210,63 @@ all transcripts."
   "Move this thread under another thread, read, as its parent
 \(`romacs-agent-adopt')."
   (interactive nil romacs-agent-board-mode)
-  (apply #'romacs-agent-adopt (romacs-agent-read-adoption (romacs-agent-id (romacs-agent-board--session))))
-  (romacs-agent-board--redraw t))
+  (let ((id (romacs-agent-id (romacs-agent-board--session))))
+    (apply #'romacs-agent-adopt (romacs-agent-read-adoption id))
+    (romacs-agent-board--redraw t)
+    (romacs-agent-board--acknowledge nil (list id))))
+
+(defun romacs-agent-board--finished-p (shown &optional above)
+  "Whether SHOWN and its descendants can retire now.
+Check the same turn after reading the children, which can wait.
+ABOVE holds ancestor IDs to guard against cycles."
+  (let ((id (romacs-agent-summary-id shown)))
+    (ignore-error romacs-agent-store-unread
+      (and (not (member id above))
+           (cl-every (lambda (child) (romacs-agent-board--finished-p child (cons id above)))
+                     (romacs-agent-summaries-under id))
+           (when-let* ((now (romacs-agent-summary id))
+                       (key (romacs-agent-summary-state-key now)))
+             (and (equal (romacs-agent-summary-parent now) (romacs-agent-summary-parent shown))
+                  (eql (romacs-agent-summary-input-seq now) (romacs-agent-summary-input-seq shown))
+                  (eql (romacs-agent-summary-done-seq now) (romacs-agent-summary-done-seq shown))
+                  (or (memq key romacs-agent-board--over-keys) (and above (eq key 'settled)))
+                  (not (memq (romacs-agent-summary-state now) '(unstarted starting running waiting-approval)))
+                  (not (romacs-agent-summary-limited now))
+                  (not (romacs-agent-summary-undelivered now))
+                  (if-let* ((live (romacs-agent-loaded id)))
+                      (and (romacs-agent--read-through-p live)
+                           (not (romacs-agent-settle--work-p live))
+                           (not (romacs-agent-settle--pending-requests-p live)))
+                    (not (or (romacs-agent-summary-resume-at now) (romacs-agent-summary-pending-selection now)
+                             (romacs-agent-tools--waits now) (romacs-agent-tools--asks-user-p now)
+                             (and (romacs-agent-summary-parent now)
+                                  (romacs-agent-store-row-owed-p (romacs-agent-index-one id))))))))))))
 
 (defun romacs-agent-board-settle-finished ()
-  "Settle every thread shown with nothing going on."
+  "Settle the finished threads shown that are still done after confirmation."
   (interactive nil romacs-agent-board-mode)
   (romacs-agent-board--acting)
   (let ((finished (cl-loop for row in (romacs-list-shown-rows)
-                           when (romacs-agent-board--finished-p row)
-                           collect (plist-get row :id))))
-    (unless finished (user-error "No finished threads"))
-    (when (y-or-n-p (format "Settle %d finished thread%s? " (length finished) (if (cdr finished) "s" "")))
-      (dolist (id finished)
-        (romacs-agent-log-settle-recorded id))
-      (push finished romacs-agent-board--settled-undo)
+                           for summary = (plist-get row :summary)
+                           when (and (romacs-agent-board--looks-finished-p row)
+                                     (romacs-agent-board--finished-p summary))
+                           collect summary))
+        changed)
+    (when (or (null finished)
+              (y-or-n-p (format "Settle %d finished thread%s? " (length finished) (if (cdr finished) "s" ""))))
+      (unwind-protect
+          (dolist (summary finished)
+            (let ((id (romacs-agent-summary-id summary)))
+              (when (and (romacs-agent-board--finished-p summary)
+                         (romacs-agent-log-settle-recorded id))
+                (push id changed))))
+        (when changed (push (reverse changed) romacs-agent-board--settled-undo)))
       (romacs-agent-board--redraw t)
-      (message "%s" (romacs-key-hint
-                     (format "Settled %d thread%s (\\[romacs-agent-board-undo-settle] to undo)"
-                             (length finished) (if (cdr finished) "s" "")))))))
+      (if (not changed) (message "No finished threads to settle")
+        (romacs-agent-board--acknowledge nil changed)
+        (message "%s" (romacs-key-hint
+                       (format "Settled %d thread%s (\\[romacs-agent-board-undo-settle] to undo)"
+                               (length changed) (if (cdr changed) "s" ""))))))))
 
 (defun romacs-agent-board-new (&optional source)
   "Start a new thread on SOURCE, offering this item's project directory."
@@ -201,8 +283,8 @@ all transcripts."
 (declare-function romacs-agent-remote--hosts "romacs-agent-remote-connection" ())
 (declare-function romacs-agent-remote-source "romacs-agent-remote-connection" (name))
 
-(defun romacs-agent-board--read-machine ()
-  "The source of the machine a new thread runs on: local when alone, else read."
+(defun romacs-agent-board--read-machine (&optional prompt)
+  "Read a machine source with PROMPT, choosing local when alone."
   (let* ((board (or romacs-agent-board--drawn-source romacs-agent-board-source))
          (shown (and (not (eq board 'drawing)) (romacs-agent-board-source-machine board))))
     (if (not (or shown (romacs-agent-machines-other) (bound-and-true-p romacs-agent-remote-hosts)))
@@ -210,10 +292,10 @@ all transcripts."
       (require 'romacs-agent-remote)
       (let* ((here (or (car (romacs-agent-machine-here)) (system-name)))
              (others (mapcar #'car (romacs-agent-remote--hosts)))
-             (names (delete-dups (append (list here) (and shown (list shown)) others)))
-             (name (romacs-agent--read-ordered "Run on machine: " names nil nil t nil nil (or shown here))))
+             (names (delete-dups (append (list here) (and shown (list shown)) others nil)))
+             (name (romacs-agent--read-ordered (or prompt "Run on machine: ") names nil nil t nil nil (or shown here))))
         (cond ((equal name here) romacs-agent-log-local)
-              ((equal name shown) board)
+              ((and (equal name shown) (not (member name others))) board)
               (t (romacs-agent-remote-source name)))))))
 
 (cl-defgeneric romacs-agent-board-source-new (source cwd)
@@ -224,7 +306,8 @@ all transcripts."
 `romacs-agent-board--redraw'."
   (unless (romacs-desktop-view-supersede)
     (setq romacs-agent-board--wanted nil)
-    (romacs-agent-board--redraw listing-changed)))
+    (romacs-agent-board--redraw listing-changed)
+    (romacs-agent-board--acknowledge)))
 
 (defun romacs-agent-board-filter ()
   "Show only threads whose title, project, provider, or model match every word.
@@ -289,6 +372,7 @@ after it."
 (defun romacs-agent-board--revert (&rest _)
   "Draw the board again, as the store is now (`romacs-agent-board--start-over')."
   (unless (romacs-desktop-view-refill)
+    (romacs-agent-board--acknowledge)
     (romacs-agent-board--start-over)
     (romacs-agent-board--redraw t)
     (romacs-agent-board--catch-up)))
@@ -330,8 +414,8 @@ after it."
 
 ;;; Command hints
 
-(defun romacs-agent-board--footer-specs (row &optional finished)
-  "Prioritized (COMMAND . LABEL) hints for ROW and FINISHED count."
+(defun romacs-agent-board--footer-specs (row)
+  "Prioritized (COMMAND . LABEL) hints for ROW."
   (let ((kind (plist-get row :kind))
         (key (plist-get row :key))
         (hist-label (if romacs-agent-board--all-history "recent" "all")))
@@ -343,24 +427,27 @@ after it."
                     (cons 'romacs-agent-board-history hist-label)
                     '(romacs-agent-board-toggle-settled . "inbox")))
       (delq nil
-            (list (when romacs-agent-board--project '(romacs-agent-board-narrow-project . "all"))
-                  (when (memq key '(approval question)) '(romacs-agent-board-approve . "approve"))
+            (list (when (plist-get row :worker-asks) '(romacs-agent-board-open-worker . "waiting worker"))
+                  (when romacs-agent-board--project '(romacs-agent-board-narrow-project . "all"))
+                  (pcase key
+                    ('approval '(romacs-agent-board-approve . "approve"))
+                    ('question '(romacs-agent-board-approve . "answer")))
                   (when row '(romacs-agent-board-open . "open"))
                   (when (eq kind 'thread) '(romacs-agent-board-settle . "settle"))
                   (unless romacs-agent-board--project '(romacs-agent-board-narrow-project . "project"))
-                  (when (and finished (> finished 0))
-                    (cons 'romacs-agent-board-settle-finished (format "settle %d" finished)))
+                  (when romacs-agent-board--has-finished
+                    '(romacs-agent-board-settle-finished . "settle finished"))
                   '(romacs-agent-board-toggle-settled . "settled")
                   (when romacs-agent-board--settled-undo '(romacs-agent-board-undo-settle . "undo"))
                   '(romacs-agent-board-filter . "filter")
                   '(romacs-agent-board-new . "new"))))))
 
-(defun romacs-agent-board--footer-string (width row finished)
-  "Pinned 1-line footer WIDTH columns wide for ROW and FINISHED count."
+(defun romacs-agent-board--footer-string (width row)
+  "Pinned 1-line footer WIDTH columns wide for ROW."
   (let* ((close (romacs-key-hints '((quit-window . "close")) 'romacs-popup-also))
          (limit (max 8 (- width (string-width close) 3)))
-         (left (romacs-key-hints (romacs-agent-board--footer-specs row finished) 'romacs-popup-also limit "  ")))
-    (romacs-agent-board--align-right (concat " " left) close width 1)))
+         (left (romacs-key-hints (romacs-agent-board--footer-specs row) 'romacs-popup-also limit "  ")))
+    (romacs-agent-board--align-right (concat " " left) close width)))
 
 (defun romacs-agent-board--footer ()
   "Cached pinned bottom footer for the board's `mode-line-format'."
@@ -368,10 +455,11 @@ after it."
          (width (or romacs-list-drawn-width 55))
          (undo (and romacs-agent-board--settled-undo t))
          (key (list (romacs-key-hint-generation) romacs-agent-board--settled
-                    romacs-agent-board--project romacs-agent-board--all-history undo (plist-get row :kind) (plist-get row :key) width)))
+                    romacs-agent-board--project romacs-agent-board--all-history undo (plist-get row :kind) (plist-get row :key)
+                    (and (plist-get row :worker-asks) t) width)))
     (unless (equal key (car romacs-agent-board--footer-cache))
       (setq romacs-agent-board--footer-cache
-            (cons key (romacs-agent-board--footer-string width row romacs-agent-board--finished-count))))
+            (cons key (romacs-agent-board--footer-string width row))))
     (cdr romacs-agent-board--footer-cache)))
 
 ;;; Mode and drawer
@@ -380,6 +468,7 @@ after it."
   :doc "Keys of the agent board, besides `special-mode''s."
   :parent romacs-list-mode-map
   "RET" #'romacs-agent-board-open "c" #'romacs-agent-board-new
+  "w" #'romacs-agent-board-open-worker
   "a" #'romacs-agent-board-approve "A" #'romacs-agent-board-adopt
   "i" #'romacs-agent-board-interrupt "k" #'romacs-agent-board-stop
   "r" #'romacs-agent-board-resume "h" #'romacs-agent-board-history
@@ -389,15 +478,19 @@ after it."
   "M-RET" #'romacs-agent-board-toggle-settled
   "<escape>" #'romacs-agent-board-close "C-g" #'romacs-agent-board-close
   "C-x C-a a" #'romacs-agent-board-close
-  "<down-mouse-1>" #'ignore "<mouse-1>" #'romacs-agent-board-mouse-open
-  "<wheel-up>" #'romacs-agent-board-scroll-down "<mouse-4>" #'romacs-agent-board-scroll-down
-  "<wheel-down>" #'romacs-agent-board-scroll-up "<mouse-5>" #'romacs-agent-board-scroll-up)
+  "<down-mouse-1>" #'ignore "<mouse-1>" #'romacs-agent-board-mouse-open)
+
+;; The drawer only keeps taking keys for events bound in its own map.
+(dolist (wheel '("wheel-up" "wheel-down" "mouse-4" "mouse-5"))
+  (dolist (prefix '("" "double-" "triple-"))
+    (keymap-set romacs-agent-board-mode-map (concat "<" prefix wheel ">") #'mwheel-scroll)))
 
 (keymap-popup-annotate romacs-agent-board-mode-map
   :description "Agents" :exit-key "C-g"
   :group "Sessions" romacs-agent-board-open "Open" romacs-agent-board-new "New session"
   romacs-agent-board-resume "Resume" romacs-agent-board-history "History"
-  :group "Running" romacs-agent-board-approve "Approve" romacs-agent-board-adopt "Adopt"
+  :group "Running" romacs-agent-board-open-worker "Open waiting worker"
+  romacs-agent-board-approve "Approve" romacs-agent-board-adopt "Adopt"
   romacs-agent-board-interrupt "Interrupt" romacs-agent-board-stop "Stop"
   :group "Settle" romacs-agent-board-settle "Settle session"
   romacs-agent-board-settle-finished "Settle finished" romacs-agent-board-undo-settle "Undo settle"
@@ -410,10 +503,9 @@ after it."
   (setq-local cursor-type nil
               desktop-save-buffer #'romacs-desktop-view-save
               revert-buffer-function #'romacs-agent-board--revert
-              hl-line-face 'romacs-agent-board-row
               mode-line-format '((:eval (romacs-agent-board--footer)))
               romacs-list-multiline t
-              romacs-list-selection-bar (romacs-ui-rail 'romacs-agent-board-bar)
+              romacs-list-selection-box #'romacs-agent-board--selected-box
               romacs-list-redraw-function #'romacs-agent-board--redraw
               romacs-list-line-function #'romacs-agent-board--line
               romacs-list-rule-face 'romacs-agent-rule
@@ -423,6 +515,7 @@ after it."
               romacs-list-live-function #'romacs-agent-board--live-p
               romacs-list-fresh-function #'romacs-agent-board--fresh)
   (add-hook 'pre-command-hook #'romacs-agent-board--key-pressed nil t)
+  (add-hook 'post-command-hook #'romacs-agent-board--select nil t)
   (add-hook 'post-command-hook #'romacs-agent-board--maybe-grow nil t)
   (add-hook 'window-scroll-functions #'romacs-agent-board--maybe-grow nil t)
   (add-hook 'change-major-mode-hook #'romacs-agent-board--know-stop nil t)
@@ -495,7 +588,8 @@ those recorded by others that want it."
       (unless (romacs-desktop-view-refill)
         (romacs-agent-board--start-over)
         (romacs-agent-board--render buffer nil t)
-        (romacs-agent-board--catch-up)))
+        (romacs-agent-board--catch-up))
+      (when window (romacs-agent-board--acknowledge window)))
     (when window
       (set-window-start window (with-current-buffer buffer (point-min)) t)
       (unless (frame-parameter (window-frame window) 'no-accept-focus)

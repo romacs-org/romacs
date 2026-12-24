@@ -723,6 +723,33 @@ fn an_embedded_header_line_keeps_its_faces_and_maps() {
     assert_eq!(hit, format!("({} t header-line)", count - 11), "{:?}", header.text.utf8);
 }
 
+/// The same header line text in another face or with another click map is
+/// another header, a buffer's own value or the default's.
+#[test]
+fn an_embedded_header_line_follows_its_properties() {
+    let mut vm = two_panes("pill");
+    eval(&mut vm, "(progn (defface romacs-test-one '((t :foreground \"#112233\")) \"A.\") (defface romacs-test-two '((t :foreground \"#445566\")) \"B.\"))");
+    let id = id(&mut vm, "w1");
+    let mut shown = |set: &str| {
+        eval(&mut vm, &format!("(with-current-buffer (window-buffer w1) {set})"));
+        let all = headers(&mut vm);
+        let header = all.headers.iter().find(|h| h.window == id).unwrap();
+        assert_eq!(embedded(header).as_deref(), Some("✦ neon"));
+        let at = header.text.utf8.rfind('✦').unwrap();
+        let colour = header.text.face_runs.iter().find(|r| r.bytes.contains(&at)).map(|r| all.faces[r.face.0 as usize].foreground);
+        // A character of the text, short of the header's right padding.
+        let x = f64::from(header.width) - 12.0 - 10.0 * 3.0 + 1.0;
+        (colour, eval(&mut vm, &format!("(let ((hit (romacs--pane-header-string-at w1 {x}))) (get-text-property (cdr hit) 'help-echo (car hit)))")))
+    };
+    for set in ["setq-local", "setq-default"] {
+        let mut value = |face: &str, echo: &str| shown(&format!(
+            "(progn (kill-local-variable 'header-line-format) ({set} header-line-format (propertize \"✦ neon\" 'face 'romacs-test-{face} 'help-echo \"{echo}\" 'local-map (make-sparse-keymap))))"));
+        assert_eq!(value("one", "one"), (Some([0x11, 0x22, 0x33]), "\"one\"".into()), "{set}");
+        assert_eq!(value("two", "one"), (Some([0x44, 0x55, 0x66]), "\"one\"".into()), "{set}");
+        assert_eq!(value("two", "two"), (Some([0x44, 0x55, 0x66]), "\"two\"".into()), "{set}");
+    }
+}
+
 /// A narrow pane keeps its tab whole, the whole tab in 48% of the
 /// columns, and cuts the header line on its right after its last whole
 /// segment that fits the room left, no ellipsis.

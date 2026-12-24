@@ -81,7 +81,6 @@ if any, or the value of EXP."
               (eval (let ((sv (get symbol 'saved-value)))
                       (if sv (car sv) exp)))))))
 
-(declare-function widget-apply "wid-edit" (widget property &rest args))
 (defun custom-initialize-reset (symbol exp)
   "Initialize SYMBOL based on EXP.
 Set the symbol, using its `:set' function (or `set-default-toplevel-value'
@@ -126,7 +125,7 @@ Once this list has been processed, this var is set to a non-list value.")
 
 (defun custom-initialize-delay (symbol exp)
   ;; FIXME: Rename to `custom-initialize-after-dump'?
-  "Delay initialization of SYMBOL to the next Emacs start.
+  "Delay initialization of SYMBOL to the next Romacs start.
 This is used in files that are preloaded (or for autoloaded
 variables), so that the initialization is done in the run-time
 context rather than the build-time context.  This also has the
@@ -236,11 +235,8 @@ set to nil, as the value is no longer rogue."
     ;; then.  So check now, and issue a warning if it's wrong.
     (dolist (value (prog1 (nreverse (get symbol 'custom-check-values))
                      (put symbol 'custom-check-values nil)))
-      (let ((type (get symbol 'custom-type)))
-        (when (and type
-                   ;; Check that the type is correct.
-                   (not (widget-apply (widget-convert type)
-                                      :match value)))
+      (let ((type (get symbol 'custom-type)) (print-secrets 'star))
+        (unless (custom-type-match-p type value)
           (warn "Value previously set by setopt did not match %S's type %S:\n%S"
                 symbol type value))))
     ;; Do the actual initialization.
@@ -341,7 +337,7 @@ The following common keywords are also meaningful.
 
         (custom-manual INFO-NODE)
              Link to an Info node; INFO-NODE is a string which specifies
-             the node name, as in \"(emacs)Top\".
+             the node name, as in \"(elisp)Top\".
 
         (info-link INFO-NODE)
              Like `custom-manual' except that the link appears in the
@@ -354,7 +350,7 @@ The following common keywords are also meaningful.
              Link to the commentary section of LIBRARY.
 
         (emacs-library-link LIBRARY)
-             Link to an Emacs Lisp LIBRARY file.
+             Link to a Lisp LIBRARY file.
 
         (file-link FILE)
              Link to FILE.
@@ -370,21 +366,21 @@ The following common keywords are also meaningful.
 
         You can specify the text to use in the customization buffer by
         adding `:tag NAME' after the first element of the LINK-DATA; for
-        example, (info-link :tag \"foo\" \"(emacs)Top\") makes a link to the
-        Emacs manual which appears in the buffer as `foo'.
+        example, (info-link :tag \"foo\" \"(elisp)Top\") makes a link to the
+        Lisp manual which appears in the buffer as `foo'.
 
         An item can have more than one external link; however, most items
         have none at all.
 :version
         VALUE should be a string specifying that the variable was
-        first introduced, or its default value was changed, in Emacs
-        version VERSION.
+        first introduced, or its default value was changed, in
+        `emacs-version' VERSION.
 :package-version
         VALUE should be a list with the form (PACKAGE . VERSION)
         specifying that the variable was first introduced, or its
         default value was changed, in PACKAGE version VERSION.  This
         keyword takes priority over :version.  For packages which
-        are bundled with Emacs releases, the PACKAGE and VERSION
+        are bundled with Romacs releases, the PACKAGE and VERSION
         must appear in the alist `customize-package-emacs-version-alist'.
         Since PACKAGE must be unique and the user might see it in an
         error message, a good choice is the official name of the
@@ -409,7 +405,7 @@ programmatically alter a customizable variable (for instance, to
 write a package that extends the syntax of a variable), you can
 call that function directly.
 
-See Info node `(elisp) Customization' in the Emacs Lisp manual
+See Info node `(elisp) Customization' in the Lisp manual
 for more information."
   (declare (doc-string 3) (debug (name body))
            (indent defun))
@@ -490,7 +486,7 @@ In the ATTS property list, possible attributes are `:family', `:font',
 `:overline', `:strike-through', `:box', `:foreground', `:distant-foreground',
 `:background', `:stipple', `:inverse-video', `:extend', and `:inherit'.
 
-See Info node `(elisp) Faces' in the Emacs Lisp manual for more
+See Info node `(elisp) Faces' in the Lisp manual for more
 information."
   (declare (doc-string 3) (indent defun))
   ;; It is better not to use backquote in this file,
@@ -555,7 +551,7 @@ For a list of valid keywords, see the common keywords listed in
 `defcustom'.  The keyword :prefix can only be used for
 customization groups, and names the prefix its members share.
 
-See Info node `(elisp) Customization' in the Emacs Lisp manual
+See Info node `(elisp) Customization' in the Lisp manual
 for more information."
   (declare (doc-string 3) (indent defun))
   ;; It is better not to use backquote in this file,
@@ -1228,7 +1224,7 @@ Every theme X has a property `provide-theme' whose value is \"X-theme\".
 
 (defcustom custom-theme-directory user-emacs-directory
   "Default user directory for custom theme files.
-By default, Emacs searches for custom themes in this directory
+By default, Romacs searches for custom themes in this directory
 first---see `custom-theme-load-path'."
   :initialize #'custom-initialize-delay
   :type 'directory
@@ -1237,7 +1233,7 @@ first---see `custom-theme-load-path'."
 
 (defvar custom-theme-load-path (list 'custom-theme-directory t)
   "List of directories to search for custom theme files.
-When loading custom themes (e.g. in `load-theme'), Emacs searches
+When loading custom themes (e.g. in `load-theme'), Romacs searches
 for theme files in the specified order.  Each element in the list
 should be one of the following:
 - the symbol `custom-theme-directory', meaning the value of
@@ -1305,10 +1301,10 @@ provide FEATURE, signal an error.  This cannot be suppressed."
   "Themes that are considered safe to load.
 If the value is a list, each element should be either the SHA-256
 hash of a safe theme file, or the symbol `default', which stands
-for any theme in the built-in Emacs theme directory (a directory
+for any theme in the built-in Romacs theme directory (a directory
 named \"themes\" in `data-directory').
 
-If the value is t, Emacs treats all themes as safe.
+If the value is t, Romacs treats all themes as safe.
 
 This variable cannot be set in a Custom theme."
   :type '(choice (repeat :tag "List of safe themes"
@@ -1396,7 +1392,7 @@ Return t if THEME was successfully loaded, nil otherwise."
                      (format "The `%s' theme is obsolete%s"
                              theme
                              (if (nth 2 obs)
-                                 (format " since Emacs %s" (nth 2 obs))
+                                 (format " since %s" (nth 2 obs))
                                ""))))
   ;; Optimization: if the theme changes the `default' face, put that
   ;; entry first.  This avoids some `frame-set-background-mode' rigmarole

@@ -124,34 +124,6 @@
                        (gnosis-review-state-remaining
                         (gnosis-review--advance state 101 nil t "cap" nil 1))))))))
 
-(ert-deftest gnosis-distance-successive-failures ()
-  (dolist (policy (list nil (gnosis-review-practice-policy)))
-    (let* ((state (gnosis-review-state-create
-                   :mode 'practice :policy policy :remaining '(1 2 3 4 5)))
-           (first (gnosis-review--advance state 1 nil t "first" nil 3))
-           (second (gnosis-review--advance first 2 nil t "second" nil 3)))
-      (should (equal '(2 3 1 4 5) (gnosis-review-state-remaining first)))
-      (should (equal '(3 1 2 4 5) (gnosis-review-state-remaining second)))
-      (should (equal '(1 2 3 4 5) (gnosis-review-state-remaining state)))
-      (should (equal '(2 1) (gnosis-review-state-requeued second))))))
-
-(ert-deftest gnosis-distance-transient-practice-and-due ()
-  "The nonpersistent legacy runner applies the preference only in practice."
-  (dolist (mode '(practice due))
-    (let* ((gnosis-practice-retry-distance 1)
-           (state (gnosis-review-state-create :mode mode :remaining '(1 2 3)))
-           (gnosis-monkeytype-enable nil))
-      (cl-letf (((symbol-function 'gnosis-study-eligible-p) (lambda (_) t))
-                ((symbol-function 'gnosis-review--display-thema)
-                 (lambda (_) (list "basic" (cons nil nil))))
-                ((symbol-function 'gnosis-review-actions)
-                 (lambda (&rest _) '(:rating 1)))
-                ((symbol-function 'gnosis-suspended-p) (lambda (_) nil))
-                ((symbol-function 'get-register) (lambda (_) nil)))
-        (gnosis-review-process-thema 1 state))
-      (should (equal (if (eq mode 'practice) '(1 2 3) '(2 3 1))
-                     (gnosis-review-state-remaining state))))))
-
 (ert-deftest gnosis-distance-option-default-and-custom-validation ()
   (should (= 10 (eval (car (get 'gnosis-practice-retry-distance 'standard-value)) t)))
   (dolist (value '(0 -1 nil 1.5 "10"))

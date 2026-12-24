@@ -121,10 +121,6 @@
                             '("triangle") "Original geometry" '("test") 0 nil nil id)
     id))
 
-(defun gnosis-test-model--require-canvas ()
-  "Skip legacy canvas-3d tests: Romacs uses only its native GPU backend."
-  (ert-skip "canvas-3d was removed from Romacs"))
-
 (defun gnosis-test-model--canvas (_path _view &optional _size inline _question-target _verified)
   "Create a deterministic stand-in for the optional canvas boundary.
 Use the current buffer for INLINE, otherwise a separate special buffer."
@@ -200,12 +196,10 @@ Use the current buffer for INLINE, otherwise a separate special buffer."
 (defun gnosis-test-model-targets--refuse-drift (context fault)
   "Refuse FAULT during CONTEXT acceptance, preserving the draft for retry."
   (let* ((directory (plist-get context :directory))
-         (file (expand-file-name (if (eq fault 'manifest) "scene.json" "surface.obj")
-                                 directory))
+         (file (expand-file-name "surface.obj" directory))
          (original (with-temp-buffer
                      (insert-file-contents-literally file) (buffer-string)))
-         (replacement (if (eq fault 'manifest) (concat original "\n")
-                        "v 100 0 0\nv 110 0 0\nv 110 10 0\nv 100 10 0\nf -4 -3 -2 -1\n"))
+         (replacement "v 100 0 0\nv 110 0 0\nv 110 10 0\nv 100 10 0\nf -4 -3 -2 -1\n")
          (before (copy-tree context))
          (owner (plist-get context :buffer))
          (draft (with-current-buffer owner (buffer-string)))
@@ -214,16 +208,16 @@ Use the current buffer for INLINE, otherwise a separate special buffer."
          stage injected)
     (unwind-protect
         (progn
-          (when (memq fault '(geometry manifest))
+          (when (eq fault 'geometry)
             (with-temp-file file (insert replacement)))
           (cl-letf (((symbol-function 'copy-file)
                      (lambda (source destination &rest args)
                        (if (and (not injected) (equal source file)
-                                (memq fault '(copy after restore quit)))
+                                (memq fault '(after restore quit)))
                            (progn
                              (setq injected t stage (file-name-directory destination))
                              ;; Valid replacement topology, not a parser failure.
-                             (when (memq fault '(copy restore))
+                             (when (eq fault 'restore)
                                (with-temp-file source (insert replacement)))
                              (apply copy source destination args)
                              (when (eq fault 'after)
@@ -243,7 +237,7 @@ Use the current buffer for INLINE, otherwise a separate special buffer."
           (should (equal draft (with-current-buffer owner (buffer-string))))
           (should (equal (sort entries #'string<)
                          (sort (directory-files (gnosis-assets-root) nil nil t) #'string<)))
-          (when (memq fault '(copy after restore quit))
+          (when (memq fault '(after restore quit))
             (should injected)
             (should-not (file-exists-p stage))))
       (with-temp-file file (insert original)))))

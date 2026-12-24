@@ -1,0 +1,165 @@
+#+title: Romacs tutorial
+
+* Start here
+
+This is a practice copy. Change anything you like in it, and nothing you do
+here is saved. Lines that start with >> ask you to try something.
+
+=C-f= means hold Control and press f. =M-f= means hold Alt and press f. Keys
+with a space between them, such as =C-x C-f=, are pressed one after the other.
+=SPC= is the space bar.
+
+If you get stuck, ~keyboard-quit~ cancels a prompt or a command that is still
+running. Press it more than once if you need to.
+
+* Moving around :emacs:
+
+>> Press ~scroll-up-command~ to see the next screen and ~scroll-down-command~ to come back.
+
+The arrow keys work. These keys do the same without moving your hands:
+
+~forward-char~ moves forward a character and ~backward-char~ moves back.
+
+~next-line~ moves to the next line and ~previous-line~ to the previous one.
+
+>> Move down to this line with ~next-line~, then along it with ~forward-char~.
+
+Bigger steps are quicker. ~forward-word~ and ~backward-word~ move by a word.
+~move-beginning-of-line~ and ~move-end-of-line~ go to the ends of the line.
+
+>> Go to the end of this line, then back to its start a word at a time.
+
+~beginning-of-buffer~ goes to the top of the text and ~end-of-buffer~ to the
+bottom. ~recenter-top-bottom~ puts the line you are on in the middle of the
+window. Press it again to put the line at the top.
+
+~universal-argument~ followed by a number repeats the next command.
+
+>> Press ~universal-argument~, type 8, then press ~forward-char~ to move eight characters.
+
+* Changing text :emacs:
+
+Type to insert text. ~delete-backward-char~ deletes the character before the
+cursor (DEL is the Backspace key) and ~delete-char~ deletes the one after it.
+
+>> Type a few words here, then delete them.
+
+~kill-word~ cuts the next word and ~kill-line~ cuts to the end of the line.
+~yank~ pastes what you last cut. Several cuts in a row are pasted together.
+
+>> Cut this line, move down a little and paste it.
+
+~yank-pop~, pressed right after pasting, replaces the paste with the cut before
+it.
+
+To cut any stretch of text, press ~set-mark-command~ at one end and move to the
+other. ~kill-region~ cuts the selection and ~kill-ring-save~ copies it.
+
+>> Select two words in this line, copy them and paste them at the end.
+
+~undo~ takes back the last change. Repeat it to go further back.
+
+>> Cut this line, then undo it.
+
+* Moving around :vim:
+
+You start in Normal state, where letters are commands.
+
+=h= =j= =k= =l= move left, down, up and right.
+
+>> Move down to this line with =j=, then along it with =l=.
+
+=w= goes to the next word and =b= to the one before. =0= goes to the start of
+the line and =$= to its end.
+
+>> Go to the end of this line, then back to its start a word at a time.
+
+=C-f= shows the next screen and =C-b= the previous one. =gg= goes to the top of
+the text and =G= to the bottom. A number repeats a command, so =8l= moves eight
+characters.
+
+* Changing text :vim:
+
+=i= starts Insert state, where you type text. Escape returns to Normal state.
+
+>> Press =i=, type a few words here, then press Escape.
+
+=x= deletes a character, =dw= a word and =dd= a line. =p= pastes what you last
+deleted.
+
+>> Delete this line with =dd=, move down a little and paste it with =p=.
+
+=v= starts a selection. Move to extend it, then press =d= to cut it or =y= to
+copy it.
+
+=u= takes back the last change.
+
+>> Delete this line, then undo it.
+
+* Searching
+
+~isearch-forward~ searches as you type. Press it again for the next match and
+Return to stop there. ~keyboard-quit~ takes you back to where you started.
+
+>> Search for "cursor" or "line" and step through the matches.
+
+While searching, press Down to see every match in a list.
+
+* Files and buffers
+
+~find-file~ opens a file, or creates one if the name is new. ~save-buffer~
+saves it.
+
+>> Open a file such as =~/note.txt=, type something and save it.
+
+The file is now in a buffer, and so is this tutorial. ~switch-to-buffer~ goes
+from one to another and ~kill-buffer~ closes one.
+
+>> Come back here with ~switch-to-buffer~. This buffer is called =*Romacs tutorial*=.
+
+Chats, web pages, mail and terminals are buffers too, so the same keys work for
+them.
+
+* Windows
+
+~split-window-below~ splits the window in two and ~split-window-right~ puts
+them side by side. ~other-window~ moves to the next window.
+~delete-other-windows~ keeps only the one you are in.
+
+>> Split this window, move to the other half and back, then go back to one window.
+
+* Commands and help
+
+Every key runs a command, and every command has a name. ~execute-extended-command~
+runs one by name.
+
+>> Press ~execute-extended-command~, type =romacs-manual= and press Return. Press =q= to leave the manual.
+
+~romacs-mode-menu~ shows what you can do in the current buffer. ~describe-key~
+tells you what a key does and ~describe-command~ describes a command.
+
+>> Press ~describe-key~, then ~find-file~.
+
+* Working with an agent
+
+You need Claude Code, Codex or Antigravity installed and signed in. Romacs
+offers Claude Code unless you add the others. The manual says how, under Agents.
+
+~romacs-agent-start~ starts a chat. Type a message and press Return to send it.
+=C-c C-c= interrupts the agent while it works.
+
+>> Start a chat and send this: Look at my *Romacs tutorial* buffer and give me three more exercises.
+
+The agent can see your buffers, so you can ask about what is on your screen. It
+can also explain a key, change a setting or write a command for you.
+
+>> Ask the agent which key opens a file in the current project.
+
+~romacs-agents~ opens the board, with all your chats. Press =c= there to start
+another, or Return to open one.
+
+* What next
+
+~romacs-manual~ opens the manual, which covers the browser, mail, settings and
+more. ~romacs-tutorial~ brings you back here. ~save-buffers-kill-terminal~ quits
+Romacs.

@@ -95,8 +95,7 @@
   "An alist of (CHARSET . FORM) pairs.
 If an article is encoded in an unknown CHARSET, FORM is
 evaluated.  This allows the loading of additional libraries
-providing charsets on demand.  If supported by your Emacs
-version, you could use `autoload-coding-system' here."
+providing charsets on demand.  You could use `autoload-coding-system' here."
   :version "22.1" ;; Gnus 5.10.9
   :type '(list (repeat :inline t
 		       :tag "Other options"
@@ -204,43 +203,8 @@ is not available."
 You may add pairs like (iso-8859-1 . windows-1252) here,
 i.e. treat iso-8859-1 as windows-1252.  windows-1252 is a
 superset of iso-8859-1."
-  :type
-  '(list
-    :convert-widget
-    (lambda (widget)
-      (let ((defaults
-	      (delq nil
-		    (mapcar (lambda (pair)
-			      (if (mm-charset-to-coding-system (cdr pair)
-							       nil nil t)
-				  pair))
-			    '((gb2312 . gbk)
-			      (iso-8859-1 . windows-1252)
-			      (iso-8859-8 . windows-1255)
-			      (iso-8859-9 . windows-1254)
-			      (undecided  . windows-1252)))))
-	    (val (copy-sequence (default-value 'mm-charset-override-alist)))
-	    pair rest)
-	(while val
-	  (push (if (and (prog1
-			     (setq pair (assq (caar val) defaults))
-			   (setq defaults (delq pair defaults)))
-			 (equal (car val) pair))
-		    `(const ,pair)
-		  `(cons :format "%v"
-			 (const :format "(%v" ,(caar val))
-			 (symbol :size 3 :format " . %v)\n" ,(cdar val))))
-		rest)
-	  (setq val (cdr val)))
-	(while defaults
-	  (push `(const ,(pop defaults)) rest))
-	(widget-convert
-	 'list
-	 `(set :inline t :format "%v" ,@(nreverse rest))
-	 '(repeat :inline t :tag "Other options"
-		  (cons :format "%v"
-			(symbol :size 3 :format "(%v")
-			(symbol :size 3 :format " . %v)\n")))))))
+  :type '(alist :key-type (symbol :tag "Charset")
+                :value-type (symbol :tag "Replacement"))
   ;; Remove pairs that cannot be used in the Emacs version currently
   ;; running.  Note that this section will be evaluated when loading
   ;; mm-util.elc.
@@ -351,7 +315,7 @@ variable is set, it overrides the default priority."
 (defvar mm-use-find-coding-systems-region t
   "Use `find-coding-systems-region' to find proper coding systems.
 
-Setting it to nil is useful on Emacsen supporting Unicode if sending
+Setting it to nil is useful if sending
 mail with multiple parts is preferred to sending a Unicode one.")
 
 (defcustom mm-extra-numeric-entities
@@ -558,7 +522,7 @@ charset, and a longer list means no appropriate charset."
      ,@forms))
 
 (defun mm-find-charset-region (b e)
-  "Return a list of Emacs charsets in the region B to E."
+  "Return a list of charsets in the region B to E."
   (cond
    (enable-multibyte-characters
     ;; Remove composition since the base charsets have been included.
@@ -605,7 +569,7 @@ charset, and a longer list means no appropriate charset."
 					 inhibit)
   "Like `insert-file-contents', but only reads in the file.
 A buffer may be modified in several ways after reading into the buffer due
-to advanced Emacs features, such as file-name-handlers, format decoding,
+to advanced features, such as file-name-handlers, format decoding,
 `find-file-hook', etc.
 If INHIBIT is non-nil, inhibit `mm-inhibit-file-name-handlers'.
 This function ensures that none of these modifications will take place."

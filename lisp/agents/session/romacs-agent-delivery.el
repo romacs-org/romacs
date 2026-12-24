@@ -16,19 +16,23 @@
 (require 'romacs-agent-drivers)
 (require 'romacs-agent-journal)
 (require 'romacs-agent-relay)
+(require 'romacs-agent-state)
 
 (defvar romacs-agent-hold-functions nil
   "Functions of a session saying whether something holds its messages:
 any true holds them (`romacs-agent--held-p').")
 
-(defun romacs-agent--held-p (session)
+(defun romacs-agent--held-p (session &optional opening)
   "Whether SESSION's messages wait whatever its harness does: a rollback
 or a renewal (romacs-agent-renew.el) holds them for the conversation it
 leaves them to, a renewal until its new conversation's run starts, and a
-relaunch until the run it ends has gone."
+relaunch until the run it ends has gone.
+When OPENING, allow a stopped session to start its journaled renewal.
+Writing still waits for the new run."
   (or (plist-get (romacs-agent-driver-state session) :rolling-back)
       (plist-get (romacs-agent-driver-state session) :relaunching)
-      (romacs-agent-renewing session)
+      (and (romacs-agent-renewing session)
+           (or (not opening) (gethash session romacs-agent--relaunching) (not (romacs-agent-stopped session))))
       (run-hook-with-args-until-success 'romacs-agent-hold-functions session)))
 
 (defun romacs-agent--results-p (item)
@@ -63,9 +67,9 @@ goes on the current attachment only, once it has replayed its records
 back, never to a harness stopped or ended.
 Cancellation blocks both kinds of harness even if clearing the queue
 or writing the stop marker failed."
-  (and (not (plist-get (romacs-agent-limited session) :moving))
+  (and (if token (eq token (romacs-agent--held-p session)) (not (romacs-agent--held-p session)))
+       (not (plist-get (romacs-agent-limited session) :moving))
        (not (romacs-agent-pending-selection session))
-       (if token (eq token (romacs-agent--held-p session)) (not (romacs-agent--held-p session)))
        (not (romacs-agent-cancelled session))
        (if (romacs-agent--per-turn-p session)
            ;; Its last run retired: its supervisor gone.
@@ -108,6 +112,28 @@ the turn it was sent into.  The driver decides when it can steer."
 (defun romacs-agent--ended-text (session)
   "What a refusal of SESSION, its harness ended, says."
   (format "Session %s has ended. Resume it to continue." (romacs-agent-title session)))
+
+(defun romacs-agent--harness-live-p (session)
+  "Whether SESSION's persistent harness runs and is attached here."
+  (and (not (romacs-agent--per-turn-p session)) (not (eq (romacs-agent-state session) 'ended))
+       (process-live-p (romacs-agent-connection session))))
+
+(defun romacs-agent--harness-free-p (session)
+  "Whether nothing stands between SESSION's harness and a new selection:
+no turn runs, a per-turn harness's run has retired, and a supervisor that
+may run has been heard from."
+  (let ((live (process-live-p (romacs-agent-connection session))))
+    (pcase (romacs-agent-state session)
+      ((or 'running 'waiting-approval) nil)
+      ;; Waiting for its first message, unless it is taking up a cut turn.
+      ('starting (and live (romacs-agent-caught-up session) (not (romacs-agent--per-turn-p session))
+                      (not (romacs-agent-interrupted session))))
+      ('detached (not (or live (file-exists-p (romacs-agent-host-socket session)))))
+      (_ (if live (and (romacs-agent-caught-up session) (not (romacs-agent--per-turn-p session))) t)))))
+
+(defun romacs-agent--control-ready-p (session connection)
+  "Whether SESSION still has the caught-up CONNECTION a control line targets."
+  (and (romacs-agent--current-connection-p session connection) (romacs-agent-caught-up session)))
 
 (defun romacs-agent--message-ended (session)
   "Refuse a message or a control line to SESSION until its harness is resumed."
@@ -212,15 +238,116 @@ An unconfirmed write clears the old permission without granting another."
                   ((not (equal id (romacs-agent-id session)))))
         (puthash session (cons (romacs-agent-item-id item) id) romacs-agent--contacts)))))
 
+(defvar romacs-agent--dispatch-connection nil
+  "The attachment on which the dispatcher chose the message being prepared.")
+
 (defvar romacs-agent--writing nil
   "The (SESSION . ITEMS) being written (`romacs-agent--write-queue-group').")
+
+(defun romacs-agent--answer-gap (session record &optional replayed)
+  "Keep SESSION's claims across a replay gap before RECORD.
+For an acknowledgement, REPLAYED is the last sequence seen before it."
+  (when-let* ((seq (and record (gethash "seq" record)))
+              ((and (integerp seq) (> seq (or replayed (1+ (romacs-agent-seq session))))))
+              (claims (plist-get (romacs-agent-driver-state session) :answered)))
+    (romacs-agent--apply-driver-state session (list :answer-gap claims))))
+
+(defun romacs-agent--settle-replayed-requests (session record)
+  "Retire requests the host no longer holds for SESSION at acknowledgement RECORD."
+  ;; Only Claude's host tracks every automatic request.  Mode recovery is local.
+  (when (and (eq (romacs-agent-harness session) 'claude) record
+             (eql (gethash "attention" record) 0) (eql (gethash "asksBytes" record) 0))
+    (dolist (id (hash-table-keys (romacs-agent-approvals session)))
+      (romacs-agent--apply-record-event session (list :type 'approval-withdrawn :request-id id)))
+    (let* ((owed (plist-get (romacs-agent-driver-state session) :owed))
+           (local (cl-loop for item in owed when (eq (car item) :line) collect item)))
+      (romacs-agent--apply-driver-state session (list :owed local)))))
+
+(defun romacs-agent--reset-after-replay (session record replayed)
+  "Reset SESSION for a new attachment after sequence REPLAYED.
+Preserve claims across any gap up to the acknowledgement RECORD."
+  (romacs-agent--answer-gap session record replayed)
+  (let* ((state (romacs-agent-driver-state session))
+         (keep (cl-loop for id in (plist-get state :answer-gap)
+                        when (and (gethash id (romacs-agent-approvals session)) (memq id (plist-get state :answered)))
+                        collect id)))
+    (romacs-agent--apply-driver-state
+     session (cl-list* :answered keep :answer-gap keep (romacs-agent--harness-get session :reset-on-attach)))))
+
+(defun romacs-agent--allow-tool-calls (session)
+  "Answer every request SESSION's harness waits on that no user is asked
+\(`romacs-agent--auto-answer-function'), when its records are the live
+ones: what came while no editor was attached, or an answer lost with its
+connection, is answered on catching up."
+  (when (and romacs-agent--auto-answer-function (romacs-agent--live-p session))
+    (cl-loop with connection = (romacs-agent-connection session)
+             for id in (hash-table-keys (romacs-agent-approvals session))
+             while (romacs-agent--same-attachment-p session connection)
+             do (funcall romacs-agent--auto-answer-function session id))))
+
+(defun romacs-agent--release-after-replay (session process)
+  "Only PROCESS's own replay can release SESSION's observers and writes."
+  (cl-flet ((ready () (romacs-agent--control-ready-p session process)))
+    (romacs-agent--observe
+     (lambda ()
+       (run-hook-wrapped 'romacs-agent-caught-up-functions
+                         (lambda (observer)
+                           (if (ready) (progn (funcall observer session) nil) t)))))
+    (when (ready) (romacs-agent--seen-caught-up session))
+    (when (ready) (romacs-agent--allow-tool-calls session))
+    (when (and (ready) romacs-agent--advance-function)
+      (funcall romacs-agent--advance-function session 'attached))
+    (when (and (ready) romacs-agent--settle-function (romacs-agent-pending-selection session))
+      (funcall romacs-agent--settle-function session))))
+
+(defvar romacs-agent--write-group nil
+  "The dispatcher's reservation, retained even after a fast echo retires it.")
+
+(defun romacs-agent--echoed-p ()
+  "Whether the group being sent has already had its exact echo."
+  (eq (nth 2 romacs-agent--write-group) 'echoed))
+
+(defvar romacs-agent--unconfirmed (make-hash-table :test #'eq :weakness 'key)
+  "Groups (PARTS CONNECTION REQUEST BRIEF TURN-OPEN), newest first.
+REQUEST becomes nil on uncertain delivery or `echoed' on confirmation.")
+
+(defvar romacs-agent--recover-writes-function nil
+  "Function of SESSION reconciling outstanding writes after replay.")
+
+(defvar romacs-agent--input-echo-function nil
+  "Function of SESSION and INPUT confirming a queue group's write.")
+
+(defun romacs-agent--write-line (session connection line journal)
+  "Reserve SESSION's JOURNAL group before sending LINE on CONNECTION.
+Its echo may arrive before the send returns."
+  (if (not (and journal (eq session (car romacs-agent--writing))
+                (memq (cadr romacs-agent--writing) (romacs-agent-queue session))))
+      (process-send-string connection line)
+    (setq romacs-agent--write-group
+          (list (cdr romacs-agent--writing) connection (gethash "romacsRequest" journal)
+                (and (gethash "romacsBrief" journal) (romacs-agent-brief session))
+                (plist-get (romacs-agent-driver-state session) :turn-open)))
+    (push romacs-agent--write-group (gethash session romacs-agent--unconfirmed))
+    (condition-case err (process-send-string connection line)
+      (error
+       ;; A replacement can already have replayed the line.  Leave its
+       ;; reserved group to replay instead of rolling back a failed send.
+       (cond ((romacs-agent--echoed-p) nil)
+             ((eq connection (romacs-agent-connection session)) (signal (car err) (cdr err)))
+             (t 'interrupted))))))
 
 (defun romacs-agent--written (unsure)
   "The items being written (`romacs-agent--writing') are: `written',
 never sent or restored again, and so are the drafts they are
 \(`romacs-agent--draft-written'), or, UNSURE, `unconfirmed' ones: their
-line cut short as it went, it may not have gone, and goes no second time."
+line cut short as it went.  Only proof of non-delivery permits a retry."
   (let ((inhibit-quit t))
+    (when (romacs-agent--echoed-p) (setq unsure nil))
+    ;; Only a replacement ring can prove a cut request missing.
+    (when-let* (unsure (group romacs-agent--write-group))
+      (unless (and (process-get (cadr group) 'ring-host)
+                   (not (eq (cadr group) (romacs-agent-connection (car romacs-agent--writing)))))
+        (setf (nth 2 group) nil)))
     (dolist (part (cdr romacs-agent--writing))
       (setf (romacs-agent-item-held part) 'written)
       (romacs-agent--draft-written (romacs-agent-item-id part))
@@ -234,10 +361,11 @@ written at the moment it returns, nothing quitting between
 \(`romacs-agent--written').  A quit within WRITE commits it unsure: a
 message cut by C-g as it is sent may be lost, never sent twice."
   (let ((inhibit-quit t))
-    (condition-case err
-        (let ((inhibit-quit nil)) (funcall write))
-      (quit (romacs-agent--written t) (signal (car err) (cdr err))))
-    (romacs-agent--written nil)))
+    (romacs-agent--written
+     (eq (condition-case err
+             (let ((inhibit-quit nil)) (funcall write))
+           (quit (romacs-agent--written t) (signal (car err) (cdr err))))
+         'interrupted))))
 
 (provide 'romacs-agent-delivery)
 ;;; romacs-agent-delivery.el ends here

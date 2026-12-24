@@ -81,9 +81,6 @@ If this produces no string either, return nil."
 	(echo (help-at-pt-string)))
     (if (and kbd (not (eq kbd t))) kbd echo)))
 
-(declare-function widget-describe "wid-edit" (&optional widget-or-pos))
-(declare-function widget-at "wid-edit" (&optional pos))
-
 ;;;###autoload
 (defun display-local-help (&optional inhibit-warning describe-button)
   "Display in the echo area `kbd-help' or `help-echo' text at point.
@@ -99,15 +96,13 @@ If INHIBIT-WARNING is non-nil, do not display a warning message when
 there is no help property at point.
 
 If DESCRIBE-BUTTON in non-nil (interactively, the prefix arg), and
-there's a button/widget at point, pop up a buffer describing that
-button/widget instead."
+there's a button at point, pop up a buffer describing that button
+instead."
   (interactive (list nil current-prefix-arg))
   (let ((help (help-at-pt-kbd-string)))
     (cond
      ((and describe-button (button-at (point)))
       (button-describe))
-     ((and describe-button (widget-at (point)))
-      (widget-describe))
      (help
       (message "%s" (substitute-command-keys help)))
      ((not inhibit-warning)
@@ -179,7 +174,7 @@ relevant when using the mouse.  The presence of a `kbd-help'
 property guarantees that non mouse specific help is available.
 
 This variable only takes effect after a call to
-`help-at-pt-set-timer'.  The help gets printed after Emacs has
+`help-at-pt-set-timer'.  The help gets printed after Romacs has
 been idle for `help-at-pt-timer-delay' seconds.  You can call
 `help-at-pt-cancel-timer' to cancel the timer set by, and the
 effect of, `help-at-pt-set-timer'.

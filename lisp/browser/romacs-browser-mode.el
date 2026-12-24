@@ -403,7 +403,8 @@ in place of the page; a page a page opened that closed itself leaves
                       (romacs-browser--set-key-state (if romacs-browser--editable-focus 'insert 'normal))))))
 
 (defun romacs-browser--kill ()
-  "Free this buffer's surface and close its page as the buffer dies."
+  "Free this buffer's surface and close its page as the buffer dies or
+changes mode."
   (ignore-errors (romacs-browser-view-close)))
 
 ;;;; The mode
@@ -425,6 +426,7 @@ the mode line names the state.
     (setq-local desktop-save-buffer #'romacs-browser--desktop-save))
   (add-hook 'romacs-browser-page-functions #'romacs-browser--on-event nil t)
   (add-hook 'kill-buffer-hook #'romacs-browser--kill nil t)
+  (add-hook 'change-major-mode-hook #'romacs-browser--kill nil t)
   (add-hook 'romacs--sequence-start-functions #'romacs-browser--use-state-map)
   (dolist (hook '(window-size-change-functions window-buffer-change-functions window-selection-change-functions))
     (add-hook hook #'romacs-browser--sync-views)))
@@ -648,7 +650,7 @@ last find."
 
 (defun romacs-browser-send-key ()
   "Send the key that ran this command to the page: an ESC before it (a
-meta key typed as ESC KEY) makes it a meta key.  In Insert, Emacs
+meta key typed as ESC KEY) makes it a meta key.  In Insert, Emacs-style
 editing chords carry their Chromium editing commands."
   (interactive nil romacs-browser-mode)
   (let ((keys (this-command-keys-vector)) (event last-command-event))

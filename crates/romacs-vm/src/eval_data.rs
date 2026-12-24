@@ -283,14 +283,14 @@ impl Vm {
             }
             graph.marks.insert(key, CircleMark::Once);
             graph.inserted.push(v);
-            self.push_print_children(v, quoted, &mut pending)?;
+            self.push_print_children(v, quoted, options.secrets, &mut pending)?;
         }
         // Objects seen once never take a label.
         graph.marks.retain(|_, mark| *mark != CircleMark::Once);
         Ok(())
     }
 
-    fn push_print_children(&self, v: Value, quoted: bool, pending: &mut Vec<char_table::CharTableSlot>) -> Result<()> {
+    fn push_print_children(&self, v: Value, quoted: bool, secrets: Secrets, pending: &mut Vec<char_table::CharTableSlot>) -> Result<()> {
         use char_table::CharTableSlot;
         // The stack pops children left to right, as print.c's does.
         if v.tag() == 3 { let (a, d) = self.cons_pair(v)?; pending.extend([CharTableSlot::value(d), CharTableSlot::value(a)]); }
@@ -303,7 +303,9 @@ impl Vm {
             pending.extend(entries.into_iter().rev().map(CharTableSlot::value));
         }
         else if quoted {
-            for (_, _, properties) in self.print_string_properties(v).into_iter().rev() {
+            let mut properties = self.print_string_properties(v);
+            if secrets != Secrets::Shown && !properties.is_empty() { self.take_secrets(v, &mut properties)?; }
+            for (_, _, properties) in properties.into_iter().rev() {
                 pending.extend(properties.into_iter().rev().map(|(_, value)| CharTableSlot::value(value)));
             }
         }

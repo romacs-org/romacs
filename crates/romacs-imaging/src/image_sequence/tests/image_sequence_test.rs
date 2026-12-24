@@ -129,7 +129,7 @@ fn retirement_prevents_a_late_decode_from_repopulating_stale_identity() {
                 || {
                     ready.wait();
                     retired.wait();
-                    decode_sequence(&bytes)
+                    decode_for_frame(&bytes, ImageFrameIndex::new(0), DEFAULT_SEQUENCE_CACHE_BYTES)
                 },
             )
         });

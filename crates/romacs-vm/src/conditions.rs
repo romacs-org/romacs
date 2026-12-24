@@ -121,7 +121,7 @@ impl Vm {
         self.get_property(symbol, key)
     }
     /// CONDITION's property KEY, nil for a non-symbol.
-    fn condition_property(&mut self, condition: Value, key: Known) -> Value {
+    pub(super) fn condition_property(&mut self, condition: Value, key: Known) -> Value {
         self.observe_builtin_plist(condition);
         let key = self.known_symbol(key);
         self.symbol_property(condition, key).unwrap_or(Value::NIL)

@@ -584,47 +584,6 @@ Otherwise, the mode leaves program strings alone."
   :version "25.1"
   :type 'boolean :safe 'booleanp :group 'electricity)
 
-;; The default :value-create produces "list of numbers" when given "list
-;; of characters", this prints them as characters.
-(declare-function widget-get "wid-edit" (widget property))
-(defun electric--print-list-of-chars (widget)
-  (let ((print-integers-as-characters t))
-    (princ (widget-get widget :value) (current-buffer))))
-
-;; This is just so we can make pairs print as characters.
-(define-widget 'electric-char-pair 'const
-  "Electric quote character pair."
-  :group 'electricity
-  :format "%t: %v\n"
-  :inline t
-  :value-create #'electric--print-list-of-chars
-  :type '(list character character))
-
-(define-widget 'electric-quote-chars-pairs 'lazy
-  "Choose pair of electric quote chars."
-  :group 'electricity
-  :type '(radio
-          (electric-char-pair :tag "Single" (?‘ ?’))
-          (electric-char-pair :tag "Double" (?“ ?”))
-          (electric-char-pair :tag "Guillemets" (?« ?»))
-          (electric-char-pair :tag "Single guillemets" (?‹ ?›))
-          (electric-char-pair :tag "Corners" (?「 ?」))
-          (electric-char-pair :tag "Double corners" (?『 ?』))
-          (electric-char-pair :tag "Low/high single left" (?‚ ?‘))
-          (electric-char-pair :tag "Low/high double left" (?„  ?“))
-          (electric-char-pair :tag "Low/high single right" (?‚ ?’))
-          (electric-char-pair :tag "Low/high double right" (?„  ?”))
-          (electric-char-pair :tag "Single inverted" (?’ ?‘))
-          (electric-char-pair :tag "Right single only" (?’ ?’))
-          (electric-char-pair :tag "Right double only" (?” ?”))
-          (electric-char-pair :tag "Guillemets inverted" (?» ?«))
-          (electric-char-pair :tag "Guillemets right only" (?» ?»))
-          (electric-char-pair :tag "Single guillemets inverted" (?› ?‹))
-          (electric-char-pair :tag "Mathematical double angle" (?⟪ ?⟫))
-          (electric-char-pair :tag "Mathematical single angle" (?⟨ ?⟩))
-          (electric-char-pair :tag "Double angle" (?《 ?》))
-          (electric-char-pair :tag "Single angle" (?〈 ?〉))))
-
 (defcustom electric-quote-chars '(?‘ ?’ ?“ ?”)
   "Curved quote characters for `electric-quote-mode'.
 This list's members correspond to left single quote, right single
@@ -637,19 +596,12 @@ comments, strings, and text paragraphs, and these are selectively
 controlled with `electric-quote-comment', `electric-quote-string', and
 `electric-quote-paragraph'.
 
-Commonly used pairs are predefined, or you can define your own
-completely custom style."
+Any four characters will do, such as (?« ?» ?“ ?”)."
   :version "26.1"
-  :type '(choice
-          (const :format "%t: %v\n" :tag "Default"
-                 :value-create electric--print-list-of-chars
-                 (?‘ ?’ ?“ ?”))
-          (list :tag "Predefined pairs"
-                (electric-quote-chars-pairs :tag "Single quotes")
-                (electric-quote-chars-pairs :tag "Double quotes"))
-          (list :tag "Custom"
-                (character ?‘) (character ?’)
-                (character ?“) (character ?”)))
+  :type '(list (character :tag "Left single quote")
+               (character :tag "Right single quote")
+               (character :tag "Left double quote")
+               (character :tag "Right double quote"))
   :safe (lambda (x)
           (pcase x
             (`(,(pred characterp) ,(pred characterp)
@@ -666,7 +618,7 @@ Otherwise, the mode leaves text paragraphs alone."
 (defcustom electric-quote-context-sensitive nil
   "Non-nil means to replace \\=' with an electric quote depending on context.
 If `electric-quote-context-sensitive' is non-nil and `electric-quote-mode'
-is enabled, as you type Emacs replaces \\=' and \\='\\=' with an opening
+is enabled, as you type Romacs replaces \\=' and \\='\\=' with an opening
 quote after a line break, whitespace, opening parenthesis, or quote and
 leaves \\=` alone.
 
@@ -677,7 +629,7 @@ The replacing quote character is defined by `electric-quote-chars'."
 (defcustom electric-quote-replace-double nil
   "Non-nil means to replace \" with an electric double quote.
 If `electric-quote-replace-double' is non-nil and `electric-quote-mode'
-is enabled, as you type Emacs replaces \" with an opening double quote
+is enabled, as you type Romacs replaces \" with an opening double quote
 after a line break, whitespace, opening parenthesis, or quote, and with
 a closing double quote otherwise.
 
@@ -689,11 +641,11 @@ The replacing double quote characters are defined by
 (defcustom electric-quote-replace-consecutive t
   "Non-nil means to replace a pair of single quotes with a double quote.
 If `electric-quote-replace-consecutive' is non-nil and
-`electric-quote-mode' is enabled, as you type Emacs replaces two single
+`electric-quote-mode' is enabled, as you type Romacs replaces two single
 quotes with the corresponding double quote when the second quote of the
 pair is entered (i.e. by typing \\=` or \\=') by default.  For example,
 with the default setting of `electric-quote-chars', if you type
-\\=`\\=`, Emacs replaces both characters with a single “.
+\\=`\\=`, Romacs replaces both characters with a single “.
 
 If this option is nil, the single quotes are not altered.
 
@@ -706,7 +658,7 @@ The replacing double quote characters are defined by
 
 (defvar electric-quote-inhibit-functions ()
   "List of functions that should inhibit electric quoting.
-When `electric-quote-mode' is enabled, Emacs will call these functions
+When `electric-quote-mode' is enabled, Romacs will call these functions
 in order after the user has typed an \\=` or \\=' character (or a \"
 character if `electric-quote-replace-double' is non-nil).  If one of
 them returns non-nil, electric quote substitution is inhibited.  The

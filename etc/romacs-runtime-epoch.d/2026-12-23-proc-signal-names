@@ -1,0 +1,1 @@
+`stop-process' and `continue-process' give `romacs--proc-signal' a signal's name.

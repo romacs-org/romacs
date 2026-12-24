@@ -7,7 +7,8 @@
 
 ;; The text a change view applies: a file's unified diff header, its
 ;; paths quoted as diff writes them, and a hunk cut to the changes of
-;; some of its lines.  Pure string functions, shared by `vc-change'.
+;; some of its lines; and whether a patch is of the objects a file was
+;; listed with.  Shared by `vc-change'.
 
 ;;; Code:
 
@@ -39,6 +40,27 @@ diff writes it; a path with a space ends at a tab."
                    "\""))
           ((string-search " " path) (concat path "\t"))
           (t path))))
+
+(defun vc-change--patch-oids ()
+  "The (OLD . NEW) object names, maybe shortened, of each `index' header in
+this buffer's patch: two when a file's type changes, its deletion then
+its addition; none when only its mode or name does."
+  (save-excursion
+    (goto-char (point-min))
+    (cl-loop while (re-search-forward "^index \\([0-9a-f]+\\)\\.\\.\\([0-9a-f]+\\)" nil t)
+             collect (cons (match-string 1) (match-string 2)))))
+
+(defun vc-change-patch-lists-p (entry)
+  "Whether this buffer's patch is of the objects ENTRY lists.  One listed
+as nil is not known, and matches, but a deleted file has no new one."
+  (let ((oids (vc-change--patch-oids))
+        (status (plist-get entry :status)) (old (plist-get entry :old-oid)) (new (plist-get entry :new-oid)))
+    (if (null oids)
+        (not (or (memq status '(added deleted typechange)) (and old new (not (equal old new)))))
+      (and (eq (and (cdr oids) t) (eq status 'typechange))
+           (or (null old) (string-prefix-p (caar oids) old))
+           (if (eq status 'deleted) (string-match-p "\\`0+\\'" (cdar (last oids)))
+             (or (null new) (string-prefix-p (cdar (last oids)) new)))))))
 
 (defun vc-change--subset-lines (lines from to reverse)
   "LINES, a hunk's body lines, with only the changes of those between indices

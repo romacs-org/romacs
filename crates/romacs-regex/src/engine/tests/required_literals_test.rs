@@ -1,11 +1,15 @@
 //! The required-literal rejection (`engine/required.rs`): what it derives,
 //! and that a search with it answers as the search without it.
 
-use crate::engine::compile::regex_compile;
+use crate::engine::pattern::regex_compile;
 use crate::engine::pattern::CompiledPattern;
-use crate::engine::required::{RequiredState, derive_required_byte};
-use crate::engine::search::{re_search, with_fastmap_disabled};
+use crate::engine::required::{Required, derive};
 use crate::engine::syntax::DefaultSyntaxLookup;
+use crate::test_utils::{every_start, re_search};
+
+fn required(pattern: &CompiledPattern) -> Option<u8> {
+    derive(&pattern.program)
+}
 
 type Found = Option<(usize, Vec<i64>, Vec<i64>)>;
 
@@ -23,7 +27,7 @@ fn found(pattern: &CompiledPattern, text: &[u8], start: usize, range: isize, poi
 fn agrees(source: &str, fold: bool, text: &[u8], start: usize, range: isize, point: usize, multibyte: bool) {
     let mut pattern = compile(source, fold);
     pattern.set_target_multibyte(multibyte);
-    let oracle = with_fastmap_disabled(|| found(&pattern, text, start, range, point));
+    let oracle = every_start(|| found(&pattern, text, start, range, point));
     for round in 0..2 {
         assert_eq!(
             found(&pattern, text, start, range, point),
@@ -45,19 +49,19 @@ fn the_handler_patterns_require_their_bytes() {
         false,
     );
     let non_special = compile("\\`/:", false);
-    assert_eq!(derive_required_byte(&tramp), Some(b':'));
-    assert_eq!(derive_required_byte(&epa), Some(b'p'));
-    assert_eq!(derive_required_byte(&jka), None);
-    assert_eq!(derive_required_byte(&non_special), Some(b':'));
+    assert_eq!(required(&tramp), Some(b':'));
+    assert_eq!(required(&epa), Some(b'p'));
+    assert_eq!(required(&jka), None);
+    assert_eq!(required(&non_special), Some(b':'));
     let name = b"/home/user/.cache/scratch/ffc-none";
     for pattern in [&tramp, &epa, &jka, &non_special] {
         for _ in 0..3 {
             assert_eq!(found(pattern, name, 0, name.len().cast_signed(), 0), None);
         }
     }
-    assert_eq!(tramp.required.state(), RequiredState::Byte);
-    assert_eq!(epa.required.state(), RequiredState::Byte);
-    assert_eq!(jka.required.state(), RequiredState::Absent);
+    assert_eq!(tramp.required.state(), Required::Byte(b':'));
+    assert_eq!(epa.required.state(), Required::Byte(b'p'));
+    assert_eq!(jka.required.state(), Required::Absent);
     for (pattern, name) in [
         (&tramp, &b"/ssh:host:/etc"[..]),
         (&epa, b"/tmp/a.gpg"),
@@ -70,21 +74,19 @@ fn the_handler_patterns_require_their_bytes() {
     }
 }
 
-/// Nothing is required where nothing is proven: a nullable pattern, a
-/// case-folded one, one with no literal; and a byte on an optional path is
-/// not required.
+/// Nothing is required where nothing is proven: a nullable pattern, one with
+/// no literal, and a byte on an optional path.
 #[test]
 fn nothing_is_required_without_proof() {
-    for (source, fold) in [("a*", false), ("x?:?", false), ("ab:", true), ("[a-c]+", false)] {
-        let derived = derive_required_byte(&compile(source, fold));
-        assert!(derived.is_none(), "{source:?} fold={fold}: {derived:?}");
+    for source in ["a*", "x?:?", "[a-c]+"] {
+        assert_eq!(required(&compile(source, false)), None, "{source:?}");
     }
     // The optional `:` is not required; of `x` and `y`, `x` is the rarer.
-    assert_eq!(derive_required_byte(&compile("x\\(?::\\)?y", false)), Some(b'x'));
-    assert_eq!(derive_required_byte(&compile("\\(?:a:\\|b:\\)c", false)), Some(b':'));
+    assert_eq!(required(&compile("x\\(?::\\)?y", false)), Some(b'x'));
+    assert_eq!(required(&compile("\\(?:a:\\|b:\\)c", false)), Some(b':'));
     // `.` and `/` are never tested.
-    assert_eq!(derive_required_byte(&compile("/a\\.", false)), Some(b'a'));
-    assert_eq!(derive_required_byte(&compile("/\\.", false)), None);
+    assert_eq!(required(&compile("/a\\.", false)), Some(b'a'));
+    assert_eq!(required(&compile("/\\.", false)), None);
 }
 
 /// A pattern searched once derives nothing; the second short search does, a
@@ -95,20 +97,20 @@ fn the_bytes_are_derived_by_the_second_short_search() {
     let pattern = compile("q:", false);
     let name = b"/tmp/notes.txt";
     assert_eq!(found(&pattern, name, 0, name.len().cast_signed(), 0), None);
-    assert_eq!(pattern.required.state(), RequiredState::SeenOnce);
+    assert_eq!(pattern.required.state(), Required::SeenOnce);
     assert_eq!(found(&pattern, name, 0, name.len().cast_signed(), 0), None);
-    assert_eq!(pattern.required.state(), RequiredState::Byte);
+    assert_eq!(pattern.required.state(), Required::Byte(b':'));
 
     let folded = compile("q:", true);
     assert_eq!(found(&folded, name, 0, name.len().cast_signed(), 0), None);
-    assert_eq!(folded.required.state(), RequiredState::Absent);
+    assert_eq!(folded.required.state(), Required::Absent);
 
     let long = compile("q:", false);
     let text = vec![b'x'; 1 << 20];
     for _ in 0..3 {
         assert_eq!(found(&long, &text, 0, text.len().cast_signed(), 0), None);
     }
-    assert_eq!(long.required.state(), RequiredState::Unseen, "a long search must not derive");
+    assert_eq!(long.required.state(), Required::Unseen, "a long search must not derive");
 }
 
 /// A match ends by the stop (forward, the range's last candidate; backward,

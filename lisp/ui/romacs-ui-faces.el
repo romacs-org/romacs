@@ -3,9 +3,9 @@
 ;; Maintainer: Thanos Apollo <public@thanosapollo.org>
 
 ;;; Commentary:
-;; The faces of lisp/ui/romacs-ui.el's rules, pills, chips, hues, callouts
-;; and motion marks.  Each `defface' inherits a semantic face, so batch
-;; and a theme without colours still draw; on a graphic display
+;; The faces of lisp/ui/romacs-ui.el's rules, pills, chips, hues, card
+;; surfaces and motion marks.  Each `defface' inherits a semantic face, so
+;; batch and a theme without colours still draw; on a graphic display
 ;; `romacs-ui-faces-derive' computes their colours from the theme's own
 ;; (default, glow, glass, `success', `warning', `error', `shadow') and the
 ;; Oklch hue wheel, its states kept apart in hue (error red, warning
@@ -31,14 +31,11 @@
 (declare-function romacs-color-oklab "crates/romacs-vm/src/prims/colour.rs" (hex))
 
 (defgroup romacs-ui nil
-  "Romacs's shared in-buffer UI kit: rules, pills, chips, callouts, motion."
+  "Romacs's shared in-buffer UI kit: rules, pills, chips, cards, motion."
   :group 'romacs)
 
 (defconst romacs-ui-tones '(accent info success warning error muted)
   "The tones pills and chips come in, each a theme role.")
-
-(defconst romacs-ui-callout-tones '(info warning note error)
-  "The tones a callout comes in.")
 
 (defconst romacs-ui-hues '(20 65 110 155 200 245 290 335)
   "Oklch hues, in degrees, of `romacs-ui-hue-faces': eight, 45 degrees
@@ -69,7 +66,7 @@ any, which only the states (`romacs-ui-faces--states') keep apart.")
   "A compact chip with a 1px inset hairline box.")
 
 (defun romacs-ui-faces--tone-face (kind tone)
-  "The face of KIND (`pill', `chip', `callout' or `callout-rail') in TONE."
+  "The face of KIND (`pill' or `chip') in TONE."
   (intern (format "romacs-ui-%s-%s" kind tone)))
 
 (dolist (tone romacs-ui-tones)
@@ -105,16 +102,56 @@ any, which only the states (`romacs-ui-faces--states') keep apart.")
 (defface romacs-ui-section-heading '((t :inherit bold))
   "A section heading's title.")
 
-(defface romacs-ui-callout-rail '((t :inherit romacs-layer-glow))
-  "A callout's left rail, in the accent where its tone gives no colour.")
+(defface romacs-ui-note '((t :inherit romacs-layer-glow))
+  "Text in the note tone: an aside's, legible on its card.")
 
-(dolist (tone romacs-ui-callout-tones)
-  (let ((base (alist-get tone romacs-ui-faces--fallbacks)))
-    (custom-declare-face (romacs-ui-faces--tone-face 'callout tone) '((t :extend t))
-                         (format "A %s callout's tinted band." tone) :group 'romacs-ui)
-    (custom-declare-face (romacs-ui-faces--tone-face 'callout-rail tone)
-                         `((t :inherit (,base romacs-ui-callout-rail)))
-                         (format "A %s callout's rail and title." tone) :group 'romacs-ui)))
+(defface romacs-ui-ruled '((t :underline (:position t)))
+  "A row with a hairline along its bottom, as a table's header.")
+
+(defface romacs-ui-card-note '((t :inherit shadow))
+  "Secondary text on a card: quieter than its words, legible on any tint.")
+
+(defface romacs-ui-band '((t :extend t))
+  "The band behind the one row at point among many, to the window's edge.")
+
+;; A surface face is what a `romacs-block' is drawn in, never text's: its
+;; background fills the box, its foreground is the box's hairline.
+(defface romacs-ui-surface '((t :inherit romacs-layer-glass))
+  "A card's plain surface.")
+(defface romacs-ui-code-surface '((t :inherit romacs-ui-surface))
+  "The surface a block of code stands on, in a chat and in a file.")
+
+(defconst romacs-ui-who-faces (vconcat (seq-drop romacs-ui-hue-faces 4))
+  "The hues that say who, where a card also says how it went: cyan, blue,
+violet and magenta, none near an error's red, a warning's amber or a
+success's green.")
+
+(defun romacs-ui-surface-face (look)
+  "The surface face of LOOK: a tone of `romacs-ui-surface-tones', a face of
+`romacs-ui-who-faces', or nil for the plain one."
+  (if look (intern (format "romacs-ui-surface-%s" (string-remove-prefix "romacs-ui-" (symbol-name look))))
+    'romacs-ui-surface))
+
+(defconst romacs-ui-surface-tones '(accent info success warning error muted note)
+  "The tones a surface comes in.")
+
+(dolist (look (append romacs-ui-surface-tones romacs-ui-who-faces nil))
+  (custom-declare-face (romacs-ui-surface-face look) '((t :inherit romacs-ui-surface))
+                       (format "A card's surface tinted toward %s." look) :group 'romacs-ui))
+
+(defconst romacs-ui-selected-tones '(warning error)
+  "The tones the box at point keeps: a state its card shows.")
+
+(defun romacs-ui-selected-face (&optional tone)
+  "The surface of the one box at point among many: neutral, or in TONE, of
+`romacs-ui-selected-tones'.  Its foreground, the box's outline, says that
+point is there; the fill still says the state."
+  (if tone (intern (format "romacs-ui-surface-selected-%s" tone)) 'romacs-ui-surface-selected))
+
+(dolist (tone (cons nil romacs-ui-selected-tones))
+  (custom-declare-face (romacs-ui-selected-face tone) '((t :inherit romacs-layer-selection))
+                       (format "The surface of the box at point%s." (if tone (format ", on a card in %s" tone) ""))
+                       :group 'romacs-ui))
 
 (defface romacs-ui-mark '((t :inherit romacs-layer-glow :weight bold))
   "The Romacs mark's R: the theme's accent, never an error's red, legible
@@ -187,26 +224,32 @@ colours, not near-black.  Nil when the theme has no colours."
   (and colour (romacs-color-floor-on colour (delq nil backgrounds) minimum)))
 
 (defconst romacs-ui-faces--tint-step '(0.045 . -0.035)
-  "How far, in Oklch lightness, a callout's band stands off the
+  "How far, in Oklch lightness, a card's tint stands off the
 background: (DARK . LIGHT), lighter on a dark theme, darker on a light one.")
 
-(defconst romacs-ui-faces--tint-floor 0.2
-  "The least Oklch lightness of a dark theme's callout band: near black a
+(defconst romacs-ui-faces--tint-floor 0.25
+  "The least Oklch lightness of a dark theme's card: near black a
 step of `romacs-ui-faces--tint-step' would still be black.")
 
 (defconst romacs-ui-faces--tint-chroma 0.03
-  "The low Oklch chroma of a callout's band, in its tone's hue.")
+  "The low Oklch chroma of a card, in its tone's hue.")
 
-(defun romacs-ui-faces--tint (bg tone fg)
-  "BG's callout band in TONE's hue: one fixed Oklch lightness step off BG
+(defun romacs-ui-faces--tint (bg tone fg &optional lift)
+  "BG's card tint in TONE's hue: one fixed Oklch lightness step off BG
 \=(`romacs-ui-faces--tint-step', at least `romacs-ui-faces--tint-floor'
-on a dark theme) at one low chroma, so every theme's callouts weigh the
-same.  The step shrinks only as far as FG must still read on it at 7:1,
-or at 85% of a low-contrast theme's own contrast."
+on a dark theme, and LIFT more) at one low chroma, so every theme's
+cards weigh the same.  A dark theme's yellow is tinted as amber and its
+orange red as red: this dark and pale they would be olive and brown.
+The step shrinks only as far as FG must still read on it at 7:1, or at
+85% of a low-contrast theme's own contrast."
   (pcase-let* ((`(,l . ,_) (romacs-color-oklab bg))
-               (step (if (< l 0.5) (max (car romacs-ui-faces--tint-step) (- romacs-ui-faces--tint-floor l))
+               (step (if (< l 0.5) (max (+ (car romacs-ui-faces--tint-step) (or lift 0)) (- romacs-ui-faces--tint-floor l))
                        (cdr romacs-ui-faces--tint-step)))
                (hue (romacs-ui-faces--hue tone))
+               (hue (cond ((or (null hue) (>= l 0.5)) hue)
+                          ((< 78 hue 112) 78)
+                          ((< 18 hue 48) 18)
+                          (t hue)))
                (floor (min 7.0 (* 0.85 (romacs-color-contrast fg bg))))
                (tint nil))
     (while (progn (setq tint (romacs-color-from-oklab
@@ -216,7 +259,15 @@ or at 85% of a low-contrast theme's own contrast."
       (setq step (* step 0.8)))
     tint))
 
-(defun romacs-ui-faces--surface (bg fg)
+(defun romacs-ui-faces--card (colours ink)
+  "The fill of a card of COLOURS tinted toward INK.
+A dark theme's stands off the floating glass where that is lighter than
+the background, so it shows on either."
+  (let ((bg (plist-get colours :bg)) (glass (plist-get colours :glass)))
+    (romacs-ui-faces--tint bg ink (plist-get colours :fg)
+                           (and glass (max 0 (- (car (romacs-color-oklab glass)) (car (romacs-color-oklab bg))))))))
+
+(defun romacs-ui-faces-surface (bg fg)
   "The pills' lifted surface: BG banded toward FG, as `romacs-color-band'."
   (or (romacs-color-band bg fg 1.15) (romacs-color-mix bg fg 0.12)))
 
@@ -276,8 +327,8 @@ farthest from the nearest of them."
 band and apart from the hues AVOID, else one derived at the first of its
 hues apart from them (`romacs-ui-faces--farthest'), floored for the
 background.  A light background takes `romacs-ui-faces--light-states'
-first; on a dark one a derived warning is a little brighter, to stand
-off an amber."
+first; on a dark one a derived warning is bright: a dark yellow is mud,
+and it stands off an amber."
   (pcase-let* ((bg (plist-get colours :bg))
                (light (romacs-ui-faces-light-p bg))
                (`(,band . ,hues) (or (and light (alist-get state romacs-ui-faces--light-states))
@@ -287,7 +338,7 @@ off an amber."
     (if (and hue (romacs-ui-faces--in-band-p hue band) (romacs-ui-faces--apart-p hue avoid))
         theme
       (romacs-ui-hue-colour (romacs-ui-faces--farthest hues avoid) bg (plist-get colours :fg)
-                            (if (and (eq state 'warning) (not light)) 7.0 4.5)))))
+                            (if (and (eq state 'warning) (not light)) 9.5 4.5)))))
 
 (defun romacs-ui-faces--mark (colours error)
   "The mark's colour from COLOURS: the accent while 35 degrees or more
@@ -342,6 +393,7 @@ the wave under each, and the glyph beside its text."
   "The rule faces' attributes from COLOURS."
   (let ((bg (plist-get colours :bg)) (fg (plist-get colours :fg)) (glass (plist-get colours :glass)))
     `((romacs-ui-rule :foreground ,(romacs-ui-faces--on (romacs-color-mix bg fg 0.26) (list bg glass) 1.6))
+      (romacs-ui-ruled :underline (:color ,(romacs-color-mix bg fg 0.42) :position t))
       (romacs-ui-rule-accent :foreground ,(romacs-ui-faces--on (plist-get colours :accent) (list bg glass) 3.0))
       (romacs-ui-rule-label :foreground ,(romacs-ui-faces--on (romacs-color-mix fg bg 0.4) (list bg glass) 4.5)))))
 
@@ -350,7 +402,7 @@ the wave under each, and the glyph beside its text."
 inset a pixel all round in the background, so pills on lines one under
 another stand apart instead of fusing into one column."
   (let* ((bg (plist-get colours :bg)) (fg (plist-get colours :fg))
-         (surface (romacs-ui-faces--surface bg fg)))
+         (surface (romacs-ui-faces-surface bg fg)))
     (cons `(romacs-ui-pill :background ,surface :foreground ,(romacs-ui-faces--on fg (list surface) 7.0)
                            :box (:line-width (-1 . -1) :color ,bg))
           (mapcar (lambda (tone)
@@ -401,25 +453,68 @@ text, at 4.5:1 on the background and on glass: calmer, not fainter."
                     (and colour (romacs-ui-faces--on (romacs-color-mix colour muted 0.5) on 4.5))))
             (romacs-ui-faces--hues colours))))
 
-(defun romacs-ui-faces--callouts (colours)
-  "The callout bands' and rails' attributes from COLOURS."
-  (let ((bg (plist-get colours :bg)) (fg (plist-get colours :fg)))
-    (cons `(romacs-ui-callout-rail :foreground ,(romacs-ui-faces--on (plist-get colours :accent) (list bg) 3.0))
-          (mapcan (lambda (tone)
-                    (let* ((ink (romacs-ui-faces--tone colours tone))
-                           (tint (romacs-ui-faces--tint bg ink fg)))
-                      (list (list (romacs-ui-faces--tone-face 'callout tone) :background tint :extend t)
-                            (list (romacs-ui-faces--tone-face 'callout-rail tone) :weight 'bold
-                                  :foreground (romacs-ui-faces--on ink (list tint) 4.5)))))
-                  romacs-ui-callout-tones))))
+(defun romacs-ui-faces--surface-look (colours ink)
+  "A surface's attributes from COLOURS, tinted toward INK, or plain for nil:
+its fill, and a hairline a third of the way to INK."
+  (let* ((bg (plist-get colours :bg)) (fg (plist-get colours :fg))
+         (fill (if ink (romacs-ui-faces--card colours ink) (romacs-ui-faces-surface bg fg))))
+    (list :background fill :foreground (romacs-color-mix fill (or ink fg) (if ink 0.34 0.16)))))
+
+(defun romacs-ui-faces--with-note (colours surfaces)
+  "SURFACES, faces and their attributes, and COLOURS' `romacs-ui-card-note':
+the text a step toward the background, at 4.5:1 on each of them."
+  (cons `(romacs-ui-card-note
+          :foreground ,(romacs-ui-faces--on (romacs-color-mix (plist-get colours :fg) (plist-get colours :bg) 0.35)
+                                            (mapcar (lambda (surface) (plist-get (cdr surface) :background)) surfaces)
+                                            4.5))
+        surfaces))
+
+(defun romacs-ui-faces--selected-fill (colours tone)
+  "The fill of the box at point from COLOURS.
+A card in TONE keeps its own, which says its state; a plain one is
+lifted, on a light theme by most of the way to the background."
+  (let* ((bg (plist-get colours :bg)) (glass (or (plist-get colours :glass) bg)))
+    (cond (tone (romacs-ui-faces--card colours (romacs-ui-faces--tone colours tone)))
+          ((romacs-ui-faces-light-p bg) (romacs-color-mix bg glass 0.12))
+          (t (romacs-ui-faces-surface glass (plist-get colours :fg))))))
+
+(defun romacs-ui-faces--selected (colours)
+  "The attributes of the box at point from COLOURS, plain and in each tone
+of `romacs-ui-selected-tones': outlined near the text's own colour."
+  (let ((edge (romacs-color-mix (plist-get colours :fg) (plist-get colours :bg) 0.12)))
+    (mapcar (lambda (tone)
+              (list (romacs-ui-selected-face tone) :foreground edge :background (romacs-ui-faces--selected-fill colours tone)))
+            (cons nil romacs-ui-selected-tones))))
+
+(defun romacs-ui-faces--surfaces (colours)
+  "The surface faces' attributes from COLOURS: plain, each tone's, each of
+`romacs-ui-who-faces', and what is written small on any of them."
+  (let ((muted (list 'romacs-ui-surface-muted :background (plist-get colours :bg)
+                     :foreground (romacs-color-mix (plist-get colours :bg) (plist-get colours :fg) 0.42))))
+    (romacs-ui-faces--with-note
+     colours
+     `((romacs-ui-surface ,@(romacs-ui-faces--surface-look colours nil))
+      ,muted
+      ,@(romacs-ui-faces--selected colours)
+      ,@(mapcar (lambda (tone) (cons (romacs-ui-surface-face tone)
+                                     (romacs-ui-faces--surface-look colours (romacs-ui-faces--tone colours tone))))
+                (remq 'muted romacs-ui-surface-tones))
+      ,@(mapcar (pcase-lambda (`(,face :foreground ,ink))
+                  (cons (romacs-ui-surface-face face) (romacs-ui-faces--surface-look colours ink)))
+                (seq-filter (lambda (hue) (seq-contains-p romacs-ui-who-faces (car hue)))
+                            (romacs-ui-faces--hues colours)))))))
 
 (defun romacs-ui-faces--structure (colours)
   "The tone text, key-value, heading and motion faces' attributes from COLOURS."
   (let* ((bg (plist-get colours :bg)) (fg (plist-get colours :fg)) (glass (plist-get colours :glass))
          (on (list bg glass)))
-    `(,@(mapcar (lambda (tone) (list (intern (format "romacs-ui-%s" tone))
-                                     :foreground (romacs-ui-faces--on (romacs-ui-faces--tone colours tone) on 4.5)))
-                romacs-ui-tones)
+    `(,@(mapcar (lambda (tone)
+                  ;; On the background, on glass, and on a card of its own tone.
+                  (let ((ink (romacs-ui-faces--tone colours tone)))
+                    (list (intern (format "romacs-ui-%s" tone)) :foreground
+                          (romacs-ui-faces--on ink (cons (romacs-ui-faces--card colours ink) on) 4.5))))
+                romacs-ui-surface-tones)
+      (romacs-ui-band :background ,(romacs-ui-faces--tint bg (romacs-ui-faces--tone colours 'info) fg) :extend t)
       (romacs-ui-kv-label :foreground ,(romacs-ui-faces--on (romacs-color-mix fg bg 0.42) on 4.5))
       (romacs-ui-section-heading :weight bold :foreground ,(romacs-ui-faces--on fg on 7.0))
       (romacs-ui-mark :weight bold :foreground ,(romacs-ui-faces--on (plist-get colours :mark) on 3.0))
@@ -518,7 +613,7 @@ and marked-row bands (`romacs-ui-row-marked', `-marked-active',
          (mark-active (romacs-ui-faces--marked-band bg mark-hue fg romacs-ui-faces--marked-active-lift))
          (grounds (delq nil (list bg active mark-band mark-active))))
     `((tabulated-list-sort-indicator :foreground ,(romacs-ui-faces--on (plist-get colours :accent) (list bg) 4.5))
-      (tabulated-list-header-hover :background ,(romacs-ui-faces--surface bg fg))
+      (tabulated-list-header-hover :background ,(romacs-ui-faces-surface bg fg))
       (romacs-ui-row-marked :background ,mark-band :extend t)
       (romacs-ui-row-marked-active :background ,mark-active :extend t)
       (romacs-ui-row-marked-indicator :foreground ,(romacs-ui-faces--on mark-hue grounds 4.5))
@@ -540,7 +635,8 @@ it is drawn on."
                       (plist-put (copy-sequence colours) :accent (plist-get colours :fg))))))
       (append (romacs-ui-faces--rules colours) (romacs-ui-faces--pills colours)
               (romacs-ui-faces--chips colours) (romacs-ui-faces--hues colours) (romacs-ui-faces--quiet-hues colours)
-              (romacs-ui-faces--callouts colours) (romacs-ui-faces--structure colours)
+              (romacs-ui-faces--surfaces colours)
+              (romacs-ui-faces--structure colours)
               (romacs-ui-faces--tables colours) (romacs-ui-faces--problems colours)))))
 
 ;;;; The theme's colours

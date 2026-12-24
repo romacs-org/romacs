@@ -143,6 +143,22 @@ string.  Said as long as it holds, whatever exits or replays said it."
                         "\n")
                 'romacs-agent-log-queue-label t)))
 
+(defun romacs-agent-log-queue-held-rows (texts width)
+  "TEXTS, messages sent that the harness has yet to take, a row each at
+most WIDTH columns wide; the empty string for none.  They are the
+harness's now: no key changes one."
+  (mapconcat
+   (lambda (text)
+     (let* ((mark (concat "  " (romacs-agent-glyph 'steer) " ")) (end " · queued")
+            (line (car (split-string (string-trim (or text "")) "\n")))
+            (room (max 8 (- width (string-width mark) (string-width end)))))
+       (propertize (concat (propertize mark 'face 'romacs-agent-log-queued-mark)
+                           (propertize (truncate-string-to-width line room nil nil (truncate-string-ellipsis))
+                                       'face 'romacs-agent-log-queued)
+                           (propertize end 'face 'romacs-agent-log-queued-mark) "\n")
+                   'romacs-agent-log-queue-label t)))
+   texts ""))
+
 (defvar-local romacs-agent-log-queue--drawn nil
   "The messages the rows were last drawn for, by identity.")
 
@@ -154,7 +170,9 @@ anew when the messages are others, even ones that read the same."
     (unless (and (= (length items) (length romacs-agent-log-queue--drawn))
                  (cl-every #'eq items romacs-agent-log-queue--drawn))
       (setq romacs-agent-log--rows nil romacs-agent-log-queue--drawn (copy-sequence items)))
-    (concat (romacs-agent-log-queue-rows items romacs-agent-log-row-width romacs-agent-log-queue--editing)
+    (concat (romacs-agent-log-queue-held-rows (romacs-agent--held-messages romacs-agent-log--session)
+                                              romacs-agent-log-row-width)
+            (romacs-agent-log-queue-rows items romacs-agent-log-row-width romacs-agent-log-queue--editing)
             (romacs-agent-log-queue--resume-line
              (and items (romacs-agent-loaded (romacs-agent-id romacs-agent-log--session)))))))
 

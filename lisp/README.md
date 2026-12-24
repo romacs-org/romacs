@@ -174,9 +174,9 @@ deliberate exceptions with `;; SMELL(long-function): reason` directly above
 the definition or `;; SMELL(long-file): reason` in a file comment.
 
 These hints apply to snapshots, including extensions and inherited libraries.
-Only Forge's repository check compares owned Lisp with the merge base and
-accounts for moves and existing debt. A `style-incomplete` finding means the
-size check could not finish. For size checks alone, run
+Only the repository check, `tools/check-derived`, compares owned Lisp with the
+merge base and accounts for moves and existing debt. A `style-incomplete`
+finding means the size check could not finish. For size checks alone, run
 `python3 tools/romacs-lint --style-only FILE.el ...` without loading code or
 starting Romacs. Exit 0 means within limits, 1 over, 2 incomplete.
 

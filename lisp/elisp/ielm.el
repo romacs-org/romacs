@@ -1,4 +1,4 @@
-;;; ielm.el --- interaction mode for Emacs Lisp  -*- lexical-binding: t -*-
+;;; ielm.el --- interaction mode for Lisp  -*- lexical-binding: t -*-
 
 ;; Copyright (C) 1994, 2001-2026 Free Software Foundation, Inc.
 
@@ -38,7 +38,7 @@
 ;;; User variables
 
 (defgroup ielm nil
-  "Interaction mode for Emacs Lisp."
+  "Interaction mode for Lisp."
   :group 'lisp)
 
 
@@ -298,7 +298,7 @@ simply inserts a newline."
   (setq ielm-input input))
 
 (defun ielm-send-input (&optional for-effect)
-  "Evaluate the Emacs Lisp expression after the prompt."
+  "Evaluate the Lisp expression after the prompt."
   (interactive)
   (let (ielm-input)                     ; set by ielm-input-sender
     (comint-send-input)                 ; update history, markers etc.
@@ -534,7 +534,7 @@ behavior of the indirect buffer."
 ;;; Input history
 
 (defvar ielm--exit nil
-  "Function to call when Emacs is killed.")
+  "Function to call when Romacs is killed.")
 
 (defun ielm--input-history-writer (buf)
   "Return a function writing IELM input history to BUF."
@@ -551,7 +551,7 @@ behavior of the indirect buffer."
 ;;; Major mode
 
 (define-derived-mode inferior-emacs-lisp-mode comint-mode "IELM"
-  "Major mode for interactively evaluating Emacs Lisp expressions.
+  "Major mode for interactively evaluating Lisp expressions.
 Uses the interface provided by `comint-mode' (which see).
 
 * \\<ielm-map>\\[ielm-send-input] evaluates the sexp following the prompt.  There must be at most
@@ -703,7 +703,7 @@ Customized bindings may be defined in `ielm-map', which currently contains:
 
 ;;;###autoload
 (defun ielm (&optional buf-name)
-  "Interactively evaluate Emacs Lisp expressions.
+  "Interactively evaluate Lisp expressions.
 Switches to the buffer named BUF-NAME if provided (`*ielm*' by default),
 or creates it if it does not exist.
 See `inferior-emacs-lisp-mode' for details."

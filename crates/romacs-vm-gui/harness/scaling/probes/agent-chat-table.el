@@ -2,8 +2,7 @@
 
 ;; A reply's table of N rows of wrapped sentences becomes its grid: once with
 ;; nobody in it, as a chat opens, and once with point in it, as a window is
-;; resized.  Its cost stays linear in the table: comparing the source with
-;; the grid whole grew with its square.
+;; resized.  Its cost stays linear in the table, whoever is in it.
 (scaling-probe agent-chat-table :n 25 :k 4
   :setup (progn (scaling--agent)
                 (require 'romacs-agent-log-tables)

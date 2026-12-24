@@ -3,10 +3,10 @@
 ;; The same edits with two alternating foregrounds and a distinct tag
 ;; every 128 bytes.  Warm both fixtures before measuring how much
 ;; each one-byte edit invalidates in the tree of property runs.
-;; Three runs stayed below 0.077 instructions per added byte per edit.
-;; Allow 0.01 for variation, rounded up to the next hundredth.
+;; Every pairing of four runs a size, on a loaded host, stayed below 0.077
+;; instructions per added byte per edit.
 (let ((plain (scaling--probe 'display-wrapped-ascii)))
-  (scaling-probe display-wrapped-stripes :gui t :slope 0.09
+  (scaling-probe display-wrapped-stripes :gui t :work-only t :slope 0.09
     :n (plist-get plain :n) :k (plist-get plain :k) :steps (plist-get plain :steps)
     :setup (let ((buffer (funcall (plist-get plain :setup) n))
                  (red '(:foreground "#a34042"))

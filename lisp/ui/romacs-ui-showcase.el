@@ -7,12 +7,12 @@
 ;; (lisp/ui/romacs-ui.el) and its GPU motion (lisp/ui/romacs-ui-motion.el)
 ;; laid out together in foldable sections, so one look across themes
 ;; judges the whole visual language: the animated mark, rules in every
-;; style, pills, chips, the hue wheel, a key-value block, callouts,
+;; style, pills, chips, the hue wheel, a key-value block, cards,
 ;; beacons, sweeps, a flash and the floating badge.
 
 ;;; Code:
 
-(require 'romacs-ui)
+(require 'romacs-ui-card)
 (require 'romacs-ui-motion)
 (require 'romacs-sections)
 (require 'romacs-key-hint)
@@ -57,7 +57,7 @@
     (romacs-ui-showcase--beside
      start (list (concat "  " (propertize "Romacs UI Kit" 'face 'romacs-ui-section-heading) "  "
                          (romacs-ui-pill "GPU motion" :tone 'accent) " " (romacs-ui-chip "every theme" :tone 'muted))
-                 (concat "  " (romacs-ui-showcase--muted "Rules, pills, chips, callouts and marks: one face language."))))
+                 (concat "  " (romacs-ui-showcase--muted "Rules, pills, chips, cards and marks: one face language."))))
     (insert "  " (romacs-ui-showcase--hints) "\n"
             (romacs-ui-rule :style 'accent) "\n\n")))
 
@@ -133,20 +133,28 @@ the settled ones are still dots."
             "\n" t)
            "")))
 
-(defun romacs-ui-showcase--callouts ()
-  "Insert the Callouts section's body, one per tone."
-  (pcase-dolist (`(,tone ,title ,text) '((info "Info" "Rules are 1px lines the GPU draws, crisp at any scale.")
-                                         (note "Note" "Every colour here is derived from the theme.")
-                                         (warning "Warning" "Motion stops when the frame loses focus.")
-                                         (error "Error" "A failed read says what failed, in Lisp terms.")))
-    (insert (romacs-ui-callout text :tone tone :title title) "\n")))
+(defun romacs-ui-showcase--cards ()
+  "Insert the Cards section's body: a bubble, tones, senders, one inside another."
+  (insert (romacs-ui-bubble "A bubble is as wide as its words." :look 'accent) "\n")
+  (pcase-dolist (`(,look ,icon ,title ,text) '((info note "Info" "One box behind the text, drawn by the GPU, however long it is.")
+                                               (success check "Success" "Copying a card copies its words.")
+                                               (warning warning "Warning" "Every colour here is derived from the theme.")
+                                               (error error "Error" "A failed read says what failed, in Lisp terms.")))
+    (insert (romacs-ui-card text :look look :head (romacs-ui-card-head title :look look :icon icon)) "\n"))
+  (insert (romacs-ui-card "The full log is one key away."
+                          :look 'romacs-ui-hue-5
+                          :head (romacs-ui-card-head "Mail lane" :look 'romacs-ui-hue-5 :icon "←"
+                                                     :state "completed" :state-tone 'success :meta "17:32")
+                          :footer "A sender keeps its hue")
+          "\n" (romacs-ui-card "What goes out is an outline." :outline t :head (romacs-ui-card-head "Sent"))
+          "\n" (romacs-ui-card (concat "One card holds another.\n\n" (romacs-ui-card "(car card)" :outline t) "\n") :look 'note)))
 
 (defconst romacs-ui-showcase--sections
   '(("Motion" vc-agent romacs-ui-showcase--motion "mark · beacon · sweep · flash")
     ("Rules" narrow romacs-ui-showcase--rules "5 styles")
     ("Pills and chips" tag romacs-ui-showcase--badges "6 tones · 8 hues")
     ("Key-value" commit romacs-ui-showcase--kv nil)
-    ("Callouts" note romacs-ui-showcase--callouts "4 tones"))
+    ("Cards" note romacs-ui-showcase--cards "tones · senders · nesting"))
   "The showcase's sections: (TITLE ICON BODY-FUNCTION META).")
 
 (defun romacs-ui-showcase--heading (section)

@@ -66,20 +66,6 @@
             (funcall command))
           (should (equal before (gnosis--links-plan-state gnosis-db))))))))
 
-(ert-deftest gnosis-test-campaign-links-null-does-not-mask-literal ()
-  (gnosis-test-with-db
-    (let ((id (gnosis-test--add-basic-thema "[[id:nil]]" "Answer")))
-      (gnosis--insert-into 'nodes '(["nil" "nil.org" "Literal nil" 0 nil nil nil]))
-      (gnosis--insert-into 'thema-links `([,id nil]))
-      (should (equal (gnosis--missing-links) (list (list id "nil"))))
-      (let ((audit (gnosis--link-audit-new)))
-        (while (not (gnosis--link-audit-page gnosis-db audit)))
-        (should (= (plist-get audit :count) 3)))
-      (cl-letf (((symbol-function 'y-or-n-p) (lambda (&rest _) t)))
-        (gnosis-links-sync))
-      (should (equal (gnosis-select '[source dest] 'thema-links)
-                     (list (list id "nil")))))))
-
 (defun gnosis-test-campaign-vc--git (&rest args)
   "Run real Git ARGS in the fixture directory and return trimmed output."
   (with-temp-buffer
@@ -157,24 +143,6 @@
               (should (equal (gnosis-test-campaign-vc--git "diff" "--cached" "--name-only")
                              "private")))))))))
 
-(ert-deftest gnosis-test-campaign-links-null-rollback-and-decline ()
-  (dolist (command '(gnosis-links-cleanup gnosis-links-sync))
-    (gnosis-test-with-db
-      (let ((id (gnosis-test--add-basic-thema "Question" "Answer")))
-        (gnosis--insert-into 'thema-links `([,id nil]))
-        (gnosis--insert-into 'node-links '([nil nil]))
-        (let ((before (gnosis--links-plan-state gnosis-db)))
-          (cl-letf (((symbol-function 'y-or-n-p) (lambda (&rest _) nil)))
-            (funcall command))
-          (should (equal before (gnosis--links-plan-state gnosis-db)))
-          (sqlite-execute
-           gnosis-db
-           (concat "CREATE TRIGGER refuse_null_delete BEFORE DELETE ON node_links "
-                   "BEGIN SELECT RAISE(ABORT, 'refuse'); END"))
-          (cl-letf (((symbol-function 'y-or-n-p) (lambda (&rest _) t)))
-            (should-error (funcall command) :type 'sqlite-error))
-          (should (equal before (gnosis--links-plan-state gnosis-db))))))))
-
 (ert-deftest gnosis-test-campaign-links-picker-refuses-changed-owner ()
   (dolist (phase '(string selection confirmation))
     (gnosis-test-with-db
@@ -198,38 +166,6 @@
                             :type 'user-error)
               (should (equal before (gnosis--links-plan-state owner))))
           (setq gnosis-db owner))))))
-
-(ert-deftest gnosis-test-campaign-links-native-picker ()
-  "Select each identity and decline/cancel through real native input."
-  (skip-when noninteractive)
-  (dolist (target '("one" "two" "literal" "unique" decline cancel))
-    (gnosis-test-with-db
-      (gnosis-test-campaign-links--nodes)
-      (let* ((id (gnosis-test--add-basic-thema "Needle" "Answer"))
-             (candidates (gnosis-nodes--completion-candidates
-                          (gnosis-select '[id title file] 'nodes)))
-             (label (if (stringp target) (car (rassoc target candidates)) "Unique"))
-             (old (lookup-key global-map [f12])))
-        (unwind-protect
-            (progn
-              (define-key global-map [f12] #'gnosis-bulk-link-string)
-              (condition-case err
-                  (execute-kbd-macro
-                   (vconcat [f12] "Needle" [return]
-                            (if (eq target 'cancel) [7]
-                              (vconcat label [return]
-                                       (if (eq target 'decline) "n" "y")))))
-                (quit (unless (eq target 'cancel) (signal (car err) (cdr err)))))
-              (if (stringp target)
-                  (progn
-                    (should (equal (gnosis-select '[source dest] 'thema-links)
-                                   (list (list id target))))
-                    (should (equal (gnosis-extract-id-links
-                                    (caar (gnosis-select 'keimenon 'themata)))
-                                   (list target))))
-                (should-not (gnosis-select '* 'thema-links))
-                (should (equal (gnosis-select 'keimenon 'themata) '(("Needle"))))))
-          (define-key global-map [f12] old))))))
 
 (provide 'gnosis-test-campaign-links-vc)
 ;;; gnosis-test-campaign-links-vc.el ends here

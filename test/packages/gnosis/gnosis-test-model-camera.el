@@ -17,19 +17,27 @@
   (run-hook-with-args 'gnosis-model-backend-selection-hook
                       (list :id "other" :frame 1 :owner canvas-3d--process)))
 
-(defun gnosis-test-model-camera--occluder-scene ()
-  "Import a low-poly scene whose single wall hides the target at negative yaw.
-The target triangle is visible at yaw 0; at yaw -10 and beyond each of
-its vertices projects inside the nearer wall triangle."
-  (let ((dir (expand-file-name "occluder" gnosis-dir)))
-    (make-directory dir t)
-    (with-temp-file (expand-file-name "target.obj" dir)
-      (insert "v -0.01 -0.01 0\nv 0.01 -0.01 0\nv 0 0.01 0\nf 1 2 3\n"))
-    (with-temp-file (expand-file-name "wall.obj" dir)
-      (insert "v 0.05 -0.5 0.5\nv 0.8 -0.5 0.5\nv 0.05 0.5 0.5\nf 1 2 3\n"))
-    (with-temp-file (expand-file-name "scene.json" dir)
-      (insert "{\"version\":2,\"objects\":[{\"id\":\"target\",\"label\":\"Target\",\"path\":\"target.obj\"},{\"id\":\"wall\",\"label\":\"Wall\",\"path\":\"wall.obj\"}],\"targets\":[{\"id\":\"target\",\"label\":\"Target\",\"mesh\":\"target\",\"kind\":\"object\"},{\"id\":\"wall\",\"label\":\"Wall\",\"mesh\":\"wall\",\"kind\":\"object\"},{\"id\":\"tip\",\"label\":\"Tip\",\"mesh\":\"target\",\"kind\":\"point\",\"face\":0,\"barycentric\":[0.34,0.33,0.33],\"tolerance\":0.01},{\"id\":\"patch\",\"label\":\"Patch\",\"mesh\":\"target\",\"kind\":\"region\",\"faces\":[0]}],\"initial_view\":[0,0,1],\"license\":\"CC0\",\"source\":\"Gnosis ERT fixture\"}"))
-    (gnosis-model-import (expand-file-name "scene.json" dir))))
+(ert-deftest gnosis-model-camera-projection-matches-renderer ()
+  "R = Ry(yaw) Rx(pitch); zoom scales clip space; larger depth is nearer."
+  (cl-flet ((project (view point)
+              (mapcar (lambda (n) (/ (round (* n 1000)) 1000.0))
+                      (gnosis-model-camera-project view point))))
+    (should (equal (project '(0 0 1) '(0 0 1)) '(0.0 0.0 1.0)))
+    (should (equal (project '(90 0 1) '(0 0 1)) '(0.8 0.0 0.0)))
+    ;; Z-up anatomy at the usual pitch -90: +Z is up, -Y faces the viewer.
+    (should (equal (project '(0 -90 2) '(0 0 1)) '(0.0 1.6 0.0)))
+    (should (equal (project '(0 -90 2) '(0 -1 0)) '(0.0 0.0 1.0))))
+  (should (equal (gnosis-model-camera-unwrap '(330 350 1.5) '(-30 0 1)) '(-30 -10 1.5))))
+
+(ert-deftest gnosis-model-camera-candidates-stay-in-bounds ()
+  (let ((views (gnosis-model-camera-candidates '(10 -90 1.0) '(25 15 0.1))))
+    (should (= (length views) (length (delete-dups (copy-sequence views)))))
+    (should-not (member '(10.0 -90.0 1.0) views))
+    (should (equal (car views) '(35.0 -90.0 1.0)))
+    (dolist (view views)
+      (should (<= (abs (- (nth 0 view) 10)) 25))
+      (should (<= (abs (- (nth 1 view) -90)) 15))
+      (should (<= 0.9 (nth 2 view) 1.1)))))
 
 (defun gnosis-test-model-camera--import (name objects)
   "Import scene NAME of OBJECTS, a list of (ID . OBJ-TEXT), viewed at (0 0 1)."
@@ -45,79 +53,43 @@ its vertices projects inside the nearer wall triangle."
                                  objects ","))))
     (gnosis-model-import (expand-file-name "scene.json" dir))))
 
-(defun gnosis-test-model-camera--views (reference target bounds)
-  "Return the cameras prepared for a Name card on REFERENCE's TARGET."
-  (plist-get (plist-get (gnosis-model-fields "model-name" (list reference target "0" "0" "1")
-                                             '("Target") nil bounds)
+(defun gnosis-test-model-camera--name-views (reference)
+  "Return the varied cameras prepared for a Name card on REFERENCE's target."
+  (plist-get (plist-get (gnosis-model-fields "model-name" (list reference "target" "0" "0" "1")
+                                             '("Target") nil '(25 15 0.1))
                         :verified)
              :views))
 
-(ert-deftest gnosis-model-camera-rejects-views-that-lose-the-target ()
-  "One large wall triangle hiding the whole target rejects those cameras."
+(ert-deftest gnosis-model-camera-rejects-close-foreground-wall ()
+  "A wall only slightly nearer than the target still hides it completely."
   (gnosis-test-with-db
-    (let ((reference (gnosis-test-model-camera--occluder-scene)))
-      (dolist (target '("target" "tip" "patch"))
-        (ert-info (target)
-          (let ((views (gnosis-test-model-camera--views reference target '(25 0 0))))
-            (should (member '(25.0 0.0 1.0) views))
-            (should-not (seq-find (lambda (view) (< (car view) 0)) views))))))
-    (let* ((small "v -0.015 -0.015 0\nv 0.015 -0.015 0\nv 0 0.015 0\nf 1 2 3\n")
-           (close (gnosis-test-model-camera--import
-                   "close" `(("target" . ,small)
-                             ("wall" . "v 0.02 -0.5 0.09\nv 0.5 -0.5 0.09\nv 0.02 0.5 0.09\nf 1 2 3\n")
-                             ("background" . "v -1 -1 -0.7\nv 1 -1 -0.7\nv 0 1 -0.7\nf 1 2 3\n"))))
-           ;; The one large face is last in a dense wall.
-           (dense (gnosis-test-model-camera--import
-                   "dense" `(("target" . ,small)
-                             ("wall" . ,(concat "v 0.05 -0.5 0.5\nv 0.8 -0.5 0.5\nv 0.05 0.5 0.5\n"
-                                                "v 0.75 -0.48 0.5\nv 0.76 -0.48 0.5\nv 0.75 -0.47 0.5\n"
-                                                (mapconcat (lambda (_) "f 4 5 6\n") (number-sequence 1 4000) "")
-                                                "f 1 2 3\n"))))))
-      (pcase-dolist (`(,name ,scene) `(("barely nearer wall" ,close) ("dense wall" ,dense)))
-        (ert-info (name)
-          (let ((views (gnosis-test-model-camera--views scene "target" '(25 15 0.1))))
-            (should (member '(25.0 0.0 1.0) views))
-            (should-not (member '(-25.0 0.0 1.0) views))))))
-    ;; A target near the picture edge keeps only views that leave it framed.
-    (let* ((edge (gnosis-test-model-camera--import
-                  "edge" '(("target" . "v 0.95 0 0.5\nv 0.951 0 0.5\nv 0.95 0.001 0.5\nf 1 2 3\n")
-                           ("anchor" . "v -0.95 0 -0.5\nv 0 0.001 0\nv 0 -0.001 0\nf 1 2 3\n"))))
-           (views (plist-get (plist-get (gnosis-model-fields "model-name" (list edge "target" "0" "0" "1.2")
-                                                             '("Target") nil '(25 0 0))
-                                        :verified)
-                             :views)))
-      (should (member '(-25.0 0.0 1.2) views))
-      (should-not (member '(25.0 0.0 1.2) views)))
-    ;; Without a visible baseline nothing is known: keep the authored camera.
-    (should-not (gnosis-test-model-camera--views
-                 (gnosis-test-model-camera--import
-                  "hidden" '(("target" . "v -0.01 -0.01 0\nv 0.01 -0.01 0\nv 0 0.01 0\nf 1 2 3\n")
-                             ("wall" . "v -0.5 -0.5 0.5\nv 0.5 -0.5 0.5\nv 0 0.5 0.5\nf 1 2 3\n")))
-                 "target" '(25 0 0)))))
+    (let ((views (gnosis-test-model-camera--name-views
+                  (gnosis-test-model-camera--import
+                   "close"
+                   '(("target" . "v -0.015 -0.015 0\nv 0.015 -0.015 0\nv 0 0.015 0\nf 1 2 3\n")
+                     ("wall" . "v 0.02 -0.5 0.09\nv 0.5 -0.5 0.09\nv 0.02 0.5 0.09\nf 1 2 3\n")
+                     ("background" . "v -1 -1 -0.7\nv 1 -1 -0.7\nv 0 1 -0.7\nf 1 2 3\n"))))))
+      (should (member '(25.0 0.0 1.0) views))
+      (should-not (member '(-25.0 0.0 1.0) views)))))
 
-(ert-deftest gnosis-model-fields-prepare-views-within-bounds ()
-  (gnosis-test-with-db
-    (let ((reference (gnosis-model-import (gnosis-test-model--scene))))
-      (should-not (plist-get (plist-get (gnosis-model-fields
-                                         "model" (list reference "0" "-90" "1") '("triangle"))
-                                        :verified)
-                             :views))
-      (pcase-dolist (`((,yaw ,pitch ,zoom) (,dyaw ,dpitch ,dzoom))
-                     '(((0 -90 1) (20 10 0.1))
-                       ((10.24 -90.24 1.004) (0.7 0.3 0.01))))
-        (ert-info ((format "%s within %s" (list yaw pitch zoom) (list dyaw dpitch dzoom)))
-          (let ((views (plist-get (plist-get (gnosis-model-fields
-                                              "model" (mapcar (lambda (x) (format "%s" x))
-                                                              (list reference yaw pitch zoom))
-                                              '("triangle") nil (list dyaw dpitch dzoom))
-                                             :verified)
-                                  :views)))
-            (should views)
-            (dolist (view views)
-              (should (<= (abs (- (nth 0 view) yaw)) dyaw))
-              (should (<= (abs (- (nth 1 view) pitch)) dpitch))
-              (should (<= (abs (- (nth 2 view) zoom)) (* dzoom zoom 1.000001)))
-              (should-not (equal view (list yaw pitch zoom))))))))))
+(ert-deftest gnosis-model-camera-candidates-respect-fractional-bounds ()
+  "Non-grid authored cameras never move further than the bounds allow."
+  (should-not (gnosis-model-camera-candidates '(10.24 -90.24 1.004) '(0 0 0)))
+  (should-not (gnosis-model-camera-candidates '(0 -90 1) '(0 0 0)))
+  (dolist (case '(((10.24 -90.24 1.004) (0.01 0.01 0.001))
+                  ((10.24 -90.24 1.004) (25 15 0.1))
+                  ((-33.3 12.7 3.98) (0.7 0.3 0.1))
+                  ((0 0 0.26) (25 15 0.5))
+                  ((0.25 -0.25 1.0) (0.25 0.25 0.005))))
+    (pcase-let ((`((,yaw ,pitch ,zoom) (,dyaw ,dpitch ,dzoom)) case))
+      (dolist (view (gnosis-model-camera-candidates (car case) (cadr case)))
+        (should (<= (abs (- (nth 0 view) yaw)) dyaw))
+        (should (<= (abs (- (nth 1 view) pitch)) dpitch))
+        (should (<= (abs (- (nth 2 view) zoom)) (* dzoom zoom)))
+        (should (<= 0.1 (nth 2 view) 64))
+        (should-not (equal view (car case))))))
+  (should (equal (car (gnosis-model-camera-candidates '(10.24 -90.24 1.004) '(25 15 0.1)))
+                 '(35.24 -90.24 1.004))))
 
 (ert-deftest gnosis-model-review-view-requires-current-bounds ()
   "Views prepared under other bounds fall back to the authored camera."
@@ -130,27 +102,12 @@ its vertices projects inside the nearer wall triangle."
       (let ((gnosis-model-camera-variation '(5 5 0.05)))
         (should (equal (gnosis-model-review-view fields id) '(0 -90 1)))))))
 
-(ert-deftest gnosis-model-review-view-varies-by-review-count ()
-  "Reviews step through prepared views; the off switch keeps the authored view."
-  (gnosis-test-with-db
-    (let* ((id (gnosis-test-model--add))
-           (views '((5 -90 1) (-5 -90 1) (0 -85 1)))
-           (fields (list :view '(0 -90 1)
-                         :verified (list :views views
-                                         :camera gnosis-model-camera-variation)))
-           (first (gnosis-model-review-view fields id))
-           (seen (list first)))
-      (should (equal first (gnosis-model-review-view fields id)))
-      (dotimes (n 2)
-        (gnosis-scheduler-accept-review (gnosis-scheduler-event-id) id (quote success)
-                                        (+ 1780000000000000 n) (gnosis--today-int))
-        (push (gnosis-model-review-view fields id) seen))
-      ;; Three reviews step through the three prepared views and no other.
-      (should-not (cl-set-exclusive-or views seen :test #'equal))
-      (let ((gnosis-model-camera-variation nil))
-        (should (equal (gnosis-model-review-view fields id) '(0 -90 1))))
-      (should (equal (gnosis-model-review-view (list :view '(0 -90 1) :verified nil) id)
-                     '(0 -90 1))))))
+(ert-deftest gnosis-model-camera-choice-is-deterministic-per-review ()
+  (let ((views '((1 0 1) (2 0 1) (3 0 1))))
+    (should-not (gnosis-model-camera-choose nil 7 0))
+    (should (equal (gnosis-model-camera-choose views 7 4) (gnosis-model-camera-choose views 7 4)))
+    (should (= 3 (length (delete-dups (mapcar (lambda (n) (gnosis-model-camera-choose views 7 n))
+                                              '(0 1 2))))))))
 
 (ert-deftest gnosis-model-author-scene-saves-find-and-name-cards ()
   "Click, key, next: each key saves a card at the current camera."

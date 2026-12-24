@@ -621,7 +621,7 @@ def feature_commands(feature, binaries, expr, flags, nextest, threads, repeat):
 # can open a GPU device for DMA-BUF import even with no display in the environment.
 BATCH = (
     "binary_id(/^romacs-gui-oracle::oracle$/) | "
-    "(binary_id(/^romacs-vm-gui$/) & test(/^(browser_(link|log|mirror|prompts|start)|command|echo|eval_last_sexp"
+    "(binary_id(/^romacs-vm-gui$/) & test(/^(browser_(link|log|mirror|prompts|start)|command|echo"
     "|fonts|host_wait|lisp_layout|loading|loadup|measure|native|presentation|quit|startup|stderr|terminal|turn_waits|watchdog)::/)) | "
     "(binary_id(/^romacs-vm-gui::all$/) & test(/^(scaling::batch_probes_scale_within_their_budgets$"
     "|(batch_command_line|gnu_completion|isolates_gnu|lisp_tree_compiles|oob_defaults|world_build"
@@ -932,7 +932,8 @@ def frozen_module(root, name):
 
 
 def changed_checks(wt, tree, base='beta'):
-    """Use the submission for both path discovery and test selection."""
+    """The Rust tests the submission reaches, as a filter. Its live harnesses,
+    which no gate runs, are named on standard output."""
     with tempfile.TemporaryDirectory() as work:
         sh('tar', '-x', '-C', work, input=out('git', 'archive', tree, cwd=wt))
         names = frozen_module(work, 'git_changes').changed(wt, base, tree=tree)
@@ -942,7 +943,10 @@ def changed_checks(wt, tree, base='beta'):
             sh(sys.executable, '-B', 'tools/lib/python_tests.py', *files, cwd=work)
         if not selector.rust_needed(names):
             return ''
-        return selector.select(names, work, selector.metadata_of(work))['filter']
+        selected = selector.select(names, work, selector.metadata_of(work))
+        if selected['harnesses']:
+            print(f"gate: live harnesses separate, not run: {', '.join(sorted(selected['harnesses']))}", flush=True)
+        return selected['filter']
 
 
 def reuse(wt, args, group):

@@ -654,7 +654,7 @@ This option specifies both the field width and the type of offset
 displayed in `mode-line-position', a component of the default
 `mode-line-format'.
 Since mode-line layout is a delicate matter, given the restricted
-space Emacs has there, and given the hard-to-account-for length of
+space Romacs has there, and given the hard-to-account-for length of
 the percentage offsets produced by this element, we do not recommend
 setting this to any value other than those described below (`setopt'
 will show a warning if you try anything else):
@@ -1313,7 +1313,6 @@ if `inhibit-field-text-motion' is non-nil."
     (setq i (1+ i))))
 (define-key global-map [?\C-\M--] 'negative-argument)
 
-;; Update tutorial--default-keys if you change these.
 (define-key global-map "\177" 'delete-backward-char)
 ;; We explicitly want C-d to use `delete-char' instead of
 ;; `delete-forward-char' so that it ignores `delete-active-region':

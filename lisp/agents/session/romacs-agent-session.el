@@ -17,6 +17,7 @@
 (require 'romacs-agent-pools)
 (require 'romacs-agent-kept)
 (require 'romacs-agent-fold)
+(require 'romacs-agent-renew)
 
 ;; The harnesses Romacs runs.
 (require 'romacs-agent-claude)
@@ -43,8 +44,8 @@ A chat opens with no initial prompt."
          (selection (romacs-agent--read-selection current-prefix-arg (equal current-prefix-arg '(16)))))
     (list cwd nil nil (car selection) (cdr selection))))
 
-(defun romacs-agent--start-instance (provider)
-  "The instance a session started under PROVIDER runs on: PROVIDER an
+(defun romacs-agent--start-instance (provider &optional model)
+  "The instance a session started under PROVIDER for MODEL runs on: PROVIDER an
 instance's name, or a harness (a symbol) whose pool picks one
 \(`romacs-agent-pool-pick'); nil, `romacs-agent-default-provider', else the
 first enabled instance's harness's pool.  A `user-error' says why none can
@@ -52,7 +53,7 @@ start there: unknown, disabled, or its configuration directory missing."
   (let* ((name (or provider (romacs-agent--default-provider-name)
                    (plist-get (romacs-agent--configured (romacs-agent--default-provider)) :harness)))
          (pool (and (symbolp name) name))
-         (instance (or (and pool (romacs-agent-pool-pick pool))
+         (instance (or (and pool (romacs-agent-pool-pick pool nil model))
                        (and pool (romacs-agent-pool pool)
                             (user-error "Every %s account's sign-in is refused: sign in again" pool))
                        (romacs-agent--configured name)
@@ -81,7 +82,7 @@ Interactively, open the chat without sending an initial prompt."
   ;; Starting a live session installs the whole editor bridge. Reading
   ;; a provider or browsing its limits needs only the drivers.
   (require 'romacs-agent)
-  (let* ((instance (romacs-agent--start-instance provider))
+  (let* ((instance (romacs-agent--start-instance provider (plist-get options :model)))
          ;; A T3 id names its instance.
          (name (plist-get instance :name))
          (session (progn
@@ -121,6 +122,9 @@ known, with its private directory."
                          fields)))
     (make-directory (romacs-agent-dir session) t)
     (set-file-modes (romacs-agent-dir session) #o700)
+    ;; Preparation can wait.  From registration on, cancellation sees us.
+    (when (romacs-agent--cancelled-parent-p (plist-get (romacs-agent-options session) :parent))
+      (user-error "Cannot start a task for a cancelled parent"))
     (puthash id session romacs-agent--sessions)
     (romacs-agent--index session)
     session))
@@ -199,20 +203,11 @@ Romacs is resuming THREAD.  Once started, the supervisor owns it."
         (romacs-agent--continue existing)
       (romacs-agent--import-create id harness thread transcript cwd title provider config-dir options))))
 
-(defun romacs-agent-fork (session)
-  "Start a session going on from SESSION's conversation as it stands, in
-its directory, on its instance, model and effort, by its harness's own
-fork: SESSION's harness and its transcript are not touched, and both go
-on apart.  Its first record says what it was forked from, so its chat
-shows SESSION's transcript to there.  Refused while SESSION's harness is
-busy, or after it ended in the middle of a turn: half a turn is no state
-to go on from.  A delegating session's fork has none of its tasks: they
-go on reporting to SESSION.  A delegated task's fork works in its
-directory, the task's worktree, but has no :worktree or :branch of its
-own: the task's parent merges the task's.  Return the new session."
+(defun romacs-agent--check-fork (session)
+  "Refuse to fork SESSION unless its native transcript is current."
   (unless (romacs-agent--harness-get session :forks)
     (user-error "%s cannot fork a session" (romacs-agent--harness-get session :display)))
-  (unless (romacs-agent--harness-free-p session)
+  (unless (and (romacs-agent--harness-free-p session) (not (romacs-agent--held-p session)))
     (user-error "Session %s is busy: fork it when it is idle" (romacs-agent-title session)))
   (when (romacs-agent-interrupted session)
     (user-error "Session %s ended in the middle of a turn: resume it, then fork it when it is idle"
@@ -222,27 +217,124 @@ own: the task's parent merges the task's.  Return the new session."
                     "Session %s is a fork with nothing of its own yet: send it a message first"
                   "Session %s has no conversation to fork yet")
                 (romacs-agent-title session)))
+  (when (or (romacs-agent-brief session)
+            (pcase (romacs-agent-harness session)
+              ('claude (romacs-agent--claude-head session))
+              ('codex (not (romacs-agent-harness-session session)))))
+    (user-error "Session %s needs a message before it can be forked" (romacs-agent-title session)))
   (let ((instance (romacs-agent--configured (romacs-agent-provider session))))
     ;; The harness finds the conversation in the directory it was kept in.
     (unless (and instance (equal (romacs-agent--config-dir instance) (romacs-agent-config-dir session)))
       (user-error "Session %s's instance %s no longer keeps its conversations where it did"
-                  (romacs-agent-title session) (romacs-agent-provider session))))
+                  (romacs-agent-title session) (romacs-agent-provider session)))))
+
+(defun romacs-agent-fork (session)
+  "Start a session going on from SESSION's conversation as it stands, in
+its directory, with its instance, model, effort and explicit permissions,
+by its harness's own fork.  SESSION keeps its transcript and goes
+on separately.  The fork records its origin so its chat
+shows SESSION's transcript to there.  Refused while SESSION's harness is
+busy, after an interrupted turn, or until its native transcript reflects
+a rollback or renewal.  A delegating session's fork has none of its tasks: they
+go on reporting to SESSION.  A delegated task's fork works in its
+directory, the task's worktree, but has no :worktree or :branch of its
+own: the task's parent merges the task's.  Return the new session."
+  (romacs-agent--check-fork session)
   (romacs-agent-start (romacs-agent-cwd session) nil
                       (format "%s (fork)" (string-remove-suffix " (fork)" (romacs-agent-title session)))
                       (romacs-agent-provider session)
-                      (append (romacs-agent--wanted session) (list :fork (romacs-agent--native-id session)))
+                      (append (romacs-agent--wanted session) (romacs-agent--permission-options session)
+                              (list :fork (romacs-agent--native-id session)))
                       ;; Journaled before its supervisor's first record, which follows on from it.
                       (lambda (fork) (romacs-agent--note fork (romacs-agent--fork-note session 0)))))
 
-(defun romacs-agent-stop (session &optional reaped)
+(defun romacs-agent--revoke (session)
+  "Withdraw work that would restart SESSION after an explicit Stop."
+  (remhash session romacs-agent--relaunching)
+  (when (and (eq (plist-get (romacs-agent-pending-selection session) :state) 'restarting)
+             (plist-get (romacs-agent-limited session) :moving))
+    (romacs-agent--discard-limit-switch session))
+  (when (plist-get (romacs-agent-driver-state session) :relaunching)
+    (setf (romacs-agent-driver-state session) (plist-put (romacs-agent-driver-state session) :relaunching nil)))
+  (romacs-agent-renew--stop session))
+
+(defun romacs-agent--stop-work-p (session)
+  "Whether explicit Stop can end delegated work in SESSION."
+  (and (plist-get (romacs-agent-options session) :parent)
+       (romacs-agent--work-turn-p (romacs-agent-own-turn session))
+       (not (or (romacs-agent-cancelled session) (romacs-agent-renewing session)
+                (romacs-agent-queue session) (romacs-agent-pending-selection session)
+                (gethash session romacs-agent--relaunching)))))
+
+(defun romacs-agent--stop-marker (session)
+  "Identify the run and turn an explicit Stop may cut in SESSION."
+  (with-demoted-errors "romacs-agent: could not identify stopped work: %S"
+    (when-let* ((status (romacs-agent--read-status session))
+                (run (gethash "hostRun" status)) (turn (gethash "turnSeq" status))
+                ((and (integerp turn) (> turn (romacs-agent-done-seq session))
+                      (> turn (or (gethash "doneSeq" status) 0)))))
+      (json-serialize (romacs-mcp--object "run" run "turn" turn)))))
+
+(defun romacs-agent--record-stop (session turn run)
+  "After draining SESSION's RUN, record a failed end for its open TURN.
+A notes host numbers it after any final records.  A ring has no new
+record.  Its turn opening identifies the same end across reloads."
+  (let ((ring (romacs-agent--ring-host-p session)))
+    (unless ring (romacs-agent--caught-up-p session))
+    (when-let* ((status (romacs-agent--read-status session))
+                ((and (equal run (gethash "hostRun" status)) (eql turn (gethash "turnSeq" status))
+                      (> turn (or (gethash "doneSeq" status) 0))
+                      (romacs-agent-stopped session)
+                      (< (or (plist-get (romacs-agent-driver-state session) :run) 0) turn)
+                      (eq session (romacs-agent-loaded (romacs-agent-id session)))
+                      (romacs-agent--stop-work-p session) (not (romacs-agent-connection session))
+                      (memq (romacs-agent-state session) '(ended running waiting-approval))
+                      (> turn (romacs-agent-done-seq session)))))
+      (if ring
+          (progn
+            (setf (romacs-agent-seq session) (max (romacs-agent-seq session) (gethash "seq" status))
+                  (romacs-agent-input-seq session) turn)
+            (romacs-agent--raise session (append romacs-agent--stop-exit
+                                                 (list :seq turn :time (float-time)))))
+        (romacs-agent--note session (romacs-mcp--object "type" "stopped" "turn" turn))))))
+
+(defun romacs-agent--finish-stop (session &optional tries)
+  "Recheck SESSION's explicit stop after attachment drain and death.
+Wait TRIES more tenths of a second for proof.  The marker also survives
+a restart before the turn end could be recorded."
+  (when-let* (((eq (romacs-agent-state session) 'ended))
+              ((romacs-agent--stop-work-p session))
+              (marker (romacs-agent--stopped-work session))
+              (run (gethash "run" marker)) (turn (gethash "turn" marker))
+              ((> turn (romacs-agent-done-seq session))))
+    (cond ((and (not (romacs-agent-connection session)) (romacs-agent--host-dead-p session))
+           (romacs-agent--record-stop session turn run))
+          ((> (or tries romacs-agent--exit-tries) 0)
+           (run-at-time 0.1 nil #'romacs-agent--finish-stop session (1- (or tries romacs-agent--exit-tries))))
+          (t (message "romacs-agent: cannot confirm stop of %s" (romacs-agent-id session))))))
+
+(defun romacs-agent--stop-event (session event)
+  "Reconcile a stopped SESSION on load or on its last attachment EVENT."
+  (when (or (hash-table-p event)
+            (and (eq (plist-get event :type) 'status) (equal (plist-get event :text) "stopped")))
+    (romacs-agent--finish-stop session)))
+
+(add-hook 'romacs-agent-event-functions #'romacs-agent--stop-event)
+(add-hook 'romacs-agent-loaded-functions #'romacs-agent--stop-event 20)
+
+(defun romacs-agent-stop (session &optional reaped temporary)
   "End SESSION: its unit stops, ending the harness and everything it started.
 It reads ended, not detached: its supervisor, stopped too, journals no end.
 REAPED: its task is done and it only sleeps (`romacs-agent-reaped-p'); it
-reads idle, and its next message resumes it."
+reads idle, and its next message resumes it.  TEMPORARY is a prepared
+marker file for a reaper that has just checked the attachment."
   (condition-case err
-      (progn
-        (unless reaped (romacs-agent-watch-stop session))
-        (romacs-agent--set-stopped session (if reaped 'reaped t)))
+      (if reaped (romacs-agent--set-stopped session 'reaped temporary)
+        (let ((work (romacs-agent--stop-work-p session)))
+          (romacs-agent--revoke session)
+          (romacs-agent-watch-stop session)
+          (unless (romacs-agent--stopped-work session)
+            (romacs-agent--set-stopped session (or (and work (romacs-agent--stop-marker session)) t) temporary))))
     ((error quit)
      (when (romacs-agent-cancelled session) (romacs-agent--stop-harness session))
      (signal (car err) (cdr err))))

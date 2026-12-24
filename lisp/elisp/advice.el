@@ -1,4 +1,4 @@
-;;; advice.el --- An overloading mechanism for Emacs Lisp functions  -*- lexical-binding: t -*-
+;;; advice.el --- An overloading mechanism for Lisp functions  -*- lexical-binding: t -*-
 
 ;; Copyright (C) 1993-2026 Free Software Foundation, Inc.
 
@@ -1575,7 +1575,7 @@
 ;; ========================
 
 (defgroup advice nil
-  "An overloading mechanism for Emacs Lisp functions."
+  "An overloading mechanism for Lisp functions."
   :prefix "ad-"
   :link '(custom-manual "(elisp)Advising Functions")
   :group 'lisp)

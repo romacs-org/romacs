@@ -331,160 +331,153 @@ Return the reply's decoded payload and whether it is an error."
         (should error)
         (should (string-match-p "cards must be an array of 1 to 500" result))))))
 
-(ert-deftest gnosis-test-cards-fast-validator-skips-org-and-matches-editor ()
-  "Clean cards skip Org round-trip while suspect cards match the Org editor exactly."
-  (gnosis-test-with-db
-    (let ((draft-calls 0)
-          (orig-draft (symbol-function 'gnosis-agent-content--draft-themata)))
-      (cl-letf (((symbol-function 'gnosis-agent-content--draft-themata)
-                 (lambda (&rest args)
-                   (cl-incf draft-calls)
-                   (apply orig-draft args))))
-        (let* ((res (gnosis-agent-content-create gnosis-test-cards--batch))
-               (ids (mapcan (lambda (c) (mapcar #'string-to-number (plist-get c :ids)))
-                            (plist-get res :cards))))
-          (should (eq t (plist-get res :written)))
-          (should (= 0 draft-calls))
-          ;; Direct Org round-trip agrees that every clean card has zero losses.
-          (let ((before (mapcar (lambda (id) (cons id (gnosis-agent-content--kept id))) ids)))
-            (should-not (gnosis-agent-content--editor-losses-org ids before)))))
-      ;; Structural Org triggers still fall back to exact Org validation.
-      (setq draft-calls 0)
-      (cl-letf (((symbol-function 'gnosis-agent-content--draft-themata)
-                 (lambda (&rest args)
-                   (cl-incf draft-calls)
-                   (apply orig-draft args))))
-        (let ((res (gnosis-agent-content-create
-                    (vector
-                     (list :type "basic" :question "Q" :answer ["a\n- b"])
-                     (list :type "basic" :question "Q\n+ item" :answer ["A"])
-                     (list :type "basic" :question "Q\n1) item" :answer ["A"])
-                     (list :type "basic" :question "Q\n* Heading" :answer ["A"])
-                     (list :type "basic" :question "Q\n| a | b |" :answer ["A"])
-                     (list :type "basic" :question "Q\n#+begin_src elisp\n(+ 1 2)\n#+end_src"
-                           :answer ["3"])))))
-          (should (eq :false (plist-get res :written)))
-          (should (> draft-calls 0))
-          (should (equal "invalid" (plist-get (aref (plist-get res :cards) 0) :status)))
-          (should (equal "invalid" (plist-get (aref (plist-get res :cards) 5) :status))))))))
-
-;;; Proposing drafts
-
-(defun gnosis-test-cards--proposal (draft &rest arguments)
-  "Return a `gnosis_cards' propose call for DRAFT fields and extra ARGUMENTS."
-  (json-serialize
-   (romacs-mcp--object
-    "name" "gnosis_cards"
-    "arguments" (apply #'romacs-mcp--object
-                       "action" "propose"
-                       "drafts" (vector (apply #'romacs-mcp--object "type" "basic" draft))
-                       arguments))))
-
-(defun gnosis-test-cards--rework (question revision)
-  "Return a call proposing QUESTION as rework of thema 101 at REVISION."
-  (gnosis-test-cards--proposal
-   (list "question" question "answer" ["axillary"] "tags" ["anatomy"]
-         "kind" "rework-replace" "target" 101 "target-revision" revision
-         "agent" "claude/rework" "reason" "clarify")))
-
-(defun gnosis-test-cards--proposed (payload)
-  "Send PAYLOAD and return the status of its single draft."
-  (pcase-let ((`(,error ,result) (gnosis-test-cards--call payload)))
-    (should-not error)
-    (plist-get (aref (plist-get result :results) 0) :status)))
-
 (ert-deftest gnosis-test-cards-propose-and-inbox-through-mcp ()
-  "Propose and inbox stage and read drafts without opening the database."
+  "The `gnosis_cards' propose and inbox actions stage and inspect drafts without opening DB."
   (let* ((dir (make-temp-file "gnosis-mcp-inbox-" t))
          (gnosis-dir (file-name-as-directory dir))
          (gnosis-db nil)
-         (pdf (expand-file-name "Slides.pdf" gnosis-dir))
-         (draft (list "question" "Capital of Greece?" "answer" ["Athens"] "tags" ["geo"]
-                      "kind" "lecture" "source" pdf "page" 4
-                      "agent" "claude/test" "reason" "slide 4")))
+         (pdf (expand-file-name "Slides.pdf" gnosis-dir)))
     (unwind-protect
         (progn
           (write-region "%PDF-1.4\n" nil pdf nil 'silent)
-          ;; An argument the action does not take is refused before any write.
           (pcase-let ((`(,error ,result)
                        (gnosis-test-cards--call
-                        (gnosis-test-cards--proposal draft "dry-run" t))))
-            (should error)
-            (should (string-match-p "Unsupported argument.*dry-run" result))
-            (should-not (file-exists-p (expand-file-name "inbox.org" gnosis-dir))))
-          (should (equal "added" (gnosis-test-cards--proposed
-                                  (gnosis-test-cards--proposal draft))))
+                        (json-serialize
+                         (romacs-mcp--object
+                          "name" "gnosis_cards"
+                          "arguments" (romacs-mcp--object
+                                       "action" "propose"
+                                       "drafts" (vector
+                                                 (romacs-mcp--object
+                                                  "type" "basic"
+                                                  "question" "Capital of Greece?"
+                                                  "answer" ["Athens"]
+                                                  "tags" ["geo"]
+                                                  "kind" "lecture"
+                                                  "source" pdf
+                                                  "page" 4
+                                                  "agent" "claude/test"
+                                                  "reason" "slide 4"))))))))
+            (should-not error)
+            (should-not gnosis-db)
+            (should (equal "added" (plist-get (aref (plist-get result :results) 0) :status))))
           (pcase-let ((`(,error ,result)
                        (gnosis-test-cards--call
                         "{\"name\": \"gnosis_cards\", \"arguments\": {\"action\": \"inbox\", \"state\": \"pending\"}}")))
             (should-not error)
+            (should-not gnosis-db)
             (should (= 1 (plist-get (plist-get result :counts) :pending)))
             (should (= 1 (plist-get result :total)))
             (should (equal "Capital of Greece?"
-                           (plist-get (aref (plist-get result :items) 0) :question))))
-          (should-not gnosis-db))
+                           (plist-get (aref (plist-get result :items) 0) :question)))))
       (delete-directory dir t))))
 
-(defmacro gnosis-test-cards--with-thema (&rest body)
-  "Run BODY with thema 101 in a fresh database."
-  (declare (indent 0))
-  `(progn
-     (require 'gnosis-leech)
-     (gnosis-test-with-db
-       (gnosis-add-thema-fields "basic" "Deltoid nerve?" nil '("axillary") "" '("anatomy")
-                                0 nil nil 101)
-       ,@body)))
-
 (ert-deftest gnosis-test-cards-propose-rework-respects-revision-and-retries ()
-  "A fresh rework draft closes the request; stale ones and retries do not."
-  (gnosis-test-cards--with-thema
+  "Stale rework drafts never close newer requests; duplicate retries recover closure."
+  (require 'gnosis-leech)
+  (gnosis-test-with-db
+    (gnosis-add-thema-fields "basic" "Deltoid nerve?" nil '("axillary") "" '("anatomy")
+                             0 nil nil 101)
     (let ((old-rev (gnosis-inbox--revision 101)))
       (gnosis-update 'themata '(= keimenon "Deltoid and teres minor nerve?") '(= id 101))
-      (gnosis-leech-request 101)
-      (should (equal '(101) (mapcar (lambda (r) (plist-get r :target))
-                                    (gnosis-leech-requests))))
-      (let* ((new-rev (gnosis-inbox--revision 101))
-             (stale (gnosis-test-cards--rework "Stale prompt?" old-rev))
-             (fresh (gnosis-test-cards--rework "Fresh deltoid prompt?" new-rev)))
+      (let ((new-rev (gnosis-inbox--revision 101)))
         (should-not (equal old-rev new-rev))
-        ;; A stale revision leaves the newer request open.
-        (should (equal "added" (gnosis-test-cards--proposed stale)))
-        (should (equal (list new-rev) (mapcar (lambda (r) (plist-get r :revision))
-                                              (gnosis-leech-requests))))
-        ;; Draft written but closure lost: the duplicate retry closes it.
-        (cl-letf (((symbol-function 'gnosis-leech--close-requests) #'ignore))
-          (should (equal "added" (gnosis-test-cards--proposed fresh)))
-          (should (gnosis-leech-requests)))
-        (should (equal "duplicate" (gnosis-test-cards--proposed fresh)))
-        (should-not (gnosis-leech-requests))
-        ;; Once the drafts are rejected, a retry leaves a new request open.
-        (while-let ((text (gnosis-inbox--read (gnosis-inbox-file)))
-                    (draft (seq-find (lambda (e)
-                                       (and (eq (plist-get e :state) 'pending)
-                                            (eql (plist-get e :target) 101)))
-                                     (gnosis-inbox-parse text))))
-          (gnosis-inbox--replace-entry (gnosis-inbox-file) (gnosis-inbox--hash text) draft
-                                       (gnosis-inbox--ledger-text draft 'rejected)))
         (gnosis-leech-request 101)
-        (should (equal "duplicate" (gnosis-test-cards--proposed fresh)))
-        (should (gnosis-leech-requests))
-        ;; A first add closes it without any retry.
-        (should (equal "added" (gnosis-test-cards--proposed
-                                (gnosis-test-cards--proposal
-                                 (list "question" "Deltoid, again?" "answer" ["axillary nerve"]
-                                       "tags" ["anatomy"] "kind" "rework-replace" "target" 101
-                                       "target-revision" new-rev "agent" "claude/rework"
-                                       "reason" "clarify")))))
-        (should-not (gnosis-leech-requests))))))
+        (let ((stale-payload
+               (json-serialize
+                (romacs-mcp--object
+                 "name" "gnosis_cards"
+                 "arguments"
+                 (romacs-mcp--object
+                  "action" "propose"
+                  "drafts" (vector
+                            (romacs-mcp--object
+                             "type" "basic"
+                             "question" "Stale prompt?"
+                             "answer" ["axillary"]
+                             "tags" ["anatomy"]
+                             "kind" "rework-replace"
+                             "target" 101
+                             "target-revision" old-rev
+                             "agent" "claude/rework"
+                             "reason" "stale"))))))
+              (fresh-payload
+               (json-serialize
+                (romacs-mcp--object
+                 "name" "gnosis_cards"
+                 "arguments"
+                 (romacs-mcp--object
+                  "action" "propose"
+                  "drafts" (vector
+                            (romacs-mcp--object
+                             "type" "basic"
+                             "question" "Fresh deltoid prompt?"
+                             "answer" ["axillary"]
+                             "tags" ["anatomy"]
+                             "kind" "rework-replace"
+                             "target" 101
+                             "target-revision" new-rev
+                             "agent" "claude/rework"
+                             "reason" "fresh")))))))
+          ;; Stale revision must leave the newer request open.
+          (pcase-let ((`(,err ,res) (gnosis-test-cards--call stale-payload)))
+            (should-not err)
+            (should (equal "added" (plist-get (aref (plist-get res :results) 0) :status)))
+            (should (equal (list new-rev)
+                           (mapcar (lambda (r) (plist-get r :revision))
+                                   (gnosis-leech-requests)))))
+          ;; Simulate draft written while request closure failed; duplicate retry closes it.
+          (cl-letf (((symbol-function 'gnosis-leech--close-requests) #'ignore))
+            (pcase-let ((`(,err ,res) (gnosis-test-cards--call fresh-payload)))
+              (should-not err)
+              (should (equal "added" (plist-get (aref (plist-get res :results) 0) :status)))
+              (should (gnosis-leech-requests))))
+          (pcase-let ((`(,err ,res) (gnosis-test-cards--call fresh-payload)))
+            (should-not err)
+            (should (equal "duplicate" (plist-get (aref (plist-get res :results) 0) :status)))
+            (should-not (gnosis-leech-requests)))
+          ;; If drafts were rejected before a duplicate retry, a new request stays open.
+          (while-let ((text (gnosis-inbox--read (gnosis-inbox-file)))
+                      (draft (seq-find (lambda (e)
+                                         (and (eq (plist-get e :state) 'pending)
+                                              (eql (plist-get e :target) 101)))
+                                       (gnosis-inbox-parse text))))
+            (gnosis-inbox--replace-entry (gnosis-inbox-file) (gnosis-inbox--hash text) draft
+                                         (gnosis-inbox--ledger-text draft 'rejected)))
+          (gnosis-leech-request 101)
+          (should (gnosis-leech-requests))
+          (pcase-let ((`(,err ,res) (gnosis-test-cards--call fresh-payload)))
+            (should-not err)
+            (should (equal "duplicate" (plist-get (aref (plist-get res :results) 0) :status)))
+            (should (gnosis-leech-requests))))))))
 
 (ert-deftest gnosis-test-cards-inbox-write-lock-serializes-rejection-and-closure ()
   "Kernel flock serializes rejection vs closure and recovers immediately after SIGKILL."
-  (gnosis-test-cards--with-thema
+  (require 'gnosis-leech)
+  (gnosis-test-with-db
+    (gnosis-add-thema-fields "basic" "Deltoid nerve?" nil '("axillary") "" '("anatomy")
+                             0 nil nil 101)
     (gnosis-leech-request 101)
-    (let* ((file (gnosis-inbox-file))
+    (let* ((rev (gnosis-inbox--revision 101))
+           (file (gnosis-inbox-file))
            (lock (gnosis-inbox--lock-file file))
-           (payload (gnosis-test-cards--rework "Which nerve innervates the deltoid?"
-                                               (gnosis-inbox--revision 101))))
+           (payload (json-serialize
+                     (romacs-mcp--object
+                      "name" "gnosis_cards"
+                      "arguments"
+                      (romacs-mcp--object
+                       "action" "propose"
+                       "drafts" (vector
+                                 (romacs-mcp--object
+                                  "type" "basic"
+                                  "question" "Which nerve innervates the deltoid?"
+                                  "answer" ["axillary"]
+                                  "tags" ["anatomy"]
+                                  "kind" "rework-replace"
+                                  "target" 101
+                                  "target-revision" rev
+                                  "agent" "claude/rework"
+                                  "reason" "clarify")))))))
       ;; Stage draft while leaving the request open.
       (cl-letf (((symbol-function 'gnosis-leech--close-requests) #'ignore))
         (gnosis-test-cards--call payload))

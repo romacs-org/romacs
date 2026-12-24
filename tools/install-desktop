@@ -14,11 +14,7 @@ import time
 
 
 DEVELOPER_ACTIONS = """Keywords=emacs;lisp;elisp;editor;
-Actions=GnuLisp;Latency;
-
-[Desktop Action GnuLisp]
-Name=romacs on GNU's own lisp/
-Exec=romacs --gnu-lisp
+Actions=Latency;
 
 [Desktop Action Latency]
 Name=romacs with latency tracing

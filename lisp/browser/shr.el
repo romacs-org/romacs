@@ -53,7 +53,7 @@
   "How big pictures displayed are in relation to the window they're in.
 A value of 0.7 means that they are allowed to take up 70% of the
 width and height of the window.  If they are larger than this,
-and Emacs supports it, then the images will be rescaled down to
+and Romacs supports it, then the images will be rescaled down to
 fit these criteria."
   :version "24.1"
   :type 'float)
@@ -394,7 +394,7 @@ It's called with the URL as the parameter, and should return the
   "Display the HTML rendering of the current buffer."
   (interactive (list (current-buffer)))
   (or (fboundp 'libxml-parse-html-region)
-      (error "This function requires Emacs to be compiled with libxml2"))
+      (error "This function requires Romacs to be built with libxml2"))
   (pop-to-buffer "*html*")
   (erase-buffer)
   (shr-insert-document
@@ -407,7 +407,7 @@ It's called with the URL as the parameter, and should return the
   "Display the HTML rendering of the region between BEGIN and END."
   (interactive "r")
   (unless (fboundp 'libxml-parse-html-region)
-    (error "This function requires Emacs to be compiled with libxml2"))
+    (error "This function requires Romacs to be built with libxml2"))
   (with-current-buffer (or buffer (current-buffer))
     (let ((dom (libxml-parse-html-region begin end)))
       (delete-region begin end)
@@ -1289,8 +1289,8 @@ You can specify the following optional properties:
     (insert (or alt ""))))
 
 (defun shr--image-type ()
-  "Emacs image type to use when displaying images.
-If Emacs has native image scaling support, that's used, but if
+  "Image type to use when displaying images.
+If Romacs has native image scaling support, that's used, but if
 not, `imagemagick' is preferred if it's present."
   (if (or (and (fboundp 'image-transforms-p)
 	       (image-transforms-p))

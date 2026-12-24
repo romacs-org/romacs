@@ -80,6 +80,20 @@ const CASES: &str = r#"
 (let ((node (treesit-parse-string "[true]" 'json))) (list (treesit-node-string node) (treesit-parser-list (treesit-parser-buffer (treesit-node-parser node)))))
 "#;
 
+/// The C and JSON error lists start with #foo?. Pin each editor's wording
+/// for that error and compare the remaining character codes verbatim.
+fn predicate_expectation(gnu: &str) -> String {
+    let prefix = |message: &str| {
+        let error = format!(r#"((treesit-query-error "Invalid predicate" "foo?" "{message}") "#);
+        let codes = error.bytes().map(|b| b.to_string()).collect::<Vec<_>>().join(" ");
+        format!("({codes} ")
+    };
+    let original = prefix("Currently Emacs only supports `equal', `match', and `pred' predicates");
+    let ours = prefix("Only `equal', `match', and `pred' predicates are supported");
+    let rest = gnu.strip_prefix(&original).expect("pinned GNU invalid predicate error");
+    format!("{ours}{rest}")
+}
+
 /// Each of CASES evaluated by pinned GNU (a fresh process) and by VM,
 /// after SETUP; the cases whose printed values differ.
 fn differences(vm: &mut Vm, setup: &str, cases: &str) -> Vec<String> {
@@ -94,7 +108,12 @@ fn differences(vm: &mut Vm, setup: &str, cases: &str) -> Vec<String> {
         assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
         let expected = String::from_utf8(output.stdout).unwrap();
         let actual = eval_display(vm, &source);
-        if actual.as_deref() != Ok(expected.as_str()) {
+        let wanted = if expression.contains("(#foo? @n)") {
+            predicate_expectation(&expected)
+        } else {
+            expected.clone()
+        };
+        if actual.as_deref() != Ok(wanted.as_str()) {
             let text = |codes: &str| codes.trim_matches(|c| c == '(' || c == ')').split_whitespace()
                 .filter_map(|n| n.parse::<u32>().ok().and_then(char::from_u32)).collect::<String>();
             failures.push(format!("{expression}\n  GNU    {}\n  Romacs {:?}", text(&expected), actual.as_deref().map(text)));
@@ -335,6 +354,37 @@ fn a_small_edit_shows_for_one_frame_before_its_parse() {
     vm.eval_source("(progn (setq romacs-treesit-show-before-parse 0) (insert \"x\"))").unwrap();
     vm.defer_parse().unwrap();
     assert!(!vm.deferred_parse_done(), "zero shows nothing early");
+}
+
+/// The host runs a frame's hooks as a turn of their own, between
+/// `defer_parse` and the snapshot: the turn runs none a deferred frame
+/// postpones, and those the next frame runs are told each change once.
+#[test]
+fn a_deferred_frames_turn_runs_no_hook() {
+    let mut vm = gnu_lisp(&[]);
+    vm.set_gc_stress(0);
+    vm.eval_source("(require 'treesit)").unwrap();
+    let setup = format!("(progn {SYSTEM_SETUP} \
+        (defvar romacs-treesit-show-before-parse 8) \
+        (setq seen nil) \
+        (set-window-buffer nil (get-buffer-create \"ts\")) (set-buffer \"ts\") (insert \"int a;\\n\") \
+        (setq treesit-test-parser (treesit-parser-create 'c)) (treesit-parser-root-node treesit-test-parser) \
+        (split-window) \
+        (add-hook 'pre-redisplay-functions (lambda (w) (push (eq w (selected-window)) seen) (treesit-parser-root-node treesit-test-parser))))");
+    vm.eval_source(&setup).unwrap();
+    let mut frame = |before: &str| {
+        vm.eval_source(&format!("(progn (setq seen nil) {before})")).unwrap();
+        vm.defer_parse().unwrap();
+        assert!(vm.run_redisplay_turn(romacs_core::TurnId(1)).unwrap().is_none());
+        vm.frame_snapshot(800, 600).unwrap();
+        (eval_display(&mut vm, "(cons (length seen) (length (delq nil seen)))").unwrap(), vm.deferred_parse_done())
+    };
+    frame("nil");
+    for _ in 0..2 {
+        assert_eq!(frame("(select-window (next-window)) (insert \"x\")"), ("(0 . 0)".into(), true), "a small edit's frame waits for nothing");
+    }
+    assert_eq!(frame("(select-window (next-window))"), ("(2 . 1)".into(), false), "both windows the selection moved between, once each");
+    assert_eq!(frame("nil").0, "(1 . 1)", "and then the selected one alone");
 }
 
 /// An overwrite charges the frame's budget each changed character's old

@@ -6,64 +6,39 @@
 
 ;;; Commentary:
 
-;; Templates, quick capture, local todos, role routing and source task links,
-;; in both single-file and separate-file journals.
+;; Exercise optional templates and free writing with disposable journals.
 
 ;;; Code:
 
-(require 'gnosis-test-journal-selection)
+(require 'ert)
+(require 'gnosis-journal)
+(require 'gnosis-test-helpers)
+
+(defvar gnosis-journal-new-entry-template)
 
 (defmacro gnosis-test-journal-templates--with-layouts (&rest body)
   "Run BODY with fresh single-file and separate-file journals."
   (declare (indent 0) (debug t))
   `(dolist (layout '(t nil))
-     (ert-info ((format "Layout %S" layout))
-       (gnosis-test-journal-selection--with-files
-         (let ((gnosis-journal-file layout)
-               (gnosis-nodes-timestring nil)
-               (gnosis-nodes-completing-read-func (lambda (&rest _) "Default")))
-           ,@body)))))
-
-(defun gnosis-test-journal-templates--roles (&optional roles title)
-  "Return a heading TITLE declaring ROLES, both by default."
-  (format "{*} %s\n:PROPERTIES:\n:GNOSIS_JOURNAL_ROLES: %s\n:END:\n"
-          (or title "Inbox") (or roles "thoughts todos")))
-
-(defun gnosis-test-journal-templates--command (key &optional note)
-  "Press prefix KEY, answering the note reader with NOTE and confirming."
-  (cl-letf (((symbol-function 'read-string-from-buffer)
-             (lambda (prompt initial)
-               (should (equal prompt (if (equal key "c") "Thought " "Todo ")))
-               (should (equal initial ""))
-               note))
-            ((symbol-function 'y-or-n-p) (lambda (&rest _) t)))
-    (call-interactively (keymap-lookup gnosis-journal-prefix-map key))))
-
-(defun gnosis-test-journal-templates--expect (text date &optional heading)
-  "Require TEXT under entry DATE, and under HEADING when non-nil."
-  (save-excursion
-    (goto-char (point-min))
-    (should (search-forward text nil t))
-    (should (equal (gnosis-journal--date-at-point) date))
-    (when heading
-      (should (equal (if (org-before-first-heading-p) date
-                       (org-get-heading t t t t))
-                     heading)))))
-
-(defun gnosis-test-journal-templates--recovery (note)
-  "Require a displayed recovery buffer holding NOTE, then kill it."
-  (let ((buffer (seq-find (lambda (buffer)
-                            (and (string-prefix-p "*Gnosis journal recovery*"
-                                                  (buffer-name buffer))
-                                 (with-current-buffer buffer
-                                   (equal (buffer-string) note))))
-                          (buffer-list))))
-    (should buffer)
-    (should (get-buffer-window buffer))
-    (with-current-buffer buffer (set-buffer-modified-p nil))
-    (kill-buffer buffer)))
-
-;;; Writing
+     (gnosis-test-with-db
+       (let* ((gnosis-nodes-dir (expand-file-name "nodes" gnosis-dir))
+              (gnosis-journal-dir (expand-file-name "journal" gnosis-nodes-dir))
+              (gnosis-journal-file layout)
+              (gnosis-journal-as-gpg nil)
+              (gnosis-journal-new-entry-template nil)
+              (gnosis-nodes-completing-read-func (lambda (&rest _) "Default"))
+              (gnosis-journal-todo-files nil)
+              (gnosis-nodes-timestring nil)
+              (org-id-track-globally nil)
+              (create-lockfiles nil))
+         (make-directory gnosis-journal-dir t)
+         (unwind-protect
+             (save-window-excursion ,@body)
+           (dolist (buffer (buffer-list))
+             (when-let* ((file (buffer-file-name buffer)))
+               (when (file-in-directory-p file gnosis-dir)
+                 (with-current-buffer buffer (set-buffer-modified-p nil))
+                 (kill-buffer buffer)))))))))
 
 (ert-deftest gnosis-test-journal-templates-free-form-default ()
   "A new date has no generated body or template prompt, even on reopen."
@@ -75,87 +50,61 @@
       (gnosis-journal-capture "Free writing Ελληνικά")
       (let ((text (buffer-string)) (file buffer-file-name))
         (save-buffer)
-        (kill-buffer)
+        (kill-buffer (current-buffer))
         (gnosis-journal-date "2001-02-03")
         (should (equal buffer-file-name file))
         (should (equal (buffer-string) text))))))
 
-(ert-deftest gnosis-test-journal-templates-automatic-once-and-date ()
-  "The configured template runs once per new date and collects that date's tasks."
+(ert-deftest gnosis-test-journal-templates-auto-once-and-legacy-function ()
+  "Configured zero-argument functions run only when creating the date."
   (gnosis-test-journal-templates--with-layouts
-    (let* ((tasks (expand-file-name "tasks.org" gnosis-dir))
-           (gnosis-journal-todo-files (list tasks))
-           (calls 0)
+    (let* ((calls 0)
            (gnosis-journal-templates
-            (cons (cons "Mine" (lambda ()
+            (list (cons "Other" (lambda () "Wrong template"))
+                  (cons "Mine" (lambda ()
                                  (cl-incf calls)
-                                 (concat "{*} My section\n" (gnosis-journal-todos))))
-                  gnosis-journal-templates))
-           (gnosis-journal-new-entry-template "Mine"))
-      (with-temp-file tasks
-        (insert "* TODO Selected\nSCHEDULED: <2001-02-03 Sat>\n"
-                "* TODO Today only\nSCHEDULED: <"
-                (format-time-string "%Y-%m-%d") ">\n"))
+                                 "{*} My section\nKept\n{**} Detail\n"))))
+           (gnosis-journal-new-entry-template "Mine")
+           (gnosis-nodes-completing-read-func
+            (lambda (&rest _) (ert-fail "Unexpected prompt"))))
       (gnosis-journal-date "2001-02-03")
-      (should (string-match-p (if layout "^\\*\\* My section\n.*Selected"
-                                "^\\* My section\n.*Selected")
+      (should (= calls 1))
+      (should (string-match-p (if layout "^\\*\\* My section" "^\\* My section")
                               (buffer-string)))
-      (should-not (string-match-p "Today only" (buffer-string)))
       (let ((text (buffer-string)))
-        (save-buffer)
-        (kill-buffer)
         (gnosis-journal-date "2001-02-03")
         (should (= calls 1))
-        (should (equal (buffer-string) text))))))
+        (should (equal text (buffer-string)))
+        (save-buffer)
+        (kill-buffer (current-buffer))
+        (gnosis-journal-date "2001-02-03")
+        (should (= calls 1))
+        (should (equal text (buffer-string)))))))
 
-(ert-deftest gnosis-test-journal-templates-ordinary-writing-keeps-body ()
-  "Typing after insertion stays writable, dated and clear of the next date."
-  (dolist (template '("Default" "Prose" "Newline" "Blank line"))
-    (ert-info ((format "template %S" template))
-      (dolist (following '(t nil))
-        (ert-info ((format "following %S" following))
-          (gnosis-test-journal-templates--with-layouts
-            (ert-info ((format "Template %s, following %S" template following))
-              (gnosis-journal-date "2001-02-03")
-              (when following
-                (gnosis-journal-date "2001-02-04")
-                (gnosis-journal-capture "Following date")
-                (gnosis-journal-date "2001-02-04"))
-              (let ((sibling (and following
-                                  (buffer-substring-no-properties (point) (point-max))))
-                    (gnosis-journal-templates
-                     (append gnosis-journal-templates
-                             '(("Prose" . (lambda () "{*} Section\nTemplate prose"))
-                               ("Newline" . (lambda () "{*} Section\nTemplate prose\n"))
-                               ("Blank line" . (lambda () "{*} Section\nTemplate prose\n\n")))))
-                    (gnosis-nodes-completing-read-func (lambda (&rest _) template))
-                    (heading (if (equal template "Default") "Goals" "Section")))
-                (gnosis-journal-date "2001-02-03")
-                (call-interactively (keymap-lookup gnosis-journal-prefix-map "i"))
-                ;; Type at the returned point: navigating could hide a cursor
-                ;; left on a metadata line.
-                (mapc (lambda (character)
-                        (let ((last-command-event character))
-                          (self-insert-command 1)))
-                      "Ordinary Ελληνικά")
-                (should (equal (buffer-substring-no-properties
-                                (line-beginning-position) (line-end-position))
-                               "Ordinary Ελληνικά"))
-                (should (equal (org-get-heading t t t t) heading))
-                (should (equal (gnosis-journal--date-at-point) "2001-02-03"))
-                (unless (equal template "Default")
-                  (should (string-match-p "Template prose\n+Ordinary" (buffer-string))))
-                (gnosis-journal-add-todo "Later local task")
-                (gnosis-journal-capture "Later thought")
-                (dolist (text '("Ordinary Ελληνικά" "Later local task" "Later thought"))
-                  (gnosis-test-journal-templates--expect text "2001-02-03"))
-                (when following
-                  (gnosis-journal-date "2001-02-04")
-                  (should (equal sibling
-                                 (buffer-substring-no-properties (point) (point-max)))))))))))))
+(ert-deftest gnosis-test-journal-templates-date-correct-tasks ()
+  "Default and Goals templates collect selected-date tasks, never today's."
+  (gnosis-test-journal-templates--with-layouts
+    (let* ((tasks (expand-file-name "tasks.org" gnosis-dir))
+           (gnosis-journal-todo-files (list tasks)))
+      (with-temp-file tasks
+        (insert "* TODO Selected\nSCHEDULED: <2001-02-03 Sat>\n"
+                "* TODO Undated\n"
+                "* TODO Today only\nSCHEDULED: <"
+                (format-time-string "%Y-%m-%d") ">\n"))
+      (let ((gnosis-journal-new-entry-template "Default"))
+        (gnosis-journal-date "2001-02-03"))
+      (should (string-match-p "Selected" (buffer-string)))
+      (should (string-match-p "Undated" (buffer-string)))
+      (should-not (string-match-p "Today only" (buffer-string)))
+      (let ((text (buffer-string)))
+        (should-error (gnosis-journal-insert-template "Goals") :type 'user-error)
+        (should (equal text (buffer-string))))
+      (should (string-match-p "Selected"
+                              (gnosis-journal--template-text "Goals" "2001-02-03")))
+      (should-not (string-match-p "Today only" (buffer-string))))))
 
 (ert-deftest gnosis-test-journal-templates-explicit-depth-and-save ()
-  "Insertion from a nested section keeps prose, ID and roles unambiguous."
+  "Insertion from a nested section preserves prose, IDs and sibling dates."
   (gnosis-test-journal-templates--with-layouts
     (gnosis-journal-date "2001-02-03")
     (gnosis-journal-capture "Retain free prose")
@@ -169,78 +118,57 @@
       (widen)
       (should (string-match-p (if layout "^\\*\\* Study$" "^\\* Study$")
                               (buffer-string)))
+      (let ((text (buffer-string)))
+        (should-error (gnosis-journal-insert-template "Day reflection") :type 'user-error)
+        (should (equal text (buffer-string))))
       (should (string-match-p "Retain free prose" (buffer-string)))
       (should (string-match-p "retained" (buffer-string)))
-      (gnosis-journal-capture "Inside study")
-      (gnosis-test-journal-templates--expect "Inside study" "2001-02-03" "Study")
       (let ((text (buffer-string)))
-        (dolist (name '("Day reflection" "Default"))
-          (ert-info ((format "name %S" name))
-            (should-error (gnosis-journal-insert-template name) :type 'user-error)))
-        (should (equal text (buffer-string)))
         (save-buffer)
-        (kill-buffer)
+        (kill-buffer (current-buffer))
         (gnosis-journal-date "2001-02-03")
         (should (equal (org-id-get) id))
         (should (equal text (buffer-string)))))))
 
-(ert-deftest gnosis-test-journal-templates-refused-input-keeps-draft ()
-  "A quit, invalid or empty template and note leave dates, text and view alone."
+(ert-deftest gnosis-test-journal-templates-capture-free-writing-section ()
+  "Capture uses marked sections, otherwise body before the first child."
   (gnosis-test-journal-templates--with-layouts
-    (cl-letf (((symbol-function 'read-string-from-buffer)
-               (lambda (&rest _) (signal 'quit nil))))
-      (should (condition-case nil
-                  (progn (call-interactively #'gnosis-journal-capture) nil)
-                (quit t))))
-    (should-not (gnosis-journal--entries))
     (gnosis-journal-date "2001-02-03")
-    (goto-char (point-max))
-    (insert (if layout "** Existing\nText\n" "* Existing\nText\n"))
-    (org-narrow-to-subtree)
-    (let ((text (buffer-string))
-          (pos (point))
-          (buffer (current-buffer))
-          (gnosis-journal-templates
-           (append gnosis-journal-templates
-                   '(("Bad" . ignore)
-                     ("Quit" . (lambda () (signal 'quit nil)))))))
-      (dolist (name '("Missing" "Bad" "Quit"))
-        (ert-info ((format "Template %s" name))
-          (dolist (action (list (lambda () (gnosis-journal-insert-template name))
-                                (lambda ()
-                                  (let ((gnosis-journal-new-entry-template name))
-                                    (gnosis-journal-date "2001-02-04")))))
-            (ert-info ((format "action %S" action))
-              (should (eq (if (equal name "Quit") 'quit 'user-error)
-                          (condition-case err (progn (funcall action) nil)
-                            ((user-error quit) (car err)))))))))
-      (dolist (answer '("   " quit))
-        (ert-info ((format "answer %S" answer))
-          (cl-letf (((symbol-function 'read-string-from-buffer)
-                     (lambda (&rest _)
-                       (if (eq answer 'quit) (signal 'quit nil) answer))))
-            (should (eq (if (eq answer 'quit) 'quit 'user-error)
-                        (condition-case err
-                            (progn (call-interactively #'gnosis-journal-capture) nil)
-                          ((user-error quit) (car err))))))))
+    (gnosis-journal-insert-template "Goals")
+    (gnosis-journal-capture "Before goals")
+    (goto-char (point-min))
+    (search-forward "Before goals")
+    (should (if layout (equal (org-get-heading t t t t) "2001-02-03")
+              (org-before-first-heading-p)))
+    (should-error (gnosis-journal-insert-template "Default") :type 'user-error)
+    (gnosis-journal-insert-template "Study")
+    (gnosis-journal-capture "Inside daily notes")
+    (goto-char (point-min))
+    (search-forward "Inside daily notes")
+    (should (equal (org-get-heading t t t t) "Study"))
+    (should (string-match-p "Before goals" (buffer-string)))))
+
+(ert-deftest gnosis-test-journal-templates-invalid-and-quit-preserve-draft ()
+  "Invalid names/results and quit do not change an existing draft."
+  (gnosis-test-journal-templates--with-layouts
+    (gnosis-journal-date "2001-02-03")
+    (gnosis-journal-capture "Keep this draft")
+    (let ((text (buffer-string)) (pos (point)))
+      (should-error (gnosis-journal-insert-template "Missing") :type 'user-error)
+      (let ((gnosis-journal-templates '(("Bad" . ignore))))
+        (should-error (gnosis-journal-insert-template "Bad") :type 'user-error))
       (let ((gnosis-nodes-completing-read-func
              (lambda (&rest _) (signal 'quit nil))))
-        (should (condition-case nil
-                    (progn (call-interactively #'gnosis-journal-insert-template) nil)
-                  (quit t))))
-      (should (eq (current-buffer) buffer))
-      (should (buffer-narrowed-p))
-      (should (buffer-modified-p))
-      (should (= pos (point)))
+        (should (eq (condition-case nil
+                        (progn (call-interactively #'gnosis-journal-insert-template) nil)
+                      (quit 'quit))
+                    'quit)))
       (should (equal text (buffer-string)))
-      (should-not (gnosis-journal--unique-entry "2001-02-04")))
-    (widen)
-    (let ((all (buffer-string)))
-      (gnosis-journal-insert-template "Empty")
-      (should (equal all (buffer-string))))))
+      (should (= pos (point)))
+      (should (buffer-modified-p)))))
 
 (ert-deftest gnosis-test-journal-templates-prompt-owns-entry ()
-  "Visiting another date during a prompt cannot retarget the input."
+  "Moving point during a prompt cannot retarget insertion or capture."
   (gnosis-test-journal-templates--with-layouts
     (gnosis-journal-date "2001-02-03")
     (gnosis-journal-capture "First day")
@@ -253,53 +181,378 @@
                (gnosis-journal-date "2001-02-04") "Study")))
         (call-interactively #'gnosis-journal-insert-template))
       (with-current-buffer first
-        (gnosis-test-journal-templates--expect "Study" "2001-02-03"))
+        (goto-char (point-min))
+        (search-forward "Study")
+        (should (equal (gnosis-journal--date-at-point) "2001-02-03")))
       (gnosis-journal-date "2001-02-03")
       (cl-letf (((symbol-function 'read-string-from-buffer)
                  (lambda (&rest _)
                    (gnosis-journal-date "2001-02-04") "Owned note")))
         (call-interactively #'gnosis-journal-capture))
-      (gnosis-test-journal-templates--expect "Owned note" "2001-02-03"))))
+      (goto-char (point-min))
+      (search-forward "Owned note")
+      (should (equal (gnosis-journal--date-at-point) "2001-02-03")))))
 
-(ert-deftest gnosis-test-journal-routing-late-changes-retain-input ()
-  "Owner or configuration changes during input refuse and keep the draft."
-  (dolist (command '(gnosis-journal-capture gnosis-journal-add-todo
-                     gnosis-journal-insert-template))
-    (ert-info ((format "command %S" command))
-      (dolist (change '(text mode file replacement destination config template))
-        (ert-info ((format "change %S" change))
-          (gnosis-test-journal-templates--with-layouts
-            (ert-info ((format "Command %s, change %S" command change))
-              (gnosis-journal-date "2001-02-03")
-              (let* ((owner (current-buffer))
-                     (file buffer-file-name)
-                     (note "Retained Ελληνικά\nsecond line")
-                     (edit (lambda ()
-                             (pcase change
-                               ('text (insert "Unrelated edit\n"))
-                               ('mode (fundamental-mode))
-                               ('file (set-visited-file-name (concat file ".new") t))
-                               ('replacement
-                                (set-buffer-modified-p nil)
-                                (kill-buffer owner)
-                                (find-file file)
-                                (insert "Replacement draft\n"))
-                               ('destination (setq gnosis-journal-file "elsewhere.org"))
-                               ('config (setq gnosis-journal-as-gpg t))
-                               ('template
-                                (setq gnosis-journal-new-entry-template "Empty")))))
-                     (gnosis-nodes-completing-read-func
-                      (lambda (&rest _) (funcall edit) "Study")))
-                (cl-letf (((symbol-function 'read-string-from-buffer)
-                           (lambda (&rest _) (funcall edit) note)))
-                  (should-error (call-interactively command) :type 'user-error))
-                (unless (eq command 'gnosis-journal-insert-template)
-                  (gnosis-test-journal-templates--recovery note))
-                (when (buffer-live-p owner)
-                  (with-current-buffer owner
-                    (should-not (string-match-p "Retained\\|Study" (buffer-string)))
-                    (when (eq change 'text)
-                      (should (string-match-p "Unrelated edit" (buffer-string))))))))))))))
+(ert-deftest gnosis-test-journal-templates-capture-buffer-input ()
+  "Native buffer input preserves multiline prose without saving or reprompting."
+  (gnosis-test-journal-templates--with-layouts
+    (gnosis-journal-date "2001-02-03")
+    (let ((note "  First thought\nSecond thought Ελληνικά  \n")
+          (calls 0))
+      (cl-letf (((symbol-function 'read-string)
+                 (lambda (&rest _) (ert-fail "Unexpected minibuffer input")))
+                ((symbol-function 'read-string-from-buffer)
+                 (lambda (prompt initial)
+                   (should (equal prompt "Thought "))
+                   (should (equal initial ""))
+                   (cl-incf calls)
+                   note)))
+        (call-interactively (keymap-lookup gnosis-journal-prefix-map "c"))
+        (should (= calls 1))
+        (should (string-suffix-p (concat note "\n") (buffer-string)))
+        (gnosis-journal-capture note)
+        (should (= calls 1))
+        (should (string-suffix-p (concat note "\n") (buffer-string)))
+        (should (buffer-modified-p))
+        (should-not (file-exists-p buffer-file-name))))))
+
+(ert-deftest gnosis-test-journal-templates-capture-prompt-date ()
+  "The date is captured before reading a quick note."
+  (gnosis-test-journal-templates--with-layouts
+    (gnosis-journal-date "2001-02-03")
+    (gnosis-journal-date "2001-02-04")
+    (gnosis-journal-date "2001-02-03")
+    (cl-letf (((symbol-function 'read-string-from-buffer)
+               (lambda (&rest _)
+                 (gnosis-journal-date "2001-02-04") "Owned capture")))
+      (call-interactively #'gnosis-journal-capture))
+    (goto-char (point-min))
+    (search-forward "Owned capture")
+    (should (equal (gnosis-journal--date-at-point) "2001-02-03"))))
+
+(ert-deftest gnosis-test-journal-templates-auto-callback-retarget ()
+  "Automatic template callbacks cannot redirect new-date creation."
+  (gnosis-test-journal-templates--with-layouts
+    (gnosis-journal-date "2001-02-03")
+    (gnosis-journal-capture "Existing draft")
+    (let* ((text (buffer-string))
+           (buffer (current-buffer))
+           (gnosis-journal-new-entry-template "Move")
+           (gnosis-journal-templates
+            (list (cons "Move" (lambda ()
+                                 (setq gnosis-journal-file "elsewhere.org")
+                                 "{*} Rejected\n")))))
+      (should-error (gnosis-journal-date "2001-02-04") :type 'user-error)
+      (with-current-buffer buffer (should (equal text (buffer-string)))))))
+
+(ert-deftest gnosis-test-journal-templates-sibling-date-boundaries ()
+  "Insertion and capture preserve the following date and its ID and prose."
+  (gnosis-test-journal-templates--with-layouts
+    (gnosis-journal-date "2001-02-03")
+    (gnosis-journal-date "2001-02-04")
+    (gnosis-journal-capture "Following date")
+    (let ((id (org-entry-get (if layout (point) (point-min)) "ID")))
+      (gnosis-journal-date "2001-02-03")
+      (let ((gnosis-journal-templates
+             '(("No newline" . (lambda () "{*} Section\n{**} Nested\nText")))))
+        (gnosis-journal-insert-template "No newline"))
+      (gnosis-journal-capture "First date")
+      (gnosis-journal-date "2001-02-04")
+      (should (equal (org-id-get) id))
+      (search-forward "Following date")
+      (should (equal (gnosis-journal--date-at-point) "2001-02-04"))
+      (gnosis-journal-date "2001-02-03")
+      (search-forward "First date")
+      (should (equal (gnosis-journal--date-at-point) "2001-02-03")))))
+
+(ert-deftest gnosis-test-journal-templates-ordinary-writing-keeps-body ()
+  "Typing after insertion preserves template metadata and later captures."
+  (dolist (template '("Default" "Prose" "Newline" "Blank line"))
+    (dolist (following '(t nil))
+      (gnosis-test-journal-templates--with-layouts
+        (ert-info ((format "Template %s, following %S, layout %S"
+                           template following layout))
+          (gnosis-journal-date "2001-02-03")
+          (when following
+            (gnosis-journal-date "2001-02-04")
+            (gnosis-journal-capture "Following date")
+            (gnosis-journal-date "2001-02-04"))
+          (let ((sibling (and following
+                              (buffer-substring-no-properties (point) (point-max))))
+                (gnosis-journal-templates
+                 (append gnosis-journal-templates
+                         '(("Prose" . (lambda () "{*} Section\nTemplate prose"))
+                           ("Newline" . (lambda () "{*} Section\nTemplate prose\n"))
+                           ("Blank line" . (lambda () "{*} Section\nTemplate prose\n\n")))))
+                (gnosis-nodes-completing-read-func (lambda (&rest _) template)))
+            (gnosis-journal-date "2001-02-03")
+            (call-interactively (keymap-lookup gnosis-journal-prefix-map "i"))
+            ;; Type directly at the command's returned point, without RET or
+            ;; navigation that could conceal a cursor left on a metadata line.
+            (mapc (lambda (character)
+                    (let ((last-command-event character))
+                      (self-insert-command 1)))
+                  "Ordinary writing Ελληνικά")
+            (should (equal (buffer-substring-no-properties
+                            (line-beginning-position) (line-end-position))
+                           "Ordinary writing Ελληνικά"))
+            (should (equal (gnosis-journal--date-at-point) "2001-02-03"))
+            (should (equal (org-get-heading t t t t)
+                           (if (equal template "Default") "Goals" "Section")))
+            (if (equal template "Default")
+                (should (equal (org-entry-get nil "GNOSIS_JOURNAL_ROLES") "todos"))
+              (save-excursion
+                (forward-line -1)
+                (when (looking-at-p "^$") (forward-line -1))
+                (should (looking-at-p "Template prose$"))))
+            (gnosis-journal-add-todo "Later local task")
+            (should (equal (gnosis-journal--date-at-point) "2001-02-03"))
+            (gnosis-journal-capture "Later thought")
+            (should (equal (gnosis-journal--date-at-point) "2001-02-03"))
+            (save-excursion
+              (goto-char (point-min))
+              (search-forward "Ordinary writing Ελληνικά")
+              (should (equal (gnosis-journal--date-at-point) "2001-02-03")))
+            (when following
+              (gnosis-journal-date "2001-02-04")
+              (should (equal sibling
+                             (buffer-substring-no-properties (point) (point-max)))))))))))
+
+(ert-deftest gnosis-test-journal-routing-renamed-nested-thought ()
+  "Thoughts use date-local properties, not literal heading titles."
+  (gnosis-test-journal-templates--with-layouts
+    (gnosis-journal-date "2001-02-03")
+    (let ((gnosis-journal-templates
+           '(("Mine" . (lambda ()
+                         "{*} Envelope\n{***} Σκέψεις\n:PROPERTIES:\n:GNOSIS_JOURNAL_ROLES: thoughts\n:END:\nKept\n{****} Child\nChild prose\n{*} Daily Notes\nNot here\n")))))
+      (gnosis-journal-insert-template "Mine"))
+    (gnosis-journal-capture "Routed Ελληνικά\nSecond line")
+    (goto-char (point-min))
+    (search-forward "Routed Ελληνικά")
+    (should (equal (org-get-heading t t t t) "Σκέψεις"))
+    (should (equal (gnosis-journal--date-at-point) "2001-02-03"))
+    (should-not (file-exists-p buffer-file-name))))
+
+(ert-deftest gnosis-test-journal-routing-local-todo-text ()
+  "The a binding preserves multiline input and keeps local todos local."
+  (gnosis-test-journal-templates--with-layouts
+    (gnosis-journal-date "2001-02-03")
+    (gnosis-journal-insert-template "Goals")
+    (let ((gnosis-journal-bullet-point-char "-")
+          (note "Greek Ελληνικά\n  continuation  "))
+      (cl-letf (((symbol-function 'read-string-from-buffer)
+                 (lambda (prompt initial)
+                   (should (equal prompt "Todo "))
+                   (should (equal initial "")) note))
+                ((symbol-function 'gnosis-journal-get-todos)
+                 (lambda (&rest _) (ert-fail "Local todo collected source tasks"))))
+        (call-interactively (keymap-lookup gnosis-journal-prefix-map "a")))
+      (should (string-match-p (regexp-quote (concat "- [ ] " note "\n"))
+                              (buffer-string)))
+      (goto-char (point-min))
+      (search-forward "Greek")
+      (should (equal (org-get-heading t t t t) "Goals"))
+      (should-not (string-match-p "\\[\\[id:" (buffer-string)))
+      (should-not (file-exists-p buffer-file-name)))))
+
+(ert-deftest gnosis-test-journal-routing-invalid-declarations ()
+  "Invalid tokens, duplicate keys and destinations refuse without edits."
+  (dolist (body '("{*} A\n:PROPERTIES:\n:GNOSIS_JOURNAL_ROLES: \n:END:\n"
+                  "{*} A\n:PROPERTIES:\n:GNOSIS_JOURNAL_ROLES: thoughts thoughts\n:END:\n"
+                  "{*} A\n:PROPERTIES:\n:GNOSIS_JOURNAL_ROLES: thoughts nope\n:END:\n"
+                  "{*} A\n:PROPERTIES:\n:GNOSIS_JOURNAL_ROLES: thoughts\n:GNOSIS_JOURNAL_ROLES: todos\n:END:\n"
+                  "{*} A\n:PROPERTIES:\n:GNOSIS_JOURNAL_ROLES: thoughts\n:END:\n{*} B\n:PROPERTIES:\n:GNOSIS_JOURNAL_ROLES: thoughts\n:END:\n"
+                  "{*} A\n:PROPERTIES:\n:GNOSIS_JOURNAL_ROLES: todos\n:END:\n{*} B\n:PROPERTIES:\n:GNOSIS_JOURNAL_ROLES: todos\n:END:\n"
+                  "{*} A\n:PROPERTIES:\n:GNOSIS_JOURNAL_ROLES: thoughts\n"))
+    (gnosis-test-journal-templates--with-layouts
+      (gnosis-journal-date "2001-02-03")
+      (goto-char (point-max))
+      (insert (gnosis-org-expand-headings body (if layout 2 1)))
+      (let ((text (buffer-string)))
+        (dolist (command '(gnosis-journal-capture gnosis-journal-add-todo))
+          (should-error (funcall command "Rejected") :type 'user-error)
+          (should (equal text (buffer-string))))))))
+
+(ert-deftest gnosis-test-journal-routing-native-opaque-and-prose ()
+  "Native containers stay opaque and unmatched metaphor prose is allowed."
+  (gnosis-test-journal-templates--with-layouts
+    (gnosis-journal-date "2001-02-03")
+    (let ((gnosis-journal-templates
+           '(("Native" . (lambda ()
+                           (concat
+                            "{*} Inbox\n:PROPERTIES:\n:GNOSIS_JOURNAL_ROLES: thoughts todos\n:END:\n"
+                            ":metaphor:\nOrdinary prose\n"
+                            "#+begin_example\n,* Fake\n:GNOSIS_JOURNAL_ROLES: nonsense\n#+end_example\n"
+                            "#+begin_src text\n,* Fake\n:GNOSIS_JOURNAL_ROLES: nonsense\n#+end_src\n"
+                            "#+begin_verse\n:metaphor:\n:GNOSIS_JOURNAL_ROLES: nonsense\n#+end_verse\n"
+                            ":LOGBOOK:\n:GNOSIS_JOURNAL_ROLES: nonsense\n:END:\n"
+                            "{**} Child\nChild text\n"))))))
+      (gnosis-journal-insert-template "Native"))
+    (gnosis-journal-capture "Thought")
+    (gnosis-journal-add-todo "Todo")
+    (dolist (text '("- " "+ [ ] Todo"))
+      (goto-char (point-min))
+      (search-forward text)
+      (should (equal (org-get-heading t t t t) "Inbox")))))
+
+(ert-deftest gnosis-test-journal-routing-sibling-root-defense ()
+  "The resolver refuses a restriction containing two date-root siblings."
+  (with-temp-buffer
+    (org-mode)
+    (insert "* 2001-02-03\n* 2001-02-04\n** Inbox\n:PROPERTIES:\n:GNOSIS_JOURNAL_ROLES: thoughts\n:END:\n")
+    (let ((text (buffer-string)) (tick (buffer-chars-modified-tick)) (pos (point)))
+      (should-error (gnosis-journal--role-position 'thoughts t) :type 'user-error)
+      (should (equal text (buffer-string)))
+      (should (= tick (buffer-chars-modified-tick)))
+      (should (= pos (point))))))
+
+(ert-deftest gnosis-test-journal-routing-late-mutations-retain-input ()
+  "Late owner and configuration changes refuse while preserving accepted text."
+  (dolist (command '(gnosis-journal-capture gnosis-journal-add-todo))
+    (dolist (change '(text mode file replacement config template))
+      (gnosis-test-journal-templates--with-layouts
+        (gnosis-journal-date "2001-02-03")
+        (let ((owner (current-buffer)) (file buffer-file-name)
+              (note "Retained Ελληνικά\nsecond line")
+              (display (symbol-function 'display-buffer))
+              recovery)
+          (cl-letf (((symbol-function 'read-string-from-buffer)
+                     (lambda (&rest _)
+                       (pcase change
+                         ('text (insert "Unrelated edit\n"))
+                         ('mode (fundamental-mode))
+                         ('file (set-visited-file-name (concat file ".new") t))
+                         ('replacement
+                          (set-buffer-modified-p nil)
+                          (kill-buffer owner)
+                          (find-file file)
+                          (insert "Replacement draft\n"))
+                         ('config (setq gnosis-journal-as-gpg t))
+                         ('template (setq gnosis-journal-new-entry-template "Empty")))
+                       note))
+                    ((symbol-function 'display-buffer)
+                     (lambda (buffer &rest args)
+                       (when (and (bufferp buffer)
+                                  (string-prefix-p "*Gnosis journal recovery*"
+                                                   (buffer-name buffer)))
+                         (setq recovery buffer))
+                       (apply display buffer args))))
+            (should-error (call-interactively command) :type 'user-error))
+          (should (buffer-live-p recovery))
+          (with-current-buffer recovery
+            (should (equal note (buffer-string)))
+            (set-buffer-modified-p nil))
+          (kill-buffer recovery)
+          (when (buffer-live-p owner)
+            (with-current-buffer owner
+              (should-not (string-match-p "Retained" (buffer-string)))
+              (when (eq change 'text)
+                (should (string-match-p "Unrelated edit" (buffer-string)))))))))))
+
+(ert-deftest gnosis-test-journal-routing-new-date-cancel-empty-and-template ()
+  "New-date failure creates no date; successful templates run once."
+  (dolist (command '(gnosis-journal-capture gnosis-journal-add-todo))
+    (gnosis-test-journal-templates--with-layouts
+      (dolist (answer '("" "   " quit))
+        (cl-letf (((symbol-function 'read-string-from-buffer)
+                   (lambda (&rest _)
+                     (if (eq answer 'quit) (signal 'quit nil) answer))))
+          (should (condition-case nil
+                      (progn (call-interactively command) nil)
+                    ((user-error quit) t))))
+        (should-not (gnosis-journal--entries)))
+      (let* ((calls 0)
+             (gnosis-journal-new-entry-template "Mine")
+             (gnosis-journal-templates
+              (list (cons "Mine" (lambda ()
+                                   (cl-incf calls)
+                                   "{*} Inbox\n:PROPERTIES:\n:GNOSIS_JOURNAL_ROLES: thoughts todos\n:END:\n")))))
+        (cl-letf (((symbol-function 'read-string-from-buffer) (lambda (&rest _) "Accepted")))
+          (call-interactively command))
+        (should (= calls 1))
+        (goto-char (point-min))
+        (search-forward "Accepted")
+        (should (equal (org-get-heading t t t t) "Inbox"))
+        (should (equal (gnosis-journal--date-at-point) (format-time-string "%Y-%m-%d")))
+        (should-not (file-exists-p buffer-file-name))))))
+
+(ert-deftest gnosis-test-journal-routing-source-id-same-and-foreign ()
+  "Actual confirmed ID creation routes to todos without saving either file."
+  (dolist (same '(t nil))
+    (gnosis-test-journal-templates--with-layouts
+      (gnosis-journal-date "2001-02-03")
+      (gnosis-journal-insert-template "Goals")
+      (let* ((owner (current-buffer))
+             (source (if same buffer-file-name (expand-file-name "tasks.org" gnosis-dir)))
+             (gnosis-journal-todo-files (list source))
+             (gnosis-nodes-completing-read-func (lambda (_prompt choices) (car choices))))
+        (if same
+            (progn
+              (goto-char (point-max))
+              (insert (if layout "*** TODO Source\nBody\n" "** TODO Source\nBody\n"))
+              (save-buffer))
+          (with-temp-file source (insert "* TODO Source\nBody\n")))
+        (let ((before (with-temp-buffer (insert-file-contents source) (buffer-string))))
+          (gnosis-journal-date "2001-02-03")
+          (cl-letf (((symbol-function 'y-or-n-p) (lambda (&rest _) t)))
+            (call-interactively (keymap-lookup gnosis-journal-prefix-map "t")))
+          (should (eq (current-buffer) owner))
+          (goto-char (point-min))
+          (search-forward "+ [ ] [[id:")
+          (should (equal (org-get-heading t t t t) "Goals"))
+          (let ((id (gnosis-journal--task-id-at-point)))
+            (should id)
+            (with-current-buffer (get-file-buffer source)
+              (widen)
+              (should (gnosis-journal--goto-id id))
+              (should (equal (org-get-todo-state) "TODO"))
+              (should (buffer-modified-p))))
+          (should (equal before (with-temp-buffer (insert-file-contents source) (buffer-string)))))))))
+
+(ert-deftest gnosis-test-journal-routing-source-id-delta-not-unrelated-edits ()
+  "The ID receipt cannot bless additional owner writes during native ID creation."
+  (gnosis-test-journal-templates--with-layouts
+    (gnosis-journal-date "2001-02-03")
+    (gnosis-journal-insert-template "Goals")
+    (goto-char (point-max))
+    (insert (if layout "** TODO Source\n" "* TODO Source\n"))
+    (save-buffer)
+    (let ((gnosis-journal-todo-files (list buffer-file-name))
+          (gnosis-nodes-completing-read-func (lambda (_prompt choices) (car choices)))
+          (create (symbol-function 'org-id-get-create)))
+      (cl-letf (((symbol-function 'y-or-n-p) (lambda (&rest _) t))
+                ((symbol-function 'org-id-get-create)
+                 (lambda (&rest args)
+                   (prog1 (apply create args)
+                     (save-excursion (goto-char (point-max)) (insert "Unrelated edit\n"))))))
+        (should-error (gnosis-journal-insert-task) :type 'user-error))
+      (should (string-match-p "Unrelated edit" (buffer-string)))
+      (should-not (string-match-p (regexp-quote "+ [ ] [[id:") (buffer-string))))))
+
+(ert-deftest gnosis-test-journal-routing-unvisited-owner-and-last-prompt ()
+  "An existing unvisited destination is owned before the final source-ID prompt."
+  (gnosis-test-journal-templates--with-layouts
+    (gnosis-journal)
+    (save-buffer)
+    (let ((target buffer-file-name)
+          (source (expand-file-name "tasks.org" gnosis-dir)))
+      (kill-buffer (current-buffer))
+      (with-temp-file source (insert "* TODO Source\n"))
+      (let ((gnosis-journal-todo-files (list source))
+            (gnosis-nodes-completing-read-func (lambda (_prompt choices) (car choices))))
+        (with-temp-buffer
+          (cl-letf (((symbol-function 'y-or-n-p)
+                     (lambda (&rest _)
+                       (should (get-file-buffer target))
+                       (with-current-buffer (get-file-buffer target)
+                         (goto-char (point-max)) (insert "Late edit\n"))
+                       t)))
+            (should-error (gnosis-journal-insert-task) :type 'user-error)))
+        (with-current-buffer (get-file-buffer target)
+          (should (string-match-p "Late edit" (buffer-string)))
+          (should-not (string-match-p "\\[\\[id:" (buffer-string))))
+        (should-not (get-file-buffer source))))))
+
 
 (ert-deftest gnosis-test-journal-routing-mutated-directory-string ()
   "In-place configuration edits cannot redirect a new separate date."
@@ -314,53 +567,39 @@
       (let ((gnosis-journal-dir original))
         (should-not (gnosis-journal--entries))))))
 
-(ert-deftest gnosis-test-journal-routing-capture-buffer-input ()
-  "Capture and local todo keep multiline input, unsaved and free of source tasks."
-  (gnosis-test-journal-templates--with-layouts
-    (gnosis-journal-date "2001-02-03")
-    (gnosis-journal-insert-template "Goals")
-    (let ((gnosis-journal-bullet-point-char "-")
-          (note "  Greek Ελληνικά\n  continuation  "))
-      (cl-letf (((symbol-function 'read-string)
-                 (lambda (&rest _) (ert-fail "Unexpected minibuffer input")))
-                ((symbol-function 'gnosis-journal-get-todos)
-                 (lambda (&rest _) (ert-fail "Local todo collected source tasks"))))
-        (gnosis-test-journal-templates--command "a" note)
-        (gnosis-test-journal-templates--command "c" note))
-      (gnosis-test-journal-templates--expect (concat "- [ ] " note "\n")
-                                             "2001-02-03" "Goals")
-      (should (string-suffix-p (concat note "\n") (buffer-string)))
-      (should-not (string-match-p "\\[\\[id:" (buffer-string)))
-      (should-not (file-exists-p buffer-file-name)))))
-
-(ert-deftest gnosis-test-journal-routing-declared-roles ()
-  "Roles come from a heading's own drawer; blocks and titles are opaque."
-  (gnosis-test-journal-templates--with-layouts
-    (gnosis-journal-date "2001-02-03")
-    (let ((gnosis-journal-templates
-           `(("Native" . ,(lambda ()
-                            (concat
-                             (gnosis-test-journal-templates--roles nil "Σκέψεις")
-                             ":metaphor:\nOrdinary prose\n"
-                             "#+begin_example\n,* Fake\n:GNOSIS_JOURNAL_ROLES: nonsense\n#+end_example\n"
-                             "#+begin_verse\n:GNOSIS_JOURNAL_ROLES: nonsense\n#+end_verse\n"
-                             ":LOGBOOK:\n:GNOSIS_JOURNAL_ROLES: nonsense\n:END:\n"
-                             "{**} Child\nChild text\n{*} Daily Notes\nNot here\n"))))))
-      (gnosis-journal-insert-template "Native"))
-    (gnosis-journal-capture "Thought")
-    (gnosis-journal-add-todo "Todo")
-    (dolist (text '("Thought" "+ [ ] Todo"))
-      (gnosis-test-journal-templates--expect text "2001-02-03" "Σκέψεις"))
-    (should (string-match-p "Todo\n\\*+ Child" (buffer-string)))))
+(ert-deftest gnosis-test-journal-routing-source-date-root-id ()
+  "Confirmed ID creation also works when the selected task is the date root."
+  (gnosis-test-with-db
+    (let* ((gnosis-journal-dir (expand-file-name "journal" gnosis-dir))
+           (gnosis-journal-file t)
+           (gnosis-journal-new-entry-template nil)
+           (org-id-track-globally nil)
+           (gnosis-nodes-completing-read-func (lambda (_prompt choices) (car choices)))
+           (file (gnosis-journal--file))
+           (gnosis-journal-todo-files (list file)))
+      (make-directory gnosis-journal-dir t)
+      (with-temp-file file (insert "* TODO 2001-02-03\nBody\n"))
+      (unwind-protect
+          (save-window-excursion
+            (gnosis-journal-date "2001-02-03")
+            (cl-letf (((symbol-function 'y-or-n-p) (lambda (&rest _) t)))
+              (gnosis-journal-insert-task))
+            (should (string-match-p (regexp-quote "+ [ ] [[id:") (buffer-string)))
+            (goto-char (point-min))
+            (should (org-id-get))
+            (should (equal (org-get-todo-state) "TODO")))
+        (when-let* ((buffer (get-file-buffer file)))
+          (with-current-buffer buffer (set-buffer-modified-p nil))
+          (kill-buffer buffer))))))
 
 (ert-deftest gnosis-test-journal-routing-fallback-and-noninheritance ()
-  "An unmarked date takes thoughts in its body; roles are not inherited."
+  "Unmarked dates report fallback; inherited properties never duplicate roles."
   (gnosis-test-journal-templates--with-layouts
     (gnosis-journal-date "2001-02-03")
     (let ((org-use-property-inheritance t)
           messages)
       (goto-char (point-max))
-      (insert (if layout "** Daily Notes\nOld\n** Inbox\n" "* Daily Notes\nOld\n* Inbox\n")
+      (insert (if layout "** Inbox\n" "* Inbox\n")
               ":PROPERTIES:\n:GNOSIS_JOURNAL_ROLES: todos\n:END:\n"
               (if layout "*** Child\n" "** Child\n"))
       (cl-letf (((symbol-function 'message)
@@ -368,420 +607,232 @@
                    (push (apply #'format format-string args) messages))))
         (gnosis-journal-capture "Fallback thought"))
       (should (member "No thoughts journal role; using the date body" messages))
-      (gnosis-test-journal-templates--expect "Fallback thought" "2001-02-03"
-                                             "2001-02-03")
+      (goto-char (point-min))
+      (search-forward "Fallback thought")
+      (should (if layout (equal (org-get-heading t t t t) "2001-02-03")
+                (org-before-first-heading-p)))
       (gnosis-journal-add-todo "Noninherited todo")
-      (gnosis-test-journal-templates--expect "Noninherited todo" "2001-02-03"
-                                             "Inbox"))))
+      (goto-char (point-min))
+      (search-forward "Noninherited todo")
+      (should (equal (org-get-heading t t t t) "Inbox")))))
 
-(ert-deftest gnosis-test-journal-routing-invalid-declarations ()
-  "Invalid, duplicate or additive role declarations refuse without edits."
-  (dolist (body (list (gnosis-test-journal-templates--roles "")
-                      (gnosis-test-journal-templates--roles "thoughts thoughts")
-                      (gnosis-test-journal-templates--roles "thoughts nope")
-                      "{*} A\n:PROPERTIES:\n:GNOSIS_JOURNAL_ROLES: thoughts\n:GNOSIS_JOURNAL_ROLES: todos\n:END:\n"
-                      "{*} A\n:PROPERTIES:\n:GNOSIS_JOURNAL_ROLES: thoughts\n:GNOSIS_JOURNAL_ROLES+: todos\n:END:\n"
-                      (concat (gnosis-test-journal-templates--roles "thoughts")
-                              (gnosis-test-journal-templates--roles "thoughts" "B"))
-                      (concat (gnosis-test-journal-templates--roles "todos")
-                              (gnosis-test-journal-templates--roles "todos" "B"))
-                      "{*} A\n:PROPERTIES:\n:GNOSIS_JOURNAL_ROLES: thoughts\n"))
-    (ert-info ((format "body %S" body))
-      (gnosis-test-journal-templates--with-layouts
-        (ert-info ((format "Body %S" body))
-          (gnosis-journal-date "2001-02-03")
-          (let ((gnosis-journal-templates `(("Bad" . ,(lambda () body))))
-                (before (buffer-string)))
-            (should-error (gnosis-journal-insert-template "Bad") :type 'user-error)
-            (should (equal before (buffer-string))))
-          (goto-char (point-max))
-          (insert (gnosis-org-expand-headings body (if layout 2 1)))
-          (let ((text (buffer-string)))
-            (dolist (command '(gnosis-journal-capture gnosis-journal-add-todo))
-              (ert-info ((format "command %S" command))
-                (should-error (funcall command "Rejected") :type 'user-error)
-                (should (equal text (buffer-string)))))))))))
-
-(ert-deftest gnosis-test-journal-routing-sibling-root-defense ()
-  "The resolver refuses a restriction holding two date siblings."
-  (with-temp-buffer
-    (org-mode)
-    (insert "* 2001-02-03\n* 2001-02-04\n** Inbox\n:PROPERTIES:\n:GNOSIS_JOURNAL_ROLES: thoughts\n:END:\n")
-    (should-error (gnosis-journal--role-position 'thoughts t) :type 'user-error)))
-
-;;; Creating a date from a capture
-
-(ert-deftest gnosis-test-journal-routing-new-date-from-capture ()
-  "A refused note creates no date; an accepted one runs the template once."
-  (dolist (command '(gnosis-journal-capture gnosis-journal-add-todo))
-    (ert-info ((format "command %S" command))
-      (gnosis-test-journal-templates--with-layouts
-        (dolist (answer '("" "   " quit))
-          (ert-info ((format "answer %S" answer))
-            (cl-letf (((symbol-function 'read-string-from-buffer)
-                       (lambda (&rest _)
-                         (if (eq answer 'quit) (signal 'quit nil) answer))))
-              (should (eq (if (eq answer 'quit) 'quit 'user-error)
-                          (condition-case err
-                              (progn (call-interactively command) nil)
-                            ((user-error quit) (car err))))))
-            (should-not (gnosis-journal--entries))))
-        (let* ((calls 0)
-               (gnosis-journal-new-entry-template "Mine")
-               (gnosis-journal-templates
-                `(("Mine" . ,(lambda ()
-                               (cl-incf calls)
-                               (gnosis-test-journal-templates--roles))))))
-          (funcall command "Accepted")
-          (should (= calls 1))
-          (gnosis-test-journal-templates--expect
-           "Accepted" (format-time-string "%Y-%m-%d") "Inbox")
-          (should-not (file-exists-p buffer-file-name)))))))
-
-(ert-deftest gnosis-test-journal-routing-new-template-refusal ()
-  "A bad, quitting or meddling template creates no date and keeps the note.
-A bad one is also refused before a source task gets an ID."
-  (dolist (change '(invalid additive quit mutation config destination))
-    (ert-info ((format "change %S" change))
-      (gnosis-test-journal-templates--with-layouts
-        (ert-info ((format "Change %S" change))
-          (gnosis-journal-date "2001-02-03")
-          (let* ((owner (current-buffer))
-                 (source (expand-file-name "tasks.org" gnosis-dir))
-                 (gnosis-journal-todo-files (list source))
-                 (gnosis-nodes-completing-read-func (lambda (_ choices) (car choices)))
-                 (gnosis-journal-new-entry-template "Mine")
-                 (gnosis-journal-templates
-                  `(("Mine"
-                     . ,(lambda ()
-                          (pcase change
-                            ('invalid (gnosis-test-journal-templates--roles "wrong"))
-                            ('additive
-                             "{*} X\n:PROPERTIES:\n:GNOSIS_JOURNAL_ROLES+: todos\n:END:\n")
-                            ('quit (signal 'quit nil))
-                            (_ (pcase change
-                                 ('mutation (with-current-buffer owner
-                                              (insert "Other edit")))
-                                 ('config (setq gnosis-journal-new-entry-template "Empty"))
-                                 ('destination
-                                  (setq gnosis-journal-file "elsewhere.org")))
-                               "{*} Section\n")))))))
-            (if (and (eq change 'mutation) (not layout))
-                ;; An edit in another separate date does not retire this one.
-                (with-temp-buffer (gnosis-journal-capture "Accepted"))
-              (with-temp-buffer
-                (should (eq (if (eq change 'quit) 'quit 'user-error)
-                            (condition-case err
-                                (progn (gnosis-journal-capture "Accepted") nil)
-                              ((user-error quit) (car err))))))
-              (gnosis-test-journal-templates--recovery "Accepted")
-              (should-not (gnosis-journal--unique-entry
-                           (format-time-string "%Y-%m-%d")))
-              (when (memq change '(invalid additive))
-                (with-temp-file source (insert "* TODO Source\n"))
-                (cl-letf (((symbol-function 'y-or-n-p) (lambda (&rest _) t)))
-                  (with-temp-buffer
-                    (should-error (gnosis-journal-insert-task) :type 'user-error)))
-                (should-not (get-file-buffer source))
-                (should (equal (gnosis-test-journal-selection--read source)
-                               "* TODO Source\n"))))))))))
-
-(ert-deftest gnosis-test-journal-routing-initialization-before-date ()
-  "Buffer initialization runs once and sees no generated date."
-  (dolist (key '("c" "a" "t"))
-    (ert-info ((format "key %S" key))
-      (gnosis-test-journal-templates--with-layouts
-        (let* ((source (expand-file-name "tasks.org" gnosis-dir))
-               (gnosis-journal-todo-files (list source))
-               (gnosis-nodes-completing-read-func (lambda (_ choices) (car choices)))
-               (calls 0)
-               (gnosis-nodes-mode-hook
-                (list (lambda ()
-                        (when (and buffer-file-name
-                                   (file-in-directory-p buffer-file-name gnosis-journal-dir))
-                          (cl-incf calls)
-                          (should-not (gnosis-journal--date-at-point)))))))
-          (with-temp-file source (insert "* TODO Source\n"))
-          (gnosis-test-journal-templates--command key "Accepted")
-          (should (= calls 1))
-          (should (gnosis-journal--unique-entry (format-time-string "%Y-%m-%d")))
-          (should-not (file-exists-p buffer-file-name)))))))
-
-(ert-deftest gnosis-test-journal-routing-initialization-refusal-and-retry ()
-  "Initialization edits survive a refusal, and a retry succeeds."
-  (dolist (key '("c" "a" "t"))
-    (ert-info ((format "key %S" key))
-      (gnosis-test-journal-templates--with-layouts
-        (ert-info ((format "Key %s" key))
+(ert-deftest gnosis-test-journal-routing-additive-refusal ()
+  "Native additive properties must be consolidated, never silently ignored."
+  (dolist (addition '("nonsense" "thoughts" "todos"))
+    (gnosis-test-journal-templates--with-layouts
+      (let* ((body (concat "{*} Inbox\n:PROPERTIES:\n"
+                           ":GNOSIS_JOURNAL_ROLES: thoughts\n"
+                           ":GNOSIS_JOURNAL_ROLES+: " addition "\n:END:\n"))
+             (gnosis-journal-templates (list (cons "Additive" (lambda () body))))
+             (gnosis-journal-new-entry-template "Additive"))
+        (dolist (key '("c" "a" "t"))
           (let* ((source (expand-file-name "tasks.org" gnosis-dir))
                  (gnosis-journal-todo-files (list source))
-                 (gnosis-nodes-completing-read-func (lambda (_ choices) (car choices)))
-                 (gnosis-journal-templates
-                  `(("Mine" . ,(lambda () (gnosis-test-journal-templates--roles)))))
-                 (gnosis-journal-new-entry-template "Mine")
-                 target)
+                 (gnosis-nodes-completing-read-func (lambda (_prompt choices) (car choices))))
             (with-temp-file source (insert "* TODO Source\n"))
-            (let ((gnosis-nodes-mode-hook
-                   (list (lambda ()
-                           (when (and buffer-file-name
+            (cl-letf (((symbol-function 'read-string-from-buffer) (lambda (&rest _) "Rejected"))
+                      ((symbol-function 'y-or-n-p) (lambda (&rest _) t)))
+              (let ((err (should-error
+                          (call-interactively (keymap-lookup gnosis-journal-prefix-map key))
+                          :type 'user-error)))
+                (should (string-match-p "Consolidate.*one GNOSIS_JOURNAL_ROLES"
+                                        (error-message-string err)))))
+            (should-not (gnosis-journal--entries))
+            (should-not (get-file-buffer source))))
+        (let ((gnosis-journal-new-entry-template nil))
+          (gnosis-journal-date "2001-02-03"))
+        (let ((before (buffer-string)))
+          (should-error (gnosis-journal-insert-template "Additive") :type 'user-error)
+          (should (equal before (buffer-string))))
+        (goto-char (point-max))
+        (insert (gnosis-org-expand-headings body (if layout 2 1)))
+        (let ((before (buffer-string)))
+          (dolist (command '(gnosis-journal-capture gnosis-journal-add-todo))
+            (should-error (funcall command "Rejected") :type 'user-error)
+            (should (equal before (buffer-string)))))))))
+
+(ert-deftest gnosis-test-journal-routing-initialization-refusal-and-retry ()
+  "Native initialization edits survive refusal without a generated shell date."
+  (dolist (key '("c" "a" "t"))
+    (gnosis-test-journal-templates--with-layouts
+      (let* ((source (expand-file-name "tasks.org" gnosis-dir))
+             (gnosis-journal-todo-files (list source))
+             (gnosis-nodes-completing-read-func (lambda (_prompt choices) (car choices)))
+             (calls 0)
+             (gnosis-journal-templates
+              (list (cons "Mine" (lambda ()
+                                   (cl-incf calls)
+                                   "{*} Inbox\n:PROPERTIES:\n:GNOSIS_JOURNAL_ROLES: thoughts todos\n:END:\n"))))
+             (gnosis-journal-new-entry-template "Mine")
+             target recovery)
+        (with-temp-file source (insert "* TODO Source\nBody\n"))
+        (let ((gnosis-nodes-mode-hook
+               (list (lambda ()
+                       (when (and buffer-file-name
+                                  (file-in-directory-p buffer-file-name gnosis-journal-dir))
+                         (setq target (current-buffer))
+                         (goto-char (point-max))
+                         (insert "Unrelated hook edit\n")
+                         (setq gnosis-journal-new-entry-template "Empty"))))))
+          (cl-letf (((symbol-function 'read-string-from-buffer) (lambda (&rest _) "Recovered draft"))
+                    ((symbol-function 'y-or-n-p) (lambda (&rest _) t)))
+            (should-error (call-interactively (keymap-lookup gnosis-journal-prefix-map key))
+                          :type 'user-error)))
+        (should target)
+        (should-not (gnosis-journal--unique-entry (format-time-string "%Y-%m-%d")))
+        (with-current-buffer target
+          (should (string-match-p "Unrelated hook edit" (buffer-string)))
+          (should-not (string-match-p "Inbox\\|:ID:" (buffer-string)))
+          (should-not (file-exists-p buffer-file-name)))
+        (if (equal key "t")
+            (with-current-buffer (get-file-buffer source)
+              (goto-char (point-min))
+              (should (org-id-get))
+              (should (buffer-modified-p)))
+          (setq recovery
+                (seq-find (lambda (buffer)
+                            (and (string-prefix-p "*Gnosis journal recovery*" (buffer-name buffer))
+                                 (with-current-buffer buffer (equal (buffer-string) "Recovered draft"))))
+                          (buffer-list)))
+          (should recovery)
+          (with-current-buffer recovery (set-buffer-modified-p nil))
+          (kill-buffer recovery))
+        ;; Retain callback prose, but remove it from the separate new file before
+        ;; retry: a nonempty undated separate file must never be overwritten.
+        (unless layout
+          (with-current-buffer target
+            (write-region (point-min) (point-max)
+                          (expand-file-name "hook-prose.txt" gnosis-dir))
+            (erase-buffer)))
+        (setq gnosis-journal-new-entry-template "Mine")
+        (with-temp-buffer
+          (cl-letf (((symbol-function 'read-string-from-buffer) (lambda (&rest _) "Recovered draft"))
+                    ((symbol-function 'y-or-n-p) (lambda (&rest _) t)))
+            (call-interactively (keymap-lookup gnosis-journal-prefix-map key))))
+        (should (= calls 2))
+        (gnosis-journal)
+        (should (string-match-p "Inbox" (buffer-string)))
+        (should (string-match-p (if (equal key "t") "\\[\\[id:" "Recovered draft")
+                                (buffer-string)))
+        (when layout (should (string-match-p "Unrelated hook edit" (buffer-string))))))))
+
+(ert-deftest gnosis-test-journal-routing-id-callback-owner-refusal ()
+  "Native ID callbacks cannot redirect a new date or lose accepted drafts."
+  (dolist (change '(file mode successor))
+    (dolist (key '("c" "a" "t"))
+      (gnosis-test-journal-templates--with-layouts
+        (ert-info ((format "Callback %s, key %s, layout %S" change key layout))
+          (let* ((source (expand-file-name "tasks.org" gnosis-dir))
+                 (replacement (expand-file-name "replacement.org" gnosis-dir))
+                 (gnosis-journal-todo-files (list source))
+                 (gnosis-nodes-completing-read-func (lambda (_prompt choices) (car choices)))
+                 (gnosis-journal-new-entry-template "Mine")
+                 (gnosis-journal-templates
+                  '(("Mine" . (lambda () "{*} Inbox\n:PROPERTIES:\n:GNOSIS_JOURNAL_ROLES: thoughts todos\n:END:\n"))))
+                 (buffers (buffer-list))
+                 target file successor)
+            (with-temp-file source (insert "* TODO Source\nBody\n"))
+            (let ((org-property-changed-functions
+                   (list (lambda (property _value)
+                           (when (and (equal property "ID") buffer-file-name
                                       (file-in-directory-p buffer-file-name gnosis-journal-dir))
-                             (setq target (current-buffer))
-                             (goto-char (point-max))
-                             (insert "Unrelated hook edit\n")
-                             (setq gnosis-journal-new-entry-template "Empty"))))))
-              (should-error (gnosis-test-journal-templates--command key "Draft")
-                            :type 'user-error))
-            (should-not (gnosis-journal--unique-entry (format-time-string "%Y-%m-%d")))
+                             (setq target (current-buffer) file buffer-file-name)
+                             (if (eq change 'mode)
+                                 (fundamental-mode)
+                               (set-visited-file-name replacement t))
+                             (setq-local header-line-format "Callback state retained")
+                             (when (eq change 'successor)
+                               (setq successor (find-file-noselect file))
+                               (with-current-buffer successor
+                                 (insert "Successor draft\n"))))))))
+              (cl-letf (((symbol-function 'read-string-from-buffer)
+                         (lambda (&rest _) "Recovered Ελληνικά\nsecond line"))
+                        ((symbol-function 'y-or-n-p) (lambda (&rest _) t)))
+                (should-error (call-interactively (keymap-lookup gnosis-journal-prefix-map key))
+                              :type 'user-error)))
+            (should (buffer-live-p target))
             (with-current-buffer target
-              (should (string-match-p "Unrelated hook edit" (buffer-string)))
-              (should-not (string-match-p "Inbox\\|:ID:" (buffer-string)))
-              (should-not (file-exists-p buffer-file-name)))
+              (should (equal (buffer-string) ""))
+              (should (equal buffer-file-name (if (eq change 'mode) file replacement)))
+              (should (eq major-mode (if (eq change 'mode) 'fundamental-mode 'org-mode)))
+              (should (equal header-line-format "Callback state retained")))
+            (when successor
+              (with-current-buffer successor
+                (should (equal buffer-file-name file))
+                (should (equal (buffer-string) "Successor draft\n"))))
+            (should-not (file-exists-p file))
+            (should-not (file-exists-p replacement))
+            (should-not (gnosis-journal--unique-entry (format-time-string "%Y-%m-%d")))
             (if (equal key "t")
                 (with-current-buffer (get-file-buffer source)
                   (goto-char (point-min))
                   (should (org-id-get))
-                  (should (buffer-modified-p)))
-              (gnosis-test-journal-templates--recovery "Draft"))
-            (setq gnosis-journal-new-entry-template "Mine")
-            ;; A nonempty undated separate file is never written into.
-            (unless layout
-              (let ((kept (with-current-buffer target (buffer-string))))
-                (should-error (gnosis-test-journal-templates--command key "Draft")
-                              :type 'user-error)
-                (with-current-buffer target
-                  (should (equal (buffer-string) kept))
-                  (erase-buffer))
-                (unless (equal key "t")
-                  (gnosis-test-journal-templates--recovery "Draft"))))
-            (with-temp-buffer (gnosis-test-journal-templates--command key "Draft"))
-            (gnosis-journal)
-            (should (string-match-p "Inbox" (buffer-string)))
-            (should (string-match-p (if (equal key "t") "\\[\\[id:" "Draft")
-                                    (buffer-string)))
-            (when layout
-              (should (string-match-p "Unrelated hook edit" (buffer-string))))))))))
-
-(ert-deftest gnosis-test-journal-routing-id-callback-owner-refusal ()
-  "ID callbacks cannot redirect a new date or lose the accepted draft."
-  (dolist (change '(file mode successor))
-    (ert-info ((format "change %S" change))
-      (dolist (key '("c" "a" "t"))
-        (ert-info ((format "key %S" key))
-          (gnosis-test-journal-templates--with-layouts
-            (ert-info ((format "Callback %s, key %s" change key))
-              (let* ((source (expand-file-name "tasks.org" gnosis-dir))
-                     (replacement (expand-file-name "replacement.org" gnosis-dir))
-                     (gnosis-journal-todo-files (list source))
-                     (gnosis-nodes-completing-read-func (lambda (_ choices) (car choices)))
-                     (gnosis-journal-new-entry-template "Mine")
-                     (gnosis-journal-templates
-                      `(("Mine" . ,(lambda () (gnosis-test-journal-templates--roles)))))
-                     (note "Recovered Ελληνικά\nsecond line")
-                     target file successor)
-                (with-temp-file source (insert "* TODO Source\nBody\n"))
-                (let ((org-property-changed-functions
-                       (list (lambda (property _value)
-                               (when (and (equal property "ID") buffer-file-name
-                                          (file-in-directory-p buffer-file-name gnosis-journal-dir))
-                                 (setq target (current-buffer) file buffer-file-name)
-                                 (if (eq change 'mode)
-                                     (fundamental-mode)
-                                   (set-visited-file-name replacement t))
-                                 (when (eq change 'successor)
-                                   (setq successor (find-file-noselect file))
-                                   (with-current-buffer successor
-                                     (insert "Successor draft\n"))))))))
-                  (should-error (gnosis-test-journal-templates--command key note)
-                                :type 'user-error))
-                (with-current-buffer target
-                  (should (equal (buffer-string) ""))
-                  (should (equal buffer-file-name (if (eq change 'mode) file replacement))))
-                (when successor
-                  (with-current-buffer successor
-                    (should (equal (buffer-string) "Successor draft\n"))))
-                (should-not (file-exists-p file))
-                (should-not (file-exists-p replacement))
-                (should-not (gnosis-journal--unique-entry (format-time-string "%Y-%m-%d")))
-                (if (equal key "t")
-                    (with-current-buffer (get-file-buffer source)
-                      (goto-char (point-min))
-                      (should (org-id-get))
-                      (should (buffer-modified-p))
-                      (should (equal "* TODO Source\nBody\n"
-                                     (gnosis-test-journal-selection--read source))))
-                  (gnosis-test-journal-templates--recovery note))))))))))
-
-;;; Source tasks
-
-(ert-deftest gnosis-test-journal-routing-chained-source-tasks ()
-  "Linked tasks and notes stay under their own dates and complete nothing."
-  (dolist (narrow '(nil t))
-    (ert-info ((format "narrow %S" narrow))
-      (gnosis-test-journal-templates--with-layouts
-        (ert-info ((format "Narrow %S" narrow))
-          (let* ((source (expand-file-name "tasks.org" gnosis-dir))
-                 (source-text "* TODO Source task\n:PROPERTIES:\n:ID: source-task\n:END:\n")
-                 (gnosis-nodes-completing-read-func (lambda (_ choices) (car choices)))
-                 (dates '("2001-02-03" "2001-02-04" "2001-02-05")))
-            (with-temp-file source (insert source-text))
-            (dolist (date dates)
-              (gnosis-journal-date date)
-              (goto-char (point-max))
-              (insert (if layout "** Kept\n" "* Kept\n") "Existing prose\n"))
-            (dolist (date dates)
-              (ert-info ((format "date %S" date))
-                (gnosis-journal-date date)
-                (let ((id (org-id-get)))
-                  (when narrow
-                    (search-forward "Existing prose")
-                    (org-narrow-to-subtree))
-                  (gnosis-journal-insert-template "Default")
-                  (let ((gnosis-journal-todo-files (list source)))
-                    ;; No navigation between commands: each uses the returned point.
-                    (dolist (key '("c" "a" "t" "t" "c"))
-                      (ert-info ((format "key %S" key))
-                        (gnosis-test-journal-templates--command
-                         key (format "Local %s on %s" key date))
-                        (should (equal (gnosis-journal--date-at-point) date)))))
-                  (gnosis-test-journal-templates--expect
-                   (concat "Local c on " date) date "Daily Notes")
-                  (gnosis-test-journal-templates--expect
-                   (concat "+ [ ] Local a on " date) date "Goals")
-                  (gnosis-journal-date date)
-                  (should (equal (org-id-get) id))
-                  (save-restriction
-                    (when layout (org-narrow-to-subtree))
-                    (should (= (how-many (regexp-quote "[[id:source-task][Source task]]")
-                                         (point-min) (point-max))
-                               2))
-                    (should (string-match-p "Kept\nExisting prose\n" (buffer-string))))
-                  ;; Checking a box and saving must not touch the external task.
-                  (goto-char (point-min))
-                  (search-forward "+ [ ] [[id:source-task]")
-                  (org-toggle-checkbox)
-                  (save-buffer))))
-            (should (equal (gnosis-test-journal-selection--read source) source-text))
-            (with-current-buffer (find-file-noselect source)
-              (should (equal (buffer-string) source-text)))))))))
-
-(ert-deftest gnosis-test-journal-routing-source-id-created ()
-  "A confirmed ID on a journal, external or date-root task is left unsaved."
-  (dolist (where '(same foreign root))
-    (ert-info ((format "where %S" where))
-      (gnosis-test-journal-templates--with-layouts
-        (unless (and (eq where 'root) (not layout))
-          (ert-info ((format "Source %S" where))
-            (gnosis-journal-date "2001-02-03")
-            (gnosis-journal-insert-template "Goals")
-            (let* ((owner (current-buffer))
-                   (source (if (eq where 'foreign)
-                               (expand-file-name "tasks.org" gnosis-dir)
-                             buffer-file-name))
-                   (gnosis-journal-todo-files (list source)))
-              (pcase where
-                ('same (goto-char (point-max))
-                       (insert "*** TODO Source\n" (if layout "" "\n"))
-                       (save-buffer))
-                ('root (goto-char (point-min))
-                       (re-search-forward "^\\* ")
-                       (insert "TODO ")
-                       (save-buffer))
-                ('foreign (with-temp-file source (insert "Intro\n* TODO Source\n"))))
-              (let ((before (gnosis-test-journal-selection--read source))
-                    (gnosis-nodes-completing-read-func
-                     (lambda (_ choices) (car choices))))
-                (gnosis-journal-date "2001-02-03")
-                (gnosis-test-journal-templates--command "t")
-                (should (eq (current-buffer) owner))
-                (goto-char (point-min))
-                (search-forward "+ [ ] [[id:")
-                (should (equal (org-get-heading t t t t) "Goals"))
-                (let ((id (gnosis-journal--task-id-at-point)))
-                  (with-current-buffer (get-file-buffer source)
-                    (org-with-wide-buffer
-                     (should (gnosis-journal--goto-id id))
-                     (should (equal (org-get-todo-state) "TODO")))
-                    (should (buffer-modified-p))
-                    (when (eq where 'foreign) (should (= (point) 1)))))
-                (should (equal before
-                               (gnosis-test-journal-selection--read source)))))))))))
-
-(ert-deftest gnosis-test-journal-routing-source-id-refused ()
-  "Mode changes and failing hooks leave source and journal without a partial ID."
-  (dolist (change '(org fundamental derived hook))
-    (ert-info ((format "change %S" change))
-      (gnosis-test-journal-templates--with-layouts
-        (ert-info ((format "Change %S" change))
-          (gnosis-journal-date "2001-02-03")
-          (let* ((owner (current-buffer))
-                 (before (buffer-string))
-                 (source (expand-file-name "tasks.org" gnosis-dir))
-                 (gnosis-journal-todo-files (list source))
-                 (gnosis-nodes-completing-read-func (lambda (_ choices) (car choices))))
-            (with-temp-file source (insert "* TODO Source\nBody\n"))
-            (let* ((buffer (find-file-noselect source))
-                   (text (with-current-buffer buffer
-                           (when (eq change 'fundamental) (fundamental-mode))
-                           (buffer-string)))
-                   (org-property-changed-functions
-                    (and (eq change 'hook)
-                         (list (lambda (&rest _) (user-error "Refuse ID property"))))))
-              (cl-letf (((symbol-function 'y-or-n-p)
-                         (lambda (&rest _)
-                           (with-current-buffer buffer
-                             (pcase change
-                               ((or 'org 'fundamental) (fundamental-mode))
-                               ('derived (gnosis-test-journal-org-mode))))
-                           t)))
-                (should-error (gnosis-journal-insert-task) :type 'user-error))
-              (with-current-buffer buffer (should (equal text (buffer-string))))
-              (with-current-buffer owner (should (equal before (buffer-string)))))))))))
+                  (should (buffer-modified-p))
+                  (should (equal "* TODO Source\nBody\n"
+                                 (with-temp-buffer
+                                   (insert-file-contents source)
+                                   (buffer-string)))))
+              (let ((recovery
+                     (seq-find (lambda (buffer)
+                                 (and (not (memq buffer buffers))
+                                      (string-prefix-p "*Gnosis journal recovery*" (buffer-name buffer))))
+                               (buffer-list))))
+                (should recovery)
+                (should (get-buffer-window recovery))
+                (with-current-buffer recovery
+                  (should (equal (buffer-string) "Recovered Ελληνικά\nsecond line"))
+                  (set-buffer-modified-p nil))
+                (kill-buffer recovery)))))))))
 
 (define-derived-mode gnosis-test-journal-org-mode org-mode "Journal test")
 
-(ert-deftest gnosis-test-journal-routing-source-id-delta-only ()
-  "Accepting a new source ID blesses no other edit made while creating it."
-  (gnosis-test-journal-templates--with-layouts
-    (gnosis-journal-date "2001-02-03")
-    (gnosis-journal-insert-template "Goals")
-    (goto-char (point-max))
-    (insert (if layout "** TODO Source\n" "* TODO Source\n"))
-    (save-buffer)
-    (let ((gnosis-journal-todo-files (list buffer-file-name))
-          (gnosis-nodes-completing-read-func (lambda (_ choices) (car choices)))
-          (create (symbol-function 'org-id-get-create)))
-      (cl-letf (((symbol-function 'org-id-get-create)
-                 (lambda (&rest args)
-                   (prog1 (apply create args)
-                     (save-excursion (goto-char (point-max))
-                                     (insert "Unrelated edit\n"))))))
-        (should-error (gnosis-test-journal-templates--command "t") :type 'user-error))
-      (should (string-match-p "Unrelated edit" (buffer-string)))
-      (should-not (string-match-p (regexp-quote "+ [ ] [[id:") (buffer-string))))))
-
-(ert-deftest gnosis-test-journal-routing-unvisited-owner-and-last-prompt ()
-  "An unvisited destination is owned before the last source-ID prompt."
-  (gnosis-test-journal-templates--with-layouts
-    (gnosis-journal)
-    (save-buffer)
-    (let ((target buffer-file-name)
-          (source (expand-file-name "tasks.org" gnosis-dir)))
-      (kill-buffer)
-      (with-temp-file source (insert "* TODO Source\n"))
-      (let ((gnosis-journal-todo-files (list source))
-            (gnosis-nodes-completing-read-func (lambda (_ choices) (car choices))))
-        (with-temp-buffer
+(ert-deftest gnosis-test-journal-routing-source-mode-refusal ()
+  "Mode-only source changes at ID confirmation must not partly insert a drawer."
+  (dolist (initial '(org fundamental derived))
+    (gnosis-test-journal-templates--with-layouts
+      (gnosis-journal-date "2001-02-03")
+      (let* ((owner (current-buffer))
+             (before (buffer-string))
+             (source (expand-file-name "tasks.org" gnosis-dir))
+             (gnosis-journal-todo-files (list source))
+             (gnosis-nodes-completing-read-func (lambda (_prompt choices) (car choices))))
+        (with-temp-file source (insert "* TODO Source\nBody\n"))
+        (let* ((buffer (find-file-noselect source))
+               (text (with-current-buffer buffer
+                       (when (eq initial 'fundamental) (fundamental-mode))
+                       (buffer-string))))
           (cl-letf (((symbol-function 'y-or-n-p)
                      (lambda (&rest _)
-                       (should (get-file-buffer target))
-                       (with-current-buffer (get-file-buffer target)
-                         (goto-char (point-max)) (insert "Late edit\n"))
+                       (with-current-buffer buffer
+                         (if (eq initial 'derived)
+                             (gnosis-test-journal-org-mode)
+                           (fundamental-mode)))
                        t)))
-            (should-error (gnosis-journal-insert-task) :type 'user-error)))
-        (with-current-buffer (get-file-buffer target)
-          (should (string-match-p "Late edit" (buffer-string)))
-          (should-not (string-match-p "\\[\\[id:" (buffer-string))))
-        (should-not (get-file-buffer source))))))
+            (should-error (gnosis-journal-insert-task) :type 'user-error))
+          (with-current-buffer buffer (should (equal text (buffer-string))))
+          (with-current-buffer owner (should (equal before (buffer-string)))))))))
+
+(ert-deftest gnosis-test-journal-routing-source-id-atomic-failure ()
+  "A native property hook error rolls back the incomplete source ID insertion."
+  (gnosis-test-journal-templates--with-layouts
+    (gnosis-journal-date "2001-02-03")
+    (let* ((owner (current-buffer))
+           (before (buffer-string))
+           (source (expand-file-name "tasks.org" gnosis-dir))
+           (gnosis-journal-todo-files (list source))
+           (gnosis-nodes-completing-read-func (lambda (_prompt choices) (car choices))))
+      (with-temp-file source (insert "* TODO Source\nBody\n"))
+      (let* ((buffer (find-file-noselect source))
+             (text (with-current-buffer buffer (buffer-string)))
+             (org-property-changed-functions
+              (list (lambda (property _value)
+                      (when (and (equal property "ID") (eq (current-buffer) buffer))
+                        (user-error "Refuse ID property"))))))
+        (cl-letf (((symbol-function 'y-or-n-p) (lambda (&rest _) t)))
+          (should-error (gnosis-journal-insert-task) :type 'user-error))
+        (with-current-buffer buffer (should (equal text (buffer-string))))
+        (with-current-buffer owner (should (equal before (buffer-string))))))))
+
 
 (provide 'gnosis-test-journal-templates)
 ;;; gnosis-test-journal-templates.el ends here

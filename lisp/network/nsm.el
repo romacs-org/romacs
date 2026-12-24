@@ -50,10 +50,7 @@ The following values are possible:
 `medium': Default.  Suitable for most circumstances.
 `high': Warns about additional issues not enabled in `medium' due to
 compatibility concerns.
-`paranoid': On this level, the user is queried for most new connections.
-
-See the Emacs manual for a description of all things that are
-checked and warned against."
+`paranoid': On this level, the user is queried for most new connections."
   :version "25.1"
   :type '(choice (const :tag "Low" low)
                  (const :tag "Medium" medium)
@@ -422,7 +419,7 @@ parameters, major browser vendors had started to remove DHE since
 server-side vulnerability that exploits a side-channel to get the shared
 secret key[3].
 
-Emacs stops short of banning DHE and terminating the connection, but
+Romacs stops short of banning DHE and terminating the connection, but
 prompts the user instead.
 
 References:
@@ -581,7 +578,7 @@ RC4 cipher has been prohibited by RFC 7465[1].
 
 Since GnuTLS 3.4.0, RC4 is not enabled by default[2], but can be
 enabled if requested.  This check is mainly provided to secure
-Emacs built with older version of GnuTLS.
+Romacs built with older version of GnuTLS.
 
 Reference:
 

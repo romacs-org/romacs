@@ -552,7 +552,7 @@ narrowing of the original buffer.  If a region was active in
 BUFFER, contents will be narrowed to that region instead.
 
 When optional key COPY-UNREADABLE is non-nil, do not ensure that all
-the copied local variables will be readable in another Emacs session.
+the copied local variables will be readable in another session.
 
 When optional keys DROP-VISIBILITY, DROP-NARROWING, DROP-CONTENTS,
 DROP-TEXT-PROPERTIES, or DROP-LOCALS are non-nil, do not preserve
@@ -654,13 +654,13 @@ narrowing.
 IMPORTANT: The buffer copy may also have variable `buffer-file-name'
 copied.
 
-To prevent Emacs overwriting the original buffer file,
+To prevent Romacs overwriting the original buffer file,
 `write-contents-functions' is set to \\='(always).  Do not alter this
 variable and do not do anything that might alter it (like calling a
-major mode) to prevent data corruption.  Also, do note that Emacs may
+major mode) to prevent data corruption.  Also, do note that Romacs may
 jump into the created buffer if the original file buffer is closed and
 then re-opened.  Making edits in the buffer copy may also trigger
-Emacs save dialog.  Prefer using `org-element-with-buffer-copy' macro
+the save dialog.  Prefer using `org-element-with-buffer-copy' macro
 when possible.
 
 When optional key TO-BUFFER is non-nil, copy into BUFFER.
@@ -1671,7 +1671,6 @@ Alter DATA by side effect."
    t #'org-element--get-global-node-properties)
   "Constant holding `:deferred' property for org-data.")
 
-(defvar org-element-org-data-parser--recurse nil)
 (defun org-element-org-data-parser (&optional _)
   "Parse org-data.
 
@@ -2072,7 +2071,7 @@ Assume point is at the beginning of the list."
     ;; STRUCT is corrupted - cannot find list inside.
     (org-element--cache-warn
      "Invalid :struct passed to plain-list parser at %S: %S
-If this warning appears regularly, please report the warning text to Org mode mailing list (M-x org-submit-bug-report)."
+If this warning appears regularly, please report the warning text with M-x org-submit-bug-report."
      (point) structure)
     ;; Try to recover
     (setq structure nil))
@@ -5767,7 +5766,7 @@ indentation removed from its contents."
   "Non-nil when Org parser should cache its results.")
 
 (defvar org-element-cache-persistent t
-  "Non-nil when cache should persist between Emacs sessions.")
+  "Non-nil when cache should persist between sessions.")
 
 (defconst org-element-cache-version "2.3"
   "Version number for Org AST structure.
@@ -6269,7 +6268,7 @@ Assume ELEMENT belongs to cache and that a cache is active."
       (when (< org-element--cache-size 0)
         (org-element--cache-warn
          "Cache grew to negative size in %S when deleting %S at %S.  Cache key: %S.
-If this warning appears regularly, please report the warning text to Org mode mailing list (M-x org-submit-bug-report)."
+If this warning appears regularly, please report the warning text with M-x org-submit-bug-report."
          (org-element-type element) (current-buffer) (org-element-begin element)
          (org-element-property :org-element--cache-sync-key element))
         (org-element-cache-reset)
@@ -6280,7 +6279,7 @@ If this warning appears regularly, please report the warning text to Org mode ma
           (progn
             (org-element--cache-warn
              "Failed to delete %S element in %S at %S. The element cache key was %S.
-If this warning appears regularly, please report the warning text to Org mode mailing list (M-x org-submit-bug-report)."
+If this warning appears regularly, please report the warning text with M-x org-submit-bug-report."
              (org-element-type element) (current-buffer) (org-element-begin element)
              (org-element-property :org-element--cache-sync-key element))
             (org-element-cache-reset)
@@ -6336,7 +6335,7 @@ and after the modification.")
 When optional argument THRESHOLD is non-nil, do the
 synchronization for all elements starting before or at threshold,
 then exit.  Otherwise, synchronize cache for as long as
-`org-element-cache-sync-duration' or until Emacs leaves idle
+`org-element-cache-sync-duration' or until Romacs leaves idle
 state.
 
 FUTURE-CHANGE, when non-nil, is a buffer position where changes
@@ -6361,7 +6360,7 @@ FORCE, when non-nil will force the synchronization even when
             (progn
               (org-element--cache-warn
                "Unregistered buffer modifications detected (%S != %S). Resetting.
-If this warning appears regularly, please report the warning text to Org mode mailing list (M-x org-submit-bug-report).
+If this warning appears regularly, please report the warning text with M-x org-submit-bug-report.
 The buffer is: %s\n Current command: %S\n Backtrace:\n%S"
                org-element--cache-last-buffer-size
                (buffer-size)
@@ -6436,7 +6435,7 @@ When non-nil, THRESHOLD is a buffer position.  Synchronization
 stops as soon as a shifted element begins after it.
 
 When non-nil, TIME-LIMIT is a time value.  Synchronization stops
-after this time or when Emacs exits idle state.
+after this time or when Romacs exits idle state.
 
 When non-nil, FUTURE-CHANGE is a buffer position where changes not
 registered yet in the cache are going to happen.  OFFSET is the
@@ -6700,7 +6699,7 @@ the expected result."
           ((and (not cached) (org-element--cache-active-p))
            (setq element (org-element-org-data-parser))
            (unless (org-element-begin element)
-             (org-element--cache-warn "Error parsing org-data. Got %S\nPlease report to Org mode mailing list (M-x org-submit-bug-report)." element))
+             (org-element--cache-warn "Error parsing org-data. Got %S\nPlease report this with M-x org-submit-bug-report." element))
            (org-element--cache-log-message
             "Nothing in cache. Adding org-data: %S"
             (org-element--format-element element))
@@ -6770,7 +6769,7 @@ the expected result."
                  (setq org-element--cache-interrupt-C-g-count 0)
                  (org-element-cache-reset)
                  (error "org-element: Parsing aborted by user.  Cache has been cleared.
-If you observe Emacs hangs frequently, please report this to Org mode mailing list (M-x org-submit-bug-report)"))
+If you observe Romacs hangs frequently, please report this with M-x org-submit-bug-report"))
                (message (substitute-command-keys
                          "`org-element--parse-to': Suppressed `\\[keyboard-quit]'.  Press `\\[keyboard-quit]' %d more times to force interruption.")
                         (- org-element--cache-interrupt-C-g-max-count
@@ -6782,7 +6781,7 @@ If you observe Emacs hangs frequently, please report this to Org mode mailing li
                          (eobp))
                  (unless (>= end (point))
                    (org-element--cache-warn
-                    "Invalid LIMIT boundary during parsing. Please report it to Org mode mailing list (M-x org-submit-bug-report).\n Backtrace:\n%S"
+                    "Invalid LIMIT boundary during parsing. Please report it with M-x org-submit-bug-report.\n Backtrace:\n%S"
                     (when (and (fboundp 'backtrace-get-frames)
                                (fboundp 'backtrace-to-string))
                       (backtrace-to-string (backtrace-get-frames 'backtrace))
@@ -6799,7 +6798,7 @@ If you observe Emacs hangs frequently, please report this to Org mode mailing li
                  (throw 'exit parent))
                (unless (or parent (not (org-element--cache-active-p)))
                  (org-element--cache-warn
-                  "Got empty parent while parsing. Please report it to Org mode mailing list (M-x org-submit-bug-report).\n Backtrace:\n%S"
+                  "Got empty parent while parsing. Please report it with M-x org-submit-bug-report.\n Backtrace:\n%S"
                   (when (and (fboundp 'backtrace-get-frames)
                              (fboundp 'backtrace-to-string))
                     (backtrace-to-string (backtrace-get-frames 'backtrace))
@@ -7147,7 +7146,7 @@ known element in cache (it may start after END)."
 	      (when robust-flag (setq robust-flag nil))))
           (unless (or (org-element-property-raw :parent up)
                       (org-element-type-p up 'org-data))
-            (org-element--cache-warn "Got element without parent. Please report it to Org mode mailing list (M-x org-submit-bug-report).\n%S" up)
+            (org-element--cache-warn "Got element without parent. Please report it with M-x org-submit-bug-report.\n%S" up)
             (org-element-cache-reset)
             (error "org-element--cache: Emergency exit"))
 	  (setq up (org-element-property-raw :parent up)))
@@ -7342,7 +7341,7 @@ Return non-nil when verification failed."
     (unless (or (not org-element--cache-self-verify)
                 (org-element-property :parent element)
                 (org-element-type-p element 'org-data))
-      (org-element--cache-warn "Got element without parent (cache active?: %S). Please report it to Org mode mailing list (M-x org-submit-bug-report).\n%S" (org-element--cache-active-p)  element)
+      (org-element--cache-warn "Got element without parent (cache active?: %S). Please report it with M-x org-submit-bug-report.\n%S" (org-element--cache-active-p)  element)
       (org-element-cache-reset))
     (when (and org-element--cache-self-verify
                (org-element--cache-active-p)
@@ -7357,7 +7356,7 @@ Return non-nil when verification failed."
                     (eq (point) (point-min)))
           (org-element--cache-warn
            "Cached element has wrong parent in %s. Resetting.
-If this warning appears regularly, please report the warning text to Org mode mailing list (M-x org-submit-bug-report).
+If this warning appears regularly, please report the warning text with M-x org-submit-bug-report.
 The element is: %S\n The parent is: %S\n The real parent is: %S"
            (buffer-name (current-buffer))
            (org-element--format-element element)
@@ -7388,7 +7387,7 @@ The element is: %S\n The parent is: %S\n The real parent is: %S"
                      (or (not (org-element-property :ID real-element))
                          (string= (org-element-property :ID real-element) (org-element-property :ID element))))
           (org-element--cache-warn "(%S) Cached element is incorrect in %s. (Cache tic up to date: %S) Resetting.
-If this warning appears regularly, please report the warning text to Org mode mailing list (M-x org-submit-bug-report).
+If this warning appears regularly, please report the warning text with M-x org-submit-bug-report.
 The element is: %S\n The real element is: %S\n Cache around :begin:\n%S\n%S\n%S"
                                    this-command
                                    (buffer-name (current-buffer))
@@ -7487,7 +7486,7 @@ prevent loading corrupted cache."
                (when (and (not (org-element-parent el)) (not (org-element-type-p el 'org-data)))
                  (org-element--cache-warn
                   "Got element without parent when loading cache from disk.  Not using this persistent cache.
-Please report it to Org mode mailing list (M-x org-submit-bug-report).\n%S" el)
+Please report it with M-x org-submit-bug-report.\n%S" el)
                  (org-element-cache-reset)
                  (throw 'abort t)))
              org-element--cache)
@@ -8201,7 +8200,7 @@ This function may modify the match data."
                             (org-element--parse-to epom)
                           (error
                            (org-element--cache-warn
-                            "Org parser error in %s::%S. Resetting.\n The error was: %S\n Backtrace:\n%S\n Please report this to Org mode mailing list (M-x org-submit-bug-report)."
+                            "Org parser error in %s::%S. Resetting.\n The error was: %S\n Backtrace:\n%S\n Please report this with M-x org-submit-bug-report."
                             (buffer-name (current-buffer))
                             epom
                             err

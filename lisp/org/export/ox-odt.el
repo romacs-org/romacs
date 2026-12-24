@@ -211,7 +211,7 @@ The default value of this variable varies depending on the
 version of Org in use and is initialized from
 `org-odt-styles-dir-list'.  Note that the user could be using Org
 from one of: Org own private git repository, GNU ELPA tar or
-standard Emacs.")
+the copy shipped with Romacs.")
 
 (defconst org-odt-bookmark-prefix "OrgXref.")
 
@@ -573,7 +573,7 @@ variable, the list of valid values are populated based on
 `org-odt-convert-capabilities'.
 
 You can set this option on per-file basis using file local
-values.  See Info node `(emacs) File Variables'."
+values."
   :version "24.1"
   :type '(choice :convert-widget
 		 (lambda (w)
@@ -1845,14 +1845,6 @@ CONTENTS is nil.  INFO is a plist holding contextual information."
 
 
 ;;;; Inline Src Block
-
-(defun org-odt--find-verb-separator (s)
-  "Return a character not used in string S.
-This is used to choose a separator for constructs like \\verb."
-  (let ((ll "~,./?;':\"|!@#%^&-_=+abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ<>()[]{}"))
-    (cl-loop for c across ll
-	     when (not (string-match (regexp-quote (char-to-string c)) s))
-	     return (char-to-string c))))
 
 (defun org-odt-inline-src-block (_inline-src-block _contents _info)
   "Transcode an INLINE-SRC-BLOCK element from Org to ODT.

@@ -1,4 +1,4 @@
-;;; romacs-agent-relaunch-tests.el --- Tracked macOS relaunch exit checks -*- lexical-binding: t; -*-
+;;; romacs-agent-relaunch-tests.el --- Relaunch after supervisor and unit stops -*- lexical-binding: t; -*-
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 ;; Maintainer: Thanos Apollo <public@thanosapollo.org>
 
@@ -6,6 +6,7 @@
 (require 'cl-lib)
 (require 'romacs-agent)
 (require 'romacs-test-notes)
+(require 'romacs-agent-test-attached)
 
 (defconst romacs-agent-relaunch-tests--slow-supervisor
   (mapconcat
@@ -264,11 +265,13 @@ sessions."
      (let* ((system-type system)
             (session (romacs-agent-relaunch-tests--mock-verified (format "select-wait-%s" harness) tracked))
             (socket (romacs-agent-host-socket session))
+            (restart (list 'restart))
             (alive t) timers resumed)
        (setf (romacs-agent-harness session) harness (romacs-agent-provider session) (symbol-name harness))
        (romacs-agent--manifest session nil)
+       (puthash session restart romacs-agent--relaunching)
        (setf (romacs-agent-pending-selection session)
-             (list :state 'restarting :stopped t :restart (list 'restart) :model "b"))
+             (list :state 'restarting :stopped t :restart restart :model "b"))
        (cl-letf (((symbol-function 'signal-process) (lambda (_pid _sig) (if alive 0 1)))
                  ((symbol-function 'process-attributes)
                   (lambda (_pid) (and alive `((state . "S") (args . ,socket)))))
@@ -280,7 +283,8 @@ sessions."
                  (romacs-agent--resume-function (lambda (s &optional _) (push s resumed))))
          (funcall body session (lambda (v) (setq alive v))
                   (lambda () timers) (lambda () (setq timers nil))
-                  (lambda () resumed))))))))
+                  (lambda () resumed))
+         (should-not (gethash session romacs-agent--relaunching))))))))
 
 (defun romacs-agent-relaunch-tests--selection-noted (session model)
   "Whether SESSION's journal notes a selection to MODEL."
@@ -389,6 +393,90 @@ sessions."
               ((symbol-function 'process-attributes)
                (lambda (_pid) `((state . "S") (args . ,socket)))))
       (should (romacs-agent-tools--host-pid-p 2147483647 host socket)))))
+
+(defun romacs-agent-relaunch-tests--message (session timing refused)
+  "Send once to SESSION at TIMING, with a successful or REFUSED stop."
+  (let* ((romacs-agent--unit-stops (make-hash-table :test #'equal))
+         (romacs-agent--pending-stops (make-hash-table :test #'eq))
+         (timer-list nil) done errors written starts
+         (romacs-agent-event-functions
+          (list (lambda (_ event) (when (eq (plist-get event :type) 'error) (push event errors)))))
+         (romacs-agent--resume-function
+          (lambda (s &optional _)
+            (push t starts)
+            (romacs-agent--set-stopped s nil)
+            (romacs-agent-test-attach s t)
+            (setf (romacs-agent-state s) 'idle)
+            (romacs-agent--dispatch s))))
+    (cl-letf (((symbol-function 'romacs-agent--line) (lambda (_ obj &rest _) (push obj written)))
+              ((symbol-function 'romacs-agent--launch) (lambda (&rest _) (ert-fail "early launch")))
+              ((symbol-function 'make-process)
+               (lambda (&rest args)
+                 (should (equal (plist-get args :command) '("systemctl" "--user" "stop" "fixture.service")))
+                 (setq done (plist-get args :sentinel))
+                 (make-pipe-process :name "fake-stop" :noquery t))))
+      (romacs-agent-stop session (not (eq timing 'retry)))
+      (pcase timing
+        ('retry (romacs-agent-relaunch-tests--refuse session (lambda () done))
+                (should (= (length errors) 1))
+                (setq errors nil done nil))
+        ('after (romacs-agent-relaunch-tests--drop session)))
+      (romacs-agent-send session "words" nil nil nil nil t)
+      (should done)
+      (when (or (eq timing 'before) (and (eq timing 'retry) (not refused)))
+        (romacs-agent-relaunch-tests--drop session))
+      (should-not starts)
+      (should-not written)
+      (if (and refused (eq timing 'retry)) (romacs-agent-relaunch-tests--refuse session (lambda () done))
+        (romacs-agent-relaunch-tests--finish session done refused))
+      (should (= (length errors) (if refused 1 0)))
+      (should (= (length starts) (if refused 0 1)))
+      (should (= (length written) (if refused 0 1)))
+      (if refused (should (= (length (romacs-agent-queue session)) 1))
+        (should (string-search "words" (json-serialize (car written))))))))
+
+(defun romacs-agent-relaunch-tests--finish (session done refused)
+  "Complete SESSION's fake stop through DONE with the given REFUSED status."
+  (let ((pipe (car (gethash (romacs-agent-unit session) romacs-agent--unit-stops))))
+    (delete-process pipe)
+    (cl-letf (((symbol-function 'process-exit-status) (lambda (_) (if refused 1 0))))
+      (funcall done pipe "finished"))))
+
+(defun romacs-agent-relaunch-tests--refuse (session sentinel)
+  "Exhaust SESSION's attempts, obtaining each callback from SENTINEL."
+  (dotimes (i 3)
+    (when (> i 0) (romacs-agent--stop-when-ready session (gethash session romacs-agent--pending-stops)))
+    (romacs-agent-relaunch-tests--finish session (funcall sentinel) t))
+  (should-not (gethash session romacs-agent--pending-stops)))
+
+(defun romacs-agent-relaunch-tests--drop (session)
+  "Drop SESSION's attachment before systemctl answers."
+  (delete-process (romacs-agent-connection session))
+  (romacs-agent--connection-closed session))
+
+(defun romacs-agent-relaunch-tests--messages (timings)
+  "Check messages at TIMINGS on all persistent drivers."
+  (dolist (driver '(claude codex agy))
+    (dolist (timing timings)
+      (dolist (refused '(nil t))
+        (ert-info ((format "%S" (list driver timing refused)))
+          (romacs-agent-relaunch-tests--with-runtime
+           (lambda (root)
+             (let ((session (romacs-agent-relaunch-tests--session (romacs-agent--uuid))))
+               (setf (romacs-agent-harness session) driver (romacs-agent-provider session) (symbol-name driver)
+                     (romacs-agent-state session) 'idle (romacs-agent-unit session) "fixture.service"
+                     (romacs-agent-cwd session) root (romacs-agent-turns session) 2)
+               (romacs-agent--manifest session nil)
+               (romacs-agent-test-attach session t)
+               (unwind-protect (romacs-agent-relaunch-tests--message session timing refused)
+                 (when (process-live-p (romacs-agent-connection session))
+                   (delete-process (romacs-agent-connection session))))))))))))
+
+(ert-deftest romacs-agent-relaunch-message-retries-refused-stop ()
+  (romacs-agent-relaunch-tests--messages '(retry)))
+
+(ert-deftest romacs-agent-relaunch-message-waits-for-unit-stop ()
+  (romacs-agent-relaunch-tests--messages '(before after)))
 
 (provide 'romacs-agent-relaunch-tests)
 ;;; romacs-agent-relaunch-tests.el ends here

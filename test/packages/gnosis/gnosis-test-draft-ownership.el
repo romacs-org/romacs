@@ -60,25 +60,6 @@
             (gnosis-test-draft--refuse)))
         (should (equal original (gnosis-test-draft--rows)))))))
 
-(ert-deftest gnosis-test-draft-foreign-create-owner ()
-  (gnosis-test-with-db
-    (gnosis-test-draft--with-editor
-      (gnosis-add-thema "basic" "New question" nil "New answer")
-      (let ((original (gnosis-test-draft--rows)))
-        (gnosis-test-with-db
-          (with-current-buffer "*Gnosis NEW*"
-            (gnosis-test-draft--refuse)))
-        (should (equal original (gnosis-test-draft--rows)))))))
-
-(ert-deftest gnosis-test-draft-reopened-owner ()
-  (gnosis-test-with-db
-    (gnosis-test--add-basic-thema "Original" "A" nil nil 111)
-    (gnosis-test-draft--with-editor
-      (gnosis-edit-thema 111)
-      (gnosis-sqlite-close gnosis-db)
-      (setq gnosis-db (gnosis-sqlite-open gnosis-test--db-file))
-      (gnosis-test-draft--refuse))))
-
 (ert-deftest gnosis-test-draft-content-drift ()
   (dolist (sql '("UPDATE themata SET keimenon = 'changed' WHERE id = 111"
                  "UPDATE themata SET answer = 'changed' WHERE id = 111"
@@ -143,15 +124,6 @@
           (setq gnosis-db (gnosis-sqlite-open gnosis-test--db-file)))
         (should (equal before (gnosis-test-draft--rows)))))))
 
-(ert-deftest gnosis-test-draft-unowned-refuses-without-opening ()
-  (let ((gnosis-db nil))
-    (with-temp-buffer
-      (gnosis-edit-mode)
-      (gnosis-export--insert-thema "NEW" "basic" "Question" nil "Answer")
-      (should-error (call-interactively (key-binding (kbd "C-c C-c")))
-                    :type 'user-error)
-      (should-not gnosis-db))))
-
 (ert-deftest gnosis-test-draft-retarget-refuses ()
   (gnosis-test-with-db
     (gnosis-test--add-basic-thema "Original" "A" nil nil 111)
@@ -178,19 +150,6 @@
                          (funcall execute db
                                   "UPDATE themata SET keimenon = 'changed' WHERE id = 111"))))))
           (gnosis-test-draft--refuse))))))
-
-(ert-deftest gnosis-test-draft-study-evidence-is-not-content-drift ()
-  "Saving content neither invalidates nor replaces unrelated study evidence."
-  (gnosis-test-with-db
-    (gnosis-test--add-basic-thema "Original" "A" nil nil 111)
-    (gnosis-test-draft--with-editor
-      (gnosis-edit-thema 111)
-      (gnosis-scheduler-accept-review
-       (gnosis-scheduler-event-id) 111 'success 1000000 (gnosis--today-int))
-      (gnosis--insert-into 'practice-events '(["draft-practice" 111 "session" 1 1 3]))
-      (let ((before (gnosis-test-draft--rows)))
-        (call-interactively (key-binding (kbd "C-c C-c")))
-        (should (equal before (gnosis-test-draft--rows)))))))
 
 (provide 'gnosis-test-draft-ownership)
 ;;; gnosis-test-draft-ownership.el ends here

@@ -162,7 +162,7 @@ fn a_font_opened_again_is_the_same_object() {
 /// xfaces.c `Fface_font`: on the display every face names the font
 /// painting draws it with, from the face's family and pixel size, and
 /// that font opens, so `window-font-width` (font.c `font-info` of
-/// `face-font`), by which a chat sizes its tables in `fixed-pitch`,
+/// `face-font`), by which a caller sizes text in a face,
 /// measures a face other than `default` instead of signalling. A face
 /// the display theme does not hold paints, and so names, the default
 /// face's font.
@@ -191,7 +191,7 @@ fn startup_applies_the_inits_frame_alists_once() {
         let answer = crate::evaluator::on_evaluator(move || {
             let mut vm = displayed();
             let home = crate::test_home::private_home(&mut vm, &format!("fonts-alists-{screen}"));
-            let started = crate::startup::initialize_loadup(&mut vm, crate::startup::Launch::Loadup, None).unwrap();
+            let started = crate::startup::initialize_loadup(&mut vm, None).unwrap();
             printed(&mut vm, &format!("(progn (setq inhibit-startup-screen {screen})
                     (setf (alist-get 'alpha-background default-frame-alist) 80)
                     (setq initial-frame-alist '((alpha . 90)))
@@ -229,7 +229,7 @@ fn loadup_on_the_display_finishes_startup_with_the_prettify_init() {
     let answer = crate::evaluator::on_evaluator(|| {
         let mut vm = displayed();
         let home = crate::test_home::private_home(&mut vm, "fonts-prettify");
-        let started = crate::startup::initialize_loadup(&mut vm, crate::startup::Launch::Loadup, None).unwrap();
+        let started = crate::startup::initialize_loadup(&mut vm, None).unwrap();
         printed(&mut vm, "(progn (add-hook 'emacs-lisp-mode-hook #'prettify-symbols-mode)
                 (add-hook 'emacs-startup-hook (lambda () (setq prettify-startup-ran t))) t)");
         crate::startup::finish_loadup(&mut vm, &started).unwrap();
@@ -327,6 +327,8 @@ fn headless_arg_detection_skips_font_registration_only_for_headless_modes() {
     assert!(!headless(&["romacs", "--loadup", "--", "--batch"]));
     assert!(!headless(&["romacs", "--loadup", "--eval", "--batch"]));
     assert!(!headless(&["romacs", "--world-store", "--batch", "--loadup"]));
+    assert!(!headless(&["romacs", "--world-preload", "--batch", "--loadup"]));
+    assert!(headless(&["romacs", "--world-preload", "ert", "--batch"]));
     assert!(!headless(&["test-bin", "batch", "--exact"]));
 }
 

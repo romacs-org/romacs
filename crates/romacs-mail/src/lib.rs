@@ -12,6 +12,7 @@ pub mod query;
 pub mod server;
 pub mod spam;
 pub mod sync;
+pub mod temp_files;
 pub mod warm;
 
 fn now_unix() -> i64 {

@@ -23,6 +23,9 @@
 hash table), once it is known: what is kept there besides the session's
 own fields is taken back.")
 
+(defvar romacs-agent-replay-worker-functions nil
+  "Worker tracking alone while reading delegated results from disk.")
+
 ;;; A new server
 
 (defun romacs-agent--of-manifest (dir manifest)
@@ -201,6 +204,8 @@ session that switched harness.  Non-nil when folded."
         (setf (romacs-agent-plan-offer session)
               (and-let* ((row (romacs-agent-index-session (romacs-agent-id session))))
                 (romacs-agent-plan-offer row)))
+        (when (and untold (plist-get (romacs-agent-options session) :parent))
+          (puthash session t romacs-agent--ends-partial))
         (puthash (romacs-agent-id session) session romacs-agent--sessions)
         (romacs-agent--index session)
         (condition-case err
@@ -229,6 +234,66 @@ views are told.  What is kept stays its records' state
     (setf (romacs-agent-state session) state)
     (romacs-agent--changed session)))
 
+(defun romacs-agent--check-result (session manifest)
+  "Require SESSION's reported result before recovering any earlier ends.
+A load from MANIFEST alone did not apply the supervisor's status."
+  (let ((late (and manifest (romacs-agent--result-ahead session (romacs-agent--read-status session)))))
+    (when late (romacs-agent--fold-unseen session))
+    (let ((done (or late (romacs-agent-completed-seq session))))
+      (when (> done (romacs-agent-seq session))
+        (error "Missing result record %d" done)))))
+
+(defun romacs-agent--fold-slices (probe journal at stop)
+  "Fold JOURNAL's records from byte AT into PROBE, up to its record STOP,
+a slice at a time for `romacs-agent--drain-turn', one at least: the byte
+to go on from, or nil once done."
+  (let ((deadline (+ (float-time) romacs-agent--drain-turn))
+        (romacs-agent--journal-slice 65536)
+        (romacs-agent--held nil)
+        (romacs-agent-event-functions romacs-agent-replay-worker-functions))
+    (while (and (setq at (romacs-agent--fold-slice probe journal at stop)) (< (float-time) deadline)))
+    at))
+
+(defun romacs-agent--fold-slice (probe journal at stop)
+  "Fold JOURNAL into PROBE from byte AT through the record before STOP.
+Never treat a damaged or incomplete slice as proof of delivery."
+  (let ((page (romacs-agent--journal-lines journal at)))
+    (unless page (error "Missing or incomplete result journal at byte %d" at))
+    (catch 'stop
+      (dolist (line (car page))
+        (let* ((record (romacs-agent--parse-line line))
+               (seq (and (hash-table-p record) (gethash "seq" record))))
+          (unless (eql seq (1+ (romacs-agent-seq probe)))
+            (error "Invalid result journal after record %d" (romacs-agent-seq probe)))
+          (romacs-agent--record probe record)
+          (when (= (1+ seq) stop) (throw 'stop nil))))
+      (unless (cdr page)
+        (error "Missing result records through %d" (1- stop)))
+      (cdr page))))
+
+(defun romacs-agent--restore-ends (session probe woken)
+  "Merge PROBE's results after WOKEN, keeping SESSION's newer live state."
+  (when (and (> (romacs-agent-done-seq probe) 0)
+             (>= (romacs-agent-done-seq probe) (romacs-agent-done-seq session))
+             (<= (romacs-agent-seq session) (romacs-agent-seq probe)))
+    (setf (romacs-agent-done-seq session) (romacs-agent-done-seq probe)
+          (romacs-agent-reply session) (romacs-agent-reply probe)
+          (romacs-agent-failed session) (romacs-agent-failed probe)))
+  (romacs-agent--merge-ends session woken (romacs-agent-ends probe)))
+
+(defun romacs-agent--merge-ends (session woken found)
+  "Merge FOUND after WOKEN into SESSION's ends, newest first.
+Keep SESSION's own results for any sequence it already has."
+  (let ((ends (romacs-agent-ends session))
+        (present (make-hash-table)))
+    (dolist (end ends) (puthash (car end) t present))
+    (setf (romacs-agent-ends session)
+          (sort (append ends (cl-loop for end in found
+                                      for seq = (car end)
+                                      when (and (> seq woken) (not (gethash seq present)))
+                                      collect end))
+                :key #'car :lessp #'>))))
+
 (defun romacs-agent--load-journal-tail (session manifest)
   "Restore ended SESSION from `journal.jsonl' via the Rust journal pager.
 Reads the whole file when <= 256 KiB and only the last turn when larger.
@@ -242,7 +307,8 @@ Signals on an unreadable journal; returns non-nil when handled."
     (let* ((attrs (file-attributes journal))
            (large (and attrs (integerp (file-attribute-size attrs)) (> (file-attribute-size attrs) 262144)))
            (page (romacs-agent--journal-page journal large))
-           (romacs-agent-event-functions nil))
+           (romacs-agent--held nil)
+           (romacs-agent-event-functions romacs-agent-replay-worker-functions))
       (if (not page) t
         (let* ((journal (romacs-agent-events-journal-page session (plist-get page :items) (plist-get page :hole)))
                (records (romacs-agent--page-records (if journal (cdr journal) (plist-get page :items)))))
@@ -278,7 +344,12 @@ query finds it.  Non-nil when handled."
   "SESSION, made from MANIFEST and its kept state back: attached when its
 supervisor runs, else its journal read on here."
   (if (romacs-agent--supervisor-listens-p session)
-      (romacs-agent--attach session 0)
+      (progn
+        ;; A refusal can precede even the end of load.  Defer recovery
+        ;; until catch-up, the end of the run or the last retry.
+        (when (gethash session romacs-agent--ends-partial)
+          (puthash session 'attaching romacs-agent--ends-partial))
+        (romacs-agent--attach session 0))
     ;; No supervisor: what the journal says is all there is, kept once
     ;; read.  Read or not, its state is not a supervisor's.
     (unwind-protect

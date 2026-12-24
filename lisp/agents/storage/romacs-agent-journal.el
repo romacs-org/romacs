@@ -48,8 +48,9 @@ none at all."
 
 (defun romacs-agent--input-transition (event input-seq done-seq driver-state compact-prompt answering)
   "Compute input EVENT's changes from the previous turn and driver state.
-ANSWERING is what the previous turn answered."
-  (let ((steer (> (or input-seq 0) done-seq)))
+ANSWERING is what the previous turn answered.  A turn an exit cut is told
+as an end (DONE-SEQ), but goes on resumed: EVENT's :steer says it is open."
+  (let ((steer (or (plist-get event :steer) (> (or input-seq 0) done-seq))))
     (list :begins (not steer)
           :answering (unless steer (romacs-agent--turn-answers (plist-get event :own) (plist-get event :messages)
                                                               answering))
@@ -86,7 +87,7 @@ and why."
                                    :text (or reply (plist-get event :reason))
                                    :window (plist-get room :window) :resets (plist-get room :resets))
                              (when-let* ((time (plist-get event :time))) (list :time time))
-                             (cl-loop for key in '(:moving :moving-since)
+                             (cl-loop for key in '(:moving :moving-since :moving-to :spent :below-full)
                                       for value = (plist-get (plist-get before :limited) key)
                                       when value append (list key value))))
           :context-window (or (plist-get event :context-window) (plist-get before :context-window))
@@ -109,34 +110,59 @@ run, or a harness whose driver cannot say): unknown."
     (cl-loop for (key value) on updates by #'cddr do (setq state (plist-put state key value)))
     (setf (romacs-agent-driver-state session) state)))
 
-(defun romacs-agent--exit-transition (event state input-seq completed-seq per-turn)
-  "Compute an exit EVENT's effect on the turn from its prior state."
-  (list :interrupted (and (not per-turn) (> (or input-seq 0) completed-seq))
-        :failure (unless (eq state 'idle)
+(defun romacs-agent--run-cut-p (session)
+  "Would ending SESSION's run cut off a turn the next run can resume?
+A turn begun after renewal but before relaunch belongs to the old conversation."
+  (and (not (romacs-agent-renewing session))
+       (not (romacs-agent--per-turn-p session))
+       (or (plist-get (romacs-agent-driver-state session) :turn-open)
+           (> (or (romacs-agent-input-seq session) 0) (romacs-agent-completed-seq session)))))
+
+(defun romacs-agent--exit-transition (session event)
+  "Compute the effect of exit EVENT before resetting SESSION's driver.
+A start that failed has told its own end, and why."
+  (list :interrupted (or (romacs-agent-interrupted session) (romacs-agent--run-cut-p session))
+        :failure (unless (memq (romacs-agent-state session) '(idle unstarted))
                    (format "the harness exited (%s) before its turn ended" (plist-get event :status)))
         :seq (or (plist-get event :seq) 0)))
 
+(defun romacs-agent--take-launch-end (session event)
+  "Take `unstarted' EVENT as the end of SESSION's launch; non-nil when new.
+A live one of a launch ended already, as by its deadline, corrects that
+end's reason.  Each replayed is its own launch's."
+  (if (and (eq (romacs-agent-state session) 'unstarted) (romacs-agent-caught-up session))
+      (when-let* ((end (assq (romacs-agent-done-seq session) (romacs-agent-ends session))))
+        (setf (nth 1 end) (plist-get event :text))
+        nil)
+    (setf (romacs-agent-done-seq session) (plist-get event :seq))))
+
 (defun romacs-agent--manifest-put (session &rest fields)
   "Write changed FIELDS (NAME VALUE ...) into SESSION's own manifest.
+FIELDS may also be one function returning the pairs after the file read.
 Replay copies share a path with the recorded session and leave it alone."
-  (unless (romacs-agent--replay-copy-p session)
-    (let* ((file (expand-file-name "manifest.json" (romacs-agent-dir session)))
-           ;; Read with null and false kept: they are written back.
-           (manifest (and (file-readable-p file)
-                          (with-temp-buffer
-                            (let ((coding-system-for-read 'utf-8)) (insert-file-contents file))
-                            (ignore-errors (json-parse-buffer :object-type 'hash-table
-                                                              :null-object :null :false-object :false))))))
-      (when (and manifest (cl-loop for (name value) on fields by #'cddr
-                                   thereis (not (equal (gethash name manifest) value))))
-        (cl-loop for (name value) on fields by #'cddr do (puthash name value manifest))
-        (romacs-agent--write-json file manifest)))))
+  (let ((file (expand-file-name "manifest.json" (romacs-agent-dir session))))
+    (when (and (not (romacs-agent--replay-copy-p session)) (file-readable-p file))
+      ;; Made before the read: making it lets another turn write FILE.
+      (let ((temporary (romacs-mcp-private-temporary file)))
+        (unwind-protect
+            ;; Read with null and false kept: they are written back.
+            (when-let* ((manifest (with-temp-buffer
+                                    (let ((coding-system-for-read 'utf-8)) (insert-file-contents file))
+                                    (ignore-errors (json-parse-buffer :object-type 'hash-table
+                                                                      :null-object :null :false-object :false))))
+                        (fields (if (functionp (car fields)) (funcall (car fields)) fields))
+                        ((cl-loop for (name value) on fields by #'cddr
+                                  thereis (not (equal (gethash name manifest) value)))))
+              (cl-loop for (name value) on fields by #'cddr do (puthash name value manifest))
+              (romacs-agent--write-json file manifest temporary))
+          (when (file-exists-p temporary) (delete-file temporary)))))))
 
 (defun romacs-agent--update-manifest (session &optional then)
   "Write SESSION's title back to its manifest.
 THEN, when given, is called once written."
-  (romacs-agent--manifest-put session "title" (romacs-agent-title session)
-                              "titleAuto" (romacs-agent--title-auto-json (romacs-agent-title-auto session)))
+  (romacs-agent--manifest-put
+   session (lambda () (list "title" (romacs-agent-title session)
+                            "titleAuto" (romacs-agent--title-auto-json (romacs-agent-title-auto session)))))
   (when then (funcall then)))
 
 (defun romacs-agent--record-echo (session input)
@@ -189,6 +215,7 @@ THEN, when given, is called once written."
                  (let ((streamed (romacs-agent-streamed session)))
                    (puthash value (or parent (gethash value streamed) t) streamed)))
                 (:compacting (setf (romacs-agent-compacting session) value))
+                (:driver-state (romacs-agent--apply-driver-state session value))
                 (:resume-at (setf (romacs-agent-driver-state session)
                                   (plist-put (romacs-agent-driver-state session) :resume-at value))))))
 
@@ -236,9 +263,10 @@ has startup steps."
   (or (not (romacs-agent--harness-get session :next))
       (plist-get (romacs-agent-driver-state session) :ready)))
 
-(defun romacs-agent--ready-state (state input-seq completed-seq)
-  "Derive the ready state from STATE and the last input and completion."
-  (if (and (memq state '(starting running)) (<= (or input-seq 0) completed-seq))
+(defun romacs-agent--ready-state (state input-seq completed-seq turn-open)
+  "Derive the ready state from STATE, INPUT-SEQ and COMPLETED-SEQ.
+TURN-OPEN also counts a replayed turn with no local input."
+  (if (and (memq state '(starting running)) (not turn-open) (<= (or input-seq 0) completed-seq))
       'idle
     state))
 
@@ -347,10 +375,17 @@ from seq 0: its `host.json' declares a ring, or a journal's hot tail
   (romacs-agent--dir-status (romacs-agent-dir session)))
 
 (defun romacs-agent--status-active-p (status)
-  "Whether host STATUS hash table shows running, starting, or attention."
-  (and (hash-table-p status)
-       (or (member (gethash "state" status) '("starting" "running" "ask"))
-           (> (or (gethash "attention" status) 0) 0))))
+  "Whether STATUS (a loaded session or host report) has work outstanding.
+An automatic reply stays pending until the journal echoes it."
+  (if (romacs-agent-p status)
+      (or (memq (romacs-agent-state status) '(starting running waiting-approval))
+          (> (hash-table-count (romacs-agent-approvals status)) 0)
+          (romacs-agent-startup-pending status)
+          (plist-get (romacs-agent-driver-state status) :owed))
+    (and (hash-table-p status)
+         (or (member (gethash "state" status) '("starting" "running" "ask"))
+             (not (eql (gethash "attention" status 0) 0))
+             (not (eql (gethash "asksBytes" status 0) 0))))))
 
 (defun romacs-agent--status-state (name)
   "Map host status string NAME to a `romacs-agent' state symbol, or nil."
@@ -359,18 +394,17 @@ from seq 0: its `host.json' declares a ring, or a journal's hot tail
     ("idle" 'idle) ("unstarted" 'unstarted) ("exited" 'ended)))
 
 (defvar romacs-agent--turns-partial (make-hash-table :test #'eq :weakness 'key)
-  "Sessions loaded from a partial tail whose full turn count is uncounted,
-each to how many turns were told since (`romacs-agent--turns-counted'),
-which a count made meanwhile must not add again.")
+  "Sessions loaded from a partial tail, or made from a row that says none,
+whose turns are uncounted till `romacs-agent--turns-counted' says them.")
 
 (defun romacs-agent--turns-counted (session count)
-  "Say SESSION's turns are COUNT, more than it counted: its records' tail
+  "Say SESSION's turns are COUNT, no fewer than it counted: its records' tail
 alone was read (a long journal's, a cold summary's, a ring's), and the
 turns before it are counted now (a full count, a host's status).  Each
 message it received meanwhile, stamped by the tail's count
 \(`romacs-agent--received'), is stamped by COUNT's instead."
-  (let ((by (- count (romacs-agent-turns session))) (told (gethash session romacs-agent--turns-partial)))
-    (when told (puthash session (+ told by) romacs-agent--turns-partial))
+  (remhash session romacs-agent--turns-partial)
+  (let ((by (- count (romacs-agent-turns session))))
     (setf (romacs-agent-turns session) count
           (romacs-agent-received session)
           (mapcar (lambda (m) (if (plist-get m :turn) (plist-put (copy-sequence m) :turn (+ by (plist-get m :turn))) m))
@@ -394,8 +428,12 @@ prompt a cold summary may not hold."
       (when (and (integerp done) (> done (romacs-agent-completed-seq session)))
         (setf (romacs-agent-completed-seq session) done
               (romacs-agent-done-seq session) done))
-      (when (and (not keep-seq) (integerp turns) (> turns (romacs-agent-turns session)))
+      (when (and (not keep-seq) (integerp turns) (>= turns (romacs-agent-turns session)))
         (romacs-agent--turns-counted session turns))
+      ;; An older host's says no count, and its ring holds its last turns alone.
+      (unless (or (integerp turns) (gethash session romacs-agent--turns-partial)
+                  (not (romacs-agent--cold-attach-host-p session)))
+        (puthash session 0 romacs-agent--turns-partial))
       (when (integerp request)
         (setf (romacs-agent-inputs session) (max (romacs-agent-inputs session) request)))
       (when (stringp failed) (setf (romacs-agent-failed session) failed))
@@ -532,22 +570,17 @@ Return `(:meta HASH :records LIST)' for a ring host, or nil otherwise."
         (when (process-live-p process) (delete-process process)))
       (romacs-agent--ring-snapshot (romacs-agent--ring-reply (apply #'concat (nreverse chunks)))))))
 
-(defun romacs-agent--attachment-record-kind (record notes-only)
-  "Classify RECORD received by an attachment.
-NOTES-ONLY is non-nil when the connection was opened for a notes host."
-  (cond ((not (hash-table-p record)) nil)
-        ((gethash "refused" record) (if notes-only 'notes-refused 'refused))
-        ((gethash "attached" record)
-         (cond (notes-only 'notes-attached)
-               ((eq (gethash "notesOnly" record) t) 'unexpected-notes-host)
-               (t 'attached)))
-        (t 'journal)))
+(defun romacs-agent--apply-handshake (session patch)
+  "Fold PATCH and reflect turns the harness starts without a local input."
+  (romacs-agent--apply-driver-state session patch)
+  (when (and (plist-get patch :turn-open) (eq (romacs-agent-state session) 'idle))
+    (setf (romacs-agent-state session) 'running)))
 
-(defun romacs-agent--attached-state (approvals-p input-seq completed-seq)
-  "Derive a detached session's state from APPROVALS-P and its turn cursors.
-INPUT-SEQ and COMPLETED-SEQ say whether the last turn is still underway."
+(defun romacs-agent--attached-state (approvals-p input-seq completed-seq &optional turn-open)
+  "Derive state from APPROVALS-P, INPUT-SEQ, COMPLETED-SEQ and TURN-OPEN.
+The cursors alone miss harness-initiated turns and writes awaiting echo."
   (cond (approvals-p 'waiting-approval)
-        ((> (or input-seq 0) completed-seq) 'running)
+        ((or turn-open (> (or input-seq 0) completed-seq)) 'running)
         (t 'idle)))
 
 (defun romacs-agent--apply-ring-attached (session process record)
@@ -558,8 +591,22 @@ REATTACH-EVENT)' for either, or nil.  Only a ring marks PROCESS and has a
   (let ((ring (and (hash-table-p record) (eq (gethash "ring" record) t))))
     (when (or ring (and (hash-table-p record) (eq (gethash "coldSummary" record) t)))
       (when ring (process-put process 'ring-host t))
-      (cons (romacs-agent--apply-status session record)
-            (and ring (list :type 'ring-reattach :host-seq (or (gethash "seq" record) 0)))))))
+      ;; The host can see a turn whose opening is missing from replay.
+      ;; An older host can also miss a resumed turn we saw open ourselves.
+      (when (integerp (gethash "turnSeq" record))
+        (romacs-agent--apply-handshake session '(:turn-open t)))
+      (let ((done (romacs-agent-completed-seq session))
+            (state (romacs-agent--apply-status session record)))
+        (when (and (eq state 'idle) (eq (romacs-agent-harness session) 'claude)
+                   (= done (romacs-agent-completed-seq session))
+                   (eq (plist-get (romacs-agent-driver-state session) :turn-open) t))
+          (setq state 'running))
+        ;; Older Claude hosts count automatic replies as user requests.
+        ;; Let the turn cursors decide when there is no approval to show.
+        (cons (unless (and (eq state 'waiting-approval) (eq (romacs-agent-harness session) 'claude)
+                           (zerop (hash-table-count (romacs-agent-approvals session))))
+                state)
+              (and ring (list :type 'ring-reattach :host-seq (or (gethash "seq" record) 0))))))))
 
 (defun romacs-agent--attach-from (session)
   "Initial attach `from' seq for SESSION: 0, its cold summary, on a first
@@ -659,7 +706,8 @@ Returns nil if any note names a harness switch or a null conversation id."
 (defconst romacs-agent--option-keys
   '((:model . "model") (:effort . "effort") (:role . "role") (:parent . "parent") (:request . "clientRequestId")
     (:wake . "wake") (:worktree . "worktree") (:branch . "branch") (:plan . "plan") (:plan-from . "planFrom")
-    (:mode . "mode") (:fork . "forkedFrom") (:tracked . "tracked"))
+    (:mode . "mode") (:fork . "forkedFrom") (:tracked . "tracked") (:turn-effort . "turnEffort")
+    (:objective . "objective"))
   "A session's start options and their manifest names.")
 
 (defun romacs-agent--selection-object (selection)
@@ -715,15 +763,15 @@ record: a record an earlier definition made reads it the same."
   (when-let* ((dir (romacs-agent-dir session)))
     (file-exists-p (expand-file-name "stopped" dir))))
 
-(defun romacs-agent--set-stopped (session stopped)
-  "Mark SESSION STOPPED by this editor, or not; STOPPED `reaped' when it
-was put to sleep (`romacs-agent-reaped-p').
+(defun romacs-agent--set-stopped (session stopped &optional temporary)
+  "Mark SESSION STOPPED.  A string identifies the run and turn cut,
+`reaped' means asleep and nil removes the marker.
 Return non-nil when an existing stop marker was removed."
   (when-let* ((dir (romacs-agent-dir session)))
     (let ((file (expand-file-name "stopped" dir)))
       (if stopped
-          ;; Replaced whole, as every file of a session is: none reads half of it.
-          (romacs-mcp-write-private file (lambda () (when (eq stopped 'reaped) (insert "reaped"))))
+          (let ((text (cond ((stringp stopped) stopped) ((eq stopped 'reaped) "reaped") (t ""))))
+            (romacs-mcp-write-private file (lambda () (insert text)) temporary))
         (when (file-exists-p file)
           (delete-file file)
           t)))))

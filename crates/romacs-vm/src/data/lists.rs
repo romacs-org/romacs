@@ -235,5 +235,12 @@ mod tests {
         let quit = vm.intern("quit");
         assert!(matches!(vm.mutator.propagated_escape, Some(crate::threaded::Escape::Signal(c, _)) if c == quit));
         assert!(!signal.due());
+        // Naming what ended a long list walks it again, and quits as well.
+        vm.mutator.propagated_escape = None;
+        let long = (0..4096).fold(Value::TRUE, |tail, _| vm.alloc_cons(Value::NIL, tail));
+        assert!(matches!(vm.spread_fault(long), Ok(crate::prim::Fault::Wrong("listp", Value::TRUE))));
+        assert!(signal.interrupt());
+        assert_eq!(vm.spread_fault(long).err().as_deref(), Some(crate::quit::ESCAPED));
+        assert!(!signal.due());
     }
 }

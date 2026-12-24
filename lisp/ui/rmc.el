@@ -170,7 +170,7 @@ edit, the multiple-choice prompt gains focus again.
 
 When `use-dialog-box' is t (the default), and the command using this
 function was invoked via the mouse, this function pops up a GUI dialog
-to collect the user input, but only if Emacs is capable of using GUI
+to collect the user input, but only if Romacs is capable of using GUI
 dialogs.  Otherwise, the function will always use text-mode dialogs.
 
 The return value is the matching entry from the CHOICES list.

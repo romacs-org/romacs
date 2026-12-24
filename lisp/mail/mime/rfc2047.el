@@ -912,7 +912,7 @@ them."
 
 (defun rfc2047-charset-to-coding-system (charset &optional allow-override)
   "Return coding-system corresponding to MIME CHARSET.
-If your Emacs implementation can't decode CHARSET, return nil.
+If Romacs can't decode CHARSET, return nil.
 
 If allow-override is given, use `mm-charset-override-alist' to
 map undesired charset names to their replacement.  This should

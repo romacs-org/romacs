@@ -16,6 +16,7 @@
 (require 'cl-lib)
 (require 'romacs-agent)
 (require 'romacs-agent-rpc)
+(require 'romacs-agent-service-path)
 (require 'romacs-agent-index)
 (require 'romacs-agent-service-peer)
 (require 'romacs-agent-service-subscriptions)
@@ -46,7 +47,7 @@ clients' and the relay's; a socket is deleted only while it is ours.")
 (defun romacs-agent-service-socket ()
   "Where the service listens: `service.sock' in a directory of its own in
 the agents' runtime directory, its user's alone."
-  (expand-file-name "service/service.sock" (romacs-agent--runtime-root)))
+  (expand-file-name "service.sock" (romacs-agent-service-directory "service")))
 
 ;;;###autoload
 (defun romacs-agent-service-start (&optional socket)
@@ -58,6 +59,7 @@ of this user's that nothing answers at."
   (when romacs-agent-service--listeners (user-error "The agents service already runs"))
   (romacs-agent-store--require-owner)
   (let ((socket (or socket (romacs-agent-service-socket))))
+    (when romacs-agent-service--listeners (user-error "The agents service already runs"))
     (condition-case err
         (progn
           (setq romacs-agent-service--generation (romacs-agent--uuid)

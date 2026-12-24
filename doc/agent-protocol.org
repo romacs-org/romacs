@@ -51,11 +51,24 @@ The editor can still read older records in the =events= table of
     host replays every record from seq N inclusive, then acknowledges
     with ={"attached":ID}=, or ={"attached":ID,"notesOnly":true}= from a
     notes-only host.  After that it sends each new record.
+    Ring and cold summary acknowledgements include =attention= and
+    =asksBytes= at the replay boundary.  Older hosts may omit both.
   - ={"write":LINE[,"journal":LINE]}= is journaled as =in= and written to
     the harness's stdin, journal first.
   - ={"note":OBJ}= is journaled as =note=.
   - The host may also say ={"refused":"attached"}= and
-    ={"storage":"failing"}=.
+    ={"storage":"failing"}=.  After 30 seconds of failed writes the
+    warning also goes to clients waiting for attachment that set
+    =storageWarnings= or =steal= to true in =attach=.  Older hosts
+    ignore the optional =storageWarnings= field.  Older editors can
+    take the first non-refusal as a relay claim, so their non-stealing
+    requests still wait for acceptance or refusal in silence.  Neither a
+    record nor an attachment is acknowledged by this warning.
+    Replay reports ={"storage":"gap"}= once
+    if it encounters malformed records.  The host preserves the damaged
+    bytes, separates an unterminated tail from the next record with a
+    newline and continues past unreadable records.  An I/O error aborts
+    replay without an acknowledgement.
 - *One attachment at a time.*  Another is refused unless it steals, which
   closes the first.
 - *Around it:* notes-only hosts, =--input= per-turn runs, =--seq-floor=
@@ -212,9 +225,15 @@ started by older builds keep working.
 - *Queued messages survive.*  Each session keeps its queue in
   =queued.json=.  A journal records the IDs delivered together.  A
   memory-only ring cannot prove delivery after a restart, so the editor
-  marks those messages =sending= before the write and removes them
-  afterward.  If it restarts between those steps, it keeps the messages
-  on disk and reports the uncertainty.  It never resends them on its own.
+  marks those messages =sending= before the write.  It removes each group
+  when the host echoes its IDs.  After reconnecting to the same host, it
+  retries only if the journal or the ring’s highest request number proves
+  the write was never recorded.  If the editor restarts before a ring
+  echoes a write, it keeps the messages
+  on disk and reports the uncertainty.  A gap in a journal also leaves
+  missing IDs uncertain.  =M-x romacs-agent-resolve-queued= shows the
+  full text and lets the user discard a saved message or explicitly
+  queue it again, at the risk of sending it twice.
 - *The restarted service recovers.*  It restores every session, attaches
   to each live host, and replays from each session's folded state.  An
   unanswered request in the records is pending again.  The command table
@@ -229,6 +248,19 @@ started by older builds keep working.
 
 * Protocol v1: =romacs-agents/1=
 
+** Current implementation limits
+The remote chat reports a queued send and its position when supplied.
+The host owns the queue.  Open replies still send empty =queue=,
+=answering= and =undelivered= arrays.  Queue changes and edits,
+=pending.answering=, =pending.taken= and answering again remain planned.
+=request-gone= carries no resolution.  Questions use their own options
+and leave =choices= empty.  An oversized request retains its handle,
+kind and time, with no choices.
+
+The client reopens from recent history on reconnect.  Resuming from a
+cursor, paging project and provider catalogs and enforcing the 128-byte
+=cid= limit remain planned.  Clients should respect that limit today.
+
 ** Framing
 - *Messages:* JSON-RPC 2.0.  One message per line on a Unix socket, and
   one per reassembled WebSocket text message through the relay.  Messages
@@ -239,6 +271,8 @@ started by older builds keep working.
   - =service-relay.sock= beside it, for the relay alone (below).
 
   Both are separate from the MCP endpoint the harness relays use.
+  Without =XDG_RUNTIME_DIR= the relay and service use =/tmp/romacsUID=
+  with the effective numeric user ID.  The fallback directories are private.
 - *Limits*, on the encoded message, envelope included:
   - a message is at most 1 MiB;
   - a reply is at most 1 MiB encoded.  Its units (below) fill at most
@@ -533,7 +567,7 @@ paging ever holds live delivery back.
     =handle.id= is the service's short id for the request; the harness's
     own request id, of any length, stays in the service.
   - =choices= lists what this harness accepts for this request:
-    - Claude: allow once, allow for the session, deny with a reason;
+    - Claude: allow once, allow for the session when offered, deny with a reason;
     - Codex: accept, accept for the session, decline; permissions in
       =turn= or =session= scope.
 - *Arriving and leaving.*  A request arrives as =pending.added=.  It
@@ -885,7 +919,7 @@ was accepted on and, on =service-relay.sock=, from =agents/transport=.
   opened and no token is made: SSH is the authentication, as it is for a
   shell.  RELAY is the far side's =romacs-relay=, by its path there (no
   login shell is assumed to find it).
-- *On the far side*, =romacs-relay stdio [--service PATH]= connects to
+- *On the far side*, =romacs-relay stdio [--owner | --service PATH]= connects to
   =service-relay.sock= and says first
   ={"jsonrpc":"2.0","method":"agents/transport","params":{"via":"ssh","login":USER,"peer":"ADDR PORT"}}=,
   USER being the account ssh logged into and the peer the client's
@@ -894,7 +928,11 @@ was accepted on and, on =service-relay.sock=, from =agents/transport=.
   line that names the transport, reads every line bounded (1 MiB), gives
   each write a deadline, and exits when either side ends: a dead link
   is EOF to both.
-- *Starting the service.*  When nothing answers at the socket, the relay
+- *Starting the service.*  Both =--owner= (the default address) and
+  =--service PATH= (an explicit address) require an existing service.
+  Catalog clients pass both for compatibility.  New relays use =--owner=,
+  older relays use the path expanded by the remote shell, which needs
+  =XDG_RUNTIME_DIR=.  Without either option, when nothing answers, the relay
   starts the headless service (below) and waits for it, 30 s at most,
   saying on stderr what it waits for and why it gave up.
 - *The client's side.*  The pipe is a process, never a pty.  Its
@@ -905,12 +943,18 @@ was accepted on and, on =service-relay.sock=, from =agents/transport=.
   =ControlPersist=, so a reconnect costs a new channel, not a new
   handshake.  The master's socket is in the agents' runtime directory;
   where its name would not fit a socket's, there is no master.  When the
-  pipe ends the client connects again, after 0.25 s, doubled each time
+  service rejects the protocol major version, reconnect manually after
+  upgrading.  Otherwise the client retries a closed pipe after 0.25 s, doubled each time
   up to 30 s until the machine has listed its sessions; it says hello and watches the
-  list and the sessions it follows afresh.  A service that has sent
-  no part of its list 20 s after the connection is made, or that leaves
-  a check unanswered 20 s, is given up on the same way: a live ssh link
-  does not mean a live service.  The check is a request any service
+  list and the sessions it follows afresh.  The client checks every 20 s for the
+  first list page or a reply to its one outstanding ping.  On SSH and
+  local sockets, each interval with incoming bytes buys another interval,
+  up to five extra (120 s total).  An interval without progress ends the
+  connection.  A URL relay only delivers whole WebSocket messages, so
+  the client allows two extra intervals even without visible progress
+  (60 s total).  A full 1 MiB page needs about 17 KB/s.  Including the
+  wait before sending the ping, detecting a dead URL link can take about
+  80 s instead of 40 s on a silent stream.  The check is a request any service
   answers at once; =agents/ping=, an unknown method, is refused at once.  ssh's
   =RemoteCommand= is set to none, so a host's configuration cannot
   replace the relay; a master's socket name with a space or a =%= is

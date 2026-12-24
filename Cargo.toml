@@ -16,6 +16,7 @@ members = [
     "crates/romacs-logo",
     "crates/romacs-regex",
     "crates/romacs-json",
+    "crates/romacs-agent-log",
     "crates/romacs-mcp",
     "crates/romacs-relay",
     "crates/romacs-allocator",
@@ -253,12 +254,6 @@ inherits = "release"
 lto = true
 codegen-units = 1
 
-[profile.stage]
-inherits = "release"
-lto = "off"
-codegen-units = 256
-incremental = true
-
 # Keep workspace crates fast to compile and easy to debug, while building their
 # third-party dependencies with release-like code generation. Cargo package
 # overrides cannot set `lto`, `panic`, or `rpath`, so those continue to inherit
@@ -352,6 +347,13 @@ inherits = "release"
 lto = "off"
 codegen-units = 16
 incremental = false
+
+# profile.gate made incremental, for the edit loop: `tools/dev-loop --profile
+# stage` and the editor that runs ERT while editing. Its builds never decide a
+# landing, an instruction count or a codegen test.
+[profile.stage]
+inherits = "gate"
+incremental = true
 
 # Cheap correctness feedback only; tools/dev-loop selects a bounded subset.
 # Compute-heavy parity/ratchet/performance and GUI suites stay on profile.gate.

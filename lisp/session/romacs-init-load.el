@@ -79,7 +79,7 @@ does not end) stops it as an error does."
           (if loads "\n" "") trace))
 
 (defun romacs-init-failed (message)
-  "Say the user's init stopped with MESSAGE as GNU's startup says it
+  "Say the user's init stopped with MESSAGE as startup.el says it
 \(startup.el `startup--load-user-init-file'): a warning of type
 `initialization' in *Warnings*, which the first frame shows, with a
 button that shows the backtrace there when one was kept.  The launch

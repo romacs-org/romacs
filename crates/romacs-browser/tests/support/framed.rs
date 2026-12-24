@@ -101,7 +101,7 @@ fn framed(dir: &Path, runtime: &Runtime, (node, formats): &(u64, Vec<(u32, u64)>
     if x.is_some() {
         display.push(("XDG_SESSION_TYPE".into(), "x11".into()));
     }
-    let (child, mut session, frames) = spawn_with(&staged, &dir.join("profile"), &Launch { frames: true, display });
+    let (child, mut session, frames) = spawn_with(&staged, &dir.join("profile"), &Launch { frames: true, display, ..Launch::default() });
     let display = Display::play(frames.expect("a frame socket"));
     session.send(&Request::Display { render_node: *node, formats: formats.clone() });
     session.until("Ready", |push| matches!(push, Push::Ready { .. }));

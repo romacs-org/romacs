@@ -1,4 +1,4 @@
-;;; tar-mode.el --- simple editing of tar files from GNU Emacs  -*- lexical-binding:t -*-
+;;; tar-mode.el --- simple editing of tar files  -*- lexical-binding:t -*-
 
 ;; Copyright (C) 1990-1991, 1993-2026 Free Software Foundation, Inc.
 
@@ -96,7 +96,7 @@
   :group 'data)
 
 (defcustom tar-anal-blocksize 20
-  "The blocksize of tar files written by Emacs, or nil, meaning don't care.
+  "The blocksize of tar files written by Romacs, or nil, meaning don't care.
 The blocksize of a tar file is not really the size of the blocks; rather, it is
 the number of blocks written with one system call.  When tarring to a tape,
 this is the size of the *tape* blocks, but when writing to a file, it doesn't
@@ -313,13 +313,13 @@ Only attributes that `tar-mode' can grok are mentioned.")
 
 (defun tar-header-block-tokenize (pos coding &optional disable-slash)
   "Return the `tar-header' of the header block at POS, or nil at an empty one.
-Signal an error if the buffer ends inside the block.  For a GNU
+Signal an error if the buffer ends inside the block.  For a GNU tar
 @LongLink or a pax extended header, return the header of the entry
 it describes, with the long name or the extended attributes applied.
 CODING is our best guess for decoding non-ASCII file names.
 DISABLE-SLASH, if non-nil, means don't decide an entry is a directory
 based on the trailing slash, only based on the \"link-type\" field
-of the file header.  This is used for \"old GNU\" Tar format."
+of the file header.  This is used for \"old GNU tar\" format."
   (if (> (+ pos 512) (point-max)) (error "Malformed Tar header"))
   (cl-assert (zerop (mod (- pos (point-min)) 512)))
   (cl-assert (not enable-multibyte-characters))
@@ -395,7 +395,7 @@ A regular file whose decoded NAME ends in a slash is a directory, type
           ((and (not disable-slash) (string-match "/\\'" name)) 5))))
 
 (defun tar--long-link-header (block data-start coding)
-  "Return the header after the GNU @LongLink header BLOCK, renamed.
+  "Return the header after the GNU tar @LongLink header BLOCK, renamed.
 The long name starts at DATA-START.  It names the next entry when
 BLOCK's link type is \"L\" and that entry's link target when \"K\"."
   (let* ((size (tar-parse-octal-integer block tar-size-offset tar-time-offset))

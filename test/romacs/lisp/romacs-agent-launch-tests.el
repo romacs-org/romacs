@@ -42,6 +42,76 @@ whatever TMPDIR is); `delivered' collects wakes."
                ((symbol-function 'run-at-time) #'ignore))
        (unwind-protect (progn ,@body) (delete-directory root t) (delete-directory run t)))))
 
+(defun romacs-agent-launch-tests--call (peer name args)
+  (romacs-mcp--enqueue
+   peer (romacs-mcp--object "jsonrpc" "2.0" "id" 1 "method" "tools/call"
+                            "params" (romacs-mcp--object "name" name "arguments" args))))
+
+(defun romacs-agent-launch-tests--dispatch-next ()
+  (should (zerop (romacs-mcp--retire 10)))
+  (let ((romacs-mcp--active (romacs-mcp--unqueue (pop romacs-mcp--queue))))
+    (romacs-mcp--dispatch (plist-get romacs-mcp--active :peer)
+                          (plist-get romacs-mcp--active :message))))
+
+(ert-deftest romacs-agent-launch-cancel-before-queued-delegation ()
+  (dolist (harness '(claude codex agy))
+    (romacs-agent-launch-tests--with
+      (let* ((owner (make-process :name "owner" :command '("cat") :noquery t))
+             (peer (make-process :name "caller" :command '("cat") :noquery t))
+             (romacs-mcp--peers (list owner peer)) (romacs-mcp--active nil)
+             (romacs-mcp--queue nil) (romacs-mcp--queued (make-hash-table :test #'equal))
+             (romacs-mcp-admission-paused t)
+             (romacs-mcp-tools (copy-alist romacs-mcp-tools))
+             (brief (romacs-mcp--object "task" "verify" "cwd" root))
+             started)
+        (unwind-protect
+            (cl-letf (((symbol-function 'romacs-agent-start)
+                       (lambda (&rest _) (setq started t) (user-error "Unexpected launch"))))
+              (load "romacs-agent-tools" nil t)
+              (setf (romacs-agent-harness child) harness)
+              (dolist (p romacs-mcp--peers) (process-put p 'legacy 'ready))
+              (process-put owner 'romacs-agent-session (romacs-agent-id parent))
+              (process-put peer 'romacs-agent-session (romacs-agent-id child))
+              (romacs-agent-launch-tests--call owner "romacs_task_cancel"
+                                               (romacs-mcp--object "taskId" (romacs-agent-id child)))
+              (romacs-agent-launch-tests--call peer "romacs_delegate_task" brief)
+              (dotimes (_ 2) (romacs-agent-launch-tests--dispatch-next))
+              (should (romacs-agent-cancelled child))
+              (should-not started)
+              (romacs-agent-launch-tests--call peer "romacs_delegate_task" brief)
+              (delete-process peer)
+              (should (= 1 (romacs-mcp--retire 10))))
+          (delete-process owner)
+          (when (process-live-p peer) (delete-process peer)))))))
+
+(ert-deftest romacs-agent-launch-cancel-during-task-preparation ()
+  (romacs-agent-launch-tests--with
+    (let* ((id (romacs-agent-id parent))
+           (romacs-agent--requests (make-hash-table :test #'equal))
+           (caller id)
+           (brief (romacs-mcp--object "task" "go" "cwd" root))
+           prepare started)
+      (cl-letf (((symbol-function 'romacs-agent-tools--caller) (lambda () caller))
+                ((symbol-function 'romacs-agent-worktree-create) (lambda (_cwd callback) (setq prepare callback)))
+                ((symbol-function 'romacs-agent-start) (lambda (&rest _) (setq started t) child)))
+        (let ((cell (romacs-agent-tools--isolating (cons id nil) root #'romacs-agent-start)))
+          (setf (romacs-agent-cancelled parent) t)
+          (funcall prepare (list :cwd root :path root :branch "work"))
+          (should (plist-get (car cell) :error)))
+        (should-error (romacs-agent-adopt-session (romacs-agent-id child) id "none") :type 'user-error)
+        (should-error (romacs-agent-tools--delegate (romacs-mcp--object "task" "go" "resume" "old" "cwd" root))
+                      :type 'user-error)
+        (setf (romacs-agent-cancelled child) t)
+        (romacs-agent--changed child)
+        (puthash (cons id "known") (romacs-agent-id child) romacs-agent--requests)
+        (should (equal (romacs-agent-id child)
+                       (gethash "taskId" (romacs-agent-tools--delegate
+                                          (romacs-mcp--object "task" "go" "clientRequestId" "known")))))
+        (should-not started)
+        (setq caller nil)
+        (romacs-agent-tools--delegate brief)
+        (should started)))))
+
 (ert-deftest romacs-agent-launch-a-missing-companion-is-an-error ()
   (let ((invocation-directory (file-name-as-directory (make-temp-file "romacs-bin-" t)))
         (exec-path nil))
@@ -54,6 +124,43 @@ whatever TMPDIR is); `delivered' collects wakes."
             (should-error (romacs-agent-start temporary-file-directory "go" "t" "claude") :type 'user-error)
             (should (= (hash-table-count romacs-agent--sessions) 0))))
       (delete-directory invocation-directory t))))
+
+(defun romacs-agent-launch-tests--early-exit (harness)
+  "Start HARNESS with a brief it never gets to read, beside a finished task."
+  (let ((timer (symbol-function 'run-at-time)))
+    (romacs-agent-launch-tests--with
+      (let* ((process-environment (append (list (concat "HOME=" root) (concat "XDG_STATE_HOME=" root)
+                                                (concat "XDG_RUNTIME_DIR=" run)) process-environment))
+             (prog (expand-file-name "fake" root))
+             (romacs-agent-claude-program prog) (romacs-agent-codex-program prog) (romacs-agent-agy-program prog)
+             (romacs-agent-providers '(("claude") ("codex") ("agy")))
+             (options (list :parent (romacs-agent-id parent) :wake "all")))
+        (with-temp-file prog (insert "#!/bin/sh\nexit 1\n"))
+        (set-file-modes prog #o700)
+        (cl-letf (((symbol-function 'run-at-time) timer)
+                  ((symbol-function 'romacs-agent--launch-unit) #'ignore)
+                  ((symbol-function 'romacs-agent--check-config-dir) #'ignore))
+          (let ((task (romacs-agent-start root "do the work" "task" (symbol-name harness) options))
+                (until (+ (float-time) 5)))
+            (setf (romacs-agent-options child) options (romacs-agent-state child) 'running)
+            (romacs-agent--raise child '(:type done :text "sibling" :seq 7))
+            (while (and (not delivered) (< (float-time) until)) (accept-process-output nil 0.05))
+            (should (romacs-agent-failed task))
+            (should (equal (gethash "status" (car (funcall (cadr (romacs-agent-tools--wait task 60000 (float-time))))))
+                           "failed"))
+            (should (string-search "sibling" (car delivered)))
+            (should (string-search "harness exited" (car delivered)))
+            (romacs-agent--unpublish task)
+            (setq task (romacs-agent--load (romacs-agent-dir task)))
+            (romacs-agent-tools--wake-missed)
+            (should (equal (romacs-agent-tools--status (romacs-agent-summary-held task)) "failed"))
+            (should-not (romacs-agent-tools--all-pending-p parent))
+            (romacs-agent-tools--flush parent)
+            (should (length= delivered 1))))))))
+
+(ert-deftest romacs-agent-launch-early-exit-releases-siblings ()
+  (dolist (harness '(claude codex agy))
+    (ert-info ((symbol-name harness)) (romacs-agent-launch-tests--early-exit harness))))
 
 (ert-deftest romacs-agent-launch-never-started-is-a-failed-end ()
   (romacs-agent-launch-tests--with
@@ -254,6 +361,67 @@ whatever TMPDIR is); `delivered' collects wakes."
               (should (string-match-p "No such directory" (romacs-agent-reply session))))))
       (delete-directory root t))))
 
+(ert-deftest romacs-agent-launch-a-refusal-past-the-deadline-corrects-its-end ()
+  ;; The deadline ended the launch, its harness left running: refused after
+  ;; that, its reason is the harness's, and its parent has one end of it,
+  ;; whether that end had gone to it by then, not yet, or was being told.
+  (require 'romacs-agent-codex)
+  (dolist (handed '(nil t telling))
+    (romacs-agent-launch-tests--with
+      (setf (romacs-agent-harness child) 'codex (romacs-agent-state child) 'starting (romacs-agent-caught-up child) t)
+      (let ((token (romacs-agent--attempt child)) (seq 0))
+        (cl-flet ((feed (key object)
+                    (romacs-agent--record child (romacs-mcp--object "seq" (cl-incf seq) key object)))
+                  (hand-on () (romacs-agent-tools--wake child) (romacs-agent-tools--flush parent)))
+          (cl-letf (((symbol-function 'romacs-agent--line) #'ignore))
+            (feed "note" (romacs-mcp--object "type" "run" "harness" "codex"))
+            (setf (romacs-agent-state child) 'starting)
+            (let* ((refuse (lambda (&rest _)
+                             (feed "in" (romacs-mcp--object
+                                         "id" "initialize:1" "method" "initialize"
+                                         "params" (romacs-mcp--object "capabilities" (romacs-mcp--object))))
+                             (feed "out" (romacs-mcp--object "id" "initialize:1" "error"
+                                                             (romacs-mcp--object "code" -1 "message" "bad")))))
+                   (observer (lambda (&rest _)
+                               (when (eq handed 'telling)
+                                 (setq handed nil)
+                                 (funcall refuse)
+                                 (setq refuse #'ignore))))
+                   (romacs-agent-event-functions (cons observer romacs-agent-event-functions)))
+              (romacs-agent--attempt-due child token)
+              (when handed (hand-on))
+              (funcall refuse)))
+          (should (eq (romacs-agent-state child) 'unstarted))
+          (should (equal (romacs-agent-reply child) "Codex could not start: bad"))
+          ;; Two would go in one wake.
+          (should (= (length (romacs-agent-ends child)) 1))
+          (hand-on)
+          (should (= (length delivered) 1))
+          (should (string-match-p (if handed "did not come up" "Codex could not start: bad") (car delivered)))
+          ;; The next launch's refusal is an end of its own.
+          (romacs-agent--attempt child)
+          (setf (romacs-agent-state child) 'starting)
+          (cl-letf (((symbol-function 'romacs-agent--line) #'ignore))
+            (feed "note" (romacs-mcp--object "type" "run" "harness" "codex"))
+            (feed "out" (romacs-mcp--object "id" "initialize:2" "error" (romacs-mcp--object "code" -1 "message" "again"))))
+          (hand-on)
+          (should (= (length delivered) 2)))))))
+
+(ert-deftest romacs-agent-launch-each-refused-launch-replayed-is-an-end ()
+  ;; Replayed, two refusals with no exit between (a host killed) are two
+  ;; launches': neither end is lost.
+  (require 'romacs-agent-codex)
+  (romacs-agent-launch-tests--with
+    (setf (romacs-agent-harness child) 'codex)
+    (let ((seq 0))
+      (dolist (why '("bad" "again"))
+        (dolist (record (list (list "note" (romacs-mcp--object "type" "run" "harness" "codex"))
+                              (list "out" (romacs-mcp--object "id" "initialize:1" "error"
+                                                              (romacs-mcp--object "code" -1 "message" why)))))
+          (romacs-agent--record-from-disk child (apply #'romacs-mcp--object "seq" (cl-incf seq) record)))))
+    (should (equal (mapcar #'cl-second (romacs-agent-ends child))
+                   '("Codex could not start: again" "Codex could not start: bad")))))
+
 (defun romacs-agent-launch-tests--resuming (body)
   "Call BODY with an ended session that can be resumed, with no supervisor,
 and two functions: FIRE calls its launch attempt's last deadline, DUE
@@ -400,3 +568,69 @@ the launched run's own `run' note ends it."
          (should-not (romacs-agent--caught-up-p session))
          (write (romacs-mcp--object "seq" 4 "t" 4.0 "exit" 0))
          (should (romacs-agent--caught-up-p session)))))))
+
+(defun romacs-agent-launch-tests--stop-boundary (session case)
+  "Try CASE at the instant SESSION asks the manager to reuse its unit."
+  (let* ((romacs-agent--unit-stops (make-hash-table :test #'equal))
+         (unit (concat "romacs-agent-" (romacs-agent--key (romacs-agent-id session))))
+         (client (make-pipe-process :name "old-stop" :noquery t))
+         (timer (timer-create)) (later (symbol-function 'run-at-time))
+         (cancel (symbol-function 'cancel-timer)) cancelled retry calls told boundary)
+    (unwind-protect
+        (cl-letf (((symbol-function 'romacs-agent--session-host-tracking) (lambda (_) 'unit))
+                  ((symbol-function 'romacs-agent--host-command) #'ignore)
+                  ((symbol-function 'romacs-agent--argv) (lambda (&rest _) '("fake")))
+                  ((symbol-function 'make-process) (lambda (&rest args) (push (plist-get args :sentinel) calls) client))
+                  ((symbol-function 'run-at-time)
+                   (lambda (delay repeat fn &rest args)
+                     (if (not (equal delay 5)) (apply later delay repeat fn args)
+                       (setq retry (lambda () (apply fn args))) timer)))
+                  ((symbol-function 'cancel-timer)
+                   (lambda (tm) (if (eq tm timer) (setq cancelled t) (funcall cancel tm))))
+                  ((symbol-function 'romacs-agent--launch-unit)
+                   (lambda (_unit _command)
+                     (when retry (funcall retry))
+                     (setq boundary (list (process-live-p client) (length calls) told (hash-table-count romacs-agent--unit-stops)))
+                     (not (eq case 'refused)))))
+          (romacs-agent--systemctl-stop unit (lambda (ok) (push ok told)))
+          (when (eq case 'paused)
+            (delete-process client)
+            (romacs-agent-launch-tests--signal (car calls) client)
+            (should retry))
+          (romacs-agent-launch-tests--reuse session case)
+          (should (equal boundary '(nil 1 (t) 0)))
+          (should (eq cancelled (eq case 'paused)))
+          (unless (eq case 'refused)
+            (romacs-agent-stop session)
+            (should (= (length calls) 2))
+            (setq retry nil)
+            (romacs-agent-launch-tests--signal (cadr calls) client)
+            (should-not retry)
+            (should (equal told '(t)))))
+      (when (process-live-p client) (delete-process client)))))
+
+(defun romacs-agent-launch-tests--signal (sentinel client)
+  (cl-letf (((symbol-function 'process-status) (lambda (_) 'signal)))
+    (funcall sentinel client "killed")))
+
+(defun romacs-agent-launch-tests--reuse (session case)
+  (let ((item (romacs-agent-item "waiting")))
+    (setf (romacs-agent-queue session) (list item))
+    (if (eq case 'refused)
+        (progn
+          (should-error (romacs-agent-resume session t))
+          (should (romacs-agent-failed session))
+          (should (equal (romacs-agent-queue session) (list item))))
+      (romacs-agent-resume session t))))
+
+(ert-deftest romacs-agent-launch-retires-stop-before-retry ()
+  (romacs-agent-launch-tests--resuming
+   (lambda (session _fire _due) (romacs-agent-launch-tests--stop-boundary session 'paused))))
+
+(ert-deftest romacs-agent-launch-retires-stop-before-reuse ()
+  (romacs-agent-launch-tests--resuming
+   (lambda (session _fire _due) (romacs-agent-launch-tests--stop-boundary session 'running))))
+
+(ert-deftest romacs-agent-launch-retires-stop-before-refusal ()
+  (romacs-agent-launch-tests--resuming
+   (lambda (session _fire _due) (romacs-agent-launch-tests--stop-boundary session 'refused))))

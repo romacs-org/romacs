@@ -124,7 +124,7 @@ loaded while finding the project and the worker has not."
 (defun romacs-project--warm (project)
   "Start a worker for PROJECT's commands unless the pool has one.
 A worker that cannot start (no world, the pool full) is simply not there:
-the commands then run GNU's definitions."
+the commands then run without one."
   (when (romacs-project--isolate-available-p project)
     (condition-case nil
         (isolate-warm (romacs-project--features project))
@@ -143,8 +143,8 @@ search that follows the prompt finds it ready."
 (defun romacs-project--spawn (project worker function &rest args)
   "Spawn FUNCTION with ARGS on WORKER, prepared for PROJECT: its future, or
 nil when WORKER will not take the job after all (its queue is full, its
-process is gone since it was found ready); the command then runs GNU's
-definition."
+process is gone since it was found ready); the command then runs without
+the worker."
   (condition-case nil
       (let ((future (apply #'isolate-spawn function
                            (append args (list :isolate worker :require (romacs-project--features project))))))
@@ -156,7 +156,7 @@ definition."
 
 (defun romacs-project--note (format &rest args)
   "Show FORMAT with ARGS in the echo area while a worker runs the job, and
-return it.  GNU's synchronous command shows nothing, so it is not logged."
+return it.  The message is not logged."
   (let ((message-log-max nil))
     (apply #'message format args)))
 
@@ -165,7 +165,7 @@ return it.  GNU's synchronous command shows nothing, so it is not logged."
 Clear the progress NOTE if the echo area still shows it.  WINDOW is
 selected and BUFFER made current as the command had them.  The window
 FUNCTION selects stays selected and its buffer is current after, as the
-command loop leaves them once GNU's command returns (command_loop_1):
+command loop leaves them once the command returns (command_loop_1):
 `xref-show-xrefs' selects its buffer's window, which then heads the
 buffer list, and the keys read next are looked up in that buffer."
   (when (equal (current-message) note)
@@ -200,7 +200,7 @@ buffer list, and the keys read next are looked up in that buffer."
 
 (defun romacs-project-find-file (original &optional include-all)
   "Around `project-find-file': enumerate in a ready worker, then complete
-and visit.  ORIGINAL runs as GNU's does with INCLUDE-ALL, or without a
+and visit.  ORIGINAL runs unchanged with INCLUDE-ALL, or without a
 ready worker, which is then warmed for the next time."
   (let* ((project (project-current t))
          ;; A small project enumerates faster in the session than a worker
@@ -247,7 +247,7 @@ and BUFFER it was invoked from, as the prompt and the visit would be."
 
 (defun romacs-project-find-regexp (original regexp)
   "Around `project-find-regexp': search in a ready worker, then show the
-xrefs.  ORIGINAL runs as GNU's does with a prefix argument, or without a
+xrefs.  ORIGINAL runs unchanged with a prefix argument, or without a
 ready worker, which is then warmed for the next time."
   (let* ((project (project-current t))
          (worker (and (not current-prefix-arg) (romacs-project--worker project)))

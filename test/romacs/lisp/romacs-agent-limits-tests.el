@@ -48,7 +48,7 @@ root, their limits in a fresh table; `kept' counts writes to disk."
 (defconst romacs-agent-limits-tests--overage
   "{\"type\":\"rate_limit_event\",\"rate_limit_info\":{\"rateLimitType\":\"seven_day_overage_included\",\"resetsAt\":1794801600,\"status\":\"rejected\",\"unifiedWindows\":{\"seven_day\":{\"resetsAt\":1794801600,\"status\":\"allowed_warning\",\"surpassedThreshold\":0.75,\"utilization\":0.98},\"seven_day_overage_included\":{\"resetsAt\":1794801600,\"status\":\"rejected\",\"surpassedThreshold\":1,\"utilization\":1}}}}")
 
-;; The usage endpoint's answer for an account just signed in: the windows
+;; The limits of an account just signed in: the windows
 ;; that do not apply null, the weekly allowance spent, and its overage
 ;; model's in `limits'.
 (defconst romacs-agent-limits-tests--endpoint
@@ -93,8 +93,8 @@ root, their limits in a fresh table; `kept' counts writes to disk."
       (should (equal (romacs-agent-limits-tests--ids (car spent)) '(("five_hour" 1.0))))
       (should (equal (cadr spent) '(:type handshake :state (:refused t)))))))
 
-(ert-deftest romacs-agent-limits-the-endpoint-names-no-phantoms ()
-  (let ((report (romacs-agent--claude-usage-report (romacs-agent-limits-tests--json romacs-agent-limits-tests--endpoint) 5.0)))
+(ert-deftest romacs-agent-limits-an-account-s-usage-names-no-phantoms ()
+  (let ((report (romacs-agent--claude-usage-report (romacs-agent-limits-tests--json romacs-agent-limits-tests--endpoint))))
     ;; A null window is not known, never 0%; the scoped one named by its model.
     (should (plist-get report :snapshot))
     (should (equal (romacs-agent-limits-tests--ids report) '(("seven_day" 1.0) ("seven_day_overage_included" 0.04))))
@@ -105,10 +105,10 @@ root, their limits in a fresh table; `kept' counts writes to disk."
     ;; The weekly allowance said in `limits' alone still binds.
     (let ((object (romacs-agent-limits-tests--json romacs-agent-limits-tests--endpoint)))
       (remhash "seven_day" object)
-      (should (equal (car (romacs-agent-limits-tests--ids (romacs-agent--claude-usage-report object 5.0)))
+      (should (equal (car (romacs-agent-limits-tests--ids (romacs-agent--claude-usage-report object)))
                      '("seven_day" 1.0))))
     ;; Nothing named: none applies, the windows known before go.
-    (let ((empty (romacs-agent--claude-usage-report (romacs-agent-limits-tests--json "{\"five_hour\":null}") 7.0)))
+    (let ((empty (romacs-agent--claude-usage-report (romacs-agent-limits-tests--json "{\"five_hour\":null}"))))
       (should (plist-get empty :snapshot))
       (should-not (plist-get (romacs-agent-usage-apply (romacs-agent-usage-apply nil report 5.0) empty 7.0) :windows)))))
 
@@ -349,8 +349,8 @@ root, their limits in a fresh table; `kept' counts writes to disk."
         (should (= passes 1))))))
 
 (ert-deftest romacs-agent-limits-a-live-session-is-asked-first ()
-  ;; Its Claude Code says its account's usage: no sign-in of Romacs's is
-  ;; read, no curl run.  With none, the endpoint; failing that, paused.
+  ;; Its Claude Code says its account's usage, no other run.  With none, one
+  ;; is run to say it; failing that, paused.
   (romacs-agent-limits-tests--with
     (let* ((live (make-process :name "romacs-limits-live" :command '("cat") :noquery t))
            (session (romacs-agent--make :id "lane" :harness 'claude :provider "claude" :state 'idle
@@ -359,22 +359,22 @@ root, their limits in a fresh table; `kept' counts writes to disk."
       (unwind-protect
           (cl-letf (((symbol-function 'romacs-agent--line) (lambda (_s line) (push line lines)))
                     ((symbol-function 'run-at-time) (lambda (_delay _repeat function &rest _) (push function later)))
-                    ((symbol-function 'romacs-agent--claude-usage)
-                     (lambda (home callback) (push (file-name-nondirectory home) asked)
-                       (funcall callback nil "token lapsed, start a session to refresh"))))
+                    ((symbol-function 'romacs-agent--probe-usage)
+                     (lambda (instance _probe callback) (push (plist-get instance :name) asked)
+                       (funcall callback nil "no answer"))))
             (puthash "lane" session romacs-agent--sessions)
             (dolist (name '("claude" "claude2"))
               (romacs-agent--ask-usage (cl-find name (romacs-agent-instances) :key (lambda (i) (plist-get i :name)) :test #'equal) (lambda (outcome) (push outcome outcomes))))
             (should (equal (gethash "subtype" (gethash "request" (car lines))) "get_usage"))
-            (should (equal asked '("two")))
+            (should (equal asked '("claude2")))
             (should (equal (reverse outcomes)
-                           '((:asked "lane") (:error "token lapsed, start a session to refresh"))))
+                           '((:asked "lane") (:error "no answer"))))
             (should (plist-get (romacs-agent-room-of "claude2") :paused))
             (should-not (romacs-agent-room-of "claude"))
             ;; Its session never answered (it ended, say): its harness is asked after all.
             (should (= (length later) 1))
             (funcall (car later))
-            (should (equal asked '("one" "two")))
+            (should (equal asked '("claude" "claude2")))
             (should (plist-get (romacs-agent-room-of "claude") :paused)))
         (delete-process live)))))
 
@@ -439,5 +439,43 @@ root, their limits in a fresh table; `kept' counts writes to disk."
     (let ((answer (romacs-agent-limits--tool (romacs-mcp--object "harness" "claude"))))
       (should (= (length (gethash "harnesses" answer)) 1)))
     (should-error (romacs-agent-limits--tool (romacs-mcp--object "harness" "nope")) :type 'user-error)))
+
+(ert-deftest romacs-agent-limits-start-prefers-model-room ()
+  (romacs-agent-limits-tests--with
+    (cl-letf (((symbol-function 'romacs-agent--check-companions) #'ignore)
+              ((symbol-function 'romacs-agent--launch) #'ignore)
+              ((symbol-function 'romacs-agent--attach) #'ignore))
+      (dolist (acct '("claude" "claude2"))
+        (romacs-agent-note-room
+         acct (romacs-agent--claude-usage-report
+               (romacs-mcp--object "model_scoped"
+                                   (vector (romacs-mcp--object "display_name" "Fable" "utilization"
+                                                               (if (equal acct "claude") 100 0))))
+               1.0)))
+      (cl-flet ((pick (model &optional pinned)
+                  (romacs-agent-provider (romacs-agent-start root nil nil (or pinned 'claude) (list :model model)))))
+        (should (equal (pick "fable") "claude2"))
+        (should (equal (pick "claude-fable-5-2") "claude2"))
+        (should (equal (pick "claude-fable-5-2[1m]") "claude2"))
+        (should (equal (pick "claude-opus-5-2") "claude"))
+        (should (equal (pick "claude-fablex-5-2") "claude"))
+        (should (equal (pick "fable" "claude") "claude"))
+        (should (equal (pick "fable-other") "claude"))
+        (should (equal (pick "opus") "claude"))
+        (should (equal (pick nil) "claude"))))))
+
+(ert-deftest romacs-agent-limits-pool-model-preference ()
+  (dolist (case '((agy "Claude & GPT" "claude") (codex "gpt-5" "gpt-5")))
+    (romacs-agent-limits-tests--with
+      (let* ((name (symbol-name (car case))) (second (concat name "2"))
+             (romacs-agent-providers (list (cons name (expand-file-name "one" root))
+                                           (cons second (expand-file-name "two" root)))))
+        (dolist (account (list name second))
+          (romacs-agent-note-room
+           account (list :snapshot t :windows
+                         (list (romacs-agent-usage-window "model" (if (equal name account) 1.0 0.1)
+                                                          nil :scope (nth 1 case))))))
+        (should (equal (plist-get (romacs-agent-pool-pick (car case) nil (nth 2 case)) :name) second))
+        (should (equal (plist-get (romacs-agent-pool-pick (car case) second (nth 2 case)) :name) name))))))
 
 ;;; romacs-agent-limits-tests.el ends here

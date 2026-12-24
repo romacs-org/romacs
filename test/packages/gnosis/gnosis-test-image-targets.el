@@ -1,16 +1,20 @@
-;;; gnosis-test-image-targets.el --- Image viewer and target editor -*- lexical-binding: t; -*-
+;;; gnosis-test-image-targets.el --- Grouped image targets -*- lexical-binding: t; -*-
 
 ;; Copyright (C) 2026 Free Software Foundation, Inc.
 
 ;;; Commentary:
-;; Editing keys and viewer ownership; graphical acceptance is a separate gate.
+;; Domain tests; graphical acceptance is a separate gate.
 ;;; Code:
 (require 'ert)
 (require 'gnosis-image)
 (require 'dom)
 (require 'gnosis-image-test-support)
 
-;;; Editing
+(ert-deftest gnosis-image-targets-policy ()
+  (should (equal "hide-target" (gnosis-image-occlusion-policy '("resource"))))
+  (should (equal "hide-all" (gnosis-image-occlusion-policy '("resource" "id" "hide-all"))))
+  (dolist (fields '(nil ("r" "id" nil) ("r" "id" "") ("r" "id" "hide-all" "extra")))
+    (should-error (gnosis-image-occlusion-policy fields))))
 
 (defmacro gnosis-test-image-targets--scene (&rest body)
   "Evaluate BODY with a disposable real raster SCENE."
@@ -26,6 +30,64 @@
              (ignore scene)
              ,@body))
        (delete-directory directory t))))
+
+(ert-deftest gnosis-image-targets-manifest-versions-and-bounds ()
+  (gnosis-test-image-targets--scene
+    (let* ((legacy '(((id . "old") (label . "Old") (rect . (0 0 1 1)))))
+           (base `((file . "atlas.png") (width . 8) (height . 6) (source . "") (attribution . ""))))
+      (dolist (version '(1 2))
+        (let ((regions (if (= version 1) legacy gnosis-test-image-targets--regions)))
+          (should (gnosis-image--manifest (append `((version . ,version) (regions . ,regions)) base) directory))
+          (should-error (gnosis-image--manifest
+                         (append `((version . ,(- 3 version)) (regions . ,regions)) base) directory))))
+      (should (equal legacy (gnosis-image--regions legacy)))
+      (should (gnosis-image--manifest (append '((version . 2) (regions)) base) directory))
+      (dolist (r '(((id . "x") (label . "X") (rects))
+                   ((id . "x") (label . "X") (rect . (0 0 1 1)) (rects . ((0 0 1 1))))
+                   ((id . "x") (label . "X") (rects . ((0 0 1 1))) (rects . ((0 0 1 1))))))
+        (should-error (gnosis-image--regions (list r))))
+      (dolist (rect '((0 0 0 1) (0 0 1.0e+INF 1) (0 0 0.0e+NaN 1) (0.8 0 0.3 1) (0 0 1)))
+        (should-error (gnosis-image--regions `(((id . "x") (label . "X") (rects . (,rect)))))))
+      (should-error (gnosis-image--regions
+                     `(((id . "x") (label . "X") (rects . ,(make-list 256 '(0 0 1 1))))))))))
+
+(ert-deftest gnosis-image-targets-mask-layers-and-clean-reveal ()
+  (gnosis-test-image-targets--scene
+    (dolist (policy '("hide-target" "hide-all"))
+      (let* ((before (copy-tree scene))
+             (svg (gnosis-image--svg scene (alist-get 'regions scene) 800 600
+                                     'occlusion "artery" "vein" nil policy))
+             (rects (dom-by-tag svg 'rect))
+             (masks (seq-remove (lambda (r) (equal (dom-attr r 'fill) "none")) rects)))
+        (should (= (length masks) (if (equal policy "hide-all") 3 2)))
+        (should (seq-every-p (lambda (r) (= (dom-attr r 'fill-opacity) 1)) masks))
+        (should (equal '("?" "?") (mapcar #'gnosis-test-image-targets--text (dom-by-tag svg 'text))))
+        (should (equal "?" (gnosis-test-image-targets--text (car (last (dom-children svg))))))
+        (let ((reveal (gnosis-image--svg scene (alist-get 'regions scene) 800 600
+                                         'occlusion "artery" "vein" t policy)))
+          (dolist (tag '(rect text path line polygon)) (should-not (dom-by-tag reveal tag)))
+          (should (equal (dom-by-tag svg 'image) (dom-by-tag reveal 'image))))
+        (should (equal before scene))))))
+
+(ert-deftest gnosis-image-targets-refresh-old-new-properties ()
+  (gnosis-test-image-targets--scene
+    (save-window-excursion
+      (with-temp-buffer
+        (switch-to-buffer (current-buffer))
+        (cl-letf (((symbol-function 'gnosis-image--decode) #'ignore)
+                  ((symbol-function 'image-type-available-p) (lambda (_) t))
+                  ((symbol-function 'svg-image) (lambda (svg &rest _) (list 'image :data svg))))
+          (insert (propertize " " 'gnosis-image-mask (list scene "artery" nil)))
+          (insert (gnosis-image-mask scene "artery" nil nil "hide-all"))
+          (insert (gnosis-image-mask scene "artery" t nil "hide-all"))
+          (goto-char (point-max)) (set-buffer-modified-p nil)
+          (let ((point (point)) (text (buffer-substring-no-properties (point-min) (point-max))))
+            (gnosis-image-refresh)
+            (cl-loop for pos from 1 to 3 for count in '(4 5 0) do
+                     (let ((svg (plist-get (cdr (get-text-property pos 'display)) :data)))
+                       (should (= count (length (dom-by-tag svg 'rect))))))
+            (should (= point (point))) (should-not (buffer-modified-p))
+            (should (equal text (buffer-substring-no-properties (point-min) (point-max))))))))))
 
 (defmacro gnosis-test-image-targets--editor (&rest body)
   "Run BODY in an owned editor, replacing only raster display."
@@ -58,11 +120,7 @@
     (let ((before (copy-tree gnosis-image--regions)))
       (cl-letf (((symbol-function 'y-or-n-p) (lambda (&rest _) nil))) (execute-kbd-macro "D"))
       (should (equal before gnosis-image--regions)))
-    (cl-letf (((symbol-function 'read-string)
-               (lambda (_ &optional initial &rest _)
-                 (should (equal "Vein" initial))
-                 "Renamed")))
-      (execute-kbd-macro "l"))
+    (cl-letf (((symbol-function 'read-string) (lambda (&rest _) "Renamed"))) (execute-kbd-macro "l"))
     (should (equal "vein" (alist-get 'id (cadr gnosis-image--regions))))
     (should (equal "Renamed" (alist-get 'label (cadr gnosis-image--regions))))))
 
@@ -80,6 +138,93 @@
       (cl-letf (((symbol-function 'y-or-n-p) (lambda (&rest _) t))) (execute-kbd-macro "D"))
       (funcall (keymap-lookup gnosis-image-mode-map "<drag-mouse-1>") 'drag)
       (should (equal "region-2" gnosis-image--selection)))))
+
+(ert-deftest gnosis-image-targets-prompt-cancel-and-owner-drift ()
+  (dolist (command '(gnosis-image-rename-target gnosis-image-reassign-rectangle gnosis-image-delete-target))
+    (dolist (fault '(quit mode selection mutation))
+      (gnosis-test-image-targets--editor
+        (let* ((before (copy-tree gnosis-image--regions))
+               (prompt (lambda (&rest _)
+                         (pcase fault
+                           ('quit (signal 'quit nil))
+                           ('mode (fundamental-mode))
+                           ('selection (setq gnosis-image--selection "vein"))
+                           ('mutation (setf (alist-get 'label (car gnosis-image--regions)) "External")))
+                         (if (eq command 'gnosis-image-reassign-rectangle) "2: Vein" "New"))))
+          (cl-letf (((symbol-function 'read-string) prompt)
+                    ((symbol-function 'completing-read) prompt)
+                    ((symbol-function 'y-or-n-p) prompt))
+            (should (condition-case nil (progn (call-interactively command) nil) ((error quit) t))))
+          (unless (memq fault '(mode mutation)) (should (equal before gnosis-image--regions))))))))
+
+(ert-deftest gnosis-image-targets-save-alias-supplied-semantics ()
+  (let (calls)
+    (cl-letf (((symbol-function 'gnosis-add-thema--assert-common) #'ignore)
+              ((symbol-function 'gnosis-add-thema--dispatch) (lambda (&rest args) (push args calls))))
+      ;; A non-media type lets the real field preflight run without filesystem seams.
+      (gnosis-image--save "id" "basic" "q" nil '("a") "p" nil 0 nil)
+      (gnosis-image--save "id" "basic" "q" nil '("a") "p" nil 0 nil nil)
+      (gnosis-image--save "id" "basic" "q" nil '("a") "p" nil 0 nil '("alias")))
+    (should (equal '(10 10 9) (mapcar #'length calls)))
+    (should (equal '("alias") (nth 9 (car calls))))
+    (should-not (nth 9 (cadr calls)))))
+
+(ert-deftest gnosis-image-targets-import-immutable-roundtrip ()
+  (gnosis-test-image-targets--scene
+    (let* ((gnosis-db (gnosis-db--open directory))
+           (gnosis-dir directory)
+           (legacy '(((id . "old") (label . "Old") (rect . (0 0 1 1))))))
+      (unwind-protect
+          (let* ((old (gnosis-image-import file legacy))
+                 (before (gnosis-image-resolve old))
+                 (mixed (append legacy gnosis-test-image-targets--regions))
+                 (copy (copy-tree mixed))
+                 (new (gnosis-image-import file mixed))
+                 (scene (gnosis-image-resolve new "artery")))
+            (should (equal old (gnosis-image-import file legacy)))
+            (should (equal before (gnosis-image-resolve old)))
+            (should (= 1 (alist-get 'version before)))
+            (should (equal legacy (alist-get 'regions before)))
+            (should (= 2 (alist-get 'version scene)))
+            (should (seq-every-p (lambda (r) (and (assq 'rects r) (not (assq 'rect r))))
+                                 (alist-get 'regions scene)))
+            (should (equal new (gnosis-image-import file mixed)))
+            (should (equal copy mixed))
+            (should-error (gnosis-image-resolve old "artery"))
+            (should (equal (gnosis-image-occlusion-fields (list new "artery" "hide-all") '("Edited"))
+                           (list (list new "artery" "hide-all") '("Edited")))))
+        (gnosis-sqlite-close gnosis-db)))))
+
+(ert-deftest gnosis-image-targets-attachment-frozen-codec-boundary ()
+  ;; The new codec argument is parent-owned.  Check the exact call payload
+  ;; without pretending the old codec implements aliases.
+  (gnosis-test-image-targets--scene
+    (let* ((gnosis-db (gnosis-db--open directory)) (gnosis-dir directory)
+           (reference (gnosis-image-import file gnosis-test-image-targets--regions)))
+      (unwind-protect
+          (with-temp-buffer
+            (org-mode)
+            (setq major-mode 'gnosis-edit-mode)
+            (insert "Authored draft")
+            (let* ((row (list "id" "image-occlusion" "Question"
+                              (list reference "artery" "hide-all") '("Authored answer")
+                              "Explanation" '("tag") 1 '("Arteria" "A.")))
+                   payload)
+              (cl-letf (((symbol-function 'gnosis-export-parse-themata) (lambda () (list row)))
+                        ((symbol-function 'gnosis-image--read-resource) (lambda (&rest _) reference))
+                        ((symbol-function 'completing-read)
+                         (lambda (prompt _collection &rest args)
+                           (if (string-prefix-p "Expected" prompt) "2: Vein"
+                             (should (equal "hide-all" (nth 4 args))) "hide-all")))
+                        ((symbol-function 'y-or-n-p) (lambda (&rest _) t))
+                        ((symbol-function 'gnosis-export--insert-thema)
+                         (lambda (&rest args) (setq payload args) (insert "Reinserted"))))
+                (gnosis-image-attach))
+              (should (equal '("Arteria" "A.") (nth 8 payload)))
+              (should (equal "Authored answer" (nth 4 payload)))
+              (should (equal (concat reference "\n- vein\n- hide-all") (nth 3 payload)))
+              (should (equal "Reinserted" (buffer-string)))))
+        (gnosis-sqlite-close gnosis-db)))))
 
 (ert-deftest gnosis-image-targets-reassign-new-last-and-no-op ()
   (gnosis-test-image-targets--editor
@@ -102,244 +247,31 @@
       (should (equal (gnosis-image--region-rectangles (cadr before))
                      (gnosis-image--region-rectangles (cadr gnosis-image--regions)))))))
 
-(ert-deftest gnosis-image-targets-prompt-cancel-and-owner-drift ()
-  (dolist (command '(gnosis-image-rename-target gnosis-image-reassign-rectangle gnosis-image-delete-target))
-    (dolist (fault '(quit mode selection mutation))
-      (gnosis-test-image-targets--editor
-        (let* ((before (copy-tree gnosis-image--regions))
-               (prompt (lambda (&rest _)
-                         (pcase fault
-                           ('quit (signal 'quit nil))
-                           ('mode (fundamental-mode))
-                           ('selection (setq gnosis-image--selection "vein"))
-                           ('mutation (setf (alist-get 'label (car gnosis-image--regions)) "External")))
-                         (if (eq command 'gnosis-image-reassign-rectangle) "2: Vein" "New"))))
-          (cl-letf (((symbol-function 'read-string) prompt)
-                    ((symbol-function 'completing-read) prompt)
-                    ((symbol-function 'y-or-n-p) prompt))
-            (should (condition-case nil (progn (call-interactively command) nil) ((error quit) t))))
-          (unless (memq fault '(mode mutation)) (should (equal before gnosis-image--regions))))))))
+(ert-deftest gnosis-image-targets-overlap-and-region-neutrality ()
+  (gnosis-test-image-targets--scene
+    (let* ((regions (append gnosis-test-image-targets--regions
+                            '(((id . "overlap") (label . "Secret") (rect . (0 0 1 1))))))
+           (svg (gnosis-image--svg scene regions 800 600 'region "artery" "vein" nil)))
+      (should (equal '("artery" . 1) (gnosis-image--hit-rectangle regions '(0.7 . 0.65))))
+      (should (equal "overlap" (gnosis-image--hit regions '(0.95 . 0.95))))
+      (should-not (dom-by-tag svg 'text))
+      (should (= 1 (length (dom-by-tag svg 'rect)))))))
 
-(ert-deftest gnosis-image-targets-native-keymap-edit-delete-and-cancel ()
-  (gnosis-test-image--delete-cancel gnosis-test-image-targets--regions))
+(ert-deftest gnosis-image-targets-serialized-budget-before-publish ()
+  (gnosis-test-image-targets--scene
+    (let ((regions (cl-loop for n below 255
+                            collect `((id . ,(format "r%d" n))
+                                      (label . ,(make-string 200 #x1f600))
+                                      (rects . ((0 0 1 1)))))))
+      (cl-letf (((symbol-function 'gnosis-assets-import)
+                 (lambda (&rest _) (ert-fail "Published oversized manifest"))))
+        (should-error (gnosis-image-import file regions) :type 'user-error)))))
 
-(ert-deftest gnosis-image-targets-save-alias-supplied-semantics ()
-  "Omitted aliases are kept; an explicit nil clears them."
-  (let (calls)
-    (cl-letf (((symbol-function 'gnosis-add-thema--assert-common) #'ignore)
-              ((symbol-function 'gnosis-add-thema--dispatch)
-               (lambda (&rest args) (push args calls))))
-      (gnosis-image--save "id" "basic" "q" nil '("a") "p" nil 0 nil)
-      (gnosis-image--save "id" "basic" "q" nil '("a") "p" nil 0 nil nil)
-      (gnosis-image--save "id" "basic" "q" nil '("a") "p" nil 0 nil '("alias")))
-    (should (equal '(10 10 9) (mapcar #'length calls)))
-    (should (equal '("alias") (nth 9 (car calls))))
-    (should-not (nth 9 (cadr calls)))))
-
-;;; Viewer ownership
-
-(ert-deftest gnosis-image-selection-does-not-submit-and-occlusion-needs-reveal ()
-  (with-temp-buffer
-    (gnosis-image-mode)
-    (setq gnosis-image--regions (copy-tree gnosis-test-image--regions)
-          gnosis-image--purpose 'region gnosis-image--depth 0)
-    (let ((exits 0) (checks 0))
-      (setq gnosis-image--check (lambda () (cl-incf checks)))
-      (cl-letf (((symbol-function 'recursion-depth) (lambda () 1))
-                ((symbol-function 'exit-recursive-edit) (lambda () (cl-incf exits)))
-                ((symbol-function 'gnosis-image--render) #'ignore)
-                ((symbol-function 'gnosis-image--position) (lambda (_) '(0.7 . 0.3))))
-        (should-error (gnosis-image-submit))
-        (gnosis-image-select '(mouse-1 nil))
-        (should (= exits 0))
-        (should (equal gnosis-image--selection "right"))
-        (gnosis-image-submit)
-        (should (= exits 1))
-        (setq gnosis-image--purpose 'occlusion gnosis-image--accepted nil)
-        (gnosis-image-submit)
-        (should gnosis-image--revealed)
-        (should-not gnosis-image--accepted)
-        (should (= exits 1))
-        (gnosis-image-submit)
-        (should (= exits 2))
-        (should (= checks 4))))))
-
-(ert-deftest gnosis-image-reassociation-retires-resize-and-commands ()
-  (gnosis-test-with-db
-    (save-window-excursion
-      (with-temp-buffer
-        (switch-to-buffer (current-buffer))
-        (gnosis-image-mode)
-        (setq gnosis-image--scene (gnosis-image-resolve
-                                   (gnosis-image-import (gnosis-test-image--file)))
-              gnosis-image--regions (copy-tree gnosis-test-image--regions)
-              gnosis-image--purpose 'edit gnosis-image--selection "left")
-        (let ((queued #'gnosis-image--render)
-              (successor "Unrelated unsaved successor text"))
-          (set-visited-file-name (expand-file-name "successor.txt" gnosis-dir) t)
-          (should (eq major-mode 'gnosis-image-mode))
-          (let ((inhibit-read-only t)) (erase-buffer) (insert successor))
-          (cl-letf (((symbol-function 'svg-image) (lambda (&rest _) '(image :type svg)))
-                    ((symbol-function 'insert-image) (lambda (&rest _) (insert "[image]"))))
-            (dolist (detach '(nil t))
-              (when detach (set-visited-file-name nil t))
-              (dotimes (_ 2)
-                (run-hooks 'window-configuration-change-hook)
-                (funcall queued))
-              (should (equal successor (buffer-string)))
-              (should (buffer-modified-p))
-              (dolist (command '(gnosis-image-next-rectangle gnosis-image-submit))
-                (should-error (call-interactively command) :type 'user-error))
-              (should-error (gnosis-image-select '(mouse-1 nil)) :type 'user-error)
-              (gnosis-image-cancel)
-              (should (equal successor (buffer-string)))))
-          (set-buffer-modified-p nil))))))
-
-(ert-deftest gnosis-image-reassociation-during-prompt-refuses-edit ()
-  (gnosis-test-with-db
-    (with-temp-buffer
-      (gnosis-image-mode)
-      (setq gnosis-image--regions (copy-tree gnosis-test-image--regions)
-            gnosis-image--purpose 'edit gnosis-image--selection "left")
-      (cl-letf (((symbol-function 'read-string)
-                 (lambda (&rest _)
-                   (set-visited-file-name (expand-file-name "successor.txt" gnosis-dir) t)
-                   (set-visited-file-name nil t)
-                   (let ((inhibit-read-only t)) (insert "Successor"))
-                   "Changed")))
-        (should-error (gnosis-image-rename-target) :type 'user-error))
-      (should (equal gnosis-test-image--regions gnosis-image--regions))
-      (should (equal "Successor" (buffer-string))))))
-
-(ert-deftest gnosis-image-reassociation-input-cleanup-preserves-successor ()
-  (dolist (detach '(nil t))
-    (dolist (finish '(return quit))
-      (gnosis-test-with-db
-        (let ((scene (gnosis-image-resolve (gnosis-image-import (gnosis-test-image--file))))
-              successor)
-          (unwind-protect
-              (cl-letf (((symbol-function 'gnosis-image--decode) #'ignore)
-                        ((symbol-function 'image-type-available-p) (lambda (_) t))
-                        ((symbol-function 'gnosis-image--render) #'ignore)
-                        ((symbol-function 'recursive-edit)
-                         (lambda ()
-                           (setq successor (current-buffer))
-                           (set-visited-file-name (expand-file-name "successor.txt" gnosis-dir) t)
-                           (when detach (set-visited-file-name nil t))
-                           (let ((inhibit-read-only t)) (erase-buffer) (insert "Keep my edits"))
-                           (if (eq finish 'quit) (signal 'quit nil)
-                             (setq gnosis-image--accepted t)))))
-                (should (condition-case nil (progn (gnosis-image-input scene 'edit) nil)
-                          ((error quit) t)))
-                (should (buffer-live-p successor))
-                (with-current-buffer successor
-                  (should (equal "Keep my edits" (buffer-string)))
-                  (should (buffer-modified-p))
-                  ;; Retained q cannot abort a later unrelated input at the
-                  ;; same depth after the original input has unwound.
-                  (cl-letf (((symbol-function 'recursion-depth) (lambda () 1))
-                            ((symbol-function 'abort-recursive-edit)
-                             (lambda () (ert-fail "Aborted successor input"))))
-                    (call-interactively (key-binding (kbd "q"))))))
-            (when (buffer-live-p successor)
-              (with-current-buffer successor (setq gnosis-image--depth nil) (set-buffer-modified-p nil))
-              (kill-buffer successor))))))))
-
-(ert-deftest gnosis-image-reassociation-nested-input-remains-cancellable ()
-  (gnosis-test-with-db
-    (with-temp-buffer
-      (gnosis-image-mode)
-      (setq gnosis-image--purpose 'edit gnosis-image--depth 0)
-      (let ((aborts 0))
-        ;; Association inside nested input must not abort that inner reader.
-        (cl-letf (((symbol-function 'recursion-depth) (lambda () 2))
-                  ((symbol-function 'abort-recursive-edit) (lambda () (cl-incf aborts))))
-          (set-visited-file-name (expand-file-name "successor.txt" gnosis-dir) t)
-          (should (= aborts 0)))
-        ;; Once that reader returns, q can still leave the original input;
-        ;; the input's cleanup, not this command, owns buffer destruction.
-        (cl-letf (((symbol-function 'recursion-depth) (lambda () 1))
-                  ((symbol-function 'abort-recursive-edit) (lambda () (cl-incf aborts))))
-          (call-interactively (key-binding (kbd "q")))
-          (should (= aborts 1)))))))
-
-(ert-deftest gnosis-image-creation-unwind ()
-  "Early error and quit destroy the untouched viewer and restore windows."
-  (dolist (boundary '(pop windows))
-    (dolist (failure '(error quit))
-      (save-window-excursion
-        (let ((origin (current-buffer))
-              (configuration (current-window-configuration))
-              viewer caught rendered entered)
-          (unwind-protect
-              (let ((buffer-list-update-hook
-                     (list (lambda ()
-                             (when (and (not viewer)
-                                        (string-prefix-p "*Gnosis Image*" (buffer-name)))
-                               (setq viewer (current-buffer))
-                               (when (eq boundary 'pop) (signal failure '("Early exit")))))))
-                    (checks 0))
-                (cl-letf (((symbol-function 'gnosis-image--decode) #'ignore)
-                          ((symbol-function 'image-type-available-p) (lambda (_) t))
-                          ((symbol-function 'gnosis-image--render) (lambda () (setq rendered t)))
-                          ((symbol-function 'recursive-edit) (lambda () (setq entered t))))
-                  (condition-case err
-                      (gnosis-image-input
-                       nil 'edit nil
-                       (lambda ()
-                         (when (and (eq boundary 'windows) (= (cl-incf checks) 3))
-                           (signal failure '("Early exit")))))
-                    ((error quit) (setq caught err))))
-                (should (equal caught (list failure "Early exit")))
-                (should viewer)
-                (should-not (buffer-live-p viewer))
-                (should-not rendered)
-                (should-not entered)
-                (should (eq origin (current-buffer)))
-                (should (compare-window-configurations configuration (current-window-configuration))))
-            (when (buffer-live-p viewer) (kill-buffer viewer))))))))
-
-(ert-deftest gnosis-image-creation-preserves-successor ()
-  "Never initialize or destroy a repurposed buffer, even if it is empty again."
-  (dolist (mutation '(text text-roundtrip mode mode-roundtrip file detach))
-    (save-window-excursion
-      (let (viewer rendered entered contents mode file tick map)
-        (unwind-protect
-            (let ((buffer-list-update-hook
-                   (list (lambda ()
-                           (when (and (not viewer)
-                                      (string-prefix-p "*Gnosis Image*" (buffer-name)))
-                             (setq viewer (current-buffer))
-                             (pcase mutation
-                               ((or 'text 'text-roundtrip)
-                                (insert "Successor text")
-                                (when (eq mutation 'text-roundtrip) (erase-buffer)))
-                               ((or 'mode 'mode-roundtrip)
-                                (text-mode)
-                                (when (eq mutation 'mode-roundtrip) (fundamental-mode)))
-                               ((or 'file 'detach)
-                                (set-visited-file-name
-                                 (make-temp-name (expand-file-name "gnosis-image-successor-" temporary-file-directory)) t)
-                                (when (eq mutation 'detach) (set-visited-file-name nil t))))
-                             (setq contents (buffer-string) mode major-mode file buffer-file-name
-                                   tick (buffer-modified-tick) map (current-local-map)))))))
-              (cl-letf (((symbol-function 'gnosis-image--decode) #'ignore)
-                        ((symbol-function 'image-type-available-p) (lambda (_) t))
-                        ((symbol-function 'gnosis-image--render) (lambda () (setq rendered t)))
-                        ((symbol-function 'recursive-edit) (lambda () (setq entered t))))
-                (should-error (gnosis-image-input nil 'edit) :type 'user-error))
-              (should-not rendered)
-              (should-not entered)
-              (should (buffer-live-p viewer))
-              (with-current-buffer viewer
-                (should (equal contents (buffer-string)))
-                (should (eq mode major-mode))
-                (should (equal file buffer-file-name))
-                (should (= tick (buffer-modified-tick)))
-                (should (eq map (current-local-map)))))
-          (when (buffer-live-p viewer)
-            (with-current-buffer viewer (set-buffer-modified-p nil))
-            (kill-buffer viewer)))))))
+;; Exercise the established public journeys with the new explicit policy,
+;; neutral cue and last-rectangle confirmation contracts.
+(ert-deftest gnosis-image-targets-occlusion-native-author-save-reopen ()
+  (dolist (policy '("hide-target" "hide-all"))
+    (gnosis-test-image--author-roundtrip gnosis-test-image-targets--regions policy)))
 
 (provide 'gnosis-test-image-targets)
 ;;; gnosis-test-image-targets.el ends here

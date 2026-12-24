@@ -1,4 +1,4 @@
-;;; desktop.el --- save partial status of Emacs when killed -*- lexical-binding: t -*-
+;;; desktop.el --- save partial status of Romacs when killed -*- lexical-binding: t -*-
 
 ;; Copyright (C) 1993-1995, 1997, 2000-2026 Free Software Foundation,
 ;; Inc.
@@ -156,15 +156,15 @@ Used at desktop read to provide backward compatibility.")
 ;; ----------------------------------------------------------------------------
 
 (defgroup desktop nil
-  "Save status of Emacs when you exit."
+  "Save status of Romacs when you exit."
   :group 'frames)
 
 ;;;###autoload
 (define-minor-mode desktop-save-mode
   "Toggle desktop saving (Desktop Save mode).
 
-When Desktop Save mode is enabled, the state of Emacs is saved from one
-session to another.  The saved Emacs \"desktop configuration\" includes the
+When Desktop Save mode is enabled, the state of Romacs is saved from one
+session to another.  The saved \"desktop configuration\" includes the
 buffers, their file names, major modes, buffer positions, window and frame
 configuration, and some important global variables.
 
@@ -173,19 +173,17 @@ to t, or add this line in your init file:
 
     (desktop-save-mode 1)
 
-When this mode is enabled, Emacs will save the desktop when it exits
+When this mode is enabled, Romacs will save the desktop when it exits
 \(this may prompt you, see the option `desktop-save').  The next time
-Emacs starts, if this mode is active it will restore the desktop.
+Romacs starts, if this mode is active it will restore the desktop.
 
 To manually save the desktop at any time, use the command \\[desktop-save].
 To load it, use \\[desktop-read].
 
-Once a desktop file exists, Emacs will auto-save it according to the
+Once a desktop file exists, Romacs will auto-save it according to the
 option `desktop-auto-save-timeout'.
 
-To see all the options you can set, browse the `desktop' customization group.
-
-For further details, see info node `(emacs)Saving Emacs Sessions'."
+To see all the options you can set, browse the `desktop' customization group."
   :global t
   (if desktop-save-mode
       (desktop-auto-save-enable)
@@ -197,7 +195,7 @@ For further details, see info node `(emacs)Saving Emacs Sessions'."
 
 (defcustom desktop-save 'ask-if-new
   "Specifies whether the desktop should be saved when it is killed.
-A desktop is killed when the user changes desktop or quits Emacs.
+A desktop is killed when the user changes desktop or quits Romacs.
 Possible values are:
    t             -- always save.
    ask           -- always ask.
@@ -240,14 +238,14 @@ Possible values are:
    t          -- load anyway.
    nil        -- don't load.
    ask        -- ask the user.
-   check-pid  -- load if locking Emacs process is missing locally.
+   check-pid  -- load if locking Romacs process is missing locally.
 
 If the value is nil, or `ask' and the user chooses not to load
 the desktop, the normal hook `desktop-not-loaded-hook' is run.
 
-If the value is `check-pid', load the desktop if the Emacs
+If the value is `check-pid', load the desktop if the Romacs
 process that has locked it is not running on the local machine.
-This should not be used in circumstances where the locking Emacs
+This should not be used in circumstances where the locking Romacs
 might still be running on another machine.  That could be the
 case if you have remotely mounted (NFS) paths in
 `desktop-dirname'."
@@ -261,12 +259,12 @@ case if you have remotely mounted (NFS) paths in
 
 (defcustom desktop-base-file-name
   (convert-standard-filename ".emacs.desktop")
-  "Name of file for Emacs desktop, excluding the directory part."
+  "Name of the desktop file, excluding the directory part."
   :type 'file)
 
 (defcustom desktop-base-lock-name
   (convert-standard-filename ".emacs.desktop.lock")
-  "Name of lock file for Emacs desktop, excluding the directory part."
+  "Name of the desktop lock file, excluding the directory part."
   :type 'file
   :version "22.2")
 
@@ -295,7 +293,7 @@ May be used to show a Dired buffer."
 (defcustom desktop-not-loaded-hook nil
   "Normal hook run when the user declines to reuse a desktop file.
 Run in the directory in which the desktop file was found.
-May be used to deal with accidental multiple Emacs jobs."
+May be used to deal with accidental multiple Romacs jobs."
   :type 'hook
   :options '(desktop-save-mode-off save-buffers-kill-emacs)
   :version "22.2")
@@ -460,7 +458,7 @@ Possible values are:
 
 (defcustom desktop-restore-eager t
   "Number of buffers to restore immediately.
-Remaining buffers are restored lazily (when Emacs is idle).
+Remaining buffers are restored lazily (when Romacs is idle).
 If value is t, all buffers are restored immediately."
   :type '(choice (const t) integer)
   :version "22.1")
@@ -617,7 +615,7 @@ DIRNAME omitted or nil means use `desktop-dirname'."
 
 (defconst desktop-header
 ";; --------------------------------------------------------------------------
-;; Desktop File for Emacs
+;; Desktop File for Romacs
 ;; --------------------------------------------------------------------------
 " "Header to place in Desktop file.")
 
@@ -635,7 +633,7 @@ Only valid during frame saving & restoring; intended for internal use.")
 ;; ----------------------------------------------------------------------------
 ;; Desktop file conflict detection
 (defvar desktop-file-modtime nil
-  "When the desktop file was last modified to the knowledge of this Emacs.
+  "When the desktop file was last modified to the knowledge of this Romacs.
 Used to detect desktop file conflicts.")
 
 (defun desktop--get-file-modtime ()
@@ -659,8 +657,8 @@ These records can be freely reordered, deleted, or new ones added.
 However, for compatibility, don't modify the functions for existing records.")
 
 (defun desktop-owner (&optional dirname)
-  "Return the PID of the Emacs process that owns the desktop file in DIRNAME.
-Return nil if no desktop file found or no Emacs process is using it.
+  "Return the PID of the Romacs process that owns the desktop file in DIRNAME.
+Return nil if no desktop file found or no Romacs process is using it.
 DIRNAME omitted or nil means use `desktop-dirname'."
   (let (owner
 	(file (desktop-full-lock-name dirname)))
@@ -674,7 +672,7 @@ DIRNAME omitted or nil means use `desktop-dirname'."
 	 owner)))
 
 (defun desktop--emacs-pid-running-p (pid)
-  "Return non-nil if an Emacs process whose ID is PID might still be running."
+  "Return non-nil if a Romacs process whose ID is PID might still be running."
   (when-let* ((attr (process-attributes pid)))
     (let ((proc-cmd (alist-get 'comm attr))
           (my-cmd (file-name-nondirectory (car command-line-args)))
@@ -712,7 +710,7 @@ Using it may cause conflicts.  Use it anyway? " owner))))
     (_ t)))
 
 (defun desktop-claim-lock (&optional dirname)
-  "Record this Emacs process as the owner of the desktop file in DIRNAME.
+  "Record this Romacs process as the owner of the desktop file in DIRNAME.
 DIRNAME omitted or nil means use `desktop-dirname'."
   (write-region (number-to-string (emacs-pid)) nil
 		(desktop-full-lock-name dirname)))
@@ -906,9 +904,6 @@ QUOTE may be `may' (value may be quoted),
      (if (condition-case nil (read (format "%S" value)) (error nil))
          (cons 'may value)
        (let ((copy (copy-sequence value)))
-         ;; Romacs: a secret in it is starred before its mark goes.
-         (dotimes (i (length copy))
-           (when (get-text-property i 'romacs-secret copy) (aset copy i ?*)))
          (set-text-properties 0 (length copy) nil copy)
          (cons 'may copy))))
     ((symbolp value)
@@ -1090,7 +1085,7 @@ Likewise the initial frame of a daemon sesion."
 
 ;;;###autoload
 (defun desktop-save (dirname &optional release only-if-changed version)
-  "Save the state of Emacs in a desktop file in directory DIRNAME.
+  "Save the state of Romacs in a desktop file in directory DIRNAME.
 Optional argument RELEASE non-nil says we're done with this
 desktop, in which case this function releases the lock of the
 desktop file in DIRNAME.
@@ -1102,22 +1097,19 @@ not rewrite the file.
 To restore the desktop, use `desktop-read'.
 
 This function can save the desktop in either format version
-208 (which only Emacs 25.1 and later can read) or version
-206 (which is readable by any Emacs from version 22.1 onwards).
+208 or the older version 206.
 By default, it will use the same format the desktop file had when
 it was last saved, or version 208 when writing a fresh desktop
 file.
 
 To upgrade a version 206 file to version 208, call this command
 explicitly with a prefix argument: \\[universal-argument] \\[desktop-save].
-If you are upgrading from Emacs 24 or older, we recommend to do
-this once you decide you no longer need compatibility with versions
-of Emacs before 25.1.
+Do this once nothing that reads only version 206 needs the file.
 
 To downgrade a version 208 file to version 206, use a double prefix
 argument: \\[universal-argument] \\[universal-argument] \\[desktop-save].
 
-Emacs will ask for confirmation when you upgrade or downgrade your
+Romacs will ask for confirmation when you upgrade or downgrade your
 desktop file.
 
 In a non-interactive call, VERSION can be given as an integer, either
@@ -1161,13 +1153,13 @@ no questions asked."
                ((equal version '(4))
                 (if (or (eq desktop-io-file-version 208)
                         (yes-or-no-p "Save desktop file in format 208 \
-\(Readable by Emacs 25.1 and later only)? "))
+\(Older readers cannot load it)? "))
                     208
                   (or desktop-io-file-version desktop-native-file-version)))
                ((equal version '(16))
                 (if (or (eq desktop-io-file-version 206)
                         (yes-or-no-p "Save desktop file in format 206 \
-\(Readable by all Emacs versions since 22.1)? "))
+\(Older readers can load it)? "))
                     206
                   (or desktop-io-file-version desktop-native-file-version)))
                ((memq version '(206 208))
@@ -1183,7 +1175,7 @@ no questions asked."
 	   desktop-header
 	   ";; Created " (current-time-string) "\n"
 	   ";; Desktop file format version " (format "%d" desktop-io-file-version) "\n"
-	   ";; Emacs version " emacs-version "\n")
+	   ";; emacs-version " emacs-version "\n")
 	  (save-excursion (run-hooks 'desktop-save-hook))
 	  (goto-char (point-max))
 	  (insert "\n;; Global section:\n")
@@ -1303,7 +1295,7 @@ directories listed in `desktop-path'.  If a desktop file is found, it
 is processed and `desktop-after-read-hook' is run.  If no desktop file
 is found, clear the desktop and run `desktop-no-desktop-file-hook'.
 Interactively, with prefix arg \\[universal-argument], ask for DIRNAME.
-This function is a no-op when Emacs is running in batch mode.
+This function is a no-op when Romacs is running in batch mode.
 It returns t if a desktop file was loaded, nil otherwise.
 \n(fn DIRNAME)"
   (interactive "i\nP")

@@ -1,5 +1,7 @@
 """What the small gate selects, from a real repository's history: what the
 change since its base reaches (tools/lib/impact.py)."""
+import contextlib
+import io
 import os
 from pathlib import Path
 import runpy
@@ -65,8 +67,8 @@ class ChangedFilter(unittest.TestCase):
         self.assertEqual(self.selected(), impact.test_file('romacs-vm::quit_async') + ' | ' + ONLY_STRUCTURAL)
 
     def test_host_backed_python_suite_selects_its_rust_runner(self):
-        self.write('tools/tests/test_elisp_runner.py')
-        self.assertIn(impact.test_file('romacs-vm::elisp_runner'), self.selected())
+        self.write('crates/romacs-vm-gui/harness/test_find_file_live.py')
+        self.assertIn(impact.test_file('romacs-vm-gui::find_file'), self.selected())
 
     def test_docs_and_test_commands_select_no_rust_tests(self):
         self.write('doc/x.org', 'AGENTS.md', 'tools/tests/test_x.py',
@@ -91,6 +93,20 @@ class ChangedFilter(unittest.TestCase):
                              cwd=self.repo, capture_output=True, text=True)
         self.assertEqual(req.returncode, 1, req.stdout + req.stderr)
         self.assertIn('required tests did not pass', req.stdout)
+
+    def test_a_change_names_the_live_harnesses_no_gate_runs(self):
+        self.write('crates/romacs-vm-gui/harness/popup_live.py')
+        out = subprocess.run([sys.executable, '-B', str(ROOT / 'tools/gate'), 'changed'],
+                             cwd=self.repo, capture_output=True, text=True)
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertIn('live harnesses separate, not run: popup\n', out.stdout)
+        self.assertIn('no Rust test reached', out.stdout)
+        # Beside Rust tests too.
+        self.write('crates/romacs-vm/tests/quit_async.rs')
+        printed = io.StringIO()
+        with contextlib.redirect_stdout(printed):
+            self.assertIn('binary_id(romacs-vm::quit_async)', self.selected())
+        self.assertIn('not run: popup\n', printed.getvalue())
 
     def cache_run(self, home, **settings):
         result = subprocess.run([sys.executable, '-IB', str(ROOT / 'tools/gate'), 'changed'],

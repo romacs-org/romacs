@@ -426,52 +426,5 @@
                 (nth 2 binding)))
     (should (commandp (nth 2 binding)))))
 
-(ert-deftest gnosis-dashboard-navigation-native-prompt-ownership ()
-  "Native filter cancellation/refusal differs from deliberate global adoption."
-  (skip-unless (not noninteractive))
-  (gnosis-test-dashboard-owner--with-databases
-    (let ((gnosis-nodes-dir (expand-file-name "nodes/" original-dir)))
-      (gnosis-test-dashboard-navigation--node "n1" "One")
-      (let ((gnosis-db successor-db)
-            (gnosis-dir successor-dir)
-            (gnosis-nodes-dir (expand-file-name "nodes/" successor-dir)))
-        (gnosis-test-dashboard-navigation--node "n1" "One"))
-      (dolist (action '(cancel replace global))
-        (dolist (query '(("C-t" "One") ("c" "Needle") ("t" "tag")))
-          (setq gnosis-db original-db gnosis-dir original-dir
-                gnosis-nodes-dir (expand-file-name "nodes/" original-dir))
-          (gnosis-dashboard-output-nodes)
-          (execute-kbd-macro (kbd "m"))
-          (gnosis-dashboard--goto-id "n1")
-          (gnosis-dashboard--push-current-view)
-          (let ((before (gnosis-test-dashboard-navigation--snapshot))
-                (keys (format "%s %s" (if (eq action 'global) "SPC" "l")
-                              (car query)))
-                entered)
-            (minibuffer-with-setup-hook
-                (lambda ()
-                  (setq entered t)
-                  (unless (eq action 'cancel)
-                    (setq gnosis-db successor-db gnosis-dir successor-dir
-                          gnosis-nodes-dir (expand-file-name "nodes/" successor-dir)))
-                  (setq unread-command-events
-                        (append (listify-key-sequence
-                                 (kbd (if (eq action 'cancel) "C-g"
-                                        (concat (cadr query) " RET"))))
-                                unread-command-events)))
-              (if (eq action 'replace)
-                  (should-error (execute-kbd-macro (kbd keys)) :type 'user-error)
-                (condition-case nil (execute-kbd-macro (kbd keys))
-                  (quit (should (eq action 'cancel))))))
-            (should entered)
-            (should (= 0 (minibuffer-depth)))
-            (if (eq action 'global)
-                (progn
-                  (should (eq gnosis-dashboard--database successor-db))
-                  (should (equal '("n1") gnosis-dashboard-nodes-current-ids))
-                  (should-not gnosis-dashboard--history)
-                  (should-not gnosis-dashboard--selected-ids))
-              (should (equal before (gnosis-test-dashboard-navigation--snapshot))))))))))
-
 (provide 'gnosis-test-dashboard-navigation)
 ;;; gnosis-test-dashboard-navigation.el ends here

@@ -194,11 +194,11 @@ fn a_cached_pattern_costs_no_copy_and_no_translation_table() {
     let mut vm = Vm::new();
     vm.install_lisp_prelude().unwrap();
     let buffer = "with-temp-buffer (dotimes (_ 200) (insert \"  (defun example (arg) ;; comment here\\n\")) (goto-char 400)";
-    // 1315–1320 for the failed prefix test and 3326 for the string match
-    // against GNU 1146/1702. Both pay for hashing and dynamic variable
-    // checks. Reuse a guarded compiled pattern at the call site and
-    // keep the backtracking and register storage across string matches.
-    for (body, bound) in [("(looking-at \"[ \\t]*(def\")", 1650.0), ("(string-match \"b+\" \"aabbcc\")", 3750.0)] {
+    // 1175 for the failed prefix test and 2156 for the string match,
+    // against GNU 1146/1702. They were 1278 and 3236 while each call
+    // hashed the pattern's text, made room for the match and prepared to
+    // hear a quit.
+    for (body, bound) in [("(looking-at \"[ \\t]*(def\")", 1350.0), ("(string-match \"b+\" \"aabbcc\")", 2450.0)] {
         let cost = per_call_in(&mut vm, buffer, body);
         println!("{body}: {cost:.1}");
         assert!(cost > 0.0 && cost < bound, "{body} costs {cost:.0} instructions a call");

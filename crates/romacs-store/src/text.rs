@@ -4,8 +4,6 @@
 //! buffer every byte has GNU width 1; in a multibyte buffer raw bytes above
 //! 127 have GNU width 2 (`#x3FFF00 + b`).
 
-#[cfg(test)]
-mod low_ascii_tests;
 mod ltr;
 mod piece;
 mod remove;
@@ -99,14 +97,6 @@ impl Text {
     #[inline]
     pub fn is_ascii(&self) -> bool {
         !self.tree.summary_ref().is_some_and(TextSummary::non_ascii)
-    }
-
-    /// An O(1) upper bound in characters on runs of codes
-    /// 0..=32 (including horizontal blanks). Counts complete chunks and
-    /// two boundary chunks. Declines if the cached total saturated.
-    #[must_use]
-    pub fn low_ascii_run_bound(&self) -> Option<usize> {
-        self.tree.summary().low_ascii_run_bound()
     }
 
     /// Are all internal bytes in RANGE printable ASCII, including space?

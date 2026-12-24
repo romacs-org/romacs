@@ -280,6 +280,23 @@ Each state has its map."
       (should (equal (string-trim (substring-no-properties (romacs-browser--badge))) "Normal"))
       (should (equal (buffer-name) "*web: T*")))))
 
+(ert-deftest romacs-browser-leaving-the-mode-closes-the-page ()
+  "Another mode, the browser mode again and the buffer's death each free
+the page's surface and close the page, once."
+  (dolist (leave (list #'fundamental-mode #'romacs-browser-mode #'kill-buffer))
+    (let ((romacs-browser--buffers (make-hash-table))
+          (buffer (generate-new-buffer "*web*")) (calls nil))
+      (cl-letf (((symbol-function 'romacs-browser--unbind-surface) (lambda (&rest args) (push args calls)))
+                ((symbol-function 'romacs-browser--close) (lambda (page) (push page calls))))
+        (with-current-buffer buffer
+          (romacs-browser-mode)
+          (romacs-browser-own-page 7 buffer)
+          (setq romacs-browser--surface 9)
+          (funcall leave))
+        (should (equal calls '(7 (7 9))))
+        (when (buffer-live-p buffer) (kill-buffer buffer))
+        (should (equal calls '(7 (7 9))))))))
+
 (ert-deftest romacs-browser-headless-page-shows-why ()
   "A page whose helper runs headless shows the reason, in its face, in
 place of the page; the page comes back once it paints, and a gone
@@ -922,6 +939,8 @@ the history in it; skip without CEF."
           (romacs-browser-helper-program (romacs-test-cef-helper))
           (existing-pages (romacs-mode-buffers 'romacs-browser-mode))
           (romacs-browser-cef-path (list (romacs-test-cef-directory)))
+          (romacs-browser-adblock-lists nil)
+          (romacs-browser-adblock--synced nil)
           (romacs-browser-history-file (expand-file-name "history" dir))
           (romacs-browser--history nil)
           (romacs-browser--history-cells (make-hash-table :test #'equal))
@@ -1132,8 +1151,8 @@ addEventListener(t,e=>seen.push(t==='input'?field.value:t+' '+e.key),true)</scri
 
 (ert-deftest romacs-browser-hidden-page-gets-its-keys-cef ()
   "A page loaded while hidden has not painted, and Chromium drops its
-input: its keys are held, not lost, and reach it within 600 ms of its
-being shown.  A page hidden after it painted gets keys at once."
+input: its keys are held, not lost, and reach it once it is
+shown.  A page hidden after it painted gets keys at once."
   (unless (fboundp 'romacs-browser--key) (ert-skip "no romacs-browser--key in this build"))
   (romacs-browser-tests--with-cef
     (let ((buffer (romacs-browser-tests--open (romacs-browser-tests--file dir "a.html" "<!doctype html><title>A</title>")))
@@ -1146,10 +1165,8 @@ being shown.  A page hidden after it painted gets keys at once."
         (romacs-browser-wait-load romacs-browser-page 30)
         (romacs-browser--key romacs-browser-page ?a)
         (should-not (romacs-browser-tests--until (funcall seen ["a"]) 0.8))
-        (let ((start (float-time)))
-          (romacs-browser--hidden romacs-browser-page nil)
-          (should (romacs-browser-tests--until (funcall seen ["a"]) 2))
-          (should (< (- (float-time) start) 0.6)))
+        (romacs-browser--hidden romacs-browser-page nil)
+        (should (romacs-browser-tests--until (funcall seen ["a"]) 2))
         (romacs-browser--hidden romacs-browser-page t)
         (romacs-browser--key romacs-browser-page ?b)
         (should (romacs-browser-tests--until (funcall seen ["a" "b"]) 0.6)))

@@ -40,7 +40,7 @@
 
 ;; Display: You can display a hierarchy as a tabulated list using
 ;; `hierarchy-tabulated-display' and as an expandable/foldable tree
-;; using `hierarchy-convert-to-tree-widget'.  The
+;; using `hierarchy-tree-display'.  The
 ;; `hierarchy-labelfn-*' functions will help you display each item of
 ;; the hierarchy the way you want it.
 
@@ -60,6 +60,7 @@
 (require 'map)
 (require 'subr-x)
 (require 'cl-lib)
+(require 'romacs-tree)
 
 
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
@@ -554,74 +555,42 @@ nil.  The buffer is returned."
       (tabulated-list-print))
     buffer))
 
-(declare-function widget-convert "wid-edit")
-(defun hierarchy--create-delayed-tree-widget (elem labelfn indent childrenfn)
-  "Return a list of tree-widgets for the children generated.
+;;; Display as a tree
 
-ELEM is the element of the hierarchy passed from
-`hierarchy-convert-to-tree-widget'; it and the CHILDRENFN are used to generate
-the children of the element dynamically.
+(defun hierarchy--insert-node (hierarchy item labelfn depth childrenfn)
+  "Insert ITEM of HIERARCHY as a tree node labelled by LABELFN at DEPTH.
+CHILDRENFN, when non-nil, discovers the children of ITEM and of all under it."
+  (let* ((childrenfn (or childrenfn (map-elt (hierarchy--delaying-parents hierarchy) item)))
+         (children (lambda () (if childrenfn (funcall childrenfn item) (hierarchy-children hierarchy item)))))
+    (romacs-tree-insert
+     (string-trim-right (hierarchy-labelfn-to-string labelfn item depth) "\n+") depth item
+     (and (or childrenfn (funcall children))
+          (lambda (section)
+            (romacs-tree-fill section
+                              (lambda ()
+                                (dolist (child (funcall children))
+                                  (hierarchy--insert-node hierarchy child labelfn (1+ depth) childrenfn)))))))))
 
-LABELFN is the same function passed to `hierarchy-convert-to-tree-widget'.
-
-INDENT is the same function passed to `hierarchy-convert-to-tree-widget'.
-
-CHILDRENFN is the function used to discover the children of ELEM."
-  (lambda (_widget)
-    (mapcar
-     (lambda (item)
-       (widget-convert
-        'tree-widget
-        :tag (hierarchy-labelfn-to-string labelfn item indent)
-        :expander (hierarchy--create-delayed-tree-widget
-                   item
-                   labelfn
-                   (1+ indent)
-                   childrenfn)))
-     (funcall childrenfn elem))))
-(defun hierarchy-convert-to-tree-widget (hierarchy labelfn)
-  "Return a tree-widget for HIERARCHY.
+(defun hierarchy-tree-display (hierarchy labelfn &optional buffer)
+  "Display HIERARCHY as a foldable tree in a new buffer, its roots open.
 
 LABELFN is a function taking an item of HIERARCHY and an indentation
 value (a number) as parameter and inserting a string to be displayed as a
-node label."
-  (require 'wid-edit)
-  (require 'tree-widget)
-  (hierarchy-map-tree (lambda (item indent children)
-                        (let ((childrenfn (map-elt
-                                           (hierarchy--delaying-parents hierarchy)
-                                           item)))
-                          (apply
-                           #'widget-convert
-                           (list 'tree-widget
-                                 :tag (hierarchy-labelfn-to-string labelfn item indent)
-                                 (if childrenfn :expander :args)
-                                 (if childrenfn
-                                     (hierarchy--create-delayed-tree-widget
-                                      item
-                                      labelfn
-                                      (1+ indent)
-                                      childrenfn)
-                                   children)))))
-                      hierarchy))
+node label.  An item's children are looked up when it is first opened.
 
-(defun hierarchy-tree-display (hierarchy labelfn &optional buffer)
-  "Display HIERARCHY as a tree widget in a new buffer.
-
-HIERARCHY and LABELFN are passed unchanged to
-`hierarchy-convert-to-tree-widget'.
-
-The tree widget is displayed in BUFFER, or a newly created buffer if
-nil.  The buffer is returned."
-  (let ((buffer (or buffer (generate-new-buffer "*hierarchy-tree*")))
-        (tree-widget (hierarchy-convert-to-tree-widget hierarchy labelfn)))
+The tree is displayed in BUFFER, or a newly created buffer if nil.  The
+buffer is returned."
+  (let ((buffer (or buffer (generate-new-buffer "*hierarchy-tree*"))))
     (with-current-buffer buffer
-      (setq-local buffer-read-only t)
-      (let ((inhibit-read-only t))
-        (erase-buffer)
-        (widget-create tree-widget)
-        (goto-char (point-min))
-        (special-mode)))
+      (romacs-tree-mode)
+      (setq-local revert-buffer-function
+                  (lambda (&rest _)
+                    (romacs-tree-draw
+                     (lambda ()
+                       (dolist (root (hierarchy-roots hierarchy))
+                         (hierarchy--insert-node hierarchy root labelfn 0 nil))))
+                    (romacs-sections-expand-all (romacs-sections-roots))))
+      (revert-buffer))
     buffer))
 
 (provide 'hierarchy)

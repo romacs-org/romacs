@@ -30,8 +30,8 @@
     :backing-store not-useful :save-under not-useful
     :planes 3 :color-cells 0 :visual-class static-gray
     :color nil :grayscale nil :display-type mono :background-mode dark)
-  "The capabilities of the display Romacs has without a GUI.
-Each value is pinned GNU's batch answer for its initial terminal.")
+  ;; Each value is pinned GNU's batch answer for its initial terminal.
+  "The capabilities of the display Romacs has without a GUI.")
 
 (defvar romacs-display romacs-display-headless
   "The capabilities of Romacs's display, a plist.
@@ -95,10 +95,11 @@ terminal's is one."
 (defun romacs--x-display-get (display key)
   "The KEY capability of Romacs's display, for an x-display- query on DISPLAY.
 DISPLAY is nil, the display's name, a live terminal or a live frame, else
-signal as pinned GNU's pgtk build does: `wrong-type-argument' for a dead
+signal: `wrong-type-argument' for a dead
 terminal or frame or another object, an error for a name of no display.
-Without a graphic display, signal what pinned GNU signals in batch,
-where the only terminal is the initial one, terminal 0."
+Without a graphic display, the only terminal is the initial one,
+terminal 0."
+  ;; The errors are those pinned GNU's pgtk build and batch mode signal.
   (let ((graphic (romacs-display-get :graphic)))
     (cond ((stringp display)
            (unless (and graphic (romacs--display-name-p display))
@@ -167,7 +168,7 @@ else the record's KEY, on a graphic display only."
 
 (defun romacs-frame--scroll-bar-size (frame)
   "Return zero for either dimension since Romacs draws no scroll bars.
-Like GNU's frame size queries, accept nil and deleted frames."
+Accept nil and deleted frames."
   (unless (or (null frame) (framep frame))
     (signal 'wrong-type-argument (list 'framep frame)))
   0)
@@ -440,7 +441,7 @@ active one, so even with FORCE it stays (VM2-WIN5)."
     (error "Attempt to delete the sole active display terminal")))
 
 (defun suspend-emacs (&optional stuffstring)
-  "Stop Emacs and return to the superior process.
+  "Stop Romacs and return to the superior process.
 Run `suspend-hook' first and `suspend-resume-hook' after the process
 continues.  STUFFSTRING has nowhere to go: Romacs has no terminal input."
   (interactive "")
@@ -458,10 +459,10 @@ continues.  STUFFSTRING has nowhere to go: Romacs has no terminal input."
 
 (defvar use-default-font-for-symbols t
   "If non-nil, use the default face's font for symbols and punctuation.
-By default, Emacs will try to use the default face's font for
+By default, Romacs will try to use the default face's font for
 displaying symbol and punctuation characters, disregarding the
 fontsets, if the default font can display the character.
-Set this to nil to make Emacs honor the fontsets instead.")
+Set this to nil to make Romacs honor the fontsets instead.")
 
 (put 'fontset-info 'char-table-extra-slots 1)
 
@@ -663,7 +664,8 @@ face specs for the new background mode."
 ;; (VM2-COMPOSE1). Everywhere else GNU's answer is nil.
 
 (defun romacs--composition-position (pos)
-  "GNU fix_position: a marker's position or an integer, else an error."
+  ;; As GNU's fix_position.
+  "Return a marker's position or an integer POS, else signal an error."
   (cond ((markerp pos)
          (or (marker-position pos) (error "Marker does not point anywhere")))
         ((integerp pos) pos)

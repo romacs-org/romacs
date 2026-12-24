@@ -7,8 +7,7 @@
 //! itself (`startup::resume_loadup`), after anything of its own process
 //! (a private HOME), as a restored launch does. A world is keyed by this
 //! executable and records every file its boot read, so a rebuilt
-//! executable or an edited Lisp file builds it again. `--gnu-lisp`, whose
-//! launch has no world, boots from source in every process. Anywhere else
+//! executable or an edited Lisp file builds it again. Anywhere else
 //! (libtest's threads, a process that already maps an image, a refused
 //! restore, `ROMACS_WORLD=off`) the boot runs from source, and answers the
 //! same.
@@ -16,38 +15,34 @@
 //! Shared by the library's unit tests (lib.rs) and the program's (main.rs),
 //! each executable with worlds of its own.
 use crate::loadup::Loadup;
-use crate::startup::{self, Launch};
+use crate::startup;
 use romacs_vm::Vm;
 use romacs_vm::world::arena;
 use romacs_vm::world::store::{self, World};
 
-/// What a test's boot depends on: the launch, the frame of WIDTH by HEIGHT
+/// What a test's boot depends on: the frame of WIDTH by HEIGHT
 /// with cells of LINE by COLUMN, the collection floor and whether the echo
 /// area has a host. A world a boot.
 #[derive(Clone, Copy, Debug)]
 pub struct Boot {
-    pub launch: Launch,
     pub frame: (u32, u32, u32, u32),
     pub floor: Option<usize>,
     pub echo_area: bool,
 }
 
 impl Boot {
-    /// `--loadup` on the tests' 1200x800 frame of 20x10 cells.
-    pub const LOADUP: Boot = Boot { launch: Launch::Loadup, frame: (1200, 800, 20, 10), floor: None, echo_area: false };
-    /// `--gnu-lisp` on the same frame.
-    pub const GNU_ONLY: Boot = Boot { launch: Launch::GnuOnly, ..Boot::LOADUP };
+    /// A launch on the tests' 1200x800 frame of 20x10 cells.
+    pub const LOADUP: Boot = Boot { frame: (1200, 800, 20, 10), floor: None, echo_area: false };
 
     /// The world's recipe, under GNU's Lisp in DIR.
     fn recipe(self, dir: &std::path::Path) -> Vec<String> {
         let (width, height, line, column) = self.frame;
-        vec!["romacs-vm-gui unit tests".into(), format!("launch {:?}", self.launch),
-             format!("geometry {width} {height} {line} {column}"), format!("floor {:?}", self.floor),
+        vec!["romacs-vm-gui unit tests".into(), format!("geometry {width} {height} {line} {column}"), format!("floor {:?}", self.floor),
              format!("echo-area {}", self.echo_area), format!("lisp {}", dir.display()),
              startup::lisp_subdirs_recipe(dir)]
     }
 
-    /// The arguments a builder of this `--loadup` boot's world runs this
+    /// The arguments a builder of this boot's world runs this
     /// executable with: the one test, and the boot in a filter of its own,
     /// which names no test.
     fn builder_args(self) -> Vec<std::ffi::OsString> {
@@ -64,7 +59,7 @@ impl Boot {
         let &[width, height, line, column, floor, echo_area] = fields.as_slice() else { return None };
         let number = |field: &str| field.parse().ok();
         Some(Boot { frame: (number(width)?, number(height)?, number(line)?, number(column)?),
-                    floor: floor.parse().ok(), echo_area: echo_area == "true", ..Boot::LOADUP })
+                    floor: floor.parse().ok(), echo_area: echo_area == "true" })
     }
 }
 
@@ -80,12 +75,6 @@ const BUILDER_BOOT: &str = "world of boot ";
 /// When the boot fails.
 pub fn chain(boot: Boot) -> (Vm, Loadup) {
     let dir = startup::lisp_root(&startup::lisp_dir()).unwrap();
-    // `--gnu-lisp' has no world, as its launch has none (main.rs: worlds
-    // are `--loadup''s), and no per-process steps a restore would take
-    // again (`romacs-world-restart'): its session takes GNU's at session time.
-    if boot.launch == Launch::GnuOnly {
-        return booted(boot, &dir, false).unwrap();
-    }
     // In this executable's profile directory (it is in PROFILE/deps).
     let exe = std::env::current_exe().unwrap();
     let store = exe.parent().and_then(std::path::Path::parent).unwrap().join("romacs-vm-gui-test-worlds");
@@ -103,7 +92,7 @@ pub(crate) fn session(frame: (u32, u32, u32, u32), name: &str) -> (Vm, startup::
         let (width, height, line, column) = frame;
         vm.set_frame_geometry(width, height, line, column).unwrap();
     }
-    let started = startup::resume_loadup(&mut vm, Launch::Loadup, loadup).unwrap();
+    let started = startup::resume_loadup(&mut vm, loadup).unwrap();
     (vm, started)
 }
 
@@ -134,8 +123,8 @@ fn booted(boot: Boot, dir: &std::path::Path, world: bool) -> Result<(Vm, Loadup)
     if boot.echo_area {
         vm.set_echo_area_host(true);
     }
-    let loadup = startup::initialize_chain(&mut vm, boot.launch, None, dir)?;
-    startup::install_session_definitions(&mut vm, boot.launch, dir)?;
+    let loadup = startup::initialize_chain(&mut vm, None, dir)?;
+    startup::install_session_definitions(&mut vm, dir)?;
     Ok((vm, loadup))
 }
 
@@ -146,7 +135,7 @@ fn a_builder_boots_what_its_arguments_name() {
         let _booted = chain(boot);
         panic!("a builder of {boot:?} built no world");
     }
-    for boot in [Boot::LOADUP, Boot { frame: (1000, 700, 24, 9), floor: Some(1), echo_area: true, ..Boot::LOADUP }] {
+    for boot in [Boot::LOADUP, Boot { frame: (1000, 700, 24, 9), floor: Some(1), echo_area: true }] {
         let read = Boot::asked_for(boot.builder_args()).unwrap();
         assert_eq!(format!("{read:?}"), format!("{boot:?}"));
     }

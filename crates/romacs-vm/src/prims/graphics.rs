@@ -147,7 +147,8 @@ fn image_flush(cx, spec: Value; optional frame: Value) {
     // FRAME t flushes SPEC on every frame.
     let all = frame == Value::TRUE;
     let env = cx.image_env(if all { Value::NIL } else { frame })?;
-    let (key, _, _) = cx.image_lookup_display(&parsed, &env)?;
+    // The key's scale is not compared: every size of SPEC goes.
+    let key = cx.image_key(&parsed, &env, 1.0);
     cx.image_uncache(|k, _| k.plist == key.plist && (all || k.frame == key.frame));
     Ok(Value::NIL)
 }}

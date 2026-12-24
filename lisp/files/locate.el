@@ -122,7 +122,7 @@
 
 (defcustom locate-command "locate"
   "Executable program for searching a database of files.
-The Emacs commands `locate' and `locate-with-filter' use this.
+The commands `locate' and `locate-with-filter' use this.
 The value should be a program that can be called from a shell
 with one argument, SEARCH-STRING.  The program determines which
 database it searches.  The output of the program should consist
@@ -155,7 +155,7 @@ the version.)"
 
 (defcustom locate-make-command-line 'locate-default-make-command-line
   "Function used to create the locate command line.
-The Emacs commands `locate' and `locate-with-filter' use this.
+The commands `locate' and `locate-with-filter' use this.
 This function should take one argument, a string (the name to find)
 and return a list of strings.  The first element of the list should be
 the name of a command to be executed by a shell, the remaining elements
@@ -172,7 +172,7 @@ If non-nil, `locate' uses this name in the header of the `*Locate*'
 buffer.  If nil, it mentions no file name in that header.
 
 Just setting this variable does not actually change the database
-that `locate' searches.  The executive program that the Emacs
+that `locate' searches.  The executive program that the
 function `locate' uses, as given by the variables `locate-command'
 or `locate-make-command-line', determines the database."
   :type '(choice (const :tag "None" nil) file))

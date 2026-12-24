@@ -32,16 +32,6 @@
 
 ;;; Describe-Text Utilities.
 
-(defun describe-text-widget (widget)
-  "Insert text to describe WIDGET in the current buffer."
-  (insert-text-button
-   (symbol-name (if (symbolp widget) widget (car widget)))
-   'action (lambda (&rest _ignore) (widget-browse widget))
-   'help-echo "mouse-2, RET: browse this widget")
-  (insert " ")
-  (insert-text-button
-   "(widget)Top" 'type 'help-info 'help-args '("(widget)Top")))
-
 (defun describe-property-list (properties)
   "Insert a description of PROPERTIES in the current buffer.
 PROPERTIES should be a list of overlay or text properties.
@@ -92,7 +82,7 @@ into help buttons that call `describe-text-category' or
 
 ;;;###autoload
 (defun describe-text-properties (pos &optional output-buffer buffer)
-  "Describe widgets, buttons, overlays, and text properties at POS.
+  "Describe buttons, overlays, and text properties at POS.
 POS is taken to be in BUFFER or in current buffer if nil.
 Interactively, describe them for the character after point.
 If optional second argument OUTPUT-BUFFER is non-nil,
@@ -123,25 +113,12 @@ otherwise."
 (defun describe-text-properties-1 (pos output-buffer)
   (let* ((properties (text-properties-at pos))
 	 (overlays (overlays-in pos (1+ pos)))
-	 (wid-field (get-char-property pos 'field))
-	 (wid-button (get-char-property pos 'button))
-	 (wid-doc (get-char-property pos 'widget-doc))
 	 (button (button-at pos))
 	 (button-type (and button (button-type button)))
-	 (button-label (and button (button-label button)))
-	 (widget (or wid-field wid-button wid-doc)))
+	 (button-label (and button (button-label button))))
     (with-current-buffer output-buffer
-      ;; Widgets
-      (when (widgetp widget)
-	(newline)
-	(insert (cond (wid-field "This is an editable text area")
-		      (wid-button "This is an active area")
-		      (wid-doc "This is documentation text")))
-	(insert " of a ")
-	(describe-text-widget widget)
-	(insert ".\n\n"))
       ;; Buttons
-      (when (and button (not (widgetp wid-button)))
+      (when button
 	(newline)
 	(insert (format-message "Here is a `%S' button labeled `%s'.\n\n"
                                 button-type button-label)))
@@ -197,7 +174,7 @@ diagnostics.  If it is non-nil `describe-char' will print data
 looked up from it.  This facility is mostly of use to people doing
 multilingual development.
 
-This is a fairly large file, not typically present on GNU systems.
+This is a fairly large file, not typically installed.
 At the time of writing it is at the URL
 `https://www.unicode.org/Public/UNIDATA/UnicodeData.txt'."
   :group 'mule
@@ -387,7 +364,7 @@ The character information includes:
  the composition information for displaying the character (if relevant);
  the character's canonical name and other properties defined by the
    Unicode Data Base;
- and widgets, buttons, overlays, and text properties relevant to POS."
+ and buttons, overlays, and text properties relevant to POS."
   (interactive "d")
   (unless (buffer-live-p buffer) (setq buffer (current-buffer)))
   (let ((src-buf (current-buffer)))

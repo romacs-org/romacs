@@ -17,6 +17,7 @@
 (require 'romacs-mcp)
 (require 'romacs-agent-core)
 (require 'romacs-agent-relay)
+(require 'romacs-agent-colleagues)
 
 (defconst romacs-agent-tools--kept 1024
   "Calls a new server keeps from a session's log.")
@@ -59,8 +60,9 @@
           (puthash key line table)
           (and new key)))))))
 
-(defun romacs-agent-tools--compact (file table order)
-  "Keep the latest calls in FILE and TABLE. ORDER lists the newest keys first."
+(defun romacs-agent-tools--compact (file table order temporary)
+  "Keep the latest calls in FILE and TABLE. ORDER lists the newest keys first.
+FILE is replaced through TEMPORARY, made before it was read."
   (dolist (key (nthcdr romacs-agent-tools--kept order)) (remhash key table))
   (puthash :forgotten romacs-agent-tools--dropped table)
   (let ((coding-system-for-write 'utf-8-unix))
@@ -69,24 +71,35 @@
             (insert (romacs-agent--json (romacs-mcp--object "key" "forgotten")) "\n")
             (dolist (key (reverse (seq-take order romacs-agent-tools--kept)))
               (when-let* ((record (gethash key table)))
-                (insert (romacs-agent--json record) "\n")))))))
+                (insert (romacs-agent--json record) "\n"))))
+     temporary)))
+
+(defun romacs-agent-tools--read-log (file table)
+  "Fold FILE's calls into TABLE, emptied first.  Return their keys, newest first."
+  (clrhash table)
+  (with-temp-buffer
+    (let ((coding-system-for-read 'utf-8)) (insert-file-contents file))
+    (goto-char (point-min))
+    (let (order)
+      (while (not (eobp))
+        (let* ((text (buffer-substring (point) (line-end-position)))
+               (key (romacs-agent-tools--read-call text table)))
+          (when key (push key order)))
+        (forward-line 1))
+      order)))
 
 (defun romacs-agent-tools--load (session-id)
-  "Read SESSION-ID's call log, compacting it when long."
+  "Read SESSION-ID's call log, compacting it when long.
+Making the temporary file can let another turn log a call, so the log is
+read again after it."
   (let ((table (make-hash-table :test #'equal)) (file (romacs-agent-tools--log-file session-id)))
     (if (not (file-readable-p file))
         (puthash :forgotten "Romacs has no call log for this session" table)
-      (with-temp-buffer
-        (let ((coding-system-for-read 'utf-8)) (insert-file-contents file))
-        (goto-char (point-min))
-        (let (order)
-          (while (not (eobp))
-            (let* ((text (buffer-substring (point) (line-end-position)))
-                   (key (romacs-agent-tools--read-call text table)))
-              (when key (push key order)))
-            (forward-line 1))
-          (when (> (length order) romacs-agent-tools--kept)
-            (romacs-agent-tools--compact file table order)))))
+      (when (> (length (romacs-agent-tools--read-log file table)) romacs-agent-tools--kept)
+        (let ((temporary (romacs-mcp-private-temporary file)))
+          (unwind-protect
+              (romacs-agent-tools--compact file table (romacs-agent-tools--read-log file table) temporary)
+            (when (file-exists-p temporary) (delete-file temporary))))))
     table))
 
 (defun romacs-agent-tools--table (session-id &optional fresh)
@@ -131,7 +144,9 @@ ID, so a resumed harness reusing ids never reads another's record."
 (defun romacs-agent-tools--call (peer id name run)
   "Run the tool call NAME, RUN, for PEER, recorded when PEER is a session's
 relay (but romacs_call_outcome, which reads the record): `running' first,
-then `done' with its result.  A deferred call runs until it answers."
+then `done' with its result.  A deferred call runs until it answers.
+The answer may say what SESSION's colleagues work on
+\(`romacs-agent-colleagues-add')."
   (let ((session (romacs-agent--peer-session peer)))
     (if (or (not session) (not id) (equal name "romacs_call_outcome"))
         (funcall run)
@@ -150,10 +165,10 @@ then `done' with its result.  A deferred call runs until it answers."
                    (lambda ()
                      (when-let* ((answer (invoke poll)))
                        (romacs-agent-tools--finish session key name start (car answer) nil)
-                       answer))
+                       (cons (romacs-agent-colleagues-add session name (car answer)) (cdr answer))))
                    (nth 2 value) (nth 3 value)))
               (romacs-agent-tools--finish session key name start value nil)
-              value)))))))
+              (romacs-agent-colleagues-add session name value))))))))
 
 (defun romacs-agent-tools--outcome (arguments)
   "Read the log again for the call named by ARGUMENTS.

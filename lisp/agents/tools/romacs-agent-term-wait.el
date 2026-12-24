@@ -18,6 +18,7 @@
 (require 'cl-lib)
 (require 'subr-x)
 (require 'romacs-mcp)
+(require 'romacs-agent-page)
 (require 'romacs-term)
 (require 'romacs-term-events)
 (require 'romacs-term-attention)
@@ -78,7 +79,7 @@
              collect (intern item))))
 
 (defun romacs-agent-term-wait--check-regex (regex)
-  "Validate REGEX as an Emacs regular expression, signaling `user-error' if bad."
+  "Validate REGEX as an Elisp regular expression, signaling `user-error' if bad."
   (when regex
     (unless (stringp regex) (user-error "regex must be a string"))
     (condition-case err
@@ -187,6 +188,36 @@ Applies native SGR-8 HIDDEN-RANGES and `romacs-term-hidden'/`invisible' spans."
                 (romacs-agent-term-wait--redact-concealed (point-min) (point-max) hidden)
                 (or (plist-get state :rows) 24)))))))
 
+(defun romacs-agent-term-wait--fit (obj)
+  "Fit OBJ by shortening output and program strings, preserving exit codes."
+  (let* ((key (if (gethash "last_output" obj) "last_output" "text"))
+         (status (gethash "status" obj))
+         (fields (cons (cons obj key) (when (hash-table-p status)
+                                        (mapcar (lambda (k) (cons status k)) '("message" "app" "id"))))))
+    (romacs-agent-page-fit
+     romacs-mcp--output-limit
+     (lambda (n)
+       (pcase-dolist (`(,table . ,field) fields)
+         (let ((text (gethash field table)))
+           (when (and (stringp text) (> (length text) n))
+             (puthash field (substring text (- n)) table)
+             (when (and (eq table obj) (gethash "lines" obj))
+               (puthash "lines" (romacs-agent-term-wait--line-count (gethash key obj)) obj))
+             (puthash "note" "Output or status truncated to tail. Use romacs_buffer_read for earlier text." obj))))
+       obj))))
+
+(defun romacs-agent-term-wait--recent (lines unwrap)
+  "Copy LINES from the end, counting only hard breaks when UNWRAP.
+Keep one extra boundary for the optional trailing newline."
+  (save-excursion
+    (goto-char (point-max))
+    (while (and (>= lines 0) (search-backward "\n" nil t))
+      (unless (and unwrap (get-text-property (point) 'romacs-term-soft-wrap))
+        (cl-decf lines)))
+    (let ((start (if (< lines 0) (1+ (point)) (point-min))))
+      (if unwrap (romacs-agent-term-wait--unwrap-region start (point-max))
+        (buffer-substring-no-properties start (point-max))))))
+
 (defun romacs-agent-term-read-snapshot (buffer source lines)
   "Read terminal BUFFER text according to SOURCE and line limit LINES.
 Returns a plist `(:text STR :lines N :note STR-OR-NIL)'."
@@ -198,12 +229,9 @@ Returns a plist `(:text STR :lines N :note STR-OR-NIL)'."
              (text (pcase source
                      ("visible"
                       (romacs-agent-term-wait--visible-text buffer state))
-                     ("recent"
+                     ((or "recent" "recent-unwrapped")
                       (romacs-agent-term-wait--last-lines
-                       (buffer-substring-no-properties (point-min) (point-max)) lines))
-                     ("recent-unwrapped"
-                      (romacs-agent-term-wait--last-lines
-                       (romacs-agent-term-wait--unwrap-region (point-min) (point-max)) lines))
+                       (romacs-agent-term-wait--recent lines (equal source "recent-unwrapped")) lines))
                      ("last-output"
                       (let ((bounds (romacs-term-last-output-bounds)))
                         (if bounds
@@ -272,7 +300,7 @@ Returns a plist `(:text STR :lines N :note STR-OR-NIL)'."
         (puthash "status" (romacs-agent-term-wait--status-object romacs-term-program-status) obj)))
     (cl-loop for (k v) on extra by #'cddr
              when k do (puthash k v obj))
-    obj))
+    (romacs-agent-term-wait--fit obj)))
 
 (defun romacs-agent-term-wait--check-live (watch now)
   "Evaluate WATCH against its live buffer at timestamp NOW.
@@ -339,10 +367,13 @@ Returns a JSON object when finished, or nil to keep waiting."
   (romacs-agent-term-wait--wake-buffer (current-buffer)))
 
 (defun romacs-agent-term-wait--on-command-finished (exit)
-  "Record command completion EXIT on watches for the current buffer and wake."
+  "Record EXIT on watches of the current buffer that await a completion.
+Wake them.  A later command's completion does not replace the first."
   (romacs-agent-term-wait--wake-buffer
    (current-buffer)
-   (lambda (w) (plist-put w :command-done t) (plist-put w :exit-code exit))))
+   (lambda (w)
+     (unless (plist-get w :command-done)
+       (plist-put w :command-done t) (plist-put w :exit-code exit)))))
 
 (defun romacs-agent-term-wait--on-exit ()
   "Record terminal program exit on watches for the current buffer and wake."

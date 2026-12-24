@@ -94,7 +94,7 @@ Set this to nil if you don't want a mode line indicator."
      message-cited-text-3 message-cited-text-4 message-separator))
   "Alist of (MODE FACE...): in MODE, text in any FACE shows no misspelling.
 MODE is a major mode, matched with its derived modes, or a minor mode."
-  :type '(alist :key-type symbol :value-type (repeat face)))
+  :type '(alist :key-type symbol :value-type (repeat symbol)))
 
 (defcustom flyspell-use-meta-tab nil
   "Non-nil means that M-TAB corrects the word before point in `flyspell-mode'.
@@ -158,13 +158,23 @@ stay apart from it."
         (setq faces (append listed faces))))
     faces))
 
+(defvar flyspell--global nil
+  "Non-nil while `global-flyspell-mode' turns checking on in a buffer.")
+
 (defun flyspell--set-languages ()
   "Check the current buffer against its dictionaries from now on.
-A dictionary not found turns `flyspell-mode' off, saying why."
+A dictionary not found turns `flyspell-mode' off, saying why: in
+*Messages* alone where the global mode, on by default, looked for the
+default dictionary, as the user then asked for neither."
   (condition-case err
       (romacs-spell-set-languages (ispell--languages))
     (error (flyspell-mode -1)
-           (message "Flyspell: %s" (error-message-string err)))))
+           (let ((inhibit-message
+                  (or inhibit-message
+                      (and flyspell--global
+                           (not (or ispell-local-dictionary ispell-dictionary
+                                    (eq this-command 'global-flyspell-mode)))))))
+             (message "Flyspell: %s" (error-message-string err))))))
 
 (defun flyspell--on ()
   "Start checking the current buffer."
@@ -249,7 +259,8 @@ accepting it for the session."
 Not in hidden, indirect or read-only buffers, as jinx."
   (unless (or (minibufferp) buffer-read-only (buffer-base-buffer)
               (string-prefix-p " " (buffer-name)))
-    (if (derived-mode-p 'prog-mode 'conf-mode) (flyspell-prog-mode) (flyspell-mode 1))))
+    (let ((flyspell--global t))
+      (if (derived-mode-p 'prog-mode 'conf-mode) (flyspell-prog-mode) (flyspell-mode 1)))))
 
 ;;;###autoload
 (define-globalized-minor-mode global-flyspell-mode flyspell-mode flyspell--turn-on

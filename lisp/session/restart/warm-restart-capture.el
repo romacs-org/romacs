@@ -21,6 +21,7 @@
 (declare-function romacs--session-image-write "session_image.rs" (file form buffers))
 
 (defvar uniquify-managed)
+(declare-function uniquify-buffer-base-name "uniquify" ())
 (defvar warm-restart--deferred)
 
 (defcustom warm-restart-buffer-properties '(hard)
@@ -74,16 +75,14 @@ since, by \\[read-only-mode] or by a package that waits on what was typed,
 is one still when its mode is one text is typed in
 \(`warm-restart--text-mode-p') and no package says it rebuilds it
 \(`warm-restart--view-reason').  Not another read-only view (a mail
-search, the agent board), which its package fills, nor a widget buffer,
-whose text is generated and whose widgets, which make it work, can't be
-carried.  A process's buffer only in a comint mode, whose process mark
-ends the output: when text follows the mark (narrowing aside), input
-typed and not yet sent, or when the mark is not placed."
+search, the agent board), which its package fills.  A process's buffer
+only in a comint mode, whose process mark ends the output: when text
+follows the mark (narrowing aside), input typed and not yet sent, or when
+the mark is not placed."
   (and (buffer-modified-p)
        (or buffer-file-name
            (and (or (not buffer-read-only)
                     (and (warm-restart--text-mode-p) (not (warm-restart--view-reason))))
-                (not (memq 'widget-before-change before-change-functions))
                 (let ((process (get-buffer-process (current-buffer))))
                   (or (not process)
                       (and (derived-mode-p 'comint-mode)
@@ -169,7 +168,7 @@ each secret's characters starred (`warm-restart-redacted')."
           (let ((value (get-text-property pos prop string))
                 (next (next-single-property-change pos prop string (length string))))
             (when (and value (warm-restart--portable-p value))
-              (put-text-property pos next prop (warm-restart--strip value t) out))
+              (put-text-property pos next prop value out))
             (setq pos next)))))
     out))
 
@@ -188,7 +187,7 @@ survives anyway."
              (push (cons (warm-restart--carried-string text) pos) out))
             ;; Most are where text went in: nothing to look into.
             (`(,(pred integerp) . ,(pred integerp)) (push entry out))
-            (_ (if (warm-restart--portable-p entry) (push (warm-restart--strip entry t) out)
+            (_ (if (warm-restart--portable-p entry) (push entry out)
                  (setq cut t) (throw 'stop nil))))))
       (cons (nreverse out) cut))))
 
@@ -204,7 +203,7 @@ A unibyte buffer has none: its bytes are not typed text."
                        (let ((value (get-text-property pos prop))
                              (next (next-single-property-change pos prop nil (point-max))))
                          (when (and value (warm-restart--portable-p value))
-                           (push (list prop pos next (warm-restart--strip value t)) runs))
+                           (push (list prop pos next value) runs))
                          (setq pos next)))
                      (nreverse runs)))))
 
@@ -212,15 +211,21 @@ A unibyte buffer has none: its bytes are not typed text."
   "What the current buffer's package says is its data, none of it a setting:
 \=(:locals ALIST :minor-modes MODES), nil unless the package made
 `desktop-locals-to-save' local.  ALIST has the variables it added there
-whose value is data, each secret's text starred (`warm-restart--strip'),
-and MODES the enabled modes with a `desktop-minor-mode-handlers' entry."
+whose value is data, and MODES the enabled modes with a
+`desktop-minor-mode-handlers' entry."
   (when (local-variable-p 'desktop-locals-to-save)
     (list :locals (warm-restart--package-locals
                    (cl-loop for var in desktop-locals-to-save
-                            for value = (and (local-variable-p var) (warm-restart--strip (symbol-value var) t))
+                            for value = (and (local-variable-p var) (symbol-value var))
                             when (and (local-variable-p var) (warm-restart--portable-p value))
                             collect (cons var value)))
           :minor-modes (cl-remove-if-not (lambda (mode) (assq mode desktop-minor-mode-handlers)) local-minor-modes))))
+
+(defun warm-restart--named-by-file-p ()
+  "Whether uniquify names the current buffer after its file, and not after
+a name the buffer was given since, as a sent message's is."
+  (and buffer-file-name (bound-and-true-p uniquify-managed)
+       (equal (uniquify-buffer-base-name) (file-name-nondirectory buffer-file-name))))
 
 (defun warm-restart--common ()
   "Record live buffer state, keeping modes still waiting for first display:
@@ -234,7 +239,7 @@ recorded: the new session's init and mode hooks decide it."
           :directory default-directory :coding buffer-file-coding-system
           :point (point) :mark (mark t) :mark-active (and mark-active t)
           :mark-ring (mapcar #'marker-position (cl-remove-if-not #'marker-position mark-ring))
-          :read-only buffer-read-only :uniquify (and (bound-and-true-p uniquify-managed) t)
+          :read-only buffer-read-only :uniquify (warm-restart--named-by-file-p)
           :narrowing (and (buffer-narrowed-p) (cons (point-min) (point-max)))
           :locals (plist-get package :locals) :minor-modes (plist-get package :minor-modes))))
 
@@ -244,7 +249,7 @@ recorded: the new session's init and mode hooks decide it."
   "Whether any part of the current buffer holds a secret, even if narrowed."
   (save-restriction
     (widen)
-    (text-property-not-all (point-min) (point-max) 'romacs-secret nil)))
+    (romacs-secret-in (point-min) (point-max))))
 
 (defun warm-restart--tick ()
   "A number the current buffer has no more once its text changed, or once
@@ -255,6 +260,13 @@ text of it was marked a secret."
   "Add BUFFER to BLOBS, the cell (COUNT . BUFFERS), and return its index."
   (push buffer (cdr blobs))
   (1- (cl-incf (car blobs))))
+
+;; A path pasted from a decrypted buffer is marked `romacs-secret', and
+;; starred it would name no file.
+(defun warm-restart--file-name (&optional buffer)
+  "The file BUFFER, the current one by default, visits, as an image names
+it: never starred.  nil when it visits none."
+  (when-let* ((file (buffer-file-name buffer))) (substring-no-properties file)))
 
 (defun warm-restart--file-gone-p ()
   "Whether the visited file is gone, or may be: its existence could not be
@@ -290,7 +302,7 @@ onto BLOBS, a cell (COUNT . BUFFERS), and name its index."
                   :modified (and (buffer-modified-p) t) :typed (warm-restart-unsaved-p) :undo (car undo) :undo-cut (cdr undo)
                   :unibyte (not enable-multibyte-characters) :properties (warm-restart--property-runs))
             (and buffer-file-name
-                 (list :file buffer-file-name :modtime (visited-file-modtime)))
+                 (list :file (warm-restart--file-name) :modtime (visited-file-modtime)))
             (and carry (list :blob (warm-restart--add-blob (current-buffer) blobs))))))
 
 (defun warm-restart--unsaved-data ()
@@ -298,7 +310,7 @@ onto BLOBS, a cell (COUNT . BUFFERS), and name its index."
 secret starred, or nil when it is blank."
   (when-let* ((text (and warm-restart-unsaved-data-function (funcall warm-restart-unsaved-data-function)))
               ((not (string-blank-p text))))
-    (warm-restart--strip text t)))
+    (if (warm-restart--secret-p text) (warm-restart-redacted text) text)))
 
 (defun warm-restart--handler-data ()
   "What the current view's package saves of it, each secret starred.  This
@@ -322,7 +334,7 @@ is not portable."
        (let ((misc (warm-restart--handler-data)))
          (if (warm-restart--portable-p misc)
              (append (warm-restart--common)
-                     (list :strategy 'handler :misc misc :file buffer-file-name
+                     (list :strategy 'handler :misc misc :file (warm-restart--file-name)
                            :unsaved (warm-restart--unsaved-data)))
            (list :lost (buffer-name) :reason (format "%s data is not portable" major-mode))))))))
 
