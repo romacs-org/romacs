@@ -198,11 +198,23 @@
              (pos (string-search "Éléments" buf-str)))
         (should pos)
         (should (eq (get-text-property pos 'face buf-str) 'library-ui-match)))
-      ;; Unknown field warns without hiding matches.
+      ;; Unknown field shows inline in search bar without shifting rows or hiding matches.
       (library-ui--set-query "bogus:123 coastal")
       (let ((text (buffer-string)))
         (should (string-search "Unknown: bogus:123" text))
-        (should (string-search "Atlas of Coastal Flora" text)))
+        (should (string-search "Atlas of Coastal Flora" text))
+        ;; Search line sits on line 2 and first result on line 4 (never pushed down).
+        (should (string-search "Atlas of Coastal Flora" (nth 3 (split-string text "\n")))))
+      ;; While prompting, unfinished `type:' is neutral, no Unknown, and uses stored total.
+      (let ((library-ui--prompting t))
+        (library-ui--set-query "type:")
+        (let ((text (buffer-string)))
+          (should-not (string-search "Unknown:" text))
+          (should-not (string-search "type: ?" text))
+          (should (string-search "4 results" text))))
+      ;; Half-typed tag prefix `(begins . TEXT)' routes through idle `library-count' cleanly.
+      (library-ui--set-query "tag:bot")
+      (should (string-search "Atlas of Coastal Flora" (buffer-string)))
       ;; Exact lone type: count > filter-limit is never capped; bounded idle count caps at N+.
       (let ((library-ui-filter-limit 2))
         (should (equal (substring-no-properties (library-ui--count-label 1500)) "1,500 results"))
@@ -264,7 +276,9 @@
     (should (string-search "Research" line)))
   (let* ((tags (cl-loop for i from 1 to 20 collect (cons (format "subj-%02d" i) i)))
          (res (library-ui-home--subject-lines tags 100 3)))
-    (should (= (cdr res) 8))))
+    (should (= (cdr res) 8)))
+  ;; Narrow window fits 2 columns for subjects instead of collapsing to 1.
+  (should (= (library-ui-home--auto-cols 30 50) 2)))
 
 (ert-deftest library-ui-narrow-window-stacks-and-fits ()
   "Narrow windows stack cards, wrap chips across reachable rows, and drop overflow columns."

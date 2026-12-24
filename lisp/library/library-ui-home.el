@@ -117,15 +117,31 @@ show the capped `N+ results' label."
                   (format "%s %s" (library-ui--count count) (if (= count 1) "result" "results")))
                 'face 'library-ui-muted)))
 
-(defun library-ui--unknown-line (query parsed)
-  "Return a warning line for `:unknown' spans in QUERY/PARSED, or nil."
+(defun library-ui--unfinished-span-p (raw)
+  "Non-nil when unknown token RAW is an unfinished filter still being typed."
+  (or (string-match-p "\\`-?\\(?:type\\|tag\\|year\\|is\\|in\\):\\'" raw)
+      (string-match-p "\\`-?year:[0-9]*\\(?:\\.\\.[0-9]*\\)?\\'" raw)
+      (and (string-match-p "\\`-?\\(?:type\\|tag\\|is\\|in\\):" raw)
+           (caddr (library-query-complete raw (length raw)))
+           t)))
+
+(defun library-ui--unknown-label (query parsed &optional prompting)
+  "Return a compact warning label for truly unknown spans in QUERY/PARSED, or nil.
+When PROMPTING is non-nil, unfinished tokens still being typed are excluded."
   (when-let* ((unk (cl-loop for sp in (plist-get parsed :unknown)
                             when (and (consp sp) (<= 0 (car sp) (cdr sp) (length query)))
-                            collect (substring query (car sp) (cdr sp)))))
-    (concat "  "
-            (propertize (format "Unknown: %s (ignored — try type:, tag:, year:, is:, in:)"
-                                (string-join unk ", "))
-                        'face 'romacs-ui-warning))))
+                            for raw = (substring query (car sp) (cdr sp))
+                            unless (and prompting (library-ui--unfinished-span-p raw))
+                            collect raw)))
+    (propertize (format "Unknown: %s" (string-join unk ", ")) 'face 'romacs-ui-warning)))
+
+(defun library-ui--search-right (query parsed count &optional capped prompting)
+  "Build right-aligned status text for the Results search bar."
+  (let ((unk (library-ui--unknown-label query parsed prompting))
+        (cnt (library-ui--count-label count capped)))
+    (cond ((and unk cnt) (concat unk (propertize " · " 'face 'library-ui-muted) cnt))
+          (unk)
+          (cnt))))
 
 (defun library-ui--ago (ts)
   "Short relative age for Unix timestamp TS, or nil."
@@ -183,8 +199,9 @@ show the capped `N+ results' label."
               'pointer 'hand
               'help-echo (plist-get props :help)))
 
-(defun library-ui--format-query (query parsed)
-  "Format QUERY using PARSED terms and `:unknown' spans for the search line."
+(defun library-ui--format-query (query parsed &optional prompting)
+  "Format QUERY using PARSED terms and `:unknown' spans for the search line.
+When PROMPTING is non-nil, unfinished filter tokens render neutrally."
   (if (string-empty-p (string-trim (or query "")))
       (propertize "type:book tag:anatomy …" 'face 'library-ui-muted)
     (let ((len (length query))
@@ -205,19 +222,24 @@ show the capped `N+ results' label."
             (push (cons b (if fld (romacs-ui-tag raw :look look) raw)) items))))
       (dolist (sp (plist-get parsed :unknown))
         (when (and (consp sp) (<= 0 (car sp) (cdr sp) len))
-          (let ((txt (concat (substring query (car sp) (cdr sp)) " ?")))
-            (push (cons (car sp) (romacs-ui-tag txt :look 'warning)) items))))
+          (let* ((raw (substring query (car sp) (cdr sp)))
+                 (unfinished (and prompting (library-ui--unfinished-span-p raw)))
+                 (chip (if unfinished
+                           (romacs-ui-tag raw :look 'muted)
+                         (romacs-ui-tag (concat raw " ?") :look 'warning))))
+            (push (cons (car sp) chip) items))))
       (if items
           (mapconcat #'cdr (sort items (lambda (a b) (< (car a) (car b)))) " ")
         query))))
 
-(defun library-ui--search-line (query parsed width &optional right-text)
+(defun library-ui--search-line (query parsed width &optional right-text prompting)
   "Build the rounded search bar line for QUERY and PARSED within WIDTH.
-RIGHT-TEXT, when non-nil, sits right-aligned at the bar's right end."
+RIGHT-TEXT, when non-nil, sits right-aligned at the bar's right end.
+PROMPTING is forwarded to `library-ui--format-query'."
   (let* ((icon (let ((s (romacs-icon 'search 'romacs-ui-accent)))
                  (if (and s (not (string-empty-p s))) s "/")))
          (right (and (>= width 44) right-text))
-         (left-part (concat "   " icon "  " (library-ui--format-query query parsed)))
+         (left-part (concat "   " icon "  " (library-ui--format-query query parsed prompting)))
          (rw (if right (string-width right) 0))
          (room (max 10 (- width 6 (if (> rw 0) (+ rw 3) 0))))
          (fit (romacs-truncate left-part room))
@@ -286,7 +308,7 @@ RIGHT-TEXT, when non-nil, sits right-aligned at the bar's right end."
          (title (or (plist-get item :title) (plist-get item :path) ""))
          (head (if (string-empty-p icon)
                    (propertize title 'face 'bold)
-                 (concat icon "  " (propertize title 'face 'bold))))
+                 (concat icon " " (propertize title 'face 'bold))))
          (where (string-join (delq nil (list (library-place-text item)
                                              (library-ui--ago (plist-get item :opened))))
                              " · "))
@@ -335,9 +357,15 @@ RIGHT-TEXT, when non-nil, sits right-aligned at the bar's right end."
                        (propertize cnt-s 'face 'library-ui-muted))))
     (library-ui--stop text 'subject :query q :help (format "Filter by %s" q))))
 
+(defun library-ui-home--grid-gap (width)
+  "Column gap for Home grids inside WIDTH."
+  (if (< width 72) 3 5))
+
 (defun library-ui-home--auto-cols (count width)
   "Number of Home grid columns for COUNT items inside WIDTH."
-  (max 1 (min 4 count (/ (max 20 (- width 4)) 24))))
+  (let ((gap (library-ui-home--grid-gap width))
+        (usable (max 20 (- width 4))))
+    (max 1 (min 4 count (/ (+ usable gap) (+ 19 gap))))))
 
 (defun library-ui-home--subject-lines (tags width max-rows)
   "Return `(LINES . REMAINING)' for TAGS laid out inside WIDTH and MAX-ROWS."
@@ -345,7 +373,7 @@ RIGHT-TEXT, when non-nil, sits right-aligned at the bar's right end."
     (let* ((cols (library-ui-home--auto-cols (length tags) width))
            (shown (seq-take tags (max cols (* cols (max 1 max-rows)))))
            (items (mapcar (lambda (pair) (cons #'library-ui-home--subject-cell pair)) shown)))
-      (cons (library-ui-home--grid-lines items width cols 5)
+      (cons (library-ui-home--grid-lines items width cols (library-ui-home--grid-gap width))
             (max 0 (- (length tags) (length shown)))))))
 
 (defun library-ui-home--manual-cell (pair cell-w)
@@ -359,7 +387,7 @@ RIGHT-TEXT, when non-nil, sits right-aligned at the bar's right end."
   (when entries
     (let ((cols (library-ui-home--auto-cols (length entries) width))
           (items (mapcar (lambda (pair) (cons #'library-ui-home--manual-cell pair)) entries)))
-      (library-ui-home--grid-lines items width cols 5))))
+      (library-ui-home--grid-lines items width cols (library-ui-home--grid-gap width)))))
 
 (defun library-ui-home--sources-line (sources type-counts width)
   "Return one quiet sources line if SOURCES tell more than TYPE-COUNTS."
@@ -544,9 +572,10 @@ RIGHT-TEXT, when non-nil, sits right-aligned at the bar's right end."
 ;;;; Home renderer
 
 (defun library-ui-home--subjects-budget (win-height romacs-rows)
-  "How many Subject rows fit comfortably inside WIN-HEIGHT."
-  (let ((used (count-lines (point-min) (point-max))))
-    (max 4 (- win-height used romacs-rows 5))))
+  "How many Subject rows fit inside WIN-HEIGHT before Romacs takes space."
+  (let ((used (count-lines (point-min) (point-max)))
+        (romacs-reserve (min romacs-rows (if (> romacs-rows 0) 4 0))))
+    (max 6 (- win-height used romacs-reserve 4))))
 
 (defun library-ui-home--insert-sections (counts total continue width win-height)
   "Insert chips, CONTINUE cards, Subjects, Romacs manuals, and quiet sources."

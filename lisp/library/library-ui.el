@@ -55,6 +55,7 @@
   "Hook called with item ID; returns `(:nodes :themata :titles)' or nil.")
 
 (defvar-local library-ui--query "" "Active query text; empty shows Home.")
+(defvar-local library-ui--prompting nil "Non-nil while `library-ui-filter' prompt is open.")
 (defvar-local library-ui--parsed nil "Last parsed query plist.")
 (defvar-local library-ui--total 0 "Total item count across the library.")
 (defvar-local library-ui--counts nil "Unfiltered `(:types :tags :sources)'.")
@@ -85,12 +86,13 @@
   "Precompute per-page formatting context for result rows of WIDTH."
   (let* ((tag-room (when (>= width 66) (max 12 (min 34 (/ width 3)))))
          (ycol (cond (tag-room (- width tag-room 8)) ((>= width 44) (- width 8)) (t (- width 3))))
-         (pcol (if (>= width 60) (- ycol 13) ycol))
+         (show-place (>= width 60))
+         (pcol (if show-place (- ycol 14) ycol))
          (ws (cl-remove-if-not (lambda (w) (and (stringp w) (length> w 0))) words))
          (sp (lambda (col) (propertize " " 'display `(space :align-to ,col)))))
     (list :re (and ws (regexp-opt (mapcar #'downcase ws))) :width width
           :tag-room tag-room :title-room (max 10 (- pcol 7))
-          :place-sp (when (>= width 60) (funcall sp pcol))
+          :show-place show-place :year-col ycol
           :year-sp (when (>= width 44) (funcall sp ycol))
           :tag-sp (when tag-room (funcall sp (+ ycol 7)))
           :icons (make-hash-table :test #'eq) :tags (make-hash-table :test #'equal))))
@@ -116,14 +118,16 @@
                             (plist-get ctx :icons))))
          (title (library-ui--highlight-matches
                  (or (plist-get item :title) (plist-get item :path) "") words (plist-get ctx :re)))
-         (place (and (plist-get ctx :place-sp) (not (plist-get item :done))
+         (place (and (plist-get ctx :show-place) (not (plist-get item :done))
                      (library-place-text item)))
          (year (plist-get item :year))
          (chips (library-ui--row-tags (plist-get item :tags) ctx)))
     (concat "   " icon "  " (romacs-truncate title (plist-get ctx :title-room))
             (when place
-              (concat (plist-get ctx :place-sp)
-                      (propertize (romacs-truncate place 11) 'face 'library-ui-muted)))
+              (let* ((pstr (romacs-truncate place 11))
+                     (pcol (- (plist-get ctx :year-col) 3 (string-width pstr))))
+                (concat (propertize " " 'display `(space :align-to ,pcol))
+                        (propertize pstr 'face 'library-ui-muted))))
             (when (and (integerp year) (plist-get ctx :year-sp))
               (concat (plist-get ctx :year-sp)
                       (propertize (number-to-string year) 'face 'library-ui-muted)))
@@ -197,8 +201,9 @@
 ;;;; Exact & bounded result count
 
 (defun library-ui--fast-count (parsed)
-  "Return O(1) stored count for a lone positive `type:', `tag:', or `in:' query."
-  (pcase (and (null (plist-get parsed :unknown)) (plist-get parsed :terms))
+  "Return O(1) stored count for an unfiltered query or lone positive field."
+  (pcase (plist-get parsed :terms)
+    ('nil library-ui--total)
     (`(,term)
      (let ((vals (plist-get term :values)))
        (when (and (not (plist-get term :not)) (= (length vals) 1))
@@ -221,9 +226,10 @@
       (goto-char pos)
       (let* ((bol (pos-bol))
              (row (get-text-property bol 'romacs-list-row))
+             (right (library-ui--search-right library-ui--query library-ui--parsed
+                                              count capped library-ui--prompting))
              (line (library-ui--search-line library-ui--query library-ui--parsed
-                                            (library-ui--body-width)
-                                            (library-ui--count-label count capped)))
+                                            (library-ui--body-width) right library-ui--prompting))
              (inhibit-read-only t))
         (with-silent-modifications
           (delete-region bol (pos-eol))
@@ -243,27 +249,26 @@
 
 ;;;; Results view over `romacs-list-rows' & `library-rows'
 
-(defun library-ui--prefix-rows (query parsed width count)
-  "Prefix chrome rows for Results view (no separate count row)."
-  (let ((warn (library-ui--unknown-line query parsed)))
-    (append (list (vector 'chrome-top "")
-                  (vector 'chrome-search
-                          (library-ui--search-line query parsed width
-                                                   (library-ui--count-label count)))
-                  (vector 'chrome-gap1 ""))
-            (when warn (list (vector 'chrome-warn warn) (vector 'chrome-gap2 ""))))))
+(defun library-ui--prefix-rows (query parsed width count &optional prompting)
+  "Prefix chrome rows for Results view (always 3 rows so results never shift)."
+  (let ((right (library-ui--search-right query parsed count nil prompting)))
+    (list (vector 'chrome-top "")
+          (vector 'chrome-search
+                  (library-ui--search-line query parsed width right prompting))
+          (vector 'chrome-gap1 ""))))
 
 (defun library-ui--first-page (wrapped page st)
   "Build the initial Results page for WRAPPED rows from PAGE and state ST."
   (pcase-let (((map :more :stamp :last) page)
-              ((map :query :parsed :ctx :fast :buf) st))
+              ((map :query :parsed :ctx :fast :buf :prompting) st))
     (if (and (null wrapped) more last)
         (list :rows nil :first '(header . 0) :last (cons 'sql last)
               :less nil :more t :stamp stamp)
       (let* ((known (or (and (not more) (length wrapped)) fast))
              (msg "   No matching items. Press / to edit or DEL for Home.")
              (empty (list (vector 'chrome-empty (propertize msg 'face 'library-ui-muted))))
-             (all (append (library-ui--prefix-rows query parsed (plist-get ctx :width) known)
+             (all (append (library-ui--prefix-rows query parsed (plist-get ctx :width)
+                                                   known prompting)
                           (or wrapped empty))))
         (when (buffer-live-p buf)
           (with-current-buffer buf
@@ -281,7 +286,7 @@
 (defun library-ui--ask-slice (inner st view anchor n land)
   "Ask INNER for ANCHOR using render state ST, keeping the search line at top."
   (pcase-let* ((page (romacs-rows-ask inner view anchor (if (eq anchor 'first) (min n 60) n) land))
-               ((map :query :parsed :ctx :fast :buf) st)
+               ((map :query :parsed :ctx :fast :buf :prompting) st)
                (w (plist-get ctx :width))
                (words (plist-get parsed :words))
                (wrapped (mapcar (lambda (r)
@@ -294,7 +299,8 @@
       (pcase-let* (((map :more :less :first :last :stamp) page)
                    (hdr (and (not less) (or (eq anchor 'last) (eq (car-safe anchor) 'before))
                              (library-ui--prefix-rows
-                              query parsed w (or fast (and (not more) (length wrapped)))))))
+                              query parsed w (or fast (and (not more) (length wrapped)))
+                              prompting))))
         (when (and (eq (car-safe anchor) 'after) (buffer-live-p buf))
           (with-current-buffer buf
             (when library-ui--loaded
@@ -312,7 +318,7 @@
          (inner (library-rows parsed))
          (ikey (romacs-rows-source-key inner))
          (st (list :query library-ui--query :parsed parsed :buf (current-buffer)
-                   :fast (library-ui--fast-count parsed)
+                   :fast (library-ui--fast-count parsed) :prompting library-ui--prompting
                    :ctx (library-ui--row-ctx (plist-get parsed :words) (library-ui--body-width))))
          (src (romacs-rows-source
                (lambda (view anchor n land)
@@ -517,6 +523,7 @@
                              (unless (equal trimmed shown)
                                (setq shown trimmed)
                                (library-ui--set-query trimmed))))))))
+    (setq library-ui--prompting t)
     (unwind-protect
         (let ((res (minibuffer-with-setup-hook
                        (lambda ()
@@ -529,8 +536,15 @@
                      (let ((romacs-complete-count-format nil))
                        (completing-read "Library: " (library-ui--complete-table)
                                         nil nil before 'library-ui-query-history)))))
-          (funcall apply-live res)
-          (setq done t))
+          (setq library-ui--prompting nil
+                done t)
+          (if (equal (string-trim res) shown)
+              (when (and (length> library-ui--query 0) (plist-get library-ui--parsed :unknown))
+                (library-ui--patch-search-line (car library-ui--result-meta)))
+            (funcall apply-live res)))
+      (when (buffer-live-p buf)
+        (with-current-buffer buf
+          (setq library-ui--prompting nil)))
       (unless done (funcall apply-live before)))))
 
 (defun library-ui-home ()
