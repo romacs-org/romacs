@@ -476,6 +476,23 @@ Each is a function that has it arrive."
         (should (equal (plist-get (library-item id) :path) (at "a.pdf")))
         (should (library-tests--at "B/q.pdf")))))))
 
+(ert-deftest library-moves-of-one-group-do-not-share ()
+  "Each is judged by what those before it in the transaction left."
+  (library-tests--here
+   (library-tests--with '("B/one.pdf" "B/two.pdf" "B/three.pdf" "B/four.pdf") (list (library-tests--source "B"))
+    (cl-flet ((at (name) (expand-file-name (concat "B/" name ".pdf") library-tests--root)))
+      (let ((ids (mapcar (lambda (name) (library-id (at name))) '("one" "two" "three" "four")))
+            (library--scan (vector nil nil #'ignore nil)) (library-tests--asked nil))
+        (cl-mapc (lambda (id digest) (library--do "UPDATE items SET digest = ? WHERE id = ?" digest id)) ids '("1:x" "1:y" "1:same" "1:same"))
+        (clrhash library--reads)
+        (library--write (mapcar (pcase-lambda (`(,from ,digest ,to)) `(move ,(at from) ,digest . ,(library-scan-entry (list (at to) to) '("B"))))
+                                '(("one" "1:x" "new") ("two" "1:y" "new") ("three" "1:same" "other") ("four" "1:same" "other")))
+                        library--scan)
+        (library-tests--await (lambda () library-tests--asked))
+        ;; Two for one path, and two known the same.
+        (should (equal (mapcar (lambda (id) (plist-get (library-item id) :path)) ids) (mapcar #'at '("new" "two" "three" "four"))))
+        (should (library-tests--at "B/other.pdf")))))))
+
 (ert-deftest library-scan-that-ended-writes-nothing-more ()
   (library-tests--here
    (library-tests--with '("B/a.pdf") (list (library-tests--source "B"))

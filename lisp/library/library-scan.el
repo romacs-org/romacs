@@ -280,9 +280,10 @@ them apart."
 (defun library-scan--checked (move extensions)
   "The step for MOVE, (OLD DIGEST . ENTRY), as the files are now.
 It is a write of ENTRY alone if they changed since the plan."
-  ;; Only a file replaced between this and the commit, a moment later, is
-  ;; missed.  Nothing but a lock on it could tell; to the Library it is then
-  ;; the same item, replaced in place.
+  ;; Only a file replaced between this and the commit of its group is missed,
+  ;; the time to look at the others of the group and to write them.  Nothing
+  ;; but a lock on it could tell; to the Library it is then the same item,
+  ;; replaced in place.
   (pcase-let ((`(,old ,digest . ,entry) move))
     (if (and (not (file-exists-p old))
              (equal digest (ignore-errors (library-scan-identify (car entry) extensions))))
@@ -367,6 +368,10 @@ Returns ((STEPS . MOVES) . FAILED), as `library-scan--plan' and
 ;;;; Handing it over
 
 (defconst library-scan--piece 100 "The most steps the session is given at once.")
+(defconst library-scan--group 10
+  "The most moves looked at again and given at once.
+With one at a time there are ten times the commits, and any may wait for the
+disk.")
 (defconst library-scan--pieces 10 "How many pieces are written, some 130 MB of log, before a checkpoint.")
 
 (defun library-scan-checkpoint (file)
@@ -381,7 +386,7 @@ one who writes waits for."
 (defun library-scan-tell (file sources)
   "Scan SOURCES as `library-scan-sources' does and send the session the steps.
 It gets a piece at a time and asks for the next when it wrote that one.
-Each move is a piece, looked at again just before.
+Moves come in small groups, each looked at again just before.
 Returns what failed, ((NAME . WHY)...)."
   (pcase-let* ((`((,steps . ,moves) . ,failed) (library-scan-sources file sources))
                (extensions (and moves (library-scan-extensions (plist-get (cdar sources) :extensions)))))
@@ -389,7 +394,8 @@ Returns what failed, ((NAME . WHY)...)."
       (cl-loop for piece in (seq-partition steps library-scan--piece) for told from 1 do (tell piece)
                ;; After one the session's next write waits for the disk, so they are few.
                when (= 0 (% told library-scan--pieces)) do (library-scan-checkpoint file))
-      (dolist (move moves) (tell (list (library-scan--checked move extensions)))))
+      (dolist (group (seq-partition moves library-scan--group))
+        (tell (mapcar (lambda (move) (library-scan--checked move extensions)) group))))
     (when (or steps moves) (library-scan-checkpoint file))
     failed))
 
