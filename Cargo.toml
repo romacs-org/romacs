@@ -150,7 +150,11 @@ thiserror = "2.0"
 bitflags = { version = "2.0", features = ["serde"] }
 bytemuck = { version = "1.18", features = ["derive"] }
 memmap2 = "0.9"
-image = "0.25"
+# The default features without `avif`: it is only an encoder, nothing calls it,
+# and it builds rav1e.
+image = { version = "0.25", default-features = false, features = [
+    "rayon", "bmp", "dds", "exr", "ff", "gif", "hdr", "ico", "jpeg", "png", "pnm", "qoi", "tga", "tiff", "webp",
+] }
 # Dev-only, `xpm` feature only: an independent XPM3 decoder that
 # cross-checks romacs-renderer-wgpu's XPM decoder against the shipped
 # etc/images corpus. GNU stays the specification for that decoder (see
@@ -347,6 +351,13 @@ inherits = "release"
 lto = "off"
 codegen-units = 16
 incremental = false
+
+# No other crate links these, so without optimization they change no other
+# test. Theirs build in a quarter of the CPU time and run no slower.
+[profile.gate.package]
+romacs-attach = { opt-level = 0 }
+romacs-browser = { opt-level = 0 }
+romacs-mail = { opt-level = 0 }
 
 # profile.gate made incremental, for the edit loop: `tools/dev-loop --profile
 # stage` and the editor that runs ERT while editing. Its builds never decide a
