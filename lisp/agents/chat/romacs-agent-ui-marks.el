@@ -37,7 +37,7 @@ colour, which no theme's syntax faces can make read as an error.")
   "A failed tool call or turn.")
 (defface romacs-agent-failed '((t :inherit romacs-agent-error :weight bold))
   "A session that failed: as strong as one that waits for the user.")
-(defface romacs-agent-limited '((t :inherit warning))
+(defface romacs-agent-limited '((t :inherit romacs-ui-warning))
   "A session stopped at its account's usage limit.")
 
 ;;; Messages and delegations
@@ -121,7 +121,7 @@ plan mode (`romacs-agent-mode-kind-of'), or nil when not known."
   "A chip of something still working.")
 (defface romacs-agent-chip-you '((t :inherit (romacs-working-waiting romacs-agent-chip)))
   "A chip of something waiting for the user.")
-(defface romacs-agent-chip-limited '((t :inherit (warning romacs-agent-chip)))
+(defface romacs-agent-chip-limited '((t :inherit (romacs-ui-warning romacs-agent-chip)))
   "A chip of something stopped at its account's usage limit.")
 (defconst romacs-agent-ui--marks
   '((you chip-you romacs-agent-approval romacs-agent-chip-you "needs you")
