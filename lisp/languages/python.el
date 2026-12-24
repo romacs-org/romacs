@@ -2728,17 +2728,14 @@ of `exec-path'."
   (let ((new-path (copy-sequence
                    (if (file-remote-p default-directory)
                        python-shell-remote-exec-path
-                     exec-path)))
-
-        ;; Windows and POSIX systems use different venv directory structures
-        (virtualenv-bin-dir (if (eq system-type 'windows-nt) "Scripts" "bin")))
+                     exec-path))))
     (python-shell--add-to-path-with-priority
      new-path python-shell-exec-path)
     (if (not python-shell-virtualenv-root)
         new-path
       (python-shell--add-to-path-with-priority
        new-path
-       (list (expand-file-name virtualenv-bin-dir python-shell-virtualenv-root)))
+       (list (expand-file-name "bin" python-shell-virtualenv-root)))
       new-path)))
 
 (defun python-shell-tramp-refresh-remote-path (vec paths)
@@ -4279,10 +4276,8 @@ def __PYTHON_EL_wrap_completer():
   "Completion string code must work for (i)pdb.")
 
 (defcustom python-shell-completion-native-disabled-interpreters
-  ;; PyPy's readline cannot handle some escape sequences yet.  Native
-  ;; completion doesn't work on w32 (Bug#28580).
-  (if (eq system-type 'windows-nt) '("")
-    '("pypy"))
+  ;; PyPy's readline cannot handle some escape sequences yet.
+  '("pypy")
   "List of disabled interpreters.
 When a match is found, native completion is disabled."
   :version "28.1"
