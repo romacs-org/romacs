@@ -54,7 +54,8 @@ pub struct FrameGlyphBuffer {
     /// The producer's identity for this frame's glyphs: two buffers with
     /// the same nonzero identity carry the same glyphs, faces and fonts,
     /// so one paints as the other but for their cursors and opacity. Zero
-    /// promises nothing.
+    /// promises nothing. Layout counts them up from one; the upper half
+    /// names layouts the render thread took covered text out of.
     pub layout_identity: u64,
 
     /// All glyphs to render this frame, row by row, shared by its copies

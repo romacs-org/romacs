@@ -21,10 +21,6 @@
   "How many of a directory's newest transcripts the home page lists."
   :type 'integer :group 'romacs-agent)
 
-(defcustom romacs-agent-history-per-project 3
-  "How many history rows a project shows until `h' shows them all."
-  :type 'integer :group 'romacs-agent)
-
 (defcustom romacs-agent-history-view-bytes (* 2 1024 1024)
   "How much of a transcript's end its view renders, in bytes, where its
 harness reads it whole: the most of it a handoff reads."

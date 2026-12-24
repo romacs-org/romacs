@@ -1,7 +1,7 @@
 //! How a daemon gives way to the one of a newer editor: it takes no more
 //! requests, answers those it has and only then lets go of the index.
 
-use super::{ServerHandle, WriteCmd};
+use super::{ServerHandle, WriteCmd, hang_up};
 use crate::model::MailError;
 use crossbeam_channel::{Receiver, Sender, unbounded};
 use serde_json::Value;
@@ -93,7 +93,7 @@ fn answer_all(sessions: Vec<Session>) {
         thread::sleep(POLL);
     }
     for session in sessions {
-        let _ = session.stream.shutdown(Shutdown::Both);
+        hang_up(&session.stream);
         let _ = session.thread.join();
     }
 }

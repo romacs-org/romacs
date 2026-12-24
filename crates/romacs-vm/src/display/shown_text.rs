@@ -5,6 +5,10 @@ use crate::{Result, Value, Vm, coordinates::{ByteOffset, CharOffset, text_count}
 use romacs_display_protocol::px;
 use romacs_layout_input::{FaceHandle, FaceRun, TextSlice};
 
+#[derive(Clone, Copy)]
+pub(super) enum QuerySize { Check(usize, Option<u32>), Window(u32), Width(Option<u32>), Down { anchor: usize, rows: usize } }
+use QuerySize::{Window, Width, Down};
+
 /// A window's question, its rows unless a span, its highlighted region and
 /// whether it is the mini-window (`Vm::question`).
 type Asked = (shown_rows::Question, Option<usize>, Option<std::ops::Range<usize>>, bool);
@@ -45,6 +49,7 @@ pub(crate) struct ShownText {
     pub(super) images: Vec<romacs_layout_input::InlineImage>,
     pub(super) prefixes: Vec<romacs_layout_input::PrefixRun>,
     pub(super) blocks: Vec<romacs_layout_input::Block>,
+    pub(super) films: Vec<romacs_layout_input::FilmRun>,
     pub(super) wrap_flips: Vec<usize>,
     pub(super) line_numbers: Option<romacs_layout_input::LineNumbers>,
     /// Which of its kept walk's marks TEXT's elements are, when one is kept
@@ -298,6 +303,8 @@ impl Vm {
             decorated(&shown.faces.default),
         );
         let (start, point) = (spliced.before_strings(shown.start_byte), spliced.cursor(shown.point_byte));
+        // The mini-window shows its text where strings are among it.
+        shown.films.clear();
         blocks::splice(&mut shown.blocks, &spliced.segments, spliced.text.len());
         shown.text = TextSlice { utf8: spliced.text, face_runs: runs, raw, extends: moved };
         (shown.start_byte, shown.point_byte) = (start, point);
@@ -307,18 +314,17 @@ impl Vm {
     /// for any window but the mini-window, only the bytes the rows of a
     /// window HEIGHT pixels tall can show, so that a frame costs what its
     /// windows show rather than what their buffers hold. Runs no Lisp.
-    /// SPAN, buffer bytes, overrides the start and the rows: the text from
-    /// SPAN's start through its end.
-    pub(super) fn window_text(&mut self, window: Value, height: u32, span: Option<std::ops::Range<usize>>) -> Result<ShownText> {
-        self.window_text_kept(window, height, span, true, None)
+    pub(super) fn window_text(&mut self, window: Value, width: u32, height: u32) -> Result<ShownText> {
+        self.with_window_buffer(window, |vm, _| vm.window_text_in(window, height, None, true, None, Window(width)))
     }
     /// What WINDOW's text asked for HEIGHT and SPAN (`window_text`) is: its
     /// bytes, where it starts and point is, its line labels; and the rows
     /// it has unless a span, the region it highlights and whether it is
     /// the mini-window.
-    fn question(&mut self, window: Value, height: u32, span: Option<std::ops::Range<usize>>, at: Option<usize>)
+    fn question(&mut self, window: Value, height: u32, span: Option<std::ops::Range<usize>>, at: Option<usize>, query: QuerySize)
         -> Result<Asked> {
         let w = self.window(window)?;
+        let width = if let Window(width) = query { width } else { w.width };
         let (buffer, start, mini, vscroll) = (w.buffer, w.start, w.mini, w.vscroll_px);
         let start = self
             .marker_position_value(start)?
@@ -359,7 +365,11 @@ impl Vm {
             Ok(labels) => labels,
             Err(fault) => { self.iterator_refused(&fault)?; None }
         };
-        Ok((shown_rows::Question { shown, start_byte, start, point_byte, point, at_zv, labels }, rows, region, mini))
+        let screen = match query {
+            Down { anchor, rows } => Some(shown_rows::Screen { anchor, pixels: floor.saturating_mul(u32::try_from(rows).unwrap_or(u32::MAX)), floor, width }),
+            _ => rows.map(|_| shown_rows::Screen { anchor: start_byte, pixels: height.saturating_add(vscroll), floor, width }),
+        };
+        Ok((shown_rows::Question { shown, start_byte, start, point_byte, point, at_zv, labels, screen }, rows, region, mini))
     }
     /// `window_text`, its rows read from the walk the window keeps when
     /// KEPT (`shown_rows`), else converted afresh; its cursor at buffer
@@ -367,17 +377,22 @@ impl Vm {
     pub(crate) fn window_text_kept(&mut self, window: Value, height: u32, span: Option<std::ops::Range<usize>>, kept: bool, at: Option<usize>) -> Result<ShownText> {
         // Conversion consults buffer-local variables, including aliases in
         // text properties. Use the same buffer as motion and the walk key.
-        self.with_window_buffer(window, |vm, _| vm.window_text_in(window, height, span, kept, at, None))
+        self.with_window_buffer(window, |vm, _| vm.window_text_in(window, height, span, kept, at, Width(None)))
     }
 
     pub(super) fn window_text_for_query(&mut self, window: Value, span: std::ops::Range<usize>, at: Option<usize>, width: Option<u32>) -> Result<ShownText> {
-        self.with_window_buffer(window, |vm, _| vm.window_text_in(window, 0, Some(span), true, at, width))
+        self.with_window_buffer(window, |vm, _| vm.window_text_in(window, 0, Some(span), true, at, Width(width)))
     }
 
-    fn window_text_in(&mut self, window: Value, height: u32, span: Option<std::ops::Range<usize>>, kept: bool, at: Option<usize>, width: Option<u32>) -> Result<ShownText> {
+    pub(crate) fn window_text_down(&mut self, window: Value, span: std::ops::Range<usize>, at: Option<usize>, anchor: usize, rows: usize) -> Result<ShownText> {
+        self.with_window_buffer(window, |vm, _| vm.window_text_in(window, 0, Some(span), true, at, Down { anchor, rows }))
+    }
+
+    pub(super) fn window_text_in(&mut self, window: Value, height: u32, span: Option<std::ops::Range<usize>>, kept: bool, at: Option<usize>, query: QuerySize) -> Result<ShownText> {
         let asked = span.clone();
-        let (mut question, rows, region, mini) = self.question(window, height, span, at)?;
+        let (mut question, rows, region, mini) = self.question(window, height, span, at, query)?;
         let buffer = self.window(window)?.buffer;
+        let width = match query { Width(w) | QuerySize::Check(_, w) => w, _ => None };
         // Where the window shows more than its buffer's characters, it
         // publishes the elements GNU's iterator delivers; where the iterator
         // refuses them, the characters. A window showing line numbers is
@@ -400,12 +415,20 @@ impl Vm {
         // shows them too: a password's stars are `display' properties.
         let elements = if mini { self.text_shows_elements(buffer, &question.shown) }
             else { self.shows_elements(window, buffer, question.shown.clone())? };
+        // Rebuild exactly the published range in one uninterrupted
+        // pass. Keep the original start, cursor and region semantics.
+        if let QuerySize::Check(end, _) = query {
+            let zv = self.shown_text(buffer)?.accessible().end.0;
+            question.shown.end = end.clamp(question.shown.start, zv.max(question.shown.start));
+            question.at_zv = end >= zv;
+            question.screen = None;
+        }
         let converting = self.display_state.converting(self.window(window)?.id);
         let keyed = kept && converting && !mini && question.labels.is_none();
         let walk = if elements { self.element_walk(window, &mut question, rows, region.as_ref(), keyed)? } else { None };
         let walk = if let Some(walk) = walk { walk } else {
             let key = keyed.then(|| self.walk_key(window, region.as_ref(), false)).transpose()?;
-            self.walk_over(window, question.shown.clone(), false, region.as_ref(), key)?.ok_or("window text unconverted")?
+            self.screen_walk(window, &mut question, false, region.as_ref(), key)?.ok_or("window text unconverted")?
         };
         let labels = question.labels;
         let mut shown = self.shown_from(window, &walk, question)?;
@@ -414,7 +437,7 @@ impl Vm {
         if asked.is_none() { self.row_blocks(window, buffer, &mut shown)?; }
         if asked.is_none() { self.display_state.faces.note_shown(self.window(window)?.id, &shown); }
         self.keep_walk(window, walk)?;
-        if keyed && self.display_check() { self.check_rows(window, height, asked.as_ref(), &shown)?; }
+        if keyed && self.display_check() { self.check_rows(window, height, asked.as_ref(), at, width, &shown)?; }
         Ok(shown)
     }
     /// Ask the layout host for a bounded publication only when the
@@ -457,7 +480,13 @@ impl Vm {
         let key = keyed.then(|| self.walk_key(window, region, true)).transpose()?;
         let mut lines = rows.unwrap_or(0);
         loop {
-            let Some(walk) = self.walk_over(window, question.shown.clone(), true, region, key.clone())? else { return Ok(None) };
+            if rows.is_some() && question.screen.is_some() {
+                let zv = self.shown_text(buffer)?.accessible().end.0;
+                question.shown.end = self.visible_line_end(window, buffer, question.shown.end, zv)?;
+                question.at_zv = question.shown.end >= zv;
+            }
+            let Some(walk) = self.screen_walk(window, question, true, region, key.clone())? else { return Ok(None) };
+            if question.screen.is_none() || rows.is_none() { return Ok(Some(walk)); }
             let Ok(b) = self.shown_text(buffer) else { return Err("Unicode display buffer required".into()) };
             let accessible = b.accessible();
             let to = b.char_of_byte(ByteOffset(question.shown.end))?.position();
@@ -672,7 +701,7 @@ mod tests {
             segments: Some(segments.clone()),
             stretches: vec![],
             images: vec![],
-            wrap_flips: vec![], prefixes: vec![], blocks: vec![],
+            wrap_flips: vec![], prefixes: vec![], blocks: vec![], films: vec![],
             line_numbers: None,
             marks: None,
         };

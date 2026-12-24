@@ -78,9 +78,9 @@ and why."
         (reply (if (eq (plist-get event :failure) 'authentication) (romacs-agent--refused-text before event)
                  (plist-get event :text)))
         (cost (plist-get event :cost)))
-    (list :seq (or (plist-get event :seq) 0)
-          :turns (1+ (plist-get before :turns))
-          :reply reply :failed (plist-get event :error)
+    (list :seq (or (plist-get event :seq) 0) :turns (1+ (plist-get before :turns))
+          :reply reply
+          :failed (and (plist-get event :error) (or (and (not limit) (not (plist-get event :interrupted)) (romacs-agent--failure-reason (plist-get event :reason))) t))
           :limited (when limit
                      (append (list :provider (plist-get before :provider)
                                    :model (and (eq limit 'model) (plist-get before :model))
@@ -142,7 +142,7 @@ FIELDS may also be one function returning the pairs after the file read.
 Replay copies share a path with the recorded session and leave it alone."
   (let ((file (expand-file-name "manifest.json" (romacs-agent-dir session))))
     (when (and (not (romacs-agent--replay-copy-p session)) (file-readable-p file))
-      ;; Made before the read: making it lets another turn write FILE.
+      ;; From the read to the write nothing waits, so no change is lost.
       (let ((temporary (romacs-mcp-private-temporary file)))
         (unwind-protect
             ;; Read with null and false kept: they are written back.
@@ -436,7 +436,7 @@ prompt a cold summary may not hold."
         (puthash session 0 romacs-agent--turns-partial))
       (when (integerp request)
         (setf (romacs-agent-inputs session) (max (romacs-agent-inputs session) request)))
-      (when (stringp failed) (setf (romacs-agent-failed session) failed))
+      (when (stringp failed) (setf (romacs-agent-failed session) (or (romacs-agent--host-failure-reason failed) t)))
       state)))
 
 (defun romacs-agent--parse-ring-line (line)

@@ -14,6 +14,7 @@ mod fontification;
 mod line_move;
 mod motion;
 mod prefixes;
+mod publication;
 mod rows;
 mod scaling;
 mod long_line;
@@ -64,7 +65,7 @@ impl Paint {
     /// than its row's largest stands below the top, on the row's baseline.
     fn row(&self, y: f32) -> (usize, f32) {
         self.rows.iter().enumerate().find(|(_, row)| row.y <= y && y < row.y + row.height)
-            .map(|(index, row)| (index, row.y)).unwrap_or_else(|| panic!("no row at {y}"))
+            .map_or_else(|| panic!("no row at {y}"), |(index, row)| (index, row.y))
     }
 }
 

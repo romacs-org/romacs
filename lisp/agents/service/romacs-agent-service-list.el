@@ -94,6 +94,8 @@ counted where the rows are kept."
    "pending" (or (romacs-agent-summary-waiting-count summary) 0)
    "queued" (or (romacs-agent-summary-queue-length summary) 0)
    "activity" (romacs-agent-service--text (romacs-agent-summary-active-tool summary))
+   "objective" (romacs-agent-service--text (romacs-agent-summary-objective summary))
+   "reply" (romacs-agent-service--text (romacs-agent-summary-said summary))
    "turn_start" (romacs-agent-service--number (romacs-agent-summary-turn-start summary))
    "input_seq" (or (romacs-agent-summary-input-seq summary) 0)
    "done_seq" (or (romacs-agent-summary-done-seq summary) 0)

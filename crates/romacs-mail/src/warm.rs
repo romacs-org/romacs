@@ -40,7 +40,7 @@ fn lower_priority() {
 }
 
 /// Elsewhere the thread keeps its priority: macOS lowers one thread only
-/// through a C call (background QoS, `PRIO_DARWIN_THREAD`), and this crate
+/// through a C call (background `QoS`, `PRIO_DARWIN_THREAD`), and this crate
 /// forbids unsafe code.
 #[cfg(not(target_os = "linux"))]
 fn lower_priority() {}

@@ -187,6 +187,24 @@ pub enum RowExtra {
     Surface(SurfaceId, crate::SurfacePresentation),
 }
 
+/// Glyphs of a row that show FILM in place of their characters, the first
+/// its column COLUMN and each one after it the next, round again.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RowFilm {
+    /// Their indexes in the row.
+    pub glyphs: std::ops::Range<u32>,
+    pub film: Arc<romacs_motion::Film>,
+    pub column: u32,
+}
+
+impl RowFilm {
+    /// Whether glyph AT showing COLUMN of FILM is the next one of these.
+    #[must_use]
+    pub fn continues(&self, at: u32, film: &Arc<romacs_motion::Film>, column: u32) -> bool {
+        self.glyphs.end == at && self.film == *film && self.film.column((self.column as usize) + self.glyphs.len()) == column
+    }
+}
+
 /// What a frozen row holds, so a frame asks it without a look at its glyphs.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[allow(clippy::struct_excessive_bools, reason = "independent facts a frame asks of a row, one each")]
@@ -205,6 +223,8 @@ pub struct DisplayRow {
     pub id: RowId,
     pub glyphs: Box<[RowGlyph]>,
     pub extras: Box<[RowExtra]>,
+    /// The films it shows: apart, so that a glyph pays for none.
+    pub films: Box<[RowFilm]>,
     pub flags: RowFlags,
     /// The top and bottom of its glyphs' cells, from its origin.
     pub extent: (f32, f32),
@@ -226,7 +246,13 @@ impl DisplayRow {
         }
         let extent = glyphs.iter().map(|glyph| (glyph.y + glyph.dy, glyph.y + glyph.dy + glyph.height))
             .reduce(|(top, bottom), (t, b)| (top.min(t), bottom.max(b))).unwrap_or_default();
-        Self { id: RowId::NONE, glyphs: glyphs.into(), extras: extras.into(), flags, extent }
+        Self { id: RowId::NONE, glyphs: glyphs.into(), extras: extras.into(), films: Box::default(), flags, extent }
+    }
+
+    /// It, showing FILMS.
+    #[must_use]
+    pub fn showing(self, films: Vec<RowFilm>) -> Self {
+        Self { films: films.into(), ..self }
     }
 
     /// It, under an id of its own: a row a cache keeps.
@@ -247,6 +273,7 @@ impl DisplayRow {
         std::mem::size_of::<Self>()
             + self.glyphs.len() * std::mem::size_of::<RowGlyph>()
             + self.extras.len() * std::mem::size_of::<RowExtra>()
+            + self.films.len() * std::mem::size_of::<RowFilm>()
             + self.extras.iter().map(|extra| match extra {
                 RowExtra::Shaped(span) => size_of_val(&*span.glyphs) + 2 * size_of::<usize>(),
                 _ => 0,
@@ -254,10 +281,10 @@ impl DisplayRow {
     }
 }
 
-/// Two rows are alike when their glyphs are: their ids aside.
+/// Two rows are alike when their glyphs and films are: their ids aside.
 impl PartialEq for DisplayRow {
     fn eq(&self, other: &Self) -> bool {
-        self.glyphs == other.glyphs && self.extras == other.extras
+        self.glyphs == other.glyphs && self.extras == other.extras && self.films == other.films
     }
 }
 
