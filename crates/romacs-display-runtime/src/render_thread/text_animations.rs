@@ -22,9 +22,8 @@
 //! of view) is a line on stderr.
 use super::frame_stats::write_message;
 use romacs_display_protocol::display_rows::{FrameRow, RowKind};
-use romacs_display_protocol::face::FaceAttributes;
 use romacs_display_protocol::frame_time::{EventTime, FrameSample};
-use romacs_display_protocol::{FaceId, FrameGlyph, FrameGlyphBuffer, Rect};
+use romacs_display_protocol::{FrameGlyph, FrameGlyphBuffer};
 use romacs_display_protocol::types::Point;
 use romacs_display_protocol::text_animation::{MotionOverlay, TextAnimation, clear, paint};
 use romacs_renderer_wgpu::{WgpuGlyphAtlas, WgpuRenderer};
@@ -34,7 +33,10 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use super::motion_clock::{LOOP_RATE, Motion};
+use covers::Covers;
 use super::page_scenes::{self, PageScene};
+
+mod covers;
 
 /// Most motion one frame advances, however late it is.
 const MAX_STEP: Duration = Duration::from_millis(80);
@@ -139,6 +141,8 @@ pub(crate) struct TextAnimations {
     /// Whether the renderer draws motion (a GPU), as the last scenes
     /// prepared said: else an overlaid kind is not drawn.
     dynamic: bool,
+    /// The frames the last pass drew with covered text taken out.
+    covers: Covers,
 }
 
 impl TextAnimations {
@@ -238,6 +242,7 @@ impl TextAnimations {
     /// Keep the root shared until a cell, scene or visible overlay writes it.
     /// Later animations see earlier ones' edits, in animation key order.
     pub(crate) fn paint(&mut self, frame: &mut Arc<FrameGlyphBuffer>) {
+        self.covers.begin_pass();
         if self.running.is_empty() { return; }
         let windows = self.overlay_windows(frame).unwrap_or_default();
         let halted = self.halted();
@@ -249,7 +254,7 @@ impl TextAnimations {
                     continue;
                 }
                 if let Some(overlay) = running.overlay(frame, self.dynamic, halted) {
-                    apply_overlay(Arc::make_mut(frame), window, overlay);
+                    apply_overlay(Arc::make_mut(frame), window, overlay, &mut self.covers);
                 }
             } else {
                 let frame = Arc::make_mut(frame);
@@ -270,7 +275,7 @@ impl TextAnimations {
             if running.animation.kind.overlaid() && windows.contains(&window)
                 && let Some(overlay) = running.overlay(painted.as_ref().unwrap_or(child), self.dynamic, halted)
             {
-                apply_overlay(painted.get_or_insert_with(|| child.clone()), window, overlay);
+                apply_overlay(painted.get_or_insert_with(|| child.clone()), window, overlay, &mut self.covers);
             }
         }
         painted
@@ -362,12 +367,12 @@ impl Running {
     }
 }
 
-/// A flash washes over the glyph pass, so its retained picture stays valid.
-/// Covering overlays remove text and must invalidate it.
-fn apply_overlay(frame: &mut FrameGlyphBuffer, window: u64, overlay: MotionOverlay) {
+/// Draw OVERLAY over WINDOW's text in FRAME. A flash washes over the glyph
+/// pass, so FRAME's retained picture stays valid; one that covers its text
+/// takes it out through COVERS, which names what is left.
+fn apply_overlay(frame: &mut FrameGlyphBuffer, window: u64, overlay: MotionOverlay, covers: &mut Covers) {
     if overlay.kind.covers() {
-        clear_within_pruned(frame, window, overlay.rect);
-        frame.layout_identity = 0;
+        covers.take_out(frame, window, overlay.rect);
     }
     frame.motion_overlays.push(overlay);
 }
@@ -401,44 +406,14 @@ fn visible_windows(frame: &FrameGlyphBuffer) -> FxHashSet<u64> {
     windows
 }
 
-/// Take WINDOW's text cells inside RECT out of FRAME, pruning to rows whose
-/// window and Y-extent intersect RECT without unpacking non-overlapping rows.
-fn clear_within_pruned(frame: &mut FrameGlyphBuffer, window: u64, rect: Rect) {
-    let touched = |row: &FrameRow| row.may_show_text(window, (rect.y, rect.bottom()));
-    if !frame.rows.rows().any(touched) {
-        return;
-    }
-    let decorated = FaceAttributes::UNDERLINE | FaceAttributes::OVERLINE | FaceAttributes::STRIKE_THROUGH
-        | FaceAttributes::INVERSE | FaceAttributes::BOX;
-    let background = frame.background;
-    let plain: FxHashSet<FaceId> = frame.faces.iter()
-        .filter(|(_, face)| face.background == background && !face.attributes.intersects(decorated))
-        .map(|(id, _)| *id)
-        .collect();
-    let inside = |glyph: &FrameGlyph| match glyph {
-        FrameGlyph::Char { slot_id, row_role, x, y, width, height, .. } => {
-            row_role.is_text_row() && slot_id.window_id.get().cast_unsigned() == window
-                && x + width / 2.0 > rect.x && x + width / 2.0 < rect.right()
-                && y + height / 2.0 > rect.y && y + height / 2.0 < rect.bottom()
-        }
-        _ => false,
-    };
-    frame.rows.retain_rows(
-        touched,
-        |glyph| !(inside(glyph) && matches!(glyph, FrameGlyph::Char { face_id, .. } if plain.contains(face_id))),
-    );
-    frame.rows.update_rows(
-        touched,
-        |_, glyph| if inside(glyph) && let FrameGlyph::Char { char, .. } = glyph { *char = ' '; },
-    );
-}
-
 #[cfg(test)]
 mod tests;
 
 #[cfg(test)]
 mod pruning_tests {
     use super::*;
+    use super::covers::clear_within_pruned;
+    use romacs_display_protocol::{FaceId, Rect};
     use romacs_display_protocol::display_rows::{DisplayRow, Look, PlacedRow, RowGlyph, RowInk};
     use romacs_display_protocol::face::{BoxVerticalEdges, Face};
     use romacs_display_protocol::frame_glyphs::GlyphRowRole;

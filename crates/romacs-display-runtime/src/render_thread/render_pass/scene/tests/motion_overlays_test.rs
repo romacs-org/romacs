@@ -329,7 +329,7 @@ fn check_mixed_flash(
         animations.replace(effects);
         animations.paint(&mut frame);
         assert!(matches!(frame.motion_overlays[0].kind, TextAnimationKind::Flash { .. }));
-        assert_eq!(frame.layout_identity, 0);
+        assert_ne!(frame.layout_identity, root.layout_identity);
         let before = call_count::of(ROOT_REPLAYS);
         flash_pixels(renderer, render, &frame);
         assert_eq!(call_count::of(ROOT_REPLAYS), before);

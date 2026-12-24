@@ -3,6 +3,7 @@ use crate::render_thread::frame_compositor::FrameCompositor;
 use crate::render_thread::frame_sched::{
     FrameCoordinator, FrameTick, LoopWake, NativeWindowId, PacingAction, SubmissionResult, frame_interval,
 };
+use romacs_display_protocol::FaceId;
 use romacs_display_protocol::frame_time::observe_platform_now;
 use romacs_display_protocol::text_animation::{LogoColours, MarkStyle, TextAnimationKind};
 use std::collections::VecDeque;
@@ -669,14 +670,16 @@ fn a_flash_preserves_only_the_supplied_glyph_identity() {
     animations.paint(&mut changed);
     assert_eq!(changed.layout_identity, 0, "a prior change stays invalidated");
 
+    // A beacon leaves the frame its layout less the text under it.
     let beacon = overlaid(1, TextAnimationKind::Beacon { epoch: 1, colour: [255; 3] });
-    for other in [beacon, logo(true, 0)] {
+    for (other, known) in [(beacon, true), (logo(true, 0), false)] {
         let mut mixed = window_text(1);
         mixed.layout_identity = 7;
         animations.replace(vec![(1, other), (2, flash.clone())]);
         let mut mixed = Arc::new(mixed);
         animations.paint(&mut mixed);
-        assert_eq!(mixed.layout_identity, 0);
+        assert_ne!(mixed.layout_identity, 7);
+        assert_eq!(mixed.layout_identity != 0, known);
     }
 }
 
