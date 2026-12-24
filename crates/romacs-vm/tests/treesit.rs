@@ -716,6 +716,22 @@ fn subtree_exceeds_agrees_with_subtree_stat() {
     assert_eq!(value.as_deref(), Ok("nil"));
 }
 
+#[test]
+fn initializer_width_counts_commas_and_braces_at_fast_mode_limit() {
+    let mut vm = gnu_lisp(&[]);
+    vm.eval_source("(require 'treesit)").unwrap();
+    let source = format!(r#"(progn {SYSTEM_SETUP}
+      (mapcar (lambda (last)
+        (with-temp-buffer
+          (insert "int a[] = {{" (apply #'concat (make-list 1999 "1,")) last "}};")
+          (let* ((root (treesit-parser-root-node (treesit-parser-create 'c)))
+                 (init (treesit-node-descendant-for-range root 11 (1- (point-max)))))
+            (list (treesit-subtree-stat init)
+                  (romacs--treesit-subtree-exceeds root 100 4000)))))
+        '("" "1")))"#);
+    assert_eq!(eval_display(&mut vm, &source).as_deref(), Ok("(((1 4000 4001) nil) ((1 4001 4002) t))"));
+}
+
 /// A VM with a C buffer of LINES functions named NAME, shown in the selected
 /// window when SHOWN, with a parser created by Lisp (as a mode's body does)
 /// and no early parse, and a background wake so frames start threads.

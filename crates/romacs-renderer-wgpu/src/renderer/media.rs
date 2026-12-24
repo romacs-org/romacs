@@ -1,17 +1,17 @@
 //! Media methods for `WgpuRenderer`.
 
 use super::WgpuRenderer;
-use romacs_display_protocol::{ImageId, ImageLoadToken};
+use romacs_display_protocol::ImageId;
 
 impl WgpuRenderer {
     pub fn upload_semantic_image(
         &mut self,
-        load: ImageLoadToken,
+        image: ImageId,
         decoded: &crate::image_cache::SemanticImageDecoded,
     ) {
         self.caches
             .image
-            .upload_semantic_image(&self.device, &self.queue, load, decoded);
+            .upload_semantic_image(&self.device, &self.queue, image, decoded);
     }
 
     /// Check if image is ready for rendering

@@ -85,7 +85,7 @@ With the default bindings, `C-x C-a a` means Ctrl+x, Ctrl+a, then a on its own.
 - Open the [agent board](etc/manual.org#agents) with `C-x C-a a`, then press `c`
   to start a session. Choose a harness and ask your agent to show you around.
 - Press `C-h k` followed by a key or key sequence to find out what it does.
-- Practise the keys in the tutorial with `C-h t` and read the [manual](etc/manual.org) with `C-h i`.
+- Practise the keys in the tutorial with `C-h t` and read the [manual](etc/manual.org) with `C-h r`. `C-h i` lists it with the guides and man pages on your system.
 
 ## Development
 

@@ -3,6 +3,7 @@ import base64, errno, fcntl, grp, hashlib, json, os, platform, pty, pwd, queue
 import shutil, signal, socket, stat, struct, subprocess, sys, termios, threading, time, zlib
 
 MAGIC = b"RMTR"
+DEPLOYING = sys.argv[1:] == ["deploy"]
 PROTO_VER = 2
 CODEC_JSON = 1
 FLAG_DEFLATE = 1
@@ -215,10 +216,32 @@ def _handle_read_file(path, offset, max_bytes, if_hash):
     }
 
 
-def _handle_write_file(path, data_b64, offset, append, atomic, mode):
+def _check_agent(path, cancel_ev):
+    # EOF ends stdio after the greeting, even on a working agent.
+    with subprocess.Popen([path, "stdio"], stdin=subprocess.DEVNULL,
+                          stdout=subprocess.PIPE, stderr=subprocess.PIPE) as probe:
+        cancel_ev.proc = probe
+        if cancel_ev.is_set():
+            probe.kill()
+        try:
+            out, err = probe.communicate(timeout=5)
+        except subprocess.TimeoutExpired as exc:
+            probe.kill()
+            probe.wait()
+            detail = (exc.stderr or b"").decode(errors="replace").strip()
+            raise OSError(f"Agent startup timed out: {detail}") from exc
+        if cancel_ev.is_set():
+            raise OSError("Agent deployment cancelled")
+        if not out.startswith(MAGIC):
+            detail = err.decode(errors="replace").strip()
+            raise OSError(f"Agent did not send RMTR: {detail}")
+
+
+def _handle_write_file(path, data_b64, offset, append, atomic, mode, cancel_ev):
     data = base64.b64decode(data_b64)
     replace = atomic and not append and offset is None
-    if replace:
+    meta = None
+    if replace and not DEPLOYING:
         link = os.path.islink(path)
         if link:
             path = os.path.realpath(path)
@@ -227,19 +250,20 @@ def _handle_write_file(path, data_b64, offset, append, atomic, mode):
         except FileNotFoundError:
             if link:
                 raise
-            meta = None
         replace = meta is None or (meta.st_nlink == 1 and meta.st_uid == os.geteuid())
     if replace:
         existing_mode = stat.S_IMODE(meta.st_mode) if meta else 0o644
         parent = os.path.dirname(path) or "."
         tmp = os.path.join(parent, f".{os.path.basename(path)}.romacs-tmp-{os.getpid()}-{time.time_ns()}")
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, mode if mode is not None else existing_mode)
         try:
-            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, mode if mode is not None else existing_mode)
             with os.fdopen(fd, "wb") as stream:
                 stream.write(data)
                 stream.flush()
                 if mode is not None or meta:
                     os.fchmod(fd, mode if mode is not None else existing_mode)
+            if DEPLOYING:
+                _check_agent(tmp, cancel_ev)
             os.replace(tmp, path)
         except Exception:
             try:
@@ -272,31 +296,11 @@ def _handle_exec(p, cancel_ev):
     )
     # The main loop kills it on a cancel, which may have come already.
     cancel_ev.proc = proc
-    if stdin_bytes is not None and proc.stdin is not None:
-        def _feed():
-            try:
-                proc.stdin.write(stdin_bytes)
-                proc.stdin.close()
-            except OSError:
-                pass
-        threading.Thread(target=_feed, daemon=True).start()
-    out_chunks, err_chunks = [], []
-    threads = []
-    if proc.stdout is not None:
-        t = threading.Thread(target=lambda: out_chunks.append(proc.stdout.read()), daemon=True)
-        t.start()
-        threads.append(t)
-    if proc.stderr is not None:
-        t = threading.Thread(target=lambda: err_chunks.append(proc.stderr.read()), daemon=True)
-        t.start()
-        threads.append(t)
     if cancel_ev.is_set():
         proc.kill()
         proc.wait()
         return _error("Cancelled", "Remote command cancelled")
-    proc.wait()
-    for t in threads:
-        t.join()
+    stdout, stderr = proc.communicate(stdin_bytes)
     if cancel_ev.is_set():
         return _error("Cancelled", "Remote command cancelled")
     rc = proc.returncode
@@ -304,8 +308,8 @@ def _handle_exec(p, cancel_ev):
         "Exec": {
             "exit_code": rc if rc >= 0 else None,
             "signal": -rc if rc < 0 else None,
-            "stdout": base64.b64encode(b"".join(out_chunks)).decode("ascii"),
-            "stderr": base64.b64encode(b"".join(err_chunks)).decode("ascii"),
+            "stdout": base64.b64encode(stdout or b"").decode("ascii"),
+            "stderr": base64.b64encode(stderr or b"").decode("ascii"),
         }
     }
 
@@ -562,7 +566,7 @@ def _dispatch(out, rid, op, cancel_ev):
         if kind == "ReadFile":
             return _handle_read_file(p["path"], p["offset"], p["max_bytes"], p["if_hash_differs"])
         if kind == "WriteFile":
-            return _handle_write_file(p["path"], p["data"], p["offset"], p["append"], p["atomic"], p["mode"])
+            return _handle_write_file(p["path"], p["data"], p["offset"], p["append"], p["atomic"], p["mode"], cancel_ev)
         if kind == "Mkdir":
             if p["parents"]:
                 os.makedirs(p["path"], exist_ok=True)
@@ -722,7 +726,7 @@ def main():
                 with _in_flight_lock:
                     _in_flight.pop(r, None)
                 _send_frame(out, {"Response": {"id": r, "res": res}})
-            threading.Thread(target=_worker, daemon=True).start()
+            threading.Thread(target=_worker, daemon=not DEPLOYING).start()
         else:
             res = _dispatch(out, rid, op, threading.Event())
             _send_frame(out, {"Response": {"id": rid, "res": res}})

@@ -203,10 +203,7 @@ names it by."
      ((member method '("agents/event" "agents/session.changed" "agents/pending.added" "agents/pending.resolved"))
       (romacs-agent-client--session-notice client method (gethash "params" message)))
      ((equal method "agents/sessions.changed")
-      (let ((params (gethash "params" message)) (watch (romacs-agent-client-watch client)))
-        (if watch
-            (setcdr watch (nconc (cdr watch) (list params)))
-          (romacs-agent-client--changed client params)))))))
+      (romacs-agent-client--changed client (gethash "params" message))))))
 
 ;;; The list
 

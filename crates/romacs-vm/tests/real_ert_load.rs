@@ -719,3 +719,30 @@ fn ert_bootstrap_preloads_match_gnu() {
     let actual: String = serde_json::from_str(&printed).unwrap_or(printed);
     assert_eq!(actual, expected);
 }
+
+#[test]
+fn dos_cookie_visit_and_partial_reads_keep_trailing_carriage_returns() {
+    let mut vm = bootstrapped();
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("cookie.txt");
+    let mut bytes = "-*- coding: utf-8-dos -*-\r\nλ".as_bytes().to_vec();
+    bytes.resize((1 << 14) - 1, b'a');
+    bytes.extend_from_slice(b"\r\r");
+    std::fs::write(&file, &bytes).unwrap();
+    let source = format!(r"(let ((file {file:?}) (make-backup-files nil))
+      (list (with-current-buffer (find-file-noselect file)
+              (set-buffer-modified-p t)
+              (let ((require-final-newline nil)) (save-buffer))
+              buffer-file-coding-system)
+            (let ((coding-system-for-read 'utf-8-dos))
+              (mapcar (lambda (end)
+                        (with-temp-buffer
+                          (insert-file-contents file nil 16383 end)
+                          (vconcat (buffer-string))))
+                      '(16384 16385)))))");
+    let result = eval_printed(&mut vm, &source).unwrap();
+    let saved = std::fs::read(&file).unwrap();
+    assert_eq!(result, "(utf-8-dos ([13] [13 13]))");
+    assert_eq!(saved.len(), bytes.len(), "last bytes {:?}", &saved[saved.len().saturating_sub(8)..]);
+    assert_eq!(saved.iter().zip(bytes).position(|(a, b)| *a != b), None);
+}

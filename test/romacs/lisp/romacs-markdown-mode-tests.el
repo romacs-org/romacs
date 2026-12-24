@@ -155,6 +155,27 @@ unfontified, so redisplay asks for them again."
     ;; Point stays in its cell.
     (should (looking-at "wide cell"))))
 
+(ert-deftest romacs-markdown-mode-align-refuses-what-it-would-lose ()
+  "A table in a quote or list, or with extra cells, is left as it was."
+  (dolist (case '(("| A | B |\n|---|---|\n| x | y | KEEP |\n" . "Table row 2 has more cells than its header")
+                  ("> | A | B |\n> |---|---|\n> | x | y |\n" . "Cannot align a table in a list or quote")
+                  ("> | A | B |\n> |---|---|\n> | x | y |" . "Cannot align a table in a list or quote")
+                  ("- | A | B |\n  |---|---|\n  | x | y |\n" . "Cannot align a table in a list or quote")))
+    (romacs-markdown-mode-tests--with (car case)
+      (search-forward "x")
+      (set-buffer-modified-p nil)
+      (should (equal (error-message-string (should-error (romacs-markdown-align-table))) (cdr case)))
+      (should-not (buffer-modified-p))
+      (should (equal (buffer-string) (car case))))))
+
+(ert-deftest romacs-markdown-mode-aligns-an-indented-table ()
+  (dolist (end '("\n" ""))
+    (romacs-markdown-mode-tests--with (concat "  | A | B |\n  |---|---|\n  | x | y |" end)
+      (search-forward "x")
+      (romacs-markdown-align-table)
+      (should (equal (buffer-string)
+                     (concat "  | A   | B   |\n  | --- | --- |\n  | x   | y   |" end))))))
+
 (ert-deftest romacs-markdown-mode-follows-links ()
   (romacs-markdown-mode-tests--with "See [docs](notes/a.md#top) and [site][s].\n\n[s]: https://example.org\n"
     (let (opened browsed)
@@ -174,6 +195,19 @@ unfontified, so redisplay asks for them again."
         (search-forward "go")
         (romacs-markdown-follow-link)
         (should (equal browsed "https://example.org/r"))))))
+
+(ert-deftest romacs-markdown-mode-link-at-takes-the-first-definition ()
+  "A reference goes where the document's first definition of it says."
+  (romacs-markdown-mode-tests--with "[r]: first\n\n> [r]: second\n>\n> [go][r] [in](line) [no]()\n"
+    (cl-flet ((dest (label) (save-excursion
+                              (goto-char (point-min))
+                              (search-forward (concat "[" label))
+                              (nth 3 (romacs-markdown-link-at (1- (point)))))))
+      (dotimes (_ 2)
+        (should (equal (mapcar #'dest '("go" "in" "no")) '("first" "line" "")))
+        (font-lock-ensure))
+      (delete-region (point-min) (progn (forward-line 1) (point)))
+      (should (equal (dest "go") "second")))))
 
 (ert-deftest romacs-markdown-mode-colours-each-block-afresh ()
   "A block with no grammar is lexed from its own start: a string the

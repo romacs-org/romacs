@@ -114,6 +114,27 @@
                (should (string-prefix-p "ab⠿⠿" (buffer-string))))
       (romacs-working-stop 'mixed))))
 
+(ert-deftest romacs-working-derives-once-and-keeps-user-colour-on-refresh ()
+  (let* ((themes custom-enabled-themes)
+         (classic romacs-classic-chrome)
+         (face 'romacs-working-running)
+         (calls 0)
+         (count-call (lambda () (cl-incf calls))))
+    (unwind-protect
+        (progn
+          (advice-add 'romacs-working--derive :before count-call)
+          (load-theme 'rum t)
+          (should (= calls 1))
+          (set-face-attribute face nil :foreground "#123456")
+          (romacs-chrome-refresh)
+          (should (equal (face-foreground face) "#123456"))
+          (romacs-classic-chrome 1)
+          (should (equal (face-foreground face) "#123456")))
+      (advice-remove 'romacs-working--derive count-call)
+      (romacs-classic-chrome (if classic 1 -1))
+      (disable-theme 'rum)
+      (mapc #'enable-theme (reverse themes)))))
+
 (defmacro romacs-working-tests--theme (palette faces &rest body)
   "BODY with the theme's PALETTE and FACES' foregrounds, alists, its
 background near black."

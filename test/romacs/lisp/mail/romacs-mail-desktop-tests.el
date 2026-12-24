@@ -723,12 +723,14 @@ the shown file's, by Message-ID and digest."
       (should-not (string-search "Private" (concat (buffer-name) (buffer-string))))
       (should-not romacs-mail-tree--number)
       ;; New mail or a new connection may have its own: it is asked for, by name.
-      (romacs-mail-desktop-tests--asks 2 "tree" (romacs-mail-desktop-tests--events '(7)))
+      (romacs-mail-desktop-tests--asks 1 "tree" (romacs-mail-desktop-tests--events '(7)))
       (romacs-mail-desktop-tests--explained buffer "not found")
       (should-not romacs-mail-tree--number)
       (setq romacs-mail-desktop-tests--rows own)
-      (run-hook-with-args 'romacs-mail-changed-functions (romacs-agent-rpc-object "threads" [90]))
-      (romacs-mail-desktop-tests--settled buffer)
+      (romacs-mail-desktop-tests--asks 1 "tree"
+        (dotimes (_ 3)
+          (run-hook-with-args 'romacs-mail-changed-functions (romacs-agent-rpc-object "threads" [90])))
+        (romacs-mail-desktop-tests--settled buffer))
       (should (= (length (romacs-list-shown-rows)) 5)))))
 
 (ert-deftest romacs-mail-desktop-tree-not-read-yet-acts-on-no-thread ()

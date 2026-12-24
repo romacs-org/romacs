@@ -172,6 +172,8 @@ struct Open {
     name: String,
     attrs: Vec<(String, String)>,
     children: Vec<Item>,
+    /// Whether whitespace after its last child but comments is blank.
+    drops_space: bool,
 }
 
 enum Item {
@@ -217,7 +219,9 @@ impl Builder {
             return;
         }
         let id = self.arena.len();
-        self.arena.push(Open { name: name.to_owned(), attrs, children: Vec::new() });
+        let drops_space = !ALLOW_PCDATA.contains(&name);
+        self.arena.push(Open { name: name.to_owned(), attrs, children: Vec::new(), drops_space });
+        if let Some(&parent) = self.stack.last() { self.arena[parent].drops_space = drops_space; }
         self.children().push(Item::Element(id));
         self.stack.push(id);
         if name == "head" && self.seen < 3 { self.seen = 3; }
@@ -276,17 +280,11 @@ impl Builder {
         let Some(&id) = self.stack.last() else { return true };
         let open = &self.arena[id];
         if matches!(open.name.as_str(), "html" | "head") { return true; }
-        if open.name == "body" && self.html4 { return true; }
-        let last = open.children.iter().rev().find(|c| !matches!(c, Item::Comment(_)));
-        match last {
-            None => !ALLOW_PCDATA.contains(&open.name.as_str()),
-            Some(Item::Text(_)) => false,
-            Some(Item::Element(e)) => !ALLOW_PCDATA.contains(&self.arena[*e].name.as_str()),
-            Some(Item::Comment(_)) => unreachable!(),
-        }
+        (open.name == "body" && self.html4) || open.drops_space
     }
     fn append_text(&mut self, text: &str) {
         if text.is_empty() { return; }
+        if let Some(&id) = self.stack.last() { self.arena[id].drops_space = false; }
         match self.children().last_mut() {
             Some(Item::Text(t)) => t.push_str(text),
             _ => self.children().push(Item::Text(text.to_owned())),
@@ -578,6 +576,32 @@ mod tests {
         assert_eq!(parse("<p>a<p>b"), vec![element("html", vec![element("body", vec![
             element("p", vec![Node::Text("a".into())]), element("p", vec![Node::Text("b".into())])])])]);
         assert_eq!(parse("<title>t</title>"), vec![element("html", vec![element("head", vec![element("title", vec![Node::Text("t".into())])])])]);
+    }
+
+    /// Whitespace is kept or dropped by what precedes it, comments aside.
+    #[test]
+    fn blank_text_follows_the_last_child_but_comments() {
+        let shape = |input: &str| {
+            let nodes = parse(&format!("<body><div>{input}</div>"));
+            let Node::Element { children, .. } = &nodes[0] else { panic!("html") };
+            let Node::Element { children, .. } = &children[0] else { panic!("body") };
+            let Node::Element { children, .. } = &children[0] else { panic!("div") };
+            let Node::Element { children, .. } = &children[0] else { panic!("{input}") };
+            children.iter().map(|c| match c {
+                Node::Text(t) => format!("'{t}'"),
+                Node::Comment(_) => "!".into(),
+                Node::Element { name, .. } => name.clone(),
+                other => panic!("{other:?}"),
+            }).collect::<Vec<_>>().join(" ")
+        };
+        for (input, expected) in [
+            ("<ul> <!--c--> <!--c--> <li>a</li> <!--c--> </ul>", "! ! li ' ' ! ' '"),
+            ("<ul>a<!--c--> <!--c--> </ul>", "'a' ! ' ' ! ' '"),
+            ("<ul><ul></ul> <!--c--> </ul>", "ul !"),
+            ("<b> <!--c--> <hr> <!--c--> </b>", "' ' ! ' ' hr !"),
+        ] {
+            assert_eq!(shape(input), expected, "{input}");
+        }
     }
 
     #[test]

@@ -102,7 +102,7 @@ When OVERRIDE is `off', return nil (for `input-method-deactivate-hook')."
       (let* ((edges (window-edges win t nil t))
              (cw (max 1 (frame-char-width root)))
              (ch (max 1 (frame-char-height root)))
-             (border (if romacs-layer-glass romacs-input--padding 1))
+             (border (if romacs-layer-glass (romacs-input--look :padding) 1))
              (geom (romacs-input-geometry
                     (- (nth 2 edges) (nth 0 edges)) (- (nth 3 edges) (nth 1 edges))
                     cw ch border buf 1 (romacs-input--read-max-lines state)
@@ -385,9 +385,9 @@ Separate command from `romacs-input-cancel' so key hints show `ESC cancel'."
     (romacs-input--hide-frame frame)
     (when (buffer-live-p buf) (kill-buffer buf))
     (when return-p
-      (romacs-input--restore-focus (romacs-input--read-owner state)
+      (romacs-floater-return-focus (romacs-input--read-root state)
                                    (romacs-input--read-window state)
-                                   (romacs-input--read-root state)))))
+                                   (romacs-input--read-owner state)))))
 
 (defun romacs-input--read-run (state initial method)
   "Run STATE's graphical recursive edit and return the submitted string."
@@ -421,7 +421,7 @@ input method in the prompt buffer; INHERIT-INPUT-METHOD inherits the invoking
 buffer's method.  DEFAULT follows `read-string' (nil, string, or list)."
   (if (not (romacs-input-active-p t))
       (romacs-input--read-fallback prompt initial history default inherit-input-method input-method)
-    (let* ((win (or window (romacs-input--default-anchor-window)))
+    (let* ((win (or window (romacs-layer-workspace-window)))
            (owner (and (window-live-p win) (window-buffer win)))
            (root (and (window-live-p win) (romacs-chrome-root-frame (window-frame win))))
            (too-small (or (not (window-live-p win)) (not (frame-live-p root))
@@ -430,7 +430,7 @@ buffer's method.  DEFAULT follows `read-string' (nil, string, or list)."
                              (romacs-input-geometry
                               (- (nth 2 edges) (nth 0 edges)) (- (nth 3 edges) (nth 1 edges))
                               (frame-char-width root) (frame-char-height root)
-                              romacs-input--padding "" 1 max-lines
+                              (romacs-input--look :padding) "" 1 max-lines
                               :min-columns min-columns :max-columns max-columns :header-lines 1 :window win)
                              :too-small)))))
       (if too-small

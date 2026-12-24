@@ -717,7 +717,8 @@ kept, the same however its text streamed in."
                  '(("Report:\n\n```sh\nmake check\n```\nDone.\n" "make check" "make check\n")
                    ("Report:\n\n````md\nText\n```sh\nmake\n```\nmore\n````\nDone.\n" "make\n" "Text\n```sh\nmake\n```\nmore\n")
                    ("R:\n\n```py\na\n\n\nb\n```\n" "b\n" "a\n\n\nb\n")
-                   ("R:\n```py\nx = 1  \n\ty\t\n```\n" "y" "x = 1  \n\ty\t\n")))
+                   ("R:\n```py\nx = 1  \n\ty\t\n```\n" "y" "x = 1  \n\ty\t\n")
+                   ("- R:\n  ```py\n  a:\n\tb\n  ```\n" "b" "a:\n  b\n")))
     (dolist (depth '(1 2))
       (let ((whole (romacs-agent-log-tests--subagent-copy reply '(100000) depth needle)))
         (should (equal (cadr whole) code))
@@ -1644,6 +1645,24 @@ whether that is the chat's end."
         (insert "stop that")
         (romacs-agent-log-interrupt-and-send))
       (should (equal (reverse calls) (list (list 'admit live "stop that" 'next t) (list 'interrupt live)))))))
+
+(ert-deftest romacs-agent-log-interrupt-and-send-while-admission-is-pending ()
+  (romacs-agent-log-tests--with
+    (ignore #'draw)
+    (let ((calls nil))
+      (cl-letf (((symbol-function 'romacs-agent-submit)
+                 (lambda (_ intent _callback) (push (plist-get intent :text) calls)))
+                ((symbol-function 'romacs-agent-interrupt)
+                 (lambda (_) (push 'interrupt calls))))
+        (goto-char (point-max))
+        (insert "pending")
+        (romacs-agent-log-send)
+        (let ((id romacs-agent-log--sending))
+          (should id)
+          (romacs-agent-log-interrupt-and-send)
+          (should (equal calls '(interrupt "pending")))
+          (should (equal romacs-agent-log--sending id))
+          (should (equal (romacs-agent-log--draft) "pending")))))))
 
 ;; A chat's source.
 

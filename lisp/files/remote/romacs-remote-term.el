@@ -72,6 +72,11 @@ Its directory is this user's own, as theirs is (`runtime_dir' in daemon.rs)."
                      (if (eq system-type 'darwin) "/private/tmp" "/tmp")
                      (user-uid))))))
 
+(defun romacs-remote-term--jump (hop)
+  "Format a remote prefix HOP for ssh -J, keeping IPv6 brackets."
+  (let ((dest (substring hop (1+ (string-search ":" hop)))))
+    (replace-regexp-in-string "#\\([0-9]+\\)\\'" ":\\1" dest)))
+
 (defun romacs-remote--term-command (shell directory)
   "Build (PROGRAM . ARGS) launching remote interactive SHELL in DIRECTORY.
 This is the plain session, ending with its link."
@@ -91,8 +96,11 @@ This is the plain session, ending with its link."
        (list method "exec" "-it" host "sh" "-c" sh-cmd))
       (_
        (let ((dest (if user (format "%s@%s" user host) host))
+             (jumps (butlast (split-string (substring (nth 5 parts) 1 -1) "|")))
              (args (list "-t" "-o" "ControlMaster=auto" "-o" "ControlPersist=600"
                          "-o" (romacs-remote--ssh-control-path))))
+         (when jumps
+           (setq args (append args (list "-J" (mapconcat #'romacs-remote-term--jump jumps ",")))))
          (when port (setq args (append args (list "-p" (number-to-string port)))))
          (cons "ssh" (append args (list dest sh-cmd))))))))
 
@@ -121,28 +129,35 @@ command is the plain session."
       plain)))
 
 (defun romacs-remote-term--base-name (directory)
-  "Return the terminal buffer base name for remote DIRECTORY's connection.
-It names the connection's method (unless ssh), user and port when given,
-so two users or ports of one host never share a terminal buffer."
-  (pcase-let ((`(,method ,user ,host ,port) (romacs-remote-parse directory)))
-    (format "*romacs-term* [%s%s%s%s]"
-            (if (member method '(nil "ssh")) "" (concat method ":"))
-            (if user (concat user "@") "")
-            (or host "remote")
-            (if port (format "#%s" port) ""))))
+  "Name the terminal for DIRECTORY by its whole route, omitting initial ssh:."
+  (let ((route (substring (nth 5 (romacs-remote-parse directory)) 1 -1)))
+    (format "*romacs-term* [%s]" (string-remove-prefix "ssh:" route))))
+
+(defun romacs-remote-term--route-suffix (base)
+  "Keep legacy PTY names only for a single SSH hop on its default port."
+  ;; BASE omits ssh:.  A method starts at the outer bracket, IPv6 inside it.
+  (if (or (string-search "|" base)
+          (string-match-p "#[0-9]+\\]\\'" base)
+          (string-match-p " \\[[[:alnum:]_-]+:" base))
+      (concat "-" (substring (secure-hash 'sha256 base) 0 12))
+    ""))
 
 (defun romacs-remote-term--pty-name (buffer-name base)
-  "Return the persistent PTY name for terminal BUFFER-NAME with BASE name.
-BASE itself is \"main\"; BASE<N> is \"N\"."
-  (let ((prefix (concat base "<")))
-    (if (and (string-prefix-p prefix buffer-name) (string-suffix-p ">" buffer-name))
-        (substring buffer-name (length prefix) -1)
-      "main")))
+  "Name BUFFER-NAME's persistent shell by number and route from BASE."
+  (let ((name (if (and (string-prefix-p (concat base "<") buffer-name)
+                       (string-suffix-p ">" buffer-name))
+                  (substring buffer-name (1+ (length base)) -1)
+                "main")))
+    (concat name (romacs-remote-term--route-suffix base))))
 
 (defun romacs-remote-term--buffer-name (base pty-name)
-  "Return the terminal buffer name with BASE name for PTY-NAME.
-The inverse of `romacs-remote-term--pty-name'."
-  (if (equal pty-name "main") base (format "%s<%s>" base pty-name)))
+  "Name PTY-NAME on BASE's route, keeping other routes' names visible."
+  (let ((suffix (romacs-remote-term--route-suffix base)))
+    (if (string-suffix-p suffix pty-name)
+        (let ((name (string-remove-suffix suffix pty-name)))
+          (if (equal name "main") base (format "%s<%s>" base name)))
+      ;; A direct shell numbered N must not select this route's shell N.
+      (format "%s<%s%s>" base (if (string-match-p "\\`[0-9]+\\'" pty-name) "@" "") pty-name))))
 
 (defun romacs-remote-term--start (name shell dir &optional target)
   "Start a terminal buffer NAME running SHELL in remote DIR; return it.
@@ -162,7 +177,7 @@ after buffer NAME."
 ;;;###autoload
 (defun romacs-remote-open-term (&optional shell directory arg)
   "Open a native GPU `romacs-term' session on the remote host of DIRECTORY.
-Reuses an existing running terminal for that host unless ARG is non-nil;
+Reuses an existing running terminal for that route unless ARG is non-nil;
 numeric ARG N names terminal N.  The session runs in a persistent PTY of
 the remote daemon when it can, so a terminal whose link dropped reopens
 onto the same shell with its recent output."
@@ -223,7 +238,7 @@ CALLBACK gets the exit status and the output text."
 
 (define-derived-mode romacs-remote-term-list-mode tabulated-list-mode "Remote-Terms"
   "Major mode listing a remote host's persistent terminals."
-  (setq tabulated-list-format [("Name" 12 t) ("State" 12 t) ("Size" 8 nil)
+  (setq tabulated-list-format [("Name" 18 t) ("State" 12 t) ("Size" 8 nil)
                                ("PID" 8 nil) ("Title" 24 t) ("Directory" 0 t)])
   (setq tabulated-list-padding 1)
   (setq-local revert-buffer-function #'romacs-remote-term--revert)
@@ -309,8 +324,10 @@ TARGET is a PTY id or name; the minibuffer asks when nothing names one."
          (cons romacs-remote-term--directory
                (number-to-string (plist-get (romacs-remote-term--row) :proc_id))))
         (romacs-remote-term--session romacs-remote-term--session)
-        (t (cons (romacs-remote-term--remote-dir default-directory)
-                 (read-string "Kill remote terminal (name): " nil nil "main")))))
+        (t (let* ((dir (romacs-remote-term--remote-dir default-directory))
+                  (base (romacs-remote-term--base-name dir))
+                  (name (romacs-remote-term--pty-name base base)))
+             (cons dir (read-string "Kill remote terminal (name): " nil nil name))))))
 
 ;;;###autoload
 (defun romacs-remote-term-kill (directory name)

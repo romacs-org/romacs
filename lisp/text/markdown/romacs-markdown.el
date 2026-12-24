@@ -466,7 +466,8 @@ after its container.  KIND is `heading', `code', `table', `item',
 `quote', `rule' or `html'.  PLIST has `:depth', the block's nesting in
 lists and quotes; a heading's `:level'; a code block's `:language' (a
 string, or nil), `:body' (START . END) and `:lines' (list of
-\(START . END) per line of code content); an item's `:ordered'."
+\(START END . PAD) per line of code content, PAD the spaces a tab before
+START leaves the line); an item's `:ordered'."
   (romacs-markdown--blocks beg end))
 
 ;;; A code block as code
@@ -474,11 +475,24 @@ string, or nil), `:body' (START . END) and `:lines' (list of
 (defun romacs-markdown--fence-prefix (start)
   "What the lines of the code block whose opening fence starts at START
 follow: the text before the fence on its line, a list item's marker as
-the spaces it stands for (a quote's `> ' stays)."
-  (replace-regexp-in-string
-   "\\(?:[-*+]\\|[0-9]+[.)]\\)[ \t]"
-   (lambda (marker) (make-string (length marker) ?\s))
-   (buffer-substring-no-properties (save-excursion (goto-char start) (line-beginning-position)) start)))
+the spaces it stands for.  A quote gets its own space before a list."
+  (let ((marker "\\(?:[-*+]\\|[0-9]+[.)]\\)[ \t]")
+        (prefix (buffer-substring-no-properties
+                 (save-excursion (goto-char start) (line-beginning-position)) start)))
+    ;; Measure tabs at the original tab stops before inserting quote spaces.
+    (when (and (string-search "\t" prefix) (string-match-p (concat ">" marker) prefix))
+      (let ((chunks (split-string prefix "\t")))
+        (setq prefix (concat (mapconcat (lambda (text)
+                                         (concat text (make-string (- 4 (% (length text) 4)) ?\s)))
+                                       (butlast chunks) "")
+                             (car (last chunks))))))
+    (replace-regexp-in-string
+     (concat ">?" marker)
+     (lambda (text)
+       (concat (when (eq (aref text 0) ?>) ">")
+               (make-string (1- (length text)) ?\s)
+               (substring text -1)))
+     prefix)))
 
 (defun romacs-markdown--code-block (start stop plist)
   "The code block plist of `romacs-markdown-code-at' for the block of
@@ -499,8 +513,9 @@ to the end of its closing one, or of the text when it is not closed;
 `:depth', its nesting depth in lists and quotes; `:body', the lines of
 its code as written, (START . END), START at the line after the opening
 fence, or the text's end when there is none; `:lines', each code line's
-content range (START . END) as parsed; `:prefix', what each of those
-lines follows (a quote's `> ', a list item's indentation)."
+content as parsed, (START END . PAD), after PAD spaces of a tab before
+it; `:prefix', what each of those lines follows (a quote's `> ', a list
+item's indentation)."
   (save-restriction
     (unless beg (widen))
     (pcase-let ((`(,beg . ,end) (if beg (cons beg end) (romacs-markdown--block-at pos))))
@@ -515,7 +530,8 @@ lines follows (a quote's `> ', a list item's indentation)."
 language reads it: without the prefix its lines are written after."
   (save-restriction
     (widen)
-    (mapconcat (pcase-lambda (`(,beg . ,end)) (buffer-substring-no-properties beg end))
+    (mapconcat (pcase-lambda (`(,beg ,end . ,pad))
+                 (concat (make-string pad ?\s) (buffer-substring-no-properties beg end)))
                (plist-get code :lines) "")))
 
 (defconst romacs-markdown--fallback-modes

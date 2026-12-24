@@ -98,13 +98,16 @@ When there is none, the headings."
   (set-buffer-modified-p nil)
   (view-mode 1))
 
-(defun romacs-manual ()
-  "Read the Romacs manual.
+(defun romacs-manual (&optional section)
+  "Read the Romacs manual, from the top or from SECTION, a heading's text.
 Each command is shown with the key that runs it now."
   (interactive)
   (pop-to-buffer (get-buffer-create "*Romacs manual*"))
   (romacs-manual--fill)
-  (goto-char (point-min)))
+  (goto-char (point-min))
+  (when (and section (re-search-forward (format "^\\*+ %s$" (regexp-quote section)) nil t))
+    (forward-line 0)
+    (recenter 0)))
 
 (provide 'romacs-manual)
 ;;; romacs-manual.el ends here
