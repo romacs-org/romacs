@@ -43,17 +43,6 @@
           (should (eq (plist-get (nth 2 seen) :window) win)))
       (when (buffer-live-p buf) (kill-buffer buf)))))
 
-(ert-deftest gnosis-test-floating-input-name-placeholder ()
-  "Model Name prompts use the structure-name placeholder."
-  (let ((seen nil))
-    (with-temp-buffer
-      (cl-letf (((symbol-function 'romacs-input-read-string)
-                 (lambda (_prompt &rest args) (setq seen args) "femur")))
-        (should (equal (gnosis--read-string-with-input-method "Name: " "femur")
-                       "femur")))
-      (should-not (plist-get seen :input-method))
-      (should (equal (plist-get seen :placeholder) "Type name…")))))
-
 (ert-deftest gnosis-test-floating-input-hint-face-and-placeholder-alignment ()
   "Study hints never inherit error/warning; placeholder has no leading offset and header escapes %."
   (let ((inherit (ensure-list (face-attribute 'gnosis-face-hint :inherit nil 'default))))

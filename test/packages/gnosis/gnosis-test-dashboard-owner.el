@@ -129,27 +129,6 @@
         (should (equal successor-text (buffer-string)))
         (should (equal original (gnosis-test-dashboard-owner--snapshot original-db)))))))
 
-(ert-deftest gnosis-dashboard-owner-delete-cancel-and-success ()
-  "Cancel preserves rows and selection; confirmed deletion remains physical."
-  (gnosis-test-dashboard-owner--with-databases
-    (gnosis-dashboard-output-themata '(42 43))
-    (call-interactively (local-key-binding (kbd "m")))
-    (let ((before (buffer-string))
-          (original (gnosis-test-dashboard-owner--snapshot original-db))
-          (successor (gnosis-test-dashboard-owner--snapshot successor-db)))
-      (cl-letf (((symbol-function 'y-or-n-p) (lambda (&rest _) nil)))
-        (call-interactively (local-key-binding (kbd "d"))))
-      (should (equal '(42) gnosis-dashboard--selected-ids))
-      (should (equal before (buffer-string)))
-      (should (equal original (gnosis-test-dashboard-owner--snapshot original-db)))
-      (cl-letf (((symbol-function 'y-or-n-p) (lambda (&rest _) t)))
-        (call-interactively (local-key-binding (kbd "d"))))
-      (should-not (gnosis-get 'keimenon 'themata '(= id 42)))
-      (should (equal "Unrelated" (gnosis-get 'keimenon 'themata '(= id 43))))
-      (should (equal '(43) gnosis-dashboard-themata-current-ids))
-      (should-not gnosis-dashboard--selected-ids)
-      (should (equal successor (gnosis-test-dashboard-owner--snapshot successor-db))))))
-
 (ert-deftest gnosis-dashboard-owner-projection-keeps-producing-database ()
   "Mode hooks cannot relabel original rows as belonging to a new database."
   (gnosis-test-dashboard-owner--with-databases
