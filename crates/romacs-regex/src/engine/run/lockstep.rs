@@ -358,9 +358,11 @@ impl Machine<'_> {
         assert!(program.room() <= super::super::program::PATHS_ROOM);
     }
 
-    /// The first position from NEXT on, at most HIGH, that a match can start at.
+    /// The first position from NEXT on that a match can start at, at most HIGH
+    /// and the end of what may be read.
     pub(super) fn next_start(&mut self, next: usize, high: usize) -> Result<usize, Stop> {
-        let text = &self.subject.text[..high.min(self.subject.stop)];
+        let high = high.min(self.subject.stop);
+        let text = &self.subject.text[..high];
         let (Some(scan), Some(rest)) = (&self.program.scan, text.get(next..)) else { return Ok(next.min(high)) };
         for (n, some) in rest.chunks(FAR).enumerate() {
             let found = scan.find::<false>(some);

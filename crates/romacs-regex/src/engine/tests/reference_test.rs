@@ -254,7 +254,7 @@ fn compare(pattern: &CompiledPattern, plain: &Plain<'_>, place: Place, tally: &m
     let one = early((None, None));
     for how in [(Some(0), Some(0)), (Some(0), None), (Some(0), Some(3)), (Some(12), None)] {
         let other = early(how);
-        assert!(as_good(&other[0], &one[0], start) && other[1..] == one[1..], "early {how:?} {:?} (fold {}, posix {}) on {text:?}, {place:?}: {other:?}, not {one:?}",
+        assert!(as_good(&other[0], &one[0], start, (text.as_bytes(), true)) && other[1..] == one[1..], "early {how:?} {:?} (fold {}, posix {}) on {text:?}, {place:?}: {other:?}, not {one:?}",
             plain.tree.source(), plain.fold, plain.posix);
     }
     tally.more += one.iter().filter(|answer| matches!(answer, Err(crate::engine::run::Stop::More(_)))).count();

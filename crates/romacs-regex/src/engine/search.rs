@@ -27,7 +27,7 @@ pub type Answer = Result<Option<Found>, Stop>;
 #[derive(Clone, Copy)]
 pub struct Window<'a> {
     pub text: &'a [u8],
-    /// Where a match must end by.
+    /// Where a match must end by: never within a character.
     pub stop: usize,
     /// Whether the text goes on past `stop`: a match that could depend on
     /// it is [`Stop::More`].

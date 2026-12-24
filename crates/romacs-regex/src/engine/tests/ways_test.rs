@@ -219,7 +219,7 @@ fn compare(seed: u64, patterns: usize) -> Tally {
                 // With every start tried, others may need the text to come.
                 if every_start && case.more { continue; }
                 let other = case.ask(allowance, states, every_start);
-                assert!(as_good(&other[0], &alone[0], case.at[0]) && other[1] == alone[1],
+                assert!(as_good(&other[0], &alone[0], case.at[0], (case.text, of_text)) && other[1] == alone[1],
                     "{allowance:?} {states:?} {every_start}: {other:?}, not {alone:?}: {:?} (multibyte {of_pattern}) on {:?} (multibyte {of_text}), {:?} {:x}, more {}",
                     String::from_utf8_lossy(&source), String::from_utf8_lossy(&text), case.at, case.table.places, case.more);
             }

@@ -1,0 +1,99 @@
+//! Where a scan that only asks whether there is a match hands over: at the
+//! ends of what it may read, to attempts, and to lockstep.
+use crate::engine::facts::{Run, Tables};
+use crate::engine::pattern::{CompiledPattern, regex_compile};
+use crate::engine::run::Stop;
+use crate::engine::search::{Search, Window};
+use crate::standard::Standard;
+use crate::syntax_class::SyntaxClass;
+use crate::test_utils::{by, find_within};
+
+/// Paths that no filter tells to fail: with none allowed to attempts, a scan
+/// follows them. Before `q` or REST.
+fn busy(rest: &str) -> String {
+    format!(r"\(?:a\|a\)*\(?:a\|a\)*q\|{rest}")
+}
+
+/// Where TEXT has a match from 0 to LAST that ends by STOP, by a scan and
+/// lockstep, and with STATES.
+fn first(pattern: &CompiledPattern, text: &[u8], last: usize, stop: usize, states: Option<usize>) -> Option<usize> {
+    found(pattern, text, (last, stop, 0), &Standard, (Some(0), states))
+}
+
+fn found(pattern: &CompiledPattern, text: &[u8], (last, stop, mark): (usize, usize, usize), tables: &dyn Tables, how: (Option<u64>, Option<usize>)) -> Option<usize> {
+    by(how, || find_within(pattern, text, 0, last.cast_signed(), (stop, false), tables, mark)).expect("an answer").map(|(start, _)| start)
+}
+
+/// Tells of the syntax of one byte at a time.
+struct Short;
+
+impl Tables for Short {
+    fn class(&self, table: u64, code: u32) -> SyntaxClass {
+        Standard.class(table, code)
+    }
+
+    fn member(&self, set: u8, code: u32) -> bool {
+        Standard.member(set, code)
+    }
+
+    fn varies(&self) -> bool {
+        true
+    }
+
+    fn run(&self, at: usize) -> Run {
+        Run { table: 0, start: at, end: at + 1 }
+    }
+}
+
+/// A scan reads up to the last start, the end, the caller's mark or that of a
+/// table, and so many bytes at a time. Where that cuts a character it must not
+/// take the first byte for a raw one, though it has just seen that.
+#[test]
+fn a_character_cut_where_a_scan_pauses_is_read_whole() {
+    // Raw bytes as Emacs holds them, each what the character begins with.
+    for (raw, wide) in [(&b"\xC1\x83"[..], "é"), (b"\xC1\xA2", "\u{20ac}"), (b"\xC1\xA3", "\u{3042}"), (b"\xC1\xB0", "\u{1f600}")] {
+        for source in [wide, &format!("{wide}\\w*z"), &format!("\\w?{wide}\\=")] {
+            let pattern = regex_compile(&busy(source), false, false).expect("compiles");
+            for between in (1..12).chain(4070..4100) {
+                let mut text = [b"a".repeat(20), raw.to_vec(), b"a".repeat(between)].concat();
+                let at = text.len();
+                text.extend_from_slice(wide.as_bytes());
+                let whole = text.len();
+                text.extend_from_slice(b"az");
+                let ends = [(whole + 2, whole + 2), (at, whole + 2), (whole, whole + 2), (at, whole), (at + 1, whole)];
+                let short = if between < 12 { ends.len() } else { 1 };
+                for ((last, stop), tables) in ends[..short].iter().flat_map(|&end| [(end, &Standard as &dyn Tables), (end, &Short)]) {
+                    let [scan, paths] = [None, Some(0)].map(|states| found(&pattern, &text, (last, stop, whole), tables, (Some(0), states)));
+                    let told = format!("{source} after {between} a, at {at}, to {last}, stop {stop}");
+                    assert_eq!(scan, paths, "{told}");
+                    assert!(stop < whole + 2 || scan.is_some(), "{told}");
+                }
+            }
+        }
+    }
+}
+
+/// A search may name a last start past the end of what it may read.
+#[test]
+fn no_start_is_looked_for_past_the_stop() {
+    let text = [b"a".repeat(20), b"c".repeat(300), b"\n".to_vec(), b"c".repeat(99)].concat();
+    let pattern = regex_compile(&busy("b\\|$"), false, false).expect("compiles");
+    for states in [None, Some(0)] {
+        assert_eq!(first(&pattern, &text, 400, 320, states), Some(320), "{states:?}");
+        assert_eq!(first(&pattern, &text, 400, 330, states), Some(320), "{states:?}");
+    }
+}
+
+/// Where no path is under way, the place to go on from is near the end of the
+/// window, not where the scan began.
+#[test]
+fn a_quiet_text_lets_the_window_move_on() {
+    let pattern = regex_compile(&busy("bb"), false, false).expect("compiles");
+    // A path is under way at the end, or there would be no more to ask for.
+    let text = "aac é".repeat(4000) + "aa";
+    let mut search = Search::default();
+    search.matcher().allowance = Some(0);
+    let window = Window { text: text.as_bytes(), stop: text.len(), more: true, base: 0, facts: None, mark: 0, quit: &|| false };
+    let answer = search.find(&pattern, window, 0, text.len());
+    assert!(matches!(answer, Err(Stop::More(at)) if at + 8 > text.len() && text.is_char_boundary(at)), "{answer:?} of {}", text.len());
+}

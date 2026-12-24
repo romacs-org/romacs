@@ -173,18 +173,19 @@ impl Scan {
         Some(self.places[place])
     }
 
-    /// Follow the characters of TEXT from D and STATE, as far as MAP and the
-    /// transitions made so far tell, or till no path is under way for LONG.
-    /// IDLE is where none last was.
+    /// Follow the characters of WHOLE that begin before END from D and STATE, as
+    /// far as MAP and the transitions made so far tell, or till no path is under
+    /// way for LONG. IDLE is where none last was. END may be anywhere in a
+    /// character: to read that, it takes the whole text.
     #[inline]
-    fn follow(&self, map: &Map, (text, multibyte): (&[u8], bool), long: usize, idle: &mut usize, at: (usize, u16)) -> (usize, u16) {
+    fn follow(&self, map: &Map, (whole, end, multibyte): (&[u8], usize, bool), long: usize, idle: &mut usize, at: (usize, u16)) -> (usize, u16) {
         let (mut d, mut state) = at;
-        let rows = &self.rows[..];
+        let (text, rows) = (&whole[..end], &self.rows[..]);
         while d < text.len() {
             let mut moved = 0;
             for _ in 0..4 {
                 let Some(&byte) = text.get(d) else { break };
-                let (kind, len) = if byte < 0x80 { (map.ascii(byte), 1) } else { map.at(text, d, multibyte) };
+                let (kind, len) = if byte < 0x80 { (map.ascii(byte), 1) } else { map.at(whole, d, multibyte) };
                 let next = rows[usize::from(state) * KINDS + usize::from(kind)];
                 if next <= DEAD { return (d, state); }
                 d += len;
@@ -276,7 +277,7 @@ impl Machine<'_> {
             let end = stop.min(run.end).min(last).min(next_mark).min(from + STRETCH);
             let long = if at.0 < high && self.program.scan.is_some() { LONG } else { usize::MAX };
             let scan = &mut self.matcher.scan;
-            at = scan.follow(scan.kinds.known(map), (&text[..end], multibyte), long, idle, at);
+            at = scan.follow(scan.kinds.known(map), (text, end, multibyte), long, idle, at);
             scan.read += at.0 - from;
             gap::step(at.0 - from);
             self.passed(at.0 - from);

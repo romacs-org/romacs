@@ -58,9 +58,11 @@ pub(crate) fn every_start<R>(run: impl FnOnce() -> R) -> R {
 /// more. A scan may answer so, as it knows where no path was under way, not
 /// which start the living paths come from. A later place is never right: the
 /// starts between would not be tried, and a match from one of them be lost.
-/// Nor is one before START, where no match was asked for.
-pub(crate) fn as_good(one: &Answer, other: &Answer, start: usize) -> bool {
-    one == other || matches!((one, other), (Err(Stop::More(one)), Err(Stop::More(other))) if (start..*other).contains(one))
+/// Nor is one before START, where no match was asked for, or in the middle of
+/// a character of TEXT. That it moves on at all, `look_ahead_test` tells.
+pub(crate) fn as_good(one: &Answer, other: &Answer, start: usize, (text, multibyte): (&[u8], bool)) -> bool {
+    let whole = |at: usize| !multibyte || text.get(at).is_none_or(|b| b & 0xC0 != 0x80);
+    one == other || matches!((one, other), (Err(Stop::More(one)), Err(Stop::More(other))) if (start..*other).contains(one) && whole(*one))
 }
 
 /// RUN with [`Lab::allowance`] and [`Lab::states`].
