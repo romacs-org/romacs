@@ -1,7 +1,7 @@
 //! Store-level benchmark for `Piece` creation + `Text` insertion, plus
 //! validation split, retention, paste, and cursor probes.
 
-use romacs_store::{AnchorId, Bias, Buffer, Op, Piece, Place, Text, Value};
+use romacs_store::{Buffer, Op, Piece, Place, Text, Value};
 use std::env;
 use std::fs::{self, File};
 use std::hint::black_box;
@@ -165,23 +165,10 @@ fn run_retention() {
             &mut place,
         )
         .expect("delete");
-        for _ in 0..4_200 {
-            b.apply(
-                Op::Marker {
-                    id: AnchorId {
-                        origin: 0,
-                        serial: 1,
-                    },
-                    at: Some((0, Bias::Left)),
-                },
-                &mut place,
-            )
-            .expect("marker");
-        }
         let alive = backings.iter().filter(|w| w.strong_count() > 0).count();
-        let rss_after_trim = rss_kib();
+        let rss_after_delete = rss_kib();
         println!(
-            "round={round} alive_chunks={alive}/{count} rss_full_kb={rss_full} rss_after_trim_kb={rss_after_trim}"
+            "round={round} alive_chunks={alive}/{count} rss_full_kb={rss_full} rss_after_delete_kb={rss_after_delete}"
         );
         assert_eq!(alive, 1);
         kept.push(b);

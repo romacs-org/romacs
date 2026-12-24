@@ -353,8 +353,8 @@ pub(crate) fn lower_piece(piece: &mut Piece, multibyte: bool) {
     }
 }
 
-/// Convert the property runs along with their text before applying or logging
-/// the insertion. Unibyte offsets are character counts, so the multibyte
+/// Convert the property runs along with their text before applying the
+/// insertion. Unibyte offsets are character counts, so the multibyte
 /// side alone needs an index.
 pub(crate) fn lower_insert<V: Clone>(ins: &mut Insert<V>, multibyte: bool) {
     if !ins.piece.needs_lower(multibyte) {

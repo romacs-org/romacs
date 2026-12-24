@@ -14,8 +14,8 @@ pub enum Bias {
     Right,
 }
 
-/// An anchor's origin and serial. The core uses origin zero. Transactions
-/// count up from one, leaving the top four origins to rows and parked places.
+/// An anchor's origin and serial. The core uses origin zero, and
+/// parked places the top three.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct AnchorId {
     pub origin: u32,

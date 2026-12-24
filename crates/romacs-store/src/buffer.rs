@@ -405,9 +405,26 @@ fn parked(place: &Place) -> [(usize, Bias); 3] {
 
 #[cfg(test)]
 mod tests {
-    use super::{Buffer, Piece};
+    use super::{Buffer, Error, MAX_LEN, Op, Piece, TEST_MAX_LEN};
     use crate::props::{self, Key, PropSet, Typed, tests::V};
     use crate::runs::Dir::{Backward, Forward};
+
+    /// The text's own length counts, not only the insertion's.
+    #[test]
+    fn an_insertion_past_the_limit_is_refused_and_changes_nothing() {
+        TEST_MAX_LEN.with(|l| l.set(64));
+        let mut buf: Buffer<V> = Buffer::new(&Piece::plain(&"a".repeat(60)), true);
+        let mut place = buf.whole();
+        buf.goto(&mut place, 30).expect("inside");
+        let insert = |buf: &Buffer<V>, place: &_, len: usize| -> Op<V> { buf.insert_op(Piece::plain(&"b".repeat(len)), None, place) };
+        let (op, before) = (insert(&buf, &place, 5), place);
+        assert_eq!(buf.apply(op, &mut place).err(), Some(Error::TooLong(65)));
+        assert_eq!((buf.text().internal(0..60), buf.version(), place), (vec![b'a'; 60], 0, before));
+        assert_eq!(buf.props().runs().map(|(len, _)| len).sum::<usize>(), 60);
+        let op = insert(&buf, &place, 4);
+        assert!(buf.apply(op, &mut place).is_ok(), "up to the limit");
+        TEST_MAX_LEN.with(|l| l.set(MAX_LEN));
+    }
 
     #[test]
     fn key_mask_skips_unrelated_runs_and_direct_edits_track_changes() {

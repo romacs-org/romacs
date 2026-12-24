@@ -1,8 +1,7 @@
 //! Counted handles for Lisp values stored inside `romacs-store`.
 //!
-//! `StoreVal` implements `romacs_store::Value`. Immediates (`nil`, fixnums) and
-//! store-synthesized sticky key lists need no pool slot; every other Lisp
-//! `Value` is deduplicated by `eq` into a slot of `StorePool`. Reference counts
+//! `StoreVal` implements `romacs_store::Value`. Immediates (`nil`, fixnums)
+//! need no pool slot; every other Lisp `Value` is deduplicated by `eq` into a slot of `StorePool`. Reference counts
 //! live in an append-only `CountPool` behind an `Arc`, so `Clone` and `Drop`
 //! work from any thread without touching the VM heap.
 //!
