@@ -214,34 +214,45 @@ Return non-nil when it was answered now, not deferred, held or quit."
 
 ;;; Incoming requests
 
-(defun romacs-mcp--capacity (message)
-  "Reserve space for a relay handshake while other peers fill the queue."
-  (if (and message (member (gethash "method" message)
-                           '("romacs/hello" "initialize" "notifications/initialized")))
-      (+ romacs-mcp--queue-limit 3)
-    romacs-mcp--queue-limit))
+(defun romacs-mcp--capacity (peer message)
+  "Queue limit for MESSAGE, nil for a repeated handshake step from PEER."
+  (let ((method (and message (gethash "method" message))))
+    (if (not (member method '("romacs/hello" "initialize" "notifications/initialized")))
+        romacs-mcp--queue-limit
+      (unless (cl-some (lambda (request)
+                         (and (eq peer (plist-get request :peer))
+                              (when-let* ((queued (plist-get request :message)))
+                                (equal method (gethash "method" queued)))))
+                       romacs-mcp--queue)
+        (+ romacs-mcp--queue-limit 3)))))
 
 (defun romacs-mcp--enqueue (peer message &optional failure)
   "Enqueue validated MESSAGE or framing FAILURE for PEER with bounded quotas."
-  (if (or (>= (length romacs-mcp--queue) (romacs-mcp--capacity message))
+  (let ((capacity (romacs-mcp--capacity peer message)))
+    (cond
+     ((not capacity)
+      (when-let* ((id (gethash "id" message)))
+        (romacs-mcp--send (list :peer peer :generation romacs-mcp--generation)
+                          (romacs-agent-rpc-error id -32602 "handshake" "Handshake step already queued"))))
+     ((or (>= (length romacs-mcp--queue) capacity)
           (>= (cl-count peer romacs-mcp--queue :key (lambda (r) (plist-get r :peer)))
               romacs-mcp--peer-queue-limit))
-      (if (and message (gethash "id" message) (not failure)
-               (= (romacs-mcp--capacity message) romacs-mcp--queue-limit))
+      (if (and message (gethash "id" message) (not failure) (= capacity romacs-mcp--queue-limit))
           ;; An RPC error, never a successful outcome lookup.  Refusing
           ;; the lookup says nothing about whether the original call ran.
           (romacs-mcp--send
            (list :peer peer :generation romacs-mcp--generation)
            (romacs-agent-rpc-error (gethash "id" message) -32000 "busy"
                                    "Request not executed: too many calls waiting"))
-        (romacs-mcp--close peer))
-    (let ((request (list :peer peer :generation romacs-mcp--generation
-                         :message message :error failure :cancelled nil :held nil :quit nil
-                         :arrived (float-time))))
-      (setq romacs-mcp--queue (nconc romacs-mcp--queue (list request)))
-      (when-let* (((hash-table-p message)) (id (gethash "id" message nil)))
-        (puthash (cons peer id) request romacs-mcp--queued)))
-    (romacs-mcp--schedule)))
+        (romacs-mcp--close peer)))
+     (t
+      (let ((request (list :peer peer :generation romacs-mcp--generation
+                           :message message :error failure :cancelled nil :held nil :quit nil
+                           :arrived (float-time))))
+        (setq romacs-mcp--queue (nconc romacs-mcp--queue (list request)))
+        (when-let* (((hash-table-p message)) (id (gethash "id" message nil)))
+          (puthash (cons peer id) request romacs-mcp--queued)))
+      (romacs-mcp--schedule)))))
 
 (defun romacs-mcp--cancel (peer id)
   "Mark queued, active or deferred requests matching PEER and ID abandoned."

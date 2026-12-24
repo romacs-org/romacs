@@ -498,6 +498,32 @@ Like `delete-process', retiring it must leave that buffer alone."
             (should-not (gethash "result" (car replies))))
         (when (process-live-p peer) (delete-process peer))))))
 
+(ert-deftest romacs-mcp-reconnects-share-reserved-handshake-room ()
+  (dolist (method '("romacs/hello" "initialize" "notifications/initialized"))
+    (let* ((a (make-pipe-process :name "first" :noquery t))
+           (b (make-pipe-process :name "second" :noquery t))
+           (romacs-mcp--peers (list a b))
+           (romacs-mcp--queued (make-hash-table :test #'equal))
+           (romacs-mcp--queue (make-list 64 (list :peer 'other)))
+           (romacs-mcp-admission-paused t)
+           (notification (equal method "notifications/initialized"))
+           replies)
+      (unwind-protect
+          (cl-letf (((symbol-function 'romacs-mcp--send)
+                     (lambda (_ response) (push response replies))))
+            (dolist (peer (list a b)) (process-put peer 'generation romacs-mcp--generation))
+            (dotimes (id 3)
+              (romacs-mcp--filter
+               a (list (format "{\"jsonrpc\":\"2.0\",\"method\":\"%s\"%s}" method
+                               (if notification "" (format ",\"id\":%d" id))))))
+            (romacs-mcp--filter b '("{\"jsonrpc\":\"2.0\",\"method\":\"romacs/hello\",\"id\":0}"))
+            (should (and (process-live-p a) (process-live-p b)))
+            (should (equal (mapcar (lambda (r) (plist-get r :peer)) (nthcdr 64 romacs-mcp--queue))
+                           (list a b)))
+            (should (equal (mapcar (lambda (r) (gethash "id" r)) replies)
+                           (unless notification '(2 1)))))
+        (dolist (peer (list a b)) (when (process-live-p peer) (delete-process peer)))))))
+
 (ert-deftest romacs-mcp-malformed-code-not-silently-truncated ()
   (let ((romacs-mcp-test-effect nil))
     (should-error
