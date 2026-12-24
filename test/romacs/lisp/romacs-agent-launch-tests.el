@@ -125,9 +125,10 @@ whatever TMPDIR is); `delivered' collects wakes."
             (should (= (hash-table-count romacs-agent--sessions) 0))))
       (delete-directory invocation-directory t))))
 
-(defun romacs-agent-launch-tests--early-exit (harness)
-  "Start HARNESS with a brief it never gets to read, beside a finished task."
-  (let ((timer (symbol-function 'run-at-time)))
+(defun romacs-agent-launch-tests--early-exit (harness ended)
+  "Start HARNESS with a brief it never gets to read, beside a finished task.
+ENDED: it has ended before the first look for its supervisor."
+  (let ((timer (symbol-function 'run-at-time)) (launch (symbol-function 'romacs-agent--launch)))
     (romacs-agent-launch-tests--with
       (let* ((process-environment (append (list (concat "HOME=" root) (concat "XDG_STATE_HOME=" root)
                                                 (concat "XDG_RUNTIME_DIR=" run)) process-environment))
@@ -139,7 +140,15 @@ whatever TMPDIR is); `delivered' collects wakes."
         (set-file-modes prog #o700)
         (cl-letf (((symbol-function 'run-at-time) timer)
                   ((symbol-function 'romacs-agent--launch-unit) #'ignore)
-                  ((symbol-function 'romacs-agent--check-config-dir) #'ignore))
+                  ((symbol-function 'romacs-agent--check-config-dir) #'ignore)
+                  ((symbol-function 'romacs-agent--launch)
+                   (lambda (session &rest args)
+                     (apply launch session args)
+                     (when ended
+                       (with-timeout (5 (ert-fail "its host never ended"))
+                         (while (or (not (romacs-agent--exited-after-p (romacs-agent--read-status session) nil))
+                                    (file-exists-p (romacs-agent-host-socket session)))
+                           (sleep-for 0.02)))))))
           (let ((task (romacs-agent-start root "do the work" "task" (symbol-name harness) options))
                 (until (+ (float-time) 5)))
             (setf (romacs-agent-options child) options (romacs-agent-state child) 'running)
@@ -160,7 +169,21 @@ whatever TMPDIR is); `delivered' collects wakes."
 
 (ert-deftest romacs-agent-launch-early-exit-releases-siblings ()
   (dolist (harness '(claude codex agy))
-    (ert-info ((symbol-name harness)) (romacs-agent-launch-tests--early-exit harness))))
+    (dolist (ended '(nil t))
+      (ert-info ((format "%s, ended first: %s" harness ended)) (romacs-agent-launch-tests--early-exit harness ended)))))
+
+(ert-deftest romacs-agent-launch-attaches-though-its-first-prompt-is-refused ()
+  (romacs-agent-launch-tests--with
+    (let ((process-environment (append (list (concat "HOME=" root) (concat "XDG_STATE_HOME=" root) (concat "XDG_RUNTIME_DIR=" run))
+                                       process-environment))
+          (attached nil))
+      (cl-letf (((symbol-function 'romacs-agent--check-config-dir) #'ignore)
+                ((symbol-function 'romacs-agent--launch) #'ignore)
+                ((symbol-function 'romacs-agent--attach) (lambda (&rest _) (setq attached t)))
+                ((symbol-function 'romacs-agent-send) (lambda (&rest _) (user-error "Refused"))))
+        (let ((romacs-agent-providers '(("claude"))))
+          (should-error (romacs-agent-start root "/compact focus" "task" "claude") :type 'user-error))
+        (should attached)))))
 
 (ert-deftest romacs-agent-launch-never-started-is-a-failed-end ()
   (romacs-agent-launch-tests--with
@@ -542,6 +565,91 @@ next resume, and its session says so."
        (should (romacs-agent--ended-p session))
        (should-error (romacs-agent-send session "after") :type 'user-error)
        (should-not (romacs-agent-queue session))))))
+
+(ert-deftest romacs-agent-launch-a-new-sessions-exit-is-read-unattached ()
+  "A new session's run that ended before anything attached ends it failed.
+Until its status says so nothing of it is folded, and what an earlier
+run left unseen, its exit too, ends no later launch."
+  (dolist (earlier '(0 2))
+    (romacs-agent-launch-tests--with
+      (let* ((romacs-agent--launched (make-hash-table :test #'equal))
+             (exits nil)
+             (romacs-agent-event-functions
+              (list (lambda (_session event) (when (eq (plist-get event :type) 'exit) (push (plist-get event :seq) exits))))))
+        (cl-flet ((write (file append &rest records)
+                    (write-region (mapconcat (lambda (record) (concat (romacs-agent--json record) "\n")) records) nil
+                                  (expand-file-name file (romacs-agent-dir child)) append 'silent))
+                  (record (seq key value) (romacs-mcp--object "seq" seq "t" 1.0 key value)))
+          (let ((run (romacs-mcp--object "type" "run")))
+            (when (> earlier 0)
+              (write "journal.jsonl" t (record 1 "note" run) (record 2 "exit" 1))
+              (write "status.json" nil (romacs-mcp--object "state" "exited" "seq" 2 "failed" "exited 1")))
+            (puthash (romacs-agent-id child) earlier romacs-agent--launched)
+            (setf (romacs-agent-state child) 'starting)
+            (should-not (romacs-agent--caught-up-p child))
+            (write "journal.jsonl" t (record (+ earlier 1) "note" run))
+            (should-not (romacs-agent--caught-up-p child))
+            (should (zerop (romacs-agent-seq child)))
+            (write "journal.jsonl" t (record (+ earlier 2) "exit" 1))
+            (write "status.json" nil (romacs-mcp--object "state" "exited" "seq" (+ earlier 2) "failed" "exited 1"))
+            (should (romacs-agent--caught-up-p child))
+            (should (eq (romacs-agent-state child) 'ended))
+            (should (romacs-agent-failed child))
+            (should (= (romacs-agent-seq child) (+ earlier 2)))
+            (should (memql (+ earlier 2) exits))))))))
+
+(ert-deftest romacs-agent-launch-an-unanswered-attachment-reads-the-end ()
+  "A supervisor that took the attachment and left without a word ended its
+run, unless it says it still runs or another server has it."
+  (dolist (case '(("exited" nil ended) ("running" nil detached) ("exited" t detached)))
+    (pcase-let ((`(,status ,refused ,state) case))
+      (ert-info ((format "%S" case))
+        (romacs-agent-launch-tests--with
+          (let ((romacs-agent--launched (make-hash-table :test #'equal)))
+            (write-region (concat "{\"seq\":1,\"t\":1,\"note\":{\"type\":\"run\"}}\n"
+                                  (when (equal status "exited") "{\"seq\":2,\"t\":2,\"exit\":1}\n"))
+                          nil (expand-file-name "journal.jsonl" (romacs-agent-dir child)) nil 'silent)
+            (write-region (format "{\"state\":%S,\"seq\":2}" status)
+                          nil (expand-file-name "status.json" (romacs-agent-dir child)) nil 'silent)
+            (puthash (romacs-agent-id child) 0 romacs-agent--launched)
+            (setf (romacs-agent-state child) 'starting)
+            (romacs-agent--connection-closed child refused)
+            (should (eq (romacs-agent-state child) state))
+            (should (eq (and (romacs-agent-failed child) t) (eq state 'ended)))
+            (should-not (gethash (romacs-agent-id child) romacs-agent--launched))))))))
+
+(ert-deftest romacs-agent-launch-an-unanswered-attachment-ends-no-later-run ()
+  "An earlier run's unseen exit does not end the launched one, whose
+supervisor died without a word; what fails to read stops no clean-up."
+  (dolist (unreadable '(nil t))
+    (romacs-agent-launch-tests--with
+      (let ((romacs-agent--launched (make-hash-table :test #'equal)))
+        (write-region (concat "{\"seq\":1,\"t\":1,\"note\":{\"type\":\"run\"}}\n{\"seq\":2,\"t\":2,\"exit\":1}\n"
+                              "{\"seq\":3,\"t\":3,\"note\":{\"type\":\"run\"}}\n")
+                      nil (expand-file-name "journal.jsonl" (romacs-agent-dir child)) nil 'silent)
+        (write-region (format "{\"state\":%S,\"seq\":3}" (if unreadable "exited" "starting"))
+                      nil (expand-file-name "status.json" (romacs-agent-dir child)) nil 'silent)
+        (setf (romacs-agent-seq child) 1 (romacs-agent-state child) 'starting)
+        (puthash (romacs-agent-id child) 2 romacs-agent--launched)
+        (cl-letf* ((read (symbol-function 'romacs-agent--read-journal))
+                   ((symbol-function 'romacs-agent--read-journal)
+                    (lambda (&rest args) (if unreadable (error "Unreadable") (apply read args)))))
+          (romacs-agent--connection-closed child))
+        (should (eq (romacs-agent-state child) 'detached))
+        (should-not (gethash (romacs-agent-id child) romacs-agent--launched))))))
+
+(ert-deftest romacs-agent-launch-knows-what-an-unseen-run-left ()
+  "The launched run is numbered, and known to be, after its last
+supervisor's records too."
+  (romacs-agent-launch-tests--with
+    (let ((romacs-agent--launched (make-hash-table :test #'equal)))
+      (write-region "{\"state\":\"exited\",\"seq\":2}" nil (expand-file-name "status.json" (romacs-agent-dir child)) nil 'silent)
+      (cl-letf (((symbol-function 'romacs-agent--host-command) (lambda (&rest _) '("true")))
+                ((symbol-function 'romacs-agent--session-host-tracking) #'ignore)
+                ((symbol-function 'romacs-agent--manifest) #'ignore))
+        (romacs-agent--launch child nil))
+      (should (eql (gethash (romacs-agent-id child) romacs-agent--launched) 2))
+      (should (equal (romacs-agent--seq-floor child) '("--seq-floor" "2"))))))
 
 (ert-deftest romacs-agent-launch-an-earlier-runs-exit-is-no-end-of-a-launch ()
   "A launched supervisor not yet listening is waited for, though the
