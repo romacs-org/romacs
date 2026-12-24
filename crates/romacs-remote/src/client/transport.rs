@@ -377,7 +377,7 @@ fn build_ssh_command(hops: &[Hop], remote_cmd: &str) -> Result<Command, RpcError
     ]);
     cmd.args(["-o", &control_path_arg()?]);
     if hops.len() > 1 {
-        let jumps: Vec<String> = hops[..hops.len() - 1].iter().map(format_ssh_dest).collect();
+        let jumps: Vec<String> = hops[..hops.len() - 1].iter().map(ssh_jump).collect();
         cmd.args(["-J", &jumps.join(",")]);
     }
     if let Some(target) = hops.last() {
@@ -393,6 +393,16 @@ fn build_ssh_command(hops: &[Hop], remote_cmd: &str) -> Result<Command, RpcError
 /// What has any login shell run SCRIPT in `sh`: SSH hands it one line.
 fn login_command(script: &str) -> String {
     format!("exec sh -c '{}'", script.replace('\'', r"'\''"))
+}
+
+fn ssh_jump(hop: &Hop) -> String {
+    let user = hop.user.as_ref().map_or_else(String::new, |user| format!("{user}@"));
+    let port = hop.port.map_or_else(String::new, |port| format!(":{port}"));
+    if hop.host.contains(':') {
+        format!("{user}[{}]{port}", hop.host)
+    } else {
+        format!("{user}{}{port}", hop.host)
+    }
 }
 
 fn format_ssh_dest(hop: &Hop) -> String {
@@ -416,6 +426,15 @@ fn ssh_config_has_host(host: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ssh_keeps_jump_ports() {
+        let route = romacs_remote_proto::path::parse_remote_path("/ssh:a@east#2200|ssh:box:/").expect("route");
+        let command = build_ssh_command(&route.hops, "true").expect("ssh");
+        let mut args = command.get_args();
+        assert!(args.any(|arg| arg == "-J"));
+        assert_eq!(args.next().and_then(|arg| arg.to_str()), Some("a@east:2200"));
+    }
 
     /// The file system of a host whose path has a `romacs-remote` that only says
     /// WORDS, and how to connect to it as SSH would.

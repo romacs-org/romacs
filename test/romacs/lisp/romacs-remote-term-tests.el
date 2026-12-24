@@ -158,6 +158,21 @@ Each fetch's (ARGS . CALLBACK) is pushed onto `fetches'."
     (should-not (get-buffer "*Remote Terminals* [/ssh:bob@box:]"))
     (should (equal romacs-remote-term--directory "/ssh:alice@box#2200:/srv/"))))
 
+(ert-deftest romacs-remote-term-test-routes ()
+  "Routes to the same host have separate buffers and persistent shells."
+  (let* ((dir "/ssh:a@east#2200|ssh:box:/")
+         (east (romacs-remote-term--base-name dir))
+         (west (romacs-remote-term--base-name "/ssh:west|ssh:box:/"))
+         (cmd (romacs-remote--term-command nil dir)))
+    (should (equal east "*romacs-term* [a@east#2200|ssh:box]"))
+    (should-not (equal east west))
+    (should (equal (cadr (member "-J" cmd)) "a@east:2200"))
+    (dolist (suffix (list "" "<2>"))
+      (let* ((name (concat east suffix))
+             (pty (romacs-remote-term--pty-name name east)))
+        (should-not (equal pty (romacs-remote-term--pty-name (concat west suffix) west)))
+        (should (equal name (romacs-remote-term--buffer-name east pty)))))))
+
 (ert-deftest romacs-remote-term-test-terminal-buffers-per-connection ()
   "Terminal buffer names tell users, ports and methods of one host apart."
   (should (equal (romacs-remote-term--base-name "/ssh:box:/") "*romacs-term* [box]"))
