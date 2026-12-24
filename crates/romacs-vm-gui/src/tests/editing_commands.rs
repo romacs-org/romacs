@@ -124,6 +124,75 @@ fn ordinary_region_copy_kill_yank_and_registers_share_state() {
     assert_eq!(printed(&mut vm, "(condition-case e (kill-region 1 5) (buffer-read-only (list (car e) (equal (car kill-ring) \"firs\"))))"), "(buffer-read-only t)", "READONLY_KILL_COPIES_BUT_NEVER_DELETES");
 }
 
+/// GNU's answers for kills and yanks: handlers, exclusions, handled
+/// properties, the ring's length and rotation.
+#[test]
+fn kills_and_yanks_answer_as_gnu_recorded() {
+    let mut vm = setup();
+    vm.set_collection_floor(1);
+    let rows = include_str!("../../tests/fixtures/yank-answers.jsonl").lines();
+    let mut failures = vec![];
+    for (index, row) in rows.enumerate() {
+        let row: serde_json::Value = serde_json::from_str(row).unwrap();
+        let entry = vm.compile(&romacs_vm::Form::from_json(row["form"].clone()).unwrap()).unwrap();
+        let answer = vm.execute(entry).and_then(romacs_vm::Local::display);
+        if answer.as_deref() != Ok(row["answer"].as_str().unwrap()) {
+            failures.push(format!("{index}: {} => {answer:?}, GNU {}", row["form"], row["answer"]));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// A kill and yank of "x" with PROPERTIES put on it, then ASKED.
+fn yanked(vm: &mut Vm, properties: &str, asked: &str) -> String {
+    printed(vm, &format!("(let ((kill-ring nil) (kill-ring-yank-pointer nil))
+        (with-temp-buffer (insert \"x\") (add-text-properties 1 2 {properties}) (kill-region 1 2) (yank) {asked}))"))
+}
+
+#[test]
+fn yank_callbacks_keep_property_identity_across_a_moving_collection() {
+    let mut vm = setup();
+    vm.set_gc_moving(true);
+    let before = vm.heap_stats().collections;
+    let killed = "(get-text-property 0 'p (car kill-ring))";
+    assert_eq!(yanked(&mut vm, "(list 'p (vector 41) 'yank-handler (list (lambda (s) (garbage-collect) (insert s))))",
+                      &format!("(list (get-text-property 1 'p) (eq (get-text-property 1 'p) {killed}))")), "([41] t)");
+    // A handled property's callback runs before the property is excluded.
+    vm.eval_source("(setq yank-excluded-properties '(p) yank-handled-properties
+        (list (cons 'p (lambda (value start end) (garbage-collect) (put-text-property start end 'handled value)))))").unwrap();
+    assert_eq!(yanked(&mut vm, "(list 'p (vector 42))",
+                      &format!("(list (get-text-property 1 'p) (get-text-property 1 'handled) (eq (get-text-property 1 'handled) {killed}))")), "(nil [42] t)");
+    assert!(vm.heap_stats().collections >= before + 2, "each callback must collect");
+}
+
+#[test]
+fn default_yank_handlers_materialize_font_lock_face_and_category() {
+    let mut vm = setup();
+    vm.eval_source("(put 'cat 'face 'bold)").unwrap();
+    assert_eq!(yanked(&mut vm, "'(font-lock-face italic)", "(get-text-property 1 'face)"), "italic");
+    assert_eq!(yanked(&mut vm, "'(category cat)", "(get-text-property 1 'face)"), "bold");
+}
+
+#[test]
+fn a_failing_yank_handler_unwinds_and_the_session_remains_usable() {
+    let mut vm = setup();
+    assert_eq!(printed(&mut vm, "(condition-case nil (with-temp-buffer (insert-for-yank (propertize \"x\" 'yank-handler (list (lambda (_) (signal 'error nil)))))) (error 7))"), "7");
+    assert_eq!(printed(&mut vm, "(with-temp-buffer (insert \"ok\") (buffer-size))"), "2");
+}
+
+/// A handler found through a category is the one put directly: one run.
+#[test]
+fn a_yank_splits_only_where_the_resolved_handler_changes() {
+    let mut vm = setup();
+    assert_eq!(printed(&mut vm, "(let* ((s (copy-sequence \"λ🙂ê!\")) (parts nil)
+          (handler (list (lambda (part) (push (list (length part) (get-text-property 2 'face part)) parts) (insert part)))))
+        (put 'category-a 'yank-handler handler)
+        (put-text-property 0 1 'yank-handler handler s)
+        (put-text-property 1 3 'category 'category-a s)
+        (put-text-property 2 3 'face 'bold s)
+        (with-temp-buffer (insert-for-yank s) (list parts (buffer-substring-no-properties 1 (point-max)))))"), "(((3 bold)) \"λ🙂ê!\")");
+}
+
 #[test]
 fn an_empty_clipboard_is_no_new_kill() {
     let mut vm = setup();

@@ -30,7 +30,8 @@ impl Primitive {
             // Only the image ordinals remain. Each public name resolves to a generated primitive or to Lisp.
             Op::BareSymbol | Op::Nconc | Op::Message | Op::ExpandFileName | Op::FileDirectoryP
             | Op::LookupKey | Op::InsertInherit | Op::Widen | Op::HashTableKeys | Op::HashTableValues
-            | Op::HashTableContainsP | Op::HashNext | Op::HashKeyAt | Op::HashValueAt | Op::CustomVariableP => |_, p, _, _| Err(format!("retired primitive {}", p.name())),
+            | Op::HashTableContainsP | Op::HashNext | Op::HashKeyAt | Op::HashValueAt | Op::CustomVariableP
+            | Op::KillNew | Op::CurrentKill | Op::YankPart | Op::YankFinalize | Op::YankPropertyRun => |_, p, _, _| Err(format!("retired primitive {}", p.name())),
             Op::ClosureMetadata | Op::ClosureDocument | Op::MakeInterpretedClosure => Vm::interpreted_closure_primitive,
             Op::MakeObsolete | Op::MakeObsoleteVariable | Op::SetAdvertisedCallingConvention => Vm::metadata_primitive,
             Op::SymbolValue | Op::SpecialVariableP | Op::MakeVariableBufferLocal
@@ -56,8 +57,7 @@ fn editor_kernel(p: Op) -> Kernel {
         Op::DefineKey | Op::MakeSparseKeymap | Op::Keymapp | Op::GlobalSetKey
         | Op::CurrentGlobalMap | Op::UseLocalMap | Op::Kbd => Vm::keymap_primitive,
         Op::Get | Op::Put | Op::RawPropertiesAt | Op::GetCharProperty | Op::BufferSubstring
-        | Op::KillNew | Op::CurrentKill | Op::YankPart | Op::YankFinalize
-        | Op::YankPropertyRun | Op::YankFontLockFace | Op::YankCategory | Op::GetProperty
+        | Op::YankFontLockFace | Op::YankCategory | Op::GetProperty
         | Op::MakeMarker | Op::SetMarker | Op::CopyMarker | Op::MarkerPosition | Op::MarkerBuffer
         | Op::MarkerInsertionType | Op::SetMarkerInsertionType | Op::InsertBeforeMarkers
         | Op::MakeOverlay | Op::MoveOverlay | Op::DeleteOverlay | Op::OverlayStart | Op::OverlayEnd

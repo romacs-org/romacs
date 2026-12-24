@@ -103,8 +103,8 @@ legacy! {
     BufferSubstring = "buffer-substring", (2, Some(2));
     // The storage kernel under `insert-and-inherit' (prims/insdel.rs), which runs no hooks.
     InsertInherit = "#:vm2-insert-and-inherit", (0, None);
-    KillNew = "kill-new", (1, Some(2));
-    CurrentKill = "current-kill", (1, Some(2));
+    KillNew = "#:vm2-kill-new", (1, Some(2));
+    CurrentKill = "#:vm2-current-kill", (1, Some(2));
     YankPart = "#:vm2-yank-part", (1, Some(1));
     YankFinalize = "#:vm2-yank-finalize", (4, Some(4));
     YankPropertyRun = "#:vm2-yank-property-run", (3, Some(3));

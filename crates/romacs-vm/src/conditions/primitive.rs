@@ -82,7 +82,7 @@ fn first_argument(p: Primitive) -> Option<&'static str> {
         Op::Require | Op::Provide | Op::Featurep | Op::SymbolValue | Op::Boundp | Op::Fboundp | Op::Set | Op::Makunbound
         | Op::MakeLocalVariable | Op::MakeVariableBufferLocal | Op::SpecialVariableP | Op::Defalias => "symbolp",
         Op::Setcar | Op::Setcdr => "consp",
-        Op::Car | Op::Cdr | Op::KillNew | Op::Macroexpand | Op::Kbd => "listp",
+        Op::Car | Op::Cdr | Op::Macroexpand | Op::Kbd => "listp",
         Op::Length | Op::Nreverse | Op::CopySequence => "sequencep",
         Op::ByteToChar => "fixnump",
         Op::CharToByte | Op::OverlaysAt | Op::NextOverlayChange | Op::CopyMarker => "integer-or-marker-p",
