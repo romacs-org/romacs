@@ -188,5 +188,9 @@
   (gnosis-test-model-targets--author-roundtrip
    #'gnosis-model-author-edit "model" nil 'restore))
 
+(ert-deftest gnosis-model-targets-author-drift-copy-quit ()
+  (gnosis-test-model-targets--author-roundtrip
+   #'gnosis-model-author-edit "model" nil 'quit))
+
 (provide 'gnosis-test-model-targets)
 ;;; gnosis-test-model-targets.el ends here

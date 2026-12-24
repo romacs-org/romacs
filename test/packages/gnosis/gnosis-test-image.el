@@ -607,6 +607,36 @@
 (ert-deftest gnosis-image-occlusion-legacy-edit-save-and-org-export ()
   (gnosis-test-image--legacy-roundtrip gnosis-test-image--regions))
 
+(ert-deftest gnosis-image-resolver-paths-are-authoritative ()
+  (gnosis-test-with-db
+    (dolist (version '(1 2))
+      (let* ((file (gnosis-test-image--file))
+             (regions (if (= version 1) gnosis-test-image--regions
+                        '(((id . "left") (label . "Left region")
+                           (rects . ((0.0 0.0 0.4 0.8)))))))
+             (ordinary (gnosis-image-import file regions "Source" "Author"))
+             (ordinary-scene (gnosis-image-resolve ordinary))
+             (manifest (with-temp-buffer
+                         (insert-file-contents
+                          (expand-file-name "image.json" (alist-get 'directory ordinary-scene)))
+                         (json-parse-buffer :object-type 'alist)))
+             (crafted (append `((path . ,file) (directory . "/not-managed")) manifest))
+             (revision (gnosis-assets-import gnosis-dir '("original.png")
+                                             (list (cons "image.json" (json-encode crafted)))))
+             (reference (concat revision "/image.json"))
+             (scene (gnosis-image-resolve reference "left"))
+             (directory (expand-file-name revision (gnosis-assets-root))))
+        (should (= version (alist-get 'version scene)))
+        (should (equal directory (alist-get 'directory scene)))
+        (should (equal (expand-file-name "original.png" directory) (alist-get 'path scene)))
+        ;; Deleting the untrusted path cannot affect native rendering's input.
+        (delete-file file)
+        (should (equal scene (gnosis-image-resolve reference)))
+        (should (dom-by-tag (gnosis-image--svg scene regions 8 6 'edit nil nil nil) 'image))
+        (should (equal ordinary
+                       (gnosis-image-import (alist-get 'path ordinary-scene)
+                                            regions "Source" "Author")))))))
+
 (ert-deftest gnosis-image-reassociation-retires-resize-and-commands ()
   (gnosis-test-with-db
     (save-window-excursion

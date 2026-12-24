@@ -12,7 +12,8 @@ tools/romacs-headless eval --id NAME '(progn
     (add-to-list (quote load-path) (expand-file-name dir "ROOT")))
   (require (quote ert))
   (advice-add (quote kill-buffer--possibly-save) :override (quote always))
-  (dolist (file (list "agent-review" "campaign-authoring" "edit-recovery"))
+  (dolist (file (list "agent-review" "campaign-authoring" "edit-recovery"
+                      "image-authoring"))
     (load (concat "gnosis-test-" file))))'
 tools/romacs-headless keys --id NAME --keys 'M-x ert RET RET'
 tools/romacs-headless eval --id NAME '(with-current-buffer "*ert*" (buffer-string))'

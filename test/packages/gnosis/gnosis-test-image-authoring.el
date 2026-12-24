@@ -104,6 +104,45 @@
                     (should-not (gnosis-test-image-authoring-stages))))
               (gnosis-test-image-authoring-kill-drafts)))))))))
 
+(ert-deftest gnosis-test-image-authoring-b1-same-owner-positive ()
+  (gnosis-test-image-authoring-with-db
+    (save-window-excursion
+      (let* ((original (gnosis-test-image--file))
+             (reference (gnosis-image-import original gnosis-test-image--regions "Original source" "Author"))
+             (scene (gnosis-image-resolve reference))
+             (raster-hash (gnosis-assets-hash (alist-get 'path scene)))
+             (manifest-hash (gnosis-assets-hash (expand-file-name "image.json" (alist-get 'directory scene))))
+             (gnosis-save-hook nil))
+        (unwind-protect
+            (progn
+              (gnosis-test-image-authoring-seed reference)
+              (let ((evidence (gnosis-test-image-authoring-evidence)))
+                (gnosis-edit-thema 12345)
+                (let ((before (car (gnosis-export-parse-themata))))
+                  (gnosis-test-image-authoring-prompts
+                   (cl-letf (((symbol-function 'read-string)
+                              (lambda (prompt initial &rest _)
+                                (if (string-prefix-p "Source" prompt) "Updated source" initial))))
+                     (gnosis-test-image-authoring-key "C-c C-a" 'gnosis-image-attach)))
+                  (let* ((after (car (gnosis-export-parse-themata)))
+                         (new-reference (car (nth 3 after)))
+                         (new-scene (gnosis-image-resolve new-reference)))
+                    (should-not (equal reference new-reference))
+                    (should (equal "Updated source" (alist-get 'source new-scene)))
+                    (should (equal raster-hash (gnosis-assets-hash (alist-get 'path new-scene))))
+                    (dolist (index '(0 1 2 4 5 6 8)) (should (equal (nth index before) (nth index after))))
+                    (gnosis-test-image-authoring-key "C-c C-c" 'gnosis-save)
+                    (gnosis-sqlite-close gnosis-db)
+                    (setq gnosis-db (gnosis-db--open gnosis-dir))
+                    (gnosis-edit-thema 12345)
+                    (should (equal new-reference (car (nth 3 (car (gnosis-export-parse-themata))))))
+                    (should (equal evidence (gnosis-test-image-authoring-evidence)))
+                    (should (equal raster-hash (gnosis-assets-hash (alist-get 'path scene))))
+                    (should (equal manifest-hash (gnosis-assets-hash (expand-file-name "image.json" (alist-get 'directory scene)))))
+                    (should (gnosis-image-resolve reference))
+                    (message "VALIDATION same-owner: metadata revision saved/reopened; original, raster, answer, aliases, policy and nonempty evidence preserved")))))
+          (gnosis-test-image-authoring-kill-drafts))))))
+
 (ert-deftest gnosis-test-image-authoring-b1-exact-copy-drift-refused ()
   "Keep the existing exact-raster-copy defense in both publication phases."
   (dolist (kind '(raster manifest))

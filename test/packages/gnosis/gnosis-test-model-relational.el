@@ -146,6 +146,36 @@ Feedback lists the whole acceptable set."
                         (should (string-match-p "Your answer: Triangle" (buffer-string)))))))
               (kill-buffer buffer))))))))
 
+(ert-deftest gnosis-model-relational-show-cues-whole-set-or-nothing ()
+  "Backends without cue layers paint no cue, never a partial set.
+A partial set can leak the answer: a contrast card cues its answer and a
+distractor, and painting only the first would show the answer alone."
+  (let* ((targets '(((id . "answer") (label . "Answer") (mesh . "a") (kind . "object"))
+                    ((id . "distractor") (label . "Distractor") (mesh . "d") (kind . "object"))))
+         (scene (list (cons 'version 2) (cons 'targets targets)))
+         (layers nil) calls)
+    (cl-letf (((symbol-function 'gnosis-model-backend-cue)
+               (lambda (cues) (push (list 'cue (mapcar (lambda (c) (alist-get 'id c)) cues)) calls)
+                 layers))
+              ((symbol-function 'gnosis-model-backend-highlight)
+               (lambda (target selected) (push (list 'highlight target selected) calls))))
+      (should-not (gnosis-model-show-cues (list :cues nil)))
+      (should-not calls)
+      (dolist (cues '(("answer" "distractor") ("distractor" "answer") ("distractor")))
+        (gnosis-model--check-relation scene cues '("answer"))
+        (let ((fields (list :target "answer" :answers '("answer") :cues cues
+                            :verified (list :manifest scene))))
+          (setq calls nil layers nil)
+          (should-not (gnosis-model-show-cues fields))
+          (should (equal calls (list (list 'cue cues))))
+          (should (equal (gnosis-model-cue-text fields)
+                         (concat (if (cdr cues) "Cues: " "Cue: ")
+                                 (mapconcat #'capitalize cues ", "))))
+          (setq calls nil layers t)
+          (should (gnosis-model-show-cues fields))
+          (should (equal calls (list (list 'cue cues)))))))
+    (should-not (gnosis-model-cue-text (list :cues nil)))))
+
 (defun gnosis-test-relational--canvas-review (cues answers pick)
   "Review a canvas Find cueing CUES with ANSWERS, picking PICK.
 Return (QUESTION-TEXT QUESTION-TARGET-ID FEEDBACK-REQUESTS SUCCESS) where

@@ -564,6 +564,24 @@
     (should-error (gnosis-model-open "/unused" '(0 0 1)) :type 'user-error)
     (should (gnosis-test--add-basic-thema "Still works" "Yes"))))
 
+(ert-deftest gnosis-model-authoring-pins-before-target-prompts ()
+  (gnosis-test-with-db
+    (let* ((current-prefix-arg '(4))
+           (file (gnosis-test-model--scene))
+           (original (gnosis-model-import file)))
+      (cl-letf (((symbol-function 'read-file-name) (lambda (&rest _) file))
+                ((symbol-function 'read-string) (lambda (&rest _) ""))
+                ((symbol-function 'completing-read)
+                 (lambda (_ choices &rest _)
+                   (with-temp-file (expand-file-name "triangle.obj" (file-name-directory file))
+                     (insert "Changed after scene choice"))
+                   (caar choices)))
+                ((symbol-function 'read-number) (lambda (_ value) value)))
+        (let ((fields (gnosis-model--read-fields)))
+          (should (equal original (caar fields)))
+          (should (apply #'gnosis-model-resolve fields))
+          (should-not (gnosis-select '* 'themata)))))))
+
 (ert-deftest gnosis-model-authoring-attach-roundtrip ()
   (gnosis-test-with-db
     (let ((current-prefix-arg '(4))
