@@ -756,7 +756,8 @@ class GateArguments(unittest.TestCase):
 
         def spawn(command, environment):
             job = subprocess.Popen([gate.sys.executable, '-c', script], start_new_session=True)
-            while not ready.exists():
+            deadline = time.monotonic() + 20
+            while not ready.exists() and job.poll() is None and time.monotonic() < deadline:
                 time.sleep(0.01)
             os.kill(os.getpid(), gate.signal.SIGTERM)
             return job
