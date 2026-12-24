@@ -170,7 +170,7 @@ fn moves(claims: &Claims) -> Vec<Call> {
     }).collect()
 }
 
-/// `Claims::wait` on LINES: TURN gets in line, and the youngest of a ring
+/// `Claims::queue` on LINES: TURN gets in line, and the youngest of a ring
 /// that closes leaves every line it waits in.
 fn mean_wait(lines: &mut Lines, key: ClaimKey, turn: TurnId) -> Queued {
     mean(lines, Call::Claim(key, turn));
@@ -194,7 +194,7 @@ fn turns_never_all_wait_on_each_other() {
             let mut after = before.clone();
             if let Call::Claim(key, turn) = call {
                 let mut expected = lines(&before);
-                let answer = after.wait(key, turn);
+                let answer = after.queue(key, turn);
                 assert_eq!(answer, mean_wait(&mut expected, key, turn), "{call:?} in {before:?}");
                 assert_eq!(lines(&after), expected, "{call:?} in {before:?}");
                 broken += usize::from(answer != Queued::Waits);

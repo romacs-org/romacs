@@ -30,9 +30,7 @@ pub(super) enum Glyphless { ThinSpace, EmptyBox, HexCode, Acronym(crate::Value) 
 pub(super) enum Shape {
     /// One character, including a tab or newline. Layout measures it.
     Glyph(u32),
-    Stretch { width: i64, zero_ok: bool, rule: Option<romacs_layout_input::RuleStyle> },
-    /// `:align-to', TARGET columns from the text area's left edge; RULE, either's `:rule'.
-    Align { target: i64, rule: Option<romacs_layout_input::RuleStyle> },
+    Stretch { width: romacs_layout_input::StretchWidth, rule: Option<romacs_layout_input::RuleStyle> },
     /// A glyphless character shown as WIDTH columns (term.c
     /// `produce_glyphless_glyph`).
     Glyphless { width: i64, c: u32, how: Glyphless },
@@ -101,7 +99,6 @@ struct Look {
     nobreak: NoBreak,
     raw_hex: bool,
     glyphless: Value,
-    unibyte_via_language: bool,
 }
 
 /// Steps of generating elements between the iterator's polls.
@@ -411,9 +408,10 @@ impl<'l, 'a> Source<'l, 'a> {
         Ok(())
     }
 
-    /// STRING's (byte, character) pairs and whether it is unibyte, decoded in
+    /// STRING's (byte, character) pairs, with non-ASCII bytes of a
+    /// unibyte string shown as raw bytes. Decode in
     /// bounded chunks with a poll between, the string borrowed only within one.
-    fn string_chars(&mut self, string: Value) -> R<(Vec<(usize, u32)>, bool)> {
+    fn string_chars(&mut self, string: Value) -> R<Vec<(usize, u32)>> {
         let (mut at, mut out) = (0, vec![]);
         loop {
             let view = self.leaf.vm.str_view(string).ok_or_else(|| fault("display string required"))?;
@@ -429,7 +427,7 @@ impl<'l, 'a> Source<'l, 'a> {
                     at += width;
                 }
             }
-            if at >= bytes.len() { return Ok((out, unibyte)); }
+            if at >= bytes.len() { return Ok(out); }
             self.leaf.vm.native_poll()?;
         }
     }
@@ -438,10 +436,7 @@ impl<'l, 'a> Source<'l, 'a> {
     /// from a display property, display properties.
     fn string(&mut self, string: Value, origin: Origin) -> R<()> {
         self.leaf.vm.note_string(string);
-        let (chars, unibyte) = self.string_chars(string)?;
-        if self.look.unibyte_via_language && unibyte && chars.iter().any(|&(_, c)| c > 0x7f) {
-            return Err(unsupported("of a unibyte string with `unibyte-display-via-language-environment'"));
-        }
+        let chars = self.string_chars(string)?;
         let end_byte = self.leaf.vm.str_view(string).map_or(0, |v| v.bytes().len());
         let mut i = 0;
         while i < chars.len() {
@@ -620,7 +615,6 @@ impl Look {
             },
             raw_hex: var(leaf, "display-raw-bytes-as-hex")? != Value::NIL,
             glyphless: var(leaf, "glyphless-char-display")?,
-            unibyte_via_language: var(leaf, "unibyte-display-via-language-environment")? != Value::NIL,
         })
     }
 }

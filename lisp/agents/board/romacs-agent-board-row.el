@@ -252,7 +252,8 @@ request comes first, as it is what `romacs-agent-board-approve' allows."
   "What ROW asks of the user, or why it stopped, in a line."
   (let ((summary (plist-get row :summary)) (key (plist-get row :key)))
     (cond ((romacs-agent-board--worker-asks-p row) (concat "a worker asks: " (or (nth 2 (car (plist-get row :worker-asks))) "")))
-          ((and (eq key 'failed) (romacs-agent-board--reply row)))
+          ((and (memq key '(failed unstarted))
+                (or (romacs-agent-summary-failure-reason summary) (romacs-agent-board--reply row))))
           ((cddr (romacs-agent-summary-ask summary)))
           ((eq (romacs-agent-summary-user-wait-kind summary) 'plan) "presents its plan")
           (t (nth 2 (romacs-agent-ui--state-of key))))))

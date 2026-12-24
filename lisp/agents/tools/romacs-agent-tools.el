@@ -436,7 +436,7 @@ result. Talk to a running task with romacs_task_send; romacs_task_list finds you
 (romacs-mcp-register-tool
  "romacs_task_status"
  "A delegated task's status (running; waiting, waitingOn naming its user, watched units and files or queuedMessages; limited at its usage \
-limit, limit.resets when; completed once nothing remains; failed; cancelled), provider, model, turns, cost and its last result \
+limit, limit.resets when; completed once nothing remains; failed (failureReason when the provider said why); cancelled), provider, model, turns, cost and its last result \
 (result:false for length only, resultId and resultOffset=nextResultOffset to continue a large result): the \
 tools that act on a task answer only its length (resultChars). What it does now: stateKey (as its chat shows it: working, waiting, \
 watching, limited, approval, question, completed, failed, idle...), activity, activeTool (its running turn's tool), turnStartedAt, \

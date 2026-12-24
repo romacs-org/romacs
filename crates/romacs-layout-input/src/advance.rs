@@ -19,6 +19,20 @@ pub fn tab_advance(x: f64, space: f64, tab_width: u32) -> f64 {
     next - x
 }
 
+impl StretchWidth {
+    /// GNU's `produce_stretch_glyph` defaults to the face's baseline ratio.
+    #[must_use]
+    pub fn rise(self, face: (f32, f32)) -> (f32, f32) {
+        let Self::Sized { height, ascent, .. } = self else { return face };
+        let height = px::of(height);
+        let rise = match ascent {
+            Some(percent) => height * f32::from(percent) / 100.0,
+            None => height * face.0 / face.1.max(1.0),
+        };
+        (rise.trunc(), height)
+    }
+}
+
 /// The pixels a stretch of WIDTH at X on its row takes (GNU xdisp.c
 /// `produce_stretch_glyph` on a window-system frame), `LINE_X` being X
 /// counted from the start of the line, as `:align-to` measures. A width
@@ -35,6 +49,7 @@ pub fn stretch_advance(
 ) -> f64 {
     let (mut width, zero_ok) = match width {
         StretchWidth::Width { width, zero_ok } => (px::signed64(width), zero_ok),
+        StretchWidth::Sized { width, .. } => (px::signed64(width), true),
         StretchWidth::AlignTo(target) => ((px::signed64(target) - line_x).max(0.0), true),
     };
     if width <= 0.0 && (width < 0.0 || !zero_ok) {
