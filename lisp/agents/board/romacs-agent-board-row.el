@@ -361,9 +361,13 @@ it does at the right, where a tool that comes and goes moves nothing."
   "An entry that is no thread, WIDTH columns wide: MARK and TITLE, NOTE under them."
   (concat (romacs-agent-board--lead (propertize mark 'face 'romacs-agent-dim))
           (romacs-agent-board--cut title (- width romacs-agent-board--text-column 1))
-          "\n" romacs-agent-board--indent
-          (romacs-agent-board--cut (romacs-agent-board--small note)
-                                   (romacs-agent-board--small-room (- width romacs-agent-board--text-column 1)))))
+          "\n"
+          ;; Through the thread's own layout, so that the two lines sit alike.
+          (romacs-agent-board--align-right
+           (concat romacs-agent-board--indent
+                   (romacs-agent-board--cut (romacs-agent-board--small note)
+                                            (romacs-agent-board--small-room (- width romacs-agent-board--text-column 1))))
+           "" width t)))
 
 (defun romacs-agent-board--section-line (row width)
   "The heading of the section ROW, WIDTH columns wide, under a blank line
