@@ -19,6 +19,7 @@
 (require 'romacs-agent-drivers)
 (require 'romacs-agent-journal)
 (require 'romacs-agent-relay)
+(require 'romacs-agent-ends)
 (require 'romacs-agent-state)
 (require 'romacs-agent-delivery)
 
@@ -262,6 +263,11 @@ the lines after it waiting."
 
 (defun romacs-agent--connection-closed (session &optional refused)
   "Handle SESSION's attachment ending, delaying held notes if REFUSED."
+  ;; A run so short its supervisor left before answering: its journal has the rest.
+  (with-demoted-errors "romacs-agent: after a run cut short: %S"
+    (when (if (romacs-agent--per-turn-p session) (not (eq (romacs-agent-state session) 'idle))
+            (and (not refused) (romacs-agent--launch-ended-p session)))
+      (romacs-agent--caught-up-p session)))
   (remhash (romacs-agent-id session) romacs-agent--launched)
   (setf (romacs-agent-connection session) nil)
   ;; What fails there never keeps it attached nor from attaching again.
@@ -269,10 +275,6 @@ the lines after it waiting."
     (with-demoted-errors "romacs-agent: after a replay cut short: %S"
       (romacs-agent--run-hook 'romacs-agent-replay-aborted-functions session)))
   (romacs-agent-relay-detached (romacs-agent-id session))
-  ;; A run so short its supervisor left before answering the
-  ;; attachment: its journal has what was not sent.
-  (when (and (romacs-agent--per-turn-p session) (not (eq (romacs-agent-state session) 'idle)))
-    (romacs-agent--caught-up-p session))
   (if (and (romacs-agent--per-turn-p session) (eq (romacs-agent-state session) 'idle))
       (romacs-agent--run-ended session)
     (unless (eq (romacs-agent-state session) 'ended)
@@ -490,24 +492,24 @@ of the one launched.
 What the replay folded is kept, so the next start reads on from there."
   ;; Begun by this editor, it has read none: on from what it was sent.
   (unless (romacs-agent-journal-start session) (romacs-agent--read-on-from-seen session))
-  (when (romacs-agent-journal-start session)
-    (let* ((launching (gethash (romacs-agent-id session) romacs-agent--launched))
-           ;; Its run's records follow the seq seen as it launched, however
-           ;; many tries have read some of them since.
-           (seen (if (integerp launching) launching (romacs-agent-seq session)))
-           (ran nil) (ended nil))
+  (let* ((launching (gethash (romacs-agent-id session) romacs-agent--launched))
+         ;; Its run's records follow, however many tries have read some since.
+         (seen (if (integerp launching) launching (romacs-agent-seq session)))
+         ;; With none seen, its whole journal, but only once its run ended.
+         (start (or (romacs-agent-journal-start session)
+                    (and (zerop (romacs-agent-seq session)) (romacs-agent--launch-ended-p session) 0)))
+         (ran nil) (ended nil))
+    (when start
       (romacs-agent--read-journal
        session (lambda (record)
                  (cond ((and launching (romacs-agent--note-p record "run") (> (or (gethash "seq" record) 0) seen))
                         (setq ran t ended nil))
                        ((and (not (eq (gethash "exit" record :absent) :absent)) (or ran (not launching)))
                         (setq ended t)))
-                 (romacs-agent--record-from-disk session record))
-       (romacs-agent-journal-start session))
+                 (romacs-agent--record-from-disk session record)) start)
       (let ((partial (eq (gethash session romacs-agent--ends-partial) 'attaching)))
         (when-let* ((status (and (or partial (not ended)) (romacs-agent--read-status session)))
-                    ((equal (gethash "state" status) "exited"))
-                    ((or (not launching) (> (or (gethash "seq" status) 0) seen))))
+                    ((romacs-agent--exited-after-p status (and launching seen))))
           (when (and partial (romacs-agent--result-ahead session status)) (romacs-agent--fold-unseen session))
           (romacs-agent--apply-status session status partial)
           (setf (romacs-agent-state session) (romacs-agent--ended-state session) ended t)))
@@ -535,11 +537,6 @@ each with its `romacsNote' id: one runs, or starts, and is not attached
 here.  Sent through it each time it acknowledges this server's
 attachment, and let go once its record of the note comes back
 \(`romacs-agent--held-echoed'); never numbered here.")
-
-(defvar romacs-agent--launched (make-hash-table :test #'equal)
-  "The ids of the sessions whose supervisor this server launched and has
-not attached to, or seen fail, yet, each to the seq it had seen as it
-launched: the launched run's records come after it.")
 
 (defconst romacs-agent--notes-tries 5
   "How many notes-only hosts in a row a session's held notes are tried

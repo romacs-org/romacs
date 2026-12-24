@@ -696,7 +696,7 @@ def check_nonincremental_entries(src, run_dir, scratch, entries, binaries, nexte
     validate_nonincremental(entries, binaries, inventory)
 
 
-def build_default_suites(src, run_dir, suites, nextest, flags, metadata, t0):
+def build_default_suites(src, run_dir, scratch, suites, nextest, flags, metadata, t0):
     pkgs = [a for packages in suites.values() for p in packages for a in ('-p', p)]
     folded = folded_tests(src)
     targets = test_targets(metadata, {p for packages in suites.values() for p in packages}, folded)
@@ -704,7 +704,8 @@ def build_default_suites(src, run_dir, suites, nextest, flags, metadata, t0):
                '--list-type', 'binaries-only', '--message-format', 'json']
     path = run_dir / 'all-binaries.json'
     with path.open('w') as f:
-        rc = subprocess.call(command, stdout=f, env=env(src), cwd=src)
+        environment = frozen_module(src, 'cached_cc').through_sccache(env(src), SCCACHE, scratch / 'cached-cc')
+        rc = subprocess.call(command, stdout=f, env=environment, cwd=src)
     if rc:
         raise SuiteFailure(f'combined build failed (exit {rc})')
     built = json.loads(path.read_text())
@@ -757,7 +758,7 @@ def build_and_run(src, run_dir, expr, threads, run, t0, suites, repeat=1):
         stages = frozen_module(src, 'stage_usage').Stages(
             run_dir / 'stages.json', lambda line: print(f'gate: {line}', flush=True))
         with stages('build'):
-            binaries = build_default_suites(src, run_dir, suites, nextest, flags, metadata, t0)
+            binaries = build_default_suites(src, run_dir, scratch, suites, nextest, flags, metadata, t0)
         if not run:
             return []
         with stages('tests'):

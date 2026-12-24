@@ -106,9 +106,11 @@ Interactively, open the chat without sending an initial prompt."
          session
          (lambda ()
            (romacs-agent--launch session (romacs-agent--argv session nil))
-           (romacs-agent--attach session romacs-agent--launch-tries)
-           ;; Its first prompt goes once its harness is ready.
-           (when prompt (romacs-agent-send session prompt))))))
+           ;; Its first prompt goes once its harness is ready.  Queued before
+           ;; attaching, which may find the harness ended already; one refused
+           ;; leaves no supervisor unattached.
+           (unwind-protect (when prompt (romacs-agent-send session prompt))
+             (romacs-agent--attach session romacs-agent--launch-tries))))))
     (when (called-interactively-p 'any) (romacs-agent-show session))
     session))
 

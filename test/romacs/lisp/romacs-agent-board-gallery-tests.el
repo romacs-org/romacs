@@ -1,0 +1,86 @@
+;;; romacs-agent-board-gallery-tests.el --- Every entry keeps its line whole  -*- lexical-binding: t; -*-
+;; SPDX-License-Identifier: GPL-3.0-or-later
+;; Maintainer: Thanos Apollo <public@thanosapollo.org>
+
+(require 'ert)
+(require 'cl-lib)
+(let ((load-path (cons (file-name-directory (or load-file-name buffer-file-name)) load-path)))
+  (require 'romacs-agent-board-gallery))
+
+(defmacro romacs-agent-board-gallery-tests--with (&rest body)
+  "BODY on a board of every entry of the gallery, `draw' drawing it
+WIDTH columns wide."
+  (declare (indent 0))
+  `(let* ((romacs-agent--sessions (make-hash-table :test #'equal))
+          (romacs-agent--children (make-hash-table :test #'equal))
+          (romacs-agent--summaries (make-hash-table :test #'equal))
+          (romacs-agent-watch--watches (make-hash-table :test #'equal))
+          (romacs-agent--restored nil)
+          (romacs-agent-event-functions nil)
+          (romacs-agent-board-finished-limit nil))
+     (romacs-agent-board-gallery-fill)
+     (with-temp-buffer
+       (romacs-agent-board-mode)
+       (cl-flet ((draw (width) (romacs-agent-board--render (current-buffer) width)))
+         ,@body))))
+
+(defun romacs-agent-board-gallery-tests--lines (row)
+  "The lines ROW is drawn in, but the blank one over a heading."
+  (split-string (string-trim-left (substring-no-properties (funcall romacs-list-line-function row romacs-list-drawn-width)) "\n") "\n"))
+
+;; Defects: a title of two lines breaks its row; a long tool's name takes
+;; the place of the time; a line runs past the drawer; no title, no words.
+(ert-deftest romacs-agent-board-gallery-keeps-every-line-whole ()
+  (romacs-agent-board-gallery-tests--with
+    (dolist (settled '(nil t))
+      (setq romacs-agent-board--settled settled)
+      (dolist (width '(36 55 120))
+        (dolist (glyphs '(t nil))
+          (let ((romacs-agent-glyphs glyphs))
+            (draw width)
+            (dolist (row (romacs-list-shown-rows))
+              (let ((lines (romacs-agent-board-gallery-tests--lines row)) (thread (eq (plist-get row :kind) 'thread)))
+                (ert-info ((format "%s at %d: %S" (plist-get row :id) width lines))
+                  (should (<= (length lines) (if thread 2 1)))
+                  (dolist (line lines) (should (<= (string-width line) width)))
+                  (when thread
+                    ;; Words, then two columns of room, then when.
+                    (should (string-match-p "[[:alpha:]].*  +\\(?:now\\|[0-9]+[smhd]\\)\\'" (car lines)))))))))))))
+
+;; Defect: the counts of a folded project ran past a narrow drawer.
+(ert-deftest romacs-agent-board-gallery-folded-headings-fit ()
+  (romacs-agent-board-gallery-tests--with
+    (draw 32)
+    (setq romacs-agent-board--folds
+          (cl-loop for row in (romacs-list-shown-rows)
+                   when (eq (plist-get row :kind) 'section) collect (cons (plist-get row :section) 'closed)))
+    (draw 32)
+    (dolist (row (romacs-list-shown-rows))
+      (dolist (line (romacs-agent-board-gallery-tests--lines row))
+        (ert-info (line) (should (<= (string-width line) 32)))))))
+
+;; Defect: kept from the draw before, a row still names the one project shown.
+(ert-deftest romacs-agent-board-gallery-settled-names-projects-only-among-others ()
+  (romacs-agent-board-gallery-tests--with
+    (setq romacs-agent-board--settled t)
+    (draw 80)
+    (romacs-list-goto "settled")
+    (let ((project (romacs-agent-board--project-of (romacs-list-row))))
+      (cl-flet ((named () (string-search (cadr project) (buffer-substring (pos-bol) (pos-eol)))))
+        (should (named))
+        (setq romacs-agent-board--project project)
+        (romacs-agent-board--render (current-buffer) 80 t)
+        (romacs-list-goto "settled")
+        (should-not (named))))))
+
+;; Defect: `%' is a construct of the mode line, which showed none.
+(ert-deftest romacs-agent-board-gallery-bands-show-a-percent-sign ()
+  (romacs-agent-board-gallery-tests--with
+    (setq romacs-agent-board--words '("40%"))
+    (draw 55)
+    (romacs-list-goto "percent")
+    (should (string-search "/ 40%% " header-line-format))
+    (should (string-suffix-p " 71%%" (string-trim-right (romacs-agent-board--footer))))))
+
+(provide 'romacs-agent-board-gallery-tests)
+;;; romacs-agent-board-gallery-tests.el ends here

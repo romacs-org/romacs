@@ -28,7 +28,7 @@
     (tool id name (state symbol) input output parent (subagent list))
     (tool-output id text)
     (task id task (state symbol) background activity summary title subagent)
-    (status text parent)
+    (status text full parent)
     (error text parent)
     (done text error (limit symbol) interrupted duration cost reason)
     (exit status)

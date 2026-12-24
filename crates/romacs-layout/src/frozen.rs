@@ -61,9 +61,9 @@ fn frozen(kind: RowKind, (x, y, dy): (f32, f32, f32), (width, height, ascent): (
     RowGlyph { x, y, dy, width, height, ascent, ch: 0, byte: RowGlyph::NO_BYTE, slot, kind, look: Look::new(edges, ink) }
 }
 
-/// OPS, a row of LINE's glyphs, frozen: each stretch's fill as LINE's
-/// faces paint it.
-pub(crate) fn freeze(ops: &[Op], line: &LineText) -> DisplayRow {
+/// OPS, the glyphs of LINE's row that starts at byte START, frozen: each
+/// stretch's fill as LINE's faces paint it.
+pub(crate) fn freeze(ops: &[Op], line: &LineText, start: usize) -> DisplayRow {
     let fill = |fill: Fill| match fill {
         Fill::Background(slot) => line.faces[slot as usize].background,
         Fill::Foreground(slot) => line.faces[slot as usize].foreground,
@@ -71,7 +71,7 @@ pub(crate) fn freeze(ops: &[Op], line: &LineText) -> DisplayRow {
     };
     let mut extras = Vec::new();
     let mut extra = |extra: RowExtra| { extras.push(extra); u32::try_from(extras.len() - 1).unwrap_or(u32::MAX) };
-    let glyphs = ops.iter().map(|op| match op {
+    let glyphs: Vec<RowGlyph> = ops.iter().map(|op| match op {
         Op::Char { ch, x, y, dy, width, height, ascent, ink, edges, byte } => RowGlyph {
             ch: u32::from(*ch), byte: byte.unwrap_or(RowGlyph::NO_BYTE),
             ..frozen(RowKind::Char, (*x, *y, *dy), (*width, *height, *ascent), (*ink, *edges))
@@ -98,7 +98,8 @@ pub(crate) fn freeze(ops: &[Op], line: &LineText) -> DisplayRow {
             ..frozen(RowKind::Surface, (*x, *y, *dy), (*width, *height, 0.0), (Ink::Face(*face), BoxVerticalEdges::Both))
         },
     }).collect();
-    DisplayRow::new(glyphs, extras)
+    let films = crate::films::of_row(&glyphs, line, start);
+    DisplayRow::new(glyphs, extras).showing(films)
 }
 
 /// Where a window's text rows are placed: its window, its text area and
