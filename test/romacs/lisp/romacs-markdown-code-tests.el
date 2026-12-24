@@ -98,16 +98,16 @@ killed after, should BODY not close it."
       (should (equal (buffer-string) text)))))
 
 (defconst romacs-markdown-code-tests--tabbed
-  '(("  ~~~python\n  if True:\n\tpass|\n  x\n  ~~~\n" . "  ~~~python\n  if True:\n    pass\n  x\n  ~~~\n")
-    ("- ```python\n  if True:\n\tpass|\n  x\n  ```\n" . "- ```python\n  if True:\n    pass\n  x\n  ```\n")
-    ("> ~~~python\n> if True:\n>\tpass|\n> x\n> ~~~\n" . "> ~~~python\n> if True:\n>   pass\n> x\n> ~~~\n")
+  '("  ~~~python\n  if True:\n\tpass|\n  x\n  ~~~\n"
+    "- ```python\n  if True:\n\tpass|\n  x\n  ```\n"
+    "> ~~~python\n> if True:\n>\tpass|\n> x\n> ~~~\n"
     ;; No space after the quote's mark at the fence.
-    (">~~~python\n>if True:\n>\tpass|\n>x\n>~~~\n" . ">~~~python\n>if True:\n>   pass\n>x\n>~~~\n"))
-  "Blocks a tab indents past their prefix, and the same once edited.")
+    ">~~~python\n>if True:\n>\tpass|\n>x\n>~~~\n")
+  "Blocks a tab indents past their prefix.")
 
 (ert-deftest romacs-markdown-code-tab-past-the-prefix-is-code ()
   "What a tab has left past the prefix is code, once, edited or not."
-  (pcase-dolist (`(,text . ,written) romacs-markdown-code-tests--tabbed)
+  (dolist (text romacs-markdown-code-tests--tabbed)
     (romacs-markdown-code-tests--with text
       (dolist (edited '(nil t t))
         (set-buffer-modified-p nil)
@@ -120,12 +120,12 @@ killed after, should BODY not close it."
           (romacs-markdown-code-finish))
         (should (looking-back "pass" (line-beginning-position)))
         (if (not edited)
-            (progn (should (equal (buffer-string) (string-replace "|" "" text)))
-                   (should-not (buffer-modified-p)))
-          (should (string-prefix-p (substring written 0 (string-search "x\n" written)) (buffer-string)))
+            (should-not (buffer-modified-p))
+          (should (equal (romacs-markdown-code-tests--code) '("python" "if True:\n  pass\nx\ny\n")))
           (save-excursion
             (should (re-search-forward "^.*y\n" nil t))
-            (replace-match "")))))))
+            (replace-match "")))
+        (should (equal (buffer-string) (string-replace "|" "" text)))))))
 
 (ert-deftest romacs-markdown-code-unchanged-edit-leaves-the-source ()
   "Finishing an edit that changed nothing changes no byte of the block,
@@ -147,7 +147,7 @@ and takes point to its place in it."
 
 (ert-deftest romacs-markdown-code-tabbed-lines-edited ()
   "A line a tab indents is dedented, blanked and indented as others are."
-  (pcase-dolist (`(,text . ,_) romacs-markdown-code-tests--tabbed)
+  (dolist (text romacs-markdown-code-tests--tabbed)
     (romacs-markdown-code-tests--with text
       (romacs-markdown-code-tests--editing
         (erase-buffer)
@@ -222,7 +222,7 @@ and takes point to its place in it."
           (undo)
           (should (equal (buffer-string) original)))
         (romacs-markdown-code-finish))
-      (should (equal (buffer-string) "- ~~~\n    pass\n  -\t\n  ~~~\n")))))
+      (should (equal (buffer-string) "- ~~~\n\tpass\n  -\t\n  ~~~\n")))))
 
 (ert-deftest romacs-markdown-code-edit-after-its-source-changed ()
   "An unchanged edit writes nothing over a source changed meanwhile, and a
@@ -312,6 +312,59 @@ changed one is refused, for the fence's indentation as for the body."
       (insert "c = 3\n")
       (romacs-markdown-code-finish))
     (should (equal (buffer-string) "> ```py\n> a = 1\n>\n> b = 2\n> c = 3\n> ```\n"))))
+
+(ert-deftest romacs-markdown-code-edit-quoted-indentation-round-trips ()
+  "Container prefixes preserve the edited code and the bytes of untouched lines."
+  (pcase-dolist (`(,open ,first ,blank ,last ,close)
+                 '((">~~~" ">\tfoo" ">" ">bar" ">~~~")
+                   ("> ~~~" ">\tfoo" ">" ">bar" "> ~~~")
+                   (">\t~~~" ">\tfoo" ">" ">\tbar" ">\t~~~")
+                   ("> > ~~~" "> >\tfoo" "> >" "> >bar" "> > ~~~")
+                   ("- >~~~" "  >\tfoo" "  >" "  >bar" "  >~~~")
+                   ("> - ~~~" ">   \tfoo" ">" ">   bar" ">   ~~~")))
+    (dolist (action '(before after between indent fill remove))
+      (ert-info ((format "%S %S" open action))
+        (romacs-markdown-code-tests--with
+            (concat (mapconcat #'identity (list open first blank last close) "\n") "\n")
+          (search-forward "~~~")
+          (let (expected)
+            (romacs-markdown-code-tests--editing
+              (goto-char (point-min))
+              (pcase action
+                ('before (insert "new\n"))
+                ('after (goto-char (point-max)) (insert "  new\n"))
+                ('between (forward-line 1) (insert "  new\n"))
+                ('indent (skip-chars-forward " \t")
+                         (delete-region (point-min) (point))
+                         (insert "\t "))
+                ('fill (forward-line 1) (insert "  new"))
+                ('remove (delete-region (point) (line-beginning-position 2))))
+              (setq expected (buffer-substring-no-properties (point-min) (point-max)))
+              (romacs-markdown-code-finish))
+            (goto-char (point-min))
+            (search-forward "~~~")
+            (let ((code (romacs-markdown-code-at (point)))
+                  (lines (split-string (buffer-string) "\n")))
+              (should code)
+              (should (equal (romacs-markdown-code-text code) expected))
+              (unless (memq action '(indent remove)) (should (member first lines)))
+              (unless (eq action 'fill) (should (member blank lines)))
+              (should (member last lines)))))))))
+
+(ert-deftest romacs-markdown-code-edit-keeps-the-surviving-duplicate-line ()
+  "Equal code lines can have different source spellings, including after undo."
+  (dolist (restore '(nil t))
+    (romacs-markdown-code-tests--with "> ~~~|\n>foo\n >foo\n> ~~~\n"
+      (romacs-markdown-code-tests--editing
+        (goto-char (point-min))
+        (undo-boundary)
+        (delete-region (point) (line-beginning-position 2))
+        (when restore (undo-boundary) (undo))
+        (goto-char (point-max))
+        (insert "new\n")
+        (romacs-markdown-code-finish))
+      (should (equal (buffer-string)
+                     (concat "> ~~~\n" (when restore ">foo\n") " >foo\n> new\n> ~~~\n"))))))
 
 (ert-deftest romacs-markdown-code-edit-in-a-quote-edge-cases ()
   ;; Emptied, the closing fence stays the quote's.
@@ -453,7 +506,7 @@ changed one is refused, for the fence's indentation as for the body."
 
 (ert-deftest romacs-markdown-code-irregular-quote-prefix ()
   ;; Leading space before `>` is stripped on extraction, preserved on
-  ;; write-back and TAB indentation, and maps point accurately.
+  ;; unchanged write-back and TAB indentation, and maps point accurately.
   (romacs-markdown-code-tests--with "> ```elisp\n > (f|oo)\n> ```\n"
     (should (equal (romacs-markdown-code-tests--code) '("elisp" "(foo)\n")))
     (romacs-markdown-code-tests--editing
@@ -467,7 +520,7 @@ changed one is refused, for the fence's indentation as for the body."
       (search-forward "foo")
       (replace-match "bar")
       (romacs-markdown-code-finish))
-    (should (equal (buffer-string) "> ```elisp\n > (bar)\n> ```\n")))
+    (should (equal (buffer-string) "> ```elisp\n> (bar)\n> ```\n")))
   (romacs-markdown-code-tests--with "> ```elisp\n> (defun f ()\n > |(foo))\n> ```\n"
     (romacs-markdown-indent)
     (should (equal (buffer-string) "> ```elisp\n> (defun f ()\n >   (foo))\n> ```\n"))
