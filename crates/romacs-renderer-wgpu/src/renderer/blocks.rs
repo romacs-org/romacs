@@ -1,23 +1,24 @@
 //! Boxes behind the text (`TextBlock`): drawn over the windows' own
-//! backgrounds and under the rows'. Text with no background of its own
-//! paints the window's in its cells, which would hide a box; over one its
-//! cells stay bare, and each glyph is drawn on the colours it stands on.
+//! backgrounds and under the rows', an instance each, uploaded once and
+//! kept with the picture. Text with no background of its own leaves its
+//! cells bare over one, and each glyph is mixed with the colours it stands
+//! on.
 
 use std::hash::{DefaultHasher, Hash, Hasher};
+use std::ops::Range;
 
 use romacs_display_protocol::frame_glyphs::{FrameGlyph, FrameGlyphBuffer, GlyphRowRole, RoundBox, TextBlock};
 use romacs_display_protocol::types::{Color, DisplayWindowId, Rect};
 
-use super::super::vertex::RoundedRectVertex;
-use super::{PassPipelines, WgpuRenderer};
-use super::clip::{clip_new_rounded_vertices, moved};
+use super::super::vertex::{BoxInstance, QUAD_VERTICES, draw_count};
+use super::clip::moved;
+use super::dynamic_buffer::{FrameVertexArena, VertexUpload};
 use super::frame_pass::{FrameParams, FramePassCtx};
-use super::geometry::add_rounded_rect;
 use super::glyph_pass::Upload;
-use super::layer_backgrounds::draw_background_range;
+use super::layer_backgrounds::{draw_background_quads, draw_background_range};
 use super::rows::Segment;
 
-/// How wide a block's rail is.
+/// How wide a block's rail is: `box.wgsl`'s too.
 const RAIL: f32 = 3.0;
 /// How far a row's ink may leave its cells.
 const REACH: f32 = 8.0;
@@ -140,14 +141,6 @@ pub(super) fn key(key: u64, frame: &FrameGlyphBuffer, segment: &Segment<'_>, ori
     h.finish()
 }
 
-/// The vertices of the boxes that nest as deep: fills and rails premultiplied, outlines straight.
-#[derive(Default)]
-pub(super) struct BlockVertices {
-    pub(super) fills: Vec<RoundedRectVertex>,
-    pub(super) edges: Vec<RoundedRectVertex>,
-    pub(super) rails: Vec<RoundedRectVertex>,
-}
-
 /// BLOCK's box in PARAMS' target (`snapped`).
 fn placed(block: &TextBlock, params: &FrameParams<'_>) -> Rect { snapped(block.bounds, params) }
 
@@ -165,59 +158,93 @@ fn inside(outer: &RoundBox, params: &FrameParams<'_>) -> (Rect, f32) {
     (Rect::new(b.x + edge, b.y + edge, b.width - 2.0 * edge, b.height - 2.0 * edge), (outer.radius - edge).max(0.0))
 }
 
-/// PARAMS' frame's boxes by depth, each cut to its window's text area.
-pub(super) fn vertices(params: &FrameParams<'_>) -> Vec<BlockVertices> {
-    let mut depths: Vec<BlockVertices> = vec![];
-    let (offset, scale) = (params.offset, params.device_scale.get());
-    for block in &params.frame_glyphs.blocks {
-        let Some(clip) = moved(Some(block.clip), offset) else { continue };
-        let b = placed(block, params);
-        let depth = usize::from(block.depth);
-        if depths.len() <= depth { depths.resize_with(depth + 1, BlockVertices::default); }
-        let out = &mut depths[depth];
-        let draw = |to: &mut Vec<RoundedRectVertex>, (b, radius): (Rect, f32), color: Option<Color>, border: f32, clip: Rect| {
-            let Some(color) = color else { return };
-            let start = to.len();
-            add_rounded_rect(to, b.x, b.y, b.width, b.height, border, radius, &color);
-            clip_new_rounded_vertices(to, start, Some(&clip));
-        };
-        let add = |to: &mut Vec<RoundedRectVertex>, color, border, clip| draw(to, (b, block.radius), color, border, clip);
-        // A square box in a round one is as much of that as lies in it.
-        if let Some(outer) = block.within {
-            let clip = Rect::new(b.x.max(clip.x), b.y.max(clip.y), b.right().min(clip.right()) - b.x.max(clip.x), b.bottom().min(clip.bottom()) - b.y.max(clip.y));
-            if clip.width > 0.0 && clip.height > 0.0 { draw(&mut out.fills, inside(&outer, params), block.fill, 0.0, clip); }
-        } else { add(&mut out.fills, block.fill, 0.0, clip); }
-        add(&mut out.edges, block.edge, 1.0 / scale, clip);
-        let width = (b.x + RAIL).min(clip.right()) - b.x.max(clip.x);
-        if width > 0.0 { add(&mut out.rails, block.rail, 0.0, Rect::new(b.x.max(clip.x), clip.y, width, clip.height)); }
-    }
-    depths
+/// A frame's boxes, outer ones first, and which of them nest as deep.
+#[derive(Default)]
+pub(super) struct BoxLayers {
+    boxes: Vec<BoxInstance>,
+    depths: Vec<Depth>,
 }
 
-impl WgpuRenderer {
-    /// Draw RECTS, the text rows' backgrounds, the first WINDOWS of them
-    /// the windows' own, with the frame's blocks between the two.
-    pub(super) fn draw_backgrounds(&mut self, ctx: &mut FramePassCtx<'_, '_>, rects: Option<&Upload>, windows: u32) {
-        let opacity = ctx.params.frame_glyphs.background_alpha;
-        if ctx.params.frame_glyphs.blocks.is_empty() {
-            super::layer_backgrounds::draw_background_quads(ctx, rects, opacity);
-            return;
+/// The boxes of one depth, and the parts any of them has: all their fills
+/// are drawn, then their edges, then their rails.
+#[derive(Clone)]
+struct Depth {
+    boxes: Range<u32>,
+    parts: [bool; 3],
+}
+
+impl BoxLayers {
+    /// The boxes of PARAMS' frame in its target.
+    pub(super) fn of(params: &FrameParams<'_>) -> Self {
+        let mut blocks: Vec<&TextBlock> = params.frame_glyphs.blocks.iter().collect();
+        blocks.sort_by_key(|block| block.depth);
+        let mut out = Self::default();
+        for nested in blocks.chunk_by(|a, b| a.depth == b.depth) {
+            let first = draw_count(&out.boxes);
+            out.boxes.extend(nested.iter().map(|block| instance(block, params)));
+            let has = |part: fn(&TextBlock) -> Option<Color>| nested.iter().any(|block| part(block).is_some());
+            let parts = [has(|block| block.fill), has(|block| block.edge), has(|block| block.rail)];
+            out.depths.push(Depth { boxes: first..draw_count(&out.boxes), parts });
         }
-        if let Some(rects) = rects { draw_background_range(ctx, rects, 0..windows, opacity); }
-        for boxes in vertices(ctx.params) {
-            if super::is_opaque(opacity) { self.draw_block_layer(ctx, PassPipelines::rounded_fill, &boxes.fills); } else {
-                self.draw_background_rounded_rects(ctx, &boxes.fills, opacity);
-            }
-            self.draw_block_layer(ctx, PassPipelines::rounded_rect, &boxes.edges);
-            self.draw_block_layer(ctx, PassPipelines::rounded_fill, &boxes.rails);
-        }
-        if let Some(rects) = rects { draw_background_range(ctx, rects, windows..rects.count, opacity); }
+        out
     }
 
-    fn draw_block_layer(&mut self, ctx: &mut FramePassCtx<'_, '_>, pipeline: fn(&PassPipelines) -> &wgpu::RenderPipeline, vertices: &[RoundedRectVertex]) {
-        let Some(upload) = self.arenas.rounded.upload(&self.device, &self.queue, vertices) else { return };
-        ctx.pass.set_pipeline(pipeline(&ctx.pipes));
-        ctx.pass.set_vertex_buffer(0, upload.buffer_slice());
-        ctx.pass.draw(0..crate::vertex::draw_count(vertices), 0..1);
+    /// Them uploaded to ARENA through QUEUE.
+    pub(super) fn upload(&self, device: &wgpu::Device, queue: &wgpu::Queue, arena: &mut FrameVertexArena<BoxInstance>) -> BoxUploads {
+        BoxUploads { upload: arena.upload(device, queue, &self.boxes), depths: self.depths.clone() }
     }
+}
+
+/// A frame's boxes in a vertex buffer.
+#[derive(Default)]
+pub(super) struct BoxUploads {
+    upload: Option<VertexUpload>,
+    depths: Vec<Depth>,
+}
+
+impl BoxUploads {
+    /// Draw them in CTX's pass, their fills at OPACITY, their edges and
+    /// rails whole.
+    fn draw(&self, ctx: &mut FramePassCtx<'_, '_>, opacity: f32) {
+        let Some(upload) = &self.upload else { return };
+        let share = f64::from(opacity);
+        ctx.pass.set_blend_constant(wgpu::Color { r: share, g: share, b: share, a: share });
+        ctx.pass.set_vertex_buffer(0, upload.buffer_slice());
+        let pipelines = [ctx.pipes.box_fill(), ctx.pipes.box_edge(), ctx.pipes.box_rail()];
+        for depth in &self.depths {
+            for (pipeline, _) in pipelines.iter().zip(depth.parts).filter(|(_, has)| *has) {
+                ctx.pass.set_pipeline(pipeline);
+                ctx.pass.draw(QUAD_VERTICES, depth.boxes.clone());
+            }
+        }
+    }
+}
+
+/// BLOCK in PARAMS' target.
+fn instance(block: &TextBlock, params: &FrameParams<'_>) -> BoxInstance {
+    let sides = |b: Rect| [b.x, b.y, b.right(), b.bottom()];
+    let (dx, dy) = params.offset;
+    let clip = Rect { x: block.clip.x + dx, y: block.clip.y + dy, ..block.clip };
+    let (within, inner) = block.within.map_or((Rect::new(0.0, 0.0, 0.0, 0.0), -1.0), |outer| inside(&outer, params));
+    let paint = |color: Option<Color>| color.map_or([0; 4], |color| {
+        let [r, g, b] = [color.r, color.g, color.b].map(Color::linear_component_to_srgb_u8);
+        [r, g, b, Color::round_byte(color.a * 255.0)]
+    });
+    BoxInstance {
+        bounds: sides(placed(block, params)), clip: sides(clip), within: sides(within), radii: [block.radius, inner],
+        fill: paint(block.fill), edge: paint(block.edge), rail: paint(block.rail),
+    }
+}
+
+/// Draw RECTS, the text rows' backgrounds, the first WINDOWS of them the
+/// windows' own, with BOXES between the two.
+pub(super) fn draw_backgrounds(ctx: &mut FramePassCtx<'_, '_>, (rects, windows): (Option<&Upload>, u32), boxes: &BoxUploads) {
+    let opacity = ctx.params.frame_glyphs.background_alpha;
+    if boxes.depths.is_empty() {
+        draw_background_quads(ctx, rects, opacity);
+        return;
+    }
+    if let Some(rects) = rects { draw_background_range(ctx, rects, 0..windows, opacity); }
+    boxes.draw(ctx, opacity);
+    if let Some(rects) = rects { draw_background_range(ctx, rects, windows..rects.count, opacity); }
 }

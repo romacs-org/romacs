@@ -5,7 +5,7 @@ use super::super::image_cache::ImageCache;
 use super::super::shader_surface_cache::ShaderSurfaceCache;
 use super::deferred_resource::DeferredResource;
 use super::dynamic_buffer::FrameVertexArena;
-use crate::vertex::{CoverageGlyphInstance, GlyphVertex, RectInstance, RectVertex, RoundedRectVertex};
+use crate::vertex::{BoxInstance, CoverageGlyphInstance, GlyphVertex, RectInstance, RectVertex, RoundedRectVertex};
 use std::sync::Arc;
 
 /// All render pipelines. A child frame's rounded corners need none of their
@@ -19,6 +19,10 @@ pub(crate) struct Pipelines {
     pub(crate) transparent_glyph: DeferredResource<wgpu::RenderPipeline>,
     pub(crate) rounded_rect: DeferredResource<wgpu::RenderPipeline>,
     pub(crate) rounded_fill: DeferredResource<wgpu::RenderPipeline>,
+    /// The parts of the boxes behind text (`blocks.rs`).
+    pub(crate) box_fill: DeferredResource<wgpu::RenderPipeline>,
+    pub(crate) box_edge: DeferredResource<wgpu::RenderPipeline>,
+    pub(crate) box_rail: DeferredResource<wgpu::RenderPipeline>,
     pub(crate) glyph: DeferredResource<wgpu::RenderPipeline>,
     pub(crate) grayscale_glyph: DeferredResource<wgpu::RenderPipeline>,
     pub(crate) subpixel_glyph: DeferredResource<wgpu::RenderPipeline>,
@@ -45,6 +49,9 @@ impl PassPipelines {
     pub(crate) fn background_quad(&self) -> &wgpu::RenderPipeline { &self.all.background_quad }
     pub(crate) fn rounded_rect(&self) -> &wgpu::RenderPipeline { &self.all.rounded_rect }
     pub(crate) fn background_rounded_rect(&self) -> &wgpu::RenderPipeline { &self.all.background_rounded_rect }
+    pub(crate) fn box_fill(&self) -> &wgpu::RenderPipeline { &self.all.box_fill }
+    pub(crate) fn box_edge(&self) -> &wgpu::RenderPipeline { &self.all.box_edge }
+    pub(crate) fn box_rail(&self) -> &wgpu::RenderPipeline { &self.all.box_rail }
     pub(crate) fn rounded_fill(&self) -> &wgpu::RenderPipeline { &self.all.rounded_fill }
     pub(crate) fn grayscale_glyph(&self) -> &wgpu::RenderPipeline { &self.all.grayscale_glyph }
     pub(crate) fn transparent_glyph(&self) -> &wgpu::RenderPipeline { &self.all.transparent_glyph }
@@ -81,6 +88,8 @@ pub(crate) struct VertexArenas {
     pub(crate) quad: FrameVertexArena<RectInstance>,
     /// SDF rounded-rect quads (box fills/borders, scroll thumbs, masks).
     pub(crate) rounded: FrameVertexArena<RoundedRectVertex>,
+    /// The boxes behind text.
+    pub(crate) boxes: FrameVertexArena<BoxInstance>,
     /// `buffers_created` total at the previous per-frame snapshot.
     created_snapshot: u64,
 }
@@ -94,6 +103,7 @@ impl VertexArenas {
             rect: FrameVertexArena::new("Rect Vertex Arena"),
             quad: FrameVertexArena::new("Rect Instance Arena"),
             rounded: FrameVertexArena::new("Rounded Rect Vertex Arena"),
+            boxes: FrameVertexArena::new("Text Box Arena"),
             created_snapshot: 0,
         }
     }
@@ -105,6 +115,7 @@ impl VertexArenas {
         self.rect.begin_frame();
         self.quad.begin_frame();
         self.rounded.begin_frame();
+        self.boxes.begin_frame();
     }
 
     fn buffers_created_total(&self) -> u64 {
@@ -114,6 +125,7 @@ impl VertexArenas {
             + self.rect.buffers_created()
             + self.quad.buffers_created()
             + self.rounded.buffers_created()
+            + self.boxes.buffers_created()
     }
 
     /// GPU buffer allocations since the previous snapshot (i.e. this frame).
@@ -145,6 +157,9 @@ mod deferred_tests {
             ("transparent_glyph", &renderer.pipelines.transparent_glyph),
             ("rounded_rect", &renderer.pipelines.rounded_rect),
             ("rounded_fill", &renderer.pipelines.rounded_fill),
+            ("box_fill", &renderer.pipelines.box_fill),
+            ("box_edge", &renderer.pipelines.box_edge),
+            ("box_rail", &renderer.pipelines.box_rail),
             ("glyph", &renderer.pipelines.glyph),
             ("grayscale_glyph", &renderer.pipelines.grayscale_glyph),
             ("subpixel_glyph", &renderer.pipelines.subpixel_glyph),

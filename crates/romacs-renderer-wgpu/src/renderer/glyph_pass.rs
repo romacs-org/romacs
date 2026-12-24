@@ -10,6 +10,7 @@
 use romacs_display_protocol::px;
 use super::super::glyph_atlas::{AnyAtlasEntry, WgpuGlyphAtlas};
 use super::super::vertex::RectInstance;
+use super::blocks::BoxLayers;
 use super::frame_pass::{FrameParams, FramePassCtx};
 use super::scissor::SurfaceScissor;
 use super::layer_media::Media;
@@ -76,6 +77,8 @@ pub(super) struct GlyphLayers {
     backgrounds: Vec<RectInstance>,
     /// How many of them, the first, are the windows' own.
     windows: u32,
+    /// The boxes between the windows' backgrounds and the rows'.
+    pub(super) boxes: BoxLayers,
     /// Fringe bitmaps, over the backgrounds and under the text.
     fringes: Vec<RectInstance>,
     /// Chrome rows' backgrounds, drawn before their text.
@@ -153,7 +156,7 @@ impl WgpuRenderer {
             &fresh
         };
         let chrome = self.chrome_layers(ctx.params, layers.borders.clone());
-        self.draw_backgrounds(ctx, uploads.backgrounds.as_ref(), layers.windows);
+        super::blocks::draw_backgrounds(ctx, (uploads.backgrounds.as_ref(), layers.windows), &uploads.boxes);
         if let Some(fringes) = &uploads.fringes {
             fringes.draw_quads(&mut ctx.pass, ctx.pipes.quad());
         }
@@ -188,6 +191,7 @@ impl WgpuRenderer {
         if self.may_reset_arenas() {
             self.arenas.glyph.begin_frame();
             self.arenas.coverage.begin_frame();
+            self.arenas.boxes.begin_frame();
         }
         let logical = [px::of(width) / self.scale_factor, px::of(height) / self.scale_factor];
         let uniforms = Uniforms::new(logical, content.alpha);

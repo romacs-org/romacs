@@ -137,6 +137,32 @@ impl CoverageGlyphInstance {
     }
 }
 
+/// One box behind text, drawn as an instanced quad once for its fill, its
+/// edge and its rail (`box.wgsl`).
+#[repr(C)]
+#[derive(Copy, Clone, Debug, PartialEq, Pod, Zeroable)]
+pub(crate) struct BoxInstance {
+    /// `[left, top, right, bottom]` in logical pixels, as the two after it.
+    pub bounds: [f32; 4],
+    pub clip: [f32; 4],
+    pub within: [f32; 4],
+    /// The box's corners', and those of WITHIN: negative when it lies in none.
+    pub radii: [f32; 2],
+    /// sRGB with straight alpha, nothing where the box has none.
+    pub fill: [u8; 4],
+    pub edge: [u8; 4],
+    pub rail: [u8; 4],
+}
+
+impl BoxInstance {
+    const ATTRIBUTES: [wgpu::VertexAttribute; 7] = wgpu::vertex_attr_array![
+        0 => Float32x4, 1 => Float32x4, 2 => Float32x4, 3 => Float32x2, 4 => Unorm8x4, 5 => Unorm8x4, 6 => Unorm8x4];
+
+    pub fn desc() -> wgpu::VertexBufferLayout<'static> {
+        layout::<Self>(wgpu::VertexStepMode::Instance, &Self::ATTRIBUTES)
+    }
+}
+
 /// A stream of tightly packed vertex or instance records.
 fn layout<T>(
     step_mode: wgpu::VertexStepMode,

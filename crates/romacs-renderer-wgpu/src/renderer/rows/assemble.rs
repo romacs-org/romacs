@@ -7,6 +7,7 @@ use romacs_display_protocol::frame_glyphs::FrameGlyph;
 use romacs_display_protocol::present_trace::Stage;
 
 use super::super::super::glyph_atlas::WgpuGlyphAtlas;
+use super::super::blocks::BoxLayers;
 use super::super::frame_pass::FrameParams;
 use super::super::glyph_pass::{GlyphLayers, LayerUploads, Tessellated, Under, count_text};
 use super::super::glyphs::{coverage_background_color, coverage_foreground_color};
@@ -103,7 +104,9 @@ impl WgpuRenderer {
                 move_row(&mut out, params, (segment, origin(segment.top, period)), &row.layers);
             }
         }
-        out.finish(self.scale_factor, stats)
+        let mut layers = out.finish(self.scale_factor, stats);
+        layers.boxes = BoxLayers::of(params);
+        layers
     }
 
     /// The key of SEGMENT's row from ORIGIN as LOOK found it, tessellating

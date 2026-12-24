@@ -7,7 +7,7 @@ use romacs_display_protocol::frame_glyphs::{FrameGlyph, TextBlock};
 
 use super::super::super::glyph_atlas::{AnyAtlasEntry, WgpuGlyphAtlas};
 use super::super::super::vertex::RectInstance;
-use super::super::blocks::RowBoxes;
+use super::super::blocks::{BoxLayers, RowBoxes};
 use super::super::frame_pass::{BoxSpan, BoxSpanAccumulator, FrameParams};
 use super::super::layer_backgrounds::{BackgroundBuckets, RowBgBands, RowBgBandsBuilder};
 use super::super::layer_media::Media;
@@ -87,6 +87,7 @@ impl Tessellated {
         let ([backgrounds, fringes, overlay_backgrounds], windows) = self.backgrounds.finish();
         GlyphLayers {
             backgrounds,
+            boxes: BoxLayers::default(),
             windows: u32::try_from(windows).unwrap_or(u32::MAX),
             fringes,
             overlay_backgrounds,
@@ -154,7 +155,7 @@ impl WgpuRenderer {
         let mut seen = super::super::stats::stats_enabled().then(SeenGlyphKeys::default);
         let tessellated = self.tessellate(params, glyphs.iter(), atlas, seen.as_mut());
         (stats.unique_single_glyph_keys, stats.unique_composed_glyph_keys) = seen.map_or((0, 0), |seen| seen.counts());
-        tessellated.finish(self.scale_factor, stats)
+        GlyphLayers { boxes: BoxLayers::of(params), ..tessellated.finish(self.scale_factor, stats) }
     }
 }
 

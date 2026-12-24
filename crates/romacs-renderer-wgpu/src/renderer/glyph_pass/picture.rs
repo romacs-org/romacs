@@ -8,6 +8,8 @@
 //! overlays are read from the frame at every draw, and of an image or a
 //! surface it holds only which one draws where (`Media`).
 
+use std::sync::Arc;
+
 use romacs_display_protocol::font::FontCatalogGeneration;
 use romacs_display_protocol::frame_glyphs::FrameGlyphBuffer;
 use romacs_display_protocol::types::Rect;
@@ -152,7 +154,7 @@ fn setting_of(frame: &FrameGlyphBuffer) -> FrameGlyphBuffer {
         background_alpha: frame.background_alpha,
         panes: frame.panes.clone(),
         rounded_fills: frame.rounded_fills.clone(),
-        blocks: frame.blocks.clone(),
+        blocks: Arc::clone(&frame.blocks),
         fringe_bitmaps: frame.fringe_bitmaps.clone(),
         font_catalog_generation: frame.font_catalog_generation,
         layout_identity: frame.layout_identity,

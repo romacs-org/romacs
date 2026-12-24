@@ -44,7 +44,7 @@ fn frame(scale: f32, lines: &[&str], blocks: &[TextBlock]) -> FrameGlyphBuffer {
         let (bg, face) = if row == 1 { (BAND, 1) } else { (BASE, 0) };
         builder.add_stretch((70.0, y, builder.slot_row(y)), (22.0, ROW), bg, FaceId::new(face), StretchLook::default());
     }
-    frame.blocks = blocks.to_vec();
+    frame.blocks = blocks.to_vec().into();
     frame
 }
 
@@ -81,6 +81,11 @@ fn an_edge_is_a_device_pixel_and_a_rail_three_logical_ones() {
     let shown = frame(2.0, &BLANK, &[decked]);
     let seen = colours(&mut h, &shown, 2.0, &[(11, 24), (12, 24), (17, 24), (18, 24), (40, 8), (40, 9), (70, 24), (71, 24), (72, 24)]);
     assert_eq!(seen, [BASE, RAIL, RAIL, FILL, EDGE, FILL, FILL, EDGE, BASE].map(rgb));
+    // Its side on the middle of a pixel, which is then not its.
+    for wide in [10.0, 11.0, 18.0, 33.0] {
+        let decked = TextBlock { bounds: Rect::new(4.0, 4.0, wide, 20.0), ..decked };
+        assert_eq!(colours(&mut h, &frame(1.5, &BLANK, &[decked]), 1.5, &[(6, 18), (9, 18), (10, 18)]), [RAIL, RAIL, FILL].map(rgb), "{wide} wide");
+    }
 }
 
 #[test]
@@ -148,6 +153,50 @@ fn an_inner_box_covers_the_outer_one_s_rail_and_edge() {
     assert!(ordered == turned, "glyphs stand on the inner box");
 }
 
+/// Defect: a table's cell painted over the line its neighbour draws where the
+/// two overlap, or a card's rail cut by the outline of the next.
+#[test]
+fn boxes_that_nest_as_deep_draw_their_fills_then_edges_then_rails() {
+    let Some(mut h) = try_harness() else { eprintln!("SKIP: no GPU adapter"); return };
+    let left = TextBlock { edge: Some(EDGE), rail: Some(RAIL), ..block(Rect::new(20.0, 10.0, 21.0, 30.0)) };
+    let right = TextBlock { fill: Some(BAND), edge: Some(Color::WHITE), ..block(Rect::new(40.0, 10.0, 20.0, 30.0)) };
+    let above = TextBlock { edge: Some(Color::WHITE), ..block(Rect::new(20.0, 0.0, 21.0, 11.0)) };
+    let filled = TextBlock { edge: None, ..right };
+    // The left one's right side lies in the one beside it, and its rail
+    // on the bottom line of the one above.
+    let seen = colours(&mut h, &frame(1.0, &BLANK, &[left, filled, above]), 1.0, &[(39, 20), (40, 20), (41, 20), (20, 10), (22, 10), (30, 10)]);
+    assert_eq!(seen, [FILL, EDGE, BAND, RAIL, RAIL, Color::WHITE].map(rgb));
+    // Of two lines on one pixel the later box's shows.
+    assert_eq!(colours(&mut h, &frame(1.0, &BLANK, &[left, right]), 1.0, &[(40, 20)]), [rgb(Color::WHITE)]);
+}
+
+/// Defect: a face's background taken for the window's where it is only the
+/// frame's: a box of a window with a colour of its own shows through it.
+#[test]
+fn a_face_in_the_frame_s_colour_hides_a_box_of_a_window_in_another() {
+    let Some(mut h) = try_harness() else { eprintln!("SKIP: no GPU adapter"); return };
+    let mut shown = frame(1.0, &BLANK, &[block(Rect::new(10.0, 0.0, 80.0, 40.0))]);
+    shown.background = BAND;
+    // The band's cells, on the second row, are in the frame's colour.
+    assert_eq!(colours(&mut h, &shown, 1.0, &[(50, 15), (80, 15), (80, 25)]), [FILL, BAND, FILL].map(rgb));
+}
+
+/// Defect: rows whose window lies bare on the frame's own background kept
+/// as they are when that background is recoloured.
+#[test]
+fn rows_kept_while_the_frame_s_background_changes_show_their_window_s() {
+    let Some(mut h) = try_harness() else { eprintln!("SKIP: no GPU adapter"); return };
+    h.renderer.set_scale_factor(1.0);
+    let mut rows = RowCache::default();
+    for (identity, background) in (1..).zip([BASE, Color::rgb(0.2, 0.0, 0.3), BASE]) {
+        let mut shown = frame(1.0, &TEXT, &[]);
+        (shown.background, shown.layout_identity) = (background, identity);
+        // A window of text has no background glyph of its own.
+        shown.edit_glyphs(|glyph| if let FrameGlyph::Background { bounds, .. } = glyph { *bounds = Rect::ZERO; });
+        rows_equal_whole(&mut h, &mut rows, &shown, 1.0, false, "recoloured");
+    }
+}
+
 /// A frame with a header line, a mode line and line numbers of the
 /// window's own background round a text area the box of BLOCKS fills.
 fn chromed(blocks: &[TextBlock]) -> FrameGlyphBuffer {
@@ -159,7 +208,7 @@ fn chromed(blocks: &[TextBlock]) -> FrameGlyphBuffer {
             builder.add_char(ch, (x + px::count(col) * 6.0, y, builder.slot_row(y)), (6.0, ROW, 7.0), FaceId::new(0), BoxVerticalEdges::Both);
         }
     }
-    frame.blocks = blocks.to_vec();
+    frame.blocks = blocks.to_vec().into();
     frame
 }
 

@@ -51,7 +51,7 @@ impl FrameGlyphBuffer {
             busy_plate: None,
             motion_overlays: Vec::new(),
             rounded_fills: Vec::new(),
-            blocks: Vec::new(),
+            blocks: std::sync::Arc::default(),
             window_cursors: Vec::new(),
             cursor_blinked_off: false,
             faces: crate::face::FrameFaceMap::default(),
