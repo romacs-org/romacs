@@ -352,6 +352,13 @@ lto = "off"
 codegen-units = 16
 incremental = false
 
+# No other crate links these, so without optimization they change no other
+# test. Theirs build in a quarter of the CPU time and run no slower.
+[profile.gate.package]
+romacs-attach = { opt-level = 0 }
+romacs-browser = { opt-level = 0 }
+romacs-mail = { opt-level = 0 }
+
 # profile.gate made incremental, for the edit loop: `tools/dev-loop --profile
 # stage` and the editor that runs ERT while editing. Its builds never decide a
 # landing, an instruction count or a codegen test.
