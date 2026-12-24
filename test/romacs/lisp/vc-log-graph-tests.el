@@ -518,7 +518,10 @@ TARGET) once its files are listed, and the files."
           (vc-log-graph-tests--goto "merge feat")
           (should (equal (vc-log-graph-tests--opened #'vc-log-graph-show-commit)
                          (list (list root trunk merge) '("b.txt"))))
-          ;; A line of graph alone is no commit.
+          ;; A line of graph alone is no commit, and no place to stop.
+          (goto-char (point-min))
+          (romacs-list-next 1)
+          (should (stringp (plist-get (romacs-list-row) :id)))
           (goto-char (point-min))
           (while (and (not (eobp)) (stringp (plist-get (romacs-list-row) :id))) (forward-line 1))
           (should (integerp (plist-get (romacs-list-row) :id)))

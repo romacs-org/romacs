@@ -458,10 +458,14 @@ each window stays on its commit, or goes to KEEP's (`romacs-list-rows-spot')."
 
 ;;; Commands
 
+(defun vc-log-graph--commit-row-p (row)
+  "Whether ROW, a list row's cells, is a commit's and not graph alone."
+  (and (vectorp row) (stringp (aref row 0))))
+
 (defun vc-log-graph--commit ()
   "The row of the commit at point, or a `user-error'."
   (let ((row (plist-get (romacs-list-row) :cells)))
-    (if (and (vectorp row) (stringp (aref row 0))) row
+    (if (vc-log-graph--commit-row-p row) row
       (user-error "No commit on this line"))))
 
 (defun vc-log-graph--title-of (row)
@@ -516,7 +520,7 @@ the older to the other (`vc-log-graph--marked-range')."
 (defun vc-log-graph--commit-at-point ()
   "The id of the commit at point, or nil."
   (let ((row (plist-get (romacs-list-row) :cells)))
-    (and (vectorp row) (stringp (aref row 0)) (aref row 0))))
+    (and (vc-log-graph--commit-row-p row) (aref row 0))))
 
 (defun vc-log-graph--name-at-point ()
   "A branch at the commit at point, local first, or nil."
@@ -646,6 +650,8 @@ without the rows between; any command meanwhile stays where it is."
               romacs-list-rows-slice 100
               romacs-list-rows-columns (vc-log-graph--columns 9)
               romacs-list-empty-function #'vc-log-graph--empty
+              ;; Not on a line of graph alone, which has no commit to act on.
+              romacs-list-stop-function #'vc-log-graph--commit-row-p
               truncate-string-ellipsis "…" ; One column's pixels: the columns after it count on that.
               header-line-format '((:eval (vc-log-graph--header)))
               revert-buffer-function (lambda (&rest _) (vc-log-graph-refresh))
