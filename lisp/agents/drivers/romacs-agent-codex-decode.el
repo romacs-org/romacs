@@ -455,13 +455,25 @@ Only an ordinary turn carries a change of effort."
                                  (and (plist-get state :compact-turn) '(:compact-turn nil))))
             (romacs-agent--codex-done turn reply (plist-get state :window))))))
 
+(defun romacs-agent--codex-error (object)
+  "Return why Codex OBJECT failed, preferring its message over codexErrorInfo."
+  (let ((err (romacs-agent--value (gethash "error" object))))
+    (cond ((hash-table-p err)
+           (let ((msg (romacs-agent--value (gethash "message" err)))
+                 (info (or (romacs-agent--value (gethash "codexErrorInfo" err))
+                           (romacs-agent--value (gethash "codex_error_info" err)))))
+             (cond ((and (stringp msg) (not (string-blank-p msg))) msg)
+                   ((and (stringp info) (not (string-blank-p info))) info)
+                   (t "error"))))
+          ((and (stringp err) (not (string-blank-p err))) err))))
+
 (defun romacs-agent--codex-done (turn reply window)
   "Decode the end of TURN using the prior REPLY and context WINDOW."
   (let* ((status (gethash "status" turn))
          (interrupted (equal status "interrupted"))
          (error (gethash "error" turn))
          (info (and (hash-table-p error) (gethash "codexErrorInfo" error)))
-         (reason (or (romacs-agent-driver-rpc-error turn) (and interrupted "Interrupted")))
+         (reason (or (romacs-agent--codex-error turn) (and interrupted "Interrupted")))
          (ms (gethash "durationMs" turn)))
     (list :type 'done :native-turn (gethash "id" turn) :text reply :error (not (equal status "completed"))
           :interrupted interrupted :reason reason :duration (and (numberp ms) (/ ms 1000.0))
@@ -627,7 +639,9 @@ with the chunks newest first until completion."
                                          (equal type "item.completed") (plist-get context :shown))))
       ("item.updated" nil)
       ("turn.completed" (list (list :type 'done :text (plist-get context :reply))))
-      ("turn.failed" (list (list :type 'done :error t :text (or (romacs-agent-driver-rpc-error line) "turn failed"))))
+      ("turn.failed"
+       (let ((reason (or (romacs-agent--codex-error line) "turn failed")))
+         (list (list :type 'done :error t :text reason :reason reason))))
       ("error" (list (list :type 'error :text (gethash "message" line))))
       (_ (list (list :type 'unknown :raw line))))))
 

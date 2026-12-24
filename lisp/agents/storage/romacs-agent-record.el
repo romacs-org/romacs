@@ -18,6 +18,24 @@
   "VALUE, with JSON null and false as nil."
   (unless (memq value '(:null :false)) value))
 
+(defconst romacs-agent--failure-reason-limit 200
+  "Maximum display columns kept for a turn's failure reason.")
+
+(defun romacs-agent--failure-reason (text)
+  "Return TEXT collapsed to one short line for a turn failure, or nil."
+  (when (stringp text)
+    (let ((clean (string-trim (replace-regexp-in-string "[ \t\r\n]+" " " text))))
+      (unless (string-empty-p clean)
+        (if (<= (string-width clean) romacs-agent--failure-reason-limit)
+            clean
+          (let* ((cut (truncate-string-to-width clean (1- romacs-agent--failure-reason-limit)))
+                 (space (and (string-match " [^ ]*\\'" cut) (match-beginning 0))))
+            (concat (string-trim-right (if (and space (>= space (/ (length cut) 2)))
+                                           (substring cut 0 space)
+                                         cut)
+                                       "[ \t,;:-]+")
+                    "…")))))))
+
 (defun romacs-agent--message-sender-of (from)
   "Decode a journal message's FROM object into a plist.
 Decodes registered drivers' `:sender-fields' when available and always

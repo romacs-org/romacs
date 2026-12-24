@@ -193,8 +193,9 @@ Returns nil below `romacs-agent-board--context-threshold' percent."
 before a worker's, as it is what `romacs-agent-board-approve' allows."
   (let* ((summary (plist-get row :summary)) (ask (romacs-agent-summary-ask summary)))
     (cond ((and (plist-get row :worker-asks) (not (memq (plist-get row :key) '(approval question)))) (concat "a worker asks: " (or (nth 2 (car (plist-get row :worker-asks))) "")))
-          ((and (eq (plist-get row :key) 'failed)
-                (car (split-string (or (romacs-agent-summary-reply summary) "") "\n" t "[ \t]+"))))
+          ((and (memq (plist-get row :key) '(failed unstarted))
+                (or (romacs-agent-summary-failure-reason summary)
+                    (car (split-string (or (romacs-agent-summary-reply summary) "") "\n" t "[ \t]+")))))
           ((cadr ask) (string-join (delq nil (list (romacs-agent-rows-name (cadr ask)) (cddr ask))) "  "))
           ((cddr ask))
           ((eq (romacs-agent-summary-user-wait-kind summary) 'plan) "presents its plan")
@@ -205,8 +206,9 @@ before a worker's, as it is what `romacs-agent-board-approve' allows."
 the user; what a thread at work says it is after.  Of ROOM columns a
 project's name takes a third at most, for what is asked to show."
   (cond ((romacs-agent-board--tone row)
-         (concat (propertize (concat (romacs-truncate (or (plist-get row :project) "") (/ room 3)) " · ") 'face 'romacs-agent-board-meta)
-                 (romacs-agent-board--small (romacs-agent-board--ask row))))
+         (let ((ask (romacs-agent-board--ask row)))
+           (concat (propertize (concat (romacs-truncate (or (plist-get row :project) "") (/ room 3)) " · ") 'face 'romacs-agent-board-meta)
+                   (propertize (romacs-agent-board--small ask) 'help-echo ask))))
         ((memq (plist-get row :key) '(working waiting))
          (when-let* ((objective (romacs-agent-summary-objective (plist-get row :summary)))
                      ((not (member objective (list "" (romacs-agent-summary-title (plist-get row :summary)))))))
