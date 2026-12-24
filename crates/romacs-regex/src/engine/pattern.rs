@@ -7,7 +7,7 @@ use super::literals::Literals;
 use super::parse::{self, RegexCompileError};
 use super::program::{Inst, Program};
 use super::required::RequiredByte;
-use super::subject::{Assertion, Quit};
+use super::facts::{Mark, Quit};
 use super::translate::CaseTranslation;
 use crate::case_table::{EmacsStr, EmacsText};
 use crate::emacs_char;
@@ -95,11 +95,10 @@ impl CompiledPattern {
         self.translate.as_ref()
     }
 
-    /// Whether matching may consult the `SyntaxLookup` it is given: for a
-    /// syntax class, a word or symbol boundary, a bracket class that reads
-    /// the table, or a category. A pattern that does not reads the same
-    /// under any table, so a host may pass `DefaultSyntaxLookup` in place of
-    /// the one it would otherwise prepare. Conservative: a construct the
+    /// Whether matching may ask for classes: for a syntax class, a word or
+    /// symbol boundary, a bracket class that reads the table, or a category.
+    /// One that does not matches alike under any table, so its search needs
+    /// no [`Facts`](super::facts::Facts). Conservative: a construct the
     /// compiler then removes (`\w\{0\}`) still counts.
     #[inline]
     pub fn reads_lookup(&self) -> bool {
@@ -127,7 +126,7 @@ impl CompiledPattern {
             && program.insts.iter().all(|inst| match *inst {
                 Inst::Lit { at, len } => !program.pool[at as usize..(at + len) as usize].contains(&b'\n'),
                 Inst::One(class) | Inst::Run { class, .. } => !program.classes[class as usize].first().has(b'\n'),
-                Inst::Assert(Assertion::Point) | Inst::Backref(_) => false,
+                Inst::Assert(Mark::Placed) | Inst::Backref(_) => false,
                 _ => true,
             })
     }
@@ -150,7 +149,7 @@ impl Program {
     /// but for a first one, that always ends in `\=`.
     fn longest_to_point(&self) -> Option<usize> {
         const CAP: usize = 512;
-        let [insts @ .., Inst::Assert(Assertion::Point), Inst::Match, Inst::Fail] = &self.insts[..] else { return None };
+        let [insts @ .., Inst::Assert(Mark::Placed), Inst::Match, Inst::Fail] = &self.insts[..] else { return None };
         let first = insts.iter().position(|inst| !matches!(inst, Inst::Save(_)));
         let mut total = 0;
         for (pc, inst) in insts.iter().enumerate() {

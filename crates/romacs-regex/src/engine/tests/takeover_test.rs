@@ -6,9 +6,9 @@
 use super::plain::{Plain, Set, Tree};
 use super::{Answer, FEW, LOOPS, COUNTED, MANY, Maker, expected, found, place, table};
 use crate::engine::pattern::{MatchRegisters, regex_compile};
-use crate::engine::syntax::DefaultSyntaxLookup;
+use crate::standard::Standard;
 use crate::test_utils::{Rng, match_at};
-use crate::{CompiledPattern, Search, Stop, Window};
+use crate::{CompiledPattern, Facts, Search, Stop, Window};
 
 /// Two ways to pass nothing, so often: at least 131,072 instructions run
 /// before an attempt has tried them all. An allowance for a text of a few
@@ -91,7 +91,7 @@ fn random_tree(rng: &mut Rng, case: usize, letters: &'static [char]) -> (Tree, u
 fn the_burning_part_uses_up_an_attempt() {
     let pattern = regex_compile(&burn().source(), false, false).expect("compiles");
     let mut search = Search::default();
-    let window = Window { text: b"a", stop: 1, more: false, point: 0, syntax: &DefaultSyntaxLookup, quit: &|| false };
+    let window = Window { text: b"a", stop: 1, more: false, base: 0, facts: None, mark: 0, quit: &|| false };
     assert_eq!(search.match_at(&pattern, window, 0), Ok(None));
     assert!(search.work() > 4 * BURN_ARMS as u64, "{} work: the compiler dropped the empty arms", search.work());
     assert!(search.work() < BURN_WORK, "{} work: an attempt may do it all, so BURN_ARMS is too low", search.work());
@@ -106,7 +106,7 @@ fn compare_early(pattern: &CompiledPattern, plain: &Plain<'_>, text: &str, rng: 
     if start >= stop { return; }
     let Ok(whole) = plain.find(start..stop) else { return };
     let mut search = Search::default();
-    let window = Window { text: text.as_bytes(), stop: plain.byte(stop), more: true, point: plain.byte(plain.point), syntax: plain.table, quit: &|| false };
+    let window = Window { text: text.as_bytes(), stop: plain.byte(stop), more: true, base: 0, facts: Some(&Facts::new(plain.table)), mark: plain.byte(plain.point), quit: &|| false };
     let answer = search.find(pattern, window, plain.byte(start), plain.byte(stop));
     let what = || format!("{:?} (fold {}, posix {}) on {text:?} from {start} to {stop}, more after", plain.tree.source(), plain.fold, plain.posix);
     match answer {
@@ -157,7 +157,7 @@ fn walk(pattern: &CompiledPattern, text: &str, alone: &[Answer], forward: bool) 
     let mut origin = if forward { 0 } else { text.len() };
     for seen in 0..12 {
         let mut search = Search::default();
-        let window = Window { text: text.as_bytes(), stop: text.len(), more: false, point: 0, syntax: &DefaultSyntaxLookup, quit: &|| false };
+        let window = Window { text: text.as_bytes(), stop: text.len(), more: false, base: 0, facts: None, mark: 0, quit: &|| false };
         let found = search.find(pattern, window, origin, if forward { text.len() } else { 0 }).expect("an answer");
         let found = found.map(|found| (found.start, search.registers()));
         let wanted = nearest(alone, origin, forward);
@@ -180,7 +180,7 @@ fn long_searches_agree_with_every_start_alone() {
         let apart = [150, 1500][patterns % 2];
         let text: String = (0..5000 + rng.below(1000)).map(|_| if rng.below(apart) == 0 { ';' } else { [' ', '\n', 'a', 'a', 'b', 'x', 'c'][rng.below(7)] }).collect();
         let pattern = regex_compile(&rare.source(), false, false).expect("compiles");
-        let alone: Vec<Answer> = (0..=text.len()).map(|at| match_at(&pattern, text.as_bytes(), at, text.len(), &DefaultSyntaxLookup, 0, false).expect("an answer")).collect();
+        let alone: Vec<Answer> = (0..=text.len()).map(|at| match_at(&pattern, text.as_bytes(), at, text.len(), &Standard, 0, false).expect("an answer")).collect();
         let burning = regex_compile(&burning(&rare, &mut rng).source(), false, false).expect("compiles");
         println!("{:?}", rare.source());
         matches += walk(&burning, &text, &alone, false) + walk(&burning, &text, &alone, true);

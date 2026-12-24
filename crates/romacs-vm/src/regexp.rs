@@ -434,7 +434,8 @@ impl Vm {
         };
         let compiled = self.mutator_rest.regexp_cache.pattern(prepared.id)?;
         let syntax = prepared.source.map(|source| VmSyntax::new(self, source));
-        let found = search::string_match(&|| armed.due(), compiled, syntax::lookup(syntax.as_ref()), view, (byte, from), save.then_some(&mut registers));
+        let facts = syntax.as_ref().map(VmSyntax::facts);
+        let found = search::string_match(&|| armed.due(), compiled, facts.as_ref(), view, (byte, from), save.then_some(&mut registers));
         let due = armed.end();
         self.regexp_quit(due)?;
         let found = found?;
@@ -472,8 +473,8 @@ impl Vm {
         let mut registers = self.registers_room();
         let armed = self.arm_regexp_quit();
         let syntax = prepared.source.map(|source| VmSyntax::new(self, source));
-        let rebase = |base| { if let Some(s) = &syntax { s.set_base(base); } };
-        let query = chunked::Query { pat: compiled, syntax: syntax::lookup(syntax.as_ref()), rebase: &rebase, quit: &|| armed.due() };
+        let facts = syntax.as_ref().map(VmSyntax::facts);
+        let query = chunked::Query { pat: compiled, facts: facts.as_ref(), quit: &|| armed.due() };
         let outcome = search.run(text, &mut cursor, query, save.then_some(&mut registers))?;
         let due = armed.end();
         self.regexp_quit(due)?;

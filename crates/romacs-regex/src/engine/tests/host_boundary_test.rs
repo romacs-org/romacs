@@ -1,14 +1,15 @@
 //! The host boundary itself: what the engine reads through its quit probe,
-//! `SyntaxLookup`, and `CaseTable`.
+//! `Tables`, and `CaseTable`.
 
 use crate::CaseTable;
 use crate::SyntaxClass;
 use crate::engine::pattern::{CompiledPattern, regex_compile};
-use crate::engine::syntax::{DefaultSyntaxLookup, SyntaxLookup, default_char_has_category};
+use crate::engine::facts::{Facts, Run, Tables};
+use crate::standard::Standard;
 use crate::engine::translate::CaseTranslation;
 use crate::engine::run::Stop;
 use crate::engine::search::{STARTS, Search, Window};
-use crate::test_utils::{find, lab, re_search};
+use crate::test_utils::{find, find_within, lab, re_search};
 use std::cell::Cell;
 
 /// C-g stops a long search wherever it is, forward and backward.
@@ -31,7 +32,7 @@ fn a_quit_stops_a_long_search_soon() {
         for left in [0, 1, 5] {
             LEFT.set(left);
             AFTER.set(0);
-            let search = || find(&compiled, text.as_bytes(), start, range, &DefaultSyntaxLookup, 0, false);
+            let search = || find(&compiled, text.as_bytes(), start, range, &Standard, 0, false);
             seen.push((lab(|lab| lab.quit = quit, search).0, AFTER.get()));
         }
     }
@@ -58,7 +59,7 @@ fn long_scans_stop_at_a_quit() {
         (r"\(?:a*\)*;", false, &run), (r"\(a*\)!\1", true, &twice), (r"a\{60000\}c", false, &other),
     ] {
         let pattern = regex_compile(source, false, fold).unwrap();
-        let search = || find(&pattern, text.as_bytes(), 0, text.len().cast_signed(), &DefaultSyntaxLookup, 0, false);
+        let search = || find(&pattern, text.as_bytes(), 0, text.len().cast_signed(), &Standard, 0, false);
         let quit = quits_after(100);
         assert_eq!(lab(|lab| lab.quit = quit, search).0, Err(Stop::Quit), "{source}");
     }
@@ -71,7 +72,7 @@ fn short_searches_together_look_for_a_quit() {
     let pattern = regex_compile("b", false, false).unwrap();
     let looks = Cell::new(0);
     let quit = || { looks.set(looks.get() + 1); false };
-    let window = Window { text: b"aab", stop: 3, more: false, syntax: &DefaultSyntaxLookup, point: 0, quit: &quit };
+    let window = Window { text: b"aab", stop: 3, more: false, base: 0, facts: None, mark: 0, quit: &quit };
     let mut search = Search::default();
     let mut repeat = |times| for _ in 0..times {
         search.renew();
@@ -92,7 +93,7 @@ fn only_what_a_search_passes_over_owes_a_look() {
     let quit = || { looks.set(looks.get() + 1); false };
     let run = "a".repeat(4 * STARTS);
     let (text, near) = (run.as_bytes(), format!("ab{run}"));
-    let window = |text| Window { text, stop: usize::MAX, more: false, syntax: &DefaultSyntaxLookup, point: 0, quit: &quit };
+    let window = |text| Window { text, stop: usize::MAX, more: false, base: 0, facts: None, mark: 0, quit: &quit };
     for size in [STARTS - 1, STARTS, STARTS + 1, 4 * STARTS] {
         assert!(Search::default().find(&pattern, window(&near.as_bytes()[..size]), 0, size).is_ok_and(|found| found.is_some()));
         assert_eq!(looks.take(), 0, "{size} bytes ahead");
@@ -103,7 +104,7 @@ fn only_what_a_search_passes_over_owes_a_look() {
     for part in text.chunks(STARTS / 4) { assert_eq!(search.find(&pattern, window(part), 0, part.len()), Ok(None)); }
     assert!(looks.take() >= 3, "sixteen windows of a quarter each");
     let stop = quits_after(2);
-    let search = || find(&pattern, text, 0, text.len().cast_signed(), &DefaultSyntaxLookup, 0, false);
+    let search = || find(&pattern, text, 0, text.len().cast_signed(), &Standard, 0, false);
     assert_eq!(lab(|lab| lab.quit = stop, search).0, Err(Stop::Quit));
 }
 
@@ -118,7 +119,7 @@ fn a_search_does_the_same_after_any_other() {
         let pattern = regex_compile(source, false, false).unwrap();
         let text = "a".repeat(size);
         let run = |search: &mut Search, pattern: &CompiledPattern, text: &str| {
-            let window = Window { text: text.as_bytes(), stop: text.len(), more: false, syntax: &DefaultSyntaxLookup, point: 0, quit: &|| false };
+            let window = Window { text: text.as_bytes(), stop: text.len(), more: false, base: 0, facts: None, mark: 0, quit: &|| false };
             (search.find(pattern, window, 0, text.len()), search.work())
         };
         let answers: Vec<_> = [None, Some(0), Some(1), Some(500), Some(1024), Some(3000), Some(4090), Some(4097), Some(9000)].into_iter().flat_map(|size| {
@@ -144,7 +145,7 @@ fn a_loop_that_only_succeeds_stops_at_a_quit() {
     for source in [r"\(?:[^zλ]é\)+z", r"\(?:[^zλ]é\)+?z", r"\(?:[^zλ]é\)*z", r"\(?:[^zλ]é\)\{2,\}z", r"\(?:\(?:é\|x\)é?\)+z", r"\([^z]é\|\)+z"] {
         for posix in [false, true] {
             let pattern = regex_compile(source, posix, false).unwrap();
-            let search = || find(&pattern, text.as_bytes(), 0, text.len().cast_signed(), &DefaultSyntaxLookup, 0, false);
+            let search = || find(&pattern, text.as_bytes(), 0, text.len().cast_signed(), &Standard, 0, false);
             let quit = quits_after(50);
             assert_eq!(lab(|lab| lab.quit = quit, search).0, Err(Stop::Quit), "{source} posix={posix}");
         }
@@ -161,41 +162,30 @@ fn a_long_compilation_stops_at_a_quit() {
     }
 }
 
-/// A lookup over a mutable host table: `x` is a word constituent or not.
-struct MutableLookup {
+/// A host table that changes: `x` is a word constituent or not.
+struct MutableTable {
     x_is_word: Cell<bool>,
 }
 
-impl SyntaxLookup for MutableLookup {
-    fn char_syntax(&self, c: char) -> SyntaxClass {
-        if c == 'x' {
-            if self.x_is_word.get() {
-                SyntaxClass::Word
-            } else {
-                SyntaxClass::Punctuation
-            }
-        } else {
-            crate::standard_syntax_class_for_char(c)
-        }
+impl Tables for MutableTable {
+    fn class(&self, _: u64, code: u32) -> SyntaxClass {
+        if code != u32::from('x') { return Standard.class(0, code); }
+        if self.x_is_word.get() { SyntaxClass::Word } else { SyntaxClass::Punctuation }
     }
 
-    fn char_has_category(&self, c: char, cat: u8) -> bool {
-        default_char_has_category(c, cat)
-    }
-
-    fn position_dependent(&self) -> bool {
-        false
+    fn member(&self, set: u8, code: u32) -> bool {
+        Standard.member(set, code)
     }
 }
 
 /// A compiled pattern keeps no answer of the host's tables.
 #[test]
 fn a_pattern_reading_the_lookup_follows_the_host_table() {
-    let lookup = MutableLookup { x_is_word: Cell::new(false) };
+    let table = MutableTable { x_is_word: Cell::new(false) };
     let compiled = regex_compile("\\sw+;", false, false).unwrap();
-    let run = || re_search(&compiled, b"x;", 0, 2, &lookup, 0).map(|(at, _)| at);
+    let run = || re_search(&compiled, b"x;", 0, 2, &table, 0).map(|(at, _)| at);
     assert_eq!(run(), None, "x is punctuation: no word run");
-    lookup.x_is_word.set(true);
+    table.x_is_word.set(true);
     assert_eq!(run(), Some(0), "the host's edit is seen at once");
 }
 
@@ -213,7 +203,7 @@ fn a_host_case_table_is_what_folds() {
     let source = crate::EmacsStr::multibyte("\u{436} e".as_bytes());
     let compiled = crate::regex_compile_lisp_with_translation(&source, false, Some(table), &|| false).unwrap();
     for (text, at) in [("x\u{416}~\u{e9}", Some(1)), ("\u{436} e", Some(0)), ("\u{436} E", None)] {
-        let found = re_search(&compiled, text.as_bytes(), 0, text.len().cast_signed(), &DefaultSyntaxLookup, 0);
+        let found = re_search(&compiled, text.as_bytes(), 0, text.len().cast_signed(), &Standard, 0);
         assert_eq!(found.map(|(at, _)| at), at, "{text:?}");
     }
 }
@@ -239,7 +229,7 @@ fn an_ascii_letter_folding_out_of_ascii() {
             compiled.set_target_multibyte(multibyte);
             // Behind a character, for what a search and a match begin with.
             let after = format!("-{text}{text}x");
-            re_search(&compiled, after.as_bytes(), 0, after.len().cast_signed(), &DefaultSyntaxLookup, 0).is_some_and(|(at, _)| at == 1)
+            re_search(&compiled, after.as_bytes(), 0, after.len().cast_signed(), &Standard, 0).is_some_and(|(at, _)| at == 1)
         })
     };
     let kept = [true, false, false, false, false, false, false];
@@ -257,4 +247,48 @@ fn an_ascii_letter_folding_out_of_ascii() {
         assert_eq!(hits("[^-Ix]", multibyte), wide.map(|hit| !hit));
     }
     assert_eq!(hits("\u{131}", true), wide);
+}
+
+/// Where a window lies in the whole text: it is asked for no start at its
+/// first gap, and marks and tables are of the whole.
+#[test]
+fn a_window_knows_where_it_begins() {
+    /// The word constituents end at 6.
+    struct Halves;
+    impl Tables for Halves {
+        fn class(&self, table: u64, _: u32) -> SyntaxClass { if table == 0 { SyntaxClass::Word } else { SyntaxClass::Whitespace } }
+        fn member(&self, _: u8, _: u32) -> bool { false }
+        fn varies(&self) -> bool { true }
+        fn run(&self, at: usize) -> Run {
+            if at < 6 { Run { table: 0, start: 0, end: 6 } } else { Run { table: 1, start: 6, end: usize::MAX } }
+        }
+    }
+    let facts = Facts::new(&Halves as &dyn Tables);
+    let window = |base| Window { text: b"abc", stop: 3, more: false, base, facts: Some(&facts), mark: 5, quit: &|| false };
+    for (source, whole, piece) in [(r"\`", Some(0), None), ("^", Some(0), None), (r"\=", None, Some(1)), (r"\s-", None, Some(2)), (r"\w\>", Some(2), Some(1))] {
+        let pattern = regex_compile(source, false, false).unwrap();
+        let find = |base| Search::default().find(&pattern, window(base), usize::from(base > 0), 3).expect("an answer").map(|found| found.start);
+        assert_eq!((find(0), find(4)), (whole, piece), "{source}");
+        let back = |base| Search::default().find(&pattern, window(base), 2, usize::from(base > 0)).expect("an answer").map(|found| found.start);
+        assert_eq!((back(0), back(4)), (whole, piece), "{source} back");
+    }
+}
+
+/// A host that tells of no stretch, or of another, stops no search: each is
+/// one character's.
+#[test]
+fn a_stretch_that_misses_its_place_ends_the_search() {
+    struct Lost(Run);
+    impl Tables for Lost {
+        fn class(&self, _: u64, code: u32) -> SyntaxClass { Standard.class(0, code) }
+        fn member(&self, _: u8, _: u32) -> bool { false }
+        fn varies(&self) -> bool { true }
+        fn run(&self, _: usize) -> Run { self.0 }
+    }
+    let pattern = regex_compile(r"\s-+b", false, false).unwrap();
+    for (start, end) in [(0, 0), (9, 9), (9, 3), (usize::MAX, usize::MAX)] {
+        let table = Lost(Run { table: 0, start, end });
+        assert_eq!(re_search(&pattern, b"aaaa  b", 0, 7, &table, 0).map(|(at, _)| at), Some(4), "{start} to {end}");
+        assert_eq!(find_within(&pattern, b"aaaa  b", 6, -6, (7, false), &table, 0).expect("an answer").map(|(at, _)| at), Some(5), "{start} to {end} back");
+    }
 }
