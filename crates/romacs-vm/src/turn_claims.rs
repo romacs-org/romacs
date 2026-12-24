@@ -122,7 +122,7 @@ impl TurnClaims {
     /// One wait graph includes buffer, feature, file and output claims. The youngest
     /// turn in a cycle signals on retry and releases its claims on unwind.
     fn enqueue(&mut self, key: ClaimKey, turn: TurnId) -> bool {
-        match self.claims.wait(key, turn) {
+        match self.claims.queue(key, turn) {
             Queued::Waits => true,
             Queued::Refused => false,
             Queued::Breaks(youngest, wanted) => {
