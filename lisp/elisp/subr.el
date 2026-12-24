@@ -1317,6 +1317,27 @@ but optional second arg NODIGITS non-nil treats them like other chars."
 	  (define-key map (char-to-string loop) #'digit-argument)
 	  (setq loop (1+ loop))))))
 
+(defun romacs-refusing-command (function)
+  "A command that runs FUNCTION, an interactive function, to refuse a key.
+A key of a layout that writes no Latin letters is tried as the Latin
+letter of the same key before a command with the property
+`romacs-refuses-key' runs."
+  (let ((command (make-symbol "refuse-key")))
+    (fset command function)
+    (put command 'romacs-refuses-key t)
+    command))
+
+(defvar romacs--kbd-macro-events)
+(defun romacs-key-or-latin (key takes-p)
+  "KEY, just read, or the Latin letter of the same key where only that is taken.
+TAKES-P is called with a key and says whether the reader takes it.  A
+keyboard macro being defined records the key returned."
+  (let ((latin (and (not (funcall takes-p key)) (romacs-latin-key key))))
+    (cond ((not (and latin (funcall takes-p latin))) key)
+          (t (when (and defining-kbd-macro (eql (car romacs--kbd-macro-events) key))
+               (setq romacs--kbd-macro-events (cons latin (cdr romacs--kbd-macro-events))))
+             latin))))
+
 (defun make-composed-keymap (maps &optional parent)
   "Construct a new keymap composed of MAPS and inheriting from PARENT.
 When looking up a key in the returned map, the key is looked in each

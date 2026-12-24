@@ -187,10 +187,14 @@ fn character(c: char, modifiers: u32) -> CommandEvent {
 
 /// A key of a layout that writes no Latin: Ctrl with the key that is G on
 /// a Latin one is the quit character, before any keymap, whether Lisp runs
-/// or waits. Another is the character TYPED.
+/// or waits. Another is the character TYPED, its Latin event beside it.
 fn foreign(typed: char, latin: char, modifiers: u32) -> CommandEvent {
-    let quit = CommandEvent::Character(romacs_vm::QUIT_CHAR);
-    if character(latin, modifiers) == quit { quit } else { character(typed, modifiers) }
+    let latin = character(latin, modifiers);
+    if latin == CommandEvent::Character(romacs_vm::QUIT_CHAR) { return latin; }
+    match character(typed, modifiers) {
+        CommandEvent::Character(typed) => CommandEvent::Foreign { typed, latin: Box::new(latin) },
+        event => event,
+    }
 }
 
 fn single(mut chars: impl Iterator<Item = char>) -> Option<char> {

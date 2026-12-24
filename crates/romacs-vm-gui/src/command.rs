@@ -33,7 +33,7 @@ impl Commands {
         if event == CommandEvent::Character(7) { self.pending.clear(); }
         self.pending.push(event);
         let keys: Vec<String> = self.pending.iter().map(|event| match event {
-            CommandEvent::Character(code) => code.to_string(),
+            CommandEvent::Character(code) | CommandEvent::Foreign { typed: code, .. } => code.to_string(),
             CommandEvent::Named(name) => format!("(intern {})", crate::startup::lisp_string(name)),
             CommandEvent::Pointer(_) => "nil".into(),
         }).collect();

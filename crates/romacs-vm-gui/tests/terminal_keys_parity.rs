@@ -46,7 +46,7 @@ fn keys() -> Vec<InputEvent> {
 /// The Lisp reader's form of EVENT, a command event.
 fn lisp(event: &CommandEvent) -> String {
     match event {
-        CommandEvent::Character(code) => code.to_string(),
+        CommandEvent::Character(code) | CommandEvent::Foreign { typed: code, .. } => code.to_string(),
         // By name: `C-[' does not read as a symbol.
         CommandEvent::Named(name) => format!("(intern {name:?})"),
         CommandEvent::Pointer(_) => unreachable!("a key"),

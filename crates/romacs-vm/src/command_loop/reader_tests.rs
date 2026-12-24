@@ -300,3 +300,60 @@ fn a_reduced_click_survives_a_filter_without_rewriting_the_record() {
     vm.set_gc_stress(0);
     assert_eq!(got, "(t ignore t t (f12))");
 }
+
+/// Keys of a Greek layout, as the host delivers them. Each row: the maps,
+/// the keys, then the sequence read, its command, the raw record and the
+/// macro being defined, newest first. The collector moves at every entry.
+#[test]
+fn a_greek_key_is_its_latin_one_only_where_nothing_takes_it() {
+    // CELL(Plain): the keys to deliver, no Lisp values.
+    struct Queue(std::collections::VecDeque<(char, char, bool)>);
+    impl crate::HostInput for Queue {
+        fn input_pending(&mut self) -> bool { !self.0.is_empty() }
+        fn redisplay(&mut self, _: crate::HostFrame) -> Result<Vec<crate::WindowEnd>, String> { Ok(vec![]) }
+        fn next_event(&mut self, _: Option<std::time::Duration>) -> Result<crate::HostEvent, String> {
+            let (typed, latin, ctrl) = self.0.pop_front().ok_or("no keys left")?;
+            let latin = match latin {
+                'm' if ctrl => crate::CommandEvent::Named("C-m".into()),
+                c if ctrl => crate::CommandEvent::Character(i64::from(u32::from(c) & 0x1f)),
+                c => crate::CommandEvent::Character(i64::from(u32::from(c))),
+            };
+            let typed = i64::from(u32::from(typed)) | if ctrl { 1 << 26 } else { 0 };
+            Ok(crate::HostEvent::Key(crate::CommandEvent::Foreign { typed, latin: Box::new(latin) }))
+        }
+    }
+    let chi = ('χ', 'x', true);
+    let (beta, nu) = (('β', 'b', false), ('ν', 'n', false));
+    let suppressed = "(define-key map \"ν\" 'self-insert-command) (define-key map [remap self-insert-command] 'undefined)";
+    let rows: [(&str, Vec<(char, char, bool)>, &str); 9] = [
+        // Half way through a prefix, and the user's own Greek binding.
+        ("(define-key map [24 ?b] 'latin)", vec![chi, beta], "([24 98] latin \"C-χ β\" (98 24))"),
+        ("(define-key map [24 ?b] 'latin) (define-key map [24 ?β] 'greek)", vec![chi, beta], "([24 946] greek \"C-χ β\" (946 24))"),
+        // Refused letters, with the Latin one bound and not.
+        (&format!("{suppressed} (define-key map \"n\" 'latin)"), vec![nu], "([110] latin \"ν\" (110))"),
+        (&format!("{suppressed} (define-key map \"n\" 'self-insert-command)"), vec![nu], "([957] self-insert-command \"ν\" (957))"),
+        // Text, and a letter no map binds, which is `read-key''s: from here on
+        // the global map is empty, as it is there.
+        ("(define-key map \"n\" 'latin) (define-key map \"ν\" 'self-insert-command)", vec![nu], "([957] self-insert-command \"ν\" (957))"),
+        ("(use-global-map (make-sparse-keymap)) (define-key map \"n\" 'latin)", vec![nu], "([957] nil \"ν\" (957))"),
+        // A chord neither binds comes back whole.
+        ("(define-key map [24 ?c] 'latin)", vec![chi, beta], "([24 946] nil \"C-χ β\" (946 24))"),
+        // Through the function key map, and by lower case.
+        ("(define-key map [13] 'latin)", vec![('μ', 'm', true)], "([13] latin \"C-μ\" (C-m))"),
+        ("(define-key map [24 ?b] 'latin)", vec![chi, ('Β', 'B', false)], "([24 98] latin \"C-χ Β\" (66 24))"),
+    ];
+    let mut vm = moving_vm();
+    for (maps, keys, wanted) in rows {
+        vm.set_host_input(Some(Box::new(Queue(keys.into()))));
+        let got = shown(&mut vm, &format!("(let ((map (make-sparse-keymap)))
+            {maps} (use-local-map map)
+            (define-key local-function-key-map [C-m] [13])
+            (setq romacs--kbd-macro-events nil defining-kbd-macro t)
+            (clear-this-command-keys t)
+            (prog1 (list (romacs--read-key-sequence nil t nil) romacs--key-sequence-command
+                         (key-description (this-single-command-raw-keys)) romacs--kbd-macro-events)
+              (setq defining-kbd-macro nil)))"));
+        assert_eq!(got, wanted, "{maps}");
+    }
+    vm.set_gc_stress(0);
+}
