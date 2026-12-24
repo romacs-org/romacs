@@ -2,9 +2,10 @@
 
 ;; The keys of a search in a Library of N items (library.el): a word many
 ;; have, one none has, a common and a rare tag, a tag and type that nothing
-;; has both of, a span of years, and the tags offered after `tag:'.  Each
-;; reads the search, asks for its first page and makes its rows items, for a
-;; budget of no time, so that a page is one stretch of the items in order.
+;; has both of, the start of N tags, a span of years, and the tags offered
+;; after `tag:'.  Each reads the search, asks for its first page and makes its
+;; rows items, for a budget of no time, so that a page is one stretch of the
+;; items in order.
 ;; An index leads to the rest, so a key costs the same in any Library; held
 ;; by its slope, instructions an item for all of them together.
 (scaling-probe library-rows :n 5000 :slope 20
@@ -14,8 +15,8 @@
            (let ((entries nil) (source (list "Shelf" :type 'book)))
              (dotimes (i n)
                (push (library-scan-entry
-                      (library-scan--row "/s/" (format "/s/%s/%s/%d-Common_Title_%06d--Ann_Smith.pdf"
-                                                       (if (cl-evenp i) "Even" "Odd") (if (< i 40) "Rare" "Plain")
+                      (library-scan--row "/s/" (format "/s/%s/%s/Topic%d/%d-Common_Title_%06d--Ann_Smith.pdf"
+                                                       (if (cl-evenp i) "Even" "Odd") (if (< i 40) "Rare" "Plain") i
                                                        (+ 1950 (% i 70)) i))
                       source)
                      entries))
@@ -35,4 +36,4 @@
         (mapcar (lambda (text)
                   (let ((page (romacs-rows-ask (library-rows (library-query text)) nil 'first 50 #'ignore)))
                     (length (mapcar #'library-row-item (plist-get page :rows)))))
-                '("common" "zqzq" "type:book tag:even" "type:book tag:rare" "type:film tag:rare" "year:2010..2015"))))
+                '("common" "zqzq" "type:book tag:even" "type:book tag:rare" "type:film tag:rare" "tag:topic" "year:2010..2015"))))
