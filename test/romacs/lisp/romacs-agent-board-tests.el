@@ -129,20 +129,29 @@ STATE AGE &rest FIELDS), and `rows' the board's rows for a VIEW plist."
       (let ((active (rows :history history)))
         (should (equal (romacs-agent-board-tests--ids active) '("a")))))))
 
-(ert-deftest romacs-agent-board-a-line-says-what-goes-on-and-what-for ()
+(ert-deftest romacs-agent-board-a-line-says-what-goes-on-and-on-what ()
   (romacs-agent-board-tests--with
-    (mk "a" "Port the theme" 'running 30 :options '(:objective "Name each colour's role"))
+    (mk "a" "Port the theme" 'running 30 :model "claude-opus-5-6" :options '(:objective "Name each colour's role"))
     (mk "b" "Rest" 'idle 7200 :options '(:objective "Long done"))
     (dolist (width '(48 100))
       (let ((lines (split-string (substring-no-properties (romacs-agent-board--line (car (rows)) width)) "\n")))
         (should (= (length lines) 2))
         (should (= (string-width (car lines)) (1- width)))
         (should (string-match-p "\\` +Port the theme +now\\'" (car lines)))
-        (should (string-match-p "\\` +Name each colour's role +working\\'" (cadr lines)))))
-    ;; Over, it says how it ended: its reply's first line, plain.
+        (should (string-match-p "\\` +claude · opus-5-6 +working\\'" (cadr lines)))))
+    ;; What it is about is on hover; over, how it ended: its reply's first line, plain.
     (setf (romacs-agent-reply (romacs-agent-get "b")) "\n**Done.** It is `in`.\nMore")
+    (cl-flet ((hover (row) (get-text-property 0 'help-echo (romacs-agent-board-title row))))
+      (should (equal (hover (car (rows))) "Port the theme\nName each colour's role"))
+      (should (equal (hover (cadr (rows))) "Rest\nDone. It is in.")))
+    ;; No model known yet: the harness by name, never its icon alone.
     (let ((romacs-agent-glyphs t))
-      (should (string-match-p "\n +Done\\. It is in\\. *\\'" (substring-no-properties (romacs-agent-board--line (cadr (rows)) 100)))))))
+      (should (string-match-p "\n.* claude *\\'" (substring-no-properties (romacs-agent-board--line (cadr (rows)) 100)))))))
+
+;; Defect: a thread switched to another model still names the last one.
+(ert-deftest romacs-agent-board-hears-of-another-model ()
+  (romacs-agent-board-tests--with
+    (should (romacs-agent-ui--state-moved-p (mk "a" "a" 'idle 10) '(:type selection)))))
 
 (ert-deftest romacs-agent-board-project-names-disambiguate-same-basenames ()
   (romacs-agent-board-tests--with
@@ -491,7 +500,7 @@ Record each chat shown in `shown' as (SESSION ACTION)."
       (should (equal (substring-no-properties (romacs-agent-board-doing rest)) "Idle"))
       (let ((romacs-agent-glyphs t)) (should-not (romacs-agent-board-doing rest))))))
 
-(ert-deftest romacs-agent-board-details-say-a-full-context ()
+(ert-deftest romacs-agent-board-says-a-full-context ()
   (romacs-agent-board-tests--with
     (mk "low" "Low ctx" 'idle 10 :context-used 59000 :context-window 100000)
     (mk "mid" "Mid ctx" 'idle 20 :context-used 60000 :context-window 100000)
@@ -502,9 +511,8 @@ Record each chat shown in `shown' as (SESSION ACTION)."
       (should (equal (list (romacs-agent-context-share 120 100) (romacs-agent-context-share 1 3)
                            (romacs-agent-context-share nil 100) (romacs-agent-context-share 1 0))
                      '(100 33 nil nil)))
-      (should-not (string-search "%" (romacs-agent-board-details (funcall by-id "low"))))
-      (should (string-suffix-p " 60%" (romacs-agent-board-details (funcall by-id "mid"))))
-      (should (string-suffix-p " 90%" (romacs-agent-board-details (funcall by-id "high")))))))
+      (should (equal (romacs-agent-board-context (funcall by-id "mid")) "60%"))
+      (should (equal (romacs-agent-board-context (funcall by-id "high")) "90%")))))
 
 (ert-deftest romacs-agent-board-glyph-card-layout-and-title-faces ()
   (romacs-agent-board-tests--with
@@ -607,7 +615,7 @@ Record each chat shown in `shown' as (SESSION ACTION)."
 (ert-deftest romacs-agent-board-selects-both-lines-in-one-box ()
   (romacs-agent-board-tests--with
     (mk "a" "Alpha" 'idle 10)
-    (mk "b" "Beta" 'running 20 :cwd "/p/two/" :options '(:objective "Port the parser"))
+    (mk "b" "Beta" 'running 20 :cwd "/p/two/" :model "claude-opus-5-6")
     (romacs-agent-board-tests--board
       (romacs-list-goto "a")
       (romacs-list-highlight)
@@ -623,7 +631,7 @@ Record each chat shown in `shown' as (SESSION ACTION)."
       (let ((span (buffer-substring-no-properties (overlay-start romacs-list--selection-ov)
                                                   (overlay-end romacs-list--selection-ov))))
         (should (string-search "Beta" span))
-        (should (string-search "Port the parser" span))))))
+        (should (string-search "opus-5-6" span))))))
 
 ;; Defects: a box lost as a live cell is asked again each second, which
 ;; cuts it in two; a selection that hides what waits for the user.
@@ -678,14 +686,14 @@ Record each chat shown in `shown' as (SESSION ACTION)."
   (romacs-agent-board-tests--with
     (let ((session (mk "a" "a" 'idle 10)))
       (romacs-agent-board-tests--board
-        (dolist (state '(idle running))
+        (pcase-dolist (`(,state . ,said) '((idle . "nothing needs you · 1 session") (running . "nothing needs you · 1 working")))
           (setf (romacs-agent-state session) state)
           (romacs-agent--changed session)
           (romacs-agent-board--redraw t)
           (should (stringp header-line-format))
           (let ((header (substring-no-properties header-line-format)))
             (should (string-search "Agents" header))
-            (should (string-search "1" header)))
+            (should (string-suffix-p said (string-trim-right header))))
           ;; Nothing over the rows that would scroll away from under it.
           (should (get-text-property (point-min) 'romacs-list-row)))
         (setq romacs-agent-board--words '("a"))

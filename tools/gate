@@ -102,6 +102,9 @@ TOOLCHAIN = SETTINGS.get('ROMACS_TOOLCHAIN_BIN', str(pathlib.Path(shutil.which('
 NEXTEST = SETTINGS.get('ROMACS_NEXTEST_BIN', str(pathlib.Path(shutil.which('cargo-nextest') or '/usr/bin/cargo-nextest').parent))
 SCCACHE = SETTINGS.get('ROMACS_SCCACHE', shutil.which('sccache') or
                        shutil.which('sccache', path=str(HOME / '.nix-profile/bin')) or 'sccache')
+# The largest result a build sends its cache server, in bytes. The default
+# loses romacs-vm's library and five more, compiled again in every build.
+SCCACHE_FRAME = str(1 << 30)
 # A gate started inside Romacs gives tests the same environment as a shell.
 EDITOR_LAUNCH = ('DISPLAY', 'WAYLAND_DISPLAY', 'DBUS_SESSION_BUS_ADDRESS',
                  'ROMACS_RUNTIME_ROOT', 'ROMACS_LISP_DIR', 'ROMACS_SOURCE_DIRECTORY', 'ROMACS_USAGE_LOG',
@@ -216,7 +219,8 @@ def env(src=None, names=None):
     # Fingerprint the same cache and wrapper settings used by the build.
     e.update(RUSTC_WRAPPER=SCCACHE,
              SCCACHE_CLIENT_SIDE='1', SCCACHE_DIR=str(HOME / '.cache/sccache'),
-             SCCACHE_CACHE_SIZE='20G', SCCACHE_CONF='/dev/null')
+             SCCACHE_CACHE_SIZE='20G', SCCACHE_CONF='/dev/null',
+             SCCACHE_MAX_FRAME_LENGTH=SCCACHE_FRAME)
     e.pop('SCCACHE_ERROR_LOG', None)
     e.pop('SCCACHE_LOG', None)
     # Always build nonincrementally in the gate so declared cost and codegen
@@ -459,7 +463,7 @@ def test_env(root, home, names=None):
              XDG_DATA_HOME=f'{home}/home/.local/share', XDG_STATE_HOME=f'{home}/home/.local/state',
              XDG_CACHE_HOME=f'{home}/home/.cache', XDG_RUNTIME_DIR=f'{home}/run', TMPDIR=f'{home}/tmp',
              MAIL=f'{home}/home/mail',  # mspools.el needs a spool path before startup.
-             CARGO_HOME=str(HOME / '.cargo'), CARGO_NET_OFFLINE='true', CARGO_WORKSPACE_DIR=str(root),
+             CARGO_HOME=str(HOME / '.cargo'), CARGO_NET_OFFLINE='true', ROMACS_WORKSPACE_DIR=str(root),
              RUST_MIN_STACK='134217728', ROMACS_FORCE_ORACLE_PATH=ORACLE,
              ROMACS_TEST_LABWC=LABWC, ROMACS_TEST_WTYPE=WTYPE, ROMACS_GNU_GUI_BINARY=GNU_GUI,
              FONTCONFIG_FILE=GUI_FONTCONFIG,
@@ -705,6 +709,9 @@ def build_default_suites(src, run_dir, scratch, suites, nextest, flags, metadata
     path = run_dir / 'all-binaries.json'
     with path.open('w') as f:
         environment = frozen_module(src, 'cached_cc').through_sccache(env(src), SCCACHE, scratch / 'cached-cc')
+        # As an argument: in the environment it would be in every sccache key.
+        if target := environment.pop('CARGO_TARGET_DIR', None):
+            command += ['--target-dir', target]
         rc = subprocess.call(command, stdout=f, env=environment, cwd=src)
     if rc:
         raise SuiteFailure(f'combined build failed (exit {rc})')
@@ -1124,7 +1131,8 @@ def start_sccache():
     one the job started would end with it, under another build still using
     it.  A server already running is left as it is."""
     environment = dict(os.environ, SCCACHE_CLIENT_SIDE='1', SCCACHE_DIR=str(HOME / '.cache/sccache'),
-                       SCCACHE_CACHE_SIZE='20G', SCCACHE_CONF='/dev/null')
+                       SCCACHE_CACHE_SIZE='20G', SCCACHE_CONF='/dev/null',
+                       SCCACHE_MAX_FRAME_LENGTH=SCCACHE_FRAME)
     environment.pop('SCCACHE_LOG', None)
     environment.pop('SCCACHE_ERROR_LOG', None)
     try:

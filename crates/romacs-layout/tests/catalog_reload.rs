@@ -20,7 +20,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 fn bundled(style: &str) -> PathBuf {
-    Path::new(env!("CARGO_WORKSPACE_DIR")).join(format!("assets/fonts/Iosevka-{style}.ttf"))
+    Path::new(env!("ROMACS_WORKSPACE_DIR")).join(format!("assets/fonts/Iosevka-{style}.ttf"))
 }
 
 /// "M" in a regular Iosevka face.

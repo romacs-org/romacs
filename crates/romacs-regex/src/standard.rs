@@ -1,85 +1,18 @@
-//! What the matcher asks its host about syntax and categories (`\w`,
-//! `\sC`, `\cC`, word and symbol boundaries).
-//!
-//! GNU: the `SYNTAX` macro (syntax.h) and `CHAR_HAS_CATEGORY` (category.h)
-//! as regex-emacs.c reads them.
+//! The standard tables: of an application that brings none of its own, and
+//! of a pattern that asks for no class.
 
-use crate::emacs_char;
-use crate::syntax_class::SyntaxClass;
+use crate::engine::facts::Tables;
+use crate::syntax_class::{SyntaxClass, standard_syntax_class_for_code};
 
-pub trait SyntaxLookup {
-    /// Return the syntax class of character `c` in the current syntax table.
-    fn char_syntax(&self, c: char) -> SyntaxClass;
+pub struct Standard;
 
-    /// Return the syntax class at byte `input_pos` in the matcher input.
-    ///
-    /// String matching and compile-time first-byte sets use the position-independent
-    /// default.  Buffer matching overrides this to honor `syntax-table` text
-    /// properties at the corresponding absolute buffer byte.
-    fn char_syntax_at(&self, c: char, input_pos: usize) -> SyntaxClass {
-        let _ = input_pos;
-        self.char_syntax(c)
+impl Tables for Standard {
+    fn class(&self, _: u64, code: u32) -> SyntaxClass {
+        standard_syntax_class_for_code(code)
     }
 
-    /// Syntax of a full Emacs character. Byte8 keys must never be reduced to
-    /// their corresponding Latin-1 scalar before indexing a syntax table.
-    fn emacs_char_syntax(&self, c: emacs_char::EmacsChar) -> SyntaxClass {
-        c.as_rust_char().map_or_else(
-            || crate::standard_syntax_class_for_code(c.code()),
-            |c| self.char_syntax(c),
-        )
-    }
-
-    /// Position-aware syntax retaining byte8/non-Unicode table keys.
-    fn emacs_char_syntax_at(&self, c: emacs_char::EmacsChar, input_pos: usize) -> SyntaxClass {
-        c.as_rust_char().map_or_else(
-            || self.emacs_char_syntax(c),
-            |c| self.char_syntax_at(c, input_pos),
-        )
-    }
-
-    /// Return true if character `c` belongs to category `cat`.
-    fn char_has_category(&self, c: char, cat: u8) -> bool;
-
-    /// Whether [`Self::char_syntax_at`] can answer differently from
-    /// [`Self::char_syntax`] somewhere (`syntax-table` text properties).
-    fn position_dependent(&self) -> bool {
-        true
-    }
-
-    /// The end of the stretch of input positions from `pos` over which
-    /// [`Self::char_syntax_at`] answers [`Self::char_syntax`] for every
-    /// character (no `syntax-table` property applies there), or `pos` itself
-    /// when one may apply at `pos`.  `usize::MAX` means nowhere past `pos`.
-    ///
-    /// The default is exact for any lookup: a position-independent one is
-    /// plain everywhere, and a position-dependent one that cannot say where
-    /// its properties lie is treated as propertized at every position.
-    fn plain_syntax_until(&self, pos: usize) -> usize {
-        if self.position_dependent() {
-            pos
-        } else {
-            usize::MAX
-        }
-    }
-}
-
-/// Default syntax lookup — uses GNU's standard syntax-table definitions.
-/// This is used when no buffer-specific syntax table is available
-/// (e.g. in unit tests or string-only matching).
-pub struct DefaultSyntaxLookup;
-
-impl SyntaxLookup for DefaultSyntaxLookup {
-    fn char_syntax(&self, c: char) -> SyntaxClass {
-        crate::standard_syntax_class_for_char(c)
-    }
-
-    fn char_has_category(&self, c: char, cat: u8) -> bool {
-        default_char_has_category(c, cat)
-    }
-
-    fn position_dependent(&self) -> bool {
-        false
+    fn member(&self, set: u8, code: u32) -> bool {
+        char::from_u32(code).is_some_and(|c| default_char_has_category(c, set))
     }
 }
 

@@ -170,7 +170,9 @@ impl LineScan {
     }
 
     fn run_window(&mut self, ask: Ask<'_>, text: &[u8], base: usize, stop_at: usize) -> Result<Seek, Declined> {
-        let window = regex::Window { text, stop: stop_at - base, more: false, syntax: &regex::DefaultSyntaxLookup, point: 0, quit: ask.quit };
+        // No start is tried at the byte before the cursor, so that the text's
+        // own start is at 0 alone.
+        let window = regex::Window { text, stop: stop_at - base, more: false, base: 0, facts: None, mark: 0, quit: ask.quit };
         let found = self.search.find(ask.pattern, window, self.cursor - base, stop_at - base).map_err(|_| Declined)?;
         let seek = match found {
             Some(found) => {

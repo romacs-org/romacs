@@ -23,7 +23,7 @@ impl Machine<'_> {
         let mut d = from;
         loop {
             for _ in 0..left.min(STRETCH) {
-                if d >= stop { return if self.more && !known { Err(self.read_to_end(from)) } else { Ok(d) }; }
+                if d >= stop { return if self.subject.more && !known { Err(self.read_to_end(from)) } else { Ok(d) }; }
                 gap::step(1);
                 let len = class.step(&self.reader, text, d);
                 if len == 0 { return Ok(d); }
@@ -80,7 +80,7 @@ impl Machine<'_> {
     /// needs more text.
     fn short(&mut self, d: usize, end: usize) -> Flow<Option<usize>> {
         self.passed(end - d);
-        if self.more && end >= self.subject.stop { Err(self.wants_more()) } else { Ok(None) }
+        if self.subject.more && end >= self.subject.stop { Err(self.wants_more()) } else { Ok(None) }
     }
 
     /// The last position in `lo..=hi` whose next byte can go on.
@@ -132,7 +132,7 @@ impl Machine<'_> {
             if try_here && (d >= stop || first.has(text[d])) { break Some(d); }
             try_here = true;
             if d >= stop {
-                if self.more { return Err(self.read_to_end(from)); }
+                if self.subject.more { return Err(self.read_to_end(from)); }
                 break None;
             }
             gap::step(1);

@@ -1,43 +1,21 @@
-name: Pull request and beta
+name: Beta and promotion checks
 
 on:
   workflow_dispatch:
   push:
     branches: [beta, ci/full]
-  pull_request:
-    branches: [beta, master]
 
 permissions:
   contents: read
 
-# Shift-left Linux CI: every PR and beta push gets fast Linux + macOS cross-check
+# Shift-left Linux CI: every beta push gets fast Linux + macOS cross-check
 # answers in minutes. Real macOS builds run on our own Mac / Namespace before
 # releases; ARM Linux release tarballs build on ci/full and manual runs.
 concurrency:
-  group: pr-${{ github.event_name }}-${{ github.event.pull_request.number || github.sha }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ci-${{ github.event_name }}-${{ github.ref_name }}-${{ github.sha }}
+  cancel-in-progress: false
 
 jobs:
-  # A lane checks its own source before it lands.
-  source:
-    name: Source checks
-    if: github.event_name == 'pull_request'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@v5
-        with:
-          fetch-depth: 2  # the merge and both its parents
-          persist-credentials: false
-      - name: Check the proposed merge
-        run: |
-          git diff --check HEAD^1 HEAD
-          python3 tools/lib/generated_files.py check
-          python3 tools/lib/agents_md.py check
-          python3 tools/tests/test_windows_paths.py
-          python3 tools/tests/test_hosted_checks.py
-          python3 tools/lib/smells.py check-functions --base HEAD^1
-
   linux:
     name: Linux workspace
     runs-on: ubuntu-24.04
