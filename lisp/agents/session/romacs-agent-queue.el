@@ -717,19 +717,21 @@ no longer waiting, or not its user's to change."
     t))
 
 (defun romacs-agent-queue-edit (session item text)
-  "Persist TEXT before changing ITEM in SESSION and releasing its hold.
+  "Change ITEM to TEXT in SESSION, saved with it, and release its hold.
 Return nil if ITEM is gone or not editable.  Signal a storage error."
   (when (romacs-agent--queue-mine session item)
-    (let ((updated (copy-sequence item)) (inhibit-quit t))
-      (romacs-agent--compact-input session text (romacs-agent-item-images item))
-      (setf (romacs-agent-item-text updated) text
-            (romacs-agent-item-skills updated)
-            (romacs-agent--draft-skills session text (romacs-agent-item-skills item)))
-      (romacs-agent-store-queued-update (romacs-agent-id session) updated)
-      (setf (romacs-agent-item-text item) text
-            (romacs-agent-item-skills item) (romacs-agent-item-skills updated))
-      (romacs-agent--draft-edited session item)
-      (romacs-agent-queue-hold session item nil))))
+    (romacs-agent--compact-input session text (romacs-agent-item-images item))
+    (let* ((inhibit-quit t) (changed nil)
+           (skills (romacs-agent--draft-skills session text (romacs-agent-item-skills item)))
+           (swap (lambda () (cl-rotatef text (romacs-agent-item-text item))
+                   (cl-rotatef skills (romacs-agent-item-skills item)))))
+      (romacs-agent-store-queued-amend
+       (romacs-agent-id session) (list item)
+       (lambda () (when (setq changed (romacs-agent--queue-mine session item)) (funcall swap) (list item)))
+       (lambda () (when changed (funcall swap))))
+      (when changed
+        (romacs-agent--draft-edited session item)
+        (romacs-agent-queue-hold session item nil)))))
 
 (defun romacs-agent-queue-drop (session item &optional signal-failure)
   "Take ITEM out of SESSION's queue, unsent, its kept record with it.
@@ -747,36 +749,37 @@ With SIGNAL-FAILURE, signal a user error on a failed delete."
           (romacs-agent--changed session)
           t)))))
 
-(defun romacs-agent--swap-places (item other)
-  "Exchange the queue positions and front flags of ITEM and OTHER."
+(defun romacs-agent--swap-queued (session item other)
+  "Exchange ITEM and OTHER, their positions and front flags, in SESSION's queue."
   (cl-rotatef (romacs-agent-item-position item) (romacs-agent-item-position other))
-  (cl-rotatef (romacs-agent-item-front item) (romacs-agent-item-front other)))
+  (cl-rotatef (romacs-agent-item-front item) (romacs-agent-item-front other))
+  (let ((here (memq item (romacs-agent-queue session))) (there (memq other (romacs-agent-queue session))))
+    (when (and here there) (setcar here other) (setcar there item))))
+
+(defun romacs-agent--queue-neighbour (session item delta)
+  "The message DELTA places from ITEM in SESSION's queue, not being sent
+itself, if ITEM is its user's to change places with it now; else nil."
+  (when-let* (((romacs-agent--queue-mine session item))
+              (queue (romacs-agent-queue session)) (to (+ (cl-position item queue) delta)) ((<= 0 to))
+              (other (nth to queue)) ((not (memq (romacs-agent-item-held other) '(sending written)))))
+    other))
 
 (defun romacs-agent-queue-move (session item delta)
-  "Move ITEM by DELTA in SESSION's queue, saving both positions together.
+  "Move ITEM by DELTA in SESSION's queue, saving both positions with it.
 Return nil if ITEM is gone, not editable or the new place is out of bounds.
-Neither message goes while their places are saved.  Signal a storage
-error before changing the queue."
-  (let* ((queue (romacs-agent-queue session))
-         (at (and (romacs-agent--queue-mine session item) (cl-position item queue)))
-         (to (and at (+ at delta))))
-    (when-let* ((at) ((<= 0 to)) (other (nth to queue))
-                ((not (memq (romacs-agent-item-held other) '(sending written)))))
-      (let ((a (copy-sequence item)) (b (copy-sequence other)) (inhibit-quit t))
-        (setf (romacs-agent-item-held item) t (romacs-agent-item-held other) t)
-        (unwind-protect
-            (progn (romacs-agent--swap-places a b)
-                   (romacs-agent-store-queued-update (romacs-agent-id session) a b))
-          (setf (romacs-agent-item-held item) (romacs-agent-item-held a)
-                (romacs-agent-item-held other) (romacs-agent-item-held b))
-          (romacs-agent--dispatch-soon session))
-        ;; The queue can have changed meanwhile.
-        (when-let* ((queue (romacs-agent-queue session)) (here (memq item queue)) (there (memq other queue)))
-          (romacs-agent--swap-places item other)
-          (setcar here other)
-          (setcar there item)
-          (romacs-agent--changed session)
-          t)))))
+Signal a storage error, the queue unchanged."
+  (when-let* ((other (romacs-agent--queue-neighbour session item delta)))
+    (let ((inhibit-quit t) (moved nil))
+      (romacs-agent-store-queued-amend
+       (romacs-agent-id session) (list item other)
+       (lambda () (when (setq moved (romacs-agent--queue-neighbour session item delta))
+                    (romacs-agent--swap-queued session item moved)
+                    (list item moved)))
+       (lambda () (when moved (romacs-agent--swap-queued session item moved))))
+      (when moved
+        (romacs-agent--dispatch-soon session)
+        (romacs-agent--changed session)
+        t))))
 
 (defun romacs-agent--clear-queue (session)
   "Take every message out of SESSION's queue, and every one kept for it,
