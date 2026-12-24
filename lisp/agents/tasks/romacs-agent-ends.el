@@ -155,25 +155,30 @@ the opening message.  An end already TOLD wakes nobody."
 \(`romacs-agent-tools--hand-on').  A restart loses none: the end stays
 unanswered and its `owed' mark loads it, handed on anew.")
 
+(declare-function romacs-agent--summary-stale "romacs-agent-summary-cache" (id))
+
+(defvar romacs-agent-worker-rows-functions nil
+  "Functions called with a session when worker rows change or expire.")
+
 (defvar romacs-agent--worker-alarm nil
   "One (DEADLINE . TIMER) for the next task whose last worker expires.")
 
 (defun romacs-agent--watch-workers (session)
-  "Arrange to reconsider SESSION's result even when the reaper is off."
+  "If SESSION has active background work, arrange a check and return t."
   (let ((until (romacs-agent--workers-until session t)) (now (float-time)))
-    (when (and (> until now) (or (not romacs-agent--worker-alarm) (< until (car romacs-agent--worker-alarm))))
-      (when romacs-agent--worker-alarm (cancel-timer (cdr romacs-agent--worker-alarm)))
-      (setq romacs-agent--worker-alarm
-            (cons until (run-at-time (- until now) nil #'romacs-agent--expire-workers))))))
+    (when (> until now)
+      (when (or (not romacs-agent--worker-alarm) (< until (car romacs-agent--worker-alarm)))
+        (when romacs-agent--worker-alarm (cancel-timer (cdr romacs-agent--worker-alarm)))
+        (setq romacs-agent--worker-alarm
+              (cons until (run-at-time (- until now) nil #'romacs-agent--expire-workers))))
+      t)))
 
 (defun romacs-agent--expire-workers ()
   "Refresh worker holds and all-sibling wakes at the next expiry.
 A more recent progress event may have moved the expiry out."
   (setq romacs-agent--worker-alarm nil)
   (dolist (child (hash-table-values romacs-agent--sessions))
-    (when (and (romacs-agent-subagents child) (plist-get (romacs-agent-options child) :parent)
-               (or (gethash child romacs-agent-tools--held) (equal (romacs-agent-tools--wake-rule child) "all")))
-      (romacs-agent--watch-workers child)
+    (when (and (romacs-agent-subagents child) (plist-get (romacs-agent-options child) :parent))
       (romacs-agent--summary-stale (romacs-agent-id child))
       (romacs-agent--run-hook 'romacs-agent-worker-rows-functions child))))
 
@@ -206,8 +211,6 @@ read or written here: an end is checked against it without reading it.")
       (let ((seq (romacs-agent--receipts (romacs-agent-tools--woken-file session))))
         (or (gethash session romacs-agent-tools--woken-seqs)
             (puthash session (or seq 0) romacs-agent-tools--woken-seqs)))))
-
-(declare-function romacs-agent--summary-stale "romacs-agent-summary-cache" (id))
 
 (defun romacs-agent-tools--publish-ends (ends)
   "Publish all ENDS in memory and return the children with new receipts.

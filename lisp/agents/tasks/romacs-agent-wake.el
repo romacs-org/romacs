@@ -231,7 +231,7 @@ CHILD's, when read already."
             (puthash (car end) t (or answered (setq answered (make-hash-table)))))
            ;; A coordinator whose own tasks still work: its turn after
            ;; theirs ends its task; held till then, should none wake it.
-           ((and (not (nth 2 end)) (or (and (nth 4 end) (romacs-agent-live-subagent-p child t))
+           ((and (not (nth 2 end)) (or (and (nth 4 end) (romacs-agent--watch-workers child))
                                        (romacs-agent-tools--delegates-working-p summary (not (nth 4 end)))))
             (puthash child end romacs-agent-tools--held)
             (romacs-agent--mark-owed child))
@@ -241,8 +241,8 @@ CHILD's, when read already."
             (romacs-agent--mark-owed child)
             ;; Newest first: an end is added in constant time.
             (push (cons child end) (gethash (romacs-agent-id parent) romacs-agent-tools--pending))))))
-      (when (or (gethash child romacs-agent-tools--held) (equal (romacs-agent-tools--wake-rule child) "all"))
-        (romacs-agent--watch-workers child))
+      ;; Even a quiet result can keep an all-sibling wake waiting.
+      (when (equal (romacs-agent-tools--wake-rule child) "all") (romacs-agent--watch-workers child))
       ;; They go at once, in one walk of the new ends alone.
       (when answered (romacs-agent-tools--drop-answered child handed answered))
       (romacs-agent-tools--wake-soon parent)
@@ -522,9 +522,12 @@ for that parent: the ends it held may go now."
 (defun romacs-agent-tools--workers-refreshed (session)
   "After SESSION's worker rows change, check its held result and all siblings."
   (when (plist-get (romacs-agent-options session) :parent)
-    (when (nth 4 (gethash session romacs-agent-tools--held))
-      (romacs-agent-tools--release-held session))
-    (romacs-agent-tools--released session nil)))
+    ;; A worker can finish early, leaving another with a nearer expiry.
+    (let ((held (nth 4 (gethash session romacs-agent-tools--held))))
+      (when (or held (equal (romacs-agent-tools--wake-rule session) "all"))
+        (unless (romacs-agent--watch-workers session)
+          (when held (romacs-agent-tools--release-held session))
+          (romacs-agent-tools--released session nil))))))
 
 (add-hook 'romacs-agent-worker-rows-functions #'romacs-agent-tools--workers-refreshed)
 
