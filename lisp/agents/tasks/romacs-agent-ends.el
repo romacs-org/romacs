@@ -145,6 +145,23 @@ read or written here: an end is checked against it without reading it.")
         (or (gethash session romacs-agent-tools--woken-seqs)
             (puthash session (or seq 0) romacs-agent-tools--woken-seqs)))))
 
+(declare-function romacs-agent-tools--owed-paid "romacs-agent-wake" (session))
+(declare-function romacs-agent--summary-stale "romacs-agent-summary-cache" (id))
+
+(defun romacs-agent-tools--receive-ends (ends)
+  "Publish all ENDS in a wake before any receipt or settlement can wait.
+Validation already read each child's receipt.  Save just its newest."
+  (let ((changed (make-hash-table :test #'eq)))
+    (pcase-dolist (`(,child ,seq . ,_) ends)
+      (when (> seq (gethash child romacs-agent-tools--woken-seqs 0))
+        (puthash child seq romacs-agent-tools--woken-seqs)
+        (puthash child seq changed)
+        (romacs-agent--summary-stale (romacs-agent-id child))))
+    (maphash (lambda (child seq)
+               (with-temp-file (romacs-agent-tools--woken-file child) (insert (number-to-string seq)))
+               (romacs-agent-tools--owed-paid child))
+             changed)))
+
 (defvar romacs-agent-tools--answered (make-hash-table :test #'equal)
   "A child's id to a table of its turn ends' seqs a `wait' answered with,
 read once from its `answered' file.")

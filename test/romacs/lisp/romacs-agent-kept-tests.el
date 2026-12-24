@@ -116,6 +116,25 @@
       (romacs-agent--record parent (romacs-mcp--object "seq" 1 "in" wire)))
     reply))
 
+(ert-deftest romacs-agent-kept-batch-receipts-precede-the-first-write ()
+  (romacs-agent-kept-tests--with
+    (let* ((romacs-mcp-deferred-finish-function nil)
+           (children (mapcar (lambda (path)
+                               (romacs-agent--make :id (romacs-agent--uuid) :dir path :state 'idle
+                                                   :harness 'claude :done-seq 3 :options '(:parent "p")
+                                                   :ends '((3 "answer" nil))))
+                             (list root dir)))
+           (write (symbol-function 'write-region)) (writes 0))
+      (dolist (child children) (should (romacs-agent-tools--wanted-p child 3)))
+      (cl-letf (((symbol-function 'write-region)
+                 (lambda (&rest args)
+                   (when (= (cl-incf writes) 1)
+                     (dolist (child children)
+                       (should-not (romacs-agent-tools--claim-end child 3 "p"))))
+                   (apply write args))))
+        (romacs-agent-tools--delivered-ends "p" (mapcar (lambda (child) (list child 3 "answer")) children)))
+      (should (>= writes 2)))))
+
 (defun romacs-agent-kept-tests--retry-during-wake (parent phase)
   "Flush a wake to PARENT and retry its wait at PHASE."
   (let ((send (symbol-function 'process-send-string)) wire (reply 'not-polled) prepared)

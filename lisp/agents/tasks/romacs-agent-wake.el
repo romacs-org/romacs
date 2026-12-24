@@ -17,14 +17,9 @@
 (autoload 'romacs-agent-settle-delivered "romacs-agent-settle")
 
 (defun romacs-agent-tools--mark-woken (session seq)
-  "SESSION's turn ends through SEQ are delivered (never moving back): the
-parent's harness takes them in order."
+  "Retire SESSION's ends through SEQ when it changes parents."
   (when (> seq (romacs-agent-tools--woken session))
-    (puthash session seq romacs-agent-tools--woken-seqs)
-    (with-temp-file (romacs-agent-tools--woken-file session) (insert (number-to-string seq)))
-    (romacs-agent-tools--owed-paid session)
-    ;; Its summary says whether an end waits to be delivered.
-    (romacs-agent--summary-stale (romacs-agent-id session))))
+    (romacs-agent-tools--receive-ends (list (list session seq)))))
 
 (setq romacs-agent--delivered-seq-function #'romacs-agent-tools--woken)
 
@@ -351,8 +346,8 @@ returns an unheld item whose validator will ask again."
 
 (defun romacs-agent-tools--delivered-ends (parent ends)
   "Record the ENDS written to PARENT before retiring successful tasks."
+  (romacs-agent-tools--receive-ends ends)
   (dolist (end ends)
-    (romacs-agent-tools--mark-woken (car end) (cadr end))
     (romacs-agent-settle-delivered (car end) (cadr end) parent)))
 
 (defun romacs-agent-tools--flush (parent)
