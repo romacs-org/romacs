@@ -23,6 +23,9 @@
 (require 'subr-x)
 (require 'library-query)
 
+(defvar documents-extensions)
+(defvar romacs-media-extensions)
+
 (defconst library-scan-mark "\0library/" "What stands for the item's path in a place that is kept.")
 
 ;;;; Names, pure
@@ -182,6 +185,17 @@ folders it is in."
 
 ;;;; What an item is made of
 
+(defun library-scan-extensions (told)
+  "The extensions of files that can be items, those TOLD or the viewers' own.
+TOLD is (DOCUMENTS MEDIA), nil for each viewer the session has not loaded:
+that takes too long there."
+  (append (or (car told) (progn (require 'documents) documents-extensions))
+          (library-scan--playable told)))
+
+(defun library-scan--playable (told)
+  "The extensions of what is played; TOLD is `library-scan-extensions''s."
+  (or (cadr told) (progn (require 'romacs-media-preview) romacs-media-extensions)))
+
 (defun library-scan-parts (path extensions)
   "The files of EXTENSIONS under the folder PATH, relative to it, in order."
   (let ((case-fold-search t))
@@ -222,20 +236,26 @@ names and sizes."
   (library-scan--digest path (and (directory-name-p path) (library-scan-parts path extensions))))
 
 (defun library-scan-identify-all (paths extensions)
-  "What is at each of PATHS that can be read: ((PATH . DIGEST)...)."
-  (cl-loop for path in paths for digest = (ignore-errors (library-scan-identify path extensions))
+  "What is at each of PATHS that can be read: ((PATH . DIGEST)...).
+EXTENSIONS is as `library-scan-extensions' takes it."
+  (cl-loop with extensions = (library-scan-extensions extensions)
+           for path in paths for digest = (ignore-errors (library-scan-identify path extensions))
            when digest collect (cons path digest)))
 
 (defun library-scan-probe (path extensions)
-  "Wake the disk PATH is on and read what opening it reads: (DIGEST . PARTS)."
+  "Wake the disk PATH is on and read what opening it reads: (DIGEST . PARTS).
+PARTS are the files in a folder that are played.
+EXTENSIONS is as `library-scan-extensions' takes it."
   (unless (file-exists-p path) (error "It is not there"))
   ;; Visiting a file looks for these beside it and above, each a wait on a cold disk.
   (pcase (dir-locals-find-file path)
     ((and (pred stringp) dir)
      (dolist (file (dir-locals--all-files dir)) (with-temp-buffer (insert-file-contents-literally file)))))
   (ignore-errors (vc-backend path))
-  (let ((parts (and (directory-name-p path) (library-scan-parts path extensions))))
-    (cons (library-scan--digest path parts) parts)))
+  (let ((parts (and (directory-name-p path) (library-scan-parts path (library-scan-extensions extensions))))
+        (playable (library-scan--playable extensions)))
+    (cons (library-scan--digest path parts)
+          (seq-filter (lambda (part) (member (downcase (or (file-name-extension part) "")) playable)) parts))))
 
 ;;;; What changed
 
@@ -259,22 +279,21 @@ found at two paths, are left for the user to tell apart."
 
 (defun library-scan--known (database name)
   "What DATABASE has of the source NAME, by path.
-Each is [TITLE WORDS TYPE YEAR DIGEST TAGS MINE].  A scan gave it its
-TAGS, and the user those of MINE."
+Each is [TITLE WORDS TYPE YEAR DIGEST SOUGHT TAGS], TAGS those a scan gave it."
   (let ((known (make-hash-table :test #'equal)))
-    (pcase-dolist (`(,path . ,rest) (sqlite-select database "SELECT path, title, words, type, year, digest FROM items WHERE source = ?" (list name)))
-      (puthash path (vconcat rest [nil nil]) known))
-    (pcase-dolist (`(,path ,tag ,mine)
-                   (sqlite-select database "SELECT t.path, t.tag, t.mine FROM tags t JOIN items i ON i.path = t.path
-                                            WHERE i.source = ? ORDER BY t.tag DESC" (list name)))
-      (push tag (aref (gethash path known) (if (eql mine 1) 6 5))))
+    (pcase-dolist (`(,path . ,rest) (sqlite-select database "SELECT path, title, words, type, year, digest, sought FROM items WHERE source = ?" (list name)))
+      (puthash path (vconcat rest [nil]) known))
+    (pcase-dolist (`(,path ,tag)
+                   (sqlite-select database "SELECT t.path, t.tag FROM tags t JOIN items i ON i.path = t.path
+                                            WHERE t.found = 1 AND i.source = ? ORDER BY t.tag DESC" (list name)))
+      (push tag (aref (gethash path known) 6)))
     known))
 
 (defun library-scan--same-p (entry known)
   "Whether KNOWN, what the database has of an item, says what ENTRY does."
   (pcase-let ((`(,_ ,title ,words ,type ,year ,_ ,tags ,_) entry))
     (and (equal title (aref known 0)) (equal words (aref known 1)) (equal type (aref known 2)) (eql year (aref known 3))
-         (equal (seq-difference tags (aref known 6)) (aref known 5)))))
+         (equal tags (aref known 6)))))
 
 (defun library-scan-batch (entries)
   "ENTRIES as one text, JSON, which SQLite takes apart by itself."
@@ -290,20 +309,28 @@ In the order of their paths each batch changes few pages of an index."
   (mapcar #'library-scan-batch (seq-partition (sort entries :key #'car) 10)))
 
 (defun library-scan--compare (entries known extensions)
-  "What makes KNOWN into ENTRIES: (:moves MOVES :written BATCHES :gone PATHS).
-Each path there still is goes from KNOWN."
-  (let ((new nil) (changed nil) (gone nil))
+  "The steps that make KNOWN into ENTRIES, each (KIND . ARGUMENT).
+Those are (move OLD DIGEST . ENTRY), (write . BATCH) and (gone PATH . DIGEST),
+as library.el takes them.  Each path there still is goes from KNOWN."
+  (let ((new nil) (changed nil) (unused nil) (gone nil) (seek nil))
     (dolist (entry entries)
       (if-let* ((old (gethash (car entry) known)))
           (progn (remhash (car entry) known)
+                 (unless (aref old 4) (push entry unused))
                  (unless (library-scan--same-p entry old) (push entry changed)))
         (push entry new)))
-    (maphash (lambda (path old) (push (cons path (aref old 4)) gone)) known)
-    (let* ((moves (library-scan--moves (seq-remove (lambda (item) (member (cdr item) '(nil ""))) gone) new extensions)) (moved (make-hash-table :test #'equal)))
+    (maphash (lambda (path old)
+               (push (cons path (aref old 4)) gone)
+               ;; It was read after a scan saw it elsewhere, so it may be any that nobody used.
+               (unless (or (member (aref old 4) '(nil "")) (aref old 5)) (setq seek t)))
+             known)
+    (let* ((moves (library-scan--moves (seq-remove (lambda (item) (member (cdr item) '(nil ""))) gone)
+                                       (if seek (append new unused) new) extensions)) (moved (make-hash-table :test #'equal)))
       (dolist (move moves) (puthash (car move) t moved) (puthash (caddr move) t moved))
       (cl-flet ((stays (item) (not (gethash (car item) moved))))
-        (list :moves moves :written (library-scan--batches (nconc changed (seq-filter #'stays new)))
-              :gone (mapcar #'car (seq-filter #'stays gone)))))))
+        (nconc (mapcar (lambda (move) (cons 'move move)) moves)
+               (mapcar (lambda (batch) (cons 'write batch)) (library-scan--batches (nconc changed (seq-filter #'stays new))))
+               (mapcar (lambda (item) (cons 'gone item)) (seq-filter #'stays gone)))))))
 
 (defun library-scan--source (database source taken)
   "What changed in SOURCE since DATABASE was written.
@@ -327,14 +354,47 @@ Those kept stay."
   "Scan each of SOURCES in turn against the database FILE.
 Returns ((NAME . RESULT)...), RESULT what `library-scan--compare' returns,
 or why it failed, a string.  The last, named nil, is what other sources left."
-  (let ((taken (make-hash-table :test #'equal)) (database (sqlite-open file t)))
+  (let ((sources (mapcar (pcase-lambda (`(,name . ,plist))
+                           `(,name :extensions ,(library-scan-extensions (plist-get plist :extensions)) ,@plist))
+                         sources))
+        (taken (make-hash-table :test #'equal)) (database (sqlite-open file t)))
     (unwind-protect
         (append (mapcar (lambda (source)
                           (cons (car source) (condition-case err (library-scan--source database source taken)
                                                (error (error-message-string err)))))
                         sources)
-                (list (list nil :gone (seq-remove (lambda (path) (gethash path taken)) (library-scan--left database sources)))))
+                (list (cons nil (mapcar (lambda (path) (list 'gone path))
+                                        (seq-remove (lambda (path) (gethash path taken)) (library-scan--left database sources))))))
       (sqlite-close database))))
+
+;;;; Handing it over
+
+(defconst library-scan--piece 100 "The most steps the session is given at once.")
+(defconst library-scan--pieces 10 "How many pieces are written, some 130 MB of log, before a checkpoint.")
+
+(defun library-scan-checkpoint (file)
+  "Bring what was written into the database FILE itself.
+That waits for the disk, which the session must not.  It holds no lock that
+one who writes waits for."
+  (when (file-exists-p file)
+    (let ((database (sqlite-open file)))
+      (unwind-protect (sqlite-select database "PRAGMA wal_checkpoint(PASSIVE)")
+        (sqlite-close database)))))
+
+(defun library-scan-tell (file sources)
+  "Scan SOURCES as `library-scan-sources' does and send the session the steps.
+It gets a piece at a time and asks for the next when it wrote that one.
+Returns what failed, ((NAME . WHY)...)."
+  (let* ((results (library-scan-sources file sources))
+         (steps (cl-loop for (_ . result) in results unless (stringp result) nconc result))
+         (written 0))
+    (while steps
+      (isolate-send 'parent (cons 'library-steps (take library-scan--piece steps)))
+      (setq steps (nthcdr library-scan--piece steps))
+      (isolate-receive)
+      ;; After one the session's next write waits for the disk, so they are few.
+      (when (or (null steps) (= 0 (% (cl-incf written) library-scan--pieces))) (library-scan-checkpoint file)))
+    (seq-filter (lambda (result) (stringp (cdr result))) results)))
 
 (provide 'library-scan)
 ;;; library-scan.el ends here

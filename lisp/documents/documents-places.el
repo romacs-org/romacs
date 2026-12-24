@@ -9,22 +9,17 @@
 ;; bookmark or a saved session.  Each holds a file, a page and how far
 ;; down it the window's top was, in points.  Its commands run in a
 ;; document's buffer and its handlers are what registers, bookmarks and
-;; sessions call, so it is autoloaded rather than required.
+;; sessions call.  All save the requested place until the view answers.
 
 ;;; Code:
 
 (require 'cl-lib)
+(require 'documents-viewport)
 
-(declare-function documents--goto "documents" (page y center))
 (declare-function register-read-with-preview "register" (prompt &optional pred))
 (declare-function bookmark-get-filename "bookmark" (bookmark-name-or-record))
 (declare-function bookmark-prop-get "bookmark" (bookmark-name-or-record prop))
 (declare-function documents--title "documents" ())
-(defvar documents--id)
-(defvar documents--page)
-(defvar documents--pages)
-(defvar documents--top)
-(defvar documents--pending)
 (defvar desktop-buffer-mode-handlers)
 
 ;;;; Registers
@@ -37,15 +32,14 @@
 (defun documents-point-to-register (register)
   "Keep the place shown in REGISTER, for \\[jump-to-register]."
   (interactive (list (register-read-with-preview "Place to register: ")) documents-mode)
-  (set-register register (documents--make-register :file buffer-file-name :page documents--page :top documents--top)))
+  (pcase-let ((`(,page . ,top) (documents--place)))
+    (set-register register (documents--make-register :file buffer-file-name :page page :top top))))
 
 (defun documents-visit-place (file page top)
   "Show FILE with PAGE's point TOP at the window's top."
   (switch-to-buffer (find-file-noselect file))
   (unless (derived-mode-p 'documents-mode) (user-error "%s is not viewed as a document" file))
-  (if documents--pages
-      (documents--goto page (and top (> top 0) top) nil)
-    (setq documents--pending (cons page (or top 0)))))
+  (documents--restore-place page top))
 
 (with-eval-after-load 'register
   (cl-defmethod register-val-jump-to ((value documents-register) _arg)
@@ -59,10 +53,11 @@
 
 ;;;###autoload
 (defun documents-bookmark-record ()
-  "A bookmark of the place shown."
-  `(,(format "%s, p. %d" (documents--title) documents--page)
-    (filename . ,buffer-file-name) (page . ,documents--page) (top . ,documents--top) (pages . ,documents--pages)
-    (handler . documents-bookmark-jump)))
+  "A bookmark of the place shown, or of the one the view is still on its way to."
+  (pcase-let ((`(,page . ,top) (documents--place)))
+    `(,(format "%s, p. %d" (documents--title) page)
+      (filename . ,buffer-file-name) (page . ,page) (top . ,top) (pages . ,documents--pages)
+      (handler . documents-bookmark-jump))))
 
 ;;;###autoload
 (defun documents-bookmark-jump (bookmark)
@@ -78,7 +73,7 @@
   (let ((buffer (find-file-noselect file t)))
     (with-current-buffer buffer
       (when (derived-mode-p 'documents-mode)
-        (setq documents--pending (cons (or (plist-get data :page) 1) (or (plist-get data :top) 0)))))
+        (documents--restore-place (or (plist-get data :page) 1) (plist-get data :top))))
     buffer))
 
 ;;;###autoload

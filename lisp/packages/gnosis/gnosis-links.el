@@ -37,7 +37,7 @@
 (declare-function gnosis-collect-thema-ids "gnosis")
 (declare-function gnosis-nodes--completion-candidates "gnosis-nodes")
 
-(declare-function library-item "library" (id-or-path))
+(declare-function library-item "library-store" (id-or-path))
 
 (defun gnosis-source-backlinks (id)
   "Return the nodes and themata citing Library ID and up to three note titles.

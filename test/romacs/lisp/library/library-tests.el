@@ -32,16 +32,36 @@ A worker took up to 25 seconds to start on a host with a load of 100."
 
 ;; A worker is long to start here, so what one does is done in its place, on
 ;; a copy as it would get.  The last test has a real one.
+(defvar library-tests--asked nil "Whether the session asked the worker for more.")
+
 (defun library-tests--spawn (function &rest arguments)
-  "What `isolate-spawn' of FUNCTION on ARGUMENTS would come to."
-  (condition-case err (list nil (apply function (read (prin1-to-string (take (- (length arguments) 2) arguments)))))
-    (error (list err))))
+  "A job that does FUNCTION on ARGUMENTS in a later turn.
+It is [ERROR VALUE CALLBACK]."
+  (let ((job (vector nil nil #'ignore)))
+    (run-with-timer 0 nil (lambda ()
+                            (condition-case err
+                                (aset job 1 (apply function (read (prin1-to-string (take (- (length arguments) 2) arguments)))))
+                              (error (aset job 0 err)))
+                            (funcall (aref job 2) job)))
+    job))
+
+(defun library-tests--receive ()
+  "Wait as a worker does until the session asks for more."
+  (while (not library-tests--asked) (accept-process-output nil 0.001))
+  (when (eq 'killed (prog1 library-tests--asked (setq library-tests--asked nil))) (error "Killed")))
 
 (defmacro library-tests--here (&rest body)
   "Evaluate BODY with workers' work done in this VM."
   `(cl-letf (((symbol-function 'isolate-spawn) #'library-tests--spawn)
-             ((symbol-function 'isolate-on-done) (lambda (job callback) (run-with-timer 0 nil callback job)))
-             ((symbol-function 'isolate-await) (lambda (job) (if (car job) (signal (caar job) (cdar job)) (cadr job)))))
+             ((symbol-function 'isolate-on-done) (lambda (job callback) (aset job 2 callback)))
+             ((symbol-function 'isolate-await) (lambda (job) (if (aref job 0) (signal (car (aref job 0)) (cdr (aref job 0))) (aref job 1))))
+             ((symbol-function 'isolate-create) #'ignore)
+             ((symbol-function 'isolate-retire) #'ignore)
+             ((symbol-function 'isolate-kill) (lambda (_) (setq library-tests--asked 'killed)))
+             ((symbol-function 'isolate-live-p) #'always)
+             ((symbol-function 'isolate-future-isolate) #'ignore)
+             ((symbol-function 'isolate-receive) #'library-tests--receive)
+             ((symbol-function 'isolate-send) (lambda (to message) (if (eq to 'parent) (library--sent nil message) (setq library-tests--asked t)))))
      ,@body))
 
 (defmacro library-tests--with (files sources &rest body)
@@ -109,6 +129,10 @@ KNOWN is as `library-query-parse' takes it, by default the database's."
     (should (equal (at "type:") '(5 5 (("book" 5 b) ("film" 2 f)))))
     (should (equal (at "type:book,mo") '(10 12 (("film" 2 f)))))
     (should (equal (at "in:\"my") '(3 6 (("\"My Films\"" 3 f)))))
+    (let ((name "A\\B \"Docs\""))
+      (should (equal (plist-get (car (plist-get (library-query-parse (concat "in:" (library-query--quoted name)) (lambda (_ said _) (list said))) :terms))
+                                :values)
+                     (list (library-query-fold name)))))
     (should-not (at "\"type"))))
 
 (defconst library-tests--named
@@ -152,6 +176,9 @@ KNOWN is as `library-query-parse' takes it, by default the database's."
                             anchor `(before nil . ,(plist-get page :first)))
                       (plist-get page :less)))
         (should (equal (mapcar #'caddr rows) (cl-loop for i to 40 collect (format "Filler %02d" i))))))
+    (should (equal (mapcar (lambda (search) (library-count (library-query (car search)) (cdr search)))
+                           '(("tag:anatomy" . 5) ("filler" . 5) ("filler" . 41) ("" . 3) ("zzz" . 5)))
+                   '(2 6 41 4 0)))
     (should (equal (library-count-by 'tag) '(("many" . 41) ("anatomy" . 2) ("art" . 1) ("atlas" . 1))))
     (should (equal (library-count-by 'tag (library-query "year:2015")) '(("anatomy" . 1) ("art" . 1) ("atlas" . 1))))
     (should (equal (library-query-complete "type:book tag:an" 16) '(14 16 (("anatomy" 2 tag) ("many" 41 tag))))))))
@@ -182,6 +209,12 @@ KNOWN is as `library-query-parse' takes it, by default the database's."
       (should-not (equal (library-id a) id))
       (library-tests--await #'library-tests--settled-p)
       (should (equal (library-count-by 'tag) '(("old" . 3) ("exam-soon" . 1) ("fresh" . 1))))
+      ;; A tag of both is the folder's when the user takes theirs off.
+      (library-tag id '("fresh") nil)
+      (library-tests--refresh)
+      (ignore-errors (library-tag id nil '("fresh")))
+      (should (equal (assoc "fresh" (library-count-by 'tag)) '("fresh" . 1)))
+      (should (member "fresh" (plist-get (library-item id) :tags)))
       ;; Its folder is gone, as with a disk that is not there, then only the file is.
       (rename-file (expand-file-name "B" library-tests--root) (expand-file-name "away" library-tests--root))
       (library-tests--refresh)
@@ -220,11 +253,149 @@ KNOWN is as `library-query-parse' takes it, by default the database's."
     (let ((library-tag-names '(("set" . "collection"))) (library-sources (list (append (car library-sources) nil))))
       (library-tests--refresh)
       (should (equal (library-tests--titles "tag:collection") '("One"))))
+    ;; A source of another name and type has the same items.
+    (let ((library-sources `(("R" :type paper ,@(cddr (cdar library-sources))))))
+      (library-tests--refresh)
+      (should (equal (mapcar #'library-count-by '(type source)) '(((paper . 3)) (("R" . 3))))))
     (let ((library-sources nil))
       (library-tests--refresh)
       (should-not (library-tests--titles ""))))))
 
+;;;; What comes late
+
+(defmacro library-tests--held (held &rest body)
+  "Evaluate BODY with what workers return kept in HELD, newest first.
+Each is a function that has it arrive."
+  (declare (indent 1))
+  `(let ((,held nil) (arrive (symbol-function 'isolate-on-done)))
+     (cl-letf (((symbol-function 'isolate-on-done)
+                (lambda (job callback)
+                  (funcall arrive job (lambda (job) (push (lambda () (funcall callback job)) ,held))))))
+       ,@body)))
+
+(defun library-tests--arrive (what)
+  "Have WHAT, a job's end, arrive."
+  (funcall what))
+
+(ert-deftest library-open-follows-an-item-that-moves-meanwhile ()
+  "What was read where it lay is not shown for it, nor its place overwritten."
+  (library-tests--here
+   (library-tests--with nil (list (library-tests--source "B"))
+    (let* ((a (library-tests--file "B/a.pdf" (make-string 400 ?a))) (told nil) (probe nil) (id nil))
+      (library-tests--refresh)
+      (setq id (library-id a))
+      (library-tests--await #'library-tests--settled-p)
+      (library-tests--held held
+        (library-open id nil (lambda (&rest what) (setq told what)))
+        (library-tests--await (lambda () held))
+        (setq probe (pop held)))
+      (rename-file a (expand-file-name "B/renamed.pdf" library-tests--root))
+      (library-tests--refresh)
+      (library-tests--file "B/a.pdf" (make-string 400 ?z))
+      (cl-letf (((symbol-function 'bookmark-jump)
+                 (lambda (record &rest _) (set-buffer (find-file-noselect (alist-get 'filename (cdr record)) nil t)))))
+        (library-tests--arrive probe)
+        (library-tests--await (lambda () told)))
+      (with-current-buffer (car told)
+        (should (string-suffix-p "/renamed.pdf" buffer-file-name))
+        (kill-buffer))))))
+
+(ert-deftest library-late-reads-tell-nothing-of-another-file ()
+  "One put in the place of a file keeps its id, which a copy of the old one does not get."
+  (library-tests--here
+   (library-tests--with nil (list (library-tests--source "B"))
+    (let ((a (library-tests--file "B/a.pdf" "edition one")) (id nil) (late nil))
+      (library-tests--refresh)
+      (library-tests--held held
+        (setq id (library-id a))
+        (library-tag id '("mine") nil)
+        (library-tests--await (lambda () held))
+        (setq late (pop held))
+        (setq library--reading nil)
+        (library-tests--file "B/a.pdf" "edition two, longer")
+        (library--identify id a)
+        (library-tests--await (lambda () held))
+        (library-tests--arrive (pop held)))
+      (library-tests--arrive late)
+      (rename-file a (expand-file-name "B/two.pdf" library-tests--root))
+      (library-tests--file "B/copy.pdf" "edition one")
+      (library-tests--refresh)
+      (should (string-suffix-p "/two.pdf" (plist-get (library-item id) :path)))
+      (should-not (plist-get (library-tests--at "B/copy.pdf") :tags))
+      ;; Read where the item was, after it moved: that is what took its place.
+      (library--identified (library--read id a) "of another file")
+      (rename-file (expand-file-name "B/two.pdf" library-tests--root) (expand-file-name "B/three.pdf" library-tests--root))
+      (library-tests--refresh)
+      (should (string-suffix-p "/three.pdf" (plist-get (library-item id) :path)))))))
+
+(ert-deftest library-reads-again-what-could-not-be-read ()
+  "A link follows its file though that was read late, or not at first."
+  (library-tests--here
+   (library-tests--with '("B/a.pdf" "B/b.pdf") (list (library-tests--source "B"))
+    (cl-flet ((at (name) (expand-file-name (concat "B/" name) library-tests--root))
+              (path (id) (file-name-nondirectory (plist-get (library-item id) :path))))
+      ;; Its disk was away.
+      (rename-file (at "a.pdf") (at "../a.pdf"))
+      (let ((id (library-id (at "a.pdf"))))
+        (library-tests--await #'library-tests--settled-p)
+        (rename-file (at "../a.pdf") (at "a.pdf"))
+        (library-tests--refresh)
+        (rename-file (at "a.pdf") (at "moved.pdf"))
+        (library-tests--refresh)
+        (should (equal (path id) "moved.pdf")))
+      ;; What was read arrives when a scan has seen the file elsewhere.
+      (let ((late nil) (id nil))
+        (library-tests--held held
+          (setq id (library-id (at "b.pdf")))
+          (library-tests--await (lambda () held))
+          (setq late (pop held)))
+        (rename-file (at "b.pdf") (at "later.pdf"))
+        (cl-letf (((symbol-function 'library--identify) #'ignore)) (library-refresh) (library-tests--await (lambda () (not library--scan))))
+        (library-tests--arrive late)
+        (library-tests--refresh)
+        (should (equal (path id) "later.pdf"))
+        (should (equal (library-count-by 'source) '(("B" . 2)))))))))
+
+(ert-deftest library-open-tells-each-that-asked-once ()
+  "Whatever a callback opens and whatever a viewer does."
+  (library-tests--here
+   (library-tests--with nil nil
+    (let ((told nil) (ids (mapcar (lambda (name) (library-add (library-tests--file name (concat name " text")) name)) '("a.txt" "b.txt" "c.txt"))))
+      (cl-flet ((then (name) (lambda (buffer why) (push (list name (and buffer (buffer-name buffer)) why) told))))
+        (library-open (nth 0 ids) nil (lambda (&rest what)
+                                        (apply (then "a") what)
+                                        (library-open (nth 2 ids) nil (then "c"))))
+        (library-open (nth 1 ids) nil (then "b"))
+        (library-tests--await (lambda () (assoc "c" told)))
+        (should (equal (reverse told) '(("a" nil "Cancelled") ("b" nil "Cancelled") ("c" "c.txt" nil))))
+        (kill-buffer "c.txt")
+        (setq told nil)
+        (cl-letf (((symbol-function 'bookmark-jump) (lambda (&rest _) (signal 'quit nil))))
+          (library-open (nth 0 ids) nil (then "a"))
+          (library-tests--await (lambda () told)))
+        (should (equal told '(("a" nil "Quit")))))))))
+
 ;;;; Opening
+
+(ert-deftest library-opens-the-part-a-link-names ()
+  "A part is named in any script, is one that is played, and is there."
+  (library-tests--here
+   (library-tests--with '("S/Show/00 Intro.pdf" "S/Show/01.mp4" "S/Show/Μέρος 2.mp4" "S/Notes/1.pdf")
+      (list (library-tests--source "S" :depth 1))
+    (let ((shown nil) (told nil) (path (expand-file-name "S/Show/" library-tests--root)))
+      (cl-letf (((symbol-function 'bookmark-jump) (lambda (record &rest _) (setq shown (cdr record))))
+                ((symbol-function 'library--track) #'ignore))
+        (cl-flet ((opened (item fields)
+                    (setq told nil shown nil)
+                    (library-open item fields (lambda (&rest what) (setq told what)))
+                    (library-tests--await (lambda () told))))
+          (opened path (library--fields `((filename . ,(concat path "Μέρος 2.mp4")) (time . 23)) path))
+          (should (equal (list (alist-get 'filename shown) (alist-get 'time shown)) (list (concat path "Μέρος 2.mp4") 23)))
+          (should (equal (alist-get 'parts shown) (list (concat path "01.mp4") (concat path "Μέρος 2.mp4"))))
+          (opened path "filename=./gone.mp4&time=23")
+          (should (equal (list shown told) '(nil (nil "It has no part gone.mp4"))))
+          (opened (expand-file-name "S/Notes/" library-tests--root) nil)
+          (should (equal shown `((filename . ,(expand-file-name "S/Notes/" library-tests--root)))))))))))
 
 (ert-deftest library-open-goes-back-to-the-place ()
   "An item opens where it was left, by its id or a link, after a move too."
@@ -240,19 +411,84 @@ KNOWN is as `library-query-parse' takes it, by default the database's."
         (with-current-buffer (opened id nil) (should (= (point) 300)) (kill-buffer))
         (should (equal (mapcar (lambda (item) (plist-get item :title)) (library-continue 5)) '("A")))
         (should (string-match-p (format "\\`\\[\\[library:%s::position=300\\]\\[A\\]\\]\\'" id) (library-link id)))
-        (with-current-buffer (opened id "position=20&handler=kill-emacs&filename=/etc/passwd")
+        (with-current-buffer (opened id "position=20&handler=kill-emacs")
           (should (and (= (point) 20) (equal buffer-file-name file)))
           (kill-buffer))
+        (should-not (opened id "position=20&filename=/etc/passwd"))
         ;; One asked for later is the one shown.
-        (let ((first nil))
-          (library-open id nil (lambda (&rest what) (setq first what)))
-          (kill-buffer (opened id nil))
-          (should (equal first '(nil "Cancelled"))))
+        (let ((first nil) (other (library-tests--file "B/b.txt")))
+          (library-open id nil (lambda (&rest what) (push what first)))
+          (with-current-buffer (opened (library-add other "B") nil) (should (equal buffer-file-name other)) (kill-buffer))
+          (should-not (get-file-buffer file))
+          (should (equal first '((nil "Cancelled")))))
         (delete-file file)
         (should-not (opened id nil))
         (should (stringp (cadr told)))
         (library-done id)
-        (should-not (library-continue 5)))))))
+        (should (equal (mapcar (lambda (item) (plist-get item :title)) (library-continue 5)) '("B"))))))))
+
+(ert-deftest library-saves-later-what-a-lock-keeps-out ()
+  "A place met by another's lock holds nothing up and is saved once that goes."
+  (library-tests--here
+   (library-tests--with nil nil
+    (let ((other nil) (library--left nil) (debug-on-error nil))
+      (cl-flet ((opened (name)
+                  (let ((told nil))
+                    (library-open (library-add (library-tests--file name (make-string 500 ?x)) name) nil (lambda (&rest what) (setq told what)))
+                    (library-tests--await (lambda () told))
+                    (car told)))
+                (position (name) (alist-get 'position (plist-get (library-tests--at name) :place))))
+        (let ((gone (opened "a.txt")) (live (opened "b.txt")) (start (float-time)))
+          (with-current-buffer live (goto-char 200))
+          (setq other (sqlite-open library-database))
+          (sqlite-execute other "BEGIN IMMEDIATE")
+          (with-current-buffer gone (goto-char 300) (kill-buffer))
+          (library-save-all)
+          (should-not (buffer-live-p gone))
+          (should (< (- (float-time) start) 2))
+          (should-not (position "a.txt"))
+          (sqlite-execute other "ROLLBACK")
+          (sqlite-close other)
+          (library-save-all)
+          (should (equal (list (position "a.txt") (position "b.txt")) '(300 200)))
+          (should-not library--left)
+          (kill-buffer live)))))))
+
+(ert-deftest library-keeps-what-is-visited ()
+  "A file opened anywhere goes on where it was left, unless none are kept."
+  (library-tests--here
+   (library-tests--with nil nil
+    (let ((file (library-tests--file "B/a.txt" (make-string 500 ?x))))
+      (cl-flet ((visit (then) (with-current-buffer (find-file-noselect file)
+                                (library--visited) (prog1 (funcall then) (kill-buffer)))))
+        (visit #'ignore)
+        (let ((noninteractive nil))
+          (let ((library-keep-visits nil)) (visit #'ignore))
+          (should-not (library-item file))
+          (visit (lambda () (goto-char 300)))
+          (should (= (visit #'point) 300))
+          (should (equal (plist-get (library-item file) :title) "a"))))))))
+
+(ert-deftest library-saves-in-the-middle-of-a-scan ()
+  "What the user saves while a scan is being written is there after it."
+  (library-tests--here
+   (library-tests--with (cl-loop for i to 60 collect (format "B/Old/%02d.pdf" i)) (list (library-tests--source "B"))
+    (let* ((path (expand-file-name "B/Old/00.pdf" library-tests--root)) (id (library-id path)) (pieces 0) (library-scan--piece 1)
+           (take (symbol-function 'library--write)))
+      (library-tests--await #'library-tests--settled-p)
+      (let ((library-tag-names '(("old" . "ancient"))))
+        (cl-letf (((symbol-function 'library--write)
+                   (lambda (steps worker)
+                     (when (= (cl-incf pieces) 3)
+                       (library-tag id '("mid") nil)
+                       (library--do "UPDATE items SET place = '((page . 9))', opened = 5 WHERE id = ?" id))
+                     (funcall take steps worker))))
+          (library-tests--refresh)))
+      (should (> pieces 5))
+      (let ((item (library-item id)))
+        (should (equal (list (sort (plist-get item :tags) #'string<) (plist-get item :place) (plist-get item :opened))
+                       '(("ancient" "mid") ((page . 9)) 5.0))))
+      (should (equal (assoc "ancient" (library-count-by 'tag)) '("ancient" . 61)))))))
 
 (ert-deftest library-lookups-make-no-database ()
   "Who never used the Library has none for a link looked up in it."
@@ -260,7 +496,9 @@ KNOWN is as `library-query-parse' takes it, by default the database's."
          (library-database (expand-file-name "of/library.sqlite" folder)))
     (unwind-protect
         (progn
-          (should-not (or (library-item "0123456789ab") (library-continue 5) (library-count-by 'tag)))
+          (should (= (library-count (library-query "tag:x bones") 5) 0))
+          (should-not (or (library-item "0123456789ab") (library-continue 5) (library-count-by 'tag)
+                          (library-count-by 'type (library-query "tag:x bones"))))
           (should (equal (mapcar #'cadr (nth 2 (library-query-complete "is:" 3))) '(0 0 0)))
           (should-error (library-follow "0123456789ab::page=1") :type 'user-error)
           (should-not (directory-files folder nil "of"))

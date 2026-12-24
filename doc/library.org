@@ -1,0 +1,101 @@
+#+title: The Romacs Library
+
+The Library lists what there is to read, watch and hear, wherever it is
+kept. A search narrows it as you type, and an item opens where you left it.
+
+* Say where things are
+
+Each source has a name, the type of its items and a folder.
+
+#+begin_src emacs-lisp
+(setq library-sources
+      '(("Books" :type book :folder "~/Books")
+        ("Films" :type film :folder "/mnt/disk/Films" :depth 1)))
+#+end_src
+
+Run ~library-refresh~ after a change. It looks at the folders in a worker, so
+a slow disk keeps nothing waiting. When a disk is not there, its items stay.
+
+With =:depth 1= each folder directly in the source is one item, with all it
+holds. Use it for films, courses and albums. =:holders '("Boxed sets")= names
+folders that only hold such items.
+
+The folders an item is in are its tags. ~library-tag-names~ spells out short
+ones and leaves out others:
+
+#+begin_src emacs-lisp
+(setq library-tag-names '(("anat" . "anatomy") ("misc")))
+#+end_src
+
+The types are in ~library-types~, each with its names and its icon, which may be
+an emoji.
+
+A document or a recording you open anywhere is listed too, so that it goes
+on where you left it. To list only what the sources have:
+
+#+begin_src emacs-lisp
+(setq library-keep-visits nil)
+#+end_src
+
+The list is in one file, ~library-database~. It is made when you first open the
+Library, look at the sources or open a document. Batch runs keep no visits.
+
+* Search
+
+Words match titles and authors, in any order. Case and accents don't matter.
+
+| Type                 | To find                                          |
+|----------------------+--------------------------------------------------|
+| =bones smith=        | both words                                       |
+| ="upper limb"=       | the phrase                                       |
+| =type:book,paper=    | books and papers                                 |
+| =tag:anatomy=        | what has the tag, or while you type, one like it |
+| =year:2015=          | that year                                        |
+| =year:>2015=         | later years, also =>==, =<= and =<==             |
+| =year:2010..2015=    | those years                                      |
+| =is:reading=         | what you opened and have not marked done         |
+| =is:done=, =is:new=  | what is done, or was never opened                |
+| =in:films=           | what the source Films has                        |
+| =-tag:atlas=         | what does /not/ have the tag                     |
+
+A name nothing has is shown as unknown and hides nothing.
+
+* What is yours
+
+Tags you add stay with an item when its file moves, as do its place, its
+links and whether it is done. A tag that comes from a folder changes with the
+folder and can't be taken off by hand. One you added yourself as well stays
+when the folder's goes.
+
+An item is known again after a move once you have opened, tagged or linked
+it. One you never used is listed anew at its new place. When two files are
+the same, Romacs doesn't guess which one moved.
+
+* Names it can read
+
+A title, a year and an author are read from names of these forms. Any other
+name is left as it is.
+
+- =2015-The_Title-10e--First_Author+Second_Author.pdf=
+- =The Title (1982) [1080p]=
+- =The.Title.1982.1080p.more=
+
+A name that isn't valid text is not listed.
+
+* From Lisp
+
+A source that is no folder has =:scan FUNCTION=. It runs in a worker, is
+called with the source's properties and returns a list of
+=(PATH TITLE . PLIST)=, where the plist may have =:type=, =:year=, =:author=,
+=:tags= and =:place=. The worker autoloads the function.
+
+#+begin_src emacs-lisp
+(library-rows (library-query "type:book tag:anatomy")) ; a source of rows
+(library-add "https://example.org/" "A page" :type 'web :tags '("reference"))
+(library-open ID "page=12")
+(library-link ID)                       ; [[library:ID::page=12][Title]]
+#+end_src
+
+~library-query-parse~ and ~library-query-where~ are pure. ~library-rows~ gives a
+source for ~romacs-list-rows-mode~. ~library-refresh-hook~ runs when a scan is
+written.
