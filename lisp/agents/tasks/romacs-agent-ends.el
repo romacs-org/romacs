@@ -12,6 +12,8 @@
 (require 'romacs-agent-core)
 (require 'romacs-agent-transport)
 
+(declare-function romacs-agent--read-status "romacs-agent-journal" (session))
+
 (defvar romacs-agent--recovering-ends (make-hash-table :test #'eq :weakness 'key)
   "Session to t during recovery, or (NOTICE . STATE) for a damaged journal.
 STATE is nil until offered, then sending, queued or told on delivery.")
@@ -26,10 +28,26 @@ ends wait to go to its parent till they are all there, in order."
 cold summary, a long journal's last turns): an end they owe their parent
 may be older (`romacs-agent--recover-owed-ends').")
 
+(defun romacs-agent--exited-after-p (status seq)
+  "Whether STATUS, a host's or nil, says its run exited, past SEQ when given."
+  (and status (equal (gethash "state" status) "exited")
+       (or (null seq) (> (or (gethash "seq" status) 0) seq))))
+
+(defvar romacs-agent--launched (make-hash-table :test #'equal)
+  "The ids of the sessions whose supervisor this server launched and has
+not attached to, or seen fail, yet, each to its `romacs-agent--last-seq'
+as it launched: the launched run's records come after it.")
+
+(defun romacs-agent--launch-ended-p (session)
+  "Whether the run launched for SESSION and not attached to yet exited, as
+its supervisor's status says: all its records are kept by then."
+  (when-let* ((launched (gethash (romacs-agent-id session) romacs-agent--launched)))
+    (romacs-agent--exited-after-p (romacs-agent--read-status session) launched)))
+
 (defun romacs-agent--result-ahead (session status)
   "Return STATUS's completed result seq if SESSION still lacks that record.
 A missing exit alone does not block delivery."
-  (when-let* (((and status (equal (gethash "state" status) "exited")))
+  (when-let* (((romacs-agent--exited-after-p status nil))
               (done (gethash "doneSeq" status)) ((integerp done)) ((> done (romacs-agent-seq session))))
     done))
 

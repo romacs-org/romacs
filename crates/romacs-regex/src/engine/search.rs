@@ -43,7 +43,7 @@ pub struct Window<'a> {
 
 /// Starts a filter may pass between looks for `C-g`: at worst it compares some
 /// hundred bytes at each.
-pub(super) const STARTS: usize = 1 << 18;
+pub(crate) const STARTS: usize = 1 << 18;
 
 /// One logical search: a match at a position or the first from a start, over
 /// as many windows of the text as its host needs. Its limits hold for all of
@@ -116,9 +116,9 @@ impl Search {
         let matcher = self.matcher();
         matcher.look_if_due(&subject)?;
         matcher.enter(program, at, subject.stop.saturating_sub(at));
-        let found = matcher.candidate(&subject, window.more, at);
+        let found = matcher.candidate(&subject, window.more, at, at);
         matcher.leave();
-        Ok(found?.map(|end| Found { start: at, end }))
+        found
     }
 
     /// The first match of PATTERN that starts from START to LAST, backward
@@ -146,7 +146,7 @@ impl Search {
         matcher.enter(program, start, reach);
         let hopeless = !window.more && !matcher.filters_off() && pattern.required.may_reject()
             && required::rejects(pattern, subject.text, lowest, subject.stop);
-        let mut scan = Scan { subject, matcher, more: window.more, last };
+        let mut scan = Scan { subject, matcher, more: window.more, last, end: last };
         let found = if hopeless { None } else { scan.run(start, last, forward) };
         matcher.leave();
         found.transpose()
@@ -168,6 +168,8 @@ struct Scan<'p, 'm> {
     more: bool,
     /// Inclusive limit on candidate starts, distinct from the input bound.
     last: usize,
+    /// The last of the whole search, of which `last` ends a stretch.
+    end: usize,
 }
 
 /// A match, or why the search stops.
@@ -188,7 +190,7 @@ impl Scan<'_, '_> {
     /// Try a match at POS. `None` goes on to the next start.
     #[inline]
     fn candidate(&mut self, pos: usize) -> Option<End> {
-        self.matcher.candidate(&self.subject, self.more, pos).transpose().map(|found| found.map(|end| Found { start: pos, end }))
+        self.matcher.candidate(&self.subject, self.more, pos, self.end).transpose()
     }
 
     /// Whether POS is inside a character, where no match starts.

@@ -108,7 +108,7 @@ fn only_what_a_search_passes_over_owes_a_look() {
 }
 
 /// What a search answers and spends does not depend on the searches before
-/// it: neither when it starts its record nor when it gives up.
+/// it: neither when it follows every path at once nor when it gives up.
 #[test]
 fn a_search_does_the_same_after_any_other() {
     let before = regex_compile("a*", false, false).unwrap();
