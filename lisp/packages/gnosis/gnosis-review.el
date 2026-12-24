@@ -3523,15 +3523,14 @@ Return unchanged (SUCCESS . RESULT) after source navigation."
       (if (or (gnosis-get-linked-nodes thema)
               (gnosis-link-view--sources thema))
           (condition-case err
-              (let ((entry (gnosis-view-linked-node thema validate)))
-		(unwind-protect
-                    (progn
-                      (funcall validate)
-                      (gnosis-review--wait-for-edit origin (current-buffer) t validate))
-                  (gnosis-link-view--cleanup entry)))
+              (save-window-excursion
+                (let ((entry (gnosis-view-linked-node thema validate)))
+                  (unwind-protect
+                      (progn
+                        (funcall validate)
+                        (gnosis-review--wait-for-edit origin (current-buffer) t validate))
+                    (gnosis-link-view--cleanup entry))))
             ((gnosis-lecture-error user-error quit)
-             (funcall validate)
-             (pop-to-buffer origin)
              (message "%s" (error-message-string err))))
 	(message "No linked nodes for thema: %d" thema)
 	(sleep-for 0.5))

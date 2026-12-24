@@ -15,12 +15,11 @@
   "Use a catalogued book and an isolated Gnosis database for BODY."
   (declare (indent 0))
   `(gnosis-test-with-db
-     (let* ((features (cons 'library features))
-            (item '(:id "book" :path "/books/example.pdf" :title "Example")))
-       (cl-letf (((symbol-function 'library-item)
-                  (lambda (key) (and (member key '("book" "/books/example.pdf")) item)))
-                 ((symbol-function 'library-id) (lambda (_path) "book")))
-         ,@body))))
+     (let ((file (expand-file-name "example.pdf" gnosis-dir)))
+       (sqlite-execute (library--database)
+                       "INSERT INTO items(path,id,words,title,type) VALUES (?,'book','example','Example','book')"
+                       (list file))
+       ,@body)))
 
 (ert-deftest gnosis-sources-survive-link-maintenance ()
   "Citations have no source note.  Cleaning broken links must keep both indexes."
@@ -31,6 +30,10 @@
            (thema (gnosis-add-thema-fields "basic" "Q" nil '("A") link nil 0
                                            (gnosis-extract-id-links link)))
            (audit (gnosis--link-audit-new)))
+      (should-not (gnosis-source-backlinks "uncited"))
+      (let ((gnosis-db (sqlite-open)))
+        (sqlite-close gnosis-db)
+        (should-not (gnosis-source-backlinks "book")))
       (should (equal (gnosis-extract-id-links link) '("book")))
       (with-temp-file file
         (insert ":PROPERTIES:\n:ID: note\n:END:\n#+title: Example note\n\n"
@@ -54,36 +57,117 @@
 (ert-deftest gnosis-sources-cleanup-rechecks-item-after-confirmation ()
   "An item restored during confirmation must keep its backlink."
   (gnosis-test-sources--with-item
-    (let ((book item))
-      (gnosis-add-thema-fields "basic" "Q" nil '("A") "[[library:book]]" nil 0 '("book"))
-      (setq item nil)
-      (cl-letf (((symbol-function 'y-or-n-p)
-                 (lambda (&rest _) (setq item book) t)))
-        (should-error (gnosis-links-cleanup) :type 'user-error))
-      (should (equal (gnosis-select 'dest 'thema-links nil t) '("book"))))))
+    (gnosis-add-thema-fields "basic" "Q" nil '("A") "[[library:book]]" nil 0 '("book"))
+    (library--do "UPDATE items SET id = 'away'")
+    (cl-letf (((symbol-function 'y-or-n-p)
+               (lambda (&rest _) (library--do "UPDATE items SET id = 'book'") t)))
+      (should-error (gnosis-links-cleanup) :type 'user-error))
+    (should (equal (gnosis-select 'dest 'thema-links nil t) '("book")))))
 
 (ert-deftest gnosis-sources-inbox-to-review ()
-  "Approve a page once and follow it from review with the same fields."
+  "Only approval and insertion keep the source.  Follow the committed ID."
   (gnosis-test-sources--with-item
-    (let* ((entry (list :kind "lecture" :source "/books/example.pdf" :page 7
-                    :thema (list "NEW" "basic" "Question" '("") '("Answer") "" '("t"))))
-           (text (nth 5 (gnosis-inbox--effective-thema entry)))
+    (let* ((entry (list :kind "lecture" :source file :page 7 :agent "test" :reason "p.7"
+                        :thema (list "NEW" "basic" "Question" '("") '("Answer") "" '("t"))))
            (other "[[library:book::page=2]]")
-           (thema (gnosis-add-thema-fields "basic" "Question" nil '("Answer") text
-                                           nil 0 (gnosis-extract-id-links text)))
-           opened)
-      (should (string-search "[[library:book::page=7]" text))
-      (setf (nth 5 (plist-get entry :thema)) other)
-      (should (equal other (nth 5 (gnosis-inbox--effective-thema entry))))
-      (should (string-search "[[gnosis-lecture:"
-                             (gnosis-lecture--source-citation "/other.pdf" 7)))
-      (cl-letf (((symbol-function 'library-open)
+           kept opened)
+      (cl-letf (((symbol-function 'library-id)
+                 (lambda (path) (push path kept) "saved"))
+                ((symbol-function 'gnosis-lecture--pick-document)
+                 (lambda (&rest _) (cons file 8)))
+                ((symbol-function 'library-open)
                  (lambda (id fields then)
                    (setq opened (list id fields))
                    (run-at-time 0 nil then (current-buffer) nil))))
+        (should (string-search "[[library:book::page=7]" (nth 5 (gnosis-inbox--effective-thema entry))))
+        (should-not kept)
+        (let ((thema (car (gnosis-inbox-apply entry))))
+          (should (equal kept (list file)))
+          (should (equal (gnosis-select 'dest 'thema-links nil t) '("saved")))
+          (with-temp-buffer (gnosis-link-view--cleanup (gnosis-view-linked-node thema)))
+          (should (equal opened '("saved" "page=7"))))
+        (setf (nth 5 (plist-get entry :thema)) other)
+        (should (equal other (nth 5 (gnosis-inbox--effective-thema entry))))
         (with-temp-buffer
-          (gnosis-link-view--cleanup (gnosis-view-linked-node thema))))
-      (should (equal opened '("book" "page=7"))))))
+          (gnosis-lecture-insert-citation)
+          (should (string-search "[[library:saved::page=8]" (buffer-string))))
+        (should (equal kept (list file file)))
+        (should (string-search "[[gnosis-lecture:"
+                               (gnosis-lecture--source-citation "/other.pdf" 7)))))))
+
+(ert-deftest gnosis-sources-probe-exits ()
+  "Report a probe error, and cancel only this probe on quit or stale review."
+  (dolist (event '(failure quit stale))
+    (let (pending cancelled checked)
+      (cl-letf (((symbol-function 'library-open)
+                 (lambda (_id _fields then) (setq pending then)))
+                ((symbol-function 'library-open-cancel)
+                 (lambda (then) (setq cancelled then)))
+                ((symbol-function 'accept-process-output)
+                 (lambda (&rest _)
+                   (pcase event
+                     ('quit (signal 'quit nil))
+                     ('failure (funcall pending nil "Probe failed"))
+                     ('stale (when checked (funcall pending nil "Too late")) (setq checked t))))))
+        (let ((error (condition-case err
+                         (gnosis-lecture-open-item "book" nil
+                                                   (lambda () (when checked (user-error "Stale"))))
+                       ((user-error quit) err))))
+          (pcase event
+            ('failure (should (string-search "Probe failed" (error-message-string error))))
+            ('quit (should (eq (car error) 'quit)))
+            ('stale (should (string-search "Stale" (error-message-string error)))))
+          (unless (eq event 'failure) (should (and pending (eq pending cancelled)))))))))
+
+(defun gnosis-test-sources--interrupt (event)
+  "Retire the review during a probe, or interrupt its source with EVENT."
+  (gnosis-test-sources--with-item
+    (let* ((link "[[library:book::page=7]]")
+           (thema (gnosis-test--add-basic-thema "Q" "A" nil link))
+           (gnosis-review-buffer-name (generate-new-buffer-name " *review*"))
+           (review (gnosis-review--setup-buffer (list thema)))
+           (book (generate-new-buffer " *book*"))
+           pending shown)
+      (unwind-protect
+          (save-window-excursion
+            (delete-other-windows)
+            (switch-to-buffer review)
+            (cl-letf (((symbol-function 'library-open)
+                       (lambda (_id _fields then)
+                         (setq pending then)
+                         (run-at-time 0 nil
+                                      (lambda ()
+                                        (pcase event
+                                          ('kill (kill-buffer review))
+                                          ('mode (with-current-buffer review (text-mode))))
+                                        (when pending
+                                          (setq shown t)
+                                          (switch-to-buffer book)
+                                          (funcall then book nil))))))
+                      ((symbol-function 'library-open-cancel)
+                       (lambda (then)
+                         (when (eq then pending)
+                           (setq pending nil)
+                           (funcall then nil "Cancelled"))))
+                      ((symbol-function 'recursive-edit)
+                       (lambda () (if (eq event 'quit) (signal 'quit nil) (user-error "Stopped")))))
+              (condition-case err (gnosis-review-action--view-link t thema nil)
+                (user-error (unless (memq event '(kill mode)) (signal (car err) (cdr err)))))
+              (if (memq event '(kill mode))
+                  (should-not shown)
+                (should shown)
+                (should (eq (window-buffer) review))
+                (should (one-window-p t)))))
+        (when (buffer-live-p review) (kill-buffer review))
+        (kill-buffer book)))))
+
+(ert-deftest gnosis-sources-retired-review-cancels-probe ()
+  "A worker reply must not visit a book after its review has retired."
+  (dolist (event '(kill mode)) (gnosis-test-sources--interrupt event)))
+
+(ert-deftest gnosis-sources-interruption-restores-review ()
+  "An interrupted source view must not split the frame or strand the book."
+  (dolist (event '(quit error)) (gnosis-test-sources--interrupt event)))
 
 (provide 'gnosis-test-sources)
 ;;; gnosis-test-sources.el ends here

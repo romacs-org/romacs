@@ -41,13 +41,18 @@
 (defun gnosis-source-backlinks (id)
   "Return the nodes and themata citing Library ID and up to three note titles.
 A preview alone must never initialize a Gnosis database."
-  (when (and id gnosis-db)
-    (let ((nodes (gnosis-select 'source 'node-links `(= dest ,id) t)))
-      (list :nodes nodes
-            :themata (gnosis-select 'source 'thema-links `(= dest ,id) t)
-            :titles (and nodes
-                         (gnosis-select 'title 'nodes
-                                        `(in id ,(vconcat (take 3 nodes))) t))))))
+  (when (and id (gnosis-sqlite-live-p gnosis-db))
+    (condition-case err
+        (let ((nodes (gnosis-select 'source 'node-links `(= dest ,id) t))
+              (themata (gnosis-select 'source 'thema-links `(= dest ,id) t)))
+          (when (or nodes themata)
+            (list :nodes nodes :themata themata
+                  :titles (and nodes
+                               (gnosis-select 'title 'nodes
+                                              `(in id ,(vconcat (take 3 nodes))) t)))))
+      ;; `sqlitep' still recognizes a closed handle.
+      (sqlite-error (unless (equal (cadr err) "Database closed")
+                      (signal (car err) (cdr err)))))))
 
 (add-hook 'library-backlinks-functions #'gnosis-source-backlinks)
 

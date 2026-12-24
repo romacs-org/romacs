@@ -78,15 +78,32 @@ whole; an image's the SHA256 of all its bytes, refused unread past
    (format "%s%s" (file-name-nondirectory file)
            (if page (format ", physical page %d" page) ""))))
 
-(defun gnosis-lecture--source-citation (file page)
-  "Cite FILE by Library ID at physical PAGE, falling back to a path link."
+(defun gnosis-lecture--source-citation (file page &optional preview)
+  "Cite FILE by Library ID at physical PAGE, falling back to a path link.
+For PREVIEW use the catalog ID without asking the Library to keep FILE."
   (require 'library)
   (if-let* ((item (library-item (expand-file-name file))))
       (org-link-make-string
-       (concat "library:" (library-id (plist-get item :path))
+       (concat "library:" (if preview (plist-get item :id) (library-id (plist-get item :path)))
                (and page (format "::page=%d" page)))
        (concat (plist-get item :title) (and page (format ", p. %d" page))))
     (gnosis-lecture--citation file page)))
+
+(defun gnosis-lecture-keep-citation (file thema)
+  "Keep FILE if THEMA still cites it, returning THEMA with the confirmed ID.
+Preserve the author's description, page and any other citations."
+  (require 'library)
+  (if-let* ((item (library-item (expand-file-name file)))
+            (id (plist-get item :id))
+            (text (nth 5 thema))
+            (pattern (concat "\\[\\[library:" (regexp-quote id) "\\(]\\|::\\)"))
+            (_ (string-match-p pattern text))
+            (kept (library-id (plist-get item :path)))
+            (_ (not (equal id kept))))
+      (let ((copy (copy-sequence thema)))
+        (setf (nth 5 copy) (replace-regexp-in-string pattern (concat "[[library:" kept "\\1") text t))
+        copy)
+    thema))
 
 (defun gnosis-lecture--docview-target (path)
   "Decode a docview or pdfview link PATH as (FILE PAGE)."
@@ -192,10 +209,14 @@ documents.  Call optional VALIDATE through navigation before changing the page."
   "Visit Library ID at FIELDS for a review guarded by VALIDATE.
 Yield until the source can own the return key.  Cancel on quit or stale review."
   (require 'library)
-  (let* (result
-         (then (lambda (buffer error) (setq result (cons buffer error)))))
+  (let* ((origin (current-buffer))
+         (hooks '(kill-buffer-hook change-major-mode-hook))
+         result
+         (then (lambda (buffer error) (setq result (cons buffer error))))
+         (cancel (lambda () (unless result (library-open-cancel then)))))
     (unwind-protect
         (progn
+          (dolist (hook hooks) (add-hook hook cancel nil t))
           (library-open id fields then)
           (while (not result)
             (accept-process-output nil 0.05)
@@ -206,7 +227,10 @@ Yield until the source can own the return key.  Cancel on quit or stale review."
           (when validate (funcall validate))
           (unless (eq (current-buffer) (car result))
             (pop-to-buffer (car result))))
-      (unless result (library-open-cancel then)))))
+      (funcall cancel)
+      (when (buffer-live-p origin)
+        (with-current-buffer origin
+          (dolist (hook hooks) (remove-hook hook cancel t)))))))
 
 (defun gnosis-lecture--source-candidate (type path)
   "Return a source completion candidate for Org link TYPE and PATH, or nil."

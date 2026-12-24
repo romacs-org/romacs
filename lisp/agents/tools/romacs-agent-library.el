@@ -23,7 +23,6 @@
 (declare-function library-row-item "library" (row))
 (declare-function library-place-text "library" (item))
 (declare-function library-link "library" (&optional id-or-path whole))
-(declare-function library-id "library" (path))
 (declare-function library-item "library" (id-or-path))
 (declare-function library-add "library" (path title &rest plist))
 (declare-function library-tag "library" (id add remove))
@@ -31,9 +30,8 @@
 (declare-function library-open-cancel "library" (&optional then))
 
 (defun romacs-agent-library--id (item)
-  "Return ITEM's persistent ID, assigning one for its first citation."
-  (unless item (user-error "The Library item no longer exists"))
-  (or (plist-get item :id) (library-id (plist-get item :path))))
+  "Return ITEM's catalog ID without identifying its file."
+  (or (plist-get item :id) (user-error "The Library item no longer exists")))
 
 (defun romacs-agent-library--item (item &optional search)
   "Return ITEM with its readable place and Org link.
@@ -92,9 +90,12 @@ Offer a cursor at the last returned row if MORE or the page was cut."
              (dolist (row (plist-get page :rows))
                (push (cons row (romacs-agent-library--item (library-row-item row) t)) results))
              (if (and more (< (length results) limit))
-                 (progn (setq anchor (cons 'after (cons nil (plist-get page :last)))) nil)
+                 (progn
+                   (setq anchor (cons 'after (cons nil (plist-get page :last))))
+                   (romacs-mcp-deferred-retime (+ (float-time) 0.005))
+                   nil)
                (list (romacs-agent-library--page source (nreverse results) more unknown))))))
-      (or (car (slice)) (romacs-mcp-defer #'slice (float-time))))))
+      (or (car (slice)) (romacs-mcp-defer #'slice (+ (float-time) 0.005))))))
 
 (defun romacs-agent-library--open (item fields)
   "Open ITEM at FIELDS, reporting the probe outcome and retiring it on cancel."
@@ -203,7 +204,7 @@ saved place or fields such as page=7."
                      (romacs-agent-rows--field input "title")
                      (romacs-agent-rows--field input "id"))))
     (concat "library " action
-            (when detail (concat " · " (string-clean-whitespace detail)))
+            (unless (string-blank-p (or detail "")) (concat " · " (string-clean-whitespace detail)))
             (when (vectorp items)
               (format " · %d item%s" (length items) (if (= (length items) 1) "" "s"))))))
 

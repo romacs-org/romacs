@@ -789,12 +789,9 @@ Return `gnosis-inbox-add' results."
 
 ;;; Approval
 
-(defun gnosis-inbox--citation (entry)
-  "Return the lecture citation link for ENTRY, or nil.
-A catalogued source is cited by its library ID, any other by path."
-  (let ((source (plist-get entry :source)))
-    (when (and (equal (plist-get entry :kind) "lecture") (stringp source))
-      (gnosis-lecture--source-citation source (plist-get entry :page)))))
+(defun gnosis-inbox--lecture-file (entry)
+  "Return the lecture file of ENTRY, if any."
+  (and (equal (plist-get entry :kind) "lecture") (plist-get entry :source)))
 
 (defun gnosis-inbox--cites-source-p (parathema source citation)
   "Whether PARATHEMA already links SOURCE by path or CITATION's item ID."
@@ -807,9 +804,10 @@ A catalogued source is cited by its library ID, any other by path."
 Append a lecture citation to Parathema unless it already links SOURCE."
   (let* ((thema (copy-sequence (plist-get entry :thema)))
          (parathema (or (nth 5 thema) ""))
-         (citation (gnosis-inbox--citation entry)))
+         (source (gnosis-inbox--lecture-file entry))
+         (citation (and source (gnosis-lecture--source-citation source (plist-get entry :page) t))))
     (when (and citation
-               (not (gnosis-inbox--cites-source-p parathema (plist-get entry :source) citation)))
+               (not (gnosis-inbox--cites-source-p parathema source citation)))
       (setf (nth 5 thema)
             (concat (string-trim-right parathema)
                     (if (string-empty-p (string-trim parathema)) "" "\n\n")
@@ -988,6 +986,8 @@ or `themata.source_guid', return those IDs without repeating the write."
       (setq ids (or (gnosis-inbox--committed-ids entry)
                     (progn
                       (when target (gnosis-inbox--check-target target (plist-get entry :target-revision)))
+                      (when-let* ((file (gnosis-inbox--lecture-file entry)))
+                        (setq themata (mapcar (lambda (item) (gnosis-lecture-keep-citation file item)) themata)))
                       (gnosis-inbox--save-themata db themata target annotate guid key)))))
     ids))
 
