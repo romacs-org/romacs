@@ -134,9 +134,11 @@ replaced, as (NAME . SPENT), SPENT whether it had no room before."
   (let ((file (romacs-agent--room-file)) (kept (romacs-agent--room-kept t)) rows changed)
     (unless (eq kept :unreadable)
       (pcase-dolist (`(,name . ,room) kept)
-        (let ((mine (romacs-agent-usage-upgrade (gethash name romacs-agent--room))))
+        ;; Asked first: it reads files, and another turn may fold an event meanwhile.
+        (let* ((spent (not (romacs-agent-room name)))
+               (mine (romacs-agent-usage-upgrade (gethash name romacs-agent--room))))
           (when (eq (romacs-agent--room-merged mine room) room)
-            (push (cons name (not (romacs-agent-room name))) changed)
+            (push (cons name spent) changed)
             (puthash name room romacs-agent--room))))
       (maphash (lambda (name room) (push (cons name room) rows)) romacs-agent--room)
       (make-directory (file-name-directory file) t)
@@ -175,8 +177,9 @@ older: a replay reports the past too.  Keeping it can bring newer limits
 of any instance from disk: each one changed is told, once they are merged
 \(`romacs-agent--room-changed')."
   (let* ((table (romacs-agent--room-table))
-         (known (romacs-agent--room-get provider))
+         ;; Asked first: it reads files, and another turn may fold an event meanwhile.
          (spent (not (romacs-agent-room provider)))
+         (known (romacs-agent--room-get provider))
          (time (or (plist-get event :time) (float-time))))
     (when-let* ((room (romacs-agent-usage-apply known event time)))
       (puthash provider room table)

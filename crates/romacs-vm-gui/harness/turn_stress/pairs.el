@@ -11,6 +11,11 @@
 (require 'romacs-agent-watch)
 (require 'romacs-agent-objective)
 (require 'romacs-agent-issues)
+(require 'romacs-agent-launch)
+(require 'romacs-agent-room)
+(require 'romacs-agent-sent)
+(require 'romacs-agent-service-commands)
+(require 'romacs-attach)
 (require 'romacs-browser-url)
 (require 'vc-change-marks)
 (require 'dired)
@@ -69,6 +74,71 @@
         (sort (mapcar (lambda (watch) (gethash "interval" watch))
                       (append (romacs-agent--read-json (romacs-agent-watch--file session)) nil))
               #'string<)))
+
+;; The numbers a task gives its parent's messages.
+
+(defvar turn-stress-pairs--numbers nil "The numbers given, newest first.")
+
+(defun turn-stress-pairs--numbering ()
+  (setq turn-stress-pairs--numbers nil)
+  (turn-stress-pairs--session))
+
+(defun turn-stress-pairs--send (session)
+  (push (plist-get (romacs-agent-sent-numbered session (list :kind "parent" :text "x")) :number) turn-stress-pairs--numbers))
+
+;; The commands the agent service keeps.
+
+(defun turn-stress-pairs--commands ()
+  (let ((file (romacs-agent-service--commands-file)))
+    (clrhash romacs-agent-service--commands)
+    (clrhash romacs-agent-service--commands-json)
+    (when (file-exists-p file) (delete-file file))
+    (romacs-agent-service--commands-load)
+    file))
+
+(defun turn-stress-pairs--command (key)
+  (lambda (_file) (romacs-agent-service--command-put key "digest" "{}" (float-time))))
+
+;; What is known of an account's limits.
+
+(defun turn-stress-pairs--room ()
+  ;; A trial before may have left a write waiting for the file's lock.
+  (cancel-function-timers #'romacs-agent--with-lock)
+  (clrhash romacs-agent--room)
+  (setq romacs-agent--room-loaded t)
+  (when (file-exists-p (romacs-agent--room-file)) (delete-file (romacs-agent--room-file)))
+  "claude")
+
+(defun turn-stress-pairs--room-of-another ()
+  "As if another server had kept codex's limits."
+  (turn-stress-pairs--room)
+  (with-temp-file (romacs-agent--room-file)
+    (prin1 `(("codex" :time 1 :windows (,(romacs-agent-usage-window "five_hour" 10.0 4100000000)))) (current-buffer)))
+  "codex")
+
+(defun turn-stress-pairs--report (window &optional provider)
+  (lambda (own)
+    (romacs-agent-note-room (or provider own) (list :time 1 :windows (list (romacs-agent-usage-window window 10.0 4100000000))))))
+
+(defun turn-stress-pairs--limits (provider)
+  "The windows known of PROVIDER."
+  (sort (mapcar #'car (plist-get (gethash provider romacs-agent--room) :windows)) #'string<))
+
+;; A tray of attachments.
+
+(defun turn-stress-pairs--tray ()
+  (let ((directory (file-name-directory (turn-stress-pairs--file "x"))))
+    (dolist (name '("a" "b")) (write-region "x" nil (expand-file-name name directory) nil 'silent))
+    (with-current-buffer (generate-new-buffer "tray")
+      (setq default-directory directory)
+      (romacs-attach-tray-setup :consumer (car (hash-table-keys romacs-attach--consumers)) :redisplay #'ignore)
+      (current-buffer))))
+
+(defun turn-stress-pairs--attach (name)
+  (lambda (buffer) (with-current-buffer buffer (romacs-attach-files (list (expand-file-name name))))))
+
+(defun turn-stress-pairs--attached (buffer)
+  (sort (mapcar (lambda (item) (plist-get item :name)) (buffer-local-value 'romacs-attach-items buffer)) #'string<))
 
 ;; The issue log, just over the size it is put aside at.
 
@@ -135,11 +205,24 @@
   `(("queue: put, put" turn-stress-pairs--id ,(turn-stress-pairs--put "a" 1) ,(turn-stress-pairs--put "b" 2)
      turn-stress-pairs--queue)
     ("manifest: rename, objective" turn-stress-pairs--session turn-stress-pairs--rename turn-stress-pairs--objective
-     turn-stress-pairs--manifest)
+     turn-stress-pairs--manifest atomic)
     ("manifest: objective, rename" turn-stress-pairs--session turn-stress-pairs--objective turn-stress-pairs--rename
-     turn-stress-pairs--manifest)
+     turn-stress-pairs--manifest atomic)
+    ("manifest: launch, rename" turn-stress-pairs--session ,(lambda (session) (romacs-agent--manifest session nil))
+     turn-stress-pairs--rename turn-stress-pairs--manifest atomic)
     ("watch: add, add" turn-stress-pairs--session ,(turn-stress-pairs--watch "a") ,(turn-stress-pairs--watch "b")
-     turn-stress-pairs--watches)
+     turn-stress-pairs--watches atomic)
+    ("numbers: send, send" turn-stress-pairs--numbering turn-stress-pairs--send turn-stress-pairs--send
+     ,(lambda (_session) (sort (copy-sequence turn-stress-pairs--numbers) #'<)) atomic)
+    ("commands: put, put" turn-stress-pairs--commands ,(turn-stress-pairs--command "a") ,(turn-stress-pairs--command "b")
+     ,(lambda (file) (sort (hash-table-keys (romacs-agent--read-json file)) #'string<)) atomic)
+    ("usage: report, report" turn-stress-pairs--room ,(turn-stress-pairs--report "five_hour") ,(turn-stress-pairs--report "seven_day")
+     turn-stress-pairs--limits)
+    ("usage: merge, report" turn-stress-pairs--room-of-another ,(turn-stress-pairs--report "five_hour" "claude")
+     ,(turn-stress-pairs--report "seven_day")
+     turn-stress-pairs--limits)
+    ("tray: attach, attach" turn-stress-pairs--tray ,(turn-stress-pairs--attach "a") ,(turn-stress-pairs--attach "b")
+     turn-stress-pairs--attached)
     ("issue log: full, full" turn-stress-pairs--issue-log ,(turn-stress-pairs--issue 'a) ,(turn-stress-pairs--issue 'b)
      turn-stress-pairs--issues)
     ("browser history: visit, visit" turn-stress-pairs--history ,(turn-stress-pairs--visit "http://a/")

@@ -461,7 +461,7 @@ Only an ordinary turn carries a change of effort."
          (interrupted (equal status "interrupted"))
          (error (gethash "error" turn))
          (info (and (hash-table-p error) (gethash "codexErrorInfo" error)))
-         (reason (or (romacs-agent-driver-rpc-error turn) (and interrupted "Interrupted")))
+         (reason (or (romacs-agent--codex-error turn) (and interrupted "Interrupted")))
          (ms (gethash "durationMs" turn)))
     (list :type 'done :native-turn (gethash "id" turn) :text reply :error (not (equal status "completed"))
           :interrupted interrupted :reason reason :duration (and (numberp ms) (/ ms 1000.0))
@@ -627,7 +627,9 @@ with the chunks newest first until completion."
                                          (equal type "item.completed") (plist-get context :shown))))
       ("item.updated" nil)
       ("turn.completed" (list (list :type 'done :text (plist-get context :reply))))
-      ("turn.failed" (list (list :type 'done :error t :text (or (romacs-agent-driver-rpc-error line) "turn failed"))))
+      ("turn.failed"
+       (let ((reason (or (romacs-agent--codex-error line) "turn failed")))
+         (list (list :type 'done :error t :text reason :reason reason))))
       ("error" (list (list :type 'error :text (gethash "message" line))))
       (_ (list (list :type 'unknown :raw line))))))
 

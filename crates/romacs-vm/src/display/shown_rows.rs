@@ -24,6 +24,9 @@
 //! starts and point shows, the row at ZV extending the default face, and
 //! the line numbers (a window showing them is converted for each question,
 //! as their width depends on point).
+mod coverage;
+use coverage::Input;
+pub(super) use coverage::Screen;
 use super::{
     ByteOffset, ElementFaces, FaceHandle, FaceRun, FaceTable, Result, ShownKey, ShownText, TableRef,
     TextSlice, Value, Vm, WindowFaces, decorated, films, line_numbers, mini_window,
@@ -150,6 +153,7 @@ pub(super) struct Question {
     pub point: i64,
     pub at_zv: bool,
     pub labels: Option<crate::prim::LineLabels>,
+    pub screen: Option<Screen>,
 }
 
 /// The faces a window's text shows in: its table's, with a terminal's
@@ -263,21 +267,31 @@ impl Vm {
         Ok(WalkKey { shown, word_wrap, region: region.map(|r| (r.start, r.end)), elements, evals: self.display_state.mode_line_evals })
     }
 
-    /// WINDOW's rows over buffer bytes SHOWN of BUFFER as one walk: kept
-    /// under KEY when it holds them from SHOWN's start, converted past its
-    /// end when it ends short at a row start, else converted from SHOWN's
-    /// start. Its elements when ELEMENTS, else its characters; none where
-    /// GNU's iterator refuses them. The walk is the caller's to keep.
-    pub(super) fn walk_over(&mut self, window: Value, shown: std::ops::Range<usize>, elements: bool, region: Option<&std::ops::Range<usize>>, key: Option<WalkKey>)
-        -> Result<Option<Walk>> {
-        let w = self.window(window)?;
-        let (id, buffer) = (w.id, w.buffer);
+    pub(super) fn screen_walk(&mut self, window: Value, question: &mut Question, elements: bool,
+        region: Option<&std::ops::Range<usize>>, key: Option<WalkKey>) -> Result<Option<Walk>> {
+        let id = self.window(window)?.id;
         let kept = key.as_ref().and_then(|key| self.display_state.walks.remove(&id).filter(|walk| walk.key.as_ref() == Some(key)));
+        let walk = if elements {
+            self.convert_screen(window, question, region, kept)?
+        } else {
+            self.walk_over(window, question.shown.clone(), Input::Characters, region, kept)?
+        };
+        Ok(walk.map(|walk| Walk { key, ..walk }))
+    }
+
+    /// WINDOW's rows over buffer bytes SHOWN of BUFFER as one walk: kept
+    /// when it holds them from SHOWN's start, converted past its
+    /// end when it ends short at a row start, else converted from SHOWN's
+    /// start. Convert INPUT as requested, returning none where
+    /// GNU's iterator refuses them. The walk is the caller's to keep.
+    fn walk_over(&mut self, window: Value, shown: std::ops::Range<usize>, input: Input, region: Option<&std::ops::Range<usize>>, kept: Option<Walk>)
+        -> Result<Option<Walk>> {
+        let buffer = self.window(window)?.buffer;
         // Rows above the walk's, as a scroll measures them: converted, and
         // the walk added after them where they end at its start's row.
         let kept = match kept {
             Some(walk) if shown.start < walk.from && shown.end >= walk.from => {
-                match self.convert_rows(window, shown.start..walk.from, elements, region, &walk.table)? {
+                match self.convert_rows(window, shown.start..walk.from, input.complete(), region, &walk.table)? {
                     Some(mut above) if above.open => { above.extend(walk); Some(above) }
                     _ => None,
                 }
@@ -287,16 +301,16 @@ impl Vm {
         let walk = match kept {
             Some(walk) if walk.starts_row(shown.start) && walk.to >= shown.end => Some(walk),
             Some(mut walk) if walk.starts_row(shown.start) && walk.open => {
-                let more = self.convert_rows(window, walk.to..shown.end, elements, region, &walk.table)?;
+                let more = self.convert_rows(window, walk.to..shown.end, input, region, &walk.table)?;
                 more.map(|more| { walk.extend(more); walk })
             }
             _ => {
                 self.display_state.stats.texts += 1;
                 let table = self.display_faces_for(window, buffer)?;
-                self.convert_rows(window, shown, elements, region, &table)?
+                self.convert_rows(window, shown, input, region, &table)?
             }
         };
-        Ok(walk.map(|walk| Walk { key, ..walk }))
+        Ok(walk)
     }
 
     /// Convert just the ranges the layout host certified. Keep no
@@ -308,7 +322,7 @@ impl Vm {
         self.display_state.stats.texts += 1;
         let mut joined: Option<Walk> = None;
         for range in ranges {
-            let mut part = self.convert_rows(window, range.clone(), false, None, &table)?.ok_or("window text unconverted")?;
+            let mut part = self.convert_rows(window, range.clone(), Input::Characters, None, &table)?.ok_or("window text unconverted")?;
             part.segments.push(mini_window::Segment { display: 0, buffer: range.start, len: range.len(), string: false });
             if let Some(walk) = &mut joined { walk.extend(part); } else { joined = Some(part); }
         }
@@ -334,21 +348,31 @@ impl Vm {
         Ok(())
     }
 
-    /// WINDOW's rows over buffer bytes SHOWN converted: its elements when
-    /// ELEMENTS (none when the iterator refuses them), else its characters;
-    /// in TABLE's faces.
-    fn convert_rows(&mut self, window: Value, shown: std::ops::Range<usize>, elements: bool, region: Option<&std::ops::Range<usize>>, table: &TableRef) -> Result<Option<Walk>> {
+    /// WINDOW's rows over buffer bytes SHOWN converted in TABLE's faces.
+    /// The iterator can refuse elements or stop after a whole line.
+    fn convert_rows(&mut self, window: Value, mut shown: std::ops::Range<usize>, input: Input, region: Option<&std::ops::Range<usize>>, table: &TableRef) -> Result<Option<Walk>> {
         self.display_state.stats.text_bytes += shown.len() as u64;
         let buffer = self.window(window)?.buffer;
-        let elements = if elements {
-            let Ok(b) = self.shown_text(buffer) else { return Err("Unicode display buffer required".into()) };
-            let pos = |byte: usize| b.char_of_byte(ByteOffset(byte)).map(CharOffset::position);
-            let (from, to) = (pos(shown.start)?, pos(shown.end)?);
-            match crate::prim::Leaf::new(self).window_shown_elements(window, from, to) {
-                Ok(elements) => Some(elements),
-                Err(fault) => return self.iterator_refused(&fault).map(|()| None),
+        let elements = match input {
+            Input::Characters => None,
+            Input::Elements(pixels) => {
+                let Ok(b) = self.shown_text(buffer) else { return Err("Unicode display buffer required".into()) };
+                let pos = |byte: usize| b.char_of_byte(ByteOffset(byte)).map(CharOffset::position);
+                let (from, to) = (pos(shown.start)?, pos(shown.end)?);
+                match crate::prim::Leaf::new(self).window_shown_elements(window, from, to, pixels) {
+                    Ok(elements) => {
+                        if elements.3 < to {
+                            let end = CharOffset::from_position(elements.3).ok_or("invalid iterator end")?;
+                            let end = self.shown_text(buffer)?.byte_of_char(end)?.0;
+                            self.display_state.stats.text_bytes -= (shown.end - end) as u64;
+                            shown.end = end;
+                        }
+                        Some(elements)
+                    }
+                    Err(fault) => return self.iterator_refused(&fault).map(|()| None),
+                }
             }
-        } else { None };
+        };
         let region_face = self.known_symbol(crate::known::Known::Region);
         let mut sources = ElementFaces::new(self, window, buffer, shown.clone())?;
         if let Some(range) = region { sources.add_region(range.clone(), region_face); }
@@ -398,7 +422,7 @@ impl Vm {
             escape: self.named(ft, "escape-glyph"), terminal_faces: HashMap::new(), region_faces: HashMap::new(), faces };
         let mut walk = match elements {
             None => rows.characters(shown, region.is_none() && styles.is_empty(), &mut sources)?,
-            Some((elements, images, trees)) => rows.elements(shown, &elements, (&images, &trees), &mut sources)?,
+            Some((elements, images, trees, _)) => rows.elements(shown, &elements, (&images, &trees), &mut sources)?,
         };
         walk.faces = sources.merged.keys().copied().chain(sources.layered.keys().flatten().copied()).collect();
         walk.merged = sources.merged.into_iter().collect();
@@ -485,8 +509,9 @@ impl Vm {
     /// Under `romacs-display-check`, compare SHOWN, WINDOW's text as its
     /// kept rows answered for HEIGHT and SPAN, with the text converted
     /// afresh: a difference is counted and told.
-    pub(super) fn check_rows(&mut self, window: Value, height: u32, span: Option<&std::ops::Range<usize>>, shown: &ShownText) -> Result<()> {
-        let fresh = self.window_text_kept(window, height, span.cloned(), false, None)?;
+    pub(super) fn check_rows(&mut self, window: Value, height: u32, span: Option<&std::ops::Range<usize>>, at: Option<usize>, width: Option<u32>, shown: &ShownText) -> Result<()> {
+        let check = super::shown_text::QuerySize::Check(shown.range.end, width);
+        let fresh = self.window_text_in(window, height, span.cloned(), false, at, check)?;
         let Some(field) = rows_differ(shown, &fresh) else { return Ok(()) };
         self.display_state.stats.mismatches += 1;
         let id = self.window(window)?.id;

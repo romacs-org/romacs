@@ -60,7 +60,9 @@ impl<'f> FilmRuns<'f> {
 /// whole device pixels, and where a cell falls on them is told by its place
 /// in the target alone: a row kept from its own origin rounds otherwise at a
 /// scale such as 1.05. So a row keeps this, as it does what its stretches
-/// draw (`glyph_pass`'s `Mark`), and the quad is made where the row is placed.
+/// draw (`glyph_pass`'s `Mark`), and the quad is made where the row is placed
+/// (`PlacedFilms`). Rows alike in two windows are one kept row, so this names
+/// no window: the row's place does.
 #[derive(Clone)]
 pub(super) struct FilmMark {
     /// Its character's place among the pass's.
@@ -76,16 +78,47 @@ pub(super) struct FilmMark {
     /// The top and bottom of all it may draw, wherever it is placed.
     reach: (f32, f32),
     paint: CoveragePaint,
-    /// Its window and that window's background, where a box shows behind it.
-    boxed: Option<(DisplayWindowId, Color)>,
+    /// Its window's background, where a box shows behind it.
+    boxed: Option<Color>,
+}
+
+/// The films of a frame's rows where the rows are: their quads, the text
+/// rows' and the chrome rows', and which films play.
+#[derive(Default)]
+pub(super) struct PlacedFilms {
+    quads: [PageRuns<CoverageGlyphInstance>; 2],
+    pub(super) cast: Cast,
+}
+
+impl PlacedFilms {
+    /// The quads of PASS, to draw after its mask text. Where that is all
+    /// opaque grayscale patches, a film so cuts a few pixels off a letter
+    /// beside it that leans into its cell. In their own places among the
+    /// text they would need draws of their own on another atlas page.
+    pub(super) fn quads(&self, pass: usize) -> &PageRuns<CoverageGlyphInstance> { &self.quads[pass] }
+
+    /// Add MARK, a character's of WINDOW in PASS, in PARAMS' target at SCALE:
+    /// nothing where no pixel of it is drawn.
+    pub(super) fn add(&mut self, pass: usize, mark: &FilmMark, window: DisplayWindowId, (params, scale): (&FrameParams<'_>, f32)) {
+        let Some(quad) = mark.quad(params, scale) else { return };
+        self.cast.show(&mark.film, mark.size, mark.column);
+        let out = &mut self.quads[pass];
+        let Some(base) = mark.boxed else { return out.push(mark.entry, quad) };
+        let [left, top, right, bottom] = quad.bounds;
+        for (piece, color) in super::blocks::pieces(params, window, base, Rect::new(left, top, right - left, bottom - top)) {
+            let Some(part) = clip_coverage(quad, Some(&piece)) else { continue };
+            out.push(mark.entry, CoverageGlyphInstance { bg_color: coverage_background_color(color), ..part });
+        }
+    }
 }
 
 /// What a character draws a film in.
+#[derive(Clone, Copy)]
 pub(super) struct FilmPaint {
     pub(super) owner: u32,
     pub(super) clips: [Option<Rect>; 2],
     pub(super) paint: CoveragePaint,
-    pub(super) boxed: Option<(DisplayWindowId, Color)>,
+    pub(super) boxed: Option<Color>,
 }
 
 /// The size of a film's column in a cell of WIDTH and HEIGHT at SCALE.
@@ -96,8 +129,9 @@ pub(super) fn column_size((width, height): (f32, f32), scale: f32) -> Option<Cel
 /// The most device pixels SIDE covers at SCALE, wherever it starts: always
 /// as many when it is whole ones, else one more than the whole ones in it.
 /// Cells of such a side are some a pixel wider than others: all have a
-/// film's column at the wider size and draw as much as they cover, pixel for
-/// pixel, so none shows another column's ink or lacks its own.
+/// film's column at the wider size, and a narrower one draws all of it a
+/// little closer: each pixel mixes the two of the column's it falls between,
+/// so all of them show, and none of another column's.
 fn widest(side: f32, scale: f32) -> Option<u32> {
     // Of the edges, each a rounded sum and product: far more than their error.
     const ROUNDING: f64 = 0.01;
@@ -151,28 +185,22 @@ impl FilmMark {
 
     pub(super) fn entry(&self) -> AnyAtlasEntry { self.entry }
 
-    /// Add its quad in PARAMS' target at SCALE to OUT and its film to CAST:
-    /// neither where no pixel of it is drawn.
-    pub(super) fn draw(&self, params: &FrameParams<'_>, scale: f32, out: &mut PageRuns<CoverageGlyphInstance>, cast: &mut Cast) {
+    /// Its character's place among the pass's.
+    pub(super) fn owner(&self) -> u32 { self.owner }
+
+    /// Its quad in PARAMS' target at SCALE: none where no pixel of it is drawn.
+    fn quad(&self, params: &FrameParams<'_>, scale: f32) -> Option<CoverageGlyphInstance> {
         let cell = on_pixels(self.cell, scale);
-        let column = Rect { width: px::of(self.size.width), height: px::of(self.size.height), ..cell };
-        let clips = [Some(cell), self.clip.map(|clip| on_pixels(clip, scale)), Some(params.drawable)];
-        let shown = clips.into_iter().flatten().fold(column, both);
+        let clips = [self.clip.map(|clip| on_pixels(clip, scale)), Some(params.drawable)];
+        let shown = clips.into_iter().flatten().fold(cell, both);
         let (uv, (fg_color, bg_color)) = (self.entry.uv(), self.paint);
         let whole = CoverageGlyphInstance {
-            bounds: [column.x, column.y, column.right(), column.bottom()],
+            bounds: [cell.x, cell.y, cell.right(), cell.bottom()],
             uv: [uv.min()[0], uv.min()[1], uv.max()[0], uv.max()[1]],
             fg_color, bg_color,
         };
-        let Some(quad) = clip_coverage(whole, Some(&shown)) else { return };
-        let quad = CoverageGlyphInstance { bounds: quad.bounds.map(|edge| edge / scale), ..quad };
-        cast.show(&self.film, self.size, self.column);
-        let Some((window, base)) = self.boxed else { return out.push(self.entry, quad) };
-        let [left, top, right, bottom] = quad.bounds;
-        for (piece, color) in super::blocks::pieces(params, window, base, Rect::new(left, top, right - left, bottom - top)) {
-            let Some(part) = clip_coverage(quad, Some(&piece)) else { continue };
-            out.push(self.entry, CoverageGlyphInstance { bg_color: coverage_background_color(color), ..part });
-        }
+        let quad = clip_coverage(whole, Some(&shown))?;
+        Some(CoverageGlyphInstance { bounds: quad.bounds.map(|edge| edge / scale), ..quad })
     }
 }
 

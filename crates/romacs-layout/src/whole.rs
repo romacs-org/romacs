@@ -387,6 +387,7 @@ fn shown_rise(frame: &FrameGlyphBuffer, id: FaceId, (text, at, ch): (&str, usize
             *cluster = font_rise(frame, id, representative, face);
             *cluster
         }
+        Shown::Stretch(width) => width.rise(face),
         Shown::Inside => *cluster,
         _ => face,
     }

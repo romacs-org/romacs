@@ -314,7 +314,7 @@ fn films_of_rows_that_scrolled_stand_where_drawn_whole_at_any_scale() {
                 let identity = 100 + u64::try_from(nth).unwrap();
                 for (film, kept) in [&solid, &wave].into_iter().zip(&mut kept) {
                     let mut rows = [top, top + height].map(|y| row(y, 5, (width, height), Some(film)));
-                                    for row in &mut rows { row.origin.0 = 5.0; }
+                    for row in &mut rows { row.origin.0 = 5.0; }
                     let frame = frame(rows.to_vec(), scale, identity);
                     let time = (TICK * u32::try_from(nth).unwrap(), true);
                     let pixels = draw(&mut h, Some(kept), &frame, scale, time).0;
@@ -402,6 +402,61 @@ fn a_film_mixes_with_what_is_behind_it_and_keeps_to_its_window() {
             assert!((0..3).all(|c| if bare[c] == 255 { first[c] == 255 } else { first[c] > bare[c] && first[c] < 255 }), "row at {top}, {down} down: {first:?} on {bare:?}");
             let covered = px(&pixels, 14, px::extent(y));
             assert!(covered[0] < 255 && covered[0] > covered[1] && covered[2] == 0, "black on the cursor's orange: {covered:?}");
+        }
+    }
+}
+
+/// Rows alike in two windows, each over a box of its own window, are one kept
+/// row: the film of each is mixed with the box behind it.
+#[test]
+fn alike_rows_of_two_windows_have_each_its_own_box_behind_their_films() {
+    use romacs_display_protocol::frame_glyphs::TextBlock;
+    let mut h = try_harness().expect("films need a GPU adapter");
+    let half = film(1, 1, |_, _, _| 128);
+    for lasts in [true, false] {
+        let (mut frame, alike) = (frame(vec![], 1.0, 0), row(0.0, 3, (7.0, 12.0), Some(&half)));
+        for (id, y) in [(1, 4.0), (2, 36.0)] {
+            let (window, clip) = (DisplayWindowId::new(id), Rect::new(0.0, y - 4.0, 90.0, 32.0));
+            frame.rows.place(PlacedRow { origin: (3.0, y), window, clip: Some(clip), ink_clip: Some(clip), ..alike.clone() });
+            frame.blocks.push(TextBlock { window, depth: 0, bounds: Rect::new(3.0, y, 60.0, 16.0), clip, radius: 0.0, fill: Some(Color::GREEN),
+                                          edge: None, rail: None, base: BG, within: None });
+        }
+        if !lasts { frame.blank_glyphs(|glyph| matches!(glyph, FrameGlyph::Char { x, .. } if *x < 8.0)); }
+        let (pixels, ..) = draw(&mut h, Some(&mut RowCache::default()), &frame, 1.0, (TICK, true));
+        assert_eq!(px(&pixels, 13, 9), px(&pixels, 13, 41), "lasting ids: {lasts}");
+        assert!(px(&pixels, 13, 9)[1] == 255, "on the box");
+        assert!(pixels == draw(&mut h, None, &frame, 1.0, (TICK, true)).0, "lasting ids: {lasts}");
+    }
+}
+
+/// A line one sample wide goes over a film, to the right and then down, in
+/// cells as wide as the film's drawing or a pixel narrower: it shows in every
+/// cell at every step, from edge to edge, with nearly the same ink.
+#[test]
+fn a_thin_line_shows_at_every_step_in_every_cell() {
+    let mut h = try_harness().expect("films need a GPU adapter");
+    for (wide, scale, (width, height)) in [(14_u32, 1.3, (10.0, 20.0)), (13, 1.3, (10.0, 20.0)), (8, 1.05, (7.0, 12.0)), (11, 1.0, (10.0, 20.0))] {
+        for down in [false, true] {
+            let steps: Vec<_> = (0..wide).map(|step| Frame {
+                hold: Duration::from_millis(66), samples: (0..wide).map(|at| if at == step { 255 } else { 0 }).collect(),
+            }).collect();
+            let cell = if down { Cell { width: 1, height: wide } } else { Cell { width: wide, height: 1 } };
+            let line = Arc::new(Film::new(1, cell, &steps, 0).unwrap());
+            let rows: Vec<_> = (0..2_u8).map(|at| row(2.0 + f32::from(at) * height, 5, (width, height), Some(&line))).collect();
+            let (frame, mut kept) = (frame(rows, scale, 7), RowCache::default());
+            let edge = |at: f32| px::extent((at * scale + 0.5).floor());
+            for step in 0..wide {
+                let (pixels, _, wait) = draw(&mut h, Some(&mut kept), &frame, scale, (TICK * 2 * step, true));
+                assert!(wait.is_some());
+                for cell in 0..5_u8 {
+                    let (left, right) = (edge(3.0 + f32::from(cell) * width), edge(3.0 + f32::from(cell + 1) * width));
+                    let (top, bottom) = (edge(2.0), edge(2.0 + height));
+                    let ink = |x, y| f32::from(px(&pixels, x, y)[0]) / 255.0;
+                    let found: f32 = if down { (top..bottom).map(|y| ink(left, y)).sum() } else { (left..right).map(|x| ink(x, top)).sum() };
+                    let whole = px::of(if down { bottom - top } else { right - left }) / px::of(wide);
+                    assert!((0.8..1.2).contains(&(found / whole)), "{wide} at {scale}, step {step}, cell {cell}, down {down}: {found} of {whole}");
+                }
+            }
         }
     }
 }

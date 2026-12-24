@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use romacs_display_protocol::px;
-use romacs_motion::{Cast, Film};
+use romacs_motion::Film;
 use rustc_hash::FxHashSet;
 
 use romacs_display_protocol::font::{ResolvedFontId, ResolvedGlyphId};
@@ -34,7 +34,7 @@ pub(in crate::renderer) struct TextStreams {
     /// Coverage past the text area, blended over what is there.
     pub(super) overhang: PageRuns<CoverageGlyphInstance>,
     pub(super) ink: Option<Vec<Option<Rect>>>,
-    /// The films, whose quads are added to the mask's where they are placed.
+    /// The films, whose quads are made where their row is placed.
     pub(super) films: Vec<FilmMark>,
     /// Which of the pass's characters, by its place among them, drew each
     /// coverage quad: the mask's, the subpixel's, then the overhang's.
@@ -69,13 +69,14 @@ impl TextStreams {
             });
         }
         self.color.extend_mapped(&other.color, |_, vertices| vertices.map(|v| GlyphVertex { position: [v.position[0], v.position[1] + dy], ..v }));
-        self.films.extend(other.films.iter().map(|mark| mark.moved(dy, paint)));
     }
 
-    /// Add the quads of its films where they are now in PARAMS' target at
-    /// SCALE, and those drawn to CAST.
-    pub(in crate::renderer) fn place_films(&mut self, params: &FrameParams<'_>, scale: f32, cast: &mut Cast) {
-        for mark in std::mem::take(&mut self.films) { mark.draw(params, scale, &mut self.mask, cast); }
+    /// The films its characters show.
+    pub(in crate::renderer) fn films(&self) -> &[FilmMark] { &self.films }
+
+    /// Draw FILMS after its mask text.
+    pub(in crate::renderer) fn add_films(&mut self, films: &PageRuns<CoverageGlyphInstance>) {
+        self.mask.extend_mapped(films, |_, quad| quad);
     }
 
     /// The top and bottom of every quad it holds.
@@ -220,7 +221,7 @@ impl TextTessellator<'_, '_> {
             owner: u32::try_from(paint.index).unwrap_or(u32::MAX),
             clips: [paint.strict, paint.ink_clip],
             paint: (paint.fg, paint.bg),
-            boxed: paint.boxed,
+            boxed: paint.boxed.map(|(_, base)| base),
         };
         out.films.push(FilmMark::new((film, column), (entry, size), (cell, scale), paint));
         true

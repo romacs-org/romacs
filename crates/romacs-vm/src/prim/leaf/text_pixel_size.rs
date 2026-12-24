@@ -229,7 +229,7 @@ impl Leaf<'_> {
 
     /// The elements WINDOW shows of its buffer from FROM, a line start,
     /// through TO, in the pixels of a window-system frame (VM2-WTPS1).
-    pub(crate) fn window_shown_elements(&mut self, window: Value, from: i64, to: i64) -> std::result::Result<super::display_hosted::Elements, Fault> {
+    pub(crate) fn window_shown_elements(&mut self, window: Value, from: i64, to: i64, pixels: Option<u32>) -> std::result::Result<super::display_hosted::Elements, Fault> {
         let mut area = self.windows().text_area(window, "redisplay")?;
         area.hosted = true;
         let buffer = area.buffer;
@@ -238,7 +238,7 @@ impl Leaf<'_> {
             let top = leaf.windows().window_end(window)?.2;
             let point = leaf.vm.window_point_value(window).map_err(Fault::Error)?.as_integer().map_err(Fault::Error)?;
             let lnum = leaf.line_numbers(&area, top, point)?;
-            leaf.shown_elements(Self::view(&area, buffer, begv, zv, lnum), from, to)
+            leaf.shown_elements(Self::view(&area, buffer, begv, zv, lnum), from, to, pixels)
         })
     }
 
@@ -494,8 +494,7 @@ impl Leaf<'_> {
     }
     /// The line of the first element AREA's window shows of the current
     /// buffer from POS: past text there it hides or replaces with nothing.
-    /// Where the iterator refuses what it finds first (a `(when FORM ...)`
-    /// display specification), the row starts at POS.
+    /// An iterator error falls back to the line containing POS.
     fn shown_line(&mut self, area: &TextArea, pos: i64) -> std::result::Result<i64, Fault> {
         let buffer = self.vm.buffer_cell();
         let (begv, zv) = self.accessible_positions(buffer)?;

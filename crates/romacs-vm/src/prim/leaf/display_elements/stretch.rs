@@ -12,11 +12,11 @@
 //! `KIND` `filled`, `ring` or `match` (anything else draws no node), and
 //! each `FACE`'s foreground in the window gives its colour, the default
 //! face's when it names none.
-use super::{unsupported, Method, Origin, Shape, Source, R};
+use super::{Method, Origin, Shape, Source, R};
 use crate::prim::Kind;
 use romacs_display_protocol::px;
 use crate::Value;
-use romacs_layout_input::{FaceHandle, TreeConnector, TreeNodeKind};
+use romacs_layout_input::{FaceHandle, StretchWidth, TreeConnector, TreeNodeKind};
 
 /// A width never counts the line-number gutter. An alignment counts it
 /// once, before the first number or when anchored to the left or center.
@@ -44,7 +44,6 @@ impl Source<'_, '_> {
     /// character: a `:relative-width` counts a column, the band's space;
     /// `None` for another display.
     pub(in crate::prim::leaf) fn band_stretch(&mut self, spec: Value) -> Option<romacs_layout_input::StretchWidth> {
-        use romacs_layout_input::StretchWidth;
         let s = self.syms;
         if self.leaf.pair(spec).is_none_or(|(car, _)| car != s.space) { return None; }
         let plist = self.leaf.pair(spec).map_or(Value::NIL, |(_, p)| p);
@@ -55,25 +54,16 @@ impl Source<'_, '_> {
         }
         let origin = Origin { charpos: self.view.begv, string: Value::NIL, strpos: None, from_display: true, text_area: true, whitespace_under: false };
         Some(match self.stretch_shape(spec, origin) {
-            Ok(Shape::Stretch { width, zero_ok, .. }) => StretchWidth::Width { width, zero_ok },
+            Ok(Shape::Stretch { width, .. }) => width,
             Ok(Shape::RelativeStretch { factor, .. }) => StretchWidth::Width { width: px::truncate64(factor * px::signed64(column)), zero_ok: true },
-            Ok(Shape::Align { target, .. }) => StretchWidth::AlignTo(target),
-            // What the text's stretches refuse (a height of its own, physical
-            // units) shows as one column, as GNU's default width is.
             Ok(_) | Err(_) => StretchWidth::Width { width: column, zero_ok: false },
         })
     }
 
     /// `produce_stretch_glyph`'s width, before it depends on the x position.
-    /// In pixels, a height other than the face's is refused: the host
-    /// makes a stretch as tall as its face.
     pub(super) fn stretch_shape(&mut self, spec: Value, origin: Origin) -> R<Shape> {
         let s = self.syms;
         let plist = self.leaf.pair(spec).map_or(Value::NIL, |(_, p)| p);
-        for key in [":height", ":relative-height", ":ascent"] {
-            let key = self.leaf.intern(key);
-            if self.leaf.plist_value(plist, key) != Value::NIL { return Err(unsupported("of a space with its own height in a displayed window")); }
-        }
         let rule = self.stretch_rule(plist);
         let width = self.leaf.plist_value(plist, s.width);
         // shr-indent expresses indentation in the displayed face's
@@ -85,15 +75,14 @@ impl Source<'_, '_> {
             return Ok(Shape::RelativeStretch { factor, c: 0x20 });
         }
         if width != Value::NIL && let Some(tem) = self.pixels(width, &mut Alignment::Width)? {
-            return Ok(Shape::Stretch { width: px::truncate64(tem), zero_ok: true, rule });
+            return Ok(Shape::Stretch { width: self.fixed_space(plist, px::truncate64(tem), true), rule });
         }
         let relative = self.leaf.plist_value(plist, s.relative_width);
         if let Some(factor) = self.leaf.number_value(relative).filter(|&f| f > 0.0) {
             let c = if origin.string == Value::NIL { self.char_at(self.leaf.buffer_byte(self.view.buffer, origin.charpos)?) }
                 else { self.leaf.vm.str_view_from(origin.string, origin.strpos.unwrap_or(0)).and_then(|v| v.chars().next()).unwrap_or(0x20) };
             // FACTOR times the host's glyph of C (Org's table separators); a TAB's would depend on x.
-            if c == 0x09 || c == 0x0a { return Err(unsupported("of a space of relative width in a displayed window")); }
-            return Ok(Shape::RelativeStretch { factor, c });
+            if !matches!(c, 0x09 | 0x0a) { return Ok(Shape::RelativeStretch { factor, c }); }
         }
         let align = self.leaf.plist_value(plist, s.align_to);
         if align != Value::NIL {
@@ -103,11 +92,23 @@ impl Source<'_, '_> {
                     Alignment::Anchored(x) => x - self.view.left_margin,
                     _ => 0,
                 };
-                return Ok(Shape::Align { target: px::truncate64(offset).saturating_add(base), rule });
+                return Ok(Shape::Stretch { width: StretchWidth::AlignTo(px::truncate64(offset).saturating_add(base)), rule });
             }
         }
         // FRAME_COLUMN_WIDTH: one column.
-        Ok(Shape::Stretch { width: self.view.column, zero_ok: false, rule })
+        Ok(Shape::Stretch { width: self.fixed_space(plist, self.view.column, false), rule })
+    }
+
+    /// Numeric heights count frame lines. Invalid or unsupported height
+    /// and ascent expressions leave the other dimensions intact.
+    fn fixed_space(&mut self, plist: Value, width: i64, zero_ok: bool) -> StretchWidth {
+        let height = self.tree_get(plist, ":height");
+        let Some(lines) = self.leaf.number_value(height).filter(|n| n.is_finite() && *n >= 0.0) else {
+            return StretchWidth::Width { width, zero_ok };
+        };
+        let height = px::extent64(lines * f64::from(self.leaf.vm.window_state.line)).max(1);
+        let ascent = self.tree_get(plist, ":ascent").integer_value().filter(|n| (0..=100).contains(n));
+        StretchWidth::Sized { width, height, ascent: ascent.and_then(|n| u8::try_from(n).ok()) }
     }
 
     /// The rule PLIST's `:rule` asks for: a symbol `RuleStyle::from_name`
@@ -217,8 +218,7 @@ impl Source<'_, '_> {
             let name = self.leaf.symbol_name(prop)?;
             // visual-wrap combines a pixel offset and (N . width) columns.
             if name == "width" { return Ok(Some(px::signed64(self.view.column))); }
-            if ["in", "mm", "cm"].contains(&name.as_str()) { return Err(unsupported("of a display width in physical units")); }
-            if prop == s.height { return Err(unsupported("of a font-relative display width in a displayed window")); }
+            if prop == s.height || matches!(name.as_str(), "in" | "mm" | "cm") { return Ok(None); }
             if let Some(width) = self.window_element(prop, alignment) { return Ok(Some(width)); }
             self.leaf.vm.note_unknown();
             prop = self.leaf.variable_value(prop)?.unwrap_or(Value::NIL);
