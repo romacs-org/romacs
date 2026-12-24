@@ -463,50 +463,64 @@ single-line lists keep emoji slack."
          (multi (buffer-local-value 'romacs-list-multiline buffer)))
     (max 1 (- raw (if multi 1 3)))))
 
+(defun romacs-list--drop-selected (overlay)
+  "Delete OVERLAY, a selected row's, and those of the boxes in it."
+  (dolist (each (cons overlay (overlay-get overlay 'romacs-list-parts))) (delete-overlay each)))
+
 (defun romacs-list--clear-selection ()
   "Remove the whole-row selection overlay in the current buffer."
-  (when (overlayp romacs-list--selection-ov) (delete-overlay romacs-list--selection-ov))
-  (setq romacs-list--selection-ov nil))
+  (when romacs-list--selection-ov (setq romacs-list--selection-ov (romacs-list--drop-selected romacs-list--selection-ov))))
 
-(defun romacs-list--show-selected (overlay face)
-  "Give OVERLAY the look of the row at point: the list's
+(defun romacs-list--parts (overlay box)
+  "Overlays drawing again, on BOX, OVERLAY's, the boxes its row's text has:
+where that has the property `romacs-list-selected', its box when selected."
+  (cl-loop with at = (overlay-start overlay) with end = (overlay-end overlay)
+           while (setq at (text-property-not-all at end 'romacs-list-selected nil))
+           for own = (get-text-property at 'romacs-list-selected)
+           for part = (make-overlay at (setq at (next-single-property-change at 'romacs-list-selected nil end)))
+           do (overlay-put part 'priority -40) (overlay-put part 'romacs-block (list box own))
+           collect part))
+
+(defun romacs-list--selected-in (overlay window)
+  "Show OVERLAY, a selected row's, and the boxes in it in WINDOW alone."
+  (dolist (each (cons overlay (overlay-get overlay 'romacs-list-parts))) (overlay-put each 'window window)))
+
+(defun romacs-list--show-selected (overlay window face)
+  "Give OVERLAY, in WINDOW alone, the look of the row at point: the list's
 `romacs-list-selection-box', none off a row, or FACE in a list without."
-  (let ((row (get-text-property (overlay-start overlay) 'romacs-list-row)))
-    (overlay-put overlay 'romacs-block (and row romacs-list-selection-box (funcall romacs-list-selection-box row)))
-    (overlay-put overlay 'face (unless romacs-list-selection-box face))))
+  (let* ((row (get-text-property (overlay-start overlay) 'romacs-list-row))
+         (box (and row romacs-list-selection-box (funcall romacs-list-selection-box row))))
+    (mapc #'delete-overlay (overlay-get overlay 'romacs-list-parts))
+    (cl-loop for (property value) on `( priority -50 romacs-block ,box face ,(unless romacs-list-selection-box face)
+                                        romacs-list-parts ,(and box (romacs-list--parts overlay box)))
+             by #'cddr do (overlay-put overlay property value))
+    (romacs-list--selected-in overlay window)))
 
 (defun romacs-list--sync-selection ()
   "Update the multi-line row selection overlay at point, the only one its
 window shows: a command may run in a window selected for it alone, as a
 drawer's, and no window change function then says that it is."
-  (if-let* ((bounds (romacs-list-row-bounds)))
-      (progn
-        (if (overlayp romacs-list--selection-ov)
-            (move-overlay romacs-list--selection-ov (car bounds) (cdr bounds))
-          (setq romacs-list--selection-ov (make-overlay (car bounds) (cdr bounds) nil t nil)))
-        (romacs-list--show-selected romacs-list--selection-ov hl-line-face)
-        (overlay-put romacs-list--selection-ov 'window (selected-window))
-        (overlay-put romacs-list--selection-ov 'priority -50))
-    (romacs-list--clear-selection))
+  (pcase (romacs-list-row-bounds)
+    ('nil (romacs-list--clear-selection))
+    (`(,start . ,end)
+     (if (overlayp romacs-list--selection-ov) (move-overlay romacs-list--selection-ov start end)
+       (setq romacs-list--selection-ov (make-overlay start end nil t nil)))
+     (romacs-list--show-selected romacs-list--selection-ov (selected-window) hl-line-face)))
   (when romacs-list--inactive-ovs (romacs-list--unfocus (romacs-list--other-windows)))
   (force-mode-line-update))
 
 (defun romacs-list--window-row (window)
   "Where the row at WINDOW's point is, (START . END): its line, or its
 lines in a multi-line list."
-  (save-excursion
-    (goto-char (window-point window))
-    (or (and romacs-list-multiline (romacs-list-row-bounds))
-        (cons (pos-bol) (min (point-max) (1+ (pos-eol)))))))
+  (or (and romacs-list-multiline (romacs-list-row-bounds (window-point window)))
+      (save-excursion (goto-char (window-point window)) (cons (pos-bol) (min (point-max) (1+ (pos-eol)))))))
 
 (defun romacs-list--inactive-overlay (window)
   "The overlay of the row at point of WINDOW, unfocused, moved onto it."
   (let ((overlay (or (cdr (assq window romacs-list--inactive-ovs)) (make-overlay 1 1)))
         (row (romacs-list--window-row window)))
     (move-overlay overlay (car row) (cdr row) (current-buffer))
-    (overlay-put overlay 'window window)
-    (overlay-put overlay 'priority -50)
-    (romacs-list--show-selected overlay (if (eq hl-line-face 'romacs-list-row) 'romacs-list-row-inactive hl-line-face))
+    (romacs-list--show-selected overlay window (if (eq hl-line-face 'romacs-list-row) 'romacs-list-row-inactive hl-line-face))
     overlay))
 
 (defun romacs-list--highlights-p ()
@@ -525,7 +539,7 @@ does not highlight (`romacs-list--highlights-p')."
   (let* ((windows (and (romacs-list--highlights-p) windows))
          (kept (mapcar (lambda (window) (cons window (romacs-list--inactive-overlay window))) windows)))
     (dolist (pair romacs-list--inactive-ovs)
-      (unless (memq (car pair) windows) (delete-overlay (cdr pair))))
+      (unless (memq (car pair) windows) (romacs-list--drop-selected (cdr pair))))
     (setq romacs-list--inactive-ovs kept)))
 
 (defun romacs-list--sync-cursor-face ()
@@ -546,7 +560,7 @@ moved it there, and the row at point of each other window showing the
 list in `romacs-list-row-inactive' (`romacs-list--unfocus').  A window
 change function, which runs in the list's buffer."
   (dolist (overlay (list (bound-and-true-p hl-line-overlay) romacs-list--selection-ov))
-    (when (overlayp overlay) (overlay-put overlay 'window (selected-window))))
+    (when (overlayp overlay) (romacs-list--selected-in overlay (selected-window))))
   (when (eq (window-buffer (selected-window)) (current-buffer))
     (cond (romacs-list-multiline (romacs-list--sync-selection))
           ((bound-and-true-p hl-line-mode)
@@ -653,8 +667,7 @@ while the list shows one; else stop."
   (romacs-list--stop-ticker)
   (romacs-list--stop-banner)
   (romacs-list--clear-selection)
-  (mapc (lambda (pair) (delete-overlay (cdr pair))) romacs-list--inactive-ovs)
-  (setq romacs-list--inactive-ovs nil))
+  (romacs-list--unfocus nil))
 
 ;;; Windows
 
