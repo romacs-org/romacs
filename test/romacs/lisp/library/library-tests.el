@@ -496,6 +496,8 @@ Each is a function that has it arrive."
   "What a scan needs is there in a worker, which finds and tells files."
   (library-tests--with '("B/Anat/2015-Bones--Ann_Smith.pdf") (list (library-tests--source "B"))
     (should (equal (library-tests--titles "tag:anatomy smith") '("Bones")))
+    ;; The log is empty again, for it does not shrink by itself.
+    (should (eql 0 (file-attribute-size (file-attributes (concat library-database "-wal")))))
     (let ((told nil))
       (library-open (caar (library--select "SELECT path FROM items")) nil (lambda (&rest what) (setq told what)))
       (library-tests--await (lambda () told))

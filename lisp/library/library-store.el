@@ -97,6 +97,8 @@ Of an item that is kept `digest' says what it is, empty until that is read, and
   (unless (and (equal (car library--connection) library-database) (sqlitep (cdr library--connection)))
     (make-directory (file-name-directory (expand-file-name library-database)) t)
     (let ((database (sqlite-open library-database)))
+      ;; A scan's worker holds the lock for a moment as it empties the log.
+      (sqlite-pragma database "busy_timeout = 5000")
       (sqlite-pragma database "journal_mode = WAL")
       (sqlite-pragma database "synchronous = NORMAL")
       ;; What a statement might have to undo is else a file of its own on the disk.
