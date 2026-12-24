@@ -131,44 +131,47 @@ its place."
 
 (defun library-ui-preview--uncover (window from)
   "Have the row at WINDOW's point be above the one at FROM, the first covered.
-A command that scrolls takes point along, and any other the window."
+A command that scrolls takes point along, and any other the window.  Return
+whether something had to move."
   (with-selected-window window
-    (cond ((< (point) (window-start)) (set-window-start window (pos-bol)))
+    (cond ((< (point) (window-start)) (set-window-start window (pos-bol)) t)
           ((>= (point) from)
            (let ((lines (1+ (count-lines from (pos-bol)))))
              (if (and (symbolp this-command) (get this-command 'scroll-command))
                  (forward-line (- lines))
                (set-window-start window (save-excursion (goto-char (window-start))
                                                         (forward-line lines)
-                                                        (point)))))))))
+                                                        (point)))))
+           t))))
 
 (defun library-ui-preview-keep-clear (window)
   "Have this screen's layer, if it has one, cover no part of the row at
 WINDOW's point and of no other row a part, as they are displayed now."
   (when-let* ((layer library-ui-preview--layer) ((buffer-live-p layer))
-              (lines (buffer-local-value 'library-ui-preview--lines layer)))
-    (library-ui-preview--uncover window (car (library-ui-preview--room window lines)))
-    (library-ui-preview--put window lines)))
+              (lines (buffer-local-value 'library-ui-preview--lines layer))
+              (room (library-ui-preview--room window lines)))
+    (when (library-ui-preview--uncover window (car room))
+      (setq room (library-ui-preview--room window lines)))
+    (library-ui-preview--put window lines (cdr room))))
 
-(defun library-ui-preview--breathe (slack)
-  "Share SLACK, the pixels the card in the current buffer leaves, over and
-under it.  No line is lower than one of text."
-  (let ((over (max 1.0 (/ slack 2.0 (frame-char-height)))) (inhibit-read-only t))
+(defun library-ui-preview--breathe ()
+  "Share the room the card in the current buffer leaves in its place, over
+and under it.  No line is lower than one of text."
+  (let* ((line (frame-char-height)) (inhibit-read-only t)
+         (slack (- (car (last library-ui-preview--put-at)) (* library-ui-preview--lines line))))
     (put-text-property (point-min) (1+ (point-min)) 'display
-                       `(space :width (1) :height ,over :ascent 58))))
+                       `(space :width (1) :height ,(max 1.0 (/ slack 2.0 line)) :ascent 58))))
 
-(defun library-ui-preview--put (window lines)
-  "Put the layer, of a card of LINES, over WINDOW from a row to its foot."
-  (pcase-let* ((top (cdr (library-ui-preview--room window lines)))
-               (`(,left ,edge . ,_) (window-edges window t nil t))
-               (width (window-body-width window t)) (height (- (window-body-height window t) top
-                          library-ui-preview--edge))
+(defun library-ui-preview--put (window lines top)
+  "Put the layer, of a card of LINES, over WINDOW from TOP to its foot."
+  (pcase-let* ((`(,left ,edge . ,_) (window-edges window t nil t))
+               (width (window-body-width window t))
+               (height (- (window-body-height window t) top library-ui-preview--edge))
                (place (list window left edge top width height)))
     (unless (equal place (buffer-local-value 'library-ui-preview--put-at library-ui-preview--layer))
       (with-current-buffer library-ui-preview--layer
         (setq library-ui-preview--put-at place)
-        (library-ui-preview--breathe
-         (- height (* lines (frame-char-height (window-frame window))))))
+        (library-ui-preview--breathe))
       (let ((frame (romacs-layer-show library-ui-preview--layer
                                       :position `(pixel ,left ,(+ edge top))
                                       :root (window-frame window)
@@ -187,8 +190,12 @@ on the card and in the place there that they have under a few rows."
       (setq-local cursor-type nil truncate-lines t mode-line-format nil header-line-format nil)
       (erase-buffer)
       (insert " \n" (library-ui-preview-card lines)))
-    (setq library-ui-preview--lines (length lines) library-ui-preview--put-at nil))
-  (library-ui-preview-keep-clear window))
+    ;; A card as high as the last is where that was put after this command.
+    (if (and library-ui-preview--put-at (= library-ui-preview--lines (length lines)))
+        (library-ui-preview--breathe)
+      (setq library-ui-preview--lines (length lines) library-ui-preview--put-at nil)))
+  (unless (buffer-local-value 'library-ui-preview--put-at library-ui-preview--layer)
+    (library-ui-preview-keep-clear window)))
 
 (provide 'library-ui-preview)
 ;;; library-ui-preview.el ends here
