@@ -35,6 +35,11 @@
   "The agent board's header title."
   :group 'romacs-agent)
 
+;; A band takes its height from a named face, not from a plist.
+(defface romacs-agent-board-header-air '((t :height 1.7))
+  "The space that makes the board's header taller, below its title."
+  :group 'romacs-agent)
+
 (defface romacs-agent-board-filter '((t :inherit romacs-popup-key))
   "Active filter terms shown in the board's header."
   :group 'romacs-agent)
@@ -317,11 +322,11 @@ Each row is a plist of :kind (`thread', `history' or `more'),
   "ROW, WIDTH columns wide."
   (pcase (plist-get row :kind)
     ('section (romacs-agent-board--section-line row width))
-    ('fold (romacs-agent-board--fold-line row))
+    ('fold (romacs-agent-board--fold-line row width))
     ((or 'thread 'history) (romacs-agent-board--thread-line row width))
-    ('more (romacs-key-hint
-            (format "    %d more  (\\[romacs-agent-board-history] shows all)" (plist-get row :count))
-            'romacs-agent-board-meta))))
+    ('more (romacs-agent-board--entry (romacs-agent-glyph 'board-closed) (format "%d more" (plist-get row :count))
+                                      (romacs-key-hint "\\[romacs-agent-board-history] shows all" 'romacs-ui-card-note)
+                                      width))))
 
 (defun romacs-agent-board--looks-finished-p (row)
   "Whether ROW and its displayed workers look finished, without reading the store."
@@ -367,7 +372,9 @@ Each row is a plist of :kind (`thread', `history' or `more'),
                    romacs-agent-board--more-sessions))
          (right (or (romacs-agent-board--at-work rows)
                     (propertize (format "%d session%s" count (if (= count 1) "" "s")) 'face 'romacs-popup-also))))
-    (romacs-agent-board--band (romacs-truncate title (max 8 (- width (string-width right) 3))) right width)))
+    (concat (romacs-agent-board--band (romacs-truncate title (max 8 (- width (string-width right) 3))) right width)
+            ;; Air under it, which stays as the rows scroll below.
+            (propertize " " 'face 'romacs-agent-board-header-air 'display '(space :width 1)))))
 
 ;;; Drawing
 
@@ -564,13 +571,9 @@ On REFRESH keep unchanged rows of the same source and layout."
   "Know what others recorded once the current board has painted, and draw it."
   (romacs-agent-board--know-soon #'romacs-agent-board--draw-read))
 
-(defun romacs-agent-board--first-row ()
-  "Where the first row starts, past the banner."
-  (or (text-property-not-all (point-min) (point-max) 'romacs-list-row nil) (point-min)))
-
 (defun romacs-agent-board--windows-at-top ()
   "The windows that show the board from its start, point on its first row."
-  (let ((first (get-text-property (romacs-agent-board--first-row) 'romacs-list-row)))
+  (let ((first (get-text-property (point-min) 'romacs-list-row)))
     (seq-filter (lambda (window)
                   (and (= (window-start window) (point-min))
                        (eq (get-text-property (window-point window) 'romacs-list-row) first)))
@@ -586,13 +589,12 @@ way to its row."
     (setq romacs-agent-board--listing nil romacs-agent-board--unread nil)
     (when (romacs-list-windows (current-buffer)) (romacs-agent-board--redraw))
     (when top
-      (let ((first (romacs-agent-board--first-row)))
-        (dolist (window top)
-          (set-window-point window first)
-          (set-window-start window (point-min) t))
-        ;; Another window's place is not the selected one's.
-        (when (or (memq (selected-window) top) (not (eq (window-buffer) (current-buffer))))
-          (goto-char first)))
+      (dolist (window top)
+        (set-window-point window (point-min))
+        (set-window-start window (point-min) t))
+      ;; Another window's place is not the selected one's.
+      (when (or (memq (selected-window) top) (not (eq (window-buffer) (current-buffer))))
+        (goto-char (point-min)))
       (romacs-list-highlight))))
 
 (defun romacs-agent-board--fresh (row)

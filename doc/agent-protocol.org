@@ -443,7 +443,8 @@ JSON-RPC errors with numeric codes and =data.kind=:
   {"id": "...", "title": "...", "cwd": "...", "project": "...", "parent": null,
    "harness": "claude", "provider": "claude", "model": "...", "effort": null,
    "state": "starting|running|waiting-approval|idle|detached|unstarted|ended",
-   "key": "working", "pending": 0, "queued": 0, "activity": null, "turn_start": null,
+   "key": "working", "pending": 0, "queued": 0, "activity": null,
+   "objective": null, "reply": null, "turn_start": null,
    "input_seq": 0, "done_seq": 0, "seen_seq": null, "settled_seq": null, "failed": false,
    "last_time": 0.0, "cost": null, "context_used": null, "context_window": null,
    "workers": {"seq": 0, "running": []}, "children": 0}
@@ -451,6 +452,8 @@ JSON-RPC errors with numeric codes and =data.kind=:
   Every field is present; =null= means unknown.  =key= is the session's
   state as this machine's board shows it (its summary's =state-key=),
   made by the service alone: a client draws it, never derives it.
+  =objective= is what the session says it works on, =reply= the start of
+  its last reply's first line, as written.
   =pending= counts the session's pending requests.  =workers= is the
   work its harness runs on past a call (a =task='s =id=) as the service
   knows it, read together: =running= once its records through =seq= are
