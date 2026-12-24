@@ -55,6 +55,18 @@
   (read-only-kept-tests--check "*Find*" 'dired-insert-set-properties
                                (lambda () (with-temp-buffer (find-dired-with-command temporary-file-directory "true")))))
 
+(ert-deftest read-only-kept-when-find-does-not-start-or-a-hook-opens-the-buffer ()
+  (let ((find (lambda () (with-temp-buffer (find-dired-with-command temporary-file-directory "true"))))
+        (dired-mode-hook (list (lambda () (read-only-mode -1)))))
+    (save-window-excursion
+      (unwind-protect
+          (progn
+            (let ((shell-file-name "/nonexistent/sh")) (should-error (funcall find)))
+            (should (buffer-local-value 'buffer-read-only (get-buffer "*Find*")))
+            (funcall find)
+            (should (equal (read-only-kept-tests--state "*Find*") '(t t))))
+        (when (get-buffer "*Find*") (read-only-kept-tests--kill "*Find*"))))))
+
 (ert-deftest read-only-kept-when-the-ibuffer-question-fails ()
   (let (state)
     (cl-letf (((symbol-function 'ibuffer-columnize-and-insert-list) (lambda (&rest _) (insert "a") (signal 'quit nil))))
@@ -87,7 +99,9 @@
                                          (insert "one\rtwo\rthree") (setq buffer-invisibility-spec nil)
                                          (reftex-show-entry 5 8))))))
               (let ((reftex-display-copied-context-hook (list (lambda () (signal 'quit nil)))))
-                (condition-case nil (save-window-excursion (save-current-buffer (funcall (cdr run)))) (quit nil)))
+                (should (eq 'quit (condition-case nil
+                                      (progn (save-window-excursion (save-current-buffer (funcall (cdr run)))) 'done)
+                                    (quit 'quit)))))
               (let ((buffer (cl-find-if (lambda (b) (string-prefix-p (car run) (buffer-name b))) (buffer-list))))
                 (should (equal (list (car run) (and buffer (read-only-kept-tests--state buffer))) (list (car run) '(t t))))
                 (kill-buffer buffer)))
