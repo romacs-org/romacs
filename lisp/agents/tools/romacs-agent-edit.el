@@ -102,11 +102,11 @@
         (insert text))
       (when save
         (romacs-agent-tools--check-disk (current-buffer))
-        (condition-case err (save-buffer)
-          ((error quit)
-           ;; A failure after the write must leave the saved text in place.
-           (if (buffer-modified-p) (signal (car err) (cdr err))
-             (setq failure err))))))
+        (let ((before (visited-file-modtime)))
+          (condition-case err (save-buffer)
+            ((error quit)
+             (if (time-equal-p before (visited-file-modtime)) (signal (car err) (cdr err))
+               (setq failure err)))))))
     (undo-boundary)
     (when failure
       (user-error "%s was written. Save failed afterward. %s" buffer-file-name (error-message-string failure)))))
