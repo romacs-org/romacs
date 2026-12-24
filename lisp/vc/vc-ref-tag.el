@@ -19,8 +19,9 @@
   '((current accent check) (head warning commit)
     (bisect-first error error) (bisect-current warning search)
     (bisect-bad error error) (bisect-good success check) (bisect-skip muted missing)
-    (branch info vc-branch) (remote muted remote) (tag note tag) (other muted vc-stash))
-  "Each kind of ref in the order they show: (KIND TONE ICON-ROLE).")
+    (branch info vc-branch) (remote muted remote) (tag note tag) (other muted vc-stash) (worktree muted worktree))
+  "Each kind of ref in the order they show: (KIND TONE ICON-ROLE); last
+`worktree', what a status says of a linked one.")
 
 (defun vc-ref-tag--sign (role)
   "ROLE's icon, its plain symbol where the vc views show no icons."

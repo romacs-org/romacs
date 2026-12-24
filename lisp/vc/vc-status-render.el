@@ -5,10 +5,10 @@
 ;;; Commentary:
 ;; Pure formatting of a repository's status buffer (`vc-status.el'):
 ;; the persistent header line (no key hints), the aligned Magit-style
-;; header block with ref pills and tags, section headings with diffstat totals,
+;; header block with ref tags, section headings with diffstat totals,
 ;; log-style commit and stash rows, and worktree rows.  Faces inherit
 ;; theme faces and icons flow through `romacs-icon' on the `vc' surface;
-;; pills, tags' fitting and the rule under the header are lisp/ui/romacs-ui.el's,
+;; tags' fitting and the rule under the header are lisp/ui/romacs-ui.el's,
 ;; a ref's tag vc-ref-tag.el's.
 
 ;;; Code:
@@ -36,21 +36,6 @@
 
 (defface vc-status-clean '((t :inherit romacs-ui-success))
   "The indicator that the working tree has no uncommitted changes.")
-
-(defface vc-status-pill-head '((t :inherit (bold font-lock-constant-face romacs-ui-pill)))
-  "The header pill of the checked-out branch.")
-
-(defface vc-status-pill-remote '((t :inherit (font-lock-type-face romacs-ui-pill)))
-  "The header pill of the upstream branch.")
-
-(defface vc-status-pill-tag '((t :inherit (font-lock-string-face romacs-ui-pill)))
-  "The header pill of the nearest tag.")
-
-(defface vc-status-pill-detached '((t :inherit (bold warning romacs-ui-pill)))
-  "The header pill of a detached HEAD.")
-
-(defface vc-status-pill-ref '((t :inherit (shadow romacs-ui-pill)))
-  "A muted header pill.")
 
 (defface vc-status-ahead '((t :inherit romacs-ui-success))
   "Commits ahead of upstream or trunk.")
@@ -111,10 +96,6 @@
   (let* ((cut (vc-status-render--truncate text width))
          (gap (make-string (max 0 (- width (string-width cut))) ?\s)))
     (if (eq align 'right) (concat gap cut) (concat cut gap))))
-
-(defun vc-status-render--pill (name face &optional role)
-  "Format NAME as a header pill in FACE with optional ROLE icon."
-  (romacs-ui-pill name :face face :icon (vc-status-render--icon role)))
 
 (defun vc-status-render--tags (refs &optional exclude)
   "REFS, each (KIND . NAME), as a list of tags with a space after each,
@@ -246,19 +227,21 @@ scanning DATA's files."
                    (file-name-as-directory (file-truename (expand-file-name root))))
       main)))
 
+(defun vc-status-render--head-tag (data)
+  "What DATA's worktree has checked out, a branch or a lone commit, as a tag."
+  (if-let* ((branch (plist-get data :branch))) (vc-ref-tag 'current branch)
+    (vc-ref-tag 'head "detached")))
+
 (defun vc-status-render--header-cols (root data)
-  "Compute shared (:pill :dist) column widths for header rows of ROOT and DATA."
-  (let* ((branch (plist-get data :branch))
-         (head-pill (if branch
-                        (vc-status-render--pill branch 'vc-status-pill-head 'vc-branch)
-                      (vc-status-render--pill "detached" 'vc-status-pill-detached 'commit)))
+  "Compute shared (:tag :dist) column widths for header rows of ROOT and DATA."
+  (let* ((head-tag (vc-status-render--head-tag data))
          (up (plist-get data :upstream))
-         (up-pill (and up (vc-status-render--pill up 'vc-status-pill-remote 'vc-branch)))
-         (tag-pill (and (vc-status-render--tag-visible-p data) (vc-status-render--tag-pill data)))
+         (up-tag (and up (vc-ref-tag 'remote up)))
+         (near-tag (and (vc-status-render--tag-visible-p data) (vc-status-render--nearest-tag data)))
          (linked (and (vc-status-render--linked-main root data)
-                      (vc-status-render--pill "linked" 'vc-status-pill-ref 'worktree)))
+                      (vc-ref-tag 'worktree "linked")))
          (ab (and up (vc-status-render--ab (plist-get data :ahead) (plist-get data :behind)))))
-    (list :pill (+ 1 (apply #'max 0 (mapcar #'string-width (delq nil (list head-pill up-pill tag-pill linked)))))
+    (list :tag (+ 1 (apply #'max 0 (mapcar #'string-width (delq nil (list head-tag up-tag near-tag linked)))))
           :dist (if ab (string-width ab) 0))))
 
 (defun vc-status-render--head-row (data cols now width)
@@ -266,9 +249,6 @@ scanning DATA's files."
   (let* ((branch (plist-get data :branch))
          (oid (plist-get data :oid))
          (head (plist-get data :head))
-         (pill (if branch
-                   (vc-status-render--pill branch 'vc-status-pill-head 'vc-branch)
-                 (vc-status-render--pill "detached" 'vc-status-pill-detached 'commit)))
          (extra (vc-status-render--tags
                  (plist-get head :refs)
                  (delq nil (list branch "HEAD" (plist-get data :upstream)))))
@@ -276,8 +256,8 @@ scanning DATA's files."
          (age (vc-change-age (plist-get head :time) now))
          (subject (or (plist-get data :subject) ""))
          (dist-w (plist-get cols :dist))
-         (hash-col (+ vc-status-render--label-width (plist-get cols :pill) (if (> dist-w 0) (+ 2 dist-w) 0) 2))
-         (prefix (concat (vc-status-render--label "Head") pill
+         (hash-col (+ vc-status-render--label-width (plist-get cols :tag) (if (> dist-w 0) (+ 2 dist-w) 0) 2))
+         (prefix (concat (vc-status-render--label "Head") (vc-status-render--head-tag data)
                          (vc-status-render--align hash-col)
                          (if short (concat short "  ") "")))
          (used (+ hash-col (if short (+ (string-width short) 2) 0)))
@@ -302,11 +282,11 @@ scanning DATA's files."
            (short (and commit (propertize (or (plist-get commit :short)
                                               (vc-change-short (plist-get commit :id)))
                                           'face 'vc-change-id)))
-           (dist-col (+ vc-status-render--label-width (plist-get cols :pill) 2))
+           (dist-col (+ vc-status-render--label-width (plist-get cols :tag) 2))
            (dist-w (plist-get cols :dist))
            (hash-col (+ dist-col (if (> dist-w 0) (+ dist-w 2) 0)))
            (prefix (concat (vc-status-render--label "Upstream")
-                           (vc-status-render--pill upstream 'vc-status-pill-remote 'vc-branch)
+                           (vc-ref-tag 'remote upstream)
                            (unless (string-empty-p ab)
                              (concat (vc-status-render--align dist-col) ab))
                            (when short
@@ -317,26 +297,26 @@ scanning DATA's files."
               (if subject (vc-status-render--truncate subject (max 16 (- width used))) "")
               "\n"))))
 
-(defun vc-status-render--tag-pill (data)
-  "DATA's nearest tag as a pill, then its distance `+N' when HEAD is past it."
+(defun vc-status-render--nearest-tag (data)
+  "DATA's nearest tag as a tag, then its distance `+N' when HEAD is past it."
   (let* ((tag (plist-get data :tag))
          (distance (or (plist-get tag :distance) 0)))
-    (concat (vc-status-render--pill (plist-get tag :name) 'vc-status-pill-tag 'tag)
+    (concat (vc-ref-tag 'tag (plist-get tag :name))
             (if (> distance 0) (propertize (format " +%d" distance) 'face 'vc-status-age) ""))))
 
 (defun vc-status-render--tag-row (data)
   "Render the Tag row of DATA when a reachable tag exists."
   (when (vc-status-render--tag-visible-p data)
-    (concat (vc-status-render--label "Tag") (vc-status-render--tag-pill data) "\n")))
+    (concat (vc-status-render--label "Tag") (vc-status-render--nearest-tag data) "\n")))
 
 (defun vc-status-render--linked-row (root data cols owner)
   "Render the Worktree row when ROOT is a linked worktree of DATA's main root."
   (when-let* ((main (vc-status-render--linked-main root data)))
     (let* ((dist-w (plist-get cols :dist))
-           (info-col (+ vc-status-render--label-width (plist-get cols :pill)
+           (info-col (+ vc-status-render--label-width (plist-get cols :tag)
                         (if (> dist-w 0) (+ 2 dist-w) 0) 2)))
       (concat (vc-status-render--label "Worktree")
-              (vc-status-render--pill "linked" 'vc-status-pill-ref 'worktree)
+              (vc-ref-tag 'worktree "linked")
               (vc-status-render--align info-col)
               (when owner
                 (concat (vc-status-render--icon-space 'vc-agent 'vc-status-worktree-owner)
