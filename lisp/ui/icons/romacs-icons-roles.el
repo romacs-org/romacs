@@ -129,7 +129,7 @@ for a name Romacs Icons lacks."
     (library-paper "nf-md-text_box_outline" "▤" "P")
     (library-film "nf-md-movie_open_outline" "▶" "F")
     (library-series "nf-md-television_classic" "▣" "S")
-    (library-course "nf-md-school_outline" "◈" "C")
+    (library-course "nf-md-presentation_play" "◈" "C")
     (library-audiobook "nf-md-headphones" "♫" "A")
     (library-music "nf-md-music_box_outline" "♪" "M")
     (library-manual "nf-md-notebook_outline" "ⓘ" "I")
