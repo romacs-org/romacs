@@ -100,9 +100,9 @@ take their single row off the queue before launching."
   (let ((early (romacs-agent--per-turn-p session))
         (connection (romacs-agent-connection session))
         (marked nil))
-    (when early (romacs-agent--unkeep-items session parts))
     (unwind-protect
         (progn
+          (when early (romacs-agent--unkeep-items session parts))
           (dolist (part parts)
             (unless (or early (romacs-agent-item-id part))
               (setf (romacs-agent-item-id part) (romacs-agent--uuid)))
@@ -738,7 +738,7 @@ Return nil if ITEM is gone or not editable.  Signal a storage error."
 Return nil if ITEM is gone, not editable or the delete failed.
 With SIGNAL-FAILURE, signal a user error on a failed delete."
   (when (romacs-agent--queue-mine session item)
-    (let ((unkept (romacs-agent--unkeep-items session (list item))))
+    (let* ((inhibit-quit t) (unkept (romacs-agent--unkeep-items session (list item))))
       (if (eq (car-safe unkept) 'error)
           (progn
             (funcall (if signal-failure #'user-error #'message) "Message still queued: %s"

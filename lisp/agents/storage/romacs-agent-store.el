@@ -514,9 +514,9 @@ returns that same answer."
 
 (defun romacs-agent--unkeep-items (session items)
   "Remove ITEMS from SESSION's saved queue in one write.
-Clear their kept flags only on success.  Leave the mark while any
-message remains on disk, including those of uncertain delivery."
-  (let* ((id (romacs-agent-id session))
+Clear their kept flags only on success, before any quit.  Leave the mark
+while any message remains on disk, including those of uncertain delivery."
+  (let* ((inhibit-quit t) (id (romacs-agent-id session))
          (ids (cl-loop for item in items for key = (romacs-agent-item-id item)
                        when (and key (or (romacs-agent-item-kept item)
                                          (and (romacs-agent--keepable-p item)
