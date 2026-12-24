@@ -171,18 +171,19 @@ KNOWN is as `library-query-parse' takes it, by default the database's."
     (let ((library--few 0) (library--stretch 3) (library--budget 0))
       (should (equal (library-tests--titles "type:book filler") (cl-loop for i to 40 collect (format "Filler %02d" i))))
       (should (equal (library-tests--titles "lee tag:art year:2015") '("Hands")))
-      ;; One stretch at a time, none counted twice or left out.
-      (should (= (library-count (library-query "type:book filler") 100) 41))
-      (should (= (library-count (library-query "type:book filler") 7) 8))
-      (should (cdr (library-count-part (library-query "smith") 5)))
       (let ((source (library-rows (library-query "tag:many"))) (anchor 'last) (rows nil) (page nil))
         (while (progn (setq page (romacs-rows-ask source nil anchor 7 #'ignore) rows (append (plist-get page :rows) rows)
                             anchor `(before nil . ,(plist-get page :first)))
                       (plist-get page :less)))
         (should (equal (mapcar #'caddr rows) (cl-loop for i to 40 collect (format "Filler %02d" i))))))
-    (should (equal (mapcar (lambda (search) (library-count (library-query (car search)) (cdr search)))
-                           '(("tag:anatomy" . 5) ("filler" . 5) ("filler" . 41) ("" . 3) ("zzz" . 5)))
-                   '(2 6 41 4 0)))
+    ;; A count that is kept is what the search finds, and there is none of others.
+    (dolist (search '("" "tag:anatomy" "type:book" "in:B" "type:film"))
+      (should (equal (library-count-stored (library-query search)) (length (library-tests--titles search)))))
+    (dolist (search '("tag:ana,art" "-tag:art" "tag:man" "bones" "year:2015" "tag:art type:book"))
+      (should-not (library-count-stored (library-query search))))
+    (should (equal (mapcar #'library-count-values '(tag type source)) '(4 1 1)))
+    (should (equal (library-count-by 'tag nil 2) '(("many" . 41) ("anatomy" . 2))))
+    (should (equal (library-count-by 'tag (library-query "year:2015") 1) '(("anatomy" . 1))))
     (should (equal (library-count-by 'tag) '(("many" . 41) ("anatomy" . 2) ("art" . 1) ("atlas" . 1))))
     (should (equal (library-count-by 'tag (library-query "year:2015")) '(("anatomy" . 1) ("art" . 1) ("atlas" . 1))))
     ;; What a click puts there finds that value, whatever is in it.
@@ -617,7 +618,7 @@ Each is a function that has it arrive."
          (library-database (expand-file-name "of/library.sqlite" folder)))
     (unwind-protect
         (progn
-          (should (= (library-count (library-query "tag:x bones") 5) 0))
+          (should (equal (list (library-count-stored (library-query "")) (library-count-values 'tag)) '(0 0)))
           (should-not (or (library-item "0123456789ab") (library-continue 5) (library-count-by 'tag)
                           (library-count-by 'type (library-query "tag:x bones"))))
           (should (equal (mapcar #'cadr (nth 2 (library-query-complete "is:" 3))) '(0 0 0)))

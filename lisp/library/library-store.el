@@ -254,9 +254,13 @@ It has :id, :path, :title, :type, a symbol or nil, :year, :source, :tags,
 
 ;;;; Searches
 
-(defun library--counts (field)
-  "How many items have each value of FIELD: ((VALUE N)...), the most first."
-  (library--select "SELECT value, n FROM counts WHERE field = ? AND n > 0 ORDER BY n DESC, value" field))
+(defun library--counts (field &optional limit)
+  "How many items have each value of FIELD: ((VALUE N)...), the most first.
+With LIMIT, no more than that."
+  ;; Tags may be many, and have an index in this order.
+  (library--select (format "SELECT value, n FROM counts %s WHERE field = '%s' AND n > 0 ORDER BY n DESC, value LIMIT ?"
+                           (if (equal field "tag") "INDEXED BY counts_tags" "") field)
+                   (or limit -1)))
 
 (defun library--tags-named (name whole)
   "The tags there are that NAME stands for, as `library--known' has it."
@@ -349,44 +353,32 @@ and more to come.  QUERY is `library-query''s."
                (romacs-rows-source (lambda (_view anchor n _land) (library--looked-for where anchor n))
                                    :filters t :key (romacs-rows-source-key plain) :current (romacs-rows-source-current plain)))))))
 
-(defun library-count-part (query limit &optional after)
-  "How many items QUERY finds past AFTER: (N . NEXT).
-It looks for `library--budget' seconds.  NEXT is the AFTER to go on from, or
-nil when all were seen or N is past LIMIT."
-  (let* ((where (library-query-where query)) (driver (and (car where) (file-exists-p library-database) (library--driver query)))
-         (until (+ (float-time) library--budget)) (whole (or driver (null (car where)))) (n 0))
-    (while (let* ((end (unless whole (library--stretch-end after nil)))
-                  (all (library--and (and driver (cons (format "path IN (%s)" (car driver)) (cdr driver)))
-                                     (and after (cons "(words, path) > (?, ?)" after)) (and end (cons "(words, path) <= (?, ?)" end)) where)))
-             (cl-incf n (or (caar (apply #'library--select (format "SELECT count(*) FROM (SELECT 1 FROM items %s %s LIMIT %d)"
-                                                                   (if whole "" "INDEXED BY items_words")
-                                                                   (if (car all) (concat "WHERE " (car all)) "") (- (1+ limit) n))
-                                   (cdr all)))
-                            0))
-             (setq after (and (<= n limit) end))
-             (and after (< (float-time) until))))
-    (cons n after)))
+(defun library-count-stored (query)
+  "How many items QUERY finds if that is counted already, else nil.
+It is of everything and of one type, tag or source.  No item is looked at."
+  (pcase (plist-get query :terms)
+    ('nil (or (caar (library--select "SELECT sum(n) FROM counts WHERE field = 'type'")) 0))
+    (`(,(map :field :not (:values `(,value))))
+     (when-let* ((name (cdr (assoc field '(("type" . "type") ("tag" . "tag") ("in" . "source"))))) ((not not)) ((atom value)))
+       (or (caar (library--select "SELECT n FROM counts WHERE field = ? AND value = ?" name (format "%s" value))) 0)))))
 
-(defun library-count (query limit)
-  "How many items QUERY finds, or one more than LIMIT when there are more.
-It may read every item, too much to do at every key: see `library-count-part'."
-  (pcase-let ((`(,n . ,next) (library-count-part query limit)))
-    (while next
-      (pcase-let ((`(,more . ,on) (library-count-part query (- limit n) next))) (setq n (+ n more) next on)))
-    n))
+(defun library-count-values (field)
+  "How many values of FIELD, `type', `source' or `tag', there are."
+  (or (caar (library--select "SELECT count(*) FROM counts WHERE field = ? AND n > 0 AND value <> ''" (symbol-name field))) 0))
 
-(defun library-count-by (field &optional query)
+(defun library-count-by (field &optional query limit)
   "How many items there are by FIELD, `type', `source' or `tag'.
+With LIMIT no more values than that are told of.
 Returns ((VALUE . COUNT)...), the most first, a type being a symbol; those
 without one count as nil.  Of the items QUERY finds alone it looks at each
 of them, which is too much to do at every key."
   (let* ((name (symbol-name field)) (where (and query (library-query-where query)))
-         (counts (if (null (car where)) (library--counts name)
+         (counts (if (null (car where)) (library--counts name limit)
                    (apply #'library--select
-                          (format (if (eq field 'tag) "SELECT tag, count(*) FROM items JOIN tags USING (path) WHERE %s GROUP BY 1 ORDER BY 2 DESC, 1"
-                                    (format "SELECT ifnull(%s, ''), count(*) FROM items WHERE %%s GROUP BY 1 ORDER BY 2 DESC, 1" name))
+                          (format (if (eq field 'tag) "SELECT tag, count(*) FROM items JOIN tags USING (path) WHERE %s GROUP BY 1 ORDER BY 2 DESC, 1 LIMIT ?"
+                                    (format "SELECT ifnull(%s, ''), count(*) FROM items WHERE %%s GROUP BY 1 ORDER BY 2 DESC, 1 LIMIT ?" name))
                                   (car where))
-                          (cdr where)))))
+                          (append (cdr where) (list (or limit -1)))))))
     (mapcar (pcase-lambda (`(,value ,n)) (cons (unless (equal value "") (if (eq field 'type) (intern value) value)) n)) counts)))
 
 (defun library--states ()
