@@ -182,10 +182,9 @@ impl Vm {
     pub(crate) fn string_match_no_data(&mut self, pattern: Value, string: Value, key: Translation,
                                        translation: Option<regex::CaseTranslation>) -> std::result::Result<Option<usize>, prim::Fault> {
         if self.str_view(string).is_none() { return Err(prim::Fault::Wrong("stringp", string)); }
-        let pattern = if let Some(id) = self.regexp_plain_hit(pattern, false, key, None) {
-            NativePattern::Cached(id, None)
-        } else {
-            self.string_pattern(pattern, string, key, translation)?
+        let pattern = match self.regexp_hit(pattern, false, key, None) {
+            Some((id, false)) => NativePattern::Cached(id, None),
+            _ => self.string_pattern(pattern, string, key, translation)?,
         };
         self.native_search(pattern, MatcherText::String(string), None)
     }

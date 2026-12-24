@@ -1,8 +1,9 @@
 //! Lisp search boundary. The engine borrows text and returns byte offsets.
 use crate::{coordinates::ByteOffset, data::Object, line_events::Registers, lstring::{OwnedStr, StrView}, threaded::Escape, variable_runtime::Places, HashMap, Primitive, Result, Value, Vm, data, prim};
-use search::{BufferSearch, Outcome, Subject};
+use registers::Offsets;
+use search::Subject;
 use romacs_regex::{self as regex, EmacsStr, EmacsText};
-use std::{cell::Cell, ops::Range, sync::Arc};
+use std::{ops::Range, sync::Arc};
 mod syntax;
 pub(crate) use syntax::{parse_syntax_descriptor, VmSyntax};
 
@@ -150,14 +151,12 @@ pub(crate) struct PatternCache {
     /// The last literal search's string, quoted: its bytes are kept for
     /// the next.
     quoted: Vec<u8>,
-    /// The room of the registers before the last, for the next match.
-    // CELL(Plain)
-    registers: Cell<Registers>,
 }
 struct SearchSlots {
-    preserve_match_data: usize,
     match_buffer: usize,
     standard_syntax: usize,
+    /// `inhibit-changing-match-data`, whose value cell every search reads.
+    preserve_match_data: usize,
     /// `case-fold-search`, often buffer-local.
     case_fold: Places<1>,
     /// `search-spaces-regexp` (`compile.rs`).
@@ -232,14 +231,15 @@ impl PatternCache {
         self.find(pattern, posix, key).filter(|&slot| self.entries[slot].as_ref().is_some_and(|e| !e.compiled.reads_lookup()))
     }
     /// The pattern in SLOT (`find`), its use counted, and set for a search
-    /// of MULTIBYTE text when given.
+    /// of MULTIBYTE text when given; and whether it reads a syntax or
+    /// category table.
     #[inline]
-    fn touch(&mut self, slot: usize, multibyte: Option<bool>) -> Option<PatternId> {
+    fn touch(&mut self, slot: usize, multibyte: Option<bool>) -> Option<(PatternId, bool)> {
         self.clock += 1;
         let entry = self.entries.get_mut(slot)?.as_mut()?;
         entry.used = self.clock;
         if let Some(multibyte) = multibyte { entry.compiled.set_target_multibyte(multibyte); }
-        Some(PatternId { slot, serial: entry.serial })
+        Some((PatternId { slot, serial: entry.serial }, entry.compiled.reads_lookup()))
     }
     /// ENTRY cached for its source, in place of the least recently used at the bound.
     fn insert(&mut self, mut entry: CachedPattern) -> PatternId {
@@ -287,7 +287,7 @@ const _: fn() = || { fn send<T: Send>() {} send::<PatternCache>(); send::<String
 
 struct CachedPattern {
     source: Arc<[u8]>,
-    /// Whether a space is in it, which `search-spaces-regexp` may replace.
+    /// Whether it has a space that `search-spaces-regexp` may replace.
     spaced: bool,
     multibyte: bool,
     /// Compiled for the longest match (search.c `posix`).
@@ -364,20 +364,22 @@ impl Vm {
     }
     #[inline]
     fn search_slots(&mut self) -> &mut SearchSlots {
-        if self.mutator_rest.regexp_cache.slots.is_none() {
-            self.mutator_rest.regexp_cache.slots = Some(SearchSlots {
-                preserve_match_data: self.slot("inhibit-changing-match-data"),
-                match_buffer: self.slot("#:vm2-match-buffer"),
-                standard_syntax: self.slot("#:vm2-standard-syntax"),
-                case_fold: Places::new([self.slot("case-fold-search")]),
-                spaces: Places::new([self.slot("search-spaces-regexp")]),
-                lookup_properties: Places::new([self.slot("parse-sexp-lookup-properties")]),
-                scan: Places::new(SCAN_VARIABLES.map(|name| self.slot(name))),
-                forward_comment: Places::new([self.slot("forward-comment-function")]),
-                summaries: Places::new([self.slot("romacs-inhibit-syntax-summaries"), self.slot("romacs-syntax-summaries-check")]),
-            });
-        }
+        if self.mutator_rest.regexp_cache.slots.is_none() { self.find_search_slots(); }
         self.mutator_rest.regexp_cache.slots.as_mut().expect("found above")
+    }
+    #[cold]
+    fn find_search_slots(&mut self) {
+        self.mutator_rest.regexp_cache.slots = Some(SearchSlots {
+            match_buffer: self.slot("#:vm2-match-buffer"),
+            standard_syntax: self.slot("#:vm2-standard-syntax"),
+            preserve_match_data: self.slot("inhibit-changing-match-data"),
+            case_fold: Places::new([self.slot("case-fold-search")]),
+            spaces: Places::new([self.slot("search-spaces-regexp")]),
+            lookup_properties: Places::new([self.slot("parse-sexp-lookup-properties")]),
+            scan: Places::new(SCAN_VARIABLES.map(|name| self.slot(name))),
+            forward_comment: Places::new([self.slot("forward-comment-function")]),
+            summaries: Places::new([self.slot("romacs-inhibit-syntax-summaries"), self.slot("romacs-syntax-summaries-check")]),
+        });
     }
     /// The values in the current buffer of the variables AT names among
     /// the search slots, read where they were last found while that holds.
@@ -389,6 +391,11 @@ impl Vm {
         let values = self.find_places(&mut places)?;
         *at(self.search_slots()) = places;
         Ok(values)
+    }
+    /// The values `search_values` found, read in place while that holds.
+    #[inline]
+    fn kept_values<const N: usize>(&self, at: impl FnOnce(&SearchSlots) -> &Places<N>) -> Option<[Value; N]> {
+        self.read_places(at(self.mutator_rest.regexp_cache.slots.as_ref()?))
     }
     /// The values in the current buffer of [`SCAN_VARIABLES`], in order.
     pub(crate) fn scan_variables(&mut self) -> Result<[Value; SCAN_VARIABLES.len()]> {
@@ -409,86 +416,124 @@ impl Vm {
     pub(crate) fn syntax_table_symbol(&self) -> Value {
         Value::reference(self.known_captured(crate::known::Known::SyntaxTable) + 1, 7)
     }
+    /// Whether a search of the current buffer folds case, and whether it
+    /// keeps the match data as it is.
     #[inline]
-    fn regexp_preserve(&mut self) -> bool {
-        let slot = self.search_slots().preserve_match_data;
-        self.var(slot) != Value::NIL
+    fn regexp_obeys(&mut self) -> SearchResult<[bool; 2]> {
+        let [fold] = match self.kept_values(|slots| &slots.case_fold) {
+            Some(values) => values,
+            None => self.search_values(|slots| &mut slots.case_fold)?,
+        };
+        let preserve = self.search_slots().preserve_match_data;
+        Ok([fold != Value::NIL, self.var(preserve) != Value::NIL])
     }
-    /// The current buffer's binding: case-fold-search is often buffer-local.
-    fn regexp_case_fold(&mut self) -> SearchResult<bool> {
-        let [fold] = self.search_values(|slots| &mut slots.case_fold)?;
-        Ok(fold != Value::NIL)
+    /// STRING and where in it a search starts. An error in PATTERN's type,
+    /// which compiling it finds, comes before theirs.
+    #[inline]
+    fn string_subject(&self, pattern: Value, string: Value, start: Value) -> SearchResult<(StrView<'_>, usize)> {
+        let subject = self.regexp_subject(string).and_then(|view| Ok((view, search::string_start(string, start, view.chars)?)));
+        if subject.is_err() { self.regexp_subject(pattern)?; }
+        subject
     }
     fn regexp_string_match(&mut self, [pattern, string, start, inhibit]: [Value; 4], posix: bool) -> SearchResult<Value> {
-        self.regexp_subject(pattern)?;
-        let view = self.regexp_subject(string)?;
-        let from = search::string_start(string, start, view.chars)?;
-        let prepared = self.prepare_search(pattern, Subject::String(string), posix, view.multibyte)?;
-        let save = inhibit == Value::NIL && !prepared.preserve;
-        let mut registers = self.registers_room();
-        let armed = self.arm_regexp_quit();
+        let (view, from) = self.string_subject(pattern, string, start)?;
+        let subject = Subject::String(string);
+        let prepared = self.prepare_search(pattern, subject, posix, view.multibyte)?;
         let view = self.regexp_subject(string)?;
         // Use the string's cursor so increasing starts never reread a prefix.
-        let byte = if from == 0 || !view.multibyte || view.chars == view.bytes.len() { from } else {
+        let byte = if from == 0 || search::bytes_are_chars(view) { from } else {
             view.bytes.len() - self.str_view_from(string, from).map_or(0, |tail| tail.bytes.len())
         };
         let compiled = self.mutator_rest.regexp_cache.pattern(prepared.id)?;
         let syntax = prepared.source.map(|source| VmSyntax::new(self, source));
-        let found = search::string_match(&|| armed.due(), compiled, syntax::lookup(syntax.as_ref()), view, (byte, from), save.then_some(&mut registers));
+        let mut search = regex::Search::default();
+        let armed = self.arm_regexp_quit();
+        let found = search.find(compiled, search::whole(view.bytes, syntax::lookup(syntax.as_ref()), &|| armed.due()), byte, view.bytes.len());
         let due = armed.end();
+        let start = found.map(|found| found.map(|found| (found.start, search::string_positions(view, (byte, from))(found.start))));
+        let plain = search::bytes_are_chars(view);
         self.regexp_quit(due)?;
-        let found = found?;
-        self.regexp_publish(registers, Value::NIL);
-        let Some(at) = found else { return Ok(Value::NIL) };
-        Ok(Value::integer(at)?)
+        let Some(start) = start? else { return Ok(Value::NIL) };
+        let offsets = if plain { Offsets::Bytes(0) } else { Offsets::String(string, start) };
+        if inhibit == Value::NIL && !prepared.preserve { self.regexp_publish(Value::NIL, offsets, search.groups())?; }
+        Ok(Value::integer(start.1)?)
     }
 
-    /// For `looking-at`, BOUND means INHIBIT-MODIFY. The other primitives
-    /// move point after the search according to NOERROR.
+    /// `looking-at`: one match, at point. Most fail at their first byte, and
+    /// the others end in the chunk that byte is in.
+    fn regexp_looking_at(&mut self, pattern: Value, inhibit: Value, posix: bool) -> SearchResult<Value> {
+        let index = self.buffer_index()?;
+        let subject = Subject::Buffer(index);
+        let prepared = self.prepare_search(pattern, subject, posix, self.text_at(index)?.multibyte())?;
+        let compiled = self.mutator_rest.regexp_cache.pattern(prepared.id)?;
+        let text = self.text_at(index)?;
+        let Some(here) = chunked::Here::new(text, compiled) else { return Ok(Value::NIL) };
+        let mut search = chunked::Asked::default();
+        let armed = self.arm_regexp_quit();
+        let syntax = prepared.source.map(|source| VmSyntax::new(self, source));
+        let rebase = |base| { if let Some(s) = &syntax { s.set_base(base); } };
+        let query = chunked::Query { pat: compiled, syntax: syntax::lookup(syntax.as_ref()), rebase: &rebase, quit: &|| armed.due() };
+        let found = here.look(&mut search, query);
+        let offsets = Offsets::of_buffer(index, text);
+        let due = armed.end();
+        self.regexp_quit(due)?;
+        let found = found?.is_some();
+        if found && inhibit == Value::NIL && !prepared.preserve { self.regexp_publish(self.buffer_cell(), offsets, search.groups())?; }
+        Ok(Value::from_bool(found))
+    }
+
+    /// The searches of the current buffer, which move point as NOERROR says.
     fn regexp_buffer_search(&mut self, p: Primitive, posix: bool, [pattern, bound, noerror, repeat]: [Value; 4]) -> SearchResult<Value> {
         let count = search::repeat_count(p, repeat)?;
         self.regexp_subject(pattern)?;
         let index = self.buffer_index()?;
         let text = self.text_at(index)?;
-        let limit = if p == Primitive::LookingAt || bound == Value::NIL {
+        let limit = if bound == Value::NIL {
             None
         } else if let Some(Object::Marker(m)) = self.object_if(bound) {
             Some(self.attached_position(m)?.ok_or_else(|| Fault::Text("error", "Marker does not point anywhere".into()))?)
         } else {
             Some(bound.integer_value().ok_or_else(|| Fault::Wrong("integer-or-marker-p", bound))?)
         };
-        let search = BufferSearch::new(text, p, count, limit)?;
+        let limit = search::search_limit(text, count, limit)?;
         if count == 0 { return Ok(Value::integer(text.pt()?)?); }
         let subject = if matches!(p, Primitive::SearchForward | Primitive::SearchBackward) {
             Subject::Literal(index)
         } else { Subject::Buffer(index) };
         let prepared = self.prepare_search(pattern, subject, posix, text.multibyte())?;
-        // One borrow and one cursor for the match, whose first chunk is looked up once.
-        let text = self.text_at(index)?;
         let compiled = self.mutator_rest.regexp_cache.pattern(prepared.id)?;
-        let mut cursor = text.store_text().cursor();
-        if search.looking && search::fast_reject(text, &mut cursor, compiled) { return Ok(Value::NIL); }
-        let save = (!search.looking || bound == Value::NIL) && !prepared.preserve;
-        let mut registers = self.registers_room();
+        let text = self.text_at(index)?;
+        let mut search = chunked::ChunkSearch::new(text);
+        let mut before = Registers::new();
         let armed = self.arm_regexp_quit();
         let syntax = prepared.source.map(|source| VmSyntax::new(self, source));
         let rebase = |base| { if let Some(s) = &syntax { s.set_base(base); } };
         let query = chunked::Query { pat: compiled, syntax: syntax::lookup(syntax.as_ref()), rebase: &rebase, quit: &|| armed.due() };
-        let outcome = search.run(text, &mut cursor, query, save.then_some(&mut registers))?;
+        let found = search.run_repeat(query, count, limit, &mut before);
+        let mut search = search.asked();
+        let offsets = Offsets::of_buffer(index, text);
         let due = armed.end();
         self.regexp_quit(due)?;
-        // Even a failed repetition, or a search given up, publishes its last match.
-        self.regexp_publish(registers, self.buffer_cell());
-        let (point, result) = match outcome? {
-            Outcome::Looking(found) => return Ok(Value::from_bool(found)),
-            Outcome::Found(point, at) => (point, Some(at)),
-            Outcome::Missing if noerror == Value::NIL => return Err(Fault::Signal("search-failed", vec![pattern])),
-            Outcome::Missing if noerror == Value::TRUE => return Ok(Value::NIL),
-            Outcome::Missing => (search.limit, None),
+        let Ok(Some(point)) = found else {
+            // Even a failed repetition, or a search given up, publishes its last match.
+            if !before.is_empty() && !prepared.preserve { self.regexp_publish(self.buffer_cell(), offsets, before.into_iter())?; }
+            found?;
+            if noerror == Value::NIL { return Err(Fault::Signal("search-failed", vec![pattern])); }
+            if noerror != Value::TRUE { self.regexp_put_point(index, limit)?; }
+            return Ok(Value::NIL);
         };
+        let at = if prepared.preserve { search::buffer_position(self.text_at(index)?, point)? } else {
+            self.regexp_publish(self.buffer_cell(), offsets, search.groups())?;
+            let (start, end) = self.mutator.regexp.group(0).expect("just published");
+            if count > 0 { end } else { start }
+        };
+        self.regexp_put_point(index, point)?;
+        Ok(Value::integer(at)?)
+    }
+
+    fn regexp_put_point(&mut self, index: usize, byte: usize) -> SearchResult<()> {
         // A legacy primitive entered with no park holds its claim.
-        self.put_point(index, ByteOffset(point)).map_err(|_| Fault::Internal("point".into()))?;
-        Ok(result.map_or(Ok(Value::NIL), Value::integer)?)
+        self.put_point(index, ByteOffset(byte)).map(|_| ()).map_err(|_| Fault::Internal("point".into()))
     }
 
     fn regexp_primitive(&mut self, primitive: Primitive, start: usize, n: usize) -> SearchResult<Value> {
@@ -502,9 +547,8 @@ impl Vm {
             Op::PosixSearchBackward => (Op::ReSearchBackward, true),
             p => (p, false),
         };
-        let valid = crate::prim::arity(primitive.value())
-            .is_some_and(|(min, max)| n >= min && max.is_none_or(|max| n <= max));
-        if !valid {
+        let (min, max) = primitive.arity();
+        if n < min || max.is_some_and(|max| n > max) {
             return Err(Fault::Signal(
                 "wrong-number-of-arguments",
                 vec![primitive.value(), Value::integer(n)?],
@@ -528,6 +572,7 @@ impl Vm {
             Op::MatchString => self.regexp_match_string(args[0], args[1]),
             Op::MatchData => self.regexp_match_data(args[0], args[1], args[2]),
             Op::StringMatch => self.regexp_string_match(args, posix),
+            Op::LookingAt => self.regexp_looking_at(args[0], args[1], posix),
             _ => self.regexp_buffer_search(p, posix, args),
         }
     }

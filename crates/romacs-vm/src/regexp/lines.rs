@@ -229,14 +229,13 @@ impl Vm {
     }
 
     fn line_pattern_found(&mut self, pattern: Value) -> SearchResult<Option<super::PatternId>> {
-        if self.str_view(pattern).is_none() || self.regexp_preserve() {
-            return Ok(None);
-        }
+        if self.str_view(pattern).is_none() { return Ok(None); }
+        let [folded, preserve] = self.regexp_obeys()?;
+        if preserve { return Ok(None); }
         let spaces = self.slot("search-spaces-regexp");
         if !matches!(self.var(spaces), Value::NIL | Value::UNBOUND) {
             return Ok(None);
         }
-        let folded = self.regexp_case_fold()?;
         let id = match self.regexp_compiled_string(pattern, true, false, folded) {
             Ok(id) => id,
             Err(Fault::Signal(name, _)) if name != "quit" => return Ok(None),

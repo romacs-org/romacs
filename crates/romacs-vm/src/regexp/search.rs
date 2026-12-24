@@ -1,28 +1,15 @@
 //! Search borrowed subjects in byte coordinates. Convert only positions
 //! the caller will return to Lisp or publish as match data.
-use super::{Fault, SearchResult, chunked, fixnum};
+use super::{Fault, SearchResult, fixnum};
 use crate::{Primitive, Value, coordinates::{ByteOffset, CharOffset, text_count}, lstring::StrView, text_access::TextRef};
 use crate::line_events::Registers;
-use romacs_store::Cursor;
-use romacs_regex::{self as regex, Answer, CompiledPattern, Quit, Stop, SyntaxLookup};
+use romacs_regex::{self as regex, Answer, CompiledPattern, Quit, SyntaxLookup};
 
 #[derive(Clone, Copy)]
 pub(super) enum Subject {
     String(Value),
     Buffer(usize),
     Literal(usize),
-}
-
-pub(super) struct BufferSearch {
-    pub(super) looking: bool,
-    count: i64,
-    pub(super) limit: usize,
-}
-
-pub(super) enum Outcome {
-    Looking(bool),
-    Found(usize, usize),
-    Missing,
 }
 
 /// Internal multibyte text starts each character with a non-continuation byte.
@@ -35,7 +22,7 @@ fn characters_in(bytes: &[u8]) -> usize {
 pub(super) fn string_positions(view: StrView<'_>, mut last: (usize, usize)) -> impl FnMut(usize) -> usize {
     let end = (view.bytes.len(), view.chars);
     move |byte| {
-        if !view.multibyte || end.0 == end.1 { return byte; }
+        if bytes_are_chars(view) { return byte; }
         let byte = byte.min(end.0);
         // Compared one by one: a minimum over an iterator made a match cost
         // a tenth more instructions.
@@ -86,97 +73,54 @@ pub(super) fn whole<'a>(bytes: &'a [u8], syntax: &'a dyn SyntaxLookup, quit: Qui
     regex::Window { text: bytes, stop: bytes.len(), more: false, syntax, point: usize::MAX, quit }
 }
 
-/// The character of VIEW where a match starts, and with SAVE its registers.
-pub(super) fn string_match(quit: Quit<'_>, pattern: &CompiledPattern, syntax: &dyn SyntaxLookup, view: StrView<'_>,
-                           origin: (usize, usize), mut save: Option<&mut Registers>) -> Result<Option<usize>, Stop> {
-    let Some(found) = find(quit, pattern, syntax, view.bytes, origin.0, save.as_deref_mut())? else { return Ok(None) };
-    let mut position = string_positions(view, origin);
-    if let Some(registers) = save && view.multibyte && view.chars != view.bytes.len() {
-        place_registers(registers, &mut position);
-    }
-    Ok(Some(position(found.start)))
+/// Whether each character of VIEW is a byte.
+#[inline]
+pub(super) fn bytes_are_chars(view: StrView<'_>) -> bool {
+    !view.multibyte || view.chars == view.bytes.len()
 }
 
 pub(super) fn repeat_count(p: Primitive, repeat: Value) -> SearchResult<i64> {
-    let count = if p == Primitive::LookingAt || repeat == Value::NIL { 1 } else { fixnum(repeat)? };
+    let count = if repeat == Value::NIL { 1 } else { fixnum(repeat)? };
     Ok(if matches!(p, Primitive::ReSearchBackward | Primitive::SearchBackward) { -count } else { count })
 }
 
-/// Whether PATTERN cannot match at TEXT's point for the byte there, which
-/// CURSOR reads: the chunk it finds is the one the match then starts in.
-#[inline]
-pub(super) fn fast_reject<'a>(text: TextRef<'a>, cursor: &mut Cursor<'a>, pattern: &CompiledPattern) -> bool {
-    let point = text.point().0;
-    let first = if point >= text.accessible().end.0 { None } else {
-        match cursor.internal_bytes_at(point) {
-            Some((bytes, start)) => bytes.get(point - start).copied(),
-            None => text.store_text().bytes(point..point + 1).first().copied(),
-        }
-    };
-    pattern.rejects_first_byte(first)
-}
-
-fn buffer_position(text: TextRef<'_>, byte: usize) -> SearchResult<usize> {
+pub(super) fn buffer_position(text: TextRef<'_>, byte: usize) -> SearchResult<usize> {
     #[cfg(test)]
     if text.multibyte() { super::note(&super::CONVERTED, 1); }
     Ok(text.char_of_byte(ByteOffset(byte))?.0 + 1)
 }
 
-/// Bytes are characters in most texts. In another, pay for one store
-/// position lookup per match: the rest of the registers lie close together,
+/// The byte offsets REGISTERS as positions in a text whose characters are not
+/// all bytes, for one store position lookup: the registers lie close together,
 /// so count within the matched text.
-fn place_buffer_registers(text: TextRef<'_>, registers: &mut Registers) -> SearchResult<()> {
-    if !text.multibyte() || text.store_text().is_ascii() {
-        place_registers(registers, |byte| byte + 1);
-        return Ok(());
-    }
+pub(super) fn place_buffer_registers(text: TextRef<'_>, registers: &mut Registers) -> SearchResult<()> {
     let mut groups = registers.iter().flatten();
     let Some(&whole) = groups.next() else { return Ok(()) };
     let (first, last) = groups.fold(whole, |(lo, hi), &(start, end)| (lo.min(start), hi.max(end)));
     let base = buffer_position(text, first)?;
+    // No more than a byte has no character inside.
+    if last - first <= 1 {
+        place_registers(registers, |byte| base + (byte - first));
+        return Ok(());
+    }
     let bytes = text.store_text().bytes(first..last);
     place_registers(registers, |byte| base + characters_in(&bytes[..byte - first]));
     Ok(())
 }
 
-impl BufferSearch {
-    /// Check the side of point before clipping to the accessible text.
-    #[inline]
-    pub(super) fn new(text: TextRef<'_>, p: Primitive, count: i64, bound: Option<i64>) -> SearchResult<Self> {
-        let visible = text.accessible();
-        let limit = if let Some(bound) = bound {
-            let point = text_count(buffer_position(text, text.point().0)?);
-            if if count > 0 { bound < point } else { bound > point } {
-                return Err(Fault::Text("error", "Invalid search bound (wrong side of point)".into()));
-            }
-            let offset = CharOffset::clipped(bound, text.len_chars());
-            #[cfg(test)]
-            if text.multibyte() { super::note(&super::CONVERTED, 1); }
-            text.byte_of_char(offset)?.clamp(visible.start, visible.end)
-        } else if count > 0 { visible.end } else { visible.start };
-        Ok(Self { looking: p == Primitive::LookingAt, count, limit: limit.0 })
-    }
-
-    /// What came of it. REGISTERS, if given and empty, get the last match
-    /// even if a later one failed.
-    #[inline]
-    pub(super) fn run<'a>(&self, text: TextRef<'a>, cursor: &mut Cursor<'a>, query: chunked::Query<'_>, mut registers: Option<&mut Registers>)
-        -> SearchResult<Result<Outcome, Stop>> {
-        let mut search = chunked::ChunkSearch::new(text);
-        let point = search.run_repeat(cursor, query, self.looking, self.count, self.limit, registers.as_deref_mut());
-        if let Some(registers) = &mut registers { place_buffer_registers(text, registers)?; }
-        Ok(match point {
-            Err(stop) => Err(stop),
-            Ok(point) if self.looking => Ok(Outcome::Looking(point.is_some())),
-            Ok(None) => Ok(Outcome::Missing),
-            Ok(Some(point)) => {
-                let whole = registers.and_then(|registers| registers.first().copied().flatten());
-                let at = match whole {
-                    Some((start, end)) => if self.count > 0 { end } else { start },
-                    None => buffer_position(text, point)?,
-                };
-                Ok(Outcome::Found(point, at))
-            }
-        })
-    }
+/// How far COUNT searches from point may go, given Lisp's BOUND. Check the
+/// side of point before clipping to the accessible text.
+pub(super) fn search_limit(text: TextRef<'_>, count: i64, bound: Option<i64>) -> SearchResult<usize> {
+    let visible = text.accessible();
+    let limit = if let Some(bound) = bound {
+        let point = text_count(buffer_position(text, text.point().0)?);
+        if if count > 0 { bound < point } else { bound > point } {
+            return Err(Fault::Text("error", "Invalid search bound (wrong side of point)".into()));
+        }
+        let offset = CharOffset::clipped(bound, text.len_chars());
+        #[cfg(test)]
+        if text.multibyte() { super::note(&super::CONVERTED, 1); }
+        text.byte_of_char(offset)?.clamp(visible.start, visible.end)
+    } else if count > 0 { visible.end } else { visible.start };
+    Ok(limit.0)
 }
