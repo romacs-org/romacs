@@ -1,6 +1,11 @@
 ;;; romacs-agent-edit.el --- File and buffer edits for agent tools -*- lexical-binding: t; -*-
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 
+;;; Commentary:
+;; File and buffer tools share disk checks and a backup before the first edit.
+
+;;; Code:
+
 (require 'cl-lib)
 (require 'romacs-agent-calls)
 
@@ -86,53 +91,25 @@
       (when (integerp line) (goto-char (point-min)) (forward-line (1- line)))
       (romacs-mcp--object "name" (buffer-name) "tick" (buffer-modified-tick) "modified" (if (buffer-modified-p) t :false)))))
 
-(defun romacs-agent-tools--save-error ()
-  "Save, returning any failure, including a question in a before-save hook."
-  ;; basic-save-buffer demotes errors from before-save-hook and writes anyway.
-  (let ((tag (make-symbol "prompt")) (previous signal-hook-function))
-    (catch tag
-      (let ((signal-hook-function
-             (lambda (condition data)
-               (when (eq condition 'inhibited-interaction) (throw tag (cons condition data)))
-               (when previous (funcall previous condition data)))))
-        (condition-case err (progn (save-buffer) nil)
-          ((error quit) err))))))
-
-(defun romacs-agent-tools--save-edit (path)
-  "Signal before a write, return a warning if PATH may already have been written."
-  (let ((before (file-attributes path)))
-    (romacs-agent-tools--check-disk (current-buffer))
-    (when-let* ((err (romacs-agent-tools--save-error)))
-      ;; A writer or after-save hook can fail even after replacing the file.
-      ;; Ignore access time, which a read alone may change.
-      (if (and (buffer-modified-p)
-               (ignore-errors (equal (nthcdr 5 before) (nthcdr 5 (file-attributes path)))))
-          (signal (car err) (cdr err))
-        (format "%s may already have been written. Check disk and buffer before retrying. %s"
-                path (error-message-string err))))))
-
 (defun romacs-agent-tools--replace (text save)
-  "Replace the visited buffer with TEXT, keeping a refused SAVE reversible."
-  (let* ((path buffer-file-name) (file (or buffer-file-truename path))
-         (modified (buffer-modified-p)) (lock (file-locked-p file))
-         accepted warning)
-    (romacs-agent-tools--prepare-edit (current-buffer))
-    (unwind-protect
-        (progn
-          (atomic-change-group
-            (save-restriction
-              (widen)
-              (erase-buffer)
-              (insert text))
-            (when save (setq warning (romacs-agent-tools--save-edit path))))
-          (setq accepted t))
-      (unless accepted
-        (restore-buffer-modified-p modified)
-        (let ((now (file-locked-p file)))
-          (cond ((and (not lock) (eq now t)) (unlock-file file))
-                ((and (eq lock t) (not now)) (lock-file file))))))
+  "Replace the visited buffer with TEXT, rolling back a refused SAVE."
+  (romacs-agent-tools--prepare-edit (current-buffer))
+  (let (failure)
+    (atomic-change-group
+      (save-restriction
+        (widen)
+        (erase-buffer)
+        (insert text))
+      (when save
+        (romacs-agent-tools--check-disk (current-buffer))
+        (condition-case err (save-buffer)
+          ((error quit)
+           ;; A failure after the write must leave the saved text in place.
+           (if (buffer-modified-p) (signal (car err) (cdr err))
+             (setq failure err))))))
     (undo-boundary)
-    (when warning (user-error "%s" warning))))
+    (when failure
+      (user-error "%s was written. Save failed afterward. %s" buffer-file-name (error-message-string failure)))))
 
 (defun romacs-agent-tools--file-write (arguments)
   "Replace a file's buffer text; save only when asked."
