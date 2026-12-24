@@ -527,7 +527,7 @@ impl Vm {
         };
         let at = if prepared.preserve { search::buffer_position(self.text_at(index)?, point)? } else {
             self.regexp_publish(self.buffer_cell(), offsets, search.groups())?;
-            let (start, end) = self.mutator.regexp.group(0).expect("just published");
+            let (start, end) = self.mutator.regexp.group(0).ok_or_else(|| Fault::Internal("a match with no place".into()))?;
             if count > 0 { end } else { start }
         };
         self.regexp_put_point(index, point)?;
