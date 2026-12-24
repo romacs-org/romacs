@@ -111,11 +111,9 @@ is modified outside the Customize interface."
       (format "Return list of %s statements assigning to the block's \
 variables."
 	      name))
-    (funcall (if (fboundp 'defvar-1) #'defvar-1 #'set) ;Emacs-29
-             (intern (concat "org-babel-default-header-args:" name))
+    (defvar-1 (intern (concat "org-babel-default-header-args:" name))
              org-babel-default-header-args:shell)
-    (funcall (if (fboundp 'defvar-1) #'defvar-1 #'set) ;Emacs-29
-             (intern (concat "org-babel-header-args:" name))
+    (defvar-1 (intern (concat "org-babel-header-args:" name))
              org-babel-header-args:shell)))
 
 (defcustom org-babel-shell-names

@@ -5335,9 +5335,8 @@ The following commands are available:
     (dolist (c org-emphasis-alist st)
       (modify-syntax-entry (string-to-char (car c)) "w p" st))))
 
-(when (fboundp 'abbrev-table-put)
-  (abbrev-table-put org-mode-abbrev-table
-		    :parents (list text-mode-abbrev-table)))
+(abbrev-table-put org-mode-abbrev-table
+		  :parents (list text-mode-abbrev-table))
 
 (defun org-find-invisible-foreground ()
   (let ((candidates (remove
@@ -16386,7 +16385,7 @@ PROCESSING-TYPE is the conversion method to use, as a symbol.
 
 Some of the options can be changed using the variable
 `org-format-latex-options', which see."
-  (when (and overlays (fboundp 'clear-image-cache)) (clear-image-cache))
+  (when overlays (clear-image-cache))
   (unless (eq processing-type 'verbatim)
     (let* ((math-regexp "\\$\\|\\\\[([]\\|^[ \t]*\\\\begin{[A-Za-z0-9*]+}")
 	   (cnt 0)
@@ -20560,7 +20559,6 @@ It is saved as per `org-yank-image-save-method'.  The name for the
 image is prompted and the extension is automatically added to the
 end."
   (cl-assert (fboundp 'mailcap-mime-type-to-extension)) ; Emacs >=29
-  (cl-assert (fboundp 'file-name-with-extension)) ; Emacs >=28
   (let* ((ext (symbol-name
                (with-no-warnings ; Suppress warning in Emacs <29
                  (mailcap-mime-type-to-extension mimetype))))
@@ -20677,10 +20675,7 @@ When nil, use `org-attach-method'."
 PROMPT is the prompt string.  CHOICES is a list of choices.  Each
 choice is a list of (key description value).  VALUE from the selected
 choice is returned."
-  (if (null (and
-             ;; Emacs <=28 does not have `use-dialog-box-p'.
-             (fboundp 'use-dialog-box-p)
-             (use-dialog-box-p)))
+  (if (null (use-dialog-box-p))
       (progn
         (setq choices
               (mapcar
