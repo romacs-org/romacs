@@ -21,7 +21,7 @@ fn small(n: usize) -> u32 { u32::try_from(n).expect("a test's numbers are small"
 fn small_seed(seed: u64) -> usize { usize::try_from(seed).expect("a test's seeds are small") }
 
 /// xorshift64*: enough randomness for inputs, the same on every run.
-struct Rng(u64);
+pub(super) struct Rng(pub(super) u64);
 
 impl Rng {
     fn next(&mut self) -> u64 {
@@ -119,7 +119,7 @@ fn tree(rng: &mut Rng) -> TreeConnector {
         rail_color: [90; 3], active_color: [20, 90, 200], node_color: [200, 40, 40] }
 }
 
-fn snapshot(rng: &mut Rng, id: u64) -> WindowSnapshot {
+pub(super) fn snapshot(rng: &mut Rng, id: u64) -> WindowSnapshot {
     let faces = faces(rng);
     let lines = rng.below(30) + 1;
     let utf8 = text(rng, lines, 14);
@@ -166,10 +166,10 @@ fn snapshot(rng: &mut Rng, id: u64) -> WindowSnapshot {
     WindowSnapshot { id, width: *rng.pick(&[120, 333, 600, 1000]), height: *rng.pick(&[60, 300, 700]), start_byte, point_byte, bidi: romacs_layout_input::BidiPolicy::default(), buffer_version: 1,
         text: TextSlice { utf8, face_runs, raw, extends }, mode_line, mode_line_face: FaceHandle(0), header_line, header_line_face: FaceHandle(1),
         vscroll_px: if rng.chance(10) { *rng.pick(&[5, 30]) } else { 0 }, hscroll, faces: faces.into(), tab_width: *rng.pick(&[8, 4]), wrap, cursor_off: false,
-        cursor: CursorKinds::default(), stretches, images, wrap_flips, prefixes: vec![], blocks: vec![], line_numbers, chrome, underline_rules: UnderlineRules::default(), band_stretches: BandStretches::default(), header_line_rule: None }
+        cursor: CursorKinds::default(), stretches, images, wrap_flips, prefixes: vec![], blocks: vec![], films: vec![], line_numbers, chrome, underline_rules: UnderlineRules::default(), band_stretches: BandStretches::default(), header_line_rule: None }
 }
 
-fn frame(windows: Vec<WindowSnapshot>) -> FrameSnapshot {
+pub(super) fn frame(windows: Vec<WindowSnapshot>) -> FrameSnapshot {
     let width = windows.iter().map(|w| w.width + w.chrome.left_fringe + w.chrome.right_fringe).max().unwrap_or(1);
     let mut y = 0;
     let windows = windows.into_iter().map(|snapshot| {
@@ -183,7 +183,7 @@ fn frame(windows: Vec<WindowSnapshot>) -> FrameSnapshot {
 
 /// Lay FRAME out with ENGINE, asked and painted: the engine checks each
 /// window against its layout whole.
-fn both(engine: &mut LayoutEngine, frame: &FrameSnapshot, presentation: u64) {
+pub(super) fn both(engine: &mut LayoutEngine, frame: &FrameSnapshot, presentation: u64) {
     let selected = frame.windows[0].snapshot.id;
     engine.lay_out(frame, &romacs_layout_input::OneColumn).unwrap();
     engine.layout_frame(&std::rc::Rc::new(frame.clone()), presentation, Some((selected, Color::from_pixel(0x00ff_ffff)))).unwrap();
@@ -276,6 +276,8 @@ fn edits_to_a_long_line_lay_out_as_whole() {
             window.point_byte = at.min(window.text.utf8.len());
             while !window.text.utf8.is_char_boundary(window.point_byte) { window.point_byte -= 1; }
             window.start_byte = if step % 3 == 0 { 5 } else { 0 };
+            // A word moves the columns after it: no row there is as it was.
+            if wrap != LineWrap::Word { window.films = crate::films::tests::marked(&window.text.utf8); }
             both(&mut engine, &frame(vec![window.clone()]), step + 1);
         }
         let counts = engine.counts().0;
