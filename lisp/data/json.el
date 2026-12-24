@@ -789,6 +789,21 @@ The function `json-pretty-print' uses `replace-region-contents'
 \(which see) passing the value of this variable as argument
 MAX-SECS.")
 
+(defun json--read-ordered ()
+  "Read the JSON value at point, each object as a plist in its own order.
+Its keywords, printed without their colon, keep every key as it was."
+  (let ((start (point)))
+    (condition-case nil
+        (json-parse-buffer :object-type 'plist
+                           :null-object json-null :false-object json-false)
+      ;; `json-read' takes some text the native reader rejects, such as a
+      ;; comma after the last element.
+      (json-error
+       (goto-char start)
+       (let ((json-object-type 'plist)
+             (json-key-type 'keyword))
+         (json-read))))))
+
 (defun json-pretty-print (begin end &optional minimize)
   "Pretty-print selected region.
 With prefix argument MINIMIZE, minimize it instead."
@@ -796,17 +811,13 @@ With prefix argument MINIMIZE, minimize it instead."
   (let ((json-encoding-pretty-print (null minimize))
         ;; Distinguish an empty object from 'null'.
         (json-null :json-null)
-        ;; Ensure that ordering is maintained.
-        (json-object-type 'alist)
-        ;; Ensure that keys survive roundtrip (bug#24252, bug#42545).
-        (json-key-type 'string)
         (orig-buf (current-buffer)))
-    ;; Strategy: Repeatedly `json-read' from the original buffer and
+    ;; Strategy: Repeatedly read a value from the original buffer and
     ;; write the pretty-printed snippet to a temporary buffer.
     ;; Use `replace-region-contents' to swap the original
     ;; region with the contents of the temporary buffer so that point,
     ;; marks, etc. are kept.
-    ;; Stop as soon as we get an error from `json-read'.
+    ;; Stop as soon as we get an error from reading.
     (with-temp-buffer
       (let ((tmp-buf (current-buffer)))
         ;; This apparently affords decent performance gains in `json--print'.
@@ -821,7 +832,7 @@ With prefix argument MINIMIZE, minimize it instead."
                   (skip-chars-forward " \t\n")
                   (condition-case nil
                       (let ((beg (point))
-                            (json (json-read))
+                            (json (json--read-ordered))
                             (standard-output tmp-buf))
                         (with-current-buffer tmp-buf
                           (erase-buffer) (json--print json))
@@ -833,7 +844,7 @@ With prefix argument MINIMIZE, minimize it instead."
                          ;; from the size of the region?
                          64)
                         'keep-going)
-                    ;; EOF is expected because we json-read until we hit
+                    ;; EOF is expected because we read until we hit
                     ;; the end of the narrow region.
                     (json-end-of-file nil))))))))))
 
