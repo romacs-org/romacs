@@ -168,10 +168,15 @@
     (should (equal '(search "x" nil 200) (gnosis-test-library-ui--last 'search)))))
 
 (ert-deftest gnosis-test-library-ui-empty-filter-never-searches-all ()
-  "A filter matching no source refuses to search rather than search all."
+  "A filter matching no source refuses to search rather than search all.
+It reads a document's file name but not the directories it is in."
   (gnosis-test-library-ui--with (gnosis-test-library-ui--books)
-    ;; The filter also reads file names, and a temporary one may hold "zzz".
-    (setq gnosis-library-ui--filter "no such source")
+    (setq gnosis-library-ui--filter "p.pdf")
+    (gnosis-library-ui--redraw)
+    (should (string-search "Physiology" (buffer-string)))
+    (should-not (string-search "Anatomy" (buffer-string)))
+    ;; Every document is in a directory of this name.
+    (setq gnosis-library-ui--filter "gnosis-library-ui")
     (gnosis-library-ui--redraw)
     (should (string-search "No source matches this filter." (buffer-string)))
     (setq gnosis-test-library-ui--calls nil)
