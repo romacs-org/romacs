@@ -259,7 +259,8 @@ found at two paths, are left for the user to tell apart."
 
 (defun library-scan--known (database name)
   "What DATABASE has of the source NAME, by path.
-Each is [TITLE WORDS TYPE YEAR DIGEST TAGS MINE].  TAGS are what a scan gave it and MINE those the user did."
+Each is [TITLE WORDS TYPE YEAR DIGEST TAGS MINE].  A scan gave it its
+TAGS, and the user those of MINE."
   (let ((known (make-hash-table :test #'equal)))
     (pcase-dolist (`(,path . ,rest) (sqlite-select database "SELECT path, title, words, type, year, digest FROM items WHERE source = ?" (list name)))
       (puthash path (vconcat rest [nil nil]) known))

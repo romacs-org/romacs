@@ -17,8 +17,9 @@
     file))
 
 (defun library-tests--await (done)
-  "Wait until DONE returns non-nil."
-  (with-timeout (60 (error "Nothing came")) (while (not (funcall done)) (isolate-poll) (accept-process-output nil 0.01))))
+  "Wait until DONE returns non-nil.
+A worker took up to 25 seconds to start on a host with a load of 100."
+  (with-timeout (300 (error "Nothing came: %S" (list library--scan library--reading library--awaited))) (while (not (funcall done)) (isolate-poll) (accept-process-output nil 0.01))))
 
 (defun library-tests--settled-p ()
   "Whether no worker or write is under way."
@@ -252,6 +253,27 @@ KNOWN is as `library-query-parse' takes it, by default the database's."
         (should (stringp (cadr told)))
         (library-done id)
         (should-not (library-continue 5)))))))
+
+(ert-deftest library-lookups-make-no-database ()
+  "Who never used the Library has none for a link looked up in it."
+  (let* ((folder (make-temp-file "library-tests-" t)) (library--connection nil)
+         (library-database (expand-file-name "of/library.sqlite" folder)))
+    (unwind-protect
+        (progn
+          (should-not (or (library-item "0123456789ab") (library-continue 5) (library-count-by 'tag)))
+          (should (equal (mapcar #'cadr (nth 2 (library-query-complete "is:" 3))) '(0 0 0)))
+          (should-error (library-follow "0123456789ab::page=1") :type 'user-error)
+          (should-not (directory-files folder nil "of"))
+          (library-add "https://example.org/" "A page")
+          (should (file-exists-p library-database)))
+      (when library--connection (sqlite-close (cdr library--connection)))
+      (delete-directory folder t))))
+
+(ert-deftest library-links-have-an-id-and-no-empty-place ()
+  (should (equal (mapcar #'library-link-parts '("ab12" "ab12::page=1" "::page=1" "ab12::" "" "ab12:page=1"))
+                 '(("ab12") ("ab12" . "page=1") nil nil nil nil)))
+  (dolist (link '("::page=1" "ab12::"))
+    (should (string-prefix-p "Not a link" (cadr (should-error (library-follow link) :type 'user-error))))))
 
 (ert-deftest library-progress-is-told-only-when-known ()
   (cl-flet ((far (&rest place) (library-progress (list :path "/x" :place place))))

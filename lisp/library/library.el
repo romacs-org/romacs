@@ -115,7 +115,12 @@ Of `tags', what is `mine' the user or an agent wrote and no scan touches.
       (setq library--connection (cons library-database database))))
   (cdr library--connection))
 
-(defun library--select (sql &rest values) "The rows SQL finds with VALUES." (sqlite-select (library--database) sql values))
+(defun library--select (sql &rest values)
+  "The rows SQL finds with VALUES, none while there is no database.
+Looking makes none: links are looked up for who never had a Library."
+  (when (or (equal (car library--connection) library-database) (file-exists-p library-database))
+    (sqlite-select (library--database) sql values)))
+
 (defun library--do (sql &rest values) "Execute SQL with VALUES." (sqlite-execute (library--database) sql values))
 
 ;;;; Scans
@@ -221,7 +226,7 @@ One made there meanwhile that is kept has the path."
 (defun library--items (rest &rest values)
   "The items REST, SQL after the table's name, finds with VALUES."
   (mapcar #'library-row-item
-          (sqlite-select (library--database) (format "SELECT path, %s FROM items %s" (string-join library--columns ", ") rest) values)))
+          (apply #'library--select (format "SELECT path, %s FROM items %s" (string-join library--columns ", ") rest) values)))
 
 (defun library-item (id-or-path)
   "The item with the id or at the path ID-OR-PATH, a plist, or nil.
@@ -359,7 +364,7 @@ of them, which is too much to do at every key."
   (pcase-let ((`((,reading ,done)) (library--select "SELECT (SELECT count(*) FROM items WHERE opened IS NOT NULL AND done IS NULL),
                                                             (SELECT count(*) FROM items WHERE done IS NOT NULL)"))
               (`((,all)) (library--select "SELECT ifnull(sum(n), 0) FROM counts WHERE field = 'type'")))
-    `(("reading" ,reading clock) ("done" ,done check) ("new" ,(- all reading done) library))))
+    `(("reading" ,(or reading 0) clock) ("done" ,(or done 0) check) ("new" ,(- (or all 0) (or reading 0) (or done 0)) library))))
 
 (defun library--candidates (field typed)
   "The values of FIELD, as `library-query-candidates' takes them.
@@ -602,9 +607,9 @@ PATH, PLACE and FIELDS are as `library--show' takes them."
     (while up
       (push up paths)
       (let ((next (file-name-directory (directory-file-name up)))) (setq up (unless (equal next up) next))))
-    (caar (sqlite-select (library--database) (format "SELECT path FROM items WHERE path IN (%s) ORDER BY length(path) DESC LIMIT 1"
-                                                     (mapconcat (lambda (_) "?") paths ","))
-                         paths))))
+    (caar (apply #'library--select (format "SELECT path FROM items WHERE path IN (%s) ORDER BY length(path) DESC LIMIT 1"
+                                           (mapconcat (lambda (_) "?") paths ","))
+                 paths))))
 
 (defun library--found (file)
   "The path of the item FILE is or is in, made one now if there is none."
@@ -678,17 +683,25 @@ Without ID-OR-PATH it is to where the current buffer is in its item."
                (fields (if whole "" (library--fields place path))))
     (org-link-make-string (concat "library:" id (if (equal fields "") "" "::") fields) title)))
 
+(defun library-link-parts (link)
+  "What LINK, the part of a link after library:, names: (ID . FIELDS), or nil.
+FIELDS is nil when it names no place.  An empty id or place is no link."
+  (when (string-match "\\`\\([^:]+\\)\\(?:::\\([^:]+\\)\\)?\\'" link)
+    (cons (match-string 1 link) (match-string 2 link))))
+
 ;;;###autoload
 (defun library-follow (link &optional _)
   "Open what LINK, the part of a link after library:, names."
-  (pcase-let ((`(,id ,fields) (split-string link "::"))) (library-open id fields)))
+  (pcase (library-link-parts link)
+    (`(,id . ,fields) (library-open id fields))
+    (_ (user-error "Not a link to an item of the Library: %s" link))))
 
 ;;;###autoload
 (defun library--export (link description _backend info)
   "What an exported LINK reads: DESCRIPTION, else the item's title.
 INFO is what the exporter goes by."
   (or description
-      (when-let* ((title (plist-get (library-item (car (split-string link "::"))) :title))) (org-export-data title info))))
+      (when-let* ((title (plist-get (and-let* ((parts (library-link-parts link))) (library-item (car parts))) :title))) (org-export-data title info))))
 
 ;;;###autoload
 (with-eval-after-load 'ol
