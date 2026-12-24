@@ -73,11 +73,14 @@
     (should (eq (get-text-property 0 'face text) 'vc-log-graph-lane-2))
     (should (eq (get-text-property 2 'face text) 'vc-log-graph-commit))
     (should (string-suffix-p "Merge: a subject, with\0 a NUL-free tail" text))
-    (dolist (chip '(("feat" . vc-log-graph-current) ("main" . vc-log-graph-branch)
-                    ("origin/main" . vc-log-graph-remote) ("v1.0" . vc-log-graph-tag) ("stash" . vc-log-graph-ref)))
-      (let ((at (string-search (concat (car chip) " ") text)))
+    (dolist (ref '((current . "feat") (branch . "main") (remote . "origin/main") (tag . "v1.0") (other . "stash")))
+      (let ((at (string-search (substring-no-properties (vc-ref-tag (car ref) (cdr ref))) text)))
         (should at)
-        (should (memq (cdr chip) (ensure-list (get-text-property at 'face text))))))
+        (should (eq (plist-get (cdr (get-text-property at 'romacs-block text)) :extent) 'inline))))
+    ;; One name of each kind reads differently without its colours.
+    (dolist (romacs-icons-ascii '(nil t))
+      (should (= 5 (length (delete-dups (mapcar (lambda (kind) (substring-no-properties (vc-ref-tag kind "x")))
+                                                '(current branch remote tag other)))))))
     ;; The checked-out branch's chip comes first.
     (should (< (string-search "feat" text) (string-search "main" text)))))
 
@@ -115,7 +118,12 @@
            (text (aref (vc-log-graph-row 0 one 0 60) 2))
            (cut (string-search "…" text 16)))
       (should cut)
-      (should (memq 'vc-log-graph-branch (ensure-list (get-text-property cut 'face text))))
+      ;; Its name, the ellipsis and the space after it are on one box.
+      (let ((box (get-text-property (string-search "agent/" text) 'romacs-block text)))
+        (should box)
+        (should (eq box (get-text-property cut 'romacs-block text)))
+        (should (eq box (get-text-property (1+ cut) 'romacs-block text)))
+        (should-not (get-text-property (+ cut 2) 'romacs-block text)))
       (should-not (string-search "+1" text)))
     ;; Nothing fits beside a long graph in a cell this narrow: only the count.
     (should (string-search "… +2 A subject" (aref (vc-log-graph-row 0 record 0 48) 2))))

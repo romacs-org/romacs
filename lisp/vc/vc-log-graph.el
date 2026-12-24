@@ -5,7 +5,7 @@
 ;;; Commentary:
 ;; `vc-log-graph-show' lists the commits of a scope (a repository's head
 ;; or every ref, a range, a file through its renames) a line each: the
-;; backend's graph re-faced, the short id, ref chips, subject, author and
+;; backend's graph re-faced, the short id, ref tags, subject, author and
 ;; age.  Its rows come from one backend process streaming its lines
 ;; (romacs-rows.el): the list asks for a screen of them and paints as the
 ;; first arrive, the rest come as the process goes on, and a line is read
@@ -44,6 +44,7 @@
 (require 'vc-log-bisect)
 (require 'vc-log-filter)
 (require 'vc-ops)
+(require 'vc-ref-tag)
 
 (defgroup vc-log-graph nil
   "Logs of commits, a line each under their graph."
@@ -78,33 +79,6 @@ them the lanes are cut, so a merge of many leaves its subject room."
 (defface vc-log-graph-age '((t :inherit shadow))
   "How old a commit is, in a log.")
 
-(defface vc-log-graph-branch '((t :inherit font-lock-constant-face :box (:line-width (-1 . -1))))
-  "A local branch's chip in a log.")
-
-(defface vc-log-graph-current '((t :inherit (bold vc-log-graph-branch)))
-  "The chip of the checked-out branch, or of a detached head, in a log.")
-
-(defface vc-log-graph-remote '((t :inherit font-lock-type-face :box (:line-width (-1 . -1))))
-  "A remote branch's chip in a log.")
-
-(defface vc-log-graph-tag '((t :inherit font-lock-string-face :box (:line-width (-1 . -1))))
-  "A tag's chip in a log.")
-
-(defface vc-log-graph-ref '((t :inherit shadow :box (:line-width (-1 . -1))))
-  "The chip of any other ref in a log.")
-
-(defface vc-log-graph-bisect-bad '((t :inherit error :box (:line-width (-1 . -1))))
-  "The chip of a commit a bisect marked bad, or found the first bad.")
-
-(defface vc-log-graph-bisect-good '((t :inherit success :box (:line-width (-1 . -1))))
-  "The chip of a commit a bisect marked good.")
-
-(defface vc-log-graph-bisect-skip '((t :inherit shadow :box (:line-width (-1 . -1))))
-  "The chip of a commit a bisect skipped.")
-
-(defface vc-log-graph-bisect-current '((t :inherit (bold warning) :box (:line-width (-1 . -1))))
-  "The chip of the commit a bisect picked to test.")
-
 (defface vc-log-graph-marked '((t :inherit secondary-selection :extend t))
   "The marked commit's line in a log.")
 
@@ -123,15 +97,6 @@ them the lanes are cut, so a merge of many leaves its subject room."
    vc-log-graph-lane-4 vc-log-graph-lane-5 vc-log-graph-lane-6]
   "The faces of a graph's lanes, by lane, round again past the last.")
 
-(defconst vc-log-graph--chips
-  '((current vc-log-graph-current branch) (head vc-log-graph-current commit)
-    (bisect-first vc-log-graph-bisect-bad nil) (bisect-current vc-log-graph-bisect-current nil)
-    (bisect-bad vc-log-graph-bisect-bad nil) (bisect-good vc-log-graph-bisect-good nil)
-    (bisect-skip vc-log-graph-bisect-skip nil)
-    (branch vc-log-graph-branch branch) (remote vc-log-graph-remote branch)
-    (tag vc-log-graph-tag tag) (other vc-log-graph-ref nil))
-  "Each ref kind's chip, in the order chips show: (KIND FACE ICON-ROLE).")
-
 ;;; Rows: pure but for the icons' and glyphs' options
 
 (defun vc-log-graph--icon (role)
@@ -139,7 +104,7 @@ them the lanes are cut, so a merge of many leaves its subject room."
   (and role (romacs-icons-p 'vc) (romacs-icon role)))
 
 (defconst vc-log-graph--subject-room 24
-  "The columns a subject keeps before chips are cut, when it is that long.")
+  "The columns a subject keeps before tags are cut, when it is that long.")
 
 (defun vc-log-graph--graph-span (graph limit)
   "The columns of GRAPH shown in LIMIT, as (FROM . TO): its first ones,
@@ -168,64 +133,54 @@ in its lanes' faces, the commit's mark in its own: LIMIT columns of it
             (apply #'concat (nreverse pieces))
             (if (> (length graph) to) ellipsis ""))))
 
-(defun vc-log-graph--chip (name face role)
-  "A chip of NAME in FACE, ROLE's icon in it, and a space after."
-  (let* ((icon (vc-log-graph--icon role))
-         (chip (concat " " (and icon (concat icon " ")) name " ")))
-    (add-face-text-property 0 (length chip) face t chip)
-    (concat chip " ")))
+(defun vc-log-graph--tag (ref)
+  "REF, (KIND . NAME), as a tag, and a space after."
+  (concat (vc-ref-tag (car ref) (cdr ref)) " "))
 
-(defun vc-log-graph--chips (refs)
-  "REFS, each (KIND . NAME), as a list of chips, kind by kind."
-  (mapcan (pcase-lambda (`(,kind ,face ,role))
-            (mapcan (lambda (ref) (and (eq (car ref) kind) (list (vc-log-graph--chip (cdr ref) face role)))) refs))
-          vc-log-graph--chips))
+(defun vc-log-graph--cut-tag (ref width)
+  "REF's tag, its name cut so that it and the space after take WIDTH columns."
+  (pcase-let* ((`(,kind . ,name) ref)
+               (around (- (string-width (vc-log-graph--tag ref)) (string-width name))))
+    (vc-log-graph--tag (cons kind (romacs-truncate name (- width around))))))
 
-(defun vc-log-graph--cut-chip (chip width)
-  "CHIP, its trailing space aside, cut to WIDTH columns, its ellipsis in
-its box."
-  (let* ((box (substring chip 0 -1))
-         (face (get-text-property 0 'face box))
-         (cut (romacs-truncate box width)))
-    (add-face-text-property 0 (length cut) face t cut)
-    (concat cut " ")))
-
-(defun vc-log-graph--fit-chips (chips room)
-  "CHIPS in ROOM columns (nil: any): the first that fit whole, else the
-first cut to fit, then how many did not."
-  (if (or (null room) (<= (apply #'+ (mapcar #'string-width chips)) room))
-      (apply #'concat chips)
-    (let ((kept nil) (used 0) (left (- room 4)))
-      (while (and chips (<= (+ used (string-width (car chips))) left))
-        (setq used (+ used (string-width (car chips))))
-        (push (pop chips) kept))
-      (when (and (null kept) chips (>= left 12))
-        (push (vc-log-graph--cut-chip (pop chips) (1- left)) kept))
-      (concat (apply #'concat (nreverse kept))
-              (if chips (propertize (format "+%d " (length chips)) 'face 'vc-log-graph-hint) "")))))
+(defun vc-log-graph--fit-tags (refs room)
+  "REFS as tags in ROOM columns (nil: any): the first that fit whole, else
+the first cut to fit, then how many did not."
+  (let ((tags (mapcar #'vc-log-graph--tag refs)))
+    (if (or (null room) (<= (apply #'+ (mapcar #'string-width tags)) room))
+        (apply #'concat tags)
+      (let ((kept nil) (used 0) (left (- room 4)))
+        (while (and tags (<= (+ used (string-width (car tags))) left))
+          (setq used (+ used (string-width (car tags))))
+          (push (pop tags) kept))
+        (when (and (null kept) tags (>= left 12))
+          (pop tags)
+          (push (vc-log-graph--cut-tag (car refs) left) kept))
+        (concat (apply #'concat (nreverse kept))
+                (if tags (propertize (format "+%d " (length tags)) 'face 'vc-log-graph-hint) ""))))))
 
 (defun vc-log-graph--graph-limit (width)
   "The columns a graph takes in a text cell WIDTH columns wide (nil: any)."
   (if width (min vc-log-graph-graph-width (max 1 (/ width 4))) vc-log-graph-graph-width))
 
-(defun vc-log-graph--text (graph chips subject width)
-  "GRAPH, CHIPS, a list, and SUBJECT as a text cell of WIDTH columns (nil:
-any): chips are left out before the subject is cut, past
+(defun vc-log-graph--text (graph refs subject width)
+  "GRAPH, REFS as tags and SUBJECT as a text cell of WIDTH columns (nil:
+any): tags are left out before the subject is cut, past
 `vc-log-graph--subject-room'."
   (let ((room (and width (- width (string-width graph) 1
                             (min (string-width subject) vc-log-graph--subject-room)))))
-    (concat graph " " (vc-log-graph--fit-chips chips room) subject)))
+    (concat graph " " (vc-log-graph--fit-tags refs room) subject)))
 
 (defun vc-log-graph-row (index record now &optional width)
   "RECORD, line INDEX of a log read at NOW (seconds), as a list row laid
 out for a text cell WIDTH columns wide (nil: any): [ID SHORT TEXT AUTHOR
 AGE INDEX RECORD WIDTH REFS].  ID is the commit's, or INDEX on a line of
-graph alone; TEXT is the graph, the ref chips and the subject; REFS every
-ref's name, for filters, chips shown or not."
+graph alone; TEXT is the graph, the refs' tags and the subject; REFS every
+ref's name, for filters, tags shown or not."
   (let ((graph (vc-log-graph--graph (plist-get record :graph) (vc-log-graph--graph-limit width))))
     (if-let* ((id (plist-get record :id)))
         (vector id (plist-get record :short)
-                (vc-log-graph--text graph (vc-log-graph--chips (plist-get record :refs)) (plist-get record :subject) width)
+                (vc-log-graph--text graph (vc-ref-tag-order (plist-get record :refs)) (plist-get record :subject) width)
                 (plist-get record :author) (vc-change-age (plist-get record :time) now) index record width
                 (mapconcat #'cdr (plist-get record :refs) " "))
       (vector index "" graph "" "" index record width ""))))

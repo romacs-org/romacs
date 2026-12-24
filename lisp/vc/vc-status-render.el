@@ -5,10 +5,11 @@
 ;;; Commentary:
 ;; Pure formatting of a repository's status buffer (`vc-status.el'):
 ;; the persistent header line (no key hints), the aligned Magit-style
-;; header block with ref chips, section headings with diffstat totals,
+;; header block with ref pills and tags, section headings with diffstat totals,
 ;; log-style commit and stash rows, and worktree rows.  Faces inherit
 ;; theme faces and icons flow through `romacs-icon' on the `vc' surface;
-;; chips, their fitting and the rule under the header are lisp/ui/romacs-ui.el's.
+;; pills, tags' fitting and the rule under the header are lisp/ui/romacs-ui.el's,
+;; a ref's tag vc-ref-tag.el's.
 
 ;;; Code:
 
@@ -18,6 +19,7 @@
 (require 'romacs-truncate)
 (require 'romacs-ui)
 (require 'vc-change)
+(require 'vc-ref-tag)
 
 (defgroup vc-status nil
   "A repository's status: what to stage and commit."
@@ -49,24 +51,6 @@
 
 (defface vc-status-pill-ref '((t :inherit (shadow romacs-ui-pill)))
   "A muted header pill.")
-
-(defface vc-status-chip-head '((t :inherit (bold font-lock-constant-face) :box (:line-width (-1 . -1))))
-  "The chip of the checked-out branch in commit rows.")
-
-(defface vc-status-chip-branch '((t :inherit font-lock-constant-face :box (:line-width (-1 . -1))))
-  "A local branch's chip in commit rows.")
-
-(defface vc-status-chip-remote '((t :inherit font-lock-type-face :box (:line-width (-1 . -1))))
-  "A remote branch's chip in commit rows.")
-
-(defface vc-status-chip-tag '((t :inherit font-lock-string-face :box (:line-width (-1 . -1))))
-  "A tag's chip in commit rows.")
-
-(defface vc-status-chip-ref '((t :inherit shadow :box (:line-width (-1 . -1))))
-  "Any other ref's chip in commit rows.")
-
-(defface vc-status-chip-detached '((t :inherit (bold warning) :box (:line-width (-1 . -1))))
-  "The chip of a detached HEAD in commit rows.")
 
 (defface vc-status-ahead '((t :inherit romacs-ui-success))
   "Commits ahead of upstream or trunk.")
@@ -106,15 +90,6 @@
 (defconst vc-status-render--label-width 10
   "Column width of header block labels.")
 
-(defconst vc-status-render--chip-specs
-  '((current vc-status-chip-head vc-branch)
-    (head vc-status-chip-detached commit)
-    (branch vc-status-chip-branch vc-branch)
-    (remote vc-status-chip-remote vc-branch)
-    (tag vc-status-chip-tag tag)
-    (other vc-status-chip-ref nil))
-  "Ref chip styles in display order: (KIND FACE ICON-ROLE).")
-
 (defun vc-status-render--icon (role &optional face)
   "Return ROLE's icon in FACE when VC icons are enabled, else nil."
   (and role (romacs-icons-p 'vc) (romacs-icon role face)))
@@ -137,20 +112,17 @@
          (gap (make-string (max 0 (- width (string-width cut))) ?\s)))
     (if (eq align 'right) (concat gap cut) (concat cut gap))))
 
-(defun vc-status-render--chip (name face &optional role)
-  "Format NAME as a ref chip or pill in FACE with optional ROLE icon."
-  (romacs-ui-chip name :face face :icon (vc-status-render--icon role)))
+(defun vc-status-render--pill (name face &optional role)
+  "Format NAME as a header pill in FACE with optional ROLE icon."
+  (romacs-ui-pill name :face face :icon (vc-status-render--icon role)))
 
-(defun vc-status-render--chips (refs &optional exclude)
-  "Format REFS, each (KIND . NAME), as a list of chips skipping EXCLUDE."
-  (mapcan (pcase-lambda (`(,kind ,face ,role))
-            (mapcan (lambda (ref)
-                      (when (and (eq (car ref) kind)
-                                 (not (and (eq kind 'remote) (string-suffix-p "/HEAD" (cdr ref))))
-                                 (not (member (cdr ref) exclude)))
-                        (list (concat (vc-status-render--chip (cdr ref) face role) " "))))
-                    refs))
-          vc-status-render--chip-specs))
+(defun vc-status-render--tags (refs &optional exclude)
+  "REFS, each (KIND . NAME), as a list of tags with a space after each,
+without a remote's HEAD and the names in EXCLUDE."
+  (cl-loop for (kind . name) in (vc-ref-tag-order refs)
+           unless (or (and (eq kind 'remote) (string-suffix-p "/HEAD" name))
+                      (member name exclude))
+           collect (concat (vc-ref-tag kind name) " ")))
 
 (defun vc-status-render--ab (ahead behind)
   "Format AHEAD and BEHIND counts as colored arrow badges, or empty string."
@@ -278,13 +250,13 @@ scanning DATA's files."
   "Compute shared (:pill :dist) column widths for header rows of ROOT and DATA."
   (let* ((branch (plist-get data :branch))
          (head-pill (if branch
-                        (vc-status-render--chip branch 'vc-status-pill-head 'vc-branch)
-                      (vc-status-render--chip "detached" 'vc-status-pill-detached 'commit)))
+                        (vc-status-render--pill branch 'vc-status-pill-head 'vc-branch)
+                      (vc-status-render--pill "detached" 'vc-status-pill-detached 'commit)))
          (up (plist-get data :upstream))
-         (up-pill (and up (vc-status-render--chip up 'vc-status-pill-remote 'vc-branch)))
+         (up-pill (and up (vc-status-render--pill up 'vc-status-pill-remote 'vc-branch)))
          (tag-pill (and (vc-status-render--tag-visible-p data) (vc-status-render--tag-pill data)))
          (linked (and (vc-status-render--linked-main root data)
-                      (vc-status-render--chip "linked" 'vc-status-pill-ref 'worktree)))
+                      (vc-status-render--pill "linked" 'vc-status-pill-ref 'worktree)))
          (ab (and up (vc-status-render--ab (plist-get data :ahead) (plist-get data :behind)))))
     (list :pill (+ 1 (apply #'max 0 (mapcar #'string-width (delq nil (list head-pill up-pill tag-pill linked)))))
           :dist (if ab (string-width ab) 0))))
@@ -294,10 +266,10 @@ scanning DATA's files."
   (let* ((branch (plist-get data :branch))
          (oid (plist-get data :oid))
          (head (plist-get data :head))
-         (chip (if branch
-                   (vc-status-render--chip branch 'vc-status-pill-head 'vc-branch)
-                 (vc-status-render--chip "detached" 'vc-status-pill-detached 'commit)))
-         (extra (vc-status-render--chips
+         (pill (if branch
+                   (vc-status-render--pill branch 'vc-status-pill-head 'vc-branch)
+                 (vc-status-render--pill "detached" 'vc-status-pill-detached 'commit)))
+         (extra (vc-status-render--tags
                  (plist-get head :refs)
                  (delq nil (list branch "HEAD" (plist-get data :upstream)))))
          (short (and oid (propertize (or (plist-get head :short) (vc-change-short oid)) 'face 'vc-change-id)))
@@ -305,16 +277,16 @@ scanning DATA's files."
          (subject (or (plist-get data :subject) ""))
          (dist-w (plist-get cols :dist))
          (hash-col (+ vc-status-render--label-width (plist-get cols :pill) (if (> dist-w 0) (+ 2 dist-w) 0) 2))
-         (prefix (concat (vc-status-render--label "Head") chip
+         (prefix (concat (vc-status-render--label "Head") pill
                          (vc-status-render--align hash-col)
                          (if short (concat short "  ") "")))
          (used (+ hash-col (if short (+ (string-width short) 2) 0)))
          (age-w (if (string-empty-p age) 0 6))
          (body-w (max 16 (- width used age-w)))
-         (chips-text (romacs-ui-fit-chips extra (max 0 (- body-w (min (string-width subject) 24)))))
+         (tags-text (romacs-ui-fit-chips extra (max 0 (- body-w (min (string-width subject) 24)))))
          (body (if oid
                    (vc-status-render--pad
-                    (concat chips-text (vc-status-render--truncate subject (max 12 (- body-w (string-width chips-text)))))
+                    (concat tags-text (vc-status-render--truncate subject (max 12 (- body-w (string-width tags-text)))))
                     body-w)
                  (propertize "no commit yet" 'face 'vc-status-label))))
     (concat prefix body
@@ -334,7 +306,7 @@ scanning DATA's files."
            (dist-w (plist-get cols :dist))
            (hash-col (+ dist-col (if (> dist-w 0) (+ dist-w 2) 0)))
            (prefix (concat (vc-status-render--label "Upstream")
-                           (vc-status-render--chip upstream 'vc-status-pill-remote 'vc-branch)
+                           (vc-status-render--pill upstream 'vc-status-pill-remote 'vc-branch)
                            (unless (string-empty-p ab)
                              (concat (vc-status-render--align dist-col) ab))
                            (when short
@@ -349,7 +321,7 @@ scanning DATA's files."
   "DATA's nearest tag as a pill, then its distance `+N' when HEAD is past it."
   (let* ((tag (plist-get data :tag))
          (distance (or (plist-get tag :distance) 0)))
-    (concat (vc-status-render--chip (plist-get tag :name) 'vc-status-pill-tag 'tag)
+    (concat (vc-status-render--pill (plist-get tag :name) 'vc-status-pill-tag 'tag)
             (if (> distance 0) (propertize (format " +%d" distance) 'face 'vc-status-age) ""))))
 
 (defun vc-status-render--tag-row (data)
@@ -364,7 +336,7 @@ scanning DATA's files."
            (info-col (+ vc-status-render--label-width (plist-get cols :pill)
                         (if (> dist-w 0) (+ 2 dist-w) 0) 2)))
       (concat (vc-status-render--label "Worktree")
-              (vc-status-render--chip "linked" 'vc-status-pill-ref 'worktree)
+              (vc-status-render--pill "linked" 'vc-status-pill-ref 'worktree)
               (vc-status-render--align info-col)
               (when owner
                 (concat (vc-status-render--icon-space 'vc-agent 'vc-status-worktree-owner)
@@ -454,13 +426,13 @@ it, ruled to the edge: a function of whether the section is open, for
          (tail-w (+ (if show-author (+ 2 author-w) 0) (if (> age-w 0) (+ 2 age-w) 0)))
          (id-w (max 7 (string-width short)))
          (body-w (max 16 (- width 2 id-w 2 tail-w)))
-         (chips (vc-status-render--chips (plist-get commit :refs)))
-         (chips-text (romacs-ui-fit-chips chips (max 0 (- body-w (min (string-width subject) 24)))))
-         (subj-w (max 8 (- body-w (string-width chips-text)))))
+         (tags (vc-status-render--tags (plist-get commit :refs)))
+         (tags-text (romacs-ui-fit-chips tags (max 0 (- body-w (min (string-width subject) 24)))))
+         (subj-w (max 8 (- body-w (string-width tags-text)))))
     (concat "  "
             (propertize (vc-status-render--pad short id-w) 'face 'vc-change-id)
             "  "
-            (vc-status-render--pad (concat chips-text (vc-status-render--truncate subject subj-w)) body-w)
+            (vc-status-render--pad (concat tags-text (vc-status-render--truncate subject subj-w)) body-w)
             (when show-author
               (concat "  " (propertize (vc-status-render--pad author author-w) 'face 'vc-status-author)))
             (when (> age-w 0)
