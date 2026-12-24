@@ -146,13 +146,17 @@ impl Record {
             }
             (Some("event_msg"), Some("item_completed")) => {
                 let item = payload.and_then(|p| p.get("item")).and_then(Value::as_object);
-                let user_msg = item.and_then(|i| i.get("type")).and_then(Value::as_str) == Some("UserMessage");
-                let prompt = user_msg && item.and_then(|i| i.get("content")).is_some_and(begins_turn);
-                (if user_msg { Kind::User } else { Kind::Other }, Vec::new(), Vec::new(), prompt)
+                let kind = match item.and_then(|i| i.get("type")).and_then(Value::as_str) {
+                    Some("UserMessage") => Kind::User,
+                    Some("CommandExecution" | "McpToolCall" | "FileChange") => Kind::Assistant,
+                    _ => Kind::Other,
+                };
+                let prompt = kind == Kind::User && item.and_then(|i| i.get("content")).is_some_and(begins_turn);
+                (kind, Vec::new(), Vec::new(), prompt)
             }
             (Some("turn_context"), _)
             | (Some("response_item"), Some("local_shell_call" | "web_search_call"))
-            | (Some("event_msg"), Some("task_complete" | "token_count")) => {
+            | (Some("event_msg"), Some("task_complete" | "turn_aborted" | "token_count")) => {
                 (Kind::Assistant, Vec::new(), Vec::new(), false)
             }
             _ => (Kind::Other, Vec::new(), Vec::new(), false),

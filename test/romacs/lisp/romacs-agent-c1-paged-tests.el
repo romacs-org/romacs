@@ -13,6 +13,68 @@
 (require 'romacs-agent-log)
 (require 'romacs-agent-tools)
 
+(defun romacs-agent-c1-tests--pages (harness file budget)
+  "Read all of FILE as HARNESS in pages of BUDGET, keeping the event order."
+  (pcase-let ((`(,events . ,handle) (romacs-agent-history-open-logs harness (list file) budget)))
+    (when handle
+      (unwind-protect
+          (let ((more t))
+            (while more
+              (let ((page (romacs-agent-history-page harness handle budget t)))
+                (setq events (append (car page) events) more (cdr page)))))
+        (romacs-agent-history-close handle)))
+    events))
+
+(ert-deftest romacs-agent-c1-codex-saved-failure-and-interruption ()
+  (let ((file (make-temp-file "rollout")))
+    (unwind-protect
+        (progn
+          (with-temp-file file
+            (insert "{\"type\":\"event_msg\",\"timestamp\":\"2026-12-20T10:00:00Z\",\"payload\":{\"type\":\"user_message\",\"message\":\"test\"}}\n"
+                    "{\"type\":\"response_item\",\"payload\":{\"type\":\"custom_tool_call\",\"name\":\"exec\",\"call_id\":\"a\",\"input\":\"text(42)\"}}\n"
+                    "{\"type\":\"response_item\",\"payload\":{\"type\":\"custom_tool_call_output\",\"call_id\":\"a\",\"output\":\"42\"}}\n"
+                    "{\"type\":\"response_item\",\"payload\":{\"type\":\"custom_tool_call\",\"name\":\"exec\",\"call_id\":\"b\",\"input\":\"text((await tools.exec_command({cmd:'make check'})).output)\"}}\n"
+                    "{\"type\":\"event_msg\",\"payload\":{\"type\":\"item_completed\",\"item\":{\"type\":\"CommandExecution\",\"id\":\"c\",\"command\":[\"/bin/bash\",\"-lc\",\"make check\"],\"exit_code\":2,\"aggregated_output\":\"failed\"}}}\n"
+                    "{\"type\":\"response_item\",\"payload\":{\"type\":\"custom_tool_call_output\",\"call_id\":\"b\",\"output\":[{\"type\":\"input_text\",\"text\":\"failed\"}]}}\n"
+                    "{\"type\":\"event_msg\",\"timestamp\":\"2026-12-20T10:00:04Z\",\"payload\":{\"type\":\"turn_aborted\",\"reason\":\"interrupted\"}}\n"))
+          (dolist (budget '(nil (1 128 4096)))
+            (let* ((events (romacs-agent-c1-tests--pages 'codex file budget))
+                   (done (car (last events))))
+              (should (equal (mapcar (lambda (ev) (plist-get ev :id)) events) '(nil "a" "a" "c" "c" nil)))
+              (should (plist-get (nth 3 events) :at))
+              (should (plist-get done :interrupted))
+              (should-not (plist-get done :provisional))))
+          (let* ((events (romacs-agent-codex-history--events
+                          (romacs-agent-transcript-read file 0 4096 #'romacs-agent-codex-history--keep)))
+                 (live (romacs-agent--codex-tool-events
+                        "c" (romacs-mcp--object "type" "commandExecution" "command" ["/bin/bash" "-lc" "make check"]
+                                                "exitCode" 2 "aggregatedOutput" "failed") t nil)))
+            (cl-mapc (lambda (saved expected)
+                       (should (equal (gethash "command" (plist-get saved :input))
+                                      (gethash "command" (plist-get expected :input))))
+                       (should (equal (plist-put (copy-sequence saved) :input nil)
+                                      (plist-put (copy-sequence expected) :input nil))))
+                     (seq-subseq events 3 5) live)
+            (should (= (plist-get (car (last events)) :duration) 4))))
+      (delete-file file))))
+
+(ert-deftest romacs-agent-c1-codex-keeps-distinct-wrapper-output ()
+  (let ((file (make-temp-file "rollout")))
+    (unwind-protect
+        (progn
+          (with-temp-file file
+            (insert "{\"type\":\"response_item\",\"payload\":{\"type\":\"custom_tool_call\",\"name\":\"exec\",\"call_id\":\"a\",\"input\":\"text(await tools.lookup())\"}}\n"
+                    "{\"type\":\"event_msg\",\"payload\":{\"type\":\"item_completed\",\"item\":{\"type\":\"McpToolCall\",\"id\":\"b\",\"server\":\"s\",\"tool\":\"lookup\",\"status\":\"failed\",\"error\":{\"message\":\"lost\"}}}}\n"
+                    "{\"type\":\"response_item\",\"payload\":{\"type\":\"custom_tool_call_output\",\"call_id\":\"a\",\"output\":\"alternative\"}}\n"
+                    "{\"type\":\"event_msg\",\"payload\":{\"type\":\"item_completed\",\"item\":{\"type\":\"FileChange\",\"id\":\"c\",\"changes\":[],\"status\":\"declined\"}}}\n"))
+          (let ((events (romacs-agent-c1-tests--pages 'codex file '(1 128 4096))))
+            (should (equal (mapcar (lambda (e) (plist-get e :name)) events)
+                           '("exec" "mcp__s__lookup" nil nil "Edit" nil)))
+            (should (equal (plist-get (nth 2 events) :output) "lost"))
+            (should (equal (plist-get (nth 3 events) :output) "alternative"))
+            (should (eq (plist-get (nth 5 events) :state) 'failed))))
+      (delete-file file))))
+
 (defun romacs-agent-c1-tests--host ()
   "Return the path to the sibling `romacs-agent-host' binary, or nil."
   (let ((path (expand-file-name "romacs-agent-host" invocation-directory)))
