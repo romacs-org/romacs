@@ -798,25 +798,25 @@ When called with 2 \\[universal-argument] prefix args, disable magic word recogn
       ;; Invisible with selective display.  We need to copy it.
       (let ((string (buffer-substring-no-properties beg end)))
         (switch-to-buffer "*RefTeX Context Copy*")
-        (setq buffer-read-only nil)
-        (erase-buffer)
-        (insert string)
-        (subst-char-in-region (point-min) (point-max) ?\r ?\n t)
-        (goto-char (- beg-hlt beg))
-        (reftex-highlight 0 (1+ (- beg-hlt beg)) (1+ (- end-hlt beg)))
-        (if (reftex-refontify)
-            (when (or (not (eq major-mode 'latex-mode))
-                      (not font-lock-mode))
-              (latex-mode)
-              (run-hook-with-args
-               'reftex-pre-refontification-functions
-               reftex-call-back-to-this-buffer 'reftex-hidden)
-              (turn-on-font-lock))
-          (when (or (not (eq major-mode 'fundamental-mode))
-                    font-lock-mode)
-            (fundamental-mode)))
-        (run-hooks 'reftex-display-copied-context-hook)
-        (setq buffer-read-only t))))))
+        (setq buffer-read-only t)
+        (let ((buffer-read-only nil))
+          (erase-buffer)
+          (insert string)
+          (subst-char-in-region (point-min) (point-max) ?\r ?\n t)
+          (goto-char (- beg-hlt beg))
+          (reftex-highlight 0 (1+ (- beg-hlt beg)) (1+ (- end-hlt beg)))
+          (if (reftex-refontify)
+              (when (or (not (eq major-mode 'latex-mode))
+			(not font-lock-mode))
+		(latex-mode)
+		(run-hook-with-args
+		 'reftex-pre-refontification-functions
+		 reftex-call-back-to-this-buffer 'reftex-hidden)
+		(turn-on-font-lock))
+            (when (or (not (eq major-mode 'fundamental-mode))
+                      font-lock-mode)
+              (fundamental-mode)))
+          (run-hooks 'reftex-display-copied-context-hook)))))))
 
 ;; Generate functions for direct insertion of specific referencing
 ;; macros.  The functions are named `reftex-<package>-<macro>',

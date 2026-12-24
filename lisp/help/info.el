@@ -1207,15 +1207,15 @@ is non-nil)."
 	(cond
 	 ((functionp virtual-fun)
 	  (let ((filename (or filename Info-current-file)))
-	    (setq buffer-read-only nil)
-	    (setq Info-current-file filename
-		  Info-current-subfile nil
-		  Info-current-file-completions nil
-		  buffer-file-name nil)
-	    (erase-buffer)
-	    (Info-virtual-call virtual-fun filename nodename no-going-back)
-	    (set-marker Info-tag-table-marker nil)
 	    (setq buffer-read-only t)
+	    (let ((buffer-read-only nil))
+	      (setq Info-current-file filename
+		    Info-current-subfile nil
+		    Info-current-file-completions nil
+		    buffer-file-name nil)
+	      (erase-buffer)
+	      (Info-virtual-call virtual-fun filename nodename no-going-back)
+	      (set-marker Info-tag-table-marker nil))
 	    (set-buffer-modified-p nil)
 	    (setq Info-current-node-virtual t)))
 	 ((not (and
