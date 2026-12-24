@@ -155,8 +155,8 @@ mod tests {
 
     /// Scattered edits leave about one chunk per copyable span (one per
     /// block where text is not ASCII), not one per edit: on chunks the
-    /// text alone holds, on chunks the source piece shares as the op log
-    /// does, and with a snapshot held across every edit, which each
+    /// text alone holds, on chunks the source piece still
+    /// shares, and with a snapshot held across every edit, which each
     /// still reads as it was.
     #[test]
     fn scattered_edits_keep_chunks_bounded() {

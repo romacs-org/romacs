@@ -2,13 +2,10 @@
 //! list of spans leaves, with the text, properties, markers and overlays
 //! each walked once over the spans' cover rather than split and merged for
 //! every span.
-//! The log still holds each deletion as its own op, so readers that follow
-//! the text by its ops (`since`, transactions) see the deletions one by one.
 
 use crate::apply::shift_out;
 use crate::buffer::{Buffer, Error, Place};
 use crate::cuts::Cut;
-use crate::ops::Op;
 use crate::overlays::OverlayId;
 use crate::props::{PropSet, Value};
 use crate::runs::Runs;
@@ -56,7 +53,7 @@ impl<V: Value> Buffer<V> {
             place.begv = shift_out(place.begv, span);
             place.zv = shift_out(place.zv, span);
             place.point = shift_out(place.point, span);
-            self.log_op(Op::Delete { range: span.clone(), keep: false });
+            self.version += 1;
         }
         Ok(deleted)
     }
@@ -105,7 +102,7 @@ impl<V: Value> Buffer<V> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{AnchorId, OverlayEdit, Piece};
+    use crate::{AnchorId, Op, OverlayEdit, Piece};
     use std::cell::Cell;
 
     /// N overlays that every one of 200 deletions shortens are each read

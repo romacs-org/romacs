@@ -4,19 +4,15 @@ mod support;
 
 use romacs_store::internal::{Unheld, encode};
 use romacs_store::ops::{OverlayEdit, PropEdit};
-use romacs_store::props::{FaceKey, Sticky, Typed};
+use romacs_store::props::{FaceKey, Typed};
 use romacs_store::{
-    AnchorId, Bias, Buffer, CommitError, Delta, Error, Inherit, Insert, Key, Op, Piece, Place,
-    Recode, Store, TextId,
+    AnchorId, Bias, Buffer, Delta, Error, Insert, Key, Op, Piece, Place,
+    Recode,
 };
 use std::ops::{Deref, Range};
-use std::sync::Arc;
 use support::{V, insert, text};
 
 const FACE: Key = Key(1);
-const REAR: Key = Key(2);
-const CATEGORY: Key = Key(3);
-const FRONT: Key = Key(4);
 
 fn id(serial: u32) -> AnchorId {
     AnchorId { origin: 0, serial }
@@ -47,13 +43,6 @@ impl Shown {
     }
     fn narrow(&mut self, range: Range<usize>) {
         assert!(self.b.narrow(&mut self.p, range).is_ok());
-    }
-    fn insert_here(&mut self, s: &str, inherit: bool) {
-        self.insert_with(s, inherit.then(|| Inherit::plain(FRONT, REAR)).as_ref());
-    }
-    fn insert_with(&mut self, s: &str, how: Option<&Inherit<V>>) {
-        let op = self.b.insert_op(Piece::plain(s), None, how, &self.p);
-        self.ok(op);
     }
 }
 
@@ -185,37 +174,6 @@ fn an_empty_overlay_evaporates_when_set_and_when_moved_empty() {
 }
 
 #[test]
-fn insert_and_inherit_follows_stickiness() {
-    let mut b = buffer("abcd");
-    let face = PropEdit::Put {
-        key: FACE,
-        value: V::N(7),
-        typed: Typed::Face(FaceKey(7)),
-    };
-    b.ok(Op::Props {
-        range: 0..2,
-        edit: face,
-    });
-    b.goto(2);
-    b.insert_here("X", true);
-    assert_eq!(b.props_at(2).face(), Some(FaceKey(7)));
-    b.insert_here("Y", false);
-    assert!(b.props_at(3).is_empty());
-    let rear = PropEdit::Put {
-        key: REAR,
-        value: V::List(vec![FACE]),
-        typed: Typed::RearNonsticky(Sticky::Keys(Arc::from([FACE]))),
-    };
-    b.ok(Op::Props {
-        range: 0..3,
-        edit: rear,
-    });
-    b.goto(3);
-    b.insert_here("Z", true);
-    assert_eq!(b.props_at(3).face(), None);
-}
-
-#[test]
 fn narrowing_moves_with_edits_and_bounds_point() {
     let mut b = buffer("0123456789");
     b.narrow(2..6);
@@ -264,41 +222,6 @@ fn edits_outside_the_narrowing_are_refused() {
 }
 
 #[test]
-fn a_commit_lands_on_its_base_and_a_moved_head_is_a_conflict() {
-    let mut store: Store<V> = Store::default();
-    let id_ = TextId(1);
-    let b: Buffer<V> = Buffer::new(&Piece::plain("abc"), true);
-    let mut place = b.whole();
-    store.insert(id_, b);
-    let mut txn = store.begin(id_, place).expect("text");
-    let mark = txn.new_id();
-    assert_eq!(txn.apply(insert(0, "x")), Ok(()));
-    assert_eq!(
-        txn.apply(Op::Marker {
-            id: mark,
-            at: Some((2, Bias::Left))
-        }),
-        Ok(())
-    );
-    assert_eq!(store.head(id_).map(text), Some("abc".to_owned()));
-    place = txn.place();
-    assert_eq!(store.commit(txn), Ok(2));
-    let head = store.head(id_).expect("head");
-    assert_eq!(
-        (text(head), head.markers().resolve(mark)),
-        ("xabc".to_owned(), Some(2))
-    );
-    let mut stale = store.begin(id_, place).expect("text");
-    assert_eq!(stale.apply(insert(0, "y")), Ok(()));
-    assert_eq!(store.apply(id_, insert(4, "T"), &mut place), Some(Ok(3)));
-    assert_eq!(
-        store.commit(stale),
-        Err(CommitError::Conflict { base: 2, head: 3 })
-    );
-    assert_eq!(store.head(id_).map(text), Some("xabcT".to_owned()));
-}
-
-#[test]
 fn an_edit_reports_what_it_changed_and_moves_its_ticks() {
     let mut b = buffer("abcdef");
     let face = |n| PropEdit::Put {
@@ -343,39 +266,6 @@ fn an_edit_reports_what_it_changed_and_moves_its_ticks() {
 }
 
 #[test]
-fn inheriting_sees_hidden_neighbours_and_keeps_a_run_whole() {
-    // Review S8: GNU inherits across the narrowing edge, and an insertion
-    // inside a run joins it, `front-sticky t` included.
-    let mut b = buffer("ab");
-    let face = PropEdit::Put {
-        key: FACE,
-        value: V::N(7),
-        typed: Typed::Face(FaceKey(7)),
-    };
-    b.ok(Op::Props {
-        range: 0..1,
-        edit: face,
-    });
-    b.narrow(1..2);
-    b.goto(1);
-    b.insert_here("X", true);
-    assert_eq!(b.props_at(1).face(), Some(FaceKey(7)));
-    let mut c = buffer("ab");
-    let all = PropEdit::Put {
-        key: FRONT,
-        value: V::N(1),
-        typed: Typed::FrontSticky(Sticky::All),
-    };
-    c.ok(Op::Props {
-        range: 0..2,
-        edit: all,
-    });
-    c.goto(1);
-    c.insert_here("X", true);
-    assert_eq!(c.props_at(1), c.props_at(0));
-}
-
-#[test]
 fn distant_park_keys_keep_independent_points_and_restrictions() {
     let mut base = buffer("0123456789");
     let left = Place { point: 1, begv: 0, zv: 3 };
@@ -405,47 +295,6 @@ fn a_parked_place_moves_with_another_buffers_edits() {
     let back = base.b.unpark(7).expect("parked");
     assert_eq!((back.point, back.begv, back.zv), (5, 2, 10));
     assert_eq!(base.b.unpark(7), None);
-}
-
-#[test]
-fn a_category_supplies_stickiness_at_insert_time() {
-    // `rear-nonsticky (face)` on the category's plist stops `face` at the
-    // end of the buffer; the VM answers the lookup when the insert runs.
-    let mut b = buffer("ab");
-    let face = PropEdit::Put {
-        key: FACE,
-        value: V::N(7),
-        typed: Typed::Face(FaceKey(7)),
-    };
-    let cat = PropEdit::Put {
-        key: CATEGORY,
-        value: V::N(1),
-        typed: Typed::None,
-    };
-    b.ok(Op::Props {
-        range: 0..2,
-        edit: face,
-    });
-    b.ok(Op::Props {
-        range: 0..2,
-        edit: cat,
-    });
-    let category = |set: &romacs_store::PropSet<V>, front: bool| {
-        (!front && set.get(CATEGORY).is_some()).then(|| Sticky::Keys(Arc::from([FACE])))
-    };
-    let how = Inherit {
-        category: &category,
-        ..Inherit::plain(FRONT, REAR)
-    };
-    let mut plain = buffer("");
-    plain.b = b.b.clone();
-    b.goto(2);
-    b.insert_with("X", Some(&how));
-    assert_eq!(b.props_at(2).face(), None);
-    assert!(b.props_at(2).get(CATEGORY).is_some());
-    plain.goto(2);
-    plain.insert_here("X", true);
-    assert_eq!(plain.props_at(2).face(), Some(FaceKey(7)));
 }
 
 fn unibyte(octets: &[u8]) -> Shown {
@@ -568,8 +417,6 @@ fn set_buffer_multibyte_moves_positions_with_their_characters() {
     let ov = b.overlays().range(id(10)).expect("kept");
     assert_eq!(chars(&b, ov.start)..chars(&b, ov.end), 3..6);
     assert_eq!(places(&b), (0, 3, 7));
-    assert_eq!(romacs_store::rows::follow(&b.b, v, 1), None);
-    assert_eq!(romacs_store::rows::follow(&b.b, v, 0), Some(0));
     b.ok(Op::SetMultibyte(Recode::Decode));
     assert_eq!(text(&b), "aé日b");
     assert_eq!(marks(&b), vec![0, 1, 2, 3, 4]);
@@ -889,8 +736,7 @@ fn raw_chunks_in_both_buffer_kinds_split_mixed_and_line_view() {
 }
 
 #[test]
-fn cross_mode_insert_lowers_payload_properties_and_log_as_gnu() {
-    use romacs_store::ops::Change;
+fn cross_mode_insert_lowers_payload_properties_as_gnu() {
     use romacs_store::PropSet;
 
     // Direction 1: unibyte 0xFF inserted after "x" in a multibyte buffer (RAW-01).
@@ -909,12 +755,10 @@ fn cross_mode_insert_lowers_payload_properties_and_log_as_gnu() {
             owner: 0,
         },
     });
-    let v0 = mb.version();
     let prop = PropSet::default().put(FACE, &V::N(7), &Typed::Face(FaceKey(7)));
     let op = mb.b.insert_op(
         Piece::octets(&[0xFF]),
         Some(vec![(1, prop)]),
-        None,
         &mb.p,
     );
     let delta = mb.apply(op).expect("applies");
@@ -925,13 +769,8 @@ fn cross_mode_insert_lowers_payload_properties_and_log_as_gnu() {
     assert_eq!(mb.markers().resolve(id(1)), Some(3));
     assert_eq!(mb.overlays().range(id(2)), Some(0..3));
     assert_eq!(mb.props_at(1).face(), Some(FaceKey(7)));
-    assert_eq!(
-        mb.changes_since(v0),
-        Some(vec![Change::Ins { at: 1, len: 2 }])
-    );
-    assert_eq!(romacs_store::rows::follow(&mb.b, v0, 1), Some(1));
     // Consecutive insert at point succeeds at byte 3.
-    let op2 = mb.b.insert_op(Piece::plain("!"), None, None, &mb.p);
+    let op2 = mb.b.insert_op(Piece::plain("!"), None, &mb.p);
     mb.ok(op2);
     assert_eq!(mb.text().len_bytes(), 4);
     assert_eq!(mb.text().code_at(1), Some(0x3F_FFFF));
@@ -953,13 +792,11 @@ fn cross_mode_insert_lowers_payload_properties_and_log_as_gnu() {
             owner: 0,
         },
     });
-    let vu = uni.version();
     let p1 = PropSet::default().put(FACE, &V::N(1), &Typed::Face(FaceKey(1)));
     let p2 = PropSet::default().put(FACE, &V::N(2), &Typed::Face(FaceKey(2)));
     let op = uni.b.insert_op(
         Piece::plain("é日"),
         Some(vec![(2, p1), (3, p2)]),
-        None,
         &uni.p,
     );
     let delta = uni.apply(op).expect("applies");
@@ -972,18 +809,14 @@ fn cross_mode_insert_lowers_payload_properties_and_log_as_gnu() {
     assert_eq!(uni.text().internal(0..3), vec![b'x', 0xE9, 0xE5]);
     assert_eq!(uni.props_at(1).face(), Some(FaceKey(1)));
     assert_eq!(uni.props_at(2).face(), Some(FaceKey(2)));
-    assert_eq!(
-        uni.changes_since(vu),
-        Some(vec![Change::Ins { at: 1, len: 2 }])
-    );
-    let op2 = uni.b.insert_op(Piece::octets(b"!"), None, None, &uni.p);
+    let op2 = uni.b.insert_op(Piece::octets(b"!"), None, &uni.p);
     uni.ok(op2);
     assert_eq!(uni.text().internal(0..4), vec![b'x', 0xE9, 0xE5, b'!']);
 }
 
 #[test]
-fn deleting_all_but_one_byte_releases_other_chunk_backings_after_log_trim() {
-    // RAW-03 acceptance: 16 MiB chunked insert, delete all but byte 0, trim log.
+fn deleting_all_but_one_byte_releases_other_chunk_backings() {
+    // RAW-03 acceptance: 16 MiB chunked insert, delete all but byte 0.
     let chunk_size = 32 * 1024;
     let total_chunks = (16 * 1024 * 1024) / chunk_size;
     let raw_chunks: Vec<Vec<u8>> = (0..total_chunks)
@@ -997,7 +830,7 @@ fn deleting_all_but_one_byte_releases_other_chunk_backings_after_log_trim() {
         b: Buffer::new(&Piece::octets(b""), false),
         p: Place::whole(0),
     };
-    let op = b.b.insert_op(piece, None, None, &b.p);
+    let op = b.b.insert_op(piece, None, &b.p);
     b.ok(op);
     let len = b.text().len_bytes();
     assert_eq!(len, 16 * 1024 * 1024);
@@ -1005,12 +838,6 @@ fn deleting_all_but_one_byte_releases_other_chunk_backings_after_log_trim() {
         range: 1..len,
         keep: false,
     });
-    for _ in 0..4_200 {
-        b.ok(Op::Marker {
-            id: id(1),
-            at: Some((0, Bias::Left)),
-        });
-    }
     let alive = backings.iter().filter(|w| w.strong_count() > 0).count();
     assert_eq!(alive, 1, "only the 1 surviving 32 KiB chunk may stay alive");
 
@@ -1023,18 +850,12 @@ fn deleting_all_but_one_byte_releases_other_chunk_backings_after_log_trim() {
         .removed
         .expect("kept")
         .0;
-    let op = b.b.insert_op(gone, None, None, &b.p);
+    let op = b.b.insert_op(gone, None, &b.p);
     b.ok(op);
     b.ok(Op::Delete {
         range: 0..1,
         keep: false,
     });
-    for _ in 0..4_200 {
-        b.ok(Op::Marker {
-            id: id(1),
-            at: Some((0, Bias::Left)),
-        });
-    }
     let alive_after = backings.iter().filter(|w| w.strong_count() > 0).count();
     assert_eq!(alive_after, 0, "all chunk backings must be released");
 }

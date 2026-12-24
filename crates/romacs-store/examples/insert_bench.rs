@@ -1,7 +1,7 @@
 //! Store-level benchmark for `Piece` creation + `Text` insertion, plus
 //! validation split, retention, paste, and cursor probes.
 
-use romacs_store::{AnchorId, Bias, Buffer, Op, Piece, Place, Text, Value};
+use romacs_store::{Buffer, Op, Piece, Place, Text, Value};
 use std::env;
 use std::fs::{self, File};
 use std::hint::black_box;
@@ -126,12 +126,6 @@ impl Value for UnitV {
     fn is_nil(&self) -> bool {
         true
     }
-    fn key_list(_: &[romacs_store::Key]) -> Self {
-        Self
-    }
-    fn fixnum(_: u64) -> Self {
-        Self
-    }
 }
 
 fn rss_kib() -> usize {
@@ -160,7 +154,7 @@ fn run_retention() {
         let backings = piece.weak_backings();
         let mut b: Buffer<UnitV> = Buffer::new(&Piece::octets(b""), false);
         let mut place = Place::whole(0);
-        let op = b.insert_op(piece, None, None, &place);
+        let op = b.insert_op(piece, None, &place);
         b.apply(op, &mut place).expect("insert");
         let rss_full = rss_kib();
         b.apply(
@@ -171,23 +165,10 @@ fn run_retention() {
             &mut place,
         )
         .expect("delete");
-        for _ in 0..4_200 {
-            b.apply(
-                Op::Marker {
-                    id: AnchorId {
-                        origin: 0,
-                        serial: 1,
-                    },
-                    at: Some((0, Bias::Left)),
-                },
-                &mut place,
-            )
-            .expect("marker");
-        }
         let alive = backings.iter().filter(|w| w.strong_count() > 0).count();
-        let rss_after_trim = rss_kib();
+        let rss_after_delete = rss_kib();
         println!(
-            "round={round} alive_chunks={alive}/{count} rss_full_kb={rss_full} rss_after_trim_kb={rss_after_trim}"
+            "round={round} alive_chunks={alive}/{count} rss_full_kb={rss_full} rss_after_delete_kb={rss_after_delete}"
         );
         assert_eq!(alive, 1);
         kept.push(b);
@@ -206,7 +187,7 @@ fn run_paste(count: usize, fresh: bool) {
         } else {
             shared.clone()
         };
-        let op = b.insert_op(p, None, None, &place);
+        let op = b.insert_op(p, None, &place);
         b.apply(op, &mut place).expect("paste");
     }
     black_box(b.text().len_bytes());

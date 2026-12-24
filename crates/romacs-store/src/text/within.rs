@@ -23,7 +23,7 @@ impl Text {
             }
         }
         // Copy a small paste at its own size so later edits can extend it
-        // without sharing the op log's backing.
+        // without sharing the piece's backing.
         let mid = match flat {
             Some((bytes, enc)) if bytes.len() <= BLOCK_BYTES && matches!(piece.data, PieceData::Chunks(_)) => {
                 Tree::from_items([Chunk::fresh(bytes, enc, &piece.summary, bytes.len())])

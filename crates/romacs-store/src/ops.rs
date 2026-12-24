@@ -1,6 +1,5 @@
 //! Ops: every change to a buffer, as plain data (byte positions, text,
-//! handles, ids; no pointers). A buffer's log keeps them by version, so an
-//! op is named by `(buffer, version)`.
+//! handles, ids; no pointers).
 
 use crate::anchors::{AnchorId, Bias};
 use crate::overlays::OverlayId;
@@ -11,7 +10,7 @@ use std::ops::Range;
 use std::sync::Arc;
 
 /// Property runs an op carries, shared: cloning an op costs the same
-/// whatever its runs, so the log and a transaction copy no page.
+/// whatever its runs.
 pub type PropRuns<V> = Arc<[(usize, PropSet<V>)]>;
 
 /// An insertion.
@@ -94,46 +93,4 @@ pub enum Op<V> {
     /// `set-buffer-multibyte` over the whole text: every position moves
     /// with the character it was at.
     SetMultibyte(Recode),
-}
-
-/// The positional shadow of a text op: what readers map ranges over.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Change {
-    Ins {
-        at: usize,
-        len: usize,
-    },
-    Del {
-        at: usize,
-        len: usize,
-    },
-    Overwrite {
-        at: usize,
-        len: usize,
-    },
-    /// The whole text read again (`set-buffer-multibyte`): no offset from
-    /// before it means anything after it.
-    Recode,
-}
-
-impl<V> Op<V> {
-    /// The text change the op makes, if any.
-    pub fn change(&self) -> Option<Change> {
-        match self {
-            Op::Insert(i) => Some(Change::Ins {
-                at: i.at,
-                len: i.piece.len(),
-            }),
-            Op::Delete { range, .. } => Some(Change::Del {
-                at: range.start,
-                len: range.len(),
-            }),
-            Op::Overwrite { range, .. } => Some(Change::Overwrite {
-                at: range.start,
-                len: range.len(),
-            }),
-            Op::SetMultibyte(_) => Some(Change::Recode),
-            _ => None,
-        }
-    }
 }
