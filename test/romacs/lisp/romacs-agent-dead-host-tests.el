@@ -149,6 +149,37 @@ wakes and events kept."
   "How many exits RUN's session told."
   (cl-count 'exit (romacs-agent-dead-host-tests--events run) :key (lambda (event) (plist-get event :type))))
 
+(ert-deftest romacs-agent-dead-host-follow-up-can-open-without-input ()
+  (dolist (driver '(claude codex agy))
+    (dolist (ending '(exit stop closed))
+      (ert-info ((format "%s %s" driver ending))
+        (let ((child (romacs-agent--make :id (romacs-agent--uuid) :harness driver :state 'idle
+                                         :harness-session "native" :driver-state (list :spoken t)
+                                         :reply "earlier" :input-seq 2
+                                         :done-seq 3 :completed-seq 3 :seq 3 :options '(:parent "p")))
+              (romacs-agent-event-functions nil))
+          (unless (eq ending 'closed)
+            (romacs-agent--record
+             child
+             (pcase driver
+               ('claude (romacs-mcp--object "seq" 4 "out" (romacs-mcp--object "type" "system" "subtype" "init"
+                                                                           "session_id" "native")))
+               ('codex (romacs-mcp--object "seq" 4 "out"
+                                           (romacs-mcp--object "method" "turn/started" "params"
+                                                               (romacs-mcp--object "turn" (romacs-mcp--object "id" "next")))))
+               ('agy (romacs-mcp--object "seq" 4 "in"
+                                         (json-parse-string (cdr (assq driver romacs-agent-dead-host-tests--prompts)))))))
+            (unless (eq driver 'agy) (should (= (romacs-agent-input-seq child) 2))))
+          (romacs-agent--record
+           child (if (eq ending 'exit) (romacs-mcp--object "seq" 5 "exit" 137)
+                   (romacs-mcp--object "seq" 5 "note" (romacs-mcp--object "type" "stopped" "turn" 4))))
+          (if (eq ending 'closed)
+              (should (equal (romacs-agent-reply child) "earlier"))
+            (should (romacs-agent-failed child))
+            (should (equal (mapcar #'car (romacs-agent-ends child)) '(5)))
+            (should (string-search (if (eq ending 'stop) "Stopped by the user" "137")
+                                   (romacs-agent-reply child)))))))))
+
 (defun romacs-agent-dead-host-tests--stop-result (run case)
   "Check the stopped task's status and delivery in RUN for CASE."
   (let* ((session (romacs-agent-dead-host-tests--session run))

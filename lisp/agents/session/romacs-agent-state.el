@@ -453,7 +453,8 @@ A new run can be the first evidence that the earlier supervisor died."
 
 (defun romacs-agent--apply-exit-event (session event)
   "End SESSION's run from EVENT and keep any failed turn for its parent."
-  (let ((transition (romacs-agent--exit-transition session event)))
+  (let ((transition (romacs-agent--exit-transition session event))
+        (open (romacs-agent--open-work-p session)))
     (setf (romacs-agent-interrupted session) (plist-get transition :interrupted)
           (romacs-agent-driver-state session) (romacs-agent--driver-anew session)
           (romacs-agent-startup-pending session) nil)
@@ -464,7 +465,7 @@ A new run can be the first evidence that the earlier supervisor died."
                           (not (romacs-agent-renewing session))
                           (not (eq (plist-get (romacs-agent-pending-selection session) :state) 'restarting))
                           (romacs-agent--work-turn-p (romacs-agent-own-turn session))
-                          (> (or (romacs-agent-input-seq session) 0) (romacs-agent-done-seq session))))))
+                          open))))
       (setf (romacs-agent-failed session) t
             (romacs-agent-reply session) (if (plist-get event :stopped) (plist-get event :status) failure)
             (romacs-agent-done-seq session) (plist-get transition :seq))
@@ -654,7 +655,7 @@ caught up with counts as seen, not news."
 (defun romacs-agent--stop-note (session turn)
   "Honor a stop of SESSION's TURN only once, before a later run."
   (when (and (integerp turn) (> turn (romacs-agent-done-seq session))
-             (<= turn (or (romacs-agent-input-seq session) 0))
+             (romacs-agent--open-work-p session)
              (< (or (plist-get (romacs-agent-driver-state session) :run) 0) turn)
              (not (romacs-agent-cancelled session)))
     romacs-agent--stop-exit))

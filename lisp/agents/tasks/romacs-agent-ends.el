@@ -66,6 +66,12 @@ tasks' ends: recorded, and not cancelled."
   (with-demoted-errors "romacs-agent: could not mark a delegated result owed: %S"
     (romacs-agent-mark (romacs-agent-id session) 'owed t)))
 
+(defun romacs-agent--open-work-p (session)
+  "Whether SESSION has an input or a harness-opened turn still to end.
+A tentative local write (turn-open sent) is not proof of a new turn."
+  (or (> (or (romacs-agent-input-seq session) 0) (romacs-agent-done-seq session))
+      (eq (plist-get (romacs-agent-driver-state session) :turn-open) t)))
+
 (defun romacs-agent--owe-input (session own)
   "Mark delegated work before SESSION sends OWN, including continuations.
 A deferred write is still owed.  Only payment or recovery clears the

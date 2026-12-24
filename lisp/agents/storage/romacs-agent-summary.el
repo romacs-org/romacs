@@ -280,7 +280,7 @@ its user: as data, its reply shared, not copied
     (when (and (plist-get options :parent)
                (or (romacs-agent--partial-ends-p session)
                    (and (eq (romacs-agent-state session) 'ended) (not (romacs-agent-cancelled session))
-                        (> (or (romacs-agent-input-seq session) 0) (romacs-agent-done-seq session))
+                        (romacs-agent--open-work-p session)
                         (romacs-agent-stopped session))
                    (and (eq (romacs-agent-state session) 'idle) (not (romacs-agent-failed session))
                         (romacs-agent-live-subagent-p session t))))

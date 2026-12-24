@@ -31,7 +31,7 @@ answered leaves an older one still on its way, or not yet known, marked."
   (unless (and (not (romacs-agent-cancelled session))
                (romacs-agent--takes-ends-p (plist-get (romacs-agent-options session) :parent))
                (or (memq (romacs-agent-state session) '(starting running waiting-approval))
-                   (> (or (romacs-agent-input-seq session) 0) (romacs-agent-done-seq session))
+                   (romacs-agent--open-work-p session)
                    (romacs-agent-queue session) (romacs-agent--pending-renewal-input session)
                    (gethash session romacs-agent--unconfirmed)
                    (gethash session romacs-agent-tools--held)
