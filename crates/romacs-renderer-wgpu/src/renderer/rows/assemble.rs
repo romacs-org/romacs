@@ -13,7 +13,7 @@ use super::super::frame_pass::FrameParams;
 use super::super::glyph_pass::{GlyphLayers, LayerUploads, Tessellated, Under, count_text};
 use super::super::layer_backgrounds::RowBgBands;
 use super::super::panes::PaneVertices;
-use super::super::layer_text::SeenGlyphKeys;
+use super::super::layer_text::{Inverse, SeenGlyphKeys};
 use super::super::{GlyphRenderStats, WgpuRenderer};
 use super::key::{Paints, clipped_key, row_key};
 use super::segments::{Segment, opened, rows};
@@ -201,7 +201,7 @@ fn move_row<'f>((out, films): &mut (Tessellated, PlacedFilms), place: (&FramePar
     let paint = inverse.coverage();
     segment.with_glyphs(|glyphs| {
         let patch = |rank: u32| glyphs.get(rank as usize).filter(|glyph| inverse.covers(glyph)).map(|_| paint);
-        out.extend_moved(row, origin, Some(&patch));
+        out.extend_moved(row, origin, Some(&Inverse { body: inverse.drawn(place.0.offset), paint: &patch }));
     });
     cost::add(cost::CURSOR_ROWS, 1);
 }

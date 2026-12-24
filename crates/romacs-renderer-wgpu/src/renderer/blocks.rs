@@ -88,7 +88,7 @@ pub(super) fn pieces(params: &FrameParams<'_>, boxes: &[&TextBlock], base: Color
     pieces
 }
 
-/// The parts of PIECE, in PAINT inside RECT and as it is outside.
+/// The parts of PIECE, painted PAINT inside RECT and as it is outside.
 pub(super) fn repainted<P: Copy>((piece, own): (Rect, P), rect: Rect, paint: P) -> impl Iterator<Item = (Rect, P)> {
     let across = |piece: Rect, from: f32, to: f32| Rect::new(from, piece.y, to - from, piece.height);
     let down = |piece: Rect, from: f32, to: f32| Rect::new(piece.x, from, piece.width, to - from);
