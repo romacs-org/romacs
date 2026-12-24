@@ -466,7 +466,7 @@ A new run can be the first evidence that the earlier supervisor died."
                           (romacs-agent--work-turn-p (romacs-agent-own-turn session))
                           (> (or (romacs-agent-input-seq session) 0) (romacs-agent-done-seq session))))))
       (setf (romacs-agent-failed session) t
-            (romacs-agent-reply session) failure
+            (romacs-agent-reply session) (if (plist-get event :stopped) (plist-get event :status) failure)
             (romacs-agent-done-seq session) (plist-get transition :seq))
       (romacs-agent--note-end session)))
   (setf (romacs-agent-state session) (romacs-agent--ended-state session)))
@@ -649,11 +649,22 @@ caught up with counts as seen, not news."
                                                          (romacs-agent-harness session))
                                   (plist-get event :models))))))
 
+(defconst romacs-agent--stop-exit '(:type exit :status "Stopped by the user" :stopped t))
+
+(defun romacs-agent--stop-note (session turn)
+  "Honor a stop of SESSION's TURN only once, before a later run."
+  (when (and (integerp turn) (> turn (romacs-agent-done-seq session))
+             (<= turn (or (romacs-agent-input-seq session) 0))
+             (< (or (plist-get (romacs-agent-driver-state session) :run) 0) turn)
+             (not (romacs-agent-cancelled session)))
+    romacs-agent--stop-exit))
+
 (defun romacs-agent--apply-record-event (session event &optional next)
   "Apply EVENT's bookkeeping and return its public event, if any.
 SESSION owns the bookkeeping.  NEXT names the parent of a streamed delta."
   (pcase (plist-get event :type)
     ('record-state (romacs-agent--apply-record-state session (plist-get event :state) (plist-get next :parent)) nil)
+    ('stopped (romacs-agent--stop-note session (plist-get event :turn)))
     ('record-status (list :type 'status :text (romacs-agent--format-record-status event)))
     ('cwd (romacs-agent--apply-cwd-event session event))
     ('selection-ack

@@ -279,6 +279,9 @@ its user: as data, its reply shared, not copied
           (romacs-agent-summary-watches summary) (romacs-agent-summary--plain (romacs-agent-watch-waits session)))
     (when (and (plist-get options :parent)
                (or (romacs-agent--partial-ends-p session)
+                   (and (eq (romacs-agent-state session) 'ended) (not (romacs-agent-cancelled session))
+                        (> (or (romacs-agent-input-seq session) 0) (romacs-agent-done-seq session))
+                        (romacs-agent-stopped session))
                    (and (eq (romacs-agent-state session) 'idle) (not (romacs-agent-failed session))
                         (romacs-agent-live-subagent-p session t))))
       (setf (romacs-agent-summary-state summary) 'running

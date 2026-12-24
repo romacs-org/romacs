@@ -149,6 +149,99 @@ wakes and events kept."
   "How many exits RUN's session told."
   (cl-count 'exit (romacs-agent-dead-host-tests--events run) :key (lambda (event) (plist-get event :type))))
 
+(defun romacs-agent-dead-host-tests--stop-result (run case)
+  "Check the stopped task's status and delivery in RUN for CASE."
+  (let* ((session (romacs-agent-dead-host-tests--session run))
+         (poll (cadr (romacs-agent-tools--wait session 60000 (float-time))))
+         (romacs-mcp-deferred-finish-function nil))
+    (romacs-agent-stop session)
+    (romacs-agent-dead-host-tests--wait "stopped result" (lambda () (romacs-agent-failed session)))
+    (when (eq case 'wait)
+      (should (equal (gethash "result" (car (funcall poll))) "Stopped by the user"))
+      (funcall romacs-mcp-deferred-finish-function t))
+    (romacs-agent-dead-host-tests--settle)
+    (let ((task (romacs-agent-tools--status-of (romacs-mcp--object "taskId" (romacs-agent-id session)))))
+      (should (equal (gethash "status" task) "failed"))
+      (should (equal (gethash "result" task) "Stopped by the user")))
+    (should (> (romacs-agent-done-seq session) (romacs-agent-input-seq session)))
+    (should (= (romacs-agent-done-seq session) (romacs-agent-seq session)))
+    (let ((count (if (memq case '(none wait)) 0 1)))
+      (should (= (romacs-agent-dead-host-tests--told run) count))
+      (when (> count 0)
+        (should (string-search "Stopped by the user" (car (romacs-agent-dead-host-tests--wakes run)))))
+      (let ((again (romacs-agent-dead-host-tests--load run)))
+        (romacs-agent-dead-host-tests--settle)
+        (should (equal (romacs-agent-reply again) "Stopped by the user"))
+        (should (= (romacs-agent-done-seq again) (romacs-agent-done-seq session)))
+        (should (= (romacs-agent-dead-host-tests--told run) count))))))
+
+(ert-deftest romacs-agent-dead-host-explicit-stop-ends-only-the-current-work ()
+  (dolist (pair '((claude first) (codex first) (agy first) (claude second) (codex none) (agy wait)))
+    (ert-info ((format "%S" pair))
+      (let ((harness (car pair)) (case (cadr pair)))
+        (romacs-agent-dead-host-tests--with
+         harness (concat (when (eq case 'second)
+                           (concat "while read -r line; do case \"$line\" in *user*) break;; esac; done; "
+                                   "echo '{\"type\":\"result\",\"subtype\":\"success\",\"result\":\"[quiet] first reply\",\"is_error\":false}'; "))
+                         "exec sleep 600")
+         (lambda (run)
+           (let ((session (romacs-agent-dead-host-tests--session run)))
+             (setf (romacs-agent-options session)
+                   (plist-put (romacs-agent-options session) :wake (if (eq case 'none) "none" "failure")))
+             (romacs-agent-dead-host-tests--prompt run harness)
+             (when (eq case 'second)
+               (romacs-agent-dead-host-tests--wait
+                "quiet first reply" (lambda () (equal (romacs-agent-reply session) "[quiet] first reply")))
+               (romacs-agent-dead-host-tests--settle)
+               (let ((line (string-replace "u1" "u2" (cdar romacs-agent-dead-host-tests--prompts))))
+                 (process-send-string (romacs-agent-connection session)
+                                      (concat (json-serialize (romacs-mcp--object "write" line)) "\n"))))
+             (romacs-agent-dead-host-tests--wait
+              "running" (lambda () (> (or (romacs-agent-input-seq session) 0) (romacs-agent-done-seq session))))
+             (romacs-agent-dead-host-tests--stop-result run case))))))))
+
+(defun romacs-agent-dead-host-tests--finish-during-stop (session)
+  "Release SESSION's real reply between the stop marker and termination."
+  (let ((stop (symbol-function 'romacs-agent--stop-harness)))
+    (cl-letf (((symbol-function 'romacs-agent--stop-harness)
+               (lambda (child)
+                 (write-region "" nil (expand-file-name "finish" (getenv "HOME")) nil 'silent)
+                 (romacs-agent-dead-host-tests--wait "done" (lambda () (equal (romacs-agent-reply child) "all done")))
+                 (funcall stop child))))
+      (romacs-agent-stop session))))
+
+(ert-deftest romacs-agent-dead-host-stop-respects-completion-and-promised-work ()
+  (dolist (case '(race sleep cancel restart promised))
+    (ert-info ((symbol-name case))
+      (romacs-agent-dead-host-tests--with
+       'claude (if (eq case 'race)
+                   (concat "while [ ! -f \"$HOME/finish\" ]; do sleep 0.05; done; echo '"
+                           (cdar romacs-agent-dead-host-tests--done) "'; exec sleep 600")
+                 "exec sleep 600")
+       (lambda (run)
+         (let* ((session (romacs-agent-dead-host-tests--session run))
+                (resumed nil)
+                (romacs-agent--resume-function (lambda (child message) (setq resumed (and message child)))))
+           (romacs-agent-dead-host-tests--prompt run 'claude)
+           (romacs-agent-dead-host-tests--wait "working" (lambda () (> (or (romacs-agent-input-seq session) 0) 0)))
+           (pcase case
+             ('race (romacs-agent-dead-host-tests--finish-during-stop session))
+             ('sleep (romacs-agent-stop session t))
+             ('cancel (setf (romacs-agent-cancelled session) t) (romacs-agent-stop session))
+             ('restart
+              (puthash session t romacs-agent--relaunching)
+              (romacs-agent--stop-harness session t))
+             ('promised
+              (setf (romacs-agent-queue session) (list (romacs-agent-item "next" :kind 'next)))
+              (romacs-agent-stop session)))
+           (romacs-agent-dead-host-tests--wait "drained" (lambda () (not (romacs-agent-connection session))))
+           (romacs-agent-dead-host-tests--settle)
+           (remhash session romacs-agent--relaunching)
+           (when (eq case 'promised) (should (eq session resumed)))
+           (should-not (romacs-agent-failed session))
+           (should (= (romacs-agent-dead-host-tests--told run) (if (eq case 'race) 1 0)))
+           (when (eq case 'race) (should (equal (romacs-agent-reply session) "all done")))))))))
+
 (ert-deftest romacs-agent-dead-host-killed-mid-turn-wakes-its-parent-once ()
   "A host killed in the middle of a turn, for each harness: its session
 reads failed, its chat says so, and its parent is woken once, a restart
