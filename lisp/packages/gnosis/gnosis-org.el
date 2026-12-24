@@ -21,7 +21,7 @@
   "Strip org link markup from INPUT, keeping only link descriptions.
 Converts [[id:xxx][Description]] to Description."
   (replace-regexp-in-string
-   "\\[\\[id:[^]]+\\]\\[\\(.*?\\)\\]\\]"
+   "\\[\\[\\(?:id\\|library\\):[^]]+\\]\\[\\(.*?\\)\\]\\]"
    "\\1"
    input))
 
@@ -62,19 +62,19 @@ Preserve point and restriction; return nil when no heading or root owns an ID."
 
 (defun gnosis-org--link-target-id (link)
   "Return the node ID LINK targets: an ID link's, or a citation's source.
-A `gnosis-cite' link parses as fuzzy until its type is registered."
+A `library' link parses as fuzzy until its type is registered."
   (let ((type (org-element-property :type link))
         (path (org-element-property :path link)))
     (if (equal type "id")
         path
       (let ((raw (if (equal type "fuzzy") path (concat type ":" path))))
-        (when (string-match "\\`gnosis-cite:\\([^:\n]+\\)\\(?:::\\|\\'\\)" raw)
+        (when (string-match "\\`library:\\([^:\n]+\\)\\(?:::\\|\\'\\)" raw)
           (match-string 1 raw))))))
 
 (defun gnosis-org-collect-id-links (&optional parsed-data)
   "Collect ID links as (target-id . source-id) pairs from PARSED-DATA.
 Parse the current buffer when PARSED-DATA is nil.  Each source is the
-nearest enclosing ID at the link's beginning.  A `gnosis-cite' link
+nearest enclosing ID at the link's beginning.  A `library' link
 counts as a link to its library source's ID."
   (let* ((ast (or parsed-data (org-element-parse-buffer)))
          (narrowed (buffer-narrowed-p))

@@ -121,7 +121,26 @@ its lines their meaning, in Lisp.
     - =romacs_eval=, =_observe=, =_buffer_*=, =_file_write=, =_visit=;
     - =_send_keys=, =_wait_idle=, =_option_*=, =_restart*=;
     - =_dev_check=, =_dev_guide=, =_companion_*=;
-    - =gnosis_*=.
+    - =library=, =document_*=, =gnosis_*=.
+
+** Library sources
+Call =library= with ={"action":"search","query":"type:book,paper tag:study -is:done"}=.
+It accepts the same words, quoted phrases and filters as the Library screen.
+Pass the returned =path= as =file= to =document_read=. Search returns
+up to 10 items by default, or set =limit= from 1 to 50. Repeat the query
+with =next= as =cursor= to continue. Check =unknown= for unrecognized terms.
+
+Search links identify whole items without reading each file. For a citation
+in a note or thema, use the =link= from =get=. It includes the saved place
+and requests identification so the link can follow a move. A search link
+alone may stop working if a new item moves. For a specific page, write
+~[[library:ID::page=7][Title, p. 7]]~. In Org, =gnosis-lecture-insert-citation=
+inserts the page of an open document. Gnosis shows the citing notes and
+themata in the Library preview when its database is open.
+
+Use =get= or =open= with an =id= or =path=. Only =open= visits the item.
+Use =add= with =path=, =title= and =type=, then =tag= with arrays =add= and
+=remove= to change personal tags. Folder tags belong to the scanner.
 
 ** Scheduled prompts
 Call =romacs_task_schedule= from the dedicated chat with
