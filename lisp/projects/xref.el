@@ -88,20 +88,6 @@
 (require 'text-property-search)
 (require 'map)
 
-(eval-and-compile
-  (when (version< emacs-version "28.0.60")
-    ;; etags.el in Emacs 26 and 27 uses EIEIO, and its location type
-    ;; inherits from `xref-location'.
-    (require 'eieio)
-
-    ;; Suppressing byte-compilation warnings (in Emacs 28+) about
-    ;; `defclass' not being defined, which happens because the
-    ;; `require' statement above is not evaluated either.
-    ;; FIXME: Use `with-suppressed-warnings' when we stop supporting Emacs 26.
-    (with-no-warnings
-      (defclass xref-location () ()
-        :documentation "(Obsolete) location represents a position in a file or buffer."))))
-
 (defgroup xref nil "Cross-referencing commands."
   :version "25.1"
   :group 'tools)
@@ -216,9 +202,7 @@ is not known."
 
 (defmacro xref--defstruct (name &rest fields)
   (declare (indent 1))
-  `(cl-defstruct ,(if (>= emacs-major-version 27)
-                      name
-                    (remq (assq :noinline name) name))
+  `(cl-defstruct ,name
      ,@fields))
 
 (xref--defstruct (xref-item
@@ -1994,15 +1978,7 @@ output of this command when the backend is etags."
                       (xref-backend-identifier-at-point
                        (xref-find-backend)))))
   (require 'apropos)
-  (let* ((newpat
-          (if (and (version< emacs-version "28.0.50")
-                   (memq (xref-find-backend) '(elisp etags)))
-              ;; Handle backends in older Emacs.
-              (xref-apropos-regexp pattern)
-            ;; Delegate pattern handling to the backend fully.
-            ;; The old way didn't work for "external" backends.
-            pattern)))
-    (xref--find-xrefs pattern 'apropos newpat nil)))
+  (xref--find-xrefs pattern 'apropos pattern nil))
 
 (defun xref-apropos-regexp (pattern)
   "Return a Romacs regexp from PATTERN similar to `apropos'."
@@ -2178,9 +2154,7 @@ utility function used by commands like `dired-do-find-regexp' and
 
 (defmacro xref--with-connection-local-variables (&rest body)
   (declare (debug t))
-  (if (>= emacs-major-version 27)
-      `(with-connection-local-variables ,@body)
-    `(progn ,@body)))
+  `(with-connection-local-variables ,@body))
 
 ;;;###autoload
 (defun xref-matches-in-files (regexp files)

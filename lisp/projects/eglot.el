@@ -730,8 +730,7 @@ This can be useful when using docker to run a language server.")
 
 (defun eglot--executable-find (command &optional remote)
   "Like `executable-find', but ignore REMOTE if it is not supported."
-  (if (>= emacs-major-version 27) (executable-find command remote)
-    (executable-find command)))
+  (executable-find command remote))
 
 (declare-function treesit-grammar-location "treesit.c")
 
@@ -2842,9 +2841,7 @@ return it back to the server.  :null is returned if the list was empty."
   (_server (_method (eql telemetry/event)) &rest _any)
   "Handle notification telemetry/event.") ;; noop, use events buffer
 
-(defalias 'eglot--reporter-update
-  (if (> emacs-major-version 26) #'progress-reporter-update
-    (lambda (a b &optional _c) (progress-reporter-update a b))))
+(defalias 'eglot--reporter-update #'progress-reporter-update)
 
 (cl-defmethod eglot-handle-notification
   (server (_method (eql $/progress)) &key token value)
@@ -4440,18 +4437,7 @@ If SILENT, don't echo progress in mode-line."
                         0 howmany)))
            (done 0))
       (mapc (pcase-lambda (`(,newText ,beg . ,end))
-              (if (> emacs-major-version 30)
-                  (replace-region-contents beg end newText)
-                (let ((source (current-buffer)))
-                  (with-temp-buffer
-                    (insert newText)
-                    (let ((temp (current-buffer)))
-                      (with-current-buffer source
-                        (save-excursion
-                          (save-restriction
-                            (narrow-to-region beg end)
-                            (with-no-warnings
-                              (replace-buffer-contents temp)))))))))
+              (replace-region-contents beg end newText)
               (when reporter
                 (eglot--reporter-update reporter (cl-incf done))))
             (eglot--resolve-text-edits edits))

@@ -811,8 +811,7 @@ in the `project-current' call, the timeout is determined by
            (gitver (vc-git--program-version))
            (dedup (and (version<= "2.31" gitver) '("--deduplicate")))
            (args (append '("-z" "-c" "--exclude-standard")
-                         (and (<= 31 emacs-major-version)
-                              (version<= "2.35" gitver)
+                         (and (version<= "2.35" gitver)
                               '("--sparse"))
                          (and include-untracked '("-o"))
                          dedup))
@@ -1095,16 +1094,6 @@ If TIMEOUT is nil, the cache is not invalidated."
     map)
   "Keymap for project commands that display buffers in other frames.")
 
-(defun project--other-place-command (action &optional map)
-  (let* ((key (read-key-sequence-vector nil t))
-         (place-cmd (lookup-key map key))
-         (generic-cmd (lookup-key project-prefix-map key))
-         (switch-to-buffer-obey-display-actions t)
-         (display-buffer-overriding-action (unless place-cmd action)))
-    (if-let* ((cmd (or place-cmd generic-cmd)))
-        (call-interactively cmd)
-      (user-error "%s is undefined" (key-description key)))))
-
 (defun project--other-place-prefix (place &optional extra-keymap)
   (cl-assert (member place '(window frame tab)))
   (prefix-command-preserve-state)
@@ -1125,11 +1114,7 @@ The following commands are available:
 \\{project-prefix-map}
 \\{project-other-window-map}"
   (interactive)
-  (if (< emacs-major-version 30)
-      (project--other-place-command '((display-buffer-pop-up-window)
-                                      (inhibit-same-window . t))
-                                    project-other-window-map)
-    (project--other-place-prefix 'window project-other-window-map)))
+  (project--other-place-prefix 'window project-other-window-map))
 
 ;;;###autoload (define-key ctl-x-4-map "p" #'project-other-window-command)
 
@@ -1142,10 +1127,7 @@ The following commands are available:
 \\{project-prefix-map}
 \\{project-other-frame-map}"
   (interactive)
-  (if (< emacs-major-version 30)
-      (project--other-place-command '((display-buffer-pop-up-frame))
-                                    project-other-frame-map)
-    (project--other-place-prefix 'frame project-other-frame-map)))
+  (project--other-place-prefix 'frame project-other-frame-map))
 
 ;;;###autoload (define-key ctl-x-5-map "p" #'project-other-frame-command)
 
@@ -1157,9 +1139,7 @@ The following commands are available:
 
 \\{project-prefix-map}"
   (interactive)
-  (if (< emacs-major-version 30)
-      (project--other-place-command '((display-buffer-in-new-tab)))
-    (project--other-place-prefix 'tab)))
+  (project--other-place-prefix 'tab))
 
 ;;;###autoload
 (when (bound-and-true-p tab-prefix-map)
@@ -2196,9 +2176,7 @@ Also see the `project-kill-buffers-display-buffer-list' variable."
 ;;; Project list
 
 (defcustom project-list-file
-  (locate-user-emacs-file (if (>= emacs-major-version 31)
-                              '("projects.eld" "projects")
-                            "projects"))
+  (locate-user-emacs-file '("projects.eld" "projects"))
   "File in which to save the list of known projects."
   :type 'file
   :version "31.1"
