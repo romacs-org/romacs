@@ -13,6 +13,7 @@
   (require 'romacs-agent-tools)
   (require 'romacs-agent-watch))
 (require 'romacs-agent-test-stored)
+(require 'romacs-test-socket)
 
 (defconst romacs-agent-marks-reap-tests--a "aaaaaaaa-0000-4000-8000-000000000001")
 (defconst romacs-agent-marks-reap-tests--b "bbbbbbbb-0000-4000-8000-000000000002")
@@ -23,7 +24,7 @@
 loads and reaper schedules.  With nil stop-status, finish-stop supplies
 the eventual systemctl exit status."
   (declare (indent 0))
-  `(let* ((root (make-temp-file "romacs-marks-reap-" t))
+  `(let* ((root (romacs-test-socket-directory "reap-"))
           (process-environment (append (list (concat "XDG_STATE_HOME=" root "/state")
                                              (concat "XDG_RUNTIME_DIR=" root "/run"))
                                        process-environment))

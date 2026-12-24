@@ -7,7 +7,7 @@ the kinds of buffer daily use moves through: wrapped prose under
 `visual-line-mode', Org with display properties and invisible text, with
 `org-indent-mode' (line prefixes), Emacs Lisp under
 `prettify-symbols-mode' (compositions),
-*Messages*, a jabber chat, the agent chat, dired, notmuch over the
+*Messages*, a jabber chat, the agent chat, dired, Romacs Mail home and inbox over the
 synthetic store (notmuch_fixture.py) and a vc log.  In each it types
 C-n, C-p, M->, M-<, an isearch (C-s, a word, C-s, C-g) and C-SPC C-n
 M-w.  The session's usage log (ROMACS_USAGE_LOG) must hold no error;
@@ -81,12 +81,12 @@ SCENES = r'''
   (dotimes (i 60) (insert (format "(defun journey-f%d (x) \"Doc %d.\" (lambda (y) (and (>= x y) (<= y %d) (not (null x)))))\n" i i i)))
   (emacs-lisp-mode) (prettify-symbols-mode 1) (font-lock-ensure) (goto-char (point-min)))
 (defun journey-dired () (dired (getenv "JOURNEY_TREE")) (goto-char (point-min)))
-(defun journey-notmuch-hello () (notmuch-hello))
-(defun journey-notmuch-search ()
-  (notmuch-search "tag:inbox")
-  (let ((tries 0))
-    (while (and (get-buffer-process (current-buffer)) (< tries 300)) (accept-process-output nil 0.1) (setq tries (1+ tries))))
-  (goto-char (point-min)))
+(defun journey-mail-home ()
+  (require 'romacs-mail)
+  (setq romacs-mail-root (getenv "MAILDIR") romacs-mail-accounts nil romacs-mail-readonly t)
+  (romacs-mail))
+(defun journey-mail-search ()
+  (romacs-mail-search "tag:inbox"))
 (defun journey-vc-log ()
   (let ((default-directory (getenv "JOURNEY_REPO"))) (vc-print-log))
   (let ((tries 0))
@@ -96,15 +96,13 @@ SCENES = r'''
 '''
 
 SCENE_NAMES = ('prose', 'org', 'org-indent', 'prettify', 'messages', 'jabber', 'agent', 'dired',
-               'notmuch-hello', 'notmuch-search', 'vc-log')
-
-NOTMUCH = r'''
-(add-to-list 'load-path "/usr/share/emacs/site-lisp")
-(autoload 'notmuch-hello "notmuch" nil t)
-(autoload 'notmuch-search "notmuch" nil t)
-'''
+               'mail-home', 'mail-search', 'vc-log')
 
 DOWN = [C('n')] * 12
+MAIL_READY = {
+    'mail-home': "(and (eq major-mode 'romacs-mail-home-mode) romacs-mail--tag-counts (not romacs-mail-home--indexing))",
+    'mail-search': f"(and (eq major-mode 'romacs-mail-search-mode) (> (length (romacs-list-shown-rows)) {len(DOWN)}))",
+}
 KEYS = [C('p')] * 6 + [M('>'), M('<'), C('s'), T('the'), C('s'), C('s'), C('g'), C('g'),
         C('space'), C('n'), C('n'), M('w'), C('g')] + [C('n')] * 6 + [M('>')] + [C('p')] * 6 + [M('<')]
 
@@ -112,7 +110,6 @@ KEYS = [C('p')] * 6 + [M('>'), M('<'), C('s'), T('the'), C('s'), C('s'), C('g'),
 def init_source():
     return f''';; -*- lexical-binding: t -*-
 (setq inhibit-startup-screen t initial-scratch-message nil)
-{NOTMUCH}
 {SCENES}
 (random "layout-journey")
 (load {lisp_string(str(parity_live.PROBE))} nil t)
@@ -145,10 +142,15 @@ def main():
     parser.add_argument('--tools', default=os.path.dirname(os.environ.get('ROMACS_TEST_LABWC', '/usr/bin/labwc')))
     parser.add_argument('--timeout', type=float, default=60)
     args = parser.parse_args()
+    mail = args.romacs.resolve().with_name('romacs-mail')
+    if not os.access(mail, os.X_OK):
+        parser.error(f'missing mail companion: {mail}')
     args.output.mkdir(parents=True, exist_ok=True)
     base = Path(os.environ.get('TMPDIR', '/tmp'))
     root, home, env = private_tree('journey', base, args.tools)
     env.update(notmuch_fixture.build(home, ANCHOR))
+    subprocess.run([mail, 'index', '--root', env['MAILDIR'], '--ignore', '.notmuch'], env=env, check=True)
+    subprocess.run([mail, 'import-notmuch'], env=env, check=True)
     tree, repo = fixture_tree(home)
     usage = root / 'usage.jsonl'
     env.update(ROMACS_USAGE_LOG=str(usage), JOURNEY_PROSE=PROSE, JOURNEY_TREE=str(tree), JOURNEY_REPO=str(repo))
@@ -157,11 +159,15 @@ def main():
     try:
         for scene in SCENE_NAMES:
             mode = engine.ask(f'(progn (journey-{scene}) (redisplay) (symbol-name major-mode))', timeout=120)
+            if scene in MAIL_READY:
+                # The probe timer's current buffer may differ from the selected window's.
+                ready = f'(with-current-buffer (window-buffer) {MAIL_READY[scene]})'
+                parity_live.wait(lambda: engine.ask(ready), args.timeout, scene)
             engine.press(*DOWN)
             moved = engine.ask('(window-point)')
             engine.press(*KEYS)
             report['scenes'].append({'scene': scene, 'mode': mode, 'after-C-n': moved,
-                                     'end': engine.ask('(list (window-point) (window-start) (buffer-size))')})
+                                     'end': engine.ask('(list (window-point) (window-start) (buffer-size (window-buffer)))')})
         engine.ask('(progn (romacs-usage-log-flush) t)')
         # `romacs-display-check' is on: the windows redisplay answered from
         # their last snapshot, and those a full build contradicted.
@@ -173,7 +179,12 @@ def main():
         for name in ('engine.log', 'compositor.log', 'stacks.txt', usage.name):
             if (root / name).exists():
                 shutil.copy(root / name, args.output / name)
-        shutil.rmtree(root, ignore_errors=True)
+        try:
+            socket = root / 'run/romacs/services/mail.sock'
+            if socket.is_socket():
+                subprocess.run([mail, 'stop', '--socket', socket], env=env, timeout=10, check=True)
+        finally:
+            shutil.rmtree(root, ignore_errors=True)
     usage = args.output / usage.name
     commands = 0
     for line in usage.read_text().splitlines() if usage.exists() else []:

@@ -80,6 +80,20 @@ const CASES: &str = r#"
 (let ((node (treesit-parse-string "[true]" 'json))) (list (treesit-node-string node) (treesit-parser-list (treesit-parser-buffer (treesit-node-parser node)))))
 "#;
 
+/// The C and JSON error lists start with #foo?. Pin each editor's wording
+/// for that error and compare the remaining character codes verbatim.
+fn predicate_expectation(gnu: &str) -> String {
+    let prefix = |message: &str| {
+        let error = format!(r#"((treesit-query-error "Invalid predicate" "foo?" "{message}") "#);
+        let codes = error.bytes().map(|b| b.to_string()).collect::<Vec<_>>().join(" ");
+        format!("({codes} ")
+    };
+    let original = prefix("Currently Emacs only supports `equal', `match', and `pred' predicates");
+    let ours = prefix("Only `equal', `match', and `pred' predicates are supported");
+    let rest = gnu.strip_prefix(&original).expect("pinned GNU invalid predicate error");
+    format!("{ours}{rest}")
+}
+
 /// Each of CASES evaluated by pinned GNU (a fresh process) and by VM,
 /// after SETUP; the cases whose printed values differ.
 fn differences(vm: &mut Vm, setup: &str, cases: &str) -> Vec<String> {
@@ -94,7 +108,12 @@ fn differences(vm: &mut Vm, setup: &str, cases: &str) -> Vec<String> {
         assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
         let expected = String::from_utf8(output.stdout).unwrap();
         let actual = eval_display(vm, &source);
-        if actual.as_deref() != Ok(expected.as_str()) {
+        let wanted = if expression.contains("(#foo? @n)") {
+            predicate_expectation(&expected)
+        } else {
+            expected.clone()
+        };
+        if actual.as_deref() != Ok(wanted.as_str()) {
             let text = |codes: &str| codes.trim_matches(|c| c == '(' || c == ')').split_whitespace()
                 .filter_map(|n| n.parse::<u32>().ok().and_then(char::from_u32)).collect::<String>();
             failures.push(format!("{expression}\n  GNU    {}\n  Romacs {:?}", text(&expected), actual.as_deref().map(text)));
