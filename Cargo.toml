@@ -1,6 +1,7 @@
 [workspace]
 members = [
     "crates/romacs-brand",
+    "crates/romacs-compile-fail",
     "crates/romacs-record",
     "crates/romacs-keeper",
     "crates/romacs-snapshot",

@@ -15,17 +15,14 @@ slow-timeout = { period = "300s", terminate-after = 1, grace-period = "0s" }
 [profile.default.junit]
 path = "junit.xml"
 
-# Two nested builds and a 20,000-file prune passed above 240s under load.
+# A check of all of romacs-vm and a 20,000-file prune can pass 240s under load.
 [[profile.default.overrides]]
 filter = 'test(/(^|::)(t1_leaf_bodies_cannot_reach_the_vm_or_use_unsafe|theme_internals_are_not_reachable_from_outside|a_stop_ends_a_long_prune_at_once)$/)'
 slow-timeout = { period = "600s", terminate-after = 1, grace-period = "0s" }
 
-# The trybuild boundary test builds its fixtures' dependency tree, romacs-vm's
-# included, in a target directory of its own. Warm it takes about a minute; a
-# cold one, as a freshly seeded check target has, compiles every dependency
-# from nothing and passed 600 s under load. A wrong verdict is its failure,
-# not time. It is `compile_boundaries::NAME` in romacs-vm's `all` target and
-# NAME in its own.
+# The boundary test runs the compiler on its programs, against the libraries
+# the test links. A wrong verdict is its failure, not time. It is
+# `compile_boundaries::NAME` in romacs-vm's `all` target and NAME in its own.
 [[profile.default.overrides]]
 filter = 'test(/(^|::)the_compiler_enforces_the_boundaries$/)'
 slow-timeout = { period = "1800s", terminate-after = 1, grace-period = "0s" }
