@@ -179,3 +179,30 @@ fn another_buffer_leaves_the_window_alone() {
     assert_eq!(h.eval(r#"(with-temp-buffer (insert "a\nb\n") (goto-char 3) (list (romacs--line-move -1 nil) (point)))"#), "(t 1)");
     assert_eq!(h.eval("(list (window-start) (window-vscroll nil t))"), "(5 0)");
 }
+
+/// A string replacing a line, or shown before it, can take several rows at
+/// one position, as an Org table row whose cells wrap does. One step down
+/// or up leaves it, or point would stay there for ever. Its rows still
+/// count one by one, and a row that shows other text too is not passed.
+#[test]
+fn a_step_leaves_a_string_of_several_rows() {
+    let shows = [
+        r#"(put-text-property 3 10 'display "r1\nr2")"#,
+        r#"(overlay-put (make-overlay 3 10) 'display "r1\nr2\nr3")"#,
+        r"(put-text-property 3 10 'display (make-string 300 ?w))",
+        r#"(overlay-put (make-overlay 3 5) 'before-string "b1\nb2\n")"#,
+        r#"(overlay-put (make-overlay 3 5) 'before-string (concat "b1" (propertize " " 'display '(space :width 9)) "\nb2"))"#,
+    ];
+    for show in shows {
+        let mut h = with_text(&format!(r#"(insert "a\nrow one\nrow two\nlast\n") {show}"#), 1);
+        h.eval("(setq temporary-goal-column '(0.0 . 0))");
+        let walk: Vec<String> = [1, 1, 1, -1, -1, -1].map(|arg| line_move(&mut h, arg, "next-line", false)).into();
+        assert_eq!(walk, ["(t 3)", "(t 11)", "(t 19)", "(t 11)", "(t 3)", "(t 1)"], "{show}");
+    }
+    let mut h = with_text(r#"(insert "X\nb\nc\nd") (put-text-property 1 2 'display "r1\nr2")"#, 1);
+    assert_eq!(h.eval("(list (vertical-motion 100) (point))"), "(4 8)", "r2, b, c, d");
+    let mut h = with_text(r#"(insert "top\nabcX\nend") (overlay-put (make-overlay 8 9) 'before-string "b\n")"#, 8);
+    assert_eq!(h.eval("(list (vertical-motion '(0 . -1)) (point))"), "(-1 5)", "to the row of abc");
+    let mut h = with_text(r#"(insert "abcXdef\nnext") (put-text-property 4 5 'display "long\nz")"#, 4);
+    assert_eq!(h.eval("(list (vertical-motion '(3 . 1)) (point))"), "(1 7)", "to f on the row of zdef");
+}

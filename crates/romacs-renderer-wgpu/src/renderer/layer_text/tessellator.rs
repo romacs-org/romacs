@@ -1,7 +1,10 @@
 //! One text pass's characters tessellated through the glyph atlas into
 //! quads, batched by pipeline and atlas page in glyph order.
 
+use std::sync::Arc;
+
 use romacs_display_protocol::px;
+use romacs_motion::Film;
 use rustc_hash::FxHashSet;
 
 use romacs_display_protocol::font::{ResolvedFontId, ResolvedGlyphId};
@@ -15,6 +18,7 @@ use super::super::super::glyph_atlas::{
 use super::super::super::vertex::{CoverageGlyphInstance, GlyphVertex};
 use super::super::WgpuRenderer;
 use super::super::clip::{FacePaint, clip_geometry, moved};
+use super::super::films::{FilmMark, FilmPaint, FilmRuns, column_size};
 use super::super::frame_pass::FrameParams;
 use super::super::glyphs::{coverage_background_color, coverage_foreground_color};
 use super::super::overhang::{PageRuns, clip_coverage, push_coverage};
@@ -30,6 +34,8 @@ pub(in crate::renderer) struct TextStreams {
     /// Coverage past the text area, blended over what is there.
     pub(super) overhang: PageRuns<CoverageGlyphInstance>,
     pub(super) ink: Option<Vec<Option<Rect>>>,
+    /// The films, whose quads are made where their row is placed.
+    pub(super) films: Vec<FilmMark>,
     /// Which of the pass's characters, by its place among them, drew each
     /// coverage quad: the mask's, the subpixel's, then the overhang's.
     pub(super) owners: [Vec<u32>; 3],
@@ -65,23 +71,32 @@ impl TextStreams {
         self.color.extend_mapped(&other.color, |_, vertices| vertices.map(|v| GlyphVertex { position: [v.position[0], v.position[1] + dy], ..v }));
     }
 
+    /// The films its characters show.
+    pub(in crate::renderer) fn films(&self) -> &[FilmMark] { &self.films }
+
+    /// Draw FILMS after its mask text.
+    pub(in crate::renderer) fn add_films(&mut self, films: &PageRuns<CoverageGlyphInstance>) {
+        self.mask.extend_mapped(films, |_, quad| quad);
+    }
+
     /// The top and bottom of every quad it holds.
     pub(in crate::renderer) fn y_extents(&self) -> impl Iterator<Item = (f32, f32)> + '_ {
         let coverage = [&self.mask, &self.subpixel, &self.overhang].into_iter().flat_map(PageRuns::quads);
         coverage.map(|quad| (quad.bounds[1], quad.bounds[3]))
             .chain(self.color.quads().iter().map(|v| (v[0].position[1], v[2].position[1])))
+            .chain(self.films.iter().map(FilmMark::reach))
     }
 
     /// The atlas entries its quads sample, a run's first for each run.
     pub(in crate::renderer) fn entries(&self) -> impl Iterator<Item = AnyAtlasEntry> + '_ {
         let coverage = [&self.mask, &self.subpixel, &self.overhang].into_iter().flat_map(PageRuns::entries);
-        coverage.chain(self.color.entries())
+        coverage.chain(self.color.entries()).chain(self.films.iter().map(FilmMark::entry))
     }
 
     /// The bytes its quads hold.
     pub(in crate::renderer) fn bytes(&self) -> usize {
         let coverage = self.mask.quads().len() + self.subpixel.quads().len() + self.overhang.quads().len();
-        coverage * (size_of::<CoverageGlyphInstance>() + size_of::<u32>()) + size_of_val(self.color.quads())
+        coverage * (size_of::<CoverageGlyphInstance>() + size_of::<u32>()) + size_of_val(self.color.quads()) + size_of_val(&*self.films)
     }
 }
 
@@ -135,6 +150,8 @@ pub(in crate::renderer) struct TextTessellator<'r, 'p> {
     /// Where the looked-up keys are counted, when the stats count them.
     pub(in crate::renderer) seen: Option<&'r mut SeenGlyphKeys>,
     pub(in crate::renderer) glyph_face_cache: Option<(FaceId, MaterializedFaceData)>,
+    /// The films its glyphs show.
+    pub(in crate::renderer) films: FilmRuns<'r>,
 }
 
 /// Whether FRAME's text may draw subpixel masks through ATLAS: only over
@@ -185,9 +202,29 @@ impl TextTessellator<'_, '_> {
             && let Some(paint) = self.char_paint(index, glyph)
         {
             let streams = &mut out[usize::from(row_role.is_chrome())];
-            self.tessellate_char::<false>(streams, &paint, neighbors);
+            if !self.films.at(index).is_some_and(|(film, column)| self.film(streams, &paint, film, column)) {
+                self.tessellate_char::<false>(streams, &paint, neighbors);
+            }
             streams.own(index);
         }
+    }
+
+    /// Add COLUMN of FILM in the cell of PAINT's character, in its paint, to
+    /// OUT; false where the atlas does not hold the film.
+    fn film(&mut self, out: &mut TextStreams, paint: &CharPaint<'_>, film: &Arc<Film>, column: u32) -> bool {
+        let (FrameGlyph::Char { x, y, width, height, .. }, scale) = (paint.glyph, self.renderer.scale_factor) else { return false };
+        let Some(size) = column_size((*width, *height), scale) else { return false };
+        let Some(entry) = self.atlas.film_cell(&self.renderer.device, film, size, column) else { return false };
+        let cell = Rect::new(x + self.params.offset.0, y + self.params.offset.1, *width, *height);
+        // A film keeps to the text area: nothing of it hangs over.
+        let paint = FilmPaint {
+            owner: u32::try_from(paint.index).unwrap_or(u32::MAX),
+            clips: [paint.strict, paint.ink_clip],
+            paint: (paint.fg, paint.bg),
+            boxed: paint.boxed.map(|(_, base)| base),
+        };
+        out.films.push(FilmMark::new((film, column), (entry, size), (cell, scale), paint));
+        true
     }
 
     /// The face-derived paint of GLYPH, character INDEX.

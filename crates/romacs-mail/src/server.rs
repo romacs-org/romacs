@@ -460,7 +460,15 @@ fn client_write_loop(mut stream: UnixStream, rx: &Receiver<String>) {
         }
     }
     // The accept loop has this socket too: closing it here is not enough.
-    let _ = stream.shutdown(std::net::Shutdown::Both);
+    hang_up(&stream);
+}
+
+/// End `stream` for every handle to it. macOS refuses to shut both ways at
+/// once when reading is shut already, as a daemon that retires does first,
+/// and would leave the client waiting for an answer.
+fn hang_up(stream: &UnixStream) {
+    let _ = stream.shutdown(std::net::Shutdown::Write);
+    let _ = stream.shutdown(std::net::Shutdown::Read);
 }
 
 fn reply(out: &Sender<String>, id: &Value, result: Result<Value, MailError>) -> bool {

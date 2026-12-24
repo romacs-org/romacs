@@ -154,23 +154,29 @@ A missing FILE has none."
   "FILE's size in bytes, or nil when it does not exist."
   (file-attribute-size (file-attributes file)))
 
+(defvar romacs-browser--history-visits 0
+  "How many visits this session has appended to the history file.")
+
 (defun romacs-browser--history-rewrite (file max)
   "Rewrite FILE as its entries deduplicated and capped at MAX, from a fresh
 read: a temporary file beside it, renamed over it.  When FILE grew while
-this ran (another session's visit), the temporary file is dropped and
-it reads again, three times at most.  (ENTRIES . COUNT), the kept
+this ran (a visit of another session, or of another turn while this one
+asked FILE's size), the temporary file is dropped and it reads again,
+three times at most.  (ENTRIES . COUNT), the kept
 entries newest first and their count, or nil when FILE kept growing."
   (let ((tries 3) (kept nil) (done nil)
         (coding-system-for-write 'utf-8-unix))
     (make-directory (file-name-directory (expand-file-name file)) t)
     (while (and (not done) (> tries 0))
-      (let* ((size (romacs-browser--history-size file))
+      (let* ((visits romacs-browser--history-visits)
+             (size (romacs-browser--history-size file))
              (entries (romacs-browser--history-dedupe (car (romacs-browser--history-read file)) max))
              (temp (make-temp-file (expand-file-name ".browser-history-" (file-name-directory (expand-file-name file))))))
         (unwind-protect
             (progn
               (write-region (romacs-browser--history-format entries) nil temp nil 'silent)
-              (when (equal size (romacs-browser--history-size file))
+              (when (and (equal size (romacs-browser--history-size file))
+                         (= visits romacs-browser--history-visits))
                 (rename-file temp file t)
                 (setq kept entries done t)))
           (when (file-exists-p temp)
@@ -234,6 +240,7 @@ A read history puts URL at its front; one not yet read stays unread."
       (make-directory (file-name-directory (expand-file-name romacs-browser-history-file)) t)
       (let ((coding-system-for-write 'utf-8-unix))
         (write-region (concat (car entry) "\t" (cdr entry) "\n") nil romacs-browser-history-file 'append 'silent))
+      (cl-incf romacs-browser--history-visits)
       (when romacs-browser--history-loaded
         (romacs-browser--history-push entry)
         (romacs-browser--history-compact)))))

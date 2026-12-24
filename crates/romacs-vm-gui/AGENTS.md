@@ -3,10 +3,9 @@ The GUI host: the native window's keys and display, and the command loop's
 host side.
 
 ## Contracts
-- A host key reaches Lisp as `crates/romacs-vm-gui/src/native.rs` makes it,
-  as GNU's X and pgtk frames do, except Ctrl+m, Ctrl+i and Ctrl+[: the
-  symbols `C-m`, `C-i` and `C-[`, which `function-key-map` makes RET, TAB
-  and ESC where unbound (`ledger/divergences/VM2-GUI-KEYS.md`).
+- A host key reaches Lisp as `crates/romacs-vm-gui/src/native.rs` makes it.
+  Ctrl+m, Ctrl+i and Ctrl+[ are the symbols `C-m`, `C-i` and `C-[`, which
+  `function-key-map` makes RET, TAB and ESC where unbound.
 
 ## Tests
 - `crates/romacs-vm-gui/tests/lisp_tree_compile_failures.txt` holds stable

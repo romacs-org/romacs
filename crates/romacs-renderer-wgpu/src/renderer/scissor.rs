@@ -30,6 +30,11 @@ impl SurfaceScissor {
         })
     }
 
+    /// The device pixels it lets through.
+    pub(super) fn bounds(self) -> Rect {
+        Rect::new(px::of(self.x), px::of(self.y), px::of(self.width.get()), px::of(self.height.get()))
+    }
+
     /// Logical bounds for culling geometry. Keep a device pixel at each
     /// edge for rounding through the vertex shader's projection.
     pub(super) fn cull_bounds(self, scale: DeviceScale) -> Rect {

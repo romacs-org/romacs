@@ -29,8 +29,9 @@ impl Drop for GivenUp {
 fn start(job: Job) -> io::Result<Taking> {
     let (answer, answers) = channel();
     let asker = GivenUp(Arc::default());
-    let given_up = Arc::clone(&asker.0);
+    let (given_up, ahead) = (Arc::clone(&asker.0), AHEAD.get());
     std::thread::spawn(move || {
+        AHEAD.set(ahead);
         let (root, stop) = (job.root().to_owned(), || given_up.load(Ordering::Acquire));
         let _ = answer.send(job.run(&|| { hold(&root, &stop); stop() }));
     });
@@ -335,6 +336,34 @@ fn a_sampled_answer_stands_until_the_look_after_it() {
     ready_since(&mut store, root, None);
     assert_eq!(store.index().unwrap().since(place), ["new"], "gone");
     assert_eq!(store.reads, ["new"], "nothing else is read");
+}
+
+/// A look stands from its end, however long it then waited to be taken:
+/// after an idle hour its answer is an hour old.
+#[test]
+fn a_look_ages_while_nobody_takes_it() {
+    use std::os::unix::fs::PermissionsExt;
+    // Over before the asker goes on.
+    let system = System { start: |job| {
+        let found = std::sync::Mutex::new(Some(job.run(&|| false)));
+        Ok(Box::new(move || found.lock().unwrap().take()))
+    }, ..SYSTEM };
+    let tmp = TempDir::new().unwrap();
+    let root = tmp.path();
+    manifest(root, "lead", "claude", None, None);
+    // A directory that cannot be read cannot be watched.
+    fs::create_dir(root.join("marks")).unwrap();
+    fs::set_permissions(root.join("marks"), fs::Permissions::from_mode(0o300)).unwrap();
+    let mut store = Store::new(system);
+    ready_since(&mut store, root, None);
+    assert!(store.feed.is_none(), "the store is not watched here");
+    age(1);
+    assert_eq!(store.ask(root, None, false).unwrap(), State::Ready);
+    assert!(store.reading.is_some(), "a look is due");
+    manifest(root, "new", "claude", Some("lead"), None);
+    age(3);
+    ready_since(&mut store, root, None);
+    assert_eq!(under(&store, "lead"), ["new"], "looked at again");
 }
 
 #[test]

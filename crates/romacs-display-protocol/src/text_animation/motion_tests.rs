@@ -119,13 +119,11 @@ fn an_overlay_starts_at_its_anchors_column_on_its_placed_row() {
     let (rect, clip, row_height) = anchored.anchored_block(&frame).unwrap();
     assert_eq!(rect, Rect::new(24.0, 100.0, 16.0, 16.0));
     assert_eq!((clip, row_height), (Some(Rect::new(0.0, 0.0, 400.0, 300.0)), 16.0));
-    let overlay = anchored.overlay(&frame, 0.25, false).unwrap();
+    let overlay = anchored.overlay((rect, clip, row_height), 0.25, false);
     assert_eq!((overlay.rect, overlay.moved, overlay.still), (rect, 0.25, false));
-    // Another window's frame, a row elsewhere, or a kind drawn as cells: none.
+    // Another window's frame or a row elsewhere: none.
     assert_eq!(TextAnimation { window: 2, ..anchored.clone() }.anchored_block(&frame), None);
-    assert_eq!(TextAnimation { rise: Some((140.0, 16.0)), ..anchored.clone() }.anchored_block(&frame), None);
-    let working = TextAnimationKind::Working { work: romacs_logo::working::Work::Running, beats: 0, epoch: 0, colour: INK, bead: INK };
-    assert_eq!(TextAnimation { kind: working, ..anchored }.overlay(&frame, 0.0, false), None);
+    assert_eq!(TextAnimation { rise: Some((140.0, 16.0)), ..anchored }.anchored_block(&frame), None);
 }
 
 /// A window whose buffer is text-scaled lays its columns wider than the

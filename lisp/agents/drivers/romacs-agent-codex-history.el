@@ -204,6 +204,11 @@ on another.  Draw both in that case to avoid losing a distinct result."
   (let ((name (gethash "model" payload)))
     (and (stringp name) (not (equal name previous)) name)))
 
+(defun romacs-agent-codex-history--complete (payload at)
+  "Return failure flags for a `task_complete' PAYLOAD at AT, or nil."
+  (when-let* ((reason (romacs-agent--codex-error payload)))
+    (romacs-agent-codex-history--tag (list :error t :reason reason) at)))
+
 (defun romacs-agent-codex-history--open-p (turn events)
   "Whether TURN needs a closing rule after drawing EVENTS on this page."
   (if (eq turn 'above)
@@ -231,7 +236,7 @@ at the end of the last page closes provisionally."
              (push (list :type 'meta :model (setq model name)) events)))
           ("event_msg"
            (pcase type
-             ("task_complete" (close))
+             ("task_complete" (close (romacs-agent-codex-history--complete payload at)))
              ("turn_aborted" (close (romacs-agent-codex-history--tag
                                      '(:error t :interrupted t :reason "Interrupted") at)))
              ("token_count" (when-let* ((u (romacs-agent-codex-history--usage payload))) (push u events)))

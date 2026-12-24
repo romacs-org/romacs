@@ -420,13 +420,13 @@ impl Vm {
     /// show it. Short echo-area messages need no glyph measurement.
     fn mini_row_starts(&mut self, mini: Value, buffer: Value, width: u32, text: &str) -> Result<Vec<usize>> {
         let column = self.window_state.column.max(1);
-        let [left, right] = self.window_fringe_widths(mini)?;
+        let sides = self.window_sides(mini)?;
         let wrap = self.window_line_wrap(mini, buffer)?;
         let rule = self.buffer_width_rule(buffer)?;
-        let area = width.saturating_sub(left).saturating_sub(right);
+        let area = sides.shown_width(width);
         let rows = |reserved| row_starts(text, (area.saturating_sub(reserved) / column).max(1) as usize, wrap, &rule);
         let full = rows(0);
-        if right > 0 || full == rows(area / 2) { return Ok(full); }
+        if sides.fringes[1] > 0 || full == rows(area / 2) { return Ok(full); }
         let glyph = self.line_glyphs(buffer)?[1].unwrap_or('\\');
         let cells = romacs_layout_input::Columns::columns(&rule, glyph).saturating_mul(column);
         let reserved = if self.ui.has_layout() {

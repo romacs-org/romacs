@@ -150,12 +150,20 @@ RULED.  Each call is another row, so give one value to a whole row."
       `(,table ,@(and fill (list (box :face fill :bleed (plist-get (cdr table) :bleed))))
                ,@(and ruled (list (box :rule (plist-get (cdr table) :face))))))))
 
-(cl-defun romacs-ui-row-box (id face &key edge spaced)
+(defface romacs-ui-row-tall '((t :height 1.4))
+  "The face of a space that makes its line taller below its text: the air
+in a card's box and between two of them."
+  :group 'romacs-ui)
+
+(cl-defun romacs-ui-row-box (id face &key edge card spaced)
   "The `romacs-block' of the row ID of a list in FACE, outlined with EDGE.
-It stands clear of the next row's.  A row SPACED starts with a blank line,
-which its box leaves out."
-  `(romacs-block :id ,id :face ,face :edge ,edge :radius 8
-                 :bleed (0 . ,(if spaced (cons (- 1 (default-line-height)) 0) '(-2 . -2)))))
+A CARD, whose last line is taller (`romacs-ui-row-tall'), stands clear of
+the next row's; the box of a plain row takes the whole of its last line,
+for letters that go below it.  A row SPACED starts
+with a blank line, which its box leaves out."
+  (let ((above (cond (spaced (- -1 (default-line-height))) (t -1)))
+        (below (if card -7 0)))
+    `(romacs-block :id ,id :face ,face :edge ,edge :radius 8 :bleed (0 . ,(cons above below)))))
 
 ;;;; Code, in a buffer
 

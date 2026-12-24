@@ -277,13 +277,21 @@ Keep API errors until turn end."
               (list (list :type 'handshake :state (list :api-error code))))
             (romacs-agent--claude-message-events message parent streamed))))
 
-(defun romacs-agent--claude-reason (result)
-  "Why RESULT, a turn's end, failed, in the harness's words, or nil."
+(defun romacs-agent--claude-reason (result &optional api-error)
+  "Why RESULT, a turn's end, failed, in the harness's words, or nil.
+Fall back to API-ERROR or RESULT's subtype when `errors' and `result'
+are blank."
   (when (eq (gethash "is_error" result) t)
-    (let ((errors (append (romacs-agent--value (gethash "errors" result)) nil)))
-      (if errors
-          (mapconcat (lambda (e) (if (stringp e) e (romacs-agent--json e))) errors "; ")
-        (romacs-agent--value (gethash "result" result))))))
+    (let* ((errors (append (romacs-agent--value (gethash "errors" result)) nil))
+           (text (if errors
+                     (mapconcat (lambda (e) (if (stringp e) e (romacs-agent--json e))) errors "; ")
+                   (romacs-agent--value (gethash "result" result))))
+           (subtype (romacs-agent--value (gethash "subtype" result))))
+      (cond ((and (stringp text) (not (string-blank-p text))) text)
+            ((let ((code (or (romacs-agent--value (gethash "api_error" result)) api-error)))
+               (and (stringp code) (not (string-blank-p code)) code)))
+            ((and (stringp subtype) (not (string-blank-p subtype)) (not (equal subtype "success")))
+             subtype)))))
 
 (defun romacs-agent--claude-context-window (usage model)
   "Prefer MODEL in cumulative USAGE, preserving context variants like [1m]."
@@ -318,7 +326,7 @@ its account refused a request of the turn on MODEL
               :limit (pcase (romacs-agent--value (gethash "api_error" line))
                        ("usage_limit_reached" t) ("model_requires_usage_credits" 'model)
                        ('nil (and refused (not api-error) t)))
-              :reason (romacs-agent--claude-reason line)
+              :reason (romacs-agent--claude-reason line api-error)
               :duration (let ((ms (gethash "duration_ms" line))) (and (numberp ms) (/ ms 1000.0)))
               :context-window (romacs-agent--claude-context-window (gethash "modelUsage" line) model))))
 
