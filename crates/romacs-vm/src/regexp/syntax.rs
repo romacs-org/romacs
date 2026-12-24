@@ -243,6 +243,7 @@ impl<'a> VmSyntax<'a> {
 /// Table 0 is the current one. Another is a property's value, a table or a
 /// descriptor, by its bits: no collection moves it in that time either.
 impl Tables for VmSyntax<'_> {
+    #[inline]
     fn class(&self, table: u64, code: u32) -> SyntaxClass {
         if table == 0 { self.current_class(code) } else { self.property_class(Value(table), code) }
     }
