@@ -448,9 +448,10 @@ impl Vm {
         };
         let compiled = self.mutator_rest.regexp_cache.pattern(prepared.id)?;
         let syntax = prepared.source.map(|source| VmSyntax::new(self, source));
+        let facts = syntax.as_ref().map(VmSyntax::facts);
         let mut search = regex::Search::default();
         let armed = self.arm_regexp_quit();
-        let found = search.find(compiled, search::whole(view.bytes, syntax::lookup(syntax.as_ref()), &|| armed.due()), byte, view.bytes.len());
+        let found = search.find(compiled, search::whole(view.bytes, facts.as_ref(), &|| armed.due()), byte, view.bytes.len());
         let due = armed.end();
         let start = found.map(|found| found.map(|found| (found.start, search::string_positions(view, (byte, from))(found.start))));
         let plain = search::bytes_are_chars(view);
@@ -470,11 +471,11 @@ impl Vm {
         let compiled = self.mutator_rest.regexp_cache.pattern(prepared.id)?;
         let text = self.text_at(index)?;
         let Some(here) = chunked::Here::new(text, compiled) else { return Ok(Value::NIL) };
-        let mut search = chunked::Asked::default();
+        let mut search = here.search();
         let armed = self.arm_regexp_quit();
         let syntax = prepared.source.map(|source| VmSyntax::new(self, source));
-        let rebase = |base| { if let Some(s) = &syntax { s.set_base(base); } };
-        let query = chunked::Query { pat: compiled, syntax: syntax::lookup(syntax.as_ref()), rebase: &rebase, quit: &|| armed.due() };
+        let facts = syntax.as_ref().map(VmSyntax::facts);
+        let query = chunked::Query { pat: compiled, facts: facts.as_ref(), quit: &|| armed.due() };
         let found = here.look(&mut search, query);
         let offsets = Offsets::of_buffer(index, text);
         let due = armed.end();
@@ -509,8 +510,8 @@ impl Vm {
         let mut before = Registers::new();
         let armed = self.arm_regexp_quit();
         let syntax = prepared.source.map(|source| VmSyntax::new(self, source));
-        let rebase = |base| { if let Some(s) = &syntax { s.set_base(base); } };
-        let query = chunked::Query { pat: compiled, syntax: syntax::lookup(syntax.as_ref()), rebase: &rebase, quit: &|| armed.due() };
+        let facts = syntax.as_ref().map(VmSyntax::facts);
+        let query = chunked::Query { pat: compiled, facts: facts.as_ref(), quit: &|| armed.due() };
         let found = search.run_repeat(query, count, limit, &mut before);
         let mut search = search.asked();
         let offsets = Offsets::of_buffer(index, text);

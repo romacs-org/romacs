@@ -34,13 +34,16 @@ pub const GLYPHS_WALKED: &str = "render.glyphs-walked";
 pub use romacs_display_protocol::display_rows::GLYPHS_READ;
 /// A glyph's font identity hashed (`WgpuGlyphAtlas::glyph_font_identity_for_char`).
 pub const FONT_IDENTITIES: &str = "render.font-identities";
+/// Pictures of films written to the glyph atlas: at most one a frame for each
+/// film and size, however many characters show it.
+pub const FILM_WRITES: &str = "render.film-writes";
 /// Bytes written to the GPU: vertex arenas and glyph atlas pages.
 pub const BYTES_UPLOADED: &str = "render.bytes-uploaded";
 /// Instructions inside `Queue::submit`: wgpu's own and the driver's.
 pub const SUBMIT_INSTRUCTIONS: &str = "render.submit-instructions";
 
 /// Every count above.
-pub const COUNTS: [&str; 12] = [
+pub const COUNTS: [&str; 13] = [
     ROWS_TESSELLATED,
     ROWS_REUSED,
     CURSOR_ROWS,
@@ -51,6 +54,7 @@ pub const COUNTS: [&str; 12] = [
     GLYPHS_WALKED,
     GLYPHS_READ,
     FONT_IDENTITIES,
+    FILM_WRITES,
     BYTES_UPLOADED,
     SUBMIT_INSTRUCTIONS,
 ];

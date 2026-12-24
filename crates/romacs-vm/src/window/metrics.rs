@@ -1,6 +1,6 @@
 //! Window display metrics, body/text size queries, fringes/bands/scroll-bars,
 //! visibility checks, and pixel hit-testing on the `Windows` surface.
-use romacs_core::window_geometry::{self, BodyWidthSpec, Part, WindowPartMetrics};
+use romacs_core::window_geometry::{self, Part, Sides, WindowPartMetrics};
 
 use super::{Out, SELECTED, Windows, internal};
 use crate::{Value, coordinates::{CharOffset, text_count}, data::Object, prim::Fault};
@@ -12,8 +12,8 @@ pub(crate) struct TextArea {
     pub window: Value,
     pub buffer: Value,
     pub columns: i64,
-    pub left_margin: i64,
-    pub right_margin: i64,
+    /// What stands beside its text, in pixels.
+    pub sides: Sides,
     /// The columns `init_iterator` hides at each line's left
     /// (`first_visible_x`): `min_hscroll` under `auto-hscroll-mode`
     /// `current-line`, else the hscroll.
@@ -29,9 +29,6 @@ pub(crate) struct TextArea {
     /// pixel width and height and its vertical scroll.
     pub hosted: bool,
     pub body_width: i64,
-    /// The right fringe's pixels, where a window-system frame shows the
-    /// continuation and truncation indicators instead of glyphs.
-    pub right_fringe: i64,
     pub body_height: i64,
     pub vscroll: i64,
 }
@@ -215,21 +212,18 @@ impl Windows<'_> {
         let header_line = self.header_line_pixels(w, wants_mode_line)?;
         let tab_line = i64::from(self.vm.window_tab_line_height(w).map_err(internal)?);
         let (column, line) = (i64::from(self.vm.window_state.column), i64::from(self.vm.window_state.line));
-        let fringes = self.vm.window_fringe_widths(w).map_err(internal)?;
-        let [right_divider, bottom_divider] = self.vm.window_dividers(w).map_err(internal)?.map(i64::from);
+        let sides = self.vm.window_sides(w).map_err(internal)?;
+        let [_, bottom_divider] = self.vm.window_dividers(w).map_err(internal)?.map(i64::from);
         let buffer = self.get(w)?.buffer;
         let current_line = self.vm.hscrolls_current_line(w, buffer).map_err(internal)?;
         let x = self.get(w)?;
         let first_visible = if current_line { x.viewport.min_hscroll } else { x.viewport.hscroll };
-        let width = i64::from(x.width);
-        let body_width = (width - i64::from(x.left_margin + x.right_margin) * column - i64::from(fringes[0] + fringes[1]) - right_divider).max(0);
         let body_height = (i64::from(x.height) - mode_line - tab_line - header_line - bottom_divider).max(0);
         Ok(TextArea {
             window: w,
             buffer: x.buffer,
-            columns: width / column,
-            left_margin: i64::from(x.left_margin),
-            right_margin: i64::from(x.right_margin),
+            columns: i64::from(x.width) / column,
+            sides,
             first_visible,
             mode_line,
             tab_line,
@@ -237,9 +231,8 @@ impl Windows<'_> {
             column,
             line,
             hosted,
-            body_width,
+            body_width: i64::from(sides.shown_width(x.width)),
             body_height,
-            right_fringe: i64::from(fringes[1]),
             vscroll: i64::from(x.vscroll_px),
         })
     }
@@ -292,24 +285,12 @@ impl Windows<'_> {
     /// W's text area in pixels.
     pub(crate) fn text_area_pixels(&mut self, w: Value, width: bool, border: bool) -> std::result::Result<i64, Fault> {
         if width {
-            let (win_rect, margins) = {
-                let x = self.get(w)?;
-                (x.rect(), [x.left_margin, x.right_margin])
-            };
+            let rect = self.get(w)?.rect();
             let root = self.vm.root_of(w).map_err(internal)?;
-            let root_rect = self.vm.window(root).ok().map(super::Window::rect);
-            let fringes = self.vm.window_fringe_widths(w).map_err(internal)?;
-            let [right_divider, _] = self.vm.window_dividers(w).map_err(internal)?;
-            Ok(window_geometry::body_width_pixels(BodyWidthSpec {
-                window: win_rect,
-                root: root_rect,
-                margins,
-                fringes,
-                right_divider,
-                column: self.vm.window_state.column,
-                count_border: border,
-                window_system: self.vm.ui.window_system_open(),
-            }))
+            let beside = self.vm.window(root).is_ok_and(|root| !window_geometry::rightmost(rect, root.rect()));
+            // A text frame's last column is the border of a window with another right of it.
+            let bar = if border && beside && !self.vm.ui.window_system_open() { self.vm.window_state.column } else { 0 };
+            Ok(self.vm.window_sides(w).map_err(internal)?.body_width(rect.width) - i64::from(bar))
         } else {
             let wants_mode_line = self.vm.window_wants_mode_line(w).map_err(internal)?;
             let mode_line = if wants_mode_line { i64::from(self.vm.window_state.line) } else { 0 };
@@ -328,6 +309,12 @@ impl Windows<'_> {
         let (outside, persistent) = (Value::from_bool(x.fringes.outside_margins), Value::from_bool(x.fringes.persistent));
         let (l, r) = (Self::int(i64::from(left))?, Self::int(i64::from(right))?);
         Ok(self.vm.list_value(&[l, r, outside, persistent]))
+    }
+
+    /// The pixels from live WINDOW's left edge to its text.
+    pub(crate) fn window_body_left(&mut self, window: Value) -> Out {
+        let w = self.live(window)?;
+        Self::int(i64::from(self.vm.window_sides(w).map_err(internal)?.start()))
     }
 
     /// `set_window_fringes` (window.c:8544) on a live WINDOW.
@@ -374,22 +361,11 @@ impl Windows<'_> {
             return Ok((frame_or_window, x, y));
         }
         let window = self.live(frame_or_window)?;
-        let [left_fringe, _] = self.vm.window_fringe_widths(window).map_err(internal)?.map(i64::from);
-        let column = i64::from(self.vm.window_state.column);
+        let left = if text { i64::from(self.vm.window_sides(window).map_err(internal)?.start()) } else { 0 };
         let w = self.get(window)?;
-        let left = if text { left_fringe + i64::from(w.left_margin) * column } else { 0 };
         let (frame, at) = (w.frame, (x + i64::from(w.x) + left, y + i64::from(w.y)));
         let border = self.frame_border(frame)?;
         Ok((frame, at.0 + border, at.1 + border))
-    }
-
-    /// Where WINDOW's fringe, then its margin, start on its left and on its
-    /// right, in pixels from its left edge.
-    pub(crate) fn side_edges(&mut self, window: Value, area: &TextArea) -> std::result::Result<[[i64; 2]; 2], Fault> {
-        let fringes = self.vm.window_fringe_widths(window).map_err(internal)?.map(i64::from);
-        let outside = self.get(window)?.fringes.outside_margins;
-        let margins = [area.left_margin * area.column, area.right_margin * area.column];
-        Ok(window_geometry::side_edges(fringes, margins, area.body_width, outside))
     }
 
     /// `window_from_coordinates` (window.c): the window of live FRAME holding
@@ -402,11 +378,9 @@ impl Windows<'_> {
         for window in leaves {
             let w = self.get(window)?;
             let (left, top, width, height) = (i64::from(w.x), i64::from(w.y), i64::from(w.width), i64::from(w.height));
-            let outside = w.fringes.outside_margins;
             if !(left..left + width).contains(&x) || !(top..top + height).contains(&y) { continue; }
             let area = self.text_area(window, caller)?;
-            let fringes = self.vm.window_fringe_widths(window).map_err(internal)?.map(i64::from);
-            let dividers = self.vm.window_dividers(window).map_err(internal)?.map(i64::from);
+            let [_, bottom_divider] = self.vm.window_dividers(window).map_err(internal)?.map(i64::from);
             let (x, y) = (x - left, y - top);
             // An unfocused `float` pane's corner pill is its tab line.
             if let Some((x, y)) = self.vm.float_pill_at(window, x, y).map_err(internal)? { return Ok(Some(Place { window, part: Part::TabLine, x, y })); }
@@ -415,13 +389,11 @@ impl Windows<'_> {
                     width,
                     height,
                     body_width: area.body_width,
+                    sides: area.sides,
                     mode_line: area.mode_line,
                     tab_line: area.tab_line,
                     header_line: area.header_line,
-                    margins_px: [area.left_margin * area.column, area.right_margin * area.column],
-                    fringes,
-                    dividers,
-                    fringes_outside_margins: outside,
+                    bottom_divider,
                 },
                 x,
                 y,

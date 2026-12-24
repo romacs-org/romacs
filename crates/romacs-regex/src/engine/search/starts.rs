@@ -5,7 +5,8 @@ use super::{End, Scan};
 use crate::engine::gap;
 use crate::engine::literals::{LITERAL_SCAN_SPAN, LiteralScan};
 use crate::engine::program::{First, Inst, Program};
-use crate::engine::subject::Assertion;
+use crate::engine::facts::Mark;
+use crate::engine::run::Stop;
 use crate::engine::syntax_lead::{LeadMemo, SyntaxLead};
 use regex_automata::Span;
 
@@ -29,8 +30,8 @@ impl StartAnchor {
         while let Some(pc) = left.pop() {
             if std::mem::replace(&mut seen[pc], true) { continue; }
             match program.insts[pc] {
-                Inst::Assert(Assertion::TextStart) => {}
-                Inst::Assert(Assertion::LineStart) => found = Self::Line,
+                Inst::Assert(Mark::TextStart) => {}
+                Inst::Assert(Mark::LineStart) => found = Self::Line,
                 // The count is no longer zero.
                 inst if !matches!(inst, Inst::Need { .. }) && inst.successors(pc).any(|to| to <= pc) => return Self::None,
                 Inst::Split { .. } | Inst::Jump(_) | Inst::Save(_) => left.extend(program.insts[pc].successors(pc)),
@@ -87,6 +88,9 @@ impl ByteScan {
     }
 }
 
+/// Bytes a lead is asked about at once.
+pub(super) const ASKED: usize = 1024;
+
 impl Scan<'_, '_> {
     pub(super) fn forward(&mut self, start: usize) -> Option<End> {
         let pattern = self.subject.pattern;
@@ -121,26 +125,21 @@ impl Scan<'_, '_> {
         }
     }
 
-    /// The table alone classifies plain text. At a syntax property the
-    /// matcher must read the character's position-dependent syntax.
+    /// The starts LEAD admits, over each stretch with the classes of one table.
     fn syntax(&mut self, mut pos: usize, lead: &SyntaxLead) -> Option<End> {
         let subject = self.subject;
         let text = subject.text;
         let (mut memo, reader) = (LeadMemo::new(), subject.reader());
-        let mut plain_until = 0;
+        let (mut table, mut run) = (0, 0..0);
         while pos <= self.last {
             if pos < text.len() {
-                if pos >= plain_until { plain_until = subject.syntax.plain_syntax_until(pos); }
-                if pos < plain_until {
-                    let hi = plain_until.min(text.len()).min(self.last + 1);
-                    let Some(index) = text[pos..hi].iter().position(|&b| lead.admits(b, &mut memo, &reader)) else {
-                        gap::pass(hi - pos);
-                        pos = hi;
-                        continue;
-                    };
-                    gap::pass(index);
-                    pos += index;
-                }
+                let turns = pos >= run.end;
+                if turns { (table, run) = reader.stretch(pos); }
+                let hi = run.end.min(text.len()).min(self.last + 1).min(pos + ASKED);
+                let found = text[pos..hi].iter().position(|&b| lead.admits(b, table, &mut memo, &reader));
+                if let Err(stop) = self.led(table, turns, found.unwrap_or(hi - pos)) { return Some(Err(stop)); }
+                let Some(index) = found else { pos = hi; continue };
+                pos += index;
             }
             if !self.inside_char(pos) && let Some(end) = self.candidate(pos) { return Some(end); }
             pos += 1;
@@ -148,11 +147,20 @@ impl Scan<'_, '_> {
         None
     }
 
+    /// Account for a stretch of so many BYTES a lead was asked about, which
+    /// began with a question for its TABLE if that TURNS. Only the answers of
+    /// table 0 are kept.
+    pub(super) fn led(&mut self, table: u64, turns: bool, bytes: usize) -> Result<(), Stop> {
+        gap::pass(bytes);
+        let asked = usize::from(turns) + if table == 0 { 0 } else { bytes };
+        self.matcher.asked(&self.subject, asked)
+    }
+
     fn literals(&mut self, start: usize, scan: &LiteralScan) -> Option<End> {
         let text = self.subject.text;
         // A shorter, complete literal must not outrank an earlier one cut
         // short by the horizon: from there on, try every start.
-        let cut = if self.more { self.subject.stop.saturating_sub(scan.longest - 1).max(start) } else { usize::MAX };
+        let cut = if self.subject.more { self.subject.stop.saturating_sub(scan.longest - 1).max(start) } else { usize::MAX };
         // Past the last start, one may be cut by the scan's own end.
         let tail = cut.min(self.last + 1);
         let mut window = Span { start, end: self.last.saturating_add(scan.longest).min(self.subject.stop) };

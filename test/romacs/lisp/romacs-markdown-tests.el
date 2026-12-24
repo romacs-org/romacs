@@ -82,6 +82,11 @@ ends faced as the whole would be, and earlier blocks are not rewritten."
         ;; The heading's block was left alone once later blocks arrived.
         (should (> (car starts) 1))))))
 
+;; Defect: a quote's mark with nothing after it hung whoever drew it.
+(ert-deftest romacs-markdown-a-text-may-end-in-a-quote-mark ()
+  (dolist (text '(">" "> " "> a\n>" "> > "))
+    (should (stringp (romacs-markdown-plain-string text)))))
+
 (ert-deftest romacs-markdown-from-may-be-a-marker ()
   ;; FROM as a marker refaces from its block, as its position does.
   (with-temp-buffer

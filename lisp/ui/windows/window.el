@@ -3798,11 +3798,7 @@ ABSOLUTE is non-nil, PIXELWISE is implicitly non-nil too."
 	 (left-body
 	  (when body
 	    (+ (window-pixel-left window) border-width
-	       (if (eq (car (window-current-scroll-bars window)) 'left)
-		   (window-scroll-bar-width window)
-		 0)
-	       (nth 0 (window-fringes window))
-	       (* (or (nth 0 (window-margins window)) 0) char-width))))
+	       (romacs--window-body-left window))))
 	 (top (if pixelwise
 		  (+ (window-pixel-top window) border-width)
 		(+ (window-top-line window)

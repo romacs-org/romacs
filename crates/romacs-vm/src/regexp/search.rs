@@ -3,7 +3,7 @@
 use super::{Fault, SearchResult, fixnum};
 use crate::{Primitive, Value, coordinates::{ByteOffset, CharOffset, text_count}, lstring::StrView, text_access::TextRef};
 use crate::line_events::Registers;
-use romacs_regex::{self as regex, Answer, CompiledPattern, Quit, SyntaxLookup};
+use romacs_regex::{self as regex, Answer, CompiledPattern, Facts, Quit};
 
 #[derive(Clone, Copy)]
 pub(super) enum Subject {
@@ -57,10 +57,10 @@ pub(super) fn place_registers(registers: &mut Registers, mut at: impl FnMut(usiz
 
 /// GNU `at_dot` compares text pointers. A standalone string can never
 /// contain the buffer's point. GROUPS, if given, get those of the match.
-pub(super) fn find(quit: Quit<'_>, pattern: &CompiledPattern, syntax: &dyn SyntaxLookup, bytes: &[u8], from: usize,
+pub(super) fn find(quit: Quit<'_>, pattern: &CompiledPattern, facts: Option<&Facts<'_>>, bytes: &[u8], from: usize,
                    groups: Option<&mut Registers>) -> Answer {
     let mut search = regex::Search::default();
-    let found = search.find(pattern, whole(bytes, syntax, quit), from, bytes.len())?;
+    let found = search.find(pattern, whole(bytes, facts, quit), from, bytes.len())?;
     if let (Some(_), Some(groups)) = (found, groups) {
         groups.clear();
         groups.extend(search.groups());
@@ -69,8 +69,8 @@ pub(super) fn find(quit: Quit<'_>, pattern: &CompiledPattern, syntax: &dyn Synta
 }
 
 /// All of a string's BYTES.
-pub(super) fn whole<'a>(bytes: &'a [u8], syntax: &'a dyn SyntaxLookup, quit: Quit<'a>) -> regex::Window<'a> {
-    regex::Window { text: bytes, stop: bytes.len(), more: false, syntax, point: usize::MAX, quit }
+pub(super) fn whole<'a>(bytes: &'a [u8], facts: Option<&'a Facts<'a>>, quit: Quit<'a>) -> regex::Window<'a> {
+    regex::Window { text: bytes, stop: bytes.len(), more: false, base: 0, facts, mark: usize::MAX, quit }
 }
 
 /// Whether each character of VIEW is a byte.

@@ -1,6 +1,6 @@
 //! Window layout publication, frame geometry planning, mini-window resizing,
 //! and VM-level fringe/divider/mode-line/pane-header queries.
-use romacs_core::window_geometry::{self, CellSize, PlanNode, Rect, SplitAxis, TopFrameChrome};
+use romacs_core::window_geometry::{self, CellSize, PlanNode, Rect, Sides, SplitAxis, TopFrameChrome};
 
 use super::{HeaderPlacement, ROOT, Window, placement::{self, PaneWant}};
 use crate::{Result, Value, Vm, coordinates, data::Object, known::Known};
@@ -110,11 +110,16 @@ impl Vm {
     /// (window.h): V's own widths, else its frame's; none on a frame
     /// without a window system (`fringes_shown`).
     pub(crate) fn window_fringe_widths(&self, v: Value) -> Result<[u32; 2]> {
+        self.fringe_widths_of(v, self.window(v)?.fringes.widths)
+    }
+
+    /// V's fringe widths were SET its own: a side without one has its frame's.
+    fn fringe_widths_of(&self, v: Value, set: [Option<u32>; 2]) -> Result<[u32; 2]> {
         if !self.fringes_shown() { return Ok([0, 0]); }
         let w = self.window(v)?;
         let shown_in = match self.minibuffer_host(self.top_frame(w.frame)) { Some(host) if w.mini => host, _ => w.frame };
         let frame = self.frame(shown_in).map_or([0, 0], |f| f.fringes);
-        Ok([w.fringes.widths[0].unwrap_or(frame[0]), w.fringes.widths[1].unwrap_or(frame[1])])
+        Ok([set[0].unwrap_or(frame[0]), set[1].unwrap_or(frame[1])])
     }
 
     /// `set_window_fringes` (window.c:8544): WIDTHS take effect when the text
@@ -123,21 +128,14 @@ impl Vm {
     pub(crate) fn set_window_fringes(&mut self, v: Value, widths: [Value; 2], outside: bool, persistent: Option<bool>) -> Result<bool> {
         if !self.fringes_shown() { return Ok(false); }
         let new = widths.map(|width| width.integer_value().and_then(|n| u32::try_from(n).ok()));
-        let frame = { let w = self.window(v)?; self.frame(w.frame).map_or([0, 0], |f| f.fringes) };
+        let sides = self.window_sides(v)?;
+        let fringes = self.fringe_widths_of(v, new)?;
         let column = self.window_state.column;
         let w = self.window_mut(v)?;
-        let update = window_geometry::evaluate_fringe_update(
-            w.width,
-            [w.left_margin, w.right_margin],
-            w.fringes.widths,
-            new,
-            frame,
-            column,
-        );
         let mut changed = false;
-        if update.fits {
+        if (Sides { fringes, ..sides }).leave_text(w.width, column) {
             w.fringes.widths = new;
-            changed = update.widths_changed;
+            changed = fringes != sides.fringes;
             if let Some(persistent) = persistent { w.fringes.persistent = persistent; }
         }
         if outside != w.fringes.outside_margins {
@@ -148,18 +146,18 @@ impl Vm {
         Ok(changed)
     }
 
-    /// The pixels of V left and right of its text area: its margins and
-    /// fringes, and its right divider.
-    pub(crate) fn window_text_insets(&self, v: Value) -> Result<[u32; 2]> {
+    /// What stands beside V's text: every question of where the text starts
+    /// or how wide it is asks this.
+    pub(crate) fn window_sides(&self, v: Value) -> Result<Sides> {
         let fringes = self.window_fringe_widths(v)?;
         let [divider, _] = self.window_dividers(v)?;
         let w = self.window(v)?;
-        Ok(window_geometry::text_insets(
-            [w.left_margin, w.right_margin],
+        Ok(Sides {
+            margins: Sides::margin_pixels([w.left_margin, w.right_margin], self.window_state.column),
             fringes,
+            fringes_outside_margins: w.fringes.outside_margins,
             divider,
-            self.window_state.column,
-        ))
+        })
     }
 
     /// GNU `WINDOW_RIGHT_DIVIDER_WIDTH` and `WINDOW_BOTTOM_DIVIDER_WIDTH`
@@ -223,12 +221,12 @@ impl Vm {
     pub(crate) fn shown_leaf(&mut self, id: u64) -> Result<Option<(Value, PixelBox)>> {
         let Some(v) = self.live_window(id) else { return Ok(None) };
         if self.window(v)?.height == 0 { return Ok(None); }
-        let insets = self.window_text_insets(v)?;
+        let sides = self.window_sides(v)?;
         let [_, below] = self.window_dividers(v)?;
         // Its pane header is painted over the top of its box, apart.
         let tab = self.window_tab_line_height(v)?;
         let w = self.window(v)?;
-        let rect = window_geometry::text_area_rect(w.rect(), insets, below);
+        let rect = sides.text_rect(w.rect(), below);
         Ok(Some((v, (rect.x, rect.y + tab, rect.width, rect.height.saturating_sub(tab)))))
     }
 
@@ -300,10 +298,10 @@ impl Vm {
             return Ok(None);
         }
         let Some((_, rect)) = geometry.into_iter().find(|(v, _)| *v == window) else { return Ok(None) };
-        let insets = self.window_text_insets(window)?;
+        let sides = self.window_sides(window)?;
         let [_, below] = self.window_dividers(window)?;
         let height = rect.height.saturating_sub(self.window_tab_line_height(window)?);
-        Ok(Some(window_geometry::stable_body_cells(rect.width, height, insets, below, !self.headers_own_mode_line(window), cell)))
+        Ok(Some(window_geometry::stable_body_cells(rect.width, height, sides, below, !self.headers_own_mode_line(window), cell)))
     }
 
     /// The leaf ids of window V's subtree, in tree order, onto OUT.
@@ -701,6 +699,7 @@ impl Vm {
             changes.push((index, b.len_chars() - end_char));
             bytes.push(end);
         }
+        self.check_painted_rows(ends);
         self.display_state.hosted = true;
         for (end, &byte) in ends.iter().zip(&bytes) { self.display_state.painted_rows(end, byte); }
         for (index, distance) in changes {

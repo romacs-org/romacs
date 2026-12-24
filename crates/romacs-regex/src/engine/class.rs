@@ -6,7 +6,6 @@
 
 use crate::emacs_char;
 use crate::engine::parse::RegexCompileError;
-use crate::engine::syntax::SyntaxLookup;
 use crate::engine::translate::CaseTranslation;
 use crate::syntax_class::SyntaxClass;
 
@@ -245,30 +244,23 @@ pub fn char_class_bit(name: &str) -> Option<u32> {
 }
 
 /// GNU `re_iswctype` over a set of class bits: the predicate a pattern's
-/// bracket expression uses, reading SYNTAX's table, not its text properties.
-pub fn char_in_classes(code: u32, bits: u32, syntax: &dyn SyntaxLookup) -> bool {
-    posix_class_matches((code, code), bits, None, syntax, PosixClassCaseMode::Sensitive)
+/// bracket expression uses. SYNTAX tells CODE's syntax class.
+pub fn char_in_classes(code: u32, bits: u32, syntax: impl Fn() -> SyntaxClass) -> bool {
+    posix_class_matches((code, code), bits, syntax, PosixClassCaseMode::Sensitive)
 }
 
-/// Whether a character, CODE once folded, is in one of the classes BITS.
-/// Only `[:upper:]` and `[:lower:]` ask about the ORIGINAL.
+/// Whether a character, CODE once folded and of the class SYNTAX tells, is
+/// in one of the classes BITS. Only `[:upper:]` and `[:lower:]` ask about
+/// the ORIGINAL.
 pub(crate) fn posix_class_matches(
     (code, original): (u32, u32),
     bits: u32,
-    input_pos: Option<usize>,
-    syntax: &dyn SyntaxLookup,
+    syntax: impl Fn() -> SyntaxClass,
     case_mode: PosixClassCaseMode,
 ) -> bool {
     let byte = regex_char_to_unibyte(code);
     let ch = regex_scalar_char(code);
     let cased = regex_scalar_char(original);
-    let emacs_ch = emacs_char::EmacsChar::from_code_unchecked(code);
-    let char_syntax = || {
-        input_pos.map_or_else(
-            || syntax.emacs_char_syntax(emacs_ch),
-            |position| syntax.emacs_char_syntax_at(emacs_ch, position),
-        )
-    };
     let is_real_ascii = code < 0x80;
 
     (bits & CHARSET_CLASS_BIT_ALNUM != 0
@@ -298,13 +290,13 @@ pub(crate) fn posix_class_matches(
             && if is_real_ascii {
                 ch.is_ascii_punctuation()
             } else {
-                char_syntax() != SyntaxClass::Word
+                syntax() != SyntaxClass::Word
             })
-        || (bits & CHARSET_CLASS_BIT_SPACE != 0 && char_syntax() == SyntaxClass::Whitespace)
+        || (bits & CHARSET_CLASS_BIT_SPACE != 0 && syntax() == SyntaxClass::Whitespace)
         || (bits & CHARSET_CLASS_BIT_UPPER != 0 && case_mode.matches_upper(cased))
         || (bits & CHARSET_CLASS_BIT_XDIGIT != 0 && is_real_ascii && ch.is_ascii_hexdigit())
         || (bits & CHARSET_CLASS_BIT_ASCII != 0 && is_real_ascii)
-        || (bits & CHARSET_CLASS_BIT_WORD != 0 && char_syntax() == SyntaxClass::Word)
+        || (bits & CHARSET_CLASS_BIT_WORD != 0 && syntax() == SyntaxClass::Word)
         || (bits & CHARSET_CLASS_BIT_NONASCII != 0 && !is_real_ascii)
         || (bits & CHARSET_CLASS_BIT_UNIBYTE != 0 && byte.is_some())
         || (bits & CHARSET_CLASS_BIT_MULTIBYTE != 0 && byte.is_none())

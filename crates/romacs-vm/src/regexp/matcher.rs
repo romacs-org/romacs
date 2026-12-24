@@ -140,7 +140,8 @@ impl Vm {
             NativePattern::FileName(slot) => self.file_name_patterns.plain(slot).ok_or_else(|| Fault::Internal(STALE.into()))?,
         };
         let syntax = source.map(|source| syntax::VmSyntax::new(self, source));
-        let found = search::find(&|| armed.due(), compiled, syntax::lookup(syntax.as_ref()), bytes, 0, groups);
+        let facts = syntax.as_ref().map(syntax::VmSyntax::facts);
+        let found = search::find(&|| armed.due(), compiled, facts.as_ref(), bytes, 0, groups);
         let due = armed.end();
         self.regexp_quit(due)?;
         Ok(found?.map(|found| found.start))
@@ -237,9 +238,9 @@ impl Vm {
             if !text.multibyte() { return Err(Fault::Internal("multibyte buffer required".into())) }
             let syntax = syntax::VmSyntax::new(vm, source);
             let armed = vm.arm_regexp_quit();
-            let (rebase, quit) = (|base| syntax.set_base(base), || armed.due());
+            let (facts, quit) = (syntax.facts(), || armed.due());
             let queries = ids.iter()
-                .map(|&id| Ok(chunked::Query { pat: vm.mutator_rest.regexp_cache.pattern(id)?, syntax: &syntax, rebase: &rebase, quit: &quit }))
+                .map(|&id| Ok(chunked::Query { pat: vm.mutator_rest.regexp_cache.pattern(id)?, facts: Some(&facts), quit: &quit }))
                 .collect::<SearchResult<Vec<_>>>()?;
             let result = chunked::ChunkSearch::new(text).with_bidi(&queries, &|at| replacement(vm, at), |text, point, looks| body(vm, text, point, looks));
             let due = armed.end();
@@ -266,7 +267,7 @@ impl Vm {
             let armed = vm.arm_regexp_quit();
             let compiled = vm.mutator_rest.regexp_cache.pattern(id)?;
             let syntax = syntax::VmSyntax::new(vm, source);
-            let found = search::find(&|| armed.due(), compiled, &syntax, bytes, 0, None);
+            let found = search::find(&|| armed.due(), compiled, Some(&syntax.facts()), bytes, 0, None);
             let due = armed.end();
             vm.regexp_quit(due)?;
             Ok(found?.is_some())
@@ -300,7 +301,7 @@ impl Vm {
             let compiled = vm.mutator_rest.regexp_cache.pattern(id)?;
             let input = vm.regexp_subject(string)?;
             let syntax = syntax::VmSyntax::new(vm, source);
-            let found = regex::Search::default().match_at(compiled, search::whole(input.bytes, &syntax, &|| armed.due()), at_byte);
+            let found = regex::Search::default().match_at(compiled, search::whole(input.bytes, Some(&syntax.facts()), &|| armed.due()), at_byte);
             // As in GNU, a match given up is no composition, not an error.
             let end = found.ok().flatten().map(|found| search::string_positions(input, (at_byte, at))(found.end));
             let due = armed.end();

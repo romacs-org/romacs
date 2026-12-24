@@ -24,7 +24,12 @@ pub(super) fn items<'a>(scripts: &'a Prefixes, chrome: &Chrome<'_>, frame: &Fram
         let width = if matches!(shown, Shown::Stretch(_)) { width.min(limit - x).max(0.0) } else { width };
         x += width;
         if x > limit { return false; }
-        let (ascent, height) = shape.map_or_else(|| font_rise(frame, id, ch, (metrics.0, metrics.1)), |s| s.rise);
+        let face = (metrics.0, metrics.1);
+        let (ascent, height) = match (&shown, shape) {
+            (Shown::Stretch(space), _) => space.rise(face),
+            (_, Some(s)) => s.rise,
+            _ => font_rise(frame, id, ch, face),
+        };
         result.push((Character { byte: at, ch, index, id, shown, span: shape.map(|s| &s.span), stretch: None, ascent, height,
                                 step: BoxStep::NONE, opening: false }, width));
         true
@@ -62,7 +67,10 @@ impl Walk<'_> {
                     }
                 } else if let Shown::Glyphs(glyphs) = item.shown {
                     self.glyphs(frame, &item, glyphs, true);
-                } else if width > 0.0 { self.stretch(frame, &item, width); }
+                } else if width > 0.0 {
+                    self.ink.mark_stretch(frame.rows.len(), &item);
+                    self.stretch(frame, &item, width);
+                }
             }
             self.pen.x = x + width;
         }

@@ -51,6 +51,10 @@ stands in the way of what it logs."
   (with-demoted-errors "romacs-agent-issues: %S"
     (romacs-agent-issues--write kind session details)))
 
+(defvar romacs-agent-issues--rotating nil
+  "Non-nil while a turn that may put the full log aside waits for its size.
+A second one would then put the new log in place of the full one.")
+
 (defun romacs-agent-issues--write (kind session details)
   (let* ((file (romacs-agent-issues--file))
          (id (if (stringp session) session (and session (romacs-agent-id session))))
@@ -63,8 +67,12 @@ stands in the way of what it logs."
              do (puthash (substring (symbol-name name) 1) (romacs-agent-issues--value value) fields))
     (puthash "details" fields object)
     (make-directory (file-name-directory file) t)
-    (when (> (or (file-attribute-size (file-attributes file)) 0) romacs-agent-issues--limit)
-      (rename-file file (concat file ".1") t))
+    (unless romacs-agent-issues--rotating
+      (setq romacs-agent-issues--rotating t)
+      (unwind-protect
+          (when (> (or (file-attribute-size (file-attributes file)) 0) romacs-agent-issues--limit)
+            (rename-file file (concat file ".1") t))
+        (setq romacs-agent-issues--rotating nil)))
     (let ((coding-system-for-write 'utf-8-unix))
       (write-region (concat (json-serialize object :null-object :null :false-object :false) "\n")
                     nil file t 'silent))))

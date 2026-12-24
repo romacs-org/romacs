@@ -13,7 +13,7 @@
 use super::super::gap;
 use super::super::program::{Inst, Mode, NO_NODE, Node};
 use super::super::search::Found;
-use super::super::subject::text_char;
+use super::super::facts::text_char;
 use super::{End, Flow, Machine, Pace, STACK_KEPT, STRETCH, Stop, UNSET, slot_work};
 use std::ops::Range;
 
@@ -239,7 +239,7 @@ impl Machine<'_> {
             let crowd = &mut self.matcher.crowd;
             crowd.pool.release(some, crowd.step);
             self.matcher.spend(some.len());
-            self.matcher.breathe(self.subject)?;
+            self.matcher.breathe(&self.subject)?;
         }
         self.matcher.crowd.now = now;
         Ok(())
@@ -273,7 +273,7 @@ impl Machine<'_> {
             let found = scan.find::<false>(some);
             self.matcher.spend(found.unwrap_or(some.len()) / 16);
             if let Some(at) = found { return Ok(self.char_from(next + n * FAR + at, high)); }
-            self.matcher.breathe(self.subject)?;
+            self.matcher.breathe(&self.subject)?;
         }
         Ok(high)
     }
@@ -296,12 +296,12 @@ impl Machine<'_> {
             // The longest match may be a later path's of the same start.
             if ended && !(self.program.posix && best.is_some_and(|best| best.start == path.start)) { break; }
             ended |= self.advance(path, d, best)?;
-            self.matcher.breathe(self.subject)?;
+            self.matcher.breathe(&self.subject)?;
         }
         self.matcher.crowd.now = now;
         if begins && forward && best.is_none() { self.advance(start, d, best)?; }
         self.matcher.fuel -= 1;
-        self.matcher.breathe(self.subject)
+        self.matcher.breathe(&self.subject)
     }
 
     /// Run PATH from D until it would read past the character
@@ -430,7 +430,7 @@ impl Machine<'_> {
     /// Pass the character of the literal at PC after PASSED bytes of it.
     pub(super) fn step_literal(&mut self, pc: usize, passed: usize, d: usize) -> Flow<()> {
         let Inst::Lit { at, len } = self.program.insts[pc] else { return Ok(()) };
-        if self.more && d >= self.subject.stop { return Err(self.wants_more()); }
+        if self.subject.more && d >= self.subject.stop { return Err(self.wants_more()); }
         let literal = &self.program.pool[at as usize..(at + len) as usize];
         let Some((width, size)) = self.literal_char(literal, passed, d) else { return Ok(()) };
         if passed + width == literal.len() { self.carry(pc + 1, 0, d + size); } else { self.carry(pc, passed + width, d + size); }
@@ -459,7 +459,7 @@ impl Machine<'_> {
     pub(super) fn pass_another(&mut self, pc: usize, passed: usize, d: usize) -> Flow<()> {
         let Inst::Run { class, min, max, .. } = self.program.insts[pc] else { return Ok(()) };
         if passed == 0 && !self.goes_on(pc, d) { return Ok(()); }
-        if d >= self.subject.stop { return if self.more { Err(self.wants_more()) } else { Ok(()) }; }
+        if d >= self.subject.stop { return if self.subject.more { Err(self.wants_more()) } else { Ok(()) }; }
         let len = self.program.classes[class as usize].step(&self.reader, self.subject.text, d);
         if len == 0 { return Ok(()); }
         // Past its least, a loop without a most is in one state.

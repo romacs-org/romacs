@@ -6,7 +6,7 @@
 use super::gap;
 use super::one_char::{Class, Fold, Kind};
 use super::program::{Draft, Inst, Mode, Program, index};
-use super::subject::{Assertion, Quit};
+use super::facts::{Mark, Quit};
 use crate::emacs_char;
 use crate::engine::charset::parse_charset;
 use crate::engine::class::{regex_char_to_unibyte, regex_unibyte_to_char};
@@ -168,8 +168,8 @@ impl Parser<'_> {
             if steps % POLL == 0 && (self.quit)() { return Err(RegexCompileError::quit()); }
             if self.here() > MAX_INSTS { return Err(RegexCompileError::too_big()); }
             match c {
-                b'^' if self.pos == 1 || at_begline_loc_p(self.bytes, self.pos) => self.anchor(Assertion::LineStart),
-                b'$' if self.pos == self.bytes.len() || at_endline_loc_p(self.bytes, self.pos) => self.assertion(Assertion::LineEnd),
+                b'^' if self.pos == 1 || at_begline_loc_p(self.bytes, self.pos) => self.anchor(Mark::LineStart),
+                b'$' if self.pos == self.bytes.len() || at_endline_loc_p(self.bytes, self.pos) => self.assertion(Mark::LineEnd),
                 b'.' => self.one(Kind::Any),
                 b'*' | b'+' | b'?' if self.last.is_some() => self.postfix(c),
                 b'[' => self.charset()?,
@@ -215,13 +215,13 @@ impl Parser<'_> {
         self.draft.insts.push(inst);
     }
 
-    fn assertion(&mut self, test: Assertion) {
-        self.draft.reads_lookup |= test.reads_syntax();
+    fn assertion(&mut self, test: Mark) {
+        self.draft.reads_lookup |= test.reads_classes();
         self.atom(Inst::Assert(test), true);
     }
 
     // GNU gives ^ and \` no preceding atom. A following postfix is literal.
-    fn anchor(&mut self, test: Assertion) {
+    fn anchor(&mut self, test: Mark) {
         self.last = None;
         self.draft.insts.push(Inst::Assert(test));
     }
@@ -251,16 +251,16 @@ impl Parser<'_> {
             b'(' => self.open_group()?,
             b')' => self.close_group()?,
             b'|' => self.alternate(),
-            b'`' => self.anchor(Assertion::TextStart),
-            b'\'' => self.assertion(Assertion::TextEnd),
-            b'=' => self.assertion(Assertion::Point),
-            b'b' => self.assertion(Assertion::WordBound),
-            b'B' => self.assertion(Assertion::NotWordBound),
-            b'<' => self.assertion(Assertion::WordStart),
-            b'>' => self.assertion(Assertion::WordEnd),
+            b'`' => self.anchor(Mark::TextStart),
+            b'\'' => self.assertion(Mark::TextEnd),
+            b'=' => self.assertion(Mark::Placed),
+            b'b' => self.assertion(Mark::WordBound),
+            b'B' => self.assertion(Mark::NotWordBound),
+            b'<' => self.assertion(Mark::WordStart),
+            b'>' => self.assertion(Mark::WordEnd),
             b'_' => match self.take(PREMATURE)? {
-                b'<' => self.assertion(Assertion::SymbolStart),
-                b'>' => self.assertion(Assertion::SymbolEnd),
+                b'<' => self.assertion(Mark::SymbolStart),
+                b'>' => self.assertion(Mark::SymbolEnd),
                 _ => return Err(RegexCompileError::invalid()),
             },
             b'w' | b'W' => self.one(Kind::Syntax { class: u8::from(SyntaxClass::Word), negate: c == b'W' }),

@@ -1,7 +1,7 @@
 //! The engine as a process, for the live-GNU differential oracle
 //! (`tools/regex_oracle.py`) and the benchmark (`tools/regex_bench.py`).
 //!
-//! No Lisp, no host: the standard syntax table ([`DefaultSyntaxLookup`]) and
+//! No Lisp, no host: the standard syntax table and
 //! the standard case table, which is what GNU's `string-match` uses under
 //! `(with-syntax-table (standard-syntax-table) ...)` in a fresh `emacs -Q`.
 //!
@@ -17,7 +17,7 @@
 //!   an `ITERS = 0` run of the same workload subtracted
 //!   (`tools/regex_bench.py`).  No GC exists on this side: the crate has no
 //!   Lisp heap.
-use romacs_regex::{CompiledPattern, DefaultSyntaxLookup, EmacsStr, MatchRegisters, Search, Stop, Window, regex_compile, regex_compile_lisp};
+use romacs_regex::{CompiledPattern, EmacsStr, MatchRegisters, Search, Stop, Window, regex_compile, regex_compile_lisp};
 use std::io::{BufRead, Write};
 
 fn unhex(s: &str) -> Vec<u8> {
@@ -63,7 +63,7 @@ fn match_data(text: &[u8], registers: &MatchRegisters) -> Vec<i64> {
 
 /// The first match from START on, or `Err` when the search gave up.
 fn search(pattern: &CompiledPattern, text: &[u8], start: usize) -> Result<Option<MatchRegisters>, &'static str> {
-    let window = Window { text, stop: text.len(), more: false, syntax: &DefaultSyntaxLookup, point: 0, quit: &|| false };
+    let window = Window { text, stop: text.len(), more: false, base: 0, facts: None, mark: 0, quit: &|| false };
     let mut search = Search::default();
     match search.find(pattern, window, start, text.len()) {
         Ok(found) => Ok(found.map(|_| search.registers())),

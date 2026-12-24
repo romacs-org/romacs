@@ -30,6 +30,8 @@ pub(crate) struct FrameCompositor {
     /// Text easing into the face it changed to, drawn over the current
     /// frame at every draw.
     pub(in crate::render_thread) face_transitions: super::face_transitions::FaceTransitions,
+    /// What the current frame plays.
+    pub(in crate::render_thread) playing: super::playing::Playing,
     /// Unique generation of the composed editor scene. Frame replacement and
     /// renderer-owned terminal replacement both advance it, so face
     /// aggregation cannot observe stale state.
@@ -54,24 +56,26 @@ pub(crate) struct FrameCompositor {
 }
 
 impl FrameCompositor {
-    /// Halt or resume the motion of the text animations, and settle the face
-    /// transitions, as the window loses or regains focus.
+    /// Halt or resume the text animations and what plays, and settle the
+    /// face transitions, as the window loses or regains focus.
     pub(in crate::render_thread) fn focus_animations(&mut self, focused: bool) {
         self.text_animations.focus(focused);
         self.face_transitions.focus(focused);
+        self.playing.focus(focused);
     }
 
     /// The same, as the window is occluded or exposed.
     pub(in crate::render_thread) fn occlude_animations(&mut self, occluded: bool) {
         self.text_animations.occlude(occluded);
         self.face_transitions.occlude(occluded);
+        self.playing.occlude(occluded);
     }
 
-    /// What the text animations, the pointer at POINTER, and the face
-    /// transitions ask of the window's clock.
-    pub(in crate::render_thread) fn motion(&mut self, pointer: Option<Point>) -> Motion {
+    /// What the text animations, the pointer at POINTER, the face
+    /// transitions and, where `PLAYS_MOVE`, what plays asks of the window's clock.
+    pub(in crate::render_thread) fn motion(&mut self, pointer: Option<Point>, plays_move: bool) -> Motion {
         self.text_animations.point(pointer);
-        self.text_animations.motion().and(self.face_transitions.motion())
+        self.text_animations.motion().and(self.face_transitions.motion()).and(self.playing.motion(plays_move))
     }
 
     /// A compositor holding no scene yet.
@@ -84,6 +88,7 @@ impl FrameCompositor {
             current_frame: None,
             text_animations: super::text_animations::TextAnimations::default(),
             face_transitions: super::face_transitions::FaceTransitions::default(),
+            playing: super::playing::Playing::default(),
             current_scene_generation: 0,
             child_frames: ChildFrameManager::new(),
             hidden_child_frames: HashSet::new(),

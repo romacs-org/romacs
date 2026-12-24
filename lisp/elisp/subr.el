@@ -4851,12 +4851,16 @@ It governs the Lisp printer, not the %s of a string in `format'.")
 
 ;; What is typed after an inserted secret is no part of it.
 (add-to-list 'text-property-default-nonsticky '(romacs-secret . t))
+;; A film (`define-film') is where its maker put it: neither what is typed
+;; after it nor a copy of its text shows one.
+(add-to-list 'text-property-default-nonsticky '(romacs-film . t))
 
 (defvar yank-excluded-properties)
 
 ;; Romacs: a box behind text (`romacs-block') belongs to the view it is in,
 ;; and so do the prefixes that inset the text there.
 (add-to-list 'yank-excluded-properties 'romacs-block)
+(add-to-list 'yank-excluded-properties 'romacs-film)
 
 (defun yank--without-boxes (string)
   "STRING off its boxes, itself where it has none.

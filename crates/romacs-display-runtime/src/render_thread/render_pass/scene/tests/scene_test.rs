@@ -14,6 +14,8 @@ mod root_rows_reset;
 mod window_switch;
 #[path = "busy_logo_test.rs"]
 mod busy_logo;
+#[path = "covers_test.rs"]
+mod covers;
 #[path = "motion_overlays_test.rs"]
 mod motion_overlays;
 

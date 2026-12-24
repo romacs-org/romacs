@@ -75,7 +75,7 @@ pub(crate) fn spawn_with(dir: &Path, profile: &Path, launch: &Launch) -> (Child,
     let (ours, theirs, fd) = inheritable_pair();
     let mut command = Command::new(dir.join(stage::HELPER));
     // As a session starts a temporary profile (`helper_argv` in romacs-vm-gui).
-    command.args(["--control-fd", &fd, "--disable-extensions", "--profile"]).arg(profile).args(&launch.switches);
+    command.args(["--control-fd", &fd, "--disable-extensions", "--use-mock-keychain", "--profile"]).arg(profile).args(&launch.switches);
     for name in ["DISPLAY", "WAYLAND_DISPLAY", "WAYLAND_SOCKET", "XDG_SESSION_TYPE"] {
         command.env_remove(name);
     }

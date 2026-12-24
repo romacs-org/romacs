@@ -19,6 +19,8 @@ mod boxes_test;
 mod child_replay_test;
 #[path = "offscreen_frame/cursor_test.rs"]
 mod cursor_test;
+#[path = "offscreen_frame/films_test.rs"]
+mod films_test;
 #[path = "offscreen_frame/gl33_test.rs"]
 mod gl33_test;
 #[path = "offscreen_frame/ink_test.rs"]

@@ -47,8 +47,8 @@ pub struct System {
 /// look up.
 pub type Taking = Box<dyn Fn() -> Option<io::Result<Found>> + Send>;
 
-/// What a look found, for the store that asked.
-pub struct Found(Look);
+/// What a look found, for the store that asked, and when it was over.
+pub struct Found(Look, Instant);
 
 /// A look at the whole store, to run on any thread.
 pub struct Job {
@@ -56,6 +56,7 @@ pub struct Job {
     first: i64,
     known: Option<Known>,
     alive: Alive,
+    monotonic: fn() -> Instant,
 }
 
 impl Job {
@@ -67,14 +68,14 @@ impl Job {
     /// # Errors
     /// The root could not be listed whole, or `Interrupted` once STOP holds.
     pub fn run(self, stop: Stop<'_>) -> io::Result<Found> {
-        let Self { root, first, known, alive } = self;
+        let Self { root, first, known, alive, monotonic } = self;
         let Some(known) = known else {
             let mut scan = scan::scan(&root, &Known::new(), alive, stop)?;
             let (feed, mut index) = (scan.feed.take(), Index::new(first));
             for (id, read) in scan.read { index.place(id, read, first); }
-            return Ok(Found(Look::First(Box::new(index), feed)));
+            return Ok(Found(Look::First(Box::new(index), feed), monotonic()));
         };
-        scan::scan(&root, &known, alive, stop).map(|scan| Found(Look::Again(scan)))
+        scan::scan(&root, &known, alive, stop).map(|scan| Found(Look::Again(scan), monotonic()))
     }
 }
 
@@ -110,7 +111,7 @@ pub struct Store {
     pub(super) reading: Option<Reading>,
     /// When the last look began.
     looked: Option<Instant>,
-    /// When it was over: a slow one stands as long as any.
+    /// When it was over, however late it was taken: a slow one stands as long as any.
     seen: Option<Instant>,
     /// When a view last asked for a look where the store is not watched.
     wanted: Option<Instant>,
@@ -227,7 +228,7 @@ impl Store {
         let (began, first) = ((self.system.monotonic)(), self.now());
         let known = self.index.as_ref().map(Index::known);
         if known.is_none() { self.first = first; }
-        let job = Job { root, first, known, alive: self.system.alive };
+        let job = Job { root, first, known, alive: self.system.alive, monotonic: self.system.monotonic };
         if inline {
             let found = job.run(&|| false)?;
             self.adopt(found, began, &HashSet::new());
@@ -244,7 +245,7 @@ impl Store {
         Ok(())
     }
 
-    fn adopt(&mut self, Found(look): Found, began: Instant, fresher: &HashSet<String>) {
+    fn adopt(&mut self, Found(look, over): Found, began: Instant, fresher: &HashSet<String>) {
         match (look, &mut self.index) {
             (Look::First(index, feed), _) => {
                 #[cfg(test)]
@@ -261,7 +262,7 @@ impl Store {
             }
             (Look::Again(_), None) => return,
         }
-        (self.looked, self.seen, self.lost) = (Some(began), Some((self.system.monotonic)()), false);
+        (self.looked, self.seen, self.lost) = (Some(began), Some(over), false);
     }
 
     /// Read again what was written since the last question, and end what a

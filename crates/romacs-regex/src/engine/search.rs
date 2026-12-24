@@ -9,8 +9,7 @@ pub(crate) mod starts;
 use super::pattern::{CompiledPattern, MatchRegisters, register_position};
 use super::required;
 use super::run::{Matcher, Stop};
-use super::subject::{Quit, Subject};
-use super::syntax::SyntaxLookup;
+use super::facts::{Facts, Quit, Subject};
 use std::cell::Cell;
 
 /// Where a match lies in its window. Its groups stay with the search that
@@ -33,9 +32,16 @@ pub struct Window<'a> {
     /// Whether the text goes on past `stop`: a match that could depend on
     /// it is [`Stop::More`].
     pub more: bool,
-    pub syntax: &'a dyn SyntaxLookup,
-    /// Where `\\=` matches.
-    pub point: usize,
+    /// Where `text` begins in the whole that is searched. Only at 0 does it
+    /// begin where that does: elsewhere no start at its first character can
+    /// be tried, for want of the one before.
+    pub base: usize,
+    /// What the caller knows of the characters, asked for by their place in
+    /// the whole. None if the pattern asks nothing
+    /// ([`CompiledPattern::reads_lookup`]), or for the standard table.
+    pub facts: Option<&'a Facts<'a>>,
+    /// The place in the whole where `\\=` matches.
+    pub mark: usize,
     /// Asked once every few thousand steps, first when a search has done
     /// that many: its host looks itself after a short one.
     pub quit: Quit<'a>,
@@ -110,13 +116,14 @@ impl Search {
     /// # Errors
     /// Why there is no answer.
     #[inline]
-    pub fn match_at(&mut self, pattern: &CompiledPattern, window: Window<'_>, at: usize) -> Answer {
+    pub fn match_at(&mut self, pattern: &CompiledPattern, mut window: Window<'_>, at: usize) -> Answer {
         if at > window.text.len() { return Ok(None); }
-        let (subject, program) = (subject(pattern, window), &pattern.program);
+        window.clip();
+        let (subject, program) = (Subject { pattern, window: &window }, &pattern.program);
         let matcher = self.matcher();
         matcher.look_if_due(&subject)?;
         matcher.enter(program, at, subject.stop.saturating_sub(at));
-        let found = matcher.candidate(&subject, window.more, at, at);
+        let found = matcher.candidate(&subject, at, at);
         matcher.leave();
         found
     }
@@ -128,10 +135,11 @@ impl Search {
     /// # Errors
     /// Why there is no answer.
     #[inline(never)]
-    pub fn find(&mut self, pattern: &CompiledPattern, window: Window<'_>, start: usize, last: usize) -> Answer {
+    pub fn find(&mut self, pattern: &CompiledPattern, mut window: Window<'_>, start: usize, last: usize) -> Answer {
         if start > window.text.len() { return Ok(None); }
         let forward = last >= start;
-        let (subject, program) = (subject(pattern, window), &pattern.program);
+        window.clip();
+        let (subject, program) = (Subject { pattern, window: &window }, &pattern.program);
         let mut last = last.min(window.text.len());
         if forward && window.more {
             if start >= subject.stop { return Err(Stop::More(start)); }
@@ -146,18 +154,20 @@ impl Search {
         matcher.enter(program, start, reach);
         let hopeless = !window.more && !matcher.filters_off() && pattern.required.may_reject()
             && required::rejects(pattern, subject.text, lowest, subject.stop);
-        let mut scan = Scan { subject, matcher, more: window.more, last, end: last };
+        let mut scan = Scan { subject, matcher, last, end: last };
         let found = if hopeless { None } else { scan.run(start, last, forward) };
+        if found.is_none() { matcher.pass_over(last); }
         matcher.leave();
         found.transpose()
     }
 }
 
-#[inline]
-fn subject<'a>(pattern: &'a CompiledPattern, window: Window<'a>) -> Subject<'a> {
-    // A host's limit may lie past the text.
-    let Window { text, stop, syntax, point, quit, .. } = window;
-    Subject { pattern, text, stop: stop.min(text.len()), syntax, point, quit }
+impl Window<'_> {
+    /// A caller's limit may lie past the text.
+    #[inline]
+    fn clip(&mut self) {
+        self.stop = self.stop.min(self.text.len());
+    }
 }
 
 /// A window under search. What finds the next start may pass one that no
@@ -165,7 +175,6 @@ fn subject<'a>(pattern: &'a CompiledPattern, window: Window<'a>) -> Subject<'a> 
 struct Scan<'p, 'm> {
     subject: Subject<'p>,
     matcher: &'m mut Matcher,
-    more: bool,
     /// Inclusive limit on candidate starts, distinct from the input bound.
     last: usize,
     /// The last of the whole search, of which `last` ends a stretch.
@@ -190,7 +199,7 @@ impl Scan<'_, '_> {
     /// Try a match at POS. `None` goes on to the next start.
     #[inline]
     fn candidate(&mut self, pos: usize) -> Option<End> {
-        self.matcher.candidate(&self.subject, self.more, pos, self.end).transpose()
+        self.matcher.candidate(&self.subject, pos, self.end).transpose()
     }
 
     /// Whether POS is inside a character, where no match starts.

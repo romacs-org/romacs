@@ -426,19 +426,31 @@ another or none (`romacs-agent-log--offer-moved')."
             romacs-agent-log--offered seq))
     (romacs-agent-log--line event 'plan text)))
 
+(defun romacs-agent-log--excerpt (event shown more full)
+  "Draw EVENT as a note of SHOWN, what MORE says it leaves out under it, if
+anything, and FULL on RET from anywhere in the entry."
+  (romacs-agent-log--line event 'note
+                          (propertize (concat "· " shown (and more (concat "\n" more)))
+                                      'romacs-agent-log-full (cons nil full))
+                          'romacs-agent-log-note))
+
+(defun romacs-agent-log--status (event)
+  "Draw EVENT, what a harness says, as a note: its excerpt when it has a
+`:full'.  What a session's state says (the header shows it) is no line."
+  (let ((text (plist-get event :text)) (full (plist-get event :full)))
+    (cond ((member text '(nil "requesting" "selection armed")))
+          (full (romacs-agent-log--excerpt
+                 event text (romacs-agent-log--omission nil (romacs-agent-rows-size full)) full))
+          (t (romacs-agent-log--note event text)))))
+
 (defun romacs-agent-log--compacted (event)
   "Draw EVENT, the context compacted: its summary's first lines, all of it
 on RET from anywhere in the entry."
   (let* ((summary (or (plist-get event :text) ""))
          (lines (romacs-agent-log--lines summary romacs-agent-log-output-lines)))
-    (romacs-agent-log--line event 'note
-                            (propertize
-                             (concat "· context compacted\n" (car lines)
-                                     (if-let* ((more (romacs-agent-log--more (cdr lines) romacs-agent-log-output-lines summary)))
-                                         (concat "\n" more)
-                                       ""))
-                             'romacs-agent-log-full (cons nil summary))
-                            'romacs-agent-log-note)))
+    (romacs-agent-log--excerpt event (concat "context compacted\n" (car lines))
+                               (romacs-agent-log--more (cdr lines) romacs-agent-log-output-lines summary)
+                               summary)))
 
 (defun romacs-agent-log--exit (session event)
   "Draw EVENT, SESSION's harness exited: a turn it cut is a round ended,
@@ -521,10 +533,7 @@ on RET."
     ('error (romacs-agent-log--line event 'error (concat (romacs-agent-glyph 'denied) " " (or (plist-get event :text) "error")) 'romacs-agent-log-denied))
     ('unstarted (romacs-agent-log--line event 'error (concat (romacs-agent-glyph 'denied) " " (or (plist-get event :text) "never started"))
                                         'romacs-agent-log-denied))
-    ;; What a session's state says (the header shows it) is no line.
-    ('status (when-let* ((text (plist-get event :text))
-                         ((not (member text '("requesting" "selection armed")))))
-               (romacs-agent-log--note event text)))
+    ('status (romacs-agent-log--status event))
     ('compacted (romacs-agent-log--compacted event))
     ;; A harness transcript's line not going on from the one above it.
     ('seam (romacs-agent-log--note event "goes on from an earlier point"))

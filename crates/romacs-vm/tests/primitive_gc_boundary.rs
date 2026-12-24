@@ -7,7 +7,8 @@
 //!     is registers of ordinary traced frames.
 use romacs_vm::Vm;
 use std::path::Path;
-use std::process::Command;
+#[path = "../../romacs-compile-fail/tests/support/compiler.rs"]
+mod compiler;
 include!("support/eval.rs");
 use self::eval_display as eval;
 
@@ -52,41 +53,31 @@ fn t3_prelude_loops_call_lisp_and_survive_collections() {
 /// exactly where a declared primitive lives.
 const PROBE: &str = "tests/fixtures/gc_boundary/probe.rs";
 
-/// Check this crate with the PROBES of the fixture mounted: whether it
-/// compiled, and what the compiler said.
-fn check_with_probes(probes: &[&str]) -> (bool, String) {
-    let manifest = env!("CARGO_MANIFEST_DIR");
-    let target = Path::new(env!("CARGO_TARGET_TMPDIR")).join("gc-boundary-probe");
-    let output = Command::new(std::env::var("CARGO").unwrap_or_else(|_| "cargo".into()))
-        .current_dir(manifest)
-        .env("CARGO_TARGET_DIR", &target)
-        .env_remove("RUSTFLAGS")
-        .env_remove("CARGO_ENCODED_RUSTFLAGS")
-        .args(["rustc", "--offline", "--lib", "--profile", "check", "--message-format", "short", "--"])
-        .args(probes.iter().flat_map(|probe| ["--cfg".to_owned(), format!("vm2_gc_probe=\"{probe}\"")]))
-        .output().expect("run cargo");
-    (output.status.success(), String::from_utf8_lossy(&output.stderr).into_owned())
+/// The errors rustc reports for this crate with the fixture's probes mounted.
+/// The library this test links is the crate without them: Cargo built it from
+/// the same sources, with the same libraries, features and build script output.
+fn errors_with_probes() -> Vec<String> {
+    let output = compiler::compiler()
+        .args(["--crate-name=romacs_vm", "--crate-type=lib", "--error-format=short", "crates/romacs-vm/src/lib.rs"])
+        .args(["--cfg", "vm2_gc_probe=\"leaf_field\"", "--cfg", "vm2_gc_probe=\"unsafe_body\""])
+        .output()
+        .expect("run rustc");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success(), "the leaf bodies compiled:\n{stderr}");
+    let summary = |line: &str| line.starts_with("error: aborting due to ");
+    stderr.lines().filter(|line| (line.starts_with("error") || line.contains(": error")) && !summary(line)).map(str::to_owned).collect()
 }
 
-/// The errors in STDERR that name a place, each `FILE:LINE:COLUMN: error...`.
-fn placed_errors(stderr: &str) -> Vec<&str> {
-    stderr.lines().filter(|line| line.contains(": error")).collect()
-}
-
+/// One compile checks the whole crate, so it carries both probes: each must
+/// be refused by its own error, and nothing else may be, placed or not.
 #[test]
 fn t1_leaf_bodies_cannot_reach_the_vm_or_use_unsafe() {
-    // Control: the same command builds the crate without a probe mounted.
-    let (ok, stderr) = check_with_probes(&[]);
-    assert!(ok, "unprobed check must succeed:\n{stderr}");
-    // Each compile checks the whole crate, so one carries both probes: each
-    // must be refused by its own error, and nothing else may be.
-    let (ok, stderr) = check_with_probes(&["leaf_field", "unsafe_body"]);
-    assert!(!ok, "the leaf bodies compiled");
-    let errors = placed_errors(&stderr);
+    let errors = errors_with_probes();
     let refused = |parts: &[&str]| errors.iter().filter(|line| line.contains(PROBE) && parts.iter().all(|part| line.contains(part))).count();
+    let said = errors.join("\n");
     assert_eq!(refused(&["error[E0616]: field `vm` of struct `", "Leaf` is private"]), 1,
-               "a leaf body reached Leaf's private VM field; expected E0616 at the probe:\n{stderr}");
+               "a leaf body reached Leaf's private VM field; expected E0616 at the probe:\n{said}");
     assert_eq!(refused(&["usage of an `unsafe` block"]), 1,
-               "a leaf body used unsafe code; expected forbid(unsafe_code) at the probe:\n{stderr}");
-    assert_eq!(errors.len(), 2, "an error that is neither probe's:\n{stderr}");
+               "a leaf body used unsafe code; expected forbid(unsafe_code) at the probe:\n{said}");
+    assert_eq!(errors.len(), 2, "an error that is neither probe's:\n{said}");
 }
