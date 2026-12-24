@@ -2,25 +2,25 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 ;; Maintainer: Thanos Apollo <public@thanosapollo.org>
 
-;; Making a temporary file on a slow disk lets another turn run.  Each test
-;; runs that turn's work inside `make-temp-file' and checks both hold.
+;; Each test runs another turn's work where a state file is prepared
+;; (`romacs-mcp-private-temporary') and checks both hold.
 (require 'ert)
 (require 'cl-lib)
 (let ((load-path (cons (file-name-directory (or load-file-name buffer-file-name)) load-path)))
   (require 'romacs-agent-queue-tests)
   (require 'romacs-agent-watch-tests))
 
-;; Making the temporary file can let another turn run: its change is kept.
+;; A change made while the temporary file is made is kept.
 (ert-deftest romacs-agent-turns-queue-keeps-a-change-made-during-its-write ()
   (dolist (existing '(nil t))
     (romacs-agent-test-with-store
       (let* ((id "8a716a0b-0000-4000-8000-000000000002")
-             (make (symbol-function 'make-temp-file)) (nested nil)
+             (make (symbol-function 'romacs-mcp-private-temporary)) (nested nil)
              (put (lambda (name n)
                     (should (equal (romacs-agent-store-queued-put id (romacs-agent-item name :position n :id name))
                                    '(ok t))))))
         (when existing (funcall put "zero" 0))
-        (cl-letf (((symbol-function 'make-temp-file)
+        (cl-letf (((symbol-function 'romacs-mcp-private-temporary)
                    (lambda (&rest args)
                      (unless nested (setq nested t) (funcall put "peer" 2))
                      (apply make args))))
@@ -51,8 +51,8 @@
   "Run BODY; the first temporary file it makes lets a turn run that stops
 the child's watch KEY NAME."
   (declare (indent 2))
-  `(let ((make (symbol-function 'make-temp-file)) (stopped nil))
-     (cl-letf (((symbol-function 'make-temp-file)
+  `(let ((make (symbol-function 'romacs-mcp-private-temporary)) (stopped nil))
+     (cl-letf (((symbol-function 'romacs-mcp-private-temporary)
                 (lambda (&rest args)
                   (unless stopped
                     (setq stopped t)
@@ -63,9 +63,9 @@ the child's watch KEY NAME."
 
 (ert-deftest romacs-agent-turns-watch-two-adds-at-once-keep-one ()
   (romacs-agent-watch-tests--with
-    (let ((make (symbol-function 'make-temp-file)) (nested nil)
+    (let ((make (symbol-function 'romacs-mcp-private-temporary)) (nested nil)
           (add (lambda () (romacs-agent-watch--add child (list :unit "check.service" :invocation "one")))))
-      (cl-letf (((symbol-function 'make-temp-file)
+      (cl-letf (((symbol-function 'romacs-mcp-private-temporary)
                  (lambda (&rest args)
                    (unless nested (setq nested t) (funcall add))
                    (apply make args))))
@@ -76,7 +76,7 @@ the child's watch KEY NAME."
   ;; Stopped during any of the calls that can wait, and resumed before it
   ;; ends or not: nothing is added, and the caller is told so.
   (dolist (resumed '(nil t))
-    (dolist (case '((make-temp-file unit) (make-temp-file file) (make-temp-file interval)
+    (dolist (case '((romacs-mcp-private-temporary unit) (romacs-mcp-private-temporary file) (romacs-mcp-private-temporary interval)
                     (romacs-agent-watch--file-version file)))
       (romacs-agent-watch-tests--with
         (with-temp-file (expand-file-name "notes" root) (insert "one\n"))
@@ -149,7 +149,7 @@ the child's watch KEY NAME."
           (should-not (file-exists-p (romacs-agent-watch--file child)))
           (should (zerop (hash-table-count romacs-agent-watch--checking))))))))
 
-;; Making the temporary file can let another turn run: a stop then holds.
+;; A stop made while the temporary file is made holds.
 (ert-deftest romacs-agent-turns-watch-a-stop-during-a-tick-s-write-holds ()
   (romacs-agent-watch-tests--with
     (dolist (other '(nil t))
