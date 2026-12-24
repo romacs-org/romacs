@@ -148,7 +148,7 @@ Of a year half typed they are all that start so."
 (defun library-query--values (field text whole known)
   "The values TEXT names of FIELD, or nil.
 Of WHOLE names alone, unless nil.  KNOWN is `library-query-parse''s."
-  (cond ((equal text "") nil)
+  (cond ((equal (library-query-fold text) "") nil)
         ((equal field "year") (library-query--year text))
         ((equal field "type")
          (library-query-named (library-query-fold text)
@@ -176,7 +176,8 @@ UNKNOWN are the spans that say nothing.  KNOWN is `library-query-parse''s."
         (values nil) (unknown nil))
     (if (null field) (let ((term (library-query--word token))) (cons term (unless term (list whole))))
       (pcase-dolist (`(,beg ,end ,text) (plist-get token :pieces))
-        (if-let* ((found (library-query--values field text (plist-get token :not) known)))
+        (if-let* ((found (if (and (equal field "in") (equal text "") (= (- end beg) 2)) (list "") ; in:""
+                           (library-query--values field text (plist-get token :not) known))))
             (setq values (append values found))
           (when (< beg end) (push (cons beg end) unknown))))
       (cons (and values (list :field field :not (plist-get token :not) :values (delete-dups values)
@@ -228,7 +229,13 @@ Tags that begin with TEXT may be one value, (begins . TEXT), however many.
     (pcase (plist-get term :field)
       ('nil (cons "instr(words, ?)" values))
       ("type" (cons (format "type IN (%s)" (library-query--marks values)) (mapcar #'symbol-name values)))
-      ("in" (cons (format "source IN (%s)" (library-query--marks values)) values))
+      ;; The empty name is what those of no source have.
+      ("in" (let ((names (remove "" values)))
+              ;; SQLite reads every item for an empty IN with an OR.
+              (cons (string-join (append (and names (list (format "source IN (%s)" (library-query--marks names))))
+                                         (and (member "" values) '("source IS NULL")))
+                                 " OR ")
+                    names)))
       ("year" (library-query--years values))
       ("is" (list (mapconcat (lambda (state)
                                (pcase state ("reading" "(opened IS NOT NULL AND done IS NULL)") ("done" "done IS NOT NULL")
@@ -264,7 +271,12 @@ the rest of QUERY needs to look only at them."
 
 (defun library-query--quoted (value)
   "VALUE as it is written in a search."
-  (if (string-match-p "[,\"[:space:]]" value) (format "\"%s\"" (replace-regexp-in-string "[\"\\]" "\\\\\\&" value)) value))
+  (if (string-match-p "\\`\\'\\|[,\"[:space:]]" value) (format "\"%s\"" (replace-regexp-in-string "[\"\\]" "\\\\\\&" value)) value))
+
+(defun library-query-term (field value)
+  "What is typed to find the items whose FIELD, as \"tag\", is VALUE.
+The VALUE nil of \"in\" is no source, as `library-count-by' has it."
+  (concat field ":" (library-query--quoted (or value ""))))
 
 (defun library-query--matching (typed candidates)
   "Those of CANDIDATES TYPED names, those it begins first.

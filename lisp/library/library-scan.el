@@ -98,7 +98,7 @@ A number or a lone letter sorts folders and tells nothing of an item."
   (pcase-let* ((`(,path ,title . ,more) row) (type (or (plist-get more :type) (plist-get (cdr source) :type))))
     (list path title
           (library-query-fold (string-join (delq nil (list title (plist-get more :author))) " "))
-          (and type (symbol-name type)) (plist-get more :year) (car source)
+          (and type (symbol-name type)) (plist-get more :year) (unless (equal (car source) "") (car source))
           (library-scan--folder-tags (plist-get more :tags) (plist-get (cdr source) :tag-names))
           (and-let* ((place (plist-get more :place))) (prin1-to-string (library-scan-swap place path library-scan-mark))))))
 
@@ -261,12 +261,13 @@ EXTENSIONS is as `library-scan-extensions' takes it."
 
 (defun library-scan--moves (gone new extensions)
   "Which of the entries NEW each item of GONE, (PATH . DIGEST), is now.
-Each move is (OLD DIGEST . ENTRY).  Two items that are the same, or one
-found at two paths, are left for the user to tell apart."
+Each move is (OLD DIGEST . ENTRY).  Where a digest is new twice nothing
+moves, and where two items have it the write refuses: the user can tell
+them apart."
   (let ((kinds (make-hash-table :test #'equal)) (olds (make-hash-table :test #'equal)) (news (make-hash-table :test #'equal)))
     (pcase-dolist (`(,path . ,digest) gone)
       (puthash (car (split-string digest ":")) t kinds)
-      (push path (gethash digest olds)))
+      (puthash digest path olds))
     (dolist (entry (and gone new))
       (when-let* (((file-name-absolute-p (car entry)))
                   ((gethash (ignore-errors (library-scan--kind (car entry))) kinds))
@@ -274,26 +275,30 @@ found at two paths, are left for the user to tell apart."
                   ((gethash digest olds)))
         (push entry (gethash digest news))))
     (cl-loop for digest being the hash-keys of news using (hash-values entries)
-             for paths = (gethash digest olds)
-             unless (or (cdr entries) (cdr paths)) collect (cons (car paths) (cons digest (car entries))))))
+             unless (cdr entries) collect (cons (gethash digest olds) (cons digest (car entries))))))
 
-(defun library-scan--known (database name)
-  "What DATABASE has of the source NAME, by path.
-Each is [TITLE WORDS TYPE YEAR DIGEST SOUGHT TAGS], TAGS those a scan gave it."
+(defun library-scan--checked (move extensions)
+  "The step for MOVE, (OLD DIGEST . ENTRY), as the files are now.
+It is a write of ENTRY alone if they changed since the plan."
+  ;; Only a file replaced between this and the commit of its group is missed,
+  ;; the time to look at the others of the group and to write them.  Nothing
+  ;; but a lock on it could tell; to the Library it is then the same item,
+  ;; replaced in place.
+  (pcase-let ((`(,old ,digest . ,entry) move))
+    (if (and (not (file-exists-p old))
+             (equal digest (ignore-errors (library-scan-identify (car entry) extensions))))
+        (cons 'move move)
+      (cons 'write (library-scan-batch (list entry))))))
+
+(defun library-scan--known (database)
+  "What DATABASE has, by path: each (TITLE WORDS TYPE YEAR SOURCE TAGS DIGEST).
+TAGS are those a scan gave it."
   (let ((known (make-hash-table :test #'equal)))
-    (pcase-dolist (`(,path . ,rest) (sqlite-select database "SELECT path, title, words, type, year, digest, sought FROM items WHERE source = ?" (list name)))
-      (puthash path (vconcat rest [nil]) known))
-    (pcase-dolist (`(,path ,tag)
-                   (sqlite-select database "SELECT t.path, t.tag FROM tags t JOIN items i ON i.path = t.path
-                                            WHERE t.found = 1 AND i.source = ? ORDER BY t.tag DESC" (list name)))
-      (push tag (aref (gethash path known) 6)))
+    (pcase-dolist (`(,path . ,item) (sqlite-select database "SELECT path, title, words, type, year, source, NULL, digest FROM items"))
+      (puthash path item known))
+    (pcase-dolist (`(,path ,tag) (sqlite-select database "SELECT path, tag FROM tags WHERE found = 1 ORDER BY tag DESC"))
+      (and-let* ((item (gethash path known))) (push tag (nth 5 item))))
     known))
-
-(defun library-scan--same-p (entry known)
-  "Whether KNOWN, what the database has of an item, says what ENTRY does."
-  (pcase-let ((`(,_ ,title ,words ,type ,year ,_ ,tags ,_) entry))
-    (and (equal title (aref known 0)) (equal words (aref known 1)) (equal type (aref known 2)) (eql year (aref known 3))
-         (equal tags (aref known 6)))))
 
 (defun library-scan-batch (entries)
   "ENTRIES as one text, JSON, which SQLite takes apart by itself."
@@ -308,68 +313,65 @@ Each is [TITLE WORDS TYPE YEAR DIGEST SOUGHT TAGS], TAGS those a scan gave it."
 In the order of their paths each batch changes few pages of an index."
   (mapcar #'library-scan-batch (seq-partition (sort entries :key #'car) 10)))
 
-(defun library-scan--compare (entries known extensions)
-  "The steps that make KNOWN into ENTRIES, each (KIND . ARGUMENT).
-Those are (move OLD DIGEST . ENTRY), (write . BATCH) and (gone PATH . DIGEST),
-as library.el takes them.  Each path there still is goes from KNOWN."
-  (let ((new nil) (changed nil) (unused nil) (gone nil) (seek nil))
-    (dolist (entry entries)
-      (if-let* ((old (gethash (car entry) known)))
-          (progn (remhash (car entry) known)
-                 (unless (aref old 4) (push entry unused))
-                 (unless (library-scan--same-p entry old) (push entry changed)))
-        (push entry new)))
-    (maphash (lambda (path old)
-               (push (cons path (aref old 4)) gone)
-               ;; It was read after a scan saw it elsewhere, so it may be any that nobody used.
-               (unless (or (member (aref old 4) '(nil "")) (aref old 5)) (setq seek t)))
+(defun library-scan--plan (entries known failed names extensions)
+  "What makes KNOWN, of `library-scan--known', what ENTRIES say: (STEPS . MOVES).
+ENTRIES, by path, are of all sources at once, but for those FAILED tell
+nothing of.  NAMES are all the sources'.  Each step is (KIND . ARGUMENT):
+\(write . BATCH) or (gone . PATH) for an item nobody used.  MOVES, of
+`library-scan--moves', are of those kept and come after.
+An item is gone if its source was seen and no source has its path."
+  (let ((new nil) (changed nil) (dropped nil) (gone nil) (moved (make-hash-table :test #'equal)))
+    (maphash (lambda (path entry)
+               (let ((item (gethash path known)))
+                 (cond ((null item) (push entry new))
+                       ((not (equal (take 6 item) (take 6 (cdr entry)))) (push entry changed)))))
+             entries)
+    (maphash (lambda (path item)
+               (pcase-let ((`(,source ,_ ,digest) (nthcdr 4 item)))
+                 (unless (or (null source) (assoc source failed) (gethash path entries))
+                   (cond ((null digest) (push path dropped))
+                         ((and (member source names) (not (equal digest ""))) (push (cons path digest) gone))))))
              known)
-    (let* ((moves (library-scan--moves (seq-remove (lambda (item) (member (cdr item) '(nil ""))) gone)
-                                       (if seek (append new unused) new) extensions)) (moved (make-hash-table :test #'equal)))
-      (dolist (move moves) (puthash (car move) t moved) (puthash (caddr move) t moved))
-      (cl-flet ((stays (item) (not (gethash (car item) moved))))
-        (nconc (mapcar (lambda (move) (cons 'move move)) moves)
-               (mapcar (lambda (batch) (cons 'write batch)) (library-scan--batches (nconc changed (seq-filter #'stays new))))
-               (mapcar (lambda (item) (cons 'gone item)) (seq-filter #'stays gone)))))))
+    (let ((moves (library-scan--moves gone new extensions)))
+      (dolist (move moves) (puthash (caddr move) t moved))
+      (cons (nconc (mapcar (lambda (batch) (cons 'write batch))
+                           (library-scan--batches (nconc changed (seq-remove (lambda (entry) (gethash (car entry) moved)) new))))
+                   (mapcar (lambda (path) (cons 'gone path)) dropped))
+            moves))))
 
-(defun library-scan--source (database source taken)
-  "What changed in SOURCE since DATABASE was written.
-What an earlier source has, TAKEN by path, is that one's."
-  (let ((known (library-scan--known database (car source))) (entries nil))
-    (dolist (row (funcall (or (plist-get (cdr source) :scan) #'library-scan-folder) (cdr source)))
-      ;; A name with bytes that are no text cannot be written, or found.
-      (unless (or (gethash (car row) taken) (string-match-p "[\x3fff80-\x3fffff]" (car row)))
-        (puthash (car row) t taken)
-        (push (library-scan-entry row source) entries)))
-    (library-scan--compare (nreverse entries) known (plist-get (cdr source) :extensions))))
-
-(defun library-scan--left (database sources)
-  "The items DATABASE has of sources that are none of SOURCES now.
-Those kept stay."
-  (mapcar #'car (sqlite-select database (format "SELECT path FROM items WHERE digest IS NULL AND source NOT IN (%s)"
-                                                (mapconcat (lambda (_) "?") sources ","))
-                               (mapcar #'car sources))))
+(defun library-scan--entries (sources)
+  "What SOURCES have and why some failed: (ENTRIES . ((NAME . WHY)...)).
+ENTRIES are by path.  What two sources have is the first's."
+  (let ((entries (make-hash-table :test #'equal)) (failed nil))
+    (dolist (source sources)
+      (condition-case err
+          (dolist (row (if (member (car source) '(nil "")) (error "A source needs a name")
+                         (funcall (or (plist-get (cdr source) :scan) #'library-scan-folder) (cdr source))))
+            ;; A name with bytes that are no text cannot be written, or found.
+            (unless (or (gethash (car row) entries) (string-match-p "[\x3fff80-\x3fffff]" (car row)))
+              (puthash (car row) (library-scan-entry row source) entries)))
+        (error (push (cons (car source) (error-message-string err)) failed))))
+    (cons entries (nreverse failed))))
 
 (defun library-scan-sources (file sources)
-  "Scan each of SOURCES in turn against the database FILE.
-Returns ((NAME . RESULT)...), RESULT what `library-scan--compare' returns,
-or why it failed, a string.  The last, named nil, is what other sources left."
-  (let ((sources (mapcar (pcase-lambda (`(,name . ,plist))
-                           `(,name :extensions ,(library-scan-extensions (plist-get plist :extensions)) ,@plist))
-                         sources))
-        (taken (make-hash-table :test #'equal)) (database (sqlite-open file t)))
+  "Scan SOURCES and compare what they have with the database FILE.
+Returns ((STEPS . MOVES) . FAILED), as `library-scan--plan' and
+`library-scan--entries' have them."
+  (pcase-let* ((extensions (and sources (library-scan-extensions (plist-get (cdar sources) :extensions))))
+               (`(,entries . ,failed)
+                (library-scan--entries (mapcar (pcase-lambda (`(,name . ,plist)) `(,name :extensions ,extensions ,@plist)) sources)))
+               (database (sqlite-open file t)))
     (unwind-protect
-        (append (mapcar (lambda (source)
-                          (cons (car source) (condition-case err (library-scan--source database source taken)
-                                               (error (error-message-string err)))))
-                        sources)
-                (list (cons nil (mapcar (lambda (path) (list 'gone path))
-                                        (seq-remove (lambda (path) (gethash path taken)) (library-scan--left database sources))))))
+        (cons (library-scan--plan entries (library-scan--known database) failed (mapcar #'car sources) extensions) failed)
       (sqlite-close database))))
 
 ;;;; Handing it over
 
 (defconst library-scan--piece 100 "The most steps the session is given at once.")
+(defconst library-scan--group 10
+  "The most moves looked at again and given at once.
+With one at a time there are ten times the commits, and any may wait for the
+disk.")
 (defconst library-scan--pieces 10 "How many pieces are written, some 130 MB of log, before a checkpoint.")
 
 (defun library-scan-checkpoint (file)
@@ -384,17 +386,18 @@ one who writes waits for."
 (defun library-scan-tell (file sources)
   "Scan SOURCES as `library-scan-sources' does and send the session the steps.
 It gets a piece at a time and asks for the next when it wrote that one.
+Moves come in small groups, each looked at again just before.
 Returns what failed, ((NAME . WHY)...)."
-  (let* ((results (library-scan-sources file sources))
-         (steps (cl-loop for (_ . result) in results unless (stringp result) nconc result))
-         (written 0))
-    (while steps
-      (isolate-send 'parent (cons 'library-steps (take library-scan--piece steps)))
-      (setq steps (nthcdr library-scan--piece steps))
-      (isolate-receive)
-      ;; After one the session's next write waits for the disk, so they are few.
-      (when (or (null steps) (= 0 (% (cl-incf written) library-scan--pieces))) (library-scan-checkpoint file)))
-    (seq-filter (lambda (result) (stringp (cdr result))) results)))
+  (pcase-let* ((`((,steps . ,moves) . ,failed) (library-scan-sources file sources))
+               (extensions (and moves (library-scan-extensions (plist-get (cdar sources) :extensions)))))
+    (cl-flet ((tell (steps) (isolate-send 'parent (cons 'library-steps steps)) (isolate-receive)))
+      (cl-loop for piece in (seq-partition steps library-scan--piece) for told from 1 do (tell piece)
+               ;; After one the session's next write waits for the disk, so they are few.
+               when (= 0 (% told library-scan--pieces)) do (library-scan-checkpoint file))
+      (dolist (group (seq-partition moves library-scan--group))
+        (tell (mapcar (lambda (move) (library-scan--checked move extensions)) group))))
+    (when (or steps moves) (library-scan-checkpoint file))
+    failed))
 
 (provide 'library-scan)
 ;;; library-scan.el ends here

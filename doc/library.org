@@ -68,8 +68,11 @@ folder and can't be taken off by hand. One you added yourself as well stays
 when the folder's goes.
 
 An item is known again after a move once you have opened, tagged or linked
-it. One you never used is listed anew at its new place. When two files are
-the same, Romacs doesn't guess which one moved.
+it. One you never used is listed anew at its new place. Where Romacs can't be
+sure it follows nothing: the item stays without its file, with all that
+is yours, and the file is listed as a new one. That is so when two files are the
+same, when you copied the file before you deleted it and a scan saw both, and
+when you renamed it right after its first use, before Romacs had read it.
 
 * Names it can read
 

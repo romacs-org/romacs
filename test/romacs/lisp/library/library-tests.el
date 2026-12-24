@@ -36,8 +36,8 @@ A worker took up to 25 seconds to start on a host with a load of 100."
 
 (defun library-tests--spawn (function &rest arguments)
   "A job that does FUNCTION on ARGUMENTS in a later turn.
-It is [ERROR VALUE CALLBACK]."
-  (let ((job (vector nil nil #'ignore)))
+It is [ERROR VALUE CALLBACK DEAD], and its own isolate."
+  (let ((job (vector nil nil #'ignore nil)))
     (run-with-timer 0 nil (lambda ()
                             (condition-case err
                                 (aset job 1 (apply function (read (prin1-to-string (take (- (length arguments) 2) arguments)))))
@@ -57,11 +57,11 @@ It is [ERROR VALUE CALLBACK]."
              ((symbol-function 'isolate-await) (lambda (job) (if (aref job 0) (signal (car (aref job 0)) (cdr (aref job 0))) (aref job 1))))
              ((symbol-function 'isolate-create) #'ignore)
              ((symbol-function 'isolate-retire) #'ignore)
-             ((symbol-function 'isolate-kill) (lambda (_) (setq library-tests--asked 'killed)))
-             ((symbol-function 'isolate-live-p) #'always)
-             ((symbol-function 'isolate-future-isolate) #'ignore)
+             ((symbol-function 'isolate-kill) (lambda (job) (aset job 3 t) (setq library-tests--asked 'killed)))
+             ((symbol-function 'isolate-live-p) (lambda (job) (not (aref job 3))))
+             ((symbol-function 'isolate-future-isolate) #'identity)
              ((symbol-function 'isolate-receive) #'library-tests--receive)
-             ((symbol-function 'isolate-send) (lambda (to message) (if (eq to 'parent) (library--sent nil message) (setq library-tests--asked t)))))
+             ((symbol-function 'isolate-send) (lambda (to message) (if (eq to 'parent) (library--sent library--scan message) (setq library-tests--asked t)))))
      ,@body))
 
 (defmacro library-tests--with (files sources &rest body)
@@ -179,8 +179,31 @@ KNOWN is as `library-query-parse' takes it, by default the database's."
     (should (equal (mapcar (lambda (search) (library-count (library-query (car search)) (cdr search)))
                            '(("tag:anatomy" . 5) ("filler" . 5) ("filler" . 41) ("" . 3) ("zzz" . 5)))
                    '(2 6 41 4 0)))
+    ;; A count that is kept is what the search finds, and there is none of others.
+    ;; An entry of no source, or of one without a name, is in the source "" of a search.
+    (library-add "https://a.org" "Loose" :source "")
+    (should (equal (library-tests--titles (library-query-term "in" nil)) '("Loose")))
+    (should (equal (library-tests--titles "in:B,\"\" loose") '("Loose")))
+    ;; An index finds them, not a look at every item.
+    (dolist (search '("in:\"\"" "in:B,\"\""))
+      (pcase-let ((`((,sql . ,values)) (library-query-drivers (library-query search))))
+        (let ((plan (mapcar (lambda (row) (nth 3 row)) (sqlite-select (library--database) (concat "EXPLAIN QUERY PLAN " sql) values))))
+          (should (seq-some (lambda (step) (string-search "USING INDEX items_source" step)) plan))
+          (should-not (seq-some (lambda (step) (string-prefix-p "SCAN" step)) plan)))))
+    (dolist (half '("in: loose" "in:\" loose" "in:\u0301 loose")) (should (plist-get (library-query half) :unknown)))
+    (dolist (search '("" "tag:anatomy" "type:book" "in:B" "type:film" "in:\"\""))
+      (should (equal (library-count-stored (library-query search)) (length (library-tests--titles search)))))
+    (dolist (search '("tag:ana,art" "-tag:art" "tag:man" "bones" "year:2015" "tag:art type:book"))
+      (should-not (library-count-stored (library-query search))))
+    (should (equal (mapcar #'library-count-values '(tag type source)) '(4 1 1)))
+    (should (equal (library-count-by 'tag nil 2) '(("many" . 41) ("anatomy" . 2))))
+    (should (equal (library-count-by 'tag (library-query "year:2015") 1) '(("anatomy" . 1))))
     (should (equal (library-count-by 'tag) '(("many" . 41) ("anatomy" . 2) ("art" . 1) ("atlas" . 1))))
     (should (equal (library-count-by 'tag (library-query "year:2015")) '(("anatomy" . 1) ("art" . 1) ("atlas" . 1))))
+    ;; What a click puts there finds that value, whatever is in it.
+    (dolist (name '("a, b" "say \"b\"" "a\\b c"))
+      (should (equal (plist-get (car (plist-get (library-query-parse (library-query-term "in" name) (lambda (_ name _) (list name))) :terms)) :values)
+                     (list name))))
     (should (equal (library-query-complete "type:book tag:an" 16) '(14 16 (("anatomy" 2 tag) ("many" 41 tag))))))))
 
 ;;;; Scans
@@ -278,27 +301,32 @@ Each is a function that has it arrive."
   (funcall what))
 
 (ert-deftest library-open-follows-an-item-that-moves-meanwhile ()
-  "What was read where it lay is not shown for it, nor its place overwritten."
+  "Whether the worker read it where it lay, or came when it was gone from there."
   (library-tests--here
    (library-tests--with nil (list (library-tests--source "B"))
-    (let* ((a (library-tests--file "B/a.pdf" (make-string 400 ?a))) (told nil) (probe nil) (id nil))
+    (let ((path (library-tests--file "B/a.pdf" (make-string 400 ?a))) (told nil) (probe nil) (id nil))
       (library-tests--refresh)
-      (setq id (library-id a))
+      (setq id (library-id path))
       (library-tests--await #'library-tests--settled-p)
-      (library-tests--held held
-        (library-open id nil (lambda (&rest what) (setq told what)))
-        (library-tests--await (lambda () held))
-        (setq probe (pop held)))
-      (rename-file a (expand-file-name "B/renamed.pdf" library-tests--root))
-      (library-tests--refresh)
-      (library-tests--file "B/a.pdf" (make-string 400 ?z))
       (cl-letf (((symbol-function 'bookmark-jump)
                  (lambda (record &rest _) (set-buffer (find-file-noselect (alist-get 'filename (cdr record)) nil t)))))
-        (library-tests--arrive probe)
-        (library-tests--await (lambda () told)))
-      (with-current-buffer (car told)
-        (should (string-suffix-p "/renamed.pdf" buffer-file-name))
-        (kill-buffer))))))
+        (pcase-dolist (`(,name ,gone) '(("read.pdf" nil) ("gone.pdf" t)))
+          (let ((new (expand-file-name (concat "B/" name) library-tests--root)))
+            (when gone (rename-file path new))
+            (library-tests--held held
+              (library-open id nil (lambda (&rest what) (setq told what)))
+              (library-tests--await (lambda () held))
+              (setq probe (pop held)))
+            (unless gone (rename-file path new))
+            (library-tests--refresh)
+            (unless gone (library-tests--file "B/a.pdf" (make-string 400 ?z)))
+            (library-tests--arrive probe)
+            (library-tests--await (lambda () told))
+            (should (bufferp (car told)))
+            (with-current-buffer (car told)
+              (should (equal buffer-file-name new))
+              (kill-buffer))
+            (setq path new told nil))))))))
 
 (ert-deftest library-late-reads-tell-nothing-of-another-file ()
   "One put in the place of a file keeps its id, which a copy of the old one does not get."
@@ -343,23 +371,160 @@ Each is a function that has it arrive."
         (rename-file (at "a.pdf") (at "moved.pdf"))
         (library-tests--refresh)
         (should (equal (path id) "moved.pdf")))
-      ;; What was read arrives when a scan has seen the file elsewhere.
+      ;; Renamed before it was read it is not followed, and keeps what is the user's.
       (let ((late nil) (id nil))
         (library-tests--held held
           (setq id (library-id (at "b.pdf")))
           (library-tests--await (lambda () held))
           (setq late (pop held)))
+        (library-tag id '("mine") nil)
         (rename-file (at "b.pdf") (at "later.pdf"))
-        (cl-letf (((symbol-function 'library--identify) #'ignore)) (library-refresh) (library-tests--await (lambda () (not library--scan))))
+        (library-refresh)
+        (library-tests--await (lambda () (not library--scan)))
         (library-tests--arrive late)
         (library-tests--refresh)
-        (should (equal (path id) "later.pdf"))
-        (should (equal (library-count-by 'source) '(("B" . 2)))))))))
+        (should (equal (list (path id) (plist-get (library-item id) :tags)) '("b.pdf" ("mine"))))
+        ;; What was read is known all the same.
+        (rename-file (at "later.pdf") (at "b.pdf"))
+        (library-tests--refresh)
+        (rename-file (at "b.pdf") (at "last.pdf"))
+        (library-tests--refresh)
+        (should (equal (path id) "last.pdf")))))))
+
+(ert-deftest library-scan-moves-to-nothing-that-was-there ()
+  "Neither a copy known before nor one beside a file two sources have gets an id."
+  (library-tests--here
+   (library-tests--with nil (list (library-tests--source "B"))
+    (cl-flet ((at (name) (expand-file-name name library-tests--root))
+              (names () (sort (mapcar (lambda (row) (file-relative-name (car row) library-tests--root)) (library--select "SELECT path FROM items")) #'string<)))
+      (library-tests--file "B/a.pdf" "same") (library-tests--file "B/b.pdf" "same") (library-tests--file "B/sub/one.pdf") (library-tests--file "B/sub/two.pdf")
+      (library-tests--refresh)
+      (let ((a (library-id (at "B/a.pdf"))) (one (library-id (at "B/sub/one.pdf"))))
+        (library-tests--await #'library-tests--settled-p)
+        (delete-file (at "B/a.pdf"))
+        (library-tests--refresh)
+        (should (equal (plist-get (library-item a) :path) (at "B/a.pdf")))
+        ;; Another source has it now, and there is a copy.
+        (copy-file (at "B/sub/one.pdf") (at "B/copy.pdf"))
+        (push (list "Sub" :type 'book :folder (at "B/sub")) library-sources)
+        (library-tests--refresh)
+        (should (equal (plist-get (library-item one) :path) (at "B/sub/one.pdf")))
+        (should (equal (names) '("B/a.pdf" "B/b.pdf" "B/copy.pdf" "B/sub/one.pdf" "B/sub/two.pdf")))
+        ;; What the item is may be read again between the plan and the write.
+        (library--step `(move ,(at "B/sub/one.pdf") "3:what it was" . ,(library-scan-entry (list (at "B/new.pdf") "New") '(nil))))
+        (should (equal (plist-get (library-item one) :path) (at "B/sub/one.pdf"))))))))
+
+;; What happens between the plan and the write.  Each `(library-tests--planned
+;; BODY...)' scans and does BODY once all is planned and nothing written.
+(defmacro library-tests--planned (&rest body)
+  "Scan, and evaluate BODY when that is planned."
+  `(let ((scan (symbol-function 'library-scan-sources)))
+     (cl-letf (((symbol-function 'library-scan-sources) (lambda (&rest arguments) (prog1 (apply scan arguments) ,@body))))
+       (library-tests--refresh))))
+
+(ert-deftest library-move-is-off-when-another-is-known-the-same ()
+  "Identical files, and which one was renamed is learned after the plan."
+  (library-tests--here
+   (library-tests--with nil (list (library-tests--source "B"))
+    (cl-flet ((at (name) (expand-file-name (concat "B/" name) library-tests--root)))
+      (dolist (name '("B/a.pdf" "B/b.pdf")) (library-tests--file name "same"))
+      (library-tests--refresh)
+      (let ((a (library-id (at "a.pdf"))) (b nil) (late nil))
+        (library-tests--await #'library-tests--settled-p)
+        (library--write-place '((page . 42)) (float-time) a)
+        (library-tests--held held
+          (setq b (library-id (at "b.pdf")))
+          (library-tests--await (lambda () held))
+          (setq late (pop held)))
+        (delete-file (at "a.pdf"))
+        (rename-file (at "b.pdf") (at "q.pdf"))
+        (library-tests--planned (library-tests--arrive late))
+        (should (equal (mapcar (lambda (id) (plist-get (library-item id) :path)) (list a b)) (list (at "a.pdf") (at "b.pdf"))))
+        (should-not (plist-get (library-tests--at "B/q.pdf") :place)))))))
+
+(ert-deftest library-move-is-off-when-the-files-changed-since ()
+  "It is back where it was, or another is where it had gone to."
+  (library-tests--here
+   (library-tests--with '("B/a.pdf") (list (library-tests--source "B"))
+    (cl-flet ((at (name) (expand-file-name (concat "B/" name) library-tests--root)))
+      (let ((id (library-id (at "a.pdf"))))
+        (library-tests--await #'library-tests--settled-p)
+        (rename-file (at "a.pdf") (at "p.pdf"))
+        (library-tests--planned (copy-file (at "p.pdf") (at "a.pdf")))
+        (should (equal (plist-get (library-item id) :path) (at "a.pdf")))
+        (delete-file (at "p.pdf"))
+        (rename-file (at "a.pdf") (at "q.pdf"))
+        (library-tests--planned (rename-file (at "q.pdf") (at "a.pdf")) (library-tests--file "B/q.pdf" "unrelated"))
+        (should (equal (plist-get (library-item id) :path) (at "a.pdf")))
+        ;; Nor to one that is another by now, though nothing is where it was.
+        (delete-file (at "q.pdf"))
+        (library-tests--refresh)
+        (rename-file (at "a.pdf") (at "r.pdf"))
+        (library-tests--planned (library-tests--file "B/r.pdf" "unrelated"))
+        (should (equal (plist-get (library-item id) :path) (at "a.pdf")))
+        (should (library-tests--at "B/r.pdf")))))))
+
+(ert-deftest library-move-is-off-when-another-writer-has-its-path ()
+  "It scanned later and saw two files the same, so it moved nothing."
+  (library-tests--here
+   (library-tests--with '("B/a.pdf") (list (library-tests--source "B"))
+    (cl-flet ((at (name) (expand-file-name (concat "B/" name) library-tests--root)))
+      (let ((id (library-id (at "a.pdf"))))
+        (library-tests--await #'library-tests--settled-p)
+        (rename-file (at "a.pdf") (at "q.pdf"))
+        (library-tests--planned
+         (copy-file (at "q.pdf") (at "twin.pdf"))
+         (let ((other (sqlite-open library-database)))
+           (dolist (name '("q" "twin"))
+             (sqlite-execute other "INSERT INTO items (path, title, words, type, source, id) VALUES (?, ?1, ?1, 'book', 'B', ?1)"
+                             (list (at (concat name ".pdf")))))
+           (sqlite-close other)))
+        (should (equal (plist-get (library-item id) :path) (at "a.pdf")))
+        (should (library-tests--at "B/q.pdf")))))))
+
+(ert-deftest library-moves-of-one-group-do-not-share ()
+  "Each is judged by what those before it in the transaction left."
+  (library-tests--here
+   (library-tests--with '("B/one.pdf" "B/two.pdf" "B/three.pdf" "B/four.pdf") (list (library-tests--source "B"))
+    (cl-flet ((at (name) (expand-file-name (concat "B/" name ".pdf") library-tests--root)))
+      (let ((ids (mapcar (lambda (name) (library-id (at name))) '("one" "two" "three" "four")))
+            (library--scan (vector nil nil #'ignore nil)) (library-tests--asked nil))
+        (cl-mapc (lambda (id digest) (library--do "UPDATE items SET digest = ? WHERE id = ?" digest id)) ids '("1:x" "1:y" "1:same" "1:same"))
+        (clrhash library--reads)
+        (library--write (mapcar (pcase-lambda (`(,from ,digest ,to)) `(move ,(at from) ,digest . ,(library-scan-entry (list (at to) to) '("B"))))
+                                '(("one" "1:x" "new") ("two" "1:y" "new") ("three" "1:same" "other") ("four" "1:same" "other")))
+                        library--scan)
+        (library-tests--await (lambda () library-tests--asked))
+        ;; Two for one path, and two known the same.
+        (should (equal (mapcar (lambda (id) (plist-get (library-item id) :path)) ids) (mapcar #'at '("new" "two" "three" "four"))))
+        (should (library-tests--at "B/other.pdf")))))))
+
+(ert-deftest library-scan-that-ended-writes-nothing-more ()
+  (library-tests--here
+   (library-tests--with '("B/a.pdf") (list (library-tests--source "B"))
+    (let* ((a (expand-file-name "B/a.pdf" library-tests--root)) (new (expand-file-name "B/new.pdf" library-tests--root))
+           (id (library-id a)) (left nil) (timer (symbol-function 'run-with-timer)))
+      (library-tests--await #'library-tests--settled-p)
+      (rename-file a new)
+      (cl-letf (((symbol-function 'run-with-timer)
+                 (lambda (seconds repeat function &rest arguments)
+                   (if (eq function #'library--write)
+                         (progn (setq left (lambda () (apply function arguments))) (isolate-kill library--scan))
+                     (apply timer seconds repeat function arguments)))))
+        (library-tests--refresh))
+      (rename-file new a)
+      (funcall left)
+      (should (equal (plist-get (library-item id) :path) a))))))
 
 (ert-deftest library-open-tells-each-that-asked-once ()
   "Whatever a callback opens and whatever a viewer does."
   (library-tests--here
    (library-tests--with nil nil
+    ;; One that is no more is answered as any other.
+    (let ((told nil))
+      (library-open "0123456789ab" nil (lambda (&rest what) (push what told)))
+      (library-tests--await (lambda () told))
+      (should (equal told '((nil "The Library has no item 0123456789ab")))))
     (let ((told nil) (ids (mapcar (lambda (name) (library-add (library-tests--file name (concat name " text")) name)) '("a.txt" "b.txt" "c.txt"))))
       (cl-flet ((then (name) (lambda (buffer why) (push (list name (and buffer (buffer-name buffer)) why) told))))
         (library-open (nth 0 ids) nil (lambda (&rest what)
@@ -373,7 +538,38 @@ Each is a function that has it arrive."
         (cl-letf (((symbol-function 'bookmark-jump) (lambda (&rest _) (signal 'quit nil))))
           (library-open (nth 0 ids) nil (then "a"))
           (library-tests--await (lambda () told)))
-        (should (equal told '(("a" nil "Quit")))))))))
+        (should (equal told '(("a" nil "Quit"))))
+        ;; One that is told may fail, and the other still opens.
+        (setq told nil)
+        (library-open (nth 0 ids) nil (lambda (&rest _) (signal 'quit nil)))
+        (library-open (nth 1 ids) nil (then "b"))
+        (library-tests--await (lambda () told))
+        (should (equal told '(("b" "b.txt" nil))))
+        ;; Nor does a lock keep it from opening.
+        (let ((other (sqlite-open library-database)) (debug-on-error nil))
+          (setq told nil)
+          (library-open (nth 2 ids) nil (then "c"))
+          (sqlite-execute other "BEGIN IMMEDIATE")
+          (library-tests--await (lambda () told))
+          (sqlite-close other)
+          (should (equal told '(("c" "c.txt" nil))))))))))
+
+(ert-deftest library-open-by-a-viewer-stays-shown ()
+  "Of an item whose viewer opens another as it starts, the other is shown."
+  (library-tests--here
+   (library-tests--with nil nil
+    (let ((told nil) (inner (library-add "x:inner" "Inner" :place '((handler . library-tests--inner))))
+          (outer (library-add "x:outer" "Outer" :place '((handler . library-tests--outer)))))
+      (cl-flet ((then (name) (lambda (buffer why) (push (list name (and buffer (buffer-name buffer)) why) told))))
+        (cl-letf (((symbol-function 'library-tests--inner) (lambda (_) (set-buffer (get-buffer-create "inner"))))
+                  ((symbol-function 'library-tests--outer)
+                   (lambda (_) (library-open inner nil (then "inner")) (set-buffer (get-buffer-create "outer")))))
+          (save-window-excursion
+            (library-open outer nil (then "outer"))
+            (should (equal (buffer-name (window-buffer)) "inner")))
+          (should (equal (reverse told) '(("outer" nil "Cancelled") ("inner" "inner" nil))))
+          (should-not (buffer-local-value 'library--item (get-buffer "outer")))))
+      (mapc #'kill-buffer '("inner" "outer"))))))
 
 ;;;; Opening
 
@@ -394,6 +590,25 @@ Each is a function that has it arrive."
           (should (equal (alist-get 'parts shown) (list (concat path "01.mp4") (concat path "Μέρος 2.mp4"))))
           (opened path "filename=./gone.mp4&time=23")
           (should (equal (list shown told) '(nil (nil "It has no part gone.mp4"))))
+          ;; It was left in a part that is not played, which another viewer showed.
+          (library--write-place `((filename . ,(concat library-scan-mark "00 Intro.pdf")) (page . 3) (handler . documents-bookmark-jump))
+                                1.0 (library-id path))
+          (opened path nil)
+          (should (equal (cdr shown) `((filename . ,(concat path "01.mp4")) (handler . romacs-media-bookmark-jump))))
+          ;; What was read is old when the folder was read again since.
+          (library-tests--await #'library-tests--settled-p)
+          (library-tests--held held
+            (setq told nil)
+            (library-open path nil (lambda (&rest what) (setq told what)))
+            (library-tests--await (lambda () held))
+            (delete-file (concat path "01.mp4"))
+            (library--identify (library-id path) path)
+            (library-tests--await (lambda () (cdr held)))
+            (library-tests--arrive (pop held))
+            (library-tests--arrive (pop held))
+            (library-tests--await (lambda () held))
+            (library-tests--arrive (pop held)))
+          (should (equal (alist-get 'filename shown) (concat path "Μέρος 2.mp4")))
           (opened (expand-file-name "S/Notes/" library-tests--root) nil)
           (should (equal shown `((filename . ,(expand-file-name "S/Notes/" library-tests--root)))))))))))
 
@@ -452,7 +667,19 @@ Each is a function that has it arrive."
           (library-save-all)
           (should (equal (list (position "a.txt") (position "b.txt")) '(300 200)))
           (should-not library--left)
-          (kill-buffer live)))))))
+          (kill-buffer live)
+          ;; One saved elsewhere in between stays, though that is seen by none before.
+          (setq other (sqlite-open library-database)
+                library--left (list (list '((position . 45)) (float-time) (plist-get (library-tests--at "a.txt") :id))))
+          (let ((write (symbol-function 'library--do)))
+            (cl-letf (((symbol-function 'library--do)
+                       (lambda (&rest arguments)
+                         (sqlite-execute other "UPDATE items SET place = '((position . 99))', opened = ?" (list (float-time)))
+                         (apply write arguments))))
+              (library--save-left)))
+          (sqlite-close other)
+          (should (= (position "a.txt") 99))
+          (should-not library--left)))))))
 
 (ert-deftest library-keeps-what-is-visited ()
   "A file opened anywhere goes on where it was left, unless none are kept."
@@ -496,11 +723,11 @@ Each is a function that has it arrive."
          (library-database (expand-file-name "of/library.sqlite" folder)))
     (unwind-protect
         (progn
-          (should (= (library-count (library-query "tag:x bones") 5) 0))
+          (should (equal (list (library-count-stored (library-query "")) (library-count-values 'tag)) '(0 0)))
           (should-not (or (library-item "0123456789ab") (library-continue 5) (library-count-by 'tag)
                           (library-count-by 'type (library-query "tag:x bones"))))
           (should (equal (mapcar #'cadr (nth 2 (library-query-complete "is:" 3))) '(0 0 0)))
-          (should-error (library-follow "0123456789ab::page=1") :type 'user-error)
+          (should-not (library-follow "0123456789ab::page=1"))
           (should-not (directory-files folder nil "of"))
           (library-add "https://example.org/" "A page")
           (should (file-exists-p library-database)))
@@ -512,6 +739,14 @@ Each is a function that has it arrive."
                  '(("ab12") ("ab12" . "page=1") nil nil nil nil)))
   (dolist (link '("::page=1" "ab12::"))
     (should (string-prefix-p "Not a link" (cadr (should-error (library-follow link) :type 'user-error))))))
+
+(ert-deftest library-place-tells-the-part-and-the-time ()
+  (cl-flet ((left (&rest place) (library-place-text (list :path "/x/" :place place))))
+    (should (equal (left '(time . 870.4) '(duration . 3120)) "14:30 of 52:00"))
+    (should (equal (left '(time . 870) '(duration . 3120) '(part . 0) '(parts-count . 1)) "14:30 of 52:00"))
+    (should (equal (left '(location . "https://a.org") '(time . 870) '(duration . 3120) '(part . 2) '(parts-count . 9)) "part 3 · 14:30"))
+    (should (equal (left '(filename . "/x/a.mp4") '(time . 0) '(part . 2) '(parts-count . 9)) "part 3"))
+    (should-not (left '(time . 0) '(duration . 3120)))))
 
 (ert-deftest library-progress-is-told-only-when-known ()
   (cl-flet ((far (&rest place) (library-progress (list :path "/x" :place place))))
