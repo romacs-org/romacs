@@ -90,28 +90,19 @@ For PREVIEW use the catalog ID without asking the Library to keep FILE."
        (concat (plist-get item :title) (and page (format ", p. %d" page))))
     (gnosis-lecture--citation file page)))
 
-(defun gnosis-lecture-keep-citation (file thema)
-  "Keep FILE if THEMA still cites it, returning THEMA with the confirmed ID.
-Preserve the author's description, page and any other citations."
+(defun gnosis-lecture-keep-cited-file (file themata)
+  "Mark FILE kept once if a Parathema in THEMATA cites its Library item."
   (require 'library)
-  (if-let* ((text (nth 5 thema))
-            (item (library-item (expand-file-name file)))
-            (id (plist-get item :id))
-            (prefix (concat "[[library:" id))
-            (_ (string-search prefix text)))
-      (let ((copy (copy-sequence thema)) kept)
-        (setf (nth 5 copy)
-              (replace-regexp-in-string
-               gnosis-links--id-link-regexp
-               (lambda (link)
-                 (if (equal id (gnosis-links--matched-item link))
-                     (progn
-                       (unless kept (setq kept (library-id (plist-get item :path))))
-                       (concat "[[library:" kept (substring link (length prefix))))
-                   link))
-               text t t))
-        copy)
-    thema))
+  (when-let* ((item (library-item (expand-file-name file)))
+              (id (plist-get item :id)))
+    (catch 'cited
+      (dolist (thema themata)
+        (let ((text (nth 5 thema)) (start 0))
+          (while (and text (string-match gnosis-links--id-link-regexp text start))
+            (setq start (match-end 0))
+            (when (equal id (gnosis-links--matched-item text))
+              (library-id (plist-get item :path))
+              (throw 'cited nil))))))))
 
 (defun gnosis-lecture--docview-target (path)
   "Decode a docview or pdfview link PATH as (FILE PAGE)."

@@ -987,7 +987,7 @@ or `themata.source_guid', return those IDs without repeating the write."
                     (progn
                       (when target (gnosis-inbox--check-target target (plist-get entry :target-revision)))
                       (when-let* ((file (gnosis-inbox--lecture-file entry)))
-                        (setq themata (mapcar (lambda (item) (gnosis-lecture-keep-citation file item)) themata)))
+                        (gnosis-lecture-keep-cited-file file themata))
                       (gnosis-inbox--save-themata db themata target annotate guid key)))))
     ids))
 
