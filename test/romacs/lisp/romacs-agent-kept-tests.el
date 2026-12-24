@@ -356,6 +356,33 @@
                                                     7 "out" (romacs-mcp--object "padding" (make-string 300000 ?x))))
                  (cdr next)))))
 
+(ert-deftest romacs-agent-kept-follow-up-exit-after-paid-history ()
+  "The init after a paid answer opens a turn even past the last page."
+  (dolist (receipt '("woken" "answered"))
+    (romacs-agent-kept-tests--with
+      (let* ((parent (romacs-agent--make :id "parent" :dir root :state 'idle :harness 'claude))
+             (romacs-agent-tools--pending (make-hash-table :test #'equal))
+             (romacs-agent-tools--waking (make-hash-table :test #'equal))
+             (rows (butlast (romacs-agent-kept-tests--claude))))
+        (puthash "parent" parent romacs-agent--sessions)
+        (puthash "parent" t romacs-agent-tools--waking)
+        (romacs-agent--manifest-put (romacs-agent--make :dir dir)
+                                    "options" (romacs-mcp--object "parent" "parent"))
+        (puthash "pad" (make-string 300000 ?x) (nth 1 rows))
+        (romacs-agent-kept-tests--write
+         dir (append rows (list (romacs-agent-kept-tests--record
+                                 6 "out" (romacs-mcp--object "type" "system" "subtype" "init"
+                                                            "session_id" romacs-agent-kept-tests--id))
+                                (romacs-agent-kept-tests--record 7 "exit" 135))))
+        (write-region (if (equal receipt "woken") "5" "5\n") nil (expand-file-name receipt dir) nil 'silent)
+        (romacs-agent-mark romacs-agent-kept-tests--id 'owed t)
+        (romacs-agent-kept-tests--stepping
+          (let ((child (romacs-agent--load dir)))
+            (romacs-agent-tools--wake-missed)
+            (romacs-agent-kept-tests--step-all)
+            (should (romacs-agent-failed child))
+            (should (equal (mapcar #'cadr (gethash "parent" romacs-agent-tools--pending)) '(7)))))))))
+
 (ert-deftest romacs-agent-kept-sleeping-child-recovers-through-last-end ()
   (dolist (case '(both newer paid none cancelled gap torn receipt empty))
     (ert-info ((symbol-name case))

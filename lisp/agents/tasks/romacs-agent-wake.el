@@ -581,22 +581,19 @@ MANIFEST is supplied on load.  A live attachment waits for replay."
 (add-hook 'romacs-agent-replay-aborted-functions #'romacs-agent--recover-owed-ends -10)
 
 (defun romacs-agent--read-owed-ends (session woken stop)
-  "Replay SESSION's ends after WOKEN up to but excluding STOP.
+  "Fold SESSION from the start to STOP (exclusive), retaining ends past WOKEN.
 While reading or after a failure, keep the mark and hold delivery."
   (puthash session t romacs-agent--recovering-ends)
   (romacs-agent--summary-stale (romacs-agent-id session))
   (let* ((probe (romacs-agent--scratch session))
          (journal (expand-file-name "journal.jsonl" (romacs-agent-dir session)))
-         (switched (romacs-agent--switched-from session))
-         (after (and (> woken 0) (< woken (romacs-agent-done-seq session)) (not switched)
-                     (romacs-agent--journal-file-after session woken (* 2 1024 1024))))
-         (at (if (integerp after) after 0))
+         (at 0)
          (late nil) (step nil))
     (setf (romacs-agent-ends probe) nil (romacs-agent-answering probe) nil
           (romacs-agent-state probe) 'detached (romacs-agent-interrupted probe) nil
           (romacs-agent-reply probe) nil (romacs-agent-failed probe) nil
-          (romacs-agent-own-turn probe) nil (romacs-agent-seq probe) (if (> at 0) woken 0))
-    (romacs-agent--place probe (if switched (intern switched) (romacs-agent-harness session)))
+          (romacs-agent-own-turn probe) nil)
+    (romacs-agent--place probe (romacs-agent--start-harness session))
     (setq step
           (lambda ()
             (condition-case err
