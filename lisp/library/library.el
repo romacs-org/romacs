@@ -119,13 +119,16 @@ If another Romacs has the database locked it is saved later."
     (if (< s 3600) (format "%d:%02d" (/ s 60) (% s 60)) (format "%d:%02d:%02d" (/ s 3600) (/ (% s 3600) 60) (% s 60)))))
 
 (defun library-place-text (item)
-  "Where ITEM was left, to read, as \"p. 312\" or \"Lesson 7 · 14:30\", or nil."
+  "Where ITEM was left, to read, or nil.
+As \"p. 312\", \"14:30 of 52:00\" or, of many parts, \"part 3 · 14:30\"."
   (let-alist (plist-get item :place)
     (cond ((integerp .page) (format "p. %d" .page))
           (.info-node .info-node)
-          (t (let ((part (and (stringp .filename) (not (equal .filename (plist-get item :path))) (car (library-scan-parsed .filename))))
+          (t (let ((part (and (integerp .part) (> (or .parts-count 1) 1) (format "part %d" (1+ .part))))
                    (clock (and (numberp .time) (> .time 0) (library--clock .time))))
-               (and (or part clock) (string-join (delq nil (list part clock)) " · ")))))))
+               (cond ((and part clock) (concat part " · " clock))
+                     ((and clock (numberp .duration)) (format "%s of %s" clock (library--clock .duration)))
+                     (t (or part clock))))))))
 
 (defun library-progress (item)
   "How much of ITEM is behind where it was left, 0.0 to 1.0, or nil if not known.

@@ -300,11 +300,11 @@ As `library-query-parse' has it, a tag or source nothing has being unknown."
 
 (defun library--stretch-end (key backward)
   "The KEY as many rows from KEY as are looked at, at once, or nil at the end."
-  (car (sqlite-select (library--database)
-                      (format "SELECT words, path FROM items INDEXED BY items_words %s ORDER BY words %s, path %s LIMIT 1 OFFSET %d"
-                              (if key (format "WHERE (words, path) %s (?, ?)" (if backward "<" ">")) "")
-                              (if backward "DESC" "ASC") (if backward "DESC" "ASC") (1- library--stretch))
-                      key)))
+  (car (apply #'library--select
+              (format "SELECT words, path FROM items INDEXED BY items_words %s ORDER BY words %s, path %s LIMIT 1 OFFSET %d"
+                      (if key (format "WHERE (words, path) %s (?, ?)" (if backward "<" ">")) "")
+                      (if backward "DESC" "ASC") (if backward "DESC" "ASC") (1- library--stretch))
+              key)))
 
 (defun library--stretch-page (condition anchor n)
   "The page of up to N items that meet CONDITION in the stretch at ANCHOR."
@@ -349,15 +349,31 @@ and more to come.  QUERY is `library-query''s."
                (romacs-rows-source (lambda (_view anchor n _land) (library--looked-for where anchor n))
                                    :filters t :key (romacs-rows-source-key plain) :current (romacs-rows-source-current plain)))))))
 
+(defun library-count-part (query limit &optional after)
+  "How many items QUERY finds past AFTER: (N . NEXT).
+It looks for `library--budget' seconds.  NEXT is the AFTER to go on from, or
+nil when all were seen or N is past LIMIT."
+  (let* ((where (library-query-where query)) (driver (and (car where) (file-exists-p library-database) (library--driver query)))
+         (until (+ (float-time) library--budget)) (whole (or driver (null (car where)))) (n 0))
+    (while (let* ((end (unless whole (library--stretch-end after nil)))
+                  (all (library--and (and driver (cons (format "path IN (%s)" (car driver)) (cdr driver)))
+                                     (and after (cons "(words, path) > (?, ?)" after)) (and end (cons "(words, path) <= (?, ?)" end)) where)))
+             (cl-incf n (or (caar (apply #'library--select (format "SELECT count(*) FROM (SELECT 1 FROM items %s %s LIMIT %d)"
+                                                                   (if whole "" "INDEXED BY items_words")
+                                                                   (if (car all) (concat "WHERE " (car all)) "") (- (1+ limit) n))
+                                   (cdr all)))
+                            0))
+             (setq after (and (<= n limit) end))
+             (and after (< (float-time) until))))
+    (cons n after)))
+
 (defun library-count (query limit)
   "How many items QUERY finds, or one more than LIMIT when there are more.
-It may read every item, which is too much to do at every key."
-  (let* ((where (library-query-where query)) (driver (and (car where) (file-exists-p library-database) (library--driver query)))
-         (all (library--and (and driver (cons (format "path IN (%s)" (car driver)) (cdr driver))) where)))
-    (or (caar (apply #'library--select (format "SELECT count(*) FROM (SELECT 1 FROM items %s LIMIT %d)"
-                                               (if (car all) (concat "WHERE " (car all)) "") (1+ limit))
-                     (cdr all)))
-        0)))
+It may read every item, too much to do at every key: see `library-count-part'."
+  (pcase-let ((`(,n . ,next) (library-count-part query limit)))
+    (while next
+      (pcase-let ((`(,more . ,on) (library-count-part query (- limit n) next))) (setq n (+ n more) next on)))
+    n))
 
 (defun library-count-by (field &optional query)
   "How many items there are by FIELD, `type', `source' or `tag'.

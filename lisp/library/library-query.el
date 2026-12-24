@@ -266,6 +266,10 @@ the rest of QUERY needs to look only at them."
   "VALUE as it is written in a search."
   (if (string-match-p "[,\"[:space:]]" value) (format "\"%s\"" (replace-regexp-in-string "[\"\\]" "\\\\\\&" value)) value))
 
+(defun library-query-term (field value)
+  "What is typed to find the items whose FIELD, as \"tag\", is VALUE."
+  (concat field ":" (library-query--quoted value)))
+
 (defun library-query--matching (typed candidates)
   "Those of CANDIDATES TYPED names, those it begins first.
 Each is ((NAME...) VALUE COUNT ICON); the names are dropped."

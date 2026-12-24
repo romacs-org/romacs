@@ -171,6 +171,10 @@ KNOWN is as `library-query-parse' takes it, by default the database's."
     (let ((library--few 0) (library--stretch 3) (library--budget 0))
       (should (equal (library-tests--titles "type:book filler") (cl-loop for i to 40 collect (format "Filler %02d" i))))
       (should (equal (library-tests--titles "lee tag:art year:2015") '("Hands")))
+      ;; One stretch at a time, none counted twice or left out.
+      (should (= (library-count (library-query "type:book filler") 100) 41))
+      (should (= (library-count (library-query "type:book filler") 7) 8))
+      (should (cdr (library-count-part (library-query "smith") 5)))
       (let ((source (library-rows (library-query "tag:many"))) (anchor 'last) (rows nil) (page nil))
         (while (progn (setq page (romacs-rows-ask source nil anchor 7 #'ignore) rows (append (plist-get page :rows) rows)
                             anchor `(before nil . ,(plist-get page :first)))
@@ -181,6 +185,10 @@ KNOWN is as `library-query-parse' takes it, by default the database's."
                    '(2 6 41 4 0)))
     (should (equal (library-count-by 'tag) '(("many" . 41) ("anatomy" . 2) ("art" . 1) ("atlas" . 1))))
     (should (equal (library-count-by 'tag (library-query "year:2015")) '(("anatomy" . 1) ("art" . 1) ("atlas" . 1))))
+    ;; What a click puts there finds that value, whatever is in it.
+    (dolist (name '("a, b" "say \"b\"" "a\\b c"))
+      (should (equal (plist-get (car (plist-get (library-query-parse (library-query-term "in" name) (lambda (_ name _) (list name))) :terms)) :values)
+                     (list name))))
     (should (equal (library-query-complete "type:book tag:an" 16) '(14 16 (("anatomy" 2 tag) ("many" 41 tag))))))))
 
 ;;;; Scans
@@ -625,6 +633,14 @@ Each is a function that has it arrive."
                  '(("ab12") ("ab12" . "page=1") nil nil nil nil)))
   (dolist (link '("::page=1" "ab12::"))
     (should (string-prefix-p "Not a link" (cadr (should-error (library-follow link) :type 'user-error))))))
+
+(ert-deftest library-place-tells-the-part-and-the-time ()
+  (cl-flet ((left (&rest place) (library-place-text (list :path "/x/" :place place))))
+    (should (equal (left '(time . 870.4) '(duration . 3120)) "14:30 of 52:00"))
+    (should (equal (left '(time . 870) '(duration . 3120) '(part . 0) '(parts-count . 1)) "14:30 of 52:00"))
+    (should (equal (left '(location . "https://a.org") '(time . 870) '(duration . 3120) '(part . 2) '(parts-count . 9)) "part 3 · 14:30"))
+    (should (equal (left '(filename . "/x/a.mp4") '(time . 0) '(part . 2) '(parts-count . 9)) "part 3"))
+    (should-not (left '(time . 0) '(duration . 3120)))))
 
 (ert-deftest library-progress-is-told-only-when-known ()
   (cl-flet ((far (&rest place) (library-progress (list :path "/x" :place place))))
