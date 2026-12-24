@@ -15,6 +15,7 @@ use romacs_layout_input::{Goal, LineWrap, Query, Reply, Visibility};
 
 /// Exact row requests (recenter) and a screen budget differ when
 /// individual rows are taller than the default face.
+#[derive(Clone, Copy)]
 pub(crate) enum Below { Rows(usize), Screen(usize) }
 
 /// One shown motion step: (the byte starting the row reached, the byte at
