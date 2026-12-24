@@ -379,7 +379,7 @@ impl GuiFrameRenderState {
         self.compositor.dirty && self.compositor.current_frame.is_some()
     }
 
-    /// What the motion it draws, its films' where `FILMS_MOVE`, asks of its
+    /// What it draws moving, and what it plays where `PLAYS_MOVE`, asks of its
     /// window's clock; nothing before it has a frame to draw.
     pub(in crate::render_thread) fn motion(&mut self, plays_move: bool) -> Motion {
         let pointer = self.pointer();

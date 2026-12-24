@@ -48,8 +48,8 @@ impl RenderQualityPolicy {
         !self.software
     }
 
-    /// Whether films move, by the same rule as text that changes face: else
-    /// they show their stills.
+    /// Whether what plays by itself moves, by the same rule as text that
+    /// changes face: else its still shows.
     pub(super) const fn plays_move(&self) -> bool { self.plays_move }
 
     /// How long text that changes face in place takes to settle; None where

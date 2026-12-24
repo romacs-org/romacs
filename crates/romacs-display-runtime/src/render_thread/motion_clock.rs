@@ -1,4 +1,4 @@
-//! The one clock of a native window's motion: its text animations, its films
+//! The one clock of a native window's motion: its text animations, what it plays
 //! and its face transitions.
 //!
 //! Each says when it next changes what it shows ([`Motion`]). The earliest,
@@ -85,7 +85,7 @@ impl MotionClock {
     /// nothing until a frame is drawn, which carries it.
     pub(super) fn failed(&mut self) { self.last = None; }
 
-    /// The grid films play on, on an HZ display, and where on it a frame
+    /// The grid a window plays on, on an HZ display, and where on it a frame
     /// drawn AT then is: the first starts it.
     pub(super) fn grid_at(&self, at: EventTime, hz: NonZeroU32) -> (Grid, Duration) {
         let cap = NonZeroU32::new(LOOP_RATE).unwrap_or(NonZeroU32::MIN);

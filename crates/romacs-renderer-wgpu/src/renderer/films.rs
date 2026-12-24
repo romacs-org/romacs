@@ -19,7 +19,7 @@ use super::WgpuRenderer;
 use super::super::glyph_atlas::WgpuGlyphAtlas;
 use super::text_geometry::snap_glyph_origin;
 
-/// The time every film of a frame is drawn at, and whether films move.
+/// The time all that plays in a frame is drawn at, and whether it moves.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PlayTime {
     pub grid: Grid,

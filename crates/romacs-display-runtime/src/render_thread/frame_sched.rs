@@ -562,7 +562,7 @@ impl FrameCoordinator {
         self.submit_demand(id, demand, now)
     }
 
-    /// Where on its grid (`MotionClock::grid_at`) window ID draws films at TICK.
+    /// Where on its grid (`MotionClock::grid_at`) window ID draws what it plays at TICK.
     pub(crate) fn grid_at(&mut self, id: NativeWindowId, tick: FrameTick, hz: NonZeroU16) -> (Grid, Duration) {
         self.window(id).motion.grid_at(tick.frame_time, hz.into())
     }
