@@ -361,6 +361,8 @@ incremental = false
 romacs-attach = { opt-level = 0 }
 romacs-browser = { opt-level = 0 }
 romacs-mail = { opt-level = 0 }
+romacs-mcp = { opt-level = 0 }
+romacs-relay = { opt-level = 0 }
 
 # profile.gate made incremental, for the edit loop: `tools/dev-loop --profile
 # stage` and the editor that runs ERT while editing. Its builds never decide a
