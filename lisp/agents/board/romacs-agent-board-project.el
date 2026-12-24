@@ -19,7 +19,7 @@
 (require 'romacs-agent-index)
 (require 'romacs-agent-project)
 
-(defcustom romacs-agent-board-finished-limit 5
+(defcustom romacs-agent-board-finished-limit 3
   "Finished threads a project on the board shows before it folds the rest.
 Nil shows every one."
   :type '(choice (const :tag "All" nil) natnum)
@@ -38,13 +38,20 @@ recorded, which the abbreviation may not expand back to.")
 
 ;;; One project alone
 
+(defun romacs-agent-board--recorded (row)
+  "The directory ROW's session recorded, or a heading's first one did."
+  (or (plist-get row :recorded)
+      (when-let* ((summary (plist-get row :summary))) (romacs-agent-summary-cwd summary))
+      (plist-get (plist-get row :item) :cwd)))
+
 (defun romacs-agent-board--project-of (row)
   "ROW's project to show alone (`romacs-agent-board--project')."
   (when-let* ((directory (plist-get row :cwd)))
-    (let ((home (expand-file-name directory)))
+    (let* ((recorded (or (romacs-agent-board--recorded row) (expand-file-name directory)))
+           (home (romacs-agent-project-home recorded)))
       (cl-list* directory (plist-get row :project)
                 (seq-uniq
-                 (cons (or (when-let* ((summary (plist-get row :summary))) (romacs-agent-summary-cwd summary)) home)
+                 (cons recorded
                        (ignore-error romacs-agent-store-unread
                          (cl-loop for (cwd) in (romacs-agent-index-directories)
                                   when (equal (romacs-agent-project-home cwd) home) collect cwd))))))))
@@ -52,9 +59,9 @@ recorded, which the abbreviation may not expand back to.")
 ;;; Sections
 
 (defun romacs-agent-board--counts (rows)
-  "How many of ROWS work and how many finished unseen, as (WORKING . DONE)."
+  "How many of ROWS work and how many ended, as (WORKING . DONE)."
   (cons (cl-count-if (lambda (row) (memq (plist-get row :key) romacs-agent-ui--live-keys)) rows)
-        (cl-count 'completed rows :key (lambda (row) (plist-get row :key)))))
+        (cl-count-if (lambda (row) (memq (plist-get row :key) romacs-agent-board--over-keys)) rows)))
 
 (defun romacs-agent-board--folded (section rows fold keep)
   "ROWS of SECTION, those that ended past the limit in one row at the end.
@@ -69,13 +76,14 @@ FOLD `open' shows them all; the row KEEP, by its id, never goes."
                        do (cl-incf hidden)
                        else collect row)
               (list (list :kind 'fold :id (cons 'fold section) :section section :count hidden
-                          :cwd (plist-get (car rows) :cwd) :project (plist-get (car rows) :project)))))))
+                          :recorded (romacs-agent-board--recorded (car rows)) :cwd (plist-get (car rows) :cwd) :project (plist-get (car rows) :project)))))))
 
 (defun romacs-agent-board--section (section rows folds keep)
   "SECTION's heading, then its ROWS as FOLDS and KEEP have them."
   (let* ((fold (cdr (assoc section folds)))
          (project (unless (eq section 'needs) (car rows))))
     (cons (list :kind 'section :id (cons 'section section) :section section :closed (eq fold 'closed)
+                :recorded (and project (romacs-agent-board--recorded project))
                 :cwd (plist-get project :cwd) :project (plist-get project :project)
                 :counts (and project (romacs-agent-board--counts rows)) :total (length rows))
           (unless (eq fold 'closed)

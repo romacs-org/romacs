@@ -139,7 +139,7 @@ since the row was drawn."
          (asks (romacs-agent-asks session))
          (tool (car (seq-difference asks (romacs-agent-questions session))))
          (shown (car (romacs-agent-summary-ask (plist-get (romacs-list-row) :summary)))))
-    (cond ((and tool (eq key 'approval) (member shown (list nil tool)))
+    (cond ((and tool (eq key 'approval) (equal shown tool))
            (romacs-agent-respond session tool t nil 'user))
           ((or asks (eq key 'question)) (romacs-agent-board--show-chat session))
           (t (user-error "%s waits on no approval" (romacs-agent-title session))))))
@@ -353,6 +353,7 @@ threads it folds, show those, or fewer again."
          (shown (mapcar (lambda (row) (plist-get row :id)) (romacs-list-shown-rows))))
     (unless (and section (not (or romacs-agent-board--settled romacs-agent-board--project)))
       (user-error "No project on this line"))
+    (when romacs-agent-board--words (user-error "A filter shows all it finds"))
     (setf (alist-get section romacs-agent-board--folds nil t #'equal) next)
     (romacs-agent-board--redraw)
     (romacs-list-goto (or (and rest (eq next 'open)
@@ -366,13 +367,12 @@ threads it folds, show those, or fewer again."
 (defun romacs-agent-board-next-project (&optional n)
   "Move to the Nth next project's heading (previous, N negative)."
   (interactive "p" romacs-agent-board-mode)
-  (let ((step (if (< (or n 1) 0) -1 1)))
-    (dotimes (_ (abs (or n 1)))
-      (let ((from (point)) (before nil))
-        (while (and (not (eql before (point)))
-                    (progn (setq before (point)) (romacs-list-next step)
-                           (not (eq (plist-get (romacs-list-row) :kind) 'section)))))
-        (unless (eq (plist-get (romacs-list-row) :kind) 'section) (goto-char from))))))
+  (let* ((n (or n 1)) (rows (romacs-list-shown-rows))
+         (rest (memq (romacs-list-row) (if (< n 0) (nreverse rows) rows)))
+         (headings (cl-loop for row in (cdr rest) when (eq (plist-get row :kind) 'section) collect (plist-get row :id))))
+    (when headings
+      (romacs-list-goto (nth (1- (min (abs n) (length headings))) headings))
+      (romacs-list-highlight))))
 
 (defun romacs-agent-board-previous-project (&optional n)
   "Move to the Nth previous project's heading."
@@ -565,7 +565,7 @@ it, and what the thread runs on."
               romacs-list-rule-face 'romacs-agent-rule
               romacs-list-empty-function #'romacs-agent-board--empty
               romacs-list-empty-mark 'romacs-agent-board-mark
-              romacs-list-banner t
+              romacs-list-banner 'rule
               romacs-list-live-function #'romacs-agent-board--live-p
               romacs-list-fresh-function #'romacs-agent-board--fresh)
   (add-hook 'pre-command-hook #'romacs-agent-board--key-pressed nil t)

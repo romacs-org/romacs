@@ -152,7 +152,7 @@ STATE AGE &rest FIELDS), and `rows' the board's rows for a VIEW plist."
       (let ((lines (split-string (substring-no-properties (romacs-agent-board--line (car (rows)) width)) "\n")))
         (should (= (length lines) 2))
         (should (= (string-width (car lines)) (1- width)))
-        (should (string-match-p "\\` +Port the theme +working  now\\'" (car lines)))
+        (should (string-match-p "\\` +Port the theme +working +now\\'" (car lines)))
         (should (string-match-p "\\` +Name each colour's role\\'" (cadr lines)))))
     ;; What one at rest was after is no news.
     (should-not (string-search "\n" (romacs-agent-board--line (cadr (rows)) 100)))))
@@ -374,7 +374,7 @@ Record each chat shown in `shown' as (SESSION ACTION)."
 
 (ert-deftest romacs-agent-board-keys-approve ()
   (romacs-agent-board-tests--with
-    (mk "tool" "tool" 'waiting-approval 10 :driver-state '(:asks ("r1")))
+    (mk "tool" "tool" 'waiting-approval 10 :driver-state '(:asks ("r1") :ask-says ("r1" "Bash" . "make")))
     (mk "ask" "ask" 'waiting-approval 20 :driver-state '(:asks ("q1") :questions ("q1")))
     (romacs-agent-board-tests--board
       (let ((answered nil))
@@ -404,7 +404,7 @@ Record each chat shown in `shown' as (SESSION ACTION)."
                   (romacs-agent--summary-stale "p")))
         (ask "r1" "make\ninstall")
         (romacs-agent-board-tests--board
-          (should (string-search "one  Bash  make" (buffer-string)))
+          (should (string-search "one · Bash  make" (buffer-string)))
           (ask "r2" "rm -r build")
           (cl-letf (((symbol-function 'romacs-agent-respond) (lambda (_ id &rest _) (push id answered))))
             (romacs-agent-board-approve)
@@ -426,7 +426,34 @@ Record each chat shown in `shown' as (SESSION ACTION)."
         (cl-letf (((symbol-function 'romacs-agent-respond) (lambda (&rest args) (push args answered))))
           (romacs-agent-board-approve))
         (should-not answered)
-        (should (equal (mapcar #'car shown) (list parent)))))))
+        (should (equal (mapcar #'car shown) (list parent)))
+        ;; Asking for itself, it shows its own call, and that one is allowed;
+        ;; but none it cannot name.
+        (setf (romacs-agent-state parent) 'waiting-approval)
+        (romacs-agent--summary-stale "p")
+        (romacs-agent-board--redraw t)
+        (cl-letf (((symbol-function 'romacs-agent-respond) (lambda (_ id &rest _) (push id answered))))
+          (romacs-agent-board-approve)
+          (should-not answered)
+          (setf (romacs-agent-driver-state parent) '(:asks ("r") :ask-says ("r" "Bash" . "make install")))
+          (romacs-agent--summary-stale "p")
+          (romacs-agent-board--redraw t)
+          (should (string-search "make install" (buffer-string)))
+          (should-not (string-search "a worker asks" (buffer-string)))
+          (romacs-agent-board-approve))
+        (should (equal answered '("r")))))))
+
+;; Defect: what a working thread is after changing, its row not.
+(ert-deftest romacs-agent-board-hears-of-another-objective ()
+  (romacs-agent-board-tests--with
+    (let ((session (mk "a" "a" 'running 10)))
+      (cl-flet ((moved () (romacs-agent-ui--state-moved-p session '(:type changed))))
+        (moved)
+        (should-not (moved))
+        (dolist (options '((:objective "Read the parser") nil))
+          (setf (romacs-agent-options session) options)
+          (should (moved))
+          (should-not (moved)))))))
 
 (ert-deftest romacs-agent-board-filter-matches-across-projects ()
   (romacs-agent-board-tests--with
@@ -442,7 +469,10 @@ Record each chat shown in `shown' as (SESSION ACTION)."
       ;; C-g puts the filter back as it was.
       (cl-letf (((symbol-function 'read-from-minibuffer) (lambda (&rest _) (signal 'quit nil))))
         (romacs-agent-board-filter))
-      (should (equal romacs-agent-board--words '("theme"))))))
+      (should (equal romacs-agent-board--words '("theme")))
+      ;; Every section is open: folding one would show only once it is gone.
+      (should-error (romacs-agent-board-toggle-fold) :type 'user-error)
+      (should-not romacs-agent-board--folds))))
 
 (ert-deftest romacs-agent-board-follows-sessions-only-while-shown ()
   (romacs-agent-board-tests--with
@@ -501,11 +531,11 @@ Record each chat shown in `shown' as (SESSION ACTION)."
         (let* ((ask-row (funcall by-id "ask"))
                (lines (split-string (substring-no-properties (romacs-agent-board--line ask-row 54)) "\n")))
           (should (string-match-p (concat "\\` +" (romacs-agent-glyph 'chip-you) " +Approve build") (car lines)))
-          (should (string-match-p "\\` +one  Needs approval" (cadr lines))))
-        ;; News has a mark in its colour; what rests has none.
+          (should (string-match-p "\\` +one · Needs approval" (cadr lines))))
+        ;; News has a mark in its colour; what rests a quiet one.
         (should (eq (get-text-property 0 'face (romacs-agent-board-state (funcall by-id "done"))) 'romacs-agent-done))
-        (should (equal (romacs-agent-board-state (funcall by-id "seen")) ""))
-        (should (equal (romacs-agent-board-state (funcall by-id "archived" t)) ""))))))
+        (dolist (row (list (funcall by-id "seen") (funcall by-id "archived" t)))
+          (should (eq (get-text-property 0 'face (romacs-agent-board-state row)) 'romacs-agent-dim)))))))
 
 (ert-deftest romacs-agent-board-footer-follows-a-replacement-map ()
   (romacs-agent-board-tests--with
@@ -665,11 +695,8 @@ Record each chat shown in `shown' as (SESSION ACTION)."
             (should (string-search "1" header)))
           (goto-char (point-min))
           (should-not (romacs-list-row))
-          (if (eq state 'idle)
-              (should (equal (get-text-property (point) 'display) '(space :width 100 :rule hairline)))
-            (should (equal-including-properties
-                     (buffer-substring (point) (line-end-position))
-                     (romacs-working-still 100 state)))))
+          ;; A still line, whatever goes on: the marks and counts say that.
+          (should (equal (get-text-property (point) 'display) '(space :width text :rule hairline))))
         (setq romacs-agent-board--words '("a"))
         (romacs-agent-board--redraw)
         (should (string-search "/ a" (substring-no-properties header-line-format)))

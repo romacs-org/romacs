@@ -45,13 +45,17 @@ anew: PLACES each row's id and its section, SECTIONS those in order.")
 (defun romacs-agent-board--row-priority (row)
   (romacs-agent-board--priority (plist-get row :key) (plist-get row :worker-asks)))
 
-(defun romacs-agent-board--group (row)
-  "The rank of ROW's group: a thread and its workers at work are one."
-  (romacs-agent-ui--rank (pcase (romacs-agent-board--row-priority row)
+(defun romacs-agent-board--rank (key)
+  "The rank of KEY's group: all that asks is one, and all at work."
+  (romacs-agent-ui--rank (pcase key
                            ('question 'approval)
                            ((or 'waiting 'queued 'watching) 'working)
                            ('nil 'settled)
-                           (key key))))
+                           (_ key))))
+
+(defun romacs-agent-board--group (row)
+  "The rank of ROW's group: a thread and its workers at work are one."
+  (romacs-agent-board--rank (romacs-agent-board--row-priority row)))
 
 (defun romacs-agent-board--grouped (rows)
   "ROWS by group, each group's in the order they have."

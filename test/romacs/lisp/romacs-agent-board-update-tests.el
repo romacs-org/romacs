@@ -181,7 +181,7 @@
   (romacs-agent-board-update-tests--with
     (setf (romacs-agent-seen-seq (romacs-agent-board-update-tests--add "item" 'codex 10)) 1)
     (let ((romacs-agent-glyphs t)
-          (romacs-agent-glyph-alist (list (cons 'board-mark "X") (cons 'codex "Z")))
+          (romacs-agent-glyph-alist (list (cons 'ok "X") (cons 'codex "Z")))
           (drawable t))
       (cl-letf (((symbol-function 'char-displayable-p) (lambda (_) drawable)))
         (romacs-agent-board--render (current-buffer))
@@ -199,23 +199,18 @@
         (romacs-agent-board--refresh)
         (should-not (string-search "Y" (buffer-string)))))))
 
-(ert-deftest romacs-agent-board-refresh-restores-selection-and-banner-after-removal ()
+(ert-deftest romacs-agent-board-refresh-restores-selection-after-removal ()
   (romacs-agent-board-update-tests--with
     (let ((a (romacs-agent-board-update-tests--add "a" 'codex 20))
           (b (romacs-agent-board-update-tests--add "b" 'claude 10)))
       (romacs-agent-board--render (current-buffer))
-      (should (eq romacs-list--drawn-work 'idle))
       (setf (romacs-agent-state a) 'running)
       (romacs-agent--changed a)
       (romacs-agent-board-update-tests--flush)
-      (should (eq romacs-list--drawn-work 'running))
-      (should (romacs-animate--get (romacs-list--banner-id)))
       (dolist (session (list a b))
         (setf (romacs-agent-settled-seq session) romacs-agent--inactive-settlement)
         (romacs-agent--changed session)
         (romacs-agent-board-update-tests--flush)
-        (should (eq romacs-list--drawn-work 'idle))
-        (should-not (romacs-animate--get (romacs-list--banner-id)))
         (if (eq session a)
             (progn
               (should (equal (plist-get (romacs-list-row) :id) "b"))

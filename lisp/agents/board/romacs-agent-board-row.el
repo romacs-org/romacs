@@ -4,11 +4,11 @@
 ;; Maintainer: Thanos Apollo <public@thanosapollo.org>
 
 ;;; Commentary:
-;; A thread is one line: a dot in its state's colour, its title, and small
-;; at the right what it does and since when.  A second, small line says
-;; what a thread at work is after, when it said so.  A thread that needs
-;; the user stands on a card, the only fill there is, whose second line
-;; names its project and what it asks.  Titles are in the text's own weight
+;; A thread is one line: its state's mark, its title, and small at the
+;; right what it does and since when.  A second, small line says what a
+;; thread at work is after, when it said so.  Threads that need the user
+;; stand on cards, the only fill there is, with a second line that names
+;; the project and what is asked.  Titles are in the text's own weight
 ;; and dim at rest: headings alone are bold.
 ;; The rows are made in romacs-agent-board-view.el and put under headings
 ;; in romacs-agent-board-project.el.
@@ -110,14 +110,13 @@ SMALL: RIGHT is all small text."
 ;;; What a thread's line says
 
 (defun romacs-agent-board-state (row)
-  "ROW's mark, its word on hover: a dot while it works or has news, a mark of
-its own when it needs the user or failed, none at rest.  A worker that
-waits for the user makes it ROW's.  Empty when words stand for marks."
+  "ROW's mark, its word on hover: its state's (`romacs-agent-ui--marks'), but
+a dot while it works or is held up.  A worker that waits for the user
+makes it ROW's.  Empty when words stand for marks."
   (let* ((key (romacs-agent-board--row-priority row)) (kind (romacs-agent-ui--chip-kind key)))
     (cond ((not romacs-agent-glyphs) "")
           ((eq (plist-get row :kind) 'history) (propertize (romacs-agent-glyph 'board-history) 'face 'romacs-agent-dim))
-          ((eq kind 'idle) "")
-          ((memq kind '(you failed)) (romacs-agent-ui--mark kind))
+          ((not (memq kind '(working limited))) (romacs-agent-ui--mark kind))
           (t (propertize (romacs-agent-glyph 'board-mark)
                          'face (nth 2 (assq kind romacs-agent-ui--marks))
                          'help-echo (nth 2 (romacs-agent-ui--state-of key)))))))
@@ -148,7 +147,8 @@ waits on; nil at rest.  Without marks, its state's word stands for them."
                      ('watching (nth 2 state))
                      ((or 'waiting 'queued 'limited) (symbol-name key))
                      (_ (unless romacs-agent-glyphs (nth 2 state)))))))
-    (and text (romacs-agent-board--small text (or (nth 3 state) 'romacs-agent-board-meta)))))
+    ;; Its mark says its state in colour, so its words are quiet.
+    (and text (propertize text 'face 'romacs-agent-board-meta))))
 
 (defun romacs-agent-board-context (row)
   "How full ROW's context is when it meets the display threshold.
@@ -189,9 +189,10 @@ Returns nil below `romacs-agent-board--context-threshold' percent."
                 'face 'romacs-agent-board-meta)))
 
 (defun romacs-agent-board--ask (row)
-  "What ROW asks of the user, or why it stopped, in a line."
+  "What ROW asks of the user, or why it stopped, in a line: its own request
+before a worker's, as it is what `romacs-agent-board-approve' allows."
   (let* ((summary (plist-get row :summary)) (ask (romacs-agent-summary-ask summary)))
-    (cond ((plist-get row :worker-asks) (concat "a worker asks: " (or (nth 2 (car (plist-get row :worker-asks))) "")))
+    (cond ((and (plist-get row :worker-asks) (not (memq (plist-get row :key) '(approval question)))) (concat "a worker asks: " (or (nth 2 (car (plist-get row :worker-asks))) "")))
           ((and (eq (plist-get row :key) 'failed)
                 (car (split-string (or (romacs-agent-summary-reply summary) "") "\n" t "[ \t]+"))))
           ((cadr ask) (string-join (delq nil (list (romacs-agent-rows-name (cadr ask)) (cddr ask))) "  "))
@@ -203,7 +204,7 @@ Returns nil below `romacs-agent-board--context-threshold' percent."
   "ROW's second line, or nil: its project and what it asks, when it needs
 the user; what a thread at work says it is after."
   (cond ((romacs-agent-board--tone row)
-         (concat (propertize (concat (or (plist-get row :project) "") "  ") 'face 'romacs-agent-board-meta)
+         (concat (propertize (concat (or (plist-get row :project) "") " · ") 'face 'romacs-agent-board-meta)
                  (romacs-agent-board--small (romacs-agent-board--ask row))))
         ((memq (plist-get row :key) '(working waiting))
          (when-let* ((objective (romacs-agent-summary-objective (plist-get row :summary)))
@@ -246,7 +247,7 @@ outline that point is here."
 (defun romacs-agent-board--status (row)
   "What ROW does and since when, small."
   (let ((doing (if (romacs-agent-board--tone row) nil (romacs-agent-board-doing row))))
-    (concat (if doing (concat doing (propertize " " 'face 'romacs-agent-board-small)) "")
+    (concat (if doing (concat doing (propertize "  " 'face 'romacs-agent-board-small)) "")
             (romacs-agent-board--right-cell (romacs-agent-board-time row) 4))))
 
 (defun romacs-agent-board--status-cell (row)
@@ -254,7 +255,7 @@ outline that point is here."
 has room for another tool's name."
   (let ((status (romacs-agent-board--status row)))
     (if (not (eq (plist-get row :key) 'working)) status
-      (let ((width (min 24 (max 14 (string-width status)))))
+      (let ((width (min 24 (max 15 (string-width status)))))
         (cl-flet ((cell (row) (romacs-agent-board--right-cell (romacs-agent-board--status row) width)))
           (propertize (cell row) 'romacs-list-live (list #'cell width)))))))
 
@@ -300,8 +301,8 @@ has room for another tool's name."
 
 (defun romacs-agent-board--fold-line (row)
   "The line of ROW, the finished threads a project folds."
-  (concat (romacs-agent-board--lead "")
-          (propertize (if (zerop (plist-get row :count)) "Show fewer" (format "%d more finished" (plist-get row :count)))
+  (concat (romacs-agent-board--lead (propertize (romacs-agent-glyph 'board-closed) 'face 'romacs-agent-dim))
+          (propertize (if (zerop (plist-get row :count)) "Show fewer" (format "%d more done" (plist-get row :count)))
                       'face 'romacs-agent-board-meta)))
 
 (provide 'romacs-agent-board-row)

@@ -189,11 +189,11 @@ When DISAMBIGUATE is non-nil, prepend its parent directory name."
     asks))
 
 (defun romacs-agent-board--sorted (summaries keys)
-  "SUMMARIES by rank of their KEYS (a table), then the newest first."
+  "SUMMARIES by the rank of their KEYS' group (a table), then the newest first."
   (sort (copy-sequence summaries)
         (lambda (a b)
-          (let ((x (romacs-agent-ui--rank (gethash a keys)))
-                (y (romacs-agent-ui--rank (gethash b keys))))
+          (let ((x (romacs-agent-board--rank (gethash a keys)))
+                (y (romacs-agent-board--rank (gethash b keys))))
             (if (= x y)
                 (> (or (romacs-agent-summary-last-time a) 0) (or (romacs-agent-summary-last-time b) 0))
               (< x y))))))
@@ -347,6 +347,14 @@ Each row is a plist of :kind (`thread', `history', `more', or `reading'),
 
 ;;; Header
 
+(defun romacs-agent-board--at-work (rows)
+  "How many threads of ROWS need the user and how many work, or nil."
+  (let* ((needs (cl-count 'needs rows :key (lambda (row) (plist-get row :section))))
+         (working (car (romacs-agent-board--counts rows)))
+         (said (delq nil (list (and (> needs 0) (format "%d need%s you" needs (if (= needs 1) "s" "")))
+                               (and (> working 0) (format "%d working" working))))))
+    (and said (string-join said " · "))))
+
 (defun romacs-agent-board--header (width rows)
   "Name the view and count its ROWS on one line WIDTH columns wide."
   (let* ((machine (and (not (eq romacs-agent-board--drawn-source 'drawing))
@@ -364,7 +372,9 @@ Each row is a plist of :kind (`thread', `history', `more', or `reading'),
          ;; Those the store holds past the ones drawn count too.
          (count (+ (cl-count-if (lambda (r) (memq (plist-get r :kind) '(thread history))) rows)
                    romacs-agent-board--more-sessions))
-         (right (propertize (format "%d session%s" count (if (= count 1) "" "s")) 'face 'romacs-popup-also)))
+         (right (propertize (or (romacs-agent-board--at-work rows)
+                                (format "%d session%s" count (if (= count 1) "" "s")))
+                            'face 'romacs-popup-also)))
     (romacs-agent-board--align-right (romacs-truncate title (max 8 (- width (string-width right) 3))) right width)))
 
 ;;; Drawing
@@ -539,7 +549,7 @@ On REFRESH keep unchanged rows of the same source and layout."
             romacs-agent-board--has-finished
             (and (not romacs-agent-board--settled) (romacs-agent-log-source-commands-p source)
                  (cl-some #'romacs-agent-board--looks-finished-p rows))
-            romacs-list-banner (not romacs-agent-board--settled)
+            romacs-list-banner (and (not romacs-agent-board--settled) 'rule)
             romacs-agent-board--footer-cache nil)
       (romacs-agent-board--paint buffer (romacs-agent-board--shown-rows rows at) width reuse)
       ;; Opened, it is on a thread, ready to open, not on a heading.

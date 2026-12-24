@@ -14,8 +14,8 @@ pub enum Term {
     Parent(String),
     /// What the title, project, provider or model holds, in any case.
     Text(String),
-    /// The directory it works in, written without the slash at its end.
-    Directories(Vec<String>),
+    /// The directories it may work in, each without the slash at its end.
+    Directories(HashSet<String>),
 }
 
 impl Term {
@@ -108,7 +108,7 @@ impl Entry {
         words.iter().all(|word| match word {
             Term::Parent(id) => row.is_some_and(|row| row.parent.as_ref() == Some(id)),
             Term::Text(word) => memchr::memmem::find(self.text.as_bytes(), word.as_bytes()).is_some(),
-            Term::Directories(names) => row.and_then(|row| row.cwd.as_deref()).is_some_and(|cwd| names.iter().any(|name| bare(cwd) == name)),
+            Term::Directories(names) => row.and_then(|row| row.cwd.as_deref()).is_some_and(|cwd| names.contains(bare(cwd))),
         })
     }
 }

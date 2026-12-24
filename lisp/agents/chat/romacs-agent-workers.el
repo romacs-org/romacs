@@ -284,14 +284,26 @@ a plan only when it is offered to proceed with (`romacs-agent-plan-offer')."
         (romacs-agent-notify--transition session key))
       (not (eq (romacs-agent-ui--view-key key) (romacs-agent-ui--view-key previous))))))
 
+(defvar romacs-agent-ui--aims (make-hash-table :test #'eq :weakness 'key)
+  "The objective each session's views were last drawn with.")
+
+(defun romacs-agent-ui--aim-moved-p (session)
+  "Note SESSION's objective and return whether it is another than before."
+  (let ((aim (plist-get (romacs-agent-options session) :objective)))
+    (unless (equal aim (gethash session romacs-agent-ui--aims))
+      (puthash session aim romacs-agent-ui--aims)
+      t)))
+
 (defun romacs-agent-ui--state-moved-p (session event)
   "Whether EVENT may have changed what SESSION's views show.
 For `changed', `handshake' or a settled session going to sleep, redraw
-only if its state key moved.  Other state events can change row contents."
+only if its state key or objective moved.  Other state events can change
+row contents."
   (let ((type (plist-get event :type)))
     (if (or (memq type '(changed handshake))
             (and (eq type 'status) (equal (plist-get event :text) "asleep") (romacs-agent-settled-p session)))
-        (romacs-agent-ui--announce session event)
+        (let ((aimed (romacs-agent-ui--aim-moved-p session)))
+          (or (romacs-agent-ui--announce session event) aimed))
       (and (romacs-agent-ui--state-event-p event)
            (progn (romacs-agent-ui--announce session event) t)))))
 
