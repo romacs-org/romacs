@@ -24,7 +24,7 @@ jobs:
   build:
     name: ${{ matrix.target }}
     # The Linux runners' glibc (2.39) is the oldest a user can run.
-    runs-on: ${{ matrix.target == 'aarch64-macos' && 'macos-15' || matrix.target == 'aarch64-linux' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
+    runs-on: ${{ matrix.target == 'aarch64-macos' && 'macos-latest' || matrix.target == 'aarch64-linux' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
     timeout-minutes: 240
     strategy:
       fail-fast: true
@@ -32,6 +32,7 @@ jobs:
         target: ["x86_64-linux", "aarch64-linux", "aarch64-macos"]
     env:
       PACKAGE: romacs-${{ matrix.target }}
+      MACOSX_DEPLOYMENT_TARGET: "15.0"
     steps:
       - uses: actions/checkout@v5
 

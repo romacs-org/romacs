@@ -1,7 +1,7 @@
 name: macOS tests
 
 # Too slow for GitHub's Macs on every push. Run these jobs on a Mac of our own
-# before a promotion. pr.yml only checks that Romacs builds and starts there.
+# before a promotion. pr.yml type-checks the macOS side on Linux.
 on:
   workflow_dispatch:
 
@@ -14,7 +14,7 @@ jobs:
       CARGO_PROFILE_DEV_DEBUG: "0"
       CARGO_INCREMENTAL: "0"
     name: macOS base crates and host layer
-    runs-on: macos-15
+    runs-on: macos-latest
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v5
@@ -82,7 +82,7 @@ jobs:
     env:
       CARGO_PROFILE_DEV_DEBUG: "0"
       CARGO_INCREMENTAL: "0"
-    runs-on: macos-15
+    runs-on: macos-latest
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v5
@@ -151,7 +151,7 @@ jobs:
     env:
       CARGO_PROFILE_DEV_DEBUG: "0"
       CARGO_INCREMENTAL: "0"
-    runs-on: macos-15
+    runs-on: macos-latest
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v5

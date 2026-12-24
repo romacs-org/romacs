@@ -25,10 +25,10 @@ type Rgb = (u8, u8, u8);
 const EXPECTED_ENTRIES: usize = 700;
 
 fn main() -> io::Result<()> {
-    println!("cargo:rerun-if-env-changed=CARGO_WORKSPACE_DIR");
+    println!("cargo:rerun-if-env-changed=ROMACS_WORKSPACE_DIR");
     let workspace = PathBuf::from(
-        std::env::var_os("CARGO_WORKSPACE_DIR")
-            .expect("the workspace .cargo/config.toml must set CARGO_WORKSPACE_DIR"),
+        std::env::var_os("ROMACS_WORKSPACE_DIR")
+            .expect("the workspace .cargo/config.toml must set ROMACS_WORKSPACE_DIR"),
     );
     let rgb_path = workspace.join("etc/rgb.txt");
     println!("cargo:rerun-if-changed={}", rgb_path.display());

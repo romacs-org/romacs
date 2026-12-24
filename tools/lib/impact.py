@@ -154,7 +154,7 @@ NATIVE = re.compile(r'\.(?:rs|c|h|m)$|(?:^|/)Cargo\.(?:toml|lock)$|^(?:rust-tool
 # suite still run them to catch regressions in the operations being measured.
 PATH_GATED = {
     'romacs-vm-gui::scaling': SCALING,
-    'romacs-vm-gui::lisp_tree_compiles': re.compile(rf'^(?:{COMPILER})'),
+    'romacs-vm-gui::lisp_tree_compiles': re.compile(rf'^(?:{COMPILER}|{INSTALL})'),
     'romacs-vm-gui::compiled_lisp_install': re.compile(rf'^(?:{INSTALL})'),
     **{f'romacs-vm-gui::compiled_lisp_{name}': COMPILED_LISP for name in (
         'copied_inputs', 'identity', 'no_world', 'open_code', 'own_verdict', 'passes', 'predicates', 'stats', 'store', 'world_key')},

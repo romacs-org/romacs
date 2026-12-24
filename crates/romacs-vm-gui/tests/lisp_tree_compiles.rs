@@ -1,9 +1,13 @@
 //! Every file of the Lisp tree compiles (`--compile-lisp-tree`, as an
 //! installer runs it), but those `lisp_tree_compile_failures.txt` lists.
 //! The installer and world build can load source when compilation fails.
-//! This check compares the recorded diagnostics, reports recovered libraries,
+//! This check compares the recorded diagnostics, lets no other file load as
+//! source unless its own text asks for it, reports recovered libraries,
 //! and lets a trunk recorder remove their rows. A row names its file where
 //! it was; the check knows it as its library, wherever the tree keeps it.
+#[cfg(target_os = "linux")]
+#[path = "support/lisp_tree.rs"]
+mod lisp_tree;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 #[cfg(target_os = "linux")]
@@ -14,10 +18,6 @@ use std::process::Command;
 const BASELINE: &str = "crates/romacs-vm-gui/tests/lisp_tree_compile_failures.txt";
 #[cfg(target_os = "linux")]
 const KNOWN: &str = include_str!("lisp_tree_compile_failures.txt");
-
-/// What starts the reason a unit refuses a constant it cannot keep
-/// (romacs-vm's `compiled_lisp::unit::UNSERIALISABLE`).
-const UNSERIALISABLE: &str = "a constant that cannot be serialised";
 
 /// Compile processes at a time.
 #[cfg(target_os = "linux")]
@@ -112,14 +112,36 @@ fn compile_tree(tree: &Path, root: &Path, store: &Path) -> serde_json::Value {
     serde_json::from_str(line).unwrap()
 }
 
-/// The failures in SUMMARY, including source-only files with a known error.
-fn errors(summary: &serde_json::Value, tree: &Path, known: &BTreeMap<&str, &str>) -> BTreeMap<String, String> {
+/// Whether SOURCE, a file's text, itself asks to load as source for the reason
+/// WHY its compile gives (romacs-compile.el `romacs-compile--source-reason`):
+/// between the `-*-` of its first line (the second after a `#!`) or in the
+/// Local Variables, closed by their `End:`, that no code follows.
+fn asks_for_source(source: &str, why: &str) -> bool {
+    let header = source.lines().find(|line| !line.starts_with("#!"))
+        .and_then(|line| line.split("-*-").nth(1).filter(|_| line.matches("-*-").count() > 1));
+    let no_code = |text: &str| text.lines().all(|line| line.trim().is_empty() || line.starts_with(';'));
+    let locals = source.rsplit_once("\n;; Local Variables:").and_then(|(_, rest)| rest.split_once("\n;; End:"))
+        .and_then(|(locals, after)| no_code(after).then_some(locals));
+    let sets = |text: Option<&str>, name: &str| text.is_some_and(|text| text.split([';', '\n'])
+        .filter_map(|entry| entry.split_once(':')).any(|(key, value)| (key.trim(), value.trim()) == (name, "t")));
+    match why {
+        "lexical-binding: nil" => !sets(header, "lexical-binding"),
+        "no-byte-compile: t" => sets(header, "no-byte-compile") || sets(locals, "no-byte-compile"),
+        _ => false,
+    }
+}
+
+/// The failures in SUMMARY: the errors, and the source-only files with a known
+/// error or whose text does not ask for it (`asks`, of a file and the reason).
+fn errors(summary: &serde_json::Value, tree: &Path, known: &BTreeMap<&str, &str>, asks: impl Fn(&Path, &str) -> bool)
+    -> BTreeMap<String, String> {
+    let asks = &asks;
     ["errors", "source_only"].into_iter().flat_map(|kind| {
         summary[kind].as_array().unwrap().iter().filter_map(move |item| {
-            let file = Path::new(item["file"].as_str().unwrap());
-            let file = file.strip_prefix(tree).unwrap_or(file).to_string_lossy();
+            let path = Path::new(item["file"].as_str().unwrap());
+            let file = path.strip_prefix(tree).unwrap_or(path).to_string_lossy();
             let why = item["why"].as_str().unwrap();
-            (kind == "errors" || known.contains_key(library(&file)) || why.contains(UNSERIALISABLE))
+            (kind == "errors" || known.contains_key(library(&file)) || !asks(path, why))
                 .then(|| (file.into_owned(), why.to_owned()))
         })
     }).collect()
@@ -185,12 +207,17 @@ fn every_file_of_the_lisp_tree_compiles_but_the_known_failures() {
     let _ = std::fs::remove_dir_all(&root);
     let empty = |field: &str| summary[field].as_array().is_none_or(Vec::is_empty);
     assert!(empty("failed") && empty("lost"), "files without a usable artifact: {summary}");
-    // Every file of the tree came to one end, and there were files.
+    // Every file of the tree was reached and came to one end.
     let count = |field: &str| summary[field].as_u64().or_else(|| summary[field].as_array().map(|a| a.len() as u64)).unwrap();
     let ends: u64 = ["compiled", "compiled_before", "source_only", "errors"].into_iter().map(count).sum();
-    assert!(count("files") > 1000 && ends == count("files"), "the run did not compile the tree: {summary}");
+    assert_eq!(count("files"), lisp_tree::inventory(&tree).len() as u64, "the run did not reach every file of the tree: {summary}");
+    assert_eq!(ends, count("files"), "a file without an outcome: {summary}");
+    // An unchanged tree's artifacts all hold already in the kept store.
+    assert!(count("compiled") + count("compiled_before") > 1000, "the tree's files load as source: {summary}");
     let known = known();
-    let errors = errors(&summary, &tree, &known);
+    let errors = errors(&summary, &tree, &known, |file, why| {
+        asks_for_source(&String::from_utf8_lossy(&std::fs::read(file).unwrap()), why)
+    });
     let found = findings(&errors, &known);
     assert!(found.is_empty(), "{} of {} files:\n{}", found.len(), summary["files"], found.join("\n"));
     let failing: BTreeSet<&str> = errors.keys().map(|file| library(file)).collect();
@@ -233,9 +260,38 @@ fn an_existing_failure_switching_to_source_only_still_fails() {
         {"file": "/tree/lisp/a.el", "why": "no-byte-compile"},
         {"file": "/tree/lisp/b.el", "why": "no-byte-compile"}
     ]});
-    let measured = errors(&summary, Path::new("/tree"), &listed);
+    let measured = errors(&summary, Path::new("/tree"), &listed, |_, _| true);
     assert_eq!(findings(&measured, &listed),
                ["lisp/a.el: compiler failure changed from old reason to no-byte-compile; fix: make it compile"]);
+}
+
+#[test]
+fn a_file_asks_for_source_in_its_header_or_its_closing_local_variables() {
+    let plain = ";;; a.el -*- lexical-binding: t -*-\n";
+    let locals = |end: &str| format!("{plain}(code)\n;; Local Variables:\n;; no-byte-compile: t\n{end}");
+    for asking in [";;; b.el -*- no-byte-compile: t; lexical-binding:t -*-\n", "#!/bin/romacs\n;; -*- no-byte-compile: t -*-\n",
+                   &locals(";; End:\n\n;;; a.el ends here\n")] {
+        assert!(asks_for_source(asking, "no-byte-compile: t"), "{asking}");
+    }
+    for quiet in [plain, &locals(""), &locals(";; End:\n(more-code)\n"),
+                  ";;; -*- not-no-byte-compile: t; no-byte-compile: this; -*-\n", ";;; b.el -*- no-byte-compile: t\n",
+                  // Libraries that write the cookie elsewhere: autoinsert.el, bytecomp.el.
+                  &format!("{plain}(insert \";;; Directory Local Variables  -*- no-byte-compile: t; -*-\\n\")\n"),
+                  &format!("{plain}(defvar a nil \"\n\\;; Local Variables:\\n;; no-byte-compile: t\\n;; End:\")\n")] {
+        assert!(!asks_for_source(quiet, "no-byte-compile: t"), "{quiet}");
+    }
+    assert!(asks_for_source(";;; c.el\n", "lexical-binding: nil") && !asks_for_source(plain, "lexical-binding: nil"));
+    assert!(!asks_for_source(plain, "line 3: a constant that cannot be serialised: hash table"));
+}
+
+#[test]
+fn a_file_that_does_not_ask_for_source_may_not_load_as_source() {
+    let summary = serde_json::json!({"errors": [], "source_only": [
+        {"file": "/tree/lisp/a.el", "why": "no-byte-compile: t"},
+        {"file": "/tree/lisp/b.el", "why": "no-byte-compile: t"}
+    ]});
+    let measured = errors(&summary, Path::new("/tree"), &BTreeMap::new(), |file, _| file.ends_with("b.el"));
+    assert_eq!(measured.keys().collect::<Vec<_>>(), ["lisp/a.el"]);
 }
 
 #[test]
@@ -246,7 +302,7 @@ fn a_known_library_is_known_wherever_the_tree_keeps_it() {
         {"file": "/tree/lisp/international/locales/ethiopic.el", "why": "(error \"x\")"},
         {"file": "/tree/lisp/international/quail/ethiopic.el", "why": "line 3: (error \"y\")"}
     ]});
-    let measured = errors(&summary, Path::new("/tree"), &listed);
+    let measured = errors(&summary, Path::new("/tree"), &listed, |_, _| true);
     assert_eq!(measured.len(), 2, "{measured:?}");
     assert!(findings(&measured, &listed).is_empty());
     assert_eq!(retained(baseline, &measured), baseline);

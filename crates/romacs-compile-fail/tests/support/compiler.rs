@@ -6,7 +6,7 @@ use std::process::Command;
 /// The rustc command that compiled this test.
 const COMMAND: &[&str] = romacs_compile_fail::command!();
 /// Where Cargo runs rustc, so where the libraries' relative source paths start.
-pub const WORKSPACE: &str = env!("CARGO_WORKSPACE_DIR");
+pub const WORKSPACE: &str = env!("ROMACS_WORKSPACE_DIR");
 
 /// This test's compiler, naming what the test links: its edition, features
 /// and every library Cargo gave it.
