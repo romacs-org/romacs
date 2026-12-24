@@ -401,20 +401,11 @@ fn visible_windows(frame: &FrameGlyphBuffer) -> FxHashSet<u64> {
     windows
 }
 
-/// Whether ROW may contain a text character of WINDOW whose vertical centre
-/// lies strictly inside RECT.
-fn row_intersects_rect(row: &FrameRow, window: u64, rect: Rect) -> bool {
-    let FrameRow::Placed(placed) = row else { return true };
-    placed.role.is_text_row()
-        && placed.window.get().cast_unsigned() == window
-        && placed.origin.1 + placed.row.extent.1 > rect.y
-        && placed.origin.1 + placed.row.extent.0 < rect.bottom()
-}
-
 /// Take WINDOW's text cells inside RECT out of FRAME, pruning to rows whose
 /// window and Y-extent intersect RECT without unpacking non-overlapping rows.
 fn clear_within_pruned(frame: &mut FrameGlyphBuffer, window: u64, rect: Rect) {
-    if !frame.rows.rows().any(|row| row_intersects_rect(row, window, rect)) {
+    let touched = |row: &FrameRow| row.may_show_text(window, (rect.y, rect.bottom()));
+    if !frame.rows.rows().any(touched) {
         return;
     }
     let decorated = FaceAttributes::UNDERLINE | FaceAttributes::OVERLINE | FaceAttributes::STRIKE_THROUGH
@@ -433,11 +424,11 @@ fn clear_within_pruned(frame: &mut FrameGlyphBuffer, window: u64, rect: Rect) {
         _ => false,
     };
     frame.rows.retain_rows(
-        |row| row_intersects_rect(row, window, rect),
+        touched,
         |glyph| !(inside(glyph) && matches!(glyph, FrameGlyph::Char { face_id, .. } if plain.contains(face_id))),
     );
     frame.rows.update_rows(
-        |row| row_intersects_rect(row, window, rect),
+        touched,
         |_, glyph| if inside(glyph) && let FrameGlyph::Char { char, .. } = glyph { *char = ' '; },
     );
 }
