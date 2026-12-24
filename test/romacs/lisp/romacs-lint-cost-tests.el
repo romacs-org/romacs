@@ -171,5 +171,115 @@
     (ert-info ((prin1-to-string form))
       (should (= 1 (length (romacs-lint-cost-tests--hints form)))))))
 
+;;;; What counts as a loop
+
+(ert-deftest romacs-lint-cost-loop-forms ()
+  "Growth is seen in every loop macro and in a lambda a mapping function runs."
+  (dolist (form '((mapc (lambda (x) (unless (member x seen) (push x seen))) xs)
+                  (maphash #'(lambda (k _) (unless (member k seen) (push k seen))) table)
+                  (seq-do (lambda (x) (setq text (concat text x))) xs)
+                  (sort xs :key (lambda (x) (setq text (concat text x))))
+                  (seq-reduce (lambda (text x) (concat text x)) xs "")
+                  (pcase-dolist (`(,x . ,_) xs) (unless (member x seen) (push x seen)))
+                  (seq-doseq (x xs) (unless (member x seen) (push x seen)))
+                  (dolist-with-progress-reporter (x xs) "Reading" (setq text (concat text x)))
+                  (while-let ((x (pop xs))) (unless (member x seen) (push x seen)))
+                  (cl-loop for text = "" then (concat text x) for x in xs)
+                  (named-let next ((xs xs) (seen nil))
+                    (unless (member (car xs) seen) (next (cdr xs) (cons (car xs) seen))))))
+    (ert-info ((prin1-to-string form))
+      (should (= 1 (length (romacs-lint-cost-tests--hints form))))))
+  (dolist (form '(;; Nothing here says how often these run.
+                  (dolist (x xs) (add-hook 'h (lambda () (setq text (concat text x)))))
+                  ;; Each turn has its own.
+                  (dolist (x xs) (setq x (concat x "/")))
+                  (mapcar (lambda (x) (push 1 x) (member y x)) xs)))
+    (ert-info ((prin1-to-string form))
+      (should-not (romacs-lint-cost-tests--hints form)))))
+
+(ert-deftest romacs-lint-cost-unchanged-scans ()
+  "A Lisp call for each item of a list no turn changes is one index away."
+  (cl-flet ((hints (&rest body) (romacs-lint-cost-tests--hints `(defun trial (xs text) ,@body))))
+    (dolist (form '(;; romacs-agent-log-images-links
+                    (let ((code (ranges text)) (at 0))
+                      (while (string-match "x" text at)
+                        (let ((beg (match-beginning 0)))
+                          (setq at (match-end 0))
+                          (unless (seq-some (lambda (range) (< beg (cdr range))) code) (use beg)))))
+                    ;; gnosis-anki--resolve-field-values
+                    (dolist (x xs) (cl-position x text :test #'equal))
+                    (seq-remove (lambda (x) (seq-find (lambda (y) (equal x y)) text)) xs)
+                    ;; Two items a turn still add up over the turns outside.
+                    (dolist (x xs) (dolist (k '(:a :b)) (seq-find (lambda (y) (eq (plist-get x k) y)) text)))
+                    (let ((seen nil))
+                      (dolist (x xs) (unless (cl-find x seen :test #'near) (push x seen))))))
+      (ert-info ((prin1-to-string form))
+        (let ((found (hints form)))
+          (should (= 1 (length found)))
+          (should (string-match-p "calls Lisp for each item.*; fix: " (car found))))))
+    (dolist (form '((dolist (x xs) (seq-some #'ready x))
+                    (dolist (x xs) (let ((parts (split x))) (seq-some #'ready parts)))
+                    (while (setq text (next text)) (seq-some #'ready text))
+                    (dolist (x xs) (seq-some (lambda (k) (eq k x)) '(a b c)))
+                    (let ((kinds '(a b c))) (dolist (x xs) (seq-find (lambda (k) (eq k x)) kinds)))
+                    (dolist (window (window-list)) (seq-find (lambda (x) (eq x window)) xs))
+                    (dolist (x xs) (seq-find (lambda (rule) (eq (car rule) x)) trial-rules))
+                    (dolist (x xs) (member x text))))
+      (ert-info ((prin1-to-string form))
+        (should-not (hints form))))))
+
+;;;; What does not add up
+
+(ert-deftest romacs-lint-cost-started-anew ()
+  "What each turn starts anew does not add up over the turns."
+  (dolist (form '(;; pgtk-preedit-text
+                  (dolist (part parts)
+                    (setq atts nil)
+                    (when (car part) (setq atts (append atts (list :foreground (car part)))))
+                    (use atts))
+                  (while (setq line (next-line)) (when wide (setq line (concat line " "))) (use line))
+                  (dolist (x xs) (when x (setq seen (list x)) (push 1 seen) (member y seen)))))
+    (ert-info ((prin1-to-string form))
+      (should-not (romacs-lint-cost-tests--hints form))))
+  (dolist (form '(;; table-capture: only some turns start a new row.
+                  (while more (if last (setq row nil) (setq row (append row (list (cell))))))
+                  ;; make-translation-table-from-alist: the table keeps what it was given.
+                  (dolist (x xs)
+                    (setq val (aref table (car x)))
+                    (setq val (nconc val (list (cdr x))))
+                    (aset table (car x) val))
+                  (dolist (x xs) (setq old text) (setq text (concat text x)))
+                  (dolist (part parts) (setq row nil) (while more (setq row (append row (list (cell))))))))
+    (ert-info ((prin1-to-string form))
+      (should (= 1 (length (romacs-lint-cost-tests--hints form)))))))
+
+(ert-deftest romacs-lint-cost-runs-once ()
+  "What a loop evaluates once, or on its way out, is not repeated."
+  (dolist (form '(;; comp--range-union
+                  (cl-loop with lows = (a) with highs = (b) for x in (nconc lows highs) collect x)
+                  (cl-loop for x in xs do (push x out) finally return (if (= 1 (length out)) (car out) out))
+                  ;; eshell-parse-arguments
+                  (while more (when stuck (error "Stuck at %s" (buffer-substring here (point-max)))))
+                  (catch 'done (while more (when found (throw 'done (buffer-substring start (point))))))
+                  ;; message-insert-formatted-citation-line
+                  (dolist (c (append (number-sequence ?a ?z) '(?_))) (unless (assq c spec) (push (list c) spec)))
+                  ;; ntlm-smb-dohash
+                  (while (< i 16) (setq bits (concat bits (bit i))) (setq i (1+ i)))
+                  (while (< (length files) 5) (push (ask) files))
+                  (while (and items (< (length (car items)) width)) (insert (pop items)))
+                  (let ((data (encode-coding-string text 'raw-text)))
+                    (while (< pos (length data)) (setq pos (read-one data pos))))))
+    (ert-info ((prin1-to-string form))
+      (should-not (romacs-lint-cost-tests--hints form))))
+  (dolist (form '(;; A throw caught inside the loop goes on to the next turn.
+                  (while more (catch 'next (throw 'next (buffer-substring start (point)))))
+                  (while more (ignore-errors (error "At %s" (buffer-substring start (point)))))
+                  (cl-loop with text = "" for x in xs do (setq text (concat text x)))
+                  ;; The count may stand still.
+                  (while (< i 16) (setq bits (concat bits (bit i))) (when more (setq i (1+ i))))
+                  (dolist (x xs) (dolist (k '(:a :b)) (setq text (concat text (plist-get x k)))))))
+    (ert-info ((prin1-to-string form))
+      (should (= 1 (length (romacs-lint-cost-tests--hints form)))))))
+
 (provide 'romacs-lint-cost-tests)
 ;;; romacs-lint-cost-tests.el ends here
