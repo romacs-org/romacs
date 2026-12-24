@@ -333,9 +333,9 @@ fn resolve_closure(mut e: Eng<'_, '_>, pc: Pc<'_>, target: Value, start: usize, 
     enter_resolved(e, pc, target, start, argc)
 }
 /// Cache closure TARGET's code and arity at PC's site without retaining its
-/// environment, or fail the run.  Out of line: what it lowers and inlines
-/// comes back through stack slots, which can turn its caller's dispatch from
-/// a jump into a call.
+/// environment, or fail the run.  Out of line: `inline_body`'s result comes
+/// back through a stack slot, which can turn its caller's dispatch from a
+/// jump into a call.
 #[inline(never)]
 fn cache_closure(en: &mut Engine<'_>, pc: Pc<'_>, target: Value) -> bool {
     let site = pc.site();

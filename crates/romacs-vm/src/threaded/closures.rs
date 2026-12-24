@@ -1,6 +1,6 @@
 //! Closure calls, arguments, captures and frame entry.
 use super::{
-    CF_APPLY_MARK, CF_NATIVE, CF_SPREAD, Code, Eng, Engine, Function, Hot, K_CODE,
+    CF_APPLY_MARK, CF_NATIVE, CF_SPREAD, Eng, Engine, Function, Hot, K_CODE,
     K_F, K_FUNCTION, K_SAVED_N, NO_MARK, Pc, Value, WINDOW, depth_room, dispatch_hot,
     eval_depth, fail,
 };
@@ -194,7 +194,7 @@ pub(super) fn t2_enter_closure(mut e: Eng<'_, '_>, pc: Pc<'_>, target: Value, st
     let Some(function) = live_code(en, closure.function) else {
         return Value::UNBOUND;
     };
-    if en.code.get(function).is_none_or(Code::is_none) && !ensure_lowered(en, function) {
+    if !ensure_lowered(en, function) {
         return Value::UNBOUND;
     }
     let simple_arity = simple_arity(&en.vm.functions[function]);

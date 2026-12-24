@@ -316,10 +316,17 @@ impl Program {
 }
 
 /// Whether FUNCTION is lowered in this run, now if it was not; else the run
-/// fails.  Out of line: the error a caller would hold has a stack address and
-/// drop glue, which can turn the caller's dispatch from a jump into a call.
-#[inline(never)]
+/// fails.
+#[inline]
 pub(super) fn ensure_lowered(en: &mut Engine<'_>, function: usize) -> bool {
+    !en.code.get(function).is_none_or(Code::is_none) || lower_now(en, function)
+}
+/// `ensure_lowered`'s lowering.  Out of line: the error a caller would hold
+/// has a stack address and drop glue, which can turn the caller's dispatch
+/// from a jump into a call.
+#[cold]
+#[inline(never)]
+fn lower_now(en: &mut Engine<'_>, function: usize) -> bool {
     let lowered = lower_function(
         en.vm,
         &mut en.code,
