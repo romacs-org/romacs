@@ -24,8 +24,20 @@ the notes' titles.")
 
 ;;;; What is told
 
-(defun library-ui-preview--fields (item)
-  "ITEM's year, type, source and tags on a line, or nil."
+(defun library-ui-preview--named (names room)
+  "NAMES with commas between, and how many more there are than fit in ROOM."
+  (let ((text (string-join names (library-ui--muted ", "))) (count (length names)))
+    (if (<= (string-width text) room) text
+      (let* ((more (lambda (n) (if (> n 0) (library-ui--muted (format " +%d" n)) "")))
+             (room (- room (string-width (funcall more count)))) (kept 0) (used 0))
+        (cl-loop for name in names for width = (+ (string-width name) (if (= kept 0) 0 2))
+                 while (<= (+ used width) room) do (cl-incf kept) (cl-incf used width))
+        (if (= kept 0) (concat (romacs-truncate (car names) (max 4 room)) (funcall more (1- count)))
+          (concat (string-join (take kept names) (library-ui--muted ", "))
+                  (funcall more (- count kept))))))))
+
+(defun library-ui-preview--fields (item width)
+  "ITEM's year, type, source and tags on a line WIDTH columns wide, or nil."
   (pcase-let* (((map :year :type :source :tags) item)
                (names (and type
                            (list (library-type-get type :label) (library-type-get type :plural))))
@@ -33,9 +45,13 @@ the notes' titles.")
                                        ;; One called as its type says nothing more.
                                        (and source (not (member-ignore-case source names))
                                             source))))
-               (parts (append (mapcar #'library-ui--muted fields)
-                              (and tags (list (string-join tags (library-ui--muted ", ")))))))
-    (and parts (string-join parts (library-ui--muted " · ")))))
+               (dot (library-ui--muted " · "))
+               (told (string-join (mapcar #'library-ui--muted fields) dot))
+               (told (if (and fields tags) (concat told dot) told))
+               (told (romacs-truncate told width)))
+    (and (or fields tags)
+         (concat told (and tags (library-ui-preview--named
+                                 tags (max 4 (- width (string-width told)))))))))
 
 (defun library-ui-preview--place (item)
   "Where ITEM was left, in words, or nil."
@@ -43,6 +59,11 @@ the notes' titles.")
     (cond ((plist-get item :done) (propertize "Finished" 'face 'romacs-ui-success))
           ((and (integerp .page) (integerp .pages)) (format "Left at p. %d of %d" .page .pages))
           (t (when-let* ((place (library-place-text item))) (concat "Left at " place))))))
+
+(defun library-ui-preview--unplaced (item)
+  "What to say of ITEM when it was left nowhere."
+  (if-let* ((ago (library-ui--ago (plist-get item :opened)))) (concat "Opened " ago)
+    (library-ui--muted "Not started")))
 
 (defun library-ui-preview--count (role things name)
   "THINGS, each a NAME, counted in a box after ROLE's icon; nil for none."
@@ -60,20 +81,29 @@ the notes' titles.")
                (cards (library-ui-preview--count 'study themata "card"))
                (room (- width 6 (string-width (concat notes cards)))))
     (and (or notes cards)
-         (let ((titles (and titles (romacs-truncate (string-join titles ", ") (max 8 room)))))
+         (let ((titles (and titles (library-ui-preview--named titles (max 8 room)))))
            (string-join (delq nil (list notes titles cards)) "  ")))))
 
-(defun library-ui-preview-lines (item width commands)
+(defconst library-ui-preview-whole 7 "The lines a card tells of an item on, when WHOLE.")
+
+(defun library-ui-preview-lines (item width commands &optional whole)
   "What to tell of ITEM, lines WIDTH columns wide at most: its title first and
-last the keys, here, of COMMANDS, as `romacs-key-hints' has them."
-  (let ((progress (library-progress item)) (links (library-ui-preview--links item width))
-        (icon (library-ui--icon (plist-get item :type))))
+last the keys, here, of COMMANDS, as `romacs-key-hints' has them.  WHOLE is
+to say as well what there is not, so that every item takes as many lines."
+  (let* ((progress (if (and whole (plist-get item :done)) 1.0 (library-progress item)))
+         (progress (or progress (and whole 0.0)))
+         (place (or (library-ui-preview--place item)
+                    (and whole (library-ui-preview--unplaced item))))
+         (fields (or (library-ui-preview--fields item width)
+                     (and whole (library-ui--muted "No type, year or tags"))))
+         (links (or (library-ui-preview--links item width)
+                    (and whole (library-ui--muted "No notes or cards"))))
+         (icon (library-ui--icon (plist-get item :type))))
     (delq nil
           (list (romacs-ui-card-head (romacs-truncate (plist-get item :title) (max 8 (- width 3)))
                                      :look 'accent :icon (unless (string-empty-p icon) icon))
-                (when-let* ((fields (library-ui-preview--fields item)))
-                  (romacs-truncate fields width))
-                (library-ui-preview--place item)
+                fields
+                (and place (romacs-truncate place width))
                 (and progress (romacs-ui-progress progress width nil nil 'top))
                 links
                 ;; The bar parts the keys from the rest as well.
@@ -116,13 +146,22 @@ last the keys, here, of COMMANDS, as `romacs-key-hints' has them."
               (top (posn-at-point at window)))
     (cons at (cdr (posn-x-y top)))))
 
+(defun library-ui-preview--top (window lines)
+  "The pixel of WINDOW's text that a layer of a card of LINES starts at."
+  (- (window-body-height window t) library-ui-preview--air
+     ;; A line over the card, for the box's edge and a gap.
+     (* (1+ lines) (frame-char-height (window-frame window)))))
+
+(defun library-ui-preview-fits-p (window)
+  "Whether the layer leaves WINDOW a whole row, the one at point, to show."
+  (>= (library-ui-preview--top window library-ui-preview-whole)
+      (window-default-line-height window)))
+
 (defun library-ui-preview--room (window lines)
   "The first row the layer of a card of LINES covers in WINDOW.
 It is as `library-ui-preview--row' has it, the lowest that leaves the card
 its place."
-  (let* ((y (max 0 (- (window-body-height window t) library-ui-preview--air
-                      ;; A line over the card, for the box's edge and a gap.
-                      (* (1+ lines) (frame-char-height (window-frame window))))))
+  (let* ((y (max 0 (library-ui-preview--top window lines)))
          (row (library-ui-preview--row window y)))
     ;; Where the text has ended there is no row to keep whole.
     (if (and row (< (car row) (with-current-buffer (window-buffer window) (point-max))))
@@ -139,15 +178,18 @@ whether something had to move."
            (let ((lines (1+ (count-lines from (pos-bol)))))
              (if (and (symbolp this-command) (get this-command 'scroll-command))
                  (forward-line (- lines))
-               (set-window-start window (save-excursion (goto-char (window-start))
-                                                        (forward-line lines)
-                                                        (point)))))
+               ;; The row at point is one to show.
+               (set-window-start window (min (pos-bol)
+                                             (save-excursion (goto-char (window-start))
+                                                             (forward-line lines)
+                                                             (point))))))
            t))))
 
 (defun library-ui-preview-keep-clear (window)
   "Have this screen's layer, if it has one, cover no part of the row at
 WINDOW's point and of no other row a part, as they are displayed now."
   (when-let* ((layer library-ui-preview--layer) ((buffer-live-p layer))
+              ((library-ui-preview-fits-p window))
               (lines (buffer-local-value 'library-ui-preview--lines layer))
               (room (library-ui-preview--room window lines)))
     (when (library-ui-preview--uncover window (car room))

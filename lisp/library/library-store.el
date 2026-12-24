@@ -294,8 +294,11 @@ As `library-query-parse' has it, a tag or source nothing has being unknown."
   (library-query-parse text #'library--known))
 
 (defconst library--few 1000 "The most items looked at one by one rather than in order.")
-(defconst library--stretch 30000 "The items in order looked at, at once, for those a search finds.")
-(defconst library--budget 0.002 "The seconds one page of a search is looked for.")
+(defconst library--stretch 2000 "The items in order looked at, at once, for those a search finds.")
+(defconst library--budget 0.016
+  "The seconds one page of a search is looked for, if no key waits.
+In 25,000 items, words that few titles have are found in one page then;
+with half of it their rows come a frame later.")
 
 (defun library--driver (query)
   "The part of QUERY that finds the fewest items, if few: (SQL . VALUES)."
@@ -344,12 +347,14 @@ As `library-query-parse' has it, a tag or source nothing has being unknown."
 
 (defun library--looked-for (condition anchor n)
   "The page of up to N items meeting CONDITION from ANCHOR.
-They are looked for a stretch at a time, for `library--budget' seconds."
+They are looked for a stretch at a time, for `library--budget' seconds or
+until a key waits."
   (let ((backward (or (eq anchor 'last) (eq (car-safe anchor) 'before))) (until (+ (float-time) library--budget)) (page nil))
     (while (let ((next (library--stretch-page condition anchor n)))
              (setq page (library--joined page next backward) n (- n (length (plist-get next :rows)))
                    anchor (if backward `(before nil . ,(plist-get next :first)) `(after nil . ,(plist-get next :last))))
-             (and (plist-get next (if backward :less :more)) (> n 0) (< (float-time) until))))
+             (and (plist-get next (if backward :less :more)) (> n 0)
+                  (< (float-time) until) (not (input-pending-p)))))
     page))
 
 (defun library-rows (query)

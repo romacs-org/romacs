@@ -164,10 +164,16 @@ Idle timers run in no batch session by themselves."
           (user-error (should (string-search "Still searching" (cadr err)))))
         (should-not (string-search "library:" (or (car kill-ring) "")))
         (should-not (cl-loop for i from 1 to 60
-                             thereis (plist-get (library-item (format "demo:book-%03d" i)) :done))))
+                             thereis (plist-get (library-item (format "demo:book-%03d" i)) :done)))
+        ;; Once the rows are dim the count's place says why, until it is known.
+        (with-current-buffer (window-buffer)
+          (should-not (string-search "searching…" (buffer-string)))
+          (timer-event-handler romacs-list-rows--waiting)
+          (should (string-search "searching…" (buffer-string)))))
       (library-ui-tests--settle)
       (set-buffer (window-buffer))
-      (should (equal (library-ui-tests--selected) "Book 055")))))
+      (should (equal (library-ui-tests--selected) "Book 055"))
+      (should (equal (library-ui-tests--result-count) '(1))))))
 
 ;;;; The first item
 
@@ -250,6 +256,17 @@ Idle timers run in no batch session by themselves."
 ;; A window with a display property in its text is laid out whole for each key,
 ;; at several times the cost of one without: who types feels one here.  The
 ;; preview has two, its bar and its rule, and shows under a few rows only.
+(ert-deftest library-ui-results-show-a-tag-however-long ()
+  "The first, cut if it must be, and how many more there are."
+  (let ((long "charts-and-sailing-directions-for-coastal-waters"))
+    (dolist (case `(((,long "reefs" "tides") . "charts-and-[a-z-]*… +\\+2 *\\'")
+                    ((,long) . "charts-and-[a-z-]*… *\\'")
+                    (("reefs" ,long) . "reefs +\\+1 *\\'")))
+      (let ((line (library-ui-results-line (list :title "Harbours" :tags (car case))
+                                           (library-ui-results--layout nil 100))))
+        (should (string-match-p (cdr case) line))
+        (should (<= (string-width line) 100))))))
+
 (ert-deftest library-ui-results-are-plain-text ()
   "Without a display property, and with titles that all end at one column."
   (let ((library-ui-preview nil))
@@ -441,6 +458,30 @@ Idle timers run in no batch session by themselves."
     (should (re-search-forward "Subjects +450 +\\+\\([0-9]+\\) more" nil t))
     (should (= 450 (+ (string-to-number (match-string 1)) (how-many "topic-" (point) (point-max)))))))
 
+(ert-deftest library-ui-home-names-a-subject-up-to-its-count ()
+  "The columns are part from each other by as little as a name is from that."
+  (let* ((name "charts-and-sailing-directions-for-coastal-waters")
+         (facts (list :tag-count 8 :tags (cl-loop for i below 8 collect (cons (format "%s-%d" name i) 120))))
+         (line (nth 3 (split-string (library-ui-home--subjects facts 4 2 138) "\n"))))
+    ;; Of 34 columns 5 part a name from what is next to it, and 3 are its count's.
+    (should (string-match-p "\\`  charts-and-sailing-direct… +120 " (substring-no-properties line)))
+    (should (= 4 (cl-count ?… line)))))
+
+(ert-deftest library-ui-home-tells-what-a-manual-is-about ()
+  "On a line there is for it, but in a window with no room for one."
+  (let ((facts (list :total 1 :tag-count 0 :types '((book . 1)) :manuals '(("Media" . "Sound and film")))))
+    (cl-flet ((kept (height) (let ((text (library-ui-home-text facts 80 height)))
+                               (and (text-property-any 0 (length text) 'library-ui-about t text) t))))
+      (should (kept 40))
+      (should-not (kept 5))))
+  (library-ui-tests--with (library-ui-tests--books 1)
+    (let ((text (buffer-string)))
+      (library-ui-tests--stop "Media")
+      (library-ui--sync)
+      (should (string-search "Media: " (mapconcat (lambda (o) (or (overlay-get o 'after-string) ""))
+                                                  (overlays-in (point-min) (point-max)))))
+      (should (equal text (buffer-string))))))
+
 (ert-deftest library-ui-home-in-a-narrow-window ()
   "Each card is a line of its own, no wider than the window."
   (library-ui-tests--with (library-ui-tests--books 3 :opened 100.0)
@@ -485,6 +526,33 @@ Idle timers run in no batch session by themselves."
       (should-not (shown))
       (library-ui-tests--keys "v")
       (should (shown)))))
+
+(ert-deftest library-ui-preview-over-the-rows-has-one-height ()
+  "Whatever there is to tell of an item: the list above it ends at one row."
+  (let ((library-backlinks-functions
+         (list (lambda (id)
+                 (when (equal id "linked")
+                   (list :nodes '(1 2 3) :themata '(4)
+                         :titles '("Notes of the Shore" "Tides and Sand" "Dunes")))))))
+    (dolist (width '(36 60 120))
+      (dolist (item (list '(:title "Plain")
+                          '(:title "Typed" :type book :year 1990)
+                          '(:title "Opened" :type book :opened 100.0)
+                          '(:title "Begun" :type book :place ((page . 5) (pages . 9)))
+                          '(:title "Somewhere" :type manual :place ((info-node . "Top")))
+                          '(:title "Read" :type book :done 100.0)
+                          `(:title "Tagged" :type book
+                            :tags ,(cl-loop for i to 30 collect (format "topic-%02d" i)))
+                          '(:title "Linked" :id "linked" :type book)))
+        (let ((lines (library-ui-preview-lines item width '((library-ui-cite . "cite")) t)))
+          (should (equal (cons (plist-get item :title) (length lines))
+                         (cons (plist-get item :title) library-ui-preview-whole)))
+          (should-not (string-search "\n" (string-join lines)))
+          (dolist (line (cdr lines)) (should (<= (string-width line) width))))))
+    (should (equal (substring-no-properties
+                    (nth 1 (library-ui-preview-lines
+                            '(:title "Tagged" :tags ("sand" "shore" "tides" "dunes")) 17 nil t)))
+                   "sand, shore +2"))))
 
 ;;;; What links to an item
 

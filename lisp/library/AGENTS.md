@@ -32,8 +32,8 @@ What there is to read, watch and hear, in one SQLite database: found by scans, s
 - One plan compares all sources with the database at once, moves last. Each slice
   checks that its scan is alive. A source that fails or is not there loses no item.
 - A lookup, by `library--select`, makes no database. A write and `library-rows` do.
-- A page of rows looks at one stretch of the items for each `library--budget`, so
-  it may be short or empty with `:more`. No turn looks at them all.
+- A page of rows looks at the items a stretch at a time, for `library--budget` or until
+  a key waits, so it may be short or empty with `:more`. No turn looks at them all.
 - A title or year is read from a name only when its whole form is one of those
   in `library-scan-name`. Anything else stays as it is.
 - What a worker read counts only while `library--read-holds-p`: read last, nothing moved.
