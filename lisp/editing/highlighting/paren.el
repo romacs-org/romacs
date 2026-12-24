@@ -455,9 +455,15 @@ scroll, which no key holds."
                  ;; A run elsewhere since may have moved the overlays away.
                  (or (eq (overlay-buffer show-paren--overlay) (current-buffer))
                      (eq (overlay-buffer show-paren--overlay-1) (current-buffer))))
-      (show-paren--show (and near (show-paren--enabled-p)
-                             (funcall show-paren-data-function))
-                        key))))
+      ;; In cold text finding the match first propertizes all before it.
+      ;; Give way to arriving input and to C-g then, and go on from there
+      ;; on the next idle.
+      (let ((data 'interrupted))
+        (while-no-input
+          (setq data (and near (show-paren--enabled-p)
+                          (funcall show-paren-data-function))))
+        (unless (eq data 'interrupted)
+          (show-paren--show data key))))))
 
 (defun show-paren--show (data key)
   "Highlight DATA, from `show-paren-data-function', for the run KEY."
