@@ -152,18 +152,6 @@ well and unseen, `idle' says nothing more."
   (pcase-let ((`(,_ ,mark ,face ,_ ,word) (assq kind romacs-agent-ui--marks)))
     (propertize (romacs-agent-glyph mark) 'face face 'help-echo word)))
 
-(defun romacs-agent-ui--kind-counts (keys)
-  "State KEYS as each kind's mark and count, what wants the user first
-\(◆1 ●2 ✘1 ✓3), or nil when none counts; `idle' is not counted."
-  (let ((kinds (mapcar #'romacs-agent-ui--chip-kind keys)))
-    (and-let* ((parts (delq nil (mapcar (lambda (entry)
-                                          (let ((count (cl-count (car entry) kinds)))
-                                            (and (> count 0) (not (eq (car entry) 'idle))
-                                                 (concat (romacs-agent-ui--mark (car entry))
-                                                         (propertize (number-to-string count) 'face (nth 2 entry))))))
-                                        romacs-agent-ui--marks))))
-      (string-join parts " "))))
-
 ;;; State labels and counts
 
 (defun romacs-agent-ui--glyph (role word face)

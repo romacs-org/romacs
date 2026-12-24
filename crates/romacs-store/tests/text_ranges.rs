@@ -1,4 +1,5 @@
 //! GNU offsets, physical backing bytes and character boundaries at chunk seams.
+#[expect(dead_code, reason = "this file puts no property values")]
 mod support;
 
 use romacs_store::internal::{Unheld, decode, encode};
@@ -188,7 +189,7 @@ fn insertion_keeps_the_typing_reserve_separate_from_paste_capacity() {
     ] {
         let mut b: Buffer<V> = Buffer::new(&Piece::default(), true);
         let mut place = b.whole();
-        let op = b.insert_op(piece, None, None, &place);
+        let op = b.insert_op(piece, None, &place);
         b.apply(op, &mut place).expect("inserted");
         assert_eq!(b.text().to_piece().storage_bytes(true), capacity);
     }
@@ -210,7 +211,7 @@ fn cross_mode_property_lengths_follow_characters_across_chunks() {
             .into_iter()
             .map(|n| (n, romacs_store::PropSet::default()))
             .collect();
-        let op = buffer.insert_op(piece, Some(props), None, &buffer.whole());
+        let op = buffer.insert_op(piece, Some(props), &buffer.whole());
         let Op::Insert(ins) = op else {
             panic!("expected insert")
         };

@@ -4,7 +4,7 @@
 ;; Maintainer: Thanos Apollo <public@thanosapollo.org>
 
 ;;; Commentary:
-;; Wash the card of a thread once, in its new state's colour, when that
+;; Wash the lines of a thread once, in its new state's colour, when that
 ;; state starts to concern the user while the board shows.
 
 ;;; Code:
@@ -51,7 +51,7 @@
 
 (defvar-local romacs-agent-board--washed nil
   "The wash under way, (ID MARKER ANIMATION): its thread, the marker of
-that card's title and its animation (`romacs-ui-flash').")
+its title and its animation (`romacs-ui-flash').")
 
 (defun romacs-agent-board--title-of (id)
   "Where the title of the thread named ID starts, or nil."
@@ -60,12 +60,12 @@ that card's title and its animation (`romacs-ui-flash').")
       (text-property-any start (pos-eol) 'romacs-agent-board-title t))))
 
 (defun romacs-agent-board--wash (id key)
-  "Wash the card of the thread named ID, right of its rail, in KEY's colour."
+  "Wash the lines of the thread named ID from its title on, in KEY's colour."
   (when-let* ((title (romacs-agent-board--title-of id))
               (marker (copy-marker title)))
     (setq romacs-agent-board--washed
           (list id marker
-                (romacs-ui-flash marker (save-excursion (goto-char title) (pos-eol 2)) :duration-ms 700
+                (romacs-ui-flash marker (1- (cdr (romacs-list-row-bounds title))) :duration-ms 700
                                  :cols (- (1+ romacs-list-drawn-width)
                                           (string-width (buffer-substring (save-excursion (goto-char title) (pos-bol)) title)))
                                  :face (romacs-agent-board--wash-face key))))))

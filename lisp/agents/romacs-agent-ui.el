@@ -87,6 +87,16 @@ fork), said by no one: the quietest row.")
 
 (add-hook 'romacs-agent-models-changed-functions #'romacs-agent-ui--models-reported)
 
+(defun romacs-agent-ui--glyphs-changed ()
+  "Rebuild worker rows and chat headers after an icon, glyph or font change."
+  (mapc #'romacs-agent-ui--summarize-children (romacs-agent-sessions))
+  (dolist (buffer (romacs-agent-log-activity-buffers))
+    (with-current-buffer buffer
+      (setq romacs-agent-log-activity--format nil)
+      (romacs-agent-log--activity-refresh)))
+  (romacs-agent-ui--headers-remake))
+
+(add-hook 'romacs-icons-refresh-hook #'romacs-agent-ui--glyphs-changed)
 (add-hook 'after-setting-font-hook #'romacs-agent-ui--glyphs-changed)
 (add-hook 'romacs-agent-glyph-alist-changed-hook #'romacs-agent-ui--glyphs-changed)
 

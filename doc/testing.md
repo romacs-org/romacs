@@ -19,7 +19,7 @@ inventories and VM source rules. Changes to `subr.el` and `files.el` also
 run named Rust readers and bootstrap checks, which may need a build.
 Rust builds incrementally with the `stage` profile. Tests that measure
 instructions, stack or machine code need the gate build, so quick leaves
-them out and says how many the package has. It runs a package in that build when you change one of
+them out and says so. It runs a package in that build when you change one of
 their integration test files. Run those your change affects as below.
 Other Lisp edits stay on the Lisp and Python path. For changes to other
 pinned inputs such as `pcase.el` and `macroexp.el`, run the Rust bootstrap
@@ -27,9 +27,11 @@ tests explicitly or expect their form counts to be checked at the full gate.
 For a stacked branch pass `BASE=REV` to quick
 or gate-small. [The impact map](../tools/lib/impact.py) decides what a path
 can reach. An unmapped path can require the full gate. No matches give no
-evidence. After an edit to the root `Cargo.toml`, or to `Cargo.lock` without a
-crate's manifest, quick still tests the changed crates but ends incomplete:
-other crates may be affected.
+evidence. After an edit that can reach everything, such as the root
+`Cargo.toml`, or `Cargo.lock` without a crate's manifest, quick still tests
+the changed crates but ends incomplete: other crates may be affected.
+Beside a crate's manifest it takes the lock file to record that change
+alone. A crate no unit test can judge runs its test files in their place.
 
 ## Rust
 
@@ -96,7 +98,8 @@ cargo clippy --locked --offline --workspace --all-targets -- -W clippy::pedantic
 
 Point `ROMACS_TEST_BINARY` at a prebuilt host or use the gate build in
 `CARGO_TARGET_DIR`. Without `ROMACS_TEST_BINARY`, `make quick` builds this
-tree's own host incrementally, which does nothing after a Lisp edit. Reuse a
+tree's own host incrementally, which does nothing after a Lisp edit. It also
+does so when native source changed, whatever host you name. Reuse a
 host for Lisp edits. The ERT command uses the current
 checkout's Lisp and runtime files even when launched from another installation.
 Check new lint findings with
@@ -142,7 +145,11 @@ Check new lint findings with
 
 ## Resources and evidence
 
-Use `python3 tools/gate --help` to select resource bounds. Use
+Use `python3 tools/gate --help` to select resource bounds. The gate's job runs
+in `romacs-build.slice`, capped at 20 GiB (`--mem`) without swap. Running out
+of memory stops the job and leaves the run incomplete. `stages.json` in the run
+directory records the wall and CPU time and the peak memory of the build and of
+the tests, up to the stop if one came. Use
 `python3 tools/gate focused 'EXPR'` for a Nextest filter and
 `python3 tools/gate full` for acceptance. The gate freezes the submitted tree
 and binds receipts to it. Use `--staged` to check just the index. Supply the
@@ -157,8 +164,8 @@ body execution before raising limits or adding workers or caches.
 In `tools/dev-check`, `--threads` controls VM and support tests (default 8).
 Display packages run one test at a time, but `--quick` runs the unit tests of
 `romacs-vm-gui`, which open no display, with those workers too. Use
-`--threads 1` to serialize every package. The batch scaling test still has
-its own internal workers.
+`--threads 1` to serialize every package. The batch scaling test always
+runs four sessions side by side and takes four Nextest threads.
 
 Its macos stage runs `tools/check-macos`, which type-checks the macOS side from
 Linux when a change touches Rust or its build. It downloads Rust's macOS

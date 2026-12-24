@@ -11,6 +11,7 @@
 //! the block shows the text Lisp laid out there, its still frame.
 
 use super::{TextAnimation, TextAnimationKind};
+use crate::display_rows::FrameRow;
 use crate::face::FaceAttributes;
 use crate::frame_glyphs::{FrameGlyph, FrameGlyphBuffer};
 use crate::px;
@@ -154,21 +155,12 @@ impl TextAnimationKind {
         }
     }
 
-    /// The seconds from MOVED to its next frame at FPS frames a second;
-    /// None once it has settled.  A glitching mark holds still between
-    /// bursts.
+    /// How much longer it shows what it shows at MOVED, for a kind that holds
+    /// still between changes (a glitching mark); None for any other.
     #[must_use]
-    pub fn next_frame(&self, moved: f64, fps: u32) -> Option<f64> {
-        if self.settles_after().is_some_and(|end| moved >= end) {
-            return None;
-        }
-        let frame = 1.0 / f64::from(fps.max(1));
-        match *self {
-            Self::Mark { style: MarkStyle::Glitch, .. } => {
-                Some(crate::busy_logo::BusyLogoSample::at(seconds(moved)).next.as_secs_f64().max(frame))
-            }
-            _ => Some(frame),
-        }
+    pub fn hold(&self, moved: f64) -> Option<Duration> {
+        matches!(self, Self::Mark { style: MarkStyle::Glitch, .. })
+            .then(|| crate::busy_logo::BusyLogoSample::at(seconds(moved)).next)
     }
 }
 
@@ -187,48 +179,66 @@ pub struct MotionOverlay {
     pub still: bool,
 }
 
+/// A character or stretch as a window's text row lays it.
+struct Laid {
+    x: f32,
+    y: f32,
+    width: f32,
+    clip: Option<Rect>,
+    /// The byte of the character it shows.
+    byte: Option<u32>,
+    stretch: bool,
+}
+
+/// What GLYPH lays in WINDOW's text; None for any other glyph.
+fn laid(glyph: &FrameGlyph, window: u64) -> Option<Laid> {
+    let (FrameGlyph::Char { slot_id, row_role, x, y, width, clip_rect, .. } | FrameGlyph::Shaped { slot_id, row_role, x, y, width, clip_rect, .. }
+        | FrameGlyph::Stretch { slot_id, row_role, x, y, width, clip_rect, .. }) = glyph else { return None };
+    if !row_role.is_text_row() || slot_id.window_id.get().cast_unsigned() != window { return None; }
+    let byte = match glyph {
+        FrameGlyph::Char { byte, .. } | FrameGlyph::Shaped { byte, .. } => *byte,
+        _ => None,
+    };
+    Some(Laid { x: *x, y: *y, width: *width, clip: *clip_rect, byte, stretch: matches!(glyph, FrameGlyph::Stretch { .. }) })
+}
+
 impl TextAnimation {
     /// Its block in FRAME, placed where its anchor's character is laid
     /// (`row_byte` on the row its RISE names), as wide as its columns are
     /// laid out in its own window (`Self::laid_width`), with the clip of
     /// that character's glyph and its row's height; None where FRAME does
-    /// not show it.
+    /// not show it. Of FRAME's placed rows it reads its own alone.
     #[must_use]
     pub fn anchored_block(&self, frame: &FrameGlyphBuffer) -> Option<(Rect, Option<Rect>, f32)> {
         let (top, height) = self.rise?;
         let byte = self.row_byte?;
-        let (x, y, width, clip) = frame.glyphs().find_map(|glyph| match &glyph {
-            FrameGlyph::Char { slot_id, row_role, x, y, width, clip_rect, byte: Some(b), .. } | FrameGlyph::Shaped { slot_id, row_role, x, y, width, clip_rect, byte: Some(b), .. }
-                if *b == byte && row_role.is_text_row() && slot_id.window_id.get().cast_unsigned() == self.window
-                    && *y > top - 0.5 && *y < top + height.max(1.0) => Some((*x, *y, *width, *clip_rect)),
-            _ => None,
-        })?;
-        let rect = Rect::new(x, top, self.laid_width(frame, (x, y), width), height * px::of(self.rows.max(1)));
-        Some((rect, clip, height))
+        // Past half a pixel, so the rows above and below, which end and
+        // start where it does, are not read.
+        let band = (top + 0.5, top + height.max(1.0) - 0.5);
+        let row: Vec<Laid> = frame.rows.rows().filter(|row| row.may_show_text(self.window, band))
+            .flat_map(FrameRow::glyph_refs).filter_map(|glyph| laid(&glyph, self.window)).collect();
+        let anchor = row.iter().find(|glyph| glyph.byte == Some(byte) && glyph.y > top - 0.5 && glyph.y < top + height.max(1.0))?;
+        let rect = Rect::new(anchor.x, top, self.laid_width(&row, anchor), height * px::of(self.rows.max(1)));
+        Some((rect, anchor.clip, height))
     }
 
-    /// The width its COLS columns take in its window's row of FRAME from
-    /// the anchor glyph at (X, Y), CELL wide: up to the right edge of its
-    /// COLS-th column from it, each column past the row's last glyph a CELL
-    /// more.  A character is a column; a stretch (a tab, a space of a set
-    /// width) as many as its width holds CELLs, so a block over a tab ends
-    /// where its last character does.  A window's text scale, not the
-    /// frame's first window, sizes its columns.
-    fn laid_width(&self, frame: &FrameGlyphBuffer, (x, y): (f32, f32), cell: f32) -> f32 {
-        let mut row: Vec<(f32, f32, bool)> = frame.glyphs().filter_map(|glyph| match &glyph {
-            FrameGlyph::Char { slot_id, row_role, x: gx, y: gy, width, .. } | FrameGlyph::Shaped { slot_id, row_role, x: gx, y: gy, width, .. }
-            | FrameGlyph::Stretch { slot_id, row_role, x: gx, y: gy, width, .. }
-                if row_role.is_text_row() && slot_id.window_id.get().cast_unsigned() == self.window
-                    && (gy - y).abs() < 0.5 && *gx >= x => Some((*gx, gx + width, matches!(glyph, FrameGlyph::Stretch { .. }))),
-            _ => None,
-        }).collect();
-        row.sort_by(|a, b| a.0.total_cmp(&b.0));
+    /// The width its COLS columns take in ROW, its window's glyphs there,
+    /// from ANCHOR: up to the right edge of its COLS-th column from it, each
+    /// column past the row's last glyph one of ANCHOR's cells more.  A
+    /// character is a column; a stretch (a tab, a space of a set width) as
+    /// many as its width holds cells, so a block over a tab ends where its
+    /// last character does.  A window's text scale, not the frame's first
+    /// window, sizes its columns.
+    fn laid_width(&self, row: &[Laid], anchor: &Laid) -> f32 {
+        let (x, cell) = (anchor.x, anchor.width);
+        let mut row: Vec<&Laid> = row.iter().filter(|glyph| (glyph.y - anchor.y).abs() < 0.5 && glyph.x >= x).collect();
+        row.sort_by(|a, b| a.x.total_cmp(&b.x));
         let mut left = px::of(self.cols.max(1));
         let mut right = x;
-        for (gx, end, stretch) in row {
+        for glyph in row {
             if left <= 0.0 { break; }
-            let columns = if stretch { ((end - gx) / cell.max(1.0)).round().max(1.0) } else { 1.0 };
-            right = if columns > left { gx + left * cell } else { end };
+            let columns = if glyph.stretch { (glyph.width / cell.max(1.0)).round().max(1.0) } else { 1.0 };
+            right = if columns > left { glyph.x + left * cell } else { glyph.x + glyph.width };
             left -= columns;
         }
         right - x + cell * left.max(0.0)
@@ -291,3 +301,7 @@ fn char_face(glyph: &FrameGlyph) -> Option<FaceId> {
 #[cfg(test)]
 #[path = "motion_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "anchor_tests.rs"]
+mod anchor_tests;

@@ -288,14 +288,16 @@ def lint_command(root, files, base, binary):
     return [sys.executable, '-B', str(root / 'tools/romacs-lint'), '--base', base, *(['--binary', binary] if binary else []), *files]
 
 
-def lint(root, names, trunk, binary, *, required=False):
+def lint(root, names, trunk, binary):
     """(STATUS, SUMMARY, FINDINGS) of the lint on the Lisp among the changed paths NAMES:
     what the branch adds since its merge-base with TRUNK, the base the paths were taken from."""
     base = git(root, 'merge-base', 'HEAD', trunk).stdout.strip()
     files = lisp_files(names, root, moved_unchanged(root, base))
     if not files:
-        return 'SKIP' if required else 'ok', 'no runtime Lisp file changed', []
-    done = subprocess.run(lint_command(root, files, base, binary), cwd=root, capture_output=True, text=True,
+        return 'ok', 'no runtime Lisp file changed', []
+    # Inside Romacs the environment names the running session's Lisp, not this tree's.
+    env = {k: v for k, v in os.environ.items() if k not in gate().EDITOR_LAUNCH}
+    done = subprocess.run(lint_command(root, files, base, binary), cwd=root, env=env, capture_output=True, text=True,
                           errors='replace', stdin=subprocess.DEVNULL)
     return lint_stage(done.returncode, done.stdout, done.stderr)
 
@@ -583,8 +585,8 @@ def quick_builds(runs, entries, exact, threads):
     non-incremental build shows, and that build for the EXACT packages."""
     incremental = [run for run in runs if run[0] not in exact]
     for package in sorted({run[0] for run in incremental}):
-        if left := sum(binary.partition('::')[0] == package for binary, _ in entries):
-            print(f'quick: {package}: quick runs none of its {left} instruction, stack and '
+        if any(binary.partition('::')[0] == package for binary, _ in entries):
+            print(f'quick: {package}: quick runs none of its instruction, stack and '
                   f'machine code tests ({impact.NONINCREMENTAL_TESTS})', flush=True)
     normal, _ = split_runs(incremental, entries)
     normal, units = editor_units(normal)
@@ -643,19 +645,24 @@ def quick_ert(root, paths, binary):
     return 'ok', 'focused suites', []
 
 
-def quick_lisp(root, paths, trunk, binary):
-    """The lint and ERT stages of PATHS, on BINARY or this tree's own editor."""
-    if not (binary or os.environ.get('ROMACS_TEST_BINARY')):
+def quick_lisp(root, paths, trunk, binary, native):
+    """The lint and ERT stages of PATHS, on BINARY or this tree's own editor: always
+    its own after a NATIVE change, which an editor built before may lack."""
+    given = binary or os.environ.get('ROMACS_TEST_BINARY')
+    if given and native:
+        print(f'quick: native source changed, so not on {given}', flush=True)
+    if native or not given:
         binary, findings = quick_host(root)
         if findings:
             return [('ert', 'FAIL', 'the editor did not build', findings)]
-    stages = [('lint', *lint(root, paths, trunk, binary, required=True))] if lisp_files(paths, root) else []
+    stages = [('lint', *lint(root, paths, trunk, binary))] if lisp_files(paths, root) else []
     return [*stages, ('ert', *quick_ert(root, paths, binary))]
 
 
 def quick(root, names, trunk, binary, threads):
     """Report only checks actually run. Never turn an empty selection into a pass."""
     stages = []
+    native = any(impact.NATIVE.search(name) for name in names)
     names, deleted, unused = impact.settle_deleted(names, root)
     for path in unused:
         print(f'quick: deleted, nothing else uses it: {path}', flush=True)
@@ -668,7 +675,7 @@ def quick(root, names, trunk, binary, threads):
     stages.extend((name, *inventories[name](root)) for name in impact.quick_inventories(names | deleted))
     ert = impact.quick_ert(names)
     if ert:
-        stages.extend(quick_lisp(root, ert, trunk, binary))
+        stages.extend(quick_lisp(root, ert, trunk, binary, native))
     other = set(names) - (ert - impact.BOOTSTRAP_READERS.keys()) - impact.QUICK_TOOLS.keys()
     if impact.rust_needed(other):
         stages.append(('tests', *tests(root, other, threads, focused=True)))

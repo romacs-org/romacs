@@ -9,8 +9,8 @@
 ;; registrations are left as they were.
 (let ((romacs-mcp-call-function romacs-mcp-call-function)
       (romacs-mcp-tools (copy-alist romacs-mcp-tools)))
-  (require 'romacs-agent))
-
+  (require 'romacs-agent)
+  (let ((load-path (cons (file-name-directory load-file-name) load-path))) (require 'romacs-agent-test-activity)))
 (defvar romacs-agent-agy-tests--written nil
   "What the session wrote, newest first: (OBJECT . JOURNAL).")
 
@@ -836,7 +836,7 @@ assistant message chunk) or :tool (a tool call run and ended)."
           (should (equal (plist-get r1 :title) "Log Auditor"))
           (should (equal (plist-get r2 :state) "running"))
           (should (equal (plist-get r2 :title) "Fix impact precision")))
-        (let ((lines (romacs-agent-log-activity-lines (hash-table-values (romacs-agent-subagents session)) 80)))
+        (let ((lines (romacs-agent-test-activity-lines (hash-table-values (romacs-agent-subagents session)) 80)))
           (should (string-match-p "Subagents (2)" lines))
           (should (string-match-p "Log Auditor" lines))
           (should (string-match-p "Fix impact precision" lines)))
@@ -846,7 +846,7 @@ assistant message chunk) or :tool (a tool call run and ended)."
         (should (equal (plist-get (gethash "sa-2" (romacs-agent-subagents session)) :state) "completed"))
         (should-not (plist-get (romacs-agent-driver-state session) :subagents))
         (should (string-empty-p
-                 (romacs-agent-log-activity-lines (hash-table-values (romacs-agent-subagents session)) 80))))
+                 (romacs-agent-test-activity-lines (hash-table-values (romacs-agent-subagents session)) 80))))
       ;; Turn 2: failed launch ends immediately; cancelled turn stops running subagent.
       (let ((prompt (romacs-agent--agy-input session "try again" 11)))
         (romacs-agent--line session prompt)
@@ -1191,7 +1191,7 @@ assistant message chunk) or :tool (a tool call run and ended)."
               (should (equal (plist-get (gethash "sa-2" (romacs-agent-subagents session)) :state) "running"))
               (should (equal (mapcar #'car (plist-get (romacs-agent-driver-state session) :subagents)) '("sa-2")))
               (should (romacs-agent--background-waiting-p session))
-              (let ((lines (romacs-agent-log-activity-lines (hash-table-values (romacs-agent-subagents session)) 80)))
+              (let ((lines (romacs-agent-test-activity-lines (hash-table-values (romacs-agent-subagents session)) 80)))
                 (should (string-match-p "Subagents (1)" lines))
                 (should (string-match-p "Fixer" lines))
                 (should-not (string-match-p "Auditor" lines)))
@@ -2373,7 +2373,7 @@ reports not signed in, run without a display and with a failing browser."
             (should-not (plist-get row :hidden)))
           (romacs-agent-ui--summarize-children session)
           (should (romacs-agent-ui--workers-live-p session))
-          (let ((lines (romacs-agent-log-activity-lines (romacs-agent-children-rows session) 80)))
+          (let ((lines (romacs-agent-test-activity-lines (romacs-agent-children-rows session) 80)))
             (should (string-match-p "Commands (1)" lines))
             (should (string-match-p "sleep 30" lines)))
           (with-temp-buffer
@@ -2433,7 +2433,7 @@ reports not signed in, run without a display and with a failing browser."
         ;; The build runs: a worker of the session, a line of its chat.
         (romacs-agent-ui--summarize-children session)
         (should (string-match-p "Commands (1)[^z-a]*Build the release binary"
-                                (romacs-agent-log-activity-lines (romacs-agent-children-rows session) 80)))
+                                (romacs-agent-test-activity-lines (romacs-agent-children-rows session) 80)))
         ;; Parked, the turn takes both results, in one prompt.
         (romacs-agent--dispatch session)
         (should-not (romacs-agent-queue session))
@@ -2458,7 +2458,7 @@ reports not signed in, run without a display and with a failing browser."
         (should-not (cl-find-if (lambda (e) (eq (plist-get e :type) 'task)) seen))
         (romacs-agent-ui--summarize-children session)
         (should-not (string-match-p "Commands"
-                                    (romacs-agent-log-activity-lines (romacs-agent-children-rows session) 80)))))))
+                                    (romacs-agent-test-activity-lines (romacs-agent-children-rows session) 80)))))))
 
 (ert-deftest romacs-agent-agy-background-command-uses-the-chat-title ()
   (let ((input (romacs-mcp--object "command" "/usr/bin/bash -lc 'set -eo pipefail; make quick'")))

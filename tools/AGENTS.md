@@ -52,5 +52,6 @@ Checks and runners for branches and builds.
 - `tools/lib/nonincremental_harnesses.txt` lists live harnesses with instruction budgets.
   `tools/gate` does not run them. Run them on a `CARGO_INCREMENTAL=0` editor build.
 - `tools/lib/nonincremental_ert.txt` lists ERT cases with instruction or runtime budgets.
-  Judge those cases on an editor built with `CARGO_INCREMENTAL=0`.
+  `make quick` runs them on its incremental editor. Confirm a failure there
+  on one built with `CARGO_INCREMENTAL=0`.
 - Prefer work (instructions, paints) in live harness verdicts because load stretches wall time.

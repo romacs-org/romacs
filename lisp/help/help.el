@@ -60,6 +60,7 @@ buffer.")
   (key-description (vector help-char)))
 
 (autoload 'romacs-manual "romacs-manual" "Read the Romacs manual." t)
+(autoload 'romacs-manuals "romacs-manuals" "List every manual there is to read." t)
 (autoload 'romacs-tutorial "romacs-tutorial" "Learn the keys of Romacs by using them." t)
 (defalias 'help-with-tutorial #'romacs-tutorial)
 
@@ -94,9 +95,8 @@ buffer.")
   "h"    #'view-hello-file
   "u"    #'apropos-user-option
 
-  ;; Menus name the key bound last: C-h i.
   "r"    #'romacs-manual
-  "i"    #'romacs-manual
+  "i"    #'romacs-manuals
 
   "k"    #'describe-key
   "l"    #'view-lossage
@@ -418,6 +418,7 @@ Do not call this in the scope of `with-help-window'."
        ("describe-variable" "Show help for variable")
        ("describe-symbol" "Show help for function or variable"))
       ("Manuals"
+       ("romacs-manuals" "List every manual: Romacs's, guides and man pages")
        ("romacs-manual" "Read the Romacs manual")
        ("romacs-tutorial" "Learn the keys by using them")
        ("info-display-manual" "Show an Info manual installed on your system")

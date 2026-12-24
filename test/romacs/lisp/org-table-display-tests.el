@@ -73,6 +73,10 @@
           "| b    | short                                                      | 22 |\n")
   "A table wider than a half-width window.")
 
+;; Defect: a row drawn without its cells' places losing the cells.
+(ert-deftest romacs-org-table-a-row-without-places-has-its-cells ()
+  (should (equal (split-string (substring-no-properties (romacs-org-table-render-row '("one" "two") '(3 3)))) '("one" "two"))))
+
 (ert-deftest org-table-display-scroll-inside-table-and-source ()
   "A clipped table keeps its column layout and offscreen fences stay effective."
   (org-table-display-tests--with
@@ -81,14 +85,15 @@
     (let* ((w (selected-window))
            (layout (lambda () (plist-get (overlay-get (romacs-org-table--overlay-at (point) w)
                                                       'romacs-org-table-meta)
-                                         :widths)))
+                                         :look)))
            (first (funcall layout)))
       (should first)
       (forward-line 100)
       (set-window-start w (point))
       (run-window-scroll-functions w)
       (should (equal first (funcall layout)))
-      (should (<= (length (org-table-display-tests--ovs w)) (+ 16 (window-body-height w))))
+      ;; The table's card and a row each.
+      (should (<= (length (org-table-display-tests--ovs w)) (+ 1 16 (window-body-height w))))
       (search-forward "| raw")
       (beginning-of-line)
       (set-window-start w (point))
@@ -151,8 +156,8 @@
       (search-forward "| a")
       (should-not (equal (get-char-property (point) 'display w1)
                          (get-char-property (point) 'display w2)))
-      (should (equal (sort (mapcar #'cdr romacs-org-table--views) #'<)
-                     (sort (list (window-body-width w1) (window-body-width w2)) #'<))))))
+      (should (equal (sort (mapcar #'cadr romacs-org-table--views) #'<)
+                     (sort (mapcar #'window-max-chars-per-line (list w1 w2)) #'<))))))
 
 (ert-deftest org-table-display-resizing-one-window-keeps-the-others ()
   "Resizing a window re-fits its rows alone: another view's overlays stay."
@@ -173,7 +178,7 @@
               (romacs-org-table--windows-changed nil)
               (should (org-table-display-tests--same kept (org-table-display-tests--ovs w3)))
               (should-not (cl-some #'overlay-buffer old))
-              (should (= (alist-get w1 romacs-org-table--views) (window-body-width w1)))
+              (should (= (car (alist-get w1 romacs-org-table--views)) (window-max-chars-per-line w1)))
               (should (<= (org-table-display-tests--widest w1) (window-body-width w1)))))
         (kill-buffer other)))))
 
@@ -574,12 +579,36 @@ flag or undo."
       (dolist (active '(nil t nil))
         (romacs-org-table--set-row-active ov active)
         (should (equal (overlay-get ov 'display) " 2           4      8% ")))
-      (should (plist-get (overlay-get ov 'romacs-org-table-meta) :bottom)))
+      (should (plist-get (cdar (last (overlay-get ov 'romacs-block))) :rule)))
     (forward-line 1)
     (should (overlay-get (romacs-org-table--overlay-at (point)) 'invisible))
     (goto-char (point-min))
     (should (eq (plist-get (overlay-get (romacs-org-table--overlay-at (point)) 'romacs-org-table-meta) :kind)
-                'header-ruled))))
+                'header))))
+
+(ert-deftest org-table-display-lines-stand-between-columns ()
+  "Each line of the card is in the space before the cells of its column, in
+an indented table too, whose budget its indent takes from."
+  (dolist (indent '("" "    "))
+    (org-table-display-tests--with (replace-regexp-in-string "^|" (concat indent "|") "| Item | Count | Of |\n|--+--+--|\n| Apple -> pear | 7 | x |\n")
+      (forward-line 2)
+      (let* ((ov (romacs-org-table--overlay-at (point))) (row (overlay-get ov 'display))
+             (columns (mapcar #'car (plist-get (cdr (overlay-get ov 'romacs-block)) :columns))))
+        ;; An arrow is given two columns, for a font that draws it wider.
+        (should (equal row (concat indent " Apple → pear       7   x  ")))
+        (should (equal columns (mapcar (lambda (at) (+ at (length indent))) '(15.5 23.5))))
+        ;; What follows a cell ends at the next one's start, however wide it is.
+        (should (equal (cl-loop for at from 0 below (length row)
+                                for space = (get-text-property at 'display row)
+                                when (and space (not (equal space (and (> at 0) (get-text-property (1- at) 'display row)))))
+                                collect (caadr (memq :align-to space)))
+                       (mapcar (lambda (at) (+ at (length indent))) '(17 25 28)))))
+      ;; The row at point keeps its table's card, and so the lines.
+      (let* ((ov (romacs-org-table--overlay-at (point))) (card (overlay-get ov 'romacs-block)))
+        (romacs-org-table--set-row-active ov t)
+        (should (eq card (car (overlay-get ov 'romacs-block))))
+        (romacs-org-table--set-row-active ov nil)
+        (should (eq card (overlay-get ov 'romacs-block)))))))
 
 (provide 'org-table-display-tests)
 ;;; org-table-display-tests.el ends here

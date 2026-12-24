@@ -211,8 +211,7 @@ fn minor_gc_does_not_scale_with_pool_size() {
 }
 
 #[test]
-fn key_list_round_trips_to_symbol_list() {
-    let mut vm = Vm::new();
+fn store_keys_round_trip() {
     let nil_k = crate::properties::Key::of(Value::NIL).unwrap();
     let true_k = crate::properties::Key::of(Value::TRUE).unwrap();
     let face_k = crate::properties::Key::FACE;
@@ -220,20 +219,6 @@ fn key_list_round_trips_to_symbol_list() {
     assert_eq!(key_from_store(store_key(true_k)), true_k);
     assert_eq!(key_from_store(store_key(face_k)), face_k);
     assert!(store_key(face_k).0 < 32);
-
-    let kl = <StoreVal as romacs_store::Value>::key_list(&[store_key(nil_k), store_key(true_k), store_key(face_k)]);
-    let list = vm.resolve_store_val(&kl);
-    let (first, tail) = vm.cons_pair(list).unwrap();
-    assert_eq!(first, Value::NIL);
-    let (second, tail) = vm.cons_pair(tail).unwrap();
-    assert_eq!(second, Value::TRUE);
-    let (third, end) = vm.cons_pair(tail).unwrap();
-    assert_eq!(third, face_k.symbol());
-    assert_eq!(end, Value::NIL);
-
-    let empty = <StoreVal as romacs_store::Value>::key_list(&[]);
-    assert!(romacs_store::Value::is_nil(&empty));
-    assert_eq!(vm.resolve_store_val(&empty), Value::NIL);
 }
 
 #[test]

@@ -168,6 +168,7 @@ class GateFixture(unittest.TestCase):
         self.enterContext(mock.patch.dict(GATE['inner'].__globals__, {
             'CACHE': self.root / 'cache', 'SHORT': self.root / 'scratch', 'SCCACHE': '/usr/bin/env',
             'environment_identity': lambda *_: ('fixture', {}, {}),
+            'frozen_module': lambda _, name: GATE['frozen_module'](Path(__file__).resolve().parents[2], name),
         }))
         self.write('Cargo.toml', '[workspace]\nmembers=["vm", "helper"]\nresolver="2"\n'
                    '[profile.gate]\ninherits="test"\n')

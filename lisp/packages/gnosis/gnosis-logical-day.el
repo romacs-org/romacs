@@ -70,27 +70,5 @@ OFFSET is an optional integer number of logical days.  TIME defaults to
           (decoded-time-month target)
           (decoded-time-day target))))
 
-(defun gnosis-date-diff (date &optional date2)
-  "Return the number of days from DATE through DATE2.
-DATE and DATE2 are (YEAR MONTH DAY) lists.  DATE2 defaults to the current
-logical review date.  Signal an error when DATE2 precedes DATE."
-  (let* ((end (or date2 (gnosis-date)))
-         (start-time (encode-time 0 0 0
-                                  (nth 2 date) (nth 1 date) (nth 0 date)))
-         (end-time (encode-time 0 0 0
-                                (nth 2 end) (nth 1 end) (nth 0 end)))
-         (difference (- (time-to-days end-time)
-                        (time-to-days start-time))))
-    (if (>= difference 0)
-        difference
-      (error "DATE2 must not precede DATE"))))
-
-(defun gnosis-date-later-p (date1 date2)
-  "Return non-nil when DATE1 is later than DATE2.
-Both dates are (YEAR MONTH DAY) lists."
-  (time-less-p
-   (encode-time 0 0 0 (nth 2 date2) (nth 1 date2) (nth 0 date2))
-   (encode-time 0 0 0 (nth 2 date1) (nth 1 date1) (nth 0 date1))))
-
 (provide 'gnosis-logical-day)
 ;;; gnosis-logical-day.el ends here

@@ -10,6 +10,8 @@
 ;; 100 answers, 1,650M for 300 and 18,090M for 1000, which blocked the
 ;; main VM for about 2 s.  N is 1000: a linear release of 100 answers does
 ;; too little work to be measured.
+;; No state root exists, so no draft is kept on disk: each would rewrite the
+;; session's whole queue file, minutes of setup that no count includes.
 (scaling-probe agent-answers-per-turn :n 1000 :k 3
   :setup (progn
            (scaling--agent)
@@ -19,7 +21,6 @@
                   (session (romacs-agent--make :id id :harness 'claude :state 'starting :title "answers"
                                                :dir (expand-file-name id (romacs-agent--state-root))))
                   (state (list 0 nil)))
-             (make-directory (romacs-agent-dir session) t)
              (puthash id session romacs-agent--sessions)
              (add-hook 'romacs-agent-event-functions
                        (lambda (_session event) (when (eq (plist-get event :type) 'changed) (setcar (cdr state) t))))

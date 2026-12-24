@@ -142,7 +142,6 @@ fn surviving_hash(props: &[Prop<StoreVal>], clear_sk: &[romacs_store::Key]) -> (
             StoreVal::Nil => 0u64,
             StoreVal::Int(n) => (1u64 << 62) ^ n.cast_unsigned(),
             StoreVal::Handle(handle) => (2u64 << 62) ^ u64::from(handle.slot()),
-            StoreVal::KeyList(_) => 3u64 << 62,
         };
         h = h.rotate_left(13) ^ u64::from(p.key.0).wrapping_mul(0x517C_C1B7_2722_0A95) ^ v;
     }

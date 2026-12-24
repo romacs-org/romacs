@@ -21,6 +21,8 @@
 ;;                                  through `romacs-list-cells'
 ;;   `romacs-list-group-kind'       the :kind of a group's row: a rule
 ;;                                  before each group but the first
+;;   `romacs-list-stop-function'    whether point stops on a row: not on a
+;;                                  heading among a source's rows
 ;;   `romacs-list-empty-function'   the text shown with no rows
 ;;   `romacs-list-empty-mark'       an animation ID: a Romacs mark before it
 ;;   `romacs-list-hint-function'    the last line, WIDTH wide
@@ -93,6 +95,10 @@ called with no argument; nil: `romacs-list-redraw-function'.")
   "The :kind of a group's row: a rule goes before each such row but the
 first.  Nil: no groups.")
 
+(defvar-local romacs-list-stop-function #'always
+  "Whether row motion stops on a row, a function of it: for a source's
+row, of the row itself.")
+
 (defvar-local romacs-list-rule-face 'romacs-list-rule "The face of the rule before a group.")
 
 (defvar-local romacs-list-empty-function (lambda () "")
@@ -116,7 +122,8 @@ it in a multi-line list, or nil for `hl-line-face' across its lines.")
 
 (defvar-local romacs-list-banner nil
   "Whether the list's first line is a banner: the chat's working thread
-\(romacs-working.el), moving while the list has something live.")
+\(romacs-working.el), moving while the list has something live, or a still
+line when `rule'.")
 
 (defvar-local romacs-list-live-function #'ignore
   "Whether the list's rows, its argument, have something live: its banner
@@ -292,6 +299,10 @@ native try a row, never all the rows' again."
   "How a list shows FILTER, its active filter, in `mode-line-process'."
   (and filter (list " /" (string-replace "%" "%%" filter))))
 
+(defvar-local romacs-list-filter-lighter-function #'romacs-list-filter-lighter
+  "How a list of a source's rows shows its filter in `mode-line-process',
+a function of it or nil.  `ignore' where the header says it.")
+
 (defun romacs-list-read-filter (initial show)
   "Read a list's filter in the minibuffer from INITIAL, calling SHOW with
 its text as it is typed and once read.  Quitting shows INITIAL again."
@@ -315,14 +326,17 @@ its text as it is typed and once read.  Quitting shows INITIAL again."
   (cons 'romacs-list (current-buffer)))
 
 (defun romacs-list--banner-work (rows)
-  "The banner's work for ROWS: running while they have something live."
-  (if (funcall romacs-list-live-function rows) 'running 'idle))
+  "The banner's work for ROWS: running while they have something live, or
+`rule' for one that is a line whatever goes on."
+  (cond ((eq romacs-list-banner 'rule) 'rule) ((funcall romacs-list-live-function rows) 'running) (t 'idle)))
 
 (defun romacs-list--banner (work width)
   "Return WIDTH columns of the banner for WORK, a rule when idle."
   (require 'romacs-working)
-  (if (eq work 'idle) (romacs-ui-rule :width width :face romacs-list-rule-face)
-    (romacs-working-still width work)))
+  (pcase work
+    ('rule (romacs-ui-rule :face romacs-list-rule-face))
+    ('idle (romacs-ui-rule :width width :face romacs-list-rule-face))
+    (_ (romacs-working-still width work))))
 
 ;;; Drawing
 
@@ -409,8 +423,8 @@ wanted now, defer the current row instead of rewriting its followers."
           (t (romacs-list--insert-empty)))
     (when romacs-list-hint-function (insert (funcall romacs-list-hint-function width)))
     (unless keep-banner
-      (if work (romacs-working-show (romacs-list--banner-id) (current-buffer) (point-min) width work)
-        (romacs-list--stop-banner)))
+      (if (memq work '(nil rule)) (romacs-list--stop-banner)
+        (romacs-working-show (romacs-list--banner-id) (current-buffer) (point-min) width work)))
     (setq romacs-list--drawn-work work)))
 
 (defun romacs-list--stop-banner ()
@@ -463,7 +477,9 @@ single-line lists keep emoji slack."
     (overlay-put overlay 'face (unless romacs-list-selection-box face))))
 
 (defun romacs-list--sync-selection ()
-  "Update the multi-line row selection overlay at point."
+  "Update the multi-line row selection overlay at point, the only one its
+window shows: a command may run in a window selected for it alone, as a
+drawer's, and no window change function then says that it is."
   (if-let* ((bounds (romacs-list-row-bounds)))
       (progn
         (if (overlayp romacs-list--selection-ov)
@@ -473,6 +489,7 @@ single-line lists keep emoji slack."
         (overlay-put romacs-list--selection-ov 'window (selected-window))
         (overlay-put romacs-list--selection-ov 'priority -50))
     (romacs-list--clear-selection))
+  (when romacs-list--inactive-ovs (romacs-list--unfocus (romacs-list--other-windows)))
   (force-mode-line-update))
 
 (defun romacs-list--window-row (window)
@@ -663,16 +680,28 @@ another buffer now runs the list's window hooks too."
 
 ;;; Commands
 
+(defun romacs-list--stop-p ()
+  "Whether point is on a row that row motion stops on."
+  (when-let* ((row (romacs-list-row)))
+    (funcall romacs-list-stop-function (or (plist-get row :cells) row))))
+
 (defun romacs-list--step (step)
-  "Move one row forward (STEP > 0) or backward (STEP < 0), skipping non-rows."
+  "Move one row forward (STEP > 0) or backward (STEP < 0), skipping what
+is no stop (`romacs-list-stop-function')."
   (let ((start (point)) (current (romacs-list-row)))
     (forward-line step)
-    (while (and (or (not (romacs-list-row)) (and current (eq (romacs-list-row) current)))
+    (while (and (or (not (romacs-list--stop-p)) (and current (eq (romacs-list-row) current)))
                 (not (if (> step 0) (eobp) (bobp))))
       (forward-line step))
-    (if-let* ((bounds (romacs-list-row-bounds)))
+    (if-let* (((romacs-list--stop-p)) (bounds (romacs-list-row-bounds)))
         (goto-char (car bounds))
       (goto-char start))))
+
+(defun romacs-list--to-stop ()
+  "Move off a row that is no stop, to the next one that is, else the last."
+  (when (and (romacs-list-row) (not (romacs-list--stop-p)))
+    (romacs-list--step 1)
+    (unless (romacs-list--stop-p) (romacs-list--step -1))))
 
 (defun romacs-list-next (&optional n)
   "Move to the Nth next row (previous, N negative)."

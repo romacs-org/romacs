@@ -45,8 +45,7 @@
     (let ((name (string-match "Name" grid)) (code (string-match " ls " grid)) (low (string-match "low" grid)))
       (should (memq 'romacs-markdown-table-header (ensure-list (get-text-property name 'face grid))))
       (should (memq 'romacs-markdown-code (ensure-list (get-text-property (1+ code) 'face grid))))
-      (should (memq 'romacs-markdown-strong (ensure-list (get-text-property low 'face grid))))
-      (should (memq 'romacs-ui-ruled (ensure-list (get-text-property name 'face grid)))))
+      (should (memq 'romacs-markdown-strong (ensure-list (get-text-property low 'face grid)))))
     (should-not (romacs-markdown-table-grid "no table here" 40))))
 
 (provide 'romacs-agent-markdown-tests)

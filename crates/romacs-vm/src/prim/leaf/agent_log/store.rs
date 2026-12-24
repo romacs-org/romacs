@@ -98,7 +98,8 @@ impl Leaf<'_> {
         let wait = self.agent_rows_wait(now)?;
         let words = self.list_elements(words)?.into_iter()
             .map(|word| Ok(match self.pair(word) {
-                Some((directory, _)) => Term::directory(&self.string_text(directory)?),
+                Some(_) => Term::directories(self.list_elements(word)?.into_iter()
+                    .map(|name| self.string_text(name)).collect::<Result<Vec<_>>>()?),
                 None => Term::from(self.string_text(word)?.as_str()),
             })).collect::<Result<_>>()?;
         let (loaded, busy) = if beside == Value::NIL { (Value::NIL, Value::NIL) } else {

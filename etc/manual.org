@@ -6,9 +6,9 @@ command here is shown with the key that runs it in your setup.
 
 * Vim keys
 
-On the welcome screen, press =V= for Vim keys, =H= for Vim movement with
-Emacs keys while inserting, or =E= for Emacs keys, the default. Romacs
-remembers your choice. You can also change it with
+Choose Vim or Emacs keys on the welcome screen. Press =V= for Vim keys, =H=
+for Vim movement with Emacs keys while inserting, or =E= for Emacs keys, the
+default. Romacs remembers your choice. You can also change it with
 ~romacs-save-editing-style~. The two Vim styles are experimental.
 
 In Normal state, both Vim styles select, cut, copy, paste and undo with Vim's
@@ -113,9 +113,9 @@ can use =romacs --batch=, which opens no window.
 
 * Restarting
 
-~romacs-restart~ starts a new process and brings back your windows, open
-files, unsaved edits and agent sessions. ~warm-restart-report~ says what
-came back and what didn't.
+~romacs-restart~ starts Romacs again and brings your work back. That covers
+windows, open files, unsaved edits and agent sessions. ~warm-restart-report~
+says what came back and what didn't.
 
 If the new build doesn't start, Romacs goes back to the old one.
 ~warm-restart-cancel~ cancels a restart that hasn't happened yet.

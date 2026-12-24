@@ -665,10 +665,6 @@ to be sent: romacs-agent-log-queue.el), or nil for none.")
           (t (add-hook 'change-major-mode-hook #'romacs-agent-log--stop-sweep nil t)
              (romacs-animate-start id id romacs-working-fps #'ignore #'romacs-agent-log--sweep)))))
 
-(defun romacs-agent-log--separator-field (text)
-  "TEXT as read-only chrome, including its boundary with the composer."
-  (propertize (romacs-agent-log--sealed text) 'field 'romacs-agent-log-separator))
-
 (defun romacs-agent-log--write-separator (divider rows)
   "Write DIVIDER and ROWS below the live activity, preserving the composer."
   (let* ((marker (romacs-agent-log--divider-marker))
@@ -701,16 +697,13 @@ to be sent: romacs-agent-log-queue.el), or nil for none.")
   (when romacs-agent-log--input
     (save-restriction
       (widen)
-      (let ((text (romacs-agent-log-activity-lines (romacs-agent-children-rows romacs-agent-log--session)
-                                                   romacs-agent-log-row-width))
-            (prior (romacs-agent-log-activity-bounds))
+      (let ((prior (romacs-agent-log-activity-bounds))
             (end (marker-position romacs-agent-log--end)))
         (romacs-agent-log--writing
-          (romacs-agent-log-activity-set
-           (romacs-agent-log--separator-field (if (string-empty-p text) text (concat text "\n"))) end)
+          (romacs-agent-log-activity-set romacs-agent-log--session romacs-agent-log-row-width end)
           (set-marker romacs-agent-log--end end))
         (when (and (or romacs-agent-log--jobs (eq (car romacs-agent-log--state) 'waiting))
-                   (not (eq (null prior) (string-empty-p text))))
+                   (not (eq (null prior) (null (romacs-agent-log-activity-bounds)))))
           (romacs-agent-log--separator t))))))
 
 (defun romacs-agent-log--separator (&optional force)

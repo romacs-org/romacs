@@ -14,7 +14,7 @@ mod stops;
 
 use crate::faces::{Faces, Fonts};
 use crate::line::LineText;
-use crate::{BoxStep, Shown, px, shown};
+use crate::{BoxStep, Px, Shown, px, shown};
 use romacs_display_protocol::{BoxVerticalEdges as Edges, CharCell, frame_glyphs::{RuleStyle, TreeConnector}};
 use romacs_font::cluster::representative_char_for_cluster;
 use romacs_layout_input::{PointPlace, cluster::cluster_end, stretch_advance, tab_advance};
@@ -147,7 +147,28 @@ pub(crate) struct Standing {
     /// Byte of the composed sequence from this row's start, when seen.
     composed_at: Option<u32>,
     row_height: f32,
-    mixed: bool,
+    baseline: Baseline,
+}
+
+/// Whether a row's glyphs, met one by one, stand on different baselines
+/// until the row is settled.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Baseline {
+    ascent: Option<f32>,
+    pub(crate) mixed: bool,
+}
+
+impl Baseline {
+    /// Meet a glyph ASCENT above its baseline, or an image (None), which
+    /// has its own rule. FALLBACK: its font is not its face's.
+    pub(crate) fn meet(&mut self, ascent: Option<f32>, fallback: bool) {
+        let Some(ascent) = ascent else { return };
+        self.mixed |= fallback || self.ascent.is_some_and(|first| Px(first) != Px(ascent));
+        self.ascent.get_or_insert(ascent);
+    }
+
+    /// Begin a row that shows glyphs met from here on.
+    pub(crate) fn begin_row(&mut self) { self.ascent = None; }
 }
 
 /// Whose face a glyph is drawn in: a slot of its line, or the face that
@@ -318,6 +339,13 @@ struct Character {
     mixed: bool,
 }
 
+impl Character {
+    /// Its ascent for `Baseline::meet`.
+    fn baseline(&self) -> Option<f32> {
+        (!matches!(self.shown, Shown::Image(_))).then_some(self.ascent)
+    }
+}
+
 /// A line being wrapped in a context.
 pub(crate) struct Walk<'a> {
     pub(crate) line: &'a LineText,
@@ -331,7 +359,7 @@ impl Walk<'_> {
     pub(crate) fn standing(&self, restart: &Restart, mixed: bool) -> Standing {
         let x0 = self.x0_at(restart.at);
         Standing { state: *restart, x0, x: x0, has_glyph: false, cut: None, composed_at: None,
-                   row_height: self.line.faces[0].metrics.1, mixed }
+                   row_height: self.line.faces[0].metrics.1, baseline: Baseline { ascent: None, mixed } }
     }
 
     /// The gutter of a row of the line that starts at BYTE: the line's,

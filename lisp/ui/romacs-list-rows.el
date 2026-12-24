@@ -362,7 +362,7 @@ SOURCE's, as `romacs-list-rows-redraw' keeps them.  KEEP a spot
 
 (defun romacs-list-rows--use (source view)
   "Make SOURCE, VIEW of it, the list's rows, none of them shown yet."
-  (setq mode-line-process (romacs-list-filter-lighter (plist-get view :filter)))
+  (setq mode-line-process (funcall romacs-list-filter-lighter-function (plist-get view :filter)))
   (setq romacs-list-rows--source source romacs-list-rows--view view romacs-list-rows--ends nil
         romacs-list-rows--spots nil romacs-list-rows--jump nil romacs-list-rows--rests nil romacs-list-rows--due nil
         romacs-list-rows--asked nil romacs-list-rows--named nil)
@@ -553,7 +553,9 @@ narrowed list only when ASKED: it is widened."
 
 (defun romacs-list-rows--shown ()
   "Bring the list, shown again, up to its source: its `romacs-list-shown-function'."
-  (if (romacs-list-rows-current-p) (romacs-list-rows--freshen) (romacs-list-rows-redraw))
+  (if (romacs-list-rows-current-p) (romacs-list-rows--freshen) (funcall romacs-list-redraw-function))
+  ;; Drawn while no window showed it, a window's place is one of the draw before.
+  (romacs-list-rows--windows-to-stops)
   (romacs-list-rows--schedule))
 
 (defun romacs-list-rows--renewal (id)
@@ -615,7 +617,7 @@ region, whose rows these are no more, is not active."
         (due romacs-list-rows--due) (rests romacs-list-rows--rests) (asked romacs-list-rows--asked) (done nil))
     (setq romacs-list-rows--view (plist-put (plist-put (copy-sequence view) :filter filter)
                                             :cells (mapcar #'cadr romacs-list-rows-columns))
-          mode-line-process (romacs-list-filter-lighter filter))
+          mode-line-process (funcall romacs-list-filter-lighter-function filter))
     (deactivate-mark)
     (unwind-protect (progn (romacs-list-rows--show-spots spots t) (setq done t))
       (unless done
@@ -676,7 +678,7 @@ a shorter one's text."
   (romacs-list-rows--until
    (lambda ()
      (goto-char (point-max))
-     (while (and (not (bobp)) (or (eobp) (not (get-text-property (pos-bol) 'romacs-list-row)))) (forward-line -1))
+     (while (and (not (bobp)) (or (eobp) (not (romacs-list--stop-p)))) (forward-line -1))
      (or (buffer-narrowed-p) (not (plist-get romacs-list-rows--ends :more))))
    'more))
 
@@ -691,7 +693,7 @@ mark goes to its row as it comes (`romacs-list-rows--pop-mark')."
       (push-mark)
       (romacs-list-rows--show 'last (lambda ()
                                       (goto-char (point-max))
-                                      (while (and (not (bobp)) (or (eobp) (not (get-text-property (pos-bol) 'romacs-list-row))))
+                                      (while (and (not (bobp)) (or (eobp) (not (romacs-list--stop-p))))
                                         (forward-line -1))
                                       (romacs-list-rows--place (point))
                                       (when spot (romacs-list-rows--await (list (cons 'mark spot)))))))))
@@ -714,6 +716,7 @@ and put the mark on it, so the pop goes there."
   (romacs-list-rows--until
    (lambda ()
      (goto-char (point-min))
+     (romacs-list--to-stop)
      (or (buffer-narrowed-p) (not (plist-get romacs-list-rows--ends :less))))
    'less))
 

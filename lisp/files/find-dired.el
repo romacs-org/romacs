@@ -249,8 +249,8 @@ it finishes, type \\[kill-find]."
 
     (widen)
     (kill-all-local-variables)
-    (setq buffer-read-only nil)
-    (erase-buffer)
+    (setq buffer-read-only t)
+    (let ((buffer-read-only nil)) (erase-buffer))
     (setq default-directory dir)
     ;; Start the find process.
     (let ((proc (start-file-process-shell-command
@@ -278,18 +278,19 @@ it finishes, type \\[kill-find]."
       (setq dired-subdir-alist
             (list (cons default-directory (point-min-marker)))))
     (setq-local dired-subdir-switches find-ls-subdir-switches)
-    (setq buffer-read-only nil)
-    ;; Subdir headlerline must come first because the first marker in
-    ;; subdir-alist points there.
-    (insert "  " dir ":\n")
-    (when dired-make-directory-clickable
-      (dired--make-directory-clickable))
-    ;; Make second line a ``find'' line in analogy to the ``total'' or
-    ;; ``wildcard'' line.
-    (let ((point (point)))
-      (insert "  " command "\n")
-      (dired-insert-set-properties point (point)))
+    ;; A mode hook may have cleared it.
     (setq buffer-read-only t)
+    (let ((buffer-read-only nil))
+      ;; Subdir headlerline must come first because the first marker in
+      ;; subdir-alist points there.
+      (insert "  " dir ":\n")
+      (when dired-make-directory-clickable
+	(dired--make-directory-clickable))
+      ;; Make second line a ``find'' line in analogy to the ``total'' or
+      ;; ``wildcard'' line.
+      (let ((point (point)))
+	(insert "  " command "\n")
+	(dired-insert-set-properties point (point))))
     (setq mode-line-process '(":%s"))))
 
 (defun find-dired--escaped-ls-option ()

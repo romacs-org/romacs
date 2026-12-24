@@ -96,7 +96,7 @@ drew forgotten, its markers let go, its composer kept."
   ;; What streams is dropped, not faced: its text goes too.
   (romacs-agent-log--close-stream 'discard)
   (romacs-agent-log--close-transcript)
-  (romacs-agent-log--writing (romacs-agent-log-activity-set ""))
+  (romacs-agent-log--writing (romacs-agent-log-activity-clear))
   (when romacs-agent-log--blocks
     (mapc #'romacs-agent-log--close-block (hash-table-values romacs-agent-log--blocks)))
   (dolist (ask romacs-agent-log--asks)

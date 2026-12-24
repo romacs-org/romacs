@@ -22,11 +22,12 @@
 
 ;;; Asking spent accounts again
 
-(defcustom romacs-agent-room-check-interval 600
-  "Seconds between asks of each account at its limit for its usage
-\(`romacs-agent--ask-usage'), while one is: an account whose limit reset
-early, or was lifted, gets room again without a turn on it.  nil never
-asks; the reports turns make are then all that is known."
+(defcustom romacs-agent-room-check-interval nil
+  "Seconds between automatic usage checks, or nil to disable polling.
+Set to 600 to check accounts at their limit every ten minutes for an
+early reset.  This also lets Agy refresh stale usage after a turn.
+With nil, turn reports, scheduled resumes and manual checks with
+`romacs-agent-refresh' still work."
   :type '(choice (number :tag "Seconds") (const :tag "Never" nil))
   :group 'romacs-agent)
 
