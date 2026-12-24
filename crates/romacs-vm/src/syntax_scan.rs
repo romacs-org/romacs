@@ -205,7 +205,7 @@ impl From<CommentHalt> for Halt {
 }
 
 /// struct `lisp_parse_state`, as `parse-partial-sexp` reads and returns it.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, romacs_snapshot::Snapshot)]
 pub(crate) struct ParseState {
     pub depth: i64,
     pub instring: i32,
@@ -270,7 +270,7 @@ impl Default for ParseState {
 /// escaped end used up (`forw_comment` decrements before it tests the
 /// escape, and from 0 never ends the comment). The list reads it as
 /// outside any comment; `spent` marks it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, romacs_snapshot::Snapshot)]
 pub(crate) struct Continuation {
     pub in_symbol: bool,
     pub top_last: i64,
