@@ -95,6 +95,17 @@ SETTLED (`romacs-agent-ui--shown-key')."
                                                            (romacs-agent-failed child)))))
     row))
 
+(defvar romacs-agent-summary--worker-rows (make-hash-table :test #'eq :weakness 'key)
+  "Rows by source list.  A child refresh replaces that list.")
+
+(defun romacs-agent-summary--workers (rows settled)
+  ;; Settled leads also consult the children's current delivery state.
+  (when rows
+    (or (and (not settled) (gethash rows romacs-agent-summary--worker-rows))
+        (let ((data (romacs-agent-summary--plain
+                     (mapcar (lambda (row) (romacs-agent-summary--worker row settled)) rows))))
+          (if settled data (puthash rows data romacs-agent-summary--worker-rows))))))
+
 (cl-defgeneric romacs-agent-summary--entries (source id)
   "SOURCE's session ID, nil when none is known by ID, else with ID nil
 every session SOURCE shows, as a list of (ID STAMP KNOWN . MAKE): STAMP
@@ -234,8 +245,6 @@ known of its parent."
             :context-window (romacs-agent-context-window session)
             :activity doing :turn-start (romacs-agent-turn-start session)
             :children-summary (romacs-agent-children-summary session)
-            :children-rows (mapcar (lambda (row) (romacs-agent-summary--worker row (eq key 'settled)))
-                                    (romacs-agent-children-rows session))
             :pending-selection (romacs-agent--without (romacs-agent-pending-selection session) '(:timer))
             :waiting-count (hash-table-count (romacs-agent-approvals session))
             :queue-length (romacs-agent-queue-length session)
@@ -266,6 +275,8 @@ its user: as data, its reply shared, not copied
           (romacs-agent-summary-turns summary) (romacs-agent-turns session)
           (romacs-agent-summary-turns-uncounted summary) (and (gethash session romacs-agent--turns-partial) t)
           (romacs-agent-summary-cancelled summary) (romacs-agent-cancelled session)
+          (romacs-agent-summary-children-rows summary)
+          (romacs-agent-summary--workers (romacs-agent-children-rows session) (eq (romacs-agent-summary-state-key summary) 'settled))
           (romacs-agent-summary-objective summary) (romacs-agent-summary--plain (plist-get options :objective))
           (romacs-agent-summary-role summary) (romacs-agent-summary--plain (plist-get options :role))
           (romacs-agent-summary-worktree summary) (romacs-agent-summary--plain (plist-get options :worktree))
