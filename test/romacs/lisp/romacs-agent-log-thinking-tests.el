@@ -226,6 +226,20 @@
           (should (<= (string-width line) 10)))
         (should-not (string-match-p "\r\\|old\\|progress" (buffer-string)))))))
 
+(ert-deftest romacs-agent-log-live-output-narrower-than-ellipsis ()
+  (dolist (harness '(claude codex agy))
+    (dolist (width '(0 1 2))
+      (romacs-agent-log-thinking-tests--with-chat
+        (setf (romacs-agent-harness romacs-agent-log--session) harness)
+        (let ((romacs-agent-log-output-width width) (truncate-string-ellipsis "..."))
+          (draw :type 'tool :state 'started :name "Bash" :id "a")
+          (draw :type 'tool-output :id "a" :text "a界界界")
+          (goto-char (point-min))
+          (search-forward "line so far\n")
+          (skip-chars-forward " ")
+          (should (equal (buffer-substring-no-properties (point) (pos-eol))
+                         (if (zerop width) "" "a"))))))))
+
 (ert-deftest romacs-agent-log-live-output-keeps-selection ()
   (dolist (harness '(claude codex agy))
     (romacs-agent-log-thinking-tests--with-chat

@@ -531,7 +531,9 @@ show)."
   (when (string-search "\r" line)
     (setq line (string-trim-right line "\r+")
           line (substring line (string-match-p "[^\r]*\\'" line))))
-  (truncate-string-to-width line romacs-agent-log-output-width nil nil (truncate-string-ellipsis)))
+  (let ((ellipsis (truncate-string-ellipsis)))
+    (truncate-string-to-width line romacs-agent-log-output-width nil nil
+                              (and (<= (string-width ellipsis) romacs-agent-log-output-width) ellipsis))))
 
 (defun romacs-agent-log--live-place (pos live under growth)
   "Where POS in LIVE..UNDER will be after GROWTH more lines, from the end."
