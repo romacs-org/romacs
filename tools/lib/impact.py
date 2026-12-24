@@ -257,7 +257,7 @@ QUICK_TOOLS = {
     'tools/lib/python_tests.py': ('test_python_tests',),
     'tools/lib/test_modules.py': ('test_test_modules', 'test_impact'),
 }
-# Python suites that judge the tree's layout, and the paths they judge, for the edit loop.
+# Python suites that judge paths by pattern, most of them the tree's layout, for the edit loop.
 QUICK_LAYOUT = (
     (re.compile(r'^test/.*\.el$'), 'test_nonincremental_ert'),
     (re.compile(r'^crates/romacs-vm-gui/harness/.*_live\.py$'),
@@ -265,6 +265,9 @@ QUICK_LAYOUT = (
     (re.compile(r'^lisp/'), 'test_lisp_layout'),
     (re.compile(r'^(?:ARCHITECTURE\.md|Cargo\.toml|crates/[^/]+/Cargo\.toml)$'), 'test_architecture_map'),
     (re.compile(r'^(?:scripts/|tools/[^/]+\.py$)'), 'test_tools_layout'),
+    (re.compile(r'^tools/cef/'), 'test_cef_packaging'),
+    (re.compile(r'^tools/(?:compat$|lib/compat_)'), 'test_compat'),
+    (re.compile(r'^tools/(?:romacs-headless|lib/headless_mcp\.py)$'), 'test_headless'),
 )
 # The source inventories dev-check compares with the tree, and what each reads.
 QUICK_INVENTORIES = {
@@ -400,13 +403,19 @@ def users_of(gone, root):
     if path.suffix == '.el':
         terms += [rf"\(require +'{stem}($|[ )])", rf'\((load|load-library|autoload|declare-function) [^"]*"{stem}"']
     elif path.suffix == '.py':
-        terms.append(rf'^ *(import|from) +([[:alnum:]_, ]+, *)?{stem}($|[^[:alnum:]_])')
+        terms += [rf'^ *(import|from) +([[:alnum:]_, ]+, *)?{stem}($|[^[:alnum:]_])', rf"'{stem}'"]
     command = ['git', 'grep', '--untracked', '-lzE', *(arg for term in terms for arg in ('-e', term)),
                '--', '.', *(f':(exclude){docs}' for docs in ('*.md', '*.org', 'ledger', 'test/gnu/baseline'))]
     done = subprocess.run(command, cwd=root, capture_output=True, text=True)
     if done.returncode > 1:
         raise RuntimeError(f'git grep: {done.stderr.strip()}')
     found = {name for name in done.stdout.split('\0') if name}
+    if test := re.fullmatch(r'(crates/[^/]+)/tests/([^/]+)\.rs', gone):
+        package = test[1].removeprefix('crates/')
+        found |= {listing for listing, entry in ((f'{test[1]}/tests/all/standalone.txt', f'{test[2]}:'),
+                                                 (NONINCREMENTAL_TESTS, rf'{package}::(?:{test[2]} |\S+ {test[2]}::)'))
+                  if (file := pathlib.Path(root) / listing).is_file()
+                  and re.search(f'(?m)^{entry}', file.read_text())}
     if gone.startswith('lisp/') and path.suffix == '.el':
         suites = [p for d in ERT_ROOTS for p in (pathlib.Path(root) / d).rglob('*.el')]
         named = set(ert_names(path.stem, [p.name for p in suites]))
@@ -435,10 +444,16 @@ def settle_deleted(paths, root):
     return kept, deleted, unused
 
 
+# The GNU runner's own code. python_contract.rs runs the Python suites that judge it.
+GNU_RUNNER = re.compile(r'^test/gnu/(?:[^/]+\.py|harness/.+\.el)$')
+
+
 def quick_paths(paths):
-    """Run host-dependent Python suites through the tests which supply their binaries."""
+    """Run host-dependent Python suites through the tests which supply their
+    binaries, and the GNU runner's own code through its contract tests too."""
     import python_tests
-    return {python_tests.ELSEWHERE.get(path, path) for path in paths}
+    contract = {python_tests.ELSEWHERE['test/gnu/tests/test_ert_report.py']} if any(map(GNU_RUNNER.match, paths)) else set()
+    return contract.union(python_tests.ELSEWHERE.get(path, path) for path in paths)
 
 
 def python_files(paths, quick=False):
@@ -775,11 +790,24 @@ def runs(answer, root, leave=(), structural=None):
     return [(package, flags(package), ' | '.join(found)) for package, found in sorted(terms.items())]
 
 
-def quick_units(targets, whole, readers):
+def without_units(package, paths, root):
+    """Whether no unit test can judge PATHS in PACKAGE: it has none, or they are
+    in a program that turns its own off."""
+    source = pathlib.Path(package['manifest_path']).parent / 'src'
+    if source.is_dir() and not any('#[test]' in file.read_text() for file in source.rglob('*.rs')):
+        return True
+    off = [pathlib.Path(t['src_path']).parent for t in package['targets'] if 'bin' in t['kind'] and not t['test']]
+    return any(home in (pathlib.Path(root) / path).parents for home in off for path in paths)
+
+
+def quick_units(targets, whole, readers, blind):
     """(cargo flags, filter terms) of a package's unit tests: every one of its
-    TARGETS when WHOLE, else the library's named READERS."""
+    TARGETS when WHOLE, else the library's named READERS. When BLIND to the
+    change (`without_units`), its test files in their place."""
     if not whole:
         return (['--lib'], [f'test(={test})' for test in readers]) if readers else ([], [])
+    if blind:
+        return (['--tests'], ['all()']) if any('test' in t['kind'] for t in targets) else ([], [])
     kinds = {kind for t in targets if t['test'] for kind in t['kind']}
     flags = ['--lib'] if kinds & {'lib', 'proc-macro', 'rlib'} else []
     flags += ['--bins'] if 'bin' in kinds else []
@@ -794,8 +822,7 @@ def quick_files(root, package, targets, names, bootstrap=False):
     homes = {}
     for name in sorted(names):
         if name in folded or name in live:
-            target = name if f'{package}::{name}' in SOURCE_RULES else folded.get(name, name)
-            homes.setdefault(target, []).append(name)
+            homes.setdefault(folded.get(name, name), []).append(name)
     flags, terms = [], []
     for target, held in sorted(homes.items()):
         flags += ['--test', target]
@@ -810,13 +837,13 @@ def quick_files(root, package, targets, names, bootstrap=False):
 
 
 def quick_select(paths, root, metadata):
-    """`select`'s answer for the edit loop, and which of the workspace's own Cargo
-    files it leaves unjudged. They reach every package, but beside a crate's
-    changed manifest the lock file only records that crate's change."""
+    """`select`'s answer for the edit loop, and the paths it leaves unjudged, which
+    reach everything. Beside a crate's changed manifest the lock file is taken
+    to record that crate's change alone."""
     paths = [path for path in paths if path not in BOOTSTRAP_READERS]
     answer = select(paths, root, metadata, direct=True)
     unjudged = set(answer['reasons'])
-    if not unjudged or not unjudged <= {'Cargo.toml', 'Cargo.lock'}:
+    if not unjudged:
         return answer, []
     if any(re.fullmatch(r'crates/[^/]+/Cargo\.toml', path) for path in paths):
         unjudged.discard('Cargo.lock')
@@ -824,15 +851,14 @@ def quick_select(paths, root, metadata):
 
 
 def quick_runs(paths, root, metadata):
-    """Return (focused runs, packages and Cargo files without a focused target).
+    """Return (focused runs, packages and paths without a focused target).
     Select unit targets of directly changed crates, directly reached test
     files, the named readers of bootstrap Lisp (BOOTSTRAP_READERS) and, when
     romacs-vm or the VM source-rule tests changed, all SOURCE_RULES. No
     downstream expansion."""
     answer, unjudged = quick_select(paths, root, metadata)
-    if answer['everything']:
-        return [], []
-    targets = {p['name']: p['targets'] for p in metadata['packages'] if p['id'] in metadata['workspace_members']}
+    members = {p['name']: p for p in metadata['packages'] if p['id'] in metadata['workspace_members']}
+    targets = {name: package['targets'] for name, package in members.items()}
     readers, files = {}, {}
     bootstrap = bool(BOOTSTRAP_READERS.keys() & set(paths))
     if bootstrap:
@@ -846,10 +872,13 @@ def quick_runs(paths, root, metadata):
         files.setdefault(package, set()).add(name)
     runs, missing = [], []
     for package in sorted(answer['packages'].keys() | files.keys() | readers.keys()):
-        units, unit_terms = quick_units(targets[package], package in answer['packages'], readers.get(package))
-        tests, test_terms = quick_files(root, package, targets[package], files.get(package, ()), bootstrap)
+        whole = package in answer['packages']
+        blind = whole and without_units(members[package], paths, root)
+        units, unit_terms = quick_units(targets[package], whole, readers.get(package), blind)
+        tests, test_terms = ([], []) if blind else \
+            quick_files(root, package, targets[package], files.get(package, ()), bootstrap)
         if units or tests:
-            everything = package in answer['packages'] and not tests
+            everything = whole and not tests
             runs.append((package, units + tests, 'all()' if everything else ' | '.join(unit_terms + test_terms)))
         else:
             missing.append(package)

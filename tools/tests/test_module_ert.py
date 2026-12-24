@@ -70,6 +70,7 @@ class ModuleERT(unittest.TestCase):
         result = self.invoke('--selector', 'fixture-skip')
         self.assertEqual(result.returncode, 2)
         self.assertIn('All selected tests skipped', result.stderr)
+        self.assertRegex(result.stdout, r'(?m)^SKIP ')
 
     def test_empty_invalid_selectors_and_load_errors(self):
         for selector in ['"absent"', '(invalid-selector)', '"["']:

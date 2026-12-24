@@ -128,7 +128,9 @@ class Deleted(unittest.TestCase):
                            'tools/caller': "run('tools/my-tool')", 'tools/near': 'my-tool-2 a-my-tool',
                            'tools/lib/reader.py': 'import os, my_module', 'README.md': 'my-tool my-lib.el',
                            'crates/p/tests/live.rs': 'load("p-test.el") // #[path = "shared.rs"]',
-                           'tools/tests/test_user.py': 'import test_shared'}.items():
+                           'tools/tests/test_user.py': 'import test_shared', 'tools/lib/map.py': "('test_named',)",
+                           'crates/p/tests/all/standalone.txt': 'lone: owns its process',
+                           impact.NONINCREMENTAL_TESTS: 'p::all folded::costs # why\np::lone wakes # why\nother::all gone::costs # why'}.items():
             (self.root / path).parent.mkdir(parents=True, exist_ok=True)
             (self.root / path).write_text(text + '\n')
         subprocess.run(['git', 'init', '-q', self.root], check=True)
@@ -138,7 +140,10 @@ class Deleted(unittest.TestCase):
                             ('tools/my-tool', {'tools/caller'}), ('tools/lib/my_module.py', {'tools/lib/reader.py'}),
                             ('crates/p/tests/p-test.el', {'crates/p/tests/live.rs'}),
                             ('crates/p/tests/shared.rs', {'crates/p/tests/live.rs'}),
-                            ('tools/tests/test_shared.py', {'tools/tests/test_user.py'})):
+                            ('tools/tests/test_shared.py', {'tools/tests/test_user.py'}),
+                            ('tools/tests/test_named.py', {'tools/lib/map.py'}),
+                            ('crates/p/tests/folded.rs', {impact.NONINCREMENTAL_TESTS}),
+                            ('crates/p/tests/lone.rs', {'crates/p/tests/all/standalone.txt', impact.NONINCREMENTAL_TESTS})):
             with self.subTest(gone=gone):
                 self.assertEqual(impact.settle_deleted([gone], self.root), (users, {gone}, []))
 
@@ -168,7 +173,6 @@ class SourceRules(unittest.TestCase):
         expected_flags = [flag for name in named for flag in ('--test', name)]
         for path in (
             'crates/romacs-vm-test-build/tests/no_remote_references.rs',
-            'crates/romacs-vm-test-build/tests/host_boundary_fixtures/src/live.rs',
             'crates/romacs-vm-test-build/tests/support/vm_root.rs',
         ):
             with self.subTest(path=path):
@@ -177,6 +181,10 @@ class SourceRules(unittest.TestCase):
                     self.assertIn(list(flag_pair), [flags[i:i + 2] for i in range(len(flags) - 1)])
                 for name in named:
                     self.assertIn(f'binary_id(=romacs-vm-test-build::{name})', rule)
+
+        # The crate's own code has no unit test, so all its test files run.
+        for path in ('src/lib.rs', 'tests/host_boundary_fixtures/src/live.rs'):
+            self.assertEqual(quick_runs('crates/romacs-vm-test-build/' + path), {'romacs-vm-test-build': (['--tests'], 'all()')})
 
     def test_other_edits_run_no_rule(self):
         self.assertNotIn('host_boundary_lint', str(quick_runs('crates/romacs-vm/tests/quit_async.rs', SUBR)))
