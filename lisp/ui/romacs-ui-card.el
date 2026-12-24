@@ -163,7 +163,7 @@ the next row's; the box of a plain row takes the whole of its last line,
 for letters that go below it.  A row SPACED starts
 with a blank line, which its box leaves out."
   (let ((above (cond (spaced (- 1 (default-line-height))) (t -1)))
-        (below (if card -9 0)))
+        (below (if card -7 0)))
     `(romacs-block :id ,id :face ,face :edge ,edge :radius 8 :bleed (0 . ,(cons above below)))))
 
 (defun romacs-ui-rule-line (face)

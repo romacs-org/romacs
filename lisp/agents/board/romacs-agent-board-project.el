@@ -90,7 +90,10 @@ FOLD `open' shows them all; the row KEEP, by its id, never goes."
     (cons (list :kind 'section :id (cons 'section section) :section section :closed (eq fold 'closed)
                 :recorded (and project (romacs-agent-board--recorded project))
                 :cwd (plist-get project :cwd) :project (plist-get project :project)
-                :counts (and project (romacs-agent-board--counts rows)) :total (length rows))
+                :counts (and project (romacs-agent-board--counts rows))
+                :asks (unless project
+                        (let ((failed (cl-count-if (lambda (row) (memq (romacs-agent-board--row-priority row) '(failed unstarted))) rows)))
+                          (list (- (length rows) failed) failed))))
           (unless (eq fold 'closed)
             (if project (romacs-agent-board--folded section rows fold keep) rows)))))
 

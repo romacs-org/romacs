@@ -86,7 +86,8 @@
     ;; The board and the answering layer
     (board-mark "•" "Before a thread on the board that works or has news")
     (board-history "◇" "Before a session from history on the board")
-    (board-closed "›" "After a project on the board whose threads are folded")
+    (board-closed "▸" "Before what the board folds")
+    (board-open "▾" "Before a project on the board whose threads show")
     (off "·" "Off: an instance disabled, an account not picked")
     (picked "●" "A choice picked, one of several")
     (unpicked "○" "A choice not picked, one of several")

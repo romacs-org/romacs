@@ -36,7 +36,8 @@
     ("starting" "romacs" starting 1 :turn-start 1)
     ("working" "Full gate runtime and memory reduction" running 9 :turn-start 660
      :options (:objective "Lead one test command (tools/test), cheap fresh builds and the Forge boundary"))
-    ("tool" "Verus for the Rust codebase" running 2 :turn-start 5000 :activity "Bash" :options (:objective "Delete the dead models"))
+    ("tool" "Verus for the Rust codebase" running 2 :turn-start 5000 :activity "Bash" :options (:objective "Delete the dead models")
+     :reply "The dead models are gone, 3 proofs stay.")
     ("tool-long" ,romacs-agent-board-gallery-long running 2 :turn-start 86000 :activity "mcp__romacs__romacs_orchestrator_capabilities")
     ("lead" "Elisp tree review" idle 30)
     ("lead-tool" "Cards against Electron" running 3 :turn-start 200 :activity "Edit" :options (:objective "Lead the motion campaign: cheap animations as their own module, on one clock"))

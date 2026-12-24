@@ -82,6 +82,24 @@ WIDTH columns wide."
           (should (if (= step 1) (> (window-start) (point-min))
                     (<= (window-start) (car (romacs-list-row-bounds (romacs-list--find '(section . needs))))))))))))
 
+;; Defect: shown again by RET, not TAB, a project at the bottom had its
+;; first thread cut.
+(ert-deftest romacs-agent-board-gallery-ret-unfolds-in-sight ()
+  (romacs-agent-board-gallery-tests--with
+    (save-window-excursion
+      (switch-to-buffer (current-buffer))
+      (draw 55)
+      (let ((last (car (last (seq-filter (lambda (row) (eq (plist-get row :kind) 'section)) (romacs-list-shown-rows))))))
+        (setq romacs-agent-board--folds (list (cons (plist-get last :section) 'closed)))
+        (draw 55)
+        (cl-letf (((symbol-function 'pos-visible-in-window-p)
+                   (lambda (at &rest _) (<= (count-lines (window-start) at) 20))))
+          (romacs-list-goto (plist-get last :id))
+          (set-window-start nil (save-excursion (forward-line -18) (point)) t)
+          (romacs-agent-board-open)
+          (should (eq (plist-get (romacs-list-row) :kind) 'thread))
+          (should (pos-visible-in-window-p (1- (cdr (romacs-list-row-bounds))))))))))
+
 ;; Defect: the counts of a folded project ran past a narrow drawer.
 (ert-deftest romacs-agent-board-gallery-folded-headings-fit ()
   (romacs-agent-board-gallery-tests--with

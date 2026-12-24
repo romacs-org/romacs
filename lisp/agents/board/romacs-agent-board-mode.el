@@ -55,7 +55,7 @@
 
 (defun romacs-agent-board--show-whole ()
   "Scroll to the entry a command moved to; a wheel leaves point be."
-  (when (memq this-command '(romacs-list-next romacs-list-previous romacs-agent-board-toggle-fold))
+  (when (memq this-command '(romacs-list-next romacs-list-previous))
     (romacs-list-show-whole)))
 
 (defun romacs-agent-board--selected-row ()
@@ -377,6 +377,8 @@ threads it folds, show those, or fewer again."
                               (mapcar (lambda (row) (plist-get row :id)) (romacs-list-shown-rows))))
          (and rest (cons 'fold section))
          (cons 'section section)))
+    ;; Here, as RET and a click fold too.
+    (romacs-list-show-whole)
     (romacs-list-highlight)
     (romacs-agent-board--acknowledge)))
 

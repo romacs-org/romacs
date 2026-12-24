@@ -30,11 +30,16 @@ that motion does not stop on."
 
 (defun romacs-list-show-whole (&optional ahead)
   "Scroll the selected window by whole rows until the row at point shows
-with AHEAD more after it, one by default."
+with AHEAD more after it, two by default, and one before it: what comes
+next shows either way."
   (when (and (eq (window-buffer) (current-buffer)) (romacs-list-row))
-    (let* ((top (romacs-list-whole--top (point))) (end (romacs-list-whole--end (point) (or ahead 1)))
+    (let* ((top (romacs-list-whole--top (point))) (end (romacs-list-whole--end (point) (or ahead 2)))
+           (before (cond ((= top (point-min)) top)
+                         ((romacs-list-row-bounds (1- top)) (romacs-list-whole--top (1- top)))
+                         ;; What stands over the first row.
+                         (t (save-excursion (goto-char (1- top)) (pos-bol)))))
            (was (window-start)) (bounds (romacs-list-row-bounds was))
-           (start (min top (if bounds (car bounds) was))))
+           (start (min before (if bounds (car bounds) was))))
       (unless (= start was) (set-window-start nil start t))
       (while (and (< start top) (not (pos-visible-in-window-p (1- end))))
         (setq start (min top (cdr (or (romacs-list-row-bounds start)
