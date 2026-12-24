@@ -168,11 +168,12 @@ Return plist (:beg BEG :end END :indent STR :lines ((BOL EOL PARSED) ...))."
 The table's columns are WIDTHS wide and LOOK is `romacs-org-table-look's.
 A rule takes no line: the row above it shows it."
   (pcase-let* ((`(,bol ,eol ,row ,kind ,bottom) line) (rule (eq kind 'hline))
+               (last (eq line (cl-find 'hline (plist-get prep :rows) :key (lambda (line) (nth 3 line)) :test-not #'eq :from-end t)))
                (ov (romacs-org-table--overlay window bol (if rule (min (point-max) (1+ eol)) eol))))
     (overlay-put ov 'priority 10)
-    (overlay-put ov 'romacs-org-table-meta (list :kind kind :bottom bottom :look look))
+    (overlay-put ov 'romacs-org-table-meta (list :kind kind :last last :look look))
     (if rule (overlay-put ov 'invisible t)
-      (overlay-put ov 'romacs-block (romacs-org-table-row-block look kind))
+      (overlay-put ov 'romacs-block (romacs-org-table-row-block look kind last))
       (overlay-put ov 'display (romacs-org-table-render-row
                                 row widths kind (plist-get prep :indent) bottom (plist-get prep :right) (cadr look))))))
 
@@ -191,7 +192,7 @@ A rule takes no line: the row above it shows it."
     (cl-loop for (bol eol) in lines for (row . rest) on rows for idx from 0
              for kind = (romacs-org-table--row-kind row idx header-idx body-num)
              ;; Its box parts a header from the rows below it.
-             for bottom = (and (not (eq kind 'header)) (eq (car rest) 'hline) (cl-some #'consp rest))
+             for bottom = (and (eq (car rest) 'hline) (cl-some #'consp rest))
              do (when (memq kind '(nil alt)) (cl-incf body-num))
              (aset index idx (list bol eol row kind bottom)))
     index))
@@ -429,9 +430,9 @@ not starting with `|' is never looked up."
 (defun romacs-org-table--set-row-active (ov active)
   "Stand OV's row on the box of the row at point when ACTIVE, else on its own."
   (when (and ov (overlay-buffer ov))
-    (pcase-let (((map :kind :look) (overlay-get ov 'romacs-org-table-meta)))
+    (pcase-let (((map :kind :last :look) (overlay-get ov 'romacs-org-table-meta)))
       (unless (memq kind '(hline header))
-        (overlay-put ov 'romacs-block (romacs-org-table-row-block look (if active 'active kind)))))))
+        (overlay-put ov 'romacs-block (romacs-org-table-row-block look (if active 'active kind) last))))))
 
 (defun romacs-org-table--update-active-row ()
   "Highlight the selected window's rendered table row at point, clearing the

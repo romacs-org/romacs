@@ -121,6 +121,9 @@ any, which only the states (`romacs-ui-faces--states') keep apart.")
 (defface romacs-ui-code-surface '((t :inherit romacs-ui-surface))
   "The surface a block of code stands on, in a chat and in a file.")
 
+(defface romacs-ui-table-surface '((t :inherit romacs-ui-surface))
+  "The surface a chat's table stands on: its hairlines are a rule's.")
+
 (defconst romacs-ui-who-faces (vconcat (seq-drop romacs-ui-hue-faces 4))
   "The hues that say who, where a card also says how it went: cyan, blue,
 violet and magenta, none near an error's red, a warning's amber or a
@@ -494,6 +497,9 @@ of `romacs-ui-selected-tones': outlined near the text's own colour."
     (romacs-ui-faces--with-note
      colours
      `((romacs-ui-surface ,@(romacs-ui-faces--surface-look colours nil))
+       ,(let ((fill (romacs-ui-faces-surface (plist-get colours :bg) (plist-get colours :fg))))
+          (list 'romacs-ui-table-surface :background fill
+                :foreground (romacs-ui-faces--on (romacs-color-mix fill (plist-get colours :fg) 0.26) (list fill) 1.6)))
       ,muted
       ,@(romacs-ui-faces--selected colours)
       ,@(mapcar (lambda (tone) (cons (romacs-ui-surface-face tone)

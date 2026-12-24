@@ -46,7 +46,7 @@ LABELS, LINKS and the pieces of SOURCE on `romacs-agent-log-table'."
       (propertize (apply #'romacs-ui-block grid :extent 'fit
                          ;; A line in the middle of the three columns between two cells.
                          :columns (mapcar (lambda (start) (- start 1.5)) starts)
-                         (cdr (romacs-ui-card-look nil)))
+                         (plist-put (cdr (romacs-ui-card-look nil)) :face 'romacs-ui-table-surface))
                   'romacs-agent-log-table
                   (list source (cons natural (and (< width natural) width))
                         (length grid) romacs-markdown-link-descriptive labels links pieces)))))

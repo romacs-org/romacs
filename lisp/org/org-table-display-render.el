@@ -320,10 +320,10 @@ Each ends where PLACES has the next one start, so a glyph wider than its
 columns moves no cell after it."
   (let ((line (apply #'concat " "
                      (cl-loop for text in cells for width in widths
-                              for (start next) on (romacs-org-table--starts widths) for place in places
+                              for (start next) on (romacs-org-table--starts widths) for place = (pop places)
                               collect (romacs-org-table--pad text width (pop right))
-                              collect (propertize (make-string (- next start width) ?\s)
-                                                  'display `(space :align-to (,place)))))))
+                              for gap = (make-string (- next start width) ?\s)
+                              collect (if place (propertize gap 'display `(space :align-to (,place))) gap)))))
     (add-face-text-property 0 (length line) face t line)
     (concat indent line)))
 
@@ -346,6 +346,9 @@ each starts.  When BOTTOM-P is non-nil a section ends here: rule it below."
   "Total display column width of a rendered table for column WIDTHS."
   (+ (apply #'+ widths) (romacs-org-table--overhead (length widths))))
 
+(defconst romacs-org-table--foot 3
+  "Pixels a table's card goes on below its last row.")
+
 (defun romacs-org-table-look (widths left unit)
   "How a table with columns of WIDTHS, LEFT columns in, stands in a window
 whose text's columns are UNIT pixels wide: (CARD PLACES LEFT).  CARD is its
@@ -355,16 +358,17 @@ LEFT where the table does."
   (let* ((half (/ (length (romacs-org-table--gutter (length widths))) 2.0))
          (starts (cl-loop for start in (cdr (romacs-org-table--starts widths)) collect (+ left start)))
          (left (list (* unit left))))
-    (list `(romacs-block :face romacs-org-table-rule :edge t :radius 8 :extent fit :left ,left :bleed (0 . 3)
+    (list `(romacs-block :face romacs-org-table-rule :edge t :radius 8 :extent fit :left ,left :bleed (0 . (0 . ,romacs-org-table--foot))
                          :columns ,(cl-loop for start in (butlast starts) collect (list (* unit (- start half)))))
           (cl-loop for start in starts collect (* unit start))
           left)))
 
-(defun romacs-org-table-row-block (look &optional kind)
+(defun romacs-org-table-row-block (look &optional kind last)
   "The `romacs-block' of a row of KIND in a table of LOOK: its card, and a
-box in it for a header, every other row and the one at point."
+box in it for a header, every other row and the one at point.  The LAST
+row's goes down to the card's own edge."
   (if-let* ((face (pcase kind ('header 'romacs-org-table-row-header) ('alt 'romacs-org-table-row-alt) ('active 'romacs-org-table-row-active))))
-      (list (car look) `(romacs-block :face ,face :radius 6 :extent fit :left ,(nth 2 look) :bleed (-3 . 0)))
+      (list (car look) `(romacs-block :face ,face :radius 0 :extent fit :left ,(nth 2 look) :bleed (0 . (0 . ,(if last romacs-org-table--foot 0)))))
     (car look)))
 
 (provide 'org-table-display-render)

@@ -73,6 +73,10 @@
           "| b    | short                                                      | 22 |\n")
   "A table wider than a half-width window.")
 
+;; Defect: a row drawn without its cells' places losing the cells.
+(ert-deftest romacs-org-table-a-row-without-places-has-its-cells ()
+  (should (equal (split-string (substring-no-properties (romacs-org-table-render-row '("one" "two") '(3 3)))) '("one" "two"))))
+
 (ert-deftest org-table-display-scroll-inside-table-and-source ()
   "A clipped table keeps its column layout and offscreen fences stay effective."
   (org-table-display-tests--with
@@ -575,7 +579,7 @@ flag or undo."
       (dolist (active '(nil t nil))
         (romacs-org-table--set-row-active ov active)
         (should (equal (overlay-get ov 'display) " 2           4      8% ")))
-      (should (plist-get (overlay-get ov 'romacs-org-table-meta) :bottom)))
+      (should (memq 'romacs-org-table-bottom-rule (ensure-list (get-text-property 0 'face (overlay-get ov 'display))))))
     (forward-line 1)
     (should (overlay-get (romacs-org-table--overlay-at (point)) 'invisible))
     (goto-char (point-min))
