@@ -245,8 +245,8 @@ One on its way is seen for a moment, and has fewer."
 (dolist (cols '(2 4))
   (dotimes (wound (length romacs-working--wound))
     (let ((film (romacs-working--film cols wound)))
-      ;; Still, its strands cross off its middle: a twist, and no infinity sign.
-      (define-film film :columns cols :still (if (= wound 3) 5 0)
+      ;; Still, it shows the first: its strands cross in the middle.
+      (define-film film :columns cols
         :frames (romacs-working--frames cols (aref romacs-working--wound wound)))
       (put film 'romacs-working-wound wound))))
 
