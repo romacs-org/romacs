@@ -151,9 +151,3 @@ pub fn standard_syntax_class_for_code(code: u32) -> SyntaxClass {
         _ => SyntaxClass::Whitespace,
     }
 }
-
-#[inline]
-#[must_use]
-pub fn standard_syntax_class_for_char(ch: char) -> SyntaxClass {
-    standard_syntax_class_for_code(ch as u32)
-}

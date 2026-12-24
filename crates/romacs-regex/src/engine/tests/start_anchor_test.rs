@@ -3,7 +3,7 @@
 
 use crate::engine::pattern::{MatchRegisters, regex_compile};
 use crate::engine::search::starts::StartAnchor;
-use crate::engine::syntax::DefaultSyntaxLookup;
+use crate::standard::Standard;
 use crate::test_utils::{attempts, every_start, re_search};
 
 fn anchor_of(pattern: &str) -> StartAnchor {
@@ -51,14 +51,14 @@ fn an_anchored_search_tries_line_starts_only() {
     for pattern in ["^zzz", "\\(?:^ +\\*\\|^-\\) \\(q+\\)", "\\(^zzz\\|^yyy\\)"] {
         let compiled = regex_compile(pattern, false, false).expect("pattern compiles");
         for (start, range) in [(0, size), (text.len(), -size)] {
-            let (found, tried) = attempts(|| re_search(&compiled, text, start, range, &DefaultSyntaxLookup, 0));
+            let (found, tried) = attempts(|| re_search(&compiled, text, start, range, &Standard, 0));
             assert_eq!(found, None);
             assert_eq!(tried, line_starts, "{pattern:?} from {start}");
         }
     }
     let compiled = regex_compile("\\`zzz", false, false).expect("pattern compiles");
     for (start, range, tries) in [(0, size, 1), (1, size - 1, 0), (text.len(), -size, 1), (text.len(), 1 - size, 0)] {
-        let (_, tried) = attempts(|| re_search(&compiled, text, start, range, &DefaultSyntaxLookup, 0));
+        let (_, tried) = attempts(|| re_search(&compiled, text, start, range, &Standard, 0));
         assert_eq!(tried, tries, "from {start} over {range}");
     }
 }
@@ -67,7 +67,7 @@ fn an_anchored_search_tries_line_starts_only() {
 /// equals the exhaustive oracle, forward and backward, at every start.
 #[test]
 fn alternation_anchor_fuzz_agrees_with_the_exhaustive_oracle() {
-    let syntax = DefaultSyntaxLookup;
+    let syntax = Standard;
     let mut rng = crate::test_utils::Rng(0x0a17_c0de);
     let atoms = [
         "a",

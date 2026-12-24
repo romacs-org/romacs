@@ -2,7 +2,9 @@
 //! matches, and the tighter bound for a pattern that ends at point.
 
 use crate::engine::pattern::{regex_compile, register_position};
-use crate::engine::syntax::{DefaultSyntaxLookup, SyntaxLookup};
+use crate::engine::facts::{Run, Tables};
+use crate::standard::Standard;
+use std::cmp::Ordering;
 use crate::test_utils::{attempts, every_start, find_within, re_match, re_search};
 use crate::syntax_class::SyntaxClass;
 
@@ -57,7 +59,7 @@ fn backward_point_limit_keeps_the_rightmost_match_and_captures() {
                 .unwrap();
             let search = |start: usize| {
                 let range = -(point - start).cast_signed();
-                re_search(&pattern, &text, point, range, &DefaultSyntaxLookup, point)
+                re_search(&pattern, &text, point, range, &Standard, point)
             };
             assert_eq!(search(low), search(0), "{source:?} on {tail:?}");
         }
@@ -98,7 +100,7 @@ fn a_backward_search_agrees_with_every_start() {
         for start in 0..=bytes.len() {
             for len in [0, 3, start] {
                 let range = -len.min(start).cast_signed();
-let search = || re_search(&pat, bytes, start, range, &DefaultSyntaxLookup, start);
+let search = || re_search(&pat, bytes, start, range, &Standard, start);
                 assert_eq!(search(), every_start(search), "{src:?} start={start} range={range}");
             }
         }
@@ -117,7 +119,7 @@ fn a_bounded_search_agrees_with_exhaustive_re_match() {
                     for lo in [0, start / 2, start] {
                         let range = -(start - lo).cast_signed();
                         let expected = (lo..=start).rev().find_map(|c| {
-                            re_match(&pat, text, c, stop, &DefaultSyntaxLookup, stop)
+                            re_match(&pat, text, c, stop, &Standard, stop)
                                 .map(|(_, r)| (c, r))
                         });
                         let search = || {
@@ -127,7 +129,7 @@ fn a_bounded_search_agrees_with_exhaustive_re_match() {
                                 start,
                                 range,
                                 (stop, false),
-                                &DefaultSyntaxLookup,
+                                &Standard,
                                 stop,
                             )
                             .expect("an answer")
@@ -147,7 +149,7 @@ fn bounded_literal_extends_past_last_candidate() {
     // Exercise both the cached required byte and the literal scanners.
     for (start, range) in [(1, 1), (2, -2), (2, 0)] {
         let search =
-            |stop| find_within(&pat, text, start, range, (stop, false), &DefaultSyntaxLookup, stop).expect("an answer");
+            |stop| find_within(&pat, text, start, range, (stop, false), &Standard, stop).expect("an answer");
         assert_eq!(search(7), None);
         let found = search(8).map(|(pos, regs)| (pos, regs.end[0]));
         assert_eq!(found, Some((2, 8)), "start={start} range={range}");
@@ -160,28 +162,22 @@ struct OverrideAt {
     class: SyntaxClass,
 }
 
-impl SyntaxLookup for OverrideAt {
-    fn char_syntax(&self, c: char) -> SyntaxClass {
-        DefaultSyntaxLookup.char_syntax(c)
+impl Tables for OverrideAt {
+    fn class(&self, table: u64, code: u32) -> SyntaxClass {
+        if table == 0 { Standard.class(0, code) } else { self.class }
     }
-    fn char_syntax_at(&self, c: char, input_pos: usize) -> SyntaxClass {
-        if input_pos == self.pos {
-            self.class
-        } else {
-            DefaultSyntaxLookup.char_syntax(c)
-        }
+    fn member(&self, set: u8, code: u32) -> bool {
+        Standard.member(set, code)
     }
-    fn char_has_category(&self, c: char, cat: u8) -> bool {
-        DefaultSyntaxLookup.char_has_category(c, cat)
-    }
-    fn position_dependent(&self) -> bool {
+    fn varies(&self) -> bool {
         true
     }
-    fn plain_syntax_until(&self, pos: usize) -> usize {
-        if pos <= self.pos {
-            self.pos
-        } else {
-            usize::MAX
+    fn run(&self, at: usize) -> Run {
+        let pos = self.pos;
+        match at.cmp(&pos) {
+            Ordering::Less => Run { table: 0, start: 0, end: pos },
+            Ordering::Equal => Run { table: 1, start: pos, end: pos + 1 },
+            Ordering::Greater => Run { table: 0, start: pos + 1, end: usize::MAX },
         }
     }
 }
@@ -228,7 +224,7 @@ fn backward_syntax_lead_honors_property_right_at_start() {
 fn a_backward_literal_is_tried_where_it_is() {
     let pattern = regex_compile("defmacro", false, false).unwrap();
     let text = format!("(defmacro one) {}", "(defun d) ".repeat(40));
-    let search = || re_search(&pattern, text.as_bytes(), text.len(), -text.len().cast_signed(), &DefaultSyntaxLookup, 0);
+    let search = || re_search(&pattern, text.as_bytes(), text.len(), -text.len().cast_signed(), &Standard, 0);
     let (found, tried) = attempts(search);
     assert_eq!(found.map(|(at, regs)| (at, regs.end[0])), Some((1, 9)));
     assert_eq!(tried, 1);

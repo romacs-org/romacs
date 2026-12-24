@@ -4,8 +4,8 @@
 //! runs it over a byte slice of internal-representation text.  Everything it
 //! needs to know about its host goes through plain-Rust traits:
 //!
-//! - [`SyntaxLookup`]: syntax classes (per character and, for `syntax-table`
-//!   text properties, per position) and categories;
+//! - [`Tables`]: the class each character has, over which stretch of the text,
+//!   and the sets it is in, such as syntax classes and categories;
 //! - [`CaseTable`]: a case-canon table, wrapped in a [`CaseTranslation`];
 //! - [`EmacsText`]: a pattern's bytes and multibyteness.
 //!
@@ -48,13 +48,14 @@ let _ = pattern.program;
 pub mod case_table;
 pub mod emacs_char;
 mod engine;
+mod standard;
 pub mod syntax_class;
 #[cfg(test)]
 mod test_utils;
 
 pub use case_table::{CaseTable, EmacsStr, EmacsText, emacs_downcase_compat};
 pub use syntax_class::{
-    SyntaxClass, standard_syntax_class_for_char, standard_syntax_class_for_code,
+    SyntaxClass, standard_syntax_class_for_code,
 };
 
 // Compile.
@@ -65,9 +66,9 @@ pub use engine::pattern::{
 };
 // Match.
 pub use engine::run::Stop;
-pub use engine::subject::Quit;
 pub use engine::search::{Answer, Found, Search, Window};
-// Host boundary: syntax and case.
+// Host boundary: what a text's characters are, and case.
 pub use engine::class::{char_class_bit, char_in_classes};
-pub use engine::syntax::{DefaultSyntaxLookup, SyntaxLookup, default_char_has_category};
+pub use engine::facts::{Facts, Quit, Run, Tables};
+pub use standard::default_char_has_category;
 pub use engine::translate::CaseTranslation;
