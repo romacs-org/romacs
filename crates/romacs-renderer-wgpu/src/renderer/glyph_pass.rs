@@ -201,7 +201,7 @@ impl WgpuRenderer {
             frame_glyphs: frame,
             faces: &frame.faces,
             cursor_visible,
-            cursor_inverse_video: self.active_cursor_inverse_video(frame, cursor_visible),
+            inverse: self.inverse_cells(frame, cursor_visible),
             device_scale,
             glyph_cull_bounds: scissor.map(|scissor| scissor.cull_bounds(device_scale)),
             offset: content.offset,

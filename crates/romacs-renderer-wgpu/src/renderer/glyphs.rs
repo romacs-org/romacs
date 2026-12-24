@@ -8,7 +8,7 @@ use super::frame_pass::{FrameParams, FramePassCtx};
 use super::glyph_pass::GlyphPassOptions;
 use super::panes::PaneVertices;
 use super::{PassPipelines, WgpuRenderer};
-use romacs_display_protocol::frame_glyphs::{CursorStyle, FrameGlyphBuffer};
+use romacs_display_protocol::frame_glyphs::{CursorStyle, FrameGlyphBuffer, WindowCursor};
 use romacs_display_protocol::types::{Color, Rect};
 
 /// Default glyph metrics carried by a frame, or None when the frame has no
@@ -60,23 +60,16 @@ fn assert_frame_mapping(
 }
 
 impl WgpuRenderer {
-    pub(super) fn active_cursor_inverse_video(
-        &self,
-        frame_glyphs: &FrameGlyphBuffer,
-        cursor_visible: bool,
-    ) -> Option<InverseVideoCell> {
-        if !cursor_visible {
-            return None;
-        }
-        let cursor = frame_glyphs.active_cursor()?;
-        if !matches!(cursor.style, CursorStyle::FilledBox)
-            || super::cursor_look::cursor_light(&self.cursor_look, cursor.style, true, self.cursor_focused).hollow_box
-        {
-            return None;
-        }
-        let paint =
-            PresentedCursorPaint::resolve(ResolvedCursorPaint::new(cursor.color, cursor.cursor_fg));
-        Some(InverseVideoCell { cursor: *cursor, paint })
+    /// The box cursors FRAME draws filled when CURSOR_VISIBLE, the selected
+    /// window's or not: each paints under the character it covers, which
+    /// then draws in its inverse video.
+    pub(super) fn inverse_cells(&self, frame: &FrameGlyphBuffer, cursor_visible: bool) -> Vec<InverseVideoCell> {
+        let filled = |cursor: &&WindowCursor| cursor_visible && matches!(cursor.style, CursorStyle::FilledBox)
+            && !super::cursor_look::cursor_light(&self.cursor_look, cursor.style, cursor.active, self.cursor_focused).hollow_box;
+        frame.window_cursors.iter().filter(filled).map(|cursor| InverseVideoCell {
+            cursor: *cursor,
+            paint: PresentedCursorPaint::resolve(ResolvedCursorPaint::new(cursor.color, cursor.cursor_fg)),
+        }).collect()
     }
 
     /// Draw one window's cursor at RECT, where its frame puts it, in its
@@ -210,7 +203,7 @@ impl WgpuRenderer {
             frame_glyphs,
             faces: &frame_glyphs.faces,
             cursor_visible,
-            cursor_inverse_video: self.active_cursor_inverse_video(frame_glyphs, cursor_visible),
+            inverse: self.inverse_cells(frame_glyphs, cursor_visible),
             device_scale: surface.device_scale(),
             glyph_cull_bounds: None,
             offset: (0.0, 0.0),

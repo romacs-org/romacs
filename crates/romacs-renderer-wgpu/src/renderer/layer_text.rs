@@ -102,7 +102,7 @@ impl WgpuRenderer {
             frame_glyphs: frame,
             faces: &frame.faces,
             cursor_visible: false,
-            cursor_inverse_video: None,
+            inverse: vec![],
             device_scale,
             glyph_cull_bounds: Some(area),
             offset: (0.0, 0.0),

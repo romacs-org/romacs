@@ -208,12 +208,8 @@ impl TextTessellator<'_, '_> {
         // scrolling re-rasterizes every glyph.
         let (x_int, y_int) = snap_glyph_origin((*x + offset.0) * sf, (*baseline + offset.1) * sf);
         // The character under a visible filled box cursor is drawn inverse.
-        let (fg, bg) = match self.params.cursor_inverse_video {
-            Some(inverse) if self.params.cursor_visible && inverse.covers(glyph) => {
-                (inverse.paint.glyph_foreground, inverse.paint.body_background)
-            }
-            _ => (rf.fg, rf.bg),
-        };
+        let (fg, bg) = self.params.inverse.iter().find(|inverse| inverse.covers(glyph))
+            .map_or((rf.fg, rf.bg), |inverse| (inverse.paint.glyph_foreground, inverse.paint.body_background));
         Some(CharPaint {
             index,
             glyph,

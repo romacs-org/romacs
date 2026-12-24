@@ -8,6 +8,7 @@ use romacs_display_protocol::present_trace::Stage;
 
 use super::super::super::glyph_atlas::WgpuGlyphAtlas;
 use super::super::blocks::BoxLayers;
+use super::super::cursor_presentation::InverseVideoCell;
 use super::super::frame_pass::FrameParams;
 use super::super::glyph_pass::{GlyphLayers, LayerUploads, Tessellated, Under, count_text};
 use super::super::glyphs::{coverage_background_color, coverage_foreground_color};
@@ -138,7 +139,7 @@ impl WgpuRenderer {
             frame_glyphs: params.frame_glyphs,
             faces: params.faces,
             cursor_visible: false,
-            cursor_inverse_video: None,
+            inverse: vec![],
             device_scale: params.device_scale,
             glyph_cull_bounds: None,
             offset: (params.offset.0, params.offset.1 - origin),
@@ -163,12 +164,13 @@ impl WgpuRenderer {
 }
 
 /// Add ROW, SEGMENT's tessellated from ORIGIN, to OUT where the segment
-/// is: the character a visible filled box cursor covers painted inverse.
+/// is: each character a visible filled box cursor covers painted inverse.
 fn move_row(out: &mut Tessellated, params: &FrameParams<'_>, (segment, origin): (&Segment<'_>, f32), row: &Tessellated) {
-    let covered = params.cursor_inverse_video.filter(|inverse| {
+    let on_row = |inverse: &&InverseVideoCell| {
         inverse.cursor.inverse_bounds().is_some_and(|bounds| segment.meets(inverse.cursor.window_id, bounds))
-    });
-    let Some(inverse) = covered else {
+    };
+    // A segment is one window's, which has one cursor.
+    let Some(inverse) = params.inverse.iter().find(on_row) else {
         out.extend_moved(row, origin, None);
         return;
     };

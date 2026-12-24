@@ -77,6 +77,24 @@ fn cursor_type_kinds_are_the_published_cursor_styles() {
     assert_eq!(frame.active_cursor().unwrap().style, CursorStyle::Bar(2.0));
 }
 
+/// The character under a box draws in its window's background, selected or
+/// not, and in its foreground where the box has the background's colour.
+#[test]
+fn a_box_s_character_never_has_the_box_s_colour() {
+    use romacs_layout_input::{CursorKind, CursorKinds, Face};
+    let (light, dark) = ([244, 235, 216], [18, 27, 41]);
+    let color = |[red, green, blue]: [u8; 3]| Color::from_pixel(u32::from_be_bytes([0, red, green, blue]));
+    let window = |id| romacs_layout_input::WindowSnapshot {
+        id, cursor: CursorKinds { selected: CursorKind::Box, unselected: CursorKind::Box }, mode_line: Some(support::slice("mode")),
+        ..support::window(100, 100, support::slice("abc"), vec![Face { foreground: dark, background: light, ..support::face("monospace", 17.0) }])
+    };
+    let snap = support::frame(200, 100, vec![support::placed(0, 0, window(1)), support::placed(100, 0, window(2))]);
+    for (cursor, text) in [(dark, light), (light, dark), ([200, 0, 0], light)] {
+        let (frame, _) = romacs_layout::layout_frame_with_cursors(&snap, 1, 1, color(cursor)).unwrap();
+        assert_eq!(frame.window_cursors.iter().map(|c| c.cursor_fg).collect::<Vec<_>>(), [color(text); 2]);
+    }
+}
+
 #[test]
 fn unused_faces_do_not_multiply_unicode_bindings() {
     let vm = Vm::new();
