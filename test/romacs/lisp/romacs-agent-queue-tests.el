@@ -765,7 +765,7 @@ error event raised on a session, newest first, and `sent' each line written."
                                          (with-temp-buffer (insert-file-contents (expand-file-name "answered" other))
                                                            (buffer-string))))))
           (make-directory other t)
-          (cl-letf (((symbol-function 'romacs-agent-store-queued-put) (lambda (_id _item done) (setq written done))))
+          (cl-letf (((symbol-function 'romacs-agent-store-queued-put) (lambda (_id _item done &rest _) (setq written done))))
             (romacs-agent--moved session "claude" "claude2" '(:provider "claude"))
             (should-not (romacs-agent-tools--wanted-p session 9))
             (should-not (funcall answered))
