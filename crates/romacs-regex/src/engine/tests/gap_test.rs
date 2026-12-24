@@ -5,7 +5,9 @@ use crate::EmacsStr;
 use crate::engine::gap;
 use crate::engine::pattern::{CompiledPattern, regex_compile_lisp_with_translation};
 use crate::engine::search::{STARTS, Search, Window};
-use crate::engine::syntax::DefaultSyntaxLookup;
+use crate::engine::facts::{Run, Tables};
+use crate::standard::Standard;
+use crate::syntax_class::SyntaxClass;
 use crate::engine::translate::CaseTranslation;
 use crate::test_utils::{Rng, find, lab, match_at};
 
@@ -19,7 +21,7 @@ fn searched(pattern: &CompiledPattern, text: &str, more: bool, allowance: Option
     let size = text.len().cast_signed();
     let each = |(start, range)| gap::longest(300, || {
         drop(lab(|lab| (lab.quit, lab.allowance) = (gap::look, allowance), || {
-            find(pattern, text.as_bytes(), start, range, &DefaultSyntaxLookup, 0, more)
+            find(pattern, text.as_bytes(), start, range, &Standard, 0, more)
         }));
     });
     each((0, size)).max(each((text.len(), -size)))
@@ -95,9 +97,39 @@ fn long_ways_back_are_looked_from() {
     let sparse = compile(r"\(?:[a-f]\|[a-f]\)*\(?:[a-f]\|[a-f]\)*[;,]", false).expect("compiles");
     let text = "x".repeat(4_000_000) + &"a".repeat(2_500_000);
     let passed = gap::longest(0, || drop(lab(|lab| lab.quit = gap::look, || {
-        find(&sparse, text.as_bytes(), text.len(), -text.len().cast_signed(), &DefaultSyntaxLookup, 0, false)
+        find(&sparse, text.as_bytes(), text.len(), -text.len().cast_signed(), &Standard, 0, false)
     })));
     assert!(undone <= 32_768 && passed <= 32_768, "{undone} undone, {passed} passed");
+}
+
+/// So is one frame's undoing longer than a look may wait for.
+#[test]
+fn undoing_one_choice_is_looked_from() {
+    let body = r"\(b\)\(c\)\(d\)\(e\)".repeat(8);
+    let pattern = compile(&format!(r"\(?:{body}\)\{{2000\}}x\|bz"), false).expect("compiles");
+    let text = "bcde".repeat(16_000) + "y";
+    let gap = gap::longest(300, || {
+        assert_eq!(lab(|lab| (lab.quit, lab.allowance) = (gap::look, Some(u64::MAX)), || match_at(&pattern, text.as_bytes(), 0, text.len(), &Standard, 0, false)).0, Ok(None));
+    });
+    assert!(gap <= 32_768, "{gap}");
+}
+
+/// Searches whose filters find no start look together, long ones or short.
+#[test]
+fn searches_without_a_start_look_together() {
+    // One byte, a set, a literal and a class.
+    for source in ["b", "[b-z]", "bcd", r"\s-b"] {
+        let pattern = compile(source, false).expect("compiles");
+        for size in [100, 100_000] {
+            let text = "a".repeat(size);
+            let looks = std::cell::Cell::new(0);
+            for _ in 0..4_000_000 / size {
+                let window = Window { text: text.as_bytes(), stop: size, more: false, base: 0, facts: None, mark: 0, quit: &|| { looks.set(looks.get() + 1); false } };
+                assert_eq!(Search::default().find(&pattern, window, 0, size), Ok(None));
+            }
+            assert!(looks.get() >= 5, "{source} in {size} bytes: {} looks", looks.get());
+        }
+    }
 }
 
 /// Bytes a filter passes over are cheap, and it looks once in a stretch.
@@ -106,6 +138,37 @@ fn filters_look_once_in_a_stretch() {
     let texts = texts(1 << 20);
     let sources = [r"\s-+?ab;;", "é;;", r"\(?:foo\|bar\);", r"[0-9]+;;", r"\sw\s-\s-;;"];
     assert_under(STARTS + 32_768, sources.iter().flat_map(|source| gaps(source, &texts)).collect());
+}
+
+/// What a filter asks the caller of a character with a property is no cheap
+/// byte: here each answer counts, over stretches of one character or long
+/// ones, with a letter's other case asked for too.
+#[test]
+fn filters_look_as_often_where_tables_vary() {
+    struct Varied { stretch: usize, tables: u64 }
+    impl Tables for Varied {
+        fn class(&self, _: u64, code: u32) -> SyntaxClass { gap::step(1); Standard.class(0, code) }
+        fn member(&self, set: u8, code: u32) -> bool { Standard.member(set, code) }
+        fn varies(&self) -> bool { true }
+        fn run(&self, at: usize) -> Run {
+            gap::step(1);
+            let nth = at / self.stretch;
+            Run { table: (nth as u64 + 1) % self.tables, start: nth * self.stretch, end: (nth + 1) * self.stretch }
+        }
+    }
+    let text = "ak;".repeat(100_000);
+    let size = text.len().cast_signed();
+    for source in [r"\s-b", "[[:space:]]b"] {
+        let pattern = compile(source, true).expect("compiles");
+        for (stretch, tables) in [(1, 1), (1, 3), (2, 3), (text.len(), 3)] {
+            let each = |(start, range)| {
+                let gap = gap::longest(0, || drop(lab(|lab| lab.quit = gap::look, || find(&pattern, text.as_bytes(), start, range, &Varied { stretch, tables }, 0, false))));
+                assert!(gap <= 32_768, "{gap}: {source} from {start}, {stretch} at a time, of {tables}");
+            };
+            each((0, size));
+            each((text.len(), -size));
+        }
+    }
 }
 
 /// Searches too short to look themselves look together, whatever part of a
@@ -121,7 +184,7 @@ fn searches_in_a_row_look_as_one_does() {
             let size = 1 + length.below(4096);
             let text = &texts(size)[length.below(4)];
             for _ in 0..24 {
-                assert!(match_at(&pattern, text.as_bytes(), 0, text.len(), &DefaultSyntaxLookup, 0, false).is_ok(), "{source}");
+                assert!(match_at(&pattern, text.as_bytes(), 0, text.len(), &Standard, 0, false).is_ok(), "{source}");
             }
         }
     }
@@ -132,7 +195,7 @@ fn searches_in_a_row_look_as_one_does() {
 fn a_search_over_many_windows_looks() {
     let text = "a".repeat(4096);
     let pattern = compile(r"\s-b", false).expect("compiles");
-    let window = |text| Window { text, stop: 4096, more: true, syntax: &DefaultSyntaxLookup, point: 0, quit: &gap::look };
+    let window = |text| Window { text, stop: 4096, more: true, base: 0, facts: None, mark: 0, quit: &gap::look };
     let gap = gap::longest(0, || {
         let mut search = Search::default();
         for _ in 0..1000 { assert_eq!(search.find(&pattern, window(text.as_bytes()), 0, 4096), Ok(None)); }

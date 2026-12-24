@@ -4,7 +4,7 @@
 //! from the pinned GNU with `(string-match RE "")`.
 
 use crate::engine::pattern::regex_compile;
-use crate::engine::syntax::DefaultSyntaxLookup;
+use crate::standard::Standard;
 use crate::test_utils::{find, lab, re_match};
 
 const UNMATCHED: &str = "Unmatched \\{";
@@ -22,7 +22,7 @@ fn compile_error(pattern: &str) -> String {
 fn match_len(pattern: &str, text: &str) -> Option<usize> {
     let compiled = regex_compile(pattern, false, false)
         .unwrap_or_else(|err| panic!("{pattern:?} should compile: {err:?}"));
-    re_match(&compiled, text.as_bytes(), 0, text.len(), &DefaultSyntaxLookup, 0).map(|(end, _)| end)
+    re_match(&compiled, text.as_bytes(), 0, text.len(), &Standard, 0).map(|(end, _)| end)
 }
 
 #[test]
@@ -146,7 +146,7 @@ fn removed_operands_cost_a_search_nothing() {
     for (rest, posix) in [("x", true), (r"\(x\).z", false), (r"\(x\).z", true)] {
         let [long, short] = [format!("{removed}{rest}"), rest.to_owned()].map(|source| {
             let pattern = regex_compile(&source, posix, false).expect("compiles");
-            let (found, done) = lab(|_| (), || find(&pattern, text.as_bytes(), 0, 4096, &DefaultSyntaxLookup, 0, false));
+            let (found, done) = lab(|_| (), || find(&pattern, text.as_bytes(), 0, 4096, &Standard, 0, false));
             (found, done.work, done.peak)
         });
         assert_eq!(long, short, "{rest} posix={posix}");
@@ -160,7 +160,7 @@ fn clearing_many_slots_is_work() {
     let pattern = regex_compile(&format!(r"\(x\).z{}", r"\(y\)".repeat(250)), false, false).expect("compiles");
     let slots = pattern.program.slots as u64;
     let ((), done) = lab(|_| (), || {
-        find(&pattern, text.as_bytes(), 0, 4096, &DefaultSyntaxLookup, 0, false).expect("no match");
+        find(&pattern, text.as_bytes(), 0, 4096, &Standard, 0, false).expect("no match");
     });
     assert!(slots > 500 && done.work > 4000 * slots / 8, "{} for {slots} slots", done.work);
 }

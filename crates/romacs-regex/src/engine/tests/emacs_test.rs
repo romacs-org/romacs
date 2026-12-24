@@ -3,7 +3,8 @@
 use crate::SyntaxClass;
 use crate::case_table::EmacsStr;
 use crate::engine::pattern::{CompiledPattern, regex_compile, regex_compile_lisp};
-use crate::engine::syntax::{DefaultSyntaxLookup, SyntaxLookup};
+use crate::engine::facts::Tables;
+use crate::standard::Standard;
 use crate::test_utils::{re_match, re_search};
 use smallvec::SmallVec;
 
@@ -19,22 +20,22 @@ fn char_positions(text: &str) -> Vec<usize> {
 }
 
 fn search_snapshot(compiled: &CompiledPattern, text: &[u8], start: usize, range: isize, point: usize) -> MatchSnapshot {
-    re_search(compiled, text, start, range, &DefaultSyntaxLookup, point).map(|(p, r)| (p, r.start, r.end))
+    re_search(compiled, text, start, range, &Standard, point).map(|(p, r)| (p, r.start, r.end))
 }
 
 fn match_snapshot(compiled: &CompiledPattern, text: &[u8], pos: usize, stop: usize, point: usize) -> MatchSnapshot {
-    re_match(compiled, text, pos, stop, &DefaultSyntaxLookup, point).map(|(e, r)| (e, r.start, r.end))
+    re_match(compiled, text, pos, stop, &Standard, point).map(|(e, r)| (e, r.start, r.end))
 }
 
 fn search_span(pattern: &str, text: &str) -> Option<(usize, i64)> {
     let compiled = regex_compile(pattern, false, false).unwrap_or_else(|e| panic!("compile {pattern:?}: {e:?}"));
-    re_search(&compiled, text.as_bytes(), 0, text.len().cast_signed(), &DefaultSyntaxLookup, 0)
+    re_search(&compiled, text.as_bytes(), 0, text.len().cast_signed(), &Standard, 0)
         .map(|(pos, regs)| (pos, regs.end[0]))
 }
 
 fn search_emacs_multibyte(pattern: &[u8], text: &[u8]) -> Option<usize> {
     let compiled = regex_compile_lisp(&EmacsStr::multibyte(pattern), false, false).unwrap();
-    re_search(&compiled, text, 0, text.len().cast_signed(), &DefaultSyntaxLookup, 0).map(|(at, _)| at)
+    re_search(&compiled, text, 0, text.len().cast_signed(), &Standard, 0).map(|(at, _)| at)
 }
 
 fn snapshot_from_groups(groups: &[(i64, i64)]) -> (usize, SmallVec<[i64; 8]>, SmallVec<[i64; 8]>) {
@@ -137,8 +138,8 @@ fn test_nongreedy_optional_prefers_zero() {
 
 #[test]
 fn test_word_boundary_at_string_edges() {
-    let syn = DefaultSyntaxLookup;
-    let is_word = |c: Option<char>| c.is_some_and(|ch| syn.char_syntax(ch) == SyntaxClass::Word);
+    let syn = Standard;
+    let is_word = |c: Option<char>| c.is_some_and(|ch| syn.class(0, ch.into()) == SyntaxClass::Word);
     let specs: [(&str, BoundaryOracle); 4] = [
         ("\\b", |edge, prev, next| edge || (prev != next)),
         ("\\B", |edge, prev, next| !edge && (prev == next)),
@@ -193,7 +194,7 @@ fn test_explicit_group_number_collision_and_re_nsub() {
 
 #[test]
 fn default_syntax_lookup_uses_gnu_standard_classes() {
-    let syn = DefaultSyntaxLookup;
+    let syn = Standard;
     for (ch, expected) in [
         ('a', SyntaxClass::Word),
         ('$', SyntaxClass::Word),
@@ -206,7 +207,7 @@ fn default_syntax_lookup_uses_gnu_standard_classes() {
         ('\r', SyntaxClass::Whitespace),
         ('\u{0c}', SyntaxClass::Whitespace),
     ] {
-        assert_eq!(syn.char_syntax(ch), expected, "{ch:?}");
+        assert_eq!(syn.class(0, ch.into()), expected, "{ch:?}");
     }
 }
 
@@ -237,12 +238,11 @@ fn test_compile_errors_report_gnu_messages() {
 #[test]
 fn classes_read_the_syntax_of_the_folded_character() {
     struct Accents;
-    impl SyntaxLookup for Accents {
-        fn char_syntax(&self, c: char) -> SyntaxClass {
-            if c == 'é' { SyntaxClass::Punctuation } else { crate::standard_syntax_class_for_char(c) }
+    impl Tables for Accents {
+        fn class(&self, _: u64, code: u32) -> SyntaxClass {
+            if code == u32::from('é') { SyntaxClass::Punctuation } else { Standard.class(0, code) }
         }
-        fn char_has_category(&self, _: char, _: u8) -> bool { false }
-        fn position_dependent(&self) -> bool { false }
+        fn member(&self, _: u8, _: u32) -> bool { false }
     }
     for (source, fold, upper) in [("[[:punct:]]", false, false), ("[[:punct:]]", true, true), ("[[:word:]]", false, true), ("[[:word:]]", true, false), ("\\w", true, true)] {
         let pattern = regex_compile(source, false, fold).expect("compiles");
@@ -255,10 +255,10 @@ fn classes_read_the_syntax_of_the_folded_character() {
 #[test]
 fn a_designator_is_a_whole_character() {
     let word = regex_compile("\\sW", false, false).expect("compiles");
-    assert_eq!(re_search(&word, b" xy", 0, 3, &DefaultSyntaxLookup, 0).map(|(at, _)| at), Some(1));
+    assert_eq!(re_search(&word, b" xy", 0, 3, &Standard, 0).map(|(at, _)| at), Some(1));
     for (source, expected) in [("\\Sé$", Some(1)), ("\\Cé$", Some(1)), ("\\cé", None), ("\\Cλ\\C]", Some(0)), ("\\C\u{80}\\'", Some(1))] {
         let pattern = regex_compile(source, false, false).expect("compiles");
-        let found = re_search(&pattern, b"xy", 0, 2, &DefaultSyntaxLookup, 0).map(|(at, _)| at);
+        let found = re_search(&pattern, b"xy", 0, 2, &Standard, 0).map(|(at, _)| at);
         assert_eq!(found, expected, "{source}");
     }
 }
@@ -281,7 +281,7 @@ fn test_multibyte_charset_matches_character_predicate_oracle() {
         for ch in alphabet {
             let mut buf = [0u8; 4];
             let s = ch.encode_utf8(&mut buf);
-            let got = re_match(&compiled, s.as_bytes(), 0, s.len(), &DefaultSyntaxLookup, 0).map(|(e, _)| e);
+            let got = re_match(&compiled, s.as_bytes(), 0, s.len(), &Standard, 0).map(|(e, _)| e);
             assert_eq!(got, pred(ch).then_some(s.len()), "{pattern:?} on {ch:?}");
         }
     }
@@ -389,12 +389,12 @@ fn cntrl_class_excludes_del_like_gnu() {
         for byte in 0u8..128 {
             let input = [byte];
             assert_eq!(
-                re_match(&cntrl, &input, 0, 1, &DefaultSyntaxLookup, 0).is_some(),
+                re_match(&cntrl, &input, 0, 1, &Standard, 0).is_some(),
                 byte < 0x20,
                 "[[:cntrl:]] fold={case_fold} byte {byte:#04x}"
             );
             assert_eq!(
-                re_match(&json_escape, &input, 0, 1, &DefaultSyntaxLookup, 0).is_some(),
+                re_match(&json_escape, &input, 0, 1, &Standard, 0).is_some(),
                 byte < 0x20 || byte == b'"' || byte == b'\\',
                 "json cntrl fold={case_fold} byte {byte:#04x}"
             );
@@ -404,10 +404,10 @@ fn cntrl_class_excludes_del_like_gnu() {
 
 #[test]
 fn posix_space_class_matches_newline_cr_under_standard_syntax() {
-    let syn = DefaultSyntaxLookup;
+    let syn = Standard;
     let space = regex_compile("[[:space:]]", false, false).expect("compile");
     for byte in 0u8..128 {
-        let expected = syn.char_syntax(char::from(byte)) == SyntaxClass::Whitespace;
+        let expected = syn.class(0, byte.into()) == SyntaxClass::Whitespace;
         assert_eq!(re_match(&space, &[byte], 0, 1, &syn, 0).is_some(), expected, "[[:space:]] byte {byte:#04x}");
     }
     for byte in [b'\n', b'\r', b' ', b'\t', 0x0c] {
@@ -421,7 +421,7 @@ fn posix_space_class_matches_newline_cr_under_standard_syntax() {
 fn a_backward_match_asserts_at_its_end_like_gnu() {
     for (pattern, start, end) in [(" \\<", 3, 4), (" \\_<", 3, 4), (" \\b", 7, 8)] {
         let compiled = regex_compile(pattern, false, false).expect("compile");
-        let found = re_search(&compiled, b"one two three", 8, -8, &DefaultSyntaxLookup, 8);
+        let found = re_search(&compiled, b"one two three", 8, -8, &Standard, 8);
         assert_eq!(found.map(|(at, regs)| (at, regs.end[0])), Some((start, end)), "{pattern:?}");
     }
 }

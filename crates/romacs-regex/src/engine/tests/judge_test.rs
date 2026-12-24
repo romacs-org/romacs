@@ -5,12 +5,12 @@ mod common;
 
 use super::plain::{Boundary, Changed, Plain, Set, Tree};
 use crate::engine::{bound_tests::Random, gap};
-use crate::{Answer, CompiledPattern, DefaultSyntaxLookup, Found, MatchRegisters, Search, Stop, Window, regex_compile};
+use crate::{Answer, CompiledPattern, Found, MatchRegisters, Search, Stop, Window, regex_compile};
 use common::{BRANCHES, Case, REFBIB, SPARSE};
 use std::cell::Cell;
 
 fn window(text: &str) -> Window<'_> {
-    Window { text: text.as_bytes(), stop: text.len(), more: false, point: 0, syntax: &DefaultSyntaxLookup, quit: &gap::look }
+    Window { text: text.as_bytes(), stop: text.len(), more: false, base: 0, facts: None, mark: 0, quit: &gap::look }
 }
 
 struct Run {
