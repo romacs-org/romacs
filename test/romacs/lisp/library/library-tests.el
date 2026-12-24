@@ -321,7 +321,12 @@ Each is a function that has it arrive."
       (library-tests--file "B/copy.pdf" "edition one")
       (library-tests--refresh)
       (should (string-suffix-p "/two.pdf" (plist-get (library-item id) :path)))
-      (should-not (plist-get (library-tests--at "B/copy.pdf") :tags))))))
+      (should-not (plist-get (library-tests--at "B/copy.pdf") :tags))
+      ;; Read where the item was, after it moved: that is what took its place.
+      (library--identified (library--read id a) "of another file")
+      (rename-file (expand-file-name "B/two.pdf" library-tests--root) (expand-file-name "B/three.pdf" library-tests--root))
+      (library-tests--refresh)
+      (should (string-suffix-p "/three.pdf" (plist-get (library-item id) :path)))))))
 
 (ert-deftest library-reads-again-what-could-not-be-read ()
   "A link follows its file though that was read late, or not at first."
