@@ -298,6 +298,20 @@ With DENSE, repeat the word page 100 times on the first page."
 
 ;;;; Visiting
 
+(ert-deftest documents-bookmark-says-how-many-pages-there-are ()
+  "The Library tells how far a document was read by it."
+  (require 'documents-places)
+  (documents-tests--with-pdf file
+    (let ((buffer (find-file-noselect file)))
+      (unwind-protect
+          (with-current-buffer buffer
+            (cl-letf (((symbol-function 'documents--goto) #'ignore) ((symbol-function 'documents--paint-marks) #'ignore))
+              (documents--ready 3))
+            (documents--moved '(:page 2 :top 0))
+            (let ((record (cdr (documents-bookmark-record))))
+              (should (equal (list (alist-get 'page record) (alist-get 'pages record)) '(2 3)))))
+        (kill-buffer buffer)))))
+
 (ert-deftest documents-find-file-reads-none-of-the-file ()
   (documents-tests--with-pdf file
     (let ((buffer (find-file-noselect file)))

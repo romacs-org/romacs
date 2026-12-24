@@ -30,6 +30,16 @@ ones and leaves out others:
 The types are in ~library-types~, each with its names and its icon, which may be
 an emoji.
 
+A document or a recording you open anywhere is listed too, so that it goes
+on where you left it. To list only what the sources have:
+
+#+begin_src emacs-lisp
+(setq library-keep-visits nil)
+#+end_src
+
+The list is in one file, ~library-database~. It is made when you first open the
+Library, look at the sources or open a document. Batch runs keep no visits.
+
 * Search
 
 Words match titles and authors, in any order. Case and accents don't matter.
