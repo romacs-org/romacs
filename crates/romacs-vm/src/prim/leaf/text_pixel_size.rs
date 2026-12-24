@@ -465,8 +465,9 @@ impl Leaf<'_> {
         let max_lnum = if mode == relative && !current_absolute { nrows - 2 } else { this_line + nrows - 1 }.max(1);
         let mut width = max_lnum.ilog10() + 1;
         if let Some(least) = var(self, "display-line-numbers-width")?.integer_value().filter(|&n| n >= 0) {
-            let margins: i64 = area.sides.margins.map(i64::from).iter().sum();
-            let limit = area.columns - margins / area.column.max(1) - 5 - 2;
+            // The columns between the margins: the text's, its fringes' and its divider's.
+            let beside: i64 = [area.sides.fringes[0], area.sides.fringes[1], area.sides.divider].map(i64::from).iter().sum();
+            let limit = (area.body_width + beside) / area.column.max(1) - 5 - 2;
             width = width.max(u32::try_from(least.clamp(1, limit.max(1))).unwrap_or(u32::MAX - 2));
         }
         let glyphs = i64::from(width + 2);

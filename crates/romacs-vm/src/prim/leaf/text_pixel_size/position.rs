@@ -77,8 +77,9 @@ impl Leaf<'_> {
         // fringe (make_lispy_position).
         let right_fringe = i64::from(area.sides.fringes[1]);
         if (area.body_width..area.body_width + right_fringe).contains(&x) {
-            let wx = x + i64::from(area.sides.start());
-            return self.lispy_position(w, Some("right-fringe"), (wx, y), &Posn { col: 0, dx: x - area.body_width, ..posn });
+            let dx = x - area.body_width;
+            let [_, [fringe, _]] = area.sides.edges(area.body_width);
+            return self.lispy_position(w, Some("right-fringe"), (fringe + dx, y), &Posn { col: 0, dx, ..posn });
         }
         posn.object = self.display_object(w, area.buffer, p.pos)?.map(|object| match object {
             DisplayObject::Image(spec) => PosnObject::Image(spec),
@@ -198,11 +199,15 @@ impl Leaf<'_> {
         let x = match place.part {
             Part::LeftFringe | Part::LeftMargin => 0,
             Part::RightFringe | Part::RightMargin => area.body_width,
-            _ => text_x,
+            // Or the room beside a centred text.
+            _ => text_x.clamp(0, area.body_width),
         };
         if matches!(place.part, Part::Text | Part::LeftFringe | Part::RightFringe | Part::LeftMargin | Part::RightMargin) {
             let mut p = self.posn_at(w, x, y)?;
-            if part.is_none() { return self.lispy_position(w, None, (text_x, y), &p); }
+            if part.is_none() {
+                if x != text_x { (p.dx, p.object) = (p.dx + text_x - x, None); }
+                return self.lispy_position(w, None, (text_x, y), &p);
+            }
             // From the fringe's or margin's own edge, in the margin's columns.
             let right = matches!(place.part, Part::RightFringe | Part::RightMargin);
             let margin = matches!(place.part, Part::LeftMargin | Part::RightMargin);

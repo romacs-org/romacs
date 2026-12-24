@@ -848,9 +848,11 @@ This command must be bound to a mouse click."
   (mouse-minibuffer-check click)
   (let ((start (event-start click)))
     (select-window (posn-window start))
-    (let ((new-width (1+ (car (posn-col-row (event-end click)))))
-	  (first-col window-min-width)
-	  (last-col (- (window-width) window-min-width)))
+    (let* ((room (/ (window-measure-room) (frame-char-width)))
+	   ;; A centred text starts after half of its room.
+	   (new-width (+ 1 (/ room 2) (car (posn-col-row (event-end click)))))
+	   (first-col window-min-width)
+	   (last-col (- (+ (window-width) room) window-min-width)))
       (if (< last-col first-col)
 	  (user-error "Window too narrow to split")
         ;; Bind `window-combination-resize' to nil so we are sure to get
@@ -1863,7 +1865,9 @@ click is the local or global binding of that event.
 at the same position."
   (let* ((area (and (consp pos) (posn-area pos)))
          (action
-	  (and (or (not (consp pos))
+	  (and ;; Not left of the text, in the room beside a centred row.
+               (or (not (consp pos)) area (>= (or (car (posn-x-y pos)) 0) 0))
+               (or (not (consp pos))
 		   mouse-1-click-in-non-selected-windows
 		   (eq (selected-window) (posn-window pos)))
 	       (or (mouse-posn-property pos 'follow-link)
@@ -3792,15 +3796,6 @@ is copied instead of being cut."
 (global-set-key [mouse-3]	#'mouse-save-then-kill)
 (define-key function-key-map [right-fringe mouse-3] #'mouse--strip-first-event)
 (define-key function-key-map [left-fringe mouse-3] #'mouse--strip-first-event)
-;; A reading page's margins (`romacs-measure') are wide: a button there
-;; does what it does in the text, on the row beside it.
-(dolist (margin '(left-margin right-margin))
-  (pcase-dolist (`(,button . ,command) '((down-mouse-1 . mouse-drag-region)
-                                         (mouse-1 . mouse-set-point)
-                                         (drag-mouse-1 . mouse-set-region)
-                                         (mouse-2 . mouse-yank-primary)
-                                         (mouse-3 . mouse-save-then-kill)))
-    (global-set-key (vector margin button) command)))
 
 ;; By binding these to down-going events, we let the user use the up-going
 ;; event to make the selection, saving a click.

@@ -290,7 +290,8 @@ impl Windows<'_> {
             let beside = self.vm.window(root).is_ok_and(|root| !window_geometry::rightmost(rect, root.rect()));
             // A text frame's last column is the border of a window with another right of it.
             let bar = if border && beside && !self.vm.ui.window_system_open() { self.vm.window_state.column } else { 0 };
-            Ok(self.vm.window_sides(w).map_err(internal)?.body_width(rect.width) - i64::from(bar))
+            let width = rect.width.saturating_sub(bar);
+            Ok(self.vm.window_sides_at(w, width).map_err(internal)?.body_width(width))
         } else {
             let wants_mode_line = self.vm.window_wants_mode_line(w).map_err(internal)?;
             let mode_line = if wants_mode_line { i64::from(self.vm.window_state.line) } else { 0 };

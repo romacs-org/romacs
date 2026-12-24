@@ -689,3 +689,28 @@ fn pointer_key_ends_a_run_of_clicks() {
         assert_eq!(counts, "(1 97 1)", "GNU's button_down_time is zero after a key (keyboard.c:6345)");
     });
 }
+
+/// A press and release in the room centring leaves beside a page does what
+/// it does in the text, on the row beside it, but never follows a link that
+/// starts the row. The margins of a window without a measure do what their
+/// bindings say: here nothing.
+#[test]
+fn pointer_beside_a_measured_page_is_on_its_row_and_in_a_margin_is_not() {
+    with_display(|vm, host| {
+        setup(vm, host, "single");
+        vm.eval_source(r#"(progn (setq side-pressed 0) (erase-buffer) (insert "first\nsecond row\n")
+            (insert-text-button "link" 'action (lambda (_) (setq side-pressed (1+ side-pressed))) 'follow-link t) (insert " and more\n") (set-window-margins nil 2 2))"#).unwrap();
+        // X pixels from the window's left, or its right if negative, on POS's row.
+        let mut press = |measure: &str, x: i32, pos: usize| {
+            std::thread::sleep(Duration::from_millis(550));
+            vm.eval_source(&format!("(progn (setq romacs-measure {measure}) (deactivate-mark) (goto-char 1))")).unwrap();
+            paint(vm, host);
+            click_header(vm, host, &format!("(let ((e (window-pixel-edges)) (y (cdr (posn-x-y (posn-at-point {pos})))))
+                (list (+ {x} (if (< {x} 0) (nth 2 e) (car e))) (+ (nth 1 (window-body-pixel-edges)) y 5)))"));
+            printed(vm, "(list (point) (region-active-p) side-pressed)")
+        };
+        assert_eq!([press("nil", 5, 7), press("nil", -5, 7)], ["(1 nil 0)"; 2], "a plain window's margins");
+        assert_eq!([press("40", 30, 7), press("40", -30, 7)], ["(7 nil 0)", "(17 nil 0)"], "beside the second row");
+        assert_eq!([press("40", 30, 18), press("40", 300, 18)], ["(18 nil 0)", "(20 nil 1)"], "beside the link and on it");
+    });
+}

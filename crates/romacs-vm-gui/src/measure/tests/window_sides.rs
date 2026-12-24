@@ -57,7 +57,7 @@ fn paint_lisp_and_clicks_agree_on_where_the_text_stands() {
 /// Dragging the divider a pixel at a time past where a page's measure fits
 /// each window: its text keeps the measure's pixels, only its place moves,
 /// and lines wrap, `:align-to` lands and point goes down as in a window
-/// that wide. The window's own margins stay as they were set.
+/// that wide. A click there is on the row beside it. The window's own margins stay as they were set.
 #[test]
 fn a_measured_page_keeps_its_lines_as_its_window_is_dragged() {
     let mut h = beside();
@@ -84,10 +84,75 @@ fn a_measured_page_keeps_its_lines_as_its_window_is_dragged() {
     let at = |c: char| px::truncate(paint.glyphs.iter().find(|g| g.0 == c && g.5 == GlyphRowRole::Text).unwrap().1) - i64::from(left);
     assert_eq!((at('C'), at('D')), (10 * column, 38 * column));
     assert_eq!(h.eval("(progn (goto-char 6) (setq last-command nil) (list (romacs--line-move 1 nil) (point) (progn (setq last-command 'next-line) (romacs--line-move 1 nil)) (point)))"), "(t 46 t 86)");
-    // Clicks in the room at either side of the wide window's second row.
-    let click = |x: &str| format!("(let* ((w (next-window)) (y (+ 3 (cdr (posn-x-y (posn-at-point 41 w))))) (at (posn-at-x-y {x} y w t)) (event (list 'mouse-1 at 1)))
-        (save-selected-window (funcall (key-binding (vector (posn-area at) 'mouse-1)) event) (list (posn-area at) (eq (selected-window) w) (window-point w))))");
-    assert_eq!(h.eval(&format!("(list {} {})", click("30"), click("(- (window-pixel-width w) 40)"))), "((left-margin t 41) (right-margin t 80))");
+    // The room at either side of the wide window's second row, then its own
+    // margins, which stand next to the fringes.
+    let click = |x: &str| format!("(let* ((w (next-window)) (l (- (car (window-edges w t nil t)) (window-pixel-left w))) (r (+ l (window-body-width w t)))
+        (y (+ 3 (cdr (posn-x-y (posn-at-point 41 w))))) (at (posn-at-x-y {x} y w t))) (list (posn-area at) (posn-point at)))");
+    assert_eq!(h.eval(&format!("(list {} {} {} {})", click("30"), click("(- (window-pixel-width w) 40)"), click("(- l 9)"), click("(+ r 8)"))),
+               "((nil 41) (nil 80) (left-margin 41) (right-margin 80))");
+}
+
+/// Where a full row's end shows, on the right fringe, is where Lisp finds
+/// it again, whichever side of the margins the fringe is and whether a
+/// window's own margins or its measure make them.
+#[test]
+fn the_end_of_a_full_row_is_found_where_it_is_told() {
+    let mut h = beside();
+    h.eval("(setq truncate-lines t auto-hscroll-mode nil window-resize-pixelwise t)");
+    for measure in ["nil", "40"] {
+        for margins in ["0 0", "3 5"] {
+            for outside in ["nil", "t"] {
+                h.eval(&format!("(let ((w (next-window))) (setq romacs-measure {measure}) (set-window-margins w {margins}) (set-window-fringes w 8 8 {outside})
+                  (window-resize w (- (+ (* 40 (frame-char-width)) (if romacs-measure 101 0)) (window-body-width w t) (window-measure-room w)) t t t)
+                  (erase-buffer) (insert (make-string (window-body-width w) ?a) \"\nb\") (set-window-point w (1+ (window-body-width w))))"));
+                shown(&mut h);
+                let found = h.eval("(let* ((w (next-window)) (told (posn-at-point (1+ (window-body-width w)) w)) (xy (posn-x-y told)) (at (posn-at-x-y (car xy) (cdr xy) w t)))
+                  (list (posn-area told) (posn-area at) (equal (posn-x-y at) xy)))");
+                assert_eq!(found, "(right-fringe right-fringe t)", "measure {measure}, margins {margins}, fringes outside {outside}");
+            }
+        }
+    }
+}
+
+/// Line numbers follow the text's pixels: a window that grows around its
+/// measure keeps them.
+#[test]
+fn line_numbers_stay_as_a_measured_window_grows() {
+    let mut h = beside();
+    h.eval("(progn (modify-frame-parameters nil '((left-fringe . 4) (right-fringe . 4) (right-divider-width . 0))) (setq window-resize-pixelwise t window-min-width 2 romacs-measure 10 display-line-numbers t display-line-numbers-width 4) (window-resize nil (- 190 (window-pixel-width)) t t t))");
+    let mut widths = vec![];
+    for _ in 0..12 {
+        shown(&mut h);
+        widths.push(h.eval("(list (window-body-width nil t) (line-number-display-width))"));
+        h.eval("(window-resize nil 1 t t t)");
+    }
+    widths.dedup();
+    assert_eq!(widths.len(), 1, "{widths:?}");
+    assert!(!widths[0].ends_with(" 0)"), "{widths:?}");
+}
+
+/// What divides and resizes windows counts the room a measure leaves:
+/// fitting settles at once, a click splits where it is, a width asked for
+/// is the width given, sizes swap, and a preserved width is the window's.
+#[test]
+fn windows_are_resized_by_their_own_width_not_their_measure() {
+    let mut h = beside();
+    h.eval("(progn (setq window-resize-pixelwise t fit-window-to-buffer-horizontally t) (erase-buffer) (insert \"a few words\") (window-resize nil 200 t t t) (setq romacs-measure 30))");
+    let fit = h.eval("(mapcar (lambda (_) (fit-window-to-buffer) (window-pixel-width)) '(1 2 3))");
+    let plain = h.eval("(progn (setq romacs-measure nil) (mapcar (lambda (_) (fit-window-to-buffer) (window-pixel-width)) '(1 2 3)))");
+    assert_eq!(fit, plain);
+    // A click splits a window at its column, measured or not.
+    let split = |measure: &str| format!("(progn (delete-other-windows) (setq romacs-measure {measure}) (redisplay t)
+        (let* ((x (* 90 (frame-char-width))) (at (posn-at-x-y x 5 nil t))) (mouse-split-window-horizontally (list 'mouse-1 at 1 at)) (window-total-width)))");
+    h.eval("(delete-other-windows)");
+    let columns = [split("nil"), split("40")].map(|form| h.eval(&form).parse::<i64>().unwrap());
+    assert!((columns[0] - 90).abs() <= 1 && (columns[1] - 90).abs() <= 1, "{columns:?}");
+    // `body-columns', a swap and a preserved width, 40 columns read of each.
+    h.eval("(progn (window-resize nil (- 700 (window-pixel-width)) t t t) (window-preserve-size nil t t))");
+    assert_eq!(h.eval("(list (window-size-fixed-p nil t) (progn (window-resize nil 40 t t t) (window-size-fixed-p nil t)) (window-width))"), "(t nil 40)");
+    assert_eq!(h.eval("(let* ((a (selected-window)) (b (next-window)) (size (lambda (w) (- (window-pixel-width w) (window-right-divider-width w)))) (old (list (funcall size a) (funcall size b))))
+        (window-swap-states a b t) (list (/= (car old) (cadr old)) (equal (list (funcall size b) (funcall size a)) old)))"), "(t t)");
+    assert_eq!(h.eval("(let ((w (display-buffer-in-direction (current-buffer) '((direction . right) (window-width . (body-columns . 50)))))) (list (window-width w) (/ (+ (window-body-width w t) (window-measure-room w)) (frame-char-width))))"), "(40 50)");
 }
 
 /// The mini-window grows for the rows its text takes between its margins.

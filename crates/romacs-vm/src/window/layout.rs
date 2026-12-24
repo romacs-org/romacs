@@ -154,7 +154,7 @@ impl Vm {
     }
 
     /// `window_sides` were V WIDTH wide.
-    fn window_sides_at(&mut self, v: Value, width: u32) -> Result<Sides> {
+    pub(crate) fn window_sides_at(&mut self, v: Value, width: u32) -> Result<Sides> {
         let measure = self.window_measure(v)?;
         Ok(self.own_sides(v)?.centred(width, measure))
     }
@@ -164,7 +164,9 @@ impl Vm {
     fn window_measure(&mut self, v: Value) -> Result<Option<u32>> {
         let w = self.window(v)?;
         if w.mini || !w.live() { return Ok(None); }
-        let columns = self.buffer_known(w.buffer, Known::RomacsMeasure)?;
+        let buffer = w.buffer;
+        let slot = self.known_slot(Known::RomacsMeasure);
+        let columns = self.value_in_buffer_or_nil(slot, buffer)?;
         let columns = columns.integer_value().and_then(|n| u32::try_from(n).ok()).filter(|&n| n > 0);
         Ok(columns.map(|n| n.saturating_mul(self.window_state.column)))
     }
@@ -176,6 +178,7 @@ impl Vm {
         let w = self.window(v)?;
         Ok(Sides {
             margins: Sides::margin_pixels([w.left_margin, w.right_margin], self.window_state.column),
+            room: [0; 2],
             fringes,
             fringes_outside_margins: w.fringes.outside_margins,
             divider,

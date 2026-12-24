@@ -671,17 +671,22 @@ for has redisplay draw them again."
       (delete-directory dir t))))
 
 (ert-deftest romacs-markdown-view-mode-window-splits-by-its-own-width ()
-  "A page read in few columns still splits side by side in a wide window."
+  "A page read in few columns still splits side by side in a wide window.
+Its text is as wide as its window's body, a border beside it or not."
   (with-temp-buffer
     (save-window-excursion
       (delete-other-windows)
       (switch-to-buffer (current-buffer))
       (romacs-markdown-view-mode)
+      (should (= romacs-measure 80))
       (setq romacs-measure 30)
       (should (= (window-width) 30))
       (let ((split-width-threshold 60))
         (should (> (window-total-width) split-width-threshold))
-        (should (window-splittable-p (selected-window) t))))))
+        (should (window-splittable-p (selected-window) t)))
+      (split-window-right)
+      (should (> (window-total-width) 32))
+      (should (equal (list (window-width) (window-text-width)) '(30 30))))))
 
 (provide 'romacs-markdown-mode-tests)
 ;;; romacs-markdown-mode-tests.el ends here
