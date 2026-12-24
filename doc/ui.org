@@ -633,14 +633,16 @@ the words alone.
 - =romacs-ui-cards= lays cards side by side, dropping to fewer columns or
   stacking into rows separated by a blank line when narrow.  Each card is a
   list of lines, a string, or a plist with =:lines= (and optional =:cover=
-  above the text, =:look=, =:id=, =:selected=, =:props=).  It enforces the
+  above the text, =:look=, =:id=, =:selected=, =:props=).  =romacs-ui-cards-highlight=
+  selects one card in a row via overlay without redrawing.  It enforces the
   four-box =romacs-block= nesting limit (at most three cards per row when a
   card holds an inner tag); keep rules and table rows out of side-by-side
   cards, and leave a blank line above and below.
 - =romacs-ui-bubble= is a short message on a box as wide as its words.
 - =romacs-ui-block= is the box by itself, for text a view already draws.
-- =romacs-ui-tag= is a small one within a line of buffer text.  Header and
-  mode lines draw no boxes: a badge there is a pill or a chip.
+- =romacs-ui-tag= is a small one within a line of buffer text, inset 2 px
+  vertically so consecutive rows of tags do not touch.  Header and mode
+  lines draw no boxes: a badge there is a pill or a chip.
 
 - =romacs-ui-table-box= is the card of a table, with a line between its
   columns, and =romacs-ui-table-row= a row on it, filled or ruled.

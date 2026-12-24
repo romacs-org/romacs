@@ -91,5 +91,17 @@
     (should (string-prefix-p "[cover]" (string-trim-left (substring-no-properties out))))
     (should (eq (plist-get (cdr blk) :face) 'romacs-ui-surface-selected))))
 
+(ert-deftest romacs-ui-tag-insets-vertically-and-cards-highlight-selects ()
+  (let* ((tag (romacs-ui-tag "botany" :look 'info))
+         (tblk (get-text-property 0 'romacs-block tag)))
+    (should (equal (plist-get (cdr tblk) :bleed) '(0 . -2))))
+  (let* ((row (romacs-ui-cards (list (list "One") (list "Two")) :width 100))
+         (base (get-text-property 0 'romacs-block row))
+         (hi (romacs-ui-cards-highlight base 1)))
+    (should (eq (plist-get (cdr (nth 0 hi)) :face) 'romacs-ui-surface))
+    (should (eq (plist-get (cdr (nth 1 hi)) :face) 'romacs-ui-surface-selected))
+    ;; Original block is never mutated.
+    (should (eq (plist-get (cdr (nth 1 base)) :face) 'romacs-ui-surface))))
+
 (provide 'romacs-ui-card-tests)
 ;;; romacs-ui-card-tests.el ends here

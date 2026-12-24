@@ -63,10 +63,12 @@ as :face, :edge, :rail, :radius, :extent and :id."
 (cl-defun romacs-ui-tag (text &key look on)
   "TEXT in a small rounded box within its line, in LOOK, a tone: a state, or
 a key and what it does.  Without one its text keeps its own faces, on the
-surface of ON, the look of the card it is on: an edge and no fill."
+surface of ON, the look of the card it is on: an edge and no fill.
+Inset 2 px top and bottom so adjacent rows of tags do not touch."
   (let ((text (concat " " text " ")))
     (romacs-ui-block (if look (propertize text 'face (romacs-ui-card--ink look)) text)
-                     :face (romacs-ui-surface-face (or look on)) :edge t :radius 9 :extent 'inline)))
+                     :face (romacs-ui-surface-face (or look on)) :edge t :radius 9 :extent 'inline
+                     :bleed '(0 . -2))))
 
 (defun romacs-ui-card--padded (text)
   "TEXT, its lines and those they wrap onto standing in from the box."
@@ -258,6 +260,18 @@ caller leaves a blank line above and below the returned text."
         (setq norm (nthcdr cols norm) row-idx (1+ row-idx)))
       (string-join (nreverse rows) "\n"))))
 
+(defun romacs-ui-card--with-face (block face)
+  "Return a copy of single `romacs-block' spec BLOCK with `:face' set to FACE."
+  (cons 'romacs-block (plist-put (copy-sequence (cdr block)) :face face)))
+
+(defun romacs-ui-cards-highlight (block index)
+  "Return `romacs-ui-cards' row BLOCK with card INDEX selected."
+  (let ((face (romacs-ui-selected-face)))
+    (if (eq (car-safe block) 'romacs-block)
+        (if (zerop index) (romacs-ui-card--with-face block face) block)
+      (cl-loop for b in block for i from 0
+               collect (if (= i index) (romacs-ui-card--with-face b face) b)))))
+
 (cl-defun romacs-ui-bubble (text &key look id column)
   "TEXT on a rounded box as wide as its longest line, tinted toward LOOK as
 a card is.  With COLUMN, where its caller starts its lines, the box stands
@@ -290,12 +304,13 @@ RULED.  Each call is another row, so give one value to a whole row."
       `(,table ,@(and fill (list (box :face fill :bleed (plist-get (cdr table) :bleed))))
                ,@(and ruled (list (box :rule (plist-get (cdr table) :face))))))))
 
-(cl-defun romacs-ui-row-box (id face &key edge spaced left inset-right bleed)
+(cl-defun romacs-ui-row-box (id face &key edge spaced left inset-right bleed extent radius)
   "The `romacs-block' of the row ID of a list in FACE, outlined with EDGE.
 It stands clear of the next row's.  A row SPACED starts with a blank line,
 which its box leaves out.  LEFT and INSET-RIGHT inset the box horizontally;
-BLEED overrides the default vertical bleed."
-  `(romacs-block :id ,id :face ,face :edge ,edge :radius 8
+BLEED, EXTENT and RADIUS override the defaults."
+  `(romacs-block :id ,id :face ,face :edge ,edge :radius ,(or radius 8)
+                 ,@(and extent (list :extent extent))
                  ,@(and left (list :left left))
                  ,@(and inset-right (list :inset-right inset-right))
                  :bleed ,(or bleed (cons 0 (if spaced (cons (- 1 (default-line-height)) 0) '(-2 . -2))))))

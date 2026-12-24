@@ -171,6 +171,12 @@ Preserves `g' (refresh) and `G' (sync) and routes help popups through
   :parent romacs-evil-views-bottom-map
   "J" #'ert-results-jump-between-summary-and-result)
 
+(defvar-keymap romacs-evil-views-library-map
+  :doc "2D navigation in the Romacs Library (`h'/`j'/`k'/`l' and `G')."
+  :parent romacs-evil-views-bottom-map
+  "h" #'backward-char
+  "l" #'forward-char)
+
 (defvar romacs-evil-view-maps
   '((occur-edit-mode . nil)
     (vc-status-mode . romacs-evil-views-status-map)
@@ -205,7 +211,7 @@ Preserves `g' (refresh) and `G' (sync) and routes help popups through
     (package-menu-mode . romacs-evil-views-bottom-map)
     (ert-results-mode . romacs-evil-views-ert-map)
     (romacs-services-mode . romacs-evil-views-bottom-map)
-    (library-ui-mode . romacs-evil-views-bottom-map)
+    (library-ui-mode . romacs-evil-views-library-map)
     (romacs-term-attention-mode . romacs-evil-views-term-attention-map)
     (messages-buffer-mode . romacs-evil-views-top-bottom-map))
   "Alist pairing view modes with navigation keymap variables.
