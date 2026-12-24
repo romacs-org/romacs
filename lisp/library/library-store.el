@@ -62,7 +62,7 @@ Without a TAG a folder so named gives none.  A search for NAME finds TAG."
   (append
    ;; With row numbers the small indexes hold those and not the long paths.
    '("CREATE TABLE IF NOT EXISTS items (path TEXT PRIMARY KEY, title TEXT NOT NULL, words TEXT NOT NULL, type TEXT,
-        year INTEGER, source TEXT, id TEXT NOT NULL UNIQUE, digest TEXT, sought INTEGER,
+        year INTEGER, source TEXT, id TEXT NOT NULL UNIQUE, digest TEXT,
         place TEXT, opened REAL, done REAL)"
      "CREATE TABLE IF NOT EXISTS tags (tag TEXT, path TEXT, found INTEGER NOT NULL, mine INTEGER NOT NULL, PRIMARY KEY (tag, path)) WITHOUT ROWID"
      "CREATE TABLE IF NOT EXISTS counts (field TEXT, value TEXT, n INTEGER NOT NULL, PRIMARY KEY (field, value)) WITHOUT ROWID"
@@ -88,8 +88,7 @@ Without a TAG a folder so named gives none.  A search for NAME finds TAG."
             collect (library--counting (concat field "_from") change field (concat "OLD." field) "-")))
   "What makes the database.
 A tag is `found' if a scan gave it, `mine' if the user or an agent did, or both.
-Of an item that is kept `digest' says what it is, empty until that is read, and
-`sought' that a scan did not find it anywhere.
+Of an item that is kept `digest' says what it is, empty until that is read.
 `counts' says how many items have each type, source and tag.")
 
 (defun library--database ()
@@ -97,8 +96,7 @@ Of an item that is kept `digest' says what it is, empty until that is read, and
   (unless (and (equal (car library--connection) library-database) (sqlitep (cdr library--connection)))
     (make-directory (file-name-directory (expand-file-name library-database)) t)
     (let ((database (sqlite-open library-database)))
-      ;; A scan's worker holds the lock for a moment as it empties the log.
-      (sqlite-pragma database "busy_timeout = 5000")
+      ;; No `busy_timeout': who waits for another's lock here is the session.
       (sqlite-pragma database "journal_mode = WAL")
       (sqlite-pragma database "synchronous = NORMAL")
       ;; What a statement might have to undo is else a file of its own on the disk.
@@ -124,6 +122,8 @@ Looking makes none: links are looked up for who never had a Library."
 ;;;; Scans
 
 (defvar library--scan nil "The scan under way, its worker's job.")
+(defvar library--reads (make-hash-table :test #'equal)
+  "The last read asked for of each item, by id, (ID . PATH), while it is under way.")
 
 (defun library--extensions ()
   "The extensions of items, as `library-scan-extensions' has them."
@@ -159,38 +159,40 @@ An id is a row's own: what takes the path of one that is no more has another.")
 
 (defun library--write-move (move)
   "Have the item MOVE names, (OLD DIGEST . ENTRY), be at ENTRY's path.
-One made there meanwhile that is kept has the path."
+Unless it is no longer what and where it was, or one there is kept."
   (pcase-let ((`(,old ,digest ,path . ,_) move))
     (library--do "DELETE FROM items WHERE path = ? AND digest IS NULL" path)
-    (library--do "UPDATE OR IGNORE items SET path = ?, sought = NULL WHERE path = ? AND digest = ?" path old digest)
-    (library--write-entry (cddr move))))
+    (library--do "UPDATE OR IGNORE items SET path = ? WHERE path = ? AND digest = ?" path old digest)
+    (library--write-entry (cddr move))
+    ;; What is being read may be of a file that lay where an item is now.
+    (clrhash library--reads)))
 
 (defun library--step (step)
-  "Take STEP, of `library-scan--compare'."
+  "Take STEP, of `library-scan--plan'."
   (pcase step
     (`(write . ,batch) (library--write-batch batch))
-    (`(move . ,move) (library--write-move move))
-    (`(gone ,path . ,digest)
-     (library--do "DELETE FROM items WHERE path = ? AND digest IS NULL" path)
-     ;; One that is kept stays, to be found again.
-     (when digest (library--do "UPDATE items SET sought = 1 WHERE path = ? AND digest = ? AND digest <> ''" path digest)))))
+    (`(gone . ,path) (library--do "DELETE FROM items WHERE path = ? AND digest IS NULL" path))
+    (`(move . ,move) (library--write-move move))))
 
-(defun library--write (steps worker)
-  "Take STEPS for a few milliseconds and the rest in later turns.
-Then WORKER, which found them, sends more.  If one fails the scan ends."
-  (condition-case err
-      (let ((until (+ (float-time) 0.004)))
-        (with-sqlite-transaction (library--database)
-          (while (and steps (< (float-time) until)) (library--step (pop steps))))
-        (cond (steps (run-with-timer 0.005 nil #'library--write steps worker))
-              ((isolate-live-p worker) (isolate-send worker 'more))))
-    (error (message "Library: %s" (error-message-string err))
-           (isolate-kill worker))))
+(defun library--write (steps scan)
+  "Take STEPS of SCAN for a few milliseconds and the rest in later turns.
+Then its worker sends more.  If one fails the scan ends.  What a scan that
+ended left to write is not written: the files may have changed since."
+  (let ((worker (isolate-future-isolate scan)))
+    (when (and (eq scan library--scan) (isolate-live-p worker))
+      (condition-case err
+          (let ((until (+ (float-time) 0.004)))
+            (with-sqlite-transaction (library--database)
+              (while (and steps (< (float-time) until)) (library--step (pop steps))))
+            (if steps (run-with-timer 0.005 nil #'library--write steps scan)
+              (isolate-send worker 'more)))
+        ((error quit) (message "Library: %s" (error-message-string err))
+         (isolate-kill worker))))))
 
 (defun library--sent (sender message)
   "Write the steps in MESSAGE if SENDER is the scan's worker."
   (when (and library--scan (eq sender (isolate-future-isolate library--scan)) (eq (car-safe message) 'library-steps))
-    (run-with-timer 0 nil #'library--write (cdr message) sender)))
+    (run-with-timer 0 nil #'library--write (cdr message) library--scan)))
 
 (defun library--scanned (job)
   "Tell what JOB, a scan whose steps are all written, could not see."
@@ -199,8 +201,9 @@ Then WORKER, which found them, sends more.  If one fails the scan ends."
       (pcase-dolist (`(,name . ,why) (isolate-await job)) (message "Library: %s: %s" name why))
     ((error quit) (message "Library: %s" (error-message-string err))))
   (isolate-retire (isolate-future-isolate job))
-  ;; Its disk may be there now.
-  (pcase-dolist (`(,id ,path) (library--select "SELECT id, path FROM items WHERE digest = ''")) (library--identify id path))
+  ;; What could not be read yet may be there now.
+  (pcase-dolist (`(,id ,path) (library--select "SELECT id, path FROM items WHERE digest = ''"))
+    (unless (gethash id library--reads) (library--identify id path)))
   (run-hooks 'library-refresh-hook))
 
 ;;;###autoload
@@ -251,9 +254,13 @@ It has :id, :path, :title, :type, a symbol or nil, :year, :source, :tags,
 
 ;;;; Searches
 
-(defun library--counts (field)
-  "How many items have each value of FIELD: ((VALUE N)...), the most first."
-  (library--select "SELECT value, n FROM counts WHERE field = ? AND n > 0 ORDER BY n DESC, value" field))
+(defun library--counts (field &optional limit)
+  "How many items have each value of FIELD: ((VALUE N)...), the most first.
+With LIMIT, no more than that."
+  ;; Tags may be many, and have an index in this order.
+  (library--select (format "SELECT value, n FROM counts %s WHERE field = '%s' AND n > 0 ORDER BY n DESC, value LIMIT ?"
+                           (if (equal field "tag") "INDEXED BY counts_tags" "") field)
+                   (or limit -1)))
 
 (defun library--tags-named (name whole)
   "The tags there are that NAME stands for, as `library--known' has it."
@@ -297,11 +304,11 @@ As `library-query-parse' has it, a tag or source nothing has being unknown."
 
 (defun library--stretch-end (key backward)
   "The KEY as many rows from KEY as are looked at, at once, or nil at the end."
-  (car (sqlite-select (library--database)
-                      (format "SELECT words, path FROM items INDEXED BY items_words %s ORDER BY words %s, path %s LIMIT 1 OFFSET %d"
-                              (if key (format "WHERE (words, path) %s (?, ?)" (if backward "<" ">")) "")
-                              (if backward "DESC" "ASC") (if backward "DESC" "ASC") (1- library--stretch))
-                      key)))
+  (car (apply #'library--select
+              (format "SELECT words, path FROM items INDEXED BY items_words %s ORDER BY words %s, path %s LIMIT 1 OFFSET %d"
+                      (if key (format "WHERE (words, path) %s (?, ?)" (if backward "<" ">")) "")
+                      (if backward "DESC" "ASC") (if backward "DESC" "ASC") (1- library--stretch))
+              key)))
 
 (defun library--stretch-page (condition anchor n)
   "The page of up to N items that meet CONDITION in the stretch at ANCHOR."
@@ -346,28 +353,32 @@ and more to come.  QUERY is `library-query''s."
                (romacs-rows-source (lambda (_view anchor n _land) (library--looked-for where anchor n))
                                    :filters t :key (romacs-rows-source-key plain) :current (romacs-rows-source-current plain)))))))
 
-(defun library-count (query limit)
-  "How many items QUERY finds, or one more than LIMIT when there are more.
-It may read every item, which is too much to do at every key."
-  (let* ((where (library-query-where query)) (driver (and (car where) (file-exists-p library-database) (library--driver query)))
-         (all (library--and (and driver (cons (format "path IN (%s)" (car driver)) (cdr driver))) where)))
-    (or (caar (apply #'library--select (format "SELECT count(*) FROM (SELECT 1 FROM items %s LIMIT %d)"
-                                               (if (car all) (concat "WHERE " (car all)) "") (1+ limit))
-                     (cdr all)))
-        0)))
+(defun library-count-stored (query)
+  "How many items QUERY finds if that is counted already, else nil.
+It is of everything and of one type, tag or source.  No item is looked at."
+  (pcase (plist-get query :terms)
+    ('nil (or (caar (library--select "SELECT sum(n) FROM counts WHERE field = 'type'")) 0))
+    (`(,(map :field :not (:values `(,value))))
+     (when-let* ((name (cdr (assoc field '(("type" . "type") ("tag" . "tag") ("in" . "source"))))) ((not not)) ((atom value)))
+       (or (caar (library--select "SELECT n FROM counts WHERE field = ? AND value = ?" name (format "%s" value))) 0)))))
 
-(defun library-count-by (field &optional query)
+(defun library-count-values (field)
+  "How many values of FIELD, `type', `source' or `tag', there are."
+  (or (caar (library--select "SELECT count(*) FROM counts WHERE field = ? AND n > 0 AND value <> ''" (symbol-name field))) 0))
+
+(defun library-count-by (field &optional query limit)
   "How many items there are by FIELD, `type', `source' or `tag'.
+With LIMIT no more values than that are told of.
 Returns ((VALUE . COUNT)...), the most first, a type being a symbol; those
 without one count as nil.  Of the items QUERY finds alone it looks at each
 of them, which is too much to do at every key."
   (let* ((name (symbol-name field)) (where (and query (library-query-where query)))
-         (counts (if (null (car where)) (library--counts name)
+         (counts (if (null (car where)) (library--counts name limit)
                    (apply #'library--select
-                          (format (if (eq field 'tag) "SELECT tag, count(*) FROM items JOIN tags USING (path) WHERE %s GROUP BY 1 ORDER BY 2 DESC, 1"
-                                    (format "SELECT ifnull(%s, ''), count(*) FROM items WHERE %%s GROUP BY 1 ORDER BY 2 DESC, 1" name))
+                          (format (if (eq field 'tag) "SELECT tag, count(*) FROM items JOIN tags USING (path) WHERE %s GROUP BY 1 ORDER BY 2 DESC, 1 LIMIT ?"
+                                    (format "SELECT ifnull(%s, ''), count(*) FROM items WHERE %%s GROUP BY 1 ORDER BY 2 DESC, 1 LIMIT ?" name))
                                   (car where))
-                          (cdr where)))))
+                          (append (cdr where) (list (or limit -1)))))))
     (mapcar (pcase-lambda (`(,value ,n)) (cons (unless (equal value "") (if (eq field 'type) (intern value) value)) n)) counts)))
 
 (defun library--states ()
@@ -404,9 +415,6 @@ first.  A field's name, as \"tag:\", has no count or icon."
   (library-query-candidates text pos #'library--candidates))
 
 ;;;; What the user says of an item
-
-(defvar library--reads (make-hash-table :test #'equal)
-  "The last read asked for of each item, by id, (ID . PATH), while it is under way.")
 
 (defun library-id (path)
   "The id of the item at PATH, which is kept from now on.
@@ -461,14 +469,16 @@ taken off."
   "Note that what is at PATH, where the item ID is, is read now."
   (puthash id (cons id path) library--reads))
 
+(defun library--read-holds-p (read)
+  "Whether READ, of `library--read', is its item's last and nothing moved since."
+  (eq read (gethash (car read) library--reads)))
+
 (defun library--identified (read digest)
   "Note that what READ, of `library--read', found is DIGEST, nil if it failed.
-Not when it was asked again since, or the item is elsewhere now: then READ
-tells of another file."
-  (pcase-let ((`(,id . ,path) read))
-    (when (eq read (gethash id library--reads))
-      (remhash id library--reads)
-      (when digest (library--do "UPDATE items SET digest = ?, sought = NULL WHERE id = ? AND path = ?" digest id path)))))
+One that does not hold tells of another file."
+  (when (library--read-holds-p read)
+    (remhash (car read) library--reads)
+    (when digest (library--do "UPDATE items SET digest = ? WHERE id = ? AND path = ?" digest (car read) (cdr read)))))
 
 (defun library--identify (id path)
   "Have a worker learn what is at PATH, so that the item ID is known if it moves."
@@ -480,15 +490,17 @@ tells of another file."
   "Have one worker read all that wait, unless one does."
   (when (and library--unread (not library--reading))
     (let ((reads library--unread))
-      (setq library--unread nil
-            library--reading (isolate-spawn 'library-scan-identify-all (mapcar #'cdr reads) (library--extensions) :require '(library-scan)))
+      (setq library--reading (isolate-spawn 'library-scan-identify-all (mapcar #'cdr reads) (library--extensions) :require '(library-scan))
+            library--unread nil)
       (isolate-on-done library--reading (lambda (job) (library--read-done job reads))))))
 
 (defun library--read-done (job reads)
   "Note what JOB found of READS, and read what waits."
   (setq library--reading nil)
   (let ((digests (with-demoted-errors "Library: %S" (isolate-await job))))
-    (dolist (read reads) (library--identified read (cdr (assoc (cdr read) digests)))))
+    (dolist (read reads)
+      ;; One not written now is read again after a scan.
+      (with-demoted-errors "Library: %S" (library--identified read (cdr (assoc (cdr read) digests))))))
   (library--read-next))
 
 (provide 'library-store)
