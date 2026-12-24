@@ -322,14 +322,21 @@ Signals `user-error' if BUFFER is not running."
       (when require-prompt
         (romacs-agent-term--check-empty-prompt buf session state))
       (let* ((bracketed (and (plist-get state :bracketed-paste) t))
-             (payload (romacs-agent-term--encode-text command nil bracketed)))
-        (romacs--term-send session (concat payload "\r")))
-      (romacs-mcp--object
-       "buffer" (buffer-name buf)
-       "command" command
-       "sent" t
-       "shell_foreground" (if shell-fg t :false)
-       "running" (if (with-current-buffer buf (romacs-term-running-p)) t :false)))))
+             (payload (concat (romacs-agent-term--encode-text command nil bracketed) "\r"))
+             (ms (romacs-mcp-arg arguments "wait_ms"))
+             (wait (and ms (romacs-agent-term-wait-start
+                            buf (romacs-mcp--object "until_command_done" t "until_exit" t "timeout_ms" ms))))
+             sent)
+        (when (and wait (not (eq (car-safe wait) 'romacs-mcp--deferred)))
+          (user-error "Terminal exited or wait expired before sending"))
+        (unwind-protect
+            (progn (romacs--term-send session payload) (setq sent t))
+          (when (and wait (not sent)) (funcall (nth 3 wait))))
+        (or wait
+            (romacs-mcp--object
+             "buffer" (buffer-name buf) "command" command "sent" t
+             "shell_foreground" (if shell-fg t :false)
+             "running" (if (with-current-buffer buf (romacs-term-running-p)) t :false)))))))
 
 (defun romacs-agent-term--wait (arguments)
   "Wait non-blockingly on ARGUMENTS' terminal via `romacs-agent-term-wait-start'."
@@ -368,12 +375,14 @@ Signals `user-error' if BUFFER is not running."
   nil #'romacs-agent-term--send)
 
 (romacs-mcp-register-instance-tool "term_run"
-  "Send a shell command plus Enter atomically to a running terminal. Refuses terminals not at a shell prompt unless require_prompt is false."
-  (append romacs-agent-term--target-props '(("command" . "string") ("require_prompt" . "boolean")))
+  "Send a shell command plus Enter atomically to a running terminal. Refuses terminals not at a shell prompt unless require_prompt is false. \
+With wait_ms (1..300000), start a term_wait before sending and return its result for OSC 133 completion or exit. \
+Use an exclusive shell with integration. A timeout does not stop the command."
+  (append romacs-agent-term--target-props '(("command" . "string") ("require_prompt" . "boolean") ("wait_ms" . "integer")))
   '("command") #'romacs-agent-term--run)
 
 (romacs-mcp-register-instance-tool "term_wait"
-  "Wait non-blockingly for terminal output (match substring or regex), OSC 7501/attention state (until_status), OSC 133 command completion (until_command_done), or process exit (until_exit) within timeout_ms (default 30000, max 300000)."
+  "Wait non-blockingly for terminal output (match substring or regex), OSC 7501/attention state (until_status), the next OSC 133 completion (until_command_done, misses already finished commands, use term_run with wait_ms), or process exit (until_exit) within timeout_ms (default 30000, max 300000)."
   (append romacs-agent-term--target-props
           `(("match" . "string") ("regex" . "string") ("source" . "string") ("lines" . "integer")
             ("until_status" . ,romacs-agent-term--string-array)
