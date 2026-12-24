@@ -40,6 +40,7 @@ Follow a row from left to right. Links to tests open the examples.
 | Drawing | [`romacs-scene`](crates/romacs-scene/src/lib.rs) → [render thread](crates/romacs-display-runtime/src/render_thread/) in [`romacs-display-runtime`](crates/romacs-display-runtime/src/lib.rs) → [`romacs-renderer-wgpu`](crates/romacs-renderer-wgpu/src/lib.rs) |
 | Faces, themes and fonts | [`romacs-face`](crates/romacs-face/src/lib.rs), [`romacs-font`](crates/romacs-font/src/lib.rs), [`romacs-icon-font`](crates/romacs-icon-font/src/lib.rs) |
 | Images and the logo | [`romacs-imaging`](crates/romacs-imaging/src/lib.rs), [`romacs-logo`](crates/romacs-logo/src/lib.rs), [assets](assets/) |
+| Looping pictures in text | [`romacs-motion`](crates/romacs-motion/src/lib.rs) says which picture shows and when it next changes. |
 | 3D models | [`romacs-model`](crates/romacs-model/src/lib.rs) parses OBJ and fits the camera. [GPU rendering](crates/romacs-renderer-wgpu/src/model/) draws it. |
 | [Surfaces from other processes](doc/external-surfaces.org) | [Frame records](crates/romacs-record/src/surface.rs) → [stream uploads](crates/romacs-display-runtime/src/external_frames.rs) and [`romacs-dmabuf`](crates/romacs-dmabuf/src/lib.rs) |
 
