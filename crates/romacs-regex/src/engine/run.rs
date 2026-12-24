@@ -374,7 +374,11 @@ impl Matcher {
             end = machine.run::<true>(pc, d);
         }
         match end {
-            End::Found(end) => Ok(Some(end)),
+            End::Found(end) => {
+                // Slots no instruction names: the whole match is the first group.
+                self.slots[..2].copy_from_slice(&[pos, end]);
+                Ok(Some(end))
+            }
             End::Stopped(stop) => Err(stop),
             End::Failed | End::Record(..) => Ok(None),
         }
@@ -395,9 +399,9 @@ impl Matcher {
         }
     }
 
-    /// Where each group of the match just found lies, from the first.
+    /// Where the match just found lies, then each group of it.
     pub(crate) fn groups(&self) -> impl Iterator<Item = Option<(usize, usize)>> + '_ {
-        self.slots[2..2 * (self.groups + 1)].chunks_exact(2)
+        self.slots[..2 * (self.groups + 1)].chunks_exact(2)
             .map(|group| (group[0] != UNSET && group[1] != UNSET).then_some((group[0], group[1])))
     }
 }

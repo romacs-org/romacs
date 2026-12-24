@@ -84,10 +84,11 @@ struct Asked {
 }
 
 impl Asked {
-    /// The groups of FOUND, the last answer, in the text's positions.
-    fn groups(&self, found: Found) -> impl Iterator<Item = Option<(usize, usize)>> + '_ {
-        let shifted = |(start, end)| (self.base + start, self.base + end);
-        self.engine.groups(Found { start: found.start - self.base, end: found.end - self.base }).map(move |group| group.map(shifted))
+    /// The groups of the last answer, in the text's positions.
+    fn groups(&mut self) -> impl Iterator<Item = Option<(usize, usize)>> + '_ {
+        let base = self.base;
+        let shifted = move |(start, end)| (base + start, base + end);
+        self.engine.groups().map(move |group| group.map(shifted))
     }
 }
 
@@ -255,7 +256,7 @@ impl<'a> ChunkSearch<'a> {
             point = if count > 0 { found.end } else { found.start };
             if let Some(registers) = &mut registers {
                 registers.clear();
-                registers.extend(self.search.groups(found));
+                registers.extend(self.search.groups());
             }
         }
         Ok(Some(point))

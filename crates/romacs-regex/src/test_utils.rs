@@ -75,7 +75,7 @@ pub(crate) fn find_within(
 ) -> Answer {
     let last = if range < 0 { start.saturating_sub(range.unsigned_abs()) } else { start.saturating_add(range.unsigned_abs()) };
     let quit = LAB.get().quit;
-    search(|search| search.find(pattern, Window { text, stop, more, syntax, point, quit: &quit }, start, last).map(|found| found.map(|found| (found.start, search.registers(found)))))
+    search(|search| search.find(pattern, Window { text, stop, more, syntax, point, quit: &quit }, start, last).map(|found| found.map(|found| (found.start, search.registers()))))
 }
 
 /// [`find_within`], the match ending within the range forward, by START
@@ -91,7 +91,7 @@ pub(crate) fn match_at(
     pattern: &CompiledPattern, text: &[u8], at: usize, stop: usize, syntax: &dyn SyntaxLookup, point: usize, more: bool,
 ) -> Answer {
     let quit = LAB.get().quit;
-    search(|search| search.match_at(pattern, Window { text, stop, more, syntax, point, quit: &quit }, at).map(|found| found.map(|found| (found.end, search.registers(found)))))
+    search(|search| search.match_at(pattern, Window { text, stop, more, syntax, point, quit: &quit }, at).map(|found| found.map(|found| (found.end, search.registers()))))
 }
 
 fn given(answer: Answer) -> Option<(usize, MatchRegisters)> {

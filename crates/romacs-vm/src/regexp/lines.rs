@@ -175,7 +175,7 @@ impl LineScan {
         let seek = match found {
             Some(found) => {
                 let shifted = |(from, to)| (base + from, base + to);
-                Seek::Found(shifted((found.start, found.end)), self.search.groups(found).map(|group| group.map(shifted)).collect())
+                Seek::Found(shifted((found.start, found.end)), self.search.groups().map(|group| group.map(shifted)).collect())
             }
             None if stop_at == self.end => Seek::Absent,
             None => { self.cursor = stop_at + 1; return Ok(Seek::More); }

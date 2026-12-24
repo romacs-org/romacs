@@ -73,9 +73,9 @@ pub(super) fn find(quit: Quit<'_>, pattern: &CompiledPattern, syntax: &dyn Synta
                    groups: Option<&mut Registers>) -> Answer {
     let mut search = regex::Search::default();
     let found = search.find(pattern, whole(bytes, syntax, quit), from, bytes.len())?;
-    if let (Some(found), Some(groups)) = (found, groups) {
+    if let (Some(_), Some(groups)) = (found, groups) {
         groups.clear();
-        groups.extend(search.groups(found));
+        groups.extend(search.groups());
     }
     Ok(found)
 }
