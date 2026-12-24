@@ -1812,8 +1812,7 @@ Function CONT is applied to the entry chosen by the user."
   (let (choice)
     (cond
      ;; Emacs mouse:
-     ((and (fboundp 'x-popup-menu)
-           (listp last-nonmenu-event)
+     ((and (listp last-nonmenu-event)
            last-nonmenu-event)
       (setq choice
 	    (x-popup-menu

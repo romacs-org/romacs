@@ -2732,10 +2732,8 @@ Do so according to the former subdir alist OLD-SUBDIR-ALIST."
     ["Rename..." dired-do-rename-regexp
      :help "Rename marked files matching regexp"]
     ["Symlink..." dired-do-symlink-regexp
-     :visible (fboundp 'make-symbolic-link)
      :help "Make symbolic links for files matching regexp"]
     ["Relative Symlink..." dired-do-relsymlink-regexp
-     :visible (fboundp 'make-symbolic-link)
      :help "Make relative symbolic links for files matching regexp"]
     ["Hardlink..." dired-do-hardlink-regexp
      :help "Make hard links for files matching regexp"]
@@ -2771,7 +2769,6 @@ Do so according to the former subdir alist OLD-SUBDIR-ALIST."
     ["Mark Directories" dired-mark-directories
      :help "Mark all directories except `.' and `..'"]
     ["Mark Symlinks" dired-mark-symlinks
-     :visible (fboundp 'make-symbolic-link)
      :help "Mark all symbolic links"]
     ["Unmark All" dired-unmark-all-marks]
     ["Change Marks..." dired-change-marks
@@ -2798,10 +2795,8 @@ Do so according to the former subdir alist OLD-SUBDIR-ALIST."
     ["Asynchronous Shell Command..." dired-do-async-shell-command
      :help "Run a shell command asynchronously on current or marked files"]
     ["Symlink to..." dired-do-symlink
-     :visible (fboundp 'make-symbolic-link)
      :help "Make symbolic links for current or marked files"]
     ["Relative Symlink to..." dired-do-relsymlink
-     :visible (fboundp 'make-symbolic-link)
      :help "Make relative symbolic links for current or marked files"]
     ["Hardlink to..." dired-do-hardlink
      :help "Make hard links for current or marked files"]

@@ -643,9 +643,7 @@ the mentioned options might interfere with some intended processing."
                 (function :tag "Custom function"))
   :package-version '(so-long . "1.0"))
 
-(defcustom so-long-predicate (if (fboundp 'buffer-line-statistics)
-                                 'so-long-statistics-excessive-p
-                               'so-long-detected-long-line-p)
+(defcustom so-long-predicate 'so-long-statistics-excessive-p
   "Function called after `set-auto-mode' to decide whether action is needed.
 
 This affects the behavior of `global-so-long-mode'.
@@ -802,15 +800,6 @@ an example."
                 (function :tag "Custom function"))
   :package-version '(so-long . "1.0"))
 (make-variable-buffer-local 'so-long-file-local-mode-function)
-
-(unless (fboundp 'provided-mode-derived-p) ;Only in Emacs≥26.1
-  (defun provided-mode-derived-p (mode &rest modes)
-    "Non-nil if MODE is derived from one of MODES.
-Uses the `derived-mode-parent' property of the symbol to trace backwards.
-If you just want to check `major-mode', use `derived-mode-p'."
-    (while (and (not (memq mode modes))
-                (setq mode (get mode 'derived-mode-parent))))
-    mode))
 
 (defun so-long-handle-file-local-mode (mode)
   "Wrapper for calling `so-long-file-local-mode-function'.
