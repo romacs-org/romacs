@@ -429,11 +429,19 @@ mod tests {
 
     #[test]
     fn ssh_keeps_jump_ports() {
-        let route = romacs_remote_proto::path::parse_remote_path("/ssh:a@east#2200|ssh:box:/").expect("route");
-        let command = build_ssh_command(&route.hops, "true").expect("ssh");
-        let mut args = command.get_args();
-        assert!(args.any(|arg| arg == "-J"));
-        assert_eq!(args.next().and_then(|arg| arg.to_str()), Some("a@east:2200"));
+        for port in ["", "#2222"] {
+            let path = format!("/ssh:a@[::1]#2200|ssh:[::2]|ssh:[::3]{port}:/");
+            let route = romacs_remote_proto::path::parse_remote_path(&path).expect("route");
+            let command = build_ssh_command(&route.hops, "true").expect("ssh");
+            let mut args = command.get_args();
+            assert!(args.any(|arg| arg == "-J"));
+            assert_eq!(args.next().and_then(|arg| arg.to_str()), Some("a@[::1]:2200,[::2]"));
+            if !port.is_empty() {
+                assert_eq!(args.next().and_then(|arg| arg.to_str()), Some("-p"));
+                assert_eq!(args.next().and_then(|arg| arg.to_str()), Some("2222"));
+            }
+            assert_eq!(args.next().and_then(|arg| arg.to_str()), Some("::3"));
+        }
     }
 
     /// The file system of a host whose path has a `romacs-remote` that only says

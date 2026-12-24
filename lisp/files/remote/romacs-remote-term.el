@@ -133,21 +133,28 @@ command is the plain session."
   (let ((route (substring (nth 5 (romacs-remote-parse directory)) 1 -1)))
     (format "*romacs-term* [%s]" (string-remove-prefix "ssh:" route))))
 
+(defun romacs-remote-term--route-suffix (base)
+  "Return the PTY suffix for BASE, empty on a direct connection."
+  (if (string-search "|" base)
+      (concat "-" (substring (secure-hash 'sha256 base) 0 12))
+    ""))
+
 (defun romacs-remote-term--pty-name (buffer-name base)
-  "Name the persistent PTY for BUFFER-NAME with BASE name.
-One hop keeps main and numbered shells.  Routes through jump hosts
-need the whole name even on the daemon, which serves all routes."
-  (cond ((string-search "|" base) buffer-name)
-        ((and (string-prefix-p (concat base "<") buffer-name)
-              (string-suffix-p ">" buffer-name))
-         (substring buffer-name (1+ (length base)) -1))
-        (t "main")))
+  "Name BUFFER-NAME's persistent shell by number and route from BASE."
+  (let ((name (if (and (string-prefix-p (concat base "<") buffer-name)
+                       (string-suffix-p ">" buffer-name))
+                  (substring buffer-name (1+ (length base)) -1)
+                "main")))
+    (concat name (romacs-remote-term--route-suffix base))))
 
 (defun romacs-remote-term--buffer-name (base pty-name)
-  "Return the terminal buffer name with BASE name for PTY-NAME."
-  (cond ((and (string-search "|" base) (string-prefix-p base pty-name)) pty-name)
-        ((and (equal pty-name "main") (not (string-search "|" base))) base)
-        (t (format "%s<%s>" base pty-name))))
+  "Name PTY-NAME on BASE's route, keeping other routes' names visible."
+  (let ((suffix (romacs-remote-term--route-suffix base)))
+    (if (string-suffix-p suffix pty-name)
+        (let ((name (string-remove-suffix suffix pty-name)))
+          (if (equal name "main") base (format "%s<%s>" base name)))
+      ;; A direct shell numbered N must not select this route's shell N.
+      (format "%s<%s%s>" base (if (string-match-p "\\`[0-9]+\\'" pty-name) "@" "") pty-name))))
 
 (defun romacs-remote-term--start (name shell dir &optional target)
   "Start a terminal buffer NAME running SHELL in remote DIR; return it.
@@ -228,7 +235,7 @@ CALLBACK gets the exit status and the output text."
 
 (define-derived-mode romacs-remote-term-list-mode tabulated-list-mode "Remote-Terms"
   "Major mode listing a remote host's persistent terminals."
-  (setq tabulated-list-format [("Name" 12 t) ("State" 12 t) ("Size" 8 nil)
+  (setq tabulated-list-format [("Name" 18 t) ("State" 12 t) ("Size" 8 nil)
                                ("PID" 8 nil) ("Title" 24 t) ("Directory" 0 t)])
   (setq tabulated-list-padding 1)
   (setq-local revert-buffer-function #'romacs-remote-term--revert)
@@ -314,8 +321,10 @@ TARGET is a PTY id or name; the minibuffer asks when nothing names one."
          (cons romacs-remote-term--directory
                (number-to-string (plist-get (romacs-remote-term--row) :proc_id))))
         (romacs-remote-term--session romacs-remote-term--session)
-        (t (cons (romacs-remote-term--remote-dir default-directory)
-                 (read-string "Kill remote terminal (name): " nil nil "main")))))
+        (t (let* ((dir (romacs-remote-term--remote-dir default-directory))
+                  (base (romacs-remote-term--base-name dir))
+                  (name (romacs-remote-term--pty-name base base)))
+             (cons dir (read-string "Kill remote terminal (name): " nil nil name))))))
 
 ;;;###autoload
 (defun romacs-remote-term-kill (directory name)
