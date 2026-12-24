@@ -87,6 +87,44 @@
         (romacs-working-stop i))
       (should (equal kill-buffer-hook before)))))
 
+(ert-deftest romacs-working-turns-a-mark-to-what-it-is ()
+  "A thread unwinds and is wound in steps, whatever is written above it;
+then no timer runs.  A mark written over meanwhile is left as it is."
+  (cl-letf (((symbol-function 'romacs-animate-motion-p) (lambda () t)) (romacs-working--turning nil) (romacs-working--turner nil))
+    (with-temp-buffer
+      (buffer-enable-undo)
+      (insert (romacs-working-mark 4) "a\n" (romacs-working-mark 1 nil t) "b\n" (romacs-working-mark 4 nil t) "c\n")
+      (set-buffer-modified-p nil)
+      (let ((undo buffer-undo-list) (marks '((1 . 4) (7 . 1) (10 . 4))))
+        (cl-flet ((wound () (mapcar (lambda (mark)
+                                      (should (>= (next-single-property-change (car mark) 'romacs-film) (+ (car mark) (cdr mark))))
+                                      (get (get-text-property (car mark) 'romacs-film) 'romacs-working-wound))
+                                    marks)))
+          (should (equal (wound) '(3 0 0)))
+          (pcase-dolist (`(,start . ,cols) marks) (romacs-working-turn start cols))
+          (should (equal (wound) '(0 3 3)))
+          (romacs-working--turn-all)
+          (should (equal (wound) '(1 2 2)))
+          ;; The line above it is written anew, as a list does.
+          (with-silent-modifications
+            (let ((text (delete-and-extract-region 1 7))) (goto-char 1) (insert text)))
+          (let ((inhibit-read-only t)) (with-silent-modifications (put-text-property 10 14 'romacs-film 'other)))
+          (romacs-working--turn-all)
+          (should (timerp romacs-working--turner))
+          (romacs-working--turn-all)
+          (should (equal (wound) '(1 0 nil)))
+          (should-not (or romacs-working--turner romacs-working--turning))
+          (should-not (buffer-modified-p))
+          (should (eq buffer-undo-list undo)))))))
+
+(ert-deftest romacs-working-thread-goes-round ()
+  "What is drawn from the other end for half the loop is the thread itself."
+  (dolist (cols '(1 4))
+    (let ((frames (romacs-working--frames cols 1.0)))
+      (should (= (length frames) 16))
+      (dolist (step '(9 12 15))
+        (should (equal (cdr (nth step frames)) (romacs-working--picture cols step 1.0)))))))
+
 (ert-deftest romacs-working-still-frames-are-as-wide-as-asked ()
   (dolist (work '(idle running waiting failed))
     (dolist (cols '(1 2 3 9))

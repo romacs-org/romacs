@@ -52,7 +52,7 @@ ORDER-ROW supplies the sort key only and can outlive a change of ROW.")
   "Live buffers currently displaying an activity view.")
 
 (defconst romacs-agent-log-activity--cols 4
-  "How many columns a native subagent's wave fills.")
+  "How many columns a native subagent's thread fills.")
 
 (defconst romacs-agent-log-activity--delegated-states
   '((working chip-working "Working") (approval chip-you "Needs approval") (question chip-you "Asks you")
@@ -116,6 +116,10 @@ background: no subagent, no thread, shown (not :hidden), running."
   "The mark of COLS columns in FACE for ROW at work: it moves unless silent."
   (propertize (romacs-working-mark cols face (romacs-agent-log-activity--silent-p row))
               'romacs-agent-worker (romacs-agent-log-activity--id row)))
+
+(defun romacs-agent-log-activity--marked-p (text)
+  "Whether TEXT, a worker's, starts with the mark of one at work."
+  (get-text-property 0 'romacs-agent-worker text))
 
 (defun romacs-agent-log-activity--lead (row width)
   "What comes before the title of ROW, no thread, when WIDTH has room for it."
@@ -268,11 +272,14 @@ Dead or stale entries are pruned."
 
 (defun romacs-agent-log-activity--replace (ewoc node text row)
   "Have NODE in EWOC say ROW, and redraw it if its sealed TEXT differs."
-  (let ((data (ewoc-data node)))
+  (let* ((data (ewoc-data node)) (old (nth 1 data)))
     (setf (nth 3 data) row)
-    (unless (equal-including-properties (nth 1 data) text)
+    (unless (equal-including-properties old text)
       (setf (nth 1 data) text)
-      (ewoc-invalidate ewoc node))))
+      (ewoc-invalidate ewoc node)
+      (when (and (romacs-agent-log-activity--marked-p old) (romacs-agent-log-activity--marked-p text)
+                 (not (eq (romacs-working-mark-silent-p old) (romacs-working-mark-silent-p text))))
+        (romacs-working-turn (ewoc-location node) (next-single-property-change 0 'romacs-film text))))))
 
 (defun romacs-agent-log-activity--remove (ewoc node)
   "Remove NODE from EWOC."
@@ -495,8 +502,7 @@ when EWOC deletes and reinserts that row."
 
 (defun romacs-agent-log-activity--stale-p (data)
   "Whether the mark in node DATA moves while its worker is silent, or stands."
-  (eq (null (get-text-property 0 'romacs-film (nth 1 data)))
-      (not (romacs-agent-log-activity--silent-p (nth 3 data)))))
+  (not (eq (romacs-working-mark-silent-p (nth 1 data)) (romacs-agent-log-activity--silent-p (nth 3 data)))))
 
 (defun romacs-agent-log-activity-tick ()
   "Redraw the workers shown that fell silent or were heard again.
@@ -505,7 +511,7 @@ Whether any is at work, so that this is to be asked again."
     (when romacs-agent-log-activity--view
       (maphash (lambda (_key node)
                  (let ((data (ewoc-data node)))
-                   (when (get-text-property 0 'romacs-agent-worker (nth 1 data))
+                   (when (romacs-agent-log-activity--marked-p (nth 1 data))
                      (setq working t)
                      (when (romacs-agent-log-activity--stale-p data) (push node stale)))))
                romacs-agent-log-activity--nodes))
