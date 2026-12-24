@@ -273,6 +273,15 @@ hands them on again.")
 pruned again only once more of them are delivered.  An end answered goes
 as it is (`romacs-agent-tools--answer').")
 
+(defun romacs-agent-tools--in-order (ends)
+  "ENDS, each (CHILD . END), with each child's in the order of their seqs,
+in the places its ends had: one given back to wait after a later end of
+its child came (`romacs-agent-tools--wake-still') still goes first."
+  (let ((sorted (make-hash-table :test #'eq)))
+    (dolist (end ends) (push end (gethash (car end) sorted)))
+    (maphash (lambda (child list) (puthash child (sort list (lambda (a b) (< (cadr a) (cadr b)))) sorted)) sorted)
+    (mapcar (lambda (end) (pop (gethash (car end) sorted))) ends)))
+
 (defun romacs-agent-tools--unhanded (child)
   "CHILD's turn ends not yet handed on by this process, oldest first: the
 newest of its ends, newest first, down to the last handed on."

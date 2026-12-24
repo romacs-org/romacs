@@ -106,17 +106,20 @@ the plan it offers waits on its user; else completed."
               (eql (car end) (romacs-agent-summary-done-seq summary))) "waiting")
         (t "completed")))
 
+(defvar romacs-agent-tools--wake-seqs (make-hash-table :test #'eq :weakness 'key)
+  "Wake message to carried end sequence, private to the queue item.")
+
 (defun romacs-agent-tools--wake-message (summary end)
   "The record (`romacs-agent-make-message') of the wake of the turn END of
 the session SUMMARY says: a child's result, answering the message its
 turn began with."
-  (let ((result (romacs-agent-tools--wake-result-of summary end))
-        (id (romacs-agent-summary-id summary)))
-    (append (romacs-agent-make-message (concat "m-" (romacs-agent--uuid)) "child"
-                                  (list :session id :name (or (romacs-agent-summary-title summary) id))
-                                  (nth 3 end) result)
-            (list :end-seq (car end)
-                  :wake (list :state (romacs-agent-tools--end-state summary end) :chars (length result))))))
+  (let* ((result (romacs-agent-tools--wake-result-of summary end))
+         (id (romacs-agent-summary-id summary))
+         (message (romacs-agent-make-message (concat "m-" (romacs-agent--uuid)) "child"
+                                              (list :session id :name (or (romacs-agent-summary-title summary) id))
+                                              (nth 3 end) result)))
+    (puthash message (car end) romacs-agent-tools--wake-seqs)
+    (nconc message (list :wake (list :state (romacs-agent-tools--end-state summary end) :chars (length result))))))
 
 (defun romacs-agent-tools--wake-text (summary end)
   "The parent's message for the turn END, (SEQ RESULT FAILED), of the
@@ -288,15 +291,6 @@ meanwhile go with it.  A settled parent's ends stay pending."
                         (gethash (romacs-agent-id child) romacs-agent-tools--scheduled)))))
            (romacs-agent-children parent)))
 
-(defun romacs-agent-tools--in-order (ends)
-  "ENDS, each (CHILD . END), with each child's in the order of their seqs,
-in the places its ends had: one given back to wait after a later end of
-its child came (`romacs-agent-tools--wake-still') still goes first."
-  (let ((sorted (make-hash-table :test #'eq)))
-    (dolist (end ends) (push end (gethash (car end) sorted)))
-    (maphash (lambda (child list) (puthash child (sort list (lambda (a b) (< (cadr a) (cadr b)))) sorted)) sorted)
-    (mapcar (lambda (end) (pop (gethash (car end) sorted))) ends)))
-
 (defun romacs-agent-tools--wake-content (ends copies)
   "A wake of ENDS, each (CHILD . END), with its tasks' COPIES, as (TEXT .
 MESSAGES): their texts, and each as a message from another session,
@@ -321,7 +315,7 @@ returns an unheld item whose validator will ask again."
   (when-let* ((session (gethash parent romacs-agent--sessions)))
     (cl-labels ((carries (item)
                   (cl-loop for message in (romacs-agent-item-messages item)
-                           thereis (and (eql seq (plist-get message :end-seq))
+                           thereis (and (eql seq (gethash message romacs-agent-tools--wake-seqs))
                                         (equal (romacs-agent-id child) (plist-get (plist-get message :from) :session))))))
       (or (cl-loop for item in (romacs-agent-queue session)
                    thereis (and (memq (romacs-agent-item-held item) '(sending written)) (carries item)))
