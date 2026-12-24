@@ -101,12 +101,12 @@ fn record_apply(e: &mut Engine<'_>, pc: Pc<'_>, start: usize, argc: usize) {
     e.sync_call_flags();
 }
 /// An applied leaf's fault, before the leaf's own activation is recorded
-/// (`leaf_failed`): `apply`'s activation, the call at PC, its arguments
-/// START..START+ARGC, and the spread's function TARGET, which names the
-/// leaf's.
+/// (`leaf_failed`): `apply`'s activation, the call at PC, and the spread's
+/// function TARGET, which names the leaf's.
 #[cold]
 #[inline(never)]
-fn apply_leaf_fault(e: &mut Engine<'_>, pc: Pc<'_>, start: usize, argc: usize, target: Value) {
+fn apply_leaf_fault(e: &mut Engine<'_>, pc: Pc<'_>, target: Value) {
+    let Some((start, argc)) = pc.call_window() else { unreachable!("apply at a call site") };
     record_apply(e, pc, start, argc);
     e.apply_function = Some(target);
     e.sync_call_flags();
@@ -133,8 +133,7 @@ fn apply_leaf(mut e: Eng<'_, '_>, pc: Pc<'_>, start: usize, argc: usize, leaf: p
     crate::stall_sample::set_leaf(target.0);
     let value = invoke_leaf_body(en, pc, leaf, offset - base, count);
     if value == Value::UNBOUND && en.leaf_fault.is_some() {
-        let Some((apply_start, apply_argc)) = pc.call_window() else { unreachable!("apply at a call site") };
-        apply_leaf_fault(en, pc, apply_start, apply_argc, target);
+        apply_leaf_fault(en, pc, target);
         return leaf_failed(e, pc, target, offset - base, count);
     }
     if en.vm.engine_poll_requested() {
