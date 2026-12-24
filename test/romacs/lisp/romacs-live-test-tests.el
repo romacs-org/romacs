@@ -53,7 +53,7 @@ runner, which is run by python3: git keeps it not executable)."
           (should (string-match-p "1 of 2 suite files failed.*beta-breaks" (romacs-live-test-summary result)))
           (should (equal romacs-live-test-last result))
           (with-current-buffer buffer
-            (should (string-match-p "── alpha" (buffer-string)))
+            (should (string-match-p "^alpha\n" (buffer-string)))
             (should (eq (get-text-property (1+ (string-match "FAIL " (buffer-string))) 'face) 'romacs-live-test-fail))))
       (kill-buffer buffer)
       (delete-directory tree t))))

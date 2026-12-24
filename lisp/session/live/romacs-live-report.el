@@ -11,12 +11,10 @@
 (require 'subr-x)
 (require 'romacs-live-forms)
 (require 'romacs-live-source)
+(require 'romacs-ui-card)
 
 (defface romacs-live-patched '((t :inherit (bold font-lock-constant-face)))
   "The mark of a session running live-loaded files: an accent, not a warning."
-  :group 'romacs-live)
-(defface romacs-live-heading '((t :inherit bold))
-  "A heading in the live update's buffer."
   :group 'romacs-live)
 (defface romacs-live-path '((t :inherit default))
   "A file in the live update's buffer: plain, since a theme's string or
@@ -26,9 +24,6 @@ constant colour may be its error colour."
   "A file loaded in part, and a refusal: what wants a look, marked ◐ or ⊘
 beside it so it reads apart from an error where a theme's warning colour
 is its error colour."
-  :group 'romacs-live)
-(defface romacs-live-build '((t :inherit default))
-  "The build's commit in the live update's buffer."
   :group 'romacs-live)
 (defface romacs-live-dim '((t :inherit shadow))
   "Detail in the live update's buffer: blobs, sources, times, notes."
@@ -154,7 +149,7 @@ paths start at one column.")
 
 (defun romacs-live--detail (kind text &optional face)
   "Insert a detail line under its path: KIND dim, TEXT in FACE."
-  (insert (make-string (+ 3 romacs-live--state-width) ?\s)
+  (insert (make-string (1+ romacs-live--state-width) ?\s)
           (propertize (format "%-9s" kind) 'face 'romacs-live-dim)
           (if face (propertize text 'face face) text) "\n"))
 
@@ -206,8 +201,8 @@ paths start at one column.")
   (let ((effects (romacs-live--row-effects row))
         (failure (plist-get row :error))
         (ms (plist-get row :ms)))
-    (insert "  " (propertize (string-pad (romacs-live--verb row) romacs-live--state-width) 'face
-                             (if failure 'romacs-live-partial 'default))
+    (insert (propertize (string-pad (romacs-live--verb row) romacs-live--state-width) 'face
+                        (if failure 'romacs-live-partial 'default))
             " " (propertize (plist-get row :path) 'face 'romacs-live-path)
             (if ms (propertize (format "  %d ms" ms) 'face 'romacs-live-dim) "")
             "\n")
@@ -217,40 +212,48 @@ paths start at one column.")
     (dolist (warning (plist-get row :warnings))
       (romacs-live--detail "!" warning 'romacs-live-warning))
     (when failure
-      (insert (make-string (+ 3 romacs-live--state-width) ?\s)
+      (insert (make-string (1+ romacs-live--state-width) ?\s)
               (propertize (concat "✗ signalled: " failure) 'face 'romacs-live-error) "\n"))))
 
+(defun romacs-live--insert-entry (entry width)
+  "Insert ledger ENTRY's line, its path padded to WIDTH columns."
+  (insert (if (eq (plist-get entry :state) 'partial)
+              (propertize (string-pad "◐ partial" romacs-live--state-width) 'face 'romacs-live-partial)
+            (string-pad (symbol-name (plist-get entry :state)) romacs-live--state-width))
+          " " (propertize (string-pad (plist-get entry :path) width) 'face 'romacs-live-path)
+          (format "  %s→%s  %s  " (if (plist-get entry :base) (romacs-live--short (plist-get entry :base)) "new      ")
+                  (romacs-live--short (plist-get entry :new)) (plist-get entry :source))
+          (propertize (format-time-string "%H:%M" (plist-get entry :time)) 'face 'romacs-live-dim)
+          "\n"))
+
+(defun romacs-live--ledger-state (entries)
+  "What ENTRIES, the ledger's, say of the session, as (STATE TONE)."
+  (let ((partial (cl-count 'partial entries :key (lambda (e) (plist-get e :state)))))
+    (cond ((> partial 0) (list (format "%d live · ◐ %d partial" (length entries) partial) 'warning))
+          (entries (list (format "%d live" (length entries)) 'accent))
+          (romacs-live--retired (list "no files to replay" 'muted))
+          (t (list "✓ as built" 'success)))))
+
 (defun romacs-live--insert-ledger ()
-  (let* ((build (or (plist-get romacs-live-ledger :build) (romacs-live-build)))
-         (entries (plist-get romacs-live-ledger :entries))
-         (partial (cl-count 'partial entries :key (lambda (e) (plist-get e :state))))
-         (width (apply #'max 0 (mapcar (lambda (e) (length (plist-get e :path))) entries))))
-    (insert (propertize "Session" 'face 'romacs-live-heading) "  "
-            (propertize "build " 'face 'romacs-live-dim)
-            (propertize (romacs-live--build-label build) 'face 'romacs-live-build)
-            (cond ((and (null entries) romacs-live--retired) "  no files to replay")
-                  ((null entries) (concat "  as built " (propertize "✓" 'face 'romacs-live-ok)))
-                  (t (concat (propertize (format "  + %d live" (length entries)) 'face 'romacs-live-patched)
-                             (if (> partial 0) (propertize (format " · ◐ %d partial" partial) 'face 'romacs-live-partial) ""))))
-            "\n")
-    (if (null entries)
-        (insert "  " (substitute-command-keys "\\[romacs-live-update] loads a branch's or a worktree's Lisp into this session")
-                "\n")
-      (dolist (e entries)
-        (insert "  " (if (eq (plist-get e :state) 'partial)
-                         (propertize (string-pad "◐ partial" romacs-live--state-width) 'face 'romacs-live-partial)
-                       (string-pad (symbol-name (plist-get e :state)) romacs-live--state-width))
-                " " (propertize (string-pad (plist-get e :path) width) 'face 'romacs-live-path)
-                (format "  %s→%s  %s  " (if (plist-get e :base) (romacs-live--short (plist-get e :base)) "new      ")
-                        (romacs-live--short (plist-get e :new)) (plist-get e :source))
-                (propertize (format-time-string "%H:%M" (plist-get e :time)) 'face 'romacs-live-dim)
-                "\n")))))
+  "Insert the ledger's card: the build, then a line a live file."
+  (pcase-let* ((build (or (plist-get romacs-live-ledger :build) (romacs-live-build)))
+               (entries (plist-get romacs-live-ledger :entries))
+               (width (apply #'max 0 (mapcar (lambda (e) (length (plist-get e :path))) entries)))
+               (`(,state ,tone) (romacs-live--ledger-state entries)))
+    (insert (romacs-ui-card
+             (if entries
+                 (with-temp-buffer
+                   (dolist (entry entries) (romacs-live--insert-entry entry width))
+                   (buffer-string))
+               (substitute-command-keys "\\[romacs-live-update] loads a branch's or a worktree's Lisp into this session"))
+             :head (romacs-ui-card-head "Session" :state state :state-tone tone
+                                        :meta (concat "build " (romacs-live--build-label build)))))))
 
 (defun romacs-live--insert-dropped (report)
   "Insert a row for each ledger entry REPORT's replay left out, and why."
   (dolist (d (plist-get report :dropped))
-    (insert "  " (propertize (string-pad (format "%s" (plist-get d :why)) romacs-live--state-width) 'face
-                             (if (eq (plist-get d :why) 'landed) 'romacs-live-ok 'romacs-live-partial))
+    (insert (propertize (string-pad (format "%s" (plist-get d :why)) romacs-live--state-width) 'face
+                        (if (eq (plist-get d :why) 'landed) 'romacs-live-ok 'romacs-live-partial))
             " " (propertize (plist-get d :path) 'face 'romacs-live-path)
             (propertize (pcase (plist-get d :why)
                           ('landed "  the build has it now")
@@ -261,34 +264,45 @@ paths start at one column.")
                         'face 'romacs-live-dim)
             "\n")))
 
+(defun romacs-live--report-state (report)
+  "REPORT's outcome in words, and the tone they are said in, as (STATE TONE)."
+  (pcase (romacs-live--outcome report)
+    ('refused '("⊘ refused, nothing loaded" warning))
+    ('stopped (list (concat "✗ " (plist-get report :stopped)) 'error))
+    ('failed '("✗ stopped after a partial load" error))
+    ('current '("✓ already current" success))
+    ('planned (list (format "plan · %d files" (length (plist-get report :rows))) 'info))
+    (_ '("✓ done" success))))
+
+(defun romacs-live--insert-report-body (report)
+  "Insert what REPORT's card says under its head: why it was refused, or
+its counts, where it came from, and a row a file."
+  (pcase (romacs-live--outcome report)
+    ('refused
+     (dolist (reason (plist-get report :refusals)) (insert reason "\n"))
+     (romacs-live--insert-dropped report))
+    ('stopped)
+    (outcome
+     (insert (if (memq outcome '(current planned)) "" (concat (romacs-live--counts report) "  "))
+             (propertize (format "from %s" (or (plist-get report :label) "the source")) 'face 'romacs-live-dim) "\n")
+     (when (eq outcome 'failed)
+       (insert "Forms before the error ran, so some of its changes took effect; the rows list the file's changes.\n"))
+     (dolist (row (plist-get report :rows)) (romacs-live--insert-row row))
+     (dolist (w (plist-get report :warnings)) (insert (propertize (concat "! " w) 'face 'romacs-live-warning) "\n"))
+     (romacs-live--insert-dropped report)
+     (when-let* ((gone (plist-get report :gone)))
+       (insert (propertize "gone " 'face 'romacs-live-dim) (mapconcat #'symbol-name gone ", ")
+               (propertize (if (plist-get report :unbound) "  unbound" "  still defined") 'face 'romacs-live-dim)
+               "\n")))))
+
 (defun romacs-live--insert-report (report)
-  "Insert REPORT: its outcome first, then where it came from, then a row
-a file."
-  (insert "\n" (propertize "Last update" 'face 'romacs-live-heading) "  ")
-  (let ((from (propertize (format "  from %s" (or (plist-get report :label) "the source")) 'face 'romacs-live-dim)))
-    (pcase (romacs-live--outcome report)
-      ('refused
-       (insert (propertize "⊘ refused" 'face 'romacs-live-partial) " · nothing loaded" "\n")
-       (dolist (reason (plist-get report :refusals)) (insert "  " reason "\n"))
-       (romacs-live--insert-dropped report))
-      ('stopped (insert (propertize (concat "✗ " (plist-get report :stopped)) 'face 'romacs-live-error) "\n"))
-      (outcome
-       (insert (pcase outcome
-                 ('failed (concat (propertize "✗ stopped after a partial load" 'face 'romacs-live-error)
-                                  " · " (romacs-live--counts report)))
-                 ('current (propertize "already current" 'face 'romacs-live-ok))
-                 ('planned (propertize (format "plan · %d files" (length (plist-get report :rows))) 'face 'romacs-live-ok))
-                 (_ (romacs-live--counts report)))
-               from "\n")
-       (when (eq outcome 'failed)
-         (insert "  Forms before the error ran, so some of its changes took effect; the rows list the file's changes.\n"))
-       (dolist (row (plist-get report :rows)) (romacs-live--insert-row row))
-       (dolist (w (plist-get report :warnings)) (insert "  " (propertize (concat "! " w) 'face 'romacs-live-warning) "\n"))
-       (romacs-live--insert-dropped report)
-       (when-let* ((gone (plist-get report :gone)))
-         (insert "  " (propertize "gone " 'face 'romacs-live-dim) (mapconcat #'symbol-name gone ", ")
-                 (propertize (if (plist-get report :unbound) "  unbound" "  still defined") 'face 'romacs-live-dim)
-                 "\n"))))))
+  "Insert REPORT's card: its outcome first, then where it came from, then
+a row a file."
+  (pcase-let* ((`(,state ,tone) (romacs-live--report-state report))
+               (body (with-temp-buffer (romacs-live--insert-report-body report) (buffer-string))))
+    (insert (romacs-ui-card (unless (string-empty-p body) body)
+                            :look (car (memq tone '(warning error)))
+                            :head (romacs-ui-card-head "Last update" :state state :state-tone tone)))))
 
 (defvar-keymap romacs-live-ledger-mode-map
   :doc "Keys of the live update's buffer."
@@ -308,7 +322,9 @@ a file."
   (let ((inhibit-read-only t))
     (erase-buffer)
     (romacs-live--insert-ledger)
-    (when romacs-live-last-report (romacs-live--insert-report romacs-live-last-report))
+    (when romacs-live-last-report
+      (insert "\n")
+      (romacs-live--insert-report romacs-live-last-report))
     (goto-char (point-min))))
 
 ;;;; MCP report

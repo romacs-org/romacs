@@ -12,7 +12,9 @@
 (require 'button)
 (require 'cl-lib)
 (require 'seq)
+(require 'subr-x)
 (require 'romacs-key-hint)
+(require 'romacs-ui-card)
 
 (defvar romacs-usage-log-file)
 (declare-function romacs--inspect-frames "crates/romacs-vm/src/prims/backtrace.rs" ())
@@ -110,10 +112,8 @@
                           'face 'shadow)))
     (insert "\n")))
 
-(defun romacs-inspect--recent (history)
-  "Show up to 20 stalls in HISTORY ranked by input delay."
-  (insert (propertize "Recorded input delay" 'face 'bold)
-          (format "    last %d KiB of flushed history\n" (/ romacs-inspect--bytes 1024)))
+(defun romacs-inspect--stalls (history)
+  "Insert up to 20 stalls of HISTORY, or why there is none."
   (cond
    ((stringp history) (insert history "\n"))
    ((null history) (insert "No completed session stalls in this range.\n"))
@@ -123,6 +123,13 @@
                       (min 20 (length ranked)) (length ranked)
                       (seq-count #'romacs-inspect--sample ranked)))
       (mapc #'romacs-inspect--stall (seq-take ranked 20))))))
+
+(defun romacs-inspect--recent (history)
+  "Show up to 20 stalls in HISTORY ranked by input delay on a card."
+  (insert (romacs-ui-card (with-temp-buffer (romacs-inspect--stalls history) (string-trim-right (buffer-string)))
+                          :head (romacs-ui-card-head
+                                 "Recorded input delay"
+                                 :state (format "last %d KiB of flushed history" (/ romacs-inspect--bytes 1024))))))
 
 (defun romacs-inspect--turns (waits buried)
   "Show parked turn WAITS and session delays from BURIED."
@@ -137,22 +144,28 @@
   "Describe WORKER and its pending jobs."
   (format "%s (%d)" (or (isolate-name worker) "unnamed") (isolate-pending worker)))
 
-(defun romacs-inspect--current (snapshot workers)
-  "Insert evaluator SNAPSHOT and isolate WORKERS."
-  (insert (propertize "Evaluator" 'face 'bold)
-          (format "    %s    %s    %s frames\n"
-                  (format-time-string "%T") (plist-get (plist-get snapshot :buffer) :str)
-                  (plist-get snapshot :depth)))
+(defun romacs-inspect--state (snapshot waits buried workers)
+  "Insert SNAPSHOT's frames, the turns' WAITS, BURIED and isolate WORKERS."
   (romacs-inspect--frames
    (mapcar (lambda (frame) (plist-get frame :fn)) (plist-get snapshot :frames)))
   (insert "\n")
-  (romacs-inspect--turns (romacs-turn-waits) (romacs-turn-buried))
+  (romacs-inspect--turns waits buried)
   (insert (format "\n%d live workers (pending jobs)" (length workers)))
   (when workers
     (insert "    " (mapconcat #'romacs-inspect--worker
                               (seq-take workers 16) ", "))
-    (when (> (length workers) 16) (insert " …")))
-  (insert "\n\n"))
+    (when (> (length workers) 16) (insert " …"))))
+
+(defun romacs-inspect--current (snapshot workers)
+  "Insert evaluator SNAPSHOT and isolate WORKERS on a card."
+  (let ((waits (romacs-turn-waits)) (buried (romacs-turn-buried)))
+    (insert (romacs-ui-card (with-temp-buffer (romacs-inspect--state snapshot waits buried workers) (buffer-string))
+                            :head (romacs-ui-card-head
+                                   "Evaluator"
+                                   :state (format "%s    %s frames" (plist-get (plist-get snapshot :buffer) :str)
+                                                  (plist-get snapshot :depth))
+                                   :meta (format-time-string "%T")))
+            "\n")))
 
 (defun romacs-inspect--refresh (frames)
   "Refresh the current inspection buffer from FRAMES and the usage log."
