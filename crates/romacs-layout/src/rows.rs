@@ -8,6 +8,8 @@ use crate::line::{LineText, LineView, Run};
 use crate::wrap::{Ask, Clip, Context, Pointed, Restart, Row, Shift, Standing, Started, Walk, Walked};
 use romacs_display_protocol::call_count::add;
 use crate::faces::Fonts;
+use crate::films;
+use romacs_layout_input::FilmRun;
 use rustc_hash::FxHashMap;
 use std::rc::Rc;
 
@@ -114,7 +116,7 @@ impl Default for Cache {
 
 /// The first byte at which lines A and B differ in anything a row reads:
 /// their characters, the face of a character, a raw mark, a stretch, an
-/// image, a wrap flip or a line number's label; the shorter one's length
+/// image, a film, a wrap flip or a line number's label; the shorter one's length
 /// when it is the other's start.
 fn first_difference(a: &LineText, b: &LineText) -> usize {
     let common = common_prefix(a.text.as_bytes(), b.text.as_bytes());
@@ -137,6 +139,7 @@ fn first_difference(a: &LineText, b: &LineText) -> usize {
     at.min(first_listed(&a.raw, &b.raw, |&byte| byte)).min(first_listed(&a.flips, &b.flips, |&byte| byte))
         .min(first_listed(&a.labels, &b.labels, |label| label.0))
         .min(first_listed(&a.stretches, &b.stretches, |s| s.byte)).min(first_listed(&a.images, &b.images, |i| i.byte))
+        .min(first_listed(&a.films, &b.films, |run| run.bytes.start))
 }
 
 /// The byte of the first entry where lists A and B, by byte, differ.
@@ -172,7 +175,8 @@ fn common_end(old: &LineText, new: &LineText, from: usize) -> Option<usize> {
         && tail(&old.labels, old_start, |l| l.0).iter().map(|l| (shift.at(l.0), l.1)).eq(tail(&new.labels, start, |l| l.0).iter().copied())
         && tail(&old.stretches, old_start, |s| s.byte).iter().map(|s| romacs_layout_input::Stretch { byte: shift.at(s.byte), ..*s }).eq(tail(&new.stretches, start, |s| s.byte).iter().copied())
         && tail(&old.images, old_start, |i| i.byte).iter().map(|i| romacs_layout_input::InlineImage { byte: shift.at(i.byte), ..*i })
-            .eq(tail(&new.images, start, |i| i.byte).iter().copied());
+            .eq(tail(&new.images, start, |i| i.byte).iter().copied())
+        && films::past(old, old_start).map(|run| FilmRun { bytes: shift.at(run.bytes.start)..shift.at(run.bytes.end), ..run }).eq(films::past(new, start));
     // Each character's face: the runs reaching past START, cut there.
     let old_runs = &old.runs[old.runs.partition_point(|run| run.end <= old_start)..];
     let new_runs = &new.runs[new.runs.partition_point(|run| run.end <= start)..];
@@ -427,7 +431,7 @@ pub(crate) fn drawn(walk: &mut Walk, standing: &Standing, restart: &Restart, ask
     let walked = walk.row(standing, restart, Ask { ops: Some(&mut ops), clip: ask.clip, point: ask.point, until: ask.until,
         goal: None, starting: ask.starting, keep_stops: ask.keep_stops })?;
     let Walked::Row { mut row, next, point, started, .. } = walked else { unreachable!("a walk with no stop answers a row") };
-    let frozen = crate::frozen::freeze(&ops, walk.line);
+    let frozen = crate::frozen::freeze(&ops, walk.line, row.restart.at);
     row.ops = Some(std::sync::Arc::new(if lasting { frozen.lasting() } else { frozen }));
     Ok((row, next, point, started))
 }

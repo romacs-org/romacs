@@ -16,6 +16,9 @@ pub(super) struct ElementFaces {
     /// The misspelled words over the span (`crate::spell_frames`).
     spell: Option<crate::spell_frames::SpellPaint>,
     pub(super) run: (usize, usize, FaceHandle, Vec<Value>),
+    /// The text's `romacs-film` over RUN, and what was shown under one.
+    film: Value,
+    pub(super) marked: Vec<super::films::Marked>,
     /// No `char-property-alias-alist' entry or `default-text-properties'
     /// can give text a face.
     plain: bool,
@@ -26,6 +29,12 @@ pub(super) struct ElementFaces {
 }
 
 impl ElementFaces {
+    /// Note that the buffer's text at byte AT, in RUN, shows as itself at
+    /// display bytes DISPLAY.
+    pub(super) fn shows(&mut self, display: std::ops::Range<usize>, at: usize) {
+        super::films::mark(&mut self.marked, self.film, display, at);
+    }
+
     pub(super) fn add_region(&mut self, range: std::ops::Range<usize>, face: Value) {
         self.overlays.add_region(range, face);
         self.run.1 = 0;
@@ -53,7 +62,7 @@ impl ElementFaces {
             && !aliases.into_iter().any(|entry| vm.cons_pair(entry).is_ok_and(|(key, _)| key == face));
         let spell = vm.spell_paint(buffer, span);
         Ok(ElementFaces { buffer, face, overlays: OverlayCursor::new(overlays), end, spell,
-            run: (0, 0, FaceHandle(0), vec![]), plain, merged: HashMap::new(), layered: HashMap::new(), extended: HashMap::new() })
+            run: (0, 0, FaceHandle(0), vec![]), film: Value::NIL, marked: vec![], plain, merged: HashMap::new(), layered: HashMap::new(), extended: HashMap::new() })
     }
 }
 
@@ -116,8 +125,8 @@ impl Vm {
         if !(sources.run.0..sources.run.1).contains(&at) {
             // face_at_buffer_position sorts the overlays covering AT.
             let (mut layers, mut next) = sources.overlays.layers_at(at, sources.end);
-            let (text_face, text_next) = self.text_face_at(sources, at, next)?;
-            next = text_next;
+            let (text_face, film, text_next) = self.text_face_at(sources, at, next)?;
+            (sources.film, next) = (film, text_next);
             // A misspelling shows over its text's face, under the overlays.
             if let Some(spell) = &sources.spell {
                 let (shown, edge) = spell.at(at, &self.face_symbols(text_face));
@@ -140,13 +149,13 @@ impl Vm {
         let layers: Vec<Value> = (glyph != Value::NIL).then_some(glyph).into_iter().chain(std::iter::once(own)).chain(base.iter().copied()).collect();
         Ok(self.layered_face(table, sources, &layers))
     }
-    /// The text's `face` at byte AT of the shown buffer, with the byte its
-    /// run ends at, no later than NEXT; nil past the text's end. Only keys
-    /// consulted for this face can end its run.
-    fn text_face_at(&self, sources: &ElementFaces, at: usize, next: usize) -> Result<(Value, usize)> {
+    /// The text's `face` and `romacs-film` at byte AT of the shown buffer,
+    /// with the byte its run ends at, no later than NEXT; nil past the text's
+    /// end. Only keys consulted here can end its run.
+    fn text_face_at(&self, sources: &ElementFaces, at: usize, next: usize) -> Result<(Value, Value, usize)> {
         use crate::properties::Plist;
         use crate::store_val::StoreRunAt;
-        if at >= sources.end { return Ok((Value::NIL, next)); }
+        if at >= sources.end { return Ok((Value::NIL, Value::NIL, next)); }
         let b = self.shown_text(sources.buffer)?;
         let raw = StoreRunAt::new(b.store(), &self.store_pool, at, next);
         let face = if sources.plain && raw.property(Key::CATEGORY).is_none() {
@@ -157,7 +166,7 @@ impl Vm {
         if matches!(self.object_if(sources.buffer), Some(Object::ByteBuffer(_))) {
             next = self.next_property_boundary(sources.buffer, ByteOffset(at), ByteOffset(next))?.0.max(at + 1);
         }
-        Ok((face, next))
+        Ok((face, raw.property(Key::ROMACS_FILM).unwrap_or(Value::NIL), next))
     }
     /// The face of the face references LAYERS, the first taking precedence.
     fn layered_face(&self, table: &FaceTable, sources: &mut ElementFaces, layers: &[Value]) -> FaceHandle {

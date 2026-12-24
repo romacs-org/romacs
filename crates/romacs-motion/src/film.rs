@@ -19,7 +19,7 @@ const HOLD: Range<Duration> = Duration::from_millis(30)..Duration::from_mins(1);
 pub const MAX_SAMPLES: usize = 64 << 10;
 
 /// A size for each text column: samples in a film, pixels on a screen.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, romacs_snapshot::Snapshot)]
 pub struct Cell { pub width: u32, pub height: u32 }
 
 /// One drawing and how long it is held.
@@ -51,7 +51,7 @@ pub enum Refusal {
 }
 
 /// Frames that follow one another with one picture.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, romacs_snapshot::Snapshot)]
 struct Run {
     hold: Duration,
     /// The columns, a bit each, that the next run draws otherwise.
@@ -61,7 +61,7 @@ struct Run {
 /// A film, which never changes: defined again, it is another. Films are
 /// ordered and compared by `id` first, which their content gives, then by
 /// content: two with one id by chance are still two.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, romacs_snapshot::Snapshot)]
 pub struct Film {
     id: u64,
     columns: u32,
@@ -102,6 +102,10 @@ impl Film {
     pub fn id(&self) -> u64 { self.id }
     #[must_use]
     pub fn columns(&self) -> u32 { self.columns }
+    /// The column a mark's character shows, NTH from the mark's start.
+    #[must_use]
+    #[expect(clippy::cast_possible_truncation, reason = "less than the columns, a u32")]
+    pub fn column(&self, nth: usize) -> u32 { (nth % self.columns as usize) as u32 }
     /// The samples of a column.
     #[must_use]
     pub fn cell(&self) -> Cell { self.cell }

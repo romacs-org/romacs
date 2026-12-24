@@ -1,0 +1,169 @@
+//! Marks of films, from Lisp's text property to the rows a frame draws.
+//! A row reads as its text with each glyph that shows a film replaced by
+//! the column it shows, so `x0120y` has a mark of four on a film of three.
+pub mod support;
+
+use romacs_display_protocol::display_rows::{FrameRow, RowId, RowKind};
+use romacs_layout::LayoutEngine;
+use romacs_layout_input::FrameSnapshot;
+use std::rc::Rc;
+
+struct Show {
+    vm: romacs_vm::Vm,
+    engine: LayoutEngine,
+    size: (u32, u32),
+}
+
+/// One drawn row: how it reads, its lasting id, and the films' ids on it.
+#[derive(Clone, Debug, PartialEq)]
+struct Drawn {
+    text: String,
+    id: RowId,
+    films: Vec<u64>,
+}
+
+fn drawn(engine: &mut LayoutEngine, frame: &Rc<FrameSnapshot>) -> Vec<Drawn> {
+    let (painted, _) = engine.layout_frame(frame, 1, None).unwrap();
+    painted.rows.rows().filter_map(|row| match row {
+        FrameRow::Placed(placed) => Some(&placed.row),
+        FrameRow::Loose { .. } => None,
+    }).map(|row| {
+        let mut text: Vec<String> = row.glyphs.iter().map(|glyph| match glyph.kind {
+            RowKind::Char => char::from_u32(glyph.ch).unwrap().into(),
+            RowKind::Stretch => "_".into(),
+            _ => "+".into(),
+        }).collect();
+        for film in &row.films {
+            for (nth, at) in film.glyphs.clone().enumerate() {
+                text[at as usize] = film.film.column(film.column as usize + nth).to_string();
+            }
+        }
+        Drawn { text: text.concat(), id: row.id, films: row.films.iter().map(|film| film.film.id()).collect() }
+    }).collect()
+}
+
+impl Show {
+    /// A window COLUMNS wide with the films `three` and `two`, named for
+    /// their columns, and what INSERT inserts.
+    fn new(columns: u32, insert: &str) -> Self {
+        let mut vm = romacs_vm::Vm::new();
+        let (line, column) = support::set_geometry(&mut vm, 800, 400);
+        let size = (columns * column + 16, 12 * line);
+        vm.set_frame_geometry(size.0, size.1, line, column).unwrap();
+        let mut show = Self { vm, engine: LayoutEngine::new().unwrap(), size };
+        show.eval(r"(defun film (name columns samples)
+                       (put name 'romacs-film (romacs--film-compile columns (list (list 60 samples)) 0))
+                       (force-window-update))");
+        show.eval(r#"(progn (film 'three 3 "0f8") (film 'two 2 "f0"))"#);
+        show.eval("(defun mark (film text) (propertize text 'romacs-film film))");
+        show.eval("(progn (set-buffer (get-buffer-create \"films\")) (set-window-buffer nil (current-buffer)) (set-window-fringes nil 8 8))");
+        show.eval(insert);
+        show.eval("(goto-char 1)");
+        show
+    }
+
+    fn eval(&mut self, form: &str) { self.vm.eval_source(form).unwrap(); }
+
+    /// The rows after FORM, the same from what was kept as from nothing.
+    fn after(&mut self, form: &str) -> Vec<Drawn> {
+        self.eval(form);
+        let frame = Rc::new(self.vm.frame_snapshot(self.size.0, self.size.1).unwrap());
+        let kept = drawn(&mut self.engine, &frame);
+        let fresh = drawn(&mut LayoutEngine::new().unwrap(), &frame);
+        let reads = |rows: &[Drawn]| rows.iter().map(|row| (row.text.clone(), row.films.clone())).collect::<Vec<_>>();
+        assert_eq!(reads(&kept), reads(&fresh), "after {form}");
+        kept
+    }
+
+    fn reads(&mut self, form: &str) -> Vec<String> {
+        self.after(form).into_iter().map(|row| row.text).filter(|text| !text.is_empty()).collect()
+    }
+}
+
+/// A mark goes on over a wrap and a window's start inside it, and starts
+/// again on the next line.
+#[test]
+fn a_mark_counts_from_its_start_or_its_lines() {
+    let mut show = Show::new(10, r#"(insert "ab" (mark 'three "................\n....") "z")"#);
+    assert_eq!(show.reads("nil"), ["ab01201201\\", "20120120", "0120z"]);
+    assert_eq!(show.reads("(progn (goto-char 13) (set-window-start nil 13))"), ["120120", "0120z"]);
+}
+
+/// Faces split the property runs a mark is stored in, not the mark.
+#[test]
+fn faces_and_overlays_do_not_restart_a_mark() {
+    let mut show = Show::new(80, r#"(insert "a" (mark 'three (make-string 70 ?.)))"#);
+    let whole = format!("a{}", "012".repeat(24)).get(..71).unwrap().to_owned();
+    assert_eq!(show.reads("nil"), [whole.as_str()]);
+    let split = r##"(let ((at 2)) (while (< at 72) (put-text-property at (1+ at) 'face (list :foreground (format "#0000%02x" at))) (setq at (1+ at))))"##;
+    assert_eq!(show.reads(split), [whole.as_str()]);
+    assert_eq!(show.reads("(overlay-put (make-overlay 10 20) 'face 'underline)"), [whole.as_str()]);
+    // Started past every split, from a row of its own.
+    assert_eq!(show.reads("(progn (goto-char 70) (set-window-start nil 70))"), ["20"]);
+}
+
+/// Every character of a mark counts, whatever hides it and whatever it
+/// looks like. A string among them is not of the mark, even one that reads
+/// as the character it stands before.
+#[test]
+fn what_shows_no_film_still_counts() {
+    let mut show = Show::new(40, r#"(insert (mark 'three "abcdefgh"))"#);
+    assert_eq!(show.reads("nil"), ["01201201"]);
+    assert_eq!(show.reads("(put-text-property 2 4 'invisible t)"), ["001201"]);
+    assert_eq!(show.reads("(put-text-property 2 4 'invisible nil)"), ["01201201"]);
+    assert_eq!(show.reads("(overlay-put (make-overlay 5 6) 'before-string \"e\")"), ["0120e1201"]);
+    assert_eq!(show.reads("(put-text-property 7 8 'display \"xyz\")"), ["0120e12xyz1"]);
+    let wide = r#"(progn (delete-overlay (car (overlays-in 1 9))) (erase-buffer) (insert (mark 'three "a\u754cbc\u0001de") "\n" (mark 'three "a\u0301bc")))"#;
+    let rows = show.reads(wide);
+    assert!(rows[0].starts_with('0') && rows[0].ends_with("20^A20"), "{rows:?}");
+    assert!(rows[1].ends_with("20"), "{rows:?}");
+}
+
+/// Narrowing and text scale change no column; an insertion moves the ones
+/// after it and undoing it moves them back.
+#[test]
+fn editing_and_undoing_a_long_line_agree_with_drawing_it_afresh() {
+    let long = "word ".repeat(16);
+    let mut show = Show::new(100, &format!(r#"(progn (buffer-enable-undo) (insert (mark 'three "......") "{long}" (mark 'three ".....")))"#));
+    let first = format!("012012{long}01201");
+    assert_eq!(show.reads("nil"), [first.as_str()]);
+    // The deleted text comes back from the undo list, its mark with it.
+    let short = format!("0120{long}01201");
+    assert_eq!(show.reads("(progn (undo-boundary) (delete-region 3 5))"), [short.as_str()]);
+    assert_eq!(show.reads("(let ((undone (if (car buffer-undo-list) (car buffer-undo-list) (car (cdr buffer-undo-list))))) (goto-char (abs (cdr undone))) (insert (car undone)))"), [first.as_str()]);
+    // An unmarked character cuts the mark, and hiding one moves the rest.
+    assert_eq!(show.reads("(progn (goto-char 88) (insert \"-\"))"), [format!("012012{long}0-0120")]);
+    assert_eq!(show.reads("(put-text-property 7 8 'invisible t)"), [format!("012012{}0-0120", &long[1..])]);
+    assert_eq!(show.reads("(narrow-to-region 2 5)"), ["120"]);
+    assert_eq!(show.reads("(progn (make-local-variable 'face-remapping-alist) (setq face-remapping-alist '((default :height 2.0))))"), ["120"]);
+}
+
+/// A line that ends as an older version of it did, but whose mark there
+/// counts from elsewhere, takes none of that version's rows.
+#[test]
+fn a_kept_row_is_not_reused_under_other_columns() {
+    let mark = ".".repeat(90);
+    let mut show = Show::new(10, &format!(r#"(insert "a" (mark 'three "{mark}"))"#));
+    show.after("nil");
+    show.after("(put-text-property 2 3 'invisible t)");
+    show.after("(remove-text-properties 5 6 '(romacs-film nil))");
+    show.after("(delete-region 3 4)");
+}
+
+/// Marks of one film that touch are one; of two films, two. Defining a film
+/// again draws the rows that show it again and no other.
+#[test]
+fn defining_a_film_again_redraws_only_the_rows_that_show_it() {
+    let mut show = Show::new(40, r#"(insert (mark 'three "ab") (mark 'three "cd") (mark 'two "ef") "\nplain\n" (mark 'two "gh"))"#);
+    let mut before = show.after("nil");
+    before.pop_if(|row| row.text.is_empty());
+    assert_eq!(before.iter().map(|row| row.text.as_str()).collect::<Vec<_>>(), ["012001", "plain", "01"]);
+    assert_eq!((before[0].films.len(), before[0].films[1]), (2, before[2].films[0]));
+    assert_eq!(show.after(r#"(film 'two 2 "f0")"#)[..3], before, "the same film again");
+    let after = &show.after(r#"(film 'three 2 "0f")"#)[..3];
+    assert_eq!(after.iter().map(|row| row.text.as_str()).collect::<Vec<_>>(), ["010101", "plain", "01"]);
+    assert_ne!(after[0].id, before[0].id);
+    assert_eq!(after[1..], before[1..]);
+    // One that is no film any more, or never was, shows its text.
+    assert_eq!(show.reads("(progn (put 'three 'romacs-film '(1 2)) (put-text-property 14 16 'romacs-film \"no\") (force-window-update))"), ["abcd01", "plain", "gh"]);
+}

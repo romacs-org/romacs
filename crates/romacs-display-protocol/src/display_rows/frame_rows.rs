@@ -11,7 +11,7 @@
 use std::borrow::Cow;
 use std::sync::Arc;
 
-use super::{PlacedRow, RowFlags};
+use super::{PlacedRow, RowFilm, RowFlags};
 use crate::frame_glyphs::FrameGlyph;
 
 /// One row of a frame.
@@ -428,18 +428,28 @@ impl FrameRows {
     }
 }
 
+impl FrameRows {
+    /// The films its placed rows show, in order.
+    fn films(&self) -> impl Iterator<Item = &RowFilm> {
+        self.rows().filter_map(|row| match row {
+            FrameRow::Placed(placed) => Some(placed.row.films.iter()),
+            FrameRow::Loose { .. } => None,
+        }).flatten()
+    }
+}
+
 impl std::fmt::Debug for FrameRows {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_list().entries(self.glyphs()).finish()
     }
 }
 
-/// Two frames' rows are alike when their glyphs read alike, however they
+/// Two frames' rows are alike when their glyphs and films read alike, however they
 /// are cut into rows and whatever ids the rows have.
 impl PartialEq for FrameRows {
     fn eq(&self, other: &Self) -> bool {
         (self.shares(other) && Arc::ptr_eq(&self.bars, &other.bars))
-            || (self.len() == other.len() && self.glyphs().eq(other.glyphs()))
+            || (self.len() == other.len() && self.glyphs().eq(other.glyphs()) && self.films().eq(other.films()))
     }
 }
 

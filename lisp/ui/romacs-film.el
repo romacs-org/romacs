@@ -37,6 +37,8 @@ A film has at most 16 columns, 64 frames and 65536 characters in all, and
 a column at most 32 by 64.  Signal an error for one that is dearer or
 misdrawn, and leave NAME as it was.  Return NAME."
   (put name 'romacs-film (romacs--film-compile columns frames still))
+  ;; Text already on screen may be marked with it.
+  (force-window-update)
   name)
 
 ;; A mark is where its maker put it: neither what is typed after it nor a

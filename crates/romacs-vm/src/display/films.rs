@@ -1,0 +1,86 @@
+//! The films a window's text shows. A walk notes the text it reads under a
+//! `romacs-film` property (`mark`), which it finds where it reads a face;
+//! what was noted then becomes runs of films (`Vm::film_runs`).
+use super::{ByteOffset, Result, Value, Vm};
+use crate::properties::Key;
+use crate::store_val::store_key;
+use romacs_layout_input::FilmRun;
+use std::ops::Range;
+use std::sync::Arc;
+
+/// Text shown as itself under one `romacs-film` property: its display
+/// bytes, and the buffer byte the first shows.
+pub(super) struct Marked {
+    film: Value,
+    display: Range<usize>,
+    buffer: usize,
+}
+
+/// The films the last windows showed, by the compiled definition each was
+/// read from: only as long as no collection could move or free one.
+#[derive(Default, romacs_snapshot::Snapshot)]
+pub(super) struct Films {
+    collections: u64,
+    read: Vec<(u64, Option<Arc<romacs_motion::Film>>)>,
+}
+
+/// Add to MARKED the text at display bytes DISPLAY, which is the buffer's
+/// from byte BUFFER, under the property FILM.
+pub(super) fn mark(marked: &mut Vec<Marked>, film: Value, display: Range<usize>, buffer: usize) {
+    if film == Value::NIL { return; }
+    match marked.last_mut() {
+        Some(last) if last.film == film && last.display.end == display.start && last.buffer + last.display.len() == buffer => last.display.end = display.end,
+        _ => marked.push(Marked { film, display, buffer }),
+    }
+}
+
+/// The runs of FILMS in display bytes FROM..TO, counted from FROM, which
+/// starts a line.
+pub(super) fn within(films: &[FilmRun], from: usize, to: usize) -> Vec<FilmRun> {
+    films.iter().filter(|run| (from..to).contains(&run.bytes.start))
+        .map(|run| FilmRun { bytes: run.bytes.start - from..run.bytes.end.min(to) - from, ..run.clone() }).collect()
+}
+
+impl Vm {
+    /// The runs of films that MARKED, text of BUFFER shown in UTF8, shows.
+    pub(super) fn film_runs(&mut self, buffer: Value, marked: Vec<Marked>, utf8: &str) -> Result<Vec<FilmRun>> {
+        let mut runs = vec![];
+        for Marked { film, display, buffer: at } in marked {
+            let Some(film) = self.film(film)? else { continue };
+            let mut column = film.column(self.marked_before(buffer, at)?);
+            let mut start = display.start;
+            // A line starts the film again.
+            for line in utf8[display].split('\n') {
+                let bytes = start..start + line.len();
+                start = bytes.end + 1;
+                if !bytes.is_empty() { runs.push(FilmRun { bytes, film: film.clone(), column }); }
+                column = 0;
+            }
+        }
+        Ok(runs)
+    }
+
+    /// How many characters are before byte AT of BUFFER on its line and
+    /// under the same `romacs-film`, whatever hides them.
+    fn marked_before(&self, buffer: Value, at: usize) -> Result<usize> {
+        let text = self.shown_text(buffer)?.body();
+        let line = text.byte_of_line(text.line_of_byte(ByteOffset(at))?)?.0;
+        let (start, _) = self.shown_text(buffer)?.store().props()
+            .single_prop_change(romacs_store::Dir::Backward, at + 1, line, store_key(Key::ROMACS_FILM));
+        Ok(text.char_of_byte(ByteOffset(at))?.0 - text.char_of_byte(ByteOffset(start))?.0)
+    }
+
+    /// The film the symbol NAME is defined as; none when it is not one.
+    fn film(&mut self, name: Value) -> Result<Option<Arc<romacs_motion::Film>>> {
+        if Key::of(name).is_none() { return Ok(None); }
+        let compiled = self.symbol_property(name, Key::ROMACS_FILM.symbol())?;
+        let films = &mut self.display_state.films;
+        if films.collections != self.gc.stats.collections {
+            *films = Films { collections: self.gc.stats.collections, read: vec![] };
+        }
+        if let Some((_, film)) = films.read.iter().find(|(seen, _)| *seen == compiled.0) { return Ok(film.clone()); }
+        let film = crate::prim::prims::film::read(self, compiled).map(Arc::new);
+        self.display_state.films.read.push((compiled.0, film.clone()));
+        Ok(film)
+    }
+}

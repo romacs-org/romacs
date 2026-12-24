@@ -26,10 +26,10 @@
 //! as their width depends on point).
 use super::{
     ByteOffset, ElementFaces, FaceHandle, FaceRun, FaceTable, Result, ShownKey, ShownText, TableRef,
-    TextSlice, Value, Vm, WindowFaces, decorated, line_numbers, mini_window,
+    TextSlice, Value, Vm, WindowFaces, decorated, films, line_numbers, mini_window,
 };
 use crate::coordinates::{CharOffset, text_count};
-use romacs_layout_input::{Extend, InlineImage, Stretch};
+use romacs_layout_input::{Extend, FilmRun, InlineImage, Stretch};
 use std::collections::HashMap;
 
 /// What converting a window's rows reads besides the rows: its key with
@@ -93,6 +93,7 @@ pub(super) struct Walk {
     stretches: Vec<Stretch>,
     images: Vec<InlineImage>,
     wrap_flips: Vec<usize>,
+    films: Vec<FilmRun>,
     relative: Vec<Relative>,
     marks: Vec<Mark>,
     /// Each row start past FROM: its display byte and buffer byte.
@@ -216,6 +217,7 @@ impl Walk {
         self.stretches.extend(more.stretches.iter().map(|s| Stretch { byte: s.byte + shift, ..*s }));
         self.images.extend(more.images.iter().map(|i| InlineImage { byte: i.byte + shift, ..*i }));
         self.wrap_flips.extend(more.wrap_flips.iter().map(|&w| w + shift));
+        self.films.extend(more.films.into_iter().map(|run| FilmRun { bytes: run.bytes.start + shift..run.bytes.end + shift, ..run }));
         self.relative.extend(more.relative.iter().map(|r| Relative { display: r.display + shift, ..*r }));
         self.marks.extend(more.marks.iter().map(|m| Mark { display: m.display + shift, ..*m }));
         self.rows.extend(more.rows.iter().map(|&(d, b)| (d + shift, b)));
@@ -318,7 +320,7 @@ impl Vm {
         let mut shown = ShownText {
             text: walk.text, start_byte: 0, point_byte: len, faces, base: 0, range: question.shown.clone(),
             at_zv: question.at_zv, table, merged: walk.merged.into_iter().collect(), segments: Some(walk.segments),
-            stretches: vec![], images: vec![], wrap_flips: vec![], prefixes: vec![], blocks: vec![], line_numbers: None, marks: None,
+            stretches: vec![], images: vec![], wrap_flips: vec![], prefixes: vec![], blocks: vec![], films: walk.films, line_numbers: None, marks: None,
         };
         if question.shown.contains(&question.point_byte) { shown.point_byte = shown.display_byte(question.point_byte); }
         Ok(shown)
@@ -350,7 +352,8 @@ impl Vm {
         let region_face = self.known_symbol(crate::known::Known::Region);
         let mut sources = ElementFaces::new(self, window, buffer, shown.clone())?;
         if let Some(range) = region { sources.add_region(range.clone(), region_face); }
-        let walk = self.rows_in(buffer, table, shown, elements, region, sources)?;
+        let (mut walk, marked) = self.rows_in(buffer, table, shown, elements, region, sources)?;
+        walk.films = self.film_runs(buffer, marked, &walk.text.utf8)?;
         // Only the lists are kept (`note_read'): a named face is free.
         for &face in &walk.faces { self.note_read(Value(face)); }
         Ok(Some(walk))
@@ -379,9 +382,9 @@ impl Vm {
     }
 
     /// BUFFER's bytes SHOWN in TABLE's faces from SOURCES: as ELEMENTS,
-    /// else as its characters.
+    /// else as its characters; and what of it is marked with a film.
     fn rows_in(&self, buffer: Value, table: &TableRef, shown: std::ops::Range<usize>, elements: Option<crate::prim::Elements>,
-               region: Option<&std::ops::Range<usize>>, mut sources: ElementFaces) -> Result<Walk> {
+               region: Option<&std::ops::Range<usize>>, mut sources: ElementFaces) -> Result<(Walk, Vec<films::Marked>)> {
         let ft = self.face_table(table);
         let faces = window_faces(self, ft, buffer);
         let terminal = self.terminal_binding_for_buffer(buffer);
@@ -399,7 +402,7 @@ impl Vm {
         };
         walk.faces = sources.merged.keys().copied().chain(sources.layered.keys().flatten().copied()).collect();
         walk.merged = sources.merged.into_iter().collect();
-        Ok(walk)
+        Ok((walk, sources.marked))
     }
 
     /// The text QUESTION asks of WALK, a walk of WINDOW's rows through
@@ -428,7 +431,7 @@ impl Vm {
             // Point outside the published bytes is not shown: no glyph is at it.
             let point_byte = question.point_byte.checked_sub(base).filter(|&p| p <= len).unwrap_or(len);
             return Ok(ShownText { text, start_byte, point_byte, faces, base, range: question.shown, at_zv: question.at_zv, table: table.clone(), merged: walk.merged.iter().copied().collect(),
-                segments: None, stretches: vec![], images: vec![], wrap_flips: vec![], prefixes: vec![], blocks: vec![], line_numbers, marks: None });
+                segments: None, stretches: vec![], images: vec![], wrap_flips: vec![], prefixes: vec![], blocks: vec![], films: films::within(&walk.films, from, end), line_numbers, marks: None });
         }
         let marks = &walk.marks[first..last];
         let start_byte = marks.iter().find(|m| m.charpos >= question.start).map_or(len, |m| m.display - from);
@@ -450,7 +453,7 @@ impl Vm {
             self.relative_stretches(relative, published, &mut stretches)?;
         }
         Ok(ShownText { text, start_byte, point_byte, faces, base: 0, range: question.shown, at_zv: question.at_zv, table, merged: walk.merged.iter().copied().collect(),
-            segments: Some(segments), stretches, images, wrap_flips, prefixes: vec![], blocks: vec![], line_numbers, marks: walk.key.is_some().then_some(Published { first, last, from }) })
+            segments: Some(segments), stretches, images, wrap_flips, prefixes: vec![], blocks: vec![], films: films::within(&walk.films, from, end), line_numbers, marks: walk.key.is_some().then_some(Published { first, last, from }) })
     }
 }
 
@@ -473,7 +476,7 @@ fn rows_differ(a: &ShownText, b: &ShownText) -> Option<String> {
         ("text", a.text.utf8 != b.text.utf8), ("face runs", a.text.face_runs != b.text.face_runs), ("raw bytes", a.text.raw != b.text.raw),
         ("line ends", a.text.extends != b.text.extends), ("start", a.start_byte != b.start_byte), ("point", a.point_byte != b.point_byte),
         ("base", a.base != b.base), ("range", a.range != b.range), ("end", a.at_zv != b.at_zv), ("segments", a.segments != b.segments), ("stretches", a.stretches != b.stretches),
-        ("images", a.images != b.images), ("wraps", a.wrap_flips != b.wrap_flips), ("prefixes", a.prefixes != b.prefixes), ("blocks", a.blocks != b.blocks), ("line numbers", a.line_numbers != b.line_numbers),
+        ("images", a.images != b.images), ("wraps", a.wrap_flips != b.wrap_flips), ("prefixes", a.prefixes != b.prefixes), ("blocks", a.blocks != b.blocks), ("films", a.films != b.films), ("line numbers", a.line_numbers != b.line_numbers),
     ];
     fields.iter().find(|(_, differ)| *differ).map(|(name, _)| (*name).to_owned())
 }
@@ -582,6 +585,7 @@ impl Rows<'_> {
                         Some(last) if last.face == run.1 => last.bytes.end = stop,
                         _ => face_runs.push(FaceRun { bytes: offset..stop, face: run.1 }),
                     }
+                    sources.shows(offset..stop, at);
                     if newlines {
                         rows.extend(memchr::memchr_iter(b'\n', &bytes[offset..stop]).map(|i| (offset + i + 1, base + offset + i + 1)));
                     }
@@ -602,12 +606,13 @@ impl Rows<'_> {
                 Some(last) if last.face == face => last.bytes.end = end,
                 _ => face_runs.push(FaceRun { bytes: offset..end, face }),
             }
+            sources.shows(offset..end, at);
             if ch == '\n' { rows.push((end, base + end)); }
             offset = end;
         }
         let open = utf8.ends_with('\n');
         Ok(Walk { key: None, table: self.table.clone(), elements: false, from: shown.start, to: shown.end, open, text: TextSlice { utf8, face_runs, raw, extends },
-            segments: vec![], stretches: vec![], images: vec![], wrap_flips: vec![], relative: vec![], marks: vec![], rows, starts: vec![], merged: vec![], faces: vec![] })
+            segments: vec![], stretches: vec![], images: vec![], wrap_flips: vec![], films: vec![], relative: vec![], marks: vec![], rows, starts: vec![], merged: vec![], faces: vec![] })
     }
 
     /// ELEMENTS, the display elements of the buffer's bytes SHOWN with the
@@ -617,7 +622,7 @@ impl Rows<'_> {
     fn elements(&mut self, shown: std::ops::Range<usize>, elements: &[crate::prim::Shown], placed: (&[InlineImage], &[Stretch]), sources: &mut ElementFaces) -> Result<Walk> {
         let mut walk = Walk { key: None, table: self.table.clone(), elements: true, from: shown.start, to: shown.end, open: false,
             text: TextSlice { utf8: String::new(), face_runs: vec![], raw: vec![], extends: vec![] },
-            segments: vec![], stretches: vec![], images: vec![], wrap_flips: vec![], relative: vec![], marks: vec![], rows: vec![], starts: vec![], merged: vec![], faces: vec![] };
+            segments: vec![], stretches: vec![], images: vec![], wrap_flips: vec![], films: vec![], relative: vec![], marks: vec![], rows: vec![], starts: vec![], merged: vec![], faces: vec![] };
         // The display bytes rows of a new buffer line start at, and the
         // buffer bytes their first elements show, past any text hidden.
         let mut pending = Some(0);
@@ -657,6 +662,7 @@ impl Rows<'_> {
                 Some(last) if last.face == face => last.bytes.end = display + 1,
                 _ => walk.text.face_runs.push(FaceRun { bytes: display..display + 1, face }),
             }
+            sources.shows(display..display + 1, at);
             match walk.segments.last_mut() {
                 Some(s) if !s.string && s.buffer + s.len == at && s.display + s.len == display => s.len += 1,
                 _ => walk.segments.push(mini_window::Segment { display, buffer: at, len: 1, string: false }),
@@ -703,6 +709,7 @@ impl Rows<'_> {
         }
         if e.whitespace != matches!(shown, ' ' | '\t') { walk.wrap_flips.push(display); }
         let len = walk.text.utf8.len() - display;
+        if own { sources.shows(display..display + len, at); }
         match walk.segments.last_mut() {
             Some(s) if !s.string && own && s.buffer + s.len == at && s.display + s.len == display => s.len += len,
             Some(s) if s.string && !own && s.buffer == at && s.display + s.len == display => s.len += len,
