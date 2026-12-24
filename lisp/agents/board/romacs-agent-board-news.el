@@ -65,7 +65,7 @@ its title and its animation (`romacs-ui-flash').")
               (marker (copy-marker title)))
     (setq romacs-agent-board--washed
           (list id marker
-                (romacs-ui-flash marker (1- (cdr (romacs-list-row-bounds title))) :duration-ms 700
+                (romacs-ui-flash marker (1- (cdr (romacs-list-row-bounds title))) :duration-ms 1200
                                  :cols (- (1+ romacs-list-drawn-width)
                                           (string-width (buffer-substring (save-excursion (goto-char title) (pos-bol)) title)))
                                  :face (romacs-agent-board--wash-face key))))))

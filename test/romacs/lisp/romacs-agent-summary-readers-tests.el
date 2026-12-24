@@ -123,7 +123,7 @@
      "    failed                                                                                      now"
      "    one · Failed")
     ("working" working
-     "    working                                                                              Read   20s"
+     "    working                                                                              Read   now"
      nil)
     ("workers" waiting
      "    workers                                                                           waiting   now"
@@ -148,7 +148,7 @@
      nil)))
 (defconst romacs-agent-summary-readers--golden-remote
   '(("remote" working
-     "    remote                                                                               Edit   15s"
+     "    remote                                                                               Edit   now"
      nil)))
 (defconst romacs-agent-summary-readers--golden-annotations
   '("  Idle claude · reported one"

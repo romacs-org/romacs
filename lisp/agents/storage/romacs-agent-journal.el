@@ -142,7 +142,7 @@ FIELDS may also be one function returning the pairs after the file read.
 Replay copies share a path with the recorded session and leave it alone."
   (let ((file (expand-file-name "manifest.json" (romacs-agent-dir session))))
     (when (and (not (romacs-agent--replay-copy-p session)) (file-readable-p file))
-      ;; Made before the read: making it lets another turn write FILE.
+      ;; From the read to the write nothing waits, so no change is lost.
       (let ((temporary (romacs-mcp-private-temporary file)))
         (unwind-protect
             ;; Read with null and false kept: they are written back.
