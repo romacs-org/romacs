@@ -217,5 +217,34 @@
       (should (equal (plist-get (cl-find 'input raised :key (lambda (e) (plist-get e :type))) :request)
                      (car heard))))))
 
+(defun romacs-agent-diff-tests--until (pred)
+  "Wait until PRED holds, and say whether it came to."
+  (let ((deadline (+ (float-time) 20)))
+    (while (and (not (funcall pred)) (< (float-time) deadline)) (accept-process-output nil 0.05)))
+  (funcall pred))
+
+(ert-deftest romacs-agent-diff-a-stuck-git-is-ended ()
+  "Its checkpoint is missing, nothing of it stays, and a later one is whole."
+  (romacs-agent-diff-tests--with
+    (let ((romacs-agent-diff--queues (make-hash-table :test #'equal)) (romacs-agent-diff--deadline 2)
+          (pid (expand-file-name "filter-pid" dir)) (end nil) (inhibit-message t))
+      (romacs-agent-diff-tests--git repo "config" "filter.stuck.clean"
+                                    (format "echo $$ > %s; exec sleep 60" (shell-quote-argument pid)))
+      (write-region "*.big filter=stuck\n" nil (expand-file-name ".gitattributes" repo) nil 'silent)
+      (write-region "big\n" nil (expand-file-name "a.big" repo) nil 'silent)
+      (romacs-agent-diff--snapshot session 1 'start (lambda (&rest result) (setq end result)))
+      (should (romacs-agent-diff-tests--until (lambda () end)))
+      (should (equal end '(nil nil)))
+      (should-not (process-attributes (with-temp-buffer (insert-file-contents pid) (string-to-number (buffer-string)))))
+      (should (romacs-agent-diff--settled-p session))
+      (should-not (directory-files dir nil "checkpoint-index-"))
+      (should-not (file-exists-p (expand-file-name ".git/index.lock" repo)))
+      (delete-file (expand-file-name ".gitattributes" repo))
+      (romacs-agent-diff--snapshot session 2 'start)
+      (should (romacs-agent-diff-tests--until (lambda () (romacs-agent-diff--settled-p session))))
+      (let ((kept (romacs-agent-diff--checkpoints session)))
+        (should (equal (mapcar #'car kept) '(2)))
+        (should (string-match-p "a\\.big" (romacs-agent-diff-tests--git repo "ls-tree" "--name-only" (nth 2 (car kept)))))))))
+
 (provide 'romacs-agent-diff-tests)
 ;;; romacs-agent-diff-tests.el ends here
