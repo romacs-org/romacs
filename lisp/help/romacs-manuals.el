@@ -27,9 +27,9 @@
 (defvar Man-notify-method)
 
 (defconst romacs-manuals--groups
-  '((romacs "Romacs" romacs) (guides "Guides" book) (commands "Commands" term)
+  '((romacs "Romacs" romacs) (guides "Guides" info) (commands "Commands" term)
     (administration "Administration" process) (formats "File formats" text) (concepts "Concepts" help)
-    (more-guides "More guides" book t) (chapters "Guide chapters" tag t) (programming "Programming" data t))
+    (more-guides "More guides" info t) (chapters "Guide chapters" tag t) (programming "Programming" data t))
   "The groups in order: (GROUP TITLE ICON QUIET).
 A QUIET one lists its manuals only when filtered.")
 
@@ -37,7 +37,7 @@ A QUIET one lists its manuals only when filtered.")
   "The title of a group of manuals.")
 
 (defface romacs-manuals-count '((t :inherit romacs-ui-muted))
-  "How many manuals a group has.")
+  "How many manuals a group has, and the title of one that lists none.")
 
 (defvar romacs-manuals--installed nil
   "The system's manuals as last read, what `romacs-manuals-read' returned.")
@@ -82,8 +82,8 @@ has it, and the others.  A FILTER of more than a word has no best."
   "The row of GROUP's heading, with COUNT manuals, SHOWN or not."
   (pcase-let ((`(,name ,title ,icon . ,_) group))
     (vector (list 'heading name) nil nil
-            (unless shown (substring-no-properties (romacs-key-hints '((romacs-list-rows-filter . "to list")))))
-            (concat (if shown (propertize title 'face 'romacs-manuals-heading) title) "  "
+            (unless shown (romacs-key-hints '((romacs-list-rows-filter . "to list")) 'romacs-ui-muted))
+            (concat (propertize title 'face (if shown 'romacs-manuals-heading 'romacs-manuals-count)) "  "
                     (propertize (romacs-manuals--count count) 'face 'romacs-manuals-count))
             ;; Bold, a glyph is wider than its place.
             (romacs-icon icon (if shown 'romacs-ui-mark-accent 'romacs-manuals-count)))))
@@ -210,7 +210,7 @@ With KEEP, its filter and each window's row stay."
     (unless place (user-error "No more groups"))
     (romacs-list-rows-find (aref (aref romacs-manuals--shown place) 0) place)
     ;; Its heading shows above it.
-    (recenter 2)))
+    (recenter 1)))
 
 (defun romacs-manuals--stop-p (row)
   "Whether ROW is a manual, not a heading or the gap before it."
@@ -219,7 +219,7 @@ With KEEP, its filter and each window's row stay."
 (defun romacs-manuals--fit ()
   "Set the list's columns for its width."
   (setq romacs-list-rows-columns
-        `(("" 5 2) ("Manual" 4 ,(max 20 (min 32 (/ (romacs-list-columns (current-buffer)) 3)))) ("About" 3 fill :face romacs-ui-muted))))
+        `(("" 5 2) ("Manual" 4 ,(max 20 (min 32 (/ (romacs-list-columns (current-buffer)) 3)))) ("About" 3 fill))))
 
 (defun romacs-manuals--redraw (&rest _)
   "Draw the list again, as after its width changed."

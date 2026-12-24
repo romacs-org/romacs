@@ -553,7 +553,7 @@ narrowed list only when ASKED: it is widened."
 
 (defun romacs-list-rows--shown ()
   "Bring the list, shown again, up to its source: its `romacs-list-shown-function'."
-  (if (romacs-list-rows-current-p) (romacs-list-rows--freshen) (romacs-list-rows-redraw))
+  (if (romacs-list-rows-current-p) (romacs-list-rows--freshen) (funcall romacs-list-redraw-function))
   ;; Drawn while no window showed it, a window's place is one of the draw before.
   (romacs-list-rows--windows-to-stops)
   (romacs-list-rows--schedule))

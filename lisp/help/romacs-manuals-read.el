@@ -36,7 +36,7 @@ with its own, and what they are about.")
 
 (defun romacs-manuals-read-row (kind target name where text)
   "The row of the manual NAME, which KIND's reader opens as TARGET."
-  (vector (list kind target name) name where text
+  (vector (list kind target name) name where (and text (propertize text 'face 'romacs-manuals-where))
           (if where (concat name (propertize (concat "(" where ")") 'face 'romacs-manuals-where)) name)
           nil))
 
