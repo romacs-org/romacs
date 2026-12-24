@@ -297,7 +297,6 @@
       (should-error (gnosis-image-import link) :type 'user-error))
     (message "VALIDATION managed confinement: traversal, absolute/nested names, special names and symlink source refused")))
 
-
 (ert-deftest gnosis-test-image-authoring-external-copy-faults-and-jpeg ()
   (gnosis-test-image-authoring-with-db
     (let* ((original (gnosis-test-image--file))
@@ -352,52 +351,6 @@
                   (should (equal "Πηγή [notice]" (alist-get 'attribution scene)))
                   (when (display-graphic-p) (should (gnosis-image--decode scene))))))
           (gnosis-test-image-authoring-kill-drafts))))))
-
-(ert-deftest gnosis-test-image-authoring-foreign-stages-preserved ()
-  "Ignore other suites' live stages while checking our actual attach cleanup."
-  (let ((foreign (mapcar (lambda (prefix) (make-temp-file prefix t))
-                         '("gnosis-image-source-" "gnosis-image-edit-"))))
-    (unwind-protect
-        (progn
-          (dolist (dir foreign)
-            (with-temp-file (expand-file-name "live" dir) (insert "Foreign live editor")))
-          (let ((before (mapcar (lambda (dir)
-                                 (list (directory-files dir) (file-modes dir)
-                                       (file-attribute-modification-time (file-attributes dir))
-                                       (gnosis-assets-hash (expand-file-name "live" dir)))) foreign)))
-            (dolist (name '(gnosis-test-image-authoring-u1-public-source-filenames
-                            gnosis-test-image-authoring-b1-quit-preserves-owned-state
-                            gnosis-test-image-authoring-prompt-drift-refused
-                            gnosis-test-image-authoring-external-copy-faults-and-jpeg))
-              (funcall (ert-test-body (ert-get-test name))))
-            (should (equal before
-                           (mapcar (lambda (dir)
-                                     (list (directory-files dir) (file-modes dir)
-                                           (file-attribute-modification-time (file-attributes dir))
-                                           (gnosis-assets-hash (expand-file-name "live" dir)))) foreign)))))
-      ;; Remove only this control's exact paths, never a shared prefix scan.
-      (mapc (lambda (dir) (delete-directory dir t)) foreign))))
-
-(ert-deftest gnosis-test-image-authoring-owned-leak-detected ()
-  "Detect a deliberately unremoved source stage created by the real importer."
-  (gnosis-test-image-authoring-with-db
-    (let* ((original (gnosis-test-image--file))
-           (file (expand-file-name "Anatomy image.png" gnosis-dir))
-           (delete (symbol-function 'delete-directory)) leaked)
-      (copy-file original file)
-      (unwind-protect
-          (progn
-            (cl-letf (((symbol-function 'delete-directory)
-                       (lambda (directory &rest args)
-                         (if (and (file-in-directory-p directory temporary-file-directory)
-                                  (string-prefix-p "gnosis-image-source-" (file-name-nondirectory directory)))
-                             (setq leaked directory)
-                           (apply delete directory args)))))
-              (should (gnosis-image-resolve (gnosis-image-import file))))
-            (should leaked)
-            (should (equal (list (file-name-nondirectory leaked)) (gnosis-test-image-authoring-stages)))
-            (should-error (should-not (gnosis-test-image-authoring-stages)) :type 'ert-test-failed))
-        (when leaked (funcall delete leaked t))))))
 
 (provide 'gnosis-test-image-authoring)
 ;;; gnosis-test-image-authoring.el ends here

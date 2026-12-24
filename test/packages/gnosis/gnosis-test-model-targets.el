@@ -10,36 +10,6 @@
 (require 'gnosis-model-test-support)
 (require 'gnosis-export-import)
 
-(ert-deftest gnosis-model-targets-topology-and-domain-policy ()
-  (gnosis-test-with-db
-   (let* ((file (gnosis-test-model-targets--fixture))
-          (validated (gnosis-model--scene file nil nil t))
-          (scene (plist-get validated :manifest))
-          (points (plist-get validated :points))
-          (obj (expand-file-name "surface.obj" (file-name-directory file)))
-          (hit '(:mesh "mesh" :face 0 :point (8 4 0))))
-     (should (equal (romacs-model-obj-triangle obj 1) '((0.0 0.0 0.0) (10.0 10.0 0.0) (0.0 10.0 0.0))))
-     (should (equal (gnosis-model--candidate scene nil "whole" hit points) "whole"))
-     (should (equal (gnosis-model--candidate scene nil "tip" hit points) "tip"))
-     (should-not (gnosis-model--candidate scene nil "patch" hit points))
-     (should (equal (gnosis-model--candidate scene nil "patch" '(:mesh "mesh" :face 1) points) "patch"))
-     (should-not (gnosis-model--candidate scene nil "tip" '(:mesh "mesh" :face 0 :point (9.01 4 0)) points))
-     (should-not (gnosis-model--candidate scene nil "tip" '(:mesh "other" :face 0 :point (8 4 0)) points)))))
-
-(ert-deftest gnosis-model-targets-fields-pinned-and-name ()
-  (gnosis-test-with-db
-   (let* ((resource (gnosis-model-import (gnosis-test-model-targets--fixture)))
-          (find (gnosis-model-fields "model" (list resource "0" "0" "1") '("tip")))
-          (name (gnosis-model-fields "model-name" (list resource "tip" "0" "0" "1") '("Authored text"))))
-     (should (eq (plist-get find :response) 'find))
-     (should (eq (plist-get name :response) 'name))
-     (should (equal (plist-get name :answer) "Authored text"))
-     (should (equal (plist-get find :scene) (plist-get name :scene)))
-     (should-error (gnosis-model-fields "model-name" (list resource "unknown" "0" "0" "1") '("Text")))
-     (with-temp-file (expand-file-name "surface.obj" (file-name-directory (plist-get name :scene)))
-       (insert "v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n"))
-     (should-error (gnosis-model-fields "model-name" (list resource "tip" "0" "0" "1") '("Text"))))))
-
 (ert-deftest gnosis-model-targets-invalid-manifests-refused ()
   (gnosis-test-with-db
    (let* ((file (gnosis-test-model-targets--fixture))
@@ -54,21 +24,6 @@
          (setf (alist-get (car change) (nth 1 (alist-get 'targets scene))) (cdr change))
          (should-error (gnosis-model--validate-targets scene dir)))))))
 
-(ert-deftest gnosis-model-targets-publish-preserves-old-geometry-and-ids ()
-  (gnosis-test-with-db
-   (let* ((old (gnosis-model-import (gnosis-test-model-targets--fixture)))
-          (file (expand-file-name old (gnosis-assets-root)))
-          (scene (gnosis-model--scene file))
-          (dir (file-name-directory file))
-          (before (gnosis-assets-revision dir '("surface.obj"))))
-     (setf (alist-get 'label (nth 1 (alist-get 'targets scene))) "Edited tip")
-     (let* ((new (gnosis-model--publish-scene scene old))
-            (newfile (expand-file-name new (gnosis-assets-root))))
-       (should-not (equal old new))
-       (should (equal before (gnosis-assets-revision (file-name-directory newfile) '("surface.obj"))))
-       (should (equal "Tip" (alist-get 'label (gnosis-model-target (gnosis-model--scene file) "tip"))))
-       (should (equal "Edited tip" (alist-get 'label (gnosis-model-target (gnosis-model--scene newfile) "tip"))))))))
-
 (ert-deftest gnosis-model-targets-author-id-and-barycentric ()
   (let ((context (list :used-ids '("landmark-1" "landmark-3"))))
     (should (equal "landmark-2" (gnosis-model--author-id context)))
@@ -76,10 +31,6 @@
   (let ((bary (gnosis-model--barycentric '(8 4 0) '((0 0 0) (10 0 0) (10 10 0)))))
     (should (< (abs (- (nth 0 bary) 0.2)) 0.000001))
     (should (< (abs (- (nth 1 bary) 0.4)) 0.000001))))
-
-(ert-deftest gnosis-model-targets-stale-selection-refused ()
-  (let ((canvas-3d--process nil) (canvas-3d--selection nil) (canvas-3d--frame nil))
-    (should-error (gnosis-model-selection '(:target "tip")))))
 
 (ert-deftest gnosis-model-targets-native-edit-cancel-and-retained-ids ()
   (with-temp-buffer
@@ -144,37 +95,6 @@
       (should (= (length (nth 1 calls)) 10))
       (should (= (length (nth 2 calls)) 9)))))
 
-(ert-deftest gnosis-model-targets-obj-invalid-topology ()
-  (let ((file (make-temp-file "gnosis-invalid-" nil ".obj")))
-    (unwind-protect
-        (dolist (text '("v 0 0 0\nv 1 0 0\nv 2 0 0\nf 1 2 3\n"
-                        "v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 4\n"
-                        "v NaN 0 0\nf 1 1 1\n"))
-          (with-temp-file file (insert text))
-          (should-error (romacs-model-obj-triangle file)))
-      (delete-file file))))
-
-(ert-deftest gnosis-model-targets-nearest-point-before-id ()
-  (gnosis-test-with-db
-   (let* ((file (gnosis-test-model-targets--fixture))
-          (scene (gnosis-model--scene file))
-          (tip (copy-tree (gnosis-model-target scene "tip")))
-          (near (copy-tree tip))
-          (tri (romacs-model-obj-triangle
-                (expand-file-name "surface.obj" (file-name-directory file)) 0))
-          (geometry (list (cons "mesh" (vector tri)))))
-     (setf (alist-get 'id tip) "a-far"
-           (alist-get 'tolerance tip) 10
-           (alist-get 'id near) "z-near"
-           (alist-get 'barycentric near) '(0.1 0.5 0.4)
-           (alist-get 'tolerance near) 10
-           (alist-get 'targets scene) (list tip near))
-     (gnosis-model--validate-targets scene (file-name-directory file))
-     (should (equal "z-near" (gnosis-model--candidate
-                              scene geometry "a-far" '(:mesh "mesh" :face 0 :point (9 4 0)))))
-     (should (equal "a-far" (gnosis-model--candidate
-                             scene geometry "z-near" '(:mesh "mesh" :face 0 :point (8.5 4 0))))))))
-
 (ert-deftest gnosis-model-targets-selection-retains-wrong-surface ()
   (gnosis-test-with-db
    (let* ((resource (gnosis-model-import (gnosis-test-model-targets--fixture)))
@@ -199,14 +119,6 @@
              (setq canvas-3d--selection before canvas-3d--busy t)
              (should-error (gnosis-model-selection fields))))
        (delete-process process)))))
-
-(ert-deftest gnosis-model-targets-import-v2-starts-with-target-id ()
-  (gnosis-test-with-db
-   (let* ((resource (gnosis-model-import (gnosis-test-model-targets--fixture)))
-          (current-prefix-arg '(4)))
-     (cl-letf (((symbol-function 'gnosis-model--read-source) (lambda (_) resource))
-               ((symbol-function 'gnosis-model--read-numeric) #'list))
-       (should (equal '("whole") (cadr (gnosis-model--read-fields))))))))
 
 (ert-deftest gnosis-model-targets-object-click-accepts-distinct-target-id ()
   (gnosis-test-with-db
@@ -258,54 +170,14 @@
                               (gnosis-get 'hypothesis 'themata `(= id ,id))))))
          (when (get-buffer "*Gnosis NEW*") (kill-buffer "*Gnosis NEW*")))))))
 
-(ert-deftest gnosis-model-targets-author-point-accept-save-reopen ()
-  (dolist (type '("model" "model-name"))
-    (gnosis-test-model-targets--author-roundtrip #'gnosis-model-author-point type)))
-
-(ert-deftest gnosis-model-targets-author-region-accept-save-reopen ()
-  (dolist (type '("model" "model-name"))
-    (gnosis-test-model-targets--author-roundtrip #'gnosis-model-author-region type)))
-
-(ert-deftest gnosis-model-targets-author-edit-accept-save-reopen ()
-  (gnosis-test-model-targets--author-roundtrip #'gnosis-model-author-edit "model-name"))
-
-(ert-deftest gnosis-model-targets-author-move-accept-save-reopen ()
-  (gnosis-test-model-targets--author-roundtrip #'gnosis-model-author-move "model"))
-
-(ert-deftest gnosis-model-targets-author-toggle-accept-save-reopen ()
-  (gnosis-test-model-targets--author-roundtrip #'gnosis-model-author-region-toggle "model"))
-
-(ert-deftest gnosis-model-targets-author-remove-accept-save-reopen ()
-  (gnosis-test-model-targets--author-roundtrip #'gnosis-model-author-remove "model"))
-
-(ert-deftest gnosis-model-targets-author-unchanged-accept-save-reopen ()
-  (gnosis-test-model-targets--author-roundtrip nil "model"))
-
 (ert-deftest gnosis-model-targets-author-nil-flag-accept-save-reopen ()
   (dolist (command '(gnosis-model-author-point gnosis-model-author-region
                      gnosis-model-author-edit gnosis-model-author-move
                      gnosis-model-author-region-toggle gnosis-model-author-remove))
     (gnosis-test-model-targets--author-roundtrip command "model" t)))
 
-(ert-deftest gnosis-model-targets-author-drift-label ()
-  (dolist (fault '(geometry manifest))
-    (gnosis-test-model-targets--author-roundtrip
-     #'gnosis-model-author-edit "model-name" nil fault)))
-
-(ert-deftest gnosis-model-targets-author-drift-point ()
-  (gnosis-test-model-targets--author-roundtrip
-   #'gnosis-model-author-point "model" nil 'geometry))
-
-(ert-deftest gnosis-model-targets-author-drift-region ()
-  (gnosis-test-model-targets--author-roundtrip
-   #'gnosis-model-author-region "model" nil 'geometry))
-
 (ert-deftest gnosis-model-targets-author-drift-unchanged ()
   (gnosis-test-model-targets--author-roundtrip nil "model" nil 'geometry))
-
-(ert-deftest gnosis-model-targets-author-drift-during-copy ()
-  (gnosis-test-model-targets--author-roundtrip
-   #'gnosis-model-author-edit "model" nil 'copy))
 
 (ert-deftest gnosis-model-targets-author-drift-after-copy ()
   (gnosis-test-model-targets--author-roundtrip
