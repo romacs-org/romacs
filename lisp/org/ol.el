@@ -2405,11 +2405,10 @@ string\"."
 
 ;; FIXME: Remove the condition when we drop Emacs 27 support.
 ;;;; "shortdoc" link type
-(when (version<= "28.0.90" emacs-version)
-  (org-link-set-parameters "shortdoc"
-                           :follow #'org-link--open-shortdoc
-                           :store #'org-link--store-shortdoc
-                           :complete #'org-link--complete-shortdoc))
+(org-link-set-parameters "shortdoc"
+                         :follow #'org-link--open-shortdoc
+                         :store #'org-link--store-shortdoc
+                         :complete #'org-link--complete-shortdoc)
 
 ;;;; "http", "https", "mailto", "ftp", and "news" link types
 (dolist (scheme '("ftp" "http" "https" "mailto" "news"))

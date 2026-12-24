@@ -303,13 +303,7 @@ removed."
 
 ;;; Emacs < 27.1 compatibility
 
-(if (version< emacs-version "29")
-    ;; A stub when `combine-change-calls' was not yet there or had
-    ;; critical bugs (see Emacs bug#60467).
-    (defmacro org-combine-change-calls (_beg _end &rest body)
-      (declare (debug (form form def-body)) (indent 2))
-      `(progn ,@body))
-  (defalias 'org-combine-change-calls 'combine-change-calls))
+(defalias 'org-combine-change-calls 'combine-change-calls)
 
 ;; `flatten-tree' was added in Emacs 27.1.
 (if (fboundp 'flatten-tree)
@@ -330,15 +324,8 @@ A `flatten-tree' polyfill."
       (nreverse elems))))
 
 (with-no-warnings ; `replace-buffer-contents' is obsolete in Emacs 31
-  (cond
-   ((version< emacs-version "27.1")
-    (defsubst org-replace-buffer-contents (source &optional _max-secs _max-costs)
-      (replace-buffer-contents source)))
-   ((version< emacs-version "31")
-    (defalias 'org-replace-buffer-contents #'replace-buffer-contents))
-   (t
-    (defsubst org-replace-buffer-contents (source &optional max-secs max-costs)
-      (replace-region-contents (point-min) (point-max) source max-secs max-costs)))))
+  (defsubst org-replace-buffer-contents (source &optional max-secs max-costs)
+    (replace-region-contents (point-min) (point-max) source max-secs max-costs)))
 
 (unless (fboundp 'proper-list-p)
   ;; `proper-list-p' was added in Emacs 27.1.  The function below is
@@ -371,11 +358,7 @@ is nil)."
   (defun org-time-convert-to-list (time)
     (seconds-to-time (float-time time))))
 
-;; `newline-and-indent' did not take a numeric argument before 27.1.
-(if (version< emacs-version "27")
-    (defsubst org-newline-and-indent (&optional _arg)
-      (newline-and-indent))
-  (defalias 'org-newline-and-indent #'newline-and-indent))
+(defalias 'org-newline-and-indent #'newline-and-indent)
 
 (defun org--set-faces-extend (faces extend-p)
   "Set the :extend attribute of FACES to EXTEND-P."
@@ -2020,26 +2003,6 @@ key."
 (make-obsolete-variable 'org-speed-commands-user
                         "configure `org-speed-commands' instead." "9.5")
 (provide 'org-compat)
-
-;;;; yank-media
-;; Emacs 29's pgtk port has a bug where it might fail to return the
-;; right TARGET.  Install a workaround for Emacs <=29 since the fix
-;; went to Emacs 30.  See bug#72254.
-;; Org bug report link: https://list.orgmode.org/orgmode/87ed7kttoa.fsf@k-7.ch
-;; This should be removed once we drop Emacs 29 support.
-(when (and (fboundp 'pgtk-get-selection-internal)
-           (<= emacs-major-version 29))
-  ;; Only define the method if it hasn't been previously defined.
-  (unless (cl-find-method 'gui-backend-get-selection nil
-                          '((eql 'CLIPBOARD) (eql 'TARGETS)
-                            ((&context . window-system) eql 'pgtk)))
-    (cl-defmethod gui-backend-get-selection ((selection-symbol (eql 'CLIPBOARD))
-                                             (target-type (eql 'TARGETS))
-                                             &context (window-system pgtk))
-      (let ((sel (pgtk-get-selection-internal selection-symbol target-type)))
-        (if (vectorp sel)
-            sel
-          (vector sel))))))
 
 ;; Local variables:
 ;; generated-autoload-file: "org-loaddefs.el"

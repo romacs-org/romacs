@@ -1180,18 +1180,6 @@ delimiting S."
 	     ((= cursor end) 0)
 	     (t (string-width (substring s cursor end)))))))
 
-(defvar org-string-width--old-emacs (version< emacs-version "28")
-  "When non-nil, use fallback behavior, primarily for old versions.")
-
-(defun org--string-width-1 (string)
-  "Return width of STRING when displayed in the current buffer.
-Unlike `string-width', this function takes into consideration
-`invisible' and `display' text properties.  It supports the
-latter in a limited way, mostly for combinations used in Org.
-Results may be off sometimes if it cannot handle a given
-`display' value."
-  (org--string-from-props string 'display 0 (length string)))
-
 (defun org-string-width-invisibility-spec ()
   "Return the invisibility spec of this buffer without folds and ellipses."
   ;; We need to remove the folds to make sure that folded table
@@ -1226,11 +1214,7 @@ When PIXELS is nil, DEFAULT-FACE is the face used to calculate relative
 STRING width.  When REFERENCE-FACE is nil, `default' face is used.
 Use INVISIBILITY-SPEC when non-nil, otherwise construct one without
 folds and ellipses."
-  (if (and org-string-width--old-emacs (not pixels))
-      ;; FIXME: Fallback to old limited version, because
-      ;; `window-pixel-width' is buggy in older Emacs.
-      (org--string-width-1 string)
-    (org-table-fast-string-width string pixels default-face invisibility-spec)))
+  (org-table-fast-string-width string pixels default-face invisibility-spec))
 
 (defmacro org-current-text-column ()
   "Like `current-column' but ignore display properties.
@@ -1564,22 +1548,18 @@ macro and such
 behavior is different from `encode-time'.  See
 Info node `(elisp)Time Conversion' for details and caveats,
 preferably the latest version."
-  (if (version< emacs-version "27.1")
-      (if (cdr time)
-          `(encode-time ,@time)
-        `(apply #'encode-time ,@time))
-    (if (ignore-errors (with-no-warnings (encode-time '(0 0 0 1 1 1971))))
-        (pcase (length time) ; Emacs-29 since d75e2c12eb
-          (1 `(encode-time ,@time))
-          ((or 6 9) `(encode-time (list ,@time)))
-          (_ (error "`org-encode-time' may be called with 1, 6, or 9 arguments but %d given"
-                    (length time))))
-      (pcase (length time)
+  (if (ignore-errors (with-no-warnings (encode-time '(0 0 0 1 1 1971))))
+      (pcase (length time) ; Emacs-29 since d75e2c12eb
         (1 `(encode-time ,@time))
-        (6 `(encode-time (list ,@time nil -1 nil)))
-        (9 `(encode-time (list ,@time)))
+        ((or 6 9) `(encode-time (list ,@time)))
         (_ (error "`org-encode-time' may be called with 1, 6, or 9 arguments but %d given"
-                  (length time)))))))
+                  (length time))))
+    (pcase (length time)
+      (1 `(encode-time ,@time))
+      (6 `(encode-time (list ,@time nil -1 nil)))
+      (9 `(encode-time (list ,@time)))
+      (_ (error "`org-encode-time' may be called with 1, 6, or 9 arguments but %d given"
+                (length time))))))
 
 (defun org-parse-time-string (s &optional nodefault)
   "Parse Org time string S.
