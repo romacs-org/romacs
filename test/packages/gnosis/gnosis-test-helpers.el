@@ -82,5 +82,16 @@ SUSPEND: 1 to suspend, 0 or nil for active."
 	       do (gnosis--insert-into 'thema-tag `([,id ,tag]))))
     id))
 
+(defun gnosis-test-safety-snapshot (file)
+  "Return schema/version and all table rows of FILE without initialization."
+  (let ((db (sqlite-open file)))
+    (unwind-protect
+        (list (sqlite-select db "PRAGMA user_version")
+              (sqlite-select db "SELECT type, name, tbl_name, sql FROM sqlite_master ORDER BY type, name")
+              (mapcar (lambda (row)
+                        (cons (car row) (sqlite-select db (format "SELECT * FROM %s ORDER BY 1" (car row)))))
+                      (sqlite-select db "SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")))
+      (sqlite-close db))))
+
 (provide 'gnosis-test-helpers)
 ;;; gnosis-test-helpers.el ends here

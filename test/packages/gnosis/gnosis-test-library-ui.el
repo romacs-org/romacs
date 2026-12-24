@@ -170,7 +170,8 @@
 (ert-deftest gnosis-test-library-ui-empty-filter-never-searches-all ()
   "A filter matching no source refuses to search rather than search all."
   (gnosis-test-library-ui--with (gnosis-test-library-ui--books)
-    (setq gnosis-library-ui--filter "zzz")
+    ;; The filter also reads file names, and a temporary one may hold "zzz".
+    (setq gnosis-library-ui--filter "no such source")
     (gnosis-library-ui--redraw)
     (should (string-search "No source matches this filter." (buffer-string)))
     (setq gnosis-test-library-ui--calls nil)
