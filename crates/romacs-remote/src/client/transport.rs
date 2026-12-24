@@ -464,9 +464,9 @@ mod tests {
         assert!(refused.message.contains("romacs-remote-deploy"), "{refused:?}");
 
         let conn = connect(Serve::Deploy, &path).expect("the Python agent");
-        crate::client::ops::install(&conn, b"#!/bin/sh\necho deployed >&2\n".to_vec(), &mut || false).expect("install");
-        let deployed = connect(Serve::Stdio, &path).map(drop).expect_err("no agent");
-        assert!(deployed.message.ends_with("deployed"), "{deployed:?}");
+        let agent = format!("#!/usr/bin/env python3\n{FALLBACK_PYTHON_AGENT}");
+        crate::client::ops::install(&conn, agent.into_bytes(), &mut || false).expect("install");
+        assert_eq!(connect(Serve::Stdio, &path).expect("upgraded").hello.backend, "python3-fallback");
     }
 
     #[test]
@@ -485,7 +485,14 @@ mod tests {
         install(&conn, bad.clone(), &mut || false).expect_err("missing loader");
         assert_eq!(connect(Serve::Stdio, "/nonexistent").expect("fallback").hello.backend, "python3-fallback");
 
-        let good = b"#!/bin/sh\nif [ \"$1\" = stdio ]; then exit 1; fi\nexec cat\n";
+        for (body, detail) in [("echo missing-lib >&2; exit 127", "missing-lib"), ("exit 1", "RMTR"), ("exec sleep 60", "timed out")] {
+            let script = format!("#!/bin/sh\n{body}\n");
+            let err = install(&conn, script.into_bytes(), &mut || false).expect_err("failed startup");
+            assert!(err.message.contains(detail), "{err:?}");
+            assert!(!home.path().join(".cache/romacs/bin/romacs-remote").exists());
+        }
+
+        let good = b"#!/bin/sh\nif [ \"$1\" = stdio ]; then printf RMTR; exit; fi\nexec cat\n";
         let bin = install(&conn, good.to_vec(), &mut || false).expect("install");
         conn.close();
         assert!(connect(Serve::Stdio, &path).is_err());

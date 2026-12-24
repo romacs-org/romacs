@@ -3,6 +3,7 @@ import base64, errno, fcntl, grp, hashlib, json, os, platform, pty, pwd, queue
 import shutil, signal, socket, stat, struct, subprocess, sys, termios, threading, time, zlib
 
 MAGIC = b"RMTR"
+DEPLOYING = sys.argv[1:] == ["deploy"]
 PROTO_VER = 2
 CODEC_JSON = 1
 FLAG_DEFLATE = 1
@@ -215,12 +216,32 @@ def _handle_read_file(path, offset, max_bytes, if_hash):
     }
 
 
-def _handle_write_file(path, data_b64, offset, append, atomic, mode):
+def _check_agent(path, cancel_ev):
+    # EOF ends stdio after the greeting, even on a working agent.
+    with subprocess.Popen([path, "stdio"], stdin=subprocess.DEVNULL,
+                          stdout=subprocess.PIPE, stderr=subprocess.PIPE) as probe:
+        cancel_ev.proc = probe
+        if cancel_ev.is_set():
+            probe.kill()
+        try:
+            out, err = probe.communicate(timeout=5)
+        except subprocess.TimeoutExpired as exc:
+            probe.kill()
+            probe.wait()
+            detail = (exc.stderr or b"").decode(errors="replace").strip()
+            raise OSError(f"Agent startup timed out: {detail}") from exc
+        if cancel_ev.is_set():
+            raise OSError("Agent deployment cancelled")
+        if not out.startswith(MAGIC):
+            detail = err.decode(errors="replace").strip()
+            raise OSError(f"Agent did not send RMTR: {detail}")
+
+
+def _handle_write_file(path, data_b64, offset, append, atomic, mode, cancel_ev):
     data = base64.b64decode(data_b64)
     replace = atomic and not append and offset is None
-    deploying = sys.argv[1:] == ["deploy"]
     meta = None
-    if replace and not deploying:
+    if replace and not DEPLOYING:
         link = os.path.islink(path)
         if link:
             path = os.path.realpath(path)
@@ -241,12 +262,8 @@ def _handle_write_file(path, data_b64, offset, append, atomic, mode):
                 stream.flush()
                 if mode is not None or meta:
                     os.fchmod(fd, mode if mode is not None else existing_mode)
-            if deploying:
-                # Check exec before publication. Only our private file can
-                # be removed on failure, even if another deploy races us.
-                with subprocess.Popen([tmp, "stdio"], stdin=subprocess.DEVNULL,
-                                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as probe:
-                    probe.kill()
+            if DEPLOYING:
+                _check_agent(tmp, cancel_ev)
             os.replace(tmp, path)
         except Exception:
             try:
@@ -549,7 +566,7 @@ def _dispatch(out, rid, op, cancel_ev):
         if kind == "ReadFile":
             return _handle_read_file(p["path"], p["offset"], p["max_bytes"], p["if_hash_differs"])
         if kind == "WriteFile":
-            return _handle_write_file(p["path"], p["data"], p["offset"], p["append"], p["atomic"], p["mode"])
+            return _handle_write_file(p["path"], p["data"], p["offset"], p["append"], p["atomic"], p["mode"], cancel_ev)
         if kind == "Mkdir":
             if p["parents"]:
                 os.makedirs(p["path"], exist_ok=True)
@@ -709,7 +726,7 @@ def main():
                 with _in_flight_lock:
                     _in_flight.pop(r, None)
                 _send_frame(out, {"Response": {"id": r, "res": res}})
-            threading.Thread(target=_worker, daemon=True).start()
+            threading.Thread(target=_worker, daemon=not DEPLOYING).start()
         else:
             res = _dispatch(out, rid, op, threading.Event())
             _send_frame(out, {"Response": {"id": rid, "res": res}})
