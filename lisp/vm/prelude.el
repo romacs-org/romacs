@@ -470,15 +470,14 @@ guesswork fails."
   (romacs--muted-call "Error muted by safe_call" function args))
 
 (defun romacs--muted-call (log function args)
-  "Apply FUNCTION to ARGS with redisplay inhibited; a signal returns nil.
-The signal is logged, after LOG, to *Messages* only.  A quit is the user's
-and passes."
+  "Apply FUNCTION to ARGS with redisplay inhibited; an error returns nil.
+The error is logged, after LOG, to *Messages* only.  A quit is the user's
+and passes: catching it, even to signal it again, would make it an error."
   (let ((inhibit-redisplay t))
     (condition-case err (apply function args)
-      (quit (signal (car err) (cdr err)))
-      (t (let ((inhibit-message t))
-           (message "%s" (format "%s: %S signaled %S" log (cons function args) err)))
-         nil))))
+      (error (let ((inhibit-message t))
+               (message "%s" (format "%s: %S signaled %S" log (cons function args) err)))
+             nil))))
 
 
 ;;; Evaluating in a frame
