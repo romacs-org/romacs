@@ -977,13 +977,6 @@ Create a new splittable frame if none is found."
 		  '(auto-raise . t))
 		adjusted-parameters))
 
-    ;; As a precaution, we call modify frame parameters twice, in
-    ;; order to make sure that at least once we do it for
-    ;; a non-iconified frame.  (It appears that in the Windows port of
-    ;; Emacs, one can't modify frame parameters of iconified frames.)
-    (if (eq system-type 'windows-nt)
-	(modify-frame-parameters ctl-frame adjusted-parameters))
-
     (goto-char (point-min))
 
     (modify-frame-parameters ctl-frame adjusted-parameters)
