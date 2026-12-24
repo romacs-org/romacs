@@ -8,14 +8,14 @@
 ;; Import the chat fixture without selecting the other file's tests.
 (let ((load-path (cons (file-name-directory load-file-name) load-path)))
   (cl-letf (((symbol-function 'ert-set-test) #'ignore))
-    (require 'romacs-agent-log-tests)))
-
+    (require 'romacs-agent-log-tests))
+  (require 'romacs-agent-test-activity))
 
 (defun romacs-agent-log-activity-tests--check (session)
   "Compare the visible block and both menu snapshots to a cold read of SESSION."
   (let* ((fresh (romacs-agent-ui--ranked-rows (romacs-agent-ui--rank-workers session)))
          (rows (romacs-agent-children-rows session))
-         (full (romacs-agent-log-activity-lines fresh romacs-agent-log-row-width))
+         (full (romacs-agent-test-activity-lines fresh romacs-agent-log-row-width))
          (bounds (romacs-agent-log-activity-bounds)))
     (should (equal rows fresh))
     (should (equal (romacs-agent-summary--workers rows nil)
@@ -112,6 +112,68 @@
           (romacs-agent-ui--track-children child (list :type (cadr step)))
           (flush)
           (should (eq thread (gethash id romacs-working--threads))))))))
+
+(defmacro romacs-agent-log-activity-tests--siblings (&rest body)
+  "Run BODY with two delegated threads in the same chat."
+  (declare (indent 0))
+  `(romacs-agent-log-activity-tests--chat
+     (let ((romacs-agent--sessions (make-hash-table :test #'equal))
+           (romacs-agent--children (make-hash-table :test #'equal))
+           (romacs-agent-event-functions '(romacs-agent-ui--on-event)))
+       (puthash "L" session romacs-agent--sessions)
+       (cl-labels ((start (name time)
+                     (let ((child (romacs-agent--make :id name :harness 'codex :provider "codex" :title name
+                                                      :options '(:parent "L") :state 'running :last-time time
+                                                      :tools (make-hash-table :test #'equal))))
+                       (puthash name child romacs-agent--sessions)
+                       (romacs-agent--index child)
+                       (romacs-agent-ui--on-event child (list :type 'run :time time))
+                       child)))
+         (let ((a (start "aaa" 1)) (b (start "bbb" 2)))
+           (flush)
+           ,@body)))))
+
+(ert-deftest romacs-agent-log-activity-ranks-at-the-next-parent-batch ()
+  (romacs-agent-log-activity-tests--siblings
+    (let ((rows (romacs-agent-children-rows session)))
+      (romacs-agent--raise a '(:type tool :state started :id "r" :name "Bash" :time 20))
+      (should-not (gethash session romacs-agent-ui--children-changed))
+      (romacs-agent-ui--children-flush)
+      (setq romacs-agent-ui--children-timer 'coalesced)
+      (should (eq rows (romacs-agent-children-rows session))))
+    (deliver '(:type task :state started :id "s" :subagent t :background t :title "Sub" :time 21))
+    ;; Both stream updates wait for the next progress event, too.
+    (romacs-agent--raise a '(:type tool-output :id "r" :text "a" :time 22))
+    (romacs-agent--raise b '(:type delta :text "b" :time 23))
+    (should-not (gethash session romacs-agent-ui--children-changed))
+    (deliver '(:type task :state progress :id "s" :time 24 :activity "Review"))
+    (let ((win (selected-window)))
+      (set-window-start win (1- (cdr (romacs-agent-log-activity-bounds))) t)
+      (deliver '(:type task :state progress :id "s" :time 25 :activity "Working"))
+      (should (= (window-start win) (1- (cdr (romacs-agent-log-activity-bounds))))))))
+
+(ert-deftest romacs-agent-log-activity-keeps-the-running-thread ()
+  (romacs-agent-log-activity-tests--siblings
+    (let* ((key '(session . "bbb"))
+           (id (list chat key))
+           (thread (gethash id romacs-working--threads))
+           (node (gethash key romacs-agent-log-activity--nodes)))
+      (should thread)
+      (romacs-agent--raise b '(:type title :title "Checking" :time 3))
+      (flush)
+      (should (eq node (gethash key romacs-agent-log-activity--nodes)))
+      (should (eq thread (gethash id romacs-working--threads)))
+      (romacs-agent--raise b '(:type title :title "Checking again" :time 0))
+      (flush)
+      (should (eq thread (gethash id romacs-working--threads)))
+      (deliver '(:type task :state started :background t :id "build" :title "Build" :time 7))
+      ;; Redraw the moved node's neighbour, then reconcile a full batch.
+      (romacs-agent--raise a '(:type title :title "A longer title" :time 4))
+      (flush)
+      (romacs-agent--raise a '(:type title :title "Short" :time 5))
+      (romacs-agent--raise b '(:type title :title "Finished checks" :time 6))
+      (flush)
+      (should (eq thread (gethash id romacs-working--threads))))))
 
 (provide 'romacs-agent-log-activity-tests)
 ;;; romacs-agent-log-activity-tests.el ends here

@@ -404,7 +404,7 @@ its rows stay as they were until the next batch."
     (romacs-agent-store-unread (romacs-agent-ui--children-changed session))))
 
 (cl-defstruct (romacs-agent-ui--ranked (:constructor romacs-agent-ui--ranked-create))
-  rows by-worker counts change keep-header)
+  rows by-worker counts change keep-header retimed)
 
 (defvar romacs-agent-ui--rankings (make-hash-table :test #'eq :weakness 'key)
   "Each session's last ranked snapshot with its row index and counts.")
@@ -469,13 +469,31 @@ order, and no sibling needs classifying again."
                     (and (plist-get b :tool) (memq (cddr b) later))
                   (not (and (plist-get a :tool) (memq (cddr a) later))))))))))
 
+(defun romacs-agent-ui-thread-position (rows row)
+  "Place an updated thread ROW among ROWS as in the cold stable sort.
+Loaded children come in index order before stored children and tools.
+Only consult that index on an actual tie."
+  (or (romacs-agent-ui-worker-position rows row #'romacs-agent-ui--earlier)
+      (let* ((child (plist-get row :session))
+             (parent (plist-get (romacs-agent-options child) :parent))
+             (children (gethash parent romacs-agent--children)))
+        (romacs-agent-ui-worker-position
+         rows row
+         (lambda (a b)
+           (or (romacs-agent-ui--earlier a b)
+               (and (not (romacs-agent-ui--earlier b a))
+                    (if (eq a row)
+                        (not (memq child (memq (plist-get b :session) children)))
+                      (memq child (memq (plist-get a :session) children))))))))))
+
 (defun romacs-agent-ui--new-position (row old rows rest)
   "Find ROW's position in REST after removing OLD from ROWS.
 Unchanged ranks retain their exact place among ties."
   (if (and old (eq (plist-get old :key) (plist-get row :key))
            (equal (plist-get old :time) (plist-get row :time)))
       (- (length rows) (length (memq old rows)))
-    (romacs-agent-ui-worker-position rest row #'romacs-agent-ui--earlier)))
+    (if (plist-get row :session) (romacs-agent-ui-thread-position rest row)
+      (romacs-agent-ui-worker-position rest row #'romacs-agent-ui--earlier))))
 
 (defun romacs-agent-ui--rerank (session ranked worker)
   "Replace one WORKER in SESSION's RANKED list, keeping old snapshots intact."
@@ -508,16 +526,45 @@ Unchanged ranks retain their exact place among ties."
         ;; The leading task often reports repeatedly.  Its progress text
         ;; appears in chat but never in the header hover list.
         (romacs-agent-ui--ranked-create
-         :rows next :by-worker index :counts counts :change (list rows old row)
+         :rows next :by-worker index :counts counts :change (list rows (cons old row))
          :keep-header (and task same (zerop at) (eq old (car rows))
                            (equal (plist-get old :title) (plist-get row :title))))))))
+
+(defun romacs-agent-ui--note-time (child)
+  "Remember a change to CHILD's sort key without waking its parent.
+Even a stream increment can move the time.  As with a fresh sort, it
+only affects the order when the parent next publishes worker rows."
+  (when-let* ((id (plist-get (romacs-agent-options child) :parent))
+              (parent (romacs-agent-loaded id))
+              (ranked (gethash parent romacs-agent-ui--rankings))
+              ((not (romacs-agent--replaying-p child))))
+    (let ((pending (or (romacs-agent-ui--ranked-retimed ranked)
+                       (setf (romacs-agent-ui--ranked-retimed ranked) (make-hash-table :test #'eq)))))
+      (puthash child t pending))))
+
+(defun romacs-agent-ui--drain-times (session ranked worker pending)
+  "Fold PENDING children into SESSION's RANKED update for WORKER.
+Publish all changes together.  A lost child or an ambiguous order
+requires a fresh read, just like a change of membership."
+  (let* ((change (romacs-agent-ui--ranked-change ranked))
+         (updates (cdr change)))
+    (dolist (child (hash-table-keys pending))
+      (when (and ranked (not (eq worker child)))
+        (setq ranked (romacs-agent-ui--rerank session ranked child))
+        (when ranked
+          (push (cadr (romacs-agent-ui--ranked-change ranked)) updates))))
+    (when ranked
+      (setf (romacs-agent-ui--ranked-change ranked) (cons (car change) (nreverse updates)))
+      ranked)))
 
 (defun romacs-agent-ui--make-rows (session &optional worker)
   "Publish SESSION's ranked workers and header, updating WORKER when possible."
   (let* ((last (gethash session romacs-agent-ui--rankings))
-         (ranked (or (and last (or (stringp worker) (romacs-agent-p worker))
-                          (eq (romacs-agent-ui--ranked-rows last) (romacs-agent-children-rows session))
-                          (romacs-agent-ui--rerank session last worker))
+         (single (and last (or (stringp worker) (romacs-agent-p worker))
+                      (eq (romacs-agent-ui--ranked-rows last) (romacs-agent-children-rows session))
+                      (romacs-agent-ui--rerank session last worker)))
+         (pending (and single (romacs-agent-ui--ranked-retimed last)))
+         (ranked (or (if pending (romacs-agent-ui--drain-times session single worker pending) single)
                      (romacs-agent-ui--rank-workers session)))
          (rows (romacs-agent-ui--ranked-rows ranked)))
     (puthash session ranked romacs-agent-ui--rankings)
@@ -528,12 +575,12 @@ Unchanged ranks retain their exact place among ties."
     (romacs-agent--summary-stale (romacs-agent-id session))))
 
 (defun romacs-agent-ui-worker-change (session previous)
-  "Return (PREVIOUS OLD NEW) if SESSION changed just one row since PREVIOUS."
+  "Return SESSION's (OLD . NEW) row changes since PREVIOUS, or nil to rebuild."
   (let* ((ranked (gethash session romacs-agent-ui--rankings))
          (change (and ranked (romacs-agent-ui--ranked-change ranked))))
     (and change (eq previous (car change))
          (eq (romacs-agent-children-rows session) (romacs-agent-ui--ranked-rows ranked))
-         change)))
+         (cdr change))))
 
 (defconst romacs-agent-ui--worker-kinds
   '((approval approval "Needs approval" romacs-agent-approval)
@@ -602,6 +649,8 @@ views a changed state moves (the chat draws it, and its header, itself:
 `romacs-agent-log--on-event').  While SESSION replays, only its workers
 are kept: its views and its parent's follow once it catches up
 \(`romacs-agent-ui--caught-up')."
+  (when (and (plist-get event :time) (not (eq (plist-get event :type) 'rate-limit)))
+    (romacs-agent-ui--note-time session))
   (unless (memq (plist-get event :type) romacs-agent--increments)
     (romacs-agent-ui--see-failed-children session event)
     (if (romacs-agent--replaying-p session)
@@ -660,13 +709,6 @@ session is no recorded one."
         ;; What draws a glyph may have changed: the chip too is made anew.
         (setq romacs-agent-log--header-made nil romacs-agent-ui--chip nil)
         (romacs-agent-log--header-show)))))
-
-(defun romacs-agent-ui--glyphs-changed ()
-  "What draws a glyph changed (`romacs-agent-glyphs', a mark of
-`romacs-agent-glyph-alist', the frame's font):
-every session's workers' line and every chat's header are made again."
-  (mapc #'romacs-agent-ui--summarize-children (romacs-agent-sessions))
-  (romacs-agent-ui--headers-remake))
 
 (provide 'romacs-agent-workers)
 ;;; romacs-agent-workers.el ends here
