@@ -137,6 +137,28 @@ If nothing is known of them, return t."
          ;; lists the parse kept.
          (= (nth 0 state) (nth 6 state)))))
 
+(defconst electric-pair--near 2000
+  "How many characters after point tell what a typed delimiter pairs with.
+All the text after point tells no better, since quotes and apostrophes past
+a string left open turn it inside out, and a mode may take a second to parse
+a megabyte.  2,000 are more than a screenful and cost any mode under a frame.")
+
+(defun electric-pair--near-end (pos)
+  "Return a line end near after POS, the text up to it propertized."
+  (save-excursion
+    (goto-char (min (+ pos electric-pair--near) (point-max)))
+    (skip-chars-forward "^\n" (+ (point) electric-pair--near))
+    (syntax-propertize (point))
+    (point)))
+
+(defun electric-pair--scan-near (end)
+  "Scan the lists after point as if the buffer ended at END.
+The text up to there is propertized, so nothing the buffer keeps of its
+syntax is made while it is narrowed."
+  (save-restriction
+    (narrow-to-region (point-min) end)
+    (scan-sexps (point) (point-max))))
+
 ;; Balancing means controlling pairing and skipping of delimiters
 ;; so that, if possible, the buffer ends up at least as balanced as
 ;; before, if not more.  The algorithm is slightly complex because
@@ -147,6 +169,7 @@ If nothing is known of them, return t."
 ;; ()'s and your []'s.
 (defun electric-pair--balance-info (direction string-or-comment)
   "Examine lists forward or backward according to DIRECTION's sign.
+Forward, that is the text near point; a closer further on is not known.
 
 STRING-OR-COMMENT is the position of the start of the comment/string
 in which we are, if applicable.
@@ -165,6 +188,7 @@ If point is not enclosed by any lists, return ((t) . (t))."
          (open-lists (if (or (> direction 0) string-or-comment)
                          t
                        (electric-pair--open-lists)))
+         (near-end (when (> direction 0) (electric-pair--near-end (point))))
          (at-top-level-or-equivalent-fn
           ;; Called when `scan-sexps' ran perfectly, when it found
           ;; a parenthesis pointing in the direction of travel.
@@ -219,10 +243,9 @@ If point is not enclosed by any lists, return ((t) . (t))."
       (while (not outermost)
         (condition-case err
             (electric-pair--with-syntax string-or-comment
-              (unless (and (null open-lists) (electric-pair--outermost-p))
-                (scan-sexps (point) (if (> direction 0)
-                                        (point-max)
-                                      (- (point-max)))))
+              (cond (near-end (electric-pair--scan-near near-end))
+                    ((and (null open-lists) (electric-pair--outermost-p)))
+                    (t (scan-sexps (point) (- (point-max)))))
               (funcall at-top-level-or-equivalent-fn))
           (scan-error
            (cond ((or
@@ -243,12 +266,23 @@ If point is not enclosed by any lists, return ((t) . (t))."
                   (funcall ended-prematurely-fn)))))))
     (cons innermost outermost)))
 
-(defvar electric-pair-string-bound-function 'point-max
+(defun electric-pair-near-string-bound ()
+  "Return a line end near after point, past a string that reaches over it.
+Near point a string left open is still open at such an end."
+  (let* ((end (electric-pair--near-end (point)))
+         (state (save-excursion (syntax-ppss end))))
+    (if (not (nth 3 state)) end
+      (electric-pair--near-end
+       (save-excursion
+         (parse-partial-sexp end (min (+ end electric-pair--near) (point-max))
+                             nil nil state 'syntax-table)
+         (point))))))
+
+(defvar electric-pair-string-bound-function #'electric-pair-near-string-bound
   "Next buffer position where strings are syntactically unexpected.
 Value is a function called with no arguments and returning a
-buffer position.  Major modes should set this variable
-buffer-locally if they experience slowness with
-`electric-pair-mode' when pairing quotes.")
+buffer position.  Major modes may set this variable buffer-locally
+if they know a better one.")
 
 (defun electric-pair--unbalanced-strings-p (char)
   "Return non-nil if there are unbalanced strings started by CHAR."
