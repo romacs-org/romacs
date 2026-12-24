@@ -431,7 +431,7 @@ what is typed after it is no part of it."
   (romacs-agent-composer--with-chat #'romacs-agent-log-interrupt))
 
 (defun romacs-agent-composer-interrupt-and-send ()
-  "Interrupt the turn under way and send the composer's text."
+  "Run `romacs-agent-log-interrupt-and-send' for the owning chat."
   (interactive nil romacs-agent-composer-mode)
   (romacs-agent-composer--with-chat #'romacs-agent-log-interrupt-and-send))
 
