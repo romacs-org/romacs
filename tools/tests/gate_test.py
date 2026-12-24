@@ -545,7 +545,8 @@ class GateArguments(unittest.TestCase):
         src.mkdir(parents=True)
         (src / 'Cargo.toml').write_text('[profile.gate]\ninherits = "release"\n')
         (src / 'tools/lib').mkdir(parents=True)
-        shutil.copy(REPO / 'tools/lib/stage_usage.py', src / 'tools/lib')
+        for module in ('stage_usage', 'cached_cc'):
+            shutil.copy(REPO / f'tools/lib/{module}.py', src / 'tools/lib')
         self.oracle = pinned_fixture(self, self.root)
         (self.root / 'tools').mkdir()
         (self.root / 'tools/gate').write_bytes(pathlib.Path(gate.__file__).read_bytes())
