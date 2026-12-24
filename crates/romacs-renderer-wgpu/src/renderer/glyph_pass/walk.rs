@@ -4,6 +4,7 @@
 
 use romacs_display_protocol::display_rows::RowFilm;
 use romacs_display_protocol::frame_glyphs::{FrameGlyph, TextBlock};
+use romacs_display_protocol::types::Rect;
 
 use super::super::super::glyph_atlas::{AnyAtlasEntry, WgpuGlyphAtlas};
 use super::super::super::vertex::RectInstance;
@@ -84,11 +85,11 @@ impl Tessellated {
     }
 
     /// Add its films to FILMS, as those of SEGMENT, DY further down in the
-    /// target of PLACE, painted by PAINT as `Inverse` tells.
+    /// target of PLACE, over CURSOR (`PlacedFilms::add`).
     pub(in crate::renderer) fn place_films<'f>(&self, films: &mut PlacedFilms, place: (&FrameParams<'f>, f32), (segment, dy): (&Segment<'f>, f32),
-                                               paint: Option<&dyn Fn(u32) -> Option<CoveragePaint>>) {
+                                               cursor: Option<(Rect, CoveragePaint)>) {
         for (pass, text) in self.text.iter().enumerate() {
-            for mark in text.films() { films.add(pass, &mark.moved(dy, paint), segment, place); }
+            for mark in text.films() { films.add(pass, &mark.moved(dy), segment, place, cursor); }
         }
     }
 
