@@ -186,14 +186,19 @@
                   (while-let ((x (pop xs))) (unless (member x seen) (push x seen)))
                   (cl-loop for text = "" then (concat text x) for x in xs)
                   (named-let next ((xs xs) (seen nil))
-                    (unless (member (car xs) seen) (next (cdr xs) (cons (car xs) seen))))))
+                    (unless (member (car xs) seen) (next (cdr xs) (cons (car xs) seen))))
+                  (seq-do-indexed (lambda (x i) (use x (nth i ys))) xs)
+                  (seq-map-indexed (lambda (x i) (list x (nth i ys))) xs)
+                  (cl-loop for x across xs using (index i) do (use x (nth i ys)))))
     (ert-info ((prin1-to-string form))
       (should (= 1 (length (romacs-lint-cost-tests--hints form))))))
   (dolist (form '(;; Nothing here says how often these run.
                   (dolist (x xs) (add-hook 'h (lambda () (setq text (concat text x)))))
                   ;; Each turn has its own.
                   (dolist (x xs) (setq x (concat x "/")))
-                  (mapcar (lambda (x) (push 1 x) (member y x)) xs)))
+                  (mapcar (lambda (x) (push 1 x) (member y x)) xs)
+                  (seq-do-indexed (lambda (x i) (use i (nth x ys))) xs)
+                  (cl-loop for k being the hash-keys of table using (hash-values v) do (use k (nth v ys)))))
     (ert-info ((prin1-to-string form))
       (should-not (romacs-lint-cost-tests--hints form)))))
 
@@ -208,6 +213,8 @@
                           (unless (seq-some (lambda (range) (< beg (cdr range))) code) (use beg)))))
                     ;; gnosis-anki--resolve-field-values
                     (dolist (x xs) (cl-position x text :test #'equal))
+                    ;; Its length is at hand, its items are not.
+                    (dolist (x xs) (use (aref text 0)) (cl-position x text :test #'equal))
                     (seq-remove (lambda (x) (seq-find (lambda (y) (equal x y)) text)) xs)
                     ;; Two items a turn still add up over the turns outside.
                     (dolist (x xs) (dolist (k '(:a :b)) (seq-find (lambda (y) (eq (plist-get x k) y)) text)))
@@ -238,11 +245,19 @@
                     (when (car part) (setq atts (append atts (list :foreground (car part)))))
                     (use atts))
                   (while (setq line (next-line)) (when wide (setq line (concat line " "))) (use line))
-                  (dolist (x xs) (when x (setq seen (list x)) (push 1 seen) (member y seen)))))
+                  (dolist (x xs) (when x (setq seen (list x)) (push 1 seen) (member y seen)))
+                  (dolist (x xs) (when (and x (setq seen (list x))) (push 1 seen) (member y seen)))
+                  (dolist (x xs) (if (and x (setq seen (list x))) (progn (push 1 seen) (member y seen))))
+                  (while (and more (setq seen (list (next)))) (push 1 seen) (member y seen))))
     (ert-info ((prin1-to-string form))
       (should-not (romacs-lint-cost-tests--hints form))))
   (dolist (form '(;; table-capture: only some turns start a new row.
                   (while more (if last (setq row nil) (setq row (append row (list (cell))))))
+                  ;; The first arm of `and' may keep the others from running.
+                  (dolist (x xs) (and new (setq row nil)) (setq row (append row (list x))))
+                  (dolist (x xs) (if (and x (setq row (list x))) (use row) (setq row (append row (list x)))))
+                  (while (not (and done (setq row nil))) (setq row (append row (list (cell)))))
+                  (cl-loop until (and done (setq row nil)) do (setq row (append row (list (cell)))))
                   ;; make-translation-table-from-alist: the table keeps what it was given.
                   (dolist (x xs)
                     (setq val (aref table (car x)))
@@ -251,7 +266,11 @@
                   (dolist (x xs) (setq old text) (setq text (concat text x)))
                   (dolist (part parts) (setq row nil) (while more (setq row (append row (list (cell))))))))
     (ert-info ((prin1-to-string form))
-      (should (= 1 (length (romacs-lint-cost-tests--hints form)))))))
+      (should (= 1 (length (romacs-lint-cost-tests--hints form))))))
+  ;; However many names a turn starts anew, the walk goes no deeper.
+  (let ((resets (cl-loop for i below 3000 collect `(setq ,(intern (format "v%d" i)) nil))))
+    (should (= 1 (length (romacs-lint-cost-tests--hints
+                          `(dolist (x xs) ,@resets (push x v1) (member x v1) (setq text (concat text x)))))))))
 
 (ert-deftest romacs-lint-cost-runs-once ()
   "What a loop evaluates once, or on its way out, is not repeated."
