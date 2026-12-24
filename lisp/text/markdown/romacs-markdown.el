@@ -312,10 +312,11 @@ hidden, a fence that says nothing takes no line."
     (while (re-search-forward "^[ \t]*>" end t)
       (while (and (eq (char-before) ?>)
                   (memq 'romacs-markdown-quote (ensure-list (get-text-property (1- (point)) 'face)))
-                  (memq 'romacs-markdown-markup (ensure-list (get-text-property (1- (point)) 'face))))
-        (put-text-property (1- (point)) (point) 'display romacs-markdown--quote-bar)
-        (skip-chars-forward " \t" end)
-        (when (< (point) end) (forward-char))))))
+                  (memq 'romacs-markdown-markup (ensure-list (get-text-property (1- (point)) 'face)))
+                  (progn (put-text-property (1- (point)) (point) 'display romacs-markdown--quote-bar)
+                         (skip-chars-forward " \t" end)
+                         (< (point) end)))
+        (forward-char)))))
 
 (defun romacs-markdown--unbar (beg end)
   "Take the bars of `romacs-markdown--bar-quotes' off BEG..END."

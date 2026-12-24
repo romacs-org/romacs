@@ -123,33 +123,33 @@
      "    failed                                                                                      now"
      "    one · Failed")
     ("working" working
-     "    working                                                                              Read   now"
-     nil)
+     "    working                                                                                     now"
+     "    claude · reported                                                                          Read")
     ("workers" waiting
-     "    workers                                                                           waiting   now"
-     nil)
+     "    workers                                                                                     now"
+     "    claude · reported                                                                       waiting")
     ("watching" watching
-     "    watching                                                                   waiting: a job   now"
-     nil)
+     "    watching                                                                                    now"
+     "    claude · reported                                                                waiting: a job")
     ("idle" idle
-     "    idle                                                                                 Idle   now"
-     nil)
+     "    idle                                                                                        now"
+     "    claude · reported                                                                          Idle")
     ("parent" idle
-     "    parent                                                                               Idle   now"
-     nil)
+     "    parent                                                                                      now"
+     "    claude · reported                                                                          Idle")
     ("stored" idle
-     "    stored                                                                               Idle   now"
-     nil)
+     "    stored                                                                                      now"
+     "    claude · reported                                                                          Idle")
     ("selection" idle
-     "    selection                                                                            Idle   now"
-     nil)
+     "    selection                                                                                   now"
+     "    claude · reported                                                                          Idle")
     ("cancelled" ended
-     "    cancelled                                                                           Ended   now"
-     nil)))
+     "    cancelled                                                                                   now"
+     "    claude · reported                                                                         Ended")))
 (defconst romacs-agent-summary-readers--golden-remote
   '(("remote" working
-     "    remote                                                                               Edit   now"
-     nil)))
+     "    remote                                                                                      now"
+     "    codex · remote                                                                             Edit")))
 (defconst romacs-agent-summary-readers--golden-annotations
   '("  Idle claude · reported one"
     "  Working claude · reported one"
