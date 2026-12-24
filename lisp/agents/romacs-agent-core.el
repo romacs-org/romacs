@@ -287,7 +287,7 @@ kept, not as the line is written.")
                             (:constructor romacs-agent--make-of-row
                                           (id dir harness provider model title cwd config-dir options state last-time
                                               cost input-seq done-seq seen-seq settled-seq failed permission-mode
-                                              context-used context-window plan-offer harness-session)))
+                                              context-used context-window plan-offer harness-session created ended-at)))
   "One agent session."
   id harness provider config-dir cwd dir host-socket connection (seq 0) (state 'starting)
   title model harness-session cost unit buffer
@@ -360,12 +360,12 @@ kept, not as the line is written.")
   ;; written clears it.  And the seq of a renewal journaled that no run of
   ;; its harness has followed yet: until one does, messages wait.
   brief renewing
-  ;; What Romacs asked of it itself, when its last turn began with such a
-  ;; prompt (`romacs-agent--input''s OWN, e.g. a renewal's note): that
-  ;; turn's end is no one's answer.
+  ;; What Romacs asked of it itself, when its last turn began with such a prompt
+  ;; (`romacs-agent--input''s OWN, e.g. a renewal's note), whose end is no answer.
   own-turn
-  ;; Tool catalog of a restored supervisor, checked before its next turn.
-  restored-tools)
+  ;; Tool catalog of a restored supervisor, checked before its next turn; the
+  ;; times romacs-agent-round.el keeps of it.
+  restored-tools created ended-at round-at)
 
 (defvar romacs-agent--sessions (make-hash-table :test #'equal)
   "Session id to session.")

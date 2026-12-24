@@ -325,7 +325,8 @@ began: the error then reaches that caller too."
                                   (romacs-agent-harness-session session)))
   (romacs-agent--write-json
    (expand-file-name "manifest.json" (romacs-agent-dir session))
-   (romacs-mcp--object "id" (romacs-agent-id session) "harness" (symbol-name (romacs-agent-harness session))
+   (apply #'romacs-mcp--object
+                       "id" (romacs-agent-id session) "harness" (symbol-name (romacs-agent-harness session))
                        "provider" (romacs-agent-provider session)
                        "configDir" (or (romacs-agent-config-dir session) :null)
                        "cwd" (romacs-agent-cwd session) "title" (romacs-agent-title session)
@@ -344,7 +345,7 @@ began: the error then reaches that caller too."
                        "segments" (if (romacs-agent-segments session)
                                       (romacs-agent--segments-object (romacs-agent-segments session))
                                     :null)
-                       "created" (float-time) "argv" (vconcat argv)
+                       "argv" (vconcat argv)
                        "toolCatalog" (romacs-mcp-tool-catalog)
                        "unit" (or (romacs-agent-unit session) :null)
                        "options" (romacs-agent--options-object (romacs-agent-options session))
@@ -353,7 +354,9 @@ began: the error then reaches that caller too."
                        "settledSeq" (or (romacs-agent-settled-seq session) :null)
                        ;; Read by builds before `romacs-agent--host-socket', a
                        ;; rollback to one among them.
-                       "hostSocket" (romacs-agent-host-socket session))))
+                       "hostSocket" (romacs-agent-host-socket session)
+                       ;; Last: kept over a relaunch, which writes all this anew.
+                       (romacs-agent-round-fields session))))
 
 (defun romacs-agent--before-launch (session)
   "Make SESSION ready for its supervisor's launch (`romacs-agent--launch')."

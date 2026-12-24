@@ -1,0 +1,1 @@
+The rows of romacs--agent-rows-* end in when a session was made and when its last turn ended (romacs-agent-store--row-of).

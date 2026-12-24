@@ -63,7 +63,7 @@ folded yet."
           :settled-seq (let ((settled (gethash "settledSeq" manifest))) (and (integerp settled) settled))
           :host-socket (romacs-agent--host-socket (gethash "id" manifest)) :state 'detached)))
     (romacs-agent--set-segments session (romacs-agent--segments-of (gethash "segments" manifest)))
-    session))
+    (romacs-agent-round-restore session manifest)))
 
 (defun romacs-agent--load-ring (session manifest)
   "Fast-load SESSION when its supervisor listens and is not replayed the

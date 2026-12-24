@@ -62,6 +62,9 @@ pub struct SessionRow {
     pub owed: bool,
     /// The turns its host counted, or `None` when no status says (an older host's).
     pub turns: Option<i64>,
+    /// When it was started and when its last turn ended, as its editor kept them.
+    pub created: Option<f64>,
+    pub ended_at: Option<f64>,
 }
 
 /// The process whose life a busy row's state depends on: its pid and start time.
@@ -349,6 +352,8 @@ fn build_row(
         imported_path: manifest.get("imported").and_then(|v| v.get("path")).and_then(Json::as_str).map(str::to_owned),
         owed: false,
         turns: status.and_then(|s| json_i64(s, "turns")),
+        created: json_f64(manifest, "created"),
+        ended_at: json_f64(manifest, "endedAt"),
     })
 }
 

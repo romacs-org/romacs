@@ -15,6 +15,7 @@
 (require 'romacs-agent-drivers)
 (require 'romacs-agent-providers)
 (require 'romacs-agent-room)
+(require 'romacs-agent-round)
 (require 'romacs-agent-transport)
 (require 'romacs-agent-ends)
 (require 'romacs-agent-journal)
@@ -23,6 +24,7 @@
 (require 'romacs-agent-status)
 (require 'romacs-agent-index)
 (require 'romacs-agent-relay)
+(require 'romacs-agent-manifest)
 
 (autoload 'romacs-agent-load-session "romacs-agent-fold")
 
@@ -315,47 +317,6 @@ through, a refusal of that login is kept no more
   (when-let* ((mode (plist-get event :permission-mode)))
     (romacs-agent--mode-seen session mode)))
 
-(defun romacs-agent--keep-harness-session (session)
-  "Write SESSION's harness conversation and segments to its manifest; a
-failed write is said, not signalled.  Non-nil unless it failed."
-  (condition-case err
-      (progn (when-let* ((native (romacs-agent-harness-session session)))
-               (romacs-agent--put-harness-session session native))
-             t)
-    (file-error (message "Could not keep the harness session for %s: %s"
-                         (romacs-agent-id session) (error-message-string err))
-                nil)))
-
-(defvar romacs-agent--manifest-owed (make-hash-table :test #'eq :weakness 'key)
-  "The sessions whose replay put off a manifest write
-\(`romacs-agent--manifest-later').")
-
-(defun romacs-agent--manifest-later (session)
-  "Whether SESSION replays (`romacs-agent--replaying-p'): its manifest is
-then written once, as it is when its replay ends
-\(`romacs-agent--manifest-caught-up'), not a record at a time."
-  (when (romacs-agent--replaying-p session)
-    (puthash session t romacs-agent--manifest-owed)))
-
-(defun romacs-agent--manifest-caught-up (session)
-  "Write what SESSION's replay put off of its manifest, its harness
-conversation, segments and title as the replay left them; each field
-only when it changed (`romacs-agent--manifest-put').  A failed write is
-said, and owed still: written at its next catching up."
-  (when (gethash session romacs-agent--manifest-owed)
-    (let* ((connection (romacs-agent-connection session))
-           (kept (romacs-agent--keep-harness-session session))
-           (titled (and (romacs-agent--same-attachment-p session connection)
-                        (condition-case err (progn (romacs-agent--update-manifest session) t)
-                          (file-error (message "Could not update the manifest for %s: %s"
-                                               (romacs-agent-id session) (error-message-string err))
-                                      nil)))))
-      (when (and kept titled (romacs-agent--same-attachment-p session connection))
-        (remhash session romacs-agent--manifest-owed)))))
-
-(add-hook 'romacs-agent-caught-up-functions #'romacs-agent--manifest-caught-up)
-(add-hook 'romacs-agent-replay-aborted-functions #'romacs-agent--manifest-caught-up)
-
 (defun romacs-agent--selection (session)
   "SESSION's model, effort and instance now, as a plist."
   (let ((options (romacs-agent-options session)))
@@ -595,6 +556,7 @@ stream's increment (`romacs-agent--increments'), which only retimes it."
   (when (memq (plist-get event :type) '(run exit unstarted))
     (setq event (cons :request-cutoff (cons (romacs-agent-requests session) event))))
   (romacs-agent--expire-contact session event)
+  (when (romacs-agent-round-note session event) (romacs-agent--keep-round session))
   (romacs-agent--apply-event session event)
   (if (memq (plist-get event :type) romacs-agent--increments)
       (romacs-agent-summary--retime session)
@@ -611,7 +573,7 @@ stream's increment (`romacs-agent--increments'), which only retimes it."
     (unless (string-empty-p line)
       (setf (romacs-agent-title session) (truncate-string-to-width line 60 nil nil t)
             (romacs-agent-title-auto session) 'prompt)
-      (unless (romacs-agent--manifest-later session) (romacs-agent--update-manifest session)))))
+      (romacs-agent--manifest-soon session))))
 
 (defun romacs-agent--apply-title-event (session event)
   "Apply a harness-supplied title in EVENT when SESSION's title is automatic."
@@ -624,7 +586,7 @@ stream's increment (`romacs-agent--increments'), which only retimes it."
                        (eq (romacs-agent-title-auto session) 'harness))
             (setf (romacs-agent-title session) title
                   (romacs-agent-title-auto session) 'harness)
-            (unless (romacs-agent--manifest-later session) (romacs-agent--update-manifest session))))))))
+            (romacs-agent--manifest-soon session)))))))
 
 (defun romacs-agent-mark-seen (session)
   "SESSION's last turn end has been shown, in its manifest too."
