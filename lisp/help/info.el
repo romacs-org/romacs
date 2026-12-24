@@ -1605,20 +1605,20 @@ is non-nil)."
 	      (delete-region (1- (point)) (point))))
 
 	  ;; Now remove duplicate entries under the same heading.
-	  (let (seen)
+	  (let ((seen (make-hash-table :test #'equal)))
 	    (save-restriction
 	      (narrow-to-region start (point))
 	      (goto-char (point-min))
 	      (while (re-search-forward "^\\* \\([^:\n]+:[^.\n]+.\\)" nil 'move)
 		;; Fold case straight away; `member-ignore-case' here wasteful.
 		(let ((x (downcase (match-string 1))))
-		  (if (member x seen)
+		  (if (gethash x seen)
 		      (delete-region
 		       (match-beginning 0)
 		       (if (re-search-forward "^[^ \t]" nil 'move)
 			   (goto-char (match-beginning 0))
 			 (point-max)))
-		    (push x seen)))))))))))
+		    (puthash x t seen)))))))))))
 
 ;; Note that on entry to this function the current-buffer must be the
 ;; *info* buffer; not the info tags buffer.
