@@ -44,7 +44,7 @@ fn on_loadup(test: impl FnOnce(&mut Vm) + Send + 'static) {
             format!("HOME={}", home.display()), format!("XDG_CONFIG_HOME={}", home.join("config").display()))).unwrap();
         // The session opens the display it finds attached, as the GUI's does.
         vm.set_display_host(Some(Box::new(Pgtk)));
-        startup::initialize_loadup(&mut vm, startup::Launch::Loadup, None).unwrap();
+        startup::initialize_loadup(&mut vm, None).unwrap();
         vm.set_host_input(Some(Box::new(Display)));
         test(&mut vm);
         let _ = std::fs::remove_dir_all(&home);
@@ -84,6 +84,15 @@ fn layers_follow_the_selected_top_level_frame() {
             (list (eq (frame-parent C2) G) (not (eq C1 C2)) (eq (romacs--minibuffer-host) C2)
                   (progn (select-frame F) (eq (romacs--minibuffer-host) C1))
                   (eq (romacs-complete--frame) C1) (eq (frame-parent C1) F)))"), "(t t t t t t)");
+        // What reports G's layers asks for G's host while F is selected.
+        assert_eq!(printed(vm, "(progn (require 'romacs-floater) (require 'romacs-mcp-session)
+            (set-frame-position C2 0 40) (make-frame-visible C1) (make-frame-visible C2)
+            (list (eq (selected-frame) F) (romacs-chrome-bottom G)
+                  (plist-get (romacs-floater-info C2) :minibuffer)
+                  (mapcar (lambda (layer) (plist-get layer :minibuffer))
+                          (seq-filter (lambda (layer) (memq (plist-get layer :frame) (list C1 C2))) (romacs-layers)))
+                  (mapcar (lambda (layer) (gethash \"minibuffer\" layer))
+                          (append (romacs-mcp-session--layers nil 1) nil))))"), "(t 40 t (t t) (t t))");
         assert_eq!(printed(vm, "(progn (romacs-complete-mode -1)
             (list (frame-live-p C1) (frame-live-p C2)
                   (romacs--minibuffer-host F) (romacs--minibuffer-host G)))"), "(nil nil nil nil)");

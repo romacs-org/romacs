@@ -6,7 +6,8 @@
 
 ;; A reply's top-level pipe tables are drawn as grids as soon as they are
 ;; final while it streams (romacs-agent-log-faces.el), the rest once it ends.
-;; Their source, width state and grid length are in `romacs-agent-log-table'.
+;; Each is on one box, its source, width state, length and what it shows of
+;; its source in `romacs-agent-log-table'.
 ;; On a width change the windows' spans refit first, then the rest at idle.
 
 ;;; Code:
@@ -16,6 +17,7 @@
 (require 'romacs-agent-log-core)
 (require 'romacs-markdown)
 (require 'romacs-markdown-links)
+(require 'romacs-ui-card)
 
 (defvar-local romacs-agent-log-tables--target nil
   "The chat's last width requested for refitting.")
@@ -38,70 +40,78 @@ less a margin."
 (defun romacs-agent-log-tables--grid (source width &optional labels links)
   "Draw SOURCE at WIDTH with external reference LABELS and resolved LINKS.
 Keeps source, (NATURAL . SQUEEZED), length, descriptive-link mode,
-LABELS, and LINKS on `romacs-agent-log-table'."
-  (when-let* ((rendered (romacs-markdown-table-grid source width t labels))
-              (grid (car rendered))
-              (natural (cdr rendered)))
-    (unless (string-suffix-p "\n" source) (setq grid (string-remove-suffix "\n" grid)))
-    (when links
-      (setq grid (romacs-markdown-annotate-table-links grid source links width labels)))
-    (propertize grid 'romacs-agent-log-table
-                (list source (cons natural (and (< width natural) width))
-                      (length grid) romacs-markdown-link-descriptive labels links))))
+LABELS, LINKS and the pieces of SOURCE on `romacs-agent-log-table'."
+  (pcase-let ((`(,grid ,natural ,pieces) (romacs-markdown-table-grid source width labels links)))
+    (when grid
+      (propertize (apply #'romacs-ui-block grid :extent 'fit (cdr (romacs-ui-card-look nil)))
+                  'romacs-agent-log-table
+                  (list source (cons natural (and (< width natural) width))
+                        (length grid) romacs-markdown-link-descriptive labels links pieces)))))
 
 (defconst romacs-agent-log-tables--drawn
-  '(face invisible display fontified composition romacs-agent-log-table romacs-markdown-link-target)
+  '(face invisible display fontified composition romacs-block romacs-agent-log-table romacs-markdown-link-target)
   "What a table's text carries of its drawing, not of the transcript.")
-
-(defconst romacs-agent-log-tables--diff-cost 2048
-  "How far a table's row is compared with its grid (`replace-region-contents').
-Unbounded, that grows with the square of the row.")
 
 (defun romacs-agent-log-tables--held-p (beg end)
   "Whether point, a marker or an overlay's edge lies between BEG and END."
   (or (romacs--position-held-p beg end) (< (next-overlay-change beg) end)))
 
-(defun romacs-agent-log-tables--row-ends (text)
-  "Where each row of TEXT ends, a table's Markdown or its grid, in order.
-The header's row holds the rule under it, a grid's rows each the rule that
-ends them."
-  (let ((drawn (string-prefix-p "+-" text)) (at 0) (ends nil))
-    (while (< at (length text))
-      (let ((next (if-let* ((newline (string-search "\n" text at))) (1+ newline) (length text))))
-        (when (and (> at 0) (or (not drawn) (eq (aref text at) ?+)))
-          (push next ends))
-        (setq at next)))
-    (nreverse ends)))
+(defun romacs-agent-log-tables--across (offset pieces from to)
+  "Where the text at OFFSET is on the other side of PIECES, a grid's.
+FROM and TO are 0 for the grid and 1 for its source.  An OFFSET at none of
+the text shown is taken for the next one's; nil after them all."
+  (cl-loop with ended and next and before
+           for i below (length pieces) by 3
+           for start = (aref pieces (+ i from))
+           for there = (aref pieces (+ i to))
+           for past = (- offset start)
+           for length = (aref pieces (+ i 2))
+           if (< -1 past length) return (+ there past)
+           else if (= past length) do (setq ended (+ there past))
+           else if (and (< past 0) (or (null before) (< start before))) do (setq before start next there)
+           finally return (or ended next)))
 
-(defun romacs-agent-log-tables--replace-row (beg end row)
-  "Replace BEG..END with ROW, its properties and no others.
-Point, the markers and the overlays within follow the words they are at."
-  (if (not (romacs-agent-log-tables--held-p beg end))
-      (replace-region-contents beg end row 0)
-    (replace-region-contents beg end row nil romacs-agent-log-tables--diff-cost)
-    ;; The characters that matched kept their old properties.
-    (let ((at 0))
-      (while (< at (length row))
-        (let ((next (next-property-change at row (length row))))
-          (set-text-properties (+ beg at) (+ beg next) (text-properties-at at row))
-          (setq at next))))))
+(defun romacs-agent-log-tables--place (offset old new)
+  "The offset in NEW, a table's grid or source, of the text OFFSET is at in OLD.
+A line's start goes to its text's line's start."
+  (let* ((from (nth 6 (get-text-property 0 'romacs-agent-log-table old)))
+         (to (nth 6 (get-text-property 0 'romacs-agent-log-table new)))
+         (source (if from (romacs-agent-log-tables--across offset from 0 1) offset))
+         (at (or (and source (if to (romacs-agent-log-tables--across source to 1 0) source))
+                 (length new))))
+    (when (eq (aref old (1- offset)) ?\n)
+      (while (and (> at 0) (/= (aref new (1- at)) ?\n)) (cl-decf at)))
+    at))
+
+(defun romacs-agent-log-tables--delete (beg end)
+  "Delete BEG..END and return the markers that moved, each (MARKER . WAS-AT)."
+  (let ((buffer-undo-list nil))
+    (delete-region beg end)
+    ;; Undo's records of the markers are how far each was from where it went.
+    (cl-loop for (marker . moved) in (cl-remove-if-not #'consp buffer-undo-list)
+             when (markerp marker)
+             collect (cons marker (- (if (marker-insertion-type marker) end beg) moved)))))
 
 (defun romacs-agent-log-tables--replace (beg end grid)
-  "Replace the table BEG..END with GRID, another drawing of it, row by row.
-Only a row that holds someone's place is compared with its new text.  When
-the two have different numbers of rows, as when only one is a grid in panels,
-the table is compared as one row."
-  (let ((old (and (romacs-agent-log-tables--held-p beg end)
-                  (romacs-agent-log-tables--row-ends (buffer-substring-no-properties beg end))))
-        (new (romacs-agent-log-tables--row-ends grid)))
-    (if (or (null old) (/= (length old) (length new)))
-        (romacs-agent-log-tables--replace-row beg end grid)
-      ;; From the last, so the places of those before stay.
-      (cl-loop for (old-end old-start) on (nreverse (cons 0 old))
-               for (new-end new-start) on (nreverse (cons 0 new))
-               while old-start
-               do (romacs-agent-log-tables--replace-row (+ beg old-start) (+ beg old-end)
-                                                        (substring grid new-start new-end))))))
+  "Replace the table BEG..END with GRID, another drawing of it.
+Point, the markers and the overlays within stay at the words they are at."
+  (if (not (romacs-agent-log-tables--held-p beg end))
+      (replace-region-contents beg end grid 0)
+    (let* ((old (buffer-substring beg end))
+           (place (lambda (at)
+                    (cond ((<= at beg) at)
+                          ((>= at end) (+ at (- (length grid) (length old))))
+                          (t (+ beg (romacs-agent-log-tables--place (- at beg) old grid))))))
+           (point (funcall place (point)))
+           (overlays (mapcar (lambda (overlay)
+                               (list overlay (funcall place (overlay-start overlay)) (funcall place (overlay-end overlay))))
+                             (overlays-in beg end)))
+           (markers (romacs-agent-log-tables--delete beg end)))
+      (goto-char beg)
+      (insert grid)
+      (pcase-dolist (`(,marker . ,at) markers) (set-marker marker (funcall place at)))
+      (pcase-dolist (`(,overlay ,start ,stop) overlays) (move-overlay overlay start stop))
+      (goto-char point))))
 
 (defun romacs-agent-log-tables--put (beg end grid)
   "Put GRID, or the source it is drawn from, in place of BEG..END, with
@@ -117,6 +127,8 @@ its entry and round on the first character, the rest throughout."
     (when firsts (add-text-properties 0 1 firsts grid))
     (when (plist-get marks 'romacs-agent-log-dimmed)
       (add-face-text-property 0 (length grid) 'romacs-agent-log-note nil grid))
+    (when (memq 'romacs-agent-log-other (ensure-list (get-text-property beg 'face)))
+      (add-face-text-property 0 (length grid) 'romacs-agent-log-other nil grid))
     (setq grid (romacs-agent-log--sealed grid))
     (romacs-agent-log--writing
       (let ((inhibit-quit t))

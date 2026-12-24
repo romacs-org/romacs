@@ -45,8 +45,8 @@ fn romacs_browser_focus(cx, id: Value, flag: Value) {
 // Press the key of EVENT, a Lisp input event, on page ID: down, the text it
 // types, up.  A character is the US-layout key that types it, Meta is
 // Alt, and a control character is its letter with Control.  When EDITING
-// is non-nil (Insert in a focused field), Emacs editing chords carry their
-// Chromium editing commands.  A key with Emacs's Alt (A-), Super or Hyper
+// is non-nil (Insert in a focused field), editing chords carry their
+// Chromium editing commands.  A key with Alt (A-), Super or Hyper
 // is not sent.  A symbol that names no key (a mouse event's) signals an
 // error.
 defsubr! { name = "romacs-browser--key", gnu = "romacs:browser", effect = Global,
@@ -139,9 +139,10 @@ fn romacs_browser_cef_runtime(cx, dirs: Value) { cx.browser_cef_runtime(dirs) }}
 defsubr! { name = "romacs-browser--shutdown", gnu = "romacs:browser", effect = Global,
 fn romacs_browser_shutdown(cx) { cx.browser_do(|host| { host.shutdown(); Ok(()) }) }}
 
-// The browser helper: (:running BOOL :starting BOOL :pages N :cef-dir DIR
-// :cef-version VERSION :note TEXT :headless TEXT :paints N :paints-dropped N
-// :error TEXT).  :starting says a helper is being started, :pages counts
+// The browser helper: (:running BOOL :starting BOOL :generation N :pages N
+// :cef-dir DIR :cef-version VERSION :note TEXT :headless TEXT :paints N
+// :paints-dropped N :error TEXT).  :starting says a helper is being started,
+// :generation is another number for each one started, :pages counts
 // the pages held, live or dead and not yet closed, :note tells of a
 // temporary profile, :headless says why a window's helper paints nothing
 // the window shows, :paints and :paints-dropped count the paints delivered

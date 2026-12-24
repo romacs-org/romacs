@@ -67,6 +67,10 @@
       (should (= scheduled 2)))))
 
 (ert-deftest romacs-mcp-responsive-bounded-retirement ()
+  (romacs-mcp-test--clocked #'romacs-mcp-test--bounded-retirement))
+
+(defun romacs-mcp-test--bounded-retirement ()
+  "A pass retires a bounded number of cancelled requests; the next one goes on."
   (let* ((romacs-mcp--active nil) (romacs-mcp--timer nil)
          (romacs-mcp--queue
           (append (cl-loop repeat (1+ romacs-mcp--scan-limit)
@@ -87,6 +91,10 @@
       (should-not romacs-mcp--queue))))
 
 (ert-deftest romacs-mcp-responsive-control-cancel-and-generation ()
+  (romacs-mcp-test--clocked #'romacs-mcp-test--control-cancel-and-generation))
+
+(defun romacs-mcp-test--control-cancel-and-generation ()
+  "Cancelled, stale and dead requests are dropped; the live one runs in that pass."
   (let* ((romacs-mcp--active nil) (romacs-mcp--timer nil)
          (romacs-mcp--generation 7) (romacs-mcp--peers '(a b))
          (romacs-mcp--queue (list (romacs-mcp-test--request 'a 1)

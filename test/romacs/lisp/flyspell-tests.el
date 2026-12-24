@@ -243,6 +243,31 @@ The personal dictionary is a file of the test's own, `personal'."
           (global-flyspell-mode -1)
           (mapc #'kill-buffer buffers))))))
 
+(ert-deftest flyspell-tests-a-missing-default-dictionary-is-only-logged ()
+  "macOS ships no dictionaries: with neither the mode nor a dictionary
+asked for, a notice at startup and at every file is noise."
+  (cl-letf* ((said nil)
+             ((symbol-function 'romacs-spell-set-languages)
+              (lambda (languages) (when languages (error "No dictionary"))))
+             ((symbol-function 'message)
+              (lambda (&rest _) (push (if inhibit-message 'logged 'shown) said))))
+    (cl-flet ((says (turn-on)
+                (setq said nil)
+                (with-temp-buffer
+                  (rename-buffer (generate-new-buffer-name "flyspell-tests"))
+                  (text-mode)
+                  (funcall turn-on)
+                  (should-not flyspell-mode))
+                said))
+      (let ((ispell-dictionary nil) (this-command nil))
+        (should (equal (says #'flyspell--turn-on) '(logged)))
+        (should (equal (says #'flyspell-mode) '(shown)))
+        (should (equal (says (lambda () (setq ispell-local-dictionary "xx_XX") (flyspell--turn-on))) '(shown)))
+        (let ((ispell-dictionary "xx_XX"))
+          (should (equal (says #'flyspell--turn-on) '(shown))))
+        (let ((this-command 'global-flyspell-mode))
+          (should (equal (says #'flyspell--turn-on) '(shown))))))))
+
 (ert-deftest flyspell-tests-checkdoc-finds-misspelled-doc-words ()
   (flyspell-tests--with-dictionary
     (with-temp-buffer

@@ -1,4 +1,4 @@
-;;; rect.el --- rectangle functions for GNU Emacs  -*- lexical-binding:t -*-
+;;; rect.el --- rectangle functions  -*- lexical-binding:t -*-
 
 ;; Copyright (C) 1985, 1999-2026 Free Software Foundation, Inc.
 
@@ -331,7 +331,7 @@ You might prefer to use `delete-extract-rectangle' from a program.
 With a prefix (or a FILL) argument, also fill lines where nothing has to be
 deleted.
 
-If the buffer is read-only, Emacs will beep and refrain from deleting
+If the buffer is read-only, Romacs will beep and refrain from deleting
 the rectangle, but put it in `killed-rectangle' anyway.  This means that
 you can use this command to copy text from a read-only buffer.
 \(If the variable `kill-read-only-ok' is non-nil, then this won't

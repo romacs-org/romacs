@@ -52,20 +52,6 @@
 ;;; Helpers
 
 
-;; Emacs has 'other since at least version 21.1.
-;; FIXME this is probably broken, since the widget is defined
-;; in wid-edit, which this file does not load.  So we will always
-;; define the widget, even when we don't need to.
-(when (featurep 'xemacs)
-  (or (get 'other 'widget-type)
-      (define-widget 'other 'sexp
-	"Matches everything, but doesn't let the user edit the value.
-Useful as last item in a `choice' widget."
-	:tag "Other"
-	:format "%t%n"
-	:value 'other)))
-
-;; The next defun will supersede c-const-symbol.
 (eval-and-compile
   (defun c-constant-symbol (sym len)
   "Create an uneditable symbol for customization buffers.
@@ -84,73 +70,10 @@ within a customization type."
       :format ,disp
       :value ,sym))))
 
-(define-widget 'c-const-symbol 'item
-  "An uneditable lisp symbol.  This is obsolete -
-use c-constant-symbol instead."
-  :value nil
-  :tag "Symbol"
-  :format "%t: %v\n%d"
-  :match (lambda (_widget value) (symbolp value))
-  :value-to-internal
-  (lambda (widget value)
-    (let ((s (if (symbolp value)
-		 (symbol-name value)
-	       value))
-	  (l (widget-get widget :size)))
-      (if l
-	  (setq s (concat s (make-string (- l (length s)) ?\ ))))
-      s))
-  :value-to-external
-  (lambda (_widget value)
-    (if (stringp value)
-	(intern (progn
-		  (string-match "\\`[^ ]*" value)
-		  (match-string 0 value)))
-      value)))
-
-(define-widget 'c-integer-or-nil 'sexp
-  "An integer or the value nil."
-  :value nil
-  :tag "Optional integer"
-  :match (lambda (_widget value) (or (integerp value) (null value))))
-
-(define-widget 'c-symbol-list 'sexp
+(define-widget 'c-symbol-list 'choice
   "A single symbol or a list of symbols."
-  :tag "Symbols separated by spaces"
-  :validate 'widget-field-validate
-  :match
-  (lambda (_widget value)
-    (or (symbolp value)
-	(catch 'ok
-	  (while (listp value)
-	    (unless (symbolp (car value))
-	      (throw 'ok nil))
-	    (setq value (cdr value)))
-	  (null value))))
-  :value-to-internal
-  (lambda (_widget value)
-    (cond ((null value)
-	   "")
-	  ((symbolp value)
-	   (symbol-name value))
-	  ((consp value)
-	   (mapconcat (lambda (symbol)
-			(symbol-name symbol))
-		      value
-		      " "))
-	  (t
-	   value)))
-  :value-to-external
-  (lambda (_widget value)
-    (if (stringp value)
-	(let (list end)
-	  (while (string-match "\\S +" value end)
-	    (setq list (cons (intern (match-string 0 value)) list)
-		  end (match-end 0)))
-	  (if (and list (not (cdr list)))
-	      (car list)
-	    (nreverse list)))
-      value)))
+  :tag "Symbol or symbols"
+  :args '(symbol (repeat symbol)))
 
 (defvar c-style-variables
   '(c-basic-offset c-comment-only-line-offset c-indent-comment-alist
@@ -385,12 +308,8 @@ Here is the current list of valid syntactic element symbols:
 	     `(cons :format "%v"
 		    :value ,elt
 		    ,(c-constant-symbol (car elt) 25)
-		    (sexp :format "%v"
-			  :validate
-			  (lambda (widget)
-			    (unless (c-valid-offset (widget-value widget))
-			      (widget-put widget :error "Invalid offset")
-			      widget)))))
+		    ;; A lineup function may not be loaded yet.
+		    (restricted-sexp :match-alternatives (symbolp c-valid-offset))))
 	   (get 'c-offsets-alist 'c-stylevar-fallback)))
   :group 'c)
 
@@ -646,7 +565,7 @@ in that case, i.e. as if \\[c-indent-command] was used instead."
 	(column '(cons :tag "column"
 		       :format "%v"
 		       (const :format "column " column)
-		       (c-integer-or-nil :format "%v"))))
+		       (choice (const nil) integer))))
     `(set ,@(mapcar
 	     (lambda (elt)
 	       `(cons :format "%v"
@@ -1529,19 +1448,13 @@ The list of variables to buffer localize are:
 
 (defcustom c-initialization-hook nil
   "Hook called when the CC Mode package gets initialized.
-This hook is only run once per Emacs session and can be used as a
+This hook is only run once per Romacs session and can be used as a
 `load-hook' or in place of using `eval-after-load'."
   :type 'hook
   :group 'c)
 
 (defcustom c-enable-xemacs-performance-kludge-p nil
-  "Enables a XEmacs only hack that may improve speed for some coding styles.
-For styles that hang top-level opening braces (as is common with JDK
-Java coding styles) this can improve performance between 3 and 60
-times for core indentation functions (e.g. `c-parse-state').  For
-styles that conform to the Emacs recommendation of putting these
-braces in column zero, this can degrade performance about as much.
-This variable only has effect in XEmacs."
+  "Has no effect; kept for settings that name it."
   :type 'boolean
   :group 'c)
 

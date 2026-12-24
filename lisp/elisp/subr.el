@@ -1,4 +1,4 @@
-;;; subr.el --- basic lisp subroutines for Emacs  -*- lexical-binding:t -*-
+;;; subr.el --- basic lisp subroutines for Romacs  -*- lexical-binding:t -*-
 
 ;; Copyright (C) 1985-2026 Free Software Foundation, Inc.
 
@@ -37,7 +37,7 @@ check.)
 
 FILE can be either a Lisp file (in which case the \".el\"
 extension is optional), or a C file.  C files are expanded
-relative to the Emacs \"src/\" directory.  Lisp files are
+relative to the \"src/\" directory.  Lisp files are
 searched for using `locate-library', and if that fails they are
 expanded relative to the location of the file containing the
 declaration.  A FILE with an \"ext:\" prefix is an external file.
@@ -509,14 +509,14 @@ Errors cause entry to the debugger when `debug-on-error' is non-nil.
 This can be overridden by `debug-ignored-errors'.
 
 When `noninteractive' is non-nil (in particular, in batch mode), an
-unhandled error calls `kill-emacs', which terminates the Emacs
+unhandled error calls `kill-emacs', which terminates the
 session with a non-zero exit code.
 
 To signal with MESSAGE without interpreting format characters
 like `%', `\\=`' and `\\='', use (error \"%s\" MESSAGE).
-In Emacs, the convention is that error messages start with a capital
-letter but *do not* end with a period.  Please follow this convention
-for the sake of consistency.
+By convention, error messages start with a capital letter but
+*do not* end with a period.  Please follow this convention for the
+sake of consistency.
 
 To alter the look of the displayed error messages, you can use
 the `command-error-function' variable."
@@ -533,9 +533,9 @@ This can be overridden by `debug-ignored-errors'.
 
 To signal with MESSAGE without interpreting format characters
 like `%', `\\=`' and `\\='', use (user-error \"%s\" MESSAGE).
-In Emacs, the convention is that error messages start with a capital
-letter but *do not* end with a period.  Please follow this convention
-for the sake of consistency.
+By convention, error messages start with a capital letter but
+*do not* end with a period.  Please follow this convention for the
+sake of consistency.
 
 To alter the look of the displayed error messages, you can use
 the `command-error-function' variable."
@@ -1243,7 +1243,7 @@ with
 ;;;; Keymap support.
 
 (defun kbd (keys)
-  "Convert KEYS to the internal Emacs key representation.
+  "Convert KEYS to the internal key representation.
 KEYS should be a string in the format returned by commands such
 as \\[describe-key] (`describe-key').
 
@@ -1778,8 +1778,8 @@ keymap.")
     (define-key map "\M-\C-c" #'exit-recursive-edit)
     (define-key map "\C-]"    #'abort-recursive-edit)
     map)
-  "Default global keymap mapping Emacs keyboard input into commands.
-The value is a keymap that is usually (but not necessarily) Emacs's
+  "Default global keymap mapping keyboard input into commands.
+The value is a keymap that is usually (but not necessarily) the
 global map.
 
 See also `current-global-map'.")
@@ -1819,7 +1819,7 @@ The elements of the list may include `meta', `control',
 and `down'.
 EVENT may be an event or an event type.  If EVENT is a symbol
 that has never been used in an event that has been read as input
-in the current Emacs session, then this function may fail to include
+in the current session, then this function may fail to include
 the `click' modifier."
   (declare (side-effect-free t))
   (unless (stringp event)
@@ -1854,7 +1854,7 @@ the `click' modifier."
 The value is a printing character (not upper case) or a symbol.
 EVENT may be an event or an event type.  If EVENT is a symbol
 that has never been used in an event that has been read as input
-in the current Emacs session, then this function may return nil."
+in the current session, then this function may return nil."
   (declare (side-effect-free t))
   (unless (stringp event)
     (if (consp event)
@@ -2866,7 +2866,7 @@ binding of SYMBOL is checked for nil, only.
 An older form for entries of VARLIST is also supported, where SYMBOL is
 omitted, i.e. (VALUEFORM).  This means the same as (_ VALUEFORM).
 This form is not recommended because many Lisp programmers find it
-significantly less readable.  A future release of Emacs may introduce a
+significantly less readable.  A future release may introduce a
 byte-compiler warning for uses of (VALUEFORM) in VARLIST."
   (declare (indent 2)
            (debug ((&rest [&or symbolp (symbolp form) (form)])
@@ -3335,7 +3335,7 @@ Otherwise TYPE is assumed to be a symbol property.
 If NATIVE-P is non-nil, and SYMBOL was loaded from a .eln file,
 this function will return the absolute file name of that .eln file,
 if found.  Note that if the .eln file is older than its source .el
-file, Emacs won't load such an outdated .eln file, and this function
+file, Romacs won't load such an outdated .eln file, and this function
 will not return it.  If the .eln file couldn't be found, or is
 outdated, the function returns the corresponding .elc or .el file
 instead.
@@ -3406,7 +3406,7 @@ instead."
 (declare-function read-library-name "find-func" nil)
 
 (defun locate-library (library &optional nosuffix path interactive-call)
-  "Show the precise file name of Emacs library LIBRARY.
+  "Show the precise file name of Lisp library LIBRARY.
 LIBRARY should be a relative file name of the library, a string.
 It can omit the suffix (a.k.a. file-name extension) if NOSUFFIX is
 nil (which is the default, see below).
@@ -3458,7 +3458,7 @@ determined by `unhandled-file-name-directory'), or \"~\"
 otherwise.  If you want to run a process in a remote directory
 use `start-file-process'."
   (unless (fboundp 'make-process)
-    (error "Emacs was compiled without subprocess support"))
+    (error "Romacs was built without subprocess support"))
   (apply #'make-process
 	 (append (list :name name :buffer buffer)
 		 (if program
@@ -3544,7 +3544,7 @@ miscellaneous values associated with the process."
 		     (plist-put (process-plist process) propname value)))
 
 (defun memory-limit ()
-  "Return an estimate of Emacs virtual memory usage, divided by 1024."
+  "Return an estimate of Romacs virtual memory usage, divided by 1024."
   (declare (ftype (function () integer))
            (side-effect-free error-free))
   (let ((default-directory temporary-file-directory))
@@ -3678,7 +3678,7 @@ calls `read-key' or `read-event'.")
   "Read an event that might be a mouse event.
 
 This function exists for backward compatibility in code packaged
-with Emacs.  Do not call it directly in your own packages."
+with Romacs.  Do not call it directly in your own packages."
   ;; If a touch screen is being employed, then mouse events are
   ;; decoded via `input-decode-map', so they must go through `read-key'.
   (if touch-screen-events-received
@@ -4334,7 +4334,7 @@ the source code of `atomic-change-group'.
 
 As long as this handle is still in use, do not call functions
 which edit the undo list: if it no longer contains its current
-value, Emacs will not be able to cancel the change group.  This
+value, Romacs will not be able to cancel the change group.  This
 includes any \"amalgamating\" commands, such as `delete-char',
 which call `undo-auto-amalgamate'.
 
@@ -4522,7 +4522,7 @@ If either NAME or VAL are specified, both should be specified."
   "Normal hook run by `suspend-emacs', before suspending.")
 
 (defvar suspend-resume-hook nil
-  "Normal hook run by `suspend-emacs', after Emacs is continued.")
+  "Normal hook run by `suspend-emacs', after Romacs is continued.")
 
 (defvar after-pdump-load-hook nil
   "Normal hook run after loading the .pdmp file.")
@@ -4541,8 +4541,8 @@ mode.")
 (defvar user-emacs-directory
   ;; The value does not matter since Emacs sets this at startup.
   nil
-  "Directory beneath which additional per-user Emacs-specific files are placed.
-Various programs in Emacs store information in this directory.
+  "Directory beneath which additional per-user Romacs files are placed.
+Various programs in Romacs store information in this directory.
 Note that this should end with a directory separator.
 See also `locate-user-emacs-file'.")
 
@@ -4648,7 +4648,7 @@ a system-dependent default device name is used.
 Note: :device is currently not supported on Windows."
   (if (fboundp 'play-sound-internal)
       (play-sound-internal sound)
-    (error "This Emacs binary lacks sound support")))
+    (error "Romacs was built without sound support")))
 
 (declare-function w32-shell-dos-semantics "w32-fns" nil)
 
@@ -4839,19 +4839,35 @@ if it's an autoloaded macro."
 ;; Romacs: what the password store and decrypted buffers mark as secret.
 (defvar print-secrets t
   "How to print text whose `romacs-secret' property is non-nil.
-t prints it as any text, `star' prints a `*' for each character, without
-the property, and nil signals `print-secret' in place of the whole print.
+t prints it as any text, `star' prints a `*' for each character and none
+of the string's properties, and nil signals `print-secret' in place of the
+whole print.  What is marked, `romacs-secret-in' tells.
 Code that writes Lisp data to a file binds this to `star' or nil.
 It governs the Lisp printer, not the %s of a string in `format'.")
 
 (defun romacs-secret-string-p (string)
-  "Non-nil when any of STRING is marked as a secret (`romacs-secret')."
-  (text-property-not-all 0 (length string) 'romacs-secret nil string))
+  "Non-nil when any of STRING is marked as a secret (`romacs-secret-in')."
+  (romacs-secret-in 0 (length string) string))
 
 ;; What is typed after an inserted secret is no part of it.
 (add-to-list 'text-property-default-nonsticky '(romacs-secret . t))
 
 (defvar yank-excluded-properties)
+
+;; Romacs: a box behind text (`romacs-block') belongs to the view it is in,
+;; and so do the prefixes that inset the text there.
+(add-to-list 'yank-excluded-properties 'romacs-block)
+
+(defun yank--without-boxes (string)
+  "STRING off its boxes, itself where it has none.
+Before it is inserted: the prefixes it has after are its new line's."
+  (let ((at (text-property-not-all 0 (length string) 'romacs-block nil string)))
+    (when at (setq string (copy-sequence string)))
+    (while at
+      (let ((end (next-single-property-change at 'romacs-block string (length string))))
+        (remove-text-properties at end '(romacs-block nil line-prefix nil wrap-prefix nil) string)
+        (setq at (text-property-not-all end (length string) 'romacs-block nil string))))
+    string))
 
 (defun remove-yank-excluded-properties (start end)
   "Process text properties between START and END, inserted for a `yank'.
@@ -4885,6 +4901,7 @@ It also runs the string through `yank-transform-functions'."
   ;; Allow altering the yank string.
   (run-hook-wrapped 'yank-transform-functions
                     (lambda (f) (setq string (funcall f string)) nil))
+  (setq string (yank--without-boxes string))
   (let (to)
     (while (setq to (next-single-property-change 0 'yank-handler string))
       (insert-for-yank-1 (substring string 0 to))
@@ -5881,11 +5898,11 @@ STRING should be given if the last search was by `string-match'
 on STRING.  If STRING is nil, the current buffer should be the
 same buffer as the one in which the search/match was performed.
 
-Note that many functions in Emacs modify the match data, so this
+Note that many functions in Romacs modify the match data, so this
 function should be called \"close\" to the function that did the
 regexp search.  In particular, saying (for instance)
 `M-: (looking-at \"[0-9]\") RET' followed by `M-: (match-string 0) RET'
-interactively is seldom meaningful, since the Emacs command loop
+interactively is seldom meaningful, since the command loop
 may modify the match data.")
 (put 'match-string 'side-effect-free t)
 
@@ -6133,7 +6150,7 @@ interpretation by shells, use `shell-quote-argument' for that."
 
 (defun split-string-and-unquote (string &optional separator)
   "Split the STRING into a list of strings.
-It understands Emacs Lisp quoting within STRING, such that
+It understands Lisp quoting within STRING, such that
   (split-string-and-unquote (combine-and-quote-strings strs)) == strs
 The SEPARATOR regexp defaults to \"\\s-+\"."
   (declare (important-return-value t))
@@ -6993,7 +7010,7 @@ command is called from a keyboard macro?"
 This means that the function was called with `call-interactively'
 \(which includes being called as the binding of a key)
 and input is currently coming from the keyboard (not a keyboard macro),
-and Emacs is not running in batch mode (`noninteractive' is nil).
+and Romacs is not running in batch mode (`noninteractive' is nil).
 
 The only known proper use of `interactive-p' is in deciding whether to
 display a helpful message, or how to display it.  If you're thinking
@@ -7751,7 +7768,7 @@ which would presumably appear in this table under another prefix such as
 
 On systems other than MS-Windows, just returns FILE.
 On MS-Windows, converts /d/foo/bar form of file names
-passed by MSYS Make into d:/foo/bar that Emacs can grok.
+passed by MSYS Make into d:/foo/bar that Romacs can grok.
 
 This function is called from lisp/Makefile and leim/Makefile."
   (when (and (eq system-type 'windows-nt)
@@ -7855,7 +7872,7 @@ not respond within five seconds."
 (defun internal--fill-string-single-line (str)
   "Fill string STR to `fill-column'.
 This is intended for very simple filling while bootstrapping
-Emacs itself, and does not support all the customization options
+Romacs itself, and does not support all the customization options
 of fill.el (for example `fill-region')."
   (if (or (<= fill-column 0)
           (< (length str) fill-column))
@@ -7886,7 +7903,7 @@ sentence (see Info node `(elisp) Documentation Tips')."
   (internal--fill-string-single-line (apply #'format string objects)))
 
 (defun json-available-p ()
-  "Return non-nil if Emacs has native JSON support."
+  "Return non-nil if Romacs has native JSON support."
   t)
 
 (defun ensure-list (object)

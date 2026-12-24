@@ -124,10 +124,11 @@ fn hash_face(h: &mut DefaultHasher, face: &Face) {
 /// rows: a row is drawn under clips open top and bottom, and cut only
 /// where it crosses them (`clipped_key`).
 pub(super) fn row_key(paints: &mut Paints<'_>, segment: &Segment<'_>, origin: f32) -> u64 {
-    match &segment.glyphs {
+    let key = match &segment.glyphs {
         Glyphs::Placed(placed) if placed.row.id.lasts() => placed_key(paints, placed, origin),
         _ => segment.with_glyphs(|glyphs| glyphs_key(paints, glyphs, origin)),
-    }
+    };
+    super::super::blocks::key(key, paints.frame, segment, origin)
 }
 
 /// The key of a placed row: its id, where it is from ORIGIN, its clips'

@@ -385,7 +385,7 @@ what is typed after it is no part of it."
     (let ((inhibit-modification-hooks t) (inhibit-read-only t))
       (while (< beg end)
         (let ((next (next-single-property-change beg 'romacs-secret nil end)))
-          (set-text-properties beg next (and (get-text-property beg 'romacs-secret) '(romacs-secret t)))
+          (set-text-properties beg next (and (romacs-secret-in beg next) '(romacs-secret t)))
           (setq beg next))))))
 
 (defun romacs-agent-composer--open-p ()

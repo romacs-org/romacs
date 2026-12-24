@@ -117,6 +117,9 @@ instances) is derived again when it changes.")
       conversation;
   :input (SESSION TEXT ID)   the object a persistent harness reads as the
       user's message, ID its request id;
+  :held-messages (SESSION)   optional: the texts of the user's messages it
+      was sent and has yet to take, oldest first
+      (`romacs-agent--held-messages');
   :background-waiting (SESSION)   optional: whether SESSION's open turn is
       parked waiting on background workers
       (`romacs-agent--background-waiting-p');
@@ -125,10 +128,13 @@ instances) is derived again when it changes.")
   :interrupt (SESSION)   the object interrupting its turn, `signal' (the
       run ends by SIGTERM), or nil when there is no turn to interrupt;
   :respond (SESSION REQUEST-ID ALLOW MESSAGE)   the object answering an
-      approval it asked for: ALLOW nil denies with MESSAGE, t allows as
+      approval it asked for: ALLOW nil denies, t allows as
       asked, a plist allows with :answers ((QUESTION . ANSWER) ...) to
-      the questions its `approval' event's :questions asked, or with
+      the questions its `approval' event's :questions asked, :chosen
+      ((QUESTION . LABELS) ...) when available, or with
       :always for the rest of the session;
+  :denial-reason   t when :respond sends MESSAGE with a denial;
+      Romacs records the reason either way.
   :request-event (ID REQUEST)   optional: recover the approval event
       shown for a pending REQUEST in a new view;
   :decode (DIRECTION OBJECT CONTEXT)   decode a journaled object in
@@ -144,7 +150,8 @@ instances) is derived again when it changes.")
       with nil when it no longer applies.  Only public summaries are text.
       `done' ends a turn: :error, :text, :reason, :limit (refused at
       its usage limit) and :failure `authentication' (its account's
-      sign-in refused, `romacs-agent-sign-in-refuse').
+      sign-in refused, `romacs-agent-sign-in-refuse').  :keep-asks retains
+      requests outside the prompt after its own withdrawals.
       `record-state' applies private bookkeeping (:state PLIST of
       :reply, :message, :streamed, :compacting, :incoming or :resume-at).
       A tool
@@ -155,6 +162,8 @@ instances) is derived again when it changes.")
       `approval' carries :approval-wire, the pending request to keep
       before delivery.  `answered' removes it; `approval-withdrawn'
       removes it silently.  Both identify it with :request-id;
+  :reset-on-attach PLIST   optional: driver state updates applied after
+      replay, before observers run or queued messages can be sent;
   :next (SESSION)   its next object to write (from
       `romacs-agent-driver-state'): a startup step, or once ready a line
       it owes (an answer to its harness's request); :ready once started
@@ -176,10 +185,14 @@ instances) is derived again when it changes.")
       sessions do, or a renewal rotates the tokens under them.  An
       account at its limit is asked again and again
       (`romacs-agent-room-check-interval'), any by `romacs-agent-refresh';
+  :usage-probe (INSTANCE)   optional, in place of :usage: how INSTANCE's
+      program is asked its account's usage with no session, as
+      :models-probe, its :read's answer (:report EVENT), a `rate-limit'
+      snapshot, or (:error TEXT).  The harness signs in by itself;
   :usage-request (SESSION)   optional: the line asking SESSION's live
       harness for its account's usage, its answer decoded as a
       `rate-limit' snapshot; nil when it cannot be asked yet.  Asked in
-      place of :usage while the account has such a session;
+      place of :usage or :usage-probe while the account has such a session;
   :credentials-stamp (HOME)   optional: the stamp of the account's
       sign-in configured at HOME, its credentials file's
       (`romacs-agent--file-stamp'), which changes as it signs in again:
@@ -345,9 +358,13 @@ A command cannot carry IMAGES."
                  (cdr (gethash (romacs-agent-harness session) romacs-agent--driver-table)))
              :idle-compact-prompt))
 
+(defun romacs-agent--next-request-id (session)
+  "The id SESSION can use next, without reserving it during preparation."
+  (1+ (max (romacs-agent-requests session) (romacs-agent-inputs session))))
+
 (defun romacs-agent-request-id (session)
   "A new request id for SESSION's harness, above every line it was given."
-  (setf (romacs-agent-requests session) (1+ (max (romacs-agent-requests session) (romacs-agent-inputs session)))))
+  (setf (romacs-agent-requests session) (romacs-agent--next-request-id session)))
 
 (defun romacs-agent--harness-display (harness)
   (or (plist-get (romacs-agent--driver-of harness) :display) (capitalize (symbol-name harness))))
@@ -456,16 +473,6 @@ keeps across runs (`:rolled-back', `:resume-at', `:renew-block', and
             (cl-loop for key in '(:rolled-back :resume-at :renew-block :renew-continuation :checkpoint-ready :checkpoint-record :checkpoint-attempt)
                      when (plist-member old key) append (list key (plist-get old key))))))
 
-(defun romacs-agent--ring-launch-p (session)
-  "Launch target for SESSION in `--ring' mode: log path string, t, or nil.
-Returns the log path its harness's `:log-path' names (Claude, a resumed
-Codex thread), t when none exists yet and it declares `:ring t' (a fresh
-Codex thread), or nil otherwise (agy, per-turn harnesses)."
-  (unless (romacs-agent--per-turn-p session)
-    (let ((log-fn (romacs-agent--harness-get session :log-path)))
-      (or (and log-fn (funcall log-fn session))
-          (and (romacs-agent--harness-get session :ring) t)))))
-
 (defun romacs-agent--steer-deferred-p (session)
   "Whether SESSION's driver places steers from journal order instead of
 drawing them optimistically on submit."
@@ -473,6 +480,15 @@ drawing them optimistically on submit."
               (driver (or (romacs-agent-driver session)
                           (cdr (gethash (romacs-agent-harness session) romacs-agent--driver-table)))))
     (and (plist-get driver :steer-deferred) t)))
+
+(defun romacs-agent--held-messages (session)
+  "The texts of the user's messages SESSION's harness holds, oldest first.
+Its driver's `:held-messages' says, from what the harness reported."
+  (when-let* ((session)
+              (driver (or (romacs-agent-driver session)
+                          (cdr (gethash (romacs-agent-harness session) romacs-agent--driver-table))))
+              (held (plist-get driver :held-messages)))
+    (funcall held session)))
 
 (defun romacs-agent--background-waiting-p (session)
   "Whether SESSION's open turn is parked waiting on background workers.

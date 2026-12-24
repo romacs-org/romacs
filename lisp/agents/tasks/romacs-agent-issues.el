@@ -193,7 +193,12 @@ the like) that failed: refused, or broken."
 (defun romacs-agent-issues-read (&optional since kind)
   "The issues logged since SINCE (a time, `float-time'), of KIND (a name)
 when given, oldest first, each a table."
-  (let ((file (romacs-agent-issues--file)) (issues nil))
+  (let ((file (romacs-agent-issues--file)))
+    (nconc (romacs-agent-issues--read-file (concat file ".1") since kind)
+           (romacs-agent-issues--read-file file since kind))))
+
+(defun romacs-agent-issues--read-file (file since kind)
+  (let (issues)
     (when (file-readable-p file)
       (with-temp-buffer
         (let ((coding-system-for-read 'utf-8)) (insert-file-contents file))

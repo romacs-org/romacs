@@ -51,7 +51,7 @@ Follow a row from left to right. Links to tests open the examples.
 | Evaluation | [Reader](crates/romacs-vm/src/reader/mod.rs) → [compiler](crates/romacs-vm/src/compile.rs) → [dispatch loop](crates/romacs-vm/src/threaded.rs) and [instructions](crates/romacs-vm/src/threaded/) |
 | Lisp primitives | Search the Lisp name in [declarations by subject](crates/romacs-vm/src/prims/) or the [legacy registry](crates/romacs-vm/src/legacy_prim/registry.rs). |
 | Calling Lisp from a primitive | [`Step::Call`](crates/romacs-vm/src/prim.rs) saves live values in [continuation registers](crates/romacs-vm/src/threaded/continuation.rs). See [sorting with a predicate](crates/romacs-vm/src/prims/leaf_sequences.rs) and [the moving GC test](crates/romacs-vm/src/threaded/register_tests.rs) named `a_continuation_keeps_its_layout_across_a_moving_collection`. |
-| Native roots | [`romacs-brand`](crates/romacs-brand/src/lib.rs), [root frames](crates/romacs-vm/src/gc/roots.rs) and [rooting checks](crates/romacs-vm/tests/rooting_brand_rules.rs) |
+| Native roots | [`romacs-brand`](crates/romacs-brand/src/lib.rs), [root frames](crates/romacs-vm/src/gc/roots.rs) and [rooting checks](crates/romacs-vm-test-build/tests/rooting_brand_rules.rs) |
 | Memory | [`romacs-allocator`](crates/romacs-allocator/src/lib.rs), [heap tables](crates/romacs-vm/src/table.rs), [collector](crates/romacs-vm/src/gc.rs) and [tracing workers](crates/romacs-vm/src/gc_mark.rs) |
 | Worker VMs | [`isolate-spawn`](lisp/vm/isolate.el), [snapshot handoff](crates/romacs-vm/src/isolate.rs), [worker](crates/romacs-vm-gui/src/isolate_worker.rs) |
 
@@ -86,11 +86,11 @@ Follow a row from left to right. Links to tests open the examples.
 
 | Change | Start here |
 | --- | --- |
-| Find an agent session | [Session API](lisp/agents/romacs-agent-api.el) → [lookup](lisp/agents/session/romacs-agent-state.el) → [request IDs on disk](crates/romacs-vm/src/agent_log/rows.rs) · [reopen by request](test/romacs/lisp/romacs-agent-index-tests.el) · [API tests](test/romacs/lisp/romacs-agent-api-tests.el) · [directory map](lisp/agents/AGENTS.md) |
+| Find an agent session | [Session API](lisp/agents/romacs-agent-api.el) → [lookup](lisp/agents/session/romacs-agent-state.el) → [request IDs on disk](crates/romacs-agent-log/src/rows.rs) · [reopen by request](test/romacs/lisp/romacs-agent-index-tests.el) · [API tests](test/romacs/lisp/romacs-agent-api-tests.el) · [directory map](lisp/agents/AGENTS.md) |
 | Agent board | [Startup](lisp/agents/board/romacs-agent-board.el) → [commands](lisp/agents/board/romacs-agent-board-mode.el) → [rows and filters](lisp/agents/board/romacs-agent-board-view.el) · [board tests](test/romacs/lisp/romacs-agent-board-tests.el) |
 | Send a prompt | [Draft](lisp/agents/chat/romacs-agent-log-draft.el) → [submit](lisp/agents/session/romacs-agent-submit.el) → [delivery](lisp/agents/session/romacs-agent-delivery.el) · [admission tests](test/romacs/lisp/romacs-agent-submit-admission-tests.el) |
 | Display a reply | [Driver](lisp/agents/drivers/romacs-agent-drivers.el) → [session state](lisp/agents/session/romacs-agent-state.el) → [chat rendering](lisp/agents/chat/romacs-agent-log-render.el) · [transcript tests](test/romacs/lisp/romacs-agent-log-golden-tests.el) |
-| Reconnect after a restart | [Supervisor](crates/romacs-mcp/src/host.rs) → [attach](lisp/agents/session/romacs-agent-attach.el) → [replay](lisp/agents/storage/romacs-agent-fold.el) · [transcript readers](crates/romacs-vm/src/agent_log/mod.rs) · [ring tests](test/romacs/lisp/romacs-agent-ring-tests.el) |
+| Reconnect after a restart | [Supervisor](crates/romacs-mcp/src/host.rs) → [attach](lisp/agents/session/romacs-agent-attach.el) → [replay](lisp/agents/storage/romacs-agent-fold.el) · [`romacs-agent-log`](crates/romacs-agent-log/src/lib.rs) reads transcripts and session files · [ring tests](test/romacs/lisp/romacs-agent-ring-tests.el) |
 | Retry a tool call | [Relay](crates/romacs-mcp/src/reconnect/outcome.rs) → [saved results](lisp/agents/tools/romacs-agent-calls.el) · [outcome tests](test/romacs/lisp/romacs-agent-tools-outcome-tests.el) |
 | Delegated work | [Task completion and wake rules](lisp/agents/tasks/romacs-agent-wake.el) → [queue order](lisp/agents/session/romacs-agent-queue.el) → [delivery rules](lisp/agents/session/romacs-agent-delivery.el) · [busy parent test](test/romacs/lisp/romacs-agent-delegate-tests.el) |
 | Chat attachments | The [draft](lisp/agents/chat/romacs-agent-log-attach.el) inserts Markdown links. [Files in replies](lisp/agents/chat/romacs-agent-attachments.el) travel the other way. |
@@ -104,15 +104,15 @@ Follow a row from left to right. Links to tests open the examples.
 ### Tests and tools
 
 - [Test commands](doc/testing.md) cover [Romacs ERT](test/romacs/lisp/),
-  [primitive tests](test/romacs/src/), [Romacs tests](test/romacs/romacs-test/)
-  and [bundled packages](test/packages/). The [GNU suite](test/gnu/) uses
+  [primitive tests](test/romacs/src/) and [bundled packages](test/packages/). The [GNU suite](test/gnu/) uses
   [`romacs-gnu-tests`](crates/romacs-gnu-tests/src/main.rs).
 - [`romacs-infra`](crates/romacs-infra/src/lib.rs) isolates display tests.
   [`romacs-gui-oracle`](crates/romacs-gui-oracle/src/lib.rs) checks captures
   with [`romacs-test-fonts`](crates/romacs-test-fonts/src/lib.rs) fixtures.
-  [`romacs-vm-test-build`](crates/romacs-vm-test-build/src/lib.rs) and
+  [`romacs-vm-test-build`](crates/romacs-vm-test-build/src/lib.rs) collects VM
+  integration tests and hosts the VM-free source rules, and
   [`romacs-vm-gui-test-build`](crates/romacs-vm-gui-test-build/src/lib.rs)
-  collect integration tests at build time.
+  collects GUI integration tests at build time.
 - [Bundled Lisp](lisp/bundled.json) lists runtime and package directories.
   [Upstream changes](tools/lisp-upstream), [pins](ledger/) and
   [deliberate differences](ledger/divergences/) track GNU compatibility.
@@ -137,7 +137,7 @@ Each top-level entry, and what it holds:
 - `flake.nix` and `flake.lock`: the toolchain and packages.
 - `Makefile`: the gates and Lisp checks; `.github/`: CI.
 - `.dir-locals.el`: the repository's Emacs directory-local settings.
-- `.gitattributes`, `.gitignore`, `README.md`, `AGENTS.md`,
+- `.gitattributes`, `.gitignore`, `README.md`, `CONTRIBUTING.org`, `AGENTS.md`,
   `ARCHITECTURE.md`, `CONTRACT.md` (the service boundary contract),
   `COPYING`, `NOTICE`.
 

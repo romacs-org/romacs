@@ -100,7 +100,7 @@
                (org-romacs-engine-fontify-settings)))
             (md-data
              (when (derived-mode-p 'romacs-markdown-mode)
-               (bound-and-true-p romacs-markdown-faces))))
+               (list (bound-and-true-p romacs-markdown-faces) line-prefix))))
        (secure-hash
         'sha1
         (prin1-to-string
@@ -154,7 +154,7 @@ as the session does.")
              (bound-and-true-p treesit-range-settings))
      '(treesit-font-lock-settings treesit-font-lock-feature-list
        treesit-font-lock-level treesit-range-settings treesit--font-lock-query-expand-range))
-   (when (derived-mode-p 'romacs-markdown-mode) '(romacs-markdown-faces))))
+   (when (derived-mode-p 'romacs-markdown-mode) '(romacs-markdown-faces line-prefix))))
 
 (defun romacs-fontify--option-values ()
   "Local comparison values with compiled queries kept as objects."

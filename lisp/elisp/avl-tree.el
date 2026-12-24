@@ -120,10 +120,6 @@ NODE is the node, and BRANCH is the branch.
   "Convert direction DIR (0,1) to sign factor (-1,+1)."
   `(1- (* 2 ,dir)))
 
-(defmacro avl-tree--sign-to-dir (dir)
-  "Convert sign factor in DIR (-x,+x) to direction (0,1)."
-  `(if (< ,dir 0) 0 1))
-
 
 ;; ----------------------------------------------------------------
 ;;                          Deleting data
@@ -334,16 +330,6 @@ inserted data."
 	(setf (avl-tree--node-data br) newdata)
 	(cons nil newdata))  ; return value
       ))))
-
-(defun avl-tree--check (tree)
-  "Check the balance of TREE."
-  (avl-tree--check-node (avl-tree--root tree)))
-(defun avl-tree--check-node (node)
-  (if (null node) 0
-    (let ((dl (avl-tree--check-node (avl-tree--node-left node)))
-	  (dr (avl-tree--check-node (avl-tree--node-right node))))
-      (cl-assert (= (- dr dl) (avl-tree--node-balance node)))
-      (1+ (max dl dr)))))
 
 ;; ----------------------------------------------------------------
 

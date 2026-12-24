@@ -195,7 +195,8 @@ With REPORT return (LINE . ORIGINAL-P) instead."
   (let* ((json (romacs-mcp--encode response))
          (message (cond ((null json) "Response cannot be encoded as JSON")
                         ((>= (string-bytes json) romacs-mcp--output-limit)
-                         "Response exceeds the output limit"))))
+                         (format "Response exceeds the output limit (%d bytes, maximum %d). Check for effects before retrying."
+                                 (string-bytes json) (1- romacs-mcp--output-limit))))))
     (when message
       (setq json (romacs-mcp--encode
                   (romacs-mcp--object

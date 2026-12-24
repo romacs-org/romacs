@@ -408,7 +408,7 @@ def session(args, base):
         result = {'edited': edited, 'evaluated': evaluated, 'approval': approval, 'interrupt_s': round(interrupt_s, 2),
                   'attached_after_reshow': attached,
                   'chat_has': {**{k: k in chat for k in ('❯ say hello', 'hello from the fake harness',
-                                                         '⚠ The agent wants to run Bash', 'touch approved.txt',
+                                                         'The agent asked to run Bash', 'touch approved.txt',
                                                          '✓ allowed by you',
                                                          # An eval's answer, on its row.
                                                          '⇒ 42')},
@@ -2585,7 +2585,7 @@ def mcp_tour(args, base):
                 'romacs_live_test': {'worktree': str(TREE), 'modules': ['romacs-live-tour-none']},
                 'romacs_usage_query': {}, 'romacs_dev_guide': {}, 'romacs_limits': {}, 'romacs_orchestration_issues': {},
                 'romacs_task_adopt': {'taskId': 'tour'}, 'romacs_task_answer': {'taskId': 'tour', 'requestId': 'tour'},
-                'romacs_task_renew': {}, 'romacs_task_reply': {'messageId': 'tour', 'text': 'tour'}, 'romacs_task_watch': {},
+                'romacs_task_renew': {}, 'romacs_task_objective': {'objective': 'tour'}, 'romacs_task_reply': {'messageId': 'tour', 'text': 'tour'}, 'romacs_task_watch': {},
                 **{name: arguments for name, (arguments, _, _) in relay.items()},
             }
             answered, errors, protocol, silent = {}, {}, {}, []
@@ -2663,7 +2663,7 @@ def mcp_tour(args, base):
                         # The relay has no calling session, watched unit or source tree.
                         and all(n in checked or n in ('romacs_call_outcome', 'romacs_restart_request',
                                                      'romacs_task_watch',
-                                                     'romacs_task_reply', 'romacs_task_renew', 'romacs_task_answer',
+                                                     'romacs_task_reply', 'romacs_task_renew', 'romacs_task_answer', 'romacs_task_objective',
                                                      'romacs_task_adopt') for n in errors)
                         and task is not None)
         return result
@@ -3635,8 +3635,8 @@ def history(args, base):
         result['ok'] = bool(
             home[0].split() == ['Agents', '0'] and 'All settled' in home[1] and '◇' not in home[1]
             and settled[0].split() == ['Settled', '2'] and 'AGENTS.md' not in settled[1]
-            and re.search(rf'◇ ▌list the files here .*\n +▌{re.escape(a.work.name)} · claude', settled[1])
-            and re.search(rf'◇ ▌count the lines of a\.txt .*\n +▌{re.escape(a.work.name)} · codex', settled[1])
+            and re.search(rf'◇  list the files here .*\n    {re.escape(a.work.name)} · claude', settled[1])
+            and re.search(rf'◇  count the lines of a\.txt .*\n    {re.escape(a.work.name)} · codex', settled[1])
             and all(v.split('|')[1] == 't' for v in views.values())
             and views[cid].startswith('*history: list the files here*')
             and order(views[cid], '❯ list the files here', 'Two files') and '\n  $ ls' in views[cid]
@@ -4216,6 +4216,8 @@ def board_keys(args, base):
         steps['gone'] = settled(lambda: [shown(), parity_live.read_sexp(a.eval('(current-message)'))],
                                 ['t', 'That thread is gone: the board is drawn again'])
         a.eval("(add-hook 'romacs-agent-ui-changed-hook #'romacs-agent-board--local-refresh)")
+        # A vanished thread guards its replacement until the user moves.
+        a.keys('-k', 'n')
         ret_on('say one')
         steps['after_gone'] = settled(showing, sids[0])
         open_board()

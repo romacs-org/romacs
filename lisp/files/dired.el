@@ -46,7 +46,6 @@
 
 (defgroup dired nil
   "Directory editing."
-  :link '(custom-manual "(emacs)Dired")
   :group 'files)
 
 (defgroup dired-mark nil
@@ -132,13 +131,12 @@ Note that if you set this option to nil, either through choice or
 because your \"ls\" program does not support \"--dired\", Dired
 will fail to parse some \"unusual\" file names, e.g. those with leading
 spaces.  You might want to install ls from GNU Coreutils, which does
-support this option.  Alternatively, you might want to use Emacs's
-own emulation of \"ls\", by using:
+support this option.  Alternatively, you might want to use the built-in
+emulation of \"ls\", by using:
   (setq ls-lisp-use-insert-directory-program nil)
   (require \\='ls-lisp)
 This is used by default on MS Windows, which does not have an \"ls\" program.
-Note that `ls-lisp' does not support as many options as GNU ls, though.
-For more details, see Info node `(emacs)ls in Lisp'."
+Note that `ls-lisp' does not support as many options as GNU ls, though."
   :group 'dired
   :type '(choice (const :tag
                         "Use --dired only if `ls' supports it" unspecified)
@@ -1375,7 +1373,7 @@ If the value is a function, it is called with the directory name as a
 single argument, and the buffer is reverted if the function returns non-nil.
 One such function is `dired-directory-changed-p', which returns non-nil
 if the directory has been changed since it was last revisited.
-Otherwise, Emacs prompts whether to revert the changed Dired buffer.
+Otherwise, Romacs prompts whether to revert the changed Dired buffer.
 Note that this is not the same as `auto-revert-mode' that
 periodically reverts at specified time intervals."
   :type '(choice
@@ -2829,9 +2827,9 @@ Do so according to the former subdir alist OLD-SUBDIR-ALIST."
     ["Compress" dired-do-compress
      :help "Compress/uncompress marked files"]
     ["Byte-compile" dired-do-byte-compile
-     :help "Byte-compile marked Emacs Lisp files"]
+     :help "Byte-compile marked Lisp files"]
     ["Load" dired-do-load
-     :help "Load marked Emacs Lisp files"]
+     :help "Load marked Lisp files"]
     ["Change Timestamp..." dired-do-touch
      :help "Change timestamp of marked files"]
     ["Change Mode..." dired-do-chmod
@@ -3060,7 +3058,7 @@ You can use it to recover marks, killed lines or subdirs."
   (undo-ignore-read-only arg)
   (dired-build-subdir-alist)
   (message "Change in Dired buffer undone.
-Actual changes in files cannot be undone by Emacs."))
+Actual changes in files cannot be undone by Romacs."))
 
 (defun dired-toggle-read-only ()
   "Edit Dired buffer with Wdired, or make it read-only.
@@ -4322,8 +4320,7 @@ Executing Dired operations on files displayed this way may fail and signal an
 error.  To avoid this you can temporarily change the display for all Dired
 buffers, so that newlines in file names appear as \"\\n\", by typing `M-:' and
 entering `(setopt dired-auto-toggle-b-switch t)' in the minibuffer.  To change
-the display only for this Dired buffer click or press RETURN `%s'.
-See `%s' for other alternatives and more information."))
+the display only for this Dired buffer click or press RETURN `%s'."))
     (display-warning
      'dired
      (format-message
@@ -4336,14 +4333,7 @@ See `%s' for other alternatives and more information."))
                        (setq dired-actual-switches
                              (concat dired-actual-switches " -b"))
                        (dired-revert))))
-                 nil "mouse-2: Change newline display")
-      (buttonize "(emacs) Dired Enter"
-                 (lambda (_)
-                   (info "(emacs) Dired Enter")
-                   (declare-function Info-goto-node "info")
-                   (with-current-buffer "*info*"
-                     (Info-goto-node "File names with newline")))
-                 nil "mouse-2: Jump to Info node")))
+                 nil "mouse-2: Change newline display")))
     ;; Display *Warnings* buffer with point at start of message instead
     ;; of at the end.
     (with-current-buffer "*Warnings*"
@@ -5011,7 +5001,7 @@ A prefix argument means to unmark them instead.
 If the region is active in Transient Mark mode, mark files
 only in the active region if `dired-mark-region' is non-nil.
 
-REGEXP is an Emacs regexp, not a shell wildcard.  Thus, use `\\.o$' for
+REGEXP is a Lisp regexp, not a shell wildcard.  Thus, use `\\.o$' for
 object files--just `.o' will mark more than you might think."
   (interactive
    (list (read-regexp (concat (if current-prefix-arg "Unmark" "Mark")
@@ -5067,7 +5057,7 @@ A prefix argument means to unmark them instead.
 If the region is active in Transient Mark mode, mark files
 only in the active region if `dired-mark-region' is non-nil.
 
-Note that if a file is visited in an Emacs buffer, and
+Note that if a file is visited in a buffer, and
 `dired-always-read-filesystem' is nil, this command will
 look in the buffer without revisiting the file, so the results might
 be inconsistent with the file on disk if its contents has changed

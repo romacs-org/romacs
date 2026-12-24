@@ -2,9 +2,9 @@
 
 ;; The optional position segment of the native pane header has a
 ;; separate path from the mode line.
-;; Three runs stayed below 0.070 instructions per added byte per edit.
-;; Allow 0.01 for variation, rounded up to the next hundredth.
-(scaling-probe display-pane-column :gui t :n 32768 :k 32 :steps 20 :slope 0.08
+;; Every pairing of four runs a size, on a loaded host, stayed below 0.066
+;; instructions per added byte per edit.
+(scaling-probe display-pane-column :gui t :work-only t :n 32768 :k 32 :steps 20 :slope 0.08
   :setup (let ((buffer (switch-to-buffer (get-buffer-create "scaling-pane-column"))))
            (erase-buffer)
            (customize-set-variable 'romacs-pane-header-segments '(position))

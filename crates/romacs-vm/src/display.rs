@@ -20,12 +20,14 @@ mod shown_rows;
 mod display_trigger;
 mod bands;
 mod bidi;
+mod blocks;
 mod faces;
 mod frame;
 mod measure;
 mod options;
 mod prefixes;
 mod publish;
+mod read_copy;
 mod redisplay;
 mod shown_text;
 

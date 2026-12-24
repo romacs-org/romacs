@@ -487,9 +487,6 @@ fn maybe_quit(cx) {
 defsubr! { name = "romacs--proc-activity", gnu = "romacs:process", effect = Reads,
 fn proc_activity(cx) { Value::integer(cx.process_activity().cast_signed()).map_err(Fault::Error) }}
 
-defsubr! { name = "romacs--proc-input-pending", gnu = "process.c:5566", effect = Global,
-fn proc_input_pending(cx) { cx.process_input_pending().map(Value::from_bool) }}
-
 defsubr! { name = "romacs--proc-read", gnu = "process.c:6259", effect = Global,
 fn proc_read(cx, process: Value) { cx.process_read(process) }}
 
@@ -513,13 +510,14 @@ fn proc_changed(cx, process: Value; optional reader: Value) {
     Ok(Value::from_bool(cx.process_changed(process, reader)))
 }}
 
-// Mark PROCESS's status as changed, as GNU's `p->tick = ++process_tick' does: the next
-// status notification reports it.  With PROCESS nil, raise the global tick alone,
+// Mark PROCESS's status as changed: the next status notification reports
+// it.  With PROCESS nil, raise the global tick alone,
 // no process's own moved: the next notification visits every process whose status
 // it has not notified (a worker's bounded pass, `romacs--process-status-row').
 // Returns nil.
 defsubr! { name = "romacs--proc-tick", gnu = "romacs:process", effect = Global,
 fn proc_tick(cx, process: Value) {
+    // GNU's `p->tick = ++process_tick`.
     if process == Value::NIL {
         cx.process_ticks_raise();
     } else {
@@ -537,9 +535,6 @@ fn proc_status_message(cx, process: Value) {
     let status = cx.process_slot(process, Slot::Status)?;
     cx.status_message(process, status)
 }}
-
-defsubr! { name = "romacs--proc-reap", gnu = "process.c:7701", effect = Global,
-fn proc_reap(cx) -> Value { cx.reap_children(); Value::NIL }}
 
 // Write BYTES (nil: only what PROCESS holds) to PROCESS: t when all is written. What is left
 // waits for the next send, or with NOWAIT for any wait, to write it (`Writer`).
@@ -566,9 +561,11 @@ fn proc_unsent(cx, process: Value) { cx.process_unsent(process) }}
 defsubr! { name = "romacs--proc-send-eof", gnu = "process.c:7441", effect = Global,
 fn proc_send_eof(cx, process: Value) { cx.process_send_eof(process)?; Ok(process) }}
 
+// SIGNAL is a number or a name, for one whose number differs between systems.
 defsubr! { name = "romacs--proc-signal", gnu = "process.c:7096", effect = Global,
-fn proc_signal(cx, process: Value, signo: Integer, current_group: Value) {
-    cx.process_send_signal(process, super::system_process::signal_code(signo)?, current_group)
+fn proc_signal(cx, process: Value, signal: Value, current_group: Value) {
+    let signo = super::system_process::signal_number(cx, signal)?;
+    cx.process_send_signal(process, signo, current_group)
 }}
 
 defsubr! { name = "romacs--proc-kill-for-delete", gnu = "process.c:1129", effect = Global,

@@ -11,6 +11,8 @@
 
 (require 'romacs-fontify-setup)
 
+(autoload 'romacs-ui-unbox-code "romacs-ui-card")
+
 (defvar-local romacs-fontify--worker nil "Private isolate for this buffer's parser.")
 (defvar-local romacs-fontify--edit nil
   "Pending replacement as [BASE-TOKEN BEGIN UNCHANGED-SUFFIX TICK GENERATION].")
@@ -100,7 +102,8 @@
                         (and (stringp v) (null (text-properties-at 0 v))
                              (null (next-property-change 0 v)))))))
        (while (and ok plist)
-         (let ((value (nth 1 plist)) (n 0))
+         ;; A box behind text is data all through, nested as it is.
+         (let ((value (and (not (eq (car plist) 'romacs-block)) (nth 1 plist))) (n 0))
            (when (or (keymapp value) (and (consp value) (functionp value)))
              (setq ok nil value nil))
            (if (consp value)
@@ -115,7 +118,8 @@
 
 (defconst romacs-fontify--job-scan
   '(lambda (from to)
-     (let ((pos from))
+     ;; A deferred chunk would be found again for ever.
+     (let ((pos from) (jit-lock-defer-timer nil))
        (while (and pos (< pos to))
          (setq pos (text-property-not-all pos to 'fontified t))
          (when pos (jit-lock-function pos)))))

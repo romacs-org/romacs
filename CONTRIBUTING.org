@@ -1,0 +1,29 @@
+#+title: Contributing to Romacs
+
+Please don't open a pull request unless we've discussed and agreed
+on it in an issue first.
+
+Romacs has a very high rate of code churn. In most cases it takes
+me longer to review and integrate an external contribution than
+to implement the change myself.
+
+If you're looking for an open source project to contribute to,
+there are plenty of projects that could really use your help.
+Romacs isn't one of them.
+
+* How you can help
+
+Use Romacs.
+
+Bug reports, feature requests and ideas are always welcome.
+If there's something you particularly like about another piece
+of software that you think Romacs could learn from, I'd love
+to hear about it.
+
+I prefer bug reports filed by agents. If possible, include the name
+of the LLM your agent used.
+
+For bugs, please include steps to reproduce the problem, what you
+expected to happen and what actually happened.
+
+You can open an issue [[https://github.com/romacs-org/romacs/issues][here]].

@@ -1,7 +1,8 @@
 //! The reuse check (`romacs-display-check`): each time a window's snapshot
 //! is answered from its last one (`Vm::reuse_shown`), the window's text is
 //! also built in full from the same state, and the two are compared: text,
-//! face runs, start, point, stretches, images, wraps, prefixes and line numbers. A
+//! face runs, start, point, stretches, images, wraps, prefixes, blocks and line
+//! numbers. A
 //! difference is an input the window's key (`ShownKey`) does not hold. It
 //! is counted (`romacs--display-stats`, `check-mismatches`) and told once
 //! per window and cause as a display diagnostic.
@@ -20,7 +21,7 @@ use romacs_layout_input::{Extend, Face, FaceRun, WindowSnapshot};
 
 /// What a reused snapshot and the full build can differ in, in the order
 /// told; a cause's index is its bit in `DisplayState::check_told`.
-const CAUSES: [&str; 12] = ["text", "raw bytes", "face runs", "line ends", "start", "point", "stretches", "images", "wraps", "line numbers", "prefixes", "full build"];
+const CAUSES: [&str; 13] = ["text", "raw bytes", "face runs", "line ends", "start", "point", "stretches", "images", "wraps", "line numbers", "prefixes", "full build", "blocks"];
 const NO_BUILD: usize = 11;
 
 /// At most this much of a text or a list is quoted in a diagnostic.
@@ -72,6 +73,7 @@ fn differences(reused: &WindowSnapshot, rebuilt: &ShownText, faces: &[Face]) -> 
         (7, first_difference(&reused.images, &rebuilt.images)),
         (8, first_difference(&reused.wrap_flips, &rebuilt.wrap_flips)),
         (10, first_difference(&reused.prefixes, &rebuilt.prefixes)),
+        (12, first_difference(&reused.blocks, &rebuilt.blocks)),
         (9, (reused.line_numbers != rebuilt.line_numbers).then(|| format!("reused {:?}, rebuilt {:?}", reused.line_numbers, rebuilt.line_numbers))),
     ];
     out.extend(listed.into_iter().filter_map(|(cause, detail)| detail.map(|detail| (cause, detail))));
@@ -127,7 +129,7 @@ impl Vm {
         let w = self.window(window)?;
         let (buffer, mini) = (w.buffer, w.mini);
         let mut shown = self.window_text_kept(window, height, None, false, None)?;
-        if mini { self.splice_mini_window(window, buffer, &mut shown)?; }
+        if mini && !shown.has_segments() { self.splice_mini_window(window, buffer, &mut shown)?; }
         Ok(shown)
     }
     /// What a diagnostic says of WINDOW besides its id: its buffer, and
@@ -276,6 +278,28 @@ mod tests {
             (insert "a\u0085b\u200bc\n")
             (goto-char 1))"#).unwrap();
         vm
+    }
+
+    #[test]
+    fn cancelled_line_number_measurement_does_not_report_stale_reuse() {
+        let mut vm = Vm::new();
+        vm.set_frame_geometry(800, 280, 20, 10).unwrap();
+        vm.set_layout_host(Some(Box::new(CancellableHost)));
+        vm.display_apply_layout(&[]).unwrap();
+        vm.eval_source(r#"(progn
+            (setq romacs-display-check t display-line-numbers 'relative)
+            (insert "one\ntwo\nthree\nfour\n")
+            (goto-char 9))"#).unwrap();
+        let first = vm.frame_snapshot(800, 280).unwrap();
+        let numbers = &first.windows[0].snapshot.line_numbers;
+        assert!(numbers.is_some());
+        let stopped = romacs_layout_input::cancel::with_probe(|| true, || vm.frame_snapshot(800, 280));
+        assert_eq!(stopped.unwrap_err(), romacs_layout_input::cancel::STOPPED);
+        assert!(count(&mut vm, "windows-reused") > 0);
+        let retry = vm.frame_snapshot(800, 280).unwrap();
+        assert_eq!(&retry.windows[0].snapshot.line_numbers, numbers);
+        assert_eq!(count(&mut vm, "check-mismatches"), 0);
+        assert!(vm.take_display_diagnostics().is_empty());
     }
 
     #[test]

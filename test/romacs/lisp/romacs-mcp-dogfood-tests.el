@@ -107,6 +107,7 @@
       (should (string-match-p "^  romacs_eval  " help))
       (should (string-match-p "^agents:\n  romacs_task_status  A task's status$" help))
       (should (string-match-p "^other:\n  zz_tool  Made now$" help))))
+  (should (string-prefix-p "* Restarting\n" (romacs-mcp--help #s(hash-table test equal data ("query" "restart")))))
   (dolist (name '("romacs_identity" "romacs_observe" "romacs_eval" "romacs_help"))
     (should (string-search name romacs-mcp-instructions)))
   (should (< (length romacs-mcp-instructions) 800)))

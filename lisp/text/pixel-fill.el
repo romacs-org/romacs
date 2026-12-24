@@ -37,7 +37,7 @@
 (defcustom pixel-fill-respect-kinsoku t
   "If nil, fill even if we can't find a good kinsoku point.
 Kinsoku is a Japanese word meaning a rule that should not be violated.
-In Emacs, it is a term used for characters, e.g. punctuation marks,
+It is also a term used for characters, e.g. punctuation marks,
 parentheses, and so on, that should not be placed in the beginning
 of a line or the end of a line."
   :type 'boolean
@@ -139,10 +139,6 @@ prefix on subsequent lines."
 (define-inline pixel-fill--char-breakable-p (char)
   "Return non-nil if a line can be broken before and after CHAR."
   (inline-quote (aref fill-find-break-point-function-table ,char)))
-
-(define-inline pixel-fill--char-nospace-p (char)
-  "Return non-nil if no space is required before and after CHAR."
-  (inline-quote (aref fill-nospace-between-words-table ,char)))
 
 (define-inline pixel-fill--char-kinsoku-bol-p (char)
   "Return non-nil if a line ought not to begin with CHAR."

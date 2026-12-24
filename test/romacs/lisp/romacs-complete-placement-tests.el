@@ -235,5 +235,23 @@ chrome's bottom layers end and `window' has no placement."
           (romacs-complete--preview-draw '(media "other.mp4" 100 80) placement)
           (should-not (image-animate-timer image)))))))
 
+(ert-deftest romacs-complete-question-clears-either-drawer ()
+  (dolist (x '(6 810))
+    (let ((romacs-complete-position 'top) placed)
+      (cl-letf (((symbol-function 'frame-parent) (lambda (_) 'root))
+                ((symbol-function 'visible-frame-list) (lambda () '(drawer)))
+                ((symbol-function 'frame-parameter)
+                 (lambda (_ param) (pcase param ('romacs-popup-kind 'drawer) ('child-frame-border-width 12))))
+                ((symbol-function 'frame-position) (lambda (_) (cons x 6)))
+                ((symbol-function 'frame-native-width) (lambda (f) (if (eq f 'root) 1400 584)))
+                ((symbol-function 'frame-native-height) (lambda (_) 900))
+                ((symbol-function 'frame-text-width) (lambda (_) 620))
+                ((symbol-function 'frame-text-height) (lambda (_) 50))
+                ((symbol-function 'romacs-complete--placement) (lambda (&rest _) '(390 104 620 50)))
+                ((symbol-function 'set-frame-position) (lambda (_ left _) (setq placed left))))
+        (romacs-complete--place 'panel 0)
+        (should (and placed (>= placed 0) (<= (+ placed 644) 1400)))
+        (should (or (<= (+ placed 644) x) (>= placed (+ x 584))))))))
+
 (provide 'romacs-complete-placement-tests)
 ;;; romacs-complete-placement-tests.el ends here

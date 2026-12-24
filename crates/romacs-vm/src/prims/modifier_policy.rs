@@ -6,9 +6,9 @@ use super::{Fault, Leaf, Value};
 use romacs_display_protocol::TransportModifierBit;
 use romacs_display_protocol::modifier_policy::{EventKind, ModifierFamily, ModifierPolicies, ModifierPolicy};
 
-// Tell the display what each Mac modifier key is to Emacs: COMMAND,
+// Tell the display what each Mac modifier key is to Romacs: COMMAND,
 // RIGHT-COMMAND, OPTION, RIGHT-OPTION, CONTROL and RIGHT-CONTROL, each a
-// value of GNU's NS modifier variables: a modifier's symbol, as
+// value of the `ns-' modifier variables: a modifier's symbol, as
 // `parse_solitary_modifier' reads it (`control', `meta', `M', ...), or a
 // plist giving one for each kind of event (`:ordinary', `:function',
 // `:mouse').  Anything else, `none' among it, makes that key no modifier.

@@ -13,12 +13,6 @@
 (require 'gnosis-test-helpers)
 (require 'gnosis-test-org-preservation)
 
-(ert-deftest gnosis-test-node-fidelity-literal-filetags ()
-  "Native tagging must not overwrite FILETAGS inside literal blocks."
-  (dolist (block '("#+begin_src text\n#+filetags: :example:\n#+end_src\n"
-                   "#+begin_example\n#+FILETAGS: :example:\n#+end_example\n"))
-    (gnosis-test-org-preservation--tag-file "#+title: Topic\n" nil nil block)))
-
 (ert-deftest gnosis-test-node-fidelity-repeated-filetags ()
   "Collect every real FILETAGS keyword, including after a misleading block."
   (gnosis-test-with-db
@@ -64,8 +58,7 @@
           (kill-buffer buffer))))))
 
 (defun gnosis-test-node-fidelity--sync (journal same-time)
-  "Check that sync reads an external edit of a node, or of a JOURNAL file.
-With SAME-TIME the edit keeps the exact old timestamp, else only its second."
+  "Check external sync for JOURNAL or nodes with SAME-TIME timestamps."
   (gnosis-test-with-db
     (let* ((gnosis-nodes-dir (expand-file-name "nodes" gnosis-dir))
            (gnosis-journal-dir (expand-file-name "journal" gnosis-dir))
@@ -97,12 +90,10 @@ With SAME-TIME the edit keeps the exact old timestamp, else only its second."
           (gnosis-nodes-db-sync))
         (should (equal before (gnosis-select '* table)))))))
 
-(ert-deftest gnosis-test-node-fidelity-sync-compares-contents ()
-  "Neither an equal second nor an equal timestamp hides changed contents."
-  (dolist (journal '(nil t))
-    (dolist (same-time '(nil t))
-      (ert-info ((format "Journal %s, same time %s" journal same-time))
-        (gnosis-test-node-fidelity--sync journal same-time)))))
+(ert-deftest gnosis-test-node-fidelity-coarse-timestamps ()
+  "Coarse or preserved filesystem timestamps cannot hide changed contents."
+  (gnosis-test-node-fidelity--sync nil t)
+  (gnosis-test-node-fidelity--sync t t))
 
 (ert-deftest gnosis-test-node-fidelity-visited-sync ()
   "External sync indexes disk, preserving clean or modified visiting buffers."

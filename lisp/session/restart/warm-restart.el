@@ -36,6 +36,8 @@
 ;; - `warm-restart-left-out' (buffer-local) keeps a buffer out of every
 ;;   image, unsaved edits and all; the restored session names it.  So
 ;;   are decrypted and memory-only files (warm-restart-kept-out.el).
+;; - `warm-restart-text-elsewhere' (buffer-local) is the hash of a text
+;;   not lost with its file (a sent message's draft never saved).
 ;; - desktop.el's `desktop-save-buffer' and `desktop-buffer-mode-handlers'
 ;;   carry a buffer as its package's own data instead of its text;
 ;;   `warm-restart-unsaved-data-function' (buffer-local) says what of it a
@@ -108,7 +110,7 @@ nil when it cannot be carried, or is a secret."
         ((markerp value)
          (let ((buffer (marker-buffer value)))
            (cond ((null buffer) nil)
-                 ((buffer-file-name buffer) (list 'file-query (buffer-file-name buffer) (marker-position value)))
+                 ((buffer-file-name buffer) (list 'file-query (warm-restart--file-name buffer) (marker-position value)))
                  (t (list 'warm-restart-position (with-current-buffer buffer (warm-restart--buffer-id))
                           (marker-position value))))))
         (t (let ((value (warm-restart--strip value))) (and (warm-restart--portable-p value) value)))))

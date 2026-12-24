@@ -381,15 +381,6 @@ The format is (FUNCTION ARGS...).")
 		   ;; local variable was defined.
 		   (find-file file))
   'help-echo "mouse-2, RET: open directory-local variables file")
-(define-button-type 'help-news
-  :supertype 'help-xref
-  'help-function
-  (lambda (file pos)
-    (if help-window-keep-selected
-        (view-file file)
-      (view-file-other-window file))
-    (goto-char pos))
-  'help-echo "mouse-2, RET: show corresponding NEWS announcement")
 
 ;;;###autoload
 (defun help-mode--add-function-link (str fun)
@@ -866,7 +857,7 @@ The help buffers are divided into \"pages\" by the ^L character."
                       help-window-keep-selected))
 
 (defun help-goto-lispref-info ()
-  "View the Emacs Lisp manual *info* node of the current help item."
+  "View the Lisp manual *info* node of the current help item."
   (interactive nil help-mode)
   (unless help-mode--current-data
     (error "No symbol to look up in the current buffer"))

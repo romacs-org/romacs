@@ -8,6 +8,7 @@
 ;;; Code:
 
 (require 'romacs-agent-core)
+(require 'romacs-agent-ends)
 (require 'romacs-agent-delivery)
 (require 'romacs-agent-relay)
 (require 'romacs-agent-pools)
@@ -42,7 +43,8 @@
 
 (defun romacs-agent-settle--undelivered-p (session)
   "Whether SESSION still owes its parent a result."
-  (cl-some (lambda (end) (romacs-agent-tools--wanted-p session (car end))) (romacs-agent-ends session)))
+  (or (romacs-agent--partial-ends-p session)
+      (cl-some (lambda (end) (romacs-agent-tools--wanted-p session (car end))) (romacs-agent-ends session))))
 
 (defun romacs-agent-settle--work-p (session)
   "Whether SESSION still has queued work, asks, timers or active children."
@@ -52,7 +54,10 @@
       (romacs-agent-plan-offer-waits session) (romacs-agent-pending-selection session)
       (romacs-agent--held-p session) (romacs-agent-watch-active-p session)
       (romacs-agent-resume-time session) (romacs-agent-tools--moving-p session)
+      ;; Rows include background commands and stored children, but a
+      ;; harness subagent can start before the next batch of rows.
       (romacs-agent-ui--workers-live-p session)
+      (romacs-agent-live-subagent-p session)
       (cl-some (lambda (child)
                  (or (memq (romacs-agent-state child) '(starting running waiting-approval))
                      (romacs-agent-settle--undelivered-p child)

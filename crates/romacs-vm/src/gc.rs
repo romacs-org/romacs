@@ -128,9 +128,10 @@ struct MarkState {
 /// index no table has, which no operation accepts.
 pub(crate) const POISON: Value = Value(((u32::MAX as u64) << 3) | 6);
 
-/// alloc.c:7508, the C initializer of `memory-signal-data`. Romacs has no such
-/// variable, so GNU's startup.el:1738 rewrite is not observable (VM2-FR5-2).
-pub(crate) const MEMORY_FULL: &str = "Memory exhausted--use M-x save-some-buffers then exit and restart Emacs";
+/// alloc.c:7508, the C initializer of `memory-signal-data`, naming Romacs
+/// (LISP-OWN-NAME-BUILTINS). Romacs has no such variable, so GNU's
+/// startup.el:1738 rewrite is not observable (VM2-FR5-2).
+pub(crate) const MEMORY_FULL: &str = "Memory exhausted--use M-x save-some-buffers then exit and restart Romacs";
 /// Whether the mark must visit V: a heap reference, or a symbol interned in
 /// an obarray of its own, the only symbols a collection reclaims. Anything
 /// else the mark would pop and discard.
@@ -333,7 +334,7 @@ impl Vm {
         let mut in_obarray = vec![false; self.slots.len()];
         for &slot in &own_symbols { in_obarray[slot] = true; }
         lap.lap(&mut self.gc.times, Phase::Setup);
-        let n = gc_mark::threads(self.gc.stress.threads);
+        let n = gc_mark::mark_threads(self.gc.stress.threads);
         let Some(mut marked) = self.mark_heap(roots, &in_obarray, MarkFor::Collection { until_key }, n, &mut lap) else { return false };
         // From here the collection changes the heap: the last point a key
         // press ends it. The pages its sweep writes come in first, while a
@@ -703,8 +704,8 @@ impl Vm {
         self.forwarded.collection_epoch = self.forwarded.collection_epoch.wrapping_add(1);
         self.forget_fzf();
         self.mutator.resolved_buffer = None;
-        // Patterns kept for a table name it by a Value this may move.
-        self.forget_table_bound_patterns();
+        // A completion pattern names its case table by a Value this may move.
+        self.forget_completion_patterns();
         // A view's rows are the Values of its table's entries.
         self.flat_tables.forget();
         // Finished nested runs' programs are caches: relowering what is used

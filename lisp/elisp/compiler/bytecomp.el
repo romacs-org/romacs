@@ -134,13 +134,13 @@
 ;; The feature of compiling in a specific target Emacs version
 ;; has been turned off because compile time options are a bad idea.
 (defgroup bytecomp nil
-  "Emacs Lisp byte-compiler."
+  "Lisp byte-compiler."
   :group 'lisp)
 
 (defcustom compilation-safety 1
   "Safety level for generated compiled code.
 Possible values are:
-  0 - emitted code can misbehave, even crash Emacs, if declarations of
+  0 - emitted code can misbehave, even crash Romacs, if declarations of
       functions do not correctly describe their actual behavior;
   1 - emitted code is to be generated in a safe manner, even if functions
       are mis-declared.
@@ -153,19 +153,19 @@ This currently affects only code produced by native-compilation."
   :version "30.1")
 
 (defcustom emacs-lisp-file-regexp "\\.el\\'"
-  "Regexp which matches Emacs Lisp source files.
+  "Regexp which matches Lisp source files.
 If you change this, you might want to set `byte-compile-dest-file-function'.
 \(Note that the assumption of a \".elc\" suffix for compiled files
-is hard-coded in various places in Emacs.)"
+is hard-coded in various places in Romacs.)"
   ;; Eg is_elc in Fload.
   :type 'regexp)
 
 (defcustom byte-compile-dest-file-function #'byte-compile--default-dest-file
   "Function for the function `byte-compile-dest-file' to call.
-It should take one argument, the name of an Emacs Lisp source
+It should take one argument, the name of a Lisp source
 file name, and return the name of the compiled file.
 \(Note that the assumption that the source and compiled files
-are found in the same directory is hard-coded in various places in Emacs.)"
+are found in the same directory is hard-coded in various places in Romacs.)"
   ;; Eg load-prefer-newer, documentation lookup IIRC.
   :type '(choice (const nil) function)
   :version "23.2")
@@ -187,7 +187,7 @@ are found in the same directory is hard-coded in various places in Emacs.)"
 Changing `byte-compile-dest-file' is obsolete (as of 23.2);
 set `byte-compile-dest-file-function' instead.")))
 (defun byte-compile-dest-file (filename)
-  "Convert an Emacs Lisp source file name to a compiled file name.
+  "Convert a Lisp source file name to a compiled file name.
 If `byte-compile-dest-file-function' is non-nil, uses that
 function to do the work.  Otherwise, if FILENAME matches
 `emacs-lisp-file-regexp' (by default, files with the extension \".el\"),
@@ -265,7 +265,7 @@ in the source file.  For example, add this to the first line:
   -*-byte-compile-dynamic-docstrings:nil;-*-
 You can also set the variable globally.
 
-This option is enabled by default because it reduces Emacs memory usage."
+This option is enabled by default because it reduces memory usage."
   :type 'boolean)
 ;;;###autoload(put 'byte-compile-dynamic-docstrings 'safe-local-variable 'booleanp)
 
@@ -366,10 +366,10 @@ A value of `all' really means all."
 
 (defconst byte-compile--emacs-build-warning-types
   '(docstrings-non-ascii-quotes)
-  "List of warning types that are only enabled during Emacs builds.
+  "List of warning types that are only enabled during Romacs builds.
 This is typically either warning types that are being phased in
 \(but shouldn't be enabled for packages yet), or that are only relevant
-for the Emacs build itself.")
+for the Romacs build itself.")
 
 (defvar byte-compile--suppressed-warnings nil
   "Dynamically bound by `with-suppressed-warnings' to suppress warnings.")
@@ -2080,7 +2080,7 @@ also be compiled."
                    (format " in %d directories" dir-count) "")))))
 
 (defvar no-byte-compile nil
-  "Non-nil to prevent byte-compiling of Emacs Lisp code.
+  "Non-nil to prevent byte-compiling of Lisp code.
 This is normally set in local file variables at the end of the elisp file:
 
 \;; Local Variables:\n;; no-byte-compile: t\n;; End:") ;Backslash for compile-main.
@@ -5588,7 +5588,7 @@ a one-element list of a Lisp form."
   "Display a call graph of a specified file.
 This lists which functions have been called, what functions called
 them, and what functions they call.  The list includes all functions
-whose definitions have been compiled in this Emacs session, as well as
+whose definitions have been compiled in this session, as well as
 all functions called by those functions.
 
 The call graph does not include macros, inline functions, or
@@ -5720,7 +5720,7 @@ invoked interactively."
 (defun batch-byte-compile-if-not-done ()
   "Like `byte-compile-file' but doesn't recompile if already up to date.
 Use this from the command line, with `-batch';
-it won't work in an interactive Emacs."
+it won't work in an interactive session."
   (batch-byte-compile t))
 
 ;;; by crl@newton.purdue.edu
@@ -5729,15 +5729,15 @@ it won't work in an interactive Emacs."
 (defun batch-byte-compile (&optional noforce)
   "Run `byte-compile-file' on the files remaining on the command line.
 Use this from the command line, with `-batch';
-it won't work in an interactive Emacs.
+it won't work in an interactive session.
 
 Each file is processed even if an error occurred previously.  If
-a file name denotes a directory, all Emacs Lisp source files in
+a file name denotes a directory, all Lisp source files in
 that directory (that have previously been compiled) will be
 recompiled if newer than the compiled files.  In this case,
 NOFORCE is ignored.
 
-For example, invoke \"emacs -batch -f batch-byte-compile $emacs/ ~/*.el\".
+For example, invoke \"romacs --batch -f batch-byte-compile ~/*.el\".
 
 If NOFORCE is non-nil, don't recompile a file that seems to be
 already up-to-date."
@@ -5793,7 +5793,7 @@ already up-to-date."
          nil)))))
 
 (defun byte-compile-refresh-preloaded ()
-  "Reload any Lisp file that was changed since Emacs was dumped.
+  "Reload any Lisp file that was changed since Romacs was dumped.
 Use with caution."
   (let* ((argv0 (car command-line-args))
          (emacs-file (or (and (fboundp 'pdumper-stats)
@@ -5823,8 +5823,8 @@ Use with caution."
 ;;;###autoload
 (defun batch-byte-recompile-directory (&optional arg)
   "Run `byte-recompile-directory' on the dirs remaining on the command line.
-Must be used only with `-batch', and kills Emacs on completion.
-For example, invoke `emacs -batch -f batch-byte-recompile-directory .'.
+Must be used only with `-batch', and kills Romacs on completion.
+For example, invoke `romacs --batch -f batch-byte-recompile-directory .'.
 
 Optional argument ARG is passed as second argument ARG to
 `byte-recompile-directory'; see there for its possible values
@@ -6046,7 +6046,7 @@ and corresponding effects."
 (defvar byte-code-meter)
 (defun byte-compile-report-ops ()
   (or (boundp 'byte-metering-on)
-      (error "You must build Emacs with -DBYTE_CODE_METER to use this"))
+      (error "Byte code metering is not available in this build"))
   (with-output-to-temp-buffer "*Meter*"
     (set-buffer "*Meter*")
     (let ((i 0) n op off)

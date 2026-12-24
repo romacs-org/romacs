@@ -572,9 +572,8 @@ the `so-long-predicate' function is `so-long-statistics-excessive-p'."
 (defcustom so-long-max-lines 500
   "Number of non-blank, non-comment lines to test for excessive length.
 
-This option normally has no effect in Emacs versions >= 28.1, as the default
-`so-long-predicate' sees the entire buffer.  Older versions of Emacs still make
-use of this option.
+This option has no effect with the default `so-long-predicate', which sees
+the entire buffer.  `so-long-detected-long-line-p' uses it.
 
 If nil then all lines will be tested, until either a long line is detected,
 or the end of the buffer is reached.
@@ -590,9 +589,8 @@ See `so-long-detected-long-line-p' for details."
 (defcustom so-long-skip-leading-comments t
   "Non-nil to ignore all leading comments and whitespace.
 
-This option normally has no effect in Emacs versions >= 28.1, as the default
-`so-long-predicate' sees the entire buffer.  Older versions of Emacs still make
-use of this option.
+This option has no effect with the default `so-long-predicate', which sees
+the entire buffer.  `so-long-detected-long-line-p' uses it.
 
 If the file begins with a shebang (#!), this option also causes that line to be
 ignored even if it doesn't match the buffer's comment syntax, to ensure that
@@ -612,7 +610,7 @@ most cases, but there are some exceptions to this.
 If t, then all modes are targeted.  Note that this is only useful with a
 custom `so-long-predicate', as many file types (archives and binary files,
 for example) can safely contain long lines, and invoking `so-long' on such
-files would prevent Emacs from handling them correctly."
+files would prevent Romacs from handling them correctly."
   ;; Use 'symbol', as 'function' may be unknown => mismatch.
   :type '(choice (repeat :tag "Specified modes" symbol)
                  (const :tag "All modes" t))
@@ -660,10 +658,7 @@ Only called if the major mode is a member of `so-long-target-modes'.
 The specified function will be called with no arguments.  If it returns non-nil
 then `so-long' will be invoked.
 
-Defaults to `so-long-statistics-excessive-p' starting from Emacs 28.1, or
-`so-long-detected-long-line-p' in earlier versions.
-
-Note that `so-long-statistics-excessive-p' requires Emacs 28.1 or later."
+Defaults to `so-long-statistics-excessive-p'."
   :type '(radio (const so-long-statistics-excessive-p)
                 (const so-long-detected-long-line-p)
                 (function :tag "Custom function"))
@@ -885,7 +880,7 @@ disabled modes are re-enabled by calling them with the numeric argument 1.
 `so-long-hook' can be used where more custom behavior is desired.
 
 Please submit bug reports to recommend additional modes for this list, whether
-they are in Emacs core, GNU ELPA, or elsewhere."
+they are in Romacs, GNU ELPA, or elsewhere."
   :type '(repeat symbol) ;; not function, as may be unknown => mismatch.
   :package-version '(so-long . "1.1"))
 
@@ -914,9 +909,8 @@ scanned to find the next position.
 Bidirectional text display -- especially handling the large quantities of
 nested parentheses which are liable to occur in minified programming code --
 can be very expensive for extremely long lines, and so this support is disabled
-by default (insofar as is supported; in particular `bidi-inhibit-bpa' is not
-available in Emacs versions < 27).  For more information refer to info node
-`(emacs) Bidirectional Editing' and info node `(elisp) Bidirectional Display'.
+by default.
+For more information refer to info node `(elisp) Bidirectional Display'.
 
 Buffers are made read-only by default to prevent potentially-slow editing from
 occurring inadvertently, as buffers with excessively long lines are likely not
@@ -1217,11 +1211,10 @@ serves the same purpose.")
 (defun so-long-statistics-excessive-p ()
   "Non-nil if the buffer contains a line longer than `so-long-threshold' bytes.
 
-This uses `buffer-line-statistics' (available from Emacs 28.1) to establish the
+This uses `buffer-line-statistics' to establish the
 longest line in the buffer (counted in bytes rather than characters).
 
-This is the default value of `so-long-predicate' in Emacs versions >= 28.1.
-\(In earlier versions `so-long-detected-long-line-p' is used by default.)"
+This is the default value of `so-long-predicate'."
   (> (cadr (buffer-line-statistics))
      so-long-threshold))
 
@@ -1238,9 +1231,8 @@ If `so-long-skip-leading-comments' is nil then the N lines will be counted
 starting from the first line of the buffer.  In this instance you will likely
 want to increase `so-long-max-lines' to allow for possible comments.
 
-This is the default `so-long-predicate' function in Emacs versions < 28.1.
-\(Starting from 28.1, the default and recommended predicate function is
-`so-long-statistics-excessive-p', which is faster and sees the entire buffer.)"
+The default predicate, `so-long-statistics-excessive-p', is faster and sees
+the entire buffer."
   (let ((count 0) start)
     (save-excursion
       (goto-char (point-min))
@@ -1380,7 +1372,7 @@ This minor mode is a standard `so-long-action' option."
 The normal reason for this mode being active is that `global-so-long-mode' is
 enabled, and `so-long-predicate' has detected that the file contains long lines.
 
-Many Emacs modes struggle with buffers which contain excessively long lines,
+Many modes struggle with buffers which contain excessively long lines,
 and may consequently cause unacceptable performance issues.
 
 This is commonly on account of \"minified\" code (i.e. code that has been
@@ -1620,9 +1612,9 @@ This is a `so-long-file-local-mode-function' option."
 when set in the header comment.  This runs outside of `hack-local-variables'
 and cannot be conveniently intercepted, so we are forced to replicate it here.
 
-This special-case code will ultimately be removed from Emacs, as it exists to
-deal with a deprecated feature; but until then we need to replicate it in order
-to inhibit our own behavior in the presence of a header comment `mode'
+This special-case code exists to deal with a deprecated feature and may be
+removed; but until then we need to replicate it in order to
+inhibit our own behavior in the presence of a header comment `mode'
 declaration.
 
 If a file-local mode is detected in the header comment, then we call the
@@ -1692,7 +1684,6 @@ If a file-local mode is detected, then we call the function defined by
 `so-long-file-local-mode-function'.
 
 This advice acts after the HANDLE-MODE:t call to `hack-local-variables'.
-\(MODE-ONLY in Emacs versions < 26).
 
 File-local header comments are currently an exception, and are processed by
 `so-long--check-header-modes' (see which for details)."
@@ -1750,7 +1741,8 @@ major mode is a member (or derivative of a member) of `so-long-target-modes'.
   ;;             #'so-long--hack-one-local-variable)
   "Prevent the original major mode being restored after `so-long-mode'.
 
-This advice is needed and enabled only for Emacs versions < 26.1.
+This advice is not enabled in Romacs, which initializes file and directory
+local variables each time the major mode is set.
 
 If the local `mode' pseudo-variable is used, `set-auto-mode-0' will call it
 firstly, and subsequently `hack-one-local-variable' may call it again.
@@ -1762,14 +1754,7 @@ and so we need to perform our own test.
 
 We likewise need to support an equivalent of the `no-mode' behavior in 26.1+
 to ensure that `so-long-mode-revert' will not restore a file-local mode again
-after it has already reverted to the original mode.
-
-The changes to `normal-mode' in Emacs 26.1 modified the execution order, and
-makes this advice unnecessary.  The relevant NEWS entry is:
-
-** File local and directory local variables are now initialized each
-time the major mode is set, not just when the file is first visited.
-These local variables will thus not vanish on setting a major mode."
+after it has already reverted to the original mode."
   (if (eq var 'mode)
       ;; Adapted directly from `hack-one-local-variable'
       (let ((mode (intern (concat (downcase (symbol-name val))
@@ -1895,7 +1880,7 @@ Equivalent to calling (global-so-long-mode -1)"
 (define-minor-mode global-so-long-mode
   "Toggle automated performance mitigation for files with long lines.
 
-Many Emacs modes struggle with buffers which contain excessively long lines,
+Many modes struggle with buffers which contain excessively long lines,
 and may consequently cause unacceptable performance issues.
 
 This is commonly on account of \"minified\" code (i.e. code that has been

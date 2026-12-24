@@ -2,7 +2,7 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 ;; Maintainer: Thanos Apollo <public@thanosapollo.org>
 
-;; lisp/session/romacs-startup.el's `romacs-gui-confirm', in batch, which
+;; lisp/session/romacs-startup.el's `romacs-gui-confirm-quit', in batch, which
 ;; does not load that file on its own.
 
 (require 'ert)
@@ -25,7 +25,7 @@
         (with-temp-buffer
           (cl-letf (((symbol-function 'romacs-popup-hide) (lambda (buffer) (push buffer hidden))))
             (romacs-popup-take-keys menu)
-            (romacs-gui-confirm 'quit)
+            (romacs-gui-confirm-quit)
             (should (equal hidden (list menu)))
             (should-not romacs-floater--keys-buffer)
             (should-not (memq romacs-floater--keys-map overriding-terminal-local-map))
@@ -57,7 +57,7 @@
 (ert-deftest romacs-gui-confirm-shows-its-question-until-answered ()
   ;; While `y' discards everything, the question asking so is on screen.
   (romacs-gui-confirm-tests--with-toasts
-    (romacs-gui-confirm 'quit)
+    (romacs-gui-confirm-quit)
     (let ((question (car (romacs-gui-confirm-tests--shown))))
       (should (string-match-p "discard unsaved changes" question))
       (romacs-gui-confirm-tests--time-up)
@@ -84,9 +84,8 @@
 (ert-deftest romacs-gui-confirm-asks-one-question-at-a-time ()
   (romacs-gui-confirm-tests--with-toasts
     (let ((romacs-layer-toast-max 3))
-      (romacs-gui-confirm 'save)
-      (dolist (action '(quit quit))
-        (romacs-gui-confirm action)
+      (dotimes (_ 3)
+        (romacs-gui-confirm-quit)
         (let ((shown (romacs-gui-confirm-tests--shown)))
           (should (string-match-p "discard unsaved changes" (car shown)))
           (should (= 1 (seq-count (lambda (text) (string-match-p "C-g" text)) shown)))))
@@ -100,7 +99,7 @@
     (romacs-gui-confirm-tests--with-toasts
       (cl-letf* ((height (+ 12 (* 2 romacs-layer--toast-padding) (* rows (frame-char-height))))
                  ((symbol-function 'romacs-layer--toast-area) (lambda () (list 0 0 400 height 40))))
-        (romacs-gui-confirm 'quit)
+        (romacs-gui-confirm-quit)
         (let ((question (caar romacs-layer--toasts)))
           (should (frame-visible-p (romacs-layer--frame question)))
           (romacs-complete--message "News\nof two rows")

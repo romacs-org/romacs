@@ -12,9 +12,6 @@
   (require 'romacs-agent)
   (require 'romacs-agent-log))
 
-(defvar romacs-agent-codex-tests--written nil
-  "What the session wrote, newest first: (OBJECT . JOURNAL).")
-
 (ert-deftest romacs-agent-codex-collaboration-reports-worker-lifecycle ()
   (let ((session (romacs-agent--make :harness 'codex :harness-session "parent"))
         (romacs-agent-ui--children-timer 'coalesced))
@@ -77,13 +74,13 @@ journals what its harness writes."
   (declare (indent 1))
   `(let* ((dir (make-temp-file "romacs-codex-" t))
           (romacs-agent--sessions (make-hash-table :test #'equal))
-          (romacs-agent-codex-tests--written nil)
-          (seq 0)
+          (romacs-agent-codex-tests--written nil) (seq 0)
           (session (romacs-agent--make :id "c" :harness 'codex :provider "codex" :cwd dir :dir dir
                                        :title "t" :state 'starting :caught-up t ,@fields)))
      (puthash "c" session romacs-agent--sessions)
      (unwind-protect
-         (cl-letf (((symbol-function 'romacs-agent--line)
+         (cl-letf (((symbol-function 'romacs-agent--send-answer) (lambda (_ line _note) (romacs-agent--line session line)))
+                   ((symbol-function 'romacs-agent--line)
                     (lambda (_session object &optional journal) (push (cons object journal) romacs-agent-codex-tests--written)))
                    ((symbol-function 'process-live-p) (lambda (_) t)))
            (cl-flet* ((feed (key object)
@@ -159,9 +156,30 @@ journals what its harness writes."
       (should (equal (gethash "developerInstructions" (gethash "params" resume)) (romacs-agent--codex-instructions session)))
       (should-not (gethash "model" (gethash "params" resume)))
       (echo)
-      (out "id" (gethash "id" resume) "error" (romacs-mcp--object "code" -32600 "message" "no rollout"))
+      ;; Refused: the launch ends then, saying why, not at its deadline.
+      (let ((token (romacs-agent--attempt session)))
+        (out "id" (gethash "id" resume) "error" (romacs-mcp--object "code" -32600 "message" "no rollout"))
+        (should-not (romacs-agent--attempt-current-p session token)))
+      (should (eq (romacs-agent-state session) 'unstarted))
+      (should (equal (romacs-agent-reply session) "Codex could not start: no rollout"))
       (should-not (romacs-agent--ready-p session))
       (should (= (length romacs-agent-codex-tests--written) 3)))))
+
+(ert-deftest romacs-agent-codex-exit-after-a-refused-start-keeps-its-reason ()
+  ;; The refusal ended the launch and told the parent: the exit adds nothing.
+  (romacs-agent-codex-tests--with (:harness-session "01bb" :options '(:parent "p"))
+    (let* ((romacs-agent-event-functions nil)
+           (resume (romacs-agent-codex-tests--handshake session #'last-written #'echo #'out)))
+      (echo)
+      (out "id" (gethash "id" resume) "error" (romacs-mcp--object "code" -32600 "message" "no rollout"))
+      (let ((ends (copy-tree (romacs-agent-ends session))) (done (romacs-agent-done-seq session)))
+        (should (= (length ends) 1))
+        (feed "exit" 0)
+        (should (eq (romacs-agent-state session) 'ended))
+        (should (romacs-agent-failed session))
+        (should (equal (romacs-agent-reply session) "Codex could not start: no rollout"))
+        (should (= (romacs-agent-done-seq session) done))
+        (should (equal (romacs-agent-ends session) ends))))))
 
 (ert-deftest romacs-agent-codex-resume-ends-a-cut-turn ()
   ;; Its last run ended mid-turn: Codex does not take that turn up, so its
@@ -327,12 +345,14 @@ journals what its harness writes."
       (echo)
       (notify "turn/completed" "threadId" "th" "turn" (romacs-mcp--object "id" "t1" "status" "completed"))
       (out "id" (gethash "id" steer) "error" (romacs-mcp--object "code" -32600 "message" "no active turn to steer"))
+      (should (equal (romacs-agent--held-messages session) '("late")))
       (let ((retry (last-written)))
         (should (equal (gethash "method" retry) "turn/start"))
         (should (equal (gethash "text" (aref (gethash "input" (gethash "params" retry)) 0)) "late"))
         (should (equal (gethash "clientUserMessageId" (gethash "params" retry)) (gethash "id" steer)))
         (echo)
         (should-not (plist-get (romacs-agent-driver-state session) :owed))
+        (should-not (romacs-agent--held-messages session))
         (should (eq (romacs-agent-state session) 'running))
         ;; Paid once.
         (out "method" "thread/status/changed" "params" (romacs-mcp--object))

@@ -40,7 +40,7 @@
     (should (= (romacs-agent-queue-length session) 3))
     (setf (romacs-agent-state session) 'idle)
     (cl-letf (((symbol-function 'romacs-agent--line) (lambda (&rest _) (error "Gone"))))
-      (should-error (romacs-agent--dispatch session)))
+      (romacs-agent-test-dispatch-error session "Gone"))
     (should (equal (mapcar #'car (romacs-agent-queue session)) '("ahead" "first" "second")))
     (should (= (romacs-agent-queue-length session) 3))
     (should-not (romacs-agent-dispatch session))
@@ -197,6 +197,24 @@
       ;; Its end goes to the parent, saying what it answers.
       (romacs-agent--apply-completed-turn session (list :seq 6 :turns 1 :reply "done"))
       (should (equal (nth 3 (car (romacs-agent-ends session))) "m-1")))))
+
+(ert-deftest romacs-agent-a-steer-into-a-resumed-cut-turn-keeps-what-it-answers ()
+  ;; An exit cut the turn, told as an end, and the resumed harness goes on
+  ;; with it: a message then steers it.  A per-turn harness's next prompt
+  ;; begins a turn whatever its last run left.
+  (dolist (case (list (cons (romacs-mcp--object "type" "user" "romacsRequest" 2
+                                                "message" (romacs-mcp--object "role" "user" "content" "also"))
+                            "m-1")
+                      (cons (romacs-mcp--object "prompt" "also") nil)))
+    (let ((session (romacs-agent--make :id "c" :harness 'claude :state 'running :seq 5 :input-seq 5 :completed-seq 4
+                                       :done-seq 4 :answering "m-1" :options '(:parent "p"))))
+      (cl-flet ((feed (seq key object) (romacs-agent--record session (romacs-mcp--object "seq" seq key object))))
+        (feed 7 "exit" 1)
+        (feed 8 "note" (romacs-mcp--object "type" "run" "harness" "claude"))
+        (feed 9 "in" (car case))
+        (feed 10 "out" (romacs-mcp--object "type" "result" "subtype" "success" "is_error" :false "result" "done")))
+      (should (equal (mapcar (lambda (end) (list (car end) (nth 3 end))) (romacs-agent-ends session))
+                     (list (list 10 (cdr case)) '(7 "m-1")))))))
 
 (ert-deftest romacs-agent-messages-in-one-turn-are-each-told ()
   ;; One message's delivery failing, or quit, leaves the others' told:
@@ -407,7 +425,7 @@ message is sent, `romacs-agent-send' by default.")
                      (romacs-agent--dispatch state)
                      (when (= (cl-incf attempts) 1) (error "write interrupted")))))
           (romacs-agent--enqueue session item)
-          (should-error (romacs-agent--dispatch session))
+          (romacs-agent-test-dispatch-error session "write interrupted")
           (should (eq (car (romacs-agent-queue session)) item))
           (should-not (romacs-agent-item-held item))
           (should-not (romacs-agent-dispatch session))
@@ -462,7 +480,7 @@ message is sent, `romacs-agent-send' by default.")
                   ((symbol-function 'romacs-agent--fold-now) #'ignore))
           (romacs-agent-send-later session "stuck")
           (setf (romacs-agent-state session) 'idle)
-          (should-error (romacs-agent--dispatch session))
+          (romacs-agent-test-dispatch-error session "Gone")
           (romacs-agent-send session "the next message")
           (should (= (romacs-agent-queue-length session) 2))
           (should (equal errors '("Gone")))
@@ -506,8 +524,8 @@ error event raised on a session, newest first, and `sent' each line written."
                        (if (eq target other) (error "Other gone") (push object sent)))))
             (romacs-agent-send-later other "to the other")
             (setf (romacs-agent-state other) 'idle)
-            (should-error (romacs-agent--dispatch other))
-            (should-not romacs-agent--failed)
+            (romacs-agent-test-dispatch-error other "Other gone")
+            (should-not romacs-agent--admitting-item)
             (let ((romacs-agent-hold-functions
                    (list (lambda (held)
                            (when (eq held session)
@@ -615,11 +633,8 @@ error event raised on a session, newest first, and `sent' each line written."
     (should (string-match-p "did not stop" (car said)))))
 
 (ert-deftest romacs-agent-queued-messages-outlive-a-restart ()
-  ;; romacs#287: what waits in a session's queue, all data, is kept in the
-  ;; store, its session marked; a session made again (a restart) takes it
-  ;; back in order, a steer as a turn of its own; written, dropped or
-  ;; cleared, it is let go, the mark with its last.  One with a function
-  ;; (a tool's delivery) is not kept.
+  ;; romacs#287: Keep data across restarts in order until echoed or cleared.
+  ;; Items with delivery callbacks stay in memory.
   (romacs-agent-test-with-store
     (make-directory (file-name-directory (romacs-agent-store--file)) t)
     (let* ((id "b0b0b0b0-0000-4000-8000-000000000000")
@@ -631,12 +646,15 @@ error event raised on a session, newest first, and `sent' each line written."
       (romacs-agent-send-later session "a")
       (romacs-agent-send-later session "b")
       (romacs-agent-send-later session "first" t)
-      (romacs-agent-send session "steer")
+      (let (input)
+        (cl-letf (((symbol-function 'process-send-string)
+                   (lambda (_ line) (setq input (json-parse-string (gethash "journal" (json-parse-string line)))))))
+          (romacs-agent-send session "steer"))
+        (should (equal (mapcar #'car (romacs-agent-store-queued id)) '("first" "a" "b" "steer")))
+        (romacs-agent--confirm-input session input))
       (romacs-agent-send-later session "checked" nil nil #'always)
       (should (file-exists-p mark))
       (should (equal (mapcar #'car (romacs-agent-store-queued id)) '("first" "a" "b")))
-      ;; Its steer went at once: never kept past its write.  Made again,
-      ;; one sent to it as it loads goes after what was kept.
       (let ((again (romacs-agent--make :id id :harness 'claude :state 'running :title "kept")))
         (romacs-agent-test-attach again t)
         (romacs-agent-send-later again "meanwhile")
@@ -897,10 +915,10 @@ error event raised on a session, newest first, and `sent' each line written."
       (cl-letf (((symbol-function 'romacs-agent-store--queued-write-file)
                  (lambda (&rest _) (error "Disk full"))))
         (romacs-agent-queue-tests--writing sent
-          (should-error (romacs-agent--dispatch session) :type 'user-error)))
+          (romacs-agent-test-dispatch-error session "Disk full")))
       (should-not sent)
       (cl-letf (((symbol-function 'romacs-agent--line) (lambda (&rest _) (error "Gone"))))
-        (should-error (romacs-agent--dispatch session)))
+        (romacs-agent-test-dispatch-error session "Gone"))
       (should (equal (mapcar #'car (romacs-agent-store-queued id)) '("retry")))
       (let ((again (romacs-agent-test-attach
                     (romacs-agent--make :id id :dir dir :title "ring" :harness 'claude :state 'idle) t)))

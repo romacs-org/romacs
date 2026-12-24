@@ -216,7 +216,13 @@ position, a function as `fn'."
   "What STEPS draw, as kept: (FINAL-TEXT DIGEST...), the transcript's text
 at the end and, after each step, a digest of its text and properties."
   (let ((print-length nil) (print-level nil) (print-circle nil) (print-escape-newlines t)
-        (snapshots (romacs-agent-log-golden-tests--draw steps)))
+        (snapshots (let ((zone (getenv "TZ")))
+                     (unwind-protect
+                         (progn
+                           ;; The fixture shows the epoch at 02:00.
+                           (set-time-zone-rule 7200)
+                           (romacs-agent-log-golden-tests--draw steps))
+                       (set-time-zone-rule zone)))))
     (cons (car (car (last snapshots)))
           (mapcar (lambda (snapshot) (secure-hash 'sha1 (prin1-to-string snapshot))) snapshots))))
 

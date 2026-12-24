@@ -208,7 +208,7 @@ pub(crate) fn classify(status: Option<Status>, stderr: &str) -> Failure {
 
 /// The helper PROGRAM on PROFILE and `CEF_DIR`, spawned, while the session
 /// still wants START.
-fn launch(start: &Start<'_>, program: &Path, profile: &Path, presentation: &Presentation, cef_dir: &Path) -> Result<spawn::Child, Failure> {
+fn launch(start: &Start<'_>, program: &Path, profile: (&Path, bool), presentation: &Presentation, cef_dir: &Path) -> Result<spawn::Child, Failure> {
     let child = spawn_helper(program, profile, presentation).map_err(|e| {
         start.log.write("start", &format!("spawn-failed helper={} cef={} error={e}", start.helper.display(), cef_dir.display()));
         Failure::Other(format!("cannot start {}: {e}", program.display()))
@@ -225,7 +225,7 @@ fn launch(start: &Start<'_>, program: &Path, profile: &Path, presentation: &Pres
 fn attempt(start: &Start<'_>, staged: &Arc<stage::Staged>, profile: &Path, is_temporary: bool, cef_dir: &Path) -> Result<Helper, Failure> {
     let presentation = start.target.presentation();
     let program = staged.join(stage::HELPER);
-    let mut child = launch(start, &program, profile, &presentation, cef_dir)?;
+    let mut child = launch(start, &program, (profile, is_temporary), &presentation, cef_dir)?;
     // Kept ends in the spec's order: stderr, control, frames.
     let frame_end = presentation.uses_frame_socket().then(|| UnixStream::from(child.fds.remove(2)));
     let stream = UnixStream::from(child.fds.remove(1));
@@ -272,9 +272,10 @@ fn attempt(start: &Start<'_>, staged: &Arc<stage::Staged>, profile: &Path, is_te
     }
 }
 
-/// PROGRAM spawned on PROFILE with its control socket at 3, and framed
-/// (`Shm` or `Dmabuf`) with its frame socket at 4, else headless.
-fn spawn_helper(program: &Path, profile: &Path, presentation: &Presentation) -> std::io::Result<spawn::Child> {
+/// PROGRAM spawned on PROFILE (as [`helper_argv`] takes it) with its control
+/// socket at 3, and framed (`Shm` or `Dmabuf`) with its frame socket at 4,
+/// else headless.
+fn spawn_helper(program: &Path, profile: (&Path, bool), presentation: &Presentation) -> std::io::Result<spawn::Child> {
     use std::os::unix::ffi::OsStringExt;
     let env = helper_env(romacs_vm::host::inherited_env()).into_iter().map(|(name, value)| [name.into_vec(), b"=".to_vec(), value.into_vec()].concat()).collect();
     let cwd = program.parent().unwrap_or(Path::new("/")).as_os_str().as_bytes().to_vec();
@@ -320,8 +321,13 @@ fn endpoint_roots(env: &[(std::ffi::OsString, std::ffi::OsString)], uid: u32) ->
 
 /// The helper's arguments and descriptors: its control socket at 3, and
 /// framed (`Shm` or `Dmabuf`) its frame socket at 4, else `--headless`.
-pub(crate) fn helper_argv(program: &Path, profile: &Path, presentation: &Presentation) -> (Vec<Vec<u8>>, Vec<(u32, End)>) {
+/// PROFILE is its directory and whether it is temporary: then no extension
+/// loads. Those the system lists (`/usr/share/chromium/extensions`) would be
+/// downloaded into each such profile and installed seconds later, and CEF can
+/// lose the requests of a page loading just then, which never finishes.
+pub(crate) fn helper_argv(program: &Path, (profile, temporary): (&Path, bool), presentation: &Presentation) -> (Vec<Vec<u8>>, Vec<(u32, End)>) {
     let mut argv: Vec<Vec<u8>> = [program.as_os_str().as_bytes(), b"--control-fd", b"3", b"--profile", profile.as_os_str().as_bytes()].iter().map(|a| a.to_vec()).collect();
+    if temporary { argv.push(b"--disable-extensions".to_vec()); }
     let mut fds = vec![(0, End::Null), (1, End::Null), (2, End::Writes), (3, End::Socket)];
     if presentation.uses_frame_socket() {
         argv.extend([b"--frames-fd".to_vec(), b"4".to_vec()]);
@@ -537,14 +543,17 @@ mod tests {
     #[test]
     fn helper_argv_selects_frames_fd_for_shm_and_dmabuf_and_headless_otherwise() {
         let dmabuf = Presentation::Dmabuf(proto::DmabufDisplay::from_raw(0xe280, vec![(0x3432_5241, 0)]).expect("dmabuf"));
-        let (h_argv, h_fds) = helper_argv(Path::new("/h"), Path::new("/p"), &Presentation::Headless);
+        let (h_argv, h_fds) = helper_argv(Path::new("/h"), (Path::new("/p"), true), &Presentation::Headless);
+        assert!(h_argv.contains(&b"--disable-extensions".to_vec()));
         assert!(h_argv.contains(&b"--headless".to_vec()) && !h_argv.contains(&b"--frames-fd".to_vec()));
         // `attempt` takes the kept ends in this order.
         let control = [(0, End::Null), (1, End::Null), (2, End::Writes), (3, End::Socket)];
         assert_eq!(h_fds, control);
         for framed in [&Presentation::Shm, &dmabuf] {
-            let (argv, fds) = helper_argv(Path::new("/h"), Path::new("/p"), framed);
+            let (argv, fds) = helper_argv(Path::new("/h"), (Path::new("/p"), false), framed);
             assert!(argv.contains(&b"--frames-fd".to_vec()) && !argv.contains(&b"--headless".to_vec()));
+            // The user's own profile keeps its extensions.
+            assert!(!argv.contains(&b"--disable-extensions".to_vec()));
             assert_eq!(argv[argv.len() - 2..], [b"--frames-fd".to_vec(), b"4".to_vec()]);
             assert_eq!(fds, [&control[..], &[(4, End::Socket)]].concat());
         }

@@ -141,7 +141,7 @@ To edit the value of a variable, use \\[describe-variable] to
 display a \"*Help*\" buffer, move point after the text
 \"Its value is\" and type \\`e' to invoke `help-fns-edit-variable'.
 
-Values that aren't readable by the Emacs Lisp reader can't be
+Values that aren't readable by the Lisp reader can't be
 edited even if this option is enabled."
   :type 'boolean
   :group 'help
@@ -899,106 +899,6 @@ the C sources, too."
              (function-get function 'disabled))
     (insert "  This function is disabled.\n")))
 
-(defun help-fns--first-release-regexp (symbol)
-  (let* ((name (symbol-name symbol))
-         (quoted (regexp-quote name)))
-    ;; We used to use just (concat "\\_<" (regexp-quote name) "\\_>"),
-    ;; which had the advantage of adapting to the various notational
-    ;; conventions we've used over the years in etc/NEWS*, but it was also
-    ;; leading to many false positives.  So we use a more restrictive regexp
-    ;; now (which can still lead to false positives, e.g. because we don't
-    ;; distinguish between occurrences of the same symbol for
-    ;; different purposes, such as function name, var name, face name,
-    ;; property name, ...).
-    (concat
-     ;; The main "canonical" occurrence of symbols is within '...'.
-     "'" quoted "'"
-     ;; Commands can also occur as `M-x blabla'.
-     "\\|M-x[ \t\n]+" quoted "\\_>"
-     ;; Other times we do '<key>' (<cmdname>).
-     "\\|(" quoted ")"
-     ;; Finally other times we just include sample code, which we will
-     ;; only recognize if it's indented by at least 2 spaces and start with
-     ;; an open paren.
-     "\\|^\\(?:  \\|\t\\)[ \t]*(\\(.*[( ']\\)?" quoted "\\_>")
-    ))
-
-
-(defun help-fns--first-release-override (symbol type)
-  "The first release defining SYMBOL of TYPE, or nil.
-TYPE indicates the namespace and is `fun' or `var'."
-  (let* ((sym-rel-file (expand-file-name "symbol-releases.eld" data-directory))
-         (tuples
-          (with-temp-buffer
-            (ignore-errors
-              (insert-file-contents sym-rel-file)
-              (goto-char (point-min))
-              (read (current-buffer))))))
-    (unless (cl-every (lambda (x) (and (= (length x) 3) (stringp (car x))))
-                      tuples)
-      (error "Bad %s format" sym-rel-file))
-    (car (rassoc (list type symbol) tuples))))
-
-(defun help-fns--first-release (symbol)
-  "Return the likely first release that defined SYMBOL, or nil."
-  ;; Code below relies on the etc/NEWS* files.
-  ;; FIXME: Maybe we should also use the */ChangeLog* files when available.
-  ;; FIXME: Maybe we should also look for announcements of the addition
-  ;; of the *packages* in which the function is defined.
-  (let* ((re (help-fns--first-release-regexp symbol))
-         (news (directory-files data-directory t "\\`NEWS\\(\\'\\|\\.\\)"))
-         (case-fold-search nil)
-         (place nil)
-         (first nil))
-    (with-temp-buffer
-      (dolist (f news)
-        (erase-buffer)
-        (insert-file-contents f)
-        (goto-char (point-min))
-        ;; Failed git merges can leave empty files that look like NEWS
-        ;; in etc.  Don't error here.
-        (when (search-forward "\n*" nil t)
-          (while (re-search-forward re nil t)
-            (let ((pos (match-beginning 0)))
-              (save-excursion
-                ;; Almost all entries are of the form "* ... in Emacs NN.MM."
-                ;; but there are also a few in the form "* Emacs NN.MM is a bug
-                ;; fix release ...".
-                (if (not (re-search-backward
-                          "^\\* \\(?:.* \\)?Emacs \\([0-9.]+[0-9]\\)"
-                          nil t))
-                    (message "Ref to %S found in non-versioned section in %S"
-                             symbol (file-name-nondirectory f))
-                  (let ((version (match-string 1)))
-                    (when (or (null first) (version< version first))
-                      (setq place (list f pos))
-                      (setq first version))))))))))
-    (when first
-      (make-text-button first nil 'type 'help-news 'help-args place))))
-
-(add-hook 'help-fns-describe-function-functions
-          #'help-fns--mention-first-function-release)
-(add-hook 'help-fns-describe-variable-functions
-          #'help-fns--mention-first-variable-release)
-
-(defun help-fns--mention-first-function-release (object)
-  (help-fns--mention-first-release object 'fun))
-
-(defun help-fns--mention-first-variable-release (object)
-  ;; Don't output anything if we've already output the :version from
-  ;; the `defcustom'.
-  (unless (memq 'help-fns--customize-variable-version
-                help-fns--activated-functions)
-    (help-fns--mention-first-release object 'var)))
-
-(defun help-fns--mention-first-release (object type)
-  (when (symbolp object)
-    (when-let* ((first (or (help-fns--first-release-override object type)
-                           (help-fns--first-release object))))
-      (with-current-buffer standard-output
-        (insert (format "  Probably introduced at or before Emacs version %s.\n"
-                        first))))))
-
 (declare-function shortdoc-display-group "shortdoc")
 (declare-function shortdoc-function-groups "shortdoc")
 
@@ -1332,28 +1232,19 @@ If ANY-SYMBOL is non-nil, don't insist the symbol be bound."
         0)))
 
 (defun describe-variable-custom-version-info (variable &optional type)
-  (let ((custom-version (get variable 'custom-version))
-	(cpv (get variable 'custom-package-version))
+  (let ((cpv (get variable 'custom-package-version))
         (type (or type "variable"))
 	(output nil))
-    (if custom-version
-	(setq output
-	      (format "  This %s was introduced, or its default value was changed, in\n  version %s of Emacs.\n"
-                      type custom-version))
-      (when cpv
-	(let* ((package (car-safe cpv))
-	       (version (if (listp (cdr-safe cpv))
-			    (car (cdr-safe cpv))
-			  (cdr-safe cpv)))
-	       (pkg-versions (assq package customize-package-emacs-version-alist))
-	       (emacsv (cdr (assoc version pkg-versions))))
-	  (if (and package version)
-	      (setq output
-		    (format (concat "  This %s was introduced, or its default value was changed, in\n  version %s of the %s package"
-				    (if emacsv
-					(format " that is part of Emacs %s" emacsv))
-				    ".\n")
-			    type version package))))))
+    (when cpv
+      (let* ((package (car-safe cpv))
+	     (version (if (listp (cdr-safe cpv))
+			  (car (cdr-safe cpv))
+			(cdr-safe cpv))))
+	(if (and package version)
+	    (setq output
+		  (format (concat "  This %s was introduced, or its default value was changed, in\n"
+				  "  version %s of the %s package.\n")
+			  type version package)))))
     output))
 
 ;;;###autoload
@@ -1597,7 +1488,7 @@ of a variable, to display a \"*Help*\" buffer, move point to
 the variable's value, usually after the text \"Its value is\", and
 type \\`e' to invoke this command.
 
-Values that aren't readable by the Emacs Lisp reader can't be edited
+Values that aren't readable by the Lisp reader can't be edited
 by this command."
   (declare (completion ignore))
   (interactive)
@@ -2375,19 +2266,18 @@ is enabled in the Help buffer."
       (buffer-string))))
 
 
-;; Widgets.
+;; Buttons, and what else a package shows for clicking.
 
 (defvar describe-widget-functions
-  '(button-describe widget-describe)
+  '(button-describe)
   "A list of functions for `describe-widget' to call.
 Each function should take one argument, a buffer position, and return
 non-nil if it described a widget at that position.")
 
 ;;;###autoload
 (defun describe-widget (&optional pos)
-  "Display a buffer with information about a widget.
-You can use this command to describe buttons (e.g., the links in a *Help*
-buffer), editable fields of the customization buffers, etc.
+  "Display a buffer with information about a widget, such as a button.
+You can use this command to describe the links in a *Help* buffer.
 
 Interactively, click on a widget to describe it, or hit RET to describe the
 widget at point.
@@ -2419,110 +2309,6 @@ one of them returns non-nil."
                        describe-widget-functions)
         (message "No widget found at that position")))))
 
-
-;;; Replacements for old lib-src/ programs.  Don't seem especially useful.
-
-;; Replaces lib-src/digest-doc.c.
-;;;###autoload
-(defun doc-file-to-man (file)
-  "Produce an nroff buffer containing the doc-strings from the DOC file."
-  (interactive (list (read-file-name "Name of DOC file: " doc-directory
-                                     internal-doc-file-name t)))
-  (or (file-readable-p file)
-      (error "Cannot read file `%s'" file))
-  (pop-to-buffer (generate-new-buffer "*man-doc*"))
-  (setq buffer-undo-list t)
-  (insert ".TH \"Command Summary for GNU Emacs\"\n"
-          ".AU Richard M. Stallman\n")
-  (insert-file-contents file)
-  (let (notfirst)
-    (while (search-forward "\^_" nil 'move)
-      (if (= (following-char) ?S)
-          (delete-region (1- (point)) (line-end-position))
-        (delete-char -1)
-        (if notfirst
-            (insert "\n.DE\n")
-          (setq notfirst t))
-        (insert "\n.SH ")
-        (insert (if (= (following-char) ?F) "Function " "Variable "))
-        (delete-char 1)
-        (forward-line 1)
-        (insert ".DS L\n"))))
-  (insert "\n.DE\n")
-  (setq buffer-undo-list nil)
-  (nroff-mode))
-
-;; Replaces lib-src/sorted-doc.c.
-;;;###autoload
-(defun doc-file-to-info (file)
-  "Produce a texinfo buffer with sorted doc-strings from the DOC file."
-  (interactive (list (read-file-name "Name of DOC file: " doc-directory
-                                     internal-doc-file-name t)))
-  (or (file-readable-p file)
-      (error "Cannot read file `%s'" file))
-  (let ((i 0) type name doc alist)
-    (with-temp-buffer
-      (insert-file-contents file)
-      ;; The characters "@{}" need special treatment.
-      (while (re-search-forward "[@{}]" nil t)
-        (backward-char)
-        (insert "@")
-        (forward-char 1))
-      (goto-char (point-min))
-      (while (search-forward "\^_" nil t)
-        (when (/= (following-char) ?S)
-          (setq type (char-after)
-                name (buffer-substring (1+ (point)) (line-end-position))
-                doc (buffer-substring (line-beginning-position 2)
-                                      (if (search-forward  "\^_" nil 'move)
-                                          (1- (point))
-                                        (point)))
-                alist (cons (list name type doc) alist))
-          (backward-char 1))))
-    (pop-to-buffer (generate-new-buffer "*info-doc*"))
-    (setq buffer-undo-list t)
-    ;; Write the output header.
-    (insert "\\input texinfo  @c -*-texinfo-*-\n"
-            "@setfilename emacsdoc.info\n"
-            "@settitle Command Summary for GNU Emacs\n"
-            "@finalout\n"
-            "\n@node Top\n"
-            "@unnumbered Command Summary for GNU Emacs\n\n"
-            "@table @asis\n\n"
-            "@iftex\n"
-            "@global@let@ITEM@item\n"
-            "@def@item{@filbreak@vskip5pt@ITEM}\n"
-            "@font@tensy cmsy10 scaled @magstephalf\n"
-            "@font@teni cmmi10 scaled @magstephalf\n"
-            "@def\\{{@tensy@char110}}\n" ; this backslash goes with cmr10
-            "@def|{{@tensy@char106}}\n"
-            "@def@{{{@tensy@char102}}\n"
-            "@def@}{{@tensy@char103}}\n"
-            "@def<{{@teni@char62}}\n"
-            "@def>{{@teni@char60}}\n"
-            "@chardef@@64\n"
-            "@catcode43=12\n"
-            "@tableindent-0.2in\n"
-            "@end iftex\n")
-    ;; Sort the array by name; within each name, by type (functions first).
-    (setq alist (sort alist (lambda (e1 e2)
-                              (if (string-equal (car e1) (car e2))
-                                  (<= (cadr e1) (cadr e2))
-                                (string-lessp (car e1) (car e2))))))
-    ;; Print each function.
-    (dolist (e alist)
-      (insert "\n@item "
-              (if (char-equal (cadr e) ?\F) "Function" "Variable")
-              " @code{" (car e) "}\n@display\n"
-              (nth 2 e)
-              "\n@end display\n")
-      ;; Try to avoid a save size overflow in the TeX output routine.
-      (if (zerop (setq i (% (1+ i) 100)))
-          (insert "\n@end table\n@table @asis\n")))
-    (insert "@end table\n"
-            "@bye\n")
-    (setq buffer-undo-list nil)
-    (texinfo-mode)))
 
 (defconst help-fns--function-numbers
   (make-hash-table :test 'equal :weakness 'value))

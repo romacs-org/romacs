@@ -13,6 +13,7 @@
 ;;; Code:
 
 (require 'cl-lib)
+(require 'romacs-agent-journal)
 (require 'romacs-agent-record)
 (require 'romacs-agent-transport)
 
@@ -128,8 +129,8 @@ from the bytes before alone, or nil."
              (string-to-number (or (match-string 1) (match-string 2))))))))
 
 ;;; Pure session row projection helpers: 23 columns, then its config
-;;; directory, its harness's own conversation id, its import's path and
-;; whether it owes its parent an end
+;;; directory, its harness's own conversation id, its import's path,
+;; whether it owes its parent an end and its turns
 
 (defun romacs-agent-store-row-parent (row)
   "The id of the session that delegated the one ROW is, or nil."
@@ -140,18 +141,33 @@ from the bytes before alone, or nil."
   (eql (nth 26 row) 1))
 
 (defun romacs-agent-store--row-of (row)
-  "The `romacs-agent' record constructed from session ROW alone."
+  "The `romacs-agent' record constructed from session ROW alone, its turns
+uncounted (`romacs-agent--turns-partial') when ROW says none."
   (pcase-let* ((`(,id ,dir ,harness ,provider ,model ,title ,cwd ,parent ,state ,last ,cost ,input ,done ,seen ,settled
-                  ,effort ,plan ,mode ,used ,window ,resume ,failed ,offer ,config-dir ,native . ,_)
+                  ,effort ,plan ,mode ,used ,window ,resume ,failed ,offer ,config-dir ,native ,_ ,_ ,turns)
                 row)
-               (harness (intern (if (and (stringp harness) (not (string-empty-p harness))) harness "unknown"))))
-    (romacs-agent--make-of-row
-     id dir harness provider model title cwd config-dir
-     (append (and parent (list :parent parent)) (and effort (list :effort effort))
-             (and (eql plan 1) (list :plan t)) (and resume (list :resume-at resume)))
-     (intern (or state "detached")) last cost input (or done 0) seen settled (eql failed 1) mode used window offer native)))
+               (harness (intern (if (and (stringp harness) (not (string-empty-p harness))) harness "unknown")))
+               (session
+                (romacs-agent--make-of-row
+                 id dir harness provider model title cwd config-dir
+                 (append (and parent (list :parent parent)) (and effort (list :effort effort))
+                         (and (eql plan 1) (list :plan t)) (and resume (list :resume-at resume)))
+                 (intern (or state "detached")) last cost input (or done 0) seen settled (eql failed 1) mode used window
+                 offer native)))
+    (if turns (setf (romacs-agent-turns session) turns)
+      (puthash session 0 romacs-agent--turns-partial))
+    session))
 
 ;;; Messages waiting in a session's queue (romacs#287)
+
+(defun romacs-agent--encodable-p (item)
+  "Whether ITEM is text JSON carries: its text, images and messages as
+its line and its record hold them.  One that is not (a raw byte, as a
+Lisp caller's string can hold) goes to no harness and no store."
+  (ignore-errors
+    (json-serialize (vconcat (list (romacs-agent-item-text item)) (romacs-agent-item-images item)
+                             (mapcar #'romacs-agent--message-json (romacs-agent-item-messages item))))
+    t))
 
 (defun romacs-agent-store--queued-file (id)
   "Path to session ID's kept queued messages file (`DIR/queued.json')."
@@ -372,6 +388,23 @@ Signal a user error if any kept row is missing or cannot be saved."
       (when (eq (car answer) 'error)
         (user-error "Message still queued unchanged: %s" (error-message-string (cadr answer)))))))
 
+(defun romacs-agent-store-queued-delivery (id items)
+  "Update delivery marks for ITEMS still saved for session ID.
+Read their live state after preparing the file: another attachment
+may already have written the item or retired its row on an echo."
+  (let ((changes (make-hash-table :test #'equal)))
+    (dolist (item items)
+      (when (romacs-agent-item-kept item) (puthash (romacs-agent-item-id item) item changes)))
+    (when (> (hash-table-count changes) 0)
+      (romacs-agent-store--queued-mutate
+       id
+       (lambda (rows)
+         (dolist (row rows rows)
+           (when-let* ((item (gethash (romacs-agent-item-id row) changes)))
+             (setf (romacs-agent-item-held row)
+                   (and (memq (romacs-agent-item-held item) '(sending written)) 'sending)))))
+       (lambda (answer) (when (eq (car answer) 'error) (signal (caadr answer) (cdadr answer))))))))
+
 (defun romacs-agent-store--queued-places (id places &optional sent done)
   "Move PLACES and remove SENT from session ID in one atomic write.
 PLACES pairs kept message IDs with positions.  SENT lists delivered
@@ -403,6 +436,58 @@ Call DONE with the result of the single write."
 (defun romacs-agent-store-queued-clear (id)
   "Let go of every message kept for session ID in `DIR/queued.json'."
   (romacs-agent-store--queued-mutate id #'ignore nil t))
+
+;; What waits in a queue is kept across a restart (romacs#287): the user's
+;; prompts and every other item that is all data.  One with a function
+;; (a tool's delivery, a send's check) has its own keeping, or none
+;; worth having after a restart.
+
+(defun romacs-agent--keepable-p (item)
+  "Whether ITEM is all data, so kept across a restart: not a hold's own
+prompt either, written at once or not at all."
+  (not (or (romacs-agent-item-delivered item) (romacs-agent-item-valid item) (romacs-agent-item-token item))))
+
+(defun romacs-agent--keep-item (session item &optional done)
+  "Keep ITEM, waiting in SESSION's queue, across a restart in `DIR/queued.json'
+when the agents' state root exists.  Marks the session (`romacs-agent-mark')
+and sets ITEM kept only once the durable write succeeds.  DONE, when given,
+receives `(ok VALUE)' or `(error ERR)', or `(ok nil)' when nothing is written;
+returns that same answer."
+  (if (not (and (romacs-agent--keepable-p item) (not (romacs-agent-item-kept item))
+                (file-directory-p (romacs-agent--state-root)) (romacs-agent--encodable-p item)))
+      (progn (when done (funcall done '(ok nil))) '(ok nil))
+    (setf (romacs-agent-item-id item) (or (romacs-agent-item-id item) (romacs-agent--uuid)))
+    (let ((result nil))
+      (romacs-agent-store-queued-put
+       (romacs-agent-id session) item
+       (lambda (answer)
+         (setq result answer)
+         (when (eq (car answer) 'ok)
+           (romacs-agent-mark (romacs-agent-id session) 'queued t)
+           (setf (romacs-agent-item-kept item) t))
+         (when done (funcall done answer))))
+      (or result '(ok t)))))
+
+(defun romacs-agent--unkeep-items (session items)
+  "Remove ITEMS from SESSION's saved queue in one write.
+Clear their kept flags only on success.  Leave the mark while any
+message remains on disk, including those of uncertain delivery."
+  (let* ((id (romacs-agent-id session))
+         (ids (cl-loop for item in items for key = (romacs-agent-item-id item)
+                       when (and key (or (romacs-agent-item-kept item)
+                                         (and (romacs-agent--keepable-p item)
+                                              (file-directory-p (romacs-agent--state-root)))))
+                       collect key)))
+    (if (null ids) '(ok nil)
+      (romacs-agent-store-queued-delete
+       id ids
+       (lambda (answer)
+         (when (eq (car answer) 'ok)
+           (dolist (item items) (setf (romacs-agent-item-kept item) nil))
+           (unless (or (cl-some #'romacs-agent-item-kept (romacs-agent-queue session))
+                       (condition-case nil (romacs-agent-store-queued id)
+                         (romacs-agent-store-unread t)))
+             (romacs-agent-mark id 'queued nil))))))))
 
 (provide 'romacs-agent-store)
 ;;; romacs-agent-store.el ends here

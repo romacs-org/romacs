@@ -11,6 +11,17 @@ service, NDJSON).
 - =romacs-mail serve= is the daemon.  It listens on
   =$XDG_RUNTIME_DIR/romacs/services/mail.sock=, creating the directory with
   mode 0700.  A second =serve= finds a live socket and exits 0.
+- One daemon at a time writes and sends: it holds a lock on
+  =<index>.lock= until its process ends, and a =serve= that finds the lock
+  taken and no socket waits for it.
+- A daemon retires when a =client= request comes from an editor with
+  another program (below), or by =romacs-mail stop [--socket PATH]=.  It
+  stops sync, closes its socket, reads nothing more, answers all it has
+  read, a =send= too, and exits; the editors' reconnect starts theirs.  A request it had not
+  read fails there as disconnected, and was not acted on.
+- A daemon of before =client= cannot retire.  Lisp asks it for nothing;
+  =stop= ends the process at its socket at once, which can cut a =send=
+  short, so =romacs-mail-restart-daemon= asks the user first.
 - Once bound, =serve= reads the index (and its =-wal=) through once on a
   background thread at nice 19, so the first threads opened after a
   restart do not wait on cold pages.  Errors end it quietly.
@@ -19,7 +30,7 @@ service, NDJSON).
   connects to the running one otherwise.
 - Lisp finds the binary beside the editor (=invocation-directory=), then on
   =PATH=, or where the option =romacs-mail-program= says.
-- The CLI (=romacs-mail search|show|tag|send|sync|status=) is a client of
+- The CLI (=romacs-mail search|show|tag|send|sync|status|stop=) is a client of
   the same socket and prints JSON.
 
 * Framing
@@ -28,7 +39,13 @@ One JSON object a line, JSON-RPC 2.0 shapes, as
 =lisp/agents/romacs-agent-rpc.el= frames them.  The longest line is
 1 MiB; bodies larger than that travel as a file path.
 
-- First line, from the daemon on accept:
+- The socket is there before the index is ready, so a client that is
+  connected waits for a daemon that lives, however long.  When an index of
+  before is upgraded the daemon first says
+  ={"jsonrpc":"2.0","method":"upgrading","params":{}}=, once.  Lisp then
+  refuses requests with that reason.  An =error= event before the next line
+  says why there will be no daemon, and the socket closes.
+- First line otherwise, once the index is ready:
   ={"hello":"romacs-mail","version":[1,1],"capabilities":[...],"max_line":1048576,"index":PATH}=.
   =capabilities= names the requests it serves, and =sent_copy_error= when
   =send= answers as below.
@@ -40,6 +57,58 @@ One JSON object a line, JSON-RPC 2.0 shapes, as
   gets exactly one reply.  Long requests (=send=) reply when done; the
   connection keeps serving others meanwhile.
 - Event: ={"jsonrpc":"2.0","method":E,"params":{...}}=, no id.
+
+* What names mail
+
+Whoever writes a mail chooses its Message-ID, so different mails can have
+one.  Files that agree in Message-ID, the sender's addresses and the date are
+copies of one mail; each mail is one message of the index.  Its name, =mail=
+in replies, is =ID~STAMP=: the Message-ID without the outer brackets, or for
+mail without one (none, empty, =<>=) =notmuch-sha1-= and the SHA-1 of its
+file, then the first 32 hex digits of a SHA-256.  That is of the addresses in
+=From=, in lower case and one a line, a newline, and its date in Unix seconds,
+empty when it has none.  In an address a backslash is =\\= and a newline
+=\n=; an entry that is a name alone counts as =\ NAME=.  The name comes from
+the mail alone, so an index built again gives the same.
+
+The numbers in replies (=id=, =thread=, =parent=) are the index's own.  A
+rebuilt index deals them out anew, a deleted message's goes to the next that
+comes, and threads that merge lose one.  They only match rows with each
+other and with events (=changed=).
+
+- =message= and =thread= in a request are names.  =thread= is that of any of
+  its messages, and means the thread that message is in when the daemon acts,
+  with whatever has joined it.  =thread= may be a list of them, what a view
+  shows: the first there still is counts.
+- The form of a text says what it is, in requests and queries.  In angle
+  brackets it is a Message-ID, =<ID>=, never a name.  Bare, what ends in a
+  stamp is a name, also when its mail is gone, and any other text a
+  Message-ID, as drafts, saved searches and desktops of before have it.  So a
+  stranger whose Message-ID is another mail's name neither blocks nor gets
+  what is asked by that name.  =message_id= in replies is bare for the editors
+  of before: put it in brackets to ask by it.
+- In a query, =id:"NAME"= and =thread:"NAME"=, or =id:"<ID>"= and
+  =thread:"<ID>"=, with a backslash before each =\= and ="= inside.  Exactly
+  one pair of brackets is taken off, so an ID may hold brackets, spaces or
+  =or=.  Any other bare text after =thread:= is a number.
+- A Message-ID in a search or as =thread= is every mail with that ID, which
+  are in one thread.  As =message=, and in what =tag= changes, it is =kind=
+  =invalid= when several have it, and the error names them.
+- An index from before names gets them at the first start, before the daemon
+  answers, in one transaction: one that breaks off, as on a full disk,
+  leaves the index as it was.  It reads the headers of every file, and has
+  the names and threads an index built again would.  A row that held files of
+  different mails becomes one for each, all with its tags.  Only =unread=,
+  =flagged=, =replied= and =deleted= are as each mail's own files say.  Where
+  those disagree the row's value stands, and also where all files of the row
+  agree and it says otherwise: it was changed in the index alone.  A file
+  that cannot be read stays with its row until it can.  The build of before
+  still opens that index, shows such mails as it did and may add mail.  The
+  next start names what it added and gives each mail back the tags it had.
+- A client says =client= first.  From then on a number where mail is named
+  is =kind= =invalid=, also inside a query.  Clients that never say it, the
+  editors of before, may still read by numbers, but =tag= takes none: what
+  they queued before a new index would change other mail.
 
 * Lists come from SQLite, not the socket
 
@@ -82,6 +151,10 @@ columns, one row per thread:
 | tags    | text    | the union of its messages' tags, sorted, one space between |
 | attach  | integer | 1 when a message has an attachment                         |
 
+The reply's =mail= is one more column, as SQL: the name of the thread's
+first message, which names it.  A page of 200 rows costs 0.2 ms
+more for it (50K messages).
+
 Order is =newest= descending, then =id=.  =romacs-rows-sql= notices a
 write only when it reads a page, so Lisp calls =romacs-rows-changed= on
 open lists when the =changed= event comes.  The daemon sends =changed= at
@@ -89,9 +162,18 @@ most once a second, so a long initial index does not keep redrawing lists.
 
 * Requests
 
+** client ={program?, retire?}=
+→ ={"retiring":BOOL}=.  This client gives no numbers (What
+names mail).  =program= is the =romacs-mail= file the client would start: when
+the daemon runs from another file, as after an install, it retires.  Lisp
+gives it until one retired for it, so that two editors with different
+programs do not take turns.  =retire= true asks in any case.
+
 ** search ={query, replace?, utc_offset?, limit?}=
-→ ={"from":S,"where":S,"args":[...],"search":N|null,"total":N?,"terms":[S...]?}=:
-pass =from=, =where= and =args= to =romacs-rows-sql=.  With =limit=,
+→ ={"from":S,"mail":S,"thread":S,"where":S,"args":[...],"search":N|null,"total":N?,"terms":[S...]?}=:
+pass =from=, =where= and =args= to =romacs-rows-sql=.  =thread= is SQL
+for the =id= of the thread that the mail named by its one =?= is in now: a
+list keeps its place by it.  With =limit=,
 a materialized result holds only the newest =limit= threads and =total=
 says how many match: a search shown as it is typed.  =terms= are the
 query's text terms (free words, phrases, =subject:= values, outside
@@ -109,7 +191,7 @@ re-runs =search= with =replace= for materialized views and calls
 Query language, the notmuch subset: =tag:T= =from:A= =to:A= =subject:W=
 =date:R= (=today=, =yesterday=, =7d..=, =7d..today=, =2026-11-01..2026-12-01=)
 =folder:F= (Maildir folder relative to the mail root, e.g. =MUSofia/Inbox=)
-=id:MESSAGE-ID= =thread:N=, free words (full text over subject, from, to
+=id:"NAME"= =thread:"NAME"=, free words (full text over subject, from, to
 and body; whole words, =word*= a prefix), =and= =or= =not= (=and= implied between terms), parentheses,
 "quoted phrases" and =*= (everything).  A term that names nothing is an
 error in every request, as its negation would be all mail: a blank value,
@@ -127,7 +209,7 @@ of the index).
 → ={"count":N}=, threads.  =utc_offset= as in =search=.
 
 ** hits ={query, threads, utc_offset?}=
-→ ={"hits":[{"thread":N,"message":N,"author":S,"snippet":S,"spans":[[START,END]...]}...]}=:
+→ ={"hits":[{"thread":N,"message":N,"mail":S,"author":S,"snippet":S,"spans":[[START,END]...]}...]}=:
 for each of =threads= (a list's shown rows), the newest message the
 query matches there, its sender (=author=, as =from_addr=) and the line of its body that holds its =terms=:
 first a line its author wrote, else a quoted one, whitespace collapsed,
@@ -139,7 +221,7 @@ query without text terms, is left out.  The reply comes when its files
 are read; the connection serves others meanwhile.
 
 ** filter ={thread, words}=
-→ ={"thread":N,"matches":[{"id":N,"snippet":S?,"spans":[...]?}...]}=:
+→ ={"thread":N,"matches":[{"id":N,"mail":S,"snippet":S?,"spans":[...]?}...]}=:
 the messages of =thread= holding every one of =words=, each anywhere in
 a word (what is typed so far) of the author, the subject or the lines
 the author wrote (quotes left out: who said it, not who quoted it).
@@ -164,32 +246,43 @@ folder =folder:F= takes.
 
 ** show ={thread}= or ={message}=
 → ={"messages":[M...]}=, oldest first: the thread's, or the one message
-=message= (a database id).  Each M:
+=message=.  Each M:
 
 #+begin_src json
-{"id": 12, "message_id": "...", "date": 1764900000,
+{"id": 12, "thread": 7, "mail": "ID~0123456789abcdef0123456789abcdef", "message_id": "ID", "date": 1764900000,
  "from": "Name <addr>", "to": "...", "cc": "...", "subject": "...",
  "tags": ["inbox", "unread"], "path": "/home/.../cur/...",
+ "digest": "a9993e36...",
  "body": "text", "body_file": null,
  "encrypted": false, "signed": false, "has_html": true,
  "attachments": [{"part": 2, "name": "a.pdf", "type": "application/pdf", "size": 1234}]}
 #+end_src
 
+Headers and text are of the first file of the message that can be read.
+=digest= is the SHA-1 of the file at =path=, the one shown.  Both are empty,
+and so is =body=, when no file can be read.
+
 =body= is the text/plain part, or the HTML part as text.  When it is over
 256 KiB, =body= is null and =body_file= names a temporary file holding it.
+Temporary files, these and those of =part= and =html=, are in a directory
+that the daemon makes in its =--tmp-dir=: =romacs-mail-files=, private
+(0700).  It writes to no other, not to a link and not to one with that name
+that others can read.  When it starts it removes what is over a week old
+there.
 =encrypted= or =signed= messages are decoded by Lisp from =path= (mm-decode
 and EPG, GNU's crypto path); =body= is then whatever plain text the daemon
 found, possibly empty.  =has_html= is true when the message has a
 non-empty HTML part, which =html= renders.
 
 ** tree ={thread, query?, utc_offset?}=
-→ ={"rows":[R...],"matches":[N...]?,"terms":[S...]?}=, one row per message in reply order: each root (by date)
-then its replies depth first, siblings by date.  Each R:
+→ ={"thread":N,"rows":[R...],"matches":[N...]?,"terms":[S...]?}=,
+one row per message in reply order: each root (by date) then its replies
+depth first, siblings by date.  Each R:
 
 #+begin_src json
-{"id": 12, "message_id": "m12@example.org", "parent": 11, "depth": 2,
+{"id": 12, "mail": "m12@example.org~0123456789abcdef0123456789abcdef", "parent": 11, "depth": 2,
  "name": "Ann", "from": "Ann <ann@example.org>", "date": 1764900000,
- "tags": ["inbox", "unread"], "snippet": "First own line of the body",
+ "tags": ["inbox", "unread"], "snippet": "",
  "subject": "Re: Topic", "subject_changed": false}
 #+end_src
 
@@ -208,16 +301,20 @@ makes it a root (=parent= null).  Lisp draws the reply graph from
 =depth=, for the rows it shows.  =snippet= is the first
 line the author wrote: quotes, attributions (=X writes:=, =On ... wrote:=),
 greetings and blank lines skipped, from the first 16 KiB of the file, at
-most 160 characters.  =subject_changed= is true for roots and when the
+most 160 characters.  It is empty here: once the files are read, the event
+=snippets= ={"thread":N,"snippets":{NAME:TEXT...}}= has them by =mail=, on
+this connection.  =subject_changed= is true for roots and when the
 subject, =Re:=/=Fwd:=/=[list]= stripped, differs from the parent's.
 With =query= (a tree opened from a search), =matches= are the ids of
 the messages it matches, as =search= would match them, and =terms= its
 text terms.
 
-** part ={message, part}=
+** part ={message, part, digest?}=
 → ={"path":S}=, a temporary file holding the decoded part, for Lisp to open.
+With =digest=, =show='s, only the file that was shown is read: =not_found=
+when it is gone.
 
-** html ={message, allow_scripts?, allow_remote_media?, block_forms?}=
+** html ={message, digest?, allow_scripts?, allow_remote_media?, block_forms?}=
 → ={"path":S, "tmp_dir":S}=, a private (0600) temporary =.html= file holding the
 message's HTML parts as one document for a browser view; =not_found= when
 the message has none (=has_html= false).  The flags default to the safe
@@ -248,9 +345,10 @@ data:= (plus remote) with =allow_scripts=; and =form-action 'none'= with
 ** tag ={query, add:[...], remove:[...]}=
 → ={"messages":N}=, how many messages changed.  The query is the language
 above, without the spam/deleted/muted exclusion; Lisp sends
-=thread:N= or =id:X= for one row.  A blank or missing query is an error, and
+=thread:"NAME"= or =id:"NAME"= for one row, as =change=.  A blank or missing query is an error, and
 all mail is =*=.  =change= in place of =query=, here and in =search=, is a
-query with no =*= anywhere, else an error: the agents' =mail_tag= sends it.
+query with no =*= anywhere and no name that no mail has (=not_found=), else
+an error: the agents' =mail_tag= sends it, and a command on what is at point.
 The change stands when the spam filter cannot learn from it: an =error=
 event says so.  =unread=, =flagged=, =replied= and
 =deleted= are kept in the Maildir flags too (S unset, F, R, T), by renaming

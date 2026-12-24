@@ -32,13 +32,13 @@ Examples:
 
 const ADVANCED: &str = "
 Startup and diagnostics:
-  --loadup              run Romacs's whole Lisp, as a launch does by default;
-                        after --gnu-lisp, undo it
-  --gnu-lisp            load GNU Lisp alone
+  --loadup              accepted for older launchers; every launch does it
   --world-store DIR     keep worlds in DIR (default $XDG_CACHE_HOME/romacs/worlds-2)
   --world-build         prepare the live and batch worlds without opening
                         a window, then exit. Before --batch, prepare only
                         the batch world in the selected store.
+  --world-preload LIB   before --batch, use a batch world of its own whose
+                        build also loaded the library LIB (test runners)
   --world-census        print what the base world of a live launch
                         holds, kind by kind (JSON), reading the store only
   --world-reset         forget the store's failed builds and what builds could
@@ -52,7 +52,7 @@ Startup and diagnostics:
                         compiled-Lisp store ahead of use, N at a time (default 4)
   ROMACS_WORLD=off      boot from source, without a world
   ROMACS_WORLD_STORE=DIR  as --world-store DIR, for the worlds alone (test runners)
-  ROMACS_COMPILED_LISP=on|off  load GNU-compiled-kind files through compiled
+  ROMACS_COMPILED_LISP=on|off  load Lisp libraries through compiled
                         artifacts (default: on in a live session, off in --batch)
   ROMACS_DIAGNOSTICS=1  print each paint, message, the render thread's frame counters
                         and the loadup tables on stderr (harnesses)
@@ -86,17 +86,16 @@ pub(super) struct Restart {
 }
 
 impl Restart {
-    /// Name the default mode among the flags: a restart may go to an older
-    /// build, whose default is another.
+    /// Name `--loadup` among the flags: a restart may go to an older build,
+    /// whose default is another.
     fn name_mode(&mut self) {
-        if !self.flags.iter().any(|flag| flag == "--loadup" || flag == "--gnu-lisp") {
+        if !self.flags.iter().any(|flag| flag == "--loadup") {
             self.flags.insert(0, "--loadup".to_owned());
         }
     }
 }
 
 pub(super) struct Session {
-    pub launch: startup::Launch,
     pub init: Init,
     pub restart: Restart,
     pub server: Server,
@@ -111,7 +110,7 @@ pub(super) struct Session {
 impl Default for Session {
     fn default() -> Self {
         Self {
-            launch: startup::Launch::Loadup, init: Init::User, restart: Restart::default(), server: Server::default(),
+            init: Init::User, restart: Restart::default(), server: Server::default(),
             socket: None, geometry: None, live: true, g1: false, force_gc: false, floor: None,
         }
     }
@@ -120,6 +119,7 @@ impl Default for Session {
 #[derive(Default)]
 pub(super) struct Worlds {
     store: Option<PathBuf>,
+    preload: Option<String>,
     build: bool,
     census: bool,
     reset: Option<bool>,
@@ -141,42 +141,49 @@ impl Worlds {
     fn batch(self, quick: bool, actions: Vec<String>) -> Result<(), String> {
         if self.build {
             if !actions.is_empty() { return Err("--world-build --batch takes no other arguments".into()); }
-            return batch::prepare(build_store(self.store)?);
+            return batch::prepare(build_store(self.store)?, self.preload.as_deref());
         }
         use_collector_threads();
         let (quick, args) = batch_line::order(actions, quick)?;
-        batch::run_emacs(args, quick, self.store)
+        batch::run_emacs(args, quick, self.store, self.preload)
     }
 
-    /// The named store wins. Otherwise try the installation before the user.
+    /// The store a launch would boot from: the one named, on the command line
+    /// or in the environment, else the installation's before the user's.
     fn show_census(&self) -> Result<(), String> {
         let user = || default_store().ok_or_else(|| "no world store".to_owned())
             .and_then(|store| world::census(&store));
-        let census = match &self.store {
-            Some(store) => world::census(store),
+        let census = match self.store.clone().or_else(batch::environment_store) {
+            Some(store) => world::census(&store),
             None => world::installed_store().map(|store| world::census(&store)).filter(Result::is_ok).unwrap_or_else(user),
         };
         println!("{}", census?);
         Ok(())
     }
 
+    /// Refuse the option only a batch session takes. Every way without
+    /// `--batch` asks before it starts anything.
+    fn without_batch(&self) -> Result<(), String> {
+        if self.preload.is_some() { Err("--world-preload needs --batch after it".into()) } else { Ok(()) }
+    }
+
     /// Census and build use the session's collector and tracing but no window.
     pub(super) fn prepare(self, session: &Session) -> Result<Option<Store>, String> {
-        let loadup = session.live && session.launch == startup::Launch::Loadup;
+        let live = session.live;
         if self.census {
-            if !loadup { return Err("--world-census needs a live launch without --gnu-lisp".into()); }
+            if !live { return Err("--world-census needs a live launch".into()); }
             self.show_census()?;
             return Ok(None);
         }
         if self.build {
-            if !loadup { return Err("--world-build needs a live launch without --gnu-lisp".into()); }
+            if !live { return Err("--world-build needs a live launch".into()); }
             let store = build_store(self.store)?;
             world::prepare(&world::open(store.clone())?)?;
             batch::prepare_beside(store);
             return Ok(None);
         }
         let named = self.store;
-        let path = match (loadup, romacs_vm::world::store::disabled()) {
+        let path = match (live, romacs_vm::world::store::disabled()) {
             (true, false) => named.clone().or_else(default_store),
             (true, true) => {
                 romacs_vm::host::event_line("romacs-world", &serde_json::json!({"mode": "source", "reason": "ROMACS_WORLD=off"}));
@@ -189,7 +196,7 @@ impl Worlds {
         if let Some(store) = path.as_ref().filter(|_| romacs_vm::world::store::building()) {
             world::build_here(&world::open(store.clone())?)?;
         }
-        if loadup && !romacs_vm::world::store::building() {
+        if live && !romacs_vm::world::store::building() {
             batch::configure_compiled_lisp(named.as_deref(), true, None);
         }
         Ok(Some(Store { path, try_installed: named.is_none() && batch::environment_store().is_none() }))
@@ -237,7 +244,16 @@ pub(super) fn parse(arguments: Vec<String>) -> Result<Command, String> {
         let end = match arg.as_str() {
             "--help" => { print!("{USAGE}"); None }
             "--help-all" => { print!("{USAGE}{ADVANCED}"); None }
-            "--version" => { println!("Romacs {}", env!("CARGO_PKG_VERSION")); None }
+            "--version" => {
+                // A restart asks a build this after the session's flags:
+                // one this build does not take is its answer.
+                if batch.is_none() {
+                    options.worlds.without_batch()?;
+                    visit_all(std::mem::take(&mut actions))?;
+                }
+                println!("Romacs {}", env!("CARGO_PKG_VERSION"));
+                None
+            }
             "--batch" | "-batch" => {
                 // GNU removes exact duplicates. A different spelling reaches
                 // command-line-1 as an unknown switch, before any action runs.
@@ -245,9 +261,10 @@ pub(super) fn parse(arguments: Vec<String>) -> Result<Command, String> {
                 continue;
             }
             _ if batch.is_some() => { batch_line::take_action(&mut actions, arg, &mut remaining); continue; }
-            "--loadup-report" => { loadup_report(remaining.collect())?; None }
-            "--compile-lisp-tree" => { batch::compile_lisp_tree(compile_jobs(remaining)?)?; None }
+            "--loadup-report" => { options.worlds.without_batch()?; loadup_report(remaining.collect())?; None }
+            "--compile-lisp-tree" => { options.worlds.without_batch()?; batch::compile_lisp_tree(compile_jobs(remaining)?)?; None }
             "--compile-lisp" => {
+                options.worlds.without_batch()?;
                 let file = remaining.next().ok_or("--compile-lisp needs a FILE")?;
                 batch::compile_lisp(file.into(), options.worlds.store)?;
                 None
@@ -285,8 +302,8 @@ fn dispatch(mut options: Options, actions: Vec<String>, batch: bool) -> Result<C
         options.worlds.batch(options.session.init == Init::Quick, actions)?;
         return Ok(Command::Finished(None));
     }
-    let mut actions = actions.into_iter();
-    while let Some(arg) = actions.next() { visit(&arg, &mut actions)?; }
+    options.worlds.without_batch()?;
+    visit_all(actions)?;
     if let Some(everything) = options.worlds.reset {
         options.worlds.reset(everything)?;
         return Ok(Command::Finished(None));
@@ -311,6 +328,7 @@ impl Options {
         let session = &mut self.session;
         match arg {
             "--world-build" => self.worlds.build = true,
+            "--world-preload" => self.worlds.preload = Some(remaining.next().ok_or("--world-preload needs a LIBRARY")?),
             "--world-census" => self.worlds.census = true,
             "--world-reset" => self.worlds.reset = Some(false),
             "--world-reset=all" => self.worlds.reset = Some(true),
@@ -353,14 +371,19 @@ impl Options {
                 let value = remaining.next().ok_or("missing GC floor")?;
                 session.floor = Some(value.parse::<usize>().map_err(|e| e.to_string())?);
             }
-            "--gnu-lisp" => session.launch = startup::Launch::GnuOnly,
-            "--loadup" => session.launch = startup::Launch::Loadup,
+            "--loadup" => {}
             _ => return Ok(false),
         }
         session.restart.flags.push(arg.to_owned());
         session.restart.flags.extend(operands);
         Ok(true)
     }
+}
+
+fn visit_all(actions: Vec<String>) -> Result<(), String> {
+    let mut actions = actions.into_iter();
+    while let Some(arg) = actions.next() { visit(&arg, &mut actions)?; }
+    Ok(())
 }
 
 fn visit(arg: &str, remaining: &mut Args) -> Result<(), String> {
@@ -399,8 +422,8 @@ fn loadup_report(exprs: Vec<String>) -> Result<(), String> {
         let mut vm = Vm::new();
         let report = startup::drive_loadup(&mut vm, &startup::lisp_dir())?;
         print!("{}", report.table());
-        eprintln!("romacs: {} ({:.1}s); GNU's dump would stop at {}", report.status(), report.seconds,
-                  report.gnu_would_stop().unwrap_or_else(|| "nothing".into()));
+        eprintln!("romacs: {} ({:.1}s); first failure: {}", report.status(), report.seconds,
+                  report.gnu_would_stop().unwrap_or_else(|| "none".into()));
         for expr in exprs {
             let printed = vm.eval_source(&expr).and_then(romacs_vm::Local::display);
             println!("eval\t{expr}\t{}", match printed { Ok(p) => p, Err(e) => format!("ERROR {e}") });
@@ -424,30 +447,34 @@ mod tests {
 
     #[test]
     fn quick_launch_survives_no_init_and_live_keeps_the_named_socket() {
-        let args = ["-Q", "--no-init", "--wayland", "probe", "--live", "--gnu-lisp", "--loadup", "--geometry", "900x640"];
+        let args = ["-Q", "--no-init", "--wayland", "probe", "--live", "--loadup", "--geometry", "900x640"];
         let Command::Session(options) = parse(args.map(str::to_owned).into()).unwrap() else { panic!("expected a session") };
         assert!(options.session.init == Init::Quick);
         assert!(options.session.live);
         assert_eq!(options.session.socket.as_deref(), Some("probe"));
-        assert_eq!(options.session.launch, startup::Launch::Loadup);
         assert_eq!(options.session.geometry, Some((900, 640)));
     }
 
-    /// A launch that names no mode runs the whole Lisp. `--loadup`, which
-    /// launchers and older builds' restarts pass, still says so.
+    /// `--loadup`, which launchers and older builds' restarts pass, is
+    /// accepted, and a restart names it, as the build it goes to may need it.
     #[test]
-    fn a_launch_runs_the_whole_lisp_unless_told_otherwise() {
-        let Command::Session(options) = parse(vec!["-q".to_owned()]).unwrap() else { panic!("expected a session") };
-        assert_eq!(options.session.launch, startup::Launch::Loadup);
-        assert_eq!(options.session.restart.flags, ["--loadup", "-q"], "a restart names the mode");
-        for (flag, launch) in [
-            ("--loadup", startup::Launch::Loadup), ("--gnu-lisp", startup::Launch::GnuOnly),
-        ] {
-            let Command::Session(options) = parse(vec![flag.to_owned()]).unwrap() else { panic!("expected a session") };
-            assert_eq!(options.session.launch, launch);
-            assert_eq!(options.session.restart.flags, [flag]);
+    fn a_restart_names_loadup_and_no_other_mode_is_known() {
+        for args in [vec!["-q"], vec!["--loadup", "-q"]] {
+            let args = args.into_iter().map(str::to_owned).collect();
+            let Command::Session(options) = parse(args).unwrap() else { panic!("expected a session") };
+            assert_eq!(options.session.restart.flags, ["--loadup", "-q"]);
         }
-        assert_eq!(parse(vec!["--no-gnu-lisp".to_owned()]).err().as_deref(), Some("unknown option --no-gnu-lisp"));
+        assert_eq!(parse(vec!["--gnu-lisp".to_owned()]).err().as_deref(), Some("unknown option --gnu-lisp"));
+    }
+
+    /// A restart from a session with worlds off asks its target
+    /// `FLAGS --version`: flags the target would refuse are refused there,
+    /// while the session still runs.
+    #[test]
+    fn version_answers_only_for_options_this_build_takes() {
+        let answer = |args: &[&str]| parse(args.iter().map(|&arg| arg.to_owned()).collect());
+        assert!(matches!(answer(&["--loadup", "-q", "--version"]), Ok(Command::Finished(None))));
+        assert_eq!(answer(&["--gnu-lisp", "--loadup", "--version"]).err().as_deref(), Some("unknown option --gnu-lisp"));
     }
 
     #[test]
@@ -489,6 +516,20 @@ mod tests {
             let error = parse(args.into_iter().map(str::to_owned).collect()).err().unwrap();
             assert_eq!(error, reason);
         }
+    }
+
+    /// `--world-preload` is a batch session's alone: every other way in
+    /// refuses it before it does anything, and its operand is never a switch.
+    #[test]
+    fn a_preload_without_batch_is_refused() {
+        for rest in [&[][..], &["--world-build"], &["--world-reset"], &["--world-reset=all"], &["--world-census"], &["file"],
+                     &["--compile-lisp", "/absent.el"], &["--compile-lisp-tree"], &["--loadup-report"], &["--version"]] {
+            for operand in ["ert", "--batch"] {
+                let args = ["--world-preload", operand].iter().chain(rest).map(ToString::to_string).collect();
+                assert_eq!(parse(args).err().as_deref(), Some("--world-preload needs --batch after it"), "{operand} {rest:?}");
+            }
+        }
+        assert_eq!(parse(vec!["--world-preload".to_owned()]).err().as_deref(), Some("--world-preload needs a LIBRARY"));
     }
 
     /// An operand that reads as `--batch` is the operand: no batch session

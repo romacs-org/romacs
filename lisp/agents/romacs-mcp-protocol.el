@@ -12,6 +12,8 @@
 (require 'romacs-mcp-peer)
 (require 'romacs-mcp-arguments)
 
+(autoload 'romacs-manual-answer "romacs-manual")
+
 (defcustom romacs-mcp-full-access t
   "Non-nil means MCP clients may evaluate arbitrary Lisp in this editor.
 When non-nil, the `romacs_eval' tool is listed and callable.  It runs
@@ -190,14 +192,15 @@ Custom handlers own additional constraints, including nested JSON Schema."
   arguments)
 
 (defconst romacs-mcp-instructions
-  "Romacs, a running programmable environment: any language, Emacs Lisp as glue. Start with romacs_identity \
+  "Romacs, a running programmable environment: any language, Elisp as glue. Start with romacs_identity \
 (the instance a fenced call names), romacs_observe (what the frame shows) and \
-romacs_eval (Emacs Lisp in the session). Others: buffers and files \
+romacs_eval (Elisp in the session). Others: buffers and files \
 (romacs_buffer_list/read/edit, romacs_file_write, romacs_visit); input \
 (romacs_send_keys, romacs_wait_idle); options (romacs_option_*); agents \
 (romacs_delegate_task, romacs_task_*, romacs_orchestrator_capabilities); restart \
 (romacs_restart*, romacs_call_outcome); development (romacs_lint, romacs_dev_*, romacs_live_*); \
-gnosis (gnosis_*); mail (mail_*); terminals (term_*). romacs_help lists them all, one line each."
+gnosis (gnosis_*); mail (mail_*); terminals (term_*). romacs_help lists them all, one line \
+each; with a query it answers from the Romacs manual."
   "What an MCP client is told at initialization: the entry points and the
 tools' groups, short, since every session pays for it.")
 
@@ -208,7 +211,7 @@ tools' groups, short, since every session pays for it.")
     ("input" "romacs_send_keys" "romacs_wait_idle")
     ("options" . "romacs_option_")
     ("agents" "romacs_settle" "romacs_delegate_task" "romacs_task_status" "romacs_task_read" "romacs_task_send" "romacs_task_list"
-     "romacs_task_watch" "romacs_task_schedule" "romacs_task_switch" "romacs_task_cancel" "romacs_task_adopt" "romacs_task_answer"
+     "romacs_task_objective" "romacs_task_watch" "romacs_task_schedule" "romacs_task_switch" "romacs_task_cancel" "romacs_task_adopt" "romacs_task_answer"
      "romacs_orchestrator_capabilities")
     ("restart" "romacs_restart" "romacs_restart_status" "romacs_restart_request" "romacs_call_outcome")
     ("development" "romacs_dev_check" "romacs_dev_guide" "romacs_lint" "romacs_live_update" "romacs_live_test" "romacs_usage_query")
@@ -221,7 +224,13 @@ tools' groups, short, since every session pays for it.")
   (let ((description (plist-get tool :description)))
     (if (functionp description) (funcall description) description)))
 
-(defun romacs-mcp--help (_arguments)
+(defun romacs-mcp--help (arguments)
+  "What the manual says of ARGUMENTS' query, or without one every tool.
+ARGUMENTS may be nil."
+  (let ((query (or (and arguments (romacs-mcp-arg arguments "query")) "")))
+    (if (string-blank-p query) (romacs-mcp--tool-index) (romacs-manual-answer query))))
+
+(defun romacs-mcp--tool-index ()
   "The tools offered, by group, each with its description's first sentence."
   (let ((groups (mapcar (lambda (g) (cons (car g) nil)) romacs-mcp--tool-groups))
         (other nil))

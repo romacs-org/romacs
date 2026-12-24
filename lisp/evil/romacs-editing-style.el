@@ -45,8 +45,8 @@ Rebind the prefix here to change both the active maps and the preview."
   "Display names paired with the symbols used in init files and saved preferences.")
 
 (defvar romacs-editing-style--saved nil
-  "Previous Evil mode, insert option, added Emacs modes, echo and Motion modes,
-then the buffers that ran Evil locally while global Evil was off.
+  "Previous Evil mode, insert option, added Emacs state modes, echo and Motion
+modes, then the buffers that ran Evil locally while global Evil was off.
 Non-nil also activates the Romacs leader in Evil's minor mode maps.")
 
 (defvar-local romacs-editing-style--prior-state nil)
@@ -203,7 +203,7 @@ local instance on exit.  Skip those calls for user-owned instances."
 
 (defcustom romacs-editing-style 'emacs
   "Editing style to apply at startup.
-Use ‘vim’ for Evil or ‘hybrid’ for Evil with Emacs insert bindings.
+Use ‘vim’ for Evil or ‘hybrid’ for Evil with Emacs-style insert bindings.
 Both load the bundled Evil package.  ‘emacs’ leaves existing user
 bindings alone.  Use `romacs-set-editing-style' to switch for this
 session or `romacs-save-editing-style' to persist a default."

@@ -166,6 +166,15 @@ next message goes."
          (romacs-agent--changed session)
          (romacs-agent--dispatch session))))))
 
+(defun romacs-agent--harness-unseen-p (session)
+  "Whether SESSION's persistent harness may run with no attachment here:
+its supervisor still listens.  A selection only recorded would leave it
+on the old one, and only a new harness is sure to take it."
+  (and (not (romacs-agent--per-turn-p session)) (not (eq (romacs-agent-state session) 'ended))
+       (not (romacs-agent-stopped session))
+       (not (process-live-p (romacs-agent-connection session)))
+       (when-let* ((socket (romacs-agent-host-socket session))) (file-exists-p socket))))
+
 (defun romacs-agent--selection-attachment (session)
   "Read SESSION's supervisor state for deciding how to apply a selection."
   (cond ((romacs-agent--harness-unseen-p session)
@@ -189,8 +198,13 @@ Return nil to commit it, or `wait', `restart' or `driver'."
         (append (list :state 'applying :waiting (mapcar #'car requests)
                       :timer (run-at-time romacs-agent-select-timeout nil #'romacs-agent--restart session))
                 (romacs-agent--without switch '(:state))))
-  (romacs-agent--changed session)
-  (dolist (request requests) (romacs-agent--line session (cdr request))))
+  (let ((connection (romacs-agent-connection session)))
+    (romacs-agent--changed session)
+    ;; A send can wait. Leave an incomplete switch to its confirmation timeout.
+    (cl-loop for (id . line) in requests
+             while (and (romacs-agent--control-ready-p session connection)
+                        (member id (plist-get (romacs-agent-pending-selection session) :waiting)))
+             do (romacs-agent--line session line))))
 
 (defun romacs-agent--apply-switch (session)
   "Put SESSION's armed selection in effect."
@@ -204,9 +218,22 @@ Return nil to commit it, or `wait', `restart' or `driver'."
                 route)))
     (pcase how
       ('wait t)
-      ('nil (romacs-agent--commit-switch session))
+      ('nil (romacs-agent--commit-switch session)
+            (unless route (romacs-agent--resume-promised session)))
       ('restart (romacs-agent--restart session))
       (_ (romacs-agent--write-switch session switch how)))))
+
+(defun romacs-agent--selection-ack (session event)
+  "Confirm EVENT's selection using any corrected effort the model reported."
+  (let ((id (plist-get event :request-id))
+        (switch (romacs-agent-pending-selection session))
+        (effort (plist-get event :effort)))
+    (when (plist-member event :effort)
+      (cond ((member id (plist-get switch :waiting))
+             (setf (romacs-agent-pending-selection session) (plist-put switch :effort effort)))
+            ((and (not switch) (romacs-agent--live-p session))
+             (romacs-agent--set-options session (plist-put (copy-sequence (romacs-agent-options session)) :effort effort)))))
+    (romacs-agent--select-answered session id (plist-get event :ok))))
 
 (defun romacs-agent--select-answered (session id ok)
   "The harness answered ID of SESSION's selection, confirming it when OK;
@@ -234,10 +261,21 @@ return whether ID was one.  A refusal restarts SESSION on the selection."
   "SESSION's selection is in effect: recorded, noted, and its messages go.
 Asked to another account while at its limit, it goes on there first
 \=(`romacs-agent--moved')."
+  (let (committed)
+    (unwind-protect
+        (progn (romacs-agent--install-selection session) (setq committed t))
+      ;; A failed or quit write can interrupt either route to this commit.
+      (unless committed (romacs-agent--release-limit-end session))))
+  (romacs-agent--dispatch session))
+
+(defun romacs-agent--install-selection (session)
+  "Apply SESSION's pending selection and record it before continuing its turn."
   (romacs-agent--cancel-select session)
   (let* ((from (romacs-agent--selection session))
          (switch (romacs-agent-pending-selection session))
          (limited (romacs-agent-limited session))
+         (move (and limited (plist-get switch :provider)
+                    (not (equal (plist-get switch :provider) (plist-get from :provider)))))
          (options (romacs-agent-options session))
          (to (romacs-agent--commit-move
               session (list :model (plist-get switch :model) :effort (plist-get switch :effort)
@@ -250,9 +288,10 @@ Asked to another account while at its limit, it goes on there first
           (romacs-agent-pending-selection session)
           (when (eq (plist-get switch :state) 'restarting)
             (list :state 'resuming)))
-    (when (and (plist-get switch :provider) (not (equal (plist-get switch :provider) (plist-get from :provider))))
-      (romacs-agent--moved session (plist-get from :provider) (plist-get to :provider) limited))
-    ;; One write: a stop before it leaves the selection to apply again.
+    ;; Once the manifest drops the switch, a restart must still load this
+    ;; task until its continuation is kept or its parent receives the end.
+    (when (and move (plist-get options :parent))
+      (romacs-agent-mark (romacs-agent-id session) 'owed t))
     (when (and (romacs-agent-segments session) (romacs-agent-harness-session session))
       (romacs-agent--record-segment session (romacs-agent-harness session)
                                     (romacs-agent-config-dir session)
@@ -267,68 +306,135 @@ Asked to another account while at its limit, it goes on there first
     (romacs-agent--note session (romacs-mcp--object "type" "selection"
                                                     "from" (romacs-agent--selection-object from)
                                                     "to" (romacs-agent--selection-object to)))
-    (romacs-agent--dispatch session)))
+    (when move
+      (romacs-agent--moved session (plist-get from :provider) (plist-get to :provider) limited))))
 
 (defun romacs-agent--restart (session)
   "Stop SESSION's harness to go on with its selection in a new one."
   (romacs-agent--cancel-select session)
   (let ((restart (list 'restart)))
+    (puthash session restart romacs-agent--relaunching)
     (setf (romacs-agent-pending-selection session)
-          (plist-put (plist-put (plist-put (romacs-agent-pending-selection session) :state 'restarting)
-                                :waiting nil)
-                     :restart restart))
-    (romacs-agent--changed session)
-    (romacs-agent--stop-then
-     session (lambda ()
-               (let ((switch (romacs-agent-pending-selection session)))
-                 (when (eq (plist-get switch :restart) restart)
-                   (setf (romacs-agent-pending-selection session) (plist-put switch :stopped t))
-                   (romacs-agent--changed session)
-                   (romacs-agent--restarted session)))))))
+          (append (list :state 'restarting :restart restart)
+                  (romacs-agent--without (romacs-agent-pending-selection session) '(:state :waiting :restart :stopped))))
+    (condition-case err
+        (progn
+          (romacs-agent--changed session)
+          (romacs-agent--stop-then
+           session (lambda ()
+                     (let ((switch (romacs-agent-pending-selection session)))
+                       (if (not (eq (plist-get switch :restart) restart))
+                           (romacs-agent--release-restart session restart)
+                         (setf (romacs-agent-pending-selection session) (plist-put switch :stopped t))
+                         (romacs-agent--changed session)
+                         (romacs-agent--restarted session))))))
+      ((error quit)
+       (romacs-agent--release-restart session restart)
+       (signal (car err) (cdr err))))))
 
 (defun romacs-agent--await-restart-exit (session)
   "Look again for SESSION's stopped supervisor to exit, once per restart:
-its connection closed before a tracked macOS supervisor exited.  The
-wait ends with the restart it belongs to, or a cancellation or settling.
-Expired, the selection waits armed again, as one restored does."
+only re-arm after losing the attachment to a tracked supervisor.
+A live attachment owns the next settle, however late it closes."
   (let* ((switch (romacs-agent-pending-selection session))
          (restart (plist-get switch :restart)))
     (unless (eq (plist-get switch :awaiting) restart)
       (setf (romacs-agent-pending-selection session) (plist-put switch :awaiting restart))
       (romacs-agent--when-gone
        session romacs-agent--exit-tries
-       (lambda () (and (eq (plist-get (romacs-agent-pending-selection session) :restart) restart)
-                       (romacs-agent--goes-on-p session)))
+       (lambda ()
+         (or (and (eq (plist-get (romacs-agent-pending-selection session) :restart) restart)
+                  (romacs-agent--goes-on-p session))
+             (progn (romacs-agent--release-restart session restart) nil)))
        (lambda () (romacs-agent--restarted session))
        (lambda ()
-         (setf (romacs-agent-pending-selection session)
-               (cons :state (cons 'armed (romacs-agent--without (romacs-agent-pending-selection session)
-                                                                '(:state :stopped :restart :awaiting :waiting)))))
-         (romacs-agent--keep-switch session)
-         (romacs-agent--changed session)
+         (if (process-live-p (romacs-agent-connection session))
+             (setf (plist-get (romacs-agent-pending-selection session) :awaiting) nil)
+           (romacs-agent--release-restart session restart)
+           (romacs-agent--rearm-switch session)
+           (romacs-agent--keep-switch session)
+           (romacs-agent--changed session))
          (romacs-agent--raise session (list :type 'error :text "Its harness did not stop for the selection: stop it, then resume it")))))))
+
+(defun romacs-agent-tools--withdraw-move (session)
+  "Withdraw SESSION's stalled target unless the user retargeted it.
+An outstanding stop still owns the restart, so messages wait until
+the harness comes back on the current account."
+  (let ((now (romacs-agent--selection session))
+        (wanted (romacs-agent--wanted session))
+        (move (plist-get (romacs-agent-limited session) :moving-to)))
+    (when (if move (equal move wanted)
+            (equal now (plist-put wanted :provider (romacs-agent-provider session))))
+      (condition-case err
+          (romacs-agent-select session (plist-get now :model) (plist-get now :effort) (plist-get now :provider))
+        (error (romacs-agent--raise session (list :type 'error :text (error-message-string err))))))))
+
+(defun romacs-agent--limit-allowed-p (session &optional restart)
+  "Whether SESSION may continue automatically after a limit or RESTART.
+Sleeping is reversible.  A user's explicit Stop is final for this retry."
+  (and (romacs-agent--goes-on-p session)
+       (not (eq (romacs-agent--stopped-state (romacs-agent-dir session)) 'ended))
+       (or (not restart) (eq restart (gethash session romacs-agent--relaunching)))))
+
+(defun romacs-agent--release-limit-end (session)
+  "Release SESSION's held end when its selection did not continue the turn."
+  (when (plist-get (romacs-agent-limited session) :moving)
+    (let ((from (romacs-agent-provider session)))
+      (romacs-agent--moved session from from (romacs-agent-limited session)))))
+
+(defun romacs-agent--discard-limit-switch (session)
+  "Cancel SESSION's selection and release its held turn after Stop."
+  (romacs-agent--cancel-select session)
+  (setf (romacs-agent-pending-selection session) nil)
+  (romacs-agent--keep-switch session)
+  (romacs-agent--changed session)
+  (romacs-agent--release-limit-end session)
+  ;; The attachment may have closed while this selection still held the queue.
+  (romacs-agent--resume-promised session))
 
 (defun romacs-agent--restarted (session)
   "Resume SESSION on its selection, once its harness and its unit are gone
 \(`romacs-agent--relaunch-gone-p'); not one cancelled or settled meanwhile."
-  (when (and (plist-get (romacs-agent-pending-selection session) :stopped)
-             (not (process-live-p (romacs-agent-connection session)))
-             (romacs-agent--goes-on-p session)
-             (or (romacs-agent--relaunch-gone-p session)
-                 (progn (romacs-agent--await-restart-exit session) nil)))
-    ;; Its unit stopped, confirmed: ended, whatever socket it left, so its
-    ;; journal is this server's to note the switch in.
-    (when (eq (romacs-agent-state session) 'detached) (setf (romacs-agent-state session) 'ended))
-    (let (launched)
-      (unwind-protect
-          (progn
-            (romacs-agent--commit-switch session)
-            (when romacs-agent--resume-function
-              ;; Its turn is over: what waits is next, not that turn again.
-              (funcall romacs-agent--resume-function session (and (romacs-agent-queue session) t))
-              (setq launched t)))
-        (when (and (not launched) (romacs-agent--finish-selection-resume session))
-          (romacs-agent--changed session))))))
+  (let* ((switch (romacs-agent-pending-selection session))
+         (restart (plist-get switch :restart)))
+    (when (plist-get switch :stopped)
+      (cond ((or (not (romacs-agent--goes-on-p session))
+                 (and (plist-get (romacs-agent-limited session) :moving)
+                      (not (romacs-agent--limit-allowed-p session restart))))
+             (when (eq switch (romacs-agent-pending-selection session))
+               (romacs-agent--release-restart session restart)
+               (romacs-agent--discard-limit-switch session)))
+            ((not (romacs-agent--relaunch-gone-p session))
+             (when (eq switch (romacs-agent-pending-selection session))
+               (romacs-agent--await-restart-exit session)))
+            ((and (eq switch (romacs-agent-pending-selection session)) (plist-get switch :stopped))
+             ;; Neither a second timer nor a settle during the copy may claim it.
+             (setf (romacs-agent-pending-selection session) (plist-put switch :stopped nil))
+             (romacs-agent--resume-selection session restart))))))
+
+(defun romacs-agent--resume-selection (session restart)
+  "Commit SESSION's selection and resume only while RESTART still owns it."
+  ;; Its unit stopped, confirmed: ended, whatever socket it left, so its
+  ;; journal is this server's to note the switch in.
+  (when (eq (romacs-agent-state session) 'detached) (setf (romacs-agent-state session) 'ended))
+  ;; Moving clears the limit.  Looking up the files or writing the
+  ;; manifest can let Stop run.
+  (let (launched)
+    (unwind-protect
+        (progn
+          (romacs-agent--commit-switch session)
+          (cond ((not (romacs-agent--limit-allowed-p session restart))
+                 (romacs-agent--dequeue session (cl-find romacs-agent--limit-continue (romacs-agent-queue session)
+                                                        :key #'romacs-agent-item-own :test #'equal)))
+                (romacs-agent--resume-function
+                 ;; Its turn is over: what waits is next, not that turn again.
+                 (romacs-agent--release-restart session restart)
+                 (funcall romacs-agent--resume-function session (and (romacs-agent-queue session) t))
+                 (setq launched t))))
+      (romacs-agent--release-restart session restart)
+      (when (and (not launched) (romacs-agent--finish-selection-resume session))
+        (romacs-agent--changed session)))
+    (unless launched (romacs-agent--resume-promised session))))
 
 ;;; Another instance of its harness
 
@@ -371,8 +477,7 @@ a stop before that copies it again."
               ;; that finds both reads the plain one.
               (when (string-suffix-p ".zst" target)
                 (delete-file (file-name-sans-extension target))))))))
-    (setf (romacs-agent-provider session) provider (romacs-agent-config-dir session) config-dir
-          (romacs-agent-limited session) nil)
+    (setf (romacs-agent-provider session) provider (romacs-agent-config-dir session) config-dir)
     (romacs-agent--changed session)))
 
 ;;; Continuing after a move at a usage limit
@@ -406,17 +511,27 @@ goes on there first, before anything waiting, as its harness comes back
 \=(`romacs-agent--go-on').  Those are told at once, with when that
 continuation is kept (`romacs-agent--enqueue-kept'), nil when none is made."
   (when limited
-    (let ((item (romacs-agent--limit-continuation from to (romacs-agent-done-seq session))))
-      (romacs-agent--run-hook
-       'romacs-agent-moved-functions session from to limited
-       (unless (or (equal to from) (not (romacs-agent--goes-on-p session))
-                   ;; Made already, a move a stop cut done again: the same one.
-                   (cl-find (romacs-agent-item-id item) (romacs-agent-queue session)
-                            :key #'romacs-agent-item-id :test #'equal))
-         (prog1 (romacs-agent--enqueue-kept session item)
-           (run-at-time 0 nil #'romacs-agent--go-on session)))))))
+    (let (kept)
+      (unless (equal to from)
+        (let* ((item (romacs-agent--limit-continuation from to (romacs-agent-done-seq session)))
+               (existing (cl-find (romacs-agent-item-id item) (romacs-agent-queue session)
+                                  :key #'romacs-agent-item-id :test #'equal)))
+          (when (and (not existing) (romacs-agent--limit-allowed-p session))
+            (setq kept (romacs-agent--enqueue-kept session item)))
+          (setf (romacs-agent-limited session) nil)
+          (romacs-agent--changed session)
+          ;; Keeping the prompt may itself wait.  A veto releases the end
+          ;; to the parent before any receipt has been written.
+          (unless (romacs-agent--limit-allowed-p session)
+            (romacs-agent--dequeue session (or existing item))
+            (setq to from kept nil))))
+      (romacs-agent--run-hook 'romacs-agent-moved-functions session from to limited kept)
+      (when kept
+        (run-at-time 0 nil (lambda ()
+                             (when (romacs-agent--limit-allowed-p session)
+                               (romacs-agent--go-on session))))))))
 
-(setq romacs-agent--selection-ack-function #'romacs-agent--select-answered
+(setq romacs-agent--selection-ack-function #'romacs-agent--selection-ack
       romacs-agent--settle-function #'romacs-agent--settle)
 
 (provide 'romacs-agent-selection)

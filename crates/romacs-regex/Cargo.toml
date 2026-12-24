@@ -3,7 +3,7 @@ name = "romacs-regex"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "GNU Emacs regexp engine (regex-emacs.c translation): compile, backtracker, Pike VM and a table-free existence DFA over internal-representation bytes"
+description = "GNU Emacs regular expressions over a matcher bounded in time and memory"
 
 # This crate must never depend on an evaluator. The matcher reads text as
 # bytes and asks its host about syntax, categories, and case folding through
@@ -16,15 +16,8 @@ romacs-snapshot = { path = "../romacs-snapshot" }
 memchr.workspace = true
 num_enum.workspace = true
 regex-automata.workspace = true
-rustc-hash.workspace = true
 smallvec.workspace = true
-static_assertions.workspace = true
-strum.workspace = true
-tracing.workspace = true
 unicode-general-category.workspace = true
-
-[dev-dependencies]
-tracing-subscriber.workspace = true
 
 [lints]
 workspace = true

@@ -35,9 +35,8 @@ as :exit, nil when it did not start, and :output."
   (car (warm-restart-check-identity check)))
 
 (defun warm-restart-check--world-p (side)
-  "Whether SIDE starts from a world: the last mode it names is `--loadup'."
-  (and (equal "--loadup" (cl-find-if (lambda (flag) (member flag romacs-restart--modes))
-                                     (plist-get side :flags) :from-end t))
+  "Whether SIDE starts from a world: it names `--loadup'."
+  (and (member "--loadup" (plist-get side :flags))
        (not (equal "off" (getenv-internal "ROMACS_WORLD" (romacs-restart--side-environment side))))))
 
 (defun warm-restart-check--command (side state)

@@ -5,7 +5,7 @@
 
 ;; lisp/ui/romacs-ui.el's formatters and lisp/ui/romacs-ui-faces.el's
 ;; theme derivation: GPU rule specs, pills, chips, fitting, key-value
-;; blocks, headings, callouts, and contrast floors across themes.
+;; blocks, headings, and contrast floors across themes.
 
 ;;; Code:
 
@@ -130,23 +130,15 @@
     (should (member '(space :align-to right :rule hairline) (romacs-ui-tests--runs open 'display)))
     (should-not (string-search "\n" open))))
 
-(ert-deftest romacs-ui-callout-rails-each-line-on-a-band ()
-  (let ((callout (romacs-ui-callout "one\ntwo" :tone 'warning :title "Heads up")))
-    (should (equal (substring-no-properties callout) "▌ Heads up\n▌ one\n▌ two\n"))
-    (should (equal (get-text-property 0 'face callout) '(romacs-ui-callout-rail-warning romacs-ui-callout-warning)))
-    (should (memq 'romacs-ui-callout-warning (ensure-list (get-text-property (string-search "one" callout) 'face callout))))
-    (should (memq 'romacs-ui-callout-warning (ensure-list (get-text-property (1- (length callout)) 'face callout))))))
-
-(ert-deftest romacs-ui-callout-rail-is-one-gpu-bar-on-a-graphic-display ()
-  ;; Batch keeps the `▌'; a graphic display draws each line's rail as a
-  ;; full-height `rail' stretch, so the lines' rails meet with no notch.
-  (should-not (get-text-property 0 'display (romacs-ui-callout "x")))
+(ert-deftest romacs-ui-rail-is-one-gpu-bar-on-a-graphic-display ()
+  ;; Batch keeps the `▌'; a graphic display draws a full-height `rail'
+  ;; stretch, so the rails of rows one under another meet with no notch.
+  (should-not (get-text-property 0 'display (romacs-ui-rail 'romacs-ui-error)))
   (cl-letf (((symbol-function 'display-graphic-p) (lambda (&rest _) t)))
-    (let ((callout (romacs-ui-callout "one\ntwo" :tone 'error :title "Failed")))
-      (should (equal (substring-no-properties callout) "▌ Failed\n▌ one\n▌ two\n"))
-      (dolist (start '(0 9 15))
-        (should (equal (get-text-property start 'display callout) '(space :width 1 :rule rail)))
-        (should (memq 'romacs-ui-callout-rail-error (ensure-list (get-text-property start 'face callout))))))))
+    (let ((rail (romacs-ui-rail 'romacs-ui-error)))
+      (should (equal (substring-no-properties rail) "▌"))
+      (should (eq (get-text-property 0 'face rail) 'romacs-ui-error))
+      (should (equal (get-text-property 0 'display rail) '(space :width 1 :rule rail))))))
 
 (ert-deftest romacs-ui-state-slots-fill-two-columns ()
   (let ((slots (romacs-ui-state-slots (list "●" nil "!"))))
@@ -194,12 +186,21 @@
     ;; A light theme's gamut-starved hue (teal) reads lighter, at 4.5:1.
     (cl-loop for face across romacs-ui-hue-faces
              do (funcall check face (list bg) (if (romacs-ui-faces-light-p bg) 4.5 5.5)))
-    (dolist (tone romacs-ui-callout-tones)
-      (let ((tint (romacs-ui-tests--attr specs (romacs-ui-faces--tone-face 'callout tone) :background)))
-        (funcall check (romacs-ui-faces--tone-face 'callout-rail tone) (list tint) 4.5)
-        ;; Text keeps 7:1 on a band, or most of a low-contrast theme's own.
+    (dolist (tone (remq 'muted romacs-ui-surface-tones))
+      (let ((tint (romacs-ui-tests--attr specs (romacs-ui-surface-face tone) :background)))
+        (funcall check (intern (format "romacs-ui-%s" tone)) (list tint) 4.5)
+        ;; Text keeps 7:1 on a card, or most of a low-contrast theme's own.
         (should (>= (+ 0.01 (romacs-color-contrast (plist-get colours :fg) tint))
                     (min 7.0 (* 0.85 (romacs-color-contrast (plist-get colours :fg) bg)))))))))
+
+(ert-deftest romacs-ui-tests-card-note-reads-on-every-surface ()
+  "What is written small on a card reads there, whatever its tint."
+  (dolist (palette romacs-ui-tests--themes)
+    (let* ((specs (romacs-ui-faces-derive (cdr palette)))
+           (note (plist-get (cdr (assq 'romacs-ui-card-note specs)) :foreground)))
+      (dolist (spec specs)
+        (when (string-prefix-p "romacs-ui-surface" (symbol-name (car spec)))
+          (should (>= (+ 0.01 (romacs-color-contrast note (plist-get (cdr spec) :background))) 4.5)))))))
 
 (ert-deftest romacs-ui-faces-part-a-light-themes-teal-and-warning ()
   ;; Catppuccin Latte: teal, starved of chroma, stands off green and blue
@@ -349,33 +350,37 @@ Nord's frost cyan on info.")
       (should (cl-every #'numberp hues))
       (cl-loop for (h . rest) on hues do (should (romacs-ui-faces--apart-p h rest 35))))))
 
-(ert-deftest romacs-ui-faces-tint-callouts-at-one-weight ()
-  ;; One Oklch lightness step off the background (up on a dark theme, at
-  ;; least to 0.2 near black; down on a light one), one low chroma, a hue
-  ;; of its own per tone.
+(ert-deftest romacs-ui-faces-tint-cards-at-one-weight ()
+  ;; One Oklch lightness step: up from the lighter of background and
+  ;; floating glass on a dark theme, at least to 0.25 near black, so a card
+  ;; stands out on either; down from the background on a light one.  One
+  ;; low chroma, a hue of its own per tone.
   (pcase-dolist (`(,name . ,colours) (append (list (assq 'dark romacs-ui-tests--themes))
                                              romacs-ui-tests--accent-themes romacs-ui-tests--collapsing-themes))
     (ert-info ((format "%s" name))
       (let* ((specs (romacs-ui-faces-derive colours))
              (bg (car (romacs-color-oklab (plist-get colours :bg))))
-             (tints (mapcar (lambda (tone) (romacs-ui-tests--attr specs (romacs-ui-faces--tone-face 'callout tone) :background))
-                            romacs-ui-callout-tones)))
+             (base (max bg (car (romacs-color-oklab (plist-get colours :glass)))))
+             (tints (mapcar (lambda (tone) (romacs-ui-tests--attr specs (romacs-ui-surface-face tone) :background))
+                            '(info warning note error))))
         (should (= (length (delete-dups (copy-sequence tints))) (length tints)))
         (dolist (tint tints)
           (pcase-let ((`(,l ,a ,b) (romacs-color-oklab tint)))
             (should (< (sqrt (+ (* a a) (* b b))) 0.045))
             (if (< bg 0.5)
-                (should (< (abs (- l (max (+ bg 0.045) 0.2))) 0.012))
+                ;; Less only where the text needs it.
+                (should (or (< (abs (- l (max (+ base 0.045) 0.25))) 0.012)
+                            (and (< (+ bg 0.03) l (+ base 0.045)) (< (romacs-color-contrast (plist-get colours :fg) tint) 8.0))))
               (should (< (abs (- l (- bg 0.035))) 0.006)))))))))
 
-(ert-deftest romacs-ui-faces-cover-every-face-and-tint-callouts ()
+(ert-deftest romacs-ui-faces-cover-every-face-and-tint-cards ()
   (let ((specs (romacs-ui-faces-derive (cdr (assq 'dark romacs-ui-tests--themes)))))
     (dolist (spec specs) (should (facep (car spec))))
     (should (= (length specs) (length (delete-dups (mapcar #'car specs)))))
     (should (assq 'romacs-ui-flash specs))
     (should (plist-get (alist-get 'romacs-ui-chip-accent specs) :box))
-    (should-not (equal (romacs-ui-tests--attr specs 'romacs-ui-callout-info :background)
-                       (romacs-ui-tests--attr specs 'romacs-ui-callout-error :background)))))
+    (should-not (equal (romacs-ui-tests--attr specs 'romacs-ui-surface-info :background)
+                       (romacs-ui-tests--attr specs 'romacs-ui-surface-error :background)))))
 
 (ert-deftest romacs-ui-faces-without-colours-keep-their-defaults ()
   (should-not (romacs-ui-faces-derive '(:bg nil :fg nil)))
@@ -401,7 +406,7 @@ Nord's frost cyan on info.")
   (should (memq #'romacs-ui-faces-refresh romacs-chrome-faces-functions)))
 
 (ert-deftest romacs-ui-kit-files-carry-no-raw-colours ()
-  (dolist (file '("romacs-ui.el" "romacs-ui-faces.el" "romacs-ui-motion.el" "romacs-ui-showcase.el"))
+  (dolist (file '("romacs-ui.el" "romacs-ui-card.el" "romacs-ui-faces.el" "romacs-ui-motion.el" "romacs-ui-showcase.el"))
     (with-temp-buffer
       (insert-file-contents (locate-library file t))
       (goto-char (point-min))

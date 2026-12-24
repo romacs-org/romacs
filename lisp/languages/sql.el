@@ -238,7 +238,7 @@
 ;;; Allow customization
 
 (defgroup SQL nil
-  "Running a SQL interpreter from within Emacs buffers."
+  "Running a SQL interpreter from within buffers."
   :version "20.4"
   :group 'languages
   :group 'processes)
@@ -254,7 +254,7 @@
   "Default password.
 If you customize this, the value will be stored in your init
 file.  Since that is a plaintext file, this could be dangerous."
-  :type 'string
+  :type '(string :secret ?*)
   :risky t)
 
 (defcustom sql-database ""
@@ -955,7 +955,7 @@ a local variable.")
   "If non-nil, name of the file to read/write input history.
 
 You have to set this variable if you want the history of your commands
-saved from one Emacs session to the next.  If this variable is set,
+saved from one Romacs session to the next.  If this variable is set,
 exiting the SQL interpreter in an SQLi buffer will write the input
 history to the specified file.  Starting a new process in a SQLi buffer
 will read the input history from the specified file.
@@ -1029,7 +1029,7 @@ You will find the file in your Orant\\bin directory."
 (defcustom sql-oracle-scan-on t
   "Non-nil if placeholders should be replaced in Oracle SQLi.
 
-When non-nil, Emacs will scan text sent to sqlplus and prompt
+When non-nil, Romacs will scan text sent to sqlplus and prompt
 for replacement text for & placeholders as sqlplus does.  This
 is needed on Windows where SQL*Plus output is buffered and the
 prompts are not shown until after the text is entered.
@@ -1045,7 +1045,7 @@ In older versions of SQL*Plus, this was the SET SCAN OFF command."
 (defcustom sql-db2-escape-newlines nil
   "Non-nil if newlines should be escaped by a backslash in DB2 SQLi.
 
-When non-nil, Emacs will automatically insert a space and
+When non-nil, Romacs will automatically insert a space and
 backslash prior to every newline in multi-line SQL statements as
 they are submitted to an interactive DB2 session."
   :version "24.3"
@@ -1696,33 +1696,6 @@ regular expressions are created during compilation by calling the
 function `regexp-opt'.  Therefore, take a look at the source before
 you define your own `sql-mode-ansi-font-lock-keywords'.  You may want
 to add functions and PL/SQL keywords.")
-
-(defun sql--oracle-show-reserved-words ()
-  ;; This function is for use by the maintainer of SQL.EL only.
-  (if (or (and (not (derived-mode-p 'sql-mode))
-               (not (derived-mode-p 'sql-interactive-mode)))
-          (not sql-buffer)
-          (not (eq sql-product 'oracle)))
-      (user-error "Not an Oracle buffer")
-
-    (let ((b "*RESERVED WORDS*"))
-      (sql-execute sql-buffer b
-                   (concat "SELECT "
-                           "  keyword "
-                           ", reserved AS \"Res\" "
-                           ", res_type AS \"Type\" "
-                           ", res_attr AS \"Attr\" "
-                           ", res_semi AS \"Semi\" "
-                           ", duplicate AS \"Dup\" "
-                           "FROM V$RESERVED_WORDS "
-                           "WHERE length > 1 "
-                           "AND SUBSTR(keyword, 1, 1) BETWEEN 'A' AND 'Z' "
-                           "ORDER BY 2 DESC, 3 DESC, 4 DESC, 5 DESC, 6 DESC, 1;")
-                   nil nil)
-      (with-current-buffer b
-        (setq-local sql-product 'oracle)
-        (sql-product-font-lock t nil)
-        (font-lock-mode +1)))))
 
 (defvar sql-mode-oracle-font-lock-keywords
   (eval-when-compile
@@ -4170,7 +4143,7 @@ For information on how to create multiple SQLi buffers, see
 
 Note that SQL doesn't have an escape character unless you specify
 one.  If you specify backslash as escape character in SQL, you
-must tell Emacs.  Here's how to do that in your init file:
+must tell Romacs.  Here's how to do that in your init file:
 
 \(add-hook \\='sql-mode-hook
           (lambda ()

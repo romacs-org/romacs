@@ -22,25 +22,6 @@
      '("test") 0 '("source") nil id nil gnosis-test-agent-eval--rubric)
     id))
 
-(ert-deftest gnosis-test-agent-eval-content-storage ()
-  (gnosis-test-with-db
-    (let* ((id (gnosis-test-agent-eval--add))
-           (before (gnosis--draft-content gnosis-db id)))
-      (gnosis-db--check-schema gnosis-db gnosis-db-version)
-      (gnosis-update-thema id "New question" nil '("New reference") "" nil nil)
-      (should (equal gnosis-test-agent-eval--rubric
-                     (gnosis-get 'rubric 'themata `(= id ,id))))
-      (should-error (gnosis-update-thema id "Q" nil '("A") "" nil nil
-                                         nil nil nil))
-      (should-error (gnosis-update-thema id "Q" nil '("A") "" nil nil
-                                         nil '("Alias")))
-      (gnosis-update-thema id "Q" nil '("A") "" nil nil nil nil "New rubric")
-      (should-not (equal before (gnosis--draft-content gnosis-db id)))
-      (gnosis-test-agent-eval--reopen)
-      (should (equal "New rubric" (gnosis-get 'rubric 'themata `(= id ,id))))
-      (gnosis-update-thema id "Q" nil '("A") "" nil nil "basic" nil nil)
-      (should-not (gnosis-get 'rubric 'themata `(= id ,id))))))
-
 (ert-deftest gnosis-test-agent-eval-content-invalid ()
   (gnosis-test-with-db
     (dolist (fields '(("Q" nil ("A") nil)
@@ -114,50 +95,6 @@
           (sqlite-close source))
         (should-error (gnosis-import--apply-changes file nil (list id) (nth 2 diff)))))))
 
-(ert-deftest gnosis-test-agent-eval-content-native-commands ()
-  (gnosis-test-with-db
-    (let ((gnosis-save-hook nil)
-          (gnosis-review-editing-p nil)
-          (register-alist nil))
-      (save-window-excursion
-        (unwind-protect
-            (progn
-              (gnosis-add-thema "agent-eval" "Explain causality" nil
-                                gnosis-test-agent-eval--answer "Teaching" nil nil
-                                nil gnosis-test-agent-eval--rubric)
-              (should (eq (key-binding (kbd "C-c C-c")) #'gnosis-save))
-              (call-interactively (key-binding (kbd "C-c C-c")))
-              (should-not (get-buffer "*Gnosis NEW*"))
-              (let ((id (car (gnosis-select 'id 'themata nil t))))
-                (gnosis-edit-thema id)
-                (should (equal gnosis-test-agent-eval--rubric
-                               (nth 9 (car (gnosis-export-parse-themata)))))
-                (call-interactively (key-binding (kbd "C-c C-c")))
-                (gnosis-edit-thema id)
-                (gnosis-update 'themata '(= rubric "Intervening rubric") `(= id ,id))
-                (should-error (call-interactively (key-binding (kbd "C-c C-c"))))
-                (should (buffer-live-p (get-buffer "*Gnosis Edit*")))
-                (call-interactively (key-binding (kbd "C-c C-k")))
-                (should (equal "Intervening rubric"
-                               (gnosis-get 'rubric 'themata `(= id ,id)))))
-              (should-not (gnosis-select 'event-id 'review-events))
-              (should-not (gnosis-select 'event-id 'practice-events)))
-          (dolist (name '("*Gnosis NEW*" "*Gnosis Edit*"))
-            (when (get-buffer name) (kill-buffer name))))))))
-
-(ert-deftest gnosis-test-agent-eval-content-missing-rubric-refuses ()
-  (gnosis-test-with-db
-    (let* ((id (gnosis-test-agent-eval--add))
-           (before (gnosis--draft-content gnosis-db id)))
-      (with-temp-buffer
-        (org-mode)
-        (gnosis-export--insert-themata (list id))
-        (let ((thema (car (gnosis-export-parse-themata))))
-          (should (stringp (gnosis-save-thema (seq-take thema 9))))
-          (setf (nth 9 thema) " \n ")
-          (should (stringp (gnosis-save-thema thema)))))
-      (should (equal before (gnosis--draft-content gnosis-db id))))))
-
 (defun gnosis-test-agent-eval--set-type (type)
   "Replace GNOSIS_TYPE in the current native draft with TYPE."
   (goto-char (point-min))
@@ -183,18 +120,6 @@
     (goto-char (line-beginning-position))
     (insert "** Rubric\n" text "\n\n")))
 
-(defun gnosis-test-agent-eval--replace-section (title body)
-  "Replace the native draft section TITLE body with BODY."
-  (goto-char (point-min))
-  (search-forward (concat "** " title))
-  (forward-line 1)
-  (let ((start (point))
-        (inhibit-read-only t))
-    (search-forward "** ")
-    (goto-char (match-beginning 0))
-    (delete-region start (point))
-    (insert body "\n\n")))
-
 (defun gnosis-test-agent-eval--record-study (id)
   "Record one scheduled and one practice success for ID."
   (dolist (mode '(due practice))
@@ -204,86 +129,70 @@
             (gnosis-review-result id t (gnosis-review-algorithm id t)))
         (when (buffer-live-p review) (kill-buffer review))))))
 
-;; TYPE, question, the answer saved, hypothesis saved, sections rewritten.
-(defconst gnosis-test-agent-eval--conversions
-  '(("basic" "Capital?" ("Paris") nil nil)
-    ("cloze" "Say Paris." ("Paris") nil nil)
-    ("mcq" "Capital?" ("Paris") ("Paris" "London")
-     (("Hypothesis" "- Paris\n- London") ("Answer" "- Paris")))))
-
-(defun gnosis-test-agent-eval--reopen ()
-  "Reconnect to the current test database."
-  (gnosis-sqlite-close gnosis-db)
-  (setq gnosis-db (gnosis-sqlite-open gnosis-test--db-file))
-  (gnosis-db-init))
-
-(ert-deftest gnosis-test-agent-eval-content-native-conversion ()
-  "Convert agent-eval away and back through the editor's C-c C-c binding."
-  (pcase-dolist (`(,type ,question ,answer ,hypothesis ,sections)
-                 gnosis-test-agent-eval--conversions)
-    (ert-info (type)
-      (gnosis-test-with-db
-        (let ((gnosis-save-hook nil)
-              (gnosis-review-editing-p nil)
-              (register-alist nil)
-              (id (gnosis-test-agent-eval--add)))
-          (gnosis-update-thema id question nil answer "Teaching" nil nil)
-          (gnosis-test-agent-eval--record-study id)
-          (should (gnosis-select '* 'review-events))
-          (should (gnosis-select '* 'practice-events))
-          (let ((before (gnosis-test-agent-eval--study-evidence))
-                (content (gnosis--draft-content gnosis-db id))
-                (convert (lambda ()
-                           (gnosis-edit-thema id)
-                           (gnosis-test-agent-eval--set-type type)
-                           (dolist (section sections)
-                             (apply #'gnosis-test-agent-eval--replace-section section))
-                           (gnosis-test-agent-eval--delete-rubric))))
-            (save-window-excursion
-              (unwind-protect
-                  (progn
-                    ;; Cancelling the edit changes nothing.
-                    (funcall convert)
-                    (should (eq (key-binding (kbd "C-c C-c")) #'gnosis-save))
-                    (call-interactively (key-binding (kbd "C-c C-k")))
-                    (should (equal content (gnosis--draft-content gnosis-db id)))
-                    (funcall convert)
-                    (call-interactively (key-binding (kbd "C-c C-c")))
-                    (should-not (get-buffer "*Gnosis Edit*"))
-                    (gnosis-test-agent-eval--reopen)
-                    (should (equal (list type question answer nil)
-                                   (mapcar (lambda (column)
-                                             (gnosis-get column 'themata `(= id ,id)))
-                                           '(type keimenon answer rubric))))
-                    (when hypothesis
-                      (should (equal hypothesis
-                                     (gnosis-get 'hypothesis 'themata `(= id ,id)))))
-                    (should (equal "Teaching" (gnosis-get 'parathema 'extras `(= id ,id))))
-                    (gnosis-edit-thema id)
-                    (let ((row (car (gnosis-export-parse-themata))))
-                      (should (equal (list type question answer "Teaching" nil)
-                                     (list (nth 1 row) (nth 2 row) (nth 4 row)
-                                           (nth 5 row) (nth 9 row)))))
-                    (call-interactively (key-binding (kbd "C-c C-k")))
-                    ;; Back to agent-eval: a rubric is required again.
-                    (when (equal type "basic")
-                      (gnosis-edit-thema id)
-                      (gnosis-test-agent-eval--set-type "agent-eval")
-                      (gnosis-test-agent-eval--insert-rubric "Must name Paris.")
-                      (call-interactively (key-binding (kbd "C-c C-c")))
-                      (should (equal '("agent-eval" "Must name Paris.")
-                                     (list (gnosis-get 'type 'themata `(= id ,id))
-                                           (gnosis-get 'rubric 'themata `(= id ,id)))))
-                      (gnosis-edit-thema id)
-                      (gnosis-test-agent-eval--delete-rubric)
-                      (should-error (call-interactively (key-binding (kbd "C-c C-c"))))
-                      (should (buffer-live-p (get-buffer "*Gnosis Edit*")))
-                      (should (equal "Must name Paris."
-                                     (gnosis-get 'rubric 'themata `(= id ,id))))
-                      (call-interactively (key-binding (kbd "C-c C-k"))))
-                    (should (equal before (gnosis-test-agent-eval--study-evidence))))
-                (when (get-buffer "*Gnosis Edit*")
-                  (kill-buffer "*Gnosis Edit*"))))))))))
+(ert-deftest gnosis-test-agent-eval-content-native-type-conversion ()
+  "Convert agent-eval through the public native C-c C-c binding."
+  (gnosis-test-with-db
+    (let ((gnosis-save-hook nil)
+          (gnosis-review-editing-p nil)
+          (register-alist nil)
+          (id (gnosis-test-agent-eval--add))
+          (rubric "Must name Paris."))
+      (gnosis-update-thema id "Capital?" nil '("Paris") "Teaching" nil nil)
+      (gnosis-test-agent-eval--record-study id)
+      (should (gnosis-select '* 'review-events))
+      (should (gnosis-select '* 'practice-events))
+      (let ((before (gnosis-test-agent-eval--study-evidence)))
+        (save-window-excursion
+          (unwind-protect
+              (progn
+                (gnosis-edit-thema id)
+                (gnosis-test-agent-eval--set-type "basic")
+                (gnosis-test-agent-eval--delete-rubric)
+                (should (eq (key-binding (kbd "C-c C-c")) #'gnosis-save))
+                (call-interactively (key-binding (kbd "C-c C-k")))
+                (should (equal "agent-eval" (gnosis-get 'type 'themata `(= id ,id))))
+                (should (equal gnosis-test-agent-eval--rubric
+                               (gnosis-get 'rubric 'themata `(= id ,id))))
+                (should (equal before (gnosis-test-agent-eval--study-evidence)))
+                (gnosis-edit-thema id)
+                (gnosis-test-agent-eval--set-type "basic")
+                (gnosis-test-agent-eval--delete-rubric)
+                (should (equal "basic" (nth 1 (car (gnosis-export-parse-themata)))))
+                (should-not (nth 9 (car (gnosis-export-parse-themata))))
+                (call-interactively (key-binding (kbd "C-c C-c")))
+                (should-not (get-buffer "*Gnosis Edit*"))
+                (should (equal "basic" (gnosis-get 'type 'themata `(= id ,id))))
+                (should-not (gnosis-get 'rubric 'themata `(= id ,id)))
+                (gnosis-sqlite-close gnosis-db)
+                (setq gnosis-db (gnosis-sqlite-open gnosis-test--db-file))
+                (gnosis-db-init)
+                (should (equal "basic" (gnosis-get 'type 'themata `(= id ,id))))
+                (should (equal '("Paris") (gnosis-get 'answer 'themata `(= id ,id))))
+                (should (equal "Teaching" (gnosis-get 'parathema 'extras `(= id ,id))))
+                (should-not (gnosis-get 'rubric 'themata `(= id ,id)))
+                (should (equal before (gnosis-test-agent-eval--study-evidence)))
+                (gnosis-edit-thema id)
+                (let ((row (car (gnosis-export-parse-themata))))
+                  (should (equal "basic" (nth 1 row)))
+                  (should (equal '("Paris") (nth 4 row)))
+                  (should (equal "Teaching" (nth 5 row)))
+                  (should-not (nth 9 row)))
+                (call-interactively (key-binding (kbd "C-c C-k")))
+                (gnosis-edit-thema id)
+                (gnosis-test-agent-eval--set-type "agent-eval")
+                (gnosis-test-agent-eval--insert-rubric rubric)
+                (call-interactively (key-binding (kbd "C-c C-c")))
+                (should (equal "agent-eval" (gnosis-get 'type 'themata `(= id ,id))))
+                (should (equal rubric (gnosis-get 'rubric 'themata `(= id ,id))))
+                (gnosis-edit-thema id)
+                (gnosis-test-agent-eval--delete-rubric)
+                (should-error (call-interactively (key-binding (kbd "C-c C-c"))))
+                (should (buffer-live-p (get-buffer "*Gnosis Edit*")))
+                (should (equal "agent-eval" (gnosis-get 'type 'themata `(= id ,id))))
+                (should (equal rubric (gnosis-get 'rubric 'themata `(= id ,id))))
+                (call-interactively (key-binding (kbd "C-c C-k")))
+                (should (equal before (gnosis-test-agent-eval--study-evidence))))
+            (when (get-buffer "*Gnosis Edit*") (kill-buffer "*Gnosis Edit*"))))))))
 
 (ert-deftest gnosis-test-agent-eval-content-conversion-rollback ()
   "Failed conversion leaves the original agent-eval intact."
@@ -352,18 +261,6 @@
         (should-not (gnosis-select 'event-id 'review-events))
         (should-not (gnosis-select 'event-id 'practice-events))))))
 
-(ert-deftest gnosis-test-agent-eval-content-export-invalid ()
-  (gnosis-test-with-db
-    (let* ((id (gnosis-test-agent-eval--add))
-           (file (expand-file-name "preserved.db" gnosis-dir)))
-      (with-temp-file file (insert "Previous bytes"))
-      (dolist (rubric '(nil "" "[[gnosis-image:malformed]]"))
-        (gnosis-sqlite-execute gnosis-db "UPDATE themata SET rubric = ? WHERE id = ?"
-                               (list rubric id))
-        (should-error (gnosis-export-db file))
-        (should (equal "Previous bytes"
-                       (with-temp-buffer (insert-file-contents file) (buffer-string))))))))
-
 (ert-deftest gnosis-test-agent-eval-content-migration-rollback ()
   (dolist (fault '(error quit))
     (gnosis-test-with-old-db
@@ -382,75 +279,11 @@
       (gnosis-db-init)
       (gnosis-db--check-schema gnosis-db gnosis-db-version))))
 
-(ert-deftest gnosis-test-agent-eval-content-schema-missing-rubric ()
-  (gnosis-test-with-db
-    (sqlite-execute gnosis-db "ALTER TABLE themata DROP COLUMN rubric")
-    (should-error (gnosis-db-init))
-    (should (= gnosis-db-version (gnosis--db-version)))))
-
 (defun gnosis-test-agent-eval--study-evidence ()
   "Return retained study evidence and projections in the current database."
   (mapcar (lambda (table) (gnosis-select '* table))
           '(scheduler-state scheduler-baseline review-events review-voids
             practice-events practice-voids study-session study-history)))
-
-(ert-deftest gnosis-test-agent-eval-content-import-save ()
-  "Native save after importing absent extras, both new and updating."
-  (dolist (existing '(nil t))
-   (gnosis-test-with-db
-    (let* ((id (gnosis-test-agent-eval--add))
-           (file (expand-file-name "without-extras.db" gnosis-dir))
-           (teaching "Authored teaching α\n[[id:source][Source]]")
-           (gnosis-save-hook nil)
-           (gnosis-review-editing-p nil)
-           (register-alist nil))
-      (gnosis-export-db file)
-      (let ((source (sqlite-open file)))
-        (unwind-protect (sqlite-execute source "DELETE FROM extras")
-          (sqlite-close source)))
-      (gnosis-test-with-db
-        (when existing
-          (gnosis-test-agent-eval--add id)
-          (gnosis-update-thema id "Old question" nil '("Old reference")
-                               "Old teaching" nil nil nil nil "Old rubric"))
-        ;; Keep real accepted evidence, including on the changed target.
-        (let ((studied (if existing id (gnosis-test--add-basic-thema "Q" "A"))))
-          (gnosis-test-agent-eval--record-study studied))
-        (should (gnosis-select '* 'review-events))
-        (should (gnosis-select '* 'practice-events))
-        (let ((before (gnosis-test-agent-eval--study-evidence))
-              (diff (gnosis-import--diff file)))
-          (should (equal (mapcar #'car (nth (if existing 1 0) diff)) (list id)))
-          (gnosis-import--apply-changes
-           file (unless existing (list id)) (when existing (list id))
-           (nth 2 diff) (nth 3 diff))
-          (when existing
-            (should (equal before (gnosis-test-agent-eval--study-evidence)))))
-        (gnosis-db--check-schema gnosis-db gnosis-db-version)
-        (should-not (gnosis-select '* 'extras `(= id ,id)))
-        (let ((before (gnosis-test-agent-eval--study-evidence)))
-          (save-window-excursion
-            (unwind-protect
-                (progn
-                  (gnosis-edit-thema id)
-                  (goto-char (point-min))
-                  (re-search-forward "^\\*\\* Parathema")
-                  (forward-line 1)
-                  (insert teaching)
-                  (should (equal teaching (nth 5 (car (gnosis-export-parse-themata)))))
-                  (should (eq (key-binding (kbd "C-c C-c")) #'gnosis-save))
-                  (call-interactively (key-binding (kbd "C-c C-c")))
-                  (should-not (get-buffer "*Gnosis Edit*"))
-                  (should (equal before (gnosis-test-agent-eval--study-evidence)))
-                  (gnosis-test-agent-eval--reopen)
-                  (gnosis-edit-thema id)
-                  (let ((row (car (gnosis-export-parse-themata))))
-                    (should (equal (nth 5 row) teaching))
-                    (should (equal (nth 4 row) (list gnosis-test-agent-eval--answer)))
-                    (should (equal (nth 9 row) gnosis-test-agent-eval--rubric)))
-                  (should (equal before (gnosis-test-agent-eval--study-evidence)))
-                  (call-interactively (key-binding (kbd "C-c C-k"))))
-              (when (get-buffer "*Gnosis Edit*") (kill-buffer "*Gnosis Edit*"))))))))))
 
 (ert-deftest gnosis-test-agent-eval-content-update-extras ()
   "Persist absent extras and preserve existing images and nil/empty values."

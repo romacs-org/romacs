@@ -415,10 +415,14 @@ fn an_interrupted_property_walk_leaves_the_next_scan_to_finish_the_watches() {
     vm.share_quit_signal(signal.clone());
     vm.enter_busy();
     assert!(signal.interrupt());
+    let walked = || super::view::WATCHED.with(std::cell::Cell::take);
+    walked();
     assert!(serve(&mut vm).is_err(), "pending quit must interrupt the property walk");
     assert!(!current(&vm), "a partial walk must not publish the generation");
+    assert_eq!(walked(), usize::try_from(crate::quit::POLL_STEPS).unwrap(), "stopped at the first poll");
     assert!(matches!(serve(&mut vm), Ok(Some(_))));
     assert!(current(&vm));
+    assert_eq!(walked(), 2250, "each run carrying the key, once");
 }
 
 /// A buffer whose `syntax-table` cons `cell` the summaries can watch, and
@@ -443,7 +447,8 @@ fn only_a_syntax_value_written_costs_the_next_scan_a_property_walk() {
         assert_eq!(scanned, Value::TRUE, "{source}");
         super::view::WATCHED.with(std::cell::Cell::get) - before
     };
-    assert!(walked("(put-text-property 12000 12001 'syntax-table cell)") >= 10_000);
+    // The one run carrying the key, not the 10,000 with faces beside it.
+    assert_eq!(walked("(put-text-property 12000 12001 'syntax-table cell)"), 1);
     for source in [
         "(goto-char 50) (insert \"b\")",
         "(delete-region 60 70)",

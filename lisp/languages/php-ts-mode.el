@@ -450,7 +450,7 @@ MODE can be `psr2', `pear', `drupal', `wordpress', `symfony', `zend'."
 
 This changes the current indent style of every PHP buffer and
 the default PHP indent style for `php-ts-mode'
-in this Emacs session."
+in this session."
   (interactive (list (php-ts-mode--prompt-for-style)))
   (php-ts-mode--indent-style-setter 'php-ts-mode-indent-style style))
 
@@ -494,21 +494,6 @@ To set the default indent style globally, use
 			       (php-ts-mode--get-indent-style)))))
 	  (setq treesit-simple-indent-rules (cons new-style rules))
 	  (message "Switch to %s style" style))))))
-
-(defun php-ts-mode--get-parser-ranges ()
-  "Return the ranges covered by the parsers.
-
-`php-ts-mode' use five parsers, this function returns, for the
-current buffer, the ranges covered by each parser.
-Useful for debugging."
-  (let ((ranges)
-	(parsers (treesit-parser-list nil nil t)))
-    (if (not parsers)
-	(message "At least one parser must be initialized"))
-    (cl-loop
-     for parser in parsers
-     do (push (list parser (treesit-parser-included-ranges parser)) ranges)
-     finally return ranges)))
 
 
 ;;; Syntax table
@@ -1335,25 +1320,6 @@ Return nil if the NODE has no field “name” or if NODE is not a defun node."
     (indent-region (treesit-node-start node)
 		   (treesit-node-end node))
     (goto-char orig-point)))
-
-(defun php-ts-mode--defun-valid-p (node)
-  "Return non-nil if NODE is a valid defun node.
-Ie, NODE is not nested."
-  (not (and (member (treesit-node-type node)
-		    '("variable_name"
-		      "const_element"
-		      "enum_declaration"
-		      "union_declaration"
-		      "declaration"))
-	    ;; If NODE's type is one of the above, make sure it is
-	    ;; top-level.
-	    (treesit-node-top-level
-	     node (rx (or "variable_name"
-			  "const_element"
-			  "function_definition"
-			  "enum_declaration"
-			  "union_declaration"
-			  "declaration"))))))
 
 
 ;;; Filling

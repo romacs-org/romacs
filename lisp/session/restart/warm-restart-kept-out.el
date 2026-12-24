@@ -27,6 +27,12 @@
 unsaved edits and all: a restart goes ahead without it, and the restored
 session names it if its text was unsaved (romacs-ram-files.el).")
 
+(defvar-local warm-restart-text-elsewhere nil
+  "The `buffer-hash' of a text of this buffer that its package keeps in
+another place than the file it visits: a sent message's.  While the buffer
+holds that text unmodified, it is no unsaved text though its file is gone.
+A package that sets it adds it to its `desktop-locals-to-save'.")
+
 (defun warm-restart-kept-out--encrypted-p ()
   "Non-nil when EPA decrypted text into the current buffer, or it visits a
 file named as an encrypted one, whether `auto-encryption-mode' is on."
@@ -57,7 +63,8 @@ org-crypt), or a memory-only file (`romacs-ram-files-p')."
 `romacs-secret' replaced by `*', one for one, so every position stays
 where it was.  Text saved without its properties goes through this
 first: nothing tells its secrets afterwards."
-  (let ((pos 0) (end (length text)) pieces)
+  ;; Neither alias nor default marks text (`romacs-secret-in').
+  (let ((pos 0) (end (length text)) pieces char-property-alias-alist default-text-properties)
     (while (< pos end)
       (let ((next (or (next-single-property-change pos 'romacs-secret text) end)))
         (push (if (get-text-property pos 'romacs-secret text)

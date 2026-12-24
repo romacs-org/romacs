@@ -162,7 +162,7 @@ fn shared_match_pins_follow_their_text_across_a_buffer_swap() -> crate::Result<(
 }
 
 #[test]
-fn looking_at_fastmap_rejection_builds_no_search_view() {
+fn looking_at_first_byte_rejection_builds_no_search_view() {
     let mut vm = Vm::new();
     vm.eval_source_raw("(insert \"hello world\") (goto-char 1)").unwrap();
     let before = crate::text::copied_bytes();
@@ -360,4 +360,75 @@ fn a_declaration_table_store_keeps_the_places() {
     let (value, both) = repeated(&mut vm, &format!(r#"(progn {print} (string-match "B" "abc"))"#));
     assert_eq!(value, "nil");
     assert!(both.variables - alone.variables <= ONCE, "the search read its variables again: {alone:?} against {both:?}");
+}
+
+/// Twice the buffer is at most about twice the matcher's work, all the
+/// calls a search makes over pieces of the text counted. A backward search
+/// reads ahead over longer and longer pieces, at most four times in all. A
+/// search may do 32 units a character before it starts its record.
+#[test]
+fn a_buffer_search_does_work_linear_in_its_text() -> crate::Result<()> {
+    let mut vm = Vm::new();
+    for pattern in ["a*a*a*;", r"\\(?:a\\|aa\\)*;", r"\\(\\(a*\\)*\\|b\\)*;", r"\\(?:a\\|[^;]\\)*?;", r"a\\{2,9\\}a\\{2,9\\};", ".*?.*;"] {
+        for search in ["(goto-char 3) (re-search-forward", "(goto-char (- (point-max) 2)) (re-search-backward"] {
+            let mut costs = Vec::new();
+            for pieces in [8, 16, 32, 64, 128, 256] {
+                vm.eval_source_raw(&format!(
+                    "(erase-buffer) (insert \"!;\") (dotimes (_ {pieces}) (goto-char 1) (insert (make-string 1024 ?a))) (goto-char 1) (insert \";!\")"
+                ))?;
+                super::WORK.set(0);
+                vm.eval_source_raw(&format!("{search} \"{pattern}\" nil t)"))?;
+                costs.push(super::WORK.get() / (pieces * 1024));
+            }
+            assert!(costs[0] > 0, "{pattern} {search}: nothing counted");
+            assert!(costs[5] <= 4 * costs[0].max(32), "{pattern} {search}: per character {costs:?}");
+        }
+    }
+    Ok(())
+}
+
+/// A raw byte is one byte in a unibyte pattern or text and two in a
+/// multibyte one: each finds the other, as in pinned GNU.
+#[test]
+fn a_raw_byte_matches_across_representations() -> crate::Result<()> {
+    let mut vm = Vm::new();
+    let found = vm.eval_source_raw(r#"(let ((case-fold-search nil) (byte "a\351b") (found nil))
+      (dolist (multibyte '(t nil))
+        (erase-buffer) (set-buffer-multibyte multibyte)
+        (insert (if multibyte (string-to-multibyte byte) byte)) (goto-char 1)
+        (dolist (pattern (list byte (string-to-multibyte byte) "aéb"))
+          (setq found (cons (looking-at pattern) found))))
+      (nreverse found))"#)?;
+    assert_eq!(vm.display(found)?, "(t t nil t t nil)");
+    Ok(())
+}
+
+/// Each repetition of a search has limits of its own: what those before
+/// it did is not counted against it.
+#[test]
+fn a_repetition_does_not_pay_for_those_before_it() -> crate::Result<()> {
+    let mut vm = Vm::new();
+    vm.eval_source_raw("(dotimes (_ 64) (insert \"aaaaaaaab\"))")?;
+    let mut spent = |form: &str| -> crate::Result<usize> {
+        super::WORK.set(0);
+        vm.eval_source_raw(&format!("(progn (goto-char 1) {form})"))?;
+        Ok(super::WORK.get())
+    };
+    let apart = spent("(dotimes (_ 64) (re-search-forward \"a+b\"))")?;
+    assert!(apart > 0);
+    assert_eq!(spent("(re-search-forward \"a+b\" nil nil 64)")?, apart);
+    Ok(())
+}
+
+/// `inhibit-changing-match-data` holds for each kind of search.
+#[test]
+fn a_search_keeps_the_match_data_when_told_to() -> crate::Result<()> {
+    let mut vm = Vm::new();
+    let kept = vm.eval_source_raw(r#"(progn
+      (insert "xab") (goto-char 1) (looking-at "x") (goto-char 2)
+      (let ((inhibit-changing-match-data t))
+        (list (looking-at "ab") (re-search-forward "b" nil t) (string-match "b" "aab")
+              (match-beginning 0) (match-end 0))))"#)?;
+    assert_eq!(vm.display(kept)?, "(t 4 2 1 2)");
+    Ok(())
 }

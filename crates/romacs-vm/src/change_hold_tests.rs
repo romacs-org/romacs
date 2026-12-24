@@ -13,12 +13,78 @@ fn an_anchor_fits_a_fixnum_both_ways() {
 #[test]
 fn a_held_position_moves_with_the_text_and_goes_when_released() {
     let mut vm = Vm::new();
-    vm.eval_source_raw(r#"(progn (set-buffer (get-buffer-create "hold")) (insert "abcdef"))"#).unwrap();
-    let at = vm.hold_position(4).unwrap().expect("a multibyte buffer holds");
-    vm.eval_source_raw(r#"(progn (goto-char 1) (insert "xy"))"#).unwrap();
-    assert_eq!(vm.held_position(at).unwrap(), 6);
-    vm.mutator.step_bound = 0;
-    vm.unbind_one().unwrap();
+    vm.eval_source_raw(r#"(set-buffer (get-buffer-create "hold"))"#).unwrap();
+    for multibyte in ["t", "nil"] {
+        vm.eval_source_raw(&format!("(progn (erase-buffer) (set-buffer-multibyte {multibyte}) (insert \"abcdef\"))")).unwrap();
+        let at = vm.hold_position(4).unwrap();
+        assert_eq!(held(&mut vm), 1);
+        vm.eval_source_raw(r#"(progn (goto-char 1) (insert "xy"))"#).unwrap();
+        assert_eq!(vm.held_position(at).unwrap(), 6);
+        vm.mutator.step_bound = 0;
+        vm.unbind_one().unwrap();
+        assert!(vm.mutator.dynamic.is_empty());
+        assert_eq!(held(&mut vm), 0);
+    }
+}
+
+/// The hold anchors in every buffer.
+fn held(vm: &mut Vm) -> usize {
+    let buffers: Vec<_> = vm.buffer_order.iter().collect();
+    buffers.into_iter().map(|buffer| {
+        let text = vm.text(buffer).unwrap();
+        text.markers().between(0, text.len_bytes()).iter()
+            .filter(|(id, ..)| id.origin == crate::change_hold::HOLD_ORIGIN).count()
+    }).sum()
+}
+
+/// A swap by another turn, while the edit's hook waits, takes the held
+/// positions along as one in the hook does.
+#[test]
+fn a_waiting_edits_holds_follow_a_swap_by_another_turn() {
+    use romacs_core::{Step, TurnId, Woke};
+    let mut vm = Vm::new();
+    vm.install_lisp_prelude().unwrap();
+    vm.set_collection_floor(1);
+    vm.eval_source_raw(r#"(progn (set-buffer (get-buffer-create "other")) (insert "123456")
+        (set-buffer (get-buffer-create "hold")) (insert "abcdef"))"#).unwrap();
+    let id = TurnId(1);
+    let step = vm.run_turn(id, r#"(with-current-buffer "hold"
+        (let ((before-change-functions (list (lambda (&rest _) (condition-case nil (sleep-for 60) (quit nil))))))
+          (delete-region 3 5)))"#).unwrap();
+    assert!(matches!(step, Step::Waiting(_)), "{step:?}");
+    assert_eq!(held(&mut vm), 3);
+    vm.eval_source_raw(r#"(with-current-buffer "hold" (buffer-swap-text (get-buffer "other")))"#).unwrap();
+    assert_eq!(vm.resume_turn(id, Woke::Quit).unwrap(), Step::Done);
+    assert_eq!(held(&mut vm), 0);
+    let texts = vm.eval_source_raw(r#"(list (with-current-buffer "hold" (buffer-string)) (with-current-buffer "other" (buffer-string)))"#).unwrap();
+    assert_eq!(vm.display(texts).unwrap(), r#"("1256" "abcdef")"#);
+}
+
+/// Whether the hook returns, escapes, changes the buffer's kind, swaps
+/// its text or kills it under the holds, an edit leaves none behind, collecting all the while.
+#[test]
+fn an_edit_leaves_no_hold_behind() {
+    let mut vm = Vm::new();
+    vm.install_lisp_prelude().unwrap();
+    vm.set_collection_floor(1);
+    vm.eval_source_raw("(set-buffer (get-buffer-create \"hold\"))").unwrap();
+    for multibyte in ["t", "nil"] {
+        for hook in ["(progn (goto-char 1) (insert \"XX\"))", "(delete-region 1 5)", "(error \"no\")",
+                     "(set-buffer-multibyte (not enable-multibyte-characters))",
+                     "(kill-buffer (current-buffer))", "(progn (buffer-swap-text other) (kill-buffer other))",
+                     "(buffer-swap-text other)", "(progn (buffer-swap-text other) (error \"no\"))"] {
+            for edit in ["(delete-region 3 5)", "(delete-and-extract-region 3 5)", "(progn (goto-char 3) (insert \"z\"))",
+                         "(progn (goto-char 1) (search-forward \"cd\") (replace-match \"Q\" t t))"] {
+                let source = format!("(let ((other (get-buffer-create \"other\")))
+                    (set-buffer (get-buffer-create \"hold\"))
+                    (with-current-buffer other (erase-buffer) (insert \"123456\"))
+                    (erase-buffer) (set-buffer-multibyte {multibyte}) (insert \"abcdef\")
+                    (let ((before-change-functions (list (lambda (&rest _) {hook})))) (condition-case nil {edit} (error nil))))");
+                vm.eval_source_raw(&source).unwrap_or_else(|e| panic!("{source}: {e}"));
+                assert_eq!(held(&mut vm), 0, "{source}");
+            }
+        }
+    }
     assert!(vm.mutator.dynamic.is_empty());
 }
 

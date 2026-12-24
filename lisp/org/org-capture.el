@@ -706,7 +706,7 @@ then file the newly captured information.  The text is immediately
 inserted at the target location, and an indirect buffer is shown where
 you can edit it.  Pressing `\\[org-capture-finalize]' brings you back to the \
 previous
-state of Emacs, so that you can continue your work.
+state of Romacs, so that you can continue your work.
 
 When called interactively with a `\\[universal-argument]' prefix argument \
 GOTO, don't

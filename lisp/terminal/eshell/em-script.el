@@ -162,7 +162,7 @@ Comments begin with `#'."
 Inside your Eshell script file, you can add the following at the
 top in order to make it into an executable script:
 
-  #!/usr/bin/env -S emacs --batch -f eshell-batch-file"
+  #!/usr/bin/env -S romacs --batch -f eshell-batch-file"
   (let ((file (pop command-line-args-left))
         (args command-line-args-left)
         (eshell-non-interactive-p t)

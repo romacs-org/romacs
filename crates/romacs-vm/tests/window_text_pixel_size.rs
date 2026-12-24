@@ -23,6 +23,8 @@ const CASES: &str = r#"
 (progn (insert "ab\ncdef\ngh") (list (window-text-pixel-size nil 2 6) (window-text-pixel-size nil 4 5) (window-text-pixel-size nil 5 5) (window-text-pixel-size nil 3 3) (window-text-pixel-size nil '(4 . 0))))
 (progn (insert "  \n\n  ab\n cd  \n \n\n") (list (window-text-pixel-size nil t t) (window-text-pixel-size nil t nil) (window-text-pixel-size nil nil t)))
 (progn (insert " \n  λx  \nμ \t\n \n") (list (window-text-pixel-size nil t t) (window-text-pixel-size nil t) (window-text-pixel-size nil nil t) (progn (erase-buffer) (insert "λ") (window-text-pixel-size nil t t)) (progn (insert " \t ") (goto-char 1) (insert " \n") (window-text-pixel-size nil t t))))
+(progn (insert "ab\ncdef" (make-string 70000 ?\n)) (window-text-pixel-size nil nil t))
+(progn (insert (make-string 40000 ?日) "\n日本 \n") (list (window-text-pixel-size nil 40002 t) (progn (insert "\n\n") (window-text-pixel-size nil 40002 t))))
 (progn (insert "ab\ncdef\ngh\nij\nkl") (list (window-text-pixel-size nil nil nil nil 2) (window-text-pixel-size nil nil nil 2 nil) (window-text-pixel-size nil nil nil 2 3 t) (window-text-pixel-size nil nil nil nil 0) (window-text-pixel-size nil nil nil nil 'x)))
 (progn (insert "a\tb") (list (window-text-pixel-size nil 1 2) (window-text-pixel-size nil 1 3) (window-text-pixel-size nil 3 4)))
 (progn (insert "\n\n\n") (list (window-text-pixel-size nil 1 1) (window-text-pixel-size nil 2 2) (window-text-pixel-size nil 2 3) (window-text-pixel-size nil 1 4) (window-text-pixel-size nil 1 4 nil nil nil t) (window-text-pixel-size nil 4 4)))

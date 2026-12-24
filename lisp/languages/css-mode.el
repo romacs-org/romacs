@@ -1157,7 +1157,7 @@ This recognizes CSS-color-4 extensions."
   "A regular expression that matches the start of a CSS color.")
 
 (defun css--hex-color (str)
-  "Convert a CSS hex color to an Emacs hex color.
+  "Convert a CSS hex color to a Romacs hex color.
 STR is the incoming CSS hex color.
 This function simply drops any transparency."
   ;; Either #RGB or #RRGGBB, drop the "A" or "AA".

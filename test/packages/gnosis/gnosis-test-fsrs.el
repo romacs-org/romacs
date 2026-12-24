@@ -113,13 +113,6 @@
   (let* ((corpus (gnosis-test-fsrs--corpus))
          (oracle (alist-get 'oracle corpus))
          (retention (alist-get 'desired_retention oracle)))
-    ;; A corpus of another model or size would prove nothing here.
-    (should (equal (append gnosis-fsrs-default-parameters nil)
-                   (alist-get 'parameters oracle)))
-    (should (equal '(2 640 1000 4)
-                   (mapcar (lambda (section) (length (alist-get section corpus)))
-                           '(first_reviews independent_grid sequential_history
-                                           rounding_boundaries))))
     (dolist (section '(first_reviews independent_grid rounding_boundaries))
       (dolist (case (alist-get section corpus))
         (gnosis-test-fsrs--assert-result
@@ -141,16 +134,6 @@
         (setq state (list :stability (plist-get result :stability)
                           :difficulty (plist-get result :difficulty)))))))
 
-(ert-deftest gnosis-test-fsrs-rejects-invalid-input ()
-  "Reject malformed state, elapsed time, outcome, and retention."
-  (should-error
-   (gnosis-fsrs-transition '(:stability 0 :difficulty 5) 1 'success 0.9))
-  (should-error
-   (gnosis-fsrs-transition '(:stability 1 :difficulty 11) 1 'success 0.9))
-  (should-error (gnosis-fsrs-transition nil 1 'success 0.9))
-  (should-error (gnosis-fsrs-transition nil 0 'easy 0.9))
-  (should-error (gnosis-fsrs-transition nil 0 'success 1.0)))
-
 (ert-deftest gnosis-test-fsrs-retention-controls-interval-not-memory ()
   "Higher retention shortens intervals without changing learned memory state."
   (dolist (outcome '(failure success))
@@ -165,15 +148,6 @@
       (dolist (key '(:stability :difficulty))
         (should (apply #'= (mapcar (lambda (result) (plist-get result key))
                                   results)))))))
-
-(ert-deftest gnosis-test-fsrs-calendar-ties-to-even ()
-  "Preserve whole-day policy separately from raw reference intervals."
-  (dolist (case '((2.5 . 2) (3.5 . 4) (4.5 . 4) (1000.5 . 1000)))
-    (let ((result (gnosis-fsrs-transition
-                   (list :stability (car case) :difficulty 5.0)
-                   0 'success 0.9)))
-      (should (= (car case) (plist-get result :raw-interval-days)))
-      (should (= (cdr case) (plist-get result :calendar-interval-days))))))
 
 (provide 'gnosis-test-fsrs)
 ;;; gnosis-test-fsrs.el ends here

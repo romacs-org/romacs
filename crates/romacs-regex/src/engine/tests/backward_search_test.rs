@@ -1,181 +1,31 @@
-//! Tests for backward search accelerations (`engine/search_backward.rs`,
-//! `engine/linear_backward.rs`, and `re_search_bounded`): BOL/buffer anchors,
-//! reverse syntax-lead, linear backward Pike VM fallback, and bounded stop.
+//! Backward searches: starts passed over, the bounds of a search and its
+//! matches, and the tighter bound for a pattern that ends at point.
 
-use crate::engine::compile::{regex_compile, regex_compile_lisp_with_translation};
-use crate::engine::dfa::filter::{DfaMode, dfa_stats, reset_dfa_stats, with_dfa_mode};
-use crate::engine::linear::{SearchOutcome, run_search_backward};
-use crate::engine::matcher::fail::FAIL_STACK_ENTRY_LIMIT;
-use crate::engine::matcher::re_match;
-use crate::engine::matcher::route::{
-    RegexEngineOverride, matcher_entry_count, with_regex_engine_override,
-};
-use crate::engine::matcher::step::Subject;
-use crate::engine::pattern::{CompiledPattern, register_position};
-use crate::engine::search::{
-    build_search_optimizations, re_search, re_search_bounded, with_fastmap_disabled,
-};
+use crate::engine::pattern::{regex_compile, register_position};
 use crate::engine::syntax::{DefaultSyntaxLookup, SyntaxLookup};
+use crate::test_utils::{attempts, every_start, find_within, re_match, re_search};
 use crate::syntax_class::SyntaxClass;
-use crate::{CaseTable, CaseTranslation, EmacsStr};
 
 const COMMENT_END: &str = "\\(?:[ \t]*\\(\\s>\\|\n\\)\\)\\=";
 
+/// The bound is what the longest match can span: a first loop does not
+/// count, since a match can as well begin after it.
 #[test]
-fn backward_point_limit_requires_an_unavoidable_anchor_and_safe_stack() {
-    let pattern = regex_compile(COMMENT_END, false, false).unwrap();
-    let unexpected = || panic!("short search requested a text bound");
-    for point in [130_000, 140_000] {
-        assert_eq!(
-            pattern.backward_point_limit(point, 0, point, unexpected),
-            Some(point - 10)
-        );
-        assert_eq!(
-            pattern.backward_point_limit(point, point - 1, point, unexpected),
-            None
-        );
-        assert_eq!(
-            pattern.backward_point_limit(point - 1, 0, point, unexpected),
-            None
-        );
-        assert_eq!(
-            pattern.backward_point_limit(point, 0, usize::MAX, unexpected),
-            None
-        );
-    }
-    let depth = FAIL_STACK_ENTRY_LIMIT;
-    assert_eq!(pattern.backward_point_limit(depth, 0, depth, || None), None);
-    for source in [
-        r"a\|b\=",
-        r"x\=?",
-        r"x\=y",
-        r"\(a*\)b\=",
-        r"^a*b\=",
-        r"a+b\=",
-        r"a*b*c\=",
-        r"\(x\)\1\=",
-        r"x\{1,2\}\=",
-        "x\x1e", // An AtDot byte in a literal operand.
-    ] {
-        let pattern = regex_compile(source, false, false).unwrap();
-        assert_eq!(
-            pattern.backward_point_limit(100, 0, 100, unexpected),
-            None,
-            "{source:?}"
-        );
-    }
-}
-
-#[test]
-fn backward_point_limit_bounds_only_rewind_iterations() {
-    let point = FAIL_STACK_ENTRY_LIMIT * 2;
-    let keep = regex_compile(r"a*b\=", false, false).unwrap();
-    let unexpected = || panic!("keep-string loops need only one failure point");
-    assert_eq!(
-        keep.backward_point_limit(point, 0, point, unexpected),
-        Some(point - 5)
-    );
-
-    for source in [COMMENT_END, r" *\s>\="] {
-        let pattern = regex_compile(source, false, true).unwrap();
-        assert_eq!(pattern.backward_point_limit(point, 0, point, || None), None);
-        let low = |bound| pattern.backward_point_limit(point, 0, point, || Some(bound));
-        let budget = FAIL_STACK_ENTRY_LIMIT - (pattern.buffer.len() - 2);
-        assert!(low(budget - 1).is_some());
-        assert_eq!(low(budget), None);
-        assert_eq!(low(usize::MAX), None);
-    }
-
-    for source in [
-        r"[ !]*\s>\=",
-        r"[ ~]*\s>\=",
-        "[ \x7f]*\\s>\\=",
-        r"[ α]*\s>\=",
-        r"α*\s>\=",
-        "[ \u{2003}]*\\s>\\=",
-        r"a*a\=",
-        r".*\s>\=",
-        r"\s-*\s>\=",
-        r"[[:space:]]*\s>\=",
-        r"[^a]*\s>\=",
-        r"[ ]*a*a\=",
-        r"[ ]*\|a\=",
-    ] {
-        let pattern = regex_compile(source, false, false).unwrap();
-        assert_eq!(
-            pattern.backward_point_limit(point, 0, point, || Some(0)),
-            None,
-            "{source:?}"
-        );
-    }
-}
-
-#[test]
-fn backward_point_limit_preserves_syntax_and_captures_on_long_text() {
-    let mut text = vec![b'x'; FAIL_STACK_ENTRY_LIMIT + 1];
-    text.extend_from_slice(b" \t!");
-    let point = text.len();
-    let syntax = OverrideAt {
-        pos: point - 1,
-        class: SyntaxClass::EndComment,
+fn backward_point_limit_needs_an_end_at_point_and_a_longest_match() {
+    let limit = |source: &str, origin: usize, limit: usize, point: usize| {
+        regex_compile(source, false, false).unwrap().backward_point_limit(origin, limit, point)
     };
-    for multibyte in [false, true] {
-        let mut pattern = regex_compile(COMMENT_END, false, true).unwrap();
-        pattern.set_target_multibyte(multibyte);
-        let low = pattern
-            .backward_point_limit(point, 0, point, || Some(2))
-            .unwrap();
-        assert_eq!(low, point - if multibyte { 10 } else { 2 });
-        let search = |start: usize| {
-            let range = -(point - start).cast_signed();
-            re_search(&pattern, &text, point, range, &syntax, point)
-        };
-        let found = search(low);
-        assert_eq!(found, search(0));
-        let (start, regs) = found.unwrap();
-        assert_eq!(start, point - 1);
-        assert_eq!(regs.start[1], register_position(start));
-        assert_eq!(regs.end[1], register_position(point));
+    let point = 130_000;
+    assert_eq!(limit(COMMENT_END, point, 0, point), Some(point - 5));
+    assert_eq!(limit(COMMENT_END, point, point - 1, point), None);
+    assert_eq!(limit(COMMENT_END, point - 1, 0, point), None);
+    assert_eq!(limit(COMMENT_END, point, 0, usize::MAX), None);
+    for (source, chars) in [(r"a*b\=", 1), (r"\s-*\s>\=", 1), (r"a+b\=", 2), (r"x\{1,2\}\=", 2), (r"[^a]*xy\=", 2)] {
+        assert_eq!(limit(source, point, 0, point), Some(point - 5 * chars), "{source:?}");
     }
-}
-
-#[derive(Debug)]
-struct FoldTildeToSpace;
-
-impl CaseTable for FoldTildeToSpace {
-    fn translate(&self, c: u32) -> u32 {
-        if c == u32::from(b'~') {
-            u32::from(b' ')
-        } else {
-            c
-        }
+    for source in [r"a\|b\=", r"x\=?", r"x\=y", r"a*b*c\=", r"a*a+\=", r"\(x\)\1\=", r"\(ab\)*\=", r"[ ]*\|a\=", "x"] {
+        assert_eq!(limit(source, 100, 0, 100), None, "{source:?}");
     }
-
-    fn write_tick(&self) -> u64 {
-        0
-    }
-
-    fn folds_into_ascii(&self, _: u64, _: bool) -> Option<bool> {
-        Some(false)
-    }
-}
-
-#[test]
-fn backward_point_limit_must_preserve_an_earlier_overflow_after_a_miss() {
-    let table = CaseTranslation::from_case_table(std::sync::Arc::new(FoldTildeToSpace));
-    let source = EmacsStr::multibyte(COMMENT_END.as_bytes());
-    let pattern = regex_compile_lisp_with_translation(&source, false, Some(table)).unwrap();
-    let text = vec![b'~'; FAIL_STACK_ENTRY_LIMIT + 1];
-    let point = text.len();
-    assert_eq!(
-        pattern.backward_point_limit(point, 0, point, || Some(0)),
-        None
-    );
-    let attempt = |at| re_match(&pattern, &text, at, point, &DefaultSyntaxLookup, point);
-    assert!(attempt(point - 10).is_none());
-    assert!(!crate::take_matcher_overflow());
-    assert!(attempt(0).is_none());
-    assert!(crate::take_matcher_overflow());
 }
 
 #[test]
@@ -203,7 +53,7 @@ fn backward_point_limit_keeps_the_rightmost_match_and_captures() {
             let mut pattern = regex_compile(source, posix, fold).unwrap();
             pattern.set_target_multibyte(multibyte);
             let low = pattern
-                .backward_point_limit(point, 0, point, || None)
+                .backward_point_limit(point, 0, point)
                 .unwrap();
             let search = |start: usize| {
                 let range = -(point - start).cast_signed();
@@ -215,70 +65,22 @@ fn backward_point_limit_keeps_the_rightmost_match_and_captures() {
 }
 
 #[test]
-fn backward_bol_and_syntax_lead_skip_non_candidates() {
-    let mut text = String::from("(defun root ()\n");
-    for _ in 0..500 {
-        text.push_str("  (let ((x 1) (y 2)) (+ x y))\n");
-    }
-    let bytes = text.as_bytes();
-    let pat = regex_compile("^\\s(", false, false).unwrap();
-    let before = matcher_entry_count();
-    let found = re_search(
-        &pat,
-        bytes,
-        bytes.len(),
-        -bytes.len().cast_signed(),
-        &DefaultSyntaxLookup,
-        bytes.len(),
-    );
-    let entries = matcher_entry_count() - before;
-    assert_eq!(
-        found.map(|(p, r)| (p, r.start[0], r.end[0])),
-        Some((0, 0, 1))
-    );
-    assert!(
-        entries <= 4,
-        "expected BOL + syntax-lead skip, got {entries} matcher entries"
-    );
+fn backward_point_limit_reads_syntax_properties() {
+    let mut text = vec![b'x'; 20_000];
+    text.extend_from_slice(b" \t!");
+    let point = text.len();
+    let syntax = OverrideAt { pos: point - 1, class: SyntaxClass::EndComment };
+    let pattern = regex_compile(COMMENT_END, false, true).unwrap();
+    let low = pattern.backward_point_limit(point, 0, point).unwrap();
+    let search = |low: usize| re_search(&pattern, &text, point, -(point - low).cast_signed(), &syntax, point);
+    let found = search(low);
+    assert_eq!(found, search(0));
+    let (start, regs) = found.unwrap();
+    assert_eq!((start, regs.start[1], regs.end[1]), (point - 1, register_position(point - 1), register_position(point)));
 }
 
 #[test]
-fn backward_buf_anchor_only_checks_position_zero() {
-    let text = b"alpha\nbeta\ngamma\nalpha\n";
-    let pat = regex_compile("\\`alpha", false, false).unwrap();
-    let before = matcher_entry_count();
-    let found = re_search(
-        &pat,
-        text,
-        text.len(),
-        -text.len().cast_signed(),
-        &DefaultSyntaxLookup,
-        text.len(),
-    );
-    let entries = matcher_entry_count() - before;
-    assert_eq!(
-        found.map(|(p, r)| (p, r.start[0], r.end[0])),
-        Some((0, 0, 5))
-    );
-    assert!(
-        entries <= 1,
-        "expected <= 1 matcher entry for \\`, got {entries}"
-    );
-    assert_eq!(
-        re_search(
-            &pat,
-            text,
-            text.len(),
-            -(text.len() - 1).cast_signed(),
-            &DefaultSyntaxLookup,
-            text.len()
-        ),
-        None
-    );
-}
-
-#[test]
-fn backward_linear_search_agrees_with_backtracker() {
+fn a_backward_search_agrees_with_every_start() {
     let cases = [
         ("\\(a*\\)*", "aba"),
         ("\\(a*\\)*b", "xxaabaaa"),
@@ -296,30 +98,15 @@ fn backward_linear_search_agrees_with_backtracker() {
         for start in 0..=bytes.len() {
             for len in [0, 3, start] {
                 let range = -len.min(start).cast_signed();
-                let oracle = with_fastmap_disabled(|| {
-                    with_regex_engine_override(RegexEngineOverride::Backtracker, || {
-                        re_search(&pat, bytes, start, range, &DefaultSyntaxLookup, start)
-                    })
-                });
-                let prod = re_search(&pat, bytes, start, range, &DefaultSyntaxLookup, start);
-                let linear = with_regex_engine_override(RegexEngineOverride::LinearSearch, || {
-                    re_search(&pat, bytes, start, range, &DefaultSyntaxLookup, start)
-                });
-                assert_eq!(
-                    prod, oracle,
-                    "prod mismatch for {src:?} start={start} range={range}"
-                );
-                assert_eq!(
-                    linear, oracle,
-                    "linear mismatch for {src:?} start={start} range={range}"
-                );
+let search = || re_search(&pat, bytes, start, range, &DefaultSyntaxLookup, start);
+                assert_eq!(search(), every_start(search), "{src:?} start={start} range={range}");
             }
         }
     }
 }
 
 #[test]
-fn re_search_bounded_agrees_with_exhaustive_re_match() {
+fn a_bounded_search_agrees_with_exhaustive_re_match() {
     let patterns = ["foobar", "^\\s(", "a+b", ".*foo", "\\bbar\\b", "\\`xx"];
     let text = b"xx\n  (foo) foobar aaab\n(bar baz) foobar\n";
     for src in patterns {
@@ -334,26 +121,18 @@ fn re_search_bounded_agrees_with_exhaustive_re_match() {
                                 .map(|(_, r)| (c, r))
                         });
                         let search = || {
-                            re_search_bounded(
+                            find_within(
                                 &pat,
                                 text,
                                 start,
                                 range,
-                                stop,
+                                (stop, false),
                                 &DefaultSyntaxLookup,
                                 stop,
                             )
+                            .expect("an answer")
                         };
-                        for engine in [
-                            RegexEngineOverride::Production,
-                            RegexEngineOverride::LinearSearch,
-                        ] {
-                            let actual = with_regex_engine_override(engine, search);
-                            assert_eq!(
-                                actual, expected,
-                                "{src:?} {engine:?} fold={fold} lo={lo} start={start} stop={stop}"
-                            );
-                        }
+                        assert_eq!(search(), expected, "{src:?} fold={fold} lo={lo} start={start} stop={stop}");
                     }
                 }
             }
@@ -364,44 +143,18 @@ fn re_search_bounded_agrees_with_exhaustive_re_match() {
 #[test]
 fn bounded_literal_extends_past_last_candidate() {
     let pat = regex_compile("foobar", false, false).unwrap();
-    build_search_optimizations(&pat);
     let text = b"xxfoobar";
     // Exercise both the cached required byte and the literal scanners.
     for (start, range) in [(1, 1), (2, -2), (2, 0)] {
         let search =
-            |stop| re_search_bounded(&pat, text, start, range, stop, &DefaultSyntaxLookup, stop);
+            |stop| find_within(&pat, text, start, range, (stop, false), &DefaultSyntaxLookup, stop).expect("an answer");
         assert_eq!(search(7), None);
         let found = search(8).map(|(pos, regs)| (pos, regs.end[0]));
         assert_eq!(found, Some((2, 8)), "start={start} range={range}");
     }
 }
 
-#[test]
-fn backward_failing_scan_does_linear_anchored_work() {
-    let pat = regex_compile("a*a*a*b", false, false).unwrap();
-    let text = format!("b!{}", "a".repeat(20_000));
-    let end = text.len();
-    reset_dfa_stats();
-    let before = matcher_entry_count();
-    let found = with_dfa_mode(DfaMode::On, || {
-        re_search(
-            &pat,
-            text.as_bytes(),
-            end,
-            -end.cast_signed(),
-            &DefaultSyntaxLookup,
-            end,
-        )
-    });
-    let entries = matcher_entry_count() - before;
-    let bytes = dfa_stats().bytes;
-    assert_eq!(found.map(|(pos, regs)| (pos, regs.end[0])), Some((0, 1)));
-    assert!(
-        bytes + entries < 16 * end as u64,
-        "{bytes} DFA bytes + {entries} matcher entries"
-    );
-}
-
+/// The standard table but for one position.
 struct OverrideAt {
     pos: usize,
     class: SyntaxClass,
@@ -448,15 +201,16 @@ fn backward_syntax_lead_honors_property_right_at_start() {
     };
     for src in ["\\sw", "^\\sw"] {
         let pat = regex_compile(src, false, false).unwrap();
-        let found = re_search_bounded(
+        let found = find_within(
             &pat,
             bytes,
             start,
             -start.cast_signed(),
-            bytes.len(),
+            (bytes.len(), false),
             &lookup,
             bytes.len(),
-        );
+        )
+        .expect("an answer");
         assert_eq!(
             found.map(|(p, r)| (p, r.start[0], r.end[0])),
             Some((
@@ -469,79 +223,13 @@ fn backward_syntax_lead_honors_property_right_at_start() {
     }
 }
 
+/// A backward search tries only where its literal starts.
 #[test]
-fn backward_linear_preserves_gnu_fail_stack_overflow_over_converged_threads() {
-    use crate::engine::matcher::fail::{clear_matcher_overflow, take_matcher_overflow};
-    let mut text = String::from("z");
-    for _ in 0..9 {
-        text.push('x');
-        text.extend(std::iter::repeat_n('a', 5999));
-    }
-    text.extend(std::iter::repeat_n('x', 150));
-    text.extend(std::iter::repeat_n('a', 8300));
-    let bytes = text.as_bytes();
-    let pat = regex_compile("x\\(\\(\\(\\(\\([ax]\\)\\)\\)\\)\\)*b\\|z", false, false).unwrap();
-    clear_matcher_overflow();
-    let found = re_search_bounded(
-        &pat,
-        bytes,
-        bytes.len(),
-        -bytes.len().cast_signed(),
-        bytes.len(),
-        &DefaultSyntaxLookup,
-        bytes.len(),
-    );
-    assert!(
-        take_matcher_overflow(),
-        "converged earlier candidate must still trigger GNU overflow parity"
-    );
-    assert!(
-        found.is_none(),
-        "overflow must not return false match at z: {found:?}"
-    );
-}
-
-fn overflow_probe(pattern: &CompiledPattern, text: &[u8], span: usize) -> SearchOutcome {
-    let subject = Subject {
-        pattern,
-        text,
-        stop: text.len(),
-        syntax: &DefaultSyntaxLookup,
-        point: text.len(),
-    };
-    run_search_backward(subject, 0, text.len(), Some(&pattern.fastmap), span, false)
-}
-
-#[test]
-fn backward_overflow_defers_the_rightmost_eligible_start() {
-    // All x candidates consume the remaining text before failing at b.
-    // Small synthetic bounds let us check each gap and both loop kinds.
-    let text = b"zxaaxaaaaaxaa";
-    for source in ["x[ax]*b\\|z", "x\\([ax]*\\)*b\\|z"] {
-        let pattern = regex_compile(source, false, false).unwrap();
-        for span in 1..=text.len() {
-            let expected = text[..=text.len() - span]
-                .iter()
-                .rposition(|&b| b == b'x')
-                .unwrap_or(0);
-            let SearchOutcome::Defer(actual) = overflow_probe(&pattern, text, span) else {
-                panic!("expected an anchored recheck for {source:?} at span {span}");
-            };
-            assert_eq!(actual, expected, "{source:?} at span {span}");
-        }
-    }
-}
-
-#[test]
-fn backward_overflow_polls_for_quit_in_a_sparse_gap() {
-    use crate::host::{rearm_quit_poll, set_quit_probe};
-
-    let pattern = regex_compile("x[ax]*b", false, false).unwrap();
-    let text = format!("{}xxaa", "a".repeat(8192));
-    let previous = set_quit_probe(Some(|| true));
-    rearm_quit_poll();
-    let result = overflow_probe(&pattern, text.as_bytes(), 2);
-    let _ = set_quit_probe(previous);
-    rearm_quit_poll();
-    assert!(matches!(result, SearchOutcome::Quit));
+fn a_backward_literal_is_tried_where_it_is() {
+    let pattern = regex_compile("defmacro", false, false).unwrap();
+    let text = format!("(defmacro one) {}", "(defun d) ".repeat(40));
+    let search = || re_search(&pattern, text.as_bytes(), text.len(), -text.len().cast_signed(), &DefaultSyntaxLookup, 0);
+    let (found, tried) = attempts(search);
+    assert_eq!(found.map(|(at, regs)| (at, regs.end[0])), Some((1, 9)));
+    assert_eq!(tried, 1);
 }

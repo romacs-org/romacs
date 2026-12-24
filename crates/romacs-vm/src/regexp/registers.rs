@@ -1,7 +1,6 @@
 //! Match registers, Lisp match data and string or buffer slices.
 use super::{Fault, MatchState, SearchResult, fixnum, search};
-use crate::{HashSet, Value, Vm, data::Object, prim, tails::TailEnd};
-use romacs_regex::MatchRegisters;
+use crate::{HashSet, Value, Vm, data::Object, line_events::Registers, prim, tails::TailEnd};
 
 /// `set-match-data` can store a negative end in a native register.
 /// Recover the signed Lisp position before arithmetic or clipping.
@@ -20,23 +19,7 @@ fn position_word(position: i64) -> usize {
     usize::try_from(bits).unwrap_or_else(|_| crate::repr::low_word(bits) as usize)
 }
 
-/// The engine gives -1 for a capture that did not participate. Keep its
-/// slot so later groups retain their numbers even across an omitted group.
-pub(super) fn spans(registers: &MatchRegisters, mut position: impl FnMut(usize) -> usize)
-    -> impl Iterator<Item = Option<(usize, usize)>> {
-    registers.start.iter().zip(&registers.end).map(move |(&a, &b)| {
-        Some((position(usize::try_from(a).ok()?), position(usize::try_from(b).ok()?)))
-    })
-}
-
 impl MatchState {
-    /// A match as wide as the last reuses its register allocation.
-    fn save(&mut self, registers: &MatchRegisters) {
-        self.groups.clear();
-        self.groups.extend(spans(registers, std::convert::identity));
-        self.succeeded = true;
-    }
-
     fn move_positions(&mut self, move_pair: impl Fn(i64, i64) -> (i64, i64)) {
         for (start, end) in self.groups.iter_mut().flatten() {
             let (a, b) = move_pair(register_position(*start), register_position(*end));
@@ -157,9 +140,24 @@ impl Vm {
         }
         Ok(())
     }
-    /// Publish character registers and their rooted buffer together.
-    pub(super) fn regexp_save(&mut self, registers: &MatchRegisters, buffer: Value) {
-        self.mutator.regexp.save(registers);
+    /// Empty registers for a search to fill.
+    pub(super) fn registers_room(&self) -> Registers {
+        let mut room = self.mutator_rest.regexp_cache.registers.take();
+        room.clear();
+        room
+    }
+    /// Publish character registers and their rooted buffer together, unless
+    /// there is no match in them. Those they replace, or they, are the
+    /// next search's room.
+    pub(super) fn regexp_publish(&mut self, mut registers: Registers, buffer: Value) {
+        let state = &mut self.mutator.regexp;
+        let matched = !registers.is_empty();
+        if matched {
+            std::mem::swap(&mut state.groups, &mut registers);
+            state.succeeded = true;
+        }
+        self.mutator_rest.regexp_cache.registers.set(registers);
+        if !matched { return; }
         let slot = self.search_slots().match_buffer;
         self.set_var(slot, buffer);
     }

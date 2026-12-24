@@ -988,7 +988,7 @@ Return new end position."
 ;; Emacs Devanagari script to UCS.
 
 (defconst indian-2-colum-to-ucs nil
-  "GNU's map from old Emacs Devanagari glyph characters to UCS.
+  "Map from old Devanagari glyph characters to UCS.
 Romacs's buffers hold Unicode only, and those characters lie above
 #x10FFFF, so no text holds one and the map is empty
 \(ledger/divergences/VM2-INDIAN-2-COLUMN.md).")
@@ -1008,7 +1008,7 @@ Romacs's buffers hold Unicode only, and those characters lie above
 
 ;;;###autoload
 (defun indian-2-column-to-ucs-region (from to)
-  "Convert old Emacs Devanagari characters to UCS."
+  "Convert old Devanagari glyph characters to UCS."
   (interactive "r")
   (save-excursion
     (save-restriction

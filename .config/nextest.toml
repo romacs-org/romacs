@@ -10,6 +10,11 @@ test-threads = 24
 
 slow-timeout = { period = "300s", terminate-after = 1, grace-period = "0s" }
 
+# Each run leaves its tests' times in target/nextest/default/junit.xml, which
+# tools/slow-tests ranks. The gate keeps its own (SUITE.jsonl in its run).
+[profile.default.junit]
+path = "junit.xml"
+
 # Two nested builds and a 20,000-file prune passed above 240s under load.
 [[profile.default.overrides]]
 filter = 'test(/(^|::)(t1_leaf_bodies_cannot_reach_the_vm_or_use_unsafe|theme_internals_are_not_reachable_from_outside|a_stop_ends_a_long_prune_at_once)$/)'

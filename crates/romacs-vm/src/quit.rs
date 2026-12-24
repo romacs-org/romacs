@@ -743,17 +743,24 @@ pub(crate) struct NativeStop {
     /// `inhibit-quit` nil: the first ask stops.
     latched: bool,
     debug_events: u8,
+    /// Input stops the loop too (`Vm::search_stop`).
+    input: Option<crate::ui::InputWatch>,
 }
 
 impl NativeStop {
     /// A probe that never stops: for a loop no quit may reach.
-    pub(crate) fn never() -> Self {
-        Self { quit: None, inhibited: false, latched: false, debug_events: 0 }
+    pub(crate) const fn never() -> Self {
+        Self { quit: None, inhibited: false, latched: false, debug_events: 0, input: None }
     }
 
     #[cfg(test)]
     pub(crate) fn with_test_signal(quit: std::sync::Arc<QuitSignal>) -> Self {
-        Self { quit: Some(quit), inhibited: false, latched: false, debug_events: 0 }
+        Self { quit: Some(quit), inhibited: false, latched: false, debug_events: 0, input: None }
+    }
+
+    /// Whether input stops the loop: `throw-on-input` is bound.
+    pub(crate) fn hears_input(&self) -> bool {
+        self.input.is_some()
     }
 
     /// Whether it may ever say to stop: a probe that cannot needs no
@@ -773,6 +780,7 @@ impl NativeStop {
         self.latched
             || self.quit.as_ref().is_some_and(|quit| quit.forced() || (!self.inhibited && (quit.pressed() || quit.deadline_current())))
             || crate::host::user_signal_waiting(self.debug_events)
+            || self.input.is_some_and(crate::ui::InputWatch::pending)
     }
 }
 

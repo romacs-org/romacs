@@ -264,7 +264,7 @@ See also `evil-move-beyond-eol'."
 (defcustom evil-move-beyond-eol nil
   "Whether the cursor can move past the end of the line.
 If non-nil, the cursor is allowed to move one character past the
-end of the line, as in Emacs."
+end of the line, as in Romacs."
   :type 'boolean
   :group 'evil)
 
@@ -357,7 +357,8 @@ There are two possible choices: nil (\"no\") means that all
 changes made during insert state, including a possible delete
 after a change operation, are collected in a single undo step.
 Non-nil (\"yes\") means that undo steps are determined according
-to Emacs heuristics, and no attempt is made to aggregate changes.
+to the usual Romacs heuristics, and no attempt is made to aggregate
+changes.
 
 For backward compatibility purposes, the value `fine' is
 interpreted as `nil'.  This option was removed because it did not
@@ -428,9 +429,9 @@ Used by `evil-esc-mode'.")
 In the terminal, escape and a meta key sequence both generate the
 same event.  In order to distingush these, Evil uses
 `input-decode-map'.  It is not necessary to do this in a graphical
-Emacs session.  However, if you prefer to use \"C-[\" as escape (which
+session.  However, if you prefer to use \"C-[\" as escape (which
 is identical to the terminal escape key code), this interception must
-also happen in graphical Emacs sessions.  Set this variable to
+also happen in graphical sessions.  Set this variable to
 `always', t (only in the terminal) or nil (never intercept)."
   :type '(radio (const :tag "Never" :value nil)
                 (const :tag "In terminal only" :value t)
@@ -455,7 +456,7 @@ rate allows highlights to update while scrolling."
   "The states in which the closing parenthesis at point should be highlighted.
 All states listed here highlight the closing parenthesis at
 point (which is Vim's default behavior).  All others highlight the
-parenthesis before point (which is Emacs default behavior). If
+parenthesis before point (which is the Romacs default). If
 this list contains the symbol `not' then its meaning is inverted,
 i.e. all states listed here highlight the closing parenthesis
 before point."
@@ -491,7 +492,7 @@ Otherwise, `C-i' inserts a tab character."
 (defcustom evil-want-C-u-scroll nil
   "Whether `C-u' scrolls up (like Vim).
 Otherwise, `C-u' applies a prefix argument.  The binding of
-`C-u' mirrors Emacs behaviour by default due to the relative
+`C-u' mirrors Romacs behaviour by default due to the relative
 ubiquity of prefix arguments."
   :type 'boolean
   :group 'evil
@@ -528,7 +529,7 @@ ubiquity of prefix arguments."
 (defcustom evil-want-C-u-delete nil
   "Whether `C-u' deletes back to indentation in insert state.
 Otherwise, `C-u' applies a prefix argument.  The binding of
-`C-u' mirrors Emacs behaviour by default due to the relative
+`C-u' mirrors Romacs behaviour by default due to the relative
 ubiquity of prefix arguments."
   :type 'boolean
   :group 'evil
@@ -749,9 +750,10 @@ in insert state."
   :type 'function
   :group 'evil)
 
-(defcustom evil-lookup-func #'woman
+(defcustom evil-lookup-func #'man
   "Lookup function used by \
-\"\\<evil-motion-state-map>\\[evil-lookup]\"."
+\"\\<evil-motion-state-map>\\[evil-lookup]\".
+A command is called interactively, any other function with no arguments."
   :type 'function
   :group 'evil)
 
@@ -973,8 +975,7 @@ expression matching the buffer's name and STATE is one of `normal',
     Info-mode
     Man-mode
     speedbar-mode
-    undo-tree-visualizer-mode
-    woman-mode)
+    undo-tree-visualizer-mode)
   "Modes that should come up in Motion state."
   :type  '(repeat symbol)
   :group 'evil)
@@ -1176,7 +1177,7 @@ preserved."
   :group 'evil)
 
 (defcustom evil-cjk-emacs-word-boundary nil
-  "Determine word boundary exactly the same way as Emacs does."
+  "Determine word boundary exactly the same way as Romacs does."
   :type 'boolean
   :group 'evil-cjk)
 
@@ -1223,8 +1224,8 @@ list of categories."
   :group 'evil-cjk)
 
 (defcustom evil-ex-complete-emacs-commands 'in-turn
-  "TAB-completion for Emacs commands in ex command line.
-This variable determines when Emacs commands are considered for
+  "TAB-completion for Romacs commands in ex command line.
+This variable determines when Romacs commands are considered for
 completion, always, never, or only if no Evil ex command is
 available for completion."
   :group 'evil
@@ -1283,7 +1284,7 @@ only has influence if the Evil search module is chosen in
 See `evil-transform-vim-style-regexp' for the supported backslash
 codes.  Note that this only affects the search command if
 `evil-search-module' is set to `evil-search'.  The isearch module
-always uses plain Emacs regular expressions."
+always uses plain Lisp regular expressions."
   :type 'boolean
   :group 'evil)
 
@@ -1435,7 +1436,7 @@ or call the state function (e.g., `evil-normal-state').")
 (defvar evil-execute-in-emacs-state-buffer nil
   "The buffer of the latest `evil-execute-in-emacs-state'.
 When this command is being executed the current buffer is stored
-in this variable. This is necessary in case the Emacs-command to
+in this variable. This is necessary in case the Romacs command to
 be called changes the current buffer.")
 
 (evil-define-local-var evil-mode-line-tag nil
@@ -1789,7 +1790,7 @@ See also the function `evil-visual-direction'.")
 That is, whether the positions of point and mark have been
 expanded to coincide with the selection's boundaries.
 This makes the selection available to functions acting
-on Emacs' region.")
+on the region.")
 
 (defvar evil-transient-mouse-selection nil
   "Whether the region selected by the mouse is discarded by the next command.
@@ -2115,8 +2116,8 @@ Customized via `evil-undo-system'.")
   "Undo system Evil should use.
 If equal to `undo-tree' or `undo-fu', those packages must be
 installed.  If equal to `undo-tree', `undo-tree-mode' must also be
-activated.  If equal to `undo-redo', Evil uses commands natively
-available in Emacs 28."
+activated.  If equal to `undo-redo', Evil uses the built-in
+`undo-redo' commands."
   :type '(choice (const :tag "Vanilla undo" nil)
                  (const undo-redo)
                  (const undo-tree)

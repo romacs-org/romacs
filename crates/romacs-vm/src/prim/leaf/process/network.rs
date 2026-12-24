@@ -31,7 +31,6 @@ pub(crate) struct Socket {
 pub(crate) enum OpenError {
     Name(String),
     Bind(io::Error),
-    Unresolved,
     Failed(io::Error),
 }
 
@@ -39,11 +38,11 @@ pub(crate) enum OpenError {
 /// asked parks: DNS can take as long as its servers' timeouts, and a peer
 /// as long to answer.
 pub(crate) enum Resolved {
-    /// The addresses for a server or a `:nowait` client, none when it found
-    /// no such name.
+    /// The addresses for a server or a `:nowait` client, never none.
     Peers(Vec<SocketAddr>),
     /// A client's connection, no process's yet: no other turn can see it
-    /// half made, and one nobody wants any more closes.
+    /// half made, and one nobody wants any more closes. Or why any of the
+    /// three got no address.
     Connected(Result<Socket, OpenError>),
     /// `network-lookup-address-info`'s NAME and its addresses, or why not.
     Hosts(String, Result<Vec<IpAddr>, String>),
@@ -70,7 +69,7 @@ impl Parked for Resolved {
 /// Listen on, or start to connect to, the first of ADDRS that takes it.
 fn inet_socket(mut addrs: Vec<SocketAddr>, server: bool) -> Result<Socket, OpenError> {
     addrs.reverse();
-    let mut last = OpenError::Unresolved;
+    let mut last = OpenError::Failed(io::Error::from_raw_os_error(libc::EADDRNOTAVAIL));
     while let Some(addr) = addrs.pop() {
         let opened = if server { host::listen(addr).map(OwnedFd::from) } else { host::connect_nonblocking(addr) };
         match opened {
@@ -82,9 +81,12 @@ fn inet_socket(mut addrs: Vec<SocketAddr>, server: bool) -> Result<Socket, OpenE
     Err(last)
 }
 
+/// How soon a wait for a peer sees that it was given up.
+const SLICE: Duration = Duration::from_millis(50);
+
 /// Connect to the first of ADDRS that answers, until STOP gives up.
 fn connect(addrs: Vec<SocketAddr>, stop: &mut dyn FnMut() -> bool) -> Result<Socket, OpenError> {
-    let mut last = OpenError::Unresolved;
+    let mut last = OpenError::Failed(io::Error::from_raw_os_error(libc::EADDRNOTAVAIL));
     for addr in addrs {
         if stop() { break; }
         match connect_one(addr, stop) {
@@ -96,8 +98,6 @@ fn connect(addrs: Vec<SocketAddr>, stop: &mut dyn FnMut() -> bool) -> Result<Soc
 }
 
 fn connect_one(addr: SocketAddr, stop: &mut dyn FnMut() -> bool) -> io::Result<OwnedFd> {
-    /// How soon a wait for the peer sees that it was given up.
-    const SLICE: Duration = Duration::from_millis(50);
     let fd = host::connect_nonblocking(addr)?;
     while sp::poll_retrying(&[(fd.as_raw_fd(), libc::POLLOUT)], Some(SLICE), || false)? == [0] {
         if stop() { return Err(io::ErrorKind::Interrupted.into()); }
@@ -108,10 +108,26 @@ fn connect_one(addr: SocketAddr, stop: &mut dyn FnMut() -> bool) -> io::Result<O
     }
 }
 
-fn local_socket(path: Vec<u8>, server: bool, nowait: bool) -> Result<Socket, OpenError> {
+fn local_path(path: &[u8]) -> &std::path::Path {
+    std::path::Path::new(<std::ffi::OsStr as std::os::unix::ffi::OsStrExt>::from_bytes(path))
+}
+
+/// Connect to PATH once its listener's queue has room, until STOP gives up.
+fn connect_local(path: Vec<u8>, stop: &mut dyn FnMut() -> bool) -> Result<Socket, OpenError> {
+    loop {
+        match host::connect_local(local_path(&path), SLICE) {
+            Ok(fd) => return Ok(Socket { fd, remote: Some(Address::Local(path)), connecting: None }),
+            Err(e) if matches!(e.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted) && !stop() => {}
+            Err(e) => return Err(OpenError::Failed(e)),
+        }
+    }
+}
+
+/// Listen on PATH, or connect to it, which a local socket does at once or
+/// not at all.
+fn local_socket(path: &[u8], server: bool, nowait: bool) -> Result<Socket, OpenError> {
     use crate::host::LOCAL_SOCKET_PATH_MAX;
-    use std::os::unix::ffi::OsStrExt;
-    let file = std::path::Path::new(std::ffi::OsStr::from_bytes(&path));
+    let file = local_path(path);
     if path.len() > LOCAL_SOCKET_PATH_MAX {
         return Err(OpenError::Name(format!("Service name too long: {} ({} bytes, maximum {LOCAL_SOCKET_PATH_MAX})",
                                            file.display(), path.len())));
@@ -120,8 +136,8 @@ fn local_socket(path: Vec<u8>, server: bool, nowait: bool) -> Result<Socket, Ope
         let listener = host::listen_local(file).map_err(OpenError::Bind)?;
         return Ok(Socket { fd: listener.into(), remote: None, connecting: None });
     }
-    let fd = if nowait { host::connect_local_nonblocking(file) } else { host::connect_local(file).map(OwnedFd::from) };
-    Ok(Socket { fd: fd.map_err(OpenError::Failed)?, remote: Some(Address::Local(path)), connecting: nowait.then(Vec::new) })
+    let fd = host::connect_local_nonblocking(file).map_err(OpenError::Failed)?;
+    Ok(Socket { fd, remote: Some(Address::Local(path.to_vec())), connecting: nowait.then(Vec::new) })
 }
 
 impl Leaf<'_> {
@@ -132,17 +148,35 @@ impl Leaf<'_> {
     /// :nowait connection that failed at once, ERROR the file error's data
     /// (GNU's status); signals GNU's file-error with CONTACT when it cannot
     /// connect. The turn parks while a name resolves and, without NOWAIT,
-    /// while it connects.
+    /// while it connects, to a local socket only when its queue is full.
     pub(crate) fn process_network(&mut self, target: Target, args: [Value; 4]) -> Next {
+        let connects = args[1] == Value::NIL && args[2] == Value::NIL;
         match target {
-            Target::Local(path) => self.network_open(&args, |server, nowait| local_socket(path, server, nowait)),
+            Target::Local(path) => {
+                let opened = local_socket(&path, args[1] != Value::NIL, args[2] != Value::NIL);
+                if connects && matches!(&opened, Err(OpenError::Failed(e)) if e.kind() == io::ErrorKind::WouldBlock) {
+                    let name = String::from_utf8_lossy(&path).into_owned();
+                    let (serial, client) = self.vm.subprocesses.dial();
+                    self.process_mut(args[0]).serial = serial;
+                    return self.resolve(name, false, &args, move |_, stop| {
+                        // Its process deleted, nobody wants the connection.
+                        Resolved::Connected(connect_local(path, &mut || stop() || client.strong_count() == 0))
+                    });
+                }
+                self.network_open(&args, |_, _| opened)
+            }
             Target::Inet { host, port, family } => {
-                let connects = args[1] == Value::NIL && args[2] == Value::NIL;
                 let quick = !connects && host.parse::<IpAddr>().is_ok();
                 self.resolve(host, quick, &args, move |host, stop| {
-                    let mut peers = host::resolve(host, port).unwrap_or_default();
-                    if let Some(v6) = family { peers.retain(|a| a.is_ipv6() == v6); }
-                    if connects { Resolved::Connected(connect(peers, stop)) } else { Resolved::Peers(peers) }
+                    let found = host::resolve(host, port).and_then(|mut peers| {
+                        if let Some(v6) = family { peers.retain(|a| a.is_ipv6() == v6); }
+                        if peers.is_empty() { Err("Address family for hostname not supported".into()) } else { Ok(peers) }
+                    });
+                    match found {
+                        Ok(peers) if connects => Resolved::Connected(connect(peers, stop)),
+                        Ok(peers) => Resolved::Peers(peers),
+                        Err(reason) => Resolved::Connected(Err(OpenError::Name(format!("{host}/{port} {reason}")))),
+                    }
                 })
             }
         }
@@ -209,6 +243,7 @@ impl Leaf<'_> {
         let filter = self.process(proc)?.get(Slot::Filter);
         channel.reading = server || (filter != Value::TRUE && !nowait);
         channel.connecting = connecting;
+        self.deactivate_process(proc);
         self.attach_channel(proc, channel);
         let port = match local { Some(Address::Inet(addr)) => Value::expect_fixnum(addr.port()), _ => Value::NIL };
         let local = self.address_lisp(local);
@@ -221,13 +256,6 @@ impl Leaf<'_> {
         match error {
             OpenError::Name(message) => Err(Fault::Error(message)),
             OpenError::Bind(e) => Err(self.file_errno("Cannot bind server socket", &e)),
-            OpenError::Unresolved => {
-                let message = self.string(failed);
-                let text = self.string("Name or service not known");
-                let tail = self.cons(text, contact);
-                let data = self.cons(message, tail);
-                Err(Fault::Signal(self.intern("file-error"), data))
-            }
             OpenError::Failed(e) => match self.file_errno_data(failed, &e, contact) {
                 Fault::Signal(condition, data) if nowait => {
                     let failed = self.intern("failed");
@@ -376,7 +404,7 @@ mod tests {
         std::fs::write(&name, "").unwrap();
         resumed(&mut vm, step);
         assert_eq!(text(&mut vm, "(list r (process-list))"),
-                   format!("((file-error \"make client process failed\" \"Name or service not known\" :name \"c\" :host {host:?} :service 9) nil)"));
+                   format!("((error \"{host}/9 {}\") nil)", if cfg!(target_os = "macos") { "nodename nor servname provided, or not known" } else { "Name or service not known" }));
         assert!(vm.subprocesses.resolving.is_empty(), "no residual ticket");
     }
 
@@ -479,6 +507,77 @@ mod tests {
                    r#"((error "Process deleted while connecting") ("s") listen)"#);
     }
 
+    /// A local listener at PATH whose queue is full, and what fills it.
+    #[cfg(target_os = "linux")]
+    fn saturated_local(path: &std::path::Path) -> (std::os::unix::net::UnixListener, Vec<std::os::fd::OwnedFd>) {
+        let listener = std::os::unix::net::UnixListener::bind(path).unwrap();
+        rustix::net::listen(&listener, 0).unwrap();
+        let mut queued = Vec::new();
+        loop {
+            match crate::host::connect_local_nonblocking(path) {
+                Ok(fd) => queued.push(fd),
+                Err(error) => { assert_eq!(error.kind(), std::io::ErrorKind::WouldBlock); return (listener, queued); }
+            }
+            assert!(queued.len() < 64, "the accept queue never filled");
+        }
+    }
+
+    // Linux's: macOS refuses a connection its listener has no room for.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_full_local_listener_parks_its_client_until_it_has_room_or_a_quit() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let path = dir.path().join("s");
+        let (listener, _queued) = saturated_local(&path);
+        let mut vm = vm();
+        let client = format!("(process-status (make-network-process :name \"c\" :family 'local :service {path:?} :noquery t))");
+        parked(&mut vm, &client);
+        assert_eq!(vm.resume_turn(TurnId(1), Woke::Quit).unwrap(), Step::Done);
+        assert_eq!(text(&mut vm, "(list r (process-list))"), "((quit) nil)");
+        let step = parked(&mut vm, &client);
+        // It serves whoever comes, the client that quit perhaps still leaving.
+        listener.set_nonblocking(true).unwrap();
+        let (serving, over) = std::sync::mpsc::channel::<()>();
+        let server = std::thread::spawn(move || {
+            while over.recv_timeout(Duration::from_millis(1)) == Err(std::sync::mpsc::RecvTimeoutError::Timeout) {
+                let _ = listener.accept();
+            }
+        });
+        resumed(&mut vm, step);
+        drop(serving);
+        server.join().unwrap();
+        assert_eq!(text(&mut vm, "r"), "open");
+        assert!(vm.subprocesses.resolving.is_empty(), "no residual ticket");
+    }
+
+    // Linux's, as above.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn deleting_a_client_of_a_full_local_listener_ends_its_job() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let path = dir.path().join("s");
+        let _full = saturated_local(&path);
+        let mut vm = vm();
+        let step = parked(&mut vm, &format!("(make-network-process :name \"c\" :family 'local :service {path:?} :noquery t)"));
+        text(&mut vm, "(delete-process \"c\")");
+        resumed(&mut vm, step);
+        assert_eq!(text(&mut vm, "(list r (process-list))"), r#"((error "Process deleted while connecting") nil)"#);
+        assert!(vm.subprocesses.resolving.is_empty() && vm.subprocesses.is_empty());
+    }
+
+    /// A local listener with room is reached at once, with no worker's job.
+    #[test]
+    fn a_local_connect_with_room_waits_for_nothing() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let path = dir.path().join("s");
+        let _listener = std::os::unix::net::UnixListener::bind(&path).unwrap();
+        let mut vm = vm();
+        let client = format!("(setq r (process-status (make-network-process :name \"c\" :family 'local :service {path:?} :noquery t)))");
+        assert_eq!(vm.run_turn(TurnId(1), &client).unwrap(), Step::Done);
+        assert_eq!(text(&mut vm, "r"), "open");
+        assert!(vm.owner_turns.held.is_zero(), "the turn held for a job");
+    }
+
     #[test]
     fn four_slow_hosts_leave_threads_for_another() {
         let dir = tempfile::TempDir::new().unwrap();
@@ -497,6 +596,9 @@ mod tests {
         assert_eq!(text(&mut vm, "r"), "open");
     }
 
+    // Linux alone counts threads in the process limit. macOS counts processes,
+    // and refuses to raise the limit again.
+    #[cfg(target_os = "linux")]
     #[test]
     fn a_client_connects_in_place_when_no_thread_can_start() {
         use rustix::process::{Resource, geteuid, getrlimit, setrlimit};

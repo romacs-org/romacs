@@ -1,5 +1,5 @@
 """Run agent_live.py's workflows, one at a time or JOBS at once, and write
-what romacs-check and Forge read of a run.
+the files a caller reads the results from.
 
 Each workflow runs in OUT/NAME, its own base, in a process and a session
 of its own: this script, given the workflow's file and function, which
@@ -46,9 +46,14 @@ def passed(result):
 
 
 def report(results):
-    """What romacs-check reads of a live harness, from RESULTS in order."""
+    """What a caller reads of a live harness, from RESULTS in order: a run
+    passes when none failed and at least one did more than skip. `skipped'
+    names those that did not, only when there are some: a caller may compare
+    the report of a run without skips whole."""
     failed = [name for name, result in results.items() if not passed(result)]
-    return {'status': 'FAIL' if failed else 'PASS', 'failed': failed}
+    skipped = [name for name, result in results.items() if name not in failed and result.get('ok') is None]
+    verdict = {'status': 'FAIL' if failed or len(skipped) == len(results) else 'PASS', 'failed': failed}
+    return {**verdict, 'skipped': skipped} if skipped else verdict
 
 
 def group(pgid):

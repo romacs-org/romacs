@@ -225,7 +225,7 @@ it is 1 so that regions are commented with two or three semi-colons.")
 ;;;###autoload
 (defconst comment-styles
   '((plain      nil nil nil nil
-                "Start in column 0 (do not indent), as in Emacs-20")
+                "Start in column 0 (do not indent)")
     (indent-or-triple nil nil nil multi-char
               "Start in column 0, but only for single-char starters")
     (indent     nil nil nil t

@@ -10,6 +10,7 @@ Checks and runners for branches and builds.
   `SLOW_RULES`, `CRATE_RULES`, `HARNESSES`). Add a rule there with a case in
   `tools/tests/test_impact.py`. The gate and dev-check use the same map.
   Run `python3 -B tools/lib/impact.py plan` to see the selection.
+  Name in `SOURCE_ERT` the ERT files that test a Rust source or document.
 - `tools/lib/test_modules.py` folds romacs-vm and romacs-vm-gui test files into
   `all`, or `gnu` for VM tests that boot GNU Lisp. Use `targets PACKAGE` to
   list the build targets.
@@ -25,11 +26,6 @@ Checks and runners for branches and builds.
   `tools/dev-check` exits 2 for it, 1 for a failure.
 - A check holds a branch to its merge-base with the trunk. The epoch stage of `tools/dev-check`
   checks the names of the runtime contract fragments in `etc/romacs-runtime-epoch.d`.
-- `tools/test-elisp` refuses, before any host runs, a file with a top-level
-  `(ert-deftest`; a file that registers no `romacs-deftest` as it loads fails
-  the run by name. A file whose leading comments say
-  `;; romacs-test: editor (cause)` needs the editor's startup: `--core`'s
-  default set skips it, and naming it to `--core` is an error.
 - What `impact.py` cannot place runs everything, and it says which path did.
   Within a crate's sources it selects the whole crate: a module-level guess
   can miss a test. The default also selects dependent crates.
@@ -54,7 +50,8 @@ Checks and runners for branches and builds.
   `--gate-run DIR` can verify a full gate in place of the Rust stage (see `doc/testing.md`).
 - `tools/lib/nonincremental_tests.txt` lists Nextest cases that need non-incremental codegen.
 - `tools/lib/nonincremental_harnesses.txt` lists live harnesses with instruction budgets.
-  `tools/gate` runs them on a `CARGO_INCREMENTAL=0` editor build.
+  `tools/gate` does not run them. Run them on a `CARGO_INCREMENTAL=0` editor build.
 - `tools/lib/nonincremental_ert.txt` lists ERT cases with instruction or runtime budgets.
-  Judge those cases on an editor built with `CARGO_INCREMENTAL=0`.
+  `make quick` runs them on its incremental editor. Confirm a failure there
+  on one built with `CARGO_INCREMENTAL=0`.
 - Prefer work (instructions, paints) in live harness verdicts because load stretches wall time.

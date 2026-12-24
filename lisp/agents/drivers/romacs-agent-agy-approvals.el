@@ -127,18 +127,21 @@
 
 (defun romacs-agent--agy-elicitation-questions (params)
   "Build Romacs `:questions' list from `elicitation/create' PARAMS, or nil."
-  (when-let* ((fields (romacs-agent--agy-elicitation-fields params)))
-    (mapcar (lambda (f)
-              (list (plist-get f :question)
-                    :header (plist-get f :header)
-                    :options (plist-get f :options)
-                    :multi (plist-get f :multi)))
-            fields)))
+  (when-let* ((fields (romacs-agent--agy-elicitation-fields params))
+              (schema (gethash "requestedSchema" params)))
+    (let ((required (gethash "required" schema [])))
+      (mapcar (lambda (f)
+                (list (plist-get f :question)
+                      :optional (and (vectorp required) (not (cl-find (plist-get f :id) required :test #'equal)))
+                      :header (plist-get f :header)
+                      :options (plist-get f :options)
+                      :multi (plist-get f :multi)))
+              fields))))
 
-(defun romacs-agent--agy-split-multi-answer (answer values)
-  "Split comma-joined ANSWER against VALUES into (SELECTED . EXTRA).
+(defun romacs-agent--agy-split-multi-answer (answer values &optional chosen)
+  "Split CHOSEN labels or legacy comma-joined ANSWER into (SELECTED . EXTRA).
 VALUES is an alist of (LABEL . WIRE-VALUE)."
-  (let ((parts (cl-remove-if #'string-empty-p (mapcar #'string-trim (split-string answer ","))))
+  (let ((parts (or chosen (cl-remove-if #'string-empty-p (mapcar #'string-trim (split-string answer ",")))))
         (selected nil) (extra nil))
     (dolist (p parts)
       (if-let* ((hit (or (assoc p values) (rassoc p values))))
@@ -146,8 +149,8 @@ VALUES is an alist of (LABEL . WIRE-VALUE)."
         (push p extra)))
     (cons (nreverse selected) (nreverse extra))))
 
-(defun romacs-agent--agy-elicitation-content (params answers)
-  "Encode ANSWERS alist into an `elicitation/create' response content table."
+(defun romacs-agent--agy-elicitation-content (params answers &optional chosen)
+  "Encode ANSWERS for PARAMS using CHOSEN for multi-select boundaries."
   (let ((content (romacs-mcp--object)))
     (dolist (f (romacs-agent--agy-elicitation-fields params) content)
       (let* ((raw (string-trim (or (cdr (assoc (plist-get f :question) answers)) "")))
@@ -156,7 +159,8 @@ VALUES is an alist of (LABEL . WIRE-VALUE)."
              (values (plist-get f :values)))
         (unless (string-empty-p raw)
           (if (plist-get f :multi)
-              (pcase-let ((`(,sel . ,extra) (romacs-agent--agy-split-multi-answer raw values)))
+              (pcase-let ((`(,sel . ,extra) (romacs-agent--agy-split-multi-answer
+                                                raw values (cdr (assoc (plist-get f :question) chosen)))))
                 (when sel (puthash id (vconcat sel) content))
                 (when extra
                   (if other-key (puthash other-key (string-join extra "\n") content)
@@ -187,7 +191,7 @@ VALUES is an alist of (LABEL . WIRE-VALUE)."
 
 (defun romacs-agent--agy-request-event (id request)
   "Describe ACP server REQUEST under handle ID, or nil if unsupported."
-  (pcase-let ((`(,_ ,method ,params) request))
+  (pcase-let ((`(,_ ,method ,params . ,_) request))
     (cond
      ((equal method "elicitation/create")
       (when-let* ((questions (romacs-agent--agy-elicitation-questions params)))
@@ -207,7 +211,7 @@ VALUES is an alist of (LABEL . WIRE-VALUE)."
 
 (defun romacs-agent--agy-asked (state id method params)
   "Decode ACP server request ID, METHOD with PARAMS under driver STATE."
-  (let* ((wire (list id method params))
+  (let* ((wire (list id method params (plist-get state :prompt)))
          (handle (romacs-agent-driver-approval-id (plist-get state :run) id))
          (event (romacs-agent--agy-request-event handle wire)))
     (if event
@@ -217,13 +221,14 @@ VALUES is an alist of (LABEL . WIRE-VALUE)."
 
 (defun romacs-agent--agy-respond (session request-id allow _message)
   "JSON-RPC response answering ACP permission or elicitation REQUEST-ID."
-  (pcase-let* ((`(,wire ,method ,params) (gethash request-id (romacs-agent-approvals session)))
+  (pcase-let* ((`(,wire ,method ,params . ,_) (gethash request-id (romacs-agent-approvals session)))
                (answers (and (consp allow) (plist-get allow :answers)))
                (always (and (consp allow) (plist-get allow :always))))
     (romacs-agent-rpc-result
      wire
      (if (equal method "elicitation/create")
-         (let ((content (and allow (romacs-agent--agy-elicitation-content params answers))))
+         (let ((content (and allow (romacs-agent--agy-elicitation-content
+                                   params answers (and (consp allow) (plist-get allow :chosen))))))
            (if (and content (> (hash-table-count content) 0))
                (romacs-mcp--object "action" "accept" "content" content)
              (romacs-mcp--object "action" "cancel")))

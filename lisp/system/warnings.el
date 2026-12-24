@@ -123,13 +123,13 @@ See also `warning-suppress-log-types'."
 
 (defcustom warning-display-at-bottom t
   "Whether to display the warning buffer at the bottom of the screen.
-If this is non-nil (the default), Emacs will attempt to display the
+If this is non-nil (the default), Romacs will attempt to display the
 window showing the warning buffer at the bottom of the selected
 frame, whether by reusing the bottom-most window or by creating a
 new window at the bottom of the frame.  The resulting window will be
 scrolled to the bottom of the buffer to show the last warning message.
 
-If the value of this variable is nil, Emacs will display the warning
+If the value of this variable is nil, Romacs will display the warning
 buffer in some window, as determined by `display-buffer' and its
 customizations.  In particular, the category designated by the
 symbol `warning' can be used in `display-buffer-alist' to customize
@@ -271,7 +271,7 @@ LEVEL should be either :debug, :warning, :error, or :emergency
 \(but see `warning-minimum-level' and `warning-minimum-log-level').
 Default is :warning.
 
-:emergency -- a problem that will seriously impair Emacs operation soon
+:emergency -- a problem that will seriously impair Romacs operation soon
 	      if you do not attend to it promptly.
 :error     -- data or circumstances that are inherently wrong.
 :warning   -- data or circumstances that are not inherently wrong,
@@ -437,7 +437,7 @@ can be whatever you like.)
 LEVEL should be either :debug, :warning, :error, or :emergency
 \(but see `warning-minimum-level' and `warning-minimum-log-level').
 
-:emergency -- a problem that will seriously impair Emacs operation soon
+:emergency -- a problem that will seriously impair Romacs operation soon
 	      if you do not attend to it promptly.
 :error     -- invalid data or circumstances.
 :warning   -- suspicious data or circumstances.

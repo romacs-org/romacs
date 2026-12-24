@@ -69,6 +69,7 @@ import tempfile
 import threading
 import time
 
+import agent_runner
 import parity_live
 from parity_live import prepare_world, private_tree, wait
 
@@ -982,7 +983,7 @@ def main():
             results[name] = {'ok': False, 'error': repr(error)}
         print(name, json.dumps(results[name]), flush=True)
     (out / 'summary.json').write_text(json.dumps(results, indent=2))
-    return 0 if all(r.get('ok') is not False for r in results.values()) else 1
+    return 0 if agent_runner.report(results)['status'] == 'PASS' else 1
 
 
 if __name__ == '__main__':

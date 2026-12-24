@@ -88,7 +88,7 @@ is gone, a zombie, or another process by now with its pid, is dead."
           (t 'live))))
 
 (defun romacs-checkpoint--valid-modtime-p (time)
-  "Non-nil when TIME is a file's modification time: not GNU's 0, no
+  "Non-nil when TIME is a file's modification time: not 0, no
 time, nor -1, no file."
   (and time (ignore-errors (time-less-p 0 time))))
 
@@ -336,14 +336,18 @@ FILE cannot be read."
 (defun romacs-checkpoint--unsaved-record-p (record)
   "Non-nil when image RECORD holds unsaved text.  Each record of a
 checkpoint does; a restart's image also carries views, saved files and
-text nobody typed.  A text's record says whether someone typed it
-\(`warm-restart-unsaved-p'); an older image's says only whether it was
-read-only.  A view's record says what of its package's data is
-unsaved (`warm-restart-unsaved-data-function'); an older image's says
-nothing, and any data in it may be."
+text nobody typed.  A file's was edited, or its file is gone, unless its
+package keeps this very text elsewhere (`warm-restart-text-elsewhere').
+A text's record says whether someone typed it (`warm-restart-unsaved-p');
+an older image's says only whether it was read-only.  A view's record says
+what of its package's data is unsaved
+\(`warm-restart-unsaved-data-function'); an older image's says nothing,
+and any data in it may be."
   (pcase (plist-get record :strategy)
-    ;; Edited, or gone from the disk.
-    ('file (plist-get record :blob))
+    ('file (and (plist-get record :blob)
+                (or (plist-get record :modified)
+                    (not (equal (plist-get record :hash)
+                                (alist-get 'warm-restart-text-elsewhere (plist-get record :locals) 'unsaid))))))
     ('text (if (plist-member record :typed) (plist-get record :typed)
              (and (plist-get record :modified) (not (plist-get record :read-only)))))
     ('handler (if (plist-member record :unsaved) (plist-get record :unsaved) (plist-get record :misc)))))

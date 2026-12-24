@@ -31,8 +31,10 @@ fn current_time_unblocks_pristine_gnu_version() {
         .iter()
         .filter(|s| s["file"] == canonical && s["status"] == "ok")
         .count();
-    // Every one of version.el's 21 top-level forms completes.
-    assert_eq!(completed, 21, "CURRENT_TIME_VERSION_COMPLETION_PIN_MOVED");
+    // Every top-level form of version.el completes: each opens a line of the source.
+    let forms = std::fs::read_to_string(&path).unwrap().lines().filter(|line| line.starts_with('(')).count();
+    assert!(forms > 0, "CURRENT_TIME_VERSION_HAS_NO_FORMS");
+    assert_eq!(completed, forms, "CURRENT_TIME_VERSION_FORMS_COMPLETED");
     assert_eq!(
         vm.eval_source("(consp emacs-build-time)")
             .unwrap()

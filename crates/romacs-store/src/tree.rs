@@ -279,29 +279,29 @@ fn insert_interior<T: Item>(
     update(&mut n.summary);
 }
 
-/// Copy a shared path while descending to AT. A successful edit returns
-/// the adjustment to each ancestor. Weak readers keep only the old identity.
-fn update_node<T: Item, D: Copy>(
+/// Copy a shared path while descending to AT. BUMP adjusts each node on it
+/// after a successful edit. Weak readers keep only the old identity.
+fn update_node<T: Item>(
     link: &mut Link<T>,
     at: usize,
-    bump: &impl Fn(&mut Node<T>, D),
-    f: impl FnOnce(&mut T, usize) -> Option<D>,
-) -> Option<D>
+    bump: &impl Fn(&mut Node<T>),
+    f: impl FnOnce(&mut T, usize) -> bool,
+) -> bool
 where
     T::Summary: MonoidSummary,
 {
-    let node = link.as_mut()?;
+    let Some(node) = link.as_mut() else { return false };
     let n = Arc::make_mut(node);
     let (before, len) = (total(n.left.as_ref()), item_len(n));
-    let delta = if at < before {
+    let edited = if at < before {
         update_node(&mut n.left, at, bump, f)
     } else if at < before + len || n.right.is_none() {
         f(&mut n.item, at - before)
     } else {
         update_node(&mut n.right, at - before - len, bump, f)
-    }?;
-    bump(n, delta);
-    Some(delta)
+    };
+    if edited { bump(n); }
+    edited
 }
 
 /// Adjust ONLY the length of the leftmost item in place without calling `fix()`.
@@ -645,12 +645,12 @@ where
     }
 
     pub(crate) fn update_at(&mut self, at: usize, f: impl FnOnce(&mut T)) {
-        update_node(&mut self.root, at, &|n, ()| n.fix(), |t, _| { f(t); Some(()) });
+        update_node(&mut self.root, at, &Node::fix, |t, _| { f(t); true });
     }
 
     /// Change one length without joining unchanged values into new summaries.
     pub(crate) fn update_len(&mut self, at: usize, delta: isize, f: impl FnOnce(&mut T)) {
-        update_node(&mut self.root, at, &|n, ()| n.summary.add_len(delta), |t, _| { f(t); Some(()) });
+        update_node(&mut self.root, at, &|n| n.summary.add_len(delta), |t, _| { f(t); true });
     }
 }
 
@@ -658,13 +658,10 @@ impl<T: Item> Tree<T>
 where
     T::Summary: CumulativeSummary,
 {
-    /// Grow one item and update its path by the change the item reports.
+    /// Grow one item by ADDED, which every summary on its path gains.
     /// A refused insertion leaves every summary unchanged.
-    pub(crate) fn grow_at<D: Copy>(
-        &mut self, at: usize, insert: impl FnOnce(&mut T, usize) -> Option<D>,
-        grow: impl Fn(&mut T::Summary, D),
-    ) -> bool {
-        update_node(&mut self.root, at, &|n, d| grow(&mut n.summary, d), insert).is_some()
+    pub(crate) fn grow_at(&mut self, at: usize, added: &T::Summary, insert: impl FnOnce(&mut T, usize) -> bool) -> bool {
+        update_node(&mut self.root, at, &|n| n.summary = n.summary.add(added), insert)
     }
 
     /// The first item whose cumulative summary satisfies `reached` (or the

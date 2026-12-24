@@ -414,8 +414,8 @@ const SPAWN_CLOEXEC_DEFAULT: libc::c_int = libc::POSIX_SPAWN_CLOEXEC_DEFAULT;
 
 /// GNU's `emacs_spawn` by `posix_spawn`, as `host::spawn_child` describes:
 /// ARGV run with ENV in DIR, FDS as its standard streams, in a session of
-/// its own, with SIGINT, SIGQUIT, SIGPROF and SIGPIPE at their defaults and
-/// no signal blocked, and on macOS no other descriptor. Its pid.
+/// its own, with SIGINT, SIGQUIT, SIGPROF, SIGXFSZ and SIGPIPE at their
+/// defaults and no signal blocked, and on macOS no other descriptor. Its pid.
 pub(super) fn spawn(argv: &[CString], env: &[CString], dir: &CStr, fds: [RawFd; 3]) -> io::Result<i32> {
     let invalid = || io::Error::from_raw_os_error(libc::EINVAL);
     let program = argv.first().ok_or_else(invalid)?;
@@ -445,7 +445,7 @@ pub(super) fn spawn(argv: &[CString], env: &[CString], dir: &CStr, fds: [RawFd; 
             ok(libc::posix_spawn_file_actions_addchdir_np(actions, dir.as_ptr()))?;
             let mut defaults: libc::sigset_t = std::mem::zeroed();
             libc::sigemptyset(&raw mut defaults);
-            for signal in [libc::SIGINT, libc::SIGQUIT, libc::SIGPROF, libc::SIGPIPE] {
+            for signal in [libc::SIGINT, libc::SIGQUIT, libc::SIGPROF, libc::SIGXFSZ, libc::SIGPIPE] {
                 libc::sigaddset(&raw mut defaults, signal);
             }
             ok(libc::posix_spawnattr_setsigdefault(attr, &raw const defaults))?;

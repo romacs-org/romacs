@@ -1,6 +1,5 @@
-//! Locate the runtime tree, assemble its Lisp search paths and load GUI extensions.
+//! Locate the runtime tree and assemble its Lisp search paths.
 use crate::lisp_layout;
-use romacs_vm::Vm;
 
 /// The Lisp tree for this process; see [`lisp_dir_from`].
 pub fn lisp_dir() -> std::path::PathBuf {
@@ -12,9 +11,12 @@ pub fn lisp_dir() -> std::path::PathBuf {
 }
 
 /// Whether DIR is a Lisp tree: GNU's original lisp/ (loadup.el at its top,
-/// [`lisp_layout::gnu_original`]) or a runtime tree's (its `bundled.json`).
+/// [`lisp_layout::gnu_original`]) or a runtime tree's (its `bundled.json`),
+/// whose true name is `lisp`: [`own_lisp`] and the layout's paths look for
+/// it by that name in the directory around it.
 pub(super) fn is_lisp_tree(dir: &std::path::Path) -> bool {
     lisp_layout::gnu_original(dir) || dir.join("bundled.json").is_file()
+        && dir.canonicalize().is_ok_and(|dir| dir.file_name().is_some_and(|name| name == "lisp"))
 }
 
 /// `ROMACS_LISP_DIR` when `IS_LISP_TREE` says it holds a Lisp tree, else the
@@ -140,39 +142,5 @@ pub fn lisp_subdirs_recipe(dir: &std::path::Path) -> String {
 /// # Errors
 /// Returns an error if the host cannot resolve the directory.
 pub fn lisp_root(dir: &std::path::Path) -> Result<std::path::PathBuf, String> {
-    romacs_vm::host::canonicalize(dir).map_err(|e| format!("GNU lisp directory {}: {e}", dir.display()))
-}
-
-/// The directory of GUI command modules, relative to the runtime tree's lisp/.
-const GUI_EXTENSIONS: &str = "session/romacs-gui-extensions";
-
-/// Evaluate sorted `.el` command modules of the runtime tree around the
-/// Lisp directory `dir`. Both checkouts and installed `share/romacs` use
-/// `lisp/session/romacs-gui-extensions`; a missing directory is optional.
-/// Modules call `romacs-gui-install-command` with a key and quoted definition.
-/// Errors abort startup with the module path; GNU-only startup does not load them.
-///
-/// # Errors
-/// Returns the path and cause of a directory, file read or evaluation failure.
-pub fn load_gui_extensions(vm: &mut Vm, dir: &std::path::Path) -> Result<(), String> {
-    let dir = dir.canonicalize().map_err(|e| format!("{}: {e}", dir.display()))?;
-    let root = own_lisp(&dir).join(GUI_EXTENSIONS);
-    let entries = match std::fs::read_dir(&root) {
-        Ok(entries) => entries,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-        Err(error) => return Err(format!("{}: {error}", root.display())),
-    };
-    let mut modules = Vec::new();
-    for entry in entries {
-        let path = entry.map_err(|e| format!("{}: {e}", root.display()))?.path();
-        if path.extension().is_some_and(|extension| extension == "el") && path.is_file() {
-            modules.push(path);
-        }
-    }
-    modules.sort();
-    for path in modules {
-        let source = std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-        vm.eval_source(&source).map_err(|e| format!("GUI command module {}: {e}", path.display()))?;
-    }
-    Ok(())
+    romacs_vm::host::canonicalize(dir).map_err(|e| format!("Lisp directory {}: {e}", dir.display()))
 }

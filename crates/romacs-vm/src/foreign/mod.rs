@@ -34,8 +34,10 @@ pub(crate) enum Datum {
     List(Vec<Datum>),
 }
 
-/// The strings a value points to, which its addresses need alive.
-type Kept = Vec<Box<[u8]>>;
+/// The strings a value points to, which its addresses need alive. A `Vec`, so
+/// that moving one leaves its buffer's address good for writing: a moved `Box`
+/// claims its buffer anew.
+type Kept = Vec<Vec<u8>>;
 
 /// A C value in its layout, with the strings it points to: its addresses
 /// are good for as long as it lives.
@@ -196,9 +198,10 @@ fn array<const N: usize>(bytes: &[u8]) -> [u8; N] {
     std::array::from_fn(|i| bytes.get(i).copied().unwrap_or(0))
 }
 
-fn keep(bytes: Vec<u8>, kept: &mut Kept) -> Vec<u8> {
-    let bytes = bytes.into_boxed_slice();
-    let address = bytes.as_ptr().expose_provenance();
+/// The address of BYTES, now in KEPT, for C to read and write: nothing here
+/// touches the buffer again before its `Encoded` is dropped.
+fn keep(mut bytes: Vec<u8>, kept: &mut Kept) -> Vec<u8> {
+    let address = bytes.as_mut_ptr().expose_provenance();
     kept.push(bytes);
     address.to_ne_bytes().to_vec()
 }

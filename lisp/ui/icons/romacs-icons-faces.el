@@ -51,7 +51,7 @@
 (defface romacs-icons-magenta
   '((((background light)) :inherit romacs-icon :foreground "#8e3ba8")
     (t :inherit romacs-icon :foreground "#c678dd"))
-  "Magenta icons: Emacs Lisp, Haskell, shell scripts."
+  "Magenta icons: Lisp, Haskell, shell scripts."
   :group 'romacs-icons)
 
 (defface romacs-icons-dim

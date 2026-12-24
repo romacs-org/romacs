@@ -152,7 +152,7 @@ The predicate is passed as argument to `buffer-match-p', which see."
   "Toggle visualization of matching parens (Show Paren mode).
 
 When enabled, any matching parenthesis is highlighted in `show-paren-style'
-after `show-paren-delay' seconds of Emacs idle time.
+after `show-paren-delay' seconds of Romacs idle time.
 
 Also see `show-paren-predicate', which controls which buffers
 this mode is enabled in.
@@ -294,12 +294,6 @@ It is the default value of `show-paren-data-function'."
 		  mismatch)))))))
 
 (defvar show-paren--context-child-frame nil)
-
-(defun show-paren--context-child-frame-redirect-focus ()
-  "Redirect focus from child frame."
-  (redirect-frame-focus
-   show-paren--context-child-frame
-   (frame-parent show-paren--context-child-frame)))
 
 (defun show-paren--context-child-frame-buffer (text)
   (with-current-buffer

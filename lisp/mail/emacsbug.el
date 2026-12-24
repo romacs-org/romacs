@@ -1,4 +1,4 @@
-;;; emacsbug.el --- command to report Emacs bugs to appropriate mailing list  -*- lexical-binding: t; -*-
+;;; emacsbug.el --- report Romacs bugs in the browser, or by mail  -*- lexical-binding: t; -*-
 
 ;; Copyright (C) 1985-2026 Free Software Foundation, Inc.
 
@@ -24,13 +24,9 @@
 
 ;;; Commentary:
 
-;; `M-x report-emacs-bug' starts an email note to the Emacs maintainers
-;; describing a problem.  You need to be able to send mail from Emacs
-;; to complete the process.  Alternatively, compose the bug report in
-;; Emacs then paste it into your normal mail client.
-
-;; `M-x submit-emacs-patch' can be used to send a patch to the Emacs
-;; maintainers.
+;; `M-x report-emacs-bug' and `M-x submit-emacs-patch' open the Romacs
+;; issue tracker.  Once a user sets `report-emacs-bug-address' they
+;; compose mail to that address instead.
 
 ;;; Code:
 
@@ -39,7 +35,7 @@
 (require 'lisp-mnt)
 
 (defgroup emacsbug nil
-  "Sending Emacs bug reports."
+  "Reporting Romacs bugs."
   :group 'maint
   :group 'mail)
 
@@ -207,34 +203,31 @@ This requires either the macOS \"open\" command, or the freedesktop
 (defvar message-send-mail-function)
 (defvar message-sendmail-envelope-from)
 
-(defun report-emacs-bug--where ()
-  "Return the text saying where to report a Romacs bug: `romacs-project-url'."
-  (format "Romacs has no bug mailing list; report bugs at %s"
-          romacs-project-url))
+(defun report-emacs-bug--mail-p ()
+  "Return non-nil if the user set `report-emacs-bug-address'."
+  (not (string-empty-p (or report-emacs-bug-address ""))))
+
+(defun report-emacs-bug--browse ()
+  "Open the Romacs issue tracker, `romacs-bug-url', in the browser."
+  (browse-url romacs-bug-url)
+  (message "Report Romacs bugs at %s" romacs-bug-url))
 
 ;;;###autoload
-(defun report-emacs-bug-where ()
-  "Say in the echo area where to report a Romacs bug: `romacs-project-url'."
-  (interactive)
-  (message "%s" (report-emacs-bug--where)))
-
-(defun report-emacs-bug--check-address ()
-  "Signal a `user-error' saying where to report a bug when
-`report-emacs-bug-address' is empty: Romacs has no bug mailing list."
-  (when (string-empty-p (or report-emacs-bug-address ""))
-    (user-error "%s (or set `report-emacs-bug-address')"
-                (report-emacs-bug--where))))
-
-;;;###autoload
-(defun report-emacs-bug (topic &optional _unused)
-  "Report a bug by mail to `report-emacs-bug-address'.
-Prompts for bug subject.  Leaves you in a mail buffer.
-Romacs has no bug mailing list, so while that address is empty
-this only says where to report: `romacs-project-url'."
+(defun romacs-report-bug (topic &optional _unused)
+  "Report a Romacs bug: open the issue tracker, `romacs-bug-url'.
+With `report-emacs-bug-address' set, compose mail about TOPIC to it instead."
   (declare (advertised-calling-convention (topic) "24.5"))
-  (interactive (progn (report-emacs-bug--check-address)
-                      (list (read-string "Bug Subject: "))))
-  (report-emacs-bug--check-address)
+  (interactive (list (when (report-emacs-bug--mail-p)
+                       (read-string "Bug Subject: "))))
+  (if (report-emacs-bug--mail-p)
+      (report-emacs-bug--compose topic)
+    (report-emacs-bug--browse)))
+
+;;;###autoload
+(defalias 'report-emacs-bug #'romacs-report-bug)
+
+(defun report-emacs-bug--compose (topic)
+  "Compose mail about the bug TOPIC to `report-emacs-bug-address'."
   ;; The syntax `version;' is preferred to `[version]' because the
   ;; latter could be mistakenly stripped by mailing software.
   (setq topic (concat emacs-version "; " topic))
@@ -255,7 +248,6 @@ this only says where to report: `romacs-project-url'."
       (error nil))
     (compose-mail report-emacs-bug-address topic)
     (rfc822-goto-eoh)
-    (insert "X-Debbugs-Cc: \n")
     ;; The rest of this does not execute if the user was asked to
     ;; confirm and said no.
     (when (derived-mode-p 'message-mode)
@@ -284,7 +276,7 @@ this only says where to report: `romacs-project-url'."
 
     (insert "Please describe exactly what actions triggered the bug, and\n"
 	    "the precise symptoms of the bug.  If you can, give a recipe\n"
-	    "starting from 'emacs -Q':\n\n")
+	    "starting from 'romacs -Q':\n\n")
     (let ((txt (delete-and-extract-region
                 (save-excursion (rfc822-goto-eoh) (line-beginning-position 2))
                 (point))))
@@ -292,14 +284,10 @@ this only says where to report: `romacs-project-url'."
     (setq user-point (point))
     (insert "\n\n")
 
-    (insert "If Emacs crashed, and you have the Emacs process in the gdb debugger,\n"
+    (insert "If Romacs crashed, and you have the Romacs process in the gdb debugger,\n"
 	    "please include the output from the following gdb commands:\n"
 	    "    'bt full' and 'xbacktrace'.\n")
 
-    (let ((debug-file (expand-file-name "DEBUG" data-directory)))
-      (if (file-readable-p debug-file)
-	  (insert "For information about debugging Emacs, please read the file\n"
-		  debug-file ".\n")))
     (let ((txt (delete-and-extract-region (1+ user-point) (point))))
       (insert (propertize "\n" 'display txt)))
 
@@ -350,7 +338,6 @@ this only says where to report: `romacs-project-url'."
 
     ;; This is so the user has to type something in order to send easily.
     (use-local-map (nconc (make-sparse-keymap) (current-local-map)))
-    (keymap-set (current-local-map) "C-c C-i" #'info-emacs-bug)
     (if can-insert-mail
         (keymap-set (current-local-map) "C-c M-i"
                     #'report-emacs-bug-insert-to-mailer))
@@ -364,7 +351,7 @@ this only says where to report: `romacs-project-url'."
 	(princ "While in the mail buffer:\n\n")
         (let ((help
                (substitute-command-keys
-                (format "%s%s%s%s"
+                (format "%s%s%s"
                         (if report-emacs-bug-send-command
                             (format "  Type \\[%s] to send the bug report.\n"
                                     report-emacs-bug-send-command)
@@ -373,10 +360,7 @@ this only says where to report: `romacs-project-url'."
                         (if can-insert-mail
                             "  Type \\[report-emacs-bug-insert-to-mailer] to \
 copy text to your preferred mail program.\n"
-                          "")
-                        "  Type \\[info-emacs-bug] to visit in Info the Emacs Manual section
-    about when and how to write a bug report, and what
-    information you should include to help fix the bug."))))
+                          "")))))
           (with-current-buffer "*Bug Help*"
             (insert help))))
       (shrink-window-if-larger-than-buffer (get-buffer-window "*Bug Help*")))
@@ -391,7 +375,7 @@ copy text to your preferred mail program.\n"
 
 ;;;###autoload
 (defun emacs-build-description ()
-  "Insert a description of the current Emacs build in the current buffer."
+  "Insert a description of the current Romacs build in the current buffer."
   (interactive)
   (let ((start (point)))
     (insert "\nIn " (emacs-version))
@@ -420,23 +404,6 @@ copy text to your preferred mail program.\n"
 	    system-configuration-options "'\n\n")
     (fill-region (line-beginning-position -1) (point))))
 
-(defun report-emacs-bug-check-org ()
-  "Warn the user if the bug report mentions org-mode."
-  (unless report-emacs-bug-no-confirmation
-    (let* ((org-regex "\\(^\\|\\s-\\)[Oo]rg\\(-mode\\)?\\(\\s-\\|$\\)")
-           (count (lambda (r s)
-                    (let ((c 0) (start 0))
-                      (while (string-match r s start)
-                        (setq c (1+ c))
-                        (setq start (match-end 0)))
-                      c)))
-           (m (funcall count org-regex (buffer-string)))
-           (m-orig (funcall count org-regex report-emacs-bug-orig-text)))
-      (when (> m m-orig)
-        (when (yes-or-no-p "Is this bug about org-mode?")
-          (error (substitute-command-keys "\
-Not sending, use \\[org-submit-bug-report] to report an Org-mode bug.")))))))
-
 (defun report-emacs-bug-hook ()
   "Do some checking before sending a bug report."
   (goto-char (point-max))
@@ -446,25 +413,6 @@ Not sending, use \\[org-submit-bug-report] to report an Org-mode bug.")))))))
        (string-equal (buffer-substring-no-properties (point-min) (point))
                      report-emacs-bug-orig-text)
        (error "No text entered in bug report"))
-  ;; Warning for novice users.
-  (when (and (string-match "bug-gnu-emacs@gnu\\.org" (mail-fetch-field "to"))
-             (not report-emacs-bug-no-confirmation)
-	     (not (yes-or-no-p
-		   "Send this bug report to the Emacs maintainers? ")))
-    (with-output-to-temp-buffer "*Bug Help*"
-      (princ (substitute-command-keys
-              (format "\
-You invoked the command \\[report-emacs-bug],
-but you decided not to mail the bug report to the Emacs maintainers.
-
-If you want to mail it to someone else instead,
-please insert the proper e-mail address after \"To: \",
-and send the mail again%s."
-                      (if report-emacs-bug-send-command
-                          (format " using \\[%s]"
-                                  report-emacs-bug-send-command)
-                        "")))))
-    (error "M-x report-emacs-bug was canceled, please read *Bug Help* buffer"))
   ;; Query the user for the SMTP method, so that we can skip
   ;; questions about From header validity if the user is going to
   ;; use mailclient, anyway.
@@ -507,84 +455,50 @@ and send the mail again%s."
           (goto-char (point-min))
           (re-search-forward "^From: " nil t)
 	  (error "Please edit the From address and try again"))))
-  (report-emacs-bug-check-org)
   ;; Bury the help buffer (if it's shown).
   (when-let* ((help (get-buffer "*Bug Help*")))
     (when (get-buffer-window help)
       (quit-window nil (get-buffer-window help)))))
 
-(defconst submit-emacs-patch-excluded-maintainers
-  '("emacs-devel@gnu.org")
-  "List of maintainer addresses for `submit-emacs-patch' to ignore.")
+;;;###autoload
+(defun romacs-submit-patch (subject file)
+  "Submit a Romacs patch: open the issue tracker, `romacs-bug-url'.
+With `report-emacs-bug-address' set, compose mail to it instead, about
+SUBJECT with the patch FILE attached."
+  (interactive
+   (if (report-emacs-bug--mail-p)
+       (report-emacs-bug--read-patch)
+     (list nil nil)))
+  (if (report-emacs-bug--mail-p)
+      (report-emacs-bug--compose-patch subject file)
+    (report-emacs-bug--browse)))
 
 ;;;###autoload
-(defun submit-emacs-patch (subject file)
-  "Send an Emacs patch to the Emacs maintainers.
-Interactively, you will be prompted for SUBJECT and a patch FILE
-name (which will be attached to the mail).  You will end up in a
-Message buffer where you can explain more about the patch.
-While `report-emacs-bug-address' is empty, as in Romacs, this only
-says where to report: `romacs-project-url'."
-  (interactive
-   (let* ((_ (report-emacs-bug--check-address))
-          (file (read-file-name "Patch file name: "))
-          (guess (with-temp-buffer
-                   (insert-file-contents file)
-                   (mail-fetch-field "Subject"))))
-     (list (read-string (format-prompt "This patch is about" guess)
-                        nil nil guess)
-           file)))
-  (report-emacs-bug--check-address)
+(defalias 'submit-emacs-patch #'romacs-submit-patch)
+
+(defun report-emacs-bug--read-patch ()
+  "Read a patch file and its subject, and return (SUBJECT FILE)."
+  (let* ((file (read-file-name "Patch file name: "))
+         (guess (with-temp-buffer
+                  (insert-file-contents file)
+                  (mail-fetch-field "Subject"))))
+    (list (read-string (format-prompt "This patch is about" guess)
+                       nil nil guess)
+          file)))
+
+(defun report-emacs-bug--compose-patch (subject file)
+  "Compose mail to `report-emacs-bug-address' about SUBJECT, attaching FILE."
   (pop-to-buffer-same-window "*Patch Help*")
   (let ((inhibit-read-only t))
     (erase-buffer)
-    (insert "Thank you for considering submitting a patch to the Emacs project.\n\n"
-            "Please describe what the patch fixes (or, if it's a new feature, what it\n"
+    (insert "Please describe what the patch fixes (or, if it's a new feature, what it\n"
             "implements) in the mail buffer below.  When done, use the "
             (substitute-command-keys "\\<message-mode-map>\\[message-send-and-exit] command\n")
-            "to send the patch as an email to the Emacs issue tracker.\n\n"
-            "If this is the first time you're submitting an Emacs patch, please\n"
-            "read the ")
-    (insert-text-button
-     "CONTRIBUTE"
-     'action (lambda (_)
-               (view-buffer
-                (find-file-noselect
-                 (expand-file-name "CONTRIBUTE" installation-directory)))))
-    (insert " file first.\n")
+            "to send the patch.\n")
     (goto-char (point-min))
     (view-mode 1)
     (button-mode 1))
   (compose-mail-other-window report-emacs-bug-address subject)
-  (rfc822-goto-eoh)
-  (insert "X-Debbugs-Cc: ")
-  (let ((maint (let (files)
-                 (with-temp-buffer
-                   (insert-file-contents file)
-                   (while (search-forward-regexp "^\\+\\{3\\} ./\\(.*\\)" nil t)
-                     (let ((file (expand-file-name
-                                  (match-string-no-properties 1)
-                                  source-directory)))
-                       (when (file-readable-p file)
-                         (push file files)))))
-                 (mapcan
-                  (lambda (patch)
-                    (seq-remove
-                     (pcase-lambda (`(,_name . ,addr))
-                       (member addr submit-emacs-patch-excluded-maintainers))
-                     ;; TODO: Consult admin/MAINTAINERS for additional
-                     ;; information.  This either requires some
-                     ;; heuristics to parse the existing file or to
-                     ;; adjust the file format to make it more machine
-                     ;; readable (bug#69646).
-                     (lm-maintainers patch)))
-                  files))))
-    (when maint
-      (insert (mapconcat
-               (pcase-lambda (`(,name . ,addr))
-                 (format "%s <%s>" name addr))
-               maint ", "))))
-  (insert "\n")
   (message-goto-body)
   (insert "\n\n\n")
   (emacs-build-description)

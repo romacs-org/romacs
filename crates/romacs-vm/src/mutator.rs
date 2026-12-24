@@ -373,9 +373,9 @@ pub(crate) struct MutatorRest {
     pub(crate) output_claims: Vec<romacs_core::ClaimKey>,
     /// The compiled regexp patterns this mutator's searches use
     /// (`regexp.rs`): their SIMD searchers hold function pointers, and a
-    /// pattern whose syntax table a collection may move goes at every
-    /// collection (`forget_table_bound_patterns`).
-    // A pattern's syntax table goes at every collection (`forget_table_bound_patterns`).
+    /// pattern whose case table a collection may move goes at every
+    /// collection (`forget_completion_patterns`).
+    // A pattern's case table goes at every collection (`forget_completion_patterns`).
     // GC_CLASS(Cache)
     pub(crate) regexp_cache: regexp::PatternCache,
     /// The T2 continuations a continuation activation's `K_THEN` names by

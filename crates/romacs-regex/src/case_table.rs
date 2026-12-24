@@ -10,9 +10,7 @@
 /// A host case-canon table: GNU's `case-canon-table` as read through
 /// `RE_TRANSLATE` (regex-emacs.c, `TRANSLATE`).
 ///
-/// [`crate::CaseTranslation`] memoizes what it reads through this table; the
-/// memos are invalidated by [`Self::write_tick`], so an implementation whose
-/// entries can change in place MUST move the tick on every change.
+/// [`crate::CaseTranslation`] keeps what it reads, so entries must not change.
 ///
 /// `Send + Sync`: a compiled pattern holds its table, and the host's VM, with
 /// its pattern cache, may move to another thread.
@@ -20,18 +18,6 @@ pub trait CaseTable: std::fmt::Debug + Send + Sync {
     /// The canonical (case-folded) form of character code `c`
     /// (GNU `translate_char` on the canon table).
     fn translate(&self, c: u32) -> u32;
-
-    /// A counter that moves whenever this table's entries may have changed.
-    /// Memos taken at one tick are discarded when it differs.
-    fn write_tick(&self) -> u64;
-
-    /// Whether this table translates some character from 0x80 up INTO the
-    /// ASCII range, as of `tick` (which the caller just read from
-    /// [`Self::write_tick`]).  Answering may cost a walk of the whole table;
-    /// with `allow_walk` false the implementation answers only from what it
-    /// already knows at `tick` and returns `None` otherwise.  With
-    /// `allow_walk` true it must answer.
-    fn folds_into_ascii(&self, tick: u64, allow_walk: bool) -> Option<bool>;
 }
 
 /// Text in Emacs's internal representation: the bytes of a string or buffer

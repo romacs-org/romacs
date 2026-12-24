@@ -5,6 +5,7 @@
 //! into the region's text.
 mod markdown_links;
 mod marks;
+mod tables;
 #[cfg(test)]
 mod fontify_tests;
 
@@ -226,18 +227,6 @@ impl Leaf<'_> {
         Ok(list)
     }
 
-    /// SOURCE, a pipe table, with its columns aligned, characters as wide
-    /// as `string-width` counts them; nil when SOURCE holds no table.
-    pub(crate) fn markdown_table_align(&mut self, source: Value) -> R<Value> {
-        let view = self.string_view(source).map_err(|_| Fault::Wrong("stringp", source))?;
-        let text: String = view.chars().filter_map(char::from_u32).collect();
-        let rule = self.vm.width_rule().map_err(Fault::Error)?;
-        Ok(match markdown::align(&text, &|c| rule.width(u32::from(c))) {
-            Some(aligned) => self.make_string(aligned.into_bytes(), true),
-            None => Value::NIL,
-        })
-    }
-
     /// The current buffer, once faces may be written to it silently: its
     /// modification hooks inhibited and its undo off, else an error.
     pub(super) fn markdown_silent_buffer(&mut self) -> R<Value> {
@@ -253,12 +242,13 @@ impl Leaf<'_> {
         let Write { range: write, kept, mark_links } = write;
         let text = slice.text.as_str();
         let runs = markdown::runs_in(&parsed.spans, write.clone());
-        // A code block's text as far as it is written (narrowing may cut it).
+        // A code block as far as it is written (narrowing may cut it).
+        let within = |r: &Range<usize>| r.start.max(write.start)..r.end.min(write.end);
         let codes: Vec<markdown::Code> = parsed
             .codes
             .iter()
             .filter(|c| c.body.end > write.start && c.body.start < write.end)
-            .map(|c| markdown::Code { body: c.body.start.max(write.start)..c.body.end.min(write.end), ..c.clone() })
+            .map(|c| markdown::Code { body: within(&c.body), block: c.block.as_ref().map(within), ..c.clone() })
             .collect();
         let link_hide = if mark_links { clipped_ranges(&parsed.link_hide, &write) } else { Vec::new() };
         // The line the text changed from, and whether within it.
@@ -269,19 +259,19 @@ impl Leaf<'_> {
         let positions = if slice.map.is_ascii {
             Positions::ascii(slice.map.base)
         } else {
-            let mut offsets: Vec<usize> = Vec::with_capacity(2 + codes.len() * 2);
+            let mut offsets: Vec<usize> = Vec::with_capacity(2 + codes.len() * 4);
             offsets.push(write.start);
             offsets.extend(codes.iter().flat_map(|c| [c.body.start, c.body.end]));
+            offsets.extend(codes.iter().filter_map(|c| c.block.as_ref()).flat_map(|b| [b.start, b.end]));
             offsets.extend(line.map(|(line, _)| line));
             Positions::new(text, offsets, slice.map.base)
         };
         let table = self.markdown_face_table(faces);
         let start = positions.at(write.start)?;
-        let code_block = table[Kind::CodeBlock.index()];
         let mut grown = Vec::with_capacity(codes.len());
         for code in &codes {
             grown.push(match line {
-                Some(line) => self.markdown_grown(code, line, &runs, &positions, code_block, buffer)?,
+                Some(line) => self.markdown_grown(code, line, &runs, &positions, &table, buffer)?,
                 None => None,
             });
         }
@@ -310,7 +300,6 @@ impl Leaf<'_> {
         map: SliceMap,
         buffer: Value,
     ) -> R<Option<i64>> {
-        let code_block = table[Kind::CodeBlock.index()];
         let face_sym = self.intern("face");
         let mut remove_face: Option<PropertyEdit> = None;
         let mut single = *table;
@@ -324,7 +313,7 @@ impl Leaf<'_> {
                 let mut wanted = self.markdown_cached_face(table, &single, &mut multi, kinds);
                 let orig = wanted;
                 let bytes = (map.base_byte + at)..(map.base_byte + next);
-                if let Some(Unlike { span, counted }) = self.markdown_unlike(&mut wanted, bytes, code_block, map, buffer)? {
+                if let Some(Unlike { span, counted }) = self.markdown_unlike(&mut wanted, bytes, table, map, buffer)? {
                     first = first.or(counted);
                     self.markdown_write_face(wanted, span, face_sym, &mut remove_face, buffer)?;
                 }
@@ -360,7 +349,8 @@ impl Leaf<'_> {
     /// What of BYTES in BUFFER has a `face` other than WANTED (nil: none),
     /// if any has. WANTED becomes the last value there that is it, so that
     /// what is put beside it is one run.
-    fn markdown_unlike(&self, wanted: &mut Value, bytes: Range<usize>, code_block: Value, map: SliceMap, buffer: Value) -> R<Option<Unlike>> {
+    fn markdown_unlike(&self, wanted: &mut Value, bytes: Range<usize>, table: &[Value; Kind::ALL.len()], map: SliceMap, buffer: Value) -> R<Option<Unlike>> {
+        let code_block = table[Kind::CodeBlock.index()];
         let body = self.markdown_body(buffer)?;
         let sk = store_key(Key::FACE);
         if !body.store().props().has_prop_key(sk) {
@@ -382,7 +372,7 @@ impl Leaf<'_> {
                 *wanted = had.unwrap_or(Value::NIL);
                 return Ok(());
             }
-            if counted.is_none() && !(*wanted == code_block && had.is_some_and(|had| self.markdown_coloured(had, code_block))) {
+            if counted.is_none() && !(*wanted == code_block && had.is_some_and(|had| self.markdown_coloured(had, table))) {
                 counted = Some(seg.start);
             }
             let from = unlike.map_or(seg.start, |(from, _)| from);
@@ -405,12 +395,17 @@ impl Leaf<'_> {
         true
     }
 
-    /// Whether FACE is colours in front of CODE-BLOCK.
-    fn markdown_coloured(&self, mut face: Value, code_block: Value) -> bool {
+    /// Whether FACE is a code block's of TABLE, its language's colours in
+    /// front or none: not a fence's, its markup in front.
+    fn markdown_coloured(&self, mut face: Value, table: &[Value; Kind::ALL.len()]) -> bool {
+        let markup = table[Kind::Markup.index()];
+        if markup != Value::NIL && self.pair(face).is_some_and(|(head, _)| head == markup) {
+            return false;
+        }
         while let Some((head, rest)) = self.pair(face) {
             face = if rest == Value::NIL { head } else { rest };
         }
-        face == code_block
+        face == table[Kind::CodeBlock.index()]
     }
 
     /// Make the `face` of SPAN VALUE (nil: none).
@@ -424,7 +419,7 @@ impl Leaf<'_> {
         }
     }
 
-    /// CODES as a Lisp list, each (LANGUAGE BODY-START BODY-END GROWN-FROM).
+    /// CODES as a Lisp list, each (LANGUAGE BODY-START BODY-END GROWN-FROM BLOCK).
     fn markdown_code_list(&mut self, codes: &[markdown::Code], grown: &[Option<usize>], positions: &Positions) -> R<Value> {
         let mut list = Value::NIL;
         for (code, grown) in codes.iter().zip(grown).rev() {
@@ -436,7 +431,11 @@ impl Leaf<'_> {
                 Some(at) => positions.at(*at)?,
                 None => Value::NIL,
             };
-            let entry = [language, positions.at(code.body.start)?, positions.at(code.body.end)?, grown];
+            let block = match &code.block {
+                Some(block) => self.cons(positions.at(block.start)?, positions.at(block.end)?),
+                None => Value::NIL,
+            };
+            let entry = [language, positions.at(code.body.start)?, positions.at(code.body.end)?, grown, block];
             let entry = entry.iter().rev().fold(Value::NIL, |l, &v| self.cons(v, l));
             list = self.cons(entry, list);
         }
@@ -449,12 +448,12 @@ impl Leaf<'_> {
     /// no fence opens, one that began at LINE or after, one with any face
     /// but CODE-BLOCK's own (a container's marks), or a part not faced so
     /// yet, with whatever its language's colours put in front.
-    fn markdown_grown(&mut self, code: &markdown::Code, (line, changed): (usize, bool), runs: &RunSet, positions: &Positions, code_block: Value, buffer: Value) -> R<Option<usize>> {
+    fn markdown_grown(&mut self, code: &markdown::Code, (line, changed): (usize, bool), runs: &RunSet, positions: &Positions, table: &[Value; Kind::ALL.len()], buffer: Value) -> R<Option<usize>> {
         let grown = line.min(code.body.end);
         // A closer that began on the line that grew took the end of what was
         // the body: its colours are not those of the body left.
         let shrank = changed && code.body.end == line;
-        if !code.fenced || shrank || grown <= code.body.start || code_block == Value::NIL {
+        if !code.fenced || shrank || grown <= code.body.start || table[Kind::CodeBlock.index()] == Value::NIL {
             return Ok(None);
         }
         let mut covered = code.body.start;
@@ -472,7 +471,7 @@ impl Leaf<'_> {
         let last = positions.at(grown)?.integer_value().unwrap_or(0) - 1;
         for position in [first, last] {
             let value = self.text_property_at(buffer, position, face)?;
-            if !self.markdown_coloured(value, code_block) {
+            if !self.markdown_coloured(value, table) {
                 return Ok(None);
             }
         }
@@ -515,46 +514,6 @@ impl Leaf<'_> {
             [face] => *face,
             _ => faces.iter().rev().fold(Value::NIL, |list, &face| self.cons(face, list)),
         }
-    }
-
-    /// SOURCE, a pipe table, as a grid at most WIDTH columns wide, its
-    /// kinds' faces from FACES as `markdown_fontify` takes them, and
-    /// characters as wide as `string-width` counts them; nil when SOURCE
-    /// holds no table. When LITERAL is nil, labelled links render as their
-    /// label alone. LABELS is a list of normalized reference labels defined
-    /// outside SOURCE. Return the grid with its natural width.
-    pub(crate) fn markdown_table_grid(&mut self, source: Value, width: Value, faces: Value, literal: Value, labels: Value) -> R<Value> {
-        let view = self.string_view(source).map_err(|_| Fault::Wrong("stringp", source))?;
-        let text: String = view.chars().filter_map(char::from_u32).collect();
-        let width = width.integer_value().ok_or_else(|| Fault::Wrong("fixnump", width))?;
-        let label_set = self.markdown_label_set(labels)?;
-        let rule = self.vm.width_rule().map_err(Fault::Error)?;
-        let columns = |c: char| rule.width(u32::from(c));
-        let descriptive_links = literal == Value::NIL;
-        let known = |label: &str| label_set.contains(label);
-        let Some(grid) = markdown::grid(&text, usize::try_from(width).unwrap_or(0), descriptive_links, &known, &columns) else {
-            return Ok(Value::NIL);
-        };
-        let offsets: Vec<usize> = grid.runs.iter().flat_map(|r| [r.start, r.end]).collect();
-        let chars = markdown::char_starts(&grid.text, &offsets, 0);
-        let string = self.make_string(grid.text.into_bytes(), true);
-        let table = self.markdown_face_table(faces);
-        let face = self.intern("face");
-        let mut values: HashMap<Vec<Kind>, Value> = HashMap::new();
-        for (i, run) in grid.runs.iter().enumerate() {
-            let value = if let Some(&value) = values.get(&run.kinds) {
-                value
-            } else {
-                let value = self.markdown_face_value(&table, &run.kinds);
-                values.insert(run.kinds.clone(), value);
-                value
-            };
-            if value != Value::NIL {
-                let (start, end) = (at(0, chars[2 * i])?, at(0, chars[2 * i + 1])?);
-                self.vm.property_edit_now(&PropertyEdit::Put(face, value), start, end, string)?;
-            }
-        }
-        Ok(self.cons(string, at(0, grid.natural_width)?))
     }
 
     /// The blocks of BEG..END of the current buffer, one Markdown document:
@@ -639,7 +598,7 @@ struct Write {
 
 /// What `markdown_write_runs` wrote: the position it starts at, the first
 /// whose face it changed, or nil, and the code blocks whose text ends
-/// there, as Lisp lists (LANGUAGE BODY-START BODY-END GROWN-FROM).
+/// there, as Lisp lists (LANGUAGE BODY-START BODY-END GROWN-FROM BLOCK).
 struct Written {
     start: Value,
     changed: Value,

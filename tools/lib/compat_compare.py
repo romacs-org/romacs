@@ -170,7 +170,7 @@ def run_summary(run):
         entries = [ert['files'][f] for f in files if f in ert['files']]
         outcomes = [o for e in entries for o in e['tests'].values()]
         count = {o: outcomes.count(o) for o in ('passed', 'failed', 'skipped', 'quit', 'missing')}
-        classes = {c: sum(e['status'] == c for e in entries) for c in ('pass', 'fail', 'timeout', 'incomplete', 'empty')}
+        classes = {c: sum(e['status'] == c for e in entries) for c in ('pass', 'fail', 'skip', 'timeout', 'incomplete', 'empty')}
         lines.append(f"{part} ERT: units={sum(u['part'] == part for u in units.values())} files={len(files)} "
                      f"run={len(entries)} tests selected={len(outcomes)} "
                      f"started={len(outcomes) - count['missing']} passed={count['passed']} "

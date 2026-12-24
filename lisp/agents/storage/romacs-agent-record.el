@@ -153,6 +153,19 @@ STEER is non-nil when the journal already records a turn under way."
     ("fired" (list :type 'record-status :kind 'resume-fired :on (gethash "on" note)))
     (_ (list :type 'record-status :kind 'resume-cancelled :why (gethash "why" note)))))
 
+(defun romacs-agent--attachment-record-kind (record notes-only)
+  "Classify RECORD received by an attachment.
+NOTES-ONLY is non-nil when the connection was opened for a notes host."
+  (cond ((not (hash-table-p record)) nil)
+        ((equal (gethash "storage" record) "failing") 'storage-failing)
+        ((equal (gethash "storage" record) "gap") 'storage-gap)
+        ((gethash "refused" record) (if notes-only 'notes-refused 'refused))
+        ((gethash "attached" record)
+         (cond (notes-only 'notes-attached)
+               ((eq (gethash "notesOnly" record) t) 'unexpected-notes-host)
+               (t 'attached)))
+        (t 'journal)))
+
 (defun romacs-agent--record-note-event (note)
   "Translate NOTE into its event when it names one."
   (pcase (gethash "type" note)
@@ -164,6 +177,7 @@ STEER is non-nil when the journal already records a turn under way."
                            :credentials (romacs-agent--value (gethash "credentials" note))
                            :provider (romacs-agent--value (gethash "provider" note))))
                    (and (stringp (gethash "harness" note)) (list :harness (intern (gethash "harness" note))))
+                   (and (eq (gethash "resumeTurn" note) t) (list :resume-turn t))
                    (and (eq (gethash "forMessage" note) t) (list :for-message t))))
     ("answer" (romacs-agent--record-answer note))
     ("selection" (list :type 'selection
@@ -197,6 +211,7 @@ STEER is non-nil when the journal already records a turn under way."
 (defun romacs-agent--record-note-events (note)
   "Translate the journal NOTE to events in order."
   (pcase (gethash "type" note)
+    ("stopped" (list (list :type 'stopped :turn (gethash "turn" note))))
     ("plan"
      (let ((on (eq (gethash "on" note) t)))
        (list (list :type 'plan-switch :on on)

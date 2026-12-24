@@ -1,8 +1,8 @@
 //! Lisp search boundary. The engine borrows text and returns byte offsets.
-use crate::{coordinates::ByteOffset, data::Object, lstring::{OwnedStr, StrView}, variable_runtime::Places, HashMap, Primitive, Result, Value, Vm, data, prim};
+use crate::{coordinates::ByteOffset, data::Object, line_events::Registers, lstring::{OwnedStr, StrView}, threaded::Escape, variable_runtime::Places, HashMap, Primitive, Result, Value, Vm, data, prim};
 use search::{BufferSearch, Outcome, Subject};
 use romacs_regex::{self as regex, EmacsStr, EmacsText};
-use std::ops::Range;
+use std::{cell::Cell, ops::Range, sync::Arc};
 mod syntax;
 pub(crate) use syntax::{parse_syntax_descriptor, VmSyntax};
 
@@ -15,6 +15,8 @@ mod search;
 mod matcher;
 pub(crate) use matcher::StringMatcher;
 mod plain;
+mod quit;
+pub(crate) use quit::ArmedQuit;
 pub(crate) use plain::FileNamePatterns;
 mod lines;
 pub(crate) use lines::{LineKind, LineScan};
@@ -23,13 +25,20 @@ pub(crate) mod chunked;
 mod cache_tests;
 #[cfg(test)]
 mod plain_tests;
+#[cfg(test)]
+mod quit_tests;
 
 #[cfg(test)]
 thread_local! {
     /// The buffer positions this thread's searches converted between bytes
     /// and characters, and the strings they copied to read.
     static CONVERTED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// The matcher's work.
+    static WORK: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static COPIED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// The patterns looked for by their text, not by their object
+    /// (`regexp_slot`).
+    static BY_TEXT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// The syntax this thread's searches prepared (`regexp_syntax`).
     static PREPARED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
@@ -80,14 +89,20 @@ pub(super) fn is_regexp_primitive(p: Primitive) -> bool {
 pub(crate) const SEARCH_MARGIN: usize = 16;
 
 enum Fault {
+    /// What a quit poll raises: a quit, or `throw-on-input`'s throw.
+    Escape(Escape),
     Signal(&'static str, Vec<Value>),
     Text(&'static str, String),
     Wrong(&'static str, Value),
     Internal(String),
 }
-impl Fault {
-    fn overflow() -> Self {
-        Self::Text("error", regex::MATCHER_OVERFLOW_MESSAGE.into())
+impl From<regex::Stop> for Fault {
+    fn from(stop: regex::Stop) -> Self {
+        match stop {
+            regex::Stop::Quit => Self::Signal("quit", Vec::new()),
+            regex::Stop::GaveUp(why) => Self::Text("error", why.into()),
+            regex::Stop::More(_) => Self::Internal("a search left its text unread".into()),
+        }
     }
 }
 fn fixnum(v: Value) -> SearchResult<i64> {
@@ -106,8 +121,7 @@ type SearchResult<T> = std::result::Result<T, Fault>;
 pub(crate) enum Translation { None, Standard, Completion(Value) }
 
 /// search.c's searchbufs: compiled patterns by source, so a pattern
-/// searched again is not compiled again (`compile_pattern`). A pattern whose
-/// compilation read the syntax table is kept for that table. GNU keeps
+/// searched again is not compiled again (`compile_pattern`). GNU keeps
 /// 20; one major mode's font-lock keywords and cc-mode's scanners use a
 /// few hundred, so this keeps enough for a session's working set and drops
 /// the least recently used beyond it.
@@ -119,7 +133,11 @@ pub(crate) struct PatternCache {
     /// The cached patterns by slot; a slot eviction freed is None until reused.
     entries: Vec<Option<CachedPattern>>,
     /// Each source's slots.
-    index: HashMap<Vec<u8>, Vec<usize>>,
+    index: HashMap<Arc<[u8]>, Vec<usize>>,
+    /// The string objects searched for last and their slots, each where its
+    /// own bits say. An object may have changed or moved since, so what
+    /// counts is whether the slot holds its text (`CachedPattern::is`).
+    recent: [Option<(Value, usize)>; RECENT],
     /// The slots eviction freed.
     free: Vec<usize>,
     len: usize,
@@ -132,6 +150,9 @@ pub(crate) struct PatternCache {
     /// The last literal search's string, quoted: its bytes are kept for
     /// the next.
     quoted: Vec<u8>,
+    /// The room of the registers before the last, for the next match.
+    // CELL(Plain)
+    registers: Cell<Registers>,
 }
 struct SearchSlots {
     preserve_match_data: usize,
@@ -188,19 +209,27 @@ impl PatternCache {
         self.free.push(slot);
         self.len -= 1;
     }
-    /// Without a syntax table only a pattern independent of syntax and
-    /// category lookups can answer. Otherwise check the table used to compile.
+    /// The slot of PATTERN's compilation.
     #[inline]
-    fn find(&self, pattern: EmacsStr<'_>, posix: bool, key: Translation, table: Option<Value>) -> Option<usize> {
+    fn find(&self, pattern: EmacsStr<'_>, posix: bool, key: Translation) -> Option<usize> {
         self.index.get(pattern.emacs_bytes())?.iter().copied().find(|&slot| {
-            self.entries[slot].as_ref().is_some_and(|e| {
-                e.multibyte == pattern.is_multibyte() && e.posix == posix && e.translation == key
-                    && match table {
-                        Some(table) => e.syntax.is_none_or(|t| t == table),
-                        None => e.syntax.is_none() && !e.reads_lookup,
-                    }
-            })
+            self.entries[slot].as_ref().is_some_and(|e| e.reads(pattern.is_multibyte(), posix, key))
         })
+    }
+    /// The slot kept for the string object PATTERN, whatever it holds now.
+    #[inline]
+    fn recent(&self, pattern: Value) -> Option<(usize, &CachedPattern)> {
+        let (_, slot) = self.recent[pattern.payload() % RECENT].filter(|&(object, _)| object == pattern)?;
+        Some((slot, self.entries.get(slot)?.as_ref()?))
+    }
+    /// SLOT has the compilation of the string object PATTERN.
+    fn keep_recent(&mut self, pattern: Value, slot: usize) {
+        self.recent[pattern.payload() % RECENT] = Some((pattern, slot));
+    }
+    /// `find`, if the pattern reads no syntax or category table.
+    #[inline]
+    fn find_plain(&self, pattern: EmacsStr<'_>, posix: bool, key: Translation) -> Option<usize> {
+        self.find(pattern, posix, key).filter(|&slot| self.entries[slot].as_ref().is_some_and(|e| !e.compiled.reads_lookup()))
     }
     /// The pattern in SLOT (`find`), its use counted, and set for a search
     /// of MULTIBYTE text when given.
@@ -212,8 +241,9 @@ impl PatternCache {
         if let Some(multibyte) = multibyte { entry.compiled.set_target_multibyte(multibyte); }
         Some(PatternId { slot, serial: entry.serial })
     }
-    /// ENTRY cached for SOURCE, in place of the least recently used at the bound.
-    fn insert(&mut self, source: &[u8], mut entry: CachedPattern) -> PatternId {
+    /// ENTRY cached for its source, in place of the least recently used at the bound.
+    fn insert(&mut self, mut entry: CachedPattern) -> PatternId {
+        let source = entry.source.clone();
         if self.len >= PATTERN_CACHE_SIZE {
             self.evict();
         }
@@ -222,7 +252,7 @@ impl PatternCache {
         let id = PatternId { slot: self.free.pop().unwrap_or(self.entries.len()), serial: self.clock };
         if id.slot == self.entries.len() { self.entries.push(None); }
         self.entries[id.slot] = Some(entry);
-        self.index.entry(source.to_vec()).or_default().push(id.slot);
+        self.index.entry(source).or_default().push(id.slot);
         self.len += 1;
         id
     }
@@ -256,15 +286,13 @@ pub(crate) struct PatternId {
 const _: fn() = || { fn send<T: Send>() {} send::<PatternCache>(); send::<StringMatcher>(); };
 
 struct CachedPattern {
+    source: Arc<[u8]>,
+    /// Whether a space is in it, which `search-spaces-regexp` may replace.
+    spaced: bool,
     multibyte: bool,
     /// Compiled for the longest match (search.c `posix`).
     posix: bool,
     translation: Translation,
-    /// The syntax table the compiled fastmap read (GNU `used_syntax`).
-    syntax: Option<Value>,
-    /// Whether the compilation reads a syntax or category table
-    /// (`CompiledPattern::reads_lookup`), fixed when it compiled.
-    reads_lookup: bool,
     compiled: Box<regex::CompiledPattern>,
     /// The cache's clock at the last use.
     used: u64,
@@ -272,6 +300,21 @@ struct CachedPattern {
     serial: u64,
 }
 
+impl CachedPattern {
+    /// Whether it is PATTERN's compilation.
+    #[inline]
+    fn is(&self, pattern: EmacsStr<'_>, posix: bool, key: Translation) -> bool {
+        self.reads(pattern.is_multibyte(), posix, key) && *self.source == *pattern.emacs_bytes()
+    }
+    /// Whether its source was read so.
+    #[inline]
+    fn reads(&self, multibyte: bool, posix: bool, key: Translation) -> bool {
+        self.multibyte == multibyte && self.posix == posix && self.translation == key
+    }
+}
+
+/// The string objects [`PatternCache`] finds without their text's hash.
+const RECENT: usize = 32;
 /// The patterns [`PatternCache`] keeps.
 const PATTERN_CACHE_SIZE: usize = 1024;
 
@@ -282,6 +325,7 @@ const STALE: &str = "a cached regexp left the cache before its search";
 impl Vm {
     fn regexp_fault(&mut self, fault: Fault) -> prim::Fault {
         match fault {
+            Fault::Escape(escape) => self.quit_as_fault(escape),
             Fault::Wrong(predicate, value) => prim::Fault::Wrong(predicate, value),
             Fault::Internal(text) => prim::Fault::Error(text),
             Fault::Text(name, text) => {
@@ -380,7 +424,8 @@ impl Vm {
         let view = self.regexp_subject(string)?;
         let from = search::string_start(string, start, view.chars)?;
         let prepared = self.prepare_search(pattern, Subject::String(string), posix, view.multibyte)?;
-        let save = inhibit == Value::NIL && !self.regexp_preserve();
+        let save = inhibit == Value::NIL && !prepared.preserve;
+        let mut registers = self.registers_room();
         let armed = self.arm_regexp_quit();
         let view = self.regexp_subject(string)?;
         // Use the string's cursor so increasing starts never reread a prefix.
@@ -389,11 +434,12 @@ impl Vm {
         };
         let compiled = self.mutator_rest.regexp_cache.pattern(prepared.id)?;
         let syntax = prepared.source.map(|source| VmSyntax::new(self, source));
-        let found = search::string_match(compiled, syntax::lookup(syntax.as_ref()), view, (byte, from), save);
-        self.regexp_quit(armed)?;
-        search::check_overflow()?;
-        let Some((at, registers)) = found else { return Ok(Value::NIL) };
-        if save { self.regexp_save(&registers, Value::NIL); }
+        let found = search::string_match(&|| armed.due(), compiled, syntax::lookup(syntax.as_ref()), view, (byte, from), save.then_some(&mut registers));
+        let due = armed.end();
+        self.regexp_quit(due)?;
+        let found = found?;
+        self.regexp_publish(registers, Value::NIL);
+        let Some(at) = found else { return Ok(Value::NIL) };
         Ok(Value::integer(at)?)
     }
 
@@ -417,23 +463,25 @@ impl Vm {
             Subject::Literal(index)
         } else { Subject::Buffer(index) };
         let prepared = self.prepare_search(pattern, subject, posix, text.multibyte())?;
-        if search.looking && search::fast_reject(self.text_at(index)?, self.mutator_rest.regexp_cache.pattern(prepared.id)?) {
-            return Ok(Value::NIL);
-        }
-        let save = (!search.looking || bound == Value::NIL) && !self.regexp_preserve();
-        let armed = self.arm_regexp_quit();
+        // One borrow and one cursor for the match, whose first chunk is looked up once.
+        let text = self.text_at(index)?;
         let compiled = self.mutator_rest.regexp_cache.pattern(prepared.id)?;
+        let mut cursor = text.store_text().cursor();
+        if search.looking && search::fast_reject(text, &mut cursor, compiled) { return Ok(Value::NIL); }
+        let save = (!search.looking || bound == Value::NIL) && !prepared.preserve;
+        let mut registers = self.registers_room();
+        let armed = self.arm_regexp_quit();
         let syntax = prepared.source.map(|source| VmSyntax::new(self, source));
         let rebase = |base| { if let Some(s) = &syntax { s.set_base(base); } };
-        let query = chunked::Query { pat: compiled, syntax: syntax::lookup(syntax.as_ref()), rebase: &rebase };
-        let (outcome, registers) = search.run(self.text_at(index)?, query, save)?;
-        self.regexp_quit(armed)?;
-        // Even a failed repetition or overflow publishes its last match.
-        if let Some(registers) = registers { self.regexp_save(&registers, self.buffer_cell()); }
-        let (point, result) = match outcome {
-            Outcome::Overflow => return Err(Fault::overflow()),
+        let query = chunked::Query { pat: compiled, syntax: syntax::lookup(syntax.as_ref()), rebase: &rebase, quit: &|| armed.due() };
+        let outcome = search.run(text, &mut cursor, query, save.then_some(&mut registers))?;
+        let due = armed.end();
+        self.regexp_quit(due)?;
+        // Even a failed repetition, or a search given up, publishes its last match.
+        self.regexp_publish(registers, self.buffer_cell());
+        let (point, result) = match outcome? {
             Outcome::Looking(found) => return Ok(Value::from_bool(found)),
-            Outcome::Found(point, at) => (point, at),
+            Outcome::Found(point, at) => (point, Some(at)),
             Outcome::Missing if noerror == Value::NIL => return Err(Fault::Signal("search-failed", vec![pattern])),
             Outcome::Missing if noerror == Value::TRUE => return Ok(Value::NIL),
             Outcome::Missing => (search.limit, None),
@@ -489,13 +537,18 @@ impl Vm {
         start: usize,
         n: usize,
         error: &mut Option<String>,
-        signal: &mut Option<(Value, Value)>,
+        escape: &mut Option<Escape>,
     ) -> Option<Value> {
         let fault = match self.regexp_primitive(p, start, n) {
             Ok(v) => return Some(v),
             Err(e) => e,
         };
         let (name, values) = match fault {
+            Fault::Escape(raised) => {
+                *error = Some(crate::quit::ESCAPED.into());
+                *escape = Some(raised);
+                return None;
+            }
             Fault::Signal(name, values) => (name, values),
             Fault::Wrong(predicate, value) => {
                 ("wrong-type-argument", vec![self.intern(predicate), value])
@@ -513,7 +566,7 @@ impl Vm {
         *error = Some(name.into());
         let condition = self.intern(name);
         let data = self.list_value(&values);
-        *signal = Some((condition, data));
+        *escape = Some(Escape::Signal(condition, data));
         None
     }
     pub(super) fn regexp_primitive_result(
@@ -522,109 +575,10 @@ impl Vm {
         start: usize,
         n: usize,
     ) -> Result<Value> {
-        let (mut error, mut signal) = (None, None);
-        self.regexp_call(p, start, n, &mut error, &mut signal)
-            .ok_or_else(|| error.unwrap_or_else(|| "regexp error".into()))
-    }
-}
-
-/// What the matcher's quit probe reads while a search runs on this thread
-/// (`Vm::arm_regexp_quit`): one cell, set and cleared once a search.
-#[derive(Clone, Copy)]
-struct Armed {
-    /// The quit signal of the VM whose search runs, while a C-g may stop
-    /// its matcher; null otherwise.
-    quit: *const crate::QuitSignal,
-    /// The user signals `debug-on-event` named when that search began
-    /// (`Vm::debug_event_mask`): no Lisp runs inside a match to change it.
-    debug_events: u8,
-    /// For the search's extent, what an inspection reads: the matcher
-    /// touches neither, and the search runs no Lisp.
-    frames: Option<(*const crate::backtrace::Backtrace, *const Vec<crate::threaded::Frame>, *const Vec<String>)>,
-    /// Whether this thread's matcher polls `regexp_quit_probe`: installed
-    /// at the thread's first armed search, and left.
-    probing: bool,
-}
-impl Armed {
-    /// No search armed.
-    const fn idle(probing: bool) -> Self {
-        Self { quit: std::ptr::null(), debug_events: 0, frames: None, probing }
-    }
-}
-thread_local! {
-    static ARMED: std::cell::Cell<Armed> = const { std::cell::Cell::new(Armed::idle(false)) };
-}
-
-/// The matcher's quit probe (`romacs_regex::host`): a C-g the host
-/// counted for the searching VM, or a debug event.
-fn regexp_quit_probe() -> bool {
-    let armed = ARMED.with(std::cell::Cell::get);
-    if !armed.quit.is_null() { crate::gap_probe::safepoint(None); }
-    // An inspection leaves the match alone: only a real quit stops it. Each
-    // check runs only where the search armed it, as GNU's maybe_quit tests
-    // one flag: a backtracking match polls at every failure.
-    if let Some((backtrace, frames, symbols)) = armed.frames && crate::host::inspect_pending() {
-        let generation = crate::host::inspect_generation();
-        // SAFETY: set for the extent of one search by the VM that owns them
-        // (`ArmedQuit`); nothing changes them while it matches.
-        let json = unsafe { crate::inspect::snapshot_names(&*backtrace, &*frames, &*symbols, "regexp") };
-        crate::host::inspect_publish(generation, json);
-    }
-    // SAFETY: set only for the extent of one search by the VM that owns the
-    // signal (`ArmedQuit`), which outlives the search.
-    (!armed.quit.is_null() && unsafe { (*armed.quit).due() })
-        || (armed.debug_events != 0 && crate::host::user_signal_waiting(armed.debug_events))
-}
-
-/// A search's armed quit probe, disarmed when dropped.
-pub(crate) struct ArmedQuit(bool);
-impl Drop for ArmedQuit {
-    fn drop(&mut self) {
-        if self.0 {
-            ARMED.with(|armed| armed.set(Armed::idle(true)));
-        }
-    }
-}
-
-impl Vm {
-    /// Let the matcher poll the host's C-g, or a debug event, during one
-    /// search, as GNU's polls `maybe_quit` at its backtrack sites: only where
-    /// the quit would be acted on, so an aborted search always ends in
-    /// `quit`. A C-g only while `inhibit-quit` is nil; a debug event
-    /// whatever it is, since `handle_user_signal` clears it.
-    fn arm_regexp_quit(&self) -> ArmedQuit {
-        let reached = self.native_quit_reached();
-        let inhibit = self.var(self.known_captured(crate::Known::InhibitQuit));
-        let presses = reached && std::sync::Arc::strong_count(&self.mutator.quit) > 1 && (inhibit == Value::NIL || inhibit == Value::UNBOUND);
-        let debug_events = if reached { self.debug_event_mask() } else { 0 };
-        let inspected = self.mutator.process_signals && crate::host::inspect_enabled();
-        if !(presses || debug_events != 0 || inspected) {
-            return ArmedQuit(false);
-        }
-        let armed = Armed {
-            quit: if presses { std::sync::Arc::as_ptr(&self.mutator.quit) } else { std::ptr::null() },
-            debug_events,
-            frames: inspected.then_some((&raw const self.mutator.backtrace, &raw const self.mutator_rest.frames, &raw const self.symbol_names)),
-            probing: true,
-        };
-        if !ARMED.with(|cell| cell.replace(armed)).probing {
-            let _ = regex::host::set_quit_probe(Some(regexp_quit_probe));
-        }
-        ArmedQuit(true)
-    }
-    /// After an ARMED search: the host's C-g or a debug event, if the
-    /// matcher may have stopped for it, as `quit`.
-    fn regexp_quit(&mut self, armed: ArmedQuit) -> std::result::Result<(), Fault> {
-        let polled = armed.0;
-        drop(armed);
-        if !polled || !(self.mutator.quit.due() || crate::host::user_signal_waiting(self.debug_event_mask())) {
-            return Ok(());
-        }
-        match self.maybe_quit() {
-            Some(crate::threaded::Escape::Signal(..)) => Err(Fault::Signal("quit", Vec::new())),
-            // A C-g `inhibit-quit' holds, which the matcher did not stop
-            // for; the next safepoint has it.
-            _ => Ok(()),
-        }
+        let (mut error, mut escape) = (None, None);
+        if let Some(value) = self.regexp_call(p, start, n, &mut error, &mut escape) { return Ok(value); }
+        let error = error.unwrap_or_else(|| "regexp error".into());
+        if error == crate::quit::ESCAPED && let Some(escape) = escape { self.leave_escape(escape); }
+        Err(error)
     }
 }

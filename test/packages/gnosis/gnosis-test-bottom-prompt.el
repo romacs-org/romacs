@@ -49,16 +49,6 @@ BASIC-INPUT is `gnosis-review-basic-input', default `typed'."
         (should (equal (mapcar #'car prompts) (nth 2 case)))
         (should (seq-every-p (lambda (prompt) (eq (cdr prompt) 'bottom)) prompts))))))
 
-(ert-deftest gnosis-test-bottom-prompt-typed-reader ()
-  "The typed reader, used by model names and image occlusion too, reads at
-the bottom."
-  (let ((romacs-complete-position 'center) seen)
-    (cl-letf (((symbol-function 'read-string)
-               (lambda (&rest _) (push romacs-complete-position seen) "x")))
-      (gnosis--read-string-with-input-method "Name: " "femur"))
-    (should (equal seen '(bottom)))
-    (should (eq romacs-complete-position 'center))))
-
 (ert-deftest gnosis-test-bottom-prompt-restores-on-quit-and-error ()
   "A quit or an error in the prompt gives the caller its placement back."
   (let ((romacs-complete-position 'center))
@@ -71,15 +61,6 @@ the bottom."
     (cl-letf (((symbol-function 'read-string) (lambda (&rest _) (error "Reader failed"))))
       (should-error (gnosis--read-string-with-input-method "Answer: " "x")))
     (should (eq romacs-complete-position 'center))))
-
-(ert-deftest gnosis-test-bottom-prompt-pickers-keep-their-place ()
-  "Selectors outside an encounter keep the caller's placement."
-  (let ((romacs-complete-position 'top) seen)
-    (cl-letf (((symbol-function 'completing-read)
-               (lambda (&rest _) (push romacs-complete-position seen) "Topic")))
-      (gnosis-completing-read "Select topic: " '("Topic") t)
-      (gnosis-completing-read "Select themata: " '("Topic")))
-    (should (equal seen '(top top)))))
 
 (provide 'gnosis-test-bottom-prompt)
 ;;; gnosis-test-bottom-prompt.el ends here

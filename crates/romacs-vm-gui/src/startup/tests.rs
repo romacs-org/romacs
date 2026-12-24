@@ -1,5 +1,5 @@
 use super::*;
-use super::definitions::{GNU_EDITING, launch_lisp};
+use super::definitions::launch_lisp;
 use crate::evaluator::on_evaluator;
 
 mod visits;
@@ -14,14 +14,6 @@ fn printed(vm: &mut Vm, source: &str) -> String {
         .eval_source(source)
         .unwrap_or_else(|error| panic!("{source}: {error}"));
     value.display().unwrap()
-}
-/// Return the buffer's mode line or `GLOBAL` if changing the default
-/// also changes the value in this buffer.
-fn own_mode_line(name: &str) -> String {
-    format!("(with-current-buffer {} (let ((old (default-value 'mode-line-format))) \
-                 (set-default 'mode-line-format 'romacs-test-probe) \
-                 (prog1 (if (eq mode-line-format 'romacs-test-probe) 'GLOBAL mode-line-format) \
-                   (set-default 'mode-line-format old))))", lisp_string(name))
 }
 /// The default face's size (lisp/session/romacs-startup.el), in pixels.
 const FOURTEEN_POINTS: f32 = 14.0 * 96.0 / 72.0;
@@ -69,7 +61,6 @@ fn startup_publishes_mode_lines_and_the_stock_theme_s_faces() {
         let band = window.snapshot.mode_line.as_ref().expect("visible mode line");
         assert!(band.utf8.contains(name), "{}", band.utf8);
         assert!(band.utf8.contains("Top") || band.utf8.contains("All"), "{}", band.utf8);
-        assert!(!band.utf8.contains("[stand-in:"), "{}", band.utf8);
     }
     for name in ["*scratch*", "*theme-probe*"] {
         assert_eq!(printed(&mut vm, &format!(
@@ -268,12 +259,10 @@ fn scratch_runtime(name: &str, bootstrap: &str, files: &[(&str, &str)]) -> std::
         let _ = std::fs::remove_file(&file);
         file
     };
-    // Romacs's own Lisp, which the launch loads from its tree, its
-    // layout, and the GNU files it takes editing functions a short
-    // chain lacks from.
+    // Romacs's own Lisp, which the launch loads from its tree, and its
+    // layout.
     let source = source_lisp();
-    let libraries = launch_lisp().chain(GNU_EDITING.iter().map(|(library, _)| *library)).map(tree_file);
-    for path in libraries.chain(["bundled.json".to_owned()]) {
+    for path in launch_lisp().map(tree_file).chain(["bundled.json".to_owned()]) {
         std::os::unix::fs::symlink(source.join(&path), place(&path)).unwrap();
     }
     for (file, text) in files { std::fs::write(place(file), text).unwrap(); }
@@ -300,125 +289,4 @@ fn scratch_runtime(name: &str, bootstrap: &str, files: &[(&str, &str)]) -> std::
     // A scratch chain has no minibuffer.el or icomplete.el to configure.
     std::fs::write(place(&tree_file("romacs-completion-defaults")), "(provide 'romacs-completion-defaults)\n").unwrap();
     gnu
-}
-
-/// A GNU command takes over a key only if loadup defined it.
-/// Pre-existing native definitions leave the stand-in bound.
-#[test]
-fn gnu_commands_take_over_only_where_loadup_defined_them() {
-    let dir = scratch_runtime("takeover", "(load \"defs\")\n(load \"broken\")\n", &[
-        ("defs.el", ";;; -*- lexical-binding: t -*-\n(defun next-line () (interactive) (forward-line 1))\n"),
-        // Signals at form 1, so its split-window-below never exists.
-        ("broken.el", "(car 1)\n(defun split-window-below () (interactive) nil)\n"),
-    ]);
-    let started = on_evaluator(move || {
-        let mut vm = Vm::new();
-        vm.set_frame_geometry(1200, 800, 20, 10).unwrap();
-        vm.set_collection_floor(1);
-        // Stand in for a native command whose definition loadup leaves alone.
-        vm.eval_source("(defun other-window () (interactive) 'vm2-native)").unwrap();
-        let started = initialize_loadup_from(&mut vm, Launch::Loadup, None, &dir).unwrap();
-        finish_loadup(&mut vm, &started).unwrap();
-        let bound = |vm: &mut Vm, key: &str| { let v = vm.eval_source(&format!("(key-binding {key})")).unwrap(); v.display().unwrap() };
-        let keys: Vec<String> = ["[14]", "[down]", "[16]", "[24 50]", "[24 111]", "[24 5]"].iter().map(|k| bound(&mut vm, k)).collect();
-        vm.collect_garbage();
-        assert_eq!(bound(&mut vm, "[14]"), "next-line", "binding survives a collection");
-        let status = started.status();
-        (started.bindings, keys, status)
-    });
-    let (bindings, keys, status) = started;
-    assert_eq!(keys, ["next-line", "next-line", "romacs-gui-previous-line", "romacs-gui-split-below",
-                      "romacs-gui-other-window", "romacs-gui-eval-last-sexp"]);
-    let gnu: Vec<_> = bindings.iter().filter(|b| b.gnu_defined).map(|b| b.key).collect();
-    assert_eq!(gnu, ["[14]", "[down]"]);
-    assert!(status.contains("journey keys: 2 GNU, 11 romacs stand-in"), "{status}");
-}
-
-/// Mode lines after `--loadup`, from a chain whose files are known:
-/// (the startup screen's painted band, the screen's and *scratch*'s own
-/// `mode-line-format` or `GLOBAL` when it has none, the default value,
-/// `gnu_mode_line`).
-fn loadup_mode_lines(name: &str, loadup: &'static str) -> (Vec<String>, Vec<String>, String, bool) {
-    let dir = scratch_runtime(name, loadup, &[]);
-    on_evaluator(move || {
-        let mut vm = Vm::new();
-        vm.set_frame_geometry(1200, 800, 20, 10).unwrap();
-        let started = initialize_loadup_from(&mut vm, Launch::Loadup, None, &dir).unwrap();
-        finish_loadup(&mut vm, &started).unwrap();
-        let snapshot = vm.frame_snapshot(1200, 800).unwrap();
-        assert_eq!(snapshot.windows.len(), 2, "the screen's window and the minibuffer");
-        let bands = snapshot.windows.iter().take(1)
-            .map(|w| w.snapshot.mode_line.as_ref().map_or(String::new(), |b| b.utf8.clone())).collect();
-        let locals = [STARTUP_SCREEN, "*scratch*"].iter().map(|b| printed(&mut vm, &own_mode_line(b))).collect();
-        let global = printed(&mut vm, "(default-value 'mode-line-format)");
-        (bands, locals, global, started.gnu_mode_line)
-    })
-}
-
-/// Loadup did not reach bindings.el's `mode-line-format`: the default
-/// is the labelled stand-in, so the screen says bindings.el did not load.
-#[test]
-fn workspace_mode_lines_are_labelled_stand_ins_when_bindings_el_did_not_load() {
-    let (bands, locals, global, gnu) = loadup_mode_lines("ml-stand-in", "(setq romacs-test-loadup-ran t)\n");
-    assert!(!gnu);
-    let stand_in = r#""-" "%z%*%+%@" "  " "%12b" "   " "%p L%l" mode-line-process "   " "[stand-in: no bindings.el]""#;
-    assert_eq!(locals, ["GLOBAL", "GLOBAL"]);
-    assert_eq!(global, format!("({stand_in} \"   Rum / VM\")"));
-    for (band, name) in bands.iter().zip([STARTUP_SCREEN]) {
-        assert!(band.starts_with("--") && band.contains(name) && band.contains(" L"), "{band}");
-        assert!(band.contains("[stand-in: no bindings.el]"), "{band}");
-    }
-}
-
-/// Loadup set `mode-line-format` (as GNU's bindings.el does): GNU's
-/// value wins untouched, globally and in the startup buffers.
-#[test]
-fn workspace_leaves_gnus_mode_line_format_alone_when_loadup_set_it() {
-    let (bands, locals, global, gnu) = loadup_mode_lines("ml-gnu", "(set-default 'mode-line-format '(\"GNU-SET %b\"))\n");
-    assert!(gnu);
-    assert_eq!(locals, ["GLOBAL", "GLOBAL"]);
-    assert_eq!(global, "(\"GNU-SET %b\")");
-    for (band, name) in bands.iter().zip([STARTUP_SCREEN]) {
-        assert!(band.starts_with(&format!("GNU-SET {name}")), "{band}");
-        assert!(!band.contains("stand-in"), "{band}");
-    }
-}
-
-#[test]
-fn workspace_preserves_unchanged_bound_mode_line_defaults() {
-    for initial in ["nil", "'(\"PREBOUND %b\")"] {
-        let dir = scratch_runtime("ml-prebound", "(set-default 'mode-line-format (default-value 'mode-line-format))\n", &[]);
-        let setup = format!("(setq romacs-test-mode-line {initial}) (set-default 'mode-line-format romacs-test-mode-line)");
-        on_evaluator(move || {
-            let mut vm = Vm::new();
-            vm.set_frame_geometry(1200, 800, 20, 10).unwrap();
-            let started = initialize_loadup_from(&mut vm, Launch::Loadup, Some(&setup), &dir).unwrap();
-            finish_loadup(&mut vm, &started).unwrap();
-            assert!(started.gnu_mode_line, "an unchanged bound default must not be mistaken for an unset default: {initial}");
-            assert_eq!(printed(&mut vm, "(eq (default-value 'mode-line-format) romacs-test-mode-line)"), "t");
-            for buffer in [STARTUP_SCREEN, "*scratch*"] {
-                assert_eq!(printed(&mut vm, &own_mode_line(buffer)), "GLOBAL", "{buffer}: {initial}");
-            }
-            let snapshot = vm.frame_snapshot(1200, 800).unwrap();
-            println!("startup reproduction: initial={initial} gnu_mode_line={} bands={:?}", started.gnu_mode_line,
-                snapshot.windows.iter().take(1).map(|w| w.snapshot.mode_line.as_ref().map(|b| b.utf8.clone())).collect::<Vec<_>>());
-            for (window, name) in snapshot.windows.iter().take(1).zip([STARTUP_SCREEN]) {
-                if initial == "nil" {
-                    assert!(window.snapshot.mode_line.is_none(), "GNU nil must suppress the mode line: {name}");
-                } else {
-                    let band = &window.snapshot.mode_line.as_ref().expect("prebound format paints a mode line").utf8;
-                    assert!(band.starts_with(&format!("PREBOUND {name}")), "{band}");
-                    assert!(!band.contains("stand-in"), "{band}");
-                }
-            }
-        });
-    }
-}
-
-#[test]
-fn workspace_leaves_a_gnu_set_nil_mode_line_format_alone() {
-    let (bands, locals, global, gnu) = loadup_mode_lines("ml-gnu-nil", "(set-default 'mode-line-format nil)\n");
-    assert_eq!((gnu, global.as_str()), (true, "nil"));
-    assert_eq!(locals, ["GLOBAL", "GLOBAL"]);
-    assert!(bands.iter().all(|b| !b.contains("stand-in")), "{bands:?}");
 }

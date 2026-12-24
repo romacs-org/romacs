@@ -330,7 +330,7 @@ origin after AUTHOR, padded cleanly in text for non-GUI runs."
 Use UNREAD for the subject face and CTX for search terms and the root."
   (concat graph (romacs-mail-tree--fold-mark hidden)
           (when (and (eq (gethash "subject_changed" row) t)
-                     (not (eql (gethash "id" row) (plist-get ctx :root))))
+                     (not (equal (gethash "id" row) (plist-get ctx :root))))
             (let* ((subject (or (gethash "subject" row) ""))
                    (title (if (string-empty-p subject) "(no subject)" subject)))
               (concat (romacs-mail-tree--highlight (romacs-mail-find-subject title unread)

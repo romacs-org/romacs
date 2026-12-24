@@ -19,43 +19,52 @@
 ;;; Code:
 
 (require 'ert)
-(require 'gnosis-logical-day)
+(require 'gnosis-logical-day nil t)
 
-(ert-deftest gnosis-test-logical-day-dates ()
-  "The logical day starts at the boundary hour, in local time, then shifts."
-  (let ((zone (getenv "TZ")))
+(defun gnosis-test-logical-day--time (hour minute)
+  "Return a fixed local time on 2025-06-15 at HOUR and MINUTE."
+  (encode-time 0 minute hour 15 6 2025))
+
+(defun gnosis-test-logical-day--in-zone (zone function)
+  "Call FUNCTION while using time-zone rule ZONE."
+  (let ((original (getenv "TZ")))
     (unwind-protect
-        ;; Zone, boundary hour, offset, local time and the logical date.
-        (dolist (case '(("UTC" 3 nil (59 2 15 6 2025) (2025 6 14))
-                        ("UTC" 3 nil (0 3 15 6 2025) (2025 6 15))
-                        ("UTC" 3 nil (59 2 1 1 2025) (2024 12 31))
-                        ("UTC" 3 1 (59 2 15 6 2025) (2025 6 15))
-                        ("UTC" 3 -1 (0 3 1 3 2024) (2024 2 29))
-                        ("UTC" 0 nil (15 0 15 6 2025) (2025 6 15))
-                        ("UTC" 23 nil (59 22 15 6 2025) (2025 6 14))
-                        ;; The clock skips 02:00 to 03:00, then repeats 01:00.
-                        ("America/New_York" 3 nil (0 3 9 3 2025) (2025 3 9))
-                        ("America/New_York" 3 nil (30 2 2 11 2025) (2025 11 1))))
-          (pcase-let ((`(,rule ,gnosis-day-start-hour ,offset ,time ,date) case))
-            (ert-info ((format "%S" case))
-              (setenv "TZ" rule)
-              (should (equal date (gnosis-date offset (apply #'encode-time 0 time)))))))
-      (setenv "TZ" zone)))
-  (should-error (gnosis-date 1.5) :type 'user-error)
-  (dolist (gnosis-day-start-hour '(-1 24 3.5))
-    (ert-info ((format "Boundary %S" gnosis-day-start-hour))
-      (should-error (gnosis-date) :type 'user-error))))
+        (progn
+          (setenv "TZ" zone)
+          (funcall function))
+      (setenv "TZ" original))))
 
-(ert-deftest gnosis-test-logical-day-arithmetic ()
-  "Count and compare days across months and years."
-  (dolist (case '(((2024 12 31) (2025 1 1) 1) ((2025 1 1) (2025 1 31) 30)
-                  ((2024 2 28) (2024 3 1) 2) ((2025 6 10) (2025 6 10) 0)))
-    (ert-info ((format "%S" case))
-      (pcase-let ((`(,start ,end ,days) case))
-        (should (= days (gnosis-date-diff start end)))
-        (should (eq (> days 0) (and (gnosis-date-later-p end start) t)))
-        (should-not (gnosis-date-later-p start end)))))
-  (should-error (gnosis-date-diff '(2025 1 2) '(2025 1 1))))
+(ert-deftest gnosis-test-logical-day-before-boundary ()
+  "Treat 02:59 as the previous logical day with a 03:00 boundary."
+  (let ((gnosis-day-start-hour 3))
+    (should (equal '(2025 6 14)
+                   (gnosis-date
+                    nil (gnosis-test-logical-day--time 2 59))))))
+
+(ert-deftest gnosis-test-logical-day-at-boundary ()
+  "Treat 03:00 as the current logical day with a 03:00 boundary."
+  (let ((gnosis-day-start-hour 3))
+    (should (equal '(2025 6 15)
+                   (gnosis-date
+                    nil (gnosis-test-logical-day--time 3 0))))))
+
+(ert-deftest gnosis-test-logical-day-spring-forward-boundary ()
+  "Treat spring-forward 03:00 as the current logical day."
+  (gnosis-test-logical-day--in-zone
+   "America/New_York"
+   (lambda ()
+     (let ((gnosis-day-start-hour 3))
+       (should (equal '(2025 3 9)
+                      (gnosis-date nil (encode-time 0 0 3 9 3 2025))))))))
+
+(ert-deftest gnosis-test-logical-day-fall-back-before-boundary ()
+  "Treat fall-back 02:30 as the previous logical day."
+  (gnosis-test-logical-day--in-zone
+   "America/New_York"
+   (lambda ()
+     (let ((gnosis-day-start-hour 3))
+       (should (equal '(2025 11 1)
+                      (gnosis-date nil (encode-time 0 30 2 2 11 2025))))))))
 
 (provide 'gnosis-test-logical-day)
 

@@ -40,7 +40,7 @@ period), `stopped' each session stopped and `asleep' each reaped to sleep;
                 (lambda (delay _repeat function &rest _)
                   (when (eq function #'romacs-agent-tools--reap-look) (push delay scheduled))
                   (timer-create)))
-               ((symbol-function 'romacs-agent-stop) (lambda (s &optional reaped) (push s stopped) (when reaped (push s asleep))))
+               ((symbol-function 'romacs-agent-stop) (lambda (s &optional reaped _temp) (push s stopped) (when reaped (push s asleep))))
                ((symbol-function 'romacs-agent-tools--working-p) (lambda (_s) working)))
        (unwind-protect (progn ,@body)
          (mapc #'delete-process supervisors)
@@ -91,6 +91,43 @@ period), `stopped' each session stopped and `asleep' each reaped to sleep;
       (should-not (reaped-p (lambda () (setf (romacs-agent-last-time review) (- (float-time) 100)))))
       (should romacs-agent-tools--reaper)
       (should (reaped-p #'ignore)))))
+
+(ert-deftest romacs-agent-reap-waits-for-the-automatic-reply-echo ()
+  (dolist (harness '(claude codex agy))
+    (romacs-agent-reap-tests--with
+      (let ((romacs-agent-reap-after 0)
+            (request (if (eq harness 'claude)
+                         (romacs-mcp--object "type" "control_request" "request_id" "e"
+                                             "request" (romacs-mcp--object "subtype" "elicitation"))
+                       (romacs-mcp--object "jsonrpc" "2.0" "id" "e" "method" "fs/read_text_file"
+                                           "params" (romacs-mcp--object)))))
+        (setf (romacs-agent-harness lane) harness
+              (romacs-agent-driver-state lane) (list :ready t :spoken t :session "s" :thread "t"))
+        (romacs-agent--record lane (romacs-mcp--object "seq" 1 "t" (float-time) "out" request))
+        (should (equal "e" (romacs-agent-startup-pending lane)))
+        (should (plist-get (romacs-agent-driver-state lane) :owed))
+        (romacs-agent-tools--reap-sweep)
+        (should-not (memq lane asleep))
+        (let ((reply (funcall (romacs-agent--harness-get lane :next) lane)))
+          (romacs-agent--record lane (romacs-mcp--object "seq" 2 "in" reply)))
+        (should-not (romacs-agent-startup-pending lane))
+        (should-not (plist-get (romacs-agent-driver-state lane) :owed))
+        (romacs-agent-tools--reap-sweep)
+        (should (memq lane asleep))))))
+
+(ert-deftest romacs-agent-reap-unanswered-automatic-requests-need-the-editor ()
+  (let* ((dir (make-temp-file "agent-owed-" t))
+         (id (file-name-nondirectory dir))
+         (status (romacs-mcp--object "state" "idle" "attention" 0 "seq" 9)))
+    (unwind-protect
+        (cl-letf (((symbol-function 'romacs-agent-store-queued) #'ignore))
+          (dolist (bytes '(nil 0 145))
+            (when bytes (puthash "asksBytes" bytes status))
+            (with-temp-file (expand-file-name "status.json" dir) (insert (json-serialize status)))
+            (let ((quiet (zerop (or bytes 0))))
+              (should (eq (and (romacs-agent-index-quiet-p dir) t) quiet))
+              (should (eq (romacs-agent-tools--dir-idle-p id status) quiet)))))
+      (delete-directory dir t))))
 
 (ert-deftest romacs-agent-reap-a-quiet-task-idle-its-time ()
   ;; A restart left a finished task unloaded, its supervisor running: the
@@ -146,6 +183,7 @@ period), `stopped' each session stopped and `asleep' each reaped to sleep;
       (unwind-protect
           (cl-letf (((symbol-function 'romacs-agent--input) (lambda (_s text &rest _) (push text written)))
                     ((symbol-function 'romacs-agent-resume) (lambda (s &optional _) (push s resumed)))
+                    ((symbol-function 'romacs-agent--systemctl-stop) (lambda (_unit then) (funcall then t)))
                     ((symbol-function 'romacs-agent--continue) (lambda (s &optional _) (push s continued) s)))
             ;; Stopping, its harness still attached: kept for after.
             (romacs-agent--set-stopped review t)
@@ -341,7 +379,7 @@ period), `stopped' each session stopped and `asleep' each reaped to sleep;
         (puthash "late" late romacs-agent--sessions)
         (unwind-protect
             (cl-letf (((symbol-function 'romacs-agent-stop)
-                       (lambda (s &optional _)
+                       (lambda (s &rest _)
                          (push s stopped)
                          (unless once (setq once t) (funcall meanwhile late)))))
               (romacs-agent-tools--reap-watch)
@@ -516,7 +554,8 @@ sessions are left to look at; (fire) runs the timer due."
           (process-put process 'romacs-agent session)
           (setf (romacs-agent-connection session) process (romacs-agent-unit session) "romacs-agent-s")
           (write-region "" nil (romacs-agent-host-socket session))
-          (romacs-agent-stop session t)
+          (cl-letf (((symbol-function 'romacs-agent--systemctl-stop) (lambda (_unit then) (funcall then t))))
+            (romacs-agent-stop session t))
           (delete-process process)
           (romacs-agent--sentinel process "killed")
           (should (romacs-agent-reaped-p session))
@@ -558,7 +597,8 @@ sessions are left to look at; (fire) runs the timer due."
           (process-put process 'romacs-agent session)
           (setf (romacs-agent-connection session) process (romacs-agent-unit session) "romacs-agent-s")
           (write-region "" nil (romacs-agent-host-socket session))
-          (romacs-agent-stop session)
+          (cl-letf (((symbol-function 'romacs-agent--systemctl-stop) (lambda (_unit then) (funcall then t))))
+            (romacs-agent-stop session))
           (delete-process process)
           (romacs-agent--sentinel process "killed")
           ;; Its supervisor journaled no end, yet it ended: not detached,
@@ -606,5 +646,133 @@ sessions are left to look at; (fire) runs the timer due."
       (delete-process idle)
       (delete-process busy))))
 
+(ert-deftest romacs-agent-reap-one-scan-before-each-stop ()
+  (let ((working-p (symbol-function 'romacs-agent-tools--working-p)))
+    (romacs-agent-reap-tests--with
+      (let ((scans 0))
+        (cl-letf (((symbol-function 'romacs-agent-tools--working-p) working-p)
+                  ((symbol-function 'romacs-agent--host-pid) (lambda (_) 101))
+                  ((symbol-function 'romacs-agent-tools--process-table)
+                   (lambda () (cl-incf scans) '((101 1 101) (102 101 101))))
+                  ((symbol-function 'process-attributes)
+                   (lambda (pid) (when (and stopped (= pid 102)) '((ppid . 101) (comm . "sh"))))))
+          (setf (romacs-agent-unit review) nil (romacs-agent-unit lane) nil)
+          (romacs-agent-tools--reap-watch)
+          (romacs-agent-tools--reap-sweep)
+          (should (= (length stopped) 1))
+          (should (= scans 2))
+          (should romacs-agent-tools--reaper)
+          (remhash (romacs-agent-id (car stopped)) romacs-agent--sessions)
+          (romacs-agent-tools--reap-sweep)
+          (should (= scans 3))
+          (should (= (length stopped) 1))
+          (should romacs-agent-tools--reaper))))))
+
+(ert-deftest romacs-agent-reap-keeps-live-subagents ()
+  (dolist (harness '(claude codex agy))
+    (romacs-agent-reap-tests--with
+      (remhash "l" romacs-agent--sessions)
+      (setf (romacs-agent-harness review) harness)
+      (romacs-agent-ui-track-workers review '(:type task :id "a" :task "a" :state started :subagent t :background t))
+      (romacs-agent-ui-track-workers review '(:type done))
+      (romacs-agent-tools--reap-sweep)
+      (romacs-agent-tools--reap-settled review)
+      (should-not stopped)
+      (romacs-agent-ui-track-workers review '(:type task :id "a" :state completed :subagent t))
+      (romacs-agent-ui-track-workers review '(:type task :id "b" :state started :background t))
+      (romacs-agent-tools--reap-sweep)
+      (should (equal stopped (list review))))))
+
+(ert-deftest romacs-agent-reap-missing-subagent-end ()
+  (dolist (harness '(claude codex agy))
+    (romacs-agent-reap-tests--with
+      (let ((now (float-time)))
+        (remhash "l" romacs-agent--sessions)
+        (setf (romacs-agent-harness review) harness)
+        (romacs-agent-ui-track-workers
+         review (list :type 'task :id "a" :task "a" :state 'started :subagent t :time (- now 86400)))
+        (romacs-agent-ui-track-workers review '(:type done))
+        (should-not (romacs-agent-live-subagent-p review))
+        (romacs-agent-ui-track-workers
+         review (list :type 'task :id "a" :state 'progress :time (- now 7200) :activity "building"))
+        (romacs-agent-tools--reap-settled review)
+        (should-not stopped)
+        (let ((real (symbol-function 'float-time)))
+          (cl-letf (((symbol-function 'float-time) (lambda (&optional x) (if x (funcall real x) (+ now 86400)))))
+            (romacs-agent-tools--reap-settled review)
+            (should (equal stopped (list review)))))))))
+
+(ert-deftest romacs-agent-reap-settle-bounds-process-lookups ()
+  (let ((working-p (symbol-function 'romacs-agent-tools--working-p)))
+    (dolist (harness '(claude codex agy))
+      (romacs-agent-reap-tests--with
+        (let ((calls 0) (pid (process-id (romacs-agent-connection review))))
+          (setf (romacs-agent-harness review) harness (romacs-agent-unit review) nil)
+          (cl-letf (((symbol-function 'romacs-agent-tools--working-p) working-p)
+                    ((symbol-function 'romacs-agent--host-pid) (lambda (_) pid))
+                    ((symbol-function 'list-system-processes) (lambda () (number-sequence 1 1000)))
+                    ((symbol-function 'process-attributes) (lambda (_) (cl-incf calls) nil)))
+            (romacs-agent-tools--reap-settled review)
+            (should (equal stopped (list review)))
+            (should (< calls 5))))))))
+
+(defun romacs-agent-reap-tests--reattach (session ack)
+  (cl-letf (((symbol-function 'romacs-agent--kept) #'ignore)
+            ((symbol-function 'romacs-agent--send-held) #'ignore))
+    (let ((romacs-agent-caught-up-functions nil))
+      (romacs-agent--supervisor-attached session (romacs-agent-connection session) ack))))
+
+(ert-deftest romacs-agent-reap-reconcile-automatic-reply-after-disconnect ()
+  (dolist (outcome '(cancel evicted open legacy))
+    (romacs-agent-reap-tests--with
+      (let ((romacs-agent-reap-after 0)
+            (ack (romacs-mcp--object "ring" t "state" "idle" "seq" 2)))
+        (setf (romacs-agent-driver-state lane) (list :ready t :spoken t))
+        (romacs-agent--record
+         lane (romacs-mcp--object "seq" 1 "t" (float-time) "out"
+                                  (romacs-mcp--object "type" "control_request" "request_id" "e"
+                                                      "request" (romacs-mcp--object "subtype" "elicitation"))))
+        (should (equal "e" (romacs-agent-startup-pending lane)))
+        (delete-process (romacs-agent-connection lane))
+        (setf (romacs-agent-state lane) 'detached (romacs-agent-caught-up lane) nil
+              (romacs-agent-connection lane) (romacs-agent-connection review))
+        (when (eq outcome 'cancel)
+          (romacs-agent--record lane (romacs-mcp--object "seq" 2 "out"
+                                     (romacs-mcp--object "type" "control_cancel_request" "request_id" "e"))))
+        (unless (eq outcome 'legacy)
+          (puthash "attention" 0 ack)
+          (puthash "asksBytes" (if (eq outcome 'open) 123 0) ack))
+        (romacs-agent-reap-tests--reattach lane ack)
+        (romacs-agent-tools--reap-sweep)
+        (let ((over (and (memq outcome '(evicted cancel)) t)))
+          (should (eq (null (plist-get (romacs-agent-driver-state lane) :owed)) over))
+          (should (eq (null (romacs-agent-startup-pending lane)) over))
+          (should (eq (and (memq lane asleep) t) over)))))))
+
+(ert-deftest romacs-agent-reap-evicted-approval-at-catch-up ()
+  (dolist (case '(claude codex agy open legacy))
+    (romacs-agent-reap-tests--with
+      (let ((ack (romacs-mcp--object "ring" t "state" "idle" "seq" 260))
+            (romacs-agent--advance-function nil))
+        (setf (romacs-agent-harness lane) (if (memq case '(codex agy)) case 'claude)
+              (romacs-agent-state lane) 'detached (romacs-agent-caught-up lane) nil)
+        (puthash "q" (romacs-mcp--object "tool_name" "Bash") (romacs-agent-approvals lane))
+        (romacs-agent--set-asks lane '("q"))
+        ;; The cancellation at 4 fell out of the 256 retained notes.
+        (romacs-agent--record lane (romacs-mcp--object "seq" 5 "note" (romacs-mcp--object "type" "title" "title" "new")))
+        (unless (eq case 'legacy)
+          (puthash "attention" (if (eq case 'open) 1 0) ack)
+          (puthash "asksBytes" (if (eq case 'open) 100 0) ack))
+        (romacs-agent-reap-tests--reattach lane ack)
+        (if (eq case 'claude)
+            (progn
+              (should-not (romacs-agent-asks lane))
+              (should-error (romacs-agent-respond lane "q" t) :type 'user-error)
+              (romacs-agent--record lane (romacs-mcp--object "seq" 261 "out"
+                 (romacs-mcp--object "type" "control_request" "request_id" "q" "request"
+                                     (romacs-mcp--object "subtype" "can_use_tool" "tool_name" "Bash"
+                                                         "input" (romacs-mcp--object "command" "make"))))))
+          (should (romacs-agent-asks lane)))
+        (should (gethash "q" (romacs-agent-approvals lane)))))))
+
 (provide 'romacs-agent-reap-tests)
-;;; romacs-agent-reap-tests.el ends here

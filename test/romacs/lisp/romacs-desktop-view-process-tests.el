@@ -15,7 +15,11 @@
 (require 'cl-lib)
 
 (defconst romacs-desktop-view-process-tests--waiting
-  '((romacs-agent-board-mode romacs-agent-board "*romacs-agents*" board :words ("parser") :settled nil))
+  '((romacs-mail-home-mode romacs-mail-home "*home*" home . "tag:inbox")
+    (romacs-mail-search-mode romacs-mail-search "*search*" "tag:inbox" :filter "ann" :spot (3 0 0 0))
+    (romacs-mail-tree-mode romacs-mail-tree "*tree*" (4 "m1@example.org") :query "ann" :filter nil :only nil :row "m2@example.org")
+    (romacs-mail-show-mode romacs-mail-show "*show*" (7 "m1@example.org" nil) :terms nil)
+    (romacs-agent-board-mode romacs-agent-board "*romacs-agents*" board :words ("parser") :settled nil))
   "Views saved before they were read: (MODE LIBRARY NAME . RECIPE).")
 
 (defconst romacs-desktop-view-process-tests--common

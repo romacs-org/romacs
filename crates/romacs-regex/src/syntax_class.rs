@@ -10,7 +10,7 @@ use num_enum::{IntoPrimitive, TryFromPrimitive};
 ///
 /// Discriminant values match the GNU numbering (0–15) so the enum can be
 /// cast to `u8` and used directly in bytecode (e.g. the regex engine's
-/// `SyntaxSpec` / `NotSyntaxSpec` opcodes).
+/// `\\sC` and `\\SC`).
 #[derive(
     Clone,
     Copy,
@@ -70,7 +70,7 @@ impl SyntaxClass {
     pub fn from_syntax_spec_byte(byte: u8) -> Option<SyntaxClass> {
         match byte {
             b' ' | b'-' => Some(SyntaxClass::Whitespace),
-            b'w' => Some(SyntaxClass::Word),
+            b'w' | b'W' => Some(SyntaxClass::Word),
             b'_' => Some(SyntaxClass::Symbol),
             b'.' => Some(SyntaxClass::Punctuation),
             b'(' => Some(SyntaxClass::Open),
@@ -87,13 +87,6 @@ impl SyntaxClass {
             b'|' => Some(SyntaxClass::StringFence),
             _ => None,
         }
-    }
-
-    /// Parse a syntax class from its single-character designator.
-    #[must_use]
-    pub fn from_char(ch: char) -> Option<SyntaxClass> {
-        let byte = u8::try_from(u32::from(ch)).ok()?;
-        SyntaxClass::from_syntax_spec_byte(byte)
     }
 
     /// Return the canonical single-character designator for this class.

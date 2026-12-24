@@ -241,7 +241,7 @@
   "Report invalid attachment of ELEMENT to the root and abort the sync."
   (org-element--cache-warn
    "Added org-data parent to non-headline element: %S
-If this warning appears regularly, please report the warning text to Org mode mailing list (M-x org-submit-bug-report)."
+If this warning appears regularly, please report the warning text with M-x org-submit-bug-report."
    element)
   (org-element-cache-reset)
   (throw 'org-element--cache-quit t))
@@ -344,7 +344,7 @@ Return (STATE . NEW-PARENT) where STATE is nil, `restart', or `threshold'."
       (cons (and threshold (> begin threshold) 'threshold) parent)))))
 
 (defun org-element--cache-process-phase-2-elisp (request next-key threshold time-limit)
-  "Elisp fallback for Phase 2 of REQUEST (used on GNU Emacs)."
+  "Elisp fallback for Phase 2 of REQUEST, without the native helper."
   (let ((start (aref request 0))
         (offset (aref request 3))
         (parent (aref request 4))

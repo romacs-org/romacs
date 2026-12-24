@@ -15,6 +15,7 @@
 (require 'romacs-agent-glyphs)
 (require 'romacs-agent-source)
 (require 'romacs-key-hint)
+(require 'romacs-ui-card)
 (require 'romacs-working)
 
 (declare-function romacs-agent-state "romacs-agent-core" (session))
@@ -24,6 +25,10 @@
   "How many lines of a tool's output, or of its input, a chat shows
 under its call; RET on it shows all of it."
   :type 'natnum :group 'romacs-agent)
+
+(defconst romacs-agent-log-message-width 280
+  "Columns of each line of a message between sessions that show on its
+card, where a long line wraps.")
 
 (defcustom romacs-agent-log-output-width 96
   "How many columns of each line of a tool's output a chat shows under
@@ -121,7 +126,7 @@ that extend alone: the rule's colour is inherited, not merged.")
 (romacs-agent-log--derive)
 (defface romacs-agent-log-ask '((t :inherit romacs-working-waiting :extend t :weight bold))
   "An approval or a question that waits on the user.")
-(defface romacs-agent-log-allowed '((t :inherit success))
+(defface romacs-agent-log-allowed '((t :inherit romacs-ui-success))
   "An answer that allowed.")
 (defface romacs-agent-log-denied '((t :inherit error))
   "An answer that denied, and an error.")
@@ -532,15 +537,17 @@ slice 8b, when the composer gets its own buffer."
 (advice-add 'undo-redo :around #'romacs-agent-log--apply-undo-shifts)
 
 (defmacro romacs-agent-log--writing (&rest body)
-  "Run BODY silently with read-only lifted, recording composer motion.
-The undo command applies the recorded position changes to draft undo."
+  "Run BODY silently over the whole buffer with read-only lifted,
+recording composer motion: the transcript is written wherever the user
+has narrowed to.  The undo command applies the recorded position
+changes to draft undo."
   (declare (indent 0) (debug t))
   (let ((start (make-symbol "start"))
         (end (make-symbol "end")))
     `(let ((,start (and (consp buffer-undo-list) romacs-agent-log--input
                         (marker-position romacs-agent-log--input))))
        (unwind-protect
-           (with-silent-modifications ,@body)
+           (with-silent-modifications (save-restriction (widen) ,@body))
          (when-let* ((,start)
                      (,end (and romacs-agent-log--input
                                 (marker-position romacs-agent-log--input)))
@@ -571,18 +578,30 @@ end before TEXT."
   "How many columns a subagent's line DEPTH deep is indented by."
   (if (zerop depth) 0 (+ (* 2 (1- depth)) (string-width (romacs-agent-glyph 'subagent)) 1)))
 
+(defun romacs-agent-log--bar (depth)
+  "What opens a line of a subagent DEPTH deep."
+  (propertize (concat (make-string (* 2 (1- depth)) ?\s) (romacs-agent-glyph 'subagent) " ") 'face 'romacs-agent-log-rule))
+
+(defun romacs-agent-log--card-indent (depth)
+  "What opens a card's line for a subagent DEPTH deep: its edge, under its
+call's name, is its bar, its words as far in from that as any card's."
+  (make-string (if (zerop depth) 0 (+ 2 (romacs-agent-log--indent-width depth))) ?\s))
+
 (defun romacs-agent-log--indent (text depth &optional decor)
   "TEXT with every line indented for a subagent DEPTH deep, its bars
 `romacs-agent-decor' when DECOR: left out of what is copied or read."
   (if (zerop depth) text
-    (let ((bar (apply #'propertize (concat (make-string (* 2 (1- depth)) ?\s) (romacs-agent-glyph 'subagent) " ")
-                      'face 'romacs-agent-log-rule (and decor '(romacs-agent-decor t)))))
+    (let ((bar (apply #'propertize (romacs-agent-log--bar depth) (and decor '(romacs-agent-decor t)))))
       ;; The bar opens what its line does.
       (replace-regexp-in-string "^\\(.\\)"
                                 (lambda (match)
                                   (let ((prefix (propertize bar 'romacs-agent-log-full (get-text-property 0 'romacs-agent-log-full match))))
-                                    (when-let* ((quote (get-text-property 0 'romacs-agent-log-rounds-quote match)))
-                                      (put-text-property 0 (length prefix) 'romacs-agent-log-rounds-quote quote prefix))
+                                    ;; What holds a stretch whole holds its bars too.
+                                    (dolist (key '(romacs-agent-log-rounds-quote romacs-block))
+                                      (when-let* ((value (get-text-property 0 key match)))
+                                        (put-text-property 0 (length prefix) key value prefix)))
+                                    (when (get-text-property 0 'romacs-block match)
+                                      (setq prefix (apply #'propertize (romacs-agent-log--card-indent depth) (text-properties-at 0 prefix))))
                                     (concat prefix match)))
                                 text t t))))
 
@@ -670,8 +689,8 @@ Offer to open the full text only when this view has that command."
 key its block binds the command to."
   (let ((map (if (romacs-agent-log--navigating-p)
                  'romacs-agent-log-mode-map 'romacs-agent-log-ask-map)))
-    (mapconcat (lambda (pair) (concat (romacs-agent-log--key (car pair) map) " " (cadr pair)))
-               (seq-partition pairs 2) "  ")))
+    (mapconcat (lambda (pair) (romacs-ui-tag (concat (romacs-agent-log--key (car pair) map) " " (cadr pair)) :on 'warning))
+               (seq-partition pairs 2) " ")))
 
 (defun romacs-agent-log--json (value)
   "VALUE, a tool's input, as indented JSON text."

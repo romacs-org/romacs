@@ -240,7 +240,9 @@ string, an overlay."
     (cl-flet ((raise (&rest event) (romacs-agent--raise session event))
               (shows (text) (string-search text (romacs-agent-header-tests--header))))
       ;; Its model, and that it runs.
-      (raise :type 'session :model "claude-fable-5-2")
+      (romacs-agent--record session (romacs-mcp--object "seq" 1 "in" (romacs-agent--claude-user session "go" 1)))
+      (let ((init (romacs-mcp--object "type" "system" "subtype" "init" "model" "claude-fable-5-2")))
+        (romacs-agent--record session (romacs-mcp--object "seq" 2 "out" init)))
       (should (shows " fable-5-2 · high  "))
       (should (shows "Working  "))
       ;; How full its context is.

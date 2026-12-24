@@ -336,8 +336,7 @@ Leaving \"Default\" unchecked is equivalent with specifying a default of
               (repeat (cons :format "%v"
                             (symbol :tag "Parameter"
                                     :completions ,frame--special-parameters)
-                            (sexp :tag "Value"
-                                  :complete frame--complete-parameter-value))))
+                            (sexp :tag "Value"))))
 	     (mouse-highlight mouse (choice (const :tag "disabled" nil)
 					    (const :tag "always shown" t)
 					    (other :tag "hidden by keypress" 1))
@@ -648,7 +647,7 @@ Leaving \"Default\" unchecked is equivalent with specifying a default of
 					      "With this choice, \
 the undo info for the current command never gets discarded.
 This should only be chosen under exceptional circumstances,
-since it could result in memory overflow and make Emacs crash."
+since it could result in memory overflow and make Romacs crash."
 					      nil))
 			       "27.1")
              ;; w32fns.c

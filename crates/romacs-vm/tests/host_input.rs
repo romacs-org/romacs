@@ -278,7 +278,7 @@ impl romacs_vm::DisplayHost for QuitDisplay {
 fn application_quit_answers_during_a_prefix_without_taking_its_suffix() {
     let quit = HostEvent::Key(CommandEvent::Named("ns-power-off".into()));
     let (mut vm, _) = vm_with(vec![key('\u{18}'), quit, key('\u{6}'), RET], false);
-    // --gnu-lisp attaches the host without opening the display.
+    // The host is attached without opening the display.
     let answers = Rc::new(std::cell::Cell::new(0));
     vm.set_display_host(Some(Box::new(QuitDisplay(answers.clone()))));
     let read = "(progn

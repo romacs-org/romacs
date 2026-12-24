@@ -108,6 +108,20 @@ fn overlay_get_follows_category_and_aliases() {
                    (progn (setplist 'cpo-category '(face . bold)) (overlay-get o 'face)))))");
 }
 
+/// `lookup_char_property` takes a fallback only from a symbol, by a `Fget`
+/// that never signals: another `category`, or a circular plist, gives none.
+#[test]
+fn a_category_that_gives_nothing_reads_as_nil() {
+    agree("(let ((plist (list 'a 1)) (categories (list 5 \"x\" nil t 'cpo-circular '(1))) (read nil)) \
+           (setcdr (cdr plist) plist) (setplist 'cpo-circular plist) \
+           (while categories \
+             (let ((s (propertize \"ab\" 'category (car categories)))) \
+               (setq categories (cdr categories) \
+                     read (cons (list (get-text-property 0 'mark s) (text-property-not-all 0 2 'mark nil s) \
+                                      (next-single-property-change 0 'mark s)) read)))) \
+           read)");
+}
+
 #[test]
 fn barf_if_buffer_read_only_in_a_unibyte_buffer() {
     agree("(with-temp-buffer (set-buffer-multibyte nil) (insert \"abcdef\") (put-text-property 2 3 'inhibit-read-only t) \

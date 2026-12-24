@@ -118,7 +118,7 @@ const SIDES: &[(&str, Side)] = &[
     // queue of the rest, the latest rendered presentation, the lost images,
     // the adapter, the pointer, key-repeat timing and the model renderer.
     ("sender.input", Own), ("sender.discard_input", Own), ("sender.render_poll", Own), ("sender.take_lost_images", Own),
-    ("sender.images_reset_pending", Own), ("sender.software_adapter", Own), ("sender.pointer", Own),
+    ("sender.lost_images_pending", Own), ("sender.software_adapter", Own), ("sender.pointer", Own),
     ("sender.take_key_repeats", Own),
     ("sender.model_renderer_live", Own),
     // Other processes' frames: the render node and formats the input

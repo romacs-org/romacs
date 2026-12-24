@@ -37,24 +37,41 @@ pub(crate) fn threads(asked: usize) -> usize {
     }
 }
 
+/// `threads` for a mark about to be split: one where the system refuses the
+/// threads, and the collecting thread then does all of it.
+pub(crate) fn mark_threads(asked: usize) -> usize {
+    let n = threads(asked);
+    if n > 1 && marking_pool(n - 1).is_none() { 1 } else { n }
+}
+
 /// A pool of its own, as the global one runs the user's fuzzy matching. Made
 /// by the first collection that wants threads, at its N: the number is the
 /// process's (`set_workers`), and a test asking for more gets these. Every VM
 /// in the process shares it, so one collection's scope can wait behind
-/// another's tasks: a longer pause, never a deadlock.
-pub(super) fn pool(n: usize) -> &'static rayon::ThreadPool {
+/// another's tasks: a longer pause, never a deadlock. None when the system
+/// refuses the threads.
+fn marking_pool(n: usize) -> Option<&'static rayon::ThreadPool> {
     static POOL: OnceLock<rayon::ThreadPool> = OnceLock::new();
-    POOL.get_or_init(|| threads_named("romacs-gc", n))
+    made(&POOL, "romacs-gc", n)
 }
 
-/// Run after queued drops, or inline when this process must stay single-threaded.
+/// The pool of a mark `mark_threads` gave N + 1 threads.
+pub(super) fn pool(n: usize) -> &'static rayon::ThreadPool {
+    marking_pool(n).expect("`mark_threads` found the threads")
+}
+
+/// Run after queued drops, or inline when this process must stay
+/// single-threaded or the system refuses the thread.
 pub(super) fn on_dropper(job: impl FnOnce() + Send + 'static) {
     static POOL: OnceLock<rayon::ThreadPool> = OnceLock::new();
     if FORBIDDEN.load(Ordering::Acquire) {
         return job();
     }
-    // HOST(pure): queues work on the process's collector pool
-    POOL.get_or_init(|| threads_named("romacs-gc-graves", 1)).spawn(job);
+    match made(&POOL, "romacs-gc-graves", 1) {
+        // HOST(pure): queues work on the process's collector pool
+        Some(pool) => pool.spawn(job),
+        None => job(),
+    }
 }
 
 /// Give back what an idle collection freed: behind its graves on the thread
@@ -81,7 +98,12 @@ impl Drop for ArenaSettle {
     }
 }
 
-fn threads_named(name: &'static str, n: usize) -> rayon::ThreadPool {
-    let pool = crate::host::with_signals_blocked(|| rayon::ThreadPoolBuilder::new().num_threads(n).thread_name(move |i| format!("{name}-{i}")).build());
-    pool.expect("collector threads")
+/// POOL, made of N threads at its first use. A refusal is not kept: the next
+/// use asks again. Of two VMs that make it at once, one's is dropped unused.
+fn made(pool: &'static OnceLock<rayon::ThreadPool>, name: &'static str, n: usize) -> Option<&'static rayon::ThreadPool> {
+    if pool.get().is_none() {
+        let threads = rayon::ThreadPoolBuilder::new().num_threads(n).thread_name(move |i| format!("{name}-{i}"));
+        let _ = pool.set(crate::host::with_signals_blocked(|| threads.build()).ok()?);
+    }
+    pool.get()
 }

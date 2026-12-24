@@ -21,8 +21,8 @@ const USAGE: &str = "usage: romacs --server NAME [-n|--no-wait] [-e|--eval FORM]
 [--no-start] [LAUNCH-OPTION...] [[+LINE[:COLUMN]] FILE...]";
 
 /// Launch options that take a value, forwarded with it to a server this
-/// client starts.
-const VALUED: [&str; 5] = ["--geometry", "--world-store", "--gc-floor", "--restore", "--wayland"];
+/// client starts. `--world-preload`, a batch session's, is refused.
+const VALUED: [&str; 6] = ["--geometry", "--world-store", "--gc-floor", "--restore", "--wayland", "--world-preload"];
 
 /// Environment a started server does not inherit: the client's terminal
 /// and its own unit's bookkeeping.
@@ -96,6 +96,7 @@ fn parse(argv: &[String], cwd: &Path) -> Result<Request, String> {
                 if !["ask", "all", "none"].contains(&save) { return Err(format!("--stop={save}: ask, all or none")); }
                 request.stop = Some(save.into());
             }
+            "--world-preload" => return Err("--world-preload needs --batch, which starts no server".into()),
             option if VALUED.contains(&option) => {
                 let given = value()?;
                 request.launch.extend([option.to_owned(), given]);
@@ -133,18 +134,9 @@ fn verify_private_dirs(socket: &Path) -> Result<(), String> {
 }
 
 fn verify_socket_tree(base: &Path, socket: &Path) -> Result<(), String> {
-    let uid = rustix::process::geteuid().as_raw();
     let leaf = socket.parent().ok_or("missing socket directory")?;
     for (dir, forbidden) in [(base, 0o022), (base.join("romacs").as_path(), 0o022), (leaf, 0o077)] {
-        let st = match rustix::fs::lstat(dir) {
-            Ok(st) => st,
-            Err(rustix::io::Errno::NOENT) => return Ok(()),
-            Err(error) => return Err(format!("{}: {error}", dir.display())),
-        };
-        let directory = rustix::fs::FileType::from_raw_mode(st.st_mode) == rustix::fs::FileType::Directory;
-        if !directory || st.st_uid != uid || st.st_mode & forbidden != 0 {
-            return Err(format!("{} is not a private directory of this user", dir.display()));
-        }
+        if !romacs_keeper::run::private_dir(dir, forbidden)? { return Ok(()) }
     }
     Ok(())
 }
@@ -628,7 +620,17 @@ mod tests {
         assert!(!selected(&args(&["-batch", "--server"])));
         assert!(!selected(&args(&["-q", "--", "--server"])));
         assert!(!selected(&args(&["--eval", "--server=literal"])));
+        assert!(!selected(&args(&["--world-preload", "--server", "--batch"])));
         assert!(selected(&args(&["-Q", "--server", "work"])));
+    }
+
+    /// Not a file to visit, wherever it stands.
+    #[test]
+    fn a_client_refuses_a_batch_sessions_preload() {
+        for given in [["--server", "work", "--world-preload", "ert"], ["--world-preload", "ert", "--server", "work"]] {
+            assert!(selected(&args(&given)));
+            assert!(parse(&args(&given), Path::new("/home/u")).is_err_and(|e| e.starts_with("--world-preload needs --batch")));
+        }
     }
 
     #[test]

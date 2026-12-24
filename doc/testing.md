@@ -10,20 +10,28 @@ working on a branch and landing it.
 | --- | --- | --- |
 | Rust | A named test, then `make gate-small` | `make gate-full` |
 | Lisp | `make quick`, `make check-MODULE` or a named test | `make check` |
-| Source rules and Python | The affected test module | `python3 tools/check-derived` |
+| Source rules and Python | `tools/check-source-rules` or the affected test module | `python3 tools/check-derived` |
 | Documentation only | Check references and examples | `python3 tools/lib/agents_md.py check` for instructions |
 
 `make quick` selects changed-crate unit targets, affected test files, Python
 suites, runtime Lisp lint and focused ERT suites. It checks affected source
 inventories and VM source rules. Changes to `subr.el` and `files.el` also
 run named Rust readers and bootstrap checks, which may need a build.
+Rust builds incrementally with the `stage` profile. Tests that measure
+instructions, stack or machine code need the gate build, so quick leaves
+them out and says so. It runs a package in that build when you change one of
+their integration test files. Run those your change affects as below.
 Other Lisp edits stay on the Lisp and Python path. For changes to other
 pinned inputs such as `pcase.el` and `macroexp.el`, run the Rust bootstrap
 tests explicitly or expect their form counts to be checked at the full gate.
 For a stacked branch pass `BASE=REV` to quick
 or gate-small. [The impact map](../tools/lib/impact.py) decides what a path
 can reach. An unmapped path can require the full gate. No matches give no
-evidence.
+evidence. After an edit that can reach everything, such as the root
+`Cargo.toml`, or `Cargo.lock` without a crate's manifest, quick still tests
+the changed crates but ends incomplete: other crates may be affected.
+Beside a crate's manifest it takes the lock file to record that change
+alone. A crate no unit test can judge runs its test files in their place.
 
 ## Rust
 
@@ -50,9 +58,19 @@ cargo test --profile gate --locked --offline -p romacs-core --lib -- fzf::tests:
 Check the result says one test passed. A filter that matched nothing can
 also exit successfully.
 
+Every Nextest run writes its tests' times to `target/nextest/default/junit.xml`,
+over the last run's. `python3 tools/slow-tests` says when that was, ranks the
+tests and lists those over 10 s that state no reason. To rank another run,
+name its JUnit file or a gate run's directory. State one above the test as
+`// SLOW: reason`. It reports and fails nothing, as load stretches wall time.
+
 Omit `--test` on dev-loop to select library tests. It uses `dev-fast` by default, keeps
-`CARGO_TARGET_DIR` and accepts `--jobs` and `--threads`. Use `--profile gate`
-for compute-heavy loading and oracle tests.
+`CARGO_TARGET_DIR` and accepts `--jobs` and `--threads`. Both `dev-fast` and
+`stage` rebuild incrementally. Use `--profile stage` for tests too slow in
+`dev-fast`, such as compute-heavy loading and oracle tests: it compiles as
+`gate` does. It leaves out the tests in `tools/lib/nonincremental_tests.txt`,
+which only a `--profile gate` build judges. Landing does not run them, so run
+those your change affects before submitting.
 
 In romacs-vm and romacs-vm-gui the gate builds groups of integration files
 together. A test from `tests/FILE.rs` becomes `FILE::TEST_NAME` in `all`,
@@ -79,7 +97,10 @@ cargo clippy --locked --offline --workspace --all-targets -- -W clippy::pedantic
 ## Lisp
 
 Point `ROMACS_TEST_BINARY` at a prebuilt host or use the gate build in
-`CARGO_TARGET_DIR`. Reuse it for Lisp edits. The ERT command uses the current
+`CARGO_TARGET_DIR`. Without `ROMACS_TEST_BINARY`, `make quick` builds this
+tree's own host incrementally, which does nothing after a Lisp edit. It also
+does so when native source changed, whatever host you name. Reuse a
+host for Lisp edits. The ERT command uses the current
 checkout's Lisp and runtime files even when launched from another installation.
 Check new lint findings with
 `python3 tools/romacs-lint FILE ...`. Use `--all` for existing findings or
@@ -107,16 +128,14 @@ Check new lint findings with
   unmatched and entirely skipped or filtered inputs make the run incomplete
   (runner exit 2). Other suites still run and failures take precedence (exit 1).
   Keep `make check` for acceptance.
-- For `romacs-deftest` files in [the Romacs suite](../test/romacs/romacs-test/)
-  use `python3 tools/test-elisp` with file arguments, `--test` or `--match`.
-  Use `--core` for the bare VM.
 - For a single ERT case, pass the file and test name to the runner, for example
   `python3 tools/test-ert --file test/romacs/lisp/process-read-tests.el --selector '(member process-read-carries-an-unfinished-character)'`.
 - For a suite run `make check-list` to find modules. Run one with
   `make check-MODULE`. The selectors are `SELECTOR=` and `TEST_FILES=`.
   Set `JOBS=` and `EMACS_TEST_TIMEOUT=` (seconds per file) to bound work.
   Each file starts a fresh process with a private HOME. Pass `--logs DIR`
-  to `tools/test-ert` to keep individual logs. The broader targets are
+  to `tools/test-ert` to keep individual logs. Its summary names each test
+  that used over a second of CPU in its own process. The broader targets are
   `make check`, `make check-expensive` and `make check-all`.
 - Check the runner with `make check-runner` and the GNU report parser with
   `python3 -m unittest discover -s test/gnu/tests -p test_ert_report.py`.
@@ -139,7 +158,8 @@ selection and cost before a broad run. Separate build time, bootstrap and
 body execution before raising limits or adding workers or caches.
 
 In `tools/dev-check`, `--threads` controls VM and support tests (default 8).
-Display packages run one test at a time, including in `--quick`. Use
+Display packages run one test at a time, but `--quick` runs the unit tests of
+`romacs-vm-gui`, which open no display, with those workers too. Use
 `--threads 1` to serialize every package. The batch scaling test still has
 its own internal workers.
 

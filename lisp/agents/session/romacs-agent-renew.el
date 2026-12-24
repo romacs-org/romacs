@@ -75,6 +75,10 @@ or higher-priority instructions. Files may have changed since: read them again b
 relying on them. The message after the line is the request now."
   "A renewal's brief's head; %s names the conversation it leaves.")
 
+(defvar romacs-agent-renew--automatic (make-hash-table :test #'eq :weakness 'key)
+  "Sessions to the conversation (native id) they last renewed by
+themselves from: once a conversation.")
+
 (defvar romacs-agent-renew--holds (make-hash-table :test #'eq :weakness 'key)
   "Sessions a renewal holds before its note is journaled, to its token:
 this process's own, outliving a restart of the harness.")
@@ -93,34 +97,54 @@ state, would otherwise lose before the renewal is finished.")
 
 (add-hook 'romacs-agent-hold-functions #'romacs-agent-renew--holder)
 
-(defun romacs-agent-renew--release (session token)
-  "End TOKEN's hold on SESSION, if it still holds it: what waited goes."
+(cl-defstruct (romacs-agent-renewal (:constructor romacs-agent-renew--make))
+  "One renewal of a session, from its read through journal submission."
+  why continuation target then waiter phase)
+
+(defun romacs-agent-renew--stop (session)
+  "Cancel SESSION's deferred request, read or note turn.
+A submitted journal entry still folds for an intentional resume."
+  (romacs-agent-renew--drop-wanted session 'stop)
+  (let ((token (romacs-agent-renew--holder session)))
+    (when (romacs-agent-renewal-p token)
+      (if (romacs-agent-renewal-phase token)
+          (setf (romacs-agent-renewal-phase token) 'stopped)
+        (when-let* ((waiter (romacs-agent-renewal-waiter token)))
+          (remove-hook 'romacs-agent-event-functions waiter))
+        (romacs-agent-renew--release session token t)
+        (romacs-agent--call-guarded "renewal" (romacs-agent-renewal-then token) '(:error "stopped"))))))
+
+(defun romacs-agent-renew--release (session token &optional quiet)
+  "End TOKEN's hold on SESSION, dispatching unless QUIET."
   (when (eq (romacs-agent-renew--holder session) token)
     (romacs-agent-renew--hold session nil)
     ;; Its debt is its own again, unless the renewal is journaled.
-    (unless (romacs-agent-renewing session) (remhash session romacs-agent-renew--owed))
-    (romacs-agent--dispatch session)))
+    (unless (romacs-agent-renewing session)
+      (remhash session romacs-agent-renew--owed)
+      (when (equal (gethash session romacs-agent-renew--automatic) (romacs-agent--native-id session))
+        (remhash session romacs-agent-renew--automatic)))
+    (unless quiet (romacs-agent--dispatch session))))
 
 (defvar romacs-agent-renew--written (make-hash-table :test #'eq :weakness 'key)
-  "Sessions to the request id of the last prompt written to their harness
-and not yet read back from its journal: a turn on its way.")
+  "SESSION to (WRITTEN . SETTLED) prompt request ids.  Either hook may run first.")
 
 (defun romacs-agent-renew--wrote (session id)
-  (puthash session id romacs-agent-renew--written))
+  (let ((last (gethash session romacs-agent-renew--written '(0 . 0))))
+    (puthash session (cons (max id (car last)) (cdr last)) romacs-agent-renew--written)))
 
 (defun romacs-agent-renew--read-back (session event)
-  "A prompt's echo (EVENT, an input) read back: no longer on its way; nor
-is one its harness ended, or its next run began, without reading back."
-  (when (and (gethash session romacs-agent-renew--written)
-             (pcase (plist-get event :type)
-               ('input (equal (plist-get event :request) (gethash session romacs-agent-renew--written)))
-               ((or 'exit 'run 'unstarted) t)))
-    (remhash session romacs-agent-renew--written)))
+  "An echo or the end of SESSION's run settles writes even before their hooks."
+  (let* ((last (gethash session romacs-agent-renew--written '(0 . 0)))
+         (id (pcase (plist-get event :type)
+               ('input (plist-get event :request))
+               ((or 'exit 'run 'unstarted) (plist-get event :request-cutoff)))))
+    (when (integerp id)
+      (puthash session (cons (car last) (max id (cdr last))) romacs-agent-renew--written))))
 
 (defun romacs-agent-renew--unechoed-p (session)
-  "Whether a prompt written to SESSION's harness has not been read back:
-its turn is on its way."
-  (gethash session romacs-agent-renew--written))
+  "Whether SESSION wrote a prompt its journal has yet to echo."
+  (when-let* ((last (gethash session romacs-agent-renew--written)))
+    (> (car last) (cdr last))))
 
 (add-hook 'romacs-agent-input-functions #'romacs-agent-renew--wrote)
 (add-hook 'romacs-agent-event-functions #'romacs-agent-renew--read-back)
@@ -141,10 +165,10 @@ its turn is on its way."
   (unless (romacs-agent--harness-get session :renew)
     (user-error "%s cannot renew a conversation" (romacs-agent--harness-get session :display)))
   (romacs-agent-renew--check-obstacle session)
-  (unless (and (romacs-agent--harness-free-p session) (not (romacs-agent-interrupted session))
-               (not (romacs-agent-pending-selection session))
-               (not (romacs-agent-renew--unechoed-p session)))
-    (user-error "Session %s is busy: renew it when it is idle" (romacs-agent-title session)))
+  (when (romacs-agent-interrupted session)
+    (user-error "The turn in %s was interrupted. If it did not resume, send a message before renewing" (romacs-agent-title session)))
+  (when (or (not (romacs-agent--harness-free-p session)) (romacs-agent-pending-selection session) (romacs-agent-renew--unechoed-p session))
+    (user-error "Session %s is busy. Wait for the turn or settings change to finish before renewing" (romacs-agent-title session)))
   (when (romacs-agent--held-p session)
     (user-error "Session %s is renewing or rolling back already" (romacs-agent-title session))))
 
@@ -184,11 +208,12 @@ until its harness names it, or (:error MESSAGE).  Refused at once
 \(`user-error') while SESSION is busy, held, or its harness cannot renew
 this conversation."
   (if (plist-get target :harness) (romacs-agent-renew--check-switch session target) (romacs-agent-renew--check session))
-  (let* ((token (list why continuation target))
-         (then (or then #'ignore))
+  (let* ((then (or then (romacs-agent-renew--told session (if (plist-get target :harness) "Switch" "Renewal"))))
+         (token (romacs-agent-renew--make :why why :continuation continuation :target target :then then))
          (fail (lambda (message)
-                 (romacs-agent-renew--release session token)
-                 (funcall then (list :error message)))))
+                 (when (eq (romacs-agent-renew--holder session) token)
+                   (romacs-agent-renew--release session token)
+                   (funcall then (list :error message))))))
     ;; Held from here: messages sent meanwhile wait for the new conversation.
     ;; The journal is read after: at a turn's end, before what waits for it.
     (romacs-agent-renew--hold session token)
@@ -204,15 +229,15 @@ this conversation."
           session token (if target (or summary 'none) summary)
           (lambda (note source)
             (condition-case err
-                (romacs-agent-renew--journal session token then items note source)
+                (romacs-agent-renew--journal session token items note source)
               (error (funcall fail (error-message-string err))))))))
      fail)))
 
-(defun romacs-agent-renew--journal (session token then items note source)
+(defun romacs-agent-renew--journal (session token items note source)
   "Journal SESSION's renewal from ITEMS and NOTE, whose origin is SOURCE.
-Call THEN with the outcome while TOKEN still owns the handoff."
+Tell TOKEN the outcome while it still owns the handoff."
   (when (eq (romacs-agent-renew--holder session) token)
-    (let* ((target (nth 2 token))
+    (let* ((target (romacs-agent-renewal-target token))
            (switch (plist-get target :harness))
            (from (progn (unless switch (romacs-agent-renew--check-obstacle session))
                         (romacs-agent--native-id session)))
@@ -225,18 +250,18 @@ Call THEN with the outcome while TOKEN still owns the handoff."
            (native (funcall (if switch (plist-get (romacs-agent--driver-of switch) :renew)
                               (romacs-agent--harness-get session :renew))
                             session)))
+      (setf (romacs-agent-renewal-phase token) 'submitted)
       (romacs-agent-renew--await
        session token
        (lambda ()
-         ;; The journaled renewal holds the session until its new run starts.
-         (romacs-agent-renew--release session token)
-         (condition-case err
-             (progn (romacs-agent-renew--finish session native)
-                    (funcall then (list :done native)))
-           (error (funcall then (list :error (error-message-string err)))))))
+         (let ((result (condition-case err
+                           (progn (romacs-agent-renew--finish session native) (list :done native))
+                         (error (list :error (error-message-string err))))))
+           (romacs-agent-renew--release session token)
+           (funcall (romacs-agent-renewal-then token) result))))
       (romacs-agent--note session (apply #'romacs-mcp--object "type" "renew" "from" from "to" (or native :null)
-                                         "why" (or (car token) :null) "brief" brief "summary" source
-                                         "continue" (or (nth 1 token) :null)
+                                         "why" (or (romacs-agent-renewal-why token) :null) "brief" brief "summary" source
+                                         "continue" (or (romacs-agent-renewal-continuation token) :null)
                                          "context" (or (romacs-agent-context-used session) :null)
                                          (and switch (romacs-agent-renew--target-fields target)))))))
 
@@ -277,6 +302,7 @@ off at its limit is no obstacle: the new harness starts from the brief."
     (when (and (not (romacs-agent-events-p session)) (romacs-agent--ring-launch-p session))
       (user-error "Session %s keeps its runs in memory alone: it cannot switch harness"
                   (romacs-agent-title session)))
+    (romacs-agent--permission-options session (plist-get target :harness))
     (romacs-agent--check-config-dir provider (romacs-agent--config-dir instance))
     (unless (and (romacs-agent--harness-free-p session) (not (romacs-agent-startup-pending session))
                  (not (eq (romacs-agent-state session) 'starting)))
@@ -288,8 +314,9 @@ off at its limit is no obstacle: the new harness starts from the brief."
   "SESSION's manifest names TARGET's harness, instance and selection, and
 the harness its records began in; its next run is TARGET's."
   (let* ((instance (romacs-agent--configured (plist-get target :provider)))
-         (options (romacs-agent--without (romacs-agent-options session) '(:model :effort)))
-         (options (append options (and (plist-get target :model) (list :model (plist-get target :model)))
+         (options (romacs-agent--without (romacs-agent-options session) '(:model :effort :mode :plan :plan-from)))
+         (options (append options (romacs-agent--permission-options session (plist-get target :harness))
+                          (and (plist-get target :model) (list :model (plist-get target :model)))
                           (and (plist-get target :effort) (list :effort (plist-get target :effort)))))
          (imported (romacs-agent-imported session)))
     (when (and imported (not (plist-get imported :harness)))
@@ -322,6 +349,13 @@ run's note says so to every replay (`romacs-agent--run-note')."
         (romacs-agent-limited session) nil
         (romacs-agent-model session) (plist-get target :model))
   (romacs-agent--changed session))
+
+(defun romacs-agent-renew--resume-target (session)
+  "Apply SESSION's journaled switch once, even after a shutdown timeout."
+  (when-let* ((target (romacs-agent-renew--pending-target session)))
+    (romacs-agent-renew--switch-to session target)))
+
+(setq romacs-agent--resume-target-function #'romacs-agent-renew--resume-target)
 
 (defun romacs-agent-switch-harness (session provider &optional model effort next then)
   "Go on with SESSION under instance PROVIDER of another harness (a
@@ -434,6 +468,7 @@ else none.  The turn failing, or its harness ending, gives none."
                                 ;; written to from the command loop.
                                 (run-at-time 0 nil then (and note (not (string-empty-p note)) note)
                                              (if (and note (not (string-empty-p note))) "note" "selection"))))))))
+      (setf (romacs-agent-renewal-waiter token) waiter)
       (add-hook 'romacs-agent-event-functions waiter)
       ;; Written now, through its hold, or not at all.
       (let ((item (romacs-agent-item romacs-agent-renew--note-prompt :own "renew-note" :token token)))
@@ -481,15 +516,22 @@ says so, and its harness runs anew on it.  Once: its new run's note ends it."
     (condition-case err
         (progn (let ((target (romacs-agent-renew--pending-target session)))
                  (romacs-agent-renew--commit session native target)
-                 (when target (romacs-agent-renew--commit-switch session target)))
+                 ;; A failed stop can leave TARGET's options committed already.
+                 (when (and target (not (equal (symbol-name (plist-get target :harness))
+                                               (gethash "harness" (romacs-agent--manifest-of session)))))
+                   (romacs-agent-renew--commit-switch session target)))
                ;; What its harness was owed as turns of their own goes to
                ;; the new conversation first: its next run would lose it.
                (when-let* ((owed (or (romacs-agent-renew--owed-now session) (gethash session romacs-agent-renew--owed))))
                  (dolist (turn (reverse owed))
                    (romacs-agent--enqueue-first session (romacs-agent-item (car turn) :images (cadr turn) :kind 'next))))
                (remhash session romacs-agent-renew--owed)
-               (let ((target (romacs-agent-renew--pending-target session)))
-                 (romacs-agent--relaunch session (and target (lambda () (romacs-agent-renew--switch-to session target))))))
+               (let ((token (romacs-agent-renew--holder session)))
+                 ;; A queued message promises a resume.  An explicit renewal
+                 ;; begun on an already stopped session also goes ahead.
+                 (unless (and (or (null token) (eq (romacs-agent-renewal-phase token) 'stopped))
+                              (romacs-agent-stopped session) (null (romacs-agent-queue session)))
+                   (romacs-agent--relaunch session))))
       (error (remhash session romacs-agent-renew--finishing)
              (signal (car err) (cdr err))))))
 
@@ -604,12 +646,21 @@ is idle, else once its running turn ends.  Return `now' or `soon'."
     (setf (romacs-agent-pending-selection session) nil)
     (romacs-agent--keep-switch session)))
 
-(defun romacs-agent-renew--drop-switch (session)
-  "Drop the harness switch SESSION waits to make, if any: whether one did."
-  (when (eq (car-safe (gethash session romacs-agent-renew--wanted)) :switch)
-    (remhash session romacs-agent-renew--wanted)
-    (romacs-agent--changed session)
-    t))
+(defun romacs-agent-renew--drop-wanted (session reason)
+  "Drop SESSION's deferred request if REASON supersedes it.
+Stop drops all, exit drops switches and clears, selection only switches."
+  (let* ((wanted (gethash session romacs-agent-renew--wanted))
+         (kind (car-safe wanted)))
+    (when (pcase reason ('stop wanted) ('exit (memq kind '(:clear :switch))) ('selection (eq kind :switch)))
+      (remhash session romacs-agent-renew--wanted)
+      (romacs-agent--changed session)
+      (when (and (memq reason '(stop exit)) (memq kind '(:clear :switch)))
+        (let ((what (if (eq kind :clear) "clear" "switch"))
+              (why (if (eq reason 'stop) "stopped" "the harness ended")))
+          (romacs-agent--raise session (list :type 'status :text (format "%s dropped: %s" what why)))))
+      (when-let* (((eq reason 'stop)) ((eq kind :switch)) (then (nth 5 wanted)))
+        (romacs-agent--call-guarded "switch" then '(:error "stopped")))
+      t)))
 
 (defun romacs-agent-run-on-harness (session provider)
   "The harness SESSION runs under PROVIDER (`romacs-agent-run-on'): its own
@@ -633,7 +684,7 @@ Return nil when nothing changes, else `selected', `now' or `soon'."
                                            (if (stringp provider) provider
                                              (plist-get (romacs-agent--wanted session) :provider)))))
         ;; One switch waits at a time: this one replaces another harness's.
-        (and (or (romacs-agent-renew--drop-switch session) selected) 'selected))
+        (and (or (romacs-agent-renew--drop-wanted session 'selection) selected) 'selected))
     (romacs-agent-switch-harness-soon session provider model effort next then)))
 
 (defun romacs-agent-renew-pending-switch (session)
@@ -670,7 +721,7 @@ ends.  Return `now' or `soon'."
 (defun romacs-agent-renew--told (session what)
   "A renewal's THEN for SESSION: its failure said in its chat as WHAT's."
   (lambda (outcome)
-    (when (eq (car outcome) :error)
+    (when (and (eq (car outcome) :error) (not (equal outcome '(:error "stopped"))))
       (romacs-agent--raise session (list :type 'error :text (format "%s failed: %s" what (cadr outcome)))))))
 
 (romacs-agent-define-slash-command
@@ -679,10 +730,6 @@ ends.  Return `now' or `soon'."
    (pcase (romacs-agent-clear-soon session)
      ('now "Clearing: the next message starts a new conversation")
      (_ "Clears once this turn ends"))))
-
-(defvar romacs-agent-renew--automatic (make-hash-table :test #'eq :weakness 'key)
-  "Sessions to the conversation (native id) they last renewed by
-themselves from: once a conversation.")
 
 (defun romacs-agent-renew--full (session)
   "SESSION's share of its context window used, when past
@@ -708,6 +755,7 @@ done from it."
 full (`romacs-agent-renew--full'), once a conversation; else nil."
   (or (gethash session romacs-agent-renew--wanted)
       (when-let* (((romacs-agent--work-turn-p (romacs-agent-own-turn session)))
+                  ((not (romacs-agent-limited session)))
                   ((romacs-agent-renew-threshold session))
                   (full (romacs-agent-renew--full session))
                   ((romacs-agent--harness-quiet-p session)))
@@ -717,12 +765,7 @@ full (`romacs-agent-renew--full'), once a conversation; else nil."
   "Renew SESSION at EVENT, its turn's end, when it was wanted or its
 context is full.  Its harness ending instead drops a clear or a switch
 asked for: it was for the turn that ran."
-  (when-let* (((eq (plist-get event :type) 'exit))
-              (what (pcase (gethash session romacs-agent-renew--wanted)
-                      ('(:clear) "clear") (`(:switch . ,_) "switch"))))
-    (remhash session romacs-agent-renew--wanted)
-    (romacs-agent--changed session)
-    (romacs-agent--raise session (list :type 'status :text (format "%s dropped: the harness ended" what))))
+  (when (eq (plist-get event :type) 'exit) (romacs-agent-renew--drop-wanted session 'exit))
   (when (and (eq (plist-get event :type) 'done)
              (romacs-agent--live-p session)
              (not (romacs-agent--held-p session)))

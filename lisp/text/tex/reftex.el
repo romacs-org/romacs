@@ -2332,36 +2332,7 @@ With optional NODE, go directly to that node."
   (interactive)
   (info (format "(reftex)%s" (or node ""))))
 
-(defun reftex-report-bug ()
-  "Report a bug in RefTeX.
-
-Don't hesitate to report any problems or inaccurate documentation.
-
-If you don't have setup sending mail from (X)Emacs, please copy the
-output buffer into your mail program, as it gives us important
-information about your RefTeX version and configuration."
-  (interactive)
-  (require 'reporter)
-  (defvar reporter-prompt-for-summary-p)
-  (let ((reporter-prompt-for-summary-p "Bug report subject: "))
-    (reporter-submit-bug-report
-     "bug-auctex@gnu.org, bug-gnu-emacs@gnu.org"
-     reftex-version
-     (list 'window-system
-	   'reftex-plug-into-AUCTeX)
-     nil nil
-     "Remember to cover the basics, that is, what you expected to happen and
-what in fact did happen.
-
-Check if the bug is reproducible with an up-to-date version of
-RefTeX available from https://www.gnu.org/software/auctex/.
-
-If the bug is triggered by a specific (La)TeX file, you should try
-to produce a minimal sample file showing the problem and include it
-in your report.
-
-Your bug report will be posted to the AUCTeX bug reporting list.
-------------------------------------------------------------------------")))
+(defalias 'reftex-report-bug #'romacs-report-bug)
 
 ;;; Install the kill-buffer and kill-emacs hooks ------------------------------
 

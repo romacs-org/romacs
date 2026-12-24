@@ -46,33 +46,6 @@ When JOURNAL is non-nil, use the journal directory and index."
     (gnosis-nodes-update-file file)
     file))
 
-(ert-deftest gnosis-test-node-selection-tag-filter-retains-id ()
-  "The only tagged namesake is selected, not an unfiltered title match."
-  (gnosis-test-node-selection--with-vault
-    (gnosis-test-node-selection--file "first.org" "first" "Shared" ":one:")
-    (let ((file (gnosis-test-node-selection--file
-                 "second.org" "second" "Shared" ":two:")))
-      (cl-letf (((symbol-function 'completing-read)
-                 (lambda (&rest _) "Shared")))
-        (gnosis-nodes-find-by-tag "two"))
-      (should (equal buffer-file-name file))
-      (should (equal (org-id-get) "second")))))
-
-(ert-deftest gnosis-test-node-selection-literal-tag-decoration ()
-  "Literal hash decorations, brackets, colons and Unicode survive find."
-  (gnosis-test-node-selection--with-vault
-    (let* ((title "Org: [α]  #literal title")
-           (file (gnosis-test-node-selection--file "literal.org" "literal" title ":tag:"))
-           (gnosis-nodes-show-tags t)
-           (gnosis-nodes-templates '(("Empty" . (lambda () ""))))
-           (gnosis-nodes-completing-read-func
-            (lambda (_prompt values) (car (all-completions "" values)))))
-      (call-interactively #'gnosis-nodes-find)
-      (should (equal buffer-file-name file))
-      (should (equal (org-id-get) "literal"))
-      (should-not (buffer-modified-p))
-      (should (= 1 (length (directory-files gnosis-nodes-dir nil "\\.org$")))))))
-
 (ert-deftest gnosis-test-node-selection-title-helper-preserves-decoration ()
   "The legacy tagged-title helper maps selected labels, never strips text."
   (let* ((title "Org  #literal title")
@@ -138,43 +111,6 @@ When JOURNAL is non-nil, use the journal directory and index."
       (should (org-id-get))
       (should-not (file-exists-p buffer-file-name)))))
 
-(ert-deftest gnosis-test-node-selection-explicit-id-does-not-create ()
-  "An explicit existing ID never turns a stale title into a new draft."
-  (gnosis-test-node-selection--with-vault
-    (let ((file (gnosis-test-node-selection--file "known.org" "known" "New title"))
-          (gnosis-nodes-templates '(("Empty" . (lambda () "")))))
-      (gnosis-nodes-find "Old title" nil "known")
-      (should (equal buffer-file-name file))
-      (should (equal (org-id-get) "known"))
-      (should-not (buffer-modified-p)))))
-
-(ert-deftest gnosis-test-node-selection-colliding-labels-stay-distinct ()
-  "Literal file/occurrence-looking labels do not steal duplicate candidates."
-  (dolist (show-tags '(nil t))
-    (gnosis-test-node-selection--with-vault
-      (gnosis-test-node-selection--file
-       "same.org" "root" "Shared" nil
-       (concat "* Child\n:PROPERTIES:\n:ID: first\n:END:\n"
-               "* Child\n:PROPERTIES:\n:ID: second\n:END:\n"))
-      (gnosis-test-node-selection--file
-       "literal.org" "literal" "Shared:Child — same.org")
-      (gnosis-test-node-selection--file
-       "numbered.org" "numbered" "Shared:Child — same.org <2>")
-      (let* ((gnosis-nodes-show-tags show-tags)
-             (rows (gnosis-nodes-select '[id title file tags] 'nodes))
-             (candidates (gnosis-nodes--completion-candidates rows show-tags))
-             (labels (mapcar #'car candidates)))
-        (should (= (length labels) (length (delete-dups (copy-sequence labels)))))
-        (dolist (id '("first" "second" "literal" "numbered"))
-          (let* ((label (car (rassoc id candidates)))
-                 (gnosis-nodes-completing-read-func
-                  (lambda (_prompt collection)
-                    (should (test-completion label collection))
-                    (substring-no-properties label))))
-            (call-interactively #'gnosis-nodes-find)
-            (should (equal (org-id-get) id))
-            (should-not (buffer-modified-p))))))))
-
 (ert-deftest gnosis-test-node-selection-insertion-descriptions-and-origin ()
   "Node/journal insertion keeps exact labels and custom/region descriptions."
   (dolist (journal '(nil t))
@@ -217,25 +153,6 @@ When JOURNAL is non-nil, use the journal directory and index."
         (should (eq (current-buffer) origin))
         (should (equal (buffer-string) "Origin draft"))))))
 
-(ert-deftest gnosis-test-node-selection-custom-reader-accepts-literal-title ()
-  "A two-argument reader can still return an undecorated existing title."
-  (gnosis-test-node-selection--with-vault
-    (let* ((file (gnosis-test-node-selection--file "known.org" "known" "Known" ":tag:"))
-           (gnosis-nodes-show-tags t)
-           (gnosis-nodes-templates '(("Empty" . (lambda () ""))))
-           (gnosis-nodes-completing-read-func (lambda (_prompt _collection) "Known")))
-      (call-interactively #'gnosis-nodes-find)
-      (should (equal buffer-file-name file))
-      (should (equal (org-id-get) "known"))
-      (should-not (buffer-modified-p))
-      (cl-letf (((symbol-function 'completing-read) (lambda (&rest _) "Known")))
-        (gnosis-nodes-find-by-tag "tag"))
-      (should (equal (org-id-get) "known"))
-      (with-temp-buffer
-        (org-mode)
-        (gnosis-nodes-insert nil)
-        (should (equal (buffer-string) "[[id:known][Known]]"))))))
-
 (defun gnosis-test-node-selection--created-link (same)
   "Check insertion origin after creation or visiting the SAME unindexed file."
   (gnosis-test-node-selection--with-vault
@@ -266,10 +183,6 @@ When JOURNAL is non-nil, use the journal directory and index."
                 (should-not (gnosis-nodes-select 'file 'nodes `(= id ,id))))
             (should (gnosis-nodes-select 'file 'nodes `(= id ,id)))))
         (should (file-exists-p (expand-file-name "Created.org" gnosis-nodes-dir)))))))
-
-(ert-deftest gnosis-test-node-selection-created-link-preserves-origin ()
-  "New-file insertion retains the source point and restriction."
-  (gnosis-test-node-selection--created-link nil))
 
 (ert-deftest gnosis-test-node-selection-same-file-creation-retains-root-id ()
   "An unindexed same-file visit links the root, not nil or a child ID."

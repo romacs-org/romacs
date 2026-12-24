@@ -264,12 +264,15 @@ asked of one at a time, never every row."
          (load (seq-remove (lambda (dir) (romacs-agent--unloaded-p dir listed marked live)) dirs)))
     load))
 
+(defvar romacs-agent--chat-open-function nil
+  "Function of a session saying whether this editor shows it in a chat.")
+
 (defun romacs-agent--holds-p (session)
   "Whether SESSION holds anything only memory has: a connection, a chat,
 work queued or dispatched, an approval asked, a renewal, a start or a
 switch under way, state not yet kept, or an attach or relaunch going."
   (or (process-live-p (romacs-agent-connection session))
-      (buffer-live-p (romacs-agent-buffer session))
+      (and romacs-agent--chat-open-function (funcall romacs-agent--chat-open-function session))
       (memq (romacs-agent-state session) '(starting running))
       (romacs-agent-queue session) (romacs-agent-dispatch session)
       (> (hash-table-count (romacs-agent-approvals session)) 0)
@@ -602,30 +605,25 @@ listening, serve their relays, sweep what ended processes left, and say so."
 
 (defun romacs-agent--unsure-text (id title texts)
   "Warning message for task ID (TITLE) whose kept TEXTS could not be checked."
-  (format "Messages queued for task %s (%s) may not have reached it, delivery unconfirmed: %s.  They stay saved until delivery can be checked; none is sent twice."
+  (format "Messages queued for task %s (%s) may not have reached it, delivery unconfirmed: %s.  They stay saved until delivery can be checked; none is sent twice automatically.  Use romacs-agent-resolve-queued to review them."
           id title
           (mapconcat (lambda (text)
                        (let ((body (or text "")))
                          (format "%S" (substring body 0 (string-search "\n" body)))))
                      texts ", ")))
 
-(defun romacs-agent--queued-id-set (ids)
-  "Index queued message IDS for lookup by value, or return nil for none."
-  (when ids
-    (let ((known (make-hash-table :test #'equal)))
-      (dolist (id ids known) (puthash id t known)))))
-
-(defun romacs-agent--delivery-status (session kept)
+(defun romacs-agent--delivery-status (session kept &optional quiet)
   "Return (SENT . UNSURE) for messages KEPT for SESSION.
-Warn once in queue order.  Messages in flight always stay uncertain."
-  (let* ((sending nil)
-         (check (cl-loop for item in kept
-                         for id = (romacs-agent-item-id item)
-                         if (eq (romacs-agent-item-held item) 'sending) do (push id sending)
-                         else collect id))
+Warn once in queue order unless QUIET.  A sending row needs positive proof."
+  (let* ((check (mapcar #'romacs-agent-item-id kept))
          (records (and check (romacs-agent--sent-queued session check)))
-         (unsure (nconc (nreverse sending) (cdr records))))
-    (when-let* ((ids (romacs-agent--queued-id-set unsure))
+         (known (romacs-agent--queued-id-set (append (car records) (cdr records))))
+         (unsure (append (cdr records)
+                         (cl-loop for item in kept for id = (romacs-agent-item-id item)
+                                  when (and (eq (romacs-agent-item-held item) 'sending)
+                                            (not (and known (gethash id known))))
+                                  collect id))))
+    (when-let* (((not quiet)) (ids (romacs-agent--queued-id-set unsure))
                 (texts (cl-loop for item in kept
                                 when (gethash (romacs-agent-item-id item) ids)
                                 collect (romacs-agent-item-text item))))
@@ -646,17 +644,51 @@ Warn once in queue order.  Messages in flight always stay uncertain."
        nil)
       (:success (romacs-agent--recover-queue session saved)))))
 
-(defun romacs-agent--queued-except (items ids)
-  "Keep ITEMS in order except for those named by IDS."
-  (if-let* ((known (and items (romacs-agent--queued-id-set ids))))
-      (cl-loop for item in items unless (gethash (romacs-agent-item-id item) known) collect item)
-    items))
+(defun romacs-agent-unconfirmed-messages (session)
+  "Return SESSION's unresolved saved items, with their full text and attachments."
+  (let* ((rows (romacs-agent--inactive-rows session (romacs-agent-store-queued (romacs-agent-id session))))
+         (unsure (romacs-agent--queued-id-set (cdr (romacs-agent--delivery-status session rows t)))))
+    (when unsure (cl-loop for item in rows when (gethash (romacs-agent-item-id item) unsure) collect item))))
+
+(defun romacs-agent-resolve-queued (session id action)
+  "Resolve SESSION's unconfirmed message ID by explicit ACTION.
+Choose `discard' to remove its saved copy or `resend' to queue it again.
+Resending can duplicate a message the harness has already received."
+  (interactive
+   (let* ((names (cl-loop for id being the hash-keys of (romacs-agent--marked) using (hash-values kinds)
+                          when (memq 'queued kinds)
+                          collect (let ((row (romacs-agent-get id t)))
+                                    (cons (format "%s  %s" (or (and row (romacs-agent-title row)) "") id) id))))
+          (name (and names (completing-read "Review messages for session: " names nil t)))
+          (session (and name (romacs-agent-get (cdr (assoc name names)))))
+          (_ (unless session (user-error "No saved queue")))
+          (rows (cl-loop for item in (romacs-agent-unconfirmed-messages session)
+                         for id = (romacs-agent-item-id item)
+                         collect (cons (concat (romacs-agent-item-text item) "  " id) id))))
+     (unless rows (user-error "No unconfirmed messages"))
+     (let* ((choice (completing-read "Unconfirmed message: " rows nil t))
+            (action (completing-read "Resending may duplicate this message: " '("discard" "resend") nil t)))
+       (unless (yes-or-no-p (format "%s %s? " (capitalize action) choice)) (user-error "Message kept"))
+       (list session (cdr (assoc choice rows)) (intern action)))))
+  (let ((item (cl-find id (romacs-agent-unconfirmed-messages session) :key #'romacs-agent-item-id :test #'equal)))
+    (unless item (user-error "That message is no longer unconfirmed"))
+    (pcase action
+      ('discard
+       (when (eq (car (romacs-agent--unkeep-items session (list item))) 'error)
+         (user-error "Could not discard the saved message")))
+      ('resend
+       (when (romacs-agent-cancelled session) (user-error "Session cancelled"))
+       (setf (romacs-agent-item-held item) nil)
+       (romacs-agent-store-queued-update (romacs-agent-id session) item)
+       (romacs-agent--enqueue session item)
+       (romacs-agent--dispatch-soon session))
+      (_ (user-error "Choose discard or resend")))))
 
 (defun romacs-agent--recover-queue (session saved)
   "Recover only messages from SAVED known to be unsent and new to SESSION."
   (let* ((id (romacs-agent-id session))
          (waiting (romacs-agent-queue session))
-         (pending (romacs-agent--queued-except saved (delq nil (mapcar #'romacs-agent-item-id waiting))))
+         (pending (romacs-agent--inactive-rows session saved))
          (found (and pending (romacs-agent--delivery-status session pending)))
          (kept (romacs-agent--queued-except pending (append (car found) (cdr found))))
          (order (and kept (romacs-agent--restored-order waiting kept)))

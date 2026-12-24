@@ -175,14 +175,14 @@ Nothing starts: programs in TARGET stand in for those that would start it."
                               (split-string (buffer-string) "\n" t))))))
 
 (ert-deftest warm-restart-check-asks-what-a-server-s-plan-launches ()
-  ;; The client passes a server's flags on; a restart names the mode among them.
+  ;; The client passes a server's flags on; a restart names `--loadup' among them.
   (skip-unless (eq system-type 'gnu/linux))
   (warm-restart-check-test--with "exit 0\n"
     (let* ((process-environment (cons (concat "XDG_STATE_HOME=" target) process-environment))
            (romacs-server-name "wr-check")
            (image (expand-file-name "session.image" target)))
       (with-temp-file image)
-      (dolist (flags '(("-Q") ("--loadup" "-Q") ("-Q" "--gnu-lisp")))
+      (dolist (flags '(("-Q") ("--loadup" "-Q") ("-Q" "--loadup")))
         (let* ((romacs--restart-flags flags) (side (romacs-restart--side))
                (plan (with-temp-buffer
                        (insert-file-contents (romacs-restart--plan image side "wr-check"))

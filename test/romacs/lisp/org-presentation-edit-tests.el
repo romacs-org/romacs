@@ -186,8 +186,7 @@
       (should-not (text-property-not-all 1 pos 'display nil))
       (goto-char 1)
       (search-forward "Text")
-      (should-not (memq 'romacs-org-chrome-src-band
-                        (ensure-list (get-text-property (1- (point)) 'face)))))))
+      (should (get-text-property (1- (point)) 'romacs-block)))))
 
 (provide 'org-presentation-edit-tests)
 ;;; org-presentation-edit-tests.el ends here

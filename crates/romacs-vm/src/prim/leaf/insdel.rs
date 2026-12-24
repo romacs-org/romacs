@@ -11,9 +11,8 @@ impl Leaf<'_> {
         let slot = self.symbol_slot(v)?;
         self.vm.bind_for_step(slot, value).map_err(Fault::Error)
     }
-    /// Hold POSITION for the next `Step::Call`'s activation: the hold, or
-    /// None where positions stay as they are.
-    pub(crate) fn hold_position(&mut self, position: i64) -> std::result::Result<Option<usize>, Fault> {
+    /// Hold POSITION for the next `Step::Call`'s activation: the hold.
+    pub(crate) fn hold_position(&mut self, position: i64) -> std::result::Result<usize, Fault> {
         self.vm.hold_position(position).map_err(Fault::Error)
     }
     /// Hold the current buffer and its point for the next `Step::Call`'s
@@ -23,6 +22,7 @@ impl Leaf<'_> {
     }
     /// Hold the current buffer for the next `Step::Call`'s activation.
     pub(crate) fn hold_current_buffer(&mut self) { self.vm.hold_current_buffer() }
+    pub(crate) fn hold_is_live(&self, at: usize) -> bool { self.vm.hold_is_live(at) }
     pub(crate) fn held_position(&self, at: usize) -> std::result::Result<i64, Fault> {
         self.vm.held_position(at).map_err(Fault::Error)
     }

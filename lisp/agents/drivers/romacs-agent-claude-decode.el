@@ -22,7 +22,8 @@
 (defun romacs-agent--claude-decode (direction line context)
   "Decode Claude's LINE in DIRECTION using CONTEXT."
   (if (eq direction 'in)
-      (romacs-agent--claude-decode-input line (plist-get context :owed) (plist-get context :unnamed))
+      (romacs-agent--claude-decode-input line (plist-get context :owed) (plist-get context :unnamed)
+                                         (plist-get context :sent))
     (romacs-agent--claude-decode-output line context)))
 
 ;;; Naming a new session
@@ -45,14 +46,36 @@
          (title (and (hash-table-p answer) (romacs-agent--value (gethash "title" answer)))))
     (and (stringp title) (list (list :type 'title :title title)))))
 
+;;; Claude Code's own queue
+
+(defun romacs-agent--claude-sent (line text sent)
+  "SENT, the messages Claude Code has yet to take, as state with user LINE
+of TEXT: (UUID TEXT HELD) each, HELD once it says it queued it.  nil when
+LINE is another session's or Romacs's own, or has no uuid to follow."
+  (let ((uuid (romacs-agent--value (gethash "uuid" line))))
+    (and (stringp uuid)
+         (not (romacs-agent--value (gethash "romacsOwn" line)))
+         (not (romacs-agent--messages-of (gethash "romacsMessages" line)))
+         ;; A Claude Code that reports no queue takes none off: keep the last few.
+         (list :sent (last (append sent (list (list uuid text nil))) 32)))))
+
+(defun romacs-agent--claude-lifecycle (line sent)
+  "Decode LINE, where a message is in Claude Code's queue, into SENT."
+  (when-let* ((entry (assoc (gethash "command_uuid" line) sent)))
+    (list (list :type 'handshake
+                :state (list :sent (if (equal (gethash "state" line) "queued")
+                                       (cl-substitute (list (car entry) (cadr entry) t) entry sent :test #'eq)
+                                     (remq entry sent)))))))
+
 ;;; Romacs's lines
 
 ;; A record's image files are trusted as what the user attached: the journal
 ;; is this user's private state, whoever can rewrite it can read those files
 ;; anyway, and a recalled image shows in the tray before anything is sent.
-(defun romacs-agent--claude-decode-input (line owed unnamed)
+(defun romacs-agent--claude-decode-input (line owed unnamed sent)
   "Decode outbound LINE with the currently OWED requests.
-UNNAMED: LINE's prompt is the first to name the session."
+UNNAMED: LINE's prompt is the first to name the session.  SENT: the
+messages before it that are not taken yet (`romacs-agent--claude-sent')."
   (pcase (gethash "type" line)
     ("user" (let ((text (romacs-agent--text-of (gethash "content" (gethash "message" line)))))
               (list (list :type 'input :text text :images (append (gethash "images" line) nil))
@@ -60,11 +83,11 @@ UNNAMED: LINE's prompt is the first to name the session."
                     ;; it is.  A refusal reported before it was another turn's.
                     (list :type 'handshake
                           :state (append (list :spoken t :refused nil)
-                                         (and unnamed (romacs-agent--claude-naming text)))))))
+                                         (and unnamed (romacs-agent--claude-naming text))
+                                         (romacs-agent--claude-sent line text sent))))))
     ("control_request"
      (pcase (gethash "subtype" (gethash "request" line))
        ("initialize" (list (list :type 'handshake :state (list :initialize (gethash "request_id" line)))))
-       ("generate_session_title" (list (list :type 'handshake :state '(:naming nil))))
        ("set_permission_mode"
         (list (list :type 'handshake
                     :state (list :mode-asked (gethash "mode" (gethash "request" line))
@@ -99,10 +122,12 @@ UNNAMED: LINE's prompt is the first to name the session."
               ("user" (romacs-agent--claude-user-events line parent compacting))
               ("result" (let ((api-error (plist-get context :api-error))
                               (refused (plist-get context :refused)))
-                          ;; Its turn's error and refusal end with it.
-                          (append (and api-error (list (list :type 'handshake :state (list :api-error nil))))
-                                  (and refused (list (list :type 'handshake :state (list :refused nil))))
-                                  (romacs-agent--claude-result-events line api-error refused))))
+                          ;; A replay may lack the user line.  A result proves work,
+                          ;; but even a refused launch can send one before it is ready.
+                          (cons (list :type 'handshake :state '(:worked t :api-error nil :refused nil))
+                                (romacs-agent--claude-result-events line api-error refused (plist-get context :model)))))
+              ("control_cancel_request"
+               (romacs-agent--claude-cancel (gethash "request_id" line) context))
               ("control_request"
                (romacs-agent--claude-control-request (plist-get context :owed)
                                                    (gethash "request_id" line) (gethash "request" line)))
@@ -117,7 +142,8 @@ UNNAMED: LINE's prompt is the first to name the session."
                                       (romacs-agent--value (gethash "summary" line))))
                            ((stringp title)))
                  (list (list :type 'title :title title))))
-              ((or "prompt_suggestion" "tool_progress" "command_lifecycle") nil)
+              ("command_lifecycle" (romacs-agent--claude-lifecycle line (plist-get context :sent)))
+              ((or "prompt_suggestion" "tool_progress") nil)
               (_ (list (list :type 'unknown :raw line)))))))
 
 ;;; System and task events
@@ -183,10 +209,25 @@ subagent's: no event."
       (list (append (list :type 'task) (if id (list :id id) (list :task task))
                     (romacs-agent--claude-task-says line)))))))
 
+(defun romacs-agent--claude-retry (line)
+  "Describe the attempt and wait reported by Claude's retry LINE."
+  (let ((attempt (gethash "attempt" line))
+        (delay (gethash "retry_delay_ms" line))
+        (reset (or (gethash "resets_at" line)
+                   (cl-loop for detail being the hash-values of line
+                            thereis (and (hash-table-p detail) (gethash "resets_at" detail))))))
+    (concat "Retrying"
+            (when (numberp attempt) (format " (attempt %s)" attempt))
+            (when (numberp delay) (format " in %s ms" delay))
+            (when (numberp reset) (format-time-string " · usage limit resets %F %T UTC" reset t)))))
+
 (defun romacs-agent--claude-system-events (line)
   "Decode a Claude Code system LINE."
   (pcase (gethash "subtype" line)
-    ("init" (list (list :type 'session :model (gethash "model" line)
+    ("api_retry" (list (list :type 'status :text (romacs-agent--claude-retry line))))
+    ("informational" (when (stringp (gethash "content" line))
+                       (list (list :type 'status :text (gethash "content" line)))))
+    ("init" (list (list :type 'session :turn-open t :model (gethash "model" line)
                         :harness-session (gethash "session_id" line)
                         :permission-mode (gethash "permissionMode" line)
                         :mcp (gethash "mcp_servers" line))))
@@ -244,10 +285,25 @@ Keep API errors until turn end."
           (mapconcat (lambda (e) (if (stringp e) e (romacs-agent--json e))) errors "; ")
         (romacs-agent--value (gethash "result" result))))))
 
-(defun romacs-agent--claude-result-events (line api-error &optional refused)
+(defun romacs-agent--claude-context-window (usage model)
+  "Prefer MODEL in cumulative USAGE, preserving context variants like [1m]."
+  (when (hash-table-p usage)
+    (let ((name (and (stringp model) (string-remove-prefix "claude-" model)))
+          exact matches largest)
+      (maphash (lambda (key data)
+                 (let ((size (and (hash-table-p data) (gethash "contextWindow" data))))
+                   (when (numberp size)
+                     (setq largest (max size (or largest 0)))
+                     (cond ((equal key model) (setq exact size))
+                           ((and (stringp key) (equal name (string-remove-prefix "claude-" key)))
+                            (push size matches))))))
+               usage)
+      (or exact (and (length= matches 1) (car matches)) largest))))
+
+(defun romacs-agent--claude-result-events (line api-error refused model)
   "Decode a Claude Code result LINE, API-ERROR the code its turn's API
 error said (`romacs-agent--claude-assistant-events'), or nil; REFUSED,
-its account refused a request of the turn
+its account refused a request of the turn on MODEL
 \(`romacs-agent--claude-rate-limit-event')."
   (list (list :type 'done :cost (gethash "total_cost_usd" line)
               :error (eq (gethash "is_error" line) t) :text (gethash "result" line)
@@ -264,13 +320,7 @@ its account refused a request of the turn
                        ('nil (and refused (not api-error) t)))
               :reason (romacs-agent--claude-reason line)
               :duration (let ((ms (gethash "duration_ms" line))) (and (numberp ms) (/ ms 1000.0)))
-              :context-window (let ((usage (gethash "modelUsage" line)) (window nil))
-                                (when (hash-table-p usage)
-                                  (maphash (lambda (_ model)
-                                             (let ((size (and (hash-table-p model) (gethash "contextWindow" model))))
-                                               (when (numberp size) (setq window (max size (or window 0))))))
-                                           usage))
-                                window))))
+              :context-window (romacs-agent--claude-context-window (gethash "modelUsage" line) model))))
 
 ;;; Control requests and replies
 
@@ -295,12 +345,23 @@ its account refused a request of the turn
     (let ((tool (gethash "tool_name" request))
           (input (gethash "input" request)))
       (list :type 'approval :request-id id :tool tool :input input
+            :once-only (eq (gethash "suppress_always_allow_rule" request) t)
             :description (gethash "description" request) :plan (equal tool "ExitPlanMode")
             :questions (and (equal tool "AskUserQuestion") (romacs-agent--claude-questions input))))))
+
+(defun romacs-agent--claude-cancel (id context)
+  "Retire Claude request ID in CONTEXT without inventing a user answer."
+  (let ((owed (plist-get context :owed)))
+    (cond ((plist-get context :approval)
+           (list (list :type 'answered :request-id id :how 'harness)))
+          ((cl-find id owed :key #'cadr :test #'equal)
+           (list (list :type 'handshake :state (list :owed (cl-remove id owed :key #'cadr :test #'equal))))))))
 
 (defun romacs-agent--claude-control-request (owed id request)
   "Decode Claude Code's control REQUEST with ID and the currently OWED lines."
   (pcase (gethash "subtype" request)
+    ("elicitation"
+     (list (list :type 'handshake :state (list :owed (append owed (list (list :elicitation id)))))))
     ("hook_callback"
      (list (list :type 'handshake
                  :state (list :owed (append owed (list (list :hook id request)))))))
@@ -455,9 +516,9 @@ the FIRST, the one a turn's overage report names."
     (concat "seven_day_" (replace-regexp-in-string "[^a-z0-9]+" "_" (downcase model)))))
 
 (defun romacs-agent--claude-limits (limits)
-  "LIMITS, the rate_limits `get_usage' answers or the usage endpoint's
-answer (the same keys), as usage windows (`romacs-agent-usage'): a
-window it names as null, or with no number, is not known, never 0%."
+  "LIMITS, the rate_limits `get_usage' answers, as usage windows
+\(`romacs-agent-usage'): a window it names as null, or with no number, is
+not known, never 0%."
   (let ((first t) (windows nil))
     (pcase-dolist (`(,id ,percent ,resets ,model) (romacs-agent--claude-rows limits))
       (let ((id (or id (prog1 (romacs-agent--claude-scoped-id model first) (setq first nil)))))
@@ -473,13 +534,11 @@ window it names as null, or with no number, is not known, never 0%."
             windows))
     (nreverse windows)))
 
-(defun romacs-agent--claude-usage-report (limits time &optional plan)
-  "Return a `rate-limit' snapshot of LIMITS as of TIME, with PLAN when known.
-The usage endpoint and `get_usage' report the same windows.  An empty
-object means no windows apply.  Return nil for a missing answer."
+(defun romacs-agent--claude-usage-report (limits &optional plan)
+  "Return a `rate-limit' snapshot of LIMITS, with PLAN when known.
+An empty object means no windows apply.  Return nil for a missing answer."
   (when (hash-table-p limits)
     (append (list :type 'rate-limit :snapshot t :windows (romacs-agent--claude-limits limits))
-            (and time (list :time time))
             (and (stringp plan) (list :plan plan)))))
 
 (defun romacs-agent--claude-usage-answer (response)
@@ -489,11 +548,18 @@ object means no windows apply.  Return nil for a missing answer."
       (or (when-let* ((answer (gethash "response" response))
                       ((hash-table-p answer))
                       ((eq (gethash "rate_limits_available" answer) t)))
-            (romacs-agent--claude-usage-report (gethash "rate_limits" answer) nil
+            (romacs-agent--claude-usage-report (gethash "rate_limits" answer)
                                                 (romacs-agent--value (gethash "subscription_type" answer))))
           (list :type 'rate-limit :paused "its sign-in has no plan limits"))
     (list :type 'rate-limit :paused (format "its session could not say: %s"
                                             (or (romacs-agent--value (gethash "error" response)) "refused")))))
+
+(defun romacs-agent--claude-probed-usage (line)
+  "What LINE says to the usage probe's `get_usage', or nil."
+  (let ((response (and (equal (gethash "type" line) "control_response") (gethash "response" line))))
+    (when (and (hash-table-p response) (equal (gethash "request_id" response) "romacs-usage-probe"))
+      (let ((answer (romacs-agent--claude-usage-answer response)))
+        (if-let* ((why (plist-get answer :paused))) (list :error why) (list :report answer))))))
 
 (defun romacs-agent--claude-limit-status (status)
   (pcase status ("rejected" 'rejected) ("allowed_warning" 'warning) (_ 'allowed)))

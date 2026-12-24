@@ -1,4 +1,4 @@
-;;; ps-mode.el --- PostScript mode for GNU Emacs  -*- lexical-binding: t; -*-
+;;; ps-mode.el --- PostScript mode  -*- lexical-binding: t; -*-
 
 ;; Copyright (C) 1999, 2001-2026 Free Software Foundation, Inc.
 
@@ -34,15 +34,12 @@
 
 ;;; Code:
 
-(defconst ps-mode-maintainer-address
-  "Peter Kleiweg <p.c.j.kleiweg@rug.nl>, bug-gnu-emacs@gnu.org")
-
 (require 'comint)
 (require 'smie)
 
 ;; Define core `PostScript' group.
 (defgroup PostScript nil
-  "PostScript mode for Emacs."
+  "PostScript mode."
   :group 'languages)
 
 (defgroup PostScript-edit nil
@@ -455,7 +452,7 @@ If nil, use `temporary-file-directory'."
 
 ;;;###autoload
 (define-derived-mode ps-mode prog-mode "PostScript"
-  "Major mode for editing PostScript with GNU Emacs.
+  "Major mode for editing PostScript.
 
 Entry to this mode calls `ps-mode-hook'.
 
@@ -508,32 +505,9 @@ Typing \\<ps-run-mode-map>\\[ps-run-goto-error] when the cursor is at the number
 (defun ps-mode-show-version ()
   "Show current version of PostScript mode."
   (interactive)
-  (message " *** PostScript Mode (ps-mode) in GNU Emacs %s *** " emacs-version))
+  (message " *** PostScript Mode (ps-mode) in Romacs %s *** " (romacs-version)))
 
-;; From reporter.el
-(defvar reporter-prompt-for-summary-p)
-(defvar reporter-dont-compact-list)
-
-(defun ps-mode-submit-bug-report ()
-  "Submit via mail a bug report on PostScript mode."
-  (interactive)
-  (when (y-or-n-p "Submit bug report on PostScript mode? ")
-    (let ((reporter-prompt-for-summary-p nil)
-	  (reporter-dont-compact-list '(ps-mode-print-function
-					ps-run-font-lock-keywords-2)))
-      (reporter-submit-bug-report
-       ps-mode-maintainer-address
-       (format "ps-mode.el %s [%s]" emacs-version system-type)
-       '(ps-mode-tab
-	 ps-mode-paper-size
-	 ps-mode-print-function
-	 ps-run-prompt
-	 ps-run-font-lock-keywords-2
-	 ps-run-x
-	 ps-run-dumb
-	 ps-run-init
-	 ps-run-error-line-numbers
-	 ps-run-tmp-dir)))))
+(defalias 'ps-mode-submit-bug-report #'romacs-report-bug)
 
 
 ;; Helper functions for font-lock.

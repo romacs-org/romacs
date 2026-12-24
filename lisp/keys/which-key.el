@@ -515,9 +515,7 @@ This string is fed into `substitute-command-keys'")
 (defcustom which-key-hide-alt-key-translations t
   "Hide key translations using Alt key if non nil.
 These translations are not relevant most of the times since a lot
-of terminals issue META modifier for the Alt key.
-
-See Info node `(emacs)Modifier Keys'."
+of terminals issue META modifier for the Alt key."
   :type 'boolean
   :package-version '(which-key . "1.0") :version "30.1")
 
@@ -723,10 +721,6 @@ Used when `which-key-popup-type' is frame.")
 (defvar which-key--ignore-non-evil-keys-regexp
   (regexp-opt '("mouse-" "wheel-" "remap" "drag-" "scroll-bar"
                 "select-window" "switch-frame" "which-key")))
-(defvar which-key--ignore-keys-regexp
-  (regexp-opt '("mouse-" "wheel-" "remap" "drag-" "scroll-bar"
-                "select-window" "switch-frame" "-state"
-                "which-key")))
 
 (defvar which-key--pages-obj nil)
 (cl-defstruct which-key--pages
@@ -812,7 +806,7 @@ KEY should be formatted as an input for `kbd'."
   "Function used to retrieve current key sequence.
 The purpose of allowing this variable to be customized is to
 allow which-key to support packages that insert non-standard
-`keys' into the key sequence being read by Emacs."
+`keys' into the key sequence being read by Romacs."
   :group 'which-key
   :type 'function
   :package-version '(which-key . "1.0") :version "30.1")
@@ -1182,14 +1176,6 @@ character width as the frame."
   (> (frame-char-width)
      (/ (float (frame-pixel-width)) (window-total-width (frame-root-window)))))
 
-(defun which-key--char-reduced-p (&optional _frame)
-  (< (frame-char-width)
-     (/ (float (frame-pixel-width)) (window-total-width (frame-root-window)))))
-
-(defun which-key--char-exact-p (&optional _frame)
-  (= (frame-char-width)
-     (/ (float (frame-pixel-width)) (window-total-width (frame-root-window)))))
-
 (defun which-key--width-or-percentage-to-width (width-or-percentage)
   "Return window total width.
 If WIDTH-OR-PERCENTAGE is a whole number, return it unchanged.  Otherwise, it
@@ -1289,7 +1275,7 @@ is shown, or if there is no need to start the closing timer."
     (&optional window &rest params)
   "Slightly modified version of `fit-buffer-to-window'.
 Use &rest params because `fit-buffer-to-window' has a different
-call signature in different Emacs versions"
+call signature in different versions"
   (let ((fit-window-to-buffer-horizontally t)
         (window-min-height 1))
     (apply #'fit-window-to-buffer window params)))
@@ -1572,9 +1558,6 @@ Within these categories order using `which-key-key-order'."
 (defsubst which-key--string-width (maybe-string)
   "If MAYBE-STRING is a string use `which-key--string-width' o/w return 0."
   (if (stringp maybe-string) (string-width maybe-string) 0))
-
-(defsubst which-key--butlast-string (str)
-  (string-join (butlast (split-string str)) " "))
 
 (defun which-key--match-replacement (key-binding replacement)
   ;; these are mode specific ones to ignore. The mode specific case is

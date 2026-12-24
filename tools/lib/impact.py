@@ -35,7 +35,7 @@ The rule, by path:
   assets/)
       every test of packages that name that file or a parent or scan its
       corpus, and of their dependents. Runtime Lisp goes to the Lisp tier too.
-  documentation (except doc/themes.org, test/gnu/ and ledger/*.org), tools/tests/,
+  documentation (except test/gnu/ and ledger/*.org), tools/tests/,
   standalone benchmark suites under crates/romacs-vm-gui/harness/{perfbench,bench,keypath}/
       nothing.
   anything else (the workspace's manifests, the toolchain, the test tools)
@@ -48,7 +48,7 @@ that reaches romacs-vm-gui's binary or the runtime tree it reads calls for
 every standard harness (HARNESSES); HARNESS_RULES add others for their paths.
 
 For a landing (--landing), whole-package checks cover the changed
-packages and tree readers only. Forge runs ERT suites separately, so a
+packages and tree readers only. ERT suites run separately, so a
 changed suite reaches only Rust readers naming it or scanning its directory.
 Matching PATH_GATED tests run even outside the selected packages. Harnesses follow HARNESS_RULES
 and changes to the harness scripts or their imports. The post-landing suite
@@ -59,6 +59,7 @@ import argparse
 import fnmatch
 import functools
 import json
+import os
 import pathlib
 import re
 import subprocess
@@ -68,26 +69,25 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 from git_changes import changed  # noqa: E402
 import test_modules  # noqa: E402
 
+# The structural rules that only read sources, hosted in romacs-vm-test-build
+# so running them never compiles romacs-vm.
+SOURCE_RULES = tuple(f'romacs-vm-test-build::{name}' for name in (
+    'fault_lazy_lint', 'host_boundary_lint', 'no_remote_references', 'quit_polls', 'reentry_sites', 'rooting_brand_rules'))
+
 # The rules a change can break anywhere, which no path would select: what may
 # run Lisp, what may hold a value across it, what each primitive declares,
 # which derived files match. A few minutes at worst, of which
 # compile_boundaries, the compile-fail fixtures of the rooting rules, is most.
-STRUCTURAL = ('romacs-vm::reentry_sites', 'romacs-vm::compile_boundaries', 'romacs-vm::rooting_brand_rules',
-              'romacs-vm::no_remote_references', 'romacs-vm::heap_boundary', 'romacs-vm::oclosure_boundary',
+STRUCTURAL = ('romacs-vm-test-build::reentry_sites', 'romacs-vm::compile_boundaries', 'romacs-vm-test-build::rooting_brand_rules',
+              'romacs-vm-test-build::no_remote_references', 'romacs-vm::heap_boundary', 'romacs-vm::oclosure_boundary',
               'romacs-vm::gc_threads_forbidden', 'romacs-vm::primitive_registry', 'romacs-vm::production_registry',
-              'romacs-vm::host_boundary_lint', 'romacs-vm::fault_lazy_lint', 'romacs-vm::primitive_gc_boundary',
-              'romacs-vm::quit_polls')
+              'romacs-vm-test-build::host_boundary_lint', 'romacs-vm-test-build::fault_lazy_lint', 'romacs-vm::primitive_gc_boundary',
+              'romacs-vm-test-build::quit_polls')
 
 # The structural rules whose compile-fail fixtures run the compiler: minutes
 # when their inputs changed, where the rest take seconds once the test target
 # is built. tools/dev-check leaves them to tools/gate.
 SLOW_RULES = ('romacs-vm::compile_boundaries', 'romacs-vm::primitive_gc_boundary')
-
-# The structural rules that only read sources. The edit loop runs them for a
-# change to romacs-vm, each in its own small target: they link the library its
-# unit tests build anyway, where `all' would build every integration test.
-SOURCE_RULES = tuple(f'romacs-vm::{name}' for name in (
-    'fault_lazy_lint', 'host_boundary_lint', 'no_remote_references', 'quit_polls', 'reentry_sites', 'rooting_brand_rules'))
 
 NONINCREMENTAL_TESTS = 'tools/lib/nonincremental_tests.txt'
 
@@ -139,7 +139,7 @@ INSTALL = (r'crates/romacs-vm/src/(?:compiled_lisp/|world/store(?:\.rs$|/))'
            r'|crates/romacs-vm-gui/src/(?:batch|main)\.rs$')
 # End-to-end artifact tests also exercise load and input tracking, the
 # compile world, zygote identity and the predicates for a loaded closure.
-# Forge excludes gated Lisp from its light track, so only COMPILER names Lisp.
+# Only COMPILER names Lisp here: other Lisp reaches ERT, not these tests.
 COMPILED_LISP = re.compile(
     rf'^(?:{COMPILER}|{INSTALL}'
     r'|crates/romacs-vm/src/(?:world|loader|host/(?:env|isolate|record)|host_input|ir|function_codec|'
@@ -150,7 +150,7 @@ SCALING = re.compile(r'^crates/romacs-vm-gui/harness/(?:scaling/|scaling_live\.p
 # What the compiler, or a build script, makes a crate of.
 NATIVE = re.compile(r'\.(?:rs|c|h|m)$|(?:^|/)Cargo\.(?:toml|lock)$|^(?:rust-toolchain\.toml|tools/check-macos)$|^\.cargo/')
 # The serial batch scaling probes take 7–10 minutes. Landings run them for
-# scaling harness, probe or test edits. The full gate and Forge's post-landing
+# scaling harness, probe or test edits. The full gate and the post-landing
 # suite still run them to catch regressions in the operations being measured.
 PATH_GATED = {
     'romacs-vm-gui::scaling': SCALING,
@@ -211,7 +211,7 @@ RUNTIME = ('lisp', 'etc')
 # The CEF release tools (tools/cef/) are checked by their Python tests alone
 # (tools/tests/test_cef_packaging.py).
 QUIET = re.compile(
-    r'^(?!doc/themes\.org$|test/gnu/)(?:doc/|tools/tests/|tools/cef/|crates/romacs-vm-gui/harness/(?:perfbench|bench|keypath|compat)/'
+    r'^(?!test/gnu/)(?:doc/|tools/tests/|tools/cef/|crates/romacs-vm-gui/harness/(?:perfbench|bench|keypath|compat)/'
     r'|tools/compat$|tools/lib/compat_[a-z_]+\.py$|tools/romacs-headless$|tools/lib/headless_mcp\.py$'
     r'|.*\.md$|(?!ledger/).*\.org$)')
 
@@ -234,6 +234,7 @@ PYTHON_ONLY = {
     'tools/dev-loop': ('tools/tests/dev_loop_test.py',),
     'tools/git-setup': ('tools/tests/test_git_setup.py',),
     'tools/lib/scaling_probes.py': ('tools/tests/test_scaling_probes.py',),
+    'tools/slow-tests': ('tools/tests/test_slow_tests.py',),
     'tools/worktree-prune': ('tools/tests/test_worktree_prune.py',),
 }
 # The fast loop can test the gate itself without recursively running a gate.
@@ -245,6 +246,7 @@ QUICK_TOOLS = {
     'Makefile': ('test_module_ert', 'test_gate_changed', 'test_gate_evidence'),
     'tools/test-ert': ('test_module_ert', 'test_impact'),
     'tools/romacs-lint': ('test_romacs_lint',),
+    'tools/check-source-rules': ('test_quick_selection',),
     'tools/dev-check': ('test_dev_check', 'test_dev_receipt', 'test_quick_selection'),
     'tools/lib/gate_evidence.py': ('test_gate_evidence', 'test_dev_receipt'),
     'tools/gate': ('gate_test', 'gate_vm_test', 'test_gate_changed', 'test_gate_features'),
@@ -255,7 +257,7 @@ QUICK_TOOLS = {
     'tools/lib/python_tests.py': ('test_python_tests',),
     'tools/lib/test_modules.py': ('test_test_modules', 'test_impact'),
 }
-# Python suites that judge the tree's layout, and the paths they judge, for the edit loop.
+# Python suites that judge paths by pattern, most of them the tree's layout, for the edit loop.
 QUICK_LAYOUT = (
     (re.compile(r'^test/.*\.el$'), 'test_nonincremental_ert'),
     (re.compile(r'^crates/romacs-vm-gui/harness/.*_live\.py$'),
@@ -263,6 +265,9 @@ QUICK_LAYOUT = (
     (re.compile(r'^lisp/'), 'test_lisp_layout'),
     (re.compile(r'^(?:ARCHITECTURE\.md|Cargo\.toml|crates/[^/]+/Cargo\.toml)$'), 'test_architecture_map'),
     (re.compile(r'^(?:scripts/|tools/[^/]+\.py$)'), 'test_tools_layout'),
+    (re.compile(r'^tools/cef/'), 'test_cef_packaging'),
+    (re.compile(r'^tools/(?:compat$|lib/compat_)'), 'test_compat'),
+    (re.compile(r'^tools/(?:romacs-headless|lib/headless_mcp\.py)$'), 'test_headless'),
 )
 # The source inventories dev-check compares with the tree, and what each reads.
 QUICK_INVENTORIES = {
@@ -290,10 +295,31 @@ BOOTSTRAP_READERS = {
 
 
 ERT_ROOTS = ('test/packages/', 'test/romacs/lisp/')
+# Sources outside the Lisp tree, and the ERT files that test them. The edit
+# loop adds those to the Rust tests the path selects.
+VM = 'crates/romacs-vm/src/'
+SOURCE_ERT = {source: tuple(f'test/romacs/lisp/{name}' for name in names) for source, names in {
+    VM + 'expand.rs': ('backquote-native-tests.el',),
+    VM + 'prims/backquote.rs': ('backquote-native-tests.el',),
+    VM + 'prims/word_motion.rs': ('word-motion-tests.el', 'simple-word-kill-tests.el'),
+    VM + 'prim/leaf/word_motion.rs': ('word-motion-tests.el', 'simple-word-kill-tests.el'),
+    VM + 'prims/completion.rs': ('completion-native-tests.el',),
+    VM + 'prim/leaf/completion.rs': ('completion-native-tests.el',),
+    VM + 'prims/arith.rs': ('modulo-tests.el',),
+    VM + 'prims/leaf_sequences.rs': ('value-order-tests.el',),
+    VM + 'prims/value_order.rs': ('value-order-tests.el',),
+    VM + 'prim/leaf/value_order.rs': ('value-order-tests.el',),
+    VM + 'prims/fileio.rs': ('draft-files-tests.el',),
+    VM + 'prims/filesave.rs': ('draft-files-tests.el',),
+    'test/gnu/tools/world-digest.el': ('world-digest-tests.el',),
+    'doc/themes.org': ('romacs-theme-author-tests.el',),
+}.items()}
 
 
 def quick_ert(paths):
-    return {p for p in paths if p.endswith('.el') and p.startswith(('lisp/', *ERT_ROOTS))}
+    """The Lisp among PATHS and the suites SOURCE_ERT names for the rest."""
+    lisp = {p for p in paths if p.endswith('.el') and p.startswith(('lisp/', *ERT_ROOTS))}
+    return lisp.union(*(SOURCE_ERT.get(p, ()) for p in paths))
 
 
 def ert_patterns(module: str) -> list[str]:
@@ -363,10 +389,71 @@ def related_suites(path, named, helpers, info, readers, refs):
     return seen
 
 
-def quick_paths(paths):
-    """Run host-dependent Python suites through the tests which supply their binaries."""
+# What the map places by where a path was, though it is gone: compiled and
+# crate sources, and the data trees the tests read whole.
+GONE_IN_PLACE = re.compile(rf'{NATIVE.pattern}|{QUIET.pattern}|^crates/[^/]+/src/|^(?:etc|ledger|assets|test/gnu)/|^lisp/.*(?<!\.el)$')
+
+
+def users_of(gone, root):
+    """The files under ROOT that still use the deleted path GONE: those that
+    name it, require or import it, and the suites named for a library."""
+    path = pathlib.PurePosixPath(gone)
+    file, stem = (re.sub(r'([][.+*?(){}^$|\\])', r'\\\1', name) for name in (path.name, path.stem))
+    terms = [rf'(^|[^[:alnum:]_.-]){file}($|[^[:alnum:]_-])']
+    if path.suffix == '.el':
+        terms += [rf"\(require +'{stem}($|[ )])", rf'\((load|load-library|autoload|declare-function) [^"]*"{stem}"']
+    elif path.suffix == '.py':
+        terms += [rf'^ *(import|from) +([[:alnum:]_, ]+, *)?{stem}($|[^[:alnum:]_])', rf"'{stem}'"]
+    command = ['git', 'grep', '--untracked', '-lzE', *(arg for term in terms for arg in ('-e', term)),
+               '--', '.', *(f':(exclude){docs}' for docs in ('*.md', '*.org', 'ledger', 'test/gnu/baseline'))]
+    done = subprocess.run(command, cwd=root, capture_output=True, text=True)
+    if done.returncode > 1:
+        raise RuntimeError(f'git grep: {done.stderr.strip()}')
+    found = {name for name in done.stdout.split('\0') if name}
+    if test := re.fullmatch(r'(crates/[^/]+)/tests/([^/]+)\.rs', gone):
+        package = test[1].removeprefix('crates/')
+        found |= {listing for listing, entry in ((f'{test[1]}/tests/all/standalone.txt', f'{test[2]}:'),
+                                                 (NONINCREMENTAL_TESTS, rf'{package}::(?:{test[2]} |\S+ {test[2]}::)'))
+                  if (file := pathlib.Path(root) / listing).is_file()
+                  and re.search(f'(?m)^{entry}', file.read_text())}
+    if gone.startswith('lisp/') and path.suffix == '.el':
+        suites = [p for d in ERT_ROOTS for p in (pathlib.Path(root) / d).rglob('*.el')]
+        named = set(ert_names(path.stem, [p.name for p in suites]))
+        found |= {str(p.relative_to(root)) for p in suites if p.name in named}
+    return found
+
+
+def settle_deleted(paths, root):
+    """(PATHS with each deleted one replaced by what still uses it, the
+    deleted paths, those of them nothing uses). A test file is no compiled
+    source or document here: another test can import it."""
     import python_tests
-    return {python_tests.ELSEWHERE.get(path, path) for path in paths}
+    kept, deleted, unused = set(), set(), []
+    for path in sorted(paths):
+        if os.path.lexists(pathlib.Path(root) / path):
+            kept.add(path)
+            continue
+        deleted.add(path)
+        test = re.fullmatch(r'crates/[^/]+/tests/[^/]+\.rs', path) or python_tests.NAME.search(path)
+        if not test and GONE_IN_PLACE.search(path):
+            kept.add(path)
+        elif found := users_of(path, root):
+            kept |= found
+        else:
+            unused.append(path)
+    return kept, deleted, unused
+
+
+# The GNU runner's own code. python_contract.rs runs the Python suites that judge it.
+GNU_RUNNER = re.compile(r'^test/gnu/(?:[^/]+\.py|harness/.+\.el)$')
+
+
+def quick_paths(paths):
+    """Run host-dependent Python suites through the tests which supply their
+    binaries, and the GNU runner's own code through its contract tests too."""
+    import python_tests
+    contract = {python_tests.ELSEWHERE['test/gnu/tests/test_ert_report.py']} if any(map(GNU_RUNNER.match, paths)) else set()
+    return contract.union(python_tests.ELSEWHERE.get(path, path) for path in paths)
 
 
 def python_files(paths, quick=False):
@@ -625,8 +712,6 @@ def select(paths, root, metadata, landing=False, *, direct=False):
                 whole(reader, f'reads {top}/ ({path})')
             if top in RUNTIME:
                 packages.setdefault(EDITOR, f'its sessions read {top}/ ({path})')
-        elif path == 'doc/themes.org':
-            files.setdefault('romacs-vm-gui::gnu_completion', 'reads doc/themes.org')
         elif matched_rule and path.startswith('tools/'):
             continue
         else:
@@ -705,11 +790,24 @@ def runs(answer, root, leave=(), structural=None):
     return [(package, flags(package), ' | '.join(found)) for package, found in sorted(terms.items())]
 
 
-def quick_units(targets, whole, readers):
+def without_units(package, paths, root):
+    """Whether no unit test can judge PATHS in PACKAGE: it has none, or they are
+    in a program that turns its own off."""
+    source = pathlib.Path(package['manifest_path']).parent / 'src'
+    if source.is_dir() and not any('#[test]' in file.read_text() for file in source.rglob('*.rs')):
+        return True
+    off = [pathlib.Path(t['src_path']).parent for t in package['targets'] if 'bin' in t['kind'] and not t['test']]
+    return any(home in (pathlib.Path(root) / path).parents for home in off for path in paths)
+
+
+def quick_units(targets, whole, readers, blind):
     """(cargo flags, filter terms) of a package's unit tests: every one of its
-    TARGETS when WHOLE, else the library's named READERS."""
+    TARGETS when WHOLE, else the library's named READERS. When BLIND to the
+    change (`without_units`), its test files in their place."""
     if not whole:
         return (['--lib'], [f'test(={test})' for test in readers]) if readers else ([], [])
+    if blind:
+        return (['--tests'], ['all()']) if any('test' in t['kind'] for t in targets) else ([], [])
     kinds = {kind for t in targets if t['test'] for kind in t['kind']}
     flags = ['--lib'] if kinds & {'lib', 'proc-macro', 'rlib'} else []
     flags += ['--bins'] if 'bin' in kinds else []
@@ -724,8 +822,7 @@ def quick_files(root, package, targets, names, bootstrap=False):
     homes = {}
     for name in sorted(names):
         if name in folded or name in live:
-            target = name if f'{package}::{name}' in SOURCE_RULES else folded.get(name, name)
-            homes.setdefault(target, []).append(name)
+            homes.setdefault(folded.get(name, name), []).append(name)
     flags, terms = [], []
     for target, held in sorted(homes.items()):
         flags += ['--test', target]
@@ -739,43 +836,61 @@ def quick_files(root, package, targets, names, bootstrap=False):
     return flags, terms
 
 
+def quick_select(paths, root, metadata):
+    """`select`'s answer for the edit loop, and the paths it leaves unjudged, which
+    reach everything. Beside a crate's changed manifest the lock file is taken
+    to record that crate's change alone."""
+    paths = [path for path in paths if path not in BOOTSTRAP_READERS]
+    answer = select(paths, root, metadata, direct=True)
+    unjudged = set(answer['reasons'])
+    if not unjudged:
+        return answer, []
+    if any(re.fullmatch(r'crates/[^/]+/Cargo\.toml', path) for path in paths):
+        unjudged.discard('Cargo.lock')
+    return select([path for path in paths if path not in answer['reasons']], root, metadata, direct=True), sorted(unjudged)
+
+
 def quick_runs(paths, root, metadata):
-    """Return (focused runs, packages without a focused target).
+    """Return (focused runs, packages and paths without a focused target).
     Select unit targets of directly changed crates, directly reached test
     files, the named readers of bootstrap Lisp (BOOTSTRAP_READERS) and, when
-    romacs-vm changed, its SOURCE_RULES. No downstream expansion."""
-    answer = select([path for path in paths if path not in BOOTSTRAP_READERS], root, metadata, direct=True)
-    if answer['everything']:
-        return [], []
-    targets = {p['name']: p['targets'] for p in metadata['packages'] if p['id'] in metadata['workspace_members']}
+    romacs-vm or the VM source-rule tests changed, all SOURCE_RULES. No
+    downstream expansion."""
+    answer, unjudged = quick_select(paths, root, metadata)
+    members = {p['name']: p for p in metadata['packages'] if p['id'] in metadata['workspace_members']}
+    targets = {name: package['targets'] for name, package in members.items()}
     readers, files = {}, {}
     bootstrap = bool(BOOTSTRAP_READERS.keys() & set(paths))
     if bootstrap:
         files['romacs-vm'] = set()
     for package, test in sorted({reader for path in paths for reader in BOOTSTRAP_READERS.get(path, ())}):
         readers.setdefault(package, []).append(test)
-    rules = [rule for rule in SOURCE_RULES if rule.split('::')[0] in answer['packages']]
+    rule_tests = any(path.startswith('crates/romacs-vm-test-build/tests/') for path in paths)
+    rules = SOURCE_RULES if 'romacs-vm' in answer['packages'] or rule_tests else ()
     for key in [*answer['files'], *rules]:
         package, name = key.split('::')
         files.setdefault(package, set()).add(name)
-    by_dir = sorted(workspace(metadata)[0].items(), key=lambda kv: -len(kv[1]))
-    live_targets = live_test_targets(metadata)
-    for path in quick_paths([p for p in paths if p not in BOOTSTRAP_READERS]):
-        package, pdir = owner_of(path, by_dir)
-        if package and re.fullmatch(r'tests/[^/]+\.rs', path[len(pdir) + 1:]):
-            stem = pathlib.PurePosixPath(path).stem
-            if stem not in live_targets.get(package, ()) and not (pathlib.Path(root) / path).is_file():
-                files.setdefault(package, set())
     runs, missing = [], []
     for package in sorted(answer['packages'].keys() | files.keys() | readers.keys()):
-        units, unit_terms = quick_units(targets[package], package in answer['packages'], readers.get(package))
-        tests, test_terms = quick_files(root, package, targets[package], files.get(package, ()), bootstrap)
+        whole = package in answer['packages']
+        blind = whole and without_units(members[package], paths, root)
+        units, unit_terms = quick_units(targets[package], whole, readers.get(package), blind)
+        tests, test_terms = ([], []) if blind else \
+            quick_files(root, package, targets[package], files.get(package, ()), bootstrap)
         if units or tests:
-            everything = package in answer['packages'] and not tests
+            everything = whole and not tests
             runs.append((package, units + tests, 'all()' if everything else ' | '.join(unit_terms + test_terms)))
         else:
             missing.append(package)
-    return runs, missing
+    return runs, missing + unjudged
+
+
+def quick_exact(paths, root, metadata, entries):
+    """Packages whose directly reached test files hold one of the ENTRIES that
+    only a non-incremental build can judge."""
+    answer, _ = quick_select(paths, root, metadata)
+    reached = selected_nonincremental(entries, {**answer, 'everything': False, 'packages': {}})
+    return {binary.partition('::')[0] for binary, _ in reached}
 
 
 def metadata_of(root):

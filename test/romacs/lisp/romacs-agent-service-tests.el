@@ -546,7 +546,9 @@ rest, each once."
   (romacs-agent-service-tests--with
     (dolist (id '("52" "51" "50" "4f" "4e" "4d")) (mk id 'idle :dir (expand-file-name id root)))
     (romacs-agent-service-start socket)
-    (let ((raw (romacs-agent-service-tests--raw socket)))
+    (let ((raw (romacs-agent-service-tests--raw socket))
+          ;; Every row on the first page, however busy the machine is.
+          (romacs-agent-service--page-time 3600))
       (process-send-string raw "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"agents/hello\",\"params\":{\"protocol\":\"romacs-agents\",\"version\":[1,0]}}\n")
       (process-send-string raw "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"agents/sessions.watch\",\"params\":{\"since\":0}}\n")
       (should (wait (= (length (process-get raw 'lines)) 2)))
@@ -1674,11 +1676,11 @@ connected the way a machine is, and the one the board shows."
 
 (ert-deftest romacs-agent-machines-reach-the-owning-romacs-only ()
   ;; A catalog machine's relay connects to the service its Romacs serves,
-  ;; named for the far shell to expand, and starts none of its own.
+  ;; with --service for older relays, and starts none of its own.
   (require 'romacs-agent-remote)
   (let ((command (romacs-agent-remote--ssh-command '(:ssh "box" :relay "romacs-relay" :owner t) nil)))
-    (should (equal (last command 4)
-                   (list "romacs-relay" "stdio" "--service" romacs-agent-remote--owner-socket)))
+    (should (equal (last command 5)
+                   (list "romacs-relay" "stdio" "--owner" "--service" romacs-agent-remote--owner-socket)))
     (should (string-prefix-p "\"$XDG_RUNTIME_DIR\"/" romacs-agent-remote--owner-socket)))
   ;; One named the old way still may start a service there.
   (should (equal (last (romacs-agent-remote--ssh-command '(:ssh "box") nil) 2) '("romacs-relay" "stdio"))))
@@ -1966,10 +1968,9 @@ connected the way a machine is, and the one the board shows."
                  (lambda (_s provider model effort _next then)
                    (push (list 'select provider model effort (functionp then)) calls)
                    (pcase model ("bad" (user-error "No model bad")) ("same" nil) (_ 'selected))))
-                ;; Answered as the harness is written to: its line.
-                ((symbol-function 'romacs-agent--line)
-                 (lambda (_s line &rest _) (push (list 'line (if (stringp line) line (json-serialize line))) calls)))
-                ((symbol-function 'romacs-agent--note) (lambda (_s note) (push note notes))))
+                ((symbol-function 'romacs-agent--send-answer)
+                 (lambda (_ line note) (push note notes)
+                   (push (list 'line (if (stringp line) line (json-serialize line))) calls))))
         (unwind-protect
             (progn
               (should (wait (romacs-agent-client-revision client)))
@@ -1997,7 +1998,8 @@ connected the way a machine is, and the one the board shows."
                 (should (= (cl-count 'select calls :key #'car) 1))
                 (should (equal (gethash "state" (car (funcall select "s2" "same"))) "unchanged"))
                 (should (equal (gethash "kind" (gethash "data" (cadr (funcall select "s3" "bad")))) "bad-params")))
-              ;; A question waits; answered by its handle, then again.
+              (setf (romacs-agent-connection session) (make-pipe-process :name "answer" :noquery t)
+                    (romacs-agent-caught-up session) t)
               (let ((request (make-hash-table :test #'equal)))
                 (puthash "tool_name" "AskUserQuestion" request)
                 (puthash "input" (json-parse-string "{\"questions\":[{\"question\":\"Tea or coffee?\",\"options\":[{\"label\":\"Tea\"},{\"label\":\"Coffee\"}]}]}") request)
@@ -2009,7 +2011,6 @@ connected the way a machine is, and the one the board shows."
                                         (romacs-agent-rpc-object "cid" cid "id" id "handle" handle "decision" "allow"
                                                                  "answers" (romacs-agent-rpc-object
                                                                             "q1" (romacs-agent-rpc-object "options" ["o2"] "text" :null)))))))
-                ;; Its handle whole: another run's is no request.
                 (should (equal (gethash "kind" (gethash "data" (cadr (funcall ask "agents/answer"
                                                                               (romacs-agent-rpc-object "cid" "c9" "id" id "handle" stale
                                                                                                        "decision" "allow")))))
@@ -2039,6 +2040,7 @@ connected the way a machine is, and the one the board shows."
                   (should (equal (romacs-agent-log--draft) "not sent"))
                   (should (wait (not romacs-agent-log--sending)))
                   (should (equal (romacs-agent-log--draft) "not sent")))))
+          (when-let* ((pipe (romacs-agent-connection session))) (delete-process pipe))
           (romacs-agent-remote-disconnect)
           (when remote (kill-buffer remote)))))))
 
@@ -2516,6 +2518,34 @@ connected the way a machine is, and the one the board shows."
                                                              "content" (vector (romacs-mcp--object "type" "text"
                                                                                                    "text" (format "reply %d" n))))))
           "\n"))
+
+(ert-deftest romacs-agent-service-history-reads-past-a-long-record ()
+  ;; A last record longer than a fill scans (never under 4 MiB) gives a
+  ;; fill with no items: its row and the turn before it are still read.
+  (let ((log-file (make-temp-file "rsv-long" nil ".jsonl"))
+        (coding-system-for-write 'utf-8-unix))
+    (unwind-protect
+        (progn
+          (write-region (concat (romacs-agent-service-tests--claude-log-turn 1)
+                                (json-serialize
+                                 (romacs-mcp--object "type" "user" "uuid" "u2" "timestamp" "2026-12-06T10:01:00Z"
+                                                     "message" (romacs-mcp--object "role" "user"
+                                                                                   "content" (make-string (* 5 1024 1024) ?x))))
+                                "\n")
+                        nil log-file nil 'silent)
+          (let ((runs (romacs-agent-service-history--indexed-runs
+                       (list (list :kind 'paged :harness 'claude :paths (list log-file)))))
+                (ops (list :bounded (lambda (events _session) (vconcat (mapcar #'prin1-to-string events)))))
+                (session (romacs-agent--make :id "long" :harness 'claude))
+                (end nil) (pages nil))
+            (while (let ((page (romacs-agent-service-history--read-transcript ops session runs end nil -1)))
+                     (push (prin1-to-string (plist-get page :units)) pages)
+                     (and (setq end (plist-get page :next-end)) (< (length pages) 5))))
+            (should-not end)
+            (should (equal (mapcar (lambda (text) (cl-some (lambda (page) (and (string-search text page) t)) pages))
+                                   '("prompt 1" "reply 1" ":type large"))
+                           '(t t t)))))
+      (delete-file log-file))))
 
 (ert-deftest romacs-agent-service-history-reads-native-transcript-and-earlier ()
   ;; A Claude session with no journal.jsonl and no SQLite rows serves its

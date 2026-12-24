@@ -55,6 +55,18 @@ const CASES: &str = r#"
 (with-temp-buffer (insert "ab") (put-text-property 1 2 'p 1) (narrow-to-region 2 3) (goto-char (point-min)) (insert-and-inherit "x") (widen) (list (buffer-substring-no-properties 1 4) (get-text-property 2 'p)))
 (with-temp-buffer (insert "ab") (put-text-property 2 3 'q 1) (put-text-property 2 3 'front-sticky t) (narrow-to-region 1 2) (goto-char (point-max)) (insert-and-inherit "x") (widen) (list (buffer-substring-no-properties 1 4) (get-text-property 2 'q)))
 (with-temp-buffer (set-buffer-multibyte nil) (insert (propertize "a" 'p 1) "b") (delete-region 1 2) (goto-char (point-max)) (list (condition-case e (let ((default-text-properties '(read-only t))) (insert "c") (buffer-substring-no-properties 1 (point-max))) (error (car e)))))
+(with-temp-buffer (insert "aéλb") (let ((before-change-functions (list (lambda (&rest _) (transpose-regions 1 2 3 4 nil))))) (delete-region 2 3)) (buffer-string))
+(with-temp-buffer (insert "aéλb") (let ((before-change-functions (list (lambda (&rest _) (transpose-regions 1 2 3 4 nil))))) (delete-region 3 4)) (buffer-string))
+(with-temp-buffer (insert "aéλb") (let ((before-change-functions (list (lambda (&rest _) (transpose-regions 1 2 3 4 nil))))) (delete-region 4 5)) (buffer-string))
+(with-temp-buffer (insert "aéλb") (let ((before-change-functions (list (lambda (&rest _) (transpose-regions 1 2 3 4 nil))))) (delete-region 1 2)) (buffer-string))
+(with-temp-buffer (insert "aéλb") (let ((before-change-functions (list (lambda (&rest _) (transpose-regions 1 2 3 4 nil))))) (delete-region 1 4)) (buffer-string))
+(with-temp-buffer (insert "aéλb") (let ((before-change-functions (list (lambda (&rest _) (transpose-regions 1 2 3 4 t))))) (delete-region 2 3)) (buffer-string))
+(with-temp-buffer (insert "aéλb") (let ((before-change-functions (list (lambda (&rest _) (transpose-regions 1 2 3 4 t))))) (delete-region 3 4)) (buffer-string))
+(with-temp-buffer (insert "aéλb") (let ((before-change-functions (list (lambda (&rest _) (transpose-regions 1 2 3 4 t))))) (delete-region 4 5)) (buffer-string))
+(with-temp-buffer (insert "aéλb") (let ((before-change-functions (list (lambda (&rest _) (transpose-regions 1 2 3 4 t))))) (delete-region 1 2)) (buffer-string))
+(with-temp-buffer (insert "aéλb") (let ((before-change-functions (list (lambda (&rest _) (transpose-regions 1 2 3 4 t))))) (delete-region 1 4)) (buffer-string))
+(with-temp-buffer (insert "axybcd") (let ((before-change-functions (list (lambda (&rest _) (transpose-regions 1 4 5 7))))) (delete-region 2 3)) (buffer-string))
+(with-temp-buffer (set-buffer-multibyte nil) (insert "abcdefg") (let ((before-change-functions (list (lambda (&rest _) (transpose-regions 1 4 5 7))))) (delete-region 2 3)) (buffer-string))
 "#;
 
 #[test]
@@ -95,4 +107,18 @@ fn multibyte_positions_stay_coherent() {
                   (unless (= (position-bytes p) (1+ (string-bytes (buffer-substring 1 p)))) (setq ok (list 'bad p)))))))");
         assert_eq!(eval_display(&mut vm, &check).as_deref(), Ok("t"), "LEAVE-MARKERS {leave}");
     }
+}
+
+/// A position held inside a region of three characters goes with its
+/// character. The same edit of "axybcd" is compared with GNU above, whose
+/// stale bytes take the wrong character out of this text.
+#[test]
+fn a_held_position_inside_a_moved_multibyte_region_keeps_its_character() {
+    let mut vm = Vm::new();
+    vm.install_lisp_prelude().unwrap();
+    vm.set_collection_floor(1);
+    let source = "(with-temp-buffer (insert \"aéλbcd\")
+        (let ((before-change-functions (list (lambda (&rest _) (transpose-regions 1 4 5 7))))) (delete-region 2 3))
+        (string= (buffer-string) \"cdbaλ\"))";
+    assert_eq!(eval_display(&mut vm, source).as_deref(), Ok("t"));
 }

@@ -20,7 +20,8 @@
 (declare-function romacs-agent-rpc-object "romacs-agent-rpc" (&rest pairs))
 (declare-function romacs-mail-request "romacs-mail" (method params &optional callback admit))
 (declare-function romacs-mail-index-db "romacs-mail" ())
-(declare-function romacs-mail-tag-message "romacs-mail" (message-id add remove))
+(declare-function romacs-mail-tag-message "romacs-mail" (name add remove))
+(declare-function romacs-mail-term "romacs-mail" (field name))
 (declare-function romacs-mail-search "romacs-mail-search" (query))
 (declare-function romacs-mail-send-keep-unsaved "romacs-mail-send" (spool why))
 (declare-function romacs-mail-send-unconfirmed-text "romacs-mail-send" (reason))
@@ -111,8 +112,9 @@ request still waits: not answered, timed out, cancelled or its client gone."
               (unless state (setq state 'cancelled))
               (when cleanup (funcall cleanup)))))))))
 
-(defun romacs-agent-mail--rpc (method params on-ok on-err)
-  "Send daemon RPC METHOD with PARAMS, calling ON-OK or ON-ERR."
+(defun romacs-agent-mail--rpc (method params on-ok on-err &optional admit)
+  "Send METHOD with PARAMS, calling ON-OK or ON-ERR.
+ADMIT is checked by `romacs-mail-request' just before dispatch."
   (require 'romacs-mail)
   (romacs-mail-request
    method (or params (romacs-agent-rpc-object))
@@ -121,7 +123,8 @@ request still waits: not answered, timed out, cancelled or its client gone."
          (funcall on-err (romacs-agent-mail--err-text err))
        (condition-case failure
            (funcall on-ok result)
-         ((error quit) (funcall on-err (error-message-string failure))))))))
+         ((error quit) (funcall on-err (error-message-string failure))))))
+   admit))
 
 ;;;; Live view inspection
 
@@ -331,30 +334,31 @@ Never loads `romacs-mail' when it is not already loaded."
 
 ;;;; mail_tag
 
+(defconst romacs-agent-mail--filter-fields
+  '("query" "from" "to" "subject" "text" "tags" "exclude_tags" "folder" "account" "date" "unread" "flagged")
+  "The arguments that choose mail by what it is.")
+
 (defun romacs-agent-mail--tag-target (arguments folders)
-  "Return `(QUERY . DEFAULT-SHOWN)' for `mail_tag' ARGUMENTS and FOLDERS."
-  (let* ((tids (append (romacs-agent-mail--int-list arguments "thread")
-                       (romacs-agent-mail--int-list arguments "threads")))
-         (mid (romacs-mcp-arg arguments "message"))
-         (rfc-id (romacs-agent-mail--nonempty-arg arguments "message_id"))
-         (has-filter (cl-some (lambda (k) (not (null (romacs-mcp-arg arguments k))))
-                              '("query" "from" "to" "subject" "text" "tags" "exclude_tags"
-                                "folder" "account" "date" "unread" "flagged"))))
+  "Return (QUERY . DEFAULT-SHOWN) for `mail_tag' ARGUMENTS and FOLDERS."
+  (let ((threads (delete-dups (append (romacs-agent-mail--names arguments "thread")
+                                      (romacs-agent-mail--names arguments "threads"))))
+        (message (romacs-agent-mail--one-name arguments "message" "message_id"))
+        (has-filter (cl-some (lambda (k) (romacs-mcp-arg arguments k)) romacs-agent-mail--filter-fields)))
+    (when (cdr (delq nil (list threads message has-filter)))
+      (user-error "Give threads, a message or a query with filters, not more than one of them: nothing was changed"))
     (cond
-     (tids (cons (mapconcat (lambda (id) (format "thread:%d" id)) (delete-dups tids) " or ") nil))
-     ((integerp mid)
-      (let ((resolved (or (romacs-agent-mail--db-message-id (romacs-mail-index-db) mid)
-                          (user-error "No indexed message with id %d" mid))))
-        (cons (romacs-agent-mail--prefixed "id" resolved) nil)))
-     (rfc-id (cons (romacs-agent-mail--prefixed "id" (romacs-agent-mail--strip-angle-brackets rfc-id)) nil))
+     (threads (cons (mapconcat (lambda (name) (romacs-mail-term 'thread name)) threads " or ") nil))
+     (message (cons (romacs-mail-term 'id message) nil))
      (has-filter (cons (romacs-agent-mail--change-query arguments folders) t))
-     (t (user-error "Specify target: thread, threads, message, message_id, query, or filter fields")))))
+     (t (user-error "Specify target: thread, threads, message, query, or filter fields")))))
 
 (defun romacs-agent-mail--tag-dry-run (query shown add remove resolve reject)
   "Preview threads matching QUERY for `mail_tag' dry-run without mutating tags."
   (let* ((slot (romacs-agent-mail--acquire-slot))
          (params (apply #'romacs-agent-rpc-object
-                        "change" query "utc_offset" (romacs-agent-mail--utc-offset)
+                        ;; What `tag' would change, hidden mail too unless SHOWN.
+                        "change" (if shown query (format "(%s) and %s" query romacs-agent-mail--any-excluded))
+                        "utc_offset" (romacs-agent-mail--utc-offset)
                         "limit" 10
                         (and (integerp slot) (list "replace" slot)))))
     (romacs-agent-mail--rpc
@@ -376,13 +380,14 @@ Never loads `romacs-mail' when it is not already loaded."
 (defun romacs-agent-mail--tag (arguments)
   "Apply tag actions or add/remove lists to matching mail, with optional dry-run."
   (require 'romacs-mail)
+  (romacs-agent-mail--refuse-blank arguments (append romacs-agent-mail--name-fields romacs-agent-mail--filter-fields))
   (pcase-let* ((`(,add . ,remove) (romacs-agent-mail--action-tags arguments))
                (dry-run (eq (romacs-agent-mail--bool-arg arguments "dry_run") t))
                (shown-arg (romacs-agent-mail--bool-arg arguments "shown"))
                (need-folders (not (null (romacs-mcp-arg arguments "account")))))
     (romacs-agent-mail--defer
      romacs-agent-mail--rpc-timeout
-     (lambda (resolve reject)
+     (lambda (resolve reject waiting-p)
        (romacs-agent-mail--with-folders
         need-folders
         (lambda (folders)
@@ -401,29 +406,24 @@ Never loads `romacs-mail' when it is not already loaded."
                            "messages_changed" (or (and (hash-table-p res) (gethash "messages" res)) 0)
                            "query" query "shown" (if shown t :false)
                            "add" (vconcat add) "remove" (vconcat remove))))
-               reject))))
-        reject)))))
+               reject waiting-p))))
+        reject))
+     nil #'identity)))
 
 ;;;; mail_draft, mail_send, mail_sync
 
-(defun romacs-agent-mail--fetch-target-message (arguments on-msg on-err)
-  "Fetch the target message for reply/forward in ARGUMENTS and pass it to ON-MSG."
-  (let* ((mid (romacs-mcp-arg arguments "message"))
-         (rfc-id (romacs-agent-mail--nonempty-arg arguments "message_id"))
-         (tid (romacs-mcp-arg arguments "thread")))
-    (when (and (null mid) rfc-id)
-      (setq mid (or (romacs-agent-mail--db-row-id (romacs-mail-index-db) rfc-id)
-                    (user-error "No indexed message with Message-ID %s" rfc-id))))
-    (unless (or (integerp mid) (integerp tid))
-      (user-error "Specify message, message_id, or thread to reply to or forward"))
+(defun romacs-agent-mail--fetch-target-message (arguments on-msg on-err &optional admit)
+  "Fetch the target message for reply/forward in ARGUMENTS and pass it to ON-MSG.
+ADMIT is checked before the fetch goes out."
+  (let ((target (or (romacs-agent-mail--target arguments)
+                    (user-error "Specify message or thread to reply to or forward"))))
     (romacs-agent-mail--rpc
-     "show" (if (integerp mid) (romacs-agent-rpc-object "message" mid)
-              (romacs-agent-rpc-object "thread" tid))
+     "show" (apply #'romacs-agent-rpc-object target)
      (lambda (res)
        (let* ((msgs (and (hash-table-p res) (gethash "messages" res)))
               (msg (and (vectorp msgs) (> (length msgs) 0) (aref msgs (1- (length msgs))))))
          (if msg (funcall on-msg msg) (funcall on-err "Target thread has no messages"))))
-     on-err)))
+     on-err admit)))
 
 (defun romacs-agent-mail--draft (arguments)
   "Create, list, get, update, or discard a Romacs mail draft buffer."
@@ -450,7 +450,7 @@ Never loads `romacs-mail' when it is not already loaded."
       ("create"
        (romacs-agent-mail--defer
         romacs-agent-mail--rpc-timeout
-        (lambda (resolve reject)
+        (lambda (resolve reject waiting-p)
           (cl-flet ((finish (orig-msg)
                       (let* ((buf (romacs-agent-mail--build-compose mode arguments orig-msg))
                              (summary (romacs-agent-mail--compose-summary buf)))
@@ -459,18 +459,22 @@ Never loads `romacs-mail' when it is not already loaded."
                         (funcall resolve summary))))
             (if (equal mode "compose")
                 (finish nil)
-              (romacs-agent-mail--fetch-target-message arguments #'finish reject))))))
+              (romacs-agent-mail--fetch-target-message arguments #'finish reject waiting-p))))
+        nil #'identity))
       (_ (user-error "Unknown mail_draft action %S; expected create, list, get, update, or discard" action)))))
 
-(defun romacs-agent-mail--kill-draft (buf)
-  "Kill the compose buffer BUF, if it lives, without asking."
-  (when (buffer-live-p buf)
+(defun romacs-agent-mail--kill-draft (buf &optional tick)
+  "Kill the compose buffer BUF, if it lives, without asking.
+With TICK, its `buffer-chars-modified-tick' once, only if unedited since."
+  (when (and (buffer-live-p buf)
+             (or (null tick) (eql tick (buffer-chars-modified-tick buf))))
     (let ((kill-buffer-query-functions nil)) (kill-buffer buf))))
 
 (defun romacs-agent-mail--sent (result encoded buf resolve)
   "Answer RESOLVE that the server took ENCODED, as the daemon's RESULT says.
-Then tag the message replied to and kill the compose buffer BUF: neither
-can make the mail unsent, so what fails there is only told."
+Then tag the message replied to and kill the compose buffer BUF, unless it
+was edited since: neither can make the mail unsent, so what fails there is
+only told."
   (let* ((summary (plist-get encoded :summary))
          (replied-id (plist-get encoded :replied-id))
          (copy-error (gethash "sent_copy_error" result)))
@@ -486,28 +490,33 @@ can make the mail unsent, so what fails there is only told."
     (dolist (step (list (lambda ()
                           (when (and (stringp replied-id) (not (string-empty-p replied-id)))
                             (romacs-mail-tag-message replied-id '("replied") nil)))
-                        (lambda () (romacs-agent-mail--kill-draft buf))))
+                        (lambda () (romacs-agent-mail--kill-draft buf (plist-get encoded :tick)))))
       (condition-case failure
           (funcall step)
         ((error quit) (message "Mail sent, but then: %s" (error-message-string failure)))))))
 
-(defun romacs-agent-mail--send-failed (err encoded owned-buf reject)
+(defun romacs-agent-mail--send-failed (err encoded release owned-buf reject)
   "Answer REJECT that ENCODED was not sent, or may have been, as ERR says.
-The transient compose buffer OWNED-BUF goes, and so does the spool file
-unless the server may have the message: that file is kept, and named."
+The transient compose buffer OWNED-BUF goes.  Unless the server may have
+the message, so does the spool file, and RELEASE is called to let the
+caller's draft be sent again; else that file is kept, and named."
   (let* ((spool (plist-get encoded :spool))
          (unconfirmed (romacs-mail-send-unconfirmed err))
          (file (and unconfirmed (romacs-mail-send-keep-unsaved spool unconfirmed))))
+    ;; First: what follows can quit.
+    (unless unconfirmed (funcall release))
     (funcall reject (cond (file (format "%s (the message is in %s)" unconfirmed file))
                           (unconfirmed)
                           (t (romacs-agent-mail--err-text err))))
     (unless unconfirmed (ignore-errors (delete-file spool)))
     (romacs-agent-mail--kill-draft owned-buf)))
 
-(defun romacs-agent-mail--send-encoded (encoded draft-buf owned-buf dry-run resolve reject &optional admit)
+(defun romacs-agent-mail--send-encoded (encoded draft-buf owned-buf dry-run resolve reject
+                                                 &optional admit release)
   "Send ENCODED plist via daemon (or return dry-run) and clean up buffers.
 DRAFT-BUF is a caller-owned draft; OWNED-BUF is a transient compose buffer.
-ADMIT is asked as the send is written, as in `romacs-mail-request'."
+ADMIT is asked as the send is written, as in `romacs-mail-request'.
+RELEASE is called when DRAFT-BUF may be sent again."
   (let ((spool (plist-get encoded :spool))
         (from (plist-get encoded :from))
         (summary (plist-get encoded :summary)))
@@ -526,25 +535,39 @@ ADMIT is asked as the send is written, as in `romacs-mail-request'."
        "send" (romacs-agent-rpc-object "path" spool "from" from)
        (lambda (result err)
          (if err
-             (romacs-agent-mail--send-failed err encoded owned-buf reject)
+             (romacs-agent-mail--send-failed err encoded (or release #'ignore) owned-buf reject)
            (romacs-agent-mail--sent result encoded (or owned-buf draft-buf) resolve)))
        admit))))
 
 (defun romacs-agent-mail--send (arguments)
   "Send a draft buffer or compose/reply/forward and send through `romacs-mail'."
   (require 'romacs-mail-send)
+  (romacs-agent-mail--refuse-blank arguments '("draft"))
   (let* ((draft-name (romacs-agent-mail--nonempty-arg arguments "draft"))
          (mode (or (romacs-mcp-arg arguments "mode") "compose"))
          (dry-run (eq (romacs-agent-mail--bool-arg arguments "dry_run") t))
-         (dispatched nil))
+         (dispatched nil) (claimed nil)
+         ;; Once: a later send of the draft has a claim of its own.
+         (release (lambda ()
+                    (when claimed (romacs-agent-mail--release-draft (prog1 claimed (setq claimed nil)))))))
     (romacs-agent-mail--defer
      romacs-agent-mail--long-timeout
      (lambda (resolve reject waiting-p)
        (cl-labels ((send (draft owned)
-                     (romacs-agent-mail--send-encoded
-                      (romacs-agent-mail--encode-to-spool (or draft owned)) draft owned dry-run resolve reject
-                      ;; Signing and a starting daemon can outlast the request.
-                      (lambda () (setq dispatched (funcall waiting-p)))))
+                     (let ((buf (or draft owned)))
+                       ;; Before signing, which can wait and let another send in.
+                       (unless dry-run
+                         (romacs-agent-mail--claim-draft buf)
+                         (setq claimed draft))
+                       (condition-case err
+                           (romacs-agent-mail--send-encoded
+                            (romacs-agent-mail--encode-to-spool buf) draft owned dry-run resolve reject
+                            ;; Signing and a starting daemon can outlast the request.
+                            (lambda () (setq dispatched (funcall waiting-p)))
+                            release)
+                         ((error quit)
+                          (unless dispatched (funcall release))
+                          (signal (car err) (cdr err))))))
                    (finish (orig-msg)
                      ;; Spares a retired request the composing and signing.
                      (when (funcall waiting-p)
@@ -557,7 +580,8 @@ ADMIT is asked as the send is written, as in `romacs-mail-request'."
          (cond (draft-name (send (romacs-agent-mail--find-draft-buffer draft-name) nil))
                ((equal mode "compose") (finish nil))
                (t (romacs-agent-mail--fetch-target-message arguments #'finish reject)))))
-     nil
+     ;; The daemon can take minutes to start, and to say that nothing went.
+     (lambda () (unless dispatched (funcall release)))
      ;; Once dispatched the answer still comes, and tidies up.
      (lambda (why)
        (if dispatched (romacs-mail-send-unconfirmed-text why)
@@ -572,6 +596,7 @@ ADMIT is asked as the send is written, as in `romacs-mail-request'."
 (defun romacs-agent-mail--sync (arguments)
   "Trigger background IMAP sync or inspect a dry-run sync plan."
   (require 'romacs-mail)
+  (romacs-agent-mail--refuse-blank arguments '("account"))
   (let* ((account (romacs-agent-mail--nonempty-arg arguments "account"))
          (dry-run (eq (romacs-agent-mail--bool-arg arguments "dry_run") t))
          (syncable (romacs-agent-mail--syncable-accounts))
@@ -584,7 +609,7 @@ ADMIT is asked as the send is written, as in `romacs-mail-request'."
                             "message" "No configured accounts have IMAP sync enabled")
       (romacs-agent-mail--defer
        (if dry-run romacs-agent-mail--long-timeout romacs-agent-mail--rpc-timeout)
-       (lambda (resolve reject)
+       (lambda (resolve reject waiting-p)
          (romacs-agent-mail--rpc
           "sync" params
           (lambda (res)
@@ -596,7 +621,8 @@ ADMIT is asked as the send is written, as in `romacs-mail-request'."
               (funcall resolve
                        (romacs-mcp--object "status" "started" "account" (or account "all")
                                            "syncable_accounts" (vconcat (if account (list account) syncable))))))
-          reject))))))
+          reject waiting-p))
+       nil #'identity))))
 
 (provide 'romacs-agent-mail-ops)
 ;;; romacs-agent-mail-ops.el ends here

@@ -6,32 +6,30 @@
 
 ;;; Commentary:
 
-;; Tests for `gnosis-nodes-insert-template'.  No database needed.
+;; Tests for `gnosis-org-expand-headings' and `gnosis-nodes-insert-template'.
+;; All pure -- no database needed.
 
 ;;; Code:
 
 (require 'ert)
 (require 'org)
 
+(require 'gnosis-org)
 (require 'gnosis-nodes)
 
-(defvar gnosis-journal-dir)
+;;; ---- Group 2: gnosis-nodes-insert-template level calculation ----
 
-(ert-deftest gnosis-test-insert-template-heading-levels ()
-  "Heading markers nest under the heading at point; other text is literal."
-  (pcase-dolist (`(,before ,template ,inserted)
-                 '(("" "{*} Heading\n" "* Heading\n")
-                   ("* Parent\n" "{*} Notes\n\n{**} Details \\& {x}\n{***} Deep\n"
-                    "** Notes\n\n*** Details \\& {x}\n**** Deep\n")
-                   ("* Parent\n** Sub\n" "{*} Heading\n" "*** Heading\n")))
-    (ert-info (before)
-      (let ((gnosis-nodes-templates (list (cons "Test" (lambda () template))))
-            (gnosis-journal-dir "/nonexistent"))
-        (with-temp-buffer
-          (org-mode)
-          (insert before)
-          (gnosis-nodes-insert-template)
-          (should (equal (concat before inserted) (buffer-string))))))))
+(ert-deftest gnosis-test-insert-template-nested-markers ()
+  "{*} and {**} under level-1 should become ** and ***."
+  (let ((gnosis-nodes-templates
+         (list (cons "Test" (lambda () "{*} Notes\n\n{**} Details\n"))))
+        (gnosis-journal-dir "/nonexistent"))
+    (with-temp-buffer
+      (org-mode)
+      (insert "* Parent\n")
+      (gnosis-nodes-insert-template)
+      (should (string= "* Parent\n** Notes\n\n*** Details\n"
+                        (buffer-string))))))
 
 (provide 'gnosis-test-insert-template)
 

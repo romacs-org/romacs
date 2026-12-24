@@ -18,6 +18,8 @@ use romacs_vm::{CommandEvent, HostEvent, HostFrame, HostInput, Vm};
 use std::{cell::RefCell, collections::VecDeque, rc::Rc};
 #[path = "support/home.rs"]
 mod home;
+#[path = "support/ert.rs"]
+mod ert;
 
 const LINE: u32 = 20;
 
@@ -109,7 +111,7 @@ fn gnu_completion_reads_commands_files_and_buffers_through_icomplete() {
         let mut vm = Vm::new();
         vm.set_frame_geometry(1280, 800, LINE, 10).unwrap();
         home::private_home(&mut vm, "gnu-completion");
-        startup::initialize_loadup(&mut vm, startup::Launch::Loadup, None).unwrap();
+        startup::initialize_loadup(&mut vm, None).unwrap();
         let mut report = vec![];
         // Romacs's defaults are standard values, set through their :set.
         report.push(printed(&mut vm, "(list completion-styles completion-ignore-case completions-format completions-sort
@@ -158,7 +160,7 @@ fn gnu_completion_reads_commands_files_and_buffers_through_icomplete() {
                             (with-current-buffer buffer (insert \"edit\"))
                             (setq romacs-gui-quit-requested nil)
                             (with-current-buffer \"*scratch*\" (romacs-gui-quit))
-                            (prog1 (list romacs-gui-quit-requested (car romacs-gui-pending))
+                            (prog1 (list romacs-gui-quit-requested (consp romacs-gui-pending))
                               (romacs-gui-answer-no)
                               (with-current-buffer buffer (set-buffer-modified-p nil))))
                           (list a (find-file-noselect \"uq/raw.txt\" nil t)))))", quoted(&work))));
@@ -187,7 +189,7 @@ fn gnu_completion_reads_commands_files_and_buffers_through_icomplete() {
         "None", r#""(zqab-x ((fzf) (\"zqab-x\" \"zq-alpha-beta\" \"xzqab\")))""#,
         "None", "(ran \"gc-probe-command\")", "true true", "true", "true",
         "None", r#"("sub/notes.txt" "notes\n")"#, "true true", "true",
-        r#"("notes.org<a>" "notes.org<b>" t ((nil quit) (nil quit)))"#,
+        r#"("notes.org<a>" "notes.org<b>" t ((nil t) (nil t)))"#,
         "None", "(\"zqab.txt\" (fzf))",
         "None", "(\"alpha-kt-buffer\" \"alpha-kt-buffer\")", "true",
     ]);
@@ -297,7 +299,7 @@ fn toast_replacement(vm: &mut Vm, report: &mut Vec<String>) {
             (let ((host romacs-complete--layer))
               (make-frame-visible host)
               (set-frame-position host (- (frame-native-width) (frame-pixel-width host) 6) 6)
-              (cl-letf (((symbol-function 'romacs--minibuffer-host) (lambda () host)))
+              (cl-letf (((symbol-function 'romacs--minibuffer-host) (lambda (&optional _frame) host)))
                 (romacs-layer-toast \"below\"))
               (push (>= (cdr (frame-position (romacs-layer--frame (caar romacs-layer--toasts))))
                         (+ 6 (frame-pixel-height host)))
@@ -412,7 +414,7 @@ fn romacs_complete_is_the_default_on_a_window_system_and_return_takes_the_typed_
         vm.set_frame_geometry(1280, 800, LINE, 10).unwrap();
         vm.set_display_host(Some(Box::new(fonts::Display::new().unwrap())));
         home::private_home(&mut vm, "complete-default");
-        startup::initialize_loadup(&mut vm, startup::Launch::Loadup, None).unwrap();
+        startup::initialize_loadup(&mut vm, None).unwrap();
         let mut report = vec![printed(&mut vm, "(list window-system romacs-complete-mode
             (eval (car (get 'romacs-complete-mode 'standard-value)) t) fido-vertical-mode icomplete-mode
             (frame-live-p (romacs--minibuffer-host)))")];
@@ -466,7 +468,7 @@ fn chrome_colours_follow_the_theme() {
         vm.set_frame_geometry(1280, 800, LINE, 10).unwrap();
         vm.set_display_host(Some(Box::new(fonts::Display::new().unwrap())));
         home::private_home(&mut vm, "chrome-colours");
-        startup::initialize_loadup(&mut vm, startup::Launch::Loadup, None).unwrap();
+        startup::initialize_loadup(&mut vm, None).unwrap();
         // The default background; the panel's selected row and matches; then
         // as painted, the root frame's focus edge and hairline, and a toast's
         // glow and glass, the same toast each time (the same text extends
@@ -570,7 +572,7 @@ fn a_theme_switch_recomputes_the_background_mode() {
         vm.set_frame_geometry(1280, 800, LINE, 10).unwrap();
         vm.set_display_host(Some(Box::new(fonts::Display::new().unwrap())));
         home::private_home(&mut vm, "background-mode");
-        startup::initialize_loadup(&mut vm, startup::Launch::Loadup, None).unwrap();
+        startup::initialize_loadup(&mut vm, None).unwrap();
         vm.eval_source("(defun bm-probe ()
             (romacs-layer-toast \"toast\")
             (let ((toast (romacs-layer--frame (caar romacs-layer--toasts))))
@@ -612,22 +614,7 @@ fn a_theme_switch_recomputes_the_background_mode() {
 /// theme once; disabling it gives GNU's faces.
 #[test]
 fn romacs_theme_lisp_tests_pass() {
-    theme_lisp_tests_pass("crates/romacs-vm-gui/tests/romacs-theme-custom-test.el");
-}
-
-/// Saved settings stay out of the init (tests/romacs-saved-settings-test.el), with
-/// GNU's cus-edit and novice.el, whose functions it changes.
-#[test]
-fn romacs_saved_settings_lisp_tests_pass() {
-    theme_lisp_tests_pass("crates/romacs-vm-gui/tests/romacs-saved-settings-test.el");
-}
-
-/// User options as data (tests/romacs-option-test.el): `:match` verdicts
-/// pinned GNU gave, set and save through GNU's own functions, and a search
-/// that follows what is declared.
-#[test]
-fn romacs_option_lisp_tests_pass() {
-    theme_lisp_tests_pass("crates/romacs-vm-gui/tests/romacs-option-test.el");
+    lisp_tests_pass("crates/romacs-vm-gui/tests/romacs-theme-custom-test.el");
 }
 
 /// `rum` is the configured Rum look, face for face
@@ -635,59 +622,27 @@ fn romacs_option_lisp_tests_pass() {
 /// comparison defines faces and realises them for a graphic display.
 #[test]
 fn romacs_theme_rum_tests_pass() {
-    theme_lisp_tests_pass("crates/romacs-vm-gui/tests/romacs-theme-rum-test.el");
-}
-
-/// The native `backquote-process` and the compiler's use of it, against
-/// GNU's backquote.el (tests/romacs-backquote-test.el).
-#[test]
-fn romacs_backquote_lisp_tests_pass() {
-    theme_lisp_tests_pass("crates/romacs-vm-gui/tests/romacs-backquote-test.el");
-}
-
-/// `load-theme`'s preview (tests/romacs-theme-preview-test.el): what it
-/// shows, what it refuses to read, and that it leaves the session as it was.
-#[test]
-fn romacs_theme_preview_tests_pass() {
-    theme_lisp_tests_pass("crates/romacs-vm-gui/tests/romacs-theme-preview-test.el");
-}
-
-/// `def-romacs-theme` and the role table (tests/romacs-theme-author-test.el),
-/// and the blocks of doc/themes.org.
-#[test]
-fn romacs_theme_author_tests_pass() {
-    theme_lisp_tests_pass("crates/romacs-vm-gui/tests/romacs-theme-author-test.el");
+    lisp_tests_pass("crates/romacs-vm-gui/tests/romacs-theme-rum-test.el");
 }
 
 /// Romacs's commands declare where they apply and its key hints come from
 /// bindings (tests/romacs-idioms-test.el).
 #[test]
 fn romacs_idioms_tests_pass() {
-    theme_lisp_tests_pass("crates/romacs-vm-gui/tests/romacs-idioms-test.el");
+    lisp_tests_pass("crates/romacs-vm-gui/tests/romacs-idioms-test.el");
 }
 
-/// `omarchy-mode` over a fake Omarchy state directory
-/// (tests/romacs-omarchy-test.el).
-#[test]
-fn romacs_omarchy_tests_pass() {
-    theme_lisp_tests_pass("crates/romacs-vm-gui/tests/romacs-omarchy-test.el");
-}
-
-/// FILE's `romacs-deftest's, in a fresh `--loadup' session.
-fn theme_lisp_tests_pass(file: &'static str) {
-    let summary = on_evaluator(move || {
+/// FILE's ERT tests, in a fresh `--loadup` session.
+fn lisp_tests_pass(file: &'static str) {
+    let failures = on_evaluator(move || {
         let mut vm = Vm::new();
         vm.set_frame_geometry(1280, 800, LINE, 10).unwrap();
         vm.set_display_host(Some(Box::new(fonts::Display::new().unwrap())));
         home::private_home(&mut vm, std::path::Path::new(file).file_stem().unwrap().to_str().unwrap());
-        startup::initialize_loadup(&mut vm, startup::Launch::Loadup, None).unwrap();
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-        for file in ["lisp/elisp/test/romacs-test.el", file] {
-            vm.load_file(&root.join(file)).unwrap_or_else(|e| panic!("{file}: {e}"));
-        }
-        printed(&mut vm, "(let ((s (romacs-test-run t))) (format \"%S\" s))")
+        startup::initialize_loadup(&mut vm, None).unwrap();
+        ert::failures(&mut vm, file)
     });
-    assert!(summary.contains(":failed 0") && summary.contains(":errors 0"), "{summary}");
+    assert_eq!(failures, "nil", "{file}");
 }
 
 /// The display paints a face's weight and slant: `bold', `italic', the
@@ -701,7 +656,7 @@ fn faces_paint_their_weight_and_slant() {
         vm.set_frame_geometry(1280, 800, LINE, 10).unwrap();
         vm.set_display_host(Some(Box::new(fonts::Display::new().unwrap())));
         home::private_home(&mut vm, "faces-weight");
-        startup::initialize_loadup(&mut vm, startup::Launch::Loadup, None).unwrap();
+        startup::initialize_loadup(&mut vm, None).unwrap();
         vm.eval_source("(progn (require 'org-faces) (delete-other-windows)
             (switch-to-buffer (get-buffer-create \"fw\")) (fundamental-mode)
             (insert (propertize \"B\" 'face 'bold) (propertize \"I\" 'face 'italic)

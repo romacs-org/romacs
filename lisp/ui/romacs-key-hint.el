@@ -21,8 +21,10 @@
 (declare-function keymap-popup-command-description "keymap-popup" (keymap command))
 
 (defconst romacs-key-hint--untyped-events
-  '(menu-bar tool-bar tab-bar header-line mode-line remap keymap-popup)
-  "Events no keyboard types, which a hint never shows.")
+  '(menu-bar tool-bar tab-bar header-line mode-line remap keymap-popup
+    again copy cut execute find insertchar open paste redo undo)
+  "Events a hint never shows: those no keyboard types, and the keys of old
+workstations, which are bound beside the usual ones.")
 
 (defvar-local romacs-key-hint--kept nil
   "(GENERATION MAPS . TABLE): this buffer's hints since its keymaps changed.")
@@ -64,7 +66,7 @@ It changes when a key is rebound or a different set of maps is active."
       (let ((event (aref key i)))
         (setq ok (or (integerp event)
                      (and (symbolp event)
-                          (not (memq event romacs-key-hint--untyped-events))
+                          (not (memq (event-basic-type event) romacs-key-hint--untyped-events))
                           (not (string-match-p "mouse\\|wheel\\|drag" (symbol-name event)))))
               i (1+ i))))
     ok))
@@ -95,19 +97,18 @@ It changes when a key is rebound or a different set of maps is active."
     found))
 
 (defun romacs-key-hint-key (command)
-  "The first typed key that runs COMMAND in the current buffer, or nil.
+  "The key to show for COMMAND in the current buffer, or nil.
 A key another binding shadows is never returned; `:advertised-binding'
-wins when it still runs COMMAND."
+wins when it still runs COMMAND.  Then a key made of
+characters comes before one with a function key: C-x C-f, not <open>."
   (let ((maps (romacs-key-hint--maps)))
     (or (romacs-key-hint--advertised command maps)
-        (let ((keys (where-is-internal command maps)) found)
-          (while (and keys (not found))
-            (let ((key (car keys)))
-              (when (and (romacs-key-hint--typed-p key)
-                         (eq (romacs-key-hint--binding key maps) command))
-                (setq found key)))
-            (setq keys (cdr keys)))
-          found))))
+        (let ((keys (seq-filter (lambda (key)
+                                  (and (romacs-key-hint--typed-p key)
+                                       (eq (romacs-key-hint--binding key maps) command)))
+                                (where-is-internal command maps))))
+          (or (seq-find (lambda (key) (seq-every-p #'integerp key)) keys)
+              (car keys))))))
 
 (defun romacs-key-hint--described (command)
   "COMMAND's popup description in the current buffer's own keymaps, or nil."

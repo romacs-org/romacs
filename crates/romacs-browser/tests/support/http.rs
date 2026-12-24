@@ -1,5 +1,5 @@
 use std::io::{Read, Write};
-use std::net::TcpListener;
+use std::net::{TcpListener, TcpStream};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Duration;
@@ -23,6 +23,22 @@ fn request_head(mut stream: impl Read) -> Option<String> {
 /// A loopback HTTP server that answers each request with what RESPOND
 /// makes of its head, until `stop` is set.
 pub(super) fn http_serve(respond: fn(&str) -> String) -> (String, Arc<AtomicBool>) {
+    let (port, stop) = serve(move |stream| answer(stream, respond));
+    (format!("http://127.0.0.1:{port}/"), stop)
+}
+
+/// Answer the request STREAM brings, if one comes, with what RESPOND makes
+/// of its head.
+pub(super) fn answer(mut stream: impl Read + Write, respond: fn(&str) -> String) {
+    if let Some(head) = request_head(&mut stream) {
+        let _ = stream.write_all(respond(&head).as_bytes());
+        let _ = stream.flush();
+    }
+}
+
+/// The port of a loopback server that gives each connection to TALK, one
+/// after another, until `stop` is set.
+pub(super) fn serve(talk: impl Fn(TcpStream) + Send + 'static) -> (u16, Arc<AtomicBool>) {
     let listener = TcpListener::bind("127.0.0.1:0").expect("loopback listener");
     listener.set_nonblocking(true).expect("nonblocking");
     let port = listener.local_addr().expect("addr").port();
@@ -31,19 +47,17 @@ pub(super) fn http_serve(respond: fn(&str) -> String) -> (String, Arc<AtomicBool
     std::thread::spawn(move || {
         while !stopped.load(Ordering::Acquire) {
             match listener.accept() {
-                Ok((mut stream, _)) => {
+                Ok((stream, _)) => {
                     let _ = stream.set_nonblocking(false);
                     let _ = stream.set_read_timeout(Some(Duration::from_millis(500)));
-                    if let Some(head) = request_head(&mut stream) {
-                        let _ = stream.write_all(respond(&head).as_bytes());
-                    }
+                    talk(stream);
                 }
                 Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => std::thread::sleep(Duration::from_millis(5)),
                 Err(_) => break,
             }
         }
     });
-    (format!("http://127.0.0.1:{port}/"), stop)
+    (port, stop)
 }
 
 /// A minimal single-response loopback HTTP server counting GET hits until `stop` is set.

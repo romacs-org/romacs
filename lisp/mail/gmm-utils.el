@@ -87,14 +87,6 @@ ARGS are passed to `message'."
 	(sit-for duration))))
   nil)
 
-;;;###autoload
-(defun gmm-widget-p (symbol)
-  "Non-nil if SYMBOL is a widget."
-  (get symbol 'widget-type))
-
-(autoload 'widget-create-child-value "wid-edit")
-(autoload 'widget-default-get "wid-edit")
-
 ;; Note: The format of `gmm-tool-bar-item' may change if some future Emacs
 ;; version will provide customizable tool bar buttons using a different
 ;; interface.

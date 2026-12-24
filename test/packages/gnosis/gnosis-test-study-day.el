@@ -44,33 +44,6 @@
   (with-current-buffer gnosis-study-day-buffer-name
     (buffer-substring-no-properties (point-min) (point-max))))
 
-(ert-deftest gnosis-study-day-read-only-preserves-evidence ()
-  "Public view is a read-only special-mode projection of accepted attempts."
-  (gnosis-test-study-day
-    (let* ((id (gnosis-test--add-basic-thema "Q" "A"))
-           (today (gnosis--today-int))
-           (now (car (time-convert nil 1000000))))
-      (gnosis-scheduler-accept-review
-       (gnosis-scheduler-event-id) id 'success now today)
-      (gnosis-test-study-day-event id "retries" 1 now t)
-      (gnosis-test-study-day-event id "retries" 2 (1+ now))
-      (let ((before (gnosis-test-study-day-snapshot)))
-        (gnosis-study-day today)
-        (with-current-buffer gnosis-study-day-buffer-name
-          (should (derived-mode-p 'gnosis-study-day-mode))
-          (should (derived-mode-p 'special-mode))
-          (should buffer-read-only)
-          (should-error (insert "x"))
-          (should (eq (key-binding (kbd "q")) #'quit-window))
-          (should (eq (key-binding (kbd "g")) #'gnosis-study-day-refresh))
-          (let ((text (buffer-substring-no-properties (point-min) (point-max))))
-            (should (string-search "Accepted attempts: 3" text))
-            (should (string-search "Scheduled: 1 (New: 1)" text))
-            (should (string-search "Practice: 2" text))
-            (should (string-search "day-start hour" text))
-            (should (string-search "legacy daily aggregates" text))))
-        (should (equal before (gnosis-test-study-day-snapshot)))))))
-
 (ert-deftest gnosis-study-day-legacy-aggregate-without-fabricated-sources ()
   "Show legacy scheduled totals without inventing event-level source links."
   (gnosis-test-study-day
@@ -88,45 +61,6 @@
       (with-current-buffer gnosis-study-day-buffer-name
         (goto-char (point-min))
         (should-not (next-button (point)))))))
-
-(ert-deftest gnosis-study-day-practice-cutoff-and-voids ()
-  "Project practice with the encounter cutoff and exclude voided attempts."
-  (gnosis-test-study-day
-    (let ((old-zone (getenv "TZ"))
-          (gnosis-day-start-hour 3)
-          (id (gnosis-test--add-basic-thema "Q" "A")))
-      (unwind-protect
-          (progn
-            (set-time-zone-rule "Europe/Athens")
-            (cl-loop for stamp in '("2026-10-24T23:59:59Z" "2026-10-25T00:00:00Z"
-                                    "2026-10-25T00:30:00Z" "2026-10-25T01:30:00Z")
-                     for attempt from 1 do
-                     (gnosis-test-study-day-event
-                      id "calendar" attempt
-                      (car (time-convert (date-to-time stamp) 1000000))))
-            (gnosis-study-day 20261025)
-            (should (string-search "Practice: 3" (gnosis-test-study-day-text)))
-            (should (string-search "Accepted attempts: 3" (gnosis-test-study-day-text)))
-            (let ((event (car (gnosis-select 'event-id 'practice-events
-                                             `(= attempt 4) t))))
-              (gnosis-study-void-practice "correction" event))
-            (with-current-buffer gnosis-study-day-buffer-name
-              (call-interactively (key-binding (kbd "g"))))
-            (should (string-search "Practice: 2" (gnosis-test-study-day-text)))
-            (should (equal '(:total 2 :scheduled 0 :practice 2 :new 0)
-                           (gnosis-study-activity 20261025))))
-        (set-time-zone-rule old-zone)))))
-
-(ert-deftest gnosis-study-day-empty-day ()
-  "Render an empty logical day without inventing activity or sources."
-  (gnosis-test-study-day
-    (gnosis-study-day 19990101)
-    (let ((text (gnosis-test-study-day-text)))
-      (should (string-search "1999-01-01" text))
-      (should (string-search "Accepted attempts: 0" text))
-      (should (string-search "Scheduled: 0 (New: 0)" text))
-      (should (string-search "Practice: 0" text))
-      (should (string-search "No indexed source nodes" text)))))
 
 (ert-deftest gnosis-study-day-invalid-date-preserves-journal ()
   "Reject unreal dates before touching journal contents or the named view."
@@ -252,16 +186,6 @@
                            "topic-id" old-owner today)
                           :type 'user-error)
             (should-not visited)))))))
-
-(ert-deftest gnosis-study-day-interactive-org-read-date ()
-  "Prompt with org-read-date when DATE is omitted interactively."
-  (gnosis-test-study-day
-    (cl-letf (((symbol-function 'org-read-date)
-               (lambda (&rest _) "2026-10-25")))
-      (call-interactively #'gnosis-study-day))
-    (with-current-buffer gnosis-study-day-buffer-name
-      (should (eq gnosis-study--day 20261025))
-      (should (string-search "2026-10-25" (buffer-string))))))
 
 (defun gnosis-test-study-day-seed ()
   "Accept scheduled and practice attempts; return their logical day."

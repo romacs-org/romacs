@@ -7,6 +7,8 @@
 //! would still recompile it.
 // Linux's: world images are written from the world arena, which macOS does not have (src/world/arena.rs).
 #![cfg(target_os = "linux")]
+#[path = "support/compiled_store.rs"]
+mod compiled_store;
 use std::path::Path;
 use std::process::Command;
 
@@ -37,6 +39,7 @@ fn compiled_lisp_holds_over_a_copy_of_the_files_it_stat() {
     let root = std::env::temp_dir().join(format!("romacs-copied-inputs-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(root.join("lib")).unwrap();
+    compiled_store::seed(&root.join("store"));
     let data = root.join("lib/t-copied.dat");
     std::fs::write(&data, "data").unwrap();
     std::fs::write(root.join("lib/t-copied.el"), format!(";;; -*- lexical-binding: t -*-\n\

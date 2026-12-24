@@ -188,7 +188,8 @@
     (8 "parent" ,(romacs-agent-tools-summary-tests--id 2) "status" "waiting" "waitingOn" (("queuedMessages" . 1))
        "queued" [(("firstLine" . "Queued") ("from" . :null) ("messageNumber" . :null) ("sentAt" . :null))]
        "stateKey" "queued" "next" "Only its failure wakes you. Continue independent work or end your turn. Do not poll.")
-    (9 "title" "Row only" "model" "stored-model")
+    ;; Its host's status says no count.
+    (9 "title" "Row only" "model" "stored-model" "turns" :null)
     (10 "cost" 1.25 "cwd" "/var/tmp/remote" "harness" "codex" "model" "remote-model"
         "next" "Its end wakes you with its result. Continue independent work or end your turn. Do not poll."
         "provider" "remote-codex" "state" "running" "status" "running" "title" "Remote task"
@@ -205,7 +206,7 @@
                   "provider" "claude" "result" :null "role" :null "state" "idle" "status" "idle"
                   "taskId" id "title" (format "Task %d" number) "turns" 0 "worktree" :null
                   ;; What it does now, as its summary says.
-                  "stateKey" "idle" "activity" "idle" "activeTool" :null "turnStartedAt" :null
+                  "objective" :null "stateKey" "idle" "activity" "idle" "activeTool" :null "turnStartedAt" :null
                   "lastActivityAt" (+ 500.0 number) "watchUnit" :null "contextUsed" :null
                   "contextWindow" :null "workers" []
                   ;; The caller's messages to it, and what waits for it: none here.

@@ -1,4 +1,4 @@
-;;; informat.el --- info support functions package for Emacs  -*- lexical-binding: t; -*-
+;;; informat.el --- info support functions  -*- lexical-binding: t; -*-
 
 ;; Copyright (C) 1986, 2001-2026 Free Software Foundation, Inc.
 
@@ -447,9 +447,9 @@ Check that every node pointer points to an existing node."
 ;;;###autoload
 (defun batch-info-validate ()
   "Run `Info-validate' on the files remaining on the command line.
-Must be used only with -batch, and kills Emacs on completion.
+Must be used only with -batch, and kills Romacs on completion.
 Each file will be processed even if an error occurred previously.
-For example, invoke \"emacs -batch -f batch-info-validate $info/ ~/*.info\""
+For example, invoke \"romacs --batch -f batch-info-validate $info/ ~/*.info\""
   (if (not noninteractive)
       (error "batch-info-validate may only be used -batch"))
   (let ((version-control t)

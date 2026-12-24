@@ -12,6 +12,7 @@
 
 ;;; Code:
 
+(require 'org-id)
 (require 'gnosis)
 
 (defvar gnosis-test--db-file nil
@@ -43,7 +44,8 @@ Capture them before any test body can change the file."
 
 (defmacro gnosis-test-with-db (&rest body)
   "Run BODY with an isolated temporary Gnosis environment.
-Rebind the database, data directory, and version-control guards."
+Rebind the database, data directory, version-control guards and Org's ID
+map, so no ID of a test leads to a real note."
   (declare (indent 0) (debug t))
   `(let* ((gnosis-test--dir (make-temp-file "gnosis-test-" t))
           (gnosis-dir (file-name-as-directory gnosis-test--dir))
@@ -51,7 +53,10 @@ Rebind the database, data directory, and version-control guards."
           (gnosis-testing t)
           (gnosis-vc-auto-push nil)
           (gnosis-db--failed-integrity (make-hash-table :test 'equal))
-          (gnosis--id-cache nil))
+          (gnosis--id-cache nil)
+          (org-id-locations (make-hash-table :test 'equal))
+          (org-id-files nil)
+          (org-id-locations-file (expand-file-name "org-ids" gnosis-dir)))
      (unwind-protect
          (progn
            (gnosis-test--prepare-db gnosis-test--db-file)
@@ -81,6 +86,17 @@ SUSPEND: 1 to suspend, 0 or nil for active."
       (cl-loop for tag in tags
 	       do (gnosis--insert-into 'thema-tag `([,id ,tag]))))
     id))
+
+(defun gnosis-test-safety-snapshot (file)
+  "Return schema/version and all table rows of FILE without initialization."
+  (let ((db (sqlite-open file)))
+    (unwind-protect
+        (list (sqlite-select db "PRAGMA user_version")
+              (sqlite-select db "SELECT type, name, tbl_name, sql FROM sqlite_master ORDER BY type, name")
+              (mapcar (lambda (row)
+                        (cons (car row) (sqlite-select db (format "SELECT * FROM %s ORDER BY 1" (car row)))))
+                      (sqlite-select db "SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")))
+      (sqlite-close db))))
 
 (provide 'gnosis-test-helpers)
 ;;; gnosis-test-helpers.el ends here

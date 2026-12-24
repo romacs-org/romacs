@@ -54,7 +54,7 @@
     (should (string-search from text))
     (with-temp-file file (insert (string-replace from to text)))))
 
-(ert-deftest gnosis-test-library-add ()
+(ert-deftest gnosis-test-library-add-returns-indexed-node ()
   "Adding a document writes one tagged node, indexes it and returns its plist."
   (gnosis-test-library--with-vault
     (let* ((doc (gnosis-test-library--doc docs "anatomy.pdf"))
@@ -63,50 +63,51 @@
                           :edition "41st" :identifier "isbn-1" :tags ("anatomy" "usmle"))))
            (id (plist-get source :id))
            (node-file (plist-get source :node-file)))
+      (should (string-match-p "\\`[0-9a-f-]\\{36\\}\\'" id))
       (should (equal (cl-loop for (key value) on source by #'cddr
                               unless (memq key '(:id :node-file)) nconc (list key value))
                      (list :file doc :title "Gray's Anatomy" :author "Henry Gray"
                            :year 1858 :edition "41st" :identifier "isbn-1"
                            :tags '("anatomy" "usmle"))))
+      (should (file-in-directory-p node-file (expand-file-name "library" gnosis-nodes-dir)))
+      (should (string-match-p ":LIBRARY_FILE: " (gnosis-test-library--text node-file)))
       (should (equal (gnosis-select 'title 'nodes `(= id ,id) t) '("Gray's Anatomy")))
       (should (member "library" (gnosis-select 'tag 'node-tag `(= node-id ,id) t)))
+      (should-not (gnosis-library-source nil))
+      (should-not (gnosis-library-source ""))
       (should (equal (gnosis-library-source id) source))
       ;; Only the node is written: the document is not copied.
       (should (equal (directory-files docs nil "\\`[^.]") '("anatomy.pdf")))
-      (should (equal (directory-files (expand-file-name "library" gnosis-nodes-dir) t "\\`[^.]")
-                     (list node-file)))
-      ;; A second source of the same title gets its own node.
-      (let ((second (gnosis-library-add (gnosis-test-library--doc docs "Robbins.pdf")
-                                        '(:title "Gray's Anatomy" :tags ("library" "path")))))
-        (should (equal (gnosis-library-source id) source))
-        (should-not (equal node-file (plist-get second :node-file)))
-        (should (equal '(("path") nil) (list (plist-get second :tags)
-                                             (plist-get second :author)))))
-      (should (equal "Untitled Notes"
-                     (plist-get (gnosis-library-add
-                                 (gnosis-test-library--doc docs "Untitled Notes.pdf"))
-                                :title)))
-      (dolist (unknown '(nil "" "no-such-id"))
-        (should-not (gnosis-library-source unknown))))))
+      (should (equal (directory-files (file-name-directory node-file) nil "\\`[^.]")
+                     (list (file-name-nondirectory node-file)))))))
 
-(ert-deftest gnosis-test-library-add-refusals ()
-  "Bad metadata and files, and anything already catalogued, are refused."
+(ert-deftest gnosis-test-library-add-defaults-and-validation ()
+  "The title defaults to the file name; bad metadata, tags and files are refused."
   (gnosis-test-library--with-vault
-    (let* ((doc (gnosis-test-library--doc docs "a.pdf"))
-           (other (gnosis-test-library--doc docs "b.pdf"))
-           (alias (expand-file-name "alias.pdf" docs))
-           (held (gnosis-library-add doc '(:identifier "doi:1"))))
+    (let ((doc (gnosis-test-library--doc docs "Robbins Pathology.pdf")))
+      (should-error (gnosis-library-add (expand-file-name "absent.pdf" docs)) :type 'user-error)
+      (should-error (gnosis-library-add docs) :type 'user-error)
+      (should-error (gnosis-library-add doc '(:titel "x")) :type 'user-error)
+      (should-error (gnosis-library-add doc '(:tags ("two words"))) :type 'user-error)
+      (should-error (gnosis-library-add doc '(:author "a\nb")) :type 'user-error)
+      (should (null (gnosis-library-sources)))
+      (let ((source (gnosis-library-add doc '(:tags ("library" "path")))))
+        (should (equal (plist-get source :title) "Robbins Pathology"))
+        (should (equal (plist-get source :tags) '("path")))
+        (should (null (plist-get source :author)))))))
+
+(ert-deftest gnosis-test-library-rejects-duplicates ()
+  "A file already catalogued, under any name, or a known identifier is refused."
+  (gnosis-test-library--with-vault
+    (let ((doc (gnosis-test-library--doc docs "a.pdf"))
+          (other (gnosis-test-library--doc docs "b.pdf"))
+          (alias (expand-file-name "alias.pdf" docs)))
       (make-symbolic-link doc alias)
-      (pcase-dolist (`(,file ,metadata)
-                     `((,(expand-file-name "absent.pdf" docs)) (,docs)
-                       (,other (:titel "x")) (,other (:tags ("two words")))
-                       (,other (:author "a\nb")) (,other (:identifier "doi:1"))
-                       (,doc) (,alias)))
-        (ert-info ((format "%s %S" file metadata))
-          (should-error (gnosis-library-add file metadata) :type 'user-error)))
-      (should (equal (list held) (gnosis-library-sources)))
-      (should (= 1 (length (directory-files (file-name-directory (plist-get held :node-file))
-                                            nil "\\`[^.]")))))))
+      (gnosis-library-add doc '(:identifier "doi:1"))
+      (should-error (gnosis-library-add doc) :type 'user-error)
+      (should-error (gnosis-library-add alias) :type 'user-error)
+      (should-error (gnosis-library-add other '(:identifier "doi:1")) :type 'user-error)
+      (should (= 1 (length (gnosis-library-sources)))))))
 
 (ert-deftest gnosis-test-library-sources-are-tagged-root-nodes ()
   "Only root nodes tagged library are sources, sorted by title."
@@ -116,90 +117,120 @@
            (plain (expand-file-name "plain.org" gnosis-nodes-dir)))
       (with-temp-file plain
         (insert ":PROPERTIES:\n:ID: plain-id\n:END:\n#+title: Plain\n#+filetags: :library:\n"))
+      (gnosis-nodes-update-file plain)
       ;; A heading with an ID inherits the library file tag but is a note, not a source.
-      (write-region "* Chapter one\n:PROPERTIES:\n:ID: chapter-id\n:END:\n"
-                    nil (plist-get b :node-file) t 'silent)
-      (mapc #'gnosis-nodes-update-file (list plain (plist-get b :node-file)))
+      (with-temp-buffer
+        (insert-file-contents (plist-get b :node-file))
+        (goto-char (point-max))
+        (insert "* Chapter one\n:PROPERTIES:\n:ID: chapter-id\n:END:\n")
+        (write-region nil nil (plist-get b :node-file)))
+      (gnosis-nodes-update-file (plist-get b :node-file))
       (should (member "library" (gnosis-select 'tag 'node-tag '(= node-id "chapter-id") t)))
       (should (equal (mapcar (lambda (s) (plist-get s :id)) (gnosis-library-sources))
                      (list (plist-get a :id) (plist-get b :id))))
-      (should-not (gnosis-library-source "plain-id"))
-      (should-not (gnosis-library-source "chapter-id")))))
+      (should (null (gnosis-library-source "plain-id")))
+      (should (null (gnosis-library-source "chapter-id")))
+      (should (null (gnosis-library-source "no-such-id"))))))
 
-(ert-deftest gnosis-test-library-org-text-is-the-catalog ()
-  "Metadata edited in the node's Org text is what the catalog returns."
+(ert-deftest gnosis-test-library-relative-path-and-rebuild ()
+  "A relative path is the node's; a forced index rebuild keeps the catalog."
   (gnosis-test-library--with-vault
     (let* ((doc (gnosis-test-library--doc docs "a.pdf"))
-           (source (gnosis-library-add doc '(:title "Old" :author "Ann" :year "2001"
-                                             :identifier "isbn")))
-           (id (plist-get source :id))
+           (source (gnosis-library-add doc '(:title "A" :tags ("anatomy"))))
            (node-file (plist-get source :node-file))
-           (link (expand-file-name "note.org" docs))
-           (author (lambda () (cdr (assoc "AUTHOR" (gnosis-library--file-properties link)))))
            (default-directory temporary-file-directory))
-      (should (eql (plist-get source :year) 2001))
-      (make-symbolic-link node-file link)
-      (should (equal "Ann" (funcall author)))
-      ;; An edit that keeps the size is still a change.
-      (gnosis-test-library--replace node-file ":AUTHOR: Ann" ":AUTHOR: Eve")
-      (should (equal "Eve" (funcall author)))
-      (pcase-dolist (`(,from ,to)
-                     `((":AUTHOR: Eve" ":AUTHOR: Bob\n:EDITION: 2nd")
-                       (":YEAR: 2001" ":YEAR: c. 1900")
-                       (":IDENTIFIER: isbn" ":IDENTIFIER:  ")
-                       ("#+title: Old" "#+title: New")
-                       (":library:" ":library:exam_step1:")
-                       ;; A relative path is the node's.
-                       (,(concat ":LIBRARY_FILE: " (abbreviate-file-name doc))
-                        ,(concat ":LIBRARY_FILE: "
-                                 (file-relative-name doc (file-name-directory node-file))))))
-        (gnosis-test-library--replace node-file from to))
-      (gnosis-nodes-update-file node-file)
-      ;; A changed note is read again, also through a link to it.
-      (should (equal "Bob" (funcall author)))
-      (let ((edited (list :id id :file doc :title "New" :author "Bob" :year "c. 1900"
-                          :edition "2nd" :identifier nil :tags '("exam_step1")
-                          :node-file node-file)))
-        (should (equal edited (gnosis-library-source id)))
+      (gnosis-test-library--replace
+       node-file (concat ":LIBRARY_FILE: " (abbreviate-file-name doc))
+       (concat ":LIBRARY_FILE: "
+               (file-relative-name doc (file-name-directory node-file))))
+      (should (equal (plist-get (gnosis-library-source (plist-get source :id)) :file) doc))
+      (let ((before (gnosis-library-sources)))
         (gnosis-nodes-db-sync 'force)
-        (should (equal (list edited) (gnosis-library-sources)))))))
+        (should (equal (gnosis-library-sources) before))
+        (should (equal (plist-get (car before) :tags) '("anatomy")))))))
+
+(ert-deftest gnosis-test-library-metadata-edited-in-org ()
+  "Metadata edited in the node's Org text is what the catalog returns."
+  (gnosis-test-library--with-vault
+    (let* ((source (gnosis-library-add (gnosis-test-library--doc docs "a.pdf")
+                                       '(:title "Old" :author "Ann" :year "2001")))
+           (id (plist-get source :id))
+           (node-file (plist-get source :node-file)))
+      (should (eql (plist-get source :year) 2001))
+      (gnosis-test-library--replace node-file ":AUTHOR: Ann" ":AUTHOR: Bob\n:EDITION: 2nd")
+      (gnosis-test-library--replace node-file ":YEAR: 2001" ":YEAR: c. 1900")
+      (gnosis-test-library--replace node-file "#+title: Old" "#+title: New")
+      (gnosis-test-library--replace node-file ":library:" ":library:exam_step1:")
+      (gnosis-nodes-update-file node-file)
+      (let ((edited (gnosis-library-source id)))
+        (should (equal (plist-get edited :title) "New"))
+        (should (equal (plist-get edited :author) "Bob"))
+        (should (equal (plist-get edited :edition) "2nd"))
+        (should (equal (plist-get edited :year) "c. 1900"))
+        (should (equal (plist-get edited :tags) '("exam_step1")))))))
+
+(ert-deftest gnosis-test-library-source-note-through-link ()
+  (gnosis-test-library--with-vault
+    (let* ((source (gnosis-library-add (gnosis-test-library--doc docs "a.pdf") '(:author "Ann")))
+           (file (plist-get source :node-file))
+           (link (expand-file-name "note.org" docs)))
+      (make-symbolic-link file link)
+      (should (equal "Ann" (cdr (assoc "AUTHOR" (gnosis-library--file-properties link)))))
+      (gnosis-test-library--replace file ":AUTHOR: Ann" ":AUTHOR: Maria")
+      (should (equal "Maria" (cdr (assoc "AUTHOR" (gnosis-library--file-properties link)))))
+      (should-not (gnosis-library--file-properties docs)))))
 
 (ert-deftest gnosis-test-library-relocate-keeps-notes ()
-  "Relocating changes only the document path, and refuses what it cannot hold."
+  "Relocating changes only the document path; the ID, metadata and notes stay."
   (gnosis-test-library--with-vault
     (let* ((source (gnosis-library-add (gnosis-test-library--doc docs "a.pdf")
                                        '(:author "Ann" :tags ("anatomy"))))
-           (other (gnosis-library-add (gnosis-test-library--doc docs "b.pdf")))
            (id (plist-get source :id))
            (node-file (plist-get source :node-file))
-           (moved (gnosis-test-library--doc docs "moved/a.pdf"))
-           before)
-      (write-region (concat "* Notes\nSee [[id:" id "][itself]].\n:LIBRARY_FILE: mine\n")
-                    nil node-file t 'silent)
+           (moved (gnosis-test-library--doc docs "moved/a.pdf")))
+      (with-temp-buffer
+        (insert-file-contents node-file)
+        (goto-char (point-max))
+        (insert "* Notes\nSee [[id:" id "][itself]].\n")
+        (write-region nil nil node-file))
       (gnosis-nodes-update-file node-file)
-      (setq before (gnosis-test-library--text node-file))
-      (pcase-dolist (`(,id ,file) `((,id ,(expand-file-name "x.pdf" docs))
-                                    (,id ,(plist-get other :file))
-                                    ("no-such-id" ,moved)))
-        (ert-info ((format "%s %s" id file))
-          (should-error (gnosis-library-relocate id file) :type 'user-error)))
+      (let ((before (gnosis-test-library--text node-file))
+            (relocated (gnosis-library-relocate id moved)))
+        (should (equal (plist-get relocated :file) moved))
+        (should (equal (plist-put (copy-sequence relocated) :file nil)
+                       (plist-put (copy-sequence source) :file nil)))
+        (should (equal (plist-get relocated :author) "Ann"))
+        (should (equal (plist-get relocated :tags) '("anatomy")))
+        (should (equal (string-replace (abbreviate-file-name moved)
+                                       (abbreviate-file-name (plist-get source :file))
+                                       (gnosis-test-library--text node-file))
+                       before))))))
+
+(ert-deftest gnosis-test-library-relocate-refusals ()
+  "Relocation refuses missing targets, held files, unknown IDs and unsaved buffers."
+  (gnosis-test-library--with-vault
+    (let* ((a (gnosis-library-add (gnosis-test-library--doc docs "a.pdf")))
+           (b (gnosis-library-add (gnosis-test-library--doc docs "b.pdf")))
+           (moved (gnosis-test-library--doc docs "c.pdf"))
+           (node-file (plist-get a :node-file)))
+      (should-error (gnosis-library-relocate (plist-get a :id) (expand-file-name "x.pdf" docs))
+                    :type 'user-error)
+      (should-error (gnosis-library-relocate (plist-get a :id) (plist-get b :file))
+                    :type 'user-error)
+      (should-error (gnosis-library-relocate "no-such-id" moved) :type 'user-error)
       (with-current-buffer (find-file-noselect node-file)
         (goto-char (point-max))
         (insert "unsaved note\n")
-        (should-error (gnosis-library-relocate id moved) :type 'user-error)
-        (should (string-suffix-p "unsaved note\n" (buffer-string)))
-        (should (equal before (gnosis-test-library--text node-file)))
+        (should-error (gnosis-library-relocate (plist-get a :id) moved) :type 'user-error)
+        (should (string-search "unsaved note" (buffer-string)))
+        (should-not (string-search "unsaved note" (gnosis-test-library--text node-file)))
         ;; Once saved, the visiting buffer follows the relocation.
         (save-buffer)
-        (let ((relocated (gnosis-library-relocate id moved)))
-          (should (equal relocated (plist-put (copy-sequence source) :file moved)))
-          (should (equal relocated (gnosis-library-source id))))
+        (gnosis-library-relocate (plist-get a :id) moved)
         (should-not (buffer-modified-p))
-        (should (equal (buffer-string) (gnosis-test-library--text node-file)))
-        (should (equal (string-replace (abbreviate-file-name moved)
-                                       (abbreviate-file-name (plist-get source :file))
-                                       (buffer-string))
-                       (concat before "unsaved note\n")))))))
+        (should (string-search (abbreviate-file-name moved) (buffer-string)))
+        (should (string-search "unsaved note" (buffer-string))))
+      (should (equal (plist-get (gnosis-library-source (plist-get a :id)) :file) moved)))))
 
 (defun gnosis-test-library--pdf (file pages)
   "Write a minimal PDF of PAGES blank pages to FILE and return FILE."
@@ -219,23 +250,30 @@
     (let ((coding-system-for-write 'binary)) (write-region out nil file nil 'silent))
     file))
 
+(ert-deftest gnosis-test-library-open ()
+  "Opening shows the document, and refuses a missing one or a bad page."
+  (gnosis-test-library--with-vault
+    (let* ((doc (gnosis-test-library--doc docs "notes.txt"))
+           (id (plist-get (gnosis-library-add doc) :id))
+           (buffer (gnosis-library-open id)))
+      (should (equal (buffer-file-name buffer) doc))
+      (should-error (gnosis-library-open id 0) :type 'user-error)
+      (should-error (gnosis-library-open "no-such-id") :type 'user-error)
+      (kill-buffer buffer)
+      (delete-file doc)
+      (should-error (gnosis-library-open id) :type 'user-error))))
+
 (defvar documents--pending)
 (defvar documents--page)
 
-(ert-deftest gnosis-test-library-open ()
-  "Opening shows the document at its page; a missing one or a bad page is refused."
+(ert-deftest gnosis-test-library-open-physical-page ()
+  "Opening a PDF source at a page shows it in the viewer at that file page."
   (gnosis-test-library--with-vault
-    (let* ((doc (gnosis-test-library--doc docs "notes.txt"))
-           (pdf (gnosis-test-library--pdf (expand-file-name "three.pdf" docs) 3))
-           (text-id (plist-get (gnosis-library-add doc) :id))
-           (pdf-id (plist-get (gnosis-library-add pdf) :id)))
-      (should (equal doc (buffer-file-name (gnosis-library-open text-id))))
-      (delete-file doc)
-      (pcase-dolist (`(,id ,page) `((,text-id nil) (,pdf-id 0) (,pdf-id 4) ("no-such-id" nil)))
-        (ert-info ((format "%s page %s" id page))
-          (should-error (gnosis-library-open id page) :type 'user-error)))
+    (let* ((pdf (gnosis-test-library--pdf (expand-file-name "three.pdf" docs) 3))
+           (id (plist-get (gnosis-library-add pdf) :id)))
+      (should-error (gnosis-library-open id 4) :type 'user-error)
       (should-not (get-file-buffer pdf))
-      (with-current-buffer (gnosis-library-open pdf-id 3)
+      (with-current-buffer (gnosis-library-open id 3)
         (should (derived-mode-p 'documents-mode))
         (should (equal buffer-file-name pdf))
         ;; The page is shown once the view opens, or queued until it does.

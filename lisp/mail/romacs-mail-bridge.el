@@ -11,6 +11,7 @@
 (require 'cl-lib)
 (require 'romacs-mail)
 
+(declare-function romacs-mail-tree--row-at-point "romacs-mail-tree-rows" ())
 (declare-function romacs-list-row "romacs-list" ())
 (declare-function romacs-mail-show--compute-body-data "romacs-mail-message" (msg))
 (declare-function romacs-mail-show-flat "romacs-mail-show" (thread-id &optional keep-unread terms))
@@ -24,7 +25,6 @@
 (defvar romacs-mail-tree--thread-id)
 (defvar romacs-mail-tree--filter)
 (defvar romacs-mail-tree--query)
-(defvar romacs-mail-tree--by-id)
 (defvar romacs-mail-search--query)
 (defvar romacs-mail-search--filter)
 (defvar romacs-mail-compose-minor-mode)
@@ -56,14 +56,14 @@
         (let* ((msg (or (get-text-property (point) 'romacs-mail-message)
                         (car (last romacs-mail-show--messages))))
                (mid (or romacs-mail-show--message-id
-                        (and (hash-table-p msg) (gethash "id" msg)))))
+                        (and (hash-table-p msg) (romacs-mail-name msg)))))
           (list :kind "show" :buffer (buffer-name buffer)
                 :thread romacs-mail-show--thread-id :message mid
                 :subject (and (hash-table-p msg) (gethash "subject" msg))
                 :from (and (hash-table-p msg) (gethash "from" msg)))))
        ((derived-mode-p 'romacs-mail-tree-mode)
         (let* ((mid (get-text-property (pos-bol) 'romacs-list-id))
-               (row (and mid romacs-mail-tree--by-id (gethash mid romacs-mail-tree--by-id))))
+               (row (and mid (romacs-mail-tree--row-at-point))))
           (list :kind "tree" :buffer (buffer-name buffer)
                 :thread romacs-mail-tree--thread-id :message mid
                 :subject (and (hash-table-p row) (gethash "subject" row))
@@ -74,30 +74,31 @@
                (meta (and (vectorp cells) (>= (length cells) 7) (aref cells 6))))
           (list :kind "search" :buffer (buffer-name buffer)
                 :query romacs-mail-search--query :filter romacs-mail-search--filter
-                :thread (plist-get meta :id) :subject (plist-get meta :subject))))
+                :thread (plist-get meta :thread) :subject (plist-get meta :subject))))
        ((derived-mode-p 'romacs-mail-home-mode)
         (list :kind "home" :buffer (buffer-name buffer)))
        ((bound-and-true-p romacs-mail-compose-minor-mode)
         (romacs-mail-send-context buffer))))))
 
-(defun romacs-mail-find-view-buffer (thread-id &optional message-id)
-  "Find a live mail view buffer displaying THREAD-ID or MESSAGE-ID, or nil."
+(defun romacs-mail-find-view-buffer (thread &optional message)
+  "Find a live mail view buffer of the mails THREAD or MESSAGE, or nil."
   (cl-find-if
    (lambda (buf)
      (when-let* ((ctx (romacs-mail-view-context buf))
                  ((member (plist-get ctx :kind) '("show" "tree"))))
-       (or (and thread-id (eql (plist-get ctx :thread) thread-id))
-           (and message-id (eql (plist-get ctx :message) message-id)))))
+       (or (and thread (equal (plist-get ctx :thread) thread))
+           (and message (equal (plist-get ctx :message) message)))))
    (buffer-list)))
 
-(defun romacs-mail-open-thread-buffer (thread-id &optional query keep-unread)
-  "Open THREAD-ID in a mail view buffer without changing windows, returning it.
-QUERY marks matches in tree view; KEEP-UNREAD leaves unread messages unread."
+(defun romacs-mail-open-thread-buffer (thread &optional query keep-unread)
+  "Open the thread of the mail THREAD and return its buffer.
+No window changes.  QUERY marks matches in tree view; KEEP-UNREAD leaves
+unread messages unread."
   (require 'romacs-mail-show)
   (save-window-excursion
     (if keep-unread
-        (romacs-mail-show-flat thread-id t)
-      (romacs-mail-show thread-id query))
+        (romacs-mail-show-flat thread t)
+      (romacs-mail-show thread query))
     (current-buffer)))
 
 (provide 'romacs-mail-bridge)

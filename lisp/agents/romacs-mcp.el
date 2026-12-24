@@ -214,19 +214,45 @@ Return non-nil when it was answered now, not deferred, held or quit."
 
 ;;; Incoming requests
 
+(defun romacs-mcp--capacity (peer message)
+  "Queue limit for MESSAGE, nil for a repeated handshake step from PEER."
+  (let ((method (and message (gethash "method" message))))
+    (if (not (member method '("romacs/hello" "initialize" "notifications/initialized")))
+        romacs-mcp--queue-limit
+      (unless (cl-some (lambda (request)
+                         (and (eq peer (plist-get request :peer))
+                              (when-let* ((queued (plist-get request :message)))
+                                (equal method (gethash "method" queued)))))
+                       romacs-mcp--queue)
+        (+ romacs-mcp--queue-limit 3)))))
+
 (defun romacs-mcp--enqueue (peer message &optional failure)
   "Enqueue validated MESSAGE or framing FAILURE for PEER with bounded quotas."
-  (if (or (>= (length romacs-mcp--queue) romacs-mcp--queue-limit)
+  (let ((capacity (romacs-mcp--capacity peer message)))
+    (cond
+     ((not capacity)
+      (when-let* ((id (gethash "id" message)))
+        (romacs-mcp--send (list :peer peer :generation romacs-mcp--generation)
+                          (romacs-agent-rpc-error id -32602 "handshake" "Handshake step already queued"))))
+     ((or (>= (length romacs-mcp--queue) capacity)
           (>= (cl-count peer romacs-mcp--queue :key (lambda (r) (plist-get r :peer)))
               romacs-mcp--peer-queue-limit))
-      (romacs-mcp--close peer)
-    (let ((request (list :peer peer :generation romacs-mcp--generation
-                         :message message :error failure :cancelled nil :held nil :quit nil
-                         :arrived (float-time))))
-      (setq romacs-mcp--queue (nconc romacs-mcp--queue (list request)))
-      (when-let* (((hash-table-p message)) (id (gethash "id" message nil)))
-        (puthash (cons peer id) request romacs-mcp--queued)))
-    (romacs-mcp--schedule)))
+      (if (and message (gethash "id" message) (not failure) (= capacity romacs-mcp--queue-limit))
+          ;; An RPC error, never a successful outcome lookup.  Refusing
+          ;; the lookup says nothing about whether the original call ran.
+          (romacs-mcp--send
+           (list :peer peer :generation romacs-mcp--generation)
+           (romacs-agent-rpc-error (gethash "id" message) -32000 "busy"
+                                   "Request not executed: too many calls waiting"))
+        (romacs-mcp--close peer)))
+     (t
+      (let ((request (list :peer peer :generation romacs-mcp--generation
+                           :message message :error failure :cancelled nil :held nil :quit nil
+                           :arrived (float-time))))
+        (setq romacs-mcp--queue (nconc romacs-mcp--queue (list request)))
+        (when-let* (((hash-table-p message)) (id (gethash "id" message nil)))
+          (puthash (cons peer id) request romacs-mcp--queued)))
+      (romacs-mcp--schedule)))))
 
 (defun romacs-mcp--cancel (peer id)
   "Mark queued, active or deferred requests matching PEER and ID abandoned."
@@ -241,9 +267,9 @@ Return non-nil when it was answered now, not deferred, held or quit."
 
 (defun romacs-mcp--withdraw (peer id target)
   "Answer PEER's request ID: withdraw its queued request TARGET if it has
-not started, and say whether it was.  A deferred TARGET (started, its
-answer awaited) is retired too: the relay answered for it, so its poll
-must not act as if its answer were delivered."
+not started, and say whether it was.  A TARGET running, waiting in its
+handler, or deferred (started, its answer awaited) is retired too: the
+relay answered for it, so it must not act as if its answer were delivered."
   (let ((request (gethash (cons peer target) romacs-mcp--queued)))
     (if request
         (progn (setf (plist-get request :cancelled) t)
@@ -252,12 +278,13 @@ must not act as if its answer were delivered."
         (setf (plist-get (car entry) :cancelled) t)
         ;; The clock sweeps a burst of withdrawals together.  Unindex and clean up now.
         (romacs-mcp--retire-deferred entry (or (nth 4 entry) (not romacs-mcp--deferred-timer))))
-      ;; A subscription it gave up on: the client listens anew.  The held
-      ;; subscriptions alone: a scan of the queue per withdrawal is quadratic.
-      (dolist (listen romacs-mcp--subscriptions)
-        (when (and (eq peer (plist-get listen :peer))
-                   (equal target (gethash "id" (plist-get listen :message) :absent)))
-          (setf (plist-get listen :cancelled) t))))
+      ;; The call running now, or a subscription it gave up on: the client
+      ;; listens anew.  Not the queue: a scan of it per withdrawal is quadratic.
+      (dolist (started (cons romacs-mcp--active romacs-mcp--subscriptions))
+        (when (and (eq peer (plist-get started :peer))
+                   (hash-table-p (plist-get started :message))
+                   (equal target (gethash "id" (plist-get started :message) :absent)))
+          (setf (plist-get started :cancelled) t))))
     (romacs-mcp--send (list :peer peer :generation romacs-mcp--generation :cancelled nil)
                       (romacs-mcp--object "jsonrpc" "2.0" "id" id
                                           "result" (romacs-mcp--object "cancelled" (if request t :false))))))
@@ -307,8 +334,7 @@ must not act as if its answer were delivered."
   "Handle FRAMES, the lines PEER sent, framed as they were read
 \(`romacs-mcp--accept'); never invoke a tool in this callback.  A loopback
 peer's first line is its token, not a frame.  A line over the frame
-limit, or more than `romacs-mcp--peer-queue-limit' of them in one read,
-closes PEER, the first ones handled."
+limit closes PEER.  Bound queued work independently of read boundaries."
   (when (romacs-mcp--live-p peer (process-get peer 'generation))
     (cond
      ((and (process-get peer 'token) (not (equal (car frames) (process-get peer 'token))))
@@ -318,11 +344,8 @@ closes PEER, the first ones handled."
       (when (process-get peer 'token)
         (process-put peer 'token nil)
         (setq frames (cdr frames)))
-      (let ((handled 0))
-        (while (and frames (process-live-p peer) (< handled romacs-mcp--peer-queue-limit))
-          (romacs-mcp--frame peer (pop frames))
-          (setq handled (1+ handled)))
-        (when (and frames (process-live-p peer)) (romacs-mcp--close peer)))))))
+      (while (and frames (romacs-mcp--live-p peer (process-get peer 'generation)))
+        (romacs-mcp--frame peer (pop frames)))))))
 
 ;;; Listeners
 
@@ -395,7 +418,7 @@ does not follow symlinks, so they all describe the same node."
 
 (defun romacs-mcp--stale-socket-id (socket)
   "Return a snapshot of SOCKET if it is an owned socket with no listener.
-A symlink or any other node is never stale.  Like GNU `server-running-p',
+A symlink or any other node is never stale.  Like `server-running-p',
 probe by connecting, but stricter: only a refused connection means the
 listener is gone; any other failure (such as permission denied on a live
 socket) leaves the node alone.  The node snapshot is taken before the
@@ -454,9 +477,9 @@ This endpoint is what answers while the evaluator is too busy for MCP
 ;;;###autoload
 (defun romacs-mcp-start (socket)
   "Start an owner-controlled MCP listener at explicit absolute SOCKET.
-Require a private owner directory and do not change GNU server parsing.
+Require a private owner directory and do not change server.el's parsing.
 Refuse any existing node except an owned socket that no listener accepts on,
-which a dead editor left behind; like GNU `server-start', delete that one.
+which a dead editor left behind; like `server-start', delete that one.
 Starting waits on I/O, so other turns may run before it returns; from its
 first step `romacs-mcp--starting' names SOCKET and another start is refused.
 As starting ends, `romacs-mcp-start-functions' run, whether it listens or not.
@@ -577,8 +600,9 @@ The printed value is bounded; effects are not rolled back on failure."
  (romacs-mcp--schema nil nil) (lambda (_) (romacs-mcp-identity))
  (romacs-mcp--object "readOnlyHint" t))
 (romacs-mcp-register-tool
- "romacs_help" "Every tool, by group, with one line each."
- (romacs-mcp--schema nil nil) #'romacs-mcp--help
+ "romacs_help" "Every tool, by group, with one line each. With query (part of a \
+heading, as \"restarting\" or \"mail\"): that section of the Romacs manual, with current keys. No match lists the headings."
+ (romacs-mcp--schema '(("query" . "string")) nil) #'romacs-mcp--help
  (romacs-mcp--object "readOnlyHint" t))
 ;; The editor's own, until a layer registers a richer one (romacs-agent-tools's,
 ;; with a budget): loading this file again keeps that one.
