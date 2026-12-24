@@ -123,6 +123,15 @@ failure is settled with it."
         ((and (eq key 'idle) (> done 0)) 'completed)
         (t key)))
 
+;; Work goes on until its end is told.  That nothing was heard of it says
+;; nothing about its health: only that there is nothing to see move.
+(defconst romacs-agent-ui--silent-after 30
+  "Seconds after which work nothing was heard of is shown standing still.")
+
+(defun romacs-agent-ui-silent-p (time)
+  "Whether work last heard of at TIME, if ever, is silent now."
+  (or (not (numberp time)) (>= (- (float-time) time) romacs-agent-ui--silent-after)))
+
 (defun romacs-agent-ui--status-key (word)
   "A task's status WORD, as `romacs-agent-tools--status' or a harness
 task's row says it, as a state key."

@@ -1,11 +1,10 @@
 ;;; agent-activity-membership.el --- scaling probe  -*- lexical-binding: t -*-
 
 ;; Insert in the middle, then finish the adjacent worker in a separate
-;; batch.  Each must update its own line and the count.  The shared
-;; scheduler still scans every animation on both start and stop.
-;; Without registration this costs 4.0M -> 4.4M instructions, exponent
-;; 0.05.  Allow 0.10 for snapshot copies and binary searches.
-(scaling-probe agent-activity-membership :n 32 :k 8 :budget 0.10 :known "romacs#441"
+;; batch.  Each must update its own line and the count.  A worker's mark
+;; is its text: nothing is told of the others.  Allow 0.10 for snapshot
+;; copies and binary searches.
+(scaling-probe agent-activity-membership :n 32 :k 8 :budget 0.10
   :setup (funcall (plist-get (scaling--probe 'agent-activity-one) :setup) n)
   :body (progn
           (romacs-agent-ui-track-workers

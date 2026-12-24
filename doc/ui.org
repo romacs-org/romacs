@@ -779,6 +779,34 @@ mode from =romacs-tree-mode=, draw the roots with =romacs-tree-draw= and
 when it first opens, at once or when they come.  A node found empty becomes
 a leaf.
 
+** Films: small looping pictures in text (=define-film=)
+
+=lisp/ui/romacs-film.el=.  For a small mark many rows show at once.  Define
+the picture once and mark text with the property =romacs-film=:
+
+#+begin_src emacs-lisp
+(define-film 'my-blink :columns 1
+  :frames '((400 "0ff0" "ffff" "0ff0") (400 "    " "0ff0" "    ")))
+(insert (propertize "●" 'romacs-film 'my-blink 'face 'success))
+#+end_src
+
+- A mark is its text.  Nothing is registered, started or stopped, and it
+  scrolls, folds, moves and goes with its line.
+- Each character one column wide shows one column of the film in its face's
+  colour.  The text itself is what is copied, searched and read, and what
+  shows where films do not.
+- All marks of one film show the same picture, so a tick writes that picture
+  once, whatever their number.  What is off screen or never changes costs
+  nothing.
+- A window without the focus and a reader who wants less motion
+  (=romacs-motion-reduced=) see its =:still= frame.
+- Leave a film for what is happening now.  What waits, failed or is done is
+  still text.
+
+=romacs-working-mark= is the mark of a row at work, a wave of any number of
+columns, and with SILENT the line that stands still when nothing was heard
+of the work for a while.  A chat's subagents and threads use it.
+
 * Kit consumers
 
 - *Gnosis:* =gnosis-insert-separator= is a =romacs-ui-rule= in
