@@ -6,12 +6,16 @@
 //! (`FrameCoordinator::pace_motion`), so motions started at different times
 //! share their frames. Every drawn frame, whatever it is for, carries all the
 //! motion in its window.
+//!
+//! Where frames come late, the machine has better things to do: loops then ask
+//! for half as many ([`Pace`]). What they show is told by the time alone, so
+//! they go as fast as before, in longer steps.
 
 use std::num::NonZeroU32;
 use std::time::Duration;
 
 use romacs_display_protocol::frame_time::EventTime;
-use romacs_motion::Grid;
+use romacs_motion::{Change, Grid};
 
 /// Most frames a second a loop asks for: 33 at 165 Hz, 30 at 60 and 120,
 /// 25 at 75.
@@ -26,8 +30,8 @@ pub(crate) struct Motion {
     rate: Option<NonZeroU32>,
     /// What holds still and then moves on.
     hold: Option<Hold>,
-    /// When something changes that knows its own tick of the grid.
-    change: Option<EventTime>,
+    /// When something changes that knows its own ticks of the grid.
+    change: Option<Change<EventTime>>,
 }
 
 /// Still UNTIL then, at RATE frames a second after.
@@ -47,9 +51,9 @@ impl Motion {
         Self { rate: NonZeroU32::new(ONE_SHOT_RATE), ..Self::default() }
     }
 
-    /// One change AT then, a tick of the window's grid at `LOOP_RATE`.
-    pub(super) fn changing(at: EventTime) -> Self {
-        Self { change: Some(at), ..Self::default() }
+    /// One CHANGE, at ticks of the window's grid at `LOOP_RATE`.
+    pub(super) fn changing(change: Change<EventTime>) -> Self {
+        Self { change: Some(change), ..Self::default() }
     }
 
     /// The same, holding still UNTIL then.
@@ -63,8 +67,44 @@ impl Motion {
             (Some(a), Some(b)) => Some(Hold { until: a.until.min(b.until), rate: a.rate.max(b.rate) }),
             (a, b) => a.or(b),
         };
-        let change = self.change.into_iter().chain(other.change).min();
+        let change = self.change.into_iter().chain(other.change).reduce(Change::first);
         Self { rate: self.rate.max(other.rate), hold, change }
+    }
+}
+
+/// Motion frames late in a row after which loops ask for half as many, and
+/// those in time after which they ask for all again.
+const LATE_FRAMES: u32 = 4;
+const TIMELY_FRAMES: u32 = 60;
+/// The longest wait, in ticks at `LOOP_RATE`, there is for that reason: two
+/// pictures of a film that holds each 99 ms.
+const LONGEST_SLOW: u64 = 6;
+
+/// How often loops draw: as asked, or half as often.
+#[derive(Debug, Default)]
+struct Pace {
+    slow: bool,
+    /// The motion frames in a row that spoke for the other.
+    against: u32,
+}
+
+impl Pace {
+    /// A motion frame was drawn, LATE by a tick or more or not.
+    fn drew(&mut self, late: bool) {
+        self.against = if late == self.slow { 0 } else { self.against + 1 };
+        if self.against == if self.slow { TIMELY_FRAMES } else { LATE_FRAMES } {
+            *self = Self { slow: !self.slow, against: 0 };
+        }
+    }
+
+    /// The ticks to wait where WAIT are asked for.
+    fn ticks(&self, wait: u64) -> u64 {
+        if self.slow { (2 * wait).min(LONGEST_SLOW).max(wait) } else { wait }
+    }
+
+    /// Which of CHANGE's times to draw at, on GRID from its tick FROM.
+    fn change(&self, change: Change<Duration>, grid: Grid, from: u64) -> Duration {
+        if self.slow && grid.tick(change.slow) <= from + LONGEST_SLOW { change.slow } else { change.next }
     }
 }
 
@@ -73,17 +113,22 @@ impl Motion {
 pub(super) struct MotionClock {
     start: Option<EventTime>,
     last: Option<EventTime>,
+    /// When a frame was last asked for, and when it is late.
+    asked: Option<(EventTime, EventTime)>,
+    pace: Pace,
 }
 
 impl MotionClock {
     pub(super) fn drew(&mut self, at: EventTime) {
         self.start.get_or_insert(at);
         self.last = Some(at);
+        // A frame before then was drawn for something else, and tells nothing.
+        if let Some((_, late)) = self.asked.take().filter(|&(due, _)| due <= at) { self.pace.drew(late <= at); }
     }
 
     /// A draw failed. Its recovery has a pace of its own, so motion asks for
     /// nothing until a frame is drawn, which carries it.
-    pub(super) fn failed(&mut self) { self.last = None; }
+    pub(super) fn failed(&mut self) { (self.last, self.asked) = (None, None); }
 
     /// The grid a window plays on, on an HZ display, and where on it a frame
     /// drawn AT then is: the first starts it.
@@ -93,9 +138,10 @@ impl MotionClock {
     }
 
     /// When MOTION next needs a frame on an HZ display: the tick after the
-    /// last frame's, the one after a hold ends, or a change's own. It stays
-    /// the same until another frame is drawn.
-    pub(super) fn due(&self, motion: Motion, hz: NonZeroU32) -> Option<EventTime> {
+    /// last frame's, the one after a hold ends, or a change's own, and later
+    /// for loops where frames come late. It stays the same until another frame
+    /// is drawn.
+    pub(super) fn due(&mut self, motion: Motion, hz: NonZeroU32) -> Option<EventTime> {
         let (start, last) = self.start.zip(self.last)?;
         let next = |after: EventTime, cap| {
             let grid = Grid::new(hz, cap);
@@ -103,6 +149,17 @@ impl MotionClock {
         };
         let ticks = motion.rate.map(|rate| next(last, rate));
         let hold = motion.hold.map(|hold| next(hold.until.max(last), hold.rate));
-        ticks.into_iter().chain(hold).chain(motion.change).min()
+        let ends = [motion.rate, motion.hold.map(|hold| hold.rate)].into_iter().flatten().any(|rate| rate.get() > LOOP_RATE);
+        let (grid, since) = self.grid_at(last, hz);
+        let tick = |at: EventTime| grid.tick(at.saturating_since(start));
+        let from = grid.tick(since);
+        let steady = ticks.into_iter().chain(hold).min().map(|due| {
+            let wait = tick(due).saturating_sub(from);
+            if ends { due } else { due.max(start.plus(grid.start(from + self.pace.ticks(wait)))) }
+        });
+        let change = motion.change.map(|change| start.plus(self.pace.change(change.map(|at| at.saturating_since(start)), grid, from)));
+        let due = steady.into_iter().chain(change).min()?;
+        self.asked = Some((due, start.plus(grid.start(tick(due) + 1))));
+        Some(due)
     }
 }
