@@ -311,8 +311,8 @@ fn call_kernel(vm: &mut Vm, p: crate::Primitive, args: &[Value], engine: bool) -
 #[test]
 fn retired_kernels_report_their_own_image_names() {
     use crate::Primitive::{
-        BareSymbol, ExpandFileName, FileDirectoryP, HashKeyAt, HashNext, HashTableContainsP, HashTableKeys,
-        HashTableValues, HashValueAt, InsertInherit, LookupKey, Message, Nconc, Widen,
+        BareSymbol, CustomVariableP, ExpandFileName, FileDirectoryP, HashKeyAt, HashNext, HashTableContainsP,
+        HashTableKeys, HashTableValues, HashValueAt, InsertInherit, LookupKey, Message, Nconc, Widen,
     };
     let mut vm = Vm::new();
     for (p, error) in [
@@ -330,6 +330,7 @@ fn retired_kernels_report_their_own_image_names() {
         (HashNext, "retired primitive #:vm2-hash-next"),
         (HashKeyAt, "retired primitive #:vm2-hash-key"),
         (HashValueAt, "retired primitive #:vm2-hash-value"),
+        (CustomVariableP, "retired primitive #:vm2-custom-variable-p"),
     ] {
         for engine in [false, true] {
             let result = call_kernel(&mut vm, p, &[Value::NIL], engine);

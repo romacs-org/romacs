@@ -30,10 +30,10 @@ impl Primitive {
             // Only the image ordinals remain. Each public name resolves to a generated primitive or to Lisp.
             Op::BareSymbol | Op::Nconc | Op::Message | Op::ExpandFileName | Op::FileDirectoryP
             | Op::LookupKey | Op::InsertInherit | Op::Widen | Op::HashTableKeys | Op::HashTableValues
-            | Op::HashTableContainsP | Op::HashNext | Op::HashKeyAt | Op::HashValueAt => |_, p, _, _| Err(format!("retired primitive {}", p.name())),
+            | Op::HashTableContainsP | Op::HashNext | Op::HashKeyAt | Op::HashValueAt | Op::CustomVariableP => |_, p, _, _| Err(format!("retired primitive {}", p.name())),
             Op::ClosureMetadata | Op::ClosureDocument | Op::MakeInterpretedClosure => Vm::interpreted_closure_primitive,
             Op::MakeObsolete | Op::MakeObsoleteVariable | Op::SetAdvertisedCallingConvention => Vm::metadata_primitive,
-            Op::SymbolValue | Op::SpecialVariableP | Op::MakeVariableBufferLocal | Op::CustomVariableP
+            Op::SymbolValue | Op::SpecialVariableP | Op::MakeVariableBufferLocal
             | Op::DefvarBoundp | Op::DefvarSetDefault | Op::DefvarFileLocal | Op::Fboundp | Op::Set
             | Op::Makunbound | Op::MakeLocalVariable => Vm::variable_primitive,
             Op::Provide | Op::Featurep => feature,

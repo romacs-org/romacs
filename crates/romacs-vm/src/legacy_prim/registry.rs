@@ -229,7 +229,7 @@ legacy! {
     SymbolValue = "symbol-value", (1, Some(1));
     SpecialVariableP = "special-variable-p", (1, Some(1));
     MakeVariableBufferLocal = "make-variable-buffer-local", (1, Some(1));
-    CustomVariableP = "custom-variable-p", (1, Some(1));
+    CustomVariableP = "#:vm2-custom-variable-p", (1, Some(1));
     DefvarBoundp = "#:vm2-defvar-boundp", (1, Some(1));
     DefvarSetDefault = "#:vm2-defvar-set-default", (2, Some(2));
     DefvarFileLocal = "#:vm2-defvar-file-local", (1, Some(1));
