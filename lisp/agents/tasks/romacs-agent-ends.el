@@ -13,8 +13,8 @@
 (require 'romacs-agent-transport)
 
 (defvar romacs-agent--recovering-ends (make-hash-table :test #'eq :weakness 'key)
-  "Sessions whose older turn ends owed their parent are still being read
-back from their journal (`romacs-agent--recover-owed-ends').")
+  "Session to t during recovery, or (NOTICE . STATE) for a damaged journal.
+STATE is nil until offered, then sending, queued or told on delivery.")
 
 (defun romacs-agent--recovering-ends-p (session)
   "Whether SESSION's older owed turn ends are still being read back: its
@@ -118,7 +118,7 @@ mark after checking the queue, the open turn and every older debt."
 
 (defun romacs-agent--damaged-ends-p (session)
   "Whether reading SESSION's result journal failed this load."
-  (eq (gethash session romacs-agent--recovering-ends) 'damaged))
+  (consp (gethash session romacs-agent--recovering-ends)))
 
 (defun romacs-agent--subagent-expiry (row time background)
   "When running ROW expires, using TIME as fallback.

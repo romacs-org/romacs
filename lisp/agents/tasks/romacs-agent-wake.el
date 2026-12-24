@@ -50,63 +50,6 @@ Queued work, unresolved writes and unknown ends all keep the mark."
                    (romacs-agent--ends-unknown-p session)))
     (romacs-agent-mark (romacs-agent-id session) 'owed nil)))
 
-(defconst romacs-agent-tools--wake-limit 16000
-  "Maximum result length in a wake.  romacs_task_status has the rest.")
-
-(defun romacs-agent-tools--wake-result (id result)
-  "RESULT, of task ID, as a wake carries it: whole, or its start and where
-the rest is."
-  (if (<= (length result) romacs-agent-tools--wake-limit) result
-    (format "%s\n[Result cut at %d of %d characters: romacs_task_status with taskId %s has it whole.]"
-            (substring result 0 romacs-agent-tools--wake-limit) romacs-agent-tools--wake-limit (length result) id)))
-
-(defun romacs-agent-tools--limit-note (summary)
-  "What a wake adds to the end at its usage limit of the session SUMMARY
-says: where it could go on."
-  (when-let* ((limited (romacs-agent-summary-limited summary)))
-    (let ((alternatives (romacs-agent-summary-alternatives summary))
-          (model (plist-get limited :model)))
-      (format "\n[Usage limit %s%s. %s]"
-              (if model (format "for %s on %s" model (plist-get limited :provider))
-                (format "on %s" (plist-get limited :provider)))
-              (if (plist-get limited :resets)
-                  (format-time-string " (resets %b %-d %H:%M)" (seconds-to-time (plist-get limited :resets))) "")
-              (if model
-                  (let ((lossless (cl-remove-if-not (lambda (a) (plist-get a :lossless)) alternatives))
-                        (handoffs (cl-remove-if (lambda (a) (plist-get a :lossless)) alternatives)))
-                    (format "Its other models run: romacs_task_switch with taskId and model goes on in place, \
-the same conversation%s%s."
-                            (if lossless
-                                (format ", or with provider (%s) on %s"
-                                        (mapconcat (lambda (a) (plist-get a :provider)) lossless ", ") model) "")
-                            (if handoffs
-                                (format "; %s take a handoff on a brief, on a model of their own"
-                                        (mapconcat (lambda (a) (plist-get a :provider)) handoffs ", ")) "")))
-              (if alternatives
-                  (concat "With room: "
-                          (mapconcat (lambda (a) (format "%s (%s)" (plist-get a :provider)
-                                                         (if (plist-get a :lossless) "the same conversation moves" "a handoff on a brief")))
-                                     alternatives ", ")
-                          ". romacs_task_switch with that provider goes on there.")
-                "No instance has room."))))))
-
-(defun romacs-agent-tools--wake-result-of (summary end)
-  "What the wake of the turn END of the session SUMMARY says, says of its
-result: with where it could go on at a limit, then, never cut, which of
-its parent's messages its turn had (`romacs-agent-sent-read-note')."
-  (concat (romacs-agent-tools--wake-result (romacs-agent-summary-id summary)
-                                           (concat (or (nth 1 end) "") (and (nth 2 end) (romacs-agent-tools--limit-note summary))))
-          (romacs-agent-sent-read-note (romacs-agent-summary-parent-messages summary) (car end))))
-
-(defun romacs-agent-tools--end-state (summary end)
-  "What a wake says of the turn END, (SEQ RESULT FAILED), of the session
-SUMMARY says, as its status says it: failed; waiting, its last end while
-the plan it offers waits on its user; else completed."
-  (cond ((nth 2 end) "failed")
-        ((and (romacs-agent-summary-plan-offer-waits summary)
-              (eql (car end) (romacs-agent-summary-done-seq summary))) "waiting")
-        (t "completed")))
-
 (defun romacs-agent-tools--wake-message (summary end)
   "The record (`romacs-agent-make-message') of the wake of the turn END of
 the session SUMMARY says: a child's result, answering the message its
@@ -461,9 +404,11 @@ its queue (`romacs-agent-tools--pending')."
              (not (plist-get (romacs-agent-driver-state session) :run)))
     (romacs-agent-tools--forget-ends session))
   ;; A parent brought back: its ends kept meanwhile go (one at work has them queued).
-  (when (and (eq (plist-get event :type) 'settled)
-             (gethash (romacs-agent-id session) romacs-agent-tools--pending))
-    (romacs-agent-tools--wake-soon session))
+  (when (and (eq (plist-get event :type) 'settled) (romacs-agent--goes-on-p session))
+    (when (gethash (romacs-agent-id session) romacs-agent-tools--pending)
+      (romacs-agent-tools--wake-soon session))
+    (dolist (child (romacs-agent-children session))
+      (romacs-agent--tell-damage child)))
   (when (and (plist-get (romacs-agent-options session) :parent) (not (romacs-agent--replaying-p session))
              (or (memq (plist-get event :type) '(done unstarted))
                  (and (eq (plist-get event :type) 'exit) (romacs-agent-failed session)
@@ -535,7 +480,7 @@ for that parent: the ends it held may go now."
 (add-hook 'romacs-agent-worker-rows-functions #'romacs-agent-tools--workers-refreshed)
 
 (defun romacs-agent-tools--say-unsure (session event)
-  "Tell SESSION's parent of EVENT's uncertain delivery or unreadable result."
+  "Tell SESSION's parent of EVENT's uncertain delivery."
   (when-let* (((eq (plist-get event :type) 'error)) ((plist-get event :unsure))
               (parent (romacs-agent-load-session (plist-get (romacs-agent-options session) :parent))))
     (romacs-agent-tools--deliver parent (plist-get event :text) #'ignore nil nil 'next)))
@@ -544,16 +489,37 @@ for that parent: the ends it held may go now."
 
 ;;; Recover results across a restart
 
+(defun romacs-agent--tell-damage (child)
+  "Tell CHILD's parent of its missing result when it can go on.
+Reserve the notice across load and admission.  Only delivery pays it."
+  (when-let* ((notice (gethash child romacs-agent--recovering-ends))
+              ((consp notice)) ((not (cdr notice)))
+              (id (plist-get (romacs-agent-options child) :parent)))
+    (setcdr notice 'sending)
+    (with-demoted-errors "romacs-agent: could not notify parent: %S"
+      (unwind-protect
+          (when-let* (((romacs-agent--takes-ends-p id))
+                      (row (romacs-agent-get id t)) ((romacs-agent--goes-on-p row))
+                      (parent (romacs-agent-load-session id)))
+            (let ((valid (lambda ()
+                           (or (and (eq parent (romacs-agent-loaded id))
+                                    (equal id (plist-get (romacs-agent-options child) :parent))
+                                    (romacs-agent--goes-on-p parent))
+                               (setcdr notice nil)))))
+              (when (funcall valid)
+                (romacs-agent-tools--deliver parent (car notice) (lambda () (setcdr notice 'told)) valid nil 'next)
+                (when (eq (cdr notice) 'sending) (setcdr notice 'queued)))))
+        (when (eq (cdr notice) 'sending) (setcdr notice nil))))))
+
 (defun romacs-agent--hold-ends (session reason)
   "Keep SESSION's mark and tell its parent once this load about REASON."
   (unless (romacs-agent--damaged-ends-p session)
-    (puthash session 'damaged romacs-agent--recovering-ends)
-    (romacs-agent--summary-stale (romacs-agent-id session))
     (let ((text (format "Could not read back the result of task %s (%s). Use romacs_task_read for its history."
                         (romacs-agent-id session) reason)))
+      (puthash session (list text) romacs-agent--recovering-ends)
+      (romacs-agent--summary-stale (romacs-agent-id session))
       (message "%s" text)
-      (with-demoted-errors "romacs-agent: could not notify parent: %S"
-        (romacs-agent-tools--say-unsure session (list :type 'error :unsure t :text text))))))
+      (romacs-agent--tell-damage session))))
 
 (defun romacs-agent--recover-owed-ends (session &optional manifest)
   "Read SESSION's outstanding journal through its latest turn.
