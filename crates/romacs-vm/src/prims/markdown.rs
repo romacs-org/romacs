@@ -48,8 +48,7 @@ fn markdown_blocks(cx, beg: Value, end: Value) {
 
 // (romacs-markdown--table-grid SOURCE WIDTH FACES &optional LITERAL LABELS LINKS):
 // SOURCE, a pipe table, drawn at most WIDTH columns wide: its header, then
-// its rows, ruled below the header and between the rows when one takes more
-// lines than one. Columns share the width by what they hold and stand as the source
+// its rows, ruled below the header and between the rows. Columns share the width by what they hold and stand as the source
 // aligns them, cells wrap at spaces, and a table too wide for its narrowest
 // columns is drawn as panels of columns, each with its header. Its kinds'
 // faces come from FACES, as `romacs-markdown--fontify' takes them. When

@@ -101,6 +101,8 @@ fn lines_between_columns_go_down_the_whole_box_over_the_boxes_in_it() {
     // The first is before the box, the last past it.
     assert_eq!(lines.iter().map(|line| cells(line.bounds)[0]).collect::<Vec<_>>(), [Px(2.0), Px(4.0)]);
     for line in lines {
+        // One device pixel is drawn at least: more than one at no scale.
+        assert!(line.bounds.width < 0.1);
         assert_eq!(cells(line.bounds)[2..], cells(made[0].bounds)[2..]);
         assert!(line.fill == Some(Color::from_pixel(0x00c8_6432)) && made.iter().all(|made| made.bounds.width < 1.0 || made.depth < line.depth));
     }

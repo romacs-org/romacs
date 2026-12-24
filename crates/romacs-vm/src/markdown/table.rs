@@ -152,15 +152,14 @@ impl Out {
     }
 }
 
-/// The columns of TABLE from FIRST with WIDTHS, as one panel. When a body
-/// cell takes more lines than one, a rule parts each row from the next.
+/// The columns of TABLE from FIRST with WIDTHS, as one panel, a rule
+/// between each two of its rows.
 fn draw(out: &mut Out, table: &Table, first: usize, widths: &[usize], columns: &dyn Fn(char) -> usize) {
     let cells = |row: &[Cell]| -> Vec<Vec<Range<usize>>> {
         widths.iter().enumerate().map(|(k, &w)| row.get(first + k).map_or_else(Vec::new, |cell| wrap(&cell.text, w, columns))).collect()
     };
     let wrapped: Vec<_> = table.rows.iter().map(|row| cells(row)).collect();
     let height = |lines: &[Vec<Range<usize>>]| lines.iter().map(Vec::len).max().unwrap_or(0).max(1);
-    let ruled = wrapped.iter().skip(1).any(|lines| height(lines) > 1);
     for (r, (row, lines)) in table.rows.iter().zip(&wrapped).enumerate() {
         let last = height(lines) - 1;
         for l in 0..=last {
@@ -182,7 +181,7 @@ fn draw(out: &mut Out, table: &Table, first: usize, widths: &[usize], columns: &
                 }
                 blanks += room - before + GAP;
             }
-            if l == last && (r == 0 || (ruled && r + 1 < table.rows.len())) {
+            if l == last && (r == 0 || r + 1 < table.rows.len()) {
                 out.rule(start, blanks - GAP + INSET);
             }
             out.grid.text.push('\n');
