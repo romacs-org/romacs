@@ -563,7 +563,11 @@ name is longer than Claude Code keeps."
   "Path to SESSION's active Claude Code harness log, or nil."
   (when-let* ((home (romacs-agent--home 'claude (romacs-agent-config-dir session)))
               (id (romacs-agent--native-id session)))
-    (or (romacs-agent-claude-history--find home id)
+    ;; Its first launch writes the manifest: before it, a session begun here
+    ;; has no log to look for in every project.
+    (or (and (or (romacs-agent-harness-session session)
+                 (file-exists-p (expand-file-name "manifest.json" (romacs-agent-dir session))))
+             (romacs-agent-claude-history--find home id))
         (when-let* ((cwd (romacs-agent-cwd session))
                     (proj (romacs-agent--claude-project cwd))
                     ((<= (length proj) romacs-agent--claude-project-max)))

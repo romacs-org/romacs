@@ -405,6 +405,32 @@ be its last, after the reply."
           (should (equal (cadr (member "--seq-floor" non-ring-cmd)) "5")))
       (delete-directory root t))))
 
+(ert-deftest romacs-agent-ring-first-launch-asks-no-other-project-for-its-log ()
+  "A session's first launch looks in no project for its log.  One that
+ran, or was imported, finds it in whichever project holds it."
+  (let* ((home (make-temp-file "romacs-ring-home-" t))
+         (dir (make-temp-file "romacs-ring-dir-" t))
+         (id "aaaaaaaa-0000-4000-8000-000000000001")
+         (log (expand-file-name (format "projects/-elsewhere/%s.jsonl" id) home))
+         (find (symbol-function 'romacs-agent-claude-history--find))
+         (looks 0))
+    (unwind-protect
+        (cl-letf (((symbol-function 'romacs-agent--home) (lambda (&rest _) home))
+                  ((symbol-function 'romacs-agent-claude-history--find)
+                   (lambda (&rest args) (cl-incf looks) (apply find args))))
+          (cl-flet ((path (&rest more)
+                      (romacs-agent--claude-log-path
+                       (apply #'romacs-agent--make :id id :harness 'claude :cwd "/tmp/proj" :dir dir more))))
+            (should (equal (path) (expand-file-name (format "projects/-tmp-proj/%s.jsonl" id) home)))
+            (should (= looks 0))
+            (make-directory (file-name-directory log) t)
+            (write-region "" nil log nil 'silent)
+            (should (equal (path :harness-session id) log))
+            (write-region "{}" nil (expand-file-name "manifest.json" dir) nil 'silent)
+            (should (equal (path) log))))
+      (delete-directory home t)
+      (delete-directory dir t))))
+
 (ert-deftest romacs-agent-ring-chat-joins-log-and-live-stream-without-duplicates ()
   "Opening a live ring chat bounds log strictly before the active turn and streams live."
   (skip-unless (romacs-agent-ring-tests--host))
