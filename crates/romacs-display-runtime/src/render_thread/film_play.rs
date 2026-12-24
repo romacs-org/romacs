@@ -37,6 +37,9 @@ impl FilmPlay {
     }
 }
 
+#[cfg(test)]
+mod tests;
+
 impl RenderApp {
     /// Have the frame PLAN draws in window ID show its films at its time.
     pub(super) fn set_film_time(&mut self, id: NativeWindowId, plan: &FramePlan) {
