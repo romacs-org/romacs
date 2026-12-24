@@ -327,11 +327,11 @@ rows from `sessions.sqlite' once.  Signals `romacs-agent-store-unread' on error.
   "Write what FN makes of session ID's queued items in FILE.
 No other turn runs between the read and the write, so each change
 starts from the last one: what FN decides is so as it is written.
-COMMITTED, when given, is called at once after."
+COMMITTED, when given, is called at once after, before any quit."
   (make-directory (file-name-directory file) t)
   (let ((temporary (romacs-mcp-private-temporary file)))
     (unwind-protect
-        (progn
+        (let ((inhibit-quit t))
           (romacs-agent-store--queued-write-file
            file (funcall fn (and (file-exists-p file) (romacs-agent-store--queued-read-file id file))) temporary)
           (when committed (funcall committed)))
@@ -360,7 +360,8 @@ Calls DONE with `(ok t)' or `(error ERR)'."
 
 (defun romacs-agent-store-queued-put (id item &optional done wanted)
   "Keep ITEM, waiting in the queue of the session ID names, in `DIR/queued.json'.
-WANTED, when given, is asked as the row is written: nil leaves the rows alone."
+WANTED, when given, is asked as the row is written: nil leaves the rows alone.
+ITEM is `kept' as soon as they are written."
   (romacs-agent-store--queued-mutate
    id
    (lambda (items)
@@ -368,7 +369,8 @@ WANTED, when given, is asked as the row is written: nil leaves the rows alone."
        (let ((item-id (romacs-agent-item-id item)))
          (append (cl-remove-if (lambda (row) (equal (romacs-agent-item-id row) item-id)) items)
                  (list item)))))
-   done))
+   done nil
+   (lambda () (when (or (null wanted) (funcall wanted)) (setf (romacs-agent-item-kept item) t)))))
 
 (defun romacs-agent-store--replace-queued (rows items)
   "Replace ITEMS in ROWS, signaling if a saved ID is missing.
@@ -504,8 +506,6 @@ returns that same answer."
              (lambda (answer)
                (setq result answer)
                (when (and (cdr save) (eq (car answer) 'ok))
-                 ;; Before the mark, whose write can wait too.
-                 (setf (romacs-agent-item-kept item) t)
                  (romacs-agent-mark id 'queued t))
                (when done (funcall done answer)))
              (lambda () (cdr save))))

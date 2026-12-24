@@ -286,6 +286,21 @@ WRITES has the connections written to."
         (should (equal (mapcar #'car (romacs-agent-queue session)) (car found)))
         (should (equal (romacs-agent-attach-race-tests--restart session) found))))))
 
+(ert-deftest romacs-agent-attach-race-quit-as-it-is-saved ()
+  ;; A quit right after its row is written leaves a message known as kept:
+  ;; its sending is marked there.
+  (let ((item (romacs-agent-item "once" :id "once" :user t)) (rename (symbol-function 'rename-file)) quit)
+    (romacs-agent-attach-race-tests--saving nil
+      (cl-letf (((symbol-function 'rename-file)
+                 (lambda (&rest args)
+                   (let ((inhibit-quit t)) (prog1 (apply rename args) (setq quit-flag t))))))
+        (condition-case nil (romacs-agent--enqueue session item) (quit (setq quit t))))
+      (should quit)
+      (should (equal (romacs-agent-attach-race-tests--restart session) '(("once"))))
+      (romacs-agent--dispatch session)
+      (should (equal writes (list old)))
+      (should (equal (romacs-agent-attach-race-tests--restart session) '(nil "once"))))))
+
 (ert-deftest romacs-agent-attach-race-not-dropped-while-it-is-saved ()
   ;; A drop that fails or is quit leaves the message, and its save goes on;
   ;; a cancel takes it whatever its save.
