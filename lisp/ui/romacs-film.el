@@ -43,10 +43,5 @@ misdrawn, and leave NAME as it was.  Return NAME."
   (force-window-update)
   name)
 
-;; A mark is where its maker put it: neither what is typed after it nor a
-;; copy of its text is one.
-(add-to-list 'text-property-default-nonsticky '(romacs-film . t))
-(add-to-list 'yank-excluded-properties 'romacs-film)
-
 (provide 'romacs-film)
 ;;; romacs-film.el ends here

@@ -352,8 +352,8 @@ impl Vm {
         let region_face = self.known_symbol(crate::known::Known::Region);
         let mut sources = ElementFaces::new(self, window, buffer, shown.clone())?;
         if let Some(range) = region { sources.add_region(range.clone(), region_face); }
-        let (mut walk, marked) = self.rows_in(buffer, table, shown, elements, region, sources)?;
-        walk.films = self.film_runs(buffer, marked, &walk.text.utf8)?;
+        let (mut walk, marks) = self.rows_in(buffer, table, shown, elements, region, sources)?;
+        walk.films = self.film_runs(buffer, marks, &walk.text.utf8)?;
         // Only the lists are kept (`note_read'): a named face is free.
         for &face in &walk.faces { self.note_read(Value(face)); }
         Ok(Some(walk))
@@ -384,7 +384,7 @@ impl Vm {
     /// BUFFER's bytes SHOWN in TABLE's faces from SOURCES: as ELEMENTS,
     /// else as its characters; and what of it is marked with a film.
     fn rows_in(&self, buffer: Value, table: &TableRef, shown: std::ops::Range<usize>, elements: Option<crate::prim::Elements>,
-               region: Option<&std::ops::Range<usize>>, mut sources: ElementFaces) -> Result<(Walk, Vec<films::Marked>)> {
+               region: Option<&std::ops::Range<usize>>, mut sources: ElementFaces) -> Result<(Walk, films::Marks)> {
         let ft = self.face_table(table);
         let faces = window_faces(self, ft, buffer);
         let terminal = self.terminal_binding_for_buffer(buffer);
@@ -402,7 +402,7 @@ impl Vm {
         };
         walk.faces = sources.merged.keys().copied().chain(sources.layered.keys().flatten().copied()).collect();
         walk.merged = sources.merged.into_iter().collect();
-        Ok((walk, sources.marked))
+        Ok((walk, sources.marks))
     }
 
     /// The text QUESTION asks of WALK, a walk of WINDOW's rows through

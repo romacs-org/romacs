@@ -1,13 +1,28 @@
 //! Which glyphs of a frozen row show a film. Films change no glyph's
 //! place, so nothing that wraps or measures reads them.
 use crate::line::LineText;
+use crate::wrap::Shift;
 use romacs_display_protocol::display_rows::{RowFilm, RowGlyph, RowInk, RowKind};
 use romacs_layout_input::FilmRun;
 
 /// The runs of LINE's films from byte FROM on, the first cut there.
-pub(crate) fn past(line: &LineText, from: usize) -> impl Iterator<Item = FilmRun> + '_ {
+pub(crate) fn past(line: &LineText, from: usize) -> impl DoubleEndedIterator<Item = FilmRun> + '_ {
     let first = line.films.partition_point(|run| run.bytes.end <= from);
     line.films[first..].iter().map(move |run| run.past(&line.text, from))
+}
+
+/// The first byte of NEW from which it shows the films of OLD, moved by
+/// SHIFT: START, from which all else of them is alike, or where the last run
+/// that differs ends.
+pub(crate) fn common_end(old: &LineText, new: &LineText, shift: Shift, start: usize) -> usize {
+    let mut old = past(old, shift.back(start)).map(|run| FilmRun { bytes: shift.at(run.bytes.start)..shift.at(run.bytes.end), ..run }).rev();
+    let mut new = past(new, start).rev();
+    loop {
+        match (old.next(), new.next()) {
+            (Some(old), Some(new)) if old == new => {}
+            (old, new) => return old.into_iter().chain(new).map(|run| run.bytes.end).max().unwrap_or(start),
+        }
+    }
 }
 
 /// The first byte whose film, or column of it, differs between A and B, the

@@ -2,10 +2,22 @@
 //! limits of romacs-motion's films.
 use super::{Fault, Leaf, Value};
 use crate::Vm;
-use romacs_motion::{Cell, Film, Frame, MAX_FRAMES, MAX_SAMPLES, Refusal};
+use romacs_motion::{Cell, Film, Frame, MAX_CELL, MAX_FRAMES, MAX_SAMPLES, Refusal};
 use std::time::Duration;
 
 fn refused(why: impl std::fmt::Display) -> Fault { Fault::Error(format!("Bad film: {why}")) }
+
+/// The items of LIST, which can be of any length: refused as TOO_MANY says
+/// past MAX of them, with no more read.
+fn items(cx: &mut Leaf<'_>, list: Value, max: usize, too_many: impl std::fmt::Display) -> Result<Vec<Value>, Fault> {
+    let (mut items, mut tail) = (vec![], list);
+    while let Some((item, rest)) = cx.pair(tail) {
+        if items.len() == max { return Err(refused(too_many)); }
+        items.push(item);
+        tail = rest;
+    }
+    if tail == Value::NIL { Ok(items) } else { Err(Fault::Wrong("listp", tail)) }
+}
 
 /// How much of its colour the sample drawn as DIGIT takes.
 fn coverage(digit: u8) -> Option<u8> {
@@ -18,7 +30,8 @@ fn coverage(digit: u8) -> Option<u8> {
 fn frame(cx: &mut Leaf<'_>, at: usize, drawing: Value, before: usize) -> Result<(Frame, usize, usize), Fault> {
     let (ms, rows) = cx.pair(drawing).ok_or_else(|| Fault::Wrong("consp", drawing))?;
     let hold = ms.integer_value().and_then(|ms| u64::try_from(ms).ok()).ok_or_else(|| Fault::Wrong("natnump", ms))?;
-    let rows = cx.list_elements(rows)?;
+    let rows = items(cx, rows, MAX_CELL.height as usize, format_args!("frame {at} has more than {} rows", MAX_CELL.height))?;
+    if rows.is_empty() { return Err(refused(format_args!("frame {at} has no rows"))); }
     let (mut samples, mut width) = (vec![], None);
     for &row in &rows {
         let text = cx.string_ref(row).ok_or_else(|| Fault::Wrong("stringp", row))?;
@@ -64,7 +77,7 @@ fn film_compile(cx, columns: Value, frames: Value, still: Value) {
     let count = |v: Value| v.integer_value().and_then(|n| u32::try_from(n).ok()).ok_or_else(|| Fault::Wrong("natnump", v));
     let (across, rest) = (count(columns)?, count(still)?);
     let (mut drawn, mut samples, mut shape) = (vec![], 0, None);
-    for (at, drawing) in cx.list_elements(frames)?.into_iter().enumerate() {
+    for (at, drawing) in items(cx, frames, MAX_FRAMES, format_args!("it has more than {MAX_FRAMES} frames"))?.into_iter().enumerate() {
         let (frame, width, height) = frame(cx, at, drawing, samples)?;
         samples += frame.samples.len();
         if *shape.get_or_insert((width, height)) != (width, height) {
