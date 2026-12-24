@@ -38,6 +38,16 @@
     (should (equal '(1 . 123) (documents-places-tests--bookmark)))
     (should (equal '(:page 1 :top 123) (documents--desktop-data nil)))))
 
+;; The Library asks for a record as soon as a book shows.  Its title is known
+;; once all of it is laid out, which takes seconds for a long EPUB.
+(ert-deftest documents-places-a-record-waits-for-no-title ()
+  (documents-places-tests--opening 42 17
+    (setq documents--title nil)
+    (let ((waited nil))
+      (cl-letf (((symbol-function 'documents-query) (lambda (&rest _) (setq waited t) nil)))
+        (should (equal "book, p. 42" (car (documents-bookmark-record))))
+        (should-not waited)))))
+
 (ert-deftest documents-places-ready-resumes-history-alone ()
   (documents-places-tests--opening nil nil
     (documents-store-visit documents--identity buffer-file-name documents--title 42)

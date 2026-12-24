@@ -53,9 +53,10 @@
 
 ;;;###autoload
 (defun documents-bookmark-record ()
-  "A bookmark of the place shown, or of the one the view is still on its way to."
+  "A bookmark of the place shown, or of the one the view is still on its way to.
+Until the document is open its file names it, for its title is long to wait for."
   (pcase-let ((`(,page . ,top) (documents--place)))
-    `(,(format "%s, p. %d" (documents--title) page)
+    `(,(format "%s, p. %d" (if documents--pages (documents--title) (file-name-base buffer-file-name)) page)
       (filename . ,buffer-file-name) (page . ,page) (top . ,top) (pages . ,documents--pages)
       (handler . documents-bookmark-jump))))
 
