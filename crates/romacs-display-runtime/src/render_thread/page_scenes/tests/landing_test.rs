@@ -279,7 +279,7 @@ mod gpu {
             eprintln!("landing GPU adapter: {}", adapter.get_info().name);
             pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
                 label: Some("landing"),
-                required_features: adapter.features() & wgpu::Features::TIMESTAMP_QUERY,
+                required_features: wgpu::Features::empty(),
                 required_limits: wgpu::Limits::default(),
                 memory_hints: wgpu::MemoryHints::default(),
                 experimental_features: wgpu::ExperimentalFeatures::disabled(),
@@ -301,7 +301,7 @@ mod gpu {
                            field_wgsl(), &[], width, height, 1.0, None)
             .expect("field surface");
         render_surfaces(&device, &queue, &mut surfaces);
-        let pass = ScenePass::new(&device, &queue, WgpuGlyphAtlas::new(&device).bind_group_layout());
+        let pass = ScenePass::new(&device, WgpuGlyphAtlas::new(&device).bind_group_layout());
         Some(Gpu { device, queue, images, surfaces, pass, mark_size: None })
     }
 
@@ -383,8 +383,8 @@ mod gpu {
     }
 
     /// Bring the mark surface to SCENE's uniforms, render it, then the
-    /// placement; with READ, read the placement back.
-    pub(super) fn frame(gpu: &mut Gpu, g: &Geometry, scene: &Scene, read: bool) -> Option<Picture> {
+    /// placement, and read the placement back.
+    pub(super) fn frame(gpu: &mut Gpu, g: &Geometry, scene: &Scene) -> Picture {
         let size = g.mark_size();
         if gpu.mark_size != Some(size) {
             let uniforms = surface_layout();
@@ -409,11 +409,8 @@ mod gpu {
         assert!(stats.skipped.is_empty(), "skipped {:?}", stats.skipped);
         gpu.queue.submit([encoder.finish()]);
         gpu.pass.submitted();
-        if !read {
-            return None;
-        }
-        let texture = gpu.pass.texture(list.targets.last()?.id)?.clone();
-        Some(self::read(&gpu.device, &gpu.queue, &texture))
+        let texture = gpu.pass.texture(list.targets.last().expect("a target").id).expect("a texture");
+        read(&gpu.device, &gpu.queue, texture)
     }
 
     /// TEXTURE's pixels, as stored.
@@ -477,7 +474,7 @@ mod gpu {
         let g = geometry(view(), cell(), true).expect("a landing fits");
         let mut at = |rgb, policy, t| {
             let colours = LogoColours { ribbon: Some(rgb), ..Default::default() };
-            frame(&mut gpu, &g, &scene_with(&g, policy, t, colours), true).expect("a picture")
+            frame(&mut gpu, &g, &scene_with(&g, policy, t, colours))
         };
         let teal = [0, 184, 173];
         let still = at(teal, Policy::Reduced, 0.0);
@@ -499,7 +496,7 @@ mod gpu {
         };
         let g = geometry_of();
         let mut gold = |seconds| {
-            let picture = frame(&mut gpu, &g, &scene_at(&g, Policy::On, seconds), true).expect("a picture");
+            let picture = frame(&mut gpu, &g, &scene_at(&g, Policy::On, seconds));
             picture.rgba.chunks_exact(4).filter(|p| {
                 p[0] > 145 && p[1] > 95 && p[1] > p[2].saturating_add(32) && p[0] > p[1]
             }).count()
@@ -518,7 +515,7 @@ mod gpu {
             return;
         };
         let g = geometry_of();
-        let at = |gpu: &mut Gpu, policy, t| frame(gpu, &g, &scene_at(&g, policy, t), true).expect("a picture");
+        let at = |gpu: &mut Gpu, policy, t| frame(gpu, &g, &scene_at(&g, policy, t));
         let still = at(&mut gpu, Policy::Reduced, 0.0);
         let dots = at(&mut gpu, Policy::On, 0.38);
         let solid = at(&mut gpu, Policy::On, 1.8);
@@ -640,7 +637,7 @@ mod gpu {
                          Size::new(9.0, 22.0), false).expect("a landing fits");
         assert_eq!(g.placement.size(), placed.size());
         let mut gpu = gpu(true).expect("the software adapter");
-        let drawn = frame(&mut gpu, &g, &scene_at(&g, Policy::Reduced, 0.0), true).expect("a picture");
+        let drawn = frame(&mut gpu, &g, &scene_at(&g, Policy::Reduced, 0.0));
         let (mut off, mut solid) = (0, 0);
         for y in 0..drawn.height {
             for x in 0..drawn.width {
@@ -730,61 +727,10 @@ mod gpu {
         let mut times: Vec<f64> = (0..=60).map(|i| f64::from(i) / 20.0).collect();
         times.extend((0..12).map(|i| 4.0 + f64::from(i) * 0.75));
         for (i, t) in times.iter().enumerate() {
-            let picture = frame(&mut gpu, &g, &at(Policy::On, *t), true).expect("a picture");
+            let picture = frame(&mut gpu, &g, &at(Policy::On, *t));
             write_png(&dir.join(format!("frame-{i:03}-t{t:05.2}.png")), &picture);
         }
-        let still = frame(&mut gpu, &g, &at(Policy::Reduced, 0.0), true).expect("a picture");
+        let still = frame(&mut gpu, &g, &at(Policy::Reduced, 0.0));
         write_png(&dir.join("reduced-still.png"), &still);
-    }
-
-    /// GPU time per landing frame at 2560x1440 on the hardware adapter
-    /// against the 1 ms budget: the mark surface and the scene pass, the
-    /// best of three batches each of the 168-frame entrance and 120 frames of the loop submitted
-    /// back to back (wall time, so an upper bound), then the scene pass's
-    /// own timestamps.  Prints both.
-    #[test]
-    #[ignore = "needs a hardware GPU; run explicitly"]
-    fn landing_gpu_time_within_budget() {
-        let Some(mut gpu) = gpu(false) else {
-            eprintln!("SKIP: no hardware adapter");
-            return;
-        };
-        // A full-screen window of 11x26 cells at 2560x1440, the landing's
-        // block all but its last rows.
-        let g = geometry(romacs_logo::View { cols: 232, rows: 50, cell_aspect: 11.0 / 26.0 }, Size::new(11.0, 26.0), true)
-            .expect("a landing fits");
-        eprintln!("landing at 2560x1440: placement {:?}, mark box {:?}", g.placement.size(), g.mark.size());
-        let colours = LogoColours { ribbon: Some([0, 184, 173]), ..Default::default() };
-        let at = |t| scene_with(&g, Policy::On, t, colours);
-        // Two seconds of frames first, so the GPU's clocks are up.
-        for i in 0..120 {
-            frame(&mut gpu, &g, &at(5.0 + f64::from(i) / 60.0), false);
-        }
-        wait(&gpu.device);
-        let mut measure = |frames: i32, time: fn(i32, i32) -> f64| {
-            (0..3).map(|batch| {
-                let start = std::time::Instant::now();
-                for i in 0..frames {
-                    frame(&mut gpu, &g, &at(time(batch, i)), false);
-                }
-                wait(&gpu.device);
-                start.elapsed().as_secs_f64() * 1e3 / f64::from(frames)
-            }).fold(f64::MAX, f64::min)
-        };
-        let entrance = measure(168, |_, i| f64::from(i) / 60.0);
-        let per_frame = measure(120, |batch, i| 7.0 + f64::from(batch * 120 + i) / 60.0);
-        eprintln!("landing entrance: {entrance:.3} ms per frame (mark + placement, wall, pipelined)");
-        assert!(entrance < 1.0, "entrance exceeds the 1 ms budget");
-        let mut pass_ns = u64::MAX;
-        for i in 0..10 {
-            frame(&mut gpu, &g, &at(8.0 + f64::from(i) / 60.0), false);
-            wait(&gpu.device);
-            if let Some(timings) = gpu.pass.take_timings() {
-                pass_ns = pass_ns.min(timings.iter().map(|t| t.gpu_ns).sum());
-            }
-        }
-        eprintln!("landing GPU: {per_frame:.3} ms per frame (mark + placement, wall, pipelined); \
-                   placement pass {:.3} ms (timestamps)", Duration::from_nanos(pass_ns).as_secs_f64() * 1e3);
-        assert!(per_frame < 1.0, "{per_frame:.3} ms per frame exceeds the 1 ms budget");
     }
 }
