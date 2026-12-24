@@ -17,26 +17,14 @@ import unittest
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
-
-
-def built_host():
-    """The Romacs to drive: ROMACS_TEST_BINARY, else this tree's newest build."""
-    if named := os.environ.get('ROMACS_TEST_BINARY'):
-        candidates = [Path(named)]
-    else:
-        target = ROOT / (os.environ.get('CARGO_TARGET_DIR') or 'target')
-        candidates = [target / profile / 'romacs-vm-gui' for profile in ('gate', 'stage', 'debug')]
-    built = [path for path in candidates if path.is_file()]
-    if not built:
-        raise RuntimeError('no built Romacs: neither ' + ' nor '.join(map(str, candidates))
-                           + ' exists; build romacs-vm-gui or name one in ROMACS_TEST_BINARY')
-    return max(built, key=lambda path: path.stat().st_mtime).resolve()
+sys.path.insert(0, str(ROOT / 'tools/lib'))
+from built_host import built_host  # noqa: E402
 
 
 class ModuleERT(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.binary = built_host()
+        cls.binary = built_host(ROOT)
 
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()

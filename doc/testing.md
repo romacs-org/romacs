@@ -142,7 +142,8 @@ Check new lint findings with
   that used over a second of CPU in its own process. The broader targets are
   `make check`, `make check-expensive` and `make check-all`.
 - Check the runner with `make check-runner`, which needs a built Romacs as the
-  ERT command does, and the ERT report parser with
+  ERT command does. The gate runs that suite through
+  `crates/romacs-vm-gui/tests/module_ert.rs`. Check the ERT report parser with
   `python3 -m unittest discover -s test/gnu/tests -p test_ert_report.py`.
 - To exercise GNU's own ERT files through Romacs by hand, with
   `ROMACS_GNU_ORACLE` naming the pinned GNU, use

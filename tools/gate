@@ -533,7 +533,7 @@ BATCH = (
     "(binary_id(/^romacs-vm-gui$/) & test(/^(browser_(link|log|mirror|prompts|start)|command|echo"
     "|fonts|host_wait|lisp_layout|loading|loadup|measure|native|presentation|quit|startup|stderr|terminal|turn_waits|watchdog)::/)) | "
     "(binary_id(/^romacs-vm-gui::all$/) & test(/^(scaling::batch_probes_scale_within_their_budgets$"
-    "|(batch_command_line|gnu_completion|isolates_gnu|lisp_tree_compiles|oob_defaults|world_build"
+    "|(batch_command_line|gnu_completion|isolates_gnu|lisp_tree_compiles|module_ert|oob_defaults|world_build"
     "|compiled_lisp_(copied_inputs|identity|install|open_code|own_verdict|passes|predicates|stats|store|world_key))::)/))"
 )
 
@@ -571,7 +571,7 @@ def nextest_options(run_dir, display_limit=None):
     install = 'an_installers_tree_compile_keys_by_the_world_its_first_compile_built'
     config.write_text('[profile.default]\n' + timeout(300)
                       + override('(t1_leaf_bodies_cannot_reach_the_vm_or_use_unsafe|theme_internals_are_not_reachable_from_outside'
-                                 '|a_stop_ends_a_long_prune_at_once)', 600)
+                                 '|a_stop_ends_a_long_prune_at_once|the_module_ert_runner_passes_its_suite)', 600)
                       + override('the_compiler_enforces_the_boundaries', 1800)
                       + override('batch_probes_scale_within_their_budgets', 3600) + 'threads-required = 4\n'
                       + override(f'({tree}|{install})', 1800)

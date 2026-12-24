@@ -2,6 +2,7 @@
 import importlib.machinery
 import importlib.util
 import io
+import itertools
 import os
 from pathlib import Path
 import runpy
@@ -530,6 +531,33 @@ class Quick(unittest.TestCase):
             os.environ['ROMACS_TEST_BINARY'] = 'NAMED'
             self.assertEqual(self.quick(path), 0)
             self.quick_host.assert_not_called()
+
+    def test_a_suite_that_drives_an_editor_gets_the_one_ert_would(self):
+        """The Makefile's suites: one drives a Romacs, the others must not wait for a build."""
+        suite = ['tools/tests/test_module_ert.py']
+        for given, native, host in ((None, (), 'BUILT'), ('GIVEN', (), 'GIVEN'), ('GIVEN', ('crates/romacs-vm/src/gc.rs',), 'BUILT')):
+            with self.subTest(given=given, native=native), patch('builtins.print'), \
+                 patch.object(check, 'tests', return_value=('ok', '', [])):
+                self.python_stage.reset_mock()
+                self.assertEqual(check.quick(ROOT, ['Makefile', *native], 'HEAD', given, 1), 0)
+                alone, hosted = (call.args for call in self.python_stage.call_args_list)
+                self.assertNotIn(suite[0], alone[1])
+                self.assertEqual(hosted, (ROOT, suite, host))
+        self.quick_host.return_value = None, ['error']
+        self.assertEqual(self.quick('Makefile'), 1)
+
+    def test_the_runners_suite_runs_once_whatever_edits_select_it(self):
+        """On the edit loop's editor, or by its Rust test when that test changed."""
+        suite, owner = 'tools/tests/test_module_ert.py', 'crates/romacs-vm-gui/tests/module_ert.rs'
+        edits = (suite, owner, 'Makefile', 'tools/test-ert', 'tools/lib/ert_index.py')
+        for size in range(1, len(edits) + 1):
+            for names in itertools.combinations(edits, size):
+                with self.subTest(names=names), patch.object(check, 'tests', return_value=('ok', '', [])) as tests:
+                    self.python_stage.reset_mock()
+                    self.assertEqual(self.quick(*names), 0)
+                    direct = sum(suite in call.args[1] for call in self.python_stage.call_args_list)
+                    rust = sum(owner in check.impact.quick_paths(call.args[1]) for call in tests.call_args_list)
+                    self.assertEqual((direct, rust), (0, 1) if owner in names else (1, 0))
 
     def test_docs_alone_are_incomplete(self):
         self.assertEqual(self.quick('README.md'), 2)

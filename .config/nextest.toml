@@ -15,9 +15,10 @@ slow-timeout = { period = "300s", terminate-after = 1, grace-period = "0s" }
 [profile.default.junit]
 path = "junit.xml"
 
-# A check of all of romacs-vm and a 20,000-file prune can pass 240s under load.
+# A check of all of romacs-vm and a 20,000-file prune can pass 240s under load,
+# and the ERT runner's 48 tests, one after another, took 342s at load 85.
 [[profile.default.overrides]]
-filter = 'test(/(^|::)(t1_leaf_bodies_cannot_reach_the_vm_or_use_unsafe|theme_internals_are_not_reachable_from_outside|a_stop_ends_a_long_prune_at_once)$/)'
+filter = 'test(/(^|::)(t1_leaf_bodies_cannot_reach_the_vm_or_use_unsafe|theme_internals_are_not_reachable_from_outside|a_stop_ends_a_long_prune_at_once|the_module_ert_runner_passes_its_suite)$/)'
 slow-timeout = { period = "600s", terminate-after = 1, grace-period = "0s" }
 
 # The boundary test runs the compiler on its programs, against the libraries

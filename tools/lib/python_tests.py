@@ -36,6 +36,7 @@ ELSEWHERE = {
     'crates/romacs-vm-gui/harness/test_perkey_ab.py': 'crates/romacs-vm-gui/tests/perkey_verdicts.rs',
     'crates/romacs-vm-gui/harness/test_perkey_live.py': 'crates/romacs-vm-gui/tests/perkey_verdicts.rs',
     'crates/romacs-vm-gui/harness/test_scaling_live.py': 'crates/romacs-vm-gui/tests/scaling.rs',
+    'tools/tests/test_module_ert.py': 'crates/romacs-vm-gui/tests/module_ert.rs',
 }
 RAN = re.compile(r'^Ran (\d+) tests? in ', re.M)
 SKIPPED = re.compile(r'^(?:OK|FAILED) \(.*?\bskipped=(\d+)', re.M)
