@@ -39,9 +39,6 @@
 (defvar-local romacs-agent-log--draft-discarded nil
   "Non-nil once the user gave up this chat's draft to close it.")
 
-(defvar-local romacs-agent-log--draft-loose nil
-  "Draft text of this chat its composer is yet to take back: a queued
-message is in it to edit.")
 (defvar-local romacs-agent-log--draft-since nil
   "When the edit of a queued message began, and when the draft held then
 was taken, as (BEGAN . AT), until a draft of the chat's own is taken.  What
@@ -192,17 +189,10 @@ one taken again while it was written."
               ((not (buffer-local-value 'romacs-agent-log--draft-timer chat))))
     (with-current-buffer chat (romacs-agent-log--draft-changed))))
 
-(defun romacs-agent-log--draft-replaced ()
-  "Give up a draft just sent, now and for whatever image has it.  A queued
-message put back was none."
-  (when (and (not romacs-agent-log-queue--editing) (string-empty-p (romacs-agent-log--draft-raw)))
-    (setq romacs-agent-log--draft-loose nil)
-    (romacs-agent-log--draft-take "")))
-
 ;;; Closing
 
 (defvar romacs-agent-log--drafts-sending nil
-  "Drafts whose chat closed before their answer, each (ID CHAT-ID FILE TEXT).")
+  "Drafts awaiting an answer after closing, each (ID CHAT-ID FILE SAVED REST).")
 
 (defun romacs-agent-log--draft-close-p ()
   "Ask before the user closes a chat, or its composer, with a draft.
@@ -235,28 +225,34 @@ An agent or a timer that kills one is not held up: the draft stays."
              (romacs-agent-log--recall-end)
              (romacs-agent-log--draft-take ""))
     (romacs-agent-log--draft-take-unsent)
-    (when-let* ((id romacs-agent-log--sending) (file (romacs-agent-log--draft-file)))
-      (push (list id romacs-agent-log--session-id file (romacs-agent-log--draft-unsent))
+    (when-let* ((id romacs-agent-log--sending) (file (romacs-agent-log--draft-file))
+                (saved romacs-agent-log--draft-held))
+      (push (list id romacs-agent-log--session-id file saved (romacs-agent-log--draft-remainder))
             romacs-agent-log--drafts-sending))))
 
-(defun romacs-agent-log--draft-same-p (sent kept)
-  "Whether KEPT, a draft that may come from its file, is the text SENT, or
-the stars its file has for that.  KEPT is taken as it is: the stars of
-another secret as long are the same."
-  (and kept (or (equal sent kept) (equal (warm-restart-redacted sent) kept))))
+(defun romacs-agent-log--draft-same-p (saved kept)
+  "Whether KEPT is the snapshot SAVED at close, possibly read from disk."
+  (and (cdr kept) (= (cdr saved) (cdr kept))
+       (or (equal (car saved) (car kept))
+           (equal (warm-restart-redacted (car saved)) (car kept)))))
 
 (defun romacs-agent-log--draft-answered-closed (answer)
-  "Give up the draft ANSWER accepted after its chat closed: the one kept,
-and the one a chat opened since took back, unless edited meanwhile."
+  "Keep the unsent remainder after ANSWER accepts a closed chat's draft.
+Update the file or a reopened composer if it still holds the saved draft."
   (when-let* ((sent (assoc (plist-get answer :draft-id) romacs-agent-log--drafts-sending)))
     (setq romacs-agent-log--drafts-sending (delq sent romacs-agent-log--drafts-sending))
     (when (eq (plist-get answer :status) 'accepted)
-      (pcase-let* ((`(,_ ,id ,file ,text) sent) (chat (gethash id romacs-agent-log--chats)))
-        (cond ((not (buffer-live-p chat))
-               (when (romacs-agent-log--draft-same-p text (car (ignore-errors (romacs-agent-log--draft-of file))))
-                 (romacs-agent-log--draft-hold file "")))
-              ((romacs-agent-log--draft-same-p text (with-current-buffer chat (romacs-agent-log--draft-unsent)))
-               (with-current-buffer chat (romacs-agent-log--sent))))))))
+      (pcase-let* ((`(,_ ,id ,file ,saved ,rest) sent) (chat (gethash id romacs-agent-log--chats)))
+        (unless (equal (car saved) rest)
+          (if (buffer-live-p chat)
+              (with-current-buffer chat
+                (unless (or romacs-agent-log--sending romacs-agent-log-queue--editing
+                            romacs-agent-log--recalled romacs-agent-log--draft-loose)
+                  (when (romacs-agent-log--draft-same-p
+                         saved (cons (romacs-agent-log--draft-text) (cdr romacs-agent-log--draft-held)))
+                    (romacs-agent-log--sent rest))))
+            (when (romacs-agent-log--draft-same-p saved (ignore-errors (romacs-agent-log--draft-of file)))
+              (romacs-agent-log--draft-hold file rest))))))))
 
 (add-hook 'romacs-agent-log-draft-answered-closed-functions #'romacs-agent-log--draft-answered-closed)
 
@@ -358,7 +354,7 @@ unless it is held: as it waits or, but for one OLDER than the edit, in it."
   (add-hook 'kill-buffer-query-functions #'romacs-agent-log--draft-close-p t t)
   (dolist (hook '(kill-buffer-hook change-major-mode-hook))
     (add-hook hook #'romacs-agent-log--draft-closed -90 t))
-  (add-hook 'romacs-agent-log-draft-replaced-hook #'romacs-agent-log--draft-replaced nil t)
+  (setq-local romacs-agent-log--draft-save-function #'romacs-agent-log--draft-take)
   (unless romacs-agent-log--floating
     (add-hook 'after-change-functions #'romacs-agent-log--draft-edited nil t))
   (when-let* ((file (romacs-agent-log--draft-file))
