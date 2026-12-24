@@ -352,7 +352,8 @@
                  (poll (nth 1 def)))
             (should (eq (car def) 'romacs-mcp--deferred))
             (should-not (funcall poll))
-            (romacs-term--apply-event buf '(:completions (7)))
+            ;; The first completion answers, whatever ends before the poll.
+            (romacs-term--apply-event buf '(:completions (7 0)))
             (let ((done (funcall poll)))
               (should (consp done))
               (should (eq (gethash "matched" (car done)) t))

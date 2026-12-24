@@ -367,10 +367,13 @@ Returns a JSON object when finished, or nil to keep waiting."
   (romacs-agent-term-wait--wake-buffer (current-buffer)))
 
 (defun romacs-agent-term-wait--on-command-finished (exit)
-  "Record command completion EXIT on watches for the current buffer and wake."
+  "Record EXIT on watches of the current buffer that await a completion.
+Wake them.  A later command's completion does not replace the first."
   (romacs-agent-term-wait--wake-buffer
    (current-buffer)
-   (lambda (w) (plist-put w :command-done t) (plist-put w :exit-code exit))))
+   (lambda (w)
+     (unless (plist-get w :command-done)
+       (plist-put w :command-done t) (plist-put w :exit-code exit)))))
 
 (defun romacs-agent-term-wait--on-exit ()
   "Record terminal program exit on watches for the current buffer and wake."
