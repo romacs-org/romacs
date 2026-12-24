@@ -3,7 +3,7 @@
 //! a row or a glyph.
 pub mod support;
 
-use romacs_display_protocol::{Color, FrameGlyphBuffer, Px, Rect, TextBlock};
+use romacs_display_protocol::{Color, FrameGlyphBuffer, Px, Rect, RoundBox, TextBlock};
 use romacs_layout::LayoutEngine;
 use romacs_layout_input::{Block, Extent, Face, FaceHandle, Hscroll, LineWrap, Prefix, PrefixRun, Stretch, StretchWidth, WindowEnd, WindowSnapshot};
 use std::ops::Range;
@@ -94,16 +94,19 @@ fn a_fitted_box_is_as_wide_as_its_widest_shown_row() {
 #[test]
 fn lines_between_columns_go_down_the_whole_box_over_the_boxes_in_it() {
     let column = cell().1;
-    let table = Block { columns: vec![2.0 * column, 4.0 * column, 9.0 * column], ..block(3..13, Extent::Fit) };
-    let head = Block { depth: 1, ..block(3..8, Extent::Fit) };
+    let table = Block { left: column, columns: vec![0.5 * column, 2.0 * column, 4.0 * column, 9.0 * column], edge: true, ..block(3..13, Extent::Fit) };
+    let head = Block { depth: 1, radius: 0.0, left: column, ..block(3..8, Extent::Fit) };
     let made = boxes(&window("ab\ncdefg\nhijk\nl\n", 6, vec![table, head]));
     let lines: Vec<_> = made.iter().filter(|made| made.bounds.width < 1.0).collect();
-    // The third is past the box.
+    // The first is before the box, the last past it.
     assert_eq!(lines.iter().map(|line| cells(line.bounds)[0]).collect::<Vec<_>>(), [Px(2.0), Px(4.0)]);
     for line in lines {
         assert_eq!(cells(line.bounds)[2..], cells(made[0].bounds)[2..]);
         assert!(line.fill == Some(Color::from_pixel(0x00c8_6432)) && made.iter().all(|made| made.bounds.width < 1.0 || made.depth < line.depth));
     }
+    // The square one, and it alone, keeps to the round one's corners.
+    let within = Some(RoundBox { bounds: made[0].bounds, radius: 8.0, edge: true });
+    assert_eq!(made.iter().filter(|made| made.bounds.width > 1.0).map(|made| made.within).collect::<Vec<_>>(), [None, within]);
 }
 
 #[test]

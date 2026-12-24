@@ -3,7 +3,7 @@
 //! much of their width as its extent says. The rows know nothing of it.
 use crate::color;
 use romacs_display_protocol::display_rows::{DisplayRow, RowGlyph};
-use romacs_display_protocol::{DisplayWindowId, Rect, TextBlock};
+use romacs_display_protocol::{DisplayWindowId, Rect, RoundBox, TextBlock};
 use romacs_layout_input::{Block, Extent, WindowSnapshot};
 use std::ops::Range;
 use std::sync::Arc;
@@ -35,8 +35,8 @@ impl Line {
     }
 }
 
-/// The least width a box can have, drawn one device pixel wide.
-const HAIRLINE: f32 = 0.5;
+/// Less than a device pixel at any scale: a box is drawn one wide at least.
+const HAIRLINE: f32 = 0.01;
 /// Past any block's: a line between columns lies over the boxes of its rows.
 const COLUMN_DEPTH: u8 = 8;
 
@@ -47,6 +47,7 @@ type Edge<'a> = dyn FnMut(usize, usize) -> Result<f32, String> + 'a;
 /// after a line number GUTTER wide. EDGE says where a byte inside a line is.
 pub(crate) fn boxes(snapshot: &WindowSnapshot, (window, area, gutter): (DisplayWindowId, Rect, f32), lines: &[Line], edge: &mut Edge<'_>) -> Result<Vec<TextBlock>, String> {
     let mut out = vec![];
+    let mut round: Vec<(&Block, RoundBox)> = vec![];
     for block in &snapshot.blocks {
         let first = lines.partition_point(|line| line.bytes.end <= block.bytes.start);
         let end = lines.partition_point(|line| line.bytes.start < block.bytes.end);
@@ -69,13 +70,18 @@ pub(crate) fn boxes(snapshot: &WindowSnapshot, (window, area, gutter): (DisplayW
             Extent::Full | Extent::Inline => (area.x + gutter + block.left, area.right() - block.inset_right),
         };
         if width.0 >= width.1 { continue; }
-        let bounds = grown(block, width, rows);
-        add(bounds);
+        let mut whole = text_block(snapshot, block, window, grown(block, width, rows), area);
+        if whole.radius > 0.0 { round.push((block, RoundBox { bounds: whole.bounds, radius: whole.radius, edge: whole.edge.is_some() })); } else {
+            whole.within = round.iter().rev().find(|(outer, _)| outer.depth < block.depth && holds(&outer.bytes, &block.bytes)).map(|(_, round)| *round);
+        }
+        if whole.shown().is_some() { out.push(whole); }
         let start = if block.extent == Extent::Fit { lines[first].origin } else { area.x };
-        out.extend(columns(snapshot, block, start + gutter, &text_block(snapshot, block, window, bounds, area)));
+        out.extend(columns(snapshot, block, start + gutter, &whole));
     }
     Ok(out)
 }
+
+fn holds(outer: &Range<usize>, inner: &Range<usize>) -> bool { outer.start <= inner.start && inner.end <= outer.end }
 
 /// The lines between the columns of BLOCK, whose box is WHOLE and whose
 /// text area's left edge is LEFT.
@@ -83,9 +89,9 @@ fn columns(snapshot: &WindowSnapshot, block: &Block, left: f32, whole: &TextBloc
     let Some(face) = block.face else { return vec![] };
     let fill = Some(color(snapshot.faces[face.0 as usize].foreground));
     let line = |&column: &f32| TextBlock {
-        depth: COLUMN_DEPTH, bounds: Rect { x: left + column, width: HAIRLINE, ..whole.bounds }, radius: 0.0, fill, edge: None, rail: None, ..*whole
+        depth: COLUMN_DEPTH, bounds: Rect { x: left + column, width: HAIRLINE, ..whole.bounds }, radius: 0.0, fill, edge: None, rail: None, within: None, ..*whole
     };
-    block.columns.iter().map(line).filter(|line| line.bounds.right() < whole.bounds.right() && line.shown().is_some()).collect()
+    block.columns.iter().map(line).filter(|line| line.bounds.x > whole.bounds.x && line.bounds.right() < whole.bounds.right() && line.shown().is_some()).collect()
 }
 
 /// The top and bottom of BLOCK over the lines COVERED of LINES, past them
@@ -187,5 +193,6 @@ fn text_block(snapshot: &WindowSnapshot, block: &Block, window: DisplayWindowId,
         edge: face.filter(|_| block.edge).map(|face| color(face.foreground)),
         rail: block.rail.map(|rail| color(faces[rail.0 as usize].foreground)),
         base: color(base),
+        within: None,
     }
 }
