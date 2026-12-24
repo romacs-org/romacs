@@ -56,6 +56,7 @@ struct Raw {
     is_sidechain: Option<bool>,
     is_meta: Option<bool>,
     is_compact_summary: Option<bool>,
+    prompt_id: Option<Value>,
     message: Option<RawMessage>,
 }
 
@@ -146,13 +147,17 @@ impl Record {
             }
             (Some("event_msg"), Some("item_completed")) => {
                 let item = payload.and_then(|p| p.get("item")).and_then(Value::as_object);
-                let user_msg = item.and_then(|i| i.get("type")).and_then(Value::as_str) == Some("UserMessage");
-                let prompt = user_msg && item.and_then(|i| i.get("content")).is_some_and(begins_turn);
-                (if user_msg { Kind::User } else { Kind::Other }, Vec::new(), Vec::new(), prompt)
+                let kind = match item.and_then(|i| i.get("type")).and_then(Value::as_str) {
+                    Some("UserMessage") => Kind::User,
+                    Some("CommandExecution" | "McpToolCall" | "FileChange") => Kind::Assistant,
+                    _ => Kind::Other,
+                };
+                let prompt = kind == Kind::User && item.and_then(|i| i.get("content")).is_some_and(begins_turn);
+                (kind, Vec::new(), Vec::new(), prompt)
             }
             (Some("turn_context"), _)
             | (Some("response_item"), Some("local_shell_call" | "web_search_call"))
-            | (Some("event_msg"), Some("task_complete" | "token_count")) => {
+            | (Some("event_msg"), Some("task_complete" | "turn_aborted" | "token_count")) => {
                 (Kind::Assistant, Vec::new(), Vec::new(), false)
             }
             _ => (Kind::Other, Vec::new(), Vec::new(), false),
@@ -188,7 +193,8 @@ impl Record {
             && !sidechain
             && !meta
             && !raw.is_compact_summary.unwrap_or(false)
-            && content.as_ref().is_some_and(begins_turn);
+            && content.as_ref().is_some_and(begins_turn)
+            && !content.as_ref().is_some_and(|c| claude_interrupted(c, raw.prompt_id.as_ref()));
         Some(Record { kind, uuid: raw.uuid, parent: raw.parent_uuid, sidechain, meta, calls, results, prompt })
     }
 
@@ -231,6 +237,15 @@ fn codex_has_summary(line: &Value) -> bool {
                 && part.get("text").and_then(Value::as_str).is_some_and(|text| !text.trim().is_empty())
         })
     })
+}
+
+pub(crate) fn claude_interrupted(content: &Value, prompt_id: Option<&Value>) -> bool {
+    if prompt_id.is_some_and(Value::is_string) { return false; }
+    let text = match content {
+        Value::Array(blocks) if blocks.len() == 1 && blocks[0]["type"] == "text" => blocks[0]["text"].as_str(),
+        _ => content.as_str(),
+    };
+    matches!(text, Some("[Request interrupted by user]" | "[Request interrupted by user for tool use]"))
 }
 
 /// Whether TEXT begins a user turn (non-blank, not injected XML/instructions).

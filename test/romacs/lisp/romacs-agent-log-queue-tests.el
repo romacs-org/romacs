@@ -547,5 +547,59 @@ is; a message changed in place shows all the same, and so does usage."
         (should (= 0 (held)))
         (should (= 3 (said)))))))
 
+(defun romacs-agent-log-queue-tests--dispatch (session via)
+  "Release SESSION's queued message VIA the indicated dispatch path."
+  (unless (eq via 'completion) (setf (romacs-agent-state session) 'idle))
+  (pcase via
+    ('filter
+     (let ((host (romacs-agent-connection session)))
+       (setf (romacs-agent-caught-up session) nil)
+       (process-put host 'romacs-agent session)
+       (romacs-agent--filter host '("{\"attached\":1}"))))
+    ('renewal
+     (romacs-agent-renew--hold session 'test)
+     (romacs-agent-renew--release session 'test))
+    ('completion (romacs-agent--complete-turn session '(:type done :seq 1 :text "done")))
+    ('timer (romacs-agent--dispatch-soon session))))
+
+(ert-deftest romacs-agent-log-queue-failed-transport ()
+  (require 'romacs-agent-renew)
+  (dolist (via '(completion renewal filter timer admission))
+    (dolist (harness '(claude codex agy))
+      (romacs-agent-test-with-store
+        (make-directory (romacs-agent--state-root) t)
+        (let* ((id (romacs-agent--uuid))
+               (session (romacs-agent-test-attach
+                         (romacs-agent--make :id id :harness harness :title "test" :harness-session "thread"
+                                             :state (if (eq via 'admission) 'idle 'running)) t))
+               (refusal (symbol-function 'romacs-agent-log--not-sent))
+               (refusals 0) failed)
+          (romacs-agent--apply-driver-state session '(:thread "thread" :session "thread"))
+          (romacs-agent-log-queue-tests--chat session
+            (cl-letf (((symbol-function 'romacs-agent-log--not-sent)
+                       (lambda (answer) (cl-incf refusals) (funcall refusal answer)))
+                      ((symbol-function 'process-send-string)
+                       (lambda (p _) (setq failed t) (delete-process p) (error "Lost test transport"))))
+              (if (not (eq via 'admission))
+                  (progn
+                    (romacs-agent-log-queue-tests--queue "later")
+                    (romacs-agent-log-queue-tests--dispatch session via)
+                    (let ((deadline (+ (float-time) 3)))
+                      (while (and (not failed) (< (float-time) deadline))
+                        (accept-process-output nil 0.01)))
+                    (should failed)
+                    (should (equal (romacs-agent-log-queue-tests--rows) '("later")))
+                    (should (equal (mapcar #'car (romacs-agent-store-queued id)) '("later")))
+                    (should (= (how-many "Lost test transport" (point-min) (point-max)) 1))
+                    (should (zerop refusals)))
+                (romacs-agent-log-queue-tests--compose "typed")
+                (romacs-agent-log--submit 'send)
+                (romacs-agent-log-queue-tests--answered)
+                (should failed)
+                (should (= refusals 1))
+                (should-not (string-search "Lost test transport" (buffer-string)))
+                (should-not (romacs-agent-store-queued id))
+                (should (equal (romacs-agent-log--draft) "typed"))))))))))
+
 (provide 'romacs-agent-log-queue-tests)
 ;;; romacs-agent-log-queue-tests.el ends here

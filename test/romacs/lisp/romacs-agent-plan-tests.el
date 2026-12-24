@@ -430,6 +430,7 @@
   (dolist (case '(("bypassPermissions" . (:type mode-refused :mode "bypassPermissions"))
                   ("plan" . (:type plan-refused))))
     (let* ((kill-emacs-hook nil)
+           (romacs-agent--held-notes (make-hash-table :test #'equal))
            (romacs-agent--sessions (make-hash-table :test #'equal))
            (dir (make-temp-file "agent-mode-" t))
            (connection (make-pipe-process :name "run" :noquery t))

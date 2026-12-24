@@ -20,6 +20,7 @@
 (require 'romacs-agent-providers)
 (require 'romacs-agent-transport)
 (require 'romacs-agent-journal)
+(require 'romacs-agent-events)
 (require 'romacs-agent-relay)
 (require 'romacs-agent-state)
 (require 'romacs-agent-attach)
@@ -180,6 +181,7 @@ Both encodings use the same request id and turn uuid."
                             (romacs-agent--skill-spans body (length brief) skills))))
                     (funcall encode session body id)))))
       (setq turn-uuid (romacs-agent--value (gethash "uuid" wire)))
+      (romacs-agent--owe-input session own)
       (let ((fence (romacs-agent-checkpoint-before-input session)))
         (unwind-protect
             (progn (romacs-agent--commit-request session id) (setq fence nil))
@@ -218,6 +220,7 @@ on whatever becomes of this server."
     (setf (romacs-agent-state session) 'starting)
     (romacs-agent--changed session)
     (setf (romacs-agent-journal-start session) (romacs-agent--journal-end session))
+    (romacs-agent--owe-input session nil)
     (romacs-agent--launch session (let ((romacs-agent--message-images images)) (romacs-agent--argv session t))
                           input images)
     (romacs-agent--attach session romacs-agent--launch-tries)))
@@ -380,6 +383,23 @@ resumed for a message (`romacs-agent-resume')."
                          ;; Its two parts: the file, and its time to the nanosecond.
                          "credentials" (if (romacs-agent--valid-stamp-p stamp) (car stamp) :null)
                          "stamp" (if (romacs-agent--valid-stamp-p stamp) (romacs-agent--time-text (cdr stamp)) :null)))))
+
+(defun romacs-agent--ring-launch-p (session)
+  "Launch target for SESSION in `--ring' mode: log path string, t, or nil.
+Returns the log path its harness's `:log-path' names (Claude, a resumed
+Codex thread), t when none exists yet and it declares `:ring t' (a fresh
+Codex thread), or nil for a journal.  New delegated
+tasks keep a journal.  Keep the ring for one with earlier ring history."
+  (unless (or (romacs-agent--per-turn-p session)
+              (and (plist-get (romacs-agent-options session) :parent)
+                   (or (zerop (romacs-agent-seq session))
+                       ;; A notes host above a ring starts past sequence one.
+                       (when-let* ((dir (romacs-agent-dir session))
+                                   (journal (expand-file-name "journal.jsonl" dir)))
+                         (eql 1 (ignore-error file-missing (romacs-agent-events--first-seq journal)))))))
+    (let ((log-fn (romacs-agent--harness-get session :log-path)))
+      (or (and log-fn (funcall log-fn session))
+          (and (romacs-agent--harness-get session :ring) t)))))
 
 (defun romacs-agent--host-command (session argv input images)
   "Build `romacs-agent-host' argv for SESSION running ARGV with INPUT/IMAGES.
@@ -572,15 +592,6 @@ settled one goes on, as a message to it does."
 the seq of SOURCE's the fork's last such note took it to, 0 for none."
   (romacs-mcp--object "type" "fork" "from" (romacs-agent-id source) "title" (romacs-agent-title source)
                       "seq" (romacs-agent-seq source) "turns" (romacs-agent-turns source) "after" after))
-
-(defun romacs-agent--fold-unseen (session)
-  "Fold into SESSION what its last supervisor journaled past the record
-last seen here (`romacs-agent--read-on-from-seen'): a note it wrote and
-exited before this server read it back is let go
-\(`romacs-agent--held-echoed') and applied, not held to go again."
-  (romacs-agent--read-on-from-seen session)
-  (romacs-agent--read-journal session (lambda (record) (romacs-agent--record-from-disk session record))
-                              (romacs-agent-journal-start session)))
 
 (defun romacs-agent--drop-held-forks (session)
   "Let go of SESSION's held fork notes: none was written, and the one

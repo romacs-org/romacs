@@ -101,10 +101,10 @@ fn fallback_codex_id(path: &str) -> Option<String> {
     stem.get(stem.len().checked_sub(36)?..).filter(|s| is_uuid(s)).map(str::to_owned)
 }
 
-fn read_dir_entries(dir: &Path) -> Vec<(String, PathBuf)> {
+fn read_dir_entries(dir: &Path) -> impl Iterator<Item = (String, PathBuf)> + use<> {
     // HOST(std::fs, read_dir, pure): list directory entries for transcript discovery
-    let Ok(entries) = std::fs::read_dir(dir) else { return Vec::new() };
-    entries.flatten().filter_map(|e| e.file_name().to_str().map(|n| (n.to_owned(), e.path()))).collect()
+    std::fs::read_dir(dir).into_iter().flatten().flatten()
+        .filter_map(|e| e.file_name().to_str().map(|n| (n.to_owned(), e.path())))
 }
 
 fn discover_claude(dir: &Path, limit: usize) -> Vec<(PathBuf, u64, f64)> {
@@ -123,32 +123,34 @@ fn discover_claude(dir: &Path, limit: usize) -> Vec<(PathBuf, u64, f64)> {
     found
 }
 
-fn numeric_subdirs_desc(parent: &Path) -> Vec<PathBuf> {
-    let mut subs: Vec<_> = read_dir_entries(parent)
-        .into_iter()
+fn numeric_subdirs(parent: &Path) -> impl Iterator<Item = PathBuf> + use<> {
+    read_dir_entries(parent)
         .filter(|(n, _)| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
-        .collect();
-    subs.sort_by(|a, b| b.0.cmp(&a.0));
-    subs.into_iter().map(|(_, p)| p).collect()
+        .map(|(_, p)| p)
 }
 
-fn discover_codex(dir: &Path, limit: usize) -> Vec<(PathBuf, u64, f64)> {
+fn discover_codex(dir: &Path, limit: usize, stop: super::Stop<'_>) -> Vec<(PathBuf, u64, f64)> {
     let mut found = Vec::new();
-    'walk: for year in numeric_subdirs_desc(&dir.join("sessions")) {
-        for month in numeric_subdirs_desc(&year) {
-            for day in numeric_subdirs_desc(&month) {
-                for (name, path) in read_dir_entries(&day) {
+    let newest = |a: &(PathBuf, u64, f64), b: &(PathBuf, u64, f64)| b.2.total_cmp(&a.2).then_with(|| a.0.cmp(&b.0));
+    // The folder dates the first turn. A resumed conversation can be anywhere.
+    for year in numeric_subdirs(&dir.join("sessions")).take_while(|_| !stop()) {
+        for month in numeric_subdirs(&year).take_while(|_| !stop()) {
+            for day in numeric_subdirs(&month).take_while(|_| !stop()) {
+                for (name, path) in read_dir_entries(&day).take_while(|_| !stop()) {
                     if name.starts_with("rollout-") && name.strip_suffix(".jsonl").is_some()
                         && let Some((size, mtime)) = statx_size_mtime(&path)
                     {
                         found.push((path, size, mtime));
+                        if found.len() == limit.saturating_mul(2) {
+                            found.select_nth_unstable_by(limit, newest);
+                            found.truncate(limit);
+                        }
                     }
                 }
-                if found.len() >= limit { break 'walk; }
             }
         }
     }
-    found.sort_by(|a, b| b.2.total_cmp(&a.2).then_with(|| a.0.cmp(&b.0)));
+    found.sort_by(newest);
     found.truncate(limit);
     found
 }
@@ -181,6 +183,7 @@ fn feed_claude_line(line: &[u8], head: &mut HeadResult) {
     if head.cwd.is_none() { head.cwd = rec.get("cwd").and_then(Json::as_str).map(str::to_owned); }
     if head.prompt.is_some() || rec.get("isMeta").and_then(Json::as_bool) == Some(true) { return; }
     let Some(content) = rec.get("message").and_then(|m| m.get("content")) else { return };
+    if super::claude::claude_interrupted(content, rec.get("promptId")) { return; }
     let text = match content {
         Json::String(s) => s.clone(),
         Json::Array(bs) if !bs.iter().any(|b| b.get("type").and_then(Json::as_str) == Some("tool_result")) => text_of_blocks(bs),
@@ -284,7 +287,7 @@ pub fn scan_transcripts<S: BuildHasher>(
     for place in places.iter().take_while(|_| !stop()) {
         let files = match place.harness {
             TranscriptHarness::Claude => discover_claude(&place.dir, limit),
-            TranscriptHarness::Codex => discover_codex(&place.dir, limit),
+            TranscriptHarness::Codex => discover_codex(&place.dir, limit, stop),
         };
         for (path, size, mtime) in files {
             let path_str = path.to_string_lossy().into_owned();

@@ -39,13 +39,28 @@ or nil."
           (list (list :type 'meta :permission-mode mode)
                 (append (list :type 'input :text text :time (romacs-agent-transcript-time stamp)) extra)))))))
 
+(defun romacs-agent-claude-history--user (line turn)
+  "Events of a user LINE in TURN, including standalone Claude cancellation records."
+  (let* ((content (gethash "content" (gethash "message" line)))
+         (text (cond ((stringp content) content)
+                     ((and (vectorp content) (= (length content) 1) (hash-table-p (aref content 0))
+                           (equal (gethash "type" (aref content 0)) "text"))
+                      (gethash "text" (aref content 0))))))
+    (cond
+     ((and (not (stringp (gethash "promptId" line)))
+           (member text '("[Request interrupted by user]" "[Request interrupted by user for tool use]")))
+      (list (list :type 'done :error t :interrupted t :reason text
+                  :duration (romacs-agent-transcript-duration turn (gethash "timestamp" line)))))
+     ((romacs-agent-claude-history--turn-start content (gethash "permissionMode" line)
+                                              (romacs-agent--value (gethash "uuid" line)) (gethash "timestamp" line)))
+     ((vectorp content)
+      (cl-remove-if-not (lambda (ev) (eq (plist-get ev :type) 'tool))
+                        (romacs-agent--claude-user-events line (romacs-agent--value (gethash "parent_tool_use_id" line)) nil))))))
+
 (defun romacs-agent-claude-history--events (objects &optional above below)
-  "A Claude Code transcript's OBJECTS as chat events: each a line's hash
-table, `(AT . TABLE)' with its transcript coordinate `(SEGMENT . OFFSET)',
-or an event a page made between them, drawn as it is.  ABOVE when the
-transcript goes on before OBJECTS, which may begin inside a turn; BELOW
-when it goes on after them, so their last turn has not ended.  Else that
-turn ends at their end, :provisional: the transcript may go on."
+  "Read transcript OBJECTS, optionally tagged by coordinate, as events.
+ABOVE and BELOW indicate earlier and later pages.  A turn still open
+at the end of the last page closes provisionally."
   (let ((events nil) (turn (and above 'above)) (last nil) (model nil))
     (cl-flet ((close (&optional provisional)
                 ;; A turn begun above ends here when it showed anything.
@@ -67,14 +82,11 @@ turn ends at their end, :provisional: the transcript may go on."
               ((and "user" (guard (eq (gethash "isCompactSummary" line) t)))
                (emit (list :type 'compacted :text (romacs-agent--text-of (gethash "content" (gethash "message" line)))) at))
               ("user"
-               (let* ((content (gethash "content" (gethash "message" line)))
-                      (begun (romacs-agent-claude-history--turn-start
-                              content (gethash "permissionMode" line) (romacs-agent--value (gethash "uuid" line))
-                              (gethash "timestamp" line))))
-                 (cond (begun (close) (setq turn (gethash "timestamp" line)) (dolist (event begun) (emit event at)))
-                       ((vectorp content)
-                        (dolist (event (romacs-agent--claude-user-events line (romacs-agent--value (gethash "parent_tool_use_id" line)) nil))
-                          (when (eq (plist-get event :type) 'tool) (emit event at)))))))
+               (let ((batch (romacs-agent-claude-history--user line turn)))
+                 (pcase (plist-get (car batch) :type)
+                   ('done (setq turn nil))
+                   ((or 'meta 'arrival) (close) (setq turn (gethash "timestamp" line))))
+                 (dolist (event batch) (emit event at))))
               ("assistant"
                (let* ((message (gethash "message" line))
                       (name (gethash "model" message))

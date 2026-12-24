@@ -5,7 +5,7 @@
 //! under wire ids of the relay's (`Call::rewire`), so no reply is mistaken
 //! for another's.
 use super::id::Id;
-use super::raw;
+use super::{QUEUE, Relay, State, TICK, raw};
 use serde_json::Value as Json;
 use std::collections::HashMap;
 use std::time::Instant;
@@ -13,12 +13,12 @@ use std::time::Instant;
 /// Where a call is on its way to the server.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum Place {
-    /// Held for the next connection.
+    /// Held for the next connection or dispatch slot.
     Held,
     /// In a connection's queue: a withdrawn call is simply not sent.
     Queued,
     /// The writer has taken it: the server may have it.
-    Written,
+    Written(Instant),
     /// Written to a server that went away, SINCE: the next is asked
     /// whether it ran (`outcome`), ASKED, on its connection.
     Lost { since: Instant, asked: Option<Instant> },
@@ -66,7 +66,7 @@ impl Call {
         if text.len() <= limit { (self.text, self.wire) = (text, wire); }
     }
 
-    pub fn written(&self) -> bool { self.place == Place::Written }
+    pub fn written(&self) -> bool { matches!(self.place, Place::Written(_)) }
 
     pub fn held(&self) -> bool { self.place == Place::Held }
 
@@ -84,6 +84,22 @@ pub(super) struct Calls {
 }
 
 impl Calls {
+    pub fn full(&self) -> bool { self.by_wire.len() >= QUEUE }
+
+    /// The editor queues 16 per peer. Leave space for hello, initialize,
+    /// initialized and the list probe. A deferred tool need not answer to
+    /// free a slot: after one tick the endpoint can refuse any excess.
+    fn room(&self, now: Instant) -> usize {
+        const BURST: usize = 12;
+        let busy = self.by_wire.values().filter(|call| match call.place {
+            Place::Queued => true,
+            Place::Written(at) => now.duration_since(at) < TICK,
+            Place::Lost { asked, .. } => asked.is_some(),
+            Place::Held => false,
+        });
+        BURST.saturating_sub(busy.count())
+    }
+
     pub fn insert(&mut self, call: Call) {
         self.by_harness.insert(call.id.clone(), call.wire.clone());
         self.by_wire.insert(call.wire.clone(), call);
@@ -129,6 +145,28 @@ impl Calls {
         let mut calls: Vec<Call> = self.by_wire.drain().map(|(_, call)| call).collect();
         calls.sort_unstable_by_key(|call| call.admission);
         calls
+    }
+}
+
+impl Relay {
+    /// Send the held calls to the server now listening, in the order they
+    /// came, and ask it about the lost ones (`outcome`); what its queue has
+    /// no room for waits for the next tick.
+    pub(super) fn send_held(state: &mut State) {
+        if state.upstream.is_none() { return; }
+        let room = state.calls.room(Instant::now());
+        if room == 0 { return; }
+        let waiting = state.calls.select(|call| matches!(call.place, Place::Held | Place::Lost { asked: None, .. }));
+        for wire in waiting.into_iter().take(room) {
+            let Some(call) = state.calls.get(&wire) else { continue };
+            if call.lost() {
+                if !Self::ask(state, &wire) { return; }
+                continue;
+            }
+            let (text, token) = (call.text.clone(), call.token);
+            if !Self::send(state, text, Some((wire.clone(), token))) { return; }
+            if let Some(call) = state.calls.get_mut(&wire) { call.place = Place::Queued; }
+        }
     }
 }
 

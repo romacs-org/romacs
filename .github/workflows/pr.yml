@@ -73,7 +73,7 @@ jobs:
         run: |
           cargo clippy --locked --workspace -- -W clippy::pedantic -D warnings
           cargo clippy --locked --workspace --all-targets -- -W clippy::pedantic -D warnings
-      - run: cargo test --locked -p romacs-record -p romacs-infra -p romacs-browser-proto -p romacs-mail -p romacs-media
+      - run: cargo test --locked -p romacs-record -p romacs-infra -p romacs-browser-proto -p romacs-mail -p romacs-media -p romacs-relay
         env:
           ROMACS_DISPLAY_TOOLS: /usr/bin
       # The helper's own tests need a CEF: the macOS GUI job runs them.
@@ -132,7 +132,7 @@ jobs:
       - name: Check all targets and test the headless crates
         run: |
           crates=(-p romacs-allocator -p romacs-record -p romacs-infra -p romacs-browser-proto -p romacs-mail -p romacs-media
-                  -p romacs-keeper -p romacs-remote)
+                  -p romacs-keeper -p romacs-remote -p romacs-relay)
           cargo check --locked --all-targets "${crates[@]}" -p romacs-agent-log -p romacs-browser -p romacs-display-runtime -p romacs-vm -p romacs-mcp
           cargo test --locked "${crates[@]}"
           # The session index is sampled where no inotify watches it.

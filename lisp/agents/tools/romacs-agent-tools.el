@@ -21,6 +21,7 @@
 (require 'romacs-agent-session)
 (require 'romacs-agent-ui)
 (require 'romacs-agent-calls)
+(require 'romacs-agent-edit)
 (require 'romacs-agent-summary)
 (require 'romacs-agent-attachments)
 (require 'romacs-agent-limits)
@@ -32,90 +33,6 @@
 (require 'warm-restart-paths)
 
 (setq romacs-mcp-call-function #'romacs-agent-tools--call)
-
-;;; Editing
-
-(defun romacs-agent-tools--session-dir ()
-  (when-let* ((session (romacs-agent-tools--caller)))
-    (romacs-agent-tools--dir session)))
-
-(defun romacs-agent-tools--pre-image (buffer)
-  "Keep BUFFER's content as it was before this session first changed it."
-  (when-let* ((dir (romacs-agent-tools--session-dir))
-              (name (or (buffer-file-name buffer) (buffer-name buffer)))
-              (file (expand-file-name (concat (secure-hash 'sha1 name) ".pre") (expand-file-name "pre-images" dir))))
-    (unless (file-exists-p file)
-      (make-directory (file-name-directory file) t)
-      (with-current-buffer buffer
-        (save-restriction
-          (widen)
-          (let ((coding-system-for-write 'utf-8-unix))
-            (write-region (point-min) (point-max) file nil 'silent))))
-      (set-file-modes file #o600)
-      (with-temp-file (concat file ".name") (insert name)))))
-
-(defun romacs-agent-tools--live-buffer (name)
-  (or (get-buffer name) (user-error "No buffer named %s" name)))
-
-(defun romacs-agent-tools--buffer-edit (arguments)
-  "Apply every edit, last first, as one undo group, or none."
-  (romacs-mcp-check-instance arguments)
-  (let* ((buffer (romacs-agent-tools--live-buffer (gethash "name" arguments)))
-         (tick (gethash "expectedTick" arguments))
-         (edits (append (gethash "edits" arguments) nil)))
-    (with-current-buffer buffer
-      (when (and (integerp tick) (/= tick (buffer-modified-tick)))
-        (user-error "Buffer changed (tick %d, expected %d): read it again" (buffer-modified-tick) tick))
-      (when buffer-read-only (user-error "Buffer %s is read-only" (buffer-name)))
-      (let ((sorted (sort (mapcar (lambda (edit)
-                                    (let ((start (gethash "start" edit)) (end (gethash "end" edit))
-                                          (text (gethash "text" edit)))
-                                      (unless (and (integerp start) (integerp end) (stringp text)
-                                                   (<= (point-min) start end (point-max)))
-                                        (user-error "Bad edit: start and end in %d..%d, and text" (point-min) (point-max)))
-                                      (list start end text)))
-                                  edits)
-                          (lambda (a b) (> (car a) (car b))))))
-        (cl-loop for (a b) on sorted while b
-                 when (> (cadr b) (car a)) do (user-error "Edits overlap"))
-        (romacs-agent-tools--pre-image buffer)
-        (undo-boundary)
-        ;; All or none: a failing edit (read-only text) undoes the others.
-        (atomic-change-group
-          (save-excursion
-            (dolist (edit sorted)
-              (goto-char (car edit))
-              (delete-region (car edit) (cadr edit))
-              (insert (nth 2 edit)))))
-        (undo-boundary)
-        (romacs-mcp--object "name" (buffer-name) "tick" (buffer-modified-tick) "size" (buffer-size))))))
-
-(defun romacs-agent-tools--visit (arguments)
-  (let* ((path (expand-file-name (gethash "path" arguments)))
-         (buffer (find-file-noselect path))
-         (line (gethash "line" arguments)))
-    (with-current-buffer buffer
-      (when (integerp line) (goto-char (point-min)) (forward-line (1- line)))
-      (romacs-mcp--object "name" (buffer-name) "tick" (buffer-modified-tick) "modified" (if (buffer-modified-p) t :false)))))
-
-(defun romacs-agent-tools--file-write (arguments)
-  "Replace a file's buffer text; save only when asked."
-  (romacs-mcp-check-instance arguments)
-  (let* ((path (expand-file-name (gethash "path" arguments)))
-         (buffer (find-file-noselect path)))
-    (with-current-buffer buffer
-      (when buffer-read-only (user-error "Buffer %s is read-only" (buffer-name)))
-      (romacs-agent-tools--pre-image buffer)
-      (undo-boundary)
-      (atomic-change-group
-        (save-restriction
-          (widen)
-          (erase-buffer)
-          (insert (gethash "text" arguments))))
-      (undo-boundary)
-      (when (eq (gethash "save" arguments) t) (save-buffer))
-      (romacs-mcp--object "name" (buffer-name) "tick" (buffer-modified-tick)
-                          "saved" (if (buffer-modified-p) :false t)))))
 
 ;;; Evaluation
 
@@ -222,27 +139,34 @@ known: a harness not asked yet in this run is asked in the background."
 (defvar romacs-restart-requester)
 (declare-function romacs-restart-record "warm-restart" (&optional id))
 
-(defun romacs-agent-tools--restart (arguments)
-  "Schedule a supervised restart once this call's reply is out and the
-editor is between commands; tell the calling session its verdict."
+(defun romacs-agent-tools--turn-obstacle (session)
+  "A restart check for SESSION's current turn only."
+  (let ((done (romacs-agent-done-seq session)))
+    (lambda ()
+      ;; A resumed turn may lose its attachment before any new input.
+      (when (and (not (romacs-agent-stopped session))
+                 (eql done (romacs-agent-done-seq session))
+                 (not (memq (romacs-agent-state session) '(idle ended unstarted))))
+        '("Requesting turn still running")))))
+
+(defun romacs-agent-tools--restart (arguments &optional after-turn)
+  "Schedule a supervised restart, waiting for the caller when AFTER-TURN."
   (romacs-mcp-check-instance arguments)
-  (require 'warm-restart)
   (let* ((id (romacs-agent-tools--caller))
          (session (and id (romacs-agent-get id)))
+         (ready (and after-turn session (romacs-agent-tools--turn-obstacle session)))
          (target (or (gethash "target" arguments)
                      (and (eq (gethash "fresh" arguments) t) (romacs-session-reset-target)))))
+    (require 'warm-restart)
     (warm-restart-request
+     :ready ready
      :target target
      :fresh (and (eq (gethash "fresh" arguments) t)
                  (if (eq (gethash "keepBuffers" arguments) t) 'buffers 'unsaved))
      :delay (gethash "delay" arguments)
      :expiry (gethash "expiry" arguments)
-     ;; What the image cannot carry ends, or comes back with its package:
-     ;; no process of the user's holds a restart.
      :force t
-     ;; Just before the restart: the supervisor's verdict is told this
-     ;; session; a build without verdicts (a rollback to an older one)
-     ;; tells it from the wake file.
+     ;; Older builds use the wake file to tell this session about a rollback.
      :before (and session (lambda ()
                             (setq romacs-restart-requester id)
                             (romacs-agent-mark id 'wake t)
@@ -260,7 +184,7 @@ editor is between commands; tell the calling session its verdict."
        "status" (symbol-name (plist-get state :status))
        "target" (or target :null)
        "check" (symbol-name (plist-get state :check))
-       "waitsFor" "this call's reply, then the editor between commands and the target's check"
+       "waitsFor" (if ready "requesting turn, idle editor and target check" "reply, idle editor and target check")
        "verdict" "told this session when the new Romacs is judged, or why it did not restart; \
 romacs_restart_status reads the request and the record"))))
 
@@ -425,7 +349,7 @@ first character); edits must not overlap. With expectedTick the edit is refused 
 read it (romacs_buffer_read gives the tick). Safe to repeat with expectedTick."
  (romacs-mcp--schema '(("instance" . "string") ("name" . "string") ("expectedTick" . "integer") ("edits" . "array"))
                      '("name" "edits"))
- #'romacs-agent-tools--buffer-edit)
+ (romacs-agent-tools--no-prompts #'romacs-agent-tools--buffer-edit))
 
 (romacs-mcp-register-tool
  "romacs_file_write"
@@ -433,13 +357,13 @@ read it (romacs_buffer_read gives the tick). Safe to repeat with expectedTick."
 file's earlier content is kept for this session."
  (romacs-mcp--schema '(("instance" . "string") ("path" . "string") ("text" . "string") ("save" . "boolean"))
                      '("path" "text"))
- #'romacs-agent-tools--file-write)
+ (romacs-agent-tools--no-prompts #'romacs-agent-tools--file-write))
 
 (romacs-mcp-register-tool
  "romacs_visit"
  "Visit a file in a buffer (not shown), optionally at a line, and return the buffer's name and tick."
  (romacs-mcp--schema '(("path" . "string") ("line" . "integer")) '("path"))
- #'romacs-agent-tools--visit)
+ (romacs-agent-tools--no-prompts #'romacs-agent-tools--visit))
 
 (romacs-mcp-register-tool
  "romacs_call_outcome"
@@ -717,21 +641,15 @@ or failed. failure is null unless the check failed: its step, exit (null: it did
 
 (romacs-mcp-register-tool
  "romacs_restart_request"
- "Restart Romacs into a new process once your turn ends, carrying the session (buffers, windows; \
-histories and recent files as savehist-mode and recentf-mode save them) and its agent sessions: after an install, the \
-new build runs, without the live Lisp files. target is a build \
-directory (one holding romacs-vm-gui and lisp, e.g. the launcher's current) or a binary; omitted, the session's restart \
-command or its own binary. fresh true makes it a reset (romacs-session-reset): onto the installed build \
-when target is omitted, carrying no live Lisp files, kill ring or registers, only unsaved text and agent sessions; \
-keepBuffers true carries the file buffers and their windows too. It waits until your turn has ended, nothing is \
-BLOCKED (unsaved work that cannot be carried), no Romacs tool call is in flight and the editor is between commands, for delay seconds (default 2), up \
-to expiry seconds (default 900). The same check of the target and supervised restart as romacs_restart, whose verdict \
-this session is told."
+ "Like romacs_restart, also wait for the calling agent's current turn to end when known. \
+Wait for delay seconds (default 2) of readiness within expiry seconds (default 900). Both tools ignore process \
+objections regardless of force. Unsaved work that cannot carry over still blocks. fresh resets to unsaved text \
+and agent sessions on target (default installed build). keepBuffers also carries file buffers and windows."
  (romacs-mcp--schema '(("instance" . "string") ("target" . "string") ("delay" . "number")
                        ("expiry" . "number") ("force" . "boolean") ("fresh" . "boolean")
                        ("keepBuffers" . "boolean"))
                      nil)
- #'romacs-agent-tools--restart)
+ (lambda (args) (romacs-agent-tools--restart args t)))
 
 (romacs-mcp-register-tool
  "romacs_orchestrator_capabilities"
