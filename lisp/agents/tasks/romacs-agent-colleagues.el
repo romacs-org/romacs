@@ -129,11 +129,12 @@ Its end marks the worktree again, which the call may have changed."
       (when-let* (((hash-table-p input))
                   (where (or (romacs-agent-colleagues--directories (plist-get event :name) input)
                              (ensure-list (romacs-agent-cwd session))))
-                  ((consp where)))
-        (dolist (root (delete-dups (delq nil (mapcar #'romacs-agent-colleagues--root where))))
+                  ((consp where))
+                  (roots (delete-dups (delq nil (mapcar #'romacs-agent-colleagues--root where)))))
+        (dolist (root roots)
           (let ((calls (1+ (or (cadr (assoc root (car place))) 0))))
-            (setcar place (cons (list root calls (float-time)) (assoc-delete-all root (car place))))
-            (cl-pushnew root romacs-agent-colleagues--marked :test #'equal)))))))
+            (setcar place (cons (list root calls (float-time)) (assoc-delete-all root (car place))))))
+        (setq romacs-agent-colleagues--marked (delete-dups (append roots romacs-agent-colleagues--marked)))))))
 
 ;;; Rounds
 
@@ -260,7 +261,8 @@ a file many change."
              when met collect (list theirs there (if (eq (car met) 'changed) changed (car met)) path (cdr met))))))
 
 (defun romacs-agent-colleagues--sharing (id)
-  "What session ID shares with its colleagues (`romacs-agent-colleagues--meetings')."
+  "What session ID shares with its colleagues, as
+`romacs-agent-colleagues--meetings' says it."
   (car (with-memoization (gethash id romacs-agent-colleagues--shared)
          (let ((lead (romacs-agent-colleagues--lead id)))
            (list (cl-loop for here in (romacs-agent-colleagues--worktrees id)
