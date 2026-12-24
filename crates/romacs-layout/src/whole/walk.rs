@@ -484,7 +484,12 @@ impl Walk<'_> {
         let cursor = match &item.shown {
             Shown::Tab | Shown::Stretch(_) => {
                 let tab = matches!(item.shown, Shown::Tab);
-                if visible && (tab || width > 0.0) { self.stretch(frame, item, width); }
+                if visible && (tab || width > 0.0) {
+                    self.stretch(frame, item, width);
+                    if matches!(item.shown, Shown::Stretch(romacs_layout_input::StretchWidth::Sized { .. })) {
+                        self.ink.images.push((mark, item.ascent));
+                    }
+                }
                 // A stretch cursor is no wider than a column.
                 let cell = self.chrome.metrics[0].2;
                 if tab { width.min(cell) } else { width.clamp(0.0, cell) }
