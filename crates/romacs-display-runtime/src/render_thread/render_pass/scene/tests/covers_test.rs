@@ -164,7 +164,9 @@ fn a_moving_cover_replays_what_it_covers_until_the_cover_changes() {
 fn a_cover_moves_between_windows_whose_rows_share_a_place() {
     let mut renderer = romacs_renderer_wgpu::gpu_policy::test_gpu::renderer(W, H).expect("GPU required for a covered frame's replay");
     let [mut kept, mut fresh] = [true, false].map(|keeps| World { render: GuiFrameRenderState::new(42, renderer.device(), 1.0), keeps });
-    let (root, child) = (stacked(), text(43, 42, 7, 6));
+    let (root, mut child) = (stacked(), text(43, 42, 7, 6));
+    // Beside the marks, so the root's pixels under them are in view.
+    crate::render_thread::place_frame(&mut child, DisplayFrameId::new(43), DisplayFrameId::new(42), 48.0, 0.0, 1, 0.0, Color::BLACK, 1.0);
     let start = observe_platform_now();
     for (at, (window, replays)) in (0..).zip([(1, 0), (1, 1), (2, 0), (2, 1), (1, 0)]) {
         let sample = FrameSample::new(start.plus(Duration::from_millis(30 * at)), Duration::ZERO);
