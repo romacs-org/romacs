@@ -121,7 +121,7 @@ pub(super) fn direct_generic(mut e: Eng<'_, '_>, pc: Pc<'_>) -> Value {
     }
     // GNU eval.c:3158-3160 names the called SYMBOL, not its cell's value.
     if !(target.tag_is(4) || target.tag_is(6)) {
-        let condition = uncallable_condition(en, target);
+        let condition = uncallable_condition(target);
         return raise_called(en, condition, slot_idx);
     }
     // Direct closures always resolve/refresh here: `direct` already checked the

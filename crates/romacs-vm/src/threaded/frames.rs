@@ -374,36 +374,34 @@ pub(crate) const WINDOW: usize = 256;
 pub(super) fn file_limit(file: &[Value]) -> usize {
     (file.as_ptr() as usize + std::mem::size_of_val(file)).saturating_sub(WINDOW * std::mem::size_of::<Value>())
 }
-/// Make room for a window ending END slots past R, the running engine's
+/// Make room for a window ending END slots past the running engine's
 /// current frame, and `WINDOW` more: grow the file on a cold boundary,
-/// rebasing every activation pointer. Returns R, rebased if the file moved.
+/// rebasing every activation pointer. None when the size overflows.
 #[inline]
-pub(super) fn frame_room(e: &mut Engine<'_>, r: *mut Value, end: usize) -> Option<*mut Value> {
+pub(super) fn frame_room(e: &mut Engine<'_>, end: usize) -> Option<()> {
+    let r = e.regs;
     let slot = std::mem::size_of::<Value>();
     // A window's width fits in 32 bits, so this cannot wrap.
     if (r as usize).wrapping_add(end * slot) <= file_limit(&e.vm.mutator.stack) {
-        Some(r)
+        Some(())
     } else {
         let at = (r as usize).wrapping_sub(e.vm.mutator.stack.as_ptr() as usize) / slot;
-        grow_registers(e, r, at.checked_add(end)?.checked_add(WINDOW)?)
+        grow_registers(e, at.checked_add(end)?.checked_add(WINDOW)?)
     }
 }
 
 /// Grow the engine's register file to at least NEED slots, doubling, and
 /// rebase every frame pointer and `e.regs`, by their offsets in the file.
 /// Nothing runs Lisp or allocates Lisp objects here, so no collection can
-/// observe the move. Returns R rebased, or None when the size overflows. R
-/// and every frame pointer are offsets into the file, so the rebase needs no
-/// dereference.
+/// observe the move. None when the size overflows. Every frame pointer is
+/// an offset into the file, so the rebase needs no dereference.
 #[cold]
 #[inline(never)]
-pub(super) fn grow_registers(e: &mut Engine<'_>, r: *mut Value, need: usize) -> Option<*mut Value> {
+pub(super) fn grow_registers(e: &mut Engine<'_>, need: usize) -> Option<()> {
     let size = need.max(e.vm.mutator.stack.len().checked_mul(2)?).checked_next_power_of_two()?;
     let old_base = e.vm.mutator.stack.as_ptr() as usize;
-    let offset = |p: *mut Value| (p as usize).wrapping_sub(old_base) / std::mem::size_of::<Value>();
-    let current = offset(r);
-    let regs = offset(e.regs);
     let slot = |p: usize| p.wrapping_sub(old_base) / std::mem::size_of::<Value>();
+    let regs = slot(e.regs as usize);
     e.vm.mutator.stack.grow(size);
     e.sync_used_limit();
     let base = e.vm.mutator.stack.as_mut_ptr();
@@ -414,5 +412,5 @@ pub(super) fn grow_registers(e: &mut Engine<'_>, r: *mut Value, need: usize) -> 
         frame.regs = base.wrapping_add(slot(frame.regs)) as usize;
     }
     e.regs = base.wrapping_add(regs);
-    Some(base.wrapping_add(current))
+    Some(())
 }
