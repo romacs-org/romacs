@@ -1,10 +1,10 @@
 //! Glyph quads batched by atlas page, and a character's ink past its row's
 //! text area.
 //!
-//! An opaque coverage quad paints the text over its face's background. That
-//! is right inside the text area, but past it (in a fringe or a layer's
-//! padding) the face's background must not show: there the quad is cut off
-//! and drawn apart, its coverage blended over what is already there.
+//! A coverage quad's blend is made for its face's background. That is right
+//! inside the text area, but past it (in a fringe or a layer's padding) its
+//! face paints nothing: there the quad is cut off and drawn apart, as plain
+//! grayscale over what is already there.
 
 use std::ops::Range;
 
@@ -115,17 +115,17 @@ pub(super) fn clip_coverage(quad: CoverageGlyphInstance, clip: Option<&Rect>) ->
     Some(CoverageGlyphInstance { bounds: [x, y, x1, y1], uv: [u_at(x), v_at(y), u_at(x1), v_at(y1)], ..quad })
 }
 
-/// Push QUAD, which samples ENTRY, to OPAQUE under STRICT, the text area
+/// Push QUAD, which samples ENTRY, to INSIDE under STRICT, the text area
 /// its face paints, and whatever of it INK, the room its character inks
 /// in, lets past STRICT on either side to OVERHANG.
 pub(super) fn push_coverage(
     (entry, quad): (AnyAtlasEntry, CoverageGlyphInstance),
     (strict, ink): (Option<Rect>, Option<Rect>),
-    opaque: &mut PageRuns<CoverageGlyphInstance>,
+    inside: &mut PageRuns<CoverageGlyphInstance>,
     overhang: &mut PageRuns<CoverageGlyphInstance>,
 ) {
     if let Some(clipped) = clip_coverage(quad, strict.as_ref()) {
-        opaque.push(entry, clipped);
+        inside.push(entry, clipped);
     }
     let (Some(strict), Some(ink)) = (strict, ink) else { return };
     if ink == strict {

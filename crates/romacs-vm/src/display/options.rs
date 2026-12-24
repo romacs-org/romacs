@@ -561,11 +561,11 @@ impl Vm {
         Ok(self.window_body_size(window)?.0)
     }
     pub(crate) fn window_body_size(&mut self, window: Value) -> Result<(u32, u32)> {
-        let [left, right] = self.window_text_insets(window)?;
+        let sides = self.window_sides(window)?;
         let [_, below] = self.window_dividers(window)?;
         let tab = self.window_tab_line_height(window)?;
         let w = self.window(window)?;
-        Ok((w.width.saturating_sub(left + right), w.height.saturating_sub(below + tab)))
+        Ok((sides.shown_width(w.width), w.height.saturating_sub(below + tab)))
     }
 }
 

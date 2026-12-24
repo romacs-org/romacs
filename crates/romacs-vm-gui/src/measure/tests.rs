@@ -9,6 +9,7 @@ use romacs_display_protocol::{px, FrameGlyph, frame_glyphs::GlyphRowRole};
 use romacs_vm::Vm;
 
 mod affinity;
+mod drag;
 mod elements;
 mod fontification;
 mod line_move;
@@ -18,6 +19,7 @@ mod publication;
 mod rows;
 mod scaling;
 mod long_line;
+mod window_sides;
 
 struct Hosted { vm: Vm, engine: Rc<RefCell<romacs_layout::LayoutEngine>>, width: u32, height: u32 }
 

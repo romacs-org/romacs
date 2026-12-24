@@ -541,6 +541,7 @@ impl Walk<'_> {
             edges: if item.step.boxed { edges(item.opening, item.step.ends) } else { Edges::Both },
             tree: item.stretch.and_then(|s| s.tree.as_ref()).map(|t| Box::new(tree::connector(t))),
             rule: item.stretch.and_then(|s| s.rule),
+            ink: false,
         };
         frame.add_stretch((x, y, frame.slot_row(y)), (width, item.height), fill, item.id, look);
     }
@@ -619,7 +620,7 @@ fn paint_image(frame: &mut FrameGlyphBuilder<'_>, image: &InlineImage, slot: Rec
         let ink = color(face.foreground);
         for (x, y, w, h) in [(left, top, width, 1.0), (left, top + height - 1.0, width, 1.0),
                              (left, top, 1.0, height), (left + width - 1.0, top, 1.0, height)] {
-            frame.add_stretch((x, y, frame.slot_row(y)), (w, h), ink, id, StretchLook::default());
+            frame.add_stretch((x, y, frame.slot_row(y)), (w, h), ink, id, StretchLook::ink());
         }
     }
     let base = image.relief_background.unwrap_or_else(|| {
@@ -627,6 +628,6 @@ fn paint_image(frame: &mut FrameGlyphBuilder<'_>, image: &InlineImage, slot: Rec
         u32::from_be_bytes([0, red, green, blue])
     });
     for (x, y, w, h, pixel) in relief_strips(image, slot.x, slot.y, base) {
-        frame.add_stretch((x, y, frame.slot_row(y)), (w, h), Color::from_pixel(pixel), id, StretchLook::default());
+        frame.add_stretch((x, y, frame.slot_row(y)), (w, h), Color::from_pixel(pixel), id, StretchLook::ink());
     }
 }

@@ -6,8 +6,8 @@ breaks it would show only on a hosted Mac. `cargo check' for
 aarch64-apple-darwin links nothing: it needs Rust's own standard library for
 the target and no Mac SDK. Native code is stood in for: the C compiler writes
 empty objects, and the libraries whose build scripts configure C are named
-to Cargo instead. It proves types, not behavior: the hosted Mac jobs of
-.github/workflows/pr.yml run the tests.
+to Cargo instead. It proves types, not behavior: the jobs of
+.github/workflows/macos.yml run the tests, on a Mac of ours.
 
 The standard library is rustup's (`rustup target add aarch64-apple-darwin'),
 else the release archive for rust-toolchain.toml's version, verified against

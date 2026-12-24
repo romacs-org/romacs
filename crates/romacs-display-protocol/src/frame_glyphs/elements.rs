@@ -19,8 +19,8 @@ pub struct WindowCursor {
     pub height: f32,
     pub style: CursorStyle,
     pub color: Color,
-    /// Foreground for the glyph under a box cursor. Default `Color::BLACK` for
-    /// non-selected/decorative cursors that never invert text.
+    /// Foreground for the character under a box cursor, its window selected
+    /// or not.
     pub cursor_fg: Color,
     /// True for the selected window's cursor.
     pub active: bool,

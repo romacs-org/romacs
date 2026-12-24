@@ -1525,15 +1525,18 @@ connected the way a machine is, and the one the board shows."
                           (romacs-agent-board--render buffer 100)
                           (funcall text buffer))))
               (should (string-search "stored" (board source)))
+              (should (string-search "answer 3" (board source)))
               (should (equal (board source) (board romacs-agent-log-local)))
               ;; Running a tool: what it runs and how long, as drawn here.
               (setf (romacs-agent-state session) 'running (romacs-agent-activity session) "Grep"
-                    (romacs-agent-turn-start session) (- (float-time) 75))
+                    (romacs-agent-turn-start session) (- (float-time) 75)
+                    (romacs-agent-options session) (plist-put (romacs-agent-options session) :objective "Count the lines"))
               ;; Raised, as the editor tells its views of an event.
               (romacs-agent--raise session (list :type 'status :text "working" :seq 21 :last t :time (float-time)))
               (should (wait (equal (gethash "activity" (gethash id (romacs-agent-client-rows (romacs-agent-remote-client source))))
                                    "Grep")))
               (should (string-search "Grep" (board source)))
+              (should (string-search "Count the lines" (board source)))
               (should (equal (board source) (board romacs-agent-log-local)))
               ;; Shown, not acted on: no command of this editor's reaches it,
               ;; nor once the board's source is this editor's again, until

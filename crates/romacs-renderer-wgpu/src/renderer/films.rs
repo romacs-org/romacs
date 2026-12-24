@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use romacs_display_protocol::display_rows::RowFilm;
 use romacs_display_protocol::px;
-use romacs_display_protocol::types::{Color, DisplayWindowId, Rect};
+use romacs_display_protocol::types::{Color, Rect};
 use romacs_motion::{Cast, Cell, Film, Grid};
 
 use super::WgpuRenderer;
@@ -21,6 +21,7 @@ use super::frame_pass::FrameParams;
 use super::glyphs::coverage_background_color;
 use super::layer_text::CoveragePaint;
 use super::overhang::{PageRuns, clip_coverage};
+use super::rows::Segment;
 use super::text_geometry::snap_glyph_origin;
 
 /// The time all that plays in a frame is drawn at, and whether it moves.
@@ -40,15 +41,15 @@ pub(super) struct FramePlay {
 }
 
 /// The films of a run of glyphs, found as the glyphs are read in order:
-/// each with how many glyphs are before its row.
-pub(super) struct FilmRuns<'f>(pub(super) &'f [(usize, &'f RowFilm)]);
+/// a row's.
+pub(super) struct FilmRuns<'f>(pub(super) &'f [RowFilm]);
 
 impl<'f> FilmRuns<'f> {
     /// The film glyph INDEX shows and its column. No later call may ask for
     /// a glyph before it.
     pub(super) fn at(&mut self, index: usize) -> Option<(&'f Arc<Film>, u32)> {
-        while let [(before, run), rest @ ..] = self.0 {
-            let nth = index.checked_sub(before + run.glyphs.start as usize)?;
+        while let [run, rest @ ..] = self.0 {
+            let nth = index.checked_sub(run.glyphs.start as usize)?;
             if nth < run.glyphs.len() { return Some((&run.film, run.film.column(run.column as usize + nth))); }
             self.0 = rest;
         }
@@ -86,26 +87,21 @@ pub(super) struct FilmMark {
 /// rows' and the chrome rows', and which films play.
 #[derive(Default)]
 pub(super) struct PlacedFilms {
-    quads: [PageRuns<CoverageGlyphInstance>; 2],
+    pub(super) quads: [PageRuns<CoverageGlyphInstance>; 2],
     pub(super) cast: Cast,
 }
 
 impl PlacedFilms {
-    /// The quads of PASS, to draw after its mask text. Where that is all
-    /// opaque grayscale patches, a film so cuts a few pixels off a letter
-    /// beside it that leans into its cell. In their own places among the
-    /// text they would need draws of their own on another atlas page.
-    pub(super) fn quads(&self, pass: usize) -> &PageRuns<CoverageGlyphInstance> { &self.quads[pass] }
-
-    /// Add MARK, a character's of WINDOW in PASS, in PARAMS' target at SCALE:
+    /// Add MARK, a character's of SEGMENT in PASS, in PARAMS' target at SCALE:
     /// nothing where no pixel of it is drawn.
-    pub(super) fn add(&mut self, pass: usize, mark: &FilmMark, window: DisplayWindowId, (params, scale): (&FrameParams<'_>, f32)) {
+    pub(super) fn add<'f>(&mut self, pass: usize, mark: &FilmMark, segment: &Segment<'f>, (params, scale): (&FrameParams<'f>, f32)) {
         let Some(quad) = mark.quad(params, scale) else { return };
         self.cast.show(&mark.film, mark.size, mark.column);
         let out = &mut self.quads[pass];
         let Some(base) = mark.boxed else { return out.push(mark.entry, quad) };
         let [left, top, right, bottom] = quad.bounds;
-        for (piece, color) in super::blocks::pieces(params, window, base, Rect::new(left, top, right - left, bottom - top)) {
+        let ink = Rect::new(left, top, right - left, bottom - top);
+        for (piece, color) in super::blocks::pieces(params, segment.boxes(params.frame_glyphs), base, ink) {
             let Some(part) = clip_coverage(quad, Some(&piece)) else { continue };
             out.push(mark.entry, CoverageGlyphInstance { bg_color: coverage_background_color(color), ..part });
         }
@@ -184,9 +180,6 @@ impl FilmMark {
     pub(super) fn reach(&self) -> (f32, f32) { self.reach }
 
     pub(super) fn entry(&self) -> AnyAtlasEntry { self.entry }
-
-    /// Its character's place among the pass's.
-    pub(super) fn owner(&self) -> u32 { self.owner }
 
     /// Its quad in PARAMS' target at SCALE: none where no pixel of it is drawn.
     fn quad(&self, params: &FrameParams<'_>, scale: f32) -> Option<CoverageGlyphInstance> {

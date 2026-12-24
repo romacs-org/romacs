@@ -57,7 +57,7 @@ fn image_height(images: &[InlineImage], width: u32, packed: bool) -> u32 {
 }
 
 impl Coverage {
-    /// An image contributes its final slot height (Walk::rise in
+    /// An image contributes its final slot height (`Walk::rise` in
     /// romacs-layout), even if later baseline alignment grows the row.
     /// A truncated tail is never visited. Only the leading item is
     /// guaranteed to reach the pen in that case.

@@ -36,7 +36,7 @@ fn lay_out(engine: &mut LayoutEngine, snapshot: &WindowSnapshot) -> (FrameGlyphB
     (frame, ends.remove(0))
 }
 
-fn boxes(snapshot: &WindowSnapshot) -> Vec<TextBlock> {
+fn boxes(snapshot: &WindowSnapshot) -> std::sync::Arc<Vec<TextBlock>> {
     lay_out(&mut LayoutEngine::new().unwrap(), snapshot).0.blocks
 }
 

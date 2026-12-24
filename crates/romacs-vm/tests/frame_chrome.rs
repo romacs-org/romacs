@@ -505,6 +505,23 @@ fn a_hosted_minibuffer_prompt_takes_the_focus_edge_from_the_panes() {
     eval(&mut vm, "(setq romacs--minibuf-level 0)");
 }
 
+/// The minibuffer window a child frame hosts takes a fringe it was not
+/// given from that frame, which shows it: `set-window-fringes` answers
+/// whether the fringes shown changed, not the ones its own frame would show.
+#[test]
+fn a_hosted_minibuffers_fringes_change_from_those_its_host_shows() {
+    let mut vm = session(true);
+    eval(&mut vm, "(setq m (minibuffer-window) c (romacs--create-frame `((parent-frame . ,(selected-frame)) (minibuffer . ,m) (left-fringe . 0) \
+                   (right-fringe . 0) (width . (text-pixels . 600)) (height . (text-pixels . 100)) (left . 100) (top . 100))))");
+    eval(&mut vm, "(romacs--host-minibuffer c)");
+    assert_eq!(eval(&mut vm, "(list (eq (romacs--minibuffer-host) c) (frame-parameter nil 'left-fringe) (window-fringes m))"), "(t 8 (0 0 nil nil))");
+    let set = |vm: &mut Vm, widths: &str| {
+        eval(vm, "(set-window-fringes m nil nil)");
+        eval(vm, &format!("(list (set-window-fringes m {widths}) (window-fringes m))"))
+    };
+    assert_eq!([set(&mut vm, "8 8"), set(&mut vm, "0 0")], ["(t (8 8 nil nil))", "(nil (0 0 nil nil))"]);
+}
+
 /// A passive layer (a toast that takes no focus) leaves the edge on the
 /// selected pane.
 #[test]

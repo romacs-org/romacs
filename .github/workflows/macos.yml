@@ -1,0 +1,193 @@
+name: macOS tests
+
+# Too slow for GitHub's Macs on every push. Run these jobs on a Mac of our own
+# before a promotion. pr.yml only checks that Romacs builds and starts there.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  macos:
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_INCREMENTAL: "0"
+    name: macOS base crates and host layer
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - run: brew install pkgconf fontconfig freetype
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      - name: Check all targets and test the headless crates
+        run: |
+          crates=(-p romacs-allocator -p romacs-record -p romacs-infra -p romacs-browser-proto -p romacs-mail -p romacs-media
+                  -p romacs-keeper -p romacs-remote -p romacs-relay)
+          cargo check --locked --all-targets "${crates[@]}" -p romacs-agent-log -p romacs-browser -p romacs-display-runtime -p romacs-vm -p romacs-mcp
+          cargo test --locked "${crates[@]}"
+          # The session index is sampled where no inotify watches it.
+          cargo test --locked -p romacs-agent-log --lib
+          # Its helper tests need a CEF, which the GUI job installs.
+          cargo test --locked -p romacs-browser --lib
+      - name: Test romacs-mcp and relay transport
+        run: cargo test --locked -p romacs-mcp --bins --test server_socket --test transport
+      # Test dynamic loading with the same C grammar Romacs ships.
+      - name: Build the pinned C grammar for the VM tests
+        run: |
+          manifest=$(cargo metadata --locked --format-version 1 --filter-platform aarch64-apple-darwin |
+            jq -er '.packages[] | select(.name == "tree-sitter-c") | .manifest_path')
+          src="$(dirname "$manifest")/src"
+          cc -dynamiclib -I "$src" "$src/parser.c" -o target/debug/deps/libtree-sitter-c.dylib
+      # The runner has no pinned GNU. Run the host-layer tests that do
+      # not need the oracle or its source tree.
+      # Two tests that assume a thread is scheduled within a few milliseconds
+      # are skipped too: a runner's few cores miss that window.
+      - name: Test the VM's library and its host-layer integration tests
+        shell: bash
+        run: |
+          cargo test --locked -p romacs-vm --lib -- \
+            --skip forwarded::forwarded_tests::c_specials_cite_their_defvar_and_are_localizable \
+            --skip gc_mark::tests::a_workers_panic_reaches_the_coordinator \
+            --skip map_keymap_tests::map_keymap_real_autoload_top_and_embedded \
+            --skip prim::prims::invisible::tests::invisible_gnu_oracle \
+            --skip prim::prims::key_description::tests::key_description_gnu_oracle
+          log="$RUNNER_TEMP/vm-tests.log"
+          selected=(clipboard:: directory_files_and_attributes::
+                    environment::the_keepers_socket_lies_in_the_sessions_runtime_directory
+                    external_surfaces:: fileio:: filesave:: gc_payload:: line_events::
+                    process_attributes_native:: scaling_fixes:: scanner:: sysname:: world_trace::)
+          # The first failure ends the group, and its status the step.
+          {
+            cargo test --locked -p romacs-vm --test savejourney -- filename_case_asks_the_filesystem --exact &&
+            cargo test --locked -p romacs-vm --test buffer_order -- --skip pinned_gnu &&
+            cargo test --locked -p romacs-vm --test inotify &&
+            cargo test --locked -p romacs-vm --test all -- "${selected[@]}" \
+              --skip line_events::a_quit_stops_between_runs_after_batching_starts &&
+            cargo test --locked -p romacs-vm --test o7m_frozen_code &&
+            cargo test --locked -p romacs-vm --test isolates --test isolate_interrupt --test isolate_lifecycle \
+              --test live_image -- --test-threads=1
+          } 2>&1 | tee "$log" || exit
+          # A run of no tests passes, as does a filter that names none.
+          if grep '^test result: ok\. 0 passed' "$log"; then exit 1; fi
+          for name in "${selected[@]}"; do
+            grep -q "^test $name.* ok$" "$log" || { echo "no test ran for $name"; exit 1; }
+          done
+
+  macos-app:
+    name: macOS app and helpers
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_INCREMENTAL: "0"
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - run: brew install pkgconf fontconfig freetype coreutils
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      - name: Link the editor and companion binaries
+        run: |
+          source tools/lib/release-targets.sh
+          cargo build --locked "${release_targets[@]}"
+      - name: Test the piped installer with system Bash and a local CEF fixture
+        run: python3 -m unittest tools.tests.test_install.MacInstallerTests
+      - name: Unpack the Mac archive and check helpers, Metal, save and quit
+        run: |
+          tools/package-release romacs-aarch64-macos target/debug "$RUNNER_TEMP/dist"
+          tools/ci/smoke-release "$RUNNER_TEMP/dist/romacs-aarch64-macos.tar.gz" "$RUNNER_TEMP/Mac smoke"
+      - name: Install the Mac package and open a page with the pinned CEF
+        shell: bash
+        run: |
+          release="$RUNNER_TEMP/releases/latest/download"
+          mkdir -p "$release"
+          cp "$RUNNER_TEMP/dist/romacs-aarch64-macos.tar.gz" "$release/"
+          (cd "$release" && shasum -a 256 romacs-aarch64-macos.tar.gz > SHA256SUMS)
+          home=$(mktemp -d "$RUNNER_TEMP/installer.XXXXXX")
+          export ROMACS_TEST_CEF="$home/.local/share/romacs/cef"
+          HOME="$home" XDG_DATA_HOME="$home/.local/share" ROMACS_CEF_SEARCH_PATH="$ROMACS_TEST_CEF" \
+            ROMACS_RELEASES="file://$RUNNER_TEMP/releases" /bin/bash tools/install.sh --with-cef --with-mpv
+          python3 -c 'import ctypes; mpv = ctypes.CDLL("/opt/homebrew/lib/libmpv.2.dylib"); assert mpv.mpv_client_api_version() >> 16 == 2'
+          HOME="$home" "$home/.local/bin/romacs" -Q --batch -L test/romacs/lisp -l ert \
+            -l test/romacs/lisp/romacs-browser-mode-tests.el \
+            --eval '(ert-run-tests-batch-and-exit "romacs-browser-insert-types-into-a-field-cef")' \
+            2>&1 | tee "$home/page.log"
+          grep -Eq 'passed +1/1 +romacs-browser-insert-types-into-a-field-cef' "$home/page.log"
+          echo "ROMACS_TEST_CEF=$ROMACS_TEST_CEF" >> "$GITHUB_ENV"
+      - name: Test the session's browser on the stand-in helper and the installed CEF
+        run: tools/ci/browser-session target/debug/romacs-vm-gui
+      - name: Test the staged browser helper against the installed CEF
+        shell: bash
+        run: |
+          log="$RUNNER_TEMP/helper-tests.log"
+          cargo test --locked -p romacs-browser --test helper -- --test-threads=1 --nocapture 2>&1 | tee "$log"
+          grep -Eq '^test result: ok\. [1-9][0-9]* passed' "$log"
+          if grep -F 'skipped:' "$log"; then exit 1; fi
+      - name: Type, save, draw a page, play a clip and quit in the installed editor
+        run: |
+          python3 crates/romacs-vm-gui/tests/fixtures/macos-journey.py \
+            "$RUNNER_TEMP/Mac smoke/root/romacs-aarch64-macos/bin/romacs-vm-gui" --cef "$ROMACS_TEST_CEF"
+      - name: Verify the pasteboard, and external frames on Metal
+        shell: bash
+        env:
+          # The runner's pasteboard is nobody's: check the real one.
+          ROMACS_CLIPBOARD_LIVE_TEST: "1"
+        run: |
+          log="$RUNNER_TEMP/display-tests.log"
+          for tests in clipboard:: external_frames::; do
+            cargo test --locked -p romacs-display-runtime --lib -- "$tests" \
+              --test-threads=1 --nocapture 2>&1 | tee "$log"
+            grep -Eq '^test result: ok\. [1-9][0-9]* passed' "$log"
+            if grep -F 'skipped:' "$log"; then exit 1; fi
+          done
+
+  macos-gui:
+    name: macOS GUI layer
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_INCREMENTAL: "0"
+    runs-on: macos-15
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - run: brew install pkgconf fontconfig freetype coreutils
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      - name: Link the editor and companion binaries
+        run: |
+          source tools/lib/release-targets.sh
+          cargo build --locked "${release_targets[@]}"
+      # The GUI layer stays compiled on macOS. Its tests run where they
+      # exercise macOS's own code: the NS modifier policy and how a Mac
+      # keyboard's modifiers cook by it, the request to quit, the Dock icon,
+      # Metal's blending, and romacs-macos.el in batch.
+      - name: Check the GUI layer and test its macOS code
+        run: |
+          cargo check --locked --all-targets -p romacs-display-protocol -p romacs-display-runtime -p romacs-vm-gui
+          cargo test --locked -p romacs-vm-gui --test world_build --test compiled_lisp_no_world --test compile_parent \
+            --test compiled_lisp_world_key --test isolates_gnu -- --test-threads=1
+          cargo test --locked -p romacs-display-protocol --lib -- modifier_policy::
+          cargo test --locked -p romacs-display-runtime --lib -- app_quit:: macos_app:: \
+            render_thread::modifier_sides:: render_thread::bootstrap::composite_alpha_tests:: \
+            render_thread::input::tests::an_edge_of_a_key_that_is_no_modifier_holds_nothing \
+            render_thread::input::tests::control_text_adds_ctrl_only_to_an_uncooked_mask \
+            render_thread::input::tests::keys_that_name_no_character_are_function_keys
+          target/debug/romacs-vm-gui \
+            -Q --batch -l ert -l test/romacs/lisp/romacs-macos-tests.el \
+            -l test/romacs/lisp/file-notify-native-tests.el -f ert-run-tests-batch-and-exit
+          target/debug/romacs-vm-gui -Q --batch -L test/romacs/lisp -l ert \
+            -l test/romacs/lisp/file-acl-native-tests.el \
+            -l test/romacs/lisp/romacs-service-tests.el \
+            -l test/romacs/lisp/romacs-agent-relaunch-tests.el \
+            -l test/romacs/lisp/romacs-agent-driver-tests.el \
+            -l test/romacs/lisp/romacs-agent-log-images-tests.el \
+            -l test/romacs/lisp/romacs-agent-notify-tests.el \
+            -l test/romacs/lisp/romacs-agent-relay-tests.el \
+            --eval '(ert-run-tests-batch-and-exit "restart\\|selection\\|relaunch\\|host-pid-ignores-zombie\\|socket-discovery\\|darwin\\|clipboard\\|host-tracking\\|verified-host-readiness\\|tracked-launch")'

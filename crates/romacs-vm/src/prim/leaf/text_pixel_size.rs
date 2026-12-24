@@ -140,7 +140,7 @@ impl Leaf<'_> {
         let end = self.measure_to(args.to, start, zv)?.max(start);
         let (max_x, max_y) = limits(args);
         let (begv_byte, from, to) = (self.byte_of(buffer, begv)?, self.byte_of(buffer, start)?, self.byte_of(buffer, end)?);
-        let glyph = if area.right_fringe == 0 { area.column } else { 0 };
+        let glyph = if area.sides.fringes[1] == 0 { area.column } else { 0 };
         let width = max_x.map(|x| u32::try_from(x + glyph).unwrap_or(u32::MAX).max(1));
         let y_limit = (max_y < 1 << 24).then_some(px::of(u32::try_from(max_y.max(0)).unwrap_or(0)));
         let Some((rows, widest, end_prefix)) = self.measure_span_rows(area.window, buffer, from, to, width, y_limit)? else {
@@ -201,8 +201,8 @@ impl Leaf<'_> {
         let column = area.column;
         // A display specification counts the label of the estimated width.
         let lnum = lnum.map_or(0, |l| i64::from(l.width + 2) * l.x);
-        View { window: area.window, buffer, begv, zv, column, box_width: area.body_width,
-            left_margin: area.left_margin * column, right_margin: area.right_margin * column, lnum }
+        let [left_margin, right_margin] = area.sides.margins.map(i64::from);
+        View { window: area.window, buffer, begv, zv, column, box_width: area.body_width, left_margin, right_margin, lnum }
     }
 
     /// The stretch each of SPECS, a list of `(space ...)' display
@@ -267,7 +267,7 @@ impl Leaf<'_> {
     /// `Fvertical_motion` (indent.c:2207): move point LINES screen lines (or,
     /// for (COLS . LINES), to column COLS of that line) as WINDOW (default
     /// the selected one) shows the current buffer, over paint's rows
-    /// (`Vm::rows_vertical_motion`); the screen lines moved. A window
+    /// (`Vm::rows_point_motion`); the screen lines moved. A window
     /// showing another buffer shows the current one for it. CUR-COL is
     /// checked, then the motion starts from point's row, as GNU's does
     /// without it. With no layout host, by the buffer's lines.
@@ -291,7 +291,7 @@ impl Leaf<'_> {
             let byte = self.byte_of(buffer, pt)?;
             let moved = self.vm.showing(area.window, buffer, |vm| {
                 let origin = vm.caret_byte(area.window, buffer, byte)?;
-                vm.rows_vertical_motion(area.window, origin, lines, goal)
+                vm.rows_point_motion(area.window, origin, lines, goal)
             });
             moved.map_err(|error| self.vm.rows_fault(error))?.map(|(byte, moved)| self.position_of(buffer, byte).map(|at| (at, moved))).transpose()?
         } else {
@@ -465,7 +465,8 @@ impl Leaf<'_> {
         let max_lnum = if mode == relative && !current_absolute { nrows - 2 } else { this_line + nrows - 1 }.max(1);
         let mut width = max_lnum.ilog10() + 1;
         if let Some(least) = var(self, "display-line-numbers-width")?.integer_value().filter(|&n| n >= 0) {
-            let limit = area.columns - area.left_margin - area.right_margin - 5 - 2;
+            let margins: i64 = area.sides.margins.map(i64::from).iter().sum();
+            let limit = area.columns - margins / area.column.max(1) - 5 - 2;
             width = width.max(u32::try_from(least.clamp(1, limit.max(1))).unwrap_or(u32::MAX - 2));
         }
         let glyphs = i64::from(width + 2);
