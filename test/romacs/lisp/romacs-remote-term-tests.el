@@ -166,6 +166,22 @@ Each fetch's (ARGS . CALLBACK) is pushed onto `fetches'."
       (should (equal (cadr (member "-p" cmd)) (unless (equal port "") "2222")))
       (should (member "::3" cmd)))))
 
+(ert-deftest romacs-remote-term-test-direct-pty-names ()
+  "Only default SSH routes reuse the daemon's original shell names."
+  (dolist (dir '("/ssh:box:/" "/ssh:a@box:/" "/ssh:[2001:db8::1]:/" "/ssh:a@[2001:db8::1]:/"))
+    (let ((base (romacs-remote-term--base-name dir)))
+      (should (equal (romacs-remote-term--pty-name base base) "main"))
+      (should (equal (romacs-remote-term--pty-name (concat base "<2>") base) "2"))))
+  (let ((names (make-hash-table :test #'equal)))
+    (dolist (dir '("/ts:box:/" "/ssh:box#2222:/" "/ssh:a@[2001:db8::1]#2222:/" "/ts:[2001:db8::1]:/"))
+      (let ((base (romacs-remote-term--base-name dir)))
+        (dolist (name (list base (concat base "<2>")))
+          (let ((pty (romacs-remote-term--pty-name name base)))
+            (should-not (member pty '("main" "2")))
+            (should-not (gethash pty names))
+            (should (equal (romacs-remote-term--buffer-name base pty) name))
+            (puthash pty name names)))))))
+
 (ert-deftest romacs-remote-term-test-routes ()
   "Routes to the same host have separate buffers and persistent shells."
   (let* ((dir "/ssh:a@east#2200|ssh:box:/")
