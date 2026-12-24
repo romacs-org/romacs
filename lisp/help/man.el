@@ -1225,8 +1225,7 @@ Return the buffer in which the manpage will appear."
 					"[cleaning...]")
 				      'face 'mode-line-emphasis)))
 	(Man-start-calling
-	 (if (and (fboundp 'make-process)
-                  (not Man-prefer-synchronous-call))
+	 (if (not Man-prefer-synchronous-call)
 	     (let ((proc (start-file-process
 			  manual-program buffer
 			  (Man-shell-file-name)
