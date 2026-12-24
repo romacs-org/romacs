@@ -14,6 +14,7 @@ mod fontification;
 mod line_move;
 mod motion;
 mod prefixes;
+mod publication;
 mod rows;
 mod scaling;
 mod long_line;

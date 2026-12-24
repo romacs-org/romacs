@@ -5,8 +5,8 @@ result is one that running the two in some order gives.
 Each pair in turn_stress/pairs.el runs in a private headless session
 (tools/romacs-headless). Prints one JSON object: for each pair its waits and
 the violations, each with the number and place of the wait that shows it.
-Exits 1 on a violation, or where a pair is untested: it never waits, it fails
-with no rival, or the second operation got no turn of its own at a wait.
+Exits 1 on a violation, or where a pair is untested: it never waits and is not
+said to be atomic, it fails with no rival, or the second operation got no turn of its own at a wait.
 
   turn_stress_live.py                     every pair, this checkout's Lisp
   turn_stress_live.py --pair 'dired: '    the pairs whose name has the text

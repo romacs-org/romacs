@@ -324,10 +324,12 @@ fn endpoint_roots(env: &[(std::ffi::OsString, std::ffi::OsString)], uid: u32) ->
 /// PROFILE is its directory and whether it is temporary: then no extension
 /// loads. Those the system lists (`/usr/share/chromium/extensions`) would be
 /// downloaded into each such profile and installed seconds later, and CEF can
-/// lose the requests of a page loading just then, which never finishes.
+/// lose the requests of a page loading just then, which never finishes. Nor
+/// does it use the macOS keychain, where another build's key asks for the
+/// user's password, and downloads and the helper's end wait for the answer.
 pub(crate) fn helper_argv(program: &Path, (profile, temporary): (&Path, bool), presentation: &Presentation) -> (Vec<Vec<u8>>, Vec<(u32, End)>) {
     let mut argv: Vec<Vec<u8>> = [program.as_os_str().as_bytes(), b"--control-fd", b"3", b"--profile", profile.as_os_str().as_bytes()].iter().map(|a| a.to_vec()).collect();
-    if temporary { argv.push(b"--disable-extensions".to_vec()); }
+    if temporary { argv.extend([b"--disable-extensions".to_vec(), b"--use-mock-keychain".to_vec()]); }
     let mut fds = vec![(0, End::Null), (1, End::Null), (2, End::Writes), (3, End::Socket)];
     if presentation.uses_frame_socket() {
         argv.extend([b"--frames-fd".to_vec(), b"4".to_vec()]);
@@ -552,8 +554,8 @@ mod tests {
         for framed in [&Presentation::Shm, &dmabuf] {
             let (argv, fds) = helper_argv(Path::new("/h"), (Path::new("/p"), false), framed);
             assert!(argv.contains(&b"--frames-fd".to_vec()) && !argv.contains(&b"--headless".to_vec()));
-            // The user's own profile keeps its extensions.
-            assert!(!argv.contains(&b"--disable-extensions".to_vec()));
+            // The user's own profile keeps its extensions, and its key in the keychain.
+            assert!(!argv.contains(&b"--disable-extensions".to_vec()) && !argv.contains(&b"--use-mock-keychain".to_vec()));
             assert_eq!(argv[argv.len() - 2..], [b"--frames-fd".to_vec(), b"4".to_vec()]);
             assert_eq!(fds, [&control[..], &[(4, End::Socket)]].concat());
         }

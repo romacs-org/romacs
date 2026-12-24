@@ -26,7 +26,7 @@ fn next_for_turn(index: &BTreeSet<(TurnId, ClaimKey)>, turn: TurnId) -> Option<(
         .filter(|&(t, _)| t == turn)
 }
 
-/// How a refused claim left its turn (`Claims::wait`).
+/// How a refused claim left its turn (`Claims::queue`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Queued {
     /// In line for the key.
@@ -195,7 +195,7 @@ impl Claims {
 
     /// Queue TURN for KEY, another's, without a ring of turns that wait on
     /// each other: the youngest of one the wait would close leaves the line.
-    pub fn wait(&mut self, key: ClaimKey, turn: TurnId) -> Queued {
+    pub fn queue(&mut self, key: ClaimKey, turn: TurnId) -> Queued {
         let _ = self.claim(key, turn);
         let Some(&(youngest, wanted)) = self.cycle(turn).as_ref().and_then(|ring| ring.iter().max_by_key(|(turn, _)| *turn)) else {
             return Queued::Waits;

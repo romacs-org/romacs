@@ -149,6 +149,13 @@ them smaller. A test that always skips detects nothing.
 
 When the launch instructions name a landing tool, its own guide replaces the
 final gates above and the manual dev-check, `beta` update and cleanup below.
+No landing tool lints. Before every landing lint what you touched and fix what
+it reports: Lisp files with the `romacs_lint` tool, crates and those that use
+them with Clippy.
+
+```sh
+cargo clippy --locked -p CRATE --all-targets --keep-going -- -W clippy::pedantic -D warnings
+```
 
 ## Landing
 
