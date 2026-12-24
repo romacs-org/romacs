@@ -258,5 +258,47 @@
             (gnosis-link-view--cleanup entry))))
       (should (equal opened (list (list id 6)))))))
 
+(ert-deftest gnosis-test-cite-review-view-source-offers-legacy-beside-citation ()
+  "A legacy lecture link and a citation are both offered, each opening its own way."
+  (gnosis-test-cite--with-vault
+    (let* ((id (gnosis-test-cite--source))
+           (pdf (gnosis-test-cite--doc "old.pdf"))
+           (parathema (concat (gnosis-library-citation id 6) "\n"
+                              (gnosis-lecture--citation pdf nil)))
+           (thema (gnosis-add-thema-fields
+                   "basic" "Question" '("") '("Answer") parathema '("t") 0
+                   (gnosis-extract-id-links parathema)))
+           labels opened lectures)
+      (gnosis-test-cite--recording-open opened
+        (cl-letf (((symbol-function 'completing-read)
+                   (lambda (_prompt candidates &rest _)
+                     (setq labels (mapcar #'car candidates))
+                     (car (last labels))))
+                  ((symbol-function 'gnosis-lecture-open)
+                   (lambda (path &rest _) (push path lectures))))
+          (gnosis-link-view--cleanup (gnosis-view-linked-node thema))))
+      (should (equal labels (list "Source: Netter (2019), Atlas, 7 ed., p. 6"
+                                  (format "Lecture: %s" pdf))))
+      (should-not opened)
+      (should (equal lectures (list (gnosis-lecture--path pdf nil)))))))
+
+(ert-deftest gnosis-test-cite-export-renders-citation-text ()
+  "Org export renders a citation as its text, escaped and marked up for HTML."
+  (gnosis-test-cite--with-vault
+    (let* ((id (gnosis-test-cite--source "a.pdf" '(:title "A & B")))
+           (citation (gnosis-library-citation id 2))
+           (bare (format "[[gnosis-cite:%s::2]]" id))
+           (org-export-with-toc nil)
+           (org-export-with-author nil)
+           (org-export-with-title nil))
+      (should (string-search "A & B, p. 2"
+                             (org-export-string-as citation 'ascii t)))
+      (should (string-search "A & B, p. 2"
+                             (org-export-string-as bare 'ascii t)))
+      (should (string-search "<cite>A &amp; B, p. 2</cite>"
+                             (org-export-string-as citation 'html t)))
+      (should (string-search "<cite>A &amp; B, p. 2</cite>"
+                             (org-export-string-as bare 'html t))))))
+
 (provide 'gnosis-test-library-cite)
 ;;; gnosis-test-library-cite.el ends here

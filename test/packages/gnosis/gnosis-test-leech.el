@@ -376,6 +376,20 @@ Queue the annotation adding \"More.\" to #101."
       (should (equal events (sqlite-select gnosis-db "SELECT * FROM review_events")))
       (should (= 2 (length (gnosis-select 'id 'themata nil t)))))))
 
+(ert-deftest gnosis-test-leech-annotate-refuses-body-changes ()
+  "An annotate draft may only append to the explanation."
+  (gnosis-test-leech
+    (gnosis-test-leech--card 101 "Deltoid nerve?" "axillary" 4 "C5-C6.")
+    (let ((rows (gnosis-test-content--evidence))
+          (bad (plist-put (gnosis-leech-annotation-draft 101 "More.") :keimenon "Changed?"))
+          (shrunk (plist-put (gnosis-leech-annotation-draft 101 "More.") :parathema "Gone.")))
+      (gnosis-leech-propose 101 (list bad shrunk) :kind "rework-annotate"
+                            :agent "claude/tutor" :reason "x")
+      (dolist (entry (gnosis-test-leech--entries))
+        (should-error (gnosis-inbox-apply entry) :type 'user-error))
+      (should (equal rows (gnosis-test-content--evidence)))
+      (should (equal "C5-C6." (gnosis-get 'parathema 'extras '(= id 101)))))))
+
 ;;; Feedback note and the `w' key
 
 (ert-deftest gnosis-test-leech-note ()
@@ -457,6 +471,51 @@ Queue the annotation adding \"More.\" to #101."
                          "-l" "gnosis-leech" "-f" function args)))
         (cons exit (progn (goto-char (point-min)) (json-parse-buffer :object-type 'plist
                                                                     :array-type 'list)))))))
+
+(ert-deftest gnosis-test-leech-batch-report-and-propose ()
+  "The tutor reads requests read-only and proposes through the inbox."
+  (gnosis-test-leech
+    (gnosis-test-leech--card 101 "Deltoid nerve?" "axillary" 4 "C5-C6.")
+    (gnosis-test-leech--practice 101 "radial" 1)
+    (gnosis-leech-request 101 "4 lapses")
+    (let* ((db-file (expand-file-name "gnosis.db" gnosis-dir))
+           (version (caar (sqlite-select gnosis-db "PRAGMA user_version")))
+           (rows (gnosis-test-content--evidence))
+           (report (gnosis-test-leech--batch "gnosis-leech-batch-report" gnosis-dir)))
+      (should (= 0 (car report)))
+      (let* ((json (cdr report))
+             (request (car (plist-get json :requests))))
+        (should (stringp (plist-get json :instructions)))
+        (should (= 101 (plist-get request :id)))
+        (should (equal "Deltoid nerve?" (plist-get request :keimenon)))
+        (should (equal '("radial") (mapcar (lambda (w) (plist-get w :response))
+                                           (plist-get request :recent-wrong))))
+        (should (equal (gnosis-inbox--revision 101) (plist-get request :revision)))
+        ;; The agent edits the prefilled draft: append a mnemonic.
+        (let ((drafts (expand-file-name "drafts.org" gnosis-dir)))
+          (with-temp-file drafts
+            (insert (replace-regexp-in-string
+                     "C5-C6\\." "C5-C6.\n\nMnemonic: wraps the surgical neck."
+                     (plist-get request :draft) t t))
+            (goto-char (point-min))
+            (re-search-forward "^:END:")
+            (beginning-of-line)
+            (insert ":GNOSIS_AGENT: claude/tutor\n:GNOSIS_REASON: mnemonic\n"))
+          (let ((propose (gnosis-test-leech--batch "gnosis-leech-batch-propose" gnosis-dir drafts)))
+            (should (= 0 (car propose)))
+            (should (equal '("added") (mapcar (lambda (r) (plist-get r :status))
+                                              (plist-get (cdr propose) :results)))))
+          ;; Rerunning proposes nothing new.
+          (should (equal '("duplicate")
+                         (mapcar (lambda (r) (plist-get r :status))
+                                 (plist-get (cdr (gnosis-test-leech--batch
+                                                  "gnosis-leech-batch-propose" gnosis-dir drafts))
+                                            :results))))))
+      (should (equal version (caar (sqlite-select gnosis-db "PRAGMA user_version"))))
+      (should (equal rows (gnosis-test-content--evidence)))
+      (should (file-regular-p db-file))
+      (should-not (gnosis-leech-requests))
+      (should (= 1 (gnosis-inbox-count))))))
 
 (ert-deftest gnosis-test-leech-batch-refusals ()
   "Missing GNOSIS_DIR, a missing database or a stale revision refuse."

@@ -152,6 +152,21 @@
     (should (gnosis-library-ui--live-p (list (list :status 'pending))))
     (should (string-search "3 sources · 1 searchable · 1 indexing · 1 unreadable" (gnosis-library-ui--header)))))
 
+(ert-deftest gnosis-test-library-ui-course-filter-scopes-search ()
+  "A course filter narrows the rows, tags added documents and scopes search."
+  (gnosis-test-library-ui--with (gnosis-test-library-ui--books)
+    (gnosis-library-ui-filter-tag "anatomy")
+    (should-not (string-search "Physiology" (buffer-string)))
+    (should (string-search "anatomy" (gnosis-library-ui--header)))
+    (should (string-search "2 of 3 sources" (gnosis-library-ui--header)))
+    (gnosis-library-ui-search "brachial plexus")
+    (should (equal '(search "brachial plexus" ("a" "h") 200) (gnosis-test-library-ui--last 'search)))
+    (gnosis-library-ui-back)
+    (gnosis-library-ui-filter-tag "")
+    (should (string-search "Physiology" (buffer-string)))
+    (gnosis-library-ui-search "x")
+    (should (equal '(search "x" nil 200) (gnosis-test-library-ui--last 'search)))))
+
 (ert-deftest gnosis-test-library-ui-empty-filter-never-searches-all ()
   "A filter matching no source refuses to search rather than search all."
   (gnosis-test-library-ui--with (gnosis-test-library-ui--books)
@@ -217,6 +232,19 @@
       (should (equal "new" (plist-get (romacs-list-row) :id)))
       (should (string-search "indexing…" (buffer-substring (line-beginning-position) (line-end-position)))))))
 
+(ert-deftest gnosis-test-library-ui-index-hook-reruns-search ()
+  "A finished indexing job runs the shown search again, its hits fresh."
+  (gnosis-test-library-ui--with (gnosis-test-library-ui--books)
+    (setq gnosis-test-library-ui--hits (list (list :id "a" :page 3 :snippet "old recall text")))
+    (gnosis-library-ui-search "recall")
+    (should (string-search "old recall text" (buffer-string)))
+    (setq gnosis-test-library-ui--hits (list (list :id "a" :page 3 :snippet "old recall text")
+                                             (list :id "p" :page 9 :snippet "new recall text")))
+    (run-hook-with-args 'gnosis-library-index-hook "p")
+    (should (string-search "new recall text" (buffer-string)))
+    (should (equal '(hit "a" 3 0) (plist-get (romacs-list-row) :id)))
+    (should (string-search "2 sources" (gnosis-library-ui--header)))))
+
 (ert-deftest gnosis-test-library-ui-stale-hit-refused ()
   "A hit whose source changed since the search neither opens nor cites;
 the search runs again instead."
@@ -245,6 +273,19 @@ the search runs again instead."
       (gnosis-library-ui-relocate file)
       (should (member (list 'relocate "a" file) gnosis-test-library-ui--calls))
       (should (member '(index "a") gnosis-test-library-ui--calls)))))
+
+(ert-deftest gnosis-test-library-ui-backlinks ()
+  "Cited-by shows the citing notes through the dashboard, or says none do."
+  (gnosis-test-library-ui--with (gnosis-test-library-ui--books)
+    (gnosis-test-library-ui--goto "a")
+    (let (shown)
+      (cl-letf (((symbol-function 'gnosis-dashboard-output-nodes) (lambda (ids) (setq shown ids)))
+                ((symbol-function 'gnosis-dashboard-output-themata) (lambda (ids) (setq shown ids))))
+        (gnosis-library-ui-show-notes)
+        (should (equal '("n1" "n2") shown))
+        (setq shown 'none)
+        (gnosis-library-ui-show-themata)
+        (should (eq 'none shown))))))
 
 (ert-deftest gnosis-test-library-ui-removed-source-refused ()
   "A source removed since the draw neither opens nor cites, by name, and

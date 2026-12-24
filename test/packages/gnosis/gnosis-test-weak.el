@@ -359,6 +359,23 @@ Fail unless each overlay spans exactly one whole line."
           (with-current-buffer ind (set-buffer-modified-p nil))
           (kill-buffer ind))))))
 
+(defun gnosis-test-weak--populate-scale (themata headings)
+  "Link THEMATA reviewed, weak themata across HEADINGS indexed nodes.
+Return the matching note text."
+  (let ((last (gnosis-test-weak--day -40)))
+    (gnosis-sqlite-with-transaction gnosis-db
+      (dotimes (i headings)
+        (gnosis-test-weak--node (format "node-%d" i) (format "Node %d" i)))
+      (dotimes (i themata)
+        (let ((id (gnosis-test--add-basic-thema "Question" "Answer" nil nil (1+ i))))
+          (gnosis-sqlite-execute
+           gnosis-db "UPDATE scheduler_state SET stability = 1.0, difficulty = 9.0,
+                      last_review_day = ? WHERE thema_id = ?"
+           (list last id))
+          (gnosis--insert-into 'thema-links `([,id ,(format "node-%d" (% i headings))])))))
+    (mapconcat (lambda (i) (format "* Heading %d\n:PROPERTIES:\n:ID: node-%d\n:END:\nBody\n" i i))
+               (number-sequence 0 (1- headings)) "")))
+
 (ert-deftest gnosis-weak-refresh-walks-the-buffer-once ()
   "A refresh finds the buffer's nodes once and places from that walk."
   (gnosis-test-weak--fixture
@@ -380,6 +397,34 @@ Fail unless each overlay spans exactly one whole line."
             (gnosis-weak-refresh))
           (should (= 1 walks))
           (should-not (gnosis-test-weak--indicators)))))))
+
+(ert-deftest gnosis-weak-collection-scale-refresh-is-bounded ()
+  "5,000 linked themata over 2,000 headings: open defers, refresh is fast.
+In processor time, which a busy machine does not stretch."
+  (gnosis-test-with-db
+    (let ((text (gnosis-test-weak--populate-scale 5000 2000))
+          (calls 0))
+      (with-temp-buffer
+        (org-mode)
+        (insert text)
+        (cl-letf* ((orig (symbol-function 'sqlite-select))
+                   ((symbol-function 'sqlite-select)
+                    (lambda (&rest args) (cl-incf calls) (apply orig args))))
+          ;; Enabling (as on note open) does no database work.
+          (gnosis-weak-mode 1)
+          (should (= 0 calls))
+          (should-not (gnosis-test-weak--indicators))
+          (let ((start (float-time (get-internal-run-time))))
+            (gnosis-test-weak--settle)
+            (should (< (- (float-time (get-internal-run-time)) start) 1.0)))
+          (should (<= calls 2))
+          (should (= 2000 (length (gnosis-test-weak--indicators))))
+          (setq calls 0)
+          (let ((start (float-time (get-internal-run-time))))
+            (gnosis-weak-refresh)
+            (should (< (- (float-time (get-internal-run-time)) start) 1.0)))
+          (should (<= calls 2))
+          (gnosis-weak-mode -1))))))
 
 ;;; Batches
 

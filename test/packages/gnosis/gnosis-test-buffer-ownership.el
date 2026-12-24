@@ -41,6 +41,29 @@
               (should (equal before (gnosis-test-buffer--snapshot buffer)))))
         (when (buffer-live-p buffer) (kill-buffer buffer))))))
 
+(ert-deftest gnosis-buffer-ownership-monkeytype-refuses-repurpose ()
+  "A previous typing buffer no longer owns text after changing major mode."
+  (let ((gnosis-monkeytype-buffer-name " *gnosis-owned-typing*")
+        (gnosis-script-input-method-alist nil)
+        buffer)
+    (unwind-protect
+        (save-window-excursion
+          (cl-letf (((symbol-function 'recursive-edit) #'ignore))
+            (gnosis-monkeytype "old"))
+          (setq buffer (get-buffer gnosis-monkeytype-buffer-name))
+          (with-current-buffer buffer
+            (text-mode)
+            (erase-buffer)
+            (insert "Successor draft")
+            (let ((before (gnosis-test-buffer--snapshot buffer)))
+              (cl-letf (((symbol-function 'recursive-edit) #'ignore))
+                (should-error (gnosis-monkeytype "new") :type 'user-error))
+              (should (equal before (gnosis-test-buffer--snapshot buffer)))
+              (should-error (call-interactively #'gnosis-monkeytype-exit)
+                            :type 'user-error)
+              (should (equal before (gnosis-test-buffer--snapshot buffer))))))
+      (when (buffer-live-p buffer) (kill-buffer buffer)))))
+
 (ert-deftest gnosis-buffer-ownership-refuses-owned-views-visiting-files ()
   "Keeping the view mode does not authorize replacing a newly visited file."
   (gnosis-test-with-db

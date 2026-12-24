@@ -169,6 +169,17 @@
         (should (equal (plist-get edited :year) "c. 1900"))
         (should (equal (plist-get edited :tags) '("exam_step1")))))))
 
+(ert-deftest gnosis-test-library-source-note-through-link ()
+  (gnosis-test-library--with-vault
+    (let* ((source (gnosis-library-add (gnosis-test-library--doc docs "a.pdf") '(:author "Ann")))
+           (file (plist-get source :node-file))
+           (link (expand-file-name "note.org" docs)))
+      (make-symbolic-link file link)
+      (should (equal "Ann" (cdr (assoc "AUTHOR" (gnosis-library--file-properties link)))))
+      (gnosis-test-library--replace file ":AUTHOR: Ann" ":AUTHOR: Maria")
+      (should (equal "Maria" (cdr (assoc "AUTHOR" (gnosis-library--file-properties link)))))
+      (should-not (gnosis-library--file-properties docs)))))
+
 (ert-deftest gnosis-test-library-relocate-keeps-notes ()
   "Relocating changes only the document path; the ID, metadata and notes stay."
   (gnosis-test-library--with-vault

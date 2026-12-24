@@ -233,6 +233,25 @@
     (use-local-map gnosis-review-map)
     (call-interactively (key-binding (kbd key)))))
 
+(ert-deftest gnosis-replacement-public-topic-confirmation-keeps-successor ()
+  (dolist (command '(gnosis-practice-topic gnosis-review-due-topic gnosis-review-topic))
+    (gnosis-test-replacement
+      (gnosis--insert-into 'nodes '(["node" "fixture.org" "Topic" "1" nil nil nil]))
+      (gnosis--insert-into 'thema-links '([103 "node"]))
+      (gnosis-test-replacement-start 'agent '(101 102))
+      (let (successor evidence)
+        (cl-letf (((symbol-function 'y-or-n-p)
+                   (lambda (&rest _)
+                     (gnosis-test-replacement-start 'agent '(102))
+                     (setq successor (gnosis-review--state-data (gnosis-review--read-session))
+                           evidence (gnosis-test-replacement-evidence))
+                     t)))
+          (should-error (funcall command (if (eq command 'gnosis-review-topic)
+                                            "node" '("node")))
+                        :type 'user-error))
+        (should (equal successor (gnosis-review--state-data (gnosis-review--read-session))))
+        (should (equal evidence (gnosis-test-replacement-evidence)))))))
+
 (ert-deftest gnosis-replacement-public-topic-input-keeps-successor ()
   (dolist (command '(gnosis-practice-topic gnosis-review-due-topic gnosis-review-topic
                      gnosis-dashboard-nodes-review-with-depth))
