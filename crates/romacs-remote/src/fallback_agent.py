@@ -272,31 +272,11 @@ def _handle_exec(p, cancel_ev):
     )
     # The main loop kills it on a cancel, which may have come already.
     cancel_ev.proc = proc
-    if stdin_bytes is not None and proc.stdin is not None:
-        def _feed():
-            try:
-                proc.stdin.write(stdin_bytes)
-                proc.stdin.close()
-            except OSError:
-                pass
-        threading.Thread(target=_feed, daemon=True).start()
-    out_chunks, err_chunks = [], []
-    threads = []
-    if proc.stdout is not None:
-        t = threading.Thread(target=lambda: out_chunks.append(proc.stdout.read()), daemon=True)
-        t.start()
-        threads.append(t)
-    if proc.stderr is not None:
-        t = threading.Thread(target=lambda: err_chunks.append(proc.stderr.read()), daemon=True)
-        t.start()
-        threads.append(t)
     if cancel_ev.is_set():
         proc.kill()
         proc.wait()
         return _error("Cancelled", "Remote command cancelled")
-    proc.wait()
-    for t in threads:
-        t.join()
+    stdout, stderr = proc.communicate(stdin_bytes)
     if cancel_ev.is_set():
         return _error("Cancelled", "Remote command cancelled")
     rc = proc.returncode
@@ -304,8 +284,8 @@ def _handle_exec(p, cancel_ev):
         "Exec": {
             "exit_code": rc if rc >= 0 else None,
             "signal": -rc if rc < 0 else None,
-            "stdout": base64.b64encode(b"".join(out_chunks)).decode("ascii"),
-            "stderr": base64.b64encode(b"".join(err_chunks)).decode("ascii"),
+            "stdout": base64.b64encode(stdout or b"").decode("ascii"),
+            "stderr": base64.b64encode(stderr or b"").decode("ascii"),
         }
     }
 

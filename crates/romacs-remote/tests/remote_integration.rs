@@ -204,5 +204,30 @@ fn python3_fallback_agent_speaks_identical_protocol() {
         other => panic!("unexpected exec: {other:?}"),
     }
 
+    check_three_streams(&conn, root);
     conn.close();
+}
+
+fn check_three_streams(conn: &RemoteConn, root: &std::path::Path) {
+    // Each pipe must drain while the other two are still in use.
+    let bytes = (0u8..=255).cycle().take(3 * 1024 * 1024).collect::<Vec<_>>();
+    let script = "import sys
+while data := sys.stdin.buffer.read(16384):
+    sys.stdout.buffer.write(data)
+    sys.stderr.buffer.write(data.translate(bytes(range(255, -1, -1))))";
+    let reply = conn
+        .call(Request::Exec {
+            program: "python3".into(),
+            args: vec!["-c".into(), script.into()],
+            cwd: root.to_string_lossy().into_owned(),
+            env: vec![],
+            stdin: Some(bytes.clone()),
+            capture_stdout: true,
+            capture_stderr: true,
+        })
+        .expect("three streams");
+    let Response::Exec(result) = reply else { panic!("expected exec reply") };
+    assert_eq!(result.exit_code, Some(0));
+    assert!(result.stdout == bytes);
+    assert!(result.stderr.iter().copied().eq(bytes.into_iter().map(|byte| !byte)));
 }
