@@ -176,7 +176,6 @@ fn is_blocking_request(op: &Request) -> bool {
         op,
         Request::Exec { .. }
             | Request::Grep { .. }
-            | Request::ProjectFiles { .. }
             | Request::ReadFile { .. }
             | Request::WriteFile { .. }
             | Request::PtyClose { .. }
@@ -236,9 +235,6 @@ fn handle_request(ctx: &SessionCtx, id: u64, op: Request, cancelled: &AtomicBool
         Request::WatchAdd { path, watch_attributes } => handle_watch_add(ctx, &path, watch_attributes),
         Request::WatchRemove { watch_id } => Ok(handle_watch_remove(ctx, watch_id)),
         Request::SystemProcesses => Ok(Response::SysProcs(fs::system_processes(&ctx.ids))),
-        Request::ProjectFiles { root, ignores, max_entries } => {
-            fs::project_files(Path::new(&root), &ignores, max_entries, cancelled)
-        }
         Request::Grep { root, pattern, case_insensitive, max_matches } => {
             fs::grep_dir(Path::new(&root), &pattern, case_insensitive, max_matches, cancelled)
         }

@@ -340,7 +340,7 @@ fn same_size_server_landing_cannot_reuse_a_startup_read_paint() {
     };
     assert!(!shared.can_paint());
     let scene = |vm: &mut romacs_vm::Vm| crate::render::Shown {
-        frame: crate::render::frame(vm, false, 830, 590).unwrap(),
+        frame: crate::render::frame(vm, 830, 590).unwrap(),
         ends: Rc::default(), presentation: 7, tab_bar: vec![],
     };
     crate::render::record_painted(&mut shared, scene(&mut vm));
@@ -559,15 +559,15 @@ fn focus_changes_reach_a_lisp_read() {
 #[test]
 fn the_loops_unchanged_frame_is_not_repainted() {
     let mut vm = editor(Boot::LOADUP.frame, "prompt");
-    let painted = crate::render::frame(&mut vm, false, 1200, 800).unwrap();
+    let painted = crate::render::frame(&mut vm, 1200, 800).unwrap();
     let selected = painted.selected.unwrap();
     let mut shared = Shared { presentation: 7, in_flight: Some((7, std::time::Instant::now())), ..Shared::default() };
     crate::render::record_painted(&mut shared, crate::render::Shown { frame: painted, ends: Rc::default(), presentation: 7, tab_bar: vec![] });
-    let again = crate::render::frame(&mut vm, false, 1200, 800).unwrap();
+    let again = crate::render::frame(&mut vm, 1200, 800).unwrap();
     assert_eq!(shared.unchanged(&again.snapshot, selected, &again.animations), Some(vec![]));
     assert_eq!(shared.unchanged(&again.snapshot, selected + 1, &again.animations), None, "another selected window");
     vm.eval_source("(insert \"x\")").unwrap();
-    let changed = crate::render::frame(&mut vm, false, 1200, 800).unwrap();
+    let changed = crate::render::frame(&mut vm, 1200, 800).unwrap();
     assert_eq!(shared.unchanged(&changed.snapshot, selected, &changed.animations), None, "a changed frame");
     shared.presentation = 8;
     assert_eq!(shared.unchanged(&again.snapshot, selected, &again.animations), None, "a presentation since");
@@ -579,9 +579,9 @@ fn the_loops_unchanged_frame_is_not_repainted() {
 #[test]
 fn a_paint_with_none_selected_stays_on_screen() {
     let mut vm = editor(Boot::LOADUP.frame, "prompt");
-    let mut painted = crate::render::frame(&mut vm, false, 1200, 800).unwrap();
+    let mut painted = crate::render::frame(&mut vm, 1200, 800).unwrap();
     let selected = painted.selected.take().unwrap();
-    let again = crate::render::frame(&mut vm, false, 1200, 800).unwrap();
+    let again = crate::render::frame(&mut vm, 1200, 800).unwrap();
     let mut shared = Shared { presentation: 7, in_flight: Some((7, std::time::Instant::now())), ..Shared::default() };
     crate::render::record_painted(&mut shared, crate::render::Shown { frame: painted, ends: Rc::default(), presentation: 7, tab_bar: vec![] });
     assert!(shared.on_screen().is_some_and(|frame| crate::render::frames_alike(frame, &again.snapshot)));
@@ -702,7 +702,7 @@ fn pointer_events_route_by_frame_and_exclude_child_overlays() {
         PointerAction as DisplayPointerAction, PointerPosition, PointerTarget, PositionedPointerInput,
     };
     let mut vm = editor((800, 600, 20, 10), "prompt");
-    let mut painted = crate::render::frame(&mut vm, false, 800, 600).unwrap();
+    let mut painted = crate::render::frame(&mut vm, 800, 600).unwrap();
     Rc::make_mut(&mut painted.snapshot).id = 2;
     let shared = RefCell::new(Shared::default());
     crate::render::record_painted(&mut shared.borrow_mut(), crate::render::Shown { frame: painted, ends: Rc::default(), presentation: 1, tab_bar: vec![] });
@@ -739,7 +739,7 @@ fn pointer_follows_the_painted_root_including_on_a_server() {
     assert!(shared.window_shown());
     assert_eq!(pointer_at(&shared, Some((1, (10, 20)))), Some((10, 20)));
     assert_eq!(pointer_at(&shared, Some((2, (10, 20)))), None);
-    let mut painted = crate::render::frame(&mut vm, false, 800, 600).unwrap();
+    let mut painted = crate::render::frame(&mut vm, 800, 600).unwrap();
     Rc::make_mut(&mut painted.snapshot).id = 2;
     crate::render::record_painted(&mut shared, crate::render::Shown { frame: painted, ends: Rc::default(), presentation: 1, tab_bar: vec![] });
     assert_eq!(pointer_at(&shared, Some((2, (30, 40)))), Some((30, 40)));

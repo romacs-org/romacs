@@ -401,16 +401,6 @@ impl<V: Value> PropSet<V> {
             }
         })
     }
-
-    /// Whether the text is read-only or hooked: the core sends a key there
-    /// to Lisp (design section 3).
-    #[must_use]
-    pub fn guarded(&self) -> bool {
-        self.props()
-            .iter()
-            .any(|p| matches!(p.typed, Typed::ReadOnly | Typed::Hooks))
-    }
-
 }
 
 /// Classify a subtree summary when searching for bytes where KEY fails PRED.
