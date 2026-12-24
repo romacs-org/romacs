@@ -264,7 +264,7 @@ continues its conversation, KEY its identity (`romacs-agent--native-key')."
 
 (defun romacs-agent-history--external (items)
   "The transcripts of ITEMS no Romacs session continues, loaded or recorded,
-newest first."
+in their order."
   (when items
     (let* ((keyed (mapcar (lambda (item)
                             (cons (romacs-agent--native-key (plist-get item :harness) (plist-get item :config-dir)
@@ -274,14 +274,14 @@ newest first."
            (left (cl-remove-if (lambda (entry) (romacs-agent-history--recorded-p (cdr entry) (car entry))) keyed))
            ;; Read after the recorded, which may wait.
            (loaded (romacs-agent-history--loaded)))
-      (sort (cl-loop for (key . item) in left
-                     unless (or (gethash key loaded) (gethash (plist-get item :path) loaded)) collect item)
-            (lambda (a b) (> (plist-get a :mtime) (plist-get b :mtime)))))))
+      (cl-loop for (key . item) in left
+               unless (or (gethash key loaded) (gethash (plist-get item :path) loaded)) collect item))))
 
 (defun romacs-agent-history-items ()
   "The listed transcripts no Romacs session continues, newest first."
   ;; Sessions may have started since the last scan.
-  (romacs-agent-history--external romacs-agent-history--listing))
+  (sort (romacs-agent-history--external romacs-agent-history--listing)
+        (lambda (a b) (> (plist-get a :mtime) (plist-get b :mtime)))))
 
 ;;; Reading transcripts
 
