@@ -6,7 +6,7 @@ use super::{
 use super::apply::{apply, apply_remembered};
 use super::closures::{enter_closure, simple_arity};
 use super::primitives::{cached_primitive, enter_generated, leaf_call, primitive};
-use super::program::{EntryTarget, inline_body, lower_function};
+use super::program::{EntryTarget, ensure_lowered, inline_body};
 use super::slow_call::{autoload, invoke_slow, lambda_list};
 use super::symbols::{remember_leaf, remember_symbol, resolve_function, symbol_entry};
 use super::unwind::{macro_changed, raise_called, uncallable_condition};
@@ -325,31 +325,32 @@ pub(super) fn invoke_full(mut e: Eng<'_, '_>, pc: Pc<'_>, target: Value, start: 
     }
 }
 
-/// Cache this closure's code and arity without retaining its environment.
 #[inline]
 fn resolve_closure(mut e: Eng<'_, '_>, pc: Pc<'_>, target: Value, start: usize, argc: usize) -> Value {
-    let en: &mut Engine<'_> = &mut e;
+    if !cache_closure(&mut e, pc, target) {
+        return Value::UNBOUND;
+    }
+    enter_resolved(e, pc, target, start, argc)
+}
+/// Cache closure TARGET's code and arity at PC's site without retaining its
+/// environment, or fail the run.  Out of line: `inline_body`'s result comes
+/// back through a stack slot, which can turn its caller's dispatch from a
+/// jump into a call.
+#[inline(never)]
+fn cache_closure(en: &mut Engine<'_>, pc: Pc<'_>, target: Value) -> bool {
     let site = pc.site();
     let Some(closure) = en.vm.closures.get(target.payload()) else {
-        return fail(en, "invalid closure reference");
+        fail(en, "invalid closure reference");
+        return false;
     };
     let Some(function) = live_code(en, closure.function) else {
-        return Value::UNBOUND;
+        return false;
     };
     let simple_arity = simple_arity(&en.vm.functions[function]);
     let direct = pc.call_kind() == CallKind::Direct;
     let version = closure_site_version(en.vm, function, direct, pc.b(), target);
-    if let Err(error) = lower_function(
-        en.vm,
-        &mut en.code,
-        &mut en.entries,
-        &mut en.inline_bodies,
-        &mut en.free_entries,
-        function,
-    ) {
-        en.fatal_image_failure = true;
-        en.error = Some(error);
-        return Value::UNBOUND;
+    if !ensure_lowered(en, function) {
+        return false;
     }
     en.inline_bodies[site] = if direct && version != 0 && simple_arity != GENERAL_ENTRY {
         #[cfg(test)]
@@ -371,7 +372,7 @@ fn resolve_closure(mut e: Eng<'_, '_>, pc: Pc<'_>, target: Value, start: usize, 
         simple_arity,
         cached: EntryTarget::Lowered(function),
     };
-    enter_resolved(e, pc, target, start, argc)
+    true
 }
 
 /// `EntryCache::simple_arity` of a leaf site, plus its argument count; the

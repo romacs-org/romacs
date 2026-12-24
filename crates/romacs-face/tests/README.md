@@ -43,9 +43,8 @@ regressions the old fixtures cannot see.
 ## Compile-fail contracts
 
 `ui/*.stderr` are reviewed, tracked expectations for pinned rustc 1.96.1.
-Never set `TRYBUILD=overwrite` to make a failing run pass. New expectations
-were copied from trybuild's `wip/` output after inspecting the intended
-E0308 error; an unreviewed compile error is not red evidence.
+A failing run prints what rustc said beside the record. Copy it only after
+inspecting the intended error; an unreviewed compile error is not red evidence.
 
 The old guards cover private theme/attribute storage and generation minting.
 `raw_defface.rs` and `raw_remap.rs` prove that an unchecked Datum cannot be

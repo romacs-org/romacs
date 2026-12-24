@@ -114,6 +114,8 @@ Follow a row from left to right. Links to tests open the examples.
   integration tests and hosts the VM-free source rules, and
   [`romacs-vm-gui-test-build`](crates/romacs-vm-gui-test-build/src/lib.rs)
   collects GUI integration tests at build time.
+  [`romacs-compile-fail`](crates/romacs-compile-fail/src/lib.rs) checks programs
+  the compiler must refuse with the libraries their test links.
 - [Bundled Lisp](lisp/bundled.json) lists runtime and package directories.
   [Upstream changes](tools/lisp-upstream) finds GNU Lisp changes worth porting.
 - [Commands](tools/), [shared checks](tools/lib/) and [their tests](tools/tests/)
