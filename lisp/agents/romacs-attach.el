@@ -128,8 +128,9 @@ the others counted."
 (defun romacs-attach-files (files &rest properties)
   "Attach FILES, with item PROPERTIES, to the current tray in one batch:
 planned and redrawn once."
-  (romacs-attach-set-items
-   (romacs-attach-add romacs-attach-items (mapcar (lambda (file) (apply #'romacs-attach-item file properties)) files))))
+  ;; Making the items reads the files, and another turn may attach meanwhile.
+  (let ((new (mapcar (lambda (file) (apply #'romacs-attach-item file properties)) files)))
+    (romacs-attach-set-items (romacs-attach-add romacs-attach-items new))))
 
 (defun romacs-attach--here ()
   "The consumer the current buffer attaches to, (CONSUMER . CONTEXT): its

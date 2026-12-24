@@ -9,6 +9,7 @@
 ;; more.  An outcome neither order gives is a violation, and the number of
 ;; the wait it came from replays it.  A pair that never waits, that fails on
 ;; its own, or whose B gets no turn at a wait is untested there: no pass.
+;; Only a pair said to be `atomic' may never wait: that is why it is right.
 ;;
 ;; It runs in a session whose host parks turns: `turn_stress_live.py'.
 
@@ -16,9 +17,9 @@
 (require 'cl-lib)
 
 (defconst turn-stress-waits
-  '(make-temp-file directory-files directory-files-and-attributes file-attributes
+  '(make-temp-file make-temp-file-internal directory-files directory-files-and-attributes file-attributes
     file-name-completion file-name-all-completions call-process call-process-region
-    accept-process-output)
+    accept-process-output sleep-for)
   "Functions a turn may wait in.  A slow disk parks the file calls; here
 each of them parks, before its work and after it.")
 
@@ -98,14 +99,14 @@ Call THEN with the outcome and the wait that let B in, nil if none did."
   "Let B in at WAIT of PAIR's A and at each later one; tell THEN the result.
 RIGHT are the outcomes of the two orders, BAD the violations found, and
 UNTESTED why some of the pair shows nothing."
-  (pcase-let ((`(,name ,setup ,a ,b ,observe) pair))
+  (pcase-let ((`(,name ,setup ,a ,b ,observe . ,atomic) pair))
     (turn-stress--trial
      setup a b wait observe
      (lambda (outcome where)
        (cond ((null where)
               (funcall then (list :pair name :waits (1- wait) :right right
                                   :violations (nreverse bad)
-                                  :untested (if (= wait 1) (cons 'never-waits untested) (nreverse untested)))))
+                                  :untested (if (and (= wait 1) (not atomic)) (cons 'never-waits untested) (nreverse untested)))))
              (t (cond ((eq (plist-get outcome :b) 'nested) (push (list 'nested wait where) untested))
                       (turn-stress--missed (push (list 'no-turn wait where) untested))
                       ((not (member outcome right)) (push (list :wait wait :at where :outcome outcome) bad)))
@@ -137,7 +138,7 @@ UNTESTED why some of the pair shows nothing."
                                       (turn-stress--check-all (cdr pairs))))))
 
 (defun turn-stress-start (pairs)
-  "Check each of PAIRS, (NAME SETUP A B OBSERVE), in turns of their own.
+  "Check each of PAIRS, (NAME SETUP A B OBSERVE [atomic]), in turns of their own.
 SETUP makes the state A, B and OBSERVE are called with.  What OBSERVE
 returns, and how A and B end, is the outcome.  State that another turn must
 see is global, never a `let' around the pair.  See `turn-stress-results'."

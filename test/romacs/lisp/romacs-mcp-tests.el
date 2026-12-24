@@ -582,6 +582,23 @@ Like `delete-process', retiring it must leave that buffer alone."
                              "io.modelcontextprotocol/clientCapabilities" (romacs-mcp--object)))))))
       (should (equal "complete" (gethash "resultType" result))))))
 
+;; Callers read state and then write it here, so a wait in between loses
+;; another turn's change.  These are the file calls a turn may wait in.
+(ert-deftest romacs-mcp-write-private-calls-nothing-that-waits ()
+  (let* ((directory (make-temp-file "mcp-write-" t)) (file (expand-file-name "state" directory))
+         (waits (lambda (&rest _) (error "Another turn could run here"))))
+    (unwind-protect
+        (progn
+          (with-temp-file file (insert "old"))
+          (cl-letf (((symbol-function 'make-temp-file) waits)
+                    ((symbol-function 'file-attributes) waits)
+                    ((symbol-function 'directory-files) waits))
+            (romacs-mcp-write-private file (lambda () (insert "new"))))
+          (should (equal (with-temp-buffer (insert-file-contents file) (buffer-string)) "new"))
+          (should (= (file-modes file) #o600))
+          (should (equal (directory-files directory nil directory-files-no-dot-files-regexp) '("state"))))
+      (delete-directory directory t))))
+
 ;; Keep the established public ERT entry point inclusive of optional reads.
 (require 'romacs-mcp-responsive-tests)
 (require 'romacs-mcp-negotiation-tests)

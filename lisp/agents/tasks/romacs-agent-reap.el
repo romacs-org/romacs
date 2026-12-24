@@ -135,7 +135,7 @@ ended or detached session is no harness running."
       (when (and temp (file-exists-p temp)) (delete-file temp)))))
 
 (defun romacs-agent-tools--reap-loaded (session)
-  "Stop SESSION only if still due on the same connection after both waits."
+  "Stop SESSION only if still due on the same connection after the wait."
   (let ((connection (romacs-agent-connection session)))
     (when (and (romacs-agent-tools--reap-candidate-p session)
                (not (romacs-agent-tools--working-p session)))
