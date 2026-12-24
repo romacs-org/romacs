@@ -94,6 +94,7 @@
     "lisp/languages/lean/lean-toolchain.el",
     "lisp/library/library-query.el",
     "lisp/library/library-scan.el",
+    "lisp/library/library-store.el",
     "lisp/library/library.el",
     "lisp/session/restart/warm-restart-buffer.el",
     "lisp/session/restart/warm-restart-capture.el",
