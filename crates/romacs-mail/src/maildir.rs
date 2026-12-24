@@ -256,7 +256,7 @@ pub fn try_list_maildir_files(dir: &Path, ignores: &IgnoreSet) -> std::io::Resul
 #[must_use]
 pub fn tags_from_maildir_flags(path: &Path) -> Vec<&'static str> {
     let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
-    let flags = extract_info_flags(name).unwrap_or("");
+    let flags = split_maildir_info(name).1;
     let mut tags = Vec::with_capacity(4);
     if !flags.contains('S') {
         tags.push("unread");
@@ -550,11 +550,6 @@ pub fn list_message_files(dir: &Path) -> std::io::Result<(Vec<PathBuf>, bool)> {
         }
     }
     Ok((files, whole))
-}
-
-fn extract_info_flags(name: &str) -> Option<&str> {
-    let idx = name.rfind(":2,")?;
-    Some(&name[idx + 3..])
 }
 
 /// Split a Maildir file name into its base and its `:2,` info flags.
