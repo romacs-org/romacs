@@ -678,15 +678,6 @@ DIRNAME omitted or nil means use `desktop-dirname'."
           (my-cmd (file-name-nondirectory (car command-line-args)))
           (case-fold-search t))
       (or (equal proc-cmd my-cmd)
-          (and (eq system-type 'windows-nt)
-               (eq t (compare-strings proc-cmd
-                                      nil
-                                      (if (string-suffix-p ".exe" proc-cmd t)
-                                          -4)
-                                      my-cmd
-                                      nil
-                                      (if (string-suffix-p ".exe" my-cmd t)
-                                          -4))))
           ;; We should err on the safe side here: if any of the
           ;; executables is something like "emacs-nox" or "emacs-42.1"
           ;; or "gemacs", let's recognize them as well.
