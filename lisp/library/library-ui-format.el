@@ -20,6 +20,7 @@
 (require 'romacs-ui-card)
 
 (declare-function library-query-fold "library-query" (string))
+(declare-function library-query-complete "library-query" (text pos))
 (declare-function library-progress "library" (item))
 (declare-function library-place-text "library" (item))
 (declare-function library-type-get "library" (type key))
@@ -30,7 +31,7 @@
   :group 'library
   :prefix "library-ui-")
 
-(defcustom library-ui-icon-style 'icons
+(defcustom library-icons 'icons
   "How item type icons are rendered: `icons' (`romacs-icon' roles, still
 respecting string overrides in `library-types') or `emoji'."
   :type '(choice (const :tag "Romacs icons" icons)
@@ -104,7 +105,7 @@ for library item ID, or nil when it has no backlinks.")
 (defun library-ui--type-info (type key)
   "Return KEY (`:label', `:plural', or `:icon') for item TYPE."
   (let* ((sym (if (stringp type) (intern type) type))
-         (from-core (and sym (fboundp 'library-type-get) (library-type-get sym key)))
+         (from-core (and (fboundp 'library-type-get) (library-type-get sym key)))
          (fallback (assq sym library-ui--default-types)))
     (or from-core
         (pcase key
@@ -118,7 +119,7 @@ for library item ID, or nil when it has no backlinks.")
   (cond
    ((null icon) "")
    ((stringp icon) icon)
-   ((eq library-ui-icon-style 'emoji)
+   ((eq library-icons 'emoji)
     (or (alist-get icon library-ui--emojis)
         (let ((spec (library-ui--type-info icon :icon)))
           (if (stringp spec) spec (alist-get spec library-ui--emojis)))
@@ -134,7 +135,7 @@ for library item ID, or nil when it has no backlinks.")
 (defun library-ui--type-icon (type &optional face)
   "Render the icon of item TYPE in FACE."
   (let ((spec (library-ui--type-info type :icon)))
-    (if (eq library-ui-icon-style 'emoji)
+    (if (eq library-icons 'emoji)
         (or (and (stringp spec) spec)
             (alist-get type library-ui--emojis)
             (alist-get spec library-ui--emojis)
@@ -250,9 +251,36 @@ ON-CLICK is invoked on mouse click; HINT is right-aligned key hint text."
     (romacs-ui-block line :id 'library-search :face 'romacs-ui-surface
                      :edge t :radius 12 :left 2 :inset-right 2 :bleed '(0 . 7))))
 
+(defun library-ui--fit-chip-row (chips limit sep)
+  "Join CHIPS with SEP inside LIMIT columns; drop trailing chips with `+N' if needed."
+  (let ((kept nil) (used 2) (sep-w (length sep)) (left chips))
+    (while (and left (let* ((w (string-width (car left)))
+                            (need (+ used (if kept sep-w 0) w))
+                            (cap (if (cdr left) (- limit 4) limit)))
+                       (when (<= need cap)
+                         (setq used need)
+                         (push (pop left) kept)
+                         t))))
+    (concat "  " (string-join (nreverse kept) sep)
+            (if left (concat sep (propertize (format "+%d" (length left)) 'face 'library-ui-muted)) ""))))
+
+(defun library-ui--wrap-chip-rows (chips limit)
+  "Wrap CHIPS across multiple lines within LIMIT columns for narrow windows."
+  (let ((lines nil) (cur nil) (cur-w 2))
+    (dolist (chip chips)
+      (let ((w (string-width chip)))
+        (when (and cur (> (+ cur-w 2 w) limit))
+          (push (concat "  " (string-join (nreverse cur) "  ")) lines)
+          (setq cur nil cur-w 2))
+        (setq cur-w (+ cur-w (if cur 2 0) w))
+        (push chip cur)))
+    (when cur (push (concat "  " (string-join (nreverse cur) "  ")) lines))
+    (nreverse lines)))
+
 (defun library-ui--type-chip-lines (counts total active width &optional on-select)
-  "Wrap clickable type chips for COUNTS and TOTAL into lines within WIDTH.
-ON-SELECT is called with the clicked type symbol (nil for All)."
+  "Build clickable type chip lines for COUNTS and TOTAL within WIDTH.
+At desktop widths (>= 80 cols) keeps chips on one clean row by tightening
+padding or dropping trailing chips rather than stranding one chip on line 2."
   (cl-flet ((wrap (label type help)
               (if on-select
                   (library-ui--clickable label (lambda (_e) (interactive "e") (funcall on-select type)) help)
@@ -269,16 +297,15 @@ ON-SELECT is called with the clicked type symbol (nil for All)."
                                            (wrap (romacs-ui-tag label :look (and (eq active type) 'accent))
                                                  type (format "Filter by type:%s" type))))))
            (limit (max 24 (- width 4)))
-           (lines nil) (cur nil) (cur-w 2))
-      (dolist (chip chips)
-        (let ((w (string-width chip)))
-          (when (and cur (> (+ cur-w 2 w) limit))
-            (push (concat "  " (string-join (nreverse cur) "  ")) lines)
-            (setq cur nil cur-w 2))
-          (setq cur-w (+ cur-w (if cur 2 0) w))
-          (push chip cur)))
-      (when cur (push (concat "  " (string-join (nreverse cur) "  ")) lines))
-      (nreverse lines))))
+           (sum-w (apply #'+ (mapcar #'string-width chips)))
+           (n (length chips)))
+      (cond
+       ((< width 80) (library-ui--wrap-chip-rows chips limit))
+       ((<= (+ 2 sum-w (* 2 (max 0 (1- n)))) limit)
+        (list (concat "  " (string-join chips "  "))))
+       ((<= (+ 2 sum-w (max 0 (1- n))) limit)
+        (list (concat "  " (string-join chips " "))))
+       (t (list (library-ui--fit-chip-row chips limit " ")))))))
 
 (defun library-ui--continue-card (item card-width selected)
   "Build a `romacs-ui-cards' card plist for Continue ITEM."
@@ -397,7 +424,7 @@ _COVER is accepted for the next version's optional thumbnails."
   "Build a `romacs-ui-card' string previewing ITEM within WIDTH.
 Optional FOOTER supplies the card's bottom hint line."
   (let* ((type (plist-get item :type))
-         (icon-spec (if (eq library-ui-icon-style 'emoji)
+         (icon-spec (if (eq library-icons 'emoji)
                         (library-ui--type-icon type)
                       (library-ui--type-info type :icon)))
          (title (or (plist-get item :title) (plist-get item :path) ""))
@@ -451,6 +478,132 @@ Optional FOOTER supplies the card's bottom hint line."
             (if (string-empty-p cnt) "" (propertize cnt 'face 'library-ui-muted))
             (if (and warn (not (string-empty-p cnt))) "  ·  " "")
             (or warn ""))))
+
+(defun library-ui--subject-query (name)
+  "Return query string filtering by tag NAME."
+  (if (string-match-p "[[:space:]\"]" name) (format "tag:%S" name) (format "tag:%s" name)))
+
+(defun library-ui--subject-cell (name cnt cell-w on-select)
+  "Format one subject cell for tag NAME and count CNT inside CELL-W columns."
+  (let* ((cnt-s (library-ui--count cnt))
+         (max-name (max 6 (- cell-w (length cnt-s) 3)))
+         (fit (if (> (string-width name) max-name) (romacs-truncate name max-name) name))
+         (pad (make-string (max 1 (- cell-w (string-width fit) (length cnt-s) 2)) ?\s))
+         (query (library-ui--subject-query name))
+         (text (concat (propertize fit 'face 'default) pad (propertize cnt-s 'face 'library-ui-muted)))
+         (cell (if on-select
+                   (library-ui--clickable text (lambda (_e) (interactive "e") (funcall on-select query))
+                                          (format "Filter by %s" query))
+                 text)))
+    (propertize cell 'library-ui-query query)))
+
+(defun library-ui--subject-lines (tags width limit &optional on-select)
+  "Lay up to LIMIT of TAGS (`((NAME . COUNT) ...)') into columns fitting WIDTH."
+  (when tags
+    (let* ((shown (seq-take tags limit))
+           (usable (max 20 (- width 4)))
+           (cols (max 1 (min 4 (/ usable 24))))
+           (gap 3)
+           (cell-w (/ (- usable (* (1- cols) gap)) cols))
+           (rows (ceiling (length shown) cols))
+           (vec (vconcat shown))
+           (n (length vec))
+           (lines nil))
+      (dotimes (r rows)
+        (let (parts first-q)
+          (dotimes (c cols)
+            (let ((idx (+ (* c rows) r)))
+              (when (< idx n)
+                (pcase-let ((`(,name . ,cnt) (aref vec idx)))
+                  (unless first-q (setq first-q (library-ui--subject-query name)))
+                  (push (library-ui--subject-cell name cnt cell-w on-select) parts)))))
+          (push (cons first-q (concat "  " (string-join (nreverse parts) (make-string gap ?\s)))) lines)))
+      (nreverse lines))))
+
+(defun library-ui--distinct-sources (sources type-counts)
+  "Return SOURCES if any source name conveys information beyond TYPE-COUNTS."
+  (when sources
+    (let ((type-names nil))
+      (dolist (pair type-counts)
+        (let ((ty (car pair)))
+          (push (downcase (library-ui--type-info ty :label)) type-names)
+          (push (downcase (library-ui--type-info ty :plural)) type-names)))
+      (when (cl-some (lambda (pair) (not (member (downcase (car pair)) type-names))) sources)
+        sources))))
+
+(defun library-ui--quiet-sources-line (sources width &optional on-select)
+  "Format distinct SOURCES as one quiet muted line fitting WIDTH."
+  (when sources
+    (let* ((parts (mapcar (lambda (pair)
+                            (let* ((name (car pair))
+                                   (query (if (string-match-p "[[:space:]\"]" name)
+                                              (format "in:%S" name) (format "in:%s" name)))
+                                   (txt (propertize (format "%s %s" name (library-ui--count (cdr pair)))
+                                                    'face 'library-ui-muted)))
+                              (if on-select
+                                  (library-ui--clickable txt (lambda (_e) (interactive "e") (funcall on-select query))
+                                                         (format "Browse %s" name))
+                                txt)))
+                          sources))
+           (line (concat "  " (propertize "Sources: " 'face 'library-ui-muted)
+                         (string-join parts (propertize " · " 'face 'library-ui-muted)))))
+      (if (> (string-width line) (- width 2)) (romacs-truncate line (- width 2)) line))))
+
+(defun library-ui--complete-rows (cands meta)
+  "Format completion CANDS using META hash table `(COUNT . ICON)'."
+  (let ((max-w (apply #'max 0 (mapcar #'string-width cands))))
+    (mapcar (lambda (cand)
+              (pcase-let* ((`(,count . ,icon) (gethash cand meta))
+                           (glyph (library-ui--icon icon 'romacs-ui-accent))
+                           (prefix (if (string-empty-p glyph) "  " (concat glyph " ")))
+                           (pad (make-string (+ 2 (- max-w (string-width cand))) ?\s))
+                           (suffix (if (integerp count)
+                                       (concat pad (propertize (library-ui--count count) 'face 'completions-annotations))
+                                     "")))
+                (list cand prefix suffix)))
+            cands)))
+
+(defun library-ui--complete-table ()
+  "Return a completion table backed by `library-query-complete'."
+  (let ((meta (make-hash-table :test #'equal)))
+    (lambda (string pred action)
+      (pcase-let* ((`(,beg ,end ,cands) (library-query-complete string (length string)))
+                   (beg (or beg (length string)))
+                   (end (or end (length string)))
+                   (values (mapcar #'car cands)))
+        (pcase action
+          ('metadata
+           `(metadata (category . library-query)
+                      (display-sort-function . identity)
+                      (affixation-function . ,(lambda (cs) (library-ui--complete-rows cs meta)))))
+          (`(boundaries . ,suffix)
+           (let ((s-end (or (string-match-p "[[:space:]]" suffix) (length suffix))))
+             `(boundaries ,beg . ,s-end)))
+          (_
+           (clrhash meta)
+           (dolist (entry cands)
+             (puthash (car entry) (cons (cadr entry) (caddr entry)) meta))
+           (let ((token (substring string beg (min end (length string)))))
+             (pcase action
+               ('nil (if (member token values) t token))
+               ('t (if pred (seq-filter pred values) values))
+               ('lambda (and (member token values) t))))))))))
+
+(defun library-ui--complete-style-try (string _table _pred point)
+  "Keep STRING as typed with point at POINT."
+  (cons string point))
+
+(defun library-ui--complete-style-all (string table pred point)
+  "Return every candidate TABLE computes for STRING's token at POINT."
+  (let* ((before (substring string 0 point))
+         (bounds (completion-boundaries before table pred ""))
+         (all (all-completions before table pred)))
+    (when all (nconc all (car bounds)))))
+
+(add-to-list 'completion-styles-alist
+             '(library-ui--complete-style library-ui--complete-style-try library-ui--complete-style-all
+                                          "Library query tokens as `library-query-complete' returns them."))
+(add-to-list 'completion-category-defaults '(library-query (styles library-ui--complete-style)))
 
 (provide 'library-ui-format)
 ;;; library-ui-format.el ends here

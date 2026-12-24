@@ -34,7 +34,6 @@
 
 (declare-function library-query "library-query" (text))
 (declare-function library-query-parse "library-query" (text))
-(declare-function library-query-complete "library-query" (text pos))
 (declare-function library-rows "library" (query))
 (declare-function library-row-item "library" (row))
 (declare-function library-item "library" (id-or-path))
@@ -72,6 +71,11 @@
   :type 'natnum
   :group 'library-ui)
 
+(defcustom library-ui-subjects-limit 24
+  "Maximum number of top tags shown in Subjects on Home."
+  :type 'natnum
+  :group 'library-ui)
+
 (defcustom library-ui-filter-limit 1000
   "Maximum rows shown for a filtered query; unfiltered browsing is uncapped."
   :type 'natnum
@@ -93,8 +97,10 @@
 (defvar-local library-ui--parsed nil "Parsed query plist for `library-ui--query'.")
 (defvar-local library-ui--total 0 "Total item count across the library.")
 (defvar-local library-ui--type-counts nil "Unfiltered `((TYPE . COUNT) ...)' alist.")
+(defvar-local library-ui--tag-counts nil "Unfiltered `((TAG . COUNT) ...)' alist.")
 (defvar-local library-ui--source-counts nil "Unfiltered `((SOURCE . COUNT) ...)' alist.")
 (defvar-local library-ui--sel-ov nil "Rounded selection overlay on the current result row.")
+(defvar-local library-ui--sel-inner-ovs nil "Nested overlays preserving tag boxes on the selected row.")
 (defvar-local library-ui--preview-beg nil "Start marker of the inline preview card, or nil.")
 (defvar-local library-ui--preview-id nil "Item path currently shown in the preview card.")
 (defvar-local library-ui--preview-popup-open nil "Non-nil while the floating preview card is open.")
@@ -134,29 +140,23 @@
 
 ;;;; Home view
 
-(defun library-ui--insert-sources (sources)
-  "Insert the Sources section on Home for SOURCES (`((NAME . COUNT) ...)')."
-  (when sources
-    (let ((name-w (apply #'max 12 (mapcar (lambda (p) (string-width (car p))) sources))))
-      (insert "\n  " (propertize "Sources" 'face 'library-ui-heading)
-              (propertize (format "  %d\n\n" (length sources)) 'face 'library-ui-muted))
-      (dolist (pair sources)
-        (let* ((name (car pair))
-               (cnt (cdr pair))
-               (spec (assoc name (bound-and-true-p library-sources)))
-               (type (plist-get (cdr spec) :type))
-               (icon (if type (library-ui--type-icon type 'romacs-ui-accent)
-                       (library-ui--icon 'library 'romacs-ui-accent)))
-               (query (if (string-match-p "[[:space:]\"]" name) (format "in:%S" name) (format "in:%s" name)))
-               (row (list :id (cons 'source name) :kind 'source :source name :query query))
-               (pad (make-string (+ 3 (max 0 (- name-w (string-width name)))) ?\s))
-               (line (concat "   " icon "  " (propertize name 'face 'bold) pad
-                             (propertize (library-ui--count cnt) 'face 'library-ui-muted))))
-          (insert (propertize (library-ui--clickable line
-                                                     (lambda (_e) (interactive "e") (library-ui--set-query query))
-                                                     (format "Browse %s" name))
-                              'romacs-list-row row 'romacs-list-id (cons 'source name))
-                  "\n"))))))
+(defun library-ui--insert-subjects (tags width)
+  "Insert the multi-column Subjects section on Home for TAGS."
+  (when tags
+    (insert "\n  " (propertize "Subjects" 'face 'library-ui-heading)
+            (propertize (format "  %s\n\n" (library-ui--count (length tags))) 'face 'library-ui-muted))
+    (let ((idx 0))
+      (pcase-dolist (`(,first-q . ,line) (library-ui--subject-lines tags width library-ui-subjects-limit
+                                                                    #'library-ui--set-query))
+        (let ((row (list :id (cons 'subject idx) :kind 'subject :query first-q)))
+          (insert (propertize line 'romacs-list-row row 'romacs-list-id (cons 'subject idx)) "\n"))
+        (setq idx (1+ idx))))))
+
+(defun library-ui--insert-quiet-sources (sources type-counts width)
+  "Insert one quiet sources line when SOURCES convey info beyond TYPE-COUNTS."
+  (when-let* ((distinct (library-ui--distinct-sources sources type-counts))
+              (line (library-ui--quiet-sources-line distinct width #'library-ui--set-query)))
+    (insert "\n" line "\n")))
 
 (defun library-ui--insert-continue (continue width)
   "Insert the Continue heading and side-by-side cards for CONTINUE."
@@ -199,7 +199,8 @@
                        (lambda (type) (library-ui--set-query (if type (format "type:%s" type) "")))))
           (insert line "\n"))
         (library-ui--insert-continue continue width)
-        (library-ui--insert-sources library-ui--source-counts)))
+        (library-ui--insert-subjects library-ui--tag-counts width)
+        (library-ui--insert-quiet-sources library-ui--source-counts library-ui--type-counts width)))
     (goto-char (point-min))
     (if (> (length library-ui--home-items) 0)
         (when-let* ((pos (text-property-not-all (point-min) (point-max) 'library-ui-card-path nil)))
@@ -306,10 +307,16 @@
 
 ;;;; Selection & Preview card
 
-(defun library-ui--clear-overlays ()
-  "Delete selection overlay and inline preview."
+(defun library-ui--clear-sel-overlays ()
+  "Delete the selection overlay and its nested tag overlays."
   (when (overlayp library-ui--sel-ov) (delete-overlay library-ui--sel-ov))
   (setq library-ui--sel-ov nil)
+  (mapc #'delete-overlay library-ui--sel-inner-ovs)
+  (setq library-ui--sel-inner-ovs nil))
+
+(defun library-ui--clear-overlays ()
+  "Delete selection overlays and inline preview."
+  (library-ui--clear-sel-overlays)
   (library-ui--clear-inline-preview))
 
 (defun library-ui--clear-inline-preview ()
@@ -391,83 +398,45 @@
           (insert "\n" card "\n")))
       (romacs-layer-show buf `(window-bottom ,win) :kind 'card :columns width))))
 
+(defun library-ui--nest-sel-tags (bol eol sel-box)
+  "Keep inline tag boxes visible on top of SEL-BOX across BOL..EOL (depth <= 4)."
+  (mapc #'delete-overlay library-ui--sel-inner-ovs)
+  (setq library-ui--sel-inner-ovs nil)
+  (let ((at bol))
+    (while (setq at (text-property-not-all at eol 'romacs-block nil))
+      (let* ((next (next-single-property-change at 'romacs-block nil eol))
+             (inner (get-text-property at 'romacs-block))
+             (nested (if (eq (car-safe inner) 'romacs-block)
+                         (list sel-box inner)
+                       (cons sel-box inner))))
+        (when (<= (length nested) 4)
+          (let ((ov (make-overlay at next)))
+            (overlay-put ov 'priority -30)
+            (overlay-put ov 'romacs-block nested)
+            (push ov library-ui--sel-inner-ovs)))
+        (setq at next)))))
+
 (defun library-ui--sync-selection (&rest _)
   "Highlight the current result row with `romacs-ui-row-box' and sync preview."
   (when (derived-mode-p 'library-ui-mode)
     (let* ((row (romacs-list-row))
            (id (plist-get row :id))
-           (selectable (or (stringp id) (eq (car-safe id) 'source))))
+           (selectable (stringp id)))
       (if (not selectable)
-          (when (overlayp library-ui--sel-ov) (delete-overlay library-ui--sel-ov))
-        (let ((bol (pos-bol)) (eol (min (point-max) (1+ (pos-eol)))))
+          (library-ui--clear-sel-overlays)
+        (let* ((bol (pos-bol))
+               (eol (min (point-max) (1+ (pos-eol))))
+               (sel-box (romacs-ui-row-box 'library-sel 'romacs-ui-surface-selected
+                                           :edge t :left 2 :inset-right 2 :bleed '(0 . -1))))
           (if (overlayp library-ui--sel-ov)
               (move-overlay library-ui--sel-ov bol eol)
             (setq library-ui--sel-ov (make-overlay bol eol)))
           (overlay-put library-ui--sel-ov 'priority -40)
-          (overlay-put library-ui--sel-ov 'romacs-block
-                       (romacs-ui-row-box 'library-sel 'romacs-ui-surface-selected
-                                          :edge t :left 2 :inset-right 2 :bleed '(0 . -1)))))
+          (overlay-put library-ui--sel-ov 'romacs-block sel-box)
+          (library-ui--nest-sel-tags bol eol sel-box)))
       (let ((item (library-ui--current-item)))
         (library-ui--sync-inline-preview item)
         (library-ui--sync-preview-popup item)))))
-
-;;;; Completion over `library-query-complete'
-
-(defun library-ui--complete-rows (cands meta)
-  "Format completion CANDS using META hash table `(COUNT . ICON)'."
-  (let ((max-w (apply #'max 0 (mapcar #'string-width cands))))
-    (mapcar (lambda (cand)
-              (pcase-let* ((`(,count . ,icon) (gethash cand meta))
-                           (glyph (library-ui--icon icon 'romacs-ui-accent))
-                           (prefix (if (string-empty-p glyph) "  " (concat glyph " ")))
-                           (pad (make-string (+ 2 (- max-w (string-width cand))) ?\s))
-                           (suffix (if (integerp count)
-                                       (concat pad (propertize (library-ui--count count) 'face 'completions-annotations))
-                                     "")))
-                (list cand prefix suffix)))
-            cands)))
-
-(defun library-ui--complete-table ()
-  "Return a completion table backed by `library-query-complete'."
-  (let ((meta (make-hash-table :test #'equal)))
-    (lambda (string pred action)
-      (pcase-let* ((`(,beg ,end ,cands) (library-query-complete string (length string)))
-                   (beg (or beg (length string)))
-                   (end (or end (length string)))
-                   (values (mapcar #'car cands)))
-        (pcase action
-          ('metadata
-           `(metadata (category . library-query)
-                      (display-sort-function . identity)
-                      (affixation-function . ,(lambda (cs) (library-ui--complete-rows cs meta)))))
-          (`(boundaries . ,suffix)
-           (let ((s-end (or (string-match-p "[[:space:]]" suffix) (length suffix))))
-             `(boundaries ,beg . ,s-end)))
-          (_
-           (clrhash meta)
-           (dolist (entry cands)
-             (puthash (car entry) (cons (cadr entry) (caddr entry)) meta))
-           (let ((token (substring string beg (min end (length string)))))
-             (pcase action
-               ('nil (if (member token values) t token))
-               ('t (if pred (seq-filter pred values) values))
-               ('lambda (and (member token values) t))))))))))
-
-(defun library-ui--complete-style-try (string _table _pred point)
-  "Keep STRING as typed with point at POINT."
-  (cons string point))
-
-(defun library-ui--complete-style-all (string table pred point)
-  "Return every candidate TABLE computes for STRING's token at POINT."
-  (let* ((before (substring string 0 point))
-         (bounds (completion-boundaries before table pred ""))
-         (all (all-completions before table pred)))
-    (when all (nconc all (car bounds)))))
-
-(add-to-list 'completion-styles-alist
-             '(library-ui--complete-style library-ui--complete-style-try library-ui--complete-style-all
-                                          "Library query tokens as `library-query-complete' returns them."))
-(add-to-list 'completion-category-defaults '(library-query (styles library-ui--complete-style)))
 
 ;;;; Navigation, filtering & commands
 
@@ -475,10 +444,10 @@
   "Whether row motion stops on ROW."
   (let ((id (cond ((vectorp row) (aref row 0))
                   ((listp row) (plist-get row :id)))))
-    (or (stringp id) (eq (car-safe id) 'source))))
+    (or (stringp id) (memq (car-safe id) '(subject source)))))
 
 (defun library-ui--goto-first-stop ()
-  "Place point on the first selectable source or result row."
+  "Place point on the first selectable subject or result row."
   (goto-char (point-min))
   (while (and (not (eobp)) (not (library-ui--stop-p (or (plist-get (romacs-list-row) :cells) (romacs-list-row)))))
     (forward-line 1))
@@ -487,6 +456,7 @@
 (defun library-ui--load-counts ()
   "Refresh cached unfiltered counts (constant cost in core)."
   (setq library-ui--type-counts (and (fboundp 'library-count-by) (library-count-by 'type))
+        library-ui--tag-counts (and (fboundp 'library-count-by) (library-count-by 'tag))
         library-ui--source-counts (and (fboundp 'library-count-by) (library-count-by 'source))
         library-ui--total (cl-loop for (_ . cnt) in library-ui--type-counts sum cnt)))
 
@@ -590,12 +560,14 @@
     (romacs-list-previous 1)))
 
 (defun library-ui-open (&optional event)
-  "Open the item at point (or mouse EVENT), or browse the selected source."
+  "Open the item at point (or mouse EVENT), or filter by the selected subject."
   (interactive (list last-nonmenu-event) library-ui-mode)
   (when (mouse-event-p event) (posn-set-point (event-end event)))
-  (let ((row (romacs-list-row)))
+  (let ((row (romacs-list-row))
+        (prop-query (get-text-property (point) 'library-ui-query)))
     (cond
-     ((eq (plist-get row :kind) 'source)
+     (prop-query (library-ui--set-query prop-query))
+     ((memq (plist-get row :kind) '(subject source))
       (library-ui--set-query (plist-get row :query)))
      ((when-let* ((item (library-ui--current-item)))
         (library-open (or (plist-get item :id) (plist-get item :path)))
@@ -685,11 +657,9 @@
     (kill-buffer library-ui--preview-buf)))
 
 (defun library-ui--header ()
-  "Header line with status and live key hints."
+  "Header line with item count and live key hints (query lives in the search line)."
   (let ((lead (concat " "
-                      (if (string-empty-p library-ui--query)
-                          (propertize (format "%s items" (library-ui--count library-ui--total)) 'face 'bold)
-                        (propertize (concat "/" (string-replace "%" "%%" library-ui--query)) 'face 'romacs-ui-accent))
+                      (propertize (format "%s items" (library-ui--count library-ui--total)) 'face 'bold)
                       "   "))
         (hints (append '((library-ui-open . "open")
                          (library-ui-filter . "filter"))

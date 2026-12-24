@@ -131,8 +131,11 @@
                    (lambda (field &optional _q)
                      (let ((tbl (make-hash-table :test #'equal)))
                        (dolist (it items)
-                         (let ((k (plist-get it (if (eq field 'type) :type :source))))
-                           (when k (puthash k (1+ (gethash k tbl 0)) tbl))))
+                         (if (eq field 'tag)
+                             (dolist (tg (plist-get it :tags))
+                               (puthash tg (1+ (gethash tg tbl 0)) tbl))
+                           (let ((k (plist-get it (if (eq field 'type) :type :source))))
+                             (when k (puthash k (1+ (gethash k tbl 0)) tbl)))))
                        (let (out)
                          (maphash (lambda (k v) (push (cons k v) out)) tbl)
                          (sort out (lambda (a b) (> (cdr a) (cdr b))))))))
@@ -173,13 +176,16 @@
         (should-not (string-search "Continue" text))))))
 
 (ert-deftest library-ui-home-cards-progress-and-resume ()
-  "Home renders Continue cards, omits progress bars when unknown, and RET resumes."
+  "Home renders Continue cards, Subjects grid, omits redundant Sources, and RET resumes."
   (library-ui-tests--with-fixture library-ui-tests--items
     (lambda (opened-fn)
       (let ((text (buffer-string)))
         (should (string-search "Continue" text))
         (should (string-search "Atlas of Coastal Flora" text))
-        (should (string-search "Sources" text))
+        (should (string-search "Subjects" text))
+        (should (string-search "botany" text))
+        ;; Sources match type plurals ("Books", "Courses", "Films"): quiet line omitted.
+        (should-not (string-search "Sources:" text))
         ;; Progress bars use `━', never fractional :height spaces.
         (should (string-search "━" text))
         (let ((pos (point-min)))
@@ -194,6 +200,20 @@
         ;; RET right after open resumes the first Continue item.
         (library-ui-open)
         (should (equal (funcall opened-fn) '("lib-1")))))))
+
+(ert-deftest library-ui-quiet-sources-and-header-no-query-repeat ()
+  "Quiet Sources line appears only for distinct source names; header omits query text."
+  (should-not (library-ui--distinct-sources '(("Books" . 10) ("Films" . 2)) '((book . 10) (film . 2))))
+  (should (library-ui--distinct-sources '(("Research" . 10) ("Films" . 2)) '((book . 10) (film . 2))))
+  (library-ui-tests--with-fixture library-ui-tests--items
+    (lambda (_)
+      (library-ui--set-query "type:book coastal")
+      (should-not (string-search "type:book" (library-ui--header)))
+      ;; Selected row preserves nested tag boxes (depth 2 <= 4).
+      (should library-ui--sel-ov)
+      (should library-ui--sel-inner-ovs)
+      (dolist (ov library-ui--sel-inner-ovs)
+        (should (<= (length (overlay-get ov 'romacs-block)) 4))))))
 
 (ert-deftest library-ui-results-highlight-backlinks-and-unknown ()
   "Results highlight folded matches, show inline preview with backlinks, and warn on unknown fields."
@@ -237,11 +257,15 @@
           (should-not (string-search "botany" row)))))))
 
 (ert-deftest library-ui-icon-styles-and-emoji-override ()
-  "Icon style switches cleanly and string :icon in `library-types' is honored."
-  (let ((library-ui-icon-style 'emoji))
+  "Icon style switches cleanly, emoji chips stay on one line at desktop width, and string :icon wins."
+  (let ((library-icons 'emoji))
     (should (equal (library-ui--type-icon 'book) "📖"))
-    (should (equal (library-ui--type-icon 'film) "🎬")))
-  (let ((library-ui-icon-style 'icons)
+    (should (equal (library-ui--type-icon 'film) "🎬"))
+    (let ((lines (library-ui--type-chip-lines
+                  '((book . 18420) (manual . 4120) (film . 518) (audiobook . 344) (course . 290) (series . 41))
+                  23733 nil 124)))
+      (should (= 1 (length lines)))))
+  (let ((library-icons 'icons)
         (library-types '((book :label "Book" :plural "Books" :icon "📚"))))
     (should (equal (library-ui--type-icon 'book) "📚"))))
 
@@ -254,7 +278,7 @@
                          '(("type:book" 23000 library-book)
                            ("type:film" 522 library-film)))
                  (list 0 (length text) nil)))))
-    (let* ((library-ui-icon-style 'emoji)
+    (let* ((library-icons 'emoji)
            (table (library-ui--complete-table))
            (cands (all-completions "tag:botany type:" table))
            (bounds (completion-boundaries "tag:botany type:" table nil " rest"))
