@@ -76,6 +76,32 @@
       (kill-buffer buffer)
       (delete-file file))))
 
+(ert-deftest romacs-agent-file-tools-go-on-without-a-question ()
+  "No conflict, no refusal: a file gone, one reverted unasked, none asked about."
+  (dolist (case '(gone revert unasked))
+    (let* ((file (make-temp-file "agent-file-" nil ".txt" "old"))
+           (buffer (find-file-noselect file))
+           (revert-without-query (and (eq case 'revert) (list (regexp-quote (file-name-nondirectory file)))))
+           (query-about-changed-file (not (eq case 'unasked)))
+           (call (lambda (tool &rest args)
+                   (gethash "isError" (romacs-mcp--call
+                                       (romacs-mcp--object "name" tool "arguments" (apply #'romacs-mcp--object "path" file args))
+                                       nil)))))
+      (unwind-protect
+          (progn
+            (if (eq case 'gone) (delete-file file)
+              (with-temp-file file (insert "other"))
+              (with-current-buffer buffer (set-visited-file-modtime '(1 0))))
+            (should-not (eq t (funcall call "romacs_visit")))
+            (should (equal (with-current-buffer buffer (buffer-string)) (if (eq case 'revert) "other" "old")))
+            ;; Text on disk that the buffer never showed is still not replaced.
+            (should (eq (eq t (funcall call "romacs_file_write" "text" "new\n" "save" t)) (eq case 'unasked)))
+            (should (equal (with-temp-buffer (insert-file-contents file) (buffer-string))
+                           (if (eq case 'unasked) "other" "new\n"))))
+        (with-current-buffer buffer (set-buffer-modified-p nil))
+        (kill-buffer buffer)
+        (delete-file file)))))
+
 (ert-deftest romacs-agent-file-write-refuses-without-leaving-an-edit ()
   (dolist (stage '(newline before dirty after after-edit after-stamp))
     (let* ((file (make-temp-file "agent-write-" nil ".txt" "old\n"))

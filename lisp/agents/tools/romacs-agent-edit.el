@@ -10,15 +10,12 @@
 (require 'romacs-agent-calls)
 
 (defun romacs-agent-tools--check-disk (buffer)
-  "Refuse to replace BUFFER over a change on disk."
-  (when (and (buffer-file-name buffer) (not (verify-visited-file-modtime buffer)))
+  "Refuse to replace BUFFER over a change on disk.
+A file that is gone holds nothing to lose: a save makes it again."
+  (when (and (buffer-file-name buffer) (not (verify-visited-file-modtime buffer))
+             (file-exists-p (buffer-file-name buffer)))
     (user-error "%s changed on disk since the buffer was read. Read both versions and resolve or ask the user."
                 (buffer-file-name buffer))))
-
-(defun romacs-agent-tools--file-buffer (path)
-  ;; Diagnose a conflict before find-file-noselect asks whether to revert.
-  (when-let* ((buffer (get-file-buffer path))) (romacs-agent-tools--check-disk buffer))
-  (find-file-noselect path))
 
 (defun romacs-agent-tools--prepare-edit (buffer)
   "Back up BUFFER before its first edit and check for disk conflicts."
@@ -85,7 +82,7 @@
 
 (defun romacs-agent-tools--visit (arguments)
   (let* ((path (expand-file-name (gethash "path" arguments)))
-         (buffer (romacs-agent-tools--file-buffer path))
+         (buffer (find-file-noselect path))
          (line (gethash "line" arguments)))
     (with-current-buffer buffer
       (when (integerp line) (goto-char (point-min)) (forward-line (1- line)))
@@ -117,7 +114,7 @@
   "Replace a file's buffer text; save only when asked."
   (romacs-mcp-check-instance arguments)
   (let* ((path (expand-file-name (gethash "path" arguments)))
-         (buffer (romacs-agent-tools--file-buffer path)))
+         (buffer (find-file-noselect path)))
     (with-current-buffer buffer
       (when buffer-read-only (user-error "Buffer %s is read-only" (buffer-name)))
       (romacs-agent-tools--replace (gethash "text" arguments) (eq (gethash "save" arguments) t))
