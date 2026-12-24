@@ -42,17 +42,6 @@ mod window_identity;
 
 pub mod render_thread;
 
-/// Shader-surface composition/validation (re-exported so the frontend can
-/// naga-validate user WGSL on the Lisp thread without a renderer dependency).
-pub mod shader_surface {
-    pub use romacs_renderer_wgpu::shader_surface::*;
-}
-
-/// Native model view types.
-pub mod model {
-    pub use romacs_renderer_wgpu::model::ModelView;
-}
-
 pub(crate) use render_thread::frame_stats::FrameSchedSnapshot;
 pub use render_thread::frame_stats::{set_frame_diagnostic_writer, write_line as diagnostic_line};
 
