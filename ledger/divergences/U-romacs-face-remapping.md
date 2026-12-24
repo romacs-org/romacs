@@ -12,8 +12,7 @@ still deliberately rejected; GNU falls back/truncates at its merge points.
 At the buffer boundary use `View::bind_or_unremapped`: a rejected remapping
 returns the unremapped, paintable theme **and** its diagnostic, for this
 buffer only. The caller must report that diagnostic. `bind` remains the
-strict Result-returning API. `FaceCache` caches valid bound views and faces;
-it does not hide binding errors or choose the caller's diagnostic UI.
+strict Result-returning API. The caller chooses how to show binding errors.
 
 Tests: `readiness.rs` valid remaps, barrier mutation, fallback;
 `cycles.rs` pure remapping-entry cycle; `remap_parity.rs` C-path fixtures.

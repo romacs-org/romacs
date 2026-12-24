@@ -3,6 +3,8 @@
 mod relay;
 #[cfg(unix)]
 mod reconnect;
+#[cfg(unix)]
+use romacs_keeper::run::runtime_base;
 
 fn main() {
     #[cfg(unix)]
@@ -82,13 +84,6 @@ pub(crate) fn server_socket(name: &str) -> Option<std::path::PathBuf> {
     let var = |name| std::env::var_os(name).map(std::path::PathBuf::from);
     let runtime = runtime_base(var("XDG_RUNTIME_DIR"), var("TMPDIR"), rustix::process::geteuid().as_raw());
     valid.then(|| runtime.join("romacs").join(name).join("server.sock"))
-}
-
-/// Match the keeper's fallback. macOS's `$TMPDIR` leaves little room for socket names.
-#[cfg(unix)]
-fn runtime_base(runtime: Option<std::path::PathBuf>, temporary: Option<std::path::PathBuf>, uid: u32) -> std::path::PathBuf {
-    let temporary = temporary.filter(|_| !cfg!(target_os = "macos"));
-    runtime.unwrap_or_else(|| temporary.unwrap_or_else(|| std::path::PathBuf::from("/tmp")).join(format!("romacs{uid}")))
 }
 
 /// `--socket PATH | --server NAME', `--reconnect --session ID [--reply-timeout S] [--restart-pending FILE]',

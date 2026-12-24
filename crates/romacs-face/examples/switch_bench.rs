@@ -11,9 +11,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use romacs_face::attr::validate;
-use romacs_face::{
-    ActiveTheme, Attribute, AttrsBuilder, Background, Base, Datum, Deffaces, Theme, ThemeSpec,
-};
+use romacs_face::{Attribute, AttrsBuilder, Background, Base, Datum, Deffaces, Theme, ThemeSpec};
 
 fn plist_get<'a>(plist: &'a Datum, key: &str) -> Option<&'a Datum> {
     plist
@@ -101,12 +99,12 @@ fn main() {
     }
     let build_ms = t0.elapsed().as_secs_f64() * 1000.0 / f64::from(2 * builds);
     let (a, b) = (a.unwrap(), b.unwrap());
-    let mut active = ActiveTheme::new(a.clone());
+    let mut active = a.clone();
     let switches = 1_000_000u32;
     let t0 = Instant::now();
     for i in 0..switches {
         let next = if i % 2 == 0 { b.clone() } else { a.clone() };
-        std::hint::black_box(active.switch(next));
+        std::hint::black_box(std::mem::replace(&mut active, next));
     }
     let switch_ns = t0.elapsed().as_secs_f64() * 1e9 / f64::from(switches);
     println!(

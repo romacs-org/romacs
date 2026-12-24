@@ -3,7 +3,7 @@
 | file | proves |
 |---|---|
 | `cycles.rs` | cyclic Lisp input rejected at conversion; named inheritance, distinct remap-entry and palette cycles rejected; 20,000-face inheritance resolves on a 128 KiB stack |
-| `generation.rs` | immutable themes and remaps have distinct generations; generation-keyed cache entries cannot go stale; reviewed compile-fail API contracts |
+| `generation.rs` | immutable themes have distinct generations; reviewed compile-fail API contracts |
 | `collapse.rs` | defface selection for the fixed truecolour graphical target; background remains live; corpus specs match the bundled tree |
 | `parity.rs` | old 25-theme plus unthemed GNU corpus, attribute selection/inheritance and modus/rum palettes; explicit reset classification |
 | `remap_parity.rs` | GNU C remapping and anonymous refs; old height fixtures explicitly checked as Lisp queries, not mislabelled redisplay |

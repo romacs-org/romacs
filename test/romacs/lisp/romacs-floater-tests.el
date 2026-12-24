@@ -12,6 +12,17 @@
 (require 'ert)
 (require 'cl-lib)
 (require 'romacs-popup)
+(require 'romacs-input-core)
+
+(ert-deftest romacs-floater-input-look-applies-to-open-input-and-pill ()
+  (let* ((romacs-layer-glass t)
+         (romacs-floater-kinds '((input :padding 17 :radius 9 :interaction focusable)))
+         (open (romacs-input--frame-parameters))
+         (pill (romacs-input--pill-parameters)))
+    (should (= 17 (alist-get 'child-frame-border-width open)))
+    (should (= romacs-input--pill-padding (alist-get 'child-frame-border-width pill)))
+    (dolist (params (list open pill))
+      (should (= 9 (alist-get 'romacs-layer-radius params))))))
 
 (defmacro romacs-floater-tests--world (windows frames selected &rest body)
   "BODY in a fake frame tree.  WINDOWS is a list of (WINDOW FRAME

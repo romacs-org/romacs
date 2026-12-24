@@ -30,14 +30,12 @@
   :type 'boolean
   :group 'romacs-input)
 
-(defconst romacs-input--padding 10
-  "Glass padding in pixels around an open floating input.")
-
 (defconst romacs-input--pill-padding 8
   "Glass padding in pixels around a collapsed 1-line pill.")
 
-(defconst romacs-input--radius 10
-  "Corner radius in pixels of a floating input or pill.")
+(defun romacs-input--look (property)
+  "Return the input floater's PROPERTY in pixels."
+  (plist-get (alist-get 'input romacs-floater-kinds) property))
 
 ;;; Faces
 
@@ -292,7 +290,7 @@ Returns non-nil when RETURN-FOCUS is set or SELECTED-FRAME is INPUT-FRAME."
   (let ((edge (or rim 'romacs-layer-glow))
         (cursor (romacs-input--cursor-color)))
     `(,@(romacs-layer-glass-parameters romacs-layer-glass 'romacs-input-surface
-                                       romacs-input--padding romacs-input--radius)
+                                       (romacs-input--look :padding) (romacs-input--look :radius))
       ,@(when romacs-layer-glass
           `((romacs-layer-outline-face . ,edge)
             (romacs-layer-glow-face . ,edge)))
@@ -307,7 +305,7 @@ Returns non-nil when RETURN-FOCUS is set or SELECTED-FRAME is INPUT-FRAME."
   "Child-frame parameters for a collapsed 1-line non-focusing pill with RIM."
   (let ((edge (or rim 'romacs-layer-glow)))
     `(,@(romacs-layer-glass-parameters romacs-layer-glass 'romacs-input-surface
-                                       romacs-input--pill-padding romacs-input--radius)
+                                       romacs-input--pill-padding (romacs-input--look :radius))
       ,@(when romacs-layer-glass
           `((romacs-layer-outline-face . ,edge)
             (romacs-layer-glow-face . ,edge)))
@@ -320,7 +318,7 @@ Returns non-nil when RETURN-FOCUS is set or SELECTED-FRAME is INPUT-FRAME."
 (defun romacs-input--hide-frame (frame)
   "Hide FRAME through `romacs-floater-hide-frame', which runs
 `romacs-floater-hide-functions' when it was visible; the caller hands
-focus back (`romacs-input--restore-focus')."
+focus back (`romacs-floater-return-focus')."
   (romacs-floater-hide-frame frame :keep-focus t))
 
 (defun romacs-input--announce (frame)
@@ -338,17 +336,6 @@ a layer shown anew (`romacs-layer-show-functions'), is an input's or pill's."
       (set-window-start window (point-min) t))
     (unless (zerop (window-vscroll window)) (set-window-vscroll window 0))
     (unless (zerop (window-hscroll window)) (set-window-hscroll window 0))))
-
-(defun romacs-input--restore-focus (owner window root)
-  "Focus WINDOW's root frame, else ROOT, when shown, and select WINDOW when
-it is shown and displays OWNER (`romacs-floater-return-focus'): a dead
-or invisible frame is never selected."
-  (romacs-floater-return-focus root window owner))
-
-(defun romacs-input--default-anchor-window ()
-  "Default root-frame window for a floating input: the window the user
-works in (`romacs-layer-workspace-window'), never a layer's or a minibuffer's."
-  (romacs-layer-workspace-window))
 
 (provide 'romacs-input-core)
 ;;; romacs-input-core.el ends here

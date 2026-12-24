@@ -275,19 +275,17 @@ impl PaintSender {
     }
 
     /// Make DECODED, pixels already decoded, resident in the renderer's
-    /// image cache as IMAGE (load ATTEMPT, from 1): the renderer only
+    /// image cache as IMAGE: the renderer only
     /// uploads them, before any later-sent frame draws IMAGE.  False, and
     /// nothing sent, while the command channel is full.
     ///
     /// # Errors
-    /// ATTEMPT is zero or the render thread is gone.
-    pub fn load_image(&self, image: u32, attempt: u64,
+    /// The render thread is gone.
+    pub fn load_image(&self, image: u32,
                       decoded: std::sync::Arc<romacs_renderer_wgpu::image_cache::SemanticImageDecoded>) -> Result<bool, String> {
-        use romacs_display_protocol::{ImageId, ImageLoadAttempt, ImageLoadToken};
         romacs_display_protocol::call_count::count("sender.load_image");
-        let attempt = ImageLoadAttempt::new(attempt).ok_or("image load attempts start at 1")?;
-        let load = ImageLoadToken::new(ImageId::new(image), attempt);
-        self.send_asset(crate::thread_comm::AssetCommand::ImageLoadDecoded { load, decoded })
+        let image = romacs_display_protocol::ImageId::new(image);
+        self.send_asset(crate::thread_comm::AssetCommand::ImageLoadDecoded { image, decoded })
     }
 
     /// Release IMAGE's texture once no presented frame draws it.  False,

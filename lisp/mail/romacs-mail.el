@@ -324,7 +324,7 @@ RETIRING is t for one that ends: what is queued goes to the next."
   rpc ready refused retiring hello index-path db
   (next 0)
   (pending (make-hash-table :test #'eql))
-  queued retry-timer (attempts 0) spawned connecting)
+  sends queued retry-timer (attempts 0) spawned connecting)
 
 (defvar romacs-mail--reconnect-timer nil
   "Timer scheduling async daemon reconnect/respawn after an unexpected drop.")
@@ -452,6 +452,7 @@ It is beside the index and, unlike the outbox, outlasts the login."
   (let ((queued (mapcar #'caddr (romacs-mail--take-queued conn)))
         (pending (hash-table-values (romacs-mail--conn-pending conn))))
     (clrhash (romacs-mail--conn-pending conn))
+    (setf (romacs-mail--conn-sends conn) nil)
     (when-let* ((rpc (romacs-mail--conn-rpc conn)))
       (romacs-agent-rpc-close rpc))
     ;; What was pending may be done; what was queued never went out.
@@ -557,6 +558,7 @@ ADMIT is as in `romacs-mail-request': nothing waits between it and the write."
                           (romacs-mail--error "withdrawn" "The request was withdrawn before it was sent"))
              nil)
     (let ((id (cl-incf (romacs-mail--conn-next conn))))
+      (when (equal method "send") (push id (romacs-mail--conn-sends conn)))
       (when callback
         (puthash id callback (romacs-mail--conn-pending conn)))
       (romacs-agent-rpc-send
@@ -720,6 +722,7 @@ It upgrades the index, or cannot: each request is then answered with that."
      ((gethash "hello" msg)
       (romacs-mail--handle-hello conn msg))
      ((integerp id)
+      (setf (romacs-mail--conn-sends conn) (delq id (romacs-mail--conn-sends conn)))
       (when-let* ((cb (gethash id (romacs-mail--conn-pending conn))))
         (remhash id (romacs-mail--conn-pending conn))
         ;; The next message is not lost with this one.

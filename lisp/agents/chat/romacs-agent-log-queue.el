@@ -252,7 +252,13 @@ while the composer's draft is sent (`romacs-agent-log--sending')."
       (unless (string-blank-p (romacs-agent-log--draft-raw))
         (user-error "The composer holds a draft: send or clear it first"))
       (romacs-agent-log-queue--change 'hold item t)
-      (setq romacs-agent-log-queue--editing item)
+      ;; A draft put aside for an earlier prompt, since cleared, is none of
+      ;; the message's: it waits for the end of the edit.
+      (setq romacs-agent-log--draft-loose (romacs-agent-log--draft-unsent))
+      (romacs-agent-log--recall-end)
+      (setq romacs-agent-log--draft-since (or romacs-agent-log--draft-since
+                                              (cons (float-time) (cdr romacs-agent-log--draft-held)))
+            romacs-agent-log-queue--editing item)
       ;; Its row says it is held, and the line under the rows how it goes
       ;; back, whatever tells views of the change.
       (romacs-agent-log--separator t)
@@ -263,10 +269,10 @@ while the composer's draft is sent (`romacs-agent-log--sending')."
        :show 'open))))
 
 (defun romacs-agent-log-queue--let-go ()
-  "The composer holds no queued message any more: a draft that waited for
-it comes back, before a redraw that may fail."
+  "The composer holds no queued message any more: what is unsent comes
+back to it, before a redraw that may fail."
   (setq romacs-agent-log-queue--editing nil)
-  (romacs-agent-log--draft-put-back (current-buffer))
+  (romacs-agent-log--draft-put-back)
   (romacs-agent-log--separator t))
 
 (defun romacs-agent-log-queue-put-back ()
@@ -292,6 +298,8 @@ as the composer says it; an empty composer leaves it as it was."
       (romacs-agent-log--edit-draft
        (lambda () (delete-region romacs-agent-log--input (point-max)))
        :replaced t :show 'hide))
+    ;; What M-p put aside was of this edit, which is over.
+    (romacs-agent-log--recall-end)
     (romacs-agent-log-queue--let-go)
     (romacs-agent-log-queue--goto item)))
 
@@ -327,14 +335,6 @@ as the composer says it; an empty composer leaves it as it was."
   "Move the queued message at point (else the first) one place later."
   (interactive nil romacs-agent-log-mode)
   (romacs-agent-log-queue--move 1))
-
-(defun romacs-agent-log-queue--release ()
-  "A chat that goes lets go of the message it held to edit, unchanged."
-  (when (and (derived-mode-p 'romacs-agent-log-mode) romacs-agent-log-queue--editing)
-    (ignore-error user-error
-      (romacs-agent-log-source-queue-change romacs-agent-log--source romacs-agent-log--session
-                                            'hold romacs-agent-log-queue--editing nil))
-    (setq romacs-agent-log-queue--editing nil)))
 
 (add-hook 'kill-buffer-hook #'romacs-agent-log-queue--release)
 (add-hook 'change-major-mode-hook #'romacs-agent-log-queue--release)

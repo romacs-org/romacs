@@ -184,11 +184,11 @@ class Receipts(unittest.TestCase):
 
             def completed(src, run_dir, expr, threads, run, t0, suites, repeat):
                 suites['vm'] = ['romacs-vm']
-                suites['feature-romacs-vm+l1'] = ['romacs-vm']
+                suites['display'] = ['romacs-face']
                 (run_dir / 'vm.jsonl').write_text(json.dumps(dict(
                     type='test', event='ok', name='romacs-vm::romacs_vm$probe')) + '\n')
-                (run_dir / 'feature-romacs-vm+l1.jsonl').write_text(json.dumps(dict(
-                    type='test', event='ok', name='romacs-vm::l1_substrate$probe')) + '\n')
+                (run_dir / 'display.jsonl').write_text(json.dumps(dict(
+                    type='test', event='ok', name='romacs-face::romacs_face$probe')) + '\n')
                 return []
 
             with mock.patch.object(gate, 'CACHE', cache), \
@@ -203,9 +203,9 @@ class Receipts(unittest.TestCase):
             self.assertEqual(receipt['tree'], 'frozen-tree')
             self.assertEqual(receipt['verdict'], 'GREEN')
             self.assertTrue(receipt['complete'])
-            self.assertEqual(receipt['passed'], ['romacs-vm::l1_substrate$probe', *args.require])
-            self.assertEqual(receipt['selected'], {'vm': 1, 'feature-romacs-vm+l1': 1})
-            self.assertEqual(receipt['outcomes']['feature-romacs-vm+l1']['ok'], 1)
+            self.assertEqual(receipt['passed'], ['romacs-face::romacs_face$probe', *args.require])
+            self.assertEqual(receipt['selected'], {'vm': 1, 'display': 1})
+            self.assertEqual(receipt['outcomes']['display']['ok'], 1)
 
     def test_incomplete_build_preserves_failure_reason_in_receipt(self):
         for failure in ('combined build failed (exit 42)', None):

@@ -284,7 +284,7 @@ fn a_collection_at_a_commands_end_names_the_command() {
         vm.eval_source("(read-event nil nil 0)").unwrap();
         vm.eval_source("(defun collected-command () (interactive)) (global-set-key \"q\" 'collected-command)").unwrap();
         vm.timer_stop_idle();
-        vm.eval_source("(setq unread-command-events (list ?q)) (romacs--run-host-command) (romacs--take-collections)").unwrap();
+        vm.eval_source("(setq unread-command-events (list ?q)) (romacs--host-command) (romacs--take-collections)").unwrap();
         // Where a request boundary collects: the loop's top has run.
         assert_eq!(vm.eval_source("real-this-command").unwrap().display().unwrap(), "nil");
         vm.collect_garbage();

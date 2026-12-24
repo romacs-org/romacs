@@ -311,12 +311,13 @@ way, when one runs."
   (romacs-agent-log--act #'romacs-agent-log-source-interrupt))
 
 (defun romacs-agent-log-interrupt-and-send ()
-  "Interrupt the turn under way; the composer's text is sent once it ends.
-With no text, only the interrupt goes (`romacs-agent-log-interrupt')."
+  "Interrupt the turn and send the draft once the turn ends.
+Put back queued edits first.  With no draft or a send in flight, only interrupt."
   (interactive nil romacs-agent-log-mode)
-  (if (string-empty-p (romacs-agent-log--draft))
-      (romacs-agent-log-interrupt)
-    (romacs-agent-log--submit 'interrupt)))
+  (cond ((and romacs-agent-log-queue--editing (not romacs-agent-log--sending))
+         (romacs-agent-log--submit 'interrupt) (romacs-agent-log-interrupt))
+        ((or romacs-agent-log--sending (string-empty-p (romacs-agent-log--draft))) (romacs-agent-log-interrupt))
+        (t (romacs-agent-log--submit 'interrupt))))
 
 (defun romacs-agent-log--ask-here ()
   "The approval to answer: the one at point, else the oldest pending; its
@@ -607,7 +608,7 @@ Markdown without its bars, its positions the transcript's, or nil."
           (let ((body (from (car (plist-get code :body)))))
             (append (list :start (from (plist-get code :start)) :end (to (plist-get code :end))
                           :body (cons body (max body (to (cdr (plist-get code :body)))))
-                          :lines (mapcar (pcase-lambda (`(,b . ,e)) (cons (from b) (to e)))
+                          :lines (mapcar (pcase-lambda (`(,b ,e . ,pad)) `(,(from b) ,(to e) . ,pad))
                                          (plist-get code :lines)))
                     code)))))))
 

@@ -27,6 +27,10 @@
 composer shows first; nil when it shows the draft.")
 (defvar-local romacs-agent-log--draft-kept nil
   "The composer's text as M-p first found it, given back past the newest.")
+(defvar-local romacs-agent-log--draft-loose nil
+  "Draft text waiting for the composer while it holds a queued message to edit.")
+(defvar-local romacs-agent-log--draft-save-function nil
+  "Function that keeps the unsent draft text after acceptance in this chat.")
 
 (cl-defun romacs-agent-log--edit-draft (fn &key show replaced)
   "Run FN in this chat's composer draft buffer.
@@ -59,7 +63,7 @@ its properties: a secret in it is still marked `romacs-secret'."
       (if (buffer-live-p romacs-agent-log--composer)
           (with-current-buffer romacs-agent-log--composer
             (save-restriction (widen) (buffer-string)))
-        "")
+        (or romacs-agent-log--draft-left ""))
     (save-restriction
       (widen)
       (buffer-substring romacs-agent-log--input (point-max)))))
@@ -90,18 +94,34 @@ of it however the chat is narrowed: no undo kept, no edit of the user's."
   (when romacs-agent-log--floating
     (romacs-agent-composer-refresh-header (current-buffer))))
 
-(defun romacs-agent-log--sent ()
-  "Empty the composer of the draft its session accepted, all of it however
-the chat is narrowed, as an edit undo can take back, and forget its id
-and what M-p went through."
-  (setq romacs-agent-log--draft-id nil romacs-agent-log--recalled nil)
-  (romacs-agent-log--edit-draft
-   (lambda ()
-     (save-restriction (widen) (delete-region romacs-agent-log--input (point-max)))
-     (set-buffer-modified-p nil))
-   :replaced t :show 'hide)
-  ;; Sent: nothing typed is left.
-  (when romacs-agent-log--floating (set-buffer-modified-p nil)))
+(defun romacs-agent-log--draft-remainder ()
+  "Text that remains after the composer sends what it shows."
+  (string-join
+   (seq-remove #'string-blank-p
+               (list (or (and romacs-agent-log--recalled romacs-agent-log--draft-kept) "")
+                     (or romacs-agent-log--draft-loose "")))
+   "\n\n"))
+
+(defun romacs-agent-log--sent (&optional text)
+  "Replace the accepted draft with TEXT, defaulting to its unsent remainder.
+Keep the replacement on disk and make the edit undoable."
+  (let ((text (or text (romacs-agent-log--draft-remainder))))
+    (setq romacs-agent-log--draft-id nil romacs-agent-log--draft-loose nil)
+    (romacs-agent-log--recall-end)
+    (romacs-agent-log--edit-draft
+     (lambda ()
+       (save-restriction
+         (widen)
+         (delete-region romacs-agent-log--input (point-max))
+         (goto-char (point-max))
+         (insert text))
+       (set-buffer-modified-p nil))
+     :replaced t)
+    (when romacs-agent-log--draft-save-function
+      (funcall romacs-agent-log--draft-save-function text))
+    (when romacs-agent-log--floating
+      (set-buffer-modified-p nil)
+      (romacs-agent-composer-hide (current-buffer) nil))))
 
 (defun romacs-agent-log--not-sent (answer)
   "Say what ANSWER, not an acceptance, means for its draft: why a refusal
@@ -134,8 +154,8 @@ turn under way."
 
 (defun romacs-agent-log--draft-answered (chat answer &optional slash-name steer)
   "CHAT's draft has ANSWER (`romacs-agent-submit'), when it is still the
-one CHAT sends: writable again, and emptied once accepted, else kept,
-the refusal or its being unconfirmed said (`romacs-agent-log--not-sent').
+one CHAT sends.  On acceptance, restore the unsent text.  Otherwise keep
+the draft and report the result (`romacs-agent-log--not-sent').
 It keeps its id, so a retry is the same draft, but
 for a `conflict': its id's earlier text was sent, so this text takes a
 new one.  SLASH-NAME names a recognized slash command sent directly;
@@ -202,6 +222,10 @@ nothing while the draft is sent (`romacs-agent-log--sending')."
          (goto-char (point-max))
          (insert text))
        :replaced t :show 'ensure))))
+
+(defun romacs-agent-log--recall-end ()
+  "The composer shows no earlier prompt any more, nor gives a draft back."
+  (setq romacs-agent-log--recalled nil romacs-agent-log--draft-kept nil))
 
 (defun romacs-agent-log-history-previous ()
   "Put the previous prompt in the composer."
