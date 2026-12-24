@@ -34,6 +34,8 @@ pub(crate) enum Inst {
     Check { slot: u32, exit: u32 },
     /// The loop's body is entered here.
     Open(u32),
+    /// The loop is entered: its body has not been.
+    Clear(u32),
     Zero(u32),
     /// Fewer than `min` iterations: another is due.
     Need { slot: u32, min: u16, body: u32 },
@@ -262,7 +264,7 @@ fn first_sets(draft: &Draft, fold: Option<&Fold<'_>>) -> Vec<First> {
                 // Both are asked only before the end of the text.
                 Inst::Assert(Assertion::LineEnd) => First::new(1 << b'\n', false).and(next(pc + 1)),
                 Inst::Assert(Assertion::TextEnd) | Inst::Fail => First::default(),
-                Inst::Assert(_) | Inst::Save(_) | Inst::Open(_) | Inst::Zero(_) | Inst::Inc { .. } => next(pc + 1),
+                Inst::Assert(_) | Inst::Save(_) | Inst::Open(_) | Inst::Clear(_) | Inst::Zero(_) | Inst::Inc { .. } => next(pc + 1),
                 Inst::Backref(_) | Inst::Match => First::ALL,
             };
             changed |= new != first[pc];

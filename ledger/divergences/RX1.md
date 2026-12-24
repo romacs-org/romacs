@@ -14,7 +14,7 @@ bounds the paths tried below that depth: `a*a*a*b` is cubic in a run of
 `a`s and `\(a*\)*b` exponential.
 
 **romacs** tries the same paths in the same order, so a match and its
-registers are GNU's. Three things differ:
+registers are GNU's, but for [RX2](RX2.md). Three things differ:
 
 - A search that has done much work for its text records the (state,
   position) pairs that failed and does not try them again while the record
@@ -60,9 +60,8 @@ ranges in one bracket expression, so more patterns compile: 70,000 literal
 characters do. `C-g` stops a compilation.
 
 **Captures.** The odd rule for a loop whose body matches empty (one empty
-iteration runs and keeps its registers) is reproduced, and no pattern is
-known whose registers differ from GNU's because of the matcher. Other
-answers do differ, for what the host tells it:
+iteration runs and keeps its registers) is reproduced, but for a loop
+entered again ([RX2](RX2.md)). Other answers differ for what the host tells it:
 
 - `\b`, `\B`, `\<` and `\>` see no boundary between word characters of two
   scripts (`a\>` does not match in "aλ").

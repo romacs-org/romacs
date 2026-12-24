@@ -31,7 +31,7 @@ impl StartAnchor {
             match program.insts[pc] {
                 Inst::Assert(Assertion::TextStart) => {}
                 Inst::Assert(Assertion::LineStart) => found = Self::Line,
-                Inst::Split { .. } | Inst::Jump(_) | Inst::Save(_) => left.extend(program.insts[pc].successors(pc)),
+                Inst::Split { .. } | Inst::Jump(_) | Inst::Save(_) | Inst::Clear(_) => left.extend(program.insts[pc].successors(pc)),
                 _ => return Self::None,
             }
         }

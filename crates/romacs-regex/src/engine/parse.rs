@@ -144,7 +144,7 @@ pub(crate) fn compile(bytes: &[u8], multibyte: bool, posix: bool, translate: Opt
     draft.slots = captures + parser.loops as usize;
     let base = index(captures);
     for inst in &mut draft.insts {
-        if let Inst::Check { slot, .. } | Inst::Open(slot) | Inst::Zero(slot) | Inst::Need { slot, .. }
+        if let Inst::Check { slot, .. } | Inst::Open(slot) | Inst::Clear(slot) | Inst::Zero(slot) | Inst::Need { slot, .. }
             | Inst::Full { slot, .. } | Inst::Inc { slot, .. } = inst
         {
             *slot = *slot - LOOP_SLOTS + base;
@@ -521,7 +521,9 @@ impl Parser<'_> {
                 Inst::Open(slot),
             ]),
         }
-        let back = distance(self.here(), start);
+        // Only the way in passes the first.
+        if empty { self.insert(start, &[Inst::Clear(slot)]); }
+        let back = distance(self.here(), start + usize::from(empty));
         self.draft.insts.push(Inst::Jump(back));
     }
 
@@ -553,7 +555,7 @@ impl Parser<'_> {
         Ok(())
     }
 
-    /// `Zero; Need; Full; Check; Split; Open; Inc; body; Jump Need`, less
+    /// `Clear; Zero; Need; Full; Check; Split; Open; Inc; body; Jump Need`, less
     /// the parts the bounds make pointless.
     fn counted(&mut self, start: usize, min: u16, max: Option<u16>, empty: bool) {
         let count = self.loop_slot();
@@ -574,7 +576,8 @@ impl Parser<'_> {
         add(parts[4], &|_| Inst::Open(position));
         add(true, &|_| Inst::Inc { slot: count, limit: max.unwrap_or(min) });
         self.insert(start, &insts);
-        let back = distance(self.here(), start + 1);
+        if parts[2] { self.insert(start, &[Inst::Clear(position)]); }
+        let back = distance(self.here(), start + 1 + usize::from(parts[2]));
         self.draft.insts.push(Inst::Jump(back));
     }
 

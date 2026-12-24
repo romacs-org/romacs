@@ -523,6 +523,10 @@ impl Machine<'_> {
                             pc + 1
                         };
                     }
+                    Inst::Clear(slot) => {
+                        flow!(self.set(slot, UNSET));
+                        pc += 1;
+                    }
                     Inst::Zero(slot) => {
                         flow!(self.set(slot, 0));
                         pc += 1;

@@ -96,7 +96,7 @@ fn prefixes_of(program: &Program) -> Option<Vec<Vec<u8>>> {
                 prefix.extend(only.filter(u8::is_ascii));
                 [None, None]
             }
-            Inst::Assert(_) | Inst::Save(_) | Inst::Open(_) | Inst::Zero(_) | Inst::Inc { .. } => [Some(pc + 1), None],
+            Inst::Assert(_) | Inst::Save(_) | Inst::Open(_) | Inst::Clear(_) | Inst::Zero(_) | Inst::Inc { .. } => [Some(pc + 1), None],
             Inst::Split { first: a, second: b } => [Some(a as usize), Some(b as usize)],
             Inst::Check { exit, .. } => [Some(pc + 1), Some(exit as usize)],
             // The count is zero on the way in.
