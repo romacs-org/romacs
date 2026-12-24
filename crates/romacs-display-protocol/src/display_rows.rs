@@ -305,7 +305,23 @@ pub struct PlacedRow {
     pub row: Arc<DisplayRow>,
 }
 
+/// Where a row stands: its window, and the frame's top and bottom of its
+/// glyphs' cells.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RowPlace {
+    pub window: DisplayWindowId,
+    pub top: f32,
+    pub bottom: f32,
+}
+
 impl PlacedRow {
+    /// Where it stands.
+    #[must_use]
+    pub fn place(&self) -> RowPlace {
+        let (top, bottom) = self.row.extent;
+        RowPlace { window: self.window, top: self.origin.1 + top, bottom: self.origin.1 + bottom }
+    }
+
     /// Its glyphs as a frame's.
     pub fn glyphs(&self) -> impl Iterator<Item = FrameGlyph> + '_ {
         crate::call_count::add(GLYPHS_READ, self.row.glyphs.len() as u64);

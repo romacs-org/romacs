@@ -73,7 +73,11 @@ fn rows_compare_and_change_as_glyphs() {
     let rows: Vec<_> = packed.rows().collect();
     let kept_rows: Vec<_> = kept.rows().collect();
     assert!(matches!((rows[0], kept_rows[0]), (FrameRow::Placed(a), FrameRow::Placed(b)) if Arc::ptr_eq(&a.row, &b.row)));
-    assert!(matches!(rows[1], FrameRow::Loose { .. }));
+    // It stands where it stood, and no glyph added later joins it.
+    assert!(matches!(rows[1], FrameRow::Loose { place: Some(place), .. } if matches!(kept_rows[1], FrameRow::Placed(was) if was.place() == *place)));
+    let mut longer = packed.clone();
+    longer.push(packed.get(0).unwrap());
+    assert_eq!(longer.rows().map(FrameRow::len).collect::<Vec<_>>(), [2, 2, 1]);
     assert_eq!(packed.glyphs_from(1).count(), 3);
     assert_eq!(packed.glyphs_from(3).count(), 1);
     assert_eq!(packed.get(3).and_then(|glyph| if let FrameGlyph::Char { char, .. } = glyph { Some(char) } else { None }), Some('z'));

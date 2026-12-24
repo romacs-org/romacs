@@ -1,16 +1,17 @@
 //! A frame's glyphs cut into rows. A row layout placed from its line's
 //! cache is one (`Glyphs::Placed`): known by its id, it is read as glyphs
-//! only when tessellated. Glyphs made one by one are cut into runs of one
-//! window's characters, stretches and media whose cells overlap
-//! vertically, the visual row that underline, band and box runs keep to
-//! (an underline over glyphs of two heights, a CJK fallback taller than
-//! its ASCII neighbours).
+//! only when tessellated. So is one whose glyphs were changed since: its
+//! extent is the placed row's, however far apart the cells left in it are.
+//! Glyphs made one by one are cut into runs of one window's characters,
+//! stretches and media whose cells overlap vertically, the visual row that
+//! underline, band and box runs keep to (an underline over glyphs of two
+//! heights, a CJK fallback taller than its ASCII neighbours).
 //!
 //! Window backgrounds, borders and fringe bitmaps are drawn apart, every
 //! frame: they span rows, or read where they are (a periodic fringe tiles
 //! from its absolute row).
 
-use romacs_display_protocol::display_rows::{FrameRow, FrameRows, PlacedRow};
+use romacs_display_protocol::display_rows::{FrameRow, FrameRows, PlacedRow, RowPlace};
 use romacs_display_protocol::frame_glyphs::FrameGlyph;
 use romacs_display_protocol::types::{DisplayWindowId, Rect};
 
@@ -69,10 +70,11 @@ pub(super) fn rows(frame: &FrameRows) -> Rows<'_> {
     for row in frame.rows() {
         match row {
             FrameRow::Placed(placed) => out.segments.extend(placed_segment(placed)),
-            FrameRow::Loose { glyphs, .. } => {
+            FrameRow::Loose { glyphs, place, .. } => {
                 crate::cost::add(crate::cost::GLYPHS_WALKED, glyphs.len());
-                for glyph in glyphs.iter() {
-                    out.add(glyph);
+                match place {
+                    Some(place) => out.segments.push(changed_segment(*place, glyphs)),
+                    None => out.cut(glyphs),
                 }
             }
         }
@@ -81,14 +83,21 @@ pub(super) fn rows(frame: &FrameRows) -> Rows<'_> {
 }
 
 impl<'f> Rows<'f> {
-    /// GLYPH, made one by one: on the run before it when they overlap.
-    fn add(&mut self, glyph: &'f FrameGlyph) {
+    /// RUN, glyphs made one by one, each in the row before it in the run
+    /// when they overlap.
+    fn cut(&mut self, run: &'f [FrameGlyph]) {
+        let first = self.segments.len();
+        for glyph in run { self.add(first, glyph); }
+    }
+
+    /// GLYPH, made one by one: in the last row, from the row FIRST on, when they overlap.
+    fn add(&mut self, first: usize, glyph: &'f FrameGlyph) {
         let Some((window, cell)) = glyph.window_id().zip(cell(glyph)).filter(|_| !direct(glyph)) else {
             self.direct.push(glyph);
             return;
         };
         let (top, bottom, clip) = (cell.y, cell.y + cell.height, clip_rows(glyph));
-        match self.segments.last_mut() {
+        match self.segments[first..].last_mut() {
             Some(row @ Segment { glyphs: Glyphs::Loose(_), .. }) if row.window == window && top < row.bottom && bottom >= row.top => {
                 if let Glyphs::Loose(glyphs) = &mut row.glyphs { glyphs.push(glyph); }
                 (row.top, row.bottom) = (row.top.min(top), row.bottom.max(bottom));
@@ -103,10 +112,16 @@ impl<'f> Rows<'f> {
 /// when it has no glyph.
 fn placed_segment(placed: &PlacedRow) -> Option<Segment<'_>> {
     if placed.row.glyphs.is_empty() { return None; }
-    let (origin, (top, bottom)) = (placed.origin.1, placed.row.extent);
+    let RowPlace { window, top, bottom } = placed.place();
     let (clip, ink) = (rows_of(placed.clip), rows_of(placed.ink_clip));
     let clip = (clip.0.max(ink.0), clip.1.min(ink.1));
-    Some(Segment { glyphs: Glyphs::Placed(placed), window: placed.window, top: origin + top, bottom: origin + bottom, clip })
+    Some(Segment { glyphs: Glyphs::Placed(placed), window, top, bottom, clip })
+}
+
+/// The row of GLYPHS, a placed row's changed, which stood at PLACE.
+fn changed_segment(place: RowPlace, glyphs: &[FrameGlyph]) -> Segment<'_> {
+    let clip = glyphs.iter().map(clip_rows).fold(rows_of(None), |(a, b), (c, d)| (a.max(c), b.min(d)));
+    Segment { glyphs: Glyphs::Loose(glyphs.iter().collect()), window: place.window, top: place.top, bottom: place.bottom, clip }
 }
 
 /// The frame rows CLIP lets through: all without one.
