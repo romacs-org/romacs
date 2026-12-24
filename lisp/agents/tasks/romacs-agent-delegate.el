@@ -517,11 +517,11 @@ Read the recorded links first, then walk them and the live children
 without waiting.  Load an absent session only if its supervisor
 still has a socket."
   (let ((recorded (romacs-agent-index-under (romacs-agent-id session)))
-        (todo (list (romacs-agent-id session))) (seen nil) (found nil))
+        (todo (list (romacs-agent-id session))) (seen (make-hash-table :test #'equal)) (found nil))
     (while todo
       (let ((id (pop todo)))
-        (unless (member id seen)
-          (push id seen)
+        (unless (gethash id seen)
+          (puthash id t seen)
           (when-let* ((at (if (equal id (romacs-agent-id session)) session
                             (or (romacs-agent-loaded id)
                                 (and (file-exists-p (romacs-agent--host-socket id)) (romacs-agent-load-session id))))))
