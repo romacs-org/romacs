@@ -378,10 +378,7 @@ what they list."
 (defun romacs-agent-summary--loaded (&optional parent)
   "The loaded sessions as the registry holds them, or when given PARENT's
 children alone (`romacs-agent--children'), newest first."
-  (if (null parent) (hash-table-values romacs-agent--sessions)
-    ;; An import that failed is out of the registry alone.
-    (cl-remove-if-not (lambda (child) (eq (gethash (romacs-agent-id child) romacs-agent--sessions) child))
-                      (gethash parent romacs-agent--children))))
+  (if parent (gethash parent romacs-agent--children) (hash-table-values romacs-agent--sessions)))
 
 (defun romacs-agent-summary--listed (sessions rows)
   "The summaries of the loaded SESSIONS, then of the ROWS of others."
