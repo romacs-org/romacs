@@ -239,16 +239,15 @@ One on its way is seen for a moment, and has fewer."
   "How far a thread is wound, from rest to work.")
 
 (defun romacs-working--film (cols wound)
-  "The film of a thread COLS columns long at WOUND of `romacs-working--wound'."
-  (intern (format "romacs-working-%d-%d" cols wound)))
-
-(dolist (cols '(2 4))
-  (dotimes (wound (length romacs-working--wound))
-    (let ((film (romacs-working--film cols wound)))
+  "The film of a thread COLS columns long at WOUND of `romacs-working--wound'.
+It is drawn when first asked for: much that loads this shows none."
+  (let ((film (intern (format "romacs-working-%d-%d" cols wound))))
+    (unless (get film 'romacs-film)
       ;; Still, it shows the first: its strands cross in the middle.
       (define-film film :columns cols
         :frames (romacs-working--frames cols (aref romacs-working--wound wound)))
-      (put film 'romacs-working-wound wound))))
+      (put film 'romacs-working-wound wound))
+    film))
 
 (defun romacs-working-mark (cols &optional face silent)
   "COLS characters, 2 or 4, that say work goes on here, in FACE.

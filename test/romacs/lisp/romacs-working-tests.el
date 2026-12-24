@@ -117,6 +117,19 @@ then no timer runs.  A mark written over meanwhile is left as it is."
           (should-not (buffer-modified-p))
           (should (eq buffer-undo-list undo)))))))
 
+(ert-deftest romacs-working-draws-no-film-until-a-mark-asks ()
+  "Loading it, as mail does, draws none; a mark draws its own, once."
+  (dolist (cols '(2 4))
+    (dotimes (wound (length romacs-working--wound)) (put (romacs-working--film cols wound) 'romacs-film nil)))
+  (let ((drawn nil) (define (symbol-function 'define-film)))
+    (cl-letf (((symbol-function 'define-film) (lambda (name &rest props) (push name drawn) (apply define name props))))
+      (load "romacs-working" nil t)
+      (should-not drawn)
+      (let ((film (get-text-property 0 'romacs-film (romacs-working-mark 2))))
+        (romacs-working-mark 2)
+        (should (equal drawn (list film)))
+        (should (get film 'romacs-film))))))
+
 (ert-deftest romacs-working-thread-goes-round ()
   "What is drawn from the other end for half the loop is the thread itself."
   (dolist (cols '(2 4))
