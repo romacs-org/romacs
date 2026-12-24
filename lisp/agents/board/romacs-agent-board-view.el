@@ -88,7 +88,6 @@ always takes precedence."
   "The board's view, from its buffer's choices, for `romacs-agent-board-rows'."
   (list :settled romacs-agent-board--settled
         :words romacs-agent-board--words
-        :reading (romacs-agent-board--reading-p)
         :project (car romacs-agent-board--project)
         :all-history romacs-agent-board--all-history))
 
@@ -254,12 +253,7 @@ label.  Another machine's are not looked for here."
                             (if only (seq-filter (lambda (item) (equal only (car (gethash (plist-get item :cwd) projects))))
                                                  history)
                               history)))
-         (limit (if (and (boundp 'romacs-agent-history-per-project)
-                         (< romacs-agent-history-per-project romacs-agent-board-history-limit)
-                         (not (eql romacs-agent-history-per-project 3)))
-                    romacs-agent-history-per-project
-                  romacs-agent-board-history-limit))
-         (shown (if (plist-get view :all-history) items (seq-take items limit))))
+         (shown (if (plist-get view :all-history) items (seq-take items romacs-agent-board-history-limit))))
     (append (mapcar (lambda (item)
                       (let ((project (gethash (plist-get item :cwd) projects)))
                         (list :kind 'history :id (plist-get item :path) :item item
@@ -304,10 +298,7 @@ label.  Another machine's are not looked for here."
                                            (romacs-agent-board--matches-p session words))
                                  collect (romacs-agent-board--thread-row session children asks projects now keys))))
     (append threads
-            (when settled-view
-              (or (romacs-agent-board--history-rows history view projects now)
-                  (and (plist-get view :reading)
-                       (list (list :kind 'reading :id 'reading))))))))
+            (when settled-view (romacs-agent-board--history-rows history view projects now)))))
 
 (defun romacs-agent-board-rows (sessions history view)
   "The board's flat rows for SESSIONS and HISTORY in VIEW.
@@ -315,7 +306,7 @@ Active view lists unsettled root sessions across projects ordered by
 urgency then recency; Settled view lists settled root sessions followed
 by harness transcripts.  An explicit `parent:ID' filter term in VIEW's
 :words lists that parent's delegated children flat.
-Each row is a plist of :kind (`thread', `history', `more', or `reading'),
+Each row is a plist of :kind (`thread', `history' or `more'),
 :id, and for threads/history :project and :cwd."
   (romacs-agent-board--listing-rows (romacs-agent-board--prepare sessions history) view))
 
@@ -329,8 +320,7 @@ Each row is a plist of :kind (`thread', `history', `more', or `reading'),
     ((or 'thread 'history) (romacs-agent-board--thread-line row width))
     ('more (romacs-key-hint
             (format "    %d more  (\\[romacs-agent-board-history] shows all)" (plist-get row :count))
-            'romacs-agent-board-meta))
-    ('reading (propertize (romacs-truncate "    Reading sessions..." (max 1 width)) 'face 'romacs-agent-board-meta))))
+            'romacs-agent-board-meta))))
 
 (defun romacs-agent-board--looks-finished-p (row)
   "Whether ROW and its displayed workers look finished, without reading the store."
@@ -376,7 +366,7 @@ Each row is a plist of :kind (`thread', `history', `more', or `reading'),
                    romacs-agent-board--more-sessions))
          (right (or (romacs-agent-board--at-work rows)
                     (propertize (format "%d session%s" count (if (= count 1) "" "s")) 'face 'romacs-popup-also))))
-    (romacs-agent-board--align-right (romacs-truncate title (max 8 (- width (string-width right) 3))) right width)))
+    (romacs-agent-board--band (romacs-truncate title (max 8 (- width (string-width right) 3))) right width)))
 
 ;;; Drawing
 
@@ -385,6 +375,7 @@ Each row is a plist of :kind (`thread', `history', `more', or `reading'),
 then a quiet one; the footer names the commands."
   (pcase-let ((`(,said . ,why)
                (cond ((romacs-agent-board--reading-p) '("Reading sessions" . "They show here once read"))
+                     (romacs-agent-board--words '("No match" . "No session here has these words"))
                      (romacs-agent-board--settled '("Nothing is settled" . "No settled sessions"))
                      (t '("All settled" . "No active sessions")))))
     (concat (propertize said 'face 'bold) "\n" (propertize why 'face 'romacs-agent-dim))))
@@ -510,7 +501,7 @@ left point on, unless the user moves off it.  With nil, give up."
           (cl-loop for (win . old) in before
                    for entry = (assq win romacs-agent-board--lost)
                    for now = (romacs-agent-board--window-id win)
-                   for lost = (if (and old (not (eq old 'reading)) (not (equal now old))) old
+                   for lost = (if (and old (not (equal now old))) old
                                 (and (equal old (cadr entry)) (nth 2 entry)))
                    when lost collect (list win now lost)))))
 
@@ -549,7 +540,6 @@ On REFRESH keep unchanged rows of the same source and layout."
             romacs-agent-board--has-finished
             (and (not romacs-agent-board--settled) (romacs-agent-log-source-commands-p source)
                  (cl-some #'romacs-agent-board--looks-finished-p rows))
-            romacs-list-banner (and (not romacs-agent-board--settled) 'rule)
             romacs-agent-board--footer-cache nil)
       (romacs-agent-board--paint buffer (romacs-agent-board--shown-rows rows at) width reuse)
       ;; Opened, it is on a thread, ready to open, not on a heading.
@@ -582,17 +572,18 @@ way to its row."
                                 (and (= (window-start window) (point-min))
                                      (eq (get-text-property (window-point window) 'romacs-list-row)
                                          (car (romacs-list-shown-rows)))))
-                              (romacs-list-windows (current-buffer))))))
+                              (romacs-list-windows (current-buffer)))))
+        first)
     (setq romacs-agent-board--listing nil romacs-agent-board--unread nil)
     (when (romacs-list-windows (current-buffer)) (romacs-agent-board--redraw))
     (when top
+      (setq first (or (text-property-not-all (point-min) (point-max) 'romacs-list-row nil) (point-min)))
       (dolist (window top)
-        ;; Settled has no banner: its first row is the first line.
-        (set-window-point window (point-min))
+        (set-window-point window first)
         (set-window-start window (point-min) t))
       ;; Another window's place is not the selected one's.
       (when (or (memq (selected-window) top) (not (eq (window-buffer) (current-buffer))))
-        (goto-char (point-min)))
+        (goto-char first))
       (romacs-list-highlight))))
 
 (defun romacs-agent-board--fresh (row)

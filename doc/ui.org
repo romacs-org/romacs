@@ -825,7 +825,8 @@ a leaf.
   and small at the right what it does and since when.  What needs you is on
   top whatever its project, on the only cards there are: the warning surface
   while it waits, the error surface when it failed or never started.  Below,
-  each project has a bold heading with its counts, and folds.  Titles are in
+  each project has a bold heading and folds; its counts show once it is
+  folded, as its rows say them while it is open.  Titles are in
   the text's own weight, dim at rest.  The selected row has an outline, the
   only outline there is, so a fill always means state.  Rows change in
   place and move only when their thread needs you, fails, ends or starts work,

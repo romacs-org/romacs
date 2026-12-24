@@ -500,7 +500,7 @@ it, and what the thread runs on."
                   (romacs-key-hints '((quit-window . "close")) 'romacs-popup-also)))
          (limit (max 8 (- width (string-width right) 3)))
          (left (romacs-key-hints (romacs-agent-board--footer-specs row) 'romacs-popup-also limit "  ")))
-    (romacs-agent-board--align-right (concat " " left) right width)))
+    (romacs-agent-board--band (concat " " left) right width)))
 
 (defun romacs-agent-board--footer ()
   "Cached pinned bottom footer for the board's `mode-line-format'."

@@ -141,7 +141,7 @@ the readings of sessions and transcripts."
       (set-buffer board)
       (romacs-agent-board-store-tests--after-paint)
       (should (equal (romacs-agent-board--view)
-                     `(:settled t :words ("stored") :reading nil :project ,(car project) :all-history t)))
+                     `(:settled t :words ("stored") :project ,(car project) :all-history t)))
       (should (equal (romacs-agent-board-desktop-tests--at) "done"))
       (should (string-search "Settled" header-line-format))
       (let ((before listed))
