@@ -144,7 +144,10 @@ Return (POPUPS EVENTS STATE)."
       (should (equal "custom header" header))
       (should (= 1 (length summaries)))
       (should (= 2 (gnosis-review-state-reviewed (car summaries))))
-      (should-not (get-buffer "*Gnosis Study Summary*")))))
+      ;; No summary of this session; an earlier test may have left its own.
+      (should-not (seq-some (lambda (buffer)
+                              (string-prefix-p "*Gnosis Study Summary*" (buffer-name buffer)))
+                            (seq-difference (buffer-list) buffers))))))
 
 (ert-deftest gnosis-test-review-seams-snapshot ()
   "Snapshots describe the feedback reader without answer text."

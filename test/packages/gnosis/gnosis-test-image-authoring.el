@@ -288,6 +288,33 @@
               (message "VALIDATION M2: one import, pinned reference %s, no region editor" (cdar calls)))
           (gnosis-test-image-authoring-kill-drafts))))))
 
+(ert-deftest gnosis-test-image-authoring-switched-database-imports-nothing ()
+  "Another database opened while an image is chosen receives no files."
+  (gnosis-test-image-authoring-with-db
+    (save-window-excursion
+      (let ((file (gnosis-test-image--file)) (owner gnosis-db) (gnosis-save-hook nil)
+            (register-alist nil) draft)
+        (gnosis-test-with-db
+          (let ((other gnosis-db))
+            (unwind-protect
+                (progn
+                  (setq gnosis-db owner)
+                  (gnosis-add-thema "basic" "Question" "Hint" "Answer" "Explanation")
+                  (setq draft (current-buffer))
+                  (goto-char (point-min)) (search-forward "Question")
+                  (let ((before (buffer-string)))
+                    (cl-letf (((symbol-function 'read-file-name) (lambda (&rest _) file))
+                              ((symbol-function 'read-string)
+                               (lambda (&rest _) (setq gnosis-db other) "")))
+                      (should-error (gnosis-test-image-authoring-key "C-c C-a" 'gnosis-image-attach)
+                                    :type 'user-error))
+                    (should (equal before (buffer-string))))
+                  (dolist (database (list owner other))
+                    (setq gnosis-db database)
+                    (should-not (gnosis-test-image-authoring-resources))))
+              (setq gnosis-db other)
+              (when (buffer-live-p draft) (kill-buffer draft)))))))))
+
 (ert-deftest gnosis-test-image-authoring-managed-confinement-controls ()
   (gnosis-test-image-authoring-with-db
     (dolist (name '("../escape.png" "/tmp/escape.png" "sub/file.png" "." ".." "x[1].png" "x y.png"))

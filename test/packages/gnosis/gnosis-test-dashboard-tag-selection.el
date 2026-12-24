@@ -130,7 +130,7 @@
       (let ((reads 0))
         (cl-letf (((symbol-function 'read-string)
                    (lambda (&rest _)
-                     (if (= (cl-incf reads) 1) "[ab]" "new_\\&")))
+                     (if (= (cl-incf reads) 1) "\\`." "new_\\&")))
                   ((symbol-function 'y-or-n-p) (lambda (&rest _) t)))
           (call-interactively (local-key-binding (kbd key)))))
       (should-not (nth 2 (gnosis-test-tag-selection--snapshot)))
@@ -155,6 +155,17 @@
       (call-interactively (local-key-binding (kbd "g")))
       (should-not (nth 2 (gnosis-test-tag-selection--snapshot)))
       (should-not (nth 3 (gnosis-test-tag-selection--snapshot))))))
+
+(ert-deftest gnosis-dashboard-tag-selection-rename-keeps-its-tag ()
+  "Moving to another row while the new name is typed renames the first tag."
+  (gnosis-test-tag-selection--with-view
+    (goto-char (point-min))
+    (cl-letf (((symbol-function 'read-string)
+               (lambda (&rest _) (goto-char (point-min)) (forward-line 2) "new")))
+      (call-interactively (local-key-binding (kbd "r"))))
+    (should (equal '((41 "new") (42 "b") (43 "other"))
+                   (gnosis-sqlite-select
+                    gnosis-db "SELECT thema_id, tag FROM thema_tag ORDER BY thema_id")))))
 
 (provide 'gnosis-test-dashboard-tag-selection)
 ;;; gnosis-test-dashboard-tag-selection.el ends here
