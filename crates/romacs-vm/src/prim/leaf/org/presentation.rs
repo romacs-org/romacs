@@ -50,11 +50,11 @@ pub(super) fn collect_spans(
 }
 
 impl Leaf<'_> {
-    /// Cons the records for `spans` in order onto `tail`:
+    /// Cons the records for `spans` in order:
     /// `(:block TYPE BEG HEAD-END LANG BODY CLOSE END)`,
     /// `(:info KEY HASH VALUE)` and `(:properties BEG END LINE-END)`.
-    pub(super) fn org_presentation_records(&mut self, spans: Vec<MappedSpan>, tail: Value) -> R<Value> {
-        let mut list = tail;
+    pub(super) fn org_presentation_records(&mut self, spans: Vec<MappedSpan>) -> R<Value> {
+        let mut list = Value::NIL;
         for (idx, span) in spans.into_iter().rev().enumerate() {
             if idx != 0 && idx.is_multiple_of(POLL_STRIDE) {
                 self.vm.native_poll()?;

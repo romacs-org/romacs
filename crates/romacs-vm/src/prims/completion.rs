@@ -495,7 +495,7 @@ fn finish(cx: &mut Leaf<'_>, state: &State) -> Next {
     {
         return Ok(Step::Done(Value::TRUE));
     }
-    cx.string_slice(state.best, 0, state.best_len)
+    cx.string_prefix(state.best, state.best_len)
         .map(Step::Done)
 }
 

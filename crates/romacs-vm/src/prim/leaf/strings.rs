@@ -344,12 +344,12 @@ impl Leaf<'_> {
         self.vm.allocate_object(object)
     }
 
-    /// A copy of STRING's already-validated character range.
-    pub(crate) fn string_slice(&mut self, string: Value, from: usize, to: usize) -> Out {
+    /// A copy of STRING's characters before TO, already validated.
+    pub(crate) fn string_prefix(&mut self, string: Value, to: usize) -> Out {
         let Some(source @ (data::ArraySource::String(_) | data::ArraySource::Plain(_))) = self.vm.array_source(string) else {
             return Err(Fault::Wrong("arrayp", string));
         };
-        let copied = source.copy(from..to);
+        let copied = source.copy(0..to);
         let result = self.vm.copied(copied);
         Ok(self.vm.allocate_object(result))
     }

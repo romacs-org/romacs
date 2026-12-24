@@ -106,9 +106,9 @@ fn byte_code(code: u32, unibyte: bool) -> u32 {
 }
 
 impl Leaf<'_> {
-    /// The Unicode simple mapping of CODE, the default a case table refines.
-    pub(crate) fn unicode_case(code: u32, down: bool) -> u32 {
-        simple(code, down)
+    /// The Unicode simple uppercase of CODE, the default a case table refines.
+    pub(crate) fn unicode_upcase(code: u32) -> u32 {
+        simple(code, false)
     }
 
     pub(crate) fn byte_case_result(code: u32, original: u32, down: bool) -> u8 {

@@ -170,7 +170,7 @@ fn romacs_fzf_highlight(cx, strings: Value, query: Value, case: Value, face: Val
     for (&string, &name) in strings.iter().zip(names.iter()) {
         let string = if copy == Value::NIL { string } else {
             let chars = cx.string_view(string)?.chars;
-            cx.string_slice(string, 0, chars)?
+            cx.string_prefix(string, chars)?
         };
         corpus.clear();
         cx.fzf_decode(&mut corpus, &mut fold, name)?;

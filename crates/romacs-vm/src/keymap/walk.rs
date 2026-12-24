@@ -259,12 +259,12 @@ impl Vm {
         }
     }
     /// `access_keymap` for `define-key`, which calls no Lisp: EVENT's
-    /// binding in MAP, nil when unbound, with MAP's parents when INHERIT and
-    /// default bindings when DEFAULTS; an error at a menu item's filter.
-    pub(super) fn keymap_access(&mut self, map: Value, event: Value, inherit: bool, defaults: bool) -> Result<Value> {
-        let mut walk = KeyWalk::new(self, Keys::Inline([Value::NIL; 2]), 0, defaults);
+    /// binding in MAP, nil when unbound, without MAP's parents or default
+    /// bindings; an error at a menu item's filter.
+    pub(super) fn keymap_access(&mut self, map: Value, event: Value) -> Result<Value> {
+        let mut walk = KeyWalk::new(self, Keys::Inline([Value::NIL; 2]), 0, false);
         walk.event = event;
-        walk.push(self.cons_pair(map)?.1, inherit, defaults, Return::Event)?;
+        walk.push(self.cons_pair(map)?.1, false, false, Return::Event)?;
         walk.run(self)?.native("keymap menu filter must be evaluated (Romacs VM define-key does not)")
     }
     /// KEY's binding in MAP for a caller that must not run Lisp: an error

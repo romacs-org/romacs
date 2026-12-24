@@ -45,7 +45,7 @@ fn romacs_orderless_highlight(cx, components: Value, strings: Value, ignore_case
             if steps.tick() { cx.native_poll()?; }
             let string = if copy == Value::NIL { string } else {
                 let (chars, _) = cx.string_shape(string)?;
-                cx.string_slice(string, 0, chars)?
+                cx.string_prefix(string, chars)?
             };
             for (i, spans) in cx.orderless_find(&mut pass, string, false)?.into_iter().enumerate() {
                 let Some(&face) = faces.get(i % faces.len().max(1)) else { break };

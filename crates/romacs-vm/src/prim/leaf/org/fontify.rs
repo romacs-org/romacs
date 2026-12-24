@@ -300,7 +300,7 @@ impl Leaf<'_> {
         let mut mapper = ByteCharMapper::new(store_text);
         let start_val = Value::integer(mapper.char_of_byte(write_range.start)).map_err(Fault::Error)?;
         let end_val = Value::integer(mapper.char_of_byte(write_range.end)).map_err(Fault::Error)?;
-        let mut list = self.org_presentation_records(spans, Value::NIL)?;
+        let mut list = self.org_presentation_records(spans)?;
         for (idx, sb) in blocks.into_iter().rev().enumerate() {
             if idx != 0 && idx.is_multiple_of(POLL_STRIDE) {
                 self.vm.native_poll()?;
