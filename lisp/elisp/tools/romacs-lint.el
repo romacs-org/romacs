@@ -9,7 +9,8 @@
 ;; Errors identify read and load failures, invalid calls and declarations,
 ;; and dependency cycles.  Warnings cover variable use, obsolete calls,
 ;; documentation, line pins and subsystem boundaries.  Hints suggest native
-;; APIs, worker experiments for stateless traversals and struct repairs.
+;; APIs, worker experiments for stateless traversals, struct repairs and match
+;; groups read after a helper matched again.
 ;;
 ;; The owner of a faster path declares it beside its definition:
 ;;
@@ -43,6 +44,8 @@
   (require 'romacs-lint-worker (and sibling (file-exists-p sibling) sibling)))
 (let ((sibling (and load-file-name (expand-file-name "romacs-lint-reach.el" (file-name-directory load-file-name)))))
   (require 'romacs-lint-reach (and sibling (file-exists-p sibling) sibling)))
+(let ((sibling (and load-file-name (expand-file-name "romacs-lint-match.el" (file-name-directory load-file-name)))))
+  (require 'romacs-lint-match (and sibling (file-exists-p sibling) sibling)))
 
 (defconst romacs-lint--function-binders
   '(defun defmacro defsubst defalias cl-defun cl-defmacro cl-defgeneric
@@ -704,6 +707,7 @@ revision its struct layouts are held to."
           pins
           (romacs-lint-modules-source-findings forms)
           (romacs-lint-reach-findings (romacs-lint-modules-flatten forms))
+          (romacs-lint-match-findings (romacs-lint-modules-flatten forms))
           (romacs-lint--header-findings unread load-error cookie)
           (cl-loop for (line function library arglist) in declarations
                    for untrue = (romacs-lint--declaration function library arglist root)
