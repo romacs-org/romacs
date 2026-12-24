@@ -325,7 +325,7 @@ class BuildAndRun(unittest.TestCase):
             self.assertTrue(directory.is_relative_to(private))
             self.assertTrue(directory.is_dir(), name)
         self.assertEqual((private / 'run').stat().st_mode & 0o777, 0o700)
-        self.assertEqual(effective['CARGO_WORKSPACE_DIR'], str(root))
+        self.assertEqual(effective['ROMACS_WORKSPACE_DIR'], str(root))
 
     def test_run_environment_drops_a_running_editors_launch_variables(self):
         root = pathlib.Path(self.enterContext(tempfile.TemporaryDirectory()))
@@ -822,7 +822,7 @@ class Receipts(unittest.TestCase):
             self.assertEqual(self.run_dir.parent, cache / 'runs')
             self.assertTrue(cache.samefile(old))
             lane = old.resolve() / 'lanes/shared'
-            self.assertEqual((self.cargo_env['CARGO_TARGET_DIR'], self.cargo_env['CARGO_WORKSPACE_DIR']),
+            self.assertEqual((self.cargo_env['CARGO_TARGET_DIR'], self.cargo_env['ROMACS_WORKSPACE_DIR']),
                              (str(lane / 'target'), str(lane / 'src')))
             self.assertEqual(self.reuse(), 0)
 
@@ -1436,7 +1436,8 @@ fn main() { tool("CUSTOM_TOOL"); }
         for name in ('CARGO_PROFILE_GATE_LTO', 'CARGO_INCREMENTAL',
                      'RUSTUP_TOOLCHAIN', 'NEXTEST_EXPERIMENTAL_LIBTEST_JSON',
                      'RUSTC_WRAPPER', 'SCCACHE_DIR', 'SCCACHE_LOG', 'SCCACHE_ERROR_LOG',
-                     'SCCACHE_CONF', 'SCCACHE_CLIENT_SIDE', 'SCCACHE_CACHE_SIZE'):
+                     'SCCACHE_CONF', 'SCCACHE_CLIENT_SIDE', 'SCCACHE_CACHE_SIZE',
+                     'SCCACHE_MAX_FRAME_LENGTH'):
             with self.subTest(name=name), mock.patch.dict(os.environ, {name: 'ignored-override'}):
                 self.assertEqual(self.reuse(), 0)
                 effective = gate.env()

@@ -22,7 +22,7 @@ pub fn write(tests: &Path, outputs: &[&str], place: impl Fn(&str) -> &'static st
     // Checkouts sharing a target share this script's run and `OUT_DIR`, and
     // the directory's time alone tells no checkout from another: one whose
     // `tests/` is older than another's last run would build that one's list.
-    println!("cargo::rerun-if-env-changed=CARGO_WORKSPACE_DIR");
+    println!("cargo::rerun-if-env-changed=ROMACS_WORKSPACE_DIR");
     let mut files: Vec<String> = std::fs::read_dir(tests)
         .unwrap_or_else(|e| panic!("{}: {e}", tests.display()))
         .map(|entry| entry.expect("tests/ entry").path())
