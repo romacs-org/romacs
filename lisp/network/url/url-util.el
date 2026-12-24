@@ -281,10 +281,9 @@ The resulting string in general requires decoding using an
 appropriate coding-system; see `decode-coding-string'."
   (setq str (or str ""))
   (let ((tmp "")
-	(case-fold-search t))
-    (while (string-match "%[0-9a-f][0-9a-f]" str)
-      (let* ((start (match-beginning 0))
-	     (ch1 (url-unhex (elt str (+ start 1))))
+	(case-fold-search t) start)
+    (while (setq start (string-match-p "%[0-9a-f][0-9a-f]" str))
+      (let* ((ch1 (url-unhex (elt str (+ start 1))))
 	     (code (+ (* 16 ch1)
 		      (url-unhex (elt str (+ start 2))))))
 	(setq tmp (concat
@@ -295,7 +294,7 @@ appropriate coding-system; see `decode-coding-string'."
 		    ((or (= code ?\n) (= code ?\r))
 		     " ")
 		    (t (byte-to-string code))))
-	      str (substring str (match-end 0)))))
+	      str (substring str (+ start 3)))))
     (concat tmp str)))
 
 (defvar url-unreserved-chars

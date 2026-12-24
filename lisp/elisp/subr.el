@@ -7799,17 +7799,23 @@ returned list are in the same order as in TREE.
 ;; for discoverability:
 (defalias 'flatten-list #'flatten-tree)
 
+(defun string--trim-start (string regexp)
+  "Where STRING starts past its leading match of REGEXP, or nil for none.
+REGEXP nil means whitespace.  The match data is kept."
+  (if regexp
+      (save-match-data
+        (and (string-match (concat "\\`\\(?:" regexp "\\)") string)
+             (match-end 0)))
+    (let ((beg (or (string-match-p "[^ \t\n\r]" string) (length string))))
+      (and (> beg 0) beg))))
+
 (defun string-trim-left (string &optional regexp)
   "Trim STRING of leading string matching REGEXP.
 
-REGEXP defaults to \"[ \\t\\n\\r]+\"."
+REGEXP defaults to \"[ \\t\\n\\r]+\".  The match data is kept."
   (declare (important-return-value t))
-  (if (string-match (if regexp
-                        (concat "\\`\\(?:" regexp "\\)")
-                      "\\`[ \t\n\r]+")
-                    string)
-      (substring string (match-end 0))
-    string))
+  (let ((beg (string--trim-start string regexp)))
+    (if beg (substring string beg) string)))
 
 (defun string-trim-right (string &optional regexp)
   "Trim STRING of trailing string matching REGEXP.
@@ -7825,13 +7831,10 @@ REGEXP defaults to  \"[ \\t\\n\\r]+\"."
 (defun string-trim (string &optional trim-left trim-right)
   "Trim STRING of leading and trailing strings matching TRIM-LEFT and TRIM-RIGHT.
 
-TRIM-LEFT and TRIM-RIGHT default to \"[ \\t\\n\\r]+\"."
+TRIM-LEFT and TRIM-RIGHT default to \"[ \\t\\n\\r]+\".  The match data
+is kept."
   (declare (important-return-value t))
-  (let* ((beg (and (string-match (if trim-left
-                                     (concat "\\`\\(?:" trim-left "\\)")
-                                   "\\`[ \t\n\r]+")
-                                 string)
-                   (match-end 0)))
+  (let* ((beg (string--trim-start string trim-left))
          (end (string-match-p (if trim-right
                                   (concat "\\(?:" trim-right "\\)\\'")
                                 "[ \t\n\r]+\\'")

@@ -367,9 +367,10 @@ Boxes in START..STOP that are none of theirs go; one still right is kept."
         (save-match-data
           (goto-char start)
           (while (re-search-forward re stop t)
-            (goto-char (match-beginning 0))
-            (unless (org-activate-links (min stop (line-end-position)))
-              (goto-char (match-end 0)))))))))
+            (let ((end (match-end 0)))
+              (goto-char (match-beginning 0))
+              (unless (org-activate-links (min stop (line-end-position)))
+                (goto-char end)))))))))
 
 ;;;###autoload
 (defun org-romacs-engine--fontify-region (beg end &optional loudly)

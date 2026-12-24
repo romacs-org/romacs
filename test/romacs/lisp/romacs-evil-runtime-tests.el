@@ -29,6 +29,24 @@
         (should (equal (buffer-substring (line-beginning-position) (point-max))
                        "alpha butter and jam"))))))
 
+(ert-deftest romacs-evil-records-jumps-after-one-that-could-not-open-its-file ()
+  (save-window-excursion
+    (with-temp-buffer
+      (switch-to-buffer (current-buffer))
+      (evil-local-mode 1)
+      (insert "one\ntwo\n")
+      (setq buffer-file-name "/gone/here")
+      (let ((evil-jumps-cross-buffers t) (count (lambda () (ring-length (evil--jumps-get-window-jump-list))))
+            before)
+        (ring-insert (evil--jumps-get-window-jump-list) (list 1 "/gone/file"))
+        (cl-letf (((symbol-function 'find-file) (lambda (&rest _) (error "Cannot open"))))
+          (should-error (evil--jumps-jump 0 0)))
+        (set-buffer-modified-p nil)
+        (setq before (funcall count))
+        (goto-char (point-min))
+        (evil-set-jump)
+        (should (> (funcall count) before))))))
+
 (ert-deftest romacs-evil-expression-register-evaluates-arithmetic-and-lisp ()
   (with-temp-buffer
     (emacs-lisp-mode)

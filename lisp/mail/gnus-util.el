@@ -1110,10 +1110,9 @@ If optional second argument ALLOW-NEWLINES is non-nil, then allow the
 decoding of carriage returns and line feeds in the string, which is normally
 forbidden in URL encoding."
   (let ((tmp "")
-	(case-fold-search t))
-    (while (string-match "%[0-9a-f][0-9a-f]" str)
-      (let* ((start (match-beginning 0))
-             (ch1 (url-unhex (elt str (+ start 1))))
+	(case-fold-search t) start)
+    (while (setq start (string-match-p "%[0-9a-f][0-9a-f]" str))
+      (let* ((ch1 (url-unhex (elt str (+ start 1))))
 	     (code (+ (* 16 ch1)
                       (url-unhex (elt str (+ start 2))))))
 	(setq tmp (concat
@@ -1124,7 +1123,7 @@ forbidden in URL encoding."
 		    ((or (= code ?\n) (= code ?\r))
 		     " ")
 		    (t (char-to-string code))))
-	      str (substring str (match-end 0)))))
+	      str (substring str (+ start 3)))))
     (setq tmp (concat tmp str))
     tmp))
 
