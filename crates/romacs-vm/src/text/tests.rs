@@ -242,7 +242,7 @@ fn bounded_raw_conversion_and_motion_work() {
     let before = text.body.cursor.borrow().work();
     let mut at = ByteOffset(0);
     for _ in 0..32_768 {
-        at = text.step_chars(at, 1).expect("step forward");
+        at = text.step_chars_mut(at, 1).expect("step forward");
     }
     assert_eq!(text.char_of_byte(at), Ok(CharOffset(32_768)));
     let after_step = text.body.cursor.borrow().work();
@@ -263,7 +263,7 @@ fn bounded_raw_conversion_and_motion_work() {
 #[test]
 fn near_and_far_conversions_agree_with_a_scan() {
     let source = "mostly ascii é text Ж with 🙂 and \u{f0080}, ".repeat(600);
-    let text = crate::text::Text::new(source.as_bytes()).unwrap();
+    let mut text = crate::text::Text::new(source.as_bytes()).unwrap();
     let bytes: Vec<usize> = source.char_indices().map(|(b, _)| b).chain([source.len()]).collect();
     let mut seed = 0x853c_49e6_748f_ea9bu64;
     let mut c = 1000usize;
@@ -281,7 +281,7 @@ fn near_and_far_conversions_agree_with_a_scan() {
         let b = bytes[(c + sample(seed >> 20, 9)).min(bytes.len() - 1)];
         assert_eq!(text.char_of_byte(ByteOffset(b)).unwrap().0, bytes.binary_search(&b).unwrap(), "byte {b}");
         let n = (seed >> 32).cast_signed() % 33 - 16;
-        if let Some(at) = text.step_chars(ByteOffset(bytes[c]), n) {
+        if let Some(at) = text.step_chars_mut(ByteOffset(bytes[c]), n) {
             assert_eq!(at.0, bytes[c.checked_add_signed(isize::try_from(n).unwrap()).unwrap()], "step {n} from char {c}");
         }
     }

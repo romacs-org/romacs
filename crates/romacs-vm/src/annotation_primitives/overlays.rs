@@ -172,17 +172,6 @@ impl Vm {
         Ok(b.overlay_boundary(Dir::Forward, position, ByteOffset(b.len_bytes())))
     }
 
-    /// Read one overlay property by symbol name without Lisp evaluation or interning.
-    /// An absent property returns nil; the returned Value follows normal GC rooting rules.
-    pub(crate) fn overlay_property_named(&self, overlay: Value, key: &str) -> Result<Value> {
-        let o = self.overlay(overlay)?;
-        let Some(&slot) = self.names.get(key) else {
-            return Ok(Value::NIL);
-        };
-        let key = Value::reference(slot + 1, 7);
-        Ok(o.own(key))
-    }
-
     pub(super) fn annotated(&self, buffer: Value) -> Result<&annotations::AnnotatedBuffer> {
         self.shown_text(buffer).map_err(|_| "text buffer required".into())
     }

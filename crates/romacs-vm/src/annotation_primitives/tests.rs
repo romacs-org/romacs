@@ -125,8 +125,7 @@ fn check_annotation_cycle(vm: &Vm, buffer: Value, key: Key) -> (Value, Value) {
     let overlay = found[0];
     assert_eq!(found, [overlay]);
     assert_eq!(
-        vm.overlay_property_named(overlay, "annotation-test")
-            .unwrap(),
+        vm.overlay_get(overlay, Value::reference(vm.names["annotation-test"] + 1, 7)).unwrap(),
         vm.overlay(overlay).unwrap().properties[0].1
     );
     let o = vm.overlay(overlay).unwrap();
