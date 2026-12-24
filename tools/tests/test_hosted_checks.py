@@ -12,7 +12,7 @@ LOADER.exec_module(checks)
 
 
 def run(number=7, **conclusions):
-    """A run whose jobs all passed but those CONCLUSIONS names by first word."""
+    """A run whose jobs all passed but those CONCLUSIONS names by last word."""
     jobs = []
     for name in checks.REQUIRED:
         said = conclusions.get(name.split()[-1], 'success')
@@ -53,7 +53,7 @@ class HostedChecksTests(unittest.TestCase):
     def test_the_required_jobs_are_the_workflows(self):
         text = (ROOT / '.github/workflows/pr.yml').read_text()
         names = re.findall(r'^    name: (.+)$', text, re.M)
-        self.assertEqual(sorted(names), sorted((*checks.REQUIRED, 'Source checks')))
+        self.assertEqual(sorted(names), sorted(checks.REQUIRED))
 
     def test_only_a_run_of_the_commit_itself_qualifies_it(self):
         self.assertFalse(checks.full_run(dict(event='push', head_branch='beta')))
