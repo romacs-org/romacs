@@ -372,6 +372,12 @@ impl Matcher {
         self.fuel -= (steps / 2).cast_signed() as i64;
     }
 
+    /// A filter asked the caller STEPS times: that is work.
+    pub(crate) fn asked(&mut self, subject: &Subject<'_>, steps: usize) -> Result<(), Stop> {
+        self.spend(2 * steps);
+        self.breathe(subject)
+    }
+
     /// Within a long step, which has charged its work: hear `C-g`.
     fn breathe(&mut self, subject: &Subject<'_>) -> Result<(), Stop> {
         if self.fuel >= -QUANTUM { return Ok(()); }

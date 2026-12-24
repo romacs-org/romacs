@@ -1,8 +1,7 @@
 //! Candidate starts from right to left.
 
-use super::starts::StartAnchor;
+use super::starts::{ASKED, StartAnchor};
 use super::{End, Scan};
-use crate::engine::gap;
 use crate::engine::syntax_lead::{LeadMemo, SyntaxLead};
 use memchr::memmem::FinderRev;
 
@@ -55,9 +54,9 @@ impl Scan<'_, '_> {
         let mut hi = (start + 1).min(text.len());
         while self.last < hi {
             let (table, run) = reader.stretch(hi - 1);
-            let lo = run.start.max(self.last);
+            let lo = run.start.max(self.last).max(hi.saturating_sub(ASKED));
             let found = text[lo..hi].iter().rposition(|&b| lead.admits(b, table, &mut memo, &reader));
-            gap::pass(hi - lo - found.unwrap_or(0));
+            if let Err(stop) = self.led(table, true, hi - lo - found.unwrap_or(0)) { return Some(Err(stop)); }
             let Some(index) = found else { hi = lo; continue };
             hi = lo + index;
             if !self.inside_char(hi) && let Some(end) = self.candidate(hi) { return Some(end); }

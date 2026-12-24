@@ -6,6 +6,7 @@ use crate::engine::gap;
 use crate::engine::literals::{LITERAL_SCAN_SPAN, LiteralScan};
 use crate::engine::program::{First, Inst, Program};
 use crate::engine::facts::Mark;
+use crate::engine::run::Stop;
 use crate::engine::syntax_lead::{LeadMemo, SyntaxLead};
 use regex_automata::Span;
 
@@ -87,6 +88,9 @@ impl ByteScan {
     }
 }
 
+/// Bytes a lead is asked about at once.
+pub(super) const ASKED: usize = 1024;
+
 impl Scan<'_, '_> {
     pub(super) fn forward(&mut self, start: usize) -> Option<End> {
         let pattern = self.subject.pattern;
@@ -129,10 +133,11 @@ impl Scan<'_, '_> {
         let (mut table, mut run) = (0, 0..0);
         while pos <= self.last {
             if pos < text.len() {
-                if pos >= run.end { (table, run) = reader.stretch(pos); }
-                let hi = run.end.min(text.len()).min(self.last + 1);
+                let turns = pos >= run.end;
+                if turns { (table, run) = reader.stretch(pos); }
+                let hi = run.end.min(text.len()).min(self.last + 1).min(pos + ASKED);
                 let found = text[pos..hi].iter().position(|&b| lead.admits(b, table, &mut memo, &reader));
-                gap::pass(found.unwrap_or(hi - pos));
+                if let Err(stop) = self.led(table, turns, found.unwrap_or(hi - pos)) { return Some(Err(stop)); }
                 let Some(index) = found else { pos = hi; continue };
                 pos += index;
             }
@@ -140,6 +145,15 @@ impl Scan<'_, '_> {
             pos += 1;
         }
         None
+    }
+
+    /// Account for a stretch of so many BYTES a lead was asked about, which
+    /// began with a question for its TABLE if that TURNS. Only the answers of
+    /// table 0 are kept.
+    pub(super) fn led(&mut self, table: u64, turns: bool, bytes: usize) -> Result<(), Stop> {
+        gap::pass(bytes);
+        let asked = usize::from(turns) + if table == 0 { 0 } else { bytes };
+        self.matcher.asked(&self.subject, asked)
     }
 
     fn literals(&mut self, start: usize, scan: &LiteralScan) -> Option<End> {

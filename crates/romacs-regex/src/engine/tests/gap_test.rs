@@ -5,7 +5,9 @@ use crate::EmacsStr;
 use crate::engine::gap;
 use crate::engine::pattern::{CompiledPattern, regex_compile_lisp_with_translation};
 use crate::engine::search::{STARTS, Search, Window};
+use crate::engine::facts::{Run, Tables};
 use crate::standard::Standard;
+use crate::syntax_class::SyntaxClass;
 use crate::engine::translate::CaseTranslation;
 use crate::test_utils::{Rng, find, lab, match_at};
 
@@ -136,6 +138,37 @@ fn filters_look_once_in_a_stretch() {
     let texts = texts(1 << 20);
     let sources = [r"\s-+?ab;;", "é;;", r"\(?:foo\|bar\);", r"[0-9]+;;", r"\sw\s-\s-;;"];
     assert_under(STARTS + 32_768, sources.iter().flat_map(|source| gaps(source, &texts)).collect());
+}
+
+/// What a filter asks the caller of a character with a property is no cheap
+/// byte: here each answer counts, over stretches of one character or long
+/// ones, with a letter's other case asked for too.
+#[test]
+fn filters_look_as_often_where_tables_vary() {
+    struct Varied { stretch: usize, tables: u64 }
+    impl Tables for Varied {
+        fn class(&self, _: u64, code: u32) -> SyntaxClass { gap::step(1); Standard.class(0, code) }
+        fn member(&self, set: u8, code: u32) -> bool { Standard.member(set, code) }
+        fn varies(&self) -> bool { true }
+        fn run(&self, at: usize) -> Run {
+            gap::step(1);
+            let nth = at / self.stretch;
+            Run { table: (nth as u64 + 1) % self.tables, start: nth * self.stretch, end: (nth + 1) * self.stretch }
+        }
+    }
+    let text = "ak;".repeat(100_000);
+    let size = text.len().cast_signed();
+    for source in [r"\s-b", "[[:space:]]b"] {
+        let pattern = compile(source, true).expect("compiles");
+        for (stretch, tables) in [(1, 1), (1, 3), (2, 3), (text.len(), 3)] {
+            let each = |(start, range)| {
+                let gap = gap::longest(0, || drop(lab(|lab| lab.quit = gap::look, || find(&pattern, text.as_bytes(), start, range, &Varied { stretch, tables }, 0, false))));
+                assert!(gap <= 32_768, "{gap}: {source} from {start}, {stretch} at a time, of {tables}");
+            };
+            each((0, size));
+            each((text.len(), -size));
+        }
+    }
 }
 
 /// Searches too short to look themselves look together, whatever part of a
