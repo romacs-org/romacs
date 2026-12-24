@@ -9,7 +9,7 @@ use std::time::Duration;
 use romacs_display_protocol::display_rows::{DisplayRow, Look, PlacedRow, RowFilm, RowGlyph, RowInk, RowKind};
 use romacs_display_protocol::{Rect, RootSurfaceRect, call_count};
 use romacs_font::subpixel::FontconfigSubpixelOrder;
-use romacs_motion::{Cell, Film, Frame, Grid};
+use romacs_motion::{Cell, Change, Film, Frame, Grid};
 use romacs_renderer_wgpu::renderer::{PlayTime, PreparedChildFrame};
 use romacs_renderer_wgpu::{GlyphPicture, RowCache, SnapshotSize, cost};
 
@@ -63,7 +63,7 @@ fn grid() -> Grid { Grid::new(60.try_into().unwrap(), 33.try_into().unwrap()) }
 /// empty atlas. The pixels; pictures written, bytes uploaded, glyphs walked
 /// and replays; and how long until its films change.
 fn draw(h: &mut Harness, rows: Option<&mut RowCache>, frame: &FrameGlyphBuffer, scale: f32, (at, moving): (Duration, bool))
-        -> (Vec<u8>, [u64; 4], Option<Duration>) {
+        -> (Vec<u8>, [u64; 4], Option<Change<Duration>>) {
     let counts = || [cost::FILM_WRITES, cost::BYTES_UPLOADED, cost::GLYPHS_WALKED, cost::ROOT_REPLAYS].map(call_count::of);
     let (mapping, (texture, view)) = (mapping_for_scale(frame, W, H, scale), make_tex(&h.renderer, "films"));
     h.renderer.set_play_time(PlayTime { grid: grid(), at, moving });
@@ -194,9 +194,9 @@ fn only_a_change_in_sight_asks_for_a_frame() {
     assert_eq!(wait(&mut h, &still, None, true).1, None, "nothing changes");
     assert_eq!(wait(&mut h, &still, None, false).1, None);
     let (moved, next) = wait(&mut h, &last, clipped(15.0), true);
-    assert_eq!(next, grid().start(4).checked_sub(TICK * 2), "a pixel of the changing column shows");
+    assert_eq!(next.map(|change| change.next), grid().start(4).checked_sub(TICK * 2), "a pixel of the changing column shows");
     let (resting, next) = wait(&mut h, &last, clipped(15.0), false);
-    assert_eq!(next, Some(Duration::ZERO));
+    assert_eq!(next, Some(Change { next: Duration::ZERO, slow: Duration::ZERO }));
     assert!(resting != moved);
 }
 

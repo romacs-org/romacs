@@ -12,7 +12,7 @@ use std::time::Duration;
 use romacs_display_protocol::display_rows::RowFilm;
 use romacs_display_protocol::px;
 use romacs_display_protocol::types::{Color, Rect};
-use romacs_motion::{Cast, Cell, Film, Grid};
+use romacs_motion::{Cast, Cell, Change, Film, Grid};
 
 use super::WgpuRenderer;
 use super::super::glyph_atlas::{AnyAtlasEntry, WgpuGlyphAtlas};
@@ -38,7 +38,7 @@ pub struct PlayTime {
 #[derive(Default)]
 pub(super) struct FramePlay {
     time: Option<PlayTime>,
-    next: Option<Duration>,
+    change: Option<Change<Duration>>,
 }
 
 /// The films of a run of glyphs, found as the glyphs are read in order:
@@ -199,14 +199,14 @@ impl FilmMark {
 impl WgpuRenderer {
     /// Draw the films of the next frame, root and child frames alike, at TIME.
     pub fn set_play_time(&mut self, time: PlayTime) {
-        self.films = FramePlay { time: Some(time), next: None };
+        self.films = FramePlay { time: Some(time), change: None };
     }
 
-    /// How long after the frame's time a film it drew next changes; if films
-    /// do not move, no time where one would.
-    pub fn take_play_wait(&mut self) -> Option<Duration> {
-        let FramePlay { time, next } = std::mem::take(&mut self.films);
-        next.zip(time).map(|(next, time)| next.saturating_sub(time.at))
+    /// How long after the frame's time a film it drew changes; if films do
+    /// not move, no time where one would.
+    pub fn take_play_wait(&mut self) -> Option<Change<Duration>> {
+        let FramePlay { time, change } = std::mem::take(&mut self.films);
+        change.zip(time).map(|(change, time)| change.map(|at| at.saturating_sub(time.at)))
     }
 
     /// Have ATLAS hold the picture of each of CAST for the frame being drawn:
@@ -218,6 +218,6 @@ impl WgpuRenderer {
         };
         let play = if moving { cast.play(grid, at) } else { cast.rest(grid, at) };
         for (showing, picture) in cast.iter().zip(play.pictures) { atlas.show_film(&self.queue, showing, picture); }
-        self.films.next = self.films.next.into_iter().chain(play.next).min();
+        self.films.change = self.films.change.into_iter().chain(play.change).reduce(Change::first);
     }
 }

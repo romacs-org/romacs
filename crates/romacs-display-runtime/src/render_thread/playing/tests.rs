@@ -46,7 +46,7 @@ impl Window {
         let plan = self.coordinator.begin_frame(ID, tick);
         let (grid, at) = self.coordinator.grid_at(ID, tick, self.hz);
         let shown = if self.play.moves(self.allows) { self.cast.play(grid, at) } else { self.cast.rest(grid, at) };
-        self.play.change = shown.next.map(|next| self.now.plus(next.saturating_sub(at)));
+        self.play.change = shown.change.map(|change| change.map(|then| self.now.plus(then.saturating_sub(at))));
         self.drawn.push((self.now.saturating_since(self.began), shown.pictures));
         self.coordinator.finish_frame(ID, &plan, SubmissionResult::Submitted, self.now);
     }
@@ -182,5 +182,27 @@ fn loops_ask_for_half_the_frames_where_frames_come_late() {
     assert_eq!(run(looping, &[], 3), 30, "never four in a row");
     assert_eq!(run(looping, &[], 4), 15);
     assert_eq!(run(Motion::one_shot(), &[], 4), 60, "it ends");
-    assert_eq!(run(Motion::default(), &[&[200, 200]], 4), run(Motion::default(), &[&[200, 200]], 0), "a long hold");
+    assert_eq!(run(Motion::default(), &[&[200; 3]], 4), run(Motion::default(), &[&[200; 3]], 0), "a long hold");
+}
+
+/// Where frames came late and come in time again, but loops still ask for
+/// half as many, every frame a film asks for shows another picture of it.
+/// Defect: a wait made twice as long was all of a film of two pictures, or led
+/// past the short ones of three back to the long: it asked on and stood still.
+#[test]
+fn a_film_slowed_never_stands_still() {
+    let mut still = vec![];
+    for hz in [60, 120, 165] {
+        for holds in [&[33_u64, 33][..], &[66, 66], &[99, 99], &[99, 33, 33], &[33, 99], &[66; 4], &[33; 3]] {
+            let mut window = Window::new(hz, &[holds]);
+            window.late = SECOND / 33 * 5 / 4;
+            for _ in 0..5 { window.step(); }
+            window.late = LATE;
+            window.step();
+            let frames = window.run(SECOND * 2);
+            assert!(frames.len() > 5, "{hz} Hz, {holds:?}");
+            if frames.windows(2).any(|two| two[0].1 == two[1].1) { still.push((hz, holds)); }
+        }
+    }
+    assert_eq!(still, []);
 }
