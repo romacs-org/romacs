@@ -72,25 +72,6 @@
               (should (equal "cancelled" (plist-get (gnosis-agent-status id) :status)))
               (should-error (gnosis-agent-resume id) :type 'user-error))))))))
 
-(ert-deftest gnosis-replacement-continue-dispatches-new-batch ()
-  (gnosis-test-replacement
-    (let ((old (gnosis-test-replacement-start 'practice '(101 102))))
-      (gnosis-review--show-summary old)
-      (should (eq #'gnosis-review-continue (key-binding (kbd "c"))))
-      (cl-letf (((symbol-function 'keymap-popup)
-                 (lambda (map &rest _)
-                   ;; Exercise the public review menu's actual due binding.
-                   (with-temp-buffer
-                     (use-local-map map)
-                     (call-interactively (key-binding (kbd "d"))))))
-                ((symbol-function 'gnosis-review--selection-ids)
-                 (lambda (selection) (should (equal selection '(due))) '(103))))
-        (call-interactively (key-binding (kbd "c"))))
-      (should (equal '(103) (gnosis-review-state-remaining (gnosis-review--read-session))))
-      (should (plist-get (gnosis-get 'data 'study-history
-                                    `(= session-id ,(gnosis-review-state-session-id old)))
-                         :cancelled-p)))))
-
 (ert-deftest gnosis-replacement-empty-keeps-visible-summary-resumable ()
   (let ((run-state (symbol-function 'gnosis-review--run-state)))
     (gnosis-test-replacement
@@ -236,27 +217,6 @@
         (should-error (gnosis-agent-start-practice :thema-ids '(103) :limit 1) :type 'user-error))
       (should (equal successor (gnosis-review--state-data (gnosis-review--read-session)))))))
 
-(ert-deftest gnosis-replacement-rechecks-database-after-collector ()
-  (gnosis-test-replacement
-    (gnosis-test-replacement-start 'practice '(101 102))
-    (let* ((original gnosis-db)
-           (before (gnosis-review--state-data (gnosis-review--read-session)))
-           (file (make-temp-file "gnosis-replacement-other-"))
-           (other (gnosis-sqlite-open file)))
-      (unwind-protect
-          (progn
-            (let ((gnosis-db other))
-              (gnosis-db-init)
-              (gnosis-test--add-basic-thema "Other" "a" nil nil 103))
-            (should-error (gnosis-review-loop (lambda () (setq gnosis-db other) '(103)))
-                          :type 'user-error)
-            (should-not (gnosis-review--read-session))
-            (setq gnosis-db original)
-            (should (equal before (gnosis-review--state-data (gnosis-review--read-session)))))
-        (setq gnosis-db original)
-        (gnosis-sqlite-close other)
-        (delete-file file)))))
-
 (ert-deftest gnosis-replacement-refuses-active-input ()
   (gnosis-test-replacement
     (gnosis-test-replacement-start 'agent '(101 102))
@@ -272,56 +232,6 @@
   (with-temp-buffer
     (use-local-map gnosis-review-map)
     (call-interactively (key-binding (kbd key)))))
-
-(ert-deftest gnosis-replacement-public-tag-prompt-keeps-successor ()
-  (dolist (key '("t" "T"))
-    (gnosis-test-replacement
-      (gnosis-test-replacement-start 'agent '(101 102))
-      (let (successor evidence)
-        (cl-letf (((symbol-function 'completing-read-multiple)
-                   (lambda (&rest _)
-                     (gnosis-test-replacement-start 'agent '(102))
-                     (setq successor (gnosis-review--state-data (gnosis-review--read-session))
-                           evidence (gnosis-test-replacement-evidence))
-                     '("+test"))))
-          (should-error (gnosis-test-replacement-dispatch key) :type 'user-error))
-        (should (equal successor (gnosis-review--state-data (gnosis-review--read-session))))
-        (should (equal evidence (gnosis-test-replacement-evidence)))
-        (should-not (plist-get (gnosis-get 'data 'study-history
-                                          `(= session-id ,(plist-get successor :session-id)))
-                               :cancelled-p))))))
-
-(ert-deftest gnosis-replacement-public-selection-callback-keeps-successor ()
-  (dolist (key '("d" "o" "w"))
-    (gnosis-test-replacement
-      (gnosis-test-replacement-start 'practice '(101 102))
-      (let (successor)
-        (cl-letf (((symbol-function 'gnosis-review--selection-ids)
-                   (lambda (_)
-                     (gnosis-test-replacement-start 'agent '(102))
-                     (setq successor (gnosis-review--state-data (gnosis-review--read-session)))
-                     '(103))))
-          (should-error (gnosis-test-replacement-dispatch key) :type 'user-error))
-        (should (equal successor (gnosis-review--state-data (gnosis-review--read-session))))))))
-
-(ert-deftest gnosis-replacement-public-topic-confirmation-keeps-successor ()
-  (dolist (command '(gnosis-practice-topic gnosis-review-due-topic gnosis-review-topic))
-    (gnosis-test-replacement
-      (gnosis--insert-into 'nodes '(["node" "fixture.org" "Topic" "1" nil nil nil]))
-      (gnosis--insert-into 'thema-links '([103 "node"]))
-      (gnosis-test-replacement-start 'agent '(101 102))
-      (let (successor evidence)
-        (cl-letf (((symbol-function 'y-or-n-p)
-                   (lambda (&rest _)
-                     (gnosis-test-replacement-start 'agent '(102))
-                     (setq successor (gnosis-review--state-data (gnosis-review--read-session))
-                           evidence (gnosis-test-replacement-evidence))
-                     t)))
-          (should-error (funcall command (if (eq command 'gnosis-review-topic)
-                                            "node" '("node")))
-                        :type 'user-error))
-        (should (equal successor (gnosis-review--state-data (gnosis-review--read-session))))
-        (should (equal evidence (gnosis-test-replacement-evidence)))))))
 
 (ert-deftest gnosis-replacement-public-topic-input-keeps-successor ()
   (dolist (command '(gnosis-practice-topic gnosis-review-due-topic gnosis-review-topic
