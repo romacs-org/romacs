@@ -621,7 +621,7 @@ impl Vm {
     }
 
     pub(super) fn keymap_primitive(&mut self, p: Primitive, start: usize, n: usize) -> Result<Value> {
-        use Primitive::{CurrentGlobalMap, DefineKey, GlobalSetKey, Kbd, Keymapp, LookupKey, MakeSparseKeymap, UseLocalMap};
+        use Primitive::{CurrentGlobalMap, DefineKey, GlobalSetKey, Kbd, Keymapp, MakeSparseKeymap, UseLocalMap};
         self.ensure_keymaps();
         let args = self.mutator.stack.get(start..).and_then(|stack| stack.get(..n));
         match (p, args) {
@@ -641,10 +641,6 @@ impl Vm {
             (DefineKey, Some([map, sequence, value, remove @ ..])) if remove.len() <= 1 => {
                 let remove = remove.first().is_some_and(|&flag| flag != Value::NIL);
                 self.bind_sequence(*map, *sequence, *value, remove)
-            }
-            (LookupKey, Some([map, sequence, default @ ..])) if default.len() <= 1 => {
-                let default = default.first().is_some_and(|&flag| flag != Value::NIL);
-                self.key_lookup_native(*map, *sequence, default)
             }
             (UseLocalMap, Some(&[map])) => {
                 if map != Value::NIL && self.resolve_keymap(map).is_none() { return Err("keymap required".into()); }

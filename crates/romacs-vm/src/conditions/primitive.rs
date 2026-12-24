@@ -78,7 +78,7 @@ fn array_access(vm: &Vm, array: Value, index: Value, error: &str) -> Fault {
 fn first_argument(p: Primitive) -> Option<&'static str> {
     use Primitive as Op;
     Some(match p {
-        Op::Load | Op::Format | Op::Message | Op::GetBuffer | Op::SwitchToBuffer | Op::EncodeUtf8 | Op::DecodeUtf8 | Op::StringToBytes => "stringp",
+        Op::Load | Op::Format | Op::GetBuffer | Op::SwitchToBuffer | Op::EncodeUtf8 | Op::DecodeUtf8 | Op::StringToBytes => "stringp",
         Op::Require | Op::Provide | Op::Featurep | Op::SymbolValue | Op::Boundp | Op::Fboundp | Op::Set | Op::Makunbound
         | Op::MakeLocalVariable | Op::MakeVariableBufferLocal | Op::SpecialVariableP | Op::Defalias => "symbolp",
         Op::Setcar | Op::Setcdr => "consp",
