@@ -24,6 +24,12 @@
 (declare-function romacs-turn-buried "crates/romacs-vm/src/prims/turn_claims.rs" ())
 (declare-function isolate-name "vm/isolate" (isolate))
 
+(defface romacs-inspect-frame '((t :inherit underline))
+  "A frame's function, which visits its definition: plain text underlined.
+A theme's link colour may be its error's, and a stack is no alarm; the
+frame at point and the one under the mouse take it."
+  :group 'romacs)
+
 (defconst romacs-inspect--bytes (* 512 1024)
   "Maximum bytes of recent session history, plus one boundary byte.")
 
@@ -73,7 +79,8 @@
            do (when (> index 0) (insert " ← "))
            (if (and symbol (fboundp symbol))
                (let ((fn symbol))
-                 (insert-text-button name 'follow-link t
+                 (insert-text-button name 'follow-link t 'face 'romacs-inspect-frame
+                                     'mouse-face 'link 'cursor-face 'link
                                      'action (lambda (_) (find-function fn))))
              (insert (if (stringp name) name "λ"))))
   (insert "\n"))
@@ -92,7 +99,7 @@
   "Insert one completed ROW from the usage log."
   (cl-flet ((field (key) (or (plist-get row key) "—")))
     (insert (propertize (format "%6s ms" (field :met_ms))
-                        'face (if (> (field :met_ms) 0) 'warning 'shadow))
+                        'face (if (> (field :met_ms) 0) 'romacs-ui-warning 'romacs-ui-card-note))
             (format "  %-7s  %s" (field :met)
                     (or (ignore-errors (format-time-string "%T" (field :t))) "—"))
             (if (plist-get row :buffer) (format "  %s" (field :buffer)) "")
@@ -109,7 +116,7 @@
       (insert (propertize (if (plist-get row :sample_missing)
                               (format "  No stack   %s\n" (field :sample_missing))
                             "  No stack\n")
-                          'face 'shadow)))
+                          'face 'romacs-ui-card-note)))
     (insert "\n")))
 
 (defun romacs-inspect--stalls (history)
@@ -124,12 +131,19 @@
                       (seq-count #'romacs-inspect--sample ranked)))
       (mapc #'romacs-inspect--stall (seq-take ranked 20))))))
 
+(defun romacs-inspect--insert-card (head body)
+  "Insert BODY on a card under HEAD, below the blank line its box grows into.
+Its lines are long: what wraps stands two columns further in than the card's
+own lines, so a line's start still shows."
+  (let ((card (romacs-ui-card (string-trim-right body) :head head)))
+    (insert "\n" (propertize card 'wrap-prefix (concat (get-text-property 0 'wrap-prefix card) "  ")))))
+
 (defun romacs-inspect--recent (history)
   "Show up to 20 stalls in HISTORY ranked by input delay on a card."
-  (insert (romacs-ui-card (with-temp-buffer (romacs-inspect--stalls history) (string-trim-right (buffer-string)))
-                          :head (romacs-ui-card-head
-                                 "Recorded input delay"
-                                 :state (format "last %d KiB of flushed history" (/ romacs-inspect--bytes 1024))))))
+  (romacs-inspect--insert-card
+   (romacs-ui-card-head "Recorded input delay"
+                        :meta (format "last %d KiB of flushed history" (/ romacs-inspect--bytes 1024)))
+   (with-temp-buffer (romacs-inspect--stalls history) (buffer-string))))
 
 (defun romacs-inspect--turns (waits buried)
   "Show parked turn WAITS and session delays from BURIED."
@@ -159,13 +173,12 @@
 (defun romacs-inspect--current (snapshot workers)
   "Insert evaluator SNAPSHOT and isolate WORKERS on a card."
   (let ((waits (romacs-turn-waits)) (buried (romacs-turn-buried)))
-    (insert (romacs-ui-card (with-temp-buffer (romacs-inspect--state snapshot waits buried workers) (buffer-string))
-                            :head (romacs-ui-card-head
-                                   "Evaluator"
-                                   :state (format "%s    %s frames" (plist-get (plist-get snapshot :buffer) :str)
-                                                  (plist-get snapshot :depth))
-                                   :meta (format-time-string "%T")))
-            "\n")))
+    (romacs-inspect--insert-card
+     (romacs-ui-card-head "Evaluator"
+                          :state (format "%s    %s frames" (plist-get (plist-get snapshot :buffer) :str)
+                                         (plist-get snapshot :depth))
+                          :meta (format-time-string "%T"))
+     (with-temp-buffer (romacs-inspect--state snapshot waits buried workers) (buffer-string)))))
 
 (defun romacs-inspect--refresh (frames)
   "Refresh the current inspection buffer from FRAMES and the usage log."
@@ -183,6 +196,7 @@
   "Inspect a snapshot of the evaluator and recently logged input delays.
 Activate a frame button to visit its definition."
   (buffer-disable-undo)
+  (cursor-face-highlight-mode)
   (setq-local revert-buffer-function
               (lambda (&rest _) (romacs-inspect--refresh (romacs--inspect-frames)))
               header-line-format
