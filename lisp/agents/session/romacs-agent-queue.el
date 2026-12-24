@@ -426,7 +426,7 @@ first).  One timer for however many records come meanwhile."
 ;;; Driver startup and queue progress
 
 (defun romacs-agent--mark-ready (session)
-  "Mark SESSION's driver ready and dispatch what was waiting for startup."
+  "Mark SESSION's driver ready, returning `dispatched' if it released the queue."
   (unless (plist-get (romacs-agent-driver-state session) :ready)
     (romacs-agent--apply-driver-state session '(:ready t))
     (let* ((before (romacs-agent-state session))
@@ -438,10 +438,12 @@ first).  One timer for however many records come meanwhile."
       (unwind-protect (romacs-agent--dispatch session)
         ;; The reply to startup and the first queued send share one view update.
         (when (and became-idle (eq (romacs-agent-state session) 'idle))
-          (romacs-agent--changed session))))))
+          (romacs-agent--changed session)))
+      'dispatched)))
 
 (defun romacs-agent--step (session)
-  "Advance SESSION's driver after catch-up and the last line's journal echo."
+  "Advance SESSION's driver after catch-up and the last line's journal echo.
+Return `dispatched' when startup released the queue."
   (let ((connection (romacs-agent-connection session)))
     (when-let* (((romacs-agent--live-p session))
                 (next (romacs-agent--harness-get session :next))
@@ -465,8 +467,8 @@ first).  One timer for however many records come meanwhile."
 On a new record, give observers a chance to take a hold before sending.
 On ATTACHED, replay has finished and messages can go immediately."
   (let ((connection (romacs-agent-connection session)))
-    (romacs-agent--step session)
-    (cond (attached
+    (cond ((eq (romacs-agent--step session) 'dispatched) nil)
+          (attached
            (when (romacs-agent--control-ready-p session connection)
              (romacs-agent--dispatch session)))
           ((eq (romacs-agent-loaded (romacs-agent-id session)) session)

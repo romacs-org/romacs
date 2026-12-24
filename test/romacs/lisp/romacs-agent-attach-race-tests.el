@@ -406,6 +406,36 @@
   (romacs-agent--record session (romacs-mcp--object "seq" 1 "t" 1.0 "in"
                                                    (json-parse-string (gethash "journal" (json-parse-string line))))))
 
+(ert-deftest romacs-agent-attach-race-startup-dispatches-once ()
+  (dolist (harness '(claude codex agy))
+    (dolist (attached '(nil t))
+      (romacs-agent-attach-race-tests--replay
+        (setf (romacs-agent-harness session) harness (romacs-agent-harness-session session) "thread"
+              (romacs-agent-state session) 'starting (romacs-agent-caught-up session) (not attached))
+        (romacs-agent--apply-driver-state session '(:ready nil :thread "thread" :session "thread"))
+        (process-put old 'ring-host t)
+        (let* ((item (romacs-agent-item "retry" :kind 'next :user t))
+               (romacs-agent--dispatching nil) (attempts 0) timers errors
+               (romacs-agent-event-functions
+                (list (lambda (_ event)
+                        (when (eq (plist-get event :type) 'error) (push (plist-get event :text) errors))))))
+          (romacs-agent--enqueue session item)
+          (cl-letf (((symbol-function 'romacs-agent-store--queued-write-file)
+                     (lambda (&rest _) (cl-incf attempts) (error "Disk full")))
+                    ((symbol-function 'run-at-time)
+                     (lambda (delay _repeat fn &rest args)
+                       (when (equal delay 0) (push (cons fn args) timers)))))
+            (if attached
+                (romacs-agent--supervisor-attached session old ack)
+              (romacs-agent--advance session))
+            (dolist (timer (nreverse timers)) (apply (car timer) (cdr timer))))
+          (should (= attempts 1))
+          (should (= (length errors) 1))
+          (should (string-search "Disk full" (car errors)))
+          (should (equal (romacs-agent-queue session) (list item)))
+          (should-not (romacs-agent-item-held item))
+          (should (equal (mapcar #'car (romacs-agent-store-queued id)) '("retry"))))))))
+
 (ert-deftest romacs-agent-attach-race-failed-result-callback ()
   (dolist (harness '(claude codex agy))
     (romacs-agent-attach-race-tests--replay
