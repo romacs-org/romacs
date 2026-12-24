@@ -6,6 +6,7 @@ use super::super::vertex::{RectInstance, RectVertex};
 use super::cursor_presentation::{InverseVideoCell, PresentedCursorPaint, ResolvedCursorPaint};
 use super::frame_pass::{FrameParams, FramePassCtx};
 use super::glyph_pass::GlyphPassOptions;
+use super::panes::PaneVertices;
 use super::{PassPipelines, WgpuRenderer};
 use romacs_display_protocol::frame_glyphs::{CursorStyle, FrameGlyphBuffer};
 use romacs_display_protocol::types::{Color, Rect};
@@ -219,7 +220,9 @@ impl WgpuRenderer {
             let (layers, uploads) = self.row_layers(&params, glyph_atlas, rows, epoch);
             (layers, Some(uploads))
         } else {
-            whole = self.collect_glyph_layers(&params, glyph_atlas);
+            let mut layers = self.collect_glyph_layers(&params, glyph_atlas);
+            layers.panes = PaneVertices::of(frame_glyphs, self.scale_factor);
+            whole = layers;
             (&whole, None)
         };
         let root_gpu_timing = self.root_gpu_timer.begin(&self.device);
@@ -227,8 +230,6 @@ impl WgpuRenderer {
         let pass = super::glyph_pass::begin_glyph_pass(&mut encoder, view, &options, &draw, root_gpu_timing.as_ref().map(|timing| timing.writes()));
         let mut ctx = FramePassCtx { pass, params: &params, pipes: PassPipelines::new(&self.pipelines) };
         let mut stats = self.draw_glyph_layers(&mut ctx, layers, glyph_atlas);
-        // The panes over everything the windows drew (VM2-PANE-CHROME).
-        self.pane_quads += self.draw_panes(&mut ctx.pass, frame_glyphs, &draw);
         drop(ctx);
         stats.buffers_created = usize::try_from(self.arenas.buffers_created_since_snapshot())
             .unwrap_or(usize::MAX)

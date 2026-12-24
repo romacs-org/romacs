@@ -1,5 +1,7 @@
 use super::*;
 use super::runs::Run;
+use super::spans::options;
+use pulldown_cmark::{Event, Parser};
 
 /// The text each span of KIND covers, in order.
 fn covered(text: &str, kind: Kind) -> Vec<&str> {
@@ -211,7 +213,7 @@ fn blocks_name_structure() {
         BlockKind::Code { language, body, lines } => {
             assert_eq!(language.as_deref(), Some("py"));
             assert_eq!(&text[body.clone()], "x = 1\n");
-            let line_texts: Vec<&str> = lines.iter().map(|r| &text[r.clone()]).collect();
+            let line_texts: Vec<&str> = lines.iter().map(|l| &text[l.range.clone()]).collect();
             assert_eq!(line_texts, ["x = 1\n"]);
         }
         other => panic!("{other:?}"),
@@ -222,13 +224,37 @@ fn blocks_name_structure() {
         BlockKind::Code { lines, .. } => Some(lines),
         _ => None,
     }).expect("code block");
-    let line_texts: Vec<&str> = code.iter().map(|r| &quoted[r.clone()]).collect();
+    let line_texts: Vec<&str> = code.iter().map(|l| &quoted[l.range.clone()]).collect();
     assert_eq!(line_texts, ["(foo)\n", "\n", "(bar)\n"]);
     assert!(matches!(blocks[2].kind, BlockKind::Item { ordered: true }));
     assert_eq!((blocks[3].kind.clone(), blocks[3].depth), (BlockKind::Item { ordered: false }, 1));
     assert_eq!(blocks[4].kind, BlockKind::Table);
     assert_eq!(blocks[5].kind, BlockKind::Quote);
     assert_eq!(blocks[6].kind, BlockKind::Rule);
+}
+
+/// The columns a tab has left past a fence's containers and indentation are
+/// its line's, as the parser reads the code.
+#[test]
+fn code_lines_keep_what_a_tab_leaves() {
+    for text in [
+        "  ~~~python\n  if True:\n\tpass\n\t\n\t\tx\n  ~~~\n",
+        "- ```python\n  if True:\n\tpass\n\n  y\n  ```\n",
+        "> ~~~python\n> if True:\n>\tpass\n>\n> ~~~\n",
+        "1.  ```\n    a\n\tb\n    ```\n",
+        "```\n\ta\n```\n",
+    ] {
+        let read: String = Parser::new_ext(text, options())
+            .filter_map(|event| if let Event::Text(t) = event { Some(t.into_string()) } else { None })
+            .collect();
+        let lines = blocks(text).into_iter().find_map(|b| match b.kind {
+            BlockKind::Code { lines, .. } => Some(lines),
+            _ => None,
+        }).expect("code block");
+        let kept: String = lines.iter().map(|l| " ".repeat(l.pad) + &text[l.range.clone()]).collect();
+        assert_eq!(kept, read, "{text:?}");
+        assert_eq!(lines.len(), read.lines().count(), "{text:?}");
+    }
 }
 
 #[test]
@@ -254,6 +280,9 @@ fn grid_draws_a_table() {
     let drawn = grid("| a | bb |\n|---|---|\n| ccc | d |\n", 40, true, &no_refs, &narrow).expect("a table");
     assert_eq!(drawn.text, "  a     bb  \n  ccc   d\n");
     assert_eq!(drawn.natural_width, 12);
+    assert_eq!(drawn.starts, [8]);
+    // In 6 columns each has a panel of its own.
+    assert!(grid("| a | bb |\n|---|---|\n| ccc | d |\n", 6, true, &no_refs, &narrow).expect("a table").starts.is_empty());
     let kinds_at = |needle: &str| {
         let at = drawn.text.find(needle).unwrap();
         drawn.runs.iter().find(|r| r.start <= at && at < r.end).map(|r| r.kinds.clone()).unwrap_or_default()
@@ -295,15 +324,15 @@ fn grid_wraps_wide_characters_within_the_width() {
 }
 
 #[test]
-fn grid_parts_its_rows_only_when_one_wraps() {
+fn grid_parts_its_rows() {
     let source = "| k | v |\n|---|---|\n| x | one two three |\n| y | z |";
     let drawn = grid(source, 16, true, &no_refs, &narrow).expect("a table");
     // No rule below the last row, nor a newline the source does not end in.
     assert_eq!(drawn.text, "  k    v        \n  x    one two\n       three    \n  y    z");
     assert!(drawn.rules.iter().all(|r| drawn.text[r.clone()].chars().count() == 16) && drawn.rules.len() == 2);
-    // A header that wraps parts nothing, and one alone still has its rule.
+    // One that wraps is ruled once, and a header alone still has its rule.
     let header = grid("| one two three |\n|---|\n| a |\n| b |\n", 12, true, &no_refs, &narrow).expect("a table");
-    assert_eq!(header.text, "  one two\n  three     \n  a\n  b\n");
+    assert_eq!(header.text, "  one two\n  three     \n  a         \n  b\n");
     assert_eq!(grid("| a |\n|---|", 12, true, &no_refs, &narrow).expect("a table").text, "  a   ");
 }
 
@@ -312,7 +341,7 @@ fn grid_stands_cells_as_the_source_aligns_them() {
     let source = "| left | right | mid |\n|:---|---:|:---:|\n| a | 中 | x |\n| b | 1,240 ms | five5 |\n";
     let wide = |c: char| if c == '中' { 2 } else { 1 };
     let drawn = grid(source, 60, true, &no_refs, &wide).expect("a table");
-    assert_eq!(drawn.text, "  left      right    mid   \n  a            中     x\n  b      1,240 ms   five5\n");
+    assert_eq!(drawn.text, "  left      right    mid   \n  a            中     x    \n  b      1,240 ms   five5\n");
     // A wrapped line's cut leaves no blank at its right.
     let wrapped = grid("| n |\n|--:|\n| abcd ab cdef |\n", 8, true, &no_refs, &narrow).expect("a table");
     assert_eq!(wrapped.text, "     n  \n  abcd\n    ab\n  cdef\n");
@@ -488,6 +517,19 @@ fn references_resolve_outside_the_slice() {
     let parsed = spans_with("[go][r]\n", false, &|label| index.defines(label));
     assert_eq!(parsed.links.len(), 1, "{:?}", parsed.links);
     assert!(spans("[go][r]\n").links.is_empty());
+}
+
+/// Labels fold case across slices as the parser folds them within one.
+#[test]
+fn labels_fold_case_as_the_parser_does() {
+    for (label, definition) in [("ß", "SS"), ("ẞ", "ss"), ("ς", "Σ"), ("οδος", "ΟΔΟΣ"), ("οδοσ", "ΟΔΟΣ"), ("Go  To", "gO tO"), ("ſ", "s"), ("\u{212a}", "k"), ("ı", "i"), ("a", "b")] {
+        let reference = format!("[{label}]\n\n");
+        let text = format!("{reference}[{definition}]: /u\n");
+        let mut index = Index::default();
+        index.synced(text.len(), &mut |r| text[r].to_owned());
+        let alone = spans_with(&reference, false, &|label| index.defines(label));
+        assert_eq!(alone.links.len(), spans(&text).links.len(), "{label} {definition}");
+    }
 }
 
 /// A label defined twice stays defined when its first definition goes, and

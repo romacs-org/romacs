@@ -1,8 +1,7 @@
 //! Counted handles for Lisp values stored inside `romacs-store`.
 //!
-//! `StoreVal` implements `romacs_store::Value`. Immediates (`nil`, fixnums) and
-//! store-synthesized sticky key lists need no pool slot; every other Lisp
-//! `Value` is deduplicated by `eq` into a slot of `StorePool`. Reference counts
+//! `StoreVal` implements `romacs_store::Value`. Immediates (`nil`, fixnums)
+//! need no pool slot; every other Lisp `Value` is deduplicated by `eq` into a slot of `StorePool`. Reference counts
 //! live in an append-only `CountPool` behind an `Arc`, so `Clone` and `Drop`
 //! work from any thread without touching the VM heap.
 //!
@@ -103,12 +102,10 @@ impl Eq for Handle {}
 
 /// A Lisp value stored in `romacs-store`.
 #[derive(Clone, Debug, PartialEq, Eq, romacs_snapshot::Snapshot)]
-pub(crate) enum StoreVal { Nil, Int(i64), KeyList(Arc<Vec<Key>>), Handle(Handle) }
+pub(crate) enum StoreVal { Nil, Int(i64), Handle(Handle) }
 
 impl romacs_store::Value for StoreVal {
     fn is_nil(&self) -> bool { matches!(self, Self::Nil) }
-    fn key_list(keys: &[Key]) -> Self { if keys.is_empty() { Self::Nil } else { Self::KeyList(Arc::new(keys.to_vec())) } }
-    fn fixnum(n: u64) -> Self { Self::Int(n.cast_signed()) }
 }
 
 /// VM-owned pool deduplicating `eq` Lisp objects stored in `romacs-store`.
@@ -160,7 +157,7 @@ impl StorePool {
         idx
     }
 
-    /// Resolve a `StoreVal` that needs no cons allocation (`None` only for `KeyList`).
+    /// Resolve a `StoreVal` (`None` for an integer no fixnum holds).
     pub(crate) fn resolve_immediate(&self, val: &StoreVal) -> Option<Value> {
         match val {
             StoreVal::Nil => Some(Value::NIL),
@@ -169,7 +166,6 @@ impl StorePool {
                 debug_assert!(Arc::ptr_eq(&h.counts, &self.counts), "StoreVal resolved against another VM's pool");
                 Some(self.values[h.idx as usize])
             }
-            StoreVal::KeyList(_) => None,
         }
     }
 
@@ -441,21 +437,10 @@ impl Vm {
         self.store_pool.intern(value)
     }
 
-    /// Resolve a `StoreVal` back to a Lisp `Value`, allocating a list for `KeyList`.
+    /// Resolve a `StoreVal` back to a Lisp `Value`.
     #[cfg(test)]
-    pub(crate) fn resolve_store_val(&mut self, val: &StoreVal) -> Value {
-        if let Some(v) = self.store_pool.resolve_immediate(val) {
-            return v;
-        }
-        let StoreVal::KeyList(keys) = val else {
-            return Value::NIL;
-        };
-        let mut list = Value::NIL;
-        for &key in keys.iter().rev() {
-            let sym = key_from_store(key).symbol();
-            list = self.alloc_cons(sym, list);
-        }
-        list
+    pub(crate) fn resolve_store_val(&self, val: &StoreVal) -> Value {
+        self.store_pool.resolve(val)
     }
 }
 

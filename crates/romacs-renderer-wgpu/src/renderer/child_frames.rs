@@ -3,7 +3,7 @@
 use super::super::glyph_atlas::WgpuGlyphAtlas;
 use super::WgpuRenderer;
 use super::geometry::{Light, add_light, add_rect, add_rounded_rect};
-use super::glyph_pass::{ChildContent, RoundedClip, upload};
+use super::glyph_pass::{ChildContent, GlyphPicture, RoundedClip, upload};
 use super::layer_media::textured_quad_vertices;
 use super::paint::color_pass;
 use super::scissor::SurfaceScissor;
@@ -294,7 +294,7 @@ impl WgpuRenderer {
             offset_x,
             offset_y,
             clip_in_root,
-            glyph_atlas,
+            (glyph_atlas, None),
             cursor_visible,
             corner_radius,
             shadow_enabled,
@@ -307,6 +307,8 @@ impl WgpuRenderer {
 
     /// Draw using a mandatory composition lease reserved before acquisition
     /// and presentation sampling. All children in one pass may reuse it.
+    /// Its glyphs are drawn from PICTURE, the child's own, when given and
+    /// they repeat it, else kept there.
     pub fn render_child_frame_prepared(
         &mut self,
         view: &wgpu::TextureView,
@@ -314,7 +316,7 @@ impl WgpuRenderer {
         offset_x: f32,
         offset_y: f32,
         clip_in_root: RootSurfaceRect,
-        glyph_atlas: &mut WgpuGlyphAtlas,
+        (glyph_atlas, picture): (&mut WgpuGlyphAtlas, Option<&mut GlyphPicture>),
         cursor_visible: bool,
         corner_radius: f32,
         shadow_enabled: bool,
@@ -359,7 +361,7 @@ impl WgpuRenderer {
                 scissor: Some(scissor),
                 clip: (chrome.radius > 0.0).then(|| content_clip(child, offset, chrome.radius)),
             };
-            self.render_child_content(target, child, glyph_atlas, cursor_visible, &content);
+            self.render_child_content(target, child, glyph_atlas, cursor_visible, &content, picture);
         }
         // Overlays go into the picture, so they fade with its text.
         self.render_child_motion_overlays(target, surface, child, offset, clip_in_root);

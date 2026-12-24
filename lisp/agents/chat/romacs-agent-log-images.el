@@ -35,7 +35,7 @@ agent chat; never enlarged, and narrower in a narrower window."
   :group 'romacs-agent)
 
 (defcustom romacs-agent-log-image-composer-lines 5
-  "How many lines tall an image is shown at most under the composer's draft."
+  "Maximum height in lines used to size images when checking draft links."
   :type 'natnum
   :group 'romacs-agent)
 
@@ -226,14 +226,11 @@ the message's still, for a copy or a search."
 ;;; The composer
 
 (defvar-local romacs-agent-log-images--composer nil
-  "The composer's image links as drawn: (LINKS . BLOCK), LINKS an overlay
-over each link (shown as its file's name when its file can be shown),
-and BLOCK the overlay on the draft's last character whose after-string
-is their images; nil when it has none.")
+  "Overlays for the composer's image links, in order.")
 
 (defun romacs-agent-log-images--drawn-p (links)
   "Whether the composer's overlays still stand for LINKS, (BEG END FILE) each."
-  (let ((drawn (car romacs-agent-log-images--composer)))
+  (let ((drawn romacs-agent-log-images--composer))
     (and (= (length drawn) (length links))
          (cl-every (lambda (overlay link)
                      (and (overlay-buffer overlay)
@@ -244,10 +241,8 @@ is their images; nil when it has none.")
 
 (defun romacs-agent-log-images--clear ()
   "Take the composer's image overlays away."
-  (when romacs-agent-log-images--composer
-    (mapc #'delete-overlay (car romacs-agent-log-images--composer))
-    (when-let* ((block (cdr romacs-agent-log-images--composer))) (delete-overlay block))
-    (setq romacs-agent-log-images--composer nil)))
+  (mapc #'delete-overlay romacs-agent-log-images--composer)
+  (setq romacs-agent-log-images--composer nil))
 
 (defun romacs-agent-log-images--link-overlay (link image)
   "An overlay over LINK, (BEG END FILE), shown as its file's name when
@@ -260,39 +255,21 @@ IMAGE, its file's, is non-nil."
       (overlay-put overlay 'help-echo (nth 2 link)))
     overlay))
 
-(defvar-local romacs-agent-log-images-under-draft t
-  "Whether the composer's images show under its draft: nil where a tray
-of chips shows them instead (romacs-agent-log-attach.el).")
-
 (cl-defun romacs-agent-log-images-composer (start &optional (links nil supplied-p))
-  "Show the image links of the composer, from START to the buffer's end:
-each as its file's name, their images under the draft.  Drawn again only
-when its links change, which alone reads their files (their headers);
-between, their images follow the draft's end.  Use LINKS when supplied."
+  "Label showable image links in the composer from START to the buffer's end.
+Read headers and redraw only when the links change.  Use LINKS when supplied."
   (let ((links (if supplied-p links
                  (and (< start (point-max)) (romacs-agent-log-images-links nil start (point-max))))))
-    (if (romacs-agent-log-images--drawn-p links)
-        (when-let* ((block (cdr romacs-agent-log-images--composer)))
-          (unless (= (overlay-end block) (point-max))
-            (move-overlay block (max start (1- (point-max))) (point-max))))
+    (unless (romacs-agent-log-images--drawn-p links)
       (romacs-agent-log-images--clear)
       (when links
-        (let* ((width (romacs-agent-log-images--width))
-               (images (mapcar (lambda (link)
-                                 (romacs-agent-log-images--image (nth 2 link) (or width (* 80 (frame-char-width)))
-                                                                 romacs-agent-log-image-composer-lines))
-                               links))
-               (shown (and romacs-agent-log-images-under-draft (delq nil (copy-sequence images))))
-               (block (when shown
-                        ;; Not evaporating: a deleted last character leaves
-                        ;; it to follow the draft's new end.
-                        (let ((overlay (make-overlay (1- (point-max)) (point-max) nil t nil)))
-                          ;; The cursor at the draft's end stays on its text.
-                          (overlay-put overlay 'after-string
-                                       (concat (propertize "\n" 'cursor t) (romacs-agent-log-images--stack shown width)))
-                          overlay))))
+        (let ((width (or (romacs-agent-log-images--width) (* 80 (frame-char-width)))))
           (setq romacs-agent-log-images--composer
-                (cons (cl-mapcar #'romacs-agent-log-images--link-overlay links images) block)))))))
+                (mapcar (lambda (link)
+                          (romacs-agent-log-images--link-overlay
+                           link (romacs-agent-log-images--image (nth 2 link) width
+                                                                romacs-agent-log-image-composer-lines)))
+                        links)))))))
 
 (provide 'romacs-agent-log-images)
 ;;; romacs-agent-log-images.el ends here

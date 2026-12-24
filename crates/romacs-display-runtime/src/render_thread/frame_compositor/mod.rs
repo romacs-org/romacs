@@ -10,10 +10,12 @@
 //! `tmp/romacs-temporal-presentation-architecture.md` for the target
 //! ownership model this module is being grown into.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use super::child_frames::ChildFrameManager;
+use super::motion_clock::Motion;
 use romacs_display_protocol::frame_glyphs::FrameGlyphBuffer;
+use romacs_display_protocol::types::Point;
 use romacs_renderer_wgpu::WgpuGlyphAtlas;
 
 mod child_frames;
@@ -42,6 +44,10 @@ pub(crate) struct FrameCompositor {
     /// (`romacs_renderer_wgpu::RowCache`, `render_pass::scene`). Its
     /// instances sample the glyph atlas: it goes with it on a device reset.
     pub(in crate::render_thread) root_picture: Option<romacs_renderer_wgpu::RowCache>,
+    /// What each child frame's glyph pass last drew, by frame ID, a live
+    /// frame's or its ghost's, while one is drawn. It goes with the glyph
+    /// atlas on a device reset, as `root_picture` does.
+    pub(in crate::render_thread) child_pictures: HashMap<u64, romacs_renderer_wgpu::GlyphPicture>,
     /// The surfaces the last presented picture referenced, root and child
     /// frames, drawn or not: the window to redraw when one is written.
     shown_surfaces: HashSet<u32>,
@@ -61,6 +67,13 @@ impl FrameCompositor {
         self.face_transitions.occlude(occluded);
     }
 
+    /// What the text animations, the pointer at POINTER, and the face
+    /// transitions ask of the window's clock.
+    pub(in crate::render_thread) fn motion(&mut self, pointer: Option<Point>) -> Motion {
+        self.text_animations.point(pointer);
+        self.text_animations.motion().and(self.face_transitions.motion())
+    }
+
     /// A compositor holding no scene yet.
     ///
     /// `glyph_atlas` is `None` before the wgpu device exists (and again after
@@ -78,6 +91,7 @@ impl FrameCompositor {
             glyph_atlas,
             dirty: false,
             root_picture: None,
+            child_pictures: HashMap::new(),
             shown_surfaces: HashSet::new(),
         }
     }

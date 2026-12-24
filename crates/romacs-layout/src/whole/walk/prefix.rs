@@ -44,7 +44,7 @@ impl Walk<'_> {
         let cells = items(&self.prefixes, self.chrome, frame, at, wrap, self.last_x + self.pen.shift, self.direction == Some(true));
         for (item, width) in cells {
             let (a, h, ..) = self.chrome.metrics[item.index];
-            self.ink.settle |= (a, h) != (item.ascent, item.height);
+            self.ink.baseline.meet(Some(item.ascent), (a, h) != (item.ascent, item.height));
             self.pen.height = self.pen.height.max(item.height);
             let x = self.pen.x;
             let visible = if self.direction == Some(true) {

@@ -373,14 +373,14 @@ FILE should be in a form suitable for passing to `locate-library'."
     ;; This used to use *Finder* but that would clobber the
     ;; directory of categories.
     (pop-to-buffer "*Finder-package*")
-    (setq buffer-read-only nil
+    (setq buffer-read-only t
           buffer-undo-list t)
-    (erase-buffer)
-    (insert str)
-    (goto-char (point-min))
-    (package--describe-add-library-links)
-    (goto-char (point-min))
-    (setq buffer-read-only t)
+    (let ((buffer-read-only nil))
+      (erase-buffer)
+      (insert str)
+      (goto-char (point-min))
+      (package--describe-add-library-links)
+      (goto-char (point-min)))
     (set-buffer-modified-p nil)
     (shrink-window-if-larger-than-buffer)
     (finder-mode)

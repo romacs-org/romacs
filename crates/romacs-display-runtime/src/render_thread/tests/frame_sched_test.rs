@@ -660,9 +660,10 @@ fn demand_reason_names_are_an_explicit_golden_in_index_order() {
             "redisplay",
             "busy_logo",
             "external_surface",
+            "motion",
         ]
     );
-    assert_eq!(DemandReason::COUNT, 7);
+    assert_eq!(DemandReason::COUNT, 8);
 }
 
 #[test]

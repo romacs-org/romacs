@@ -410,9 +410,9 @@ fn fence_info(line: &str) -> Option<Range<usize>> {
 }
 
 /// A link label as references match it: case folded, its runs of white
-/// space one space.
+/// space one space. Folded with the parser's own crate, to agree with it.
 pub(crate) fn label_key(label: &str) -> String {
-    label.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase()
+    unicase::UniCase::new(label.split_whitespace().collect::<Vec<_>>().join(" ")).to_folded_case()
 }
 
 pub(crate) fn heading_level(level: HeadingLevel) -> u8 {

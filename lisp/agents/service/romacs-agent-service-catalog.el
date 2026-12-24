@@ -3,7 +3,7 @@
 ;; Maintainer: Thanos Apollo <public@thanosapollo.org>
 
 ;;; Commentary:
-;; Pure project-root resolution and catalog builders for the agents
+;; Catalog builders for the agents
 ;; service (`agents/projects.list' and `agents/providers.list').
 
 ;;; Code:
@@ -11,60 +11,20 @@
 (require 'cl-lib)
 (require 'subr-x)
 (require 'romacs-agent)
+(require 'romacs-agent-project)
 (require 'romacs-agent-rpc)
 
-(defun romacs-agent-service--main-checkout (gitfile)
-  "The main checkout of the linked worktree whose .git file is GITFILE, or
-nil when GITFILE names no worktree of a non-bare repository."
-  (with-temp-buffer
-    (insert-file-contents gitfile)
-    (when (re-search-forward "^gitdir: \\(.*\\)$" nil t)
-      (let* ((gitdir (file-name-as-directory
-                      (expand-file-name (match-string 1) (file-name-directory gitfile))))
-             (pointer (expand-file-name "commondir" gitdir)))
-        (when (file-regular-p pointer)
-          (erase-buffer)
-          (insert-file-contents pointer)
-          (let ((common (directory-file-name
-                         (expand-file-name (string-trim (buffer-string)) gitdir))))
-            (when (equal (file-name-nondirectory common) ".git")
-              (directory-file-name (file-name-directory common)))))))))
-
-(defun romacs-agent-service--git-top (dir)
-  "The nearest of DIR and its parents holding a .git, or nil."
-  (let (top)
-    (while (and dir (not top))
-      (if (file-exists-p (expand-file-name ".git" dir))
-          (setq top dir)
-        (let ((up (directory-file-name (file-name-directory dir))))
-          (setq dir (and (not (equal up dir)) up)))))
-    top))
-
-(defun romacs-agent-service--project-of (cwd)
-  "The project CWD belongs to: its git repository's top, the main checkout
-for a linked worktree; else CWD itself; nil when CWD is a local directory
-no longer there.  A remote CWD is CWD, never touched."
-  (if (file-remote-p cwd)
-      cwd
-    (let ((cwd (directory-file-name (expand-file-name cwd))))
-      (when (file-directory-p cwd)
-        (let* ((top (romacs-agent-service--git-top cwd))
-               (dot (and top (expand-file-name ".git" top))))
-          (cond ((null top) cwd)
-                ((file-regular-p dot) (or (romacs-agent-service--main-checkout dot) top))
-                (t top)))))))
-
 (defvar romacs-agent-service--project-of (make-hash-table :test #'equal)
-  "Each working directory's project (`romacs-agent-service--project-of'),
+  "Each working directory's project (`romacs-agent-project-of'),
 or `gone', kept by `romacs-agent-service--project-kept':
 `agents/projects.list' asks of every directory sessions ran in.")
 
 (defun romacs-agent-service--project-kept (cwd)
-  "CWD's project (`romacs-agent-service--project-of'), found once; for one
+  "CWD's project (`romacs-agent-project-of'), found once; for one
 gone, just whether it is back is asked again."
   (let ((kept (gethash cwd romacs-agent-service--project-of)))
     (when (or (null kept) (and (eq kept 'gone) (file-directory-p cwd)))
-      (setq kept (or (condition-case nil (romacs-agent-service--project-of cwd) (error cwd)) 'gone))
+      (setq kept (or (condition-case nil (romacs-agent-project-of cwd) (error cwd)) 'gone))
       (puthash cwd kept romacs-agent-service--project-of))
     (unless (eq kept 'gone) kept)))
 

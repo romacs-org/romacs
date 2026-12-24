@@ -431,7 +431,7 @@ what is typed after it is no part of it."
   (romacs-agent-composer--with-chat #'romacs-agent-log-interrupt))
 
 (defun romacs-agent-composer-interrupt-and-send ()
-  "Interrupt the turn under way and send the composer's text."
+  "Run `romacs-agent-log-interrupt-and-send' for the owning chat."
   (interactive nil romacs-agent-composer-mode)
   (romacs-agent-composer--with-chat #'romacs-agent-log-interrupt-and-send))
 
@@ -620,6 +620,9 @@ Separate command from `romacs-agent-composer-dismiss' so key hints show
         (setq romacs-agent-log--composer buf)
         (add-hook 'kill-buffer-hook #'romacs-agent-composer--chat-killed nil t)
         (romacs-agent-composer--create-session chat buf)
+        (when-let* ((text romacs-agent-log--draft-left))
+          (setq romacs-agent-log--draft-left nil)
+          (with-current-buffer buf (insert text)))
         buf))))
 
 ;;; Slash command actions

@@ -432,7 +432,7 @@ It's also used so that `syntax-ppss-flush-cache' can be used from within
                  (lambda (f)
                    ;; Bind `syntax-propertize--done' to avoid recursion!
                    (let* ((syntax-propertize--done most-positive-fixnum)
-                          (new (funcall f start end)))
+                          (new (save-match-data (funcall f start end))))
                      (if (or (null new)
                              (and (>= (car new) start) (<= (cdr new) end)))
                          nil
@@ -447,7 +447,8 @@ It's also used so that `syntax-ppss-flush-cache' can be used from within
               ;; Flush ppss cache between the original value of `start' and that
               ;; set above by syntax-propertize-extend-region-functions.
               (syntax-ppss-flush-cache start)
-              (syntax-propertize--run start end))))))))
+              ;; Callers of `syntax-ppss' read groups after it.
+              (save-match-data (syntax-propertize--run start end)))))))))
 
 (defun syntax-propertize--run (start end)
   "Propertize START to END, positions `syntax-propertize' has settled on.

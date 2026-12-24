@@ -263,6 +263,12 @@ Asked as a task, which loads it, it says the same."
         (should (equal (romacs-agent-info id :turns) turns))
         (should (equal (gethash "turns" (romacs-agent-tools--task (romacs-agent-summary id))) turns))))))
 
+(ert-deftest romacs-agent-index-a-loaded-session-that-ended-keeps-its-time ()
+  "No event of an ended session is replayed that would say it."
+  (romacs-agent-test-index-with-no-sqlite
+    (romacs-agent-test-index-seed root 1 'codex 'ended :at 1700000123 :status "exited" :ring t)
+    (should (equal (romacs-agent-last-time (romacs-agent-load-session (romacs-agent-test-index-id 1))) 1700000123.0))))
+
 (ert-deftest romacs-agent-index-board-window-and-auto-grow-without-sqlite ()
   "Initial board paint stays bounded with no `more-sessions' row and auto-grows near end."
   (romacs-agent-test-index-with-no-sqlite
@@ -281,14 +287,14 @@ Asked as a task, which loads it, it says the same."
           (romacs-agent-board--redraw t)
           (should (= listed 4))
           (should (= 16 romacs-agent-board--more-sessions))
-          (should (= 4 (length (romacs-list-shown-rows))))
+          (should (= 4 (seq-count (lambda (row) (eq (plist-get row :kind) 'thread)) (romacs-list-shown-rows))))
           (should-not (romacs-list--find 'more-sessions))
           (goto-char (point-max))
           (forward-line -1)
           (let ((this-command 'romacs-list-next))
             (romacs-agent-board--maybe-grow))
           (should (= 8 romacs-agent-board--window-size))
-          (should (= 8 (length (romacs-list-shown-rows))))
+          (should (= 8 (seq-count (lambda (row) (eq (plist-get row :kind) 'thread)) (romacs-list-shown-rows))))
           (setq romacs-agent-board--words '("needle-oldest-active"))
           (romacs-agent-board--redraw)
           (should (romacs-list--find (romacs-agent-test-index-id 1))))))))

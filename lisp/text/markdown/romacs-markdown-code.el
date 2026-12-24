@@ -32,53 +32,67 @@
 
 ;;; Per-line prefixes and fences
 
+(defun romacs-markdown-code--trailing-columns (string)
+  "Columns of the blanks ending STRING, the start of a line.
+A tab stops at every fourth column, as Markdown counts it."
+  (let ((column 0) (text-end 0))
+    (dolist (char (append string nil))
+      (setq column (if (eq char ?\t) (* 4 (1+ (/ column 4))) (1+ column)))
+      (unless (memq char '(?\s ?\t)) (setq text-end column)))
+    (- column text-end)))
+
+(defun romacs-markdown-code--own-prefix (string pad)
+  "STRING, the text before a code line's content, without the PAD columns
+of its last tab that are the code's."
+  (if (zerop pad) string
+    (concat (string-trim-right string "[ \t]+")
+            (make-string (- (romacs-markdown-code--trailing-columns string) pad) ?\s))))
+
 (defun romacs-markdown-code--line-info (code)
-  "For each line of CODE in the current buffer, (PREFIX . BLANK-P), where
-PREFIX is the buffer text before the line's parsed content."
-  (save-restriction
-    (widen)
-    (mapcar (pcase-lambda (`(,lstart . ,lend))
-              (let* ((bol (save-excursion (goto-char lstart) (line-beginning-position)))
-                     (prefix (buffer-substring-no-properties bol lstart))
-                     (content (buffer-substring-no-properties lstart lend)))
-                (cons prefix (or (string-empty-p content) (string= content "\n") (string= content "\r\n")))))
+  "In the widened source, get each CODE line's literal (PREFIX . PAD).
+PAD is the leading code spaces supplied by the last tab of PREFIX."
+  (save-excursion
+    (mapcar (pcase-lambda (`(,start ,_ . ,pad))
+              (goto-char start)
+              (cons (buffer-substring-no-properties (line-beginning-position) start) pad))
             (plist-get code :lines))))
 
-(defun romacs-markdown-code--trailing-spaces (string)
-  "Number of trailing space characters in STRING."
-  (if (string-match " *\\'" string) (- (match-end 0) (match-beginning 0)) 0))
+(defun romacs-markdown-code--match-lines (lines original spellings)
+  "For LINES, keep SPELLINGS of the common head and tail of ORIGINAL.
+Return nil entries for the lines between.  Prefer the head on overlap."
+  (let (head tail)
+    (while (and lines spellings (equal (car lines) (car original)))
+      (pop lines) (pop original)
+      (push (pop spellings) head))
+    (setq lines (reverse lines) original (reverse original) spellings (reverse spellings))
+    (while (and lines spellings (equal (car lines) (car original)))
+      (pop lines) (pop original)
+      (push (pop spellings) tail))
+    (nconc (nreverse head) (make-list (length lines) nil) tail)))
 
-(defun romacs-markdown-code--line-prefix (line orig prefix)
-  "The prefix to place before LINE (without newline) in a code block with
-canonical PREFIX, preserving ORIG=(ORIG-PREFIX . WAS-BLANK) when present."
-  (let* ((base (if orig (car orig) prefix))
-         (was-blank (if orig (cdr orig) t))
-         (deficit (- (romacs-markdown-code--trailing-spaces prefix)
-                     (romacs-markdown-code--trailing-spaces base))))
-    (cond
-     ((string-empty-p line) (string-trim-right base))
-     ((and (string-empty-p base) (not (string-empty-p prefix))) prefix)
-     ((and (> deficit 0)
-           (or (and was-blank (string-suffix-p ">" base))
-               (string-match-p "\\`[ \t]" line)))
-      (concat base (make-string deficit ?\s)))
-     (t base))))
+(defun romacs-markdown-code--line-prefix (line prefix)
+  "The PREFIX to write before LINE, a line of code without its newline."
+  (cond
+   ((string-empty-p line) (string-trim-right prefix))
+   ;; A quote consumes one optional space after `>'.  Supply it before code blanks.
+   ((and (string-suffix-p ">" prefix) (string-match-p "\\`[ \t]" line)) (concat prefix " "))
+   (t prefix)))
 
-(defun romacs-markdown-code--format-lines (text line-info prefix)
-  "Format code TEXT for a block with existing LINE-INFO and canonical PREFIX.
-Return (FORMATTED . PREFIXES), where PREFIXES is the prefix used on each line."
+(defun romacs-markdown-code--format-lines (text prefix &optional original spellings)
+  "Format code TEXT with PREFIX, reusing SPELLINGS where ORIGINAL matches.
+Return (FORMATTED . PREFIXES), with (PREFIX . PAD) for each line."
   (if (string-empty-p text)
       (cons "" nil)
-    (let* ((trailing (string-suffix-p "\n" text))
-           (lines (split-string (if trailing (substring text 0 -1) text) "\n"))
-           (origs line-info)
+    (let* ((lines (string-lines text))
+           (matches (and spellings (romacs-markdown-code--match-lines
+                                    lines (string-lines original) spellings)))
            (prefixes nil)
            (parts nil))
       (dolist (line lines)
-        (let ((p (romacs-markdown-code--line-prefix line (pop origs) prefix)))
-          (push p prefixes)
-          (push (concat p line) parts)))
-      (cons (concat (mapconcat #'identity (nreverse parts) "\n") (if trailing "\n" ""))
+        (let ((entry (or (pop matches) (cons (romacs-markdown-code--line-prefix line prefix) 0))))
+          (push entry prefixes)
+          (push (concat (car entry) (substring line (cdr entry))) parts)))
+      (cons (concat (mapconcat #'identity (nreverse parts) "\n") (if (string-suffix-p "\n" text) "\n" ""))
             (nreverse prefixes)))))
 
 (defun romacs-markdown-code--point-offset (before prefixes formatted)
@@ -89,8 +103,10 @@ given per-line PREFIXES."
         (length formatted)
       (let ((offset 0))
         (while (cdr lines)
-          (setq offset (+ offset (length (pop prefixes)) (length (pop lines)) 1)))
-        (+ offset (length (car prefixes)) (length (car lines)))))))
+          (pcase-let ((`(,prefix . ,pad) (pop prefixes)))
+            (setq offset (+ offset (length prefix) (- (length (pop lines)) pad) 1))))
+        (pcase-let ((`(,prefix . ,pad) (car prefixes)))
+          (+ offset (length prefix) (max 0 (- (length (car lines)) pad))))))))
 
 (defun romacs-markdown-code--fence-info (start)
   "The fence character and count of the opening fence at START: (CHAR . LEN)."
@@ -100,9 +116,11 @@ given per-line PREFIXES."
       (cons ch (skip-chars-forward (char-to-string ch))))))
 
 (defun romacs-markdown-code--needed-fence (text ch min-len)
-  "Fence length >= MIN-LEN of character CH so no line in TEXT closes it."
+  "Fence length >= MIN-LEN of character CH so no line in TEXT closes it.
+A tab before a run counts too: behind a quote's prefix it can be under four
+columns wide."
   (let ((max-run 0)
-        (re (format "^ \\{0,3\\}\\(%c\\{3,\\}\\)[ \t]*\r?$" ch))
+        (re (format "^[ \t]\\{0,3\\}\\(%c\\{3,\\}\\)[ \t]*\r?$" ch))
         (pos 0))
     (while (string-match re text pos)
       (setq max-run (max max-run (- (match-end 1) (match-beginning 1)))
@@ -121,10 +139,16 @@ given per-line PREFIXES."
 
 (defvar-local romacs-markdown-code--source nil
   "Plist tracking the source Markdown block for this edit buffer:
-`:start', `:beg', `:end' markers, `:open' opening fence line, `:close'
-closing fence text, and `:body-text' original raw body text.  Nil for a
-copy.  Outlives a change of major mode.")
+`:start', `:beg', `:end' markers, `:raw' the source including fences and
+prefixes, and `:text' the parsed code.  Nil for a copy.  Outlives a change
+of major mode.")
 (put 'romacs-markdown-code--source 'permanent-local t)
+
+(defun romacs-markdown-code--raw (code)
+  "Source text of CODE, including its opening line's container prefix."
+  (save-excursion
+    (goto-char (plist-get code :start))
+    (buffer-substring-no-properties (line-beginning-position) (plist-get code :end))))
 
 (defun romacs-markdown-code--buffer (code)
   "A new buffer holding CODE's code, a block of the current buffer, in its
@@ -145,11 +169,23 @@ of the current buffer is."
   (let ((offset 0) (done nil))
     (dolist (line (plist-get code :lines))
       (unless done
-        (pcase-let ((`(,lstart . ,lend) line))
-          (cond ((>= pos lend) (setq offset (+ offset (- lend lstart))))
-                ((<= pos lstart) (setq done t))
-                (t (setq offset (+ offset (- pos lstart)) done t))))))
+        (pcase-let ((`(,lstart ,lend . ,pad) line))
+          (cond ((>= pos lend) (setq offset (+ offset pad (- lend lstart))))
+                ((< pos lstart) (setq done t))
+                (t (setq offset (+ offset pad (- pos lstart)) done t))))))
     offset))
+
+(defun romacs-markdown-code--position (code offset)
+  "The position of the current buffer OFFSET characters into CODE's code,
+as `romacs-markdown-code--offset' counts them."
+  (let ((lines (plist-get code :lines)) (found nil) (end (car (plist-get code :body))))
+    (while (and lines (not found))
+      (pcase-let* ((`(,lstart ,lend . ,pad) (pop lines))
+                   (size (+ pad (- lend lstart))))
+        (if (< offset size)
+            (setq found (+ lstart (max 0 (- offset pad))))
+          (setq offset (- offset size) end lend))))
+    (or found end)))
 
 (defun romacs-markdown-code-open (code &optional pos)
   "Show CODE's code, a block of the current buffer, in a new buffer of its
@@ -221,11 +257,8 @@ read-only buffer opens as a copy (`romacs-markdown-code-open')."
                       (list :start (copy-marker start)
                             :beg (copy-marker (car body))
                             :end (copy-marker (cdr body) t)
-                            :open (save-excursion
-                                    (goto-char start)
-                                    (buffer-substring-no-properties start (line-end-position)))
-                            :close (buffer-substring-no-properties (cdr body) (plist-get code :end))
-                            :body-text (buffer-substring-no-properties (car body) (cdr body))))))
+                            :raw (romacs-markdown-code--raw code)
+                            :text (romacs-markdown-code-text code)))))
         ;; In the edit buffer, current as it is shown.
         (romacs-markdown-code-open code)
         (setq romacs-markdown-code--source source)
@@ -247,31 +280,26 @@ Signal a `user-error' if the block was deleted or modified since editing began."
          (end (marker-position (plist-get source :end)))
          (current (and start (<= (point-min) start) (<= start (point-max))
                        (romacs-markdown-code-at start)))
-         (cur-body (and current (plist-get current :body)))
-         (cur-open (and current
-                        (save-excursion
-                          (goto-char start)
-                          (buffer-substring-no-properties start (line-end-position))))))
+         (cur-body (and current (plist-get current :body))))
     (unless (and current
                  (= (plist-get current :start) start)
                  (= (car cur-body) beg)
                  (= (cdr cur-body) end)
-                 (string= cur-open (plist-get source :open))
-                 (string= (buffer-substring-no-properties end (plist-get current :end))
-                          (plist-get source :close))
-                 (string= (buffer-substring-no-properties beg end) (plist-get source :body-text)))
+                 (string= (romacs-markdown-code--raw current) (plist-get source :raw))
+                 (string= (romacs-markdown-code-text current) (plist-get source :text)))
       (user-error "The code block is gone or changed in its buffer"))
     current))
 
-(defun romacs-markdown-code--apply-write (current text before)
+(defun romacs-markdown-code--apply-write (current text before original)
   "Replace CURRENT's body in the widened source buffer with TEXT, lengthening
-its fences when needed, and return the mapped point position."
+its fences when needed.  Keep the matching ends of ORIGINAL and return
+the position corresponding to BEFORE."
   (let* ((start (plist-get current :start))
          (stop (plist-get current :end))
          (beg (car (plist-get current :body)))
          (end (cdr (plist-get current :body)))
-         (fmt (romacs-markdown-code--format-lines
-               text (romacs-markdown-code--line-info current) (plist-get current :prefix)))
+         (fmt (romacs-markdown-code--format-lines text (plist-get current :prefix)
+                                                 original (romacs-markdown-code--line-info current)))
          (formatted (car fmt))
          ;; An opening fence the text ends on has no line break yet.
          (open (if (or (string-empty-p text) (= beg (point-min)) (eq (char-before beg) ?\n)) "" "\n"))
@@ -293,21 +321,27 @@ its fences when needed, and return the mapped point position."
 (defun romacs-markdown-code--write-back ()
   "Put this buffer's code, all of it, in place of its block's, as the
 block writes it, lengthening the fences if needed, and return where point
-is there."
+is there.  Code left as it was opened writes nothing, whatever has become
+of the block."
   (let* ((source romacs-markdown-code--source)
          (pair (save-restriction
                  (widen)
                  (cons (buffer-substring-no-properties (point-min) (point-max))
                        (buffer-substring-no-properties (point-min) (point)))))
-         (text (car pair)))
-    ;; The closing fence starts its own line.
-    (unless (or (string-empty-p text) (string-suffix-p "\n" text)) (setq text (concat text "\n")))
+         (text (car pair))
+         (original (plist-get source :text)))
     (with-current-buffer (romacs-markdown-code--source-buffer)
-      (barf-if-buffer-read-only)
       (save-restriction
         (widen)
-        (romacs-markdown-code--apply-write
-         (romacs-markdown-code--verify-source source) text (cdr pair))))))
+        (if (string= text original)
+            (let* ((start (marker-position (plist-get source :start)))
+                   (current (romacs-markdown-code-at start)))
+              (if current (romacs-markdown-code--position current (length (cdr pair))) start))
+          (barf-if-buffer-read-only)
+          ;; The closing fence starts its own line.
+          (unless (or (string-empty-p text) (string-suffix-p "\n" text)) (setq text (concat text "\n")))
+          (romacs-markdown-code--apply-write
+           (romacs-markdown-code--verify-source source) text (cdr pair) original))))))
 
 (defun romacs-markdown-code--close (&optional pos)
   "Close this edit buffer and show its block's buffer, point at POS."
@@ -387,7 +421,7 @@ return result text, or nil when evaluation is disabled or declined."
                    output
                  (concat output "\n")))
          (fence (make-string (romacs-markdown-code--needed-fence body ?\` 3) ?\`))
-         (body-text (car (romacs-markdown-code--format-lines body nil prefix))))
+         (body-text (car (romacs-markdown-code--format-lines body prefix))))
     (concat prefix fence "results\n" body-text prefix fence "\n")))
 
 (defun romacs-markdown-code--blank-line-re (prefix)
@@ -479,15 +513,15 @@ line of its code, or the empty final line of an unclosed block at EOF."
              (= bol end (plist-get code :end) doc-end)))))
 
 (defun romacs-markdown-code--line-at (code bol eol)
-  "For the line BOL..EOL inside CODE, return (INDEX . CONTENT-START), or
-\(N . BOL) for the synthetic final line at EOF."
+  "For the line BOL..EOL inside CODE, return (INDEX CONTENT-START . PAD), or
+\(N BOL . 0) for the synthetic final line at EOF."
   (let ((lines (plist-get code :lines)) (idx 0) (found nil))
     (while (and lines (not found))
-      (pcase-let ((`(,lstart . ,_) (car lines)))
+      (pcase-let ((`(,lstart ,_ . ,pad) (car lines)))
         (when (and (<= bol lstart) (<= lstart eol))
-          (setq found (cons idx lstart))))
+          (setq found `(,idx ,lstart . ,pad))))
       (setq lines (cdr lines) idx (1+ idx)))
-    (or found (cons idx bol))))
+    (or found `(,idx ,bol . 0))))
 
 (defun romacs-markdown-code--indentation (code line)
   "The whitespace CODE's language indents its LINE (0 the first) with."
@@ -509,20 +543,17 @@ line of its code, or the empty final line of an unclosed block at EOF."
   "Indent the current line, one of CODE's, as its language does: after
 the prefix the block's lines follow."
   (pcase-let* ((bol (line-beginning-position))
-               (eol (line-end-position))
-               (`(,line-idx . ,own) (romacs-markdown-code--line-at code bol eol))
+               (`(,line-idx ,own . ,pad) (romacs-markdown-code--line-at code bol (line-end-position)))
                (prefix (plist-get code :prefix))
-               (orig-prefix (buffer-substring-no-properties bol own))
+               (orig-prefix (romacs-markdown-code--own-prefix (buffer-substring-no-properties bol own) pad))
                (to (save-excursion (goto-char own) (skip-chars-forward " \t") (point)))
-               (blank (= to eol))
                (indentation (romacs-markdown-code--indentation code line-idx))
-               (line-rest (buffer-substring-no-properties to eol))
-               (effective (romacs-markdown-code--line-prefix
-                           (concat indentation line-rest)
-                           (and (< line-idx (length (plist-get code :lines)))
-                                (cons orig-prefix blank))
-                           prefix))
-               (new (if (string-empty-p indentation) orig-prefix (concat effective indentation)))
+               (base (if (string-empty-p orig-prefix) prefix orig-prefix))
+               (padding (max 0 (- (romacs-markdown-code--trailing-columns prefix)
+                                  (romacs-markdown-code--trailing-columns base))))
+               (effective (concat base (make-string padding ?\s)))
+               (new (if (string-empty-p indentation) orig-prefix
+                      (concat (romacs-markdown-code--line-prefix indentation effective) indentation)))
                (in-indentation (<= (point) to)))
     (unless (string= new (buffer-substring-no-properties bol to))
       (save-excursion (goto-char bol) (delete-region bol to) (insert new)))

@@ -74,6 +74,10 @@ pub enum RowKind {
     Surface,
 }
 
+/// Glyphs of rows read as a frame's, whole rows at a time: the thread's
+/// count of them (`call_count`).
+pub const GLYPHS_READ: &str = "render.glyphs-read";
+
 /// The inks of each of a line's face slots, one palette entry each.
 pub const INKS_PER_SLOT: usize = RowInk::ALL.len();
 
@@ -277,6 +281,7 @@ pub struct PlacedRow {
 impl PlacedRow {
     /// Its glyphs as a frame's.
     pub fn glyphs(&self) -> impl Iterator<Item = FrameGlyph> + '_ {
+        crate::call_count::add(GLYPHS_READ, self.row.glyphs.len() as u64);
         self.row.glyphs.iter().map(|glyph| view::glyph(self, glyph))
     }
 

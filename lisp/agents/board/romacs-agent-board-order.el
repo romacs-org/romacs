@@ -7,8 +7,9 @@
 ;; Busy threads change many times a second.  Their rows change in place:
 ;; a row moves only when its thread comes to another group (needs you,
 ;; failed, at work, done, idle), all such moves together, and none while
-;; the user picks a row.  Opening or reverting the board, or another
-;; view, sorts it anew.
+;; the user picks a row.  A project's section keeps its place whatever goes
+;; on in it.  Opening or reverting the board, or another view, sorts it
+;; anew.
 
 ;;; Code:
 (require 'cl-lib)
@@ -26,7 +27,8 @@ They stay as long again after each key in the board.  0 moves them at once."
   "The least seconds between two draws that only the threads' work asks for.")
 
 (defvar-local romacs-agent-board--order nil
-  "The order drawn last, as (VIEW MOVED-AT . IDS), or nil to sort anew.")
+  "The order drawn last, as (VIEW MOVED-AT PLACES . SECTIONS), or nil to sort
+anew: PLACES each row's id and its section, SECTIONS those in order.")
 
 (defvar-local romacs-agent-board--order-timer nil "The timer of moves held back.")
 (defvar-local romacs-agent-board--draw-timer nil "The timer of a draw held back.")
@@ -43,13 +45,17 @@ They stay as long again after each key in the board.  0 moves them at once."
 (defun romacs-agent-board--row-priority (row)
   (romacs-agent-board--priority (plist-get row :key) (plist-get row :worker-asks)))
 
-(defun romacs-agent-board--group (row)
-  "The rank of ROW's group: a thread and its workers at work are one."
-  (romacs-agent-ui--rank (pcase (romacs-agent-board--row-priority row)
+(defun romacs-agent-board--rank (key)
+  "The rank of KEY's group: all that asks is one, and all at work."
+  (romacs-agent-ui--rank (pcase key
                            ('question 'approval)
                            ((or 'waiting 'queued 'watching) 'working)
                            ('nil 'settled)
-                           (key key))))
+                           (_ key))))
+
+(defun romacs-agent-board--group (row)
+  "The rank of ROW's group: a thread and its workers at work are one."
+  (romacs-agent-board--rank (romacs-agent-board--row-priority row)))
 
 (defun romacs-agent-board--grouped (rows)
   "ROWS by group, each group's in the order they have."
@@ -87,21 +93,45 @@ They stay as long again after each key in the board.  0 moves them at once."
       (and (>= (- (float-time) moved-at) romacs-agent-board-still-seconds)
            (not (romacs-agent-board--picking-p)))))
 
+(defun romacs-agent-board--own-section (row)
+  "The section ROW belongs in: what needs the user first, else its project's."
+  (if (memq (romacs-agent-board--row-priority row) '(approval question failed unstarted)) 'needs
+    (plist-get row :cwd)))
+
+(defun romacs-agent-board--sections-of (rows held)
+  "The sections of ROWS, those HELD in their order, a new one after the one
+it follows in ROWS; what needs the user is always first."
+  (let* ((names (seq-uniq (mapcar (lambda (row) (plist-get row :section)) rows)))
+         (rows (mapcar (lambda (name) (list :id name)) (remq 'needs names))))
+    (append (and (memq 'needs names) '(needs))
+            (mapcar (lambda (row) (plist-get row :id)) (romacs-agent-board--held rows held)))))
+
 (defun romacs-agent-board--in-order (rows view)
-  "ROWS, sorted, in the order this board's VIEW keeps; moves due happen now,
-others in a while."
-  (pcase-let* ((`(,held-view ,moved-at . ,ids) romacs-agent-board--order)
-               (held (and ids (equal held-view view)))
-               (still (if held (romacs-agent-board--held rows ids) rows))
-               (grouped (if held (romacs-agent-board--grouped still) rows))
-               (moves (not (cl-every #'eq still grouped)))
-               (move (and moves (romacs-agent-board--may-move-p moved-at)))
-               (shown (if move grouped still)))
-    (when (and moves (not move)) (romacs-agent-board--move-later))
-    (setq romacs-agent-board--order
-          (cons view (cons (if (and held (not move)) moved-at (float-time))
-                           (mapcar (lambda (row) (plist-get row :id)) shown))))
-    shown))
+  "ROWS, sorted, in the order this board's VIEW keeps, each with the
+:section it shows in; moves due happen now, others in a while."
+  (pcase-let* ((`(,held-view ,moved-at ,places . ,sections) romacs-agent-board--order)
+               (held (and places (equal held-view view)))
+               (was (make-hash-table :test #'equal))
+               (still (if held (romacs-agent-board--held rows (mapcar #'car places)) rows))
+               (grouped (if held (romacs-agent-board--grouped still) rows)))
+    (when held (pcase-dolist (`(,id . ,section) places) (puthash id section was)))
+    (cl-flet ((own (row) (romacs-agent-board--own-section row))
+              (kept (row) (gethash (plist-get row :id) was (romacs-agent-board--own-section row))))
+      (let* ((moves (not (and (cl-every #'eq still grouped)
+                              (cl-every (lambda (row) (equal (own row) (kept row))) still))))
+             (move (and moves (romacs-agent-board--may-move-p moved-at)))
+             (shown (mapcar (lambda (row) (append row (list :section (if move (own row) (kept row)))))
+                            (if move grouped still))))
+        (when (and moves (not move)) (romacs-agent-board--move-later))
+        (setq romacs-agent-board--order
+              (cl-list* view (if (and held (not move)) moved-at (float-time))
+                        (mapcar (lambda (row) (cons (plist-get row :id) (plist-get row :section))) shown)
+                        (romacs-agent-board--sections-of shown (and held sections))))
+        shown))))
+
+(defun romacs-agent-board--sections ()
+  "The sections of the rows ordered last, in their order."
+  (nthcdr 3 romacs-agent-board--order))
 
 (defun romacs-agent-board--timer (variable seconds function)
   "Keep one timer in this buffer's VARIABLE, calling FUNCTION here in SECONDS."

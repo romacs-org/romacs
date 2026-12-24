@@ -76,9 +76,8 @@ reads none)."
       (should (equal (margins (list (list 40 3 shot) (list 30 5 shot))) '(0))))))
 
 (ert-deftest romacs-agent-log-images-the-composer-shows-its-links ()
-  ;; The composer's link shows as its file's name and its image under the
-  ;; draft, by overlays: its text stays what is sent.  Typing keeps them
-  ;; and reads no file; a link broken by an edit shows its text again.
+  ;; An overlay labels the link with its file name.  Typing after the link
+  ;; reuses its overlay without reading the file again.
   (romacs-agent-log-images-tests--with
     (with-temp-buffer
       (let ((start (point-min-marker)) (reads 0)
@@ -87,23 +86,15 @@ reads none)."
                    (lambda (file) (cl-incf reads) (funcall header file))))
           (insert (romacs-agent-log-images-link shot))
           (romacs-agent-log-images-composer start)
-          (pcase-let ((`(,links . ,block) romacs-agent-log-images--composer))
+          (let ((links romacs-agent-log-images--composer))
             (should (equal (overlay-get (car links) 'display) "▣ shot.png"))
-            (should (string-prefix-p "\n  " (overlay-get block 'after-string)))
+            (should (equal (overlays-in (point-min) (point-max)) links))
             (should (= reads 1))
             (insert " why")
             (romacs-agent-log-images-composer start)
-            (should (eq (car romacs-agent-log-images--composer) links))
-            (should (= (overlay-end block) (point-max)))
+            (should (eq romacs-agent-log-images--composer links))
             (should (= reads 1))
             (should (equal (buffer-string) (format "[image](%s) why" shot)))
-            ;; Its last character deleted, the images follow the new end.
-            (delete-char -1)
-            (romacs-agent-log-images-composer start)
-            (should (eq (cdr romacs-agent-log-images--composer) block))
-            (should (= (overlay-end block) (point-max)))
-            (insert "y")
-            (romacs-agent-log-images-composer start)
             (delete-region (- (point-max) 5) (point-max))
             (romacs-agent-log-images-composer start)
             (should-not romacs-agent-log-images--composer)
@@ -111,6 +102,7 @@ reads none)."
             ;; A link to no file shows its text, and typing reads it no more.
             (insert ") [image](/no/such.png)")
             (romacs-agent-log-images-composer start)
+            (should-not (overlay-get (car (last romacs-agent-log-images--composer)) 'display))
             (setq reads 0)
             (insert "x")
             (romacs-agent-log-images-composer start)

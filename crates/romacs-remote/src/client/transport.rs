@@ -63,12 +63,13 @@ fn bootstrap_script(serve: Serve) -> String {
         Serve::Deploy => (NO_AGENT, "deploying romacs-remote needs python3, which the remote host lacks"),
         Serve::Stdio | Serve::Daemon => (FIND_AGENT, "neither romacs-remote nor python3 found on remote host"),
     };
+    let mode = if serve == Serve::Deploy { " deploy" } else { "" };
     format!(
         "{find}if [ -n \"$BIN\" ]; then exec \"$BIN\" {}; fi; \
          if command -v python3 >/dev/null 2>&1; then \
          printf 'RMPY3\\n'; \
          exec python3 -u -c 'import sys; n=int(sys.stdin.buffer.readline()); \
-         exec(compile(sys.stdin.buffer.read(n),\"<romacs-remote>\",\"exec\"))'; \
+         exec(compile(sys.stdin.buffer.read(n),\"<romacs-remote>\",\"exec\"))'{mode}; \
          fi; \
          echo 'romacs-remote: {missing}' >&2; exit 127",
         serve.subcommand()
@@ -376,7 +377,7 @@ fn build_ssh_command(hops: &[Hop], remote_cmd: &str) -> Result<Command, RpcError
     ]);
     cmd.args(["-o", &control_path_arg()?]);
     if hops.len() > 1 {
-        let jumps: Vec<String> = hops[..hops.len() - 1].iter().map(format_ssh_dest).collect();
+        let jumps: Vec<String> = hops[..hops.len() - 1].iter().map(ssh_jump).collect();
         cmd.args(["-J", &jumps.join(",")]);
     }
     if let Some(target) = hops.last() {
@@ -392,6 +393,16 @@ fn build_ssh_command(hops: &[Hop], remote_cmd: &str) -> Result<Command, RpcError
 /// What has any login shell run SCRIPT in `sh`: SSH hands it one line.
 fn login_command(script: &str) -> String {
     format!("exec sh -c '{}'", script.replace('\'', r"'\''"))
+}
+
+fn ssh_jump(hop: &Hop) -> String {
+    let user = hop.user.as_ref().map_or_else(String::new, |user| format!("{user}@"));
+    let port = hop.port.map_or_else(String::new, |port| format!(":{port}"));
+    if hop.host.contains(':') {
+        format!("{user}[{}]{port}", hop.host)
+    } else {
+        format!("{user}{}{port}", hop.host)
+    }
 }
 
 fn format_ssh_dest(hop: &Hop) -> String {
@@ -415,6 +426,23 @@ fn ssh_config_has_host(host: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ssh_keeps_jump_ports() {
+        for port in ["", "#2222"] {
+            let path = format!("/ssh:a@[::1]#2200|ssh:[::2]|ssh:[::3]{port}:/");
+            let route = romacs_remote_proto::path::parse_remote_path(&path).expect("route");
+            let command = build_ssh_command(&route.hops, "true").expect("ssh");
+            let mut args = command.get_args();
+            assert!(args.any(|arg| arg == "-J"));
+            assert_eq!(args.next().and_then(|arg| arg.to_str()), Some("a@[::1]:2200,[::2]"));
+            if !port.is_empty() {
+                assert_eq!(args.next().and_then(|arg| arg.to_str()), Some("-p"));
+                assert_eq!(args.next().and_then(|arg| arg.to_str()), Some("2222"));
+            }
+            assert_eq!(args.next().and_then(|arg| arg.to_str()), Some("::3"));
+        }
+    }
 
     /// The file system of a host whose path has a `romacs-remote` that only says
     /// WORDS, and how to connect to it as SSH would.
@@ -444,9 +472,45 @@ mod tests {
         assert!(refused.message.contains("romacs-remote-deploy"), "{refused:?}");
 
         let conn = connect(Serve::Deploy, &path).expect("the Python agent");
-        crate::client::ops::install(&conn, b"#!/bin/sh\necho deployed >&2\n".to_vec(), &mut || false).expect("install");
-        let deployed = connect(Serve::Stdio, &path).map(drop).expect_err("no agent");
-        assert!(deployed.message.ends_with("deployed"), "{deployed:?}");
+        let agent = format!("#!/usr/bin/env python3\n{FALLBACK_PYTHON_AGENT}");
+        crate::client::ops::install(&conn, agent.into_bytes(), &mut || false).expect("install");
+        assert_eq!(connect(Serve::Stdio, &path).expect("upgraded").hello.backend, "python3-fallback");
+    }
+
+    #[test]
+    fn a_failed_start_leaves_the_host_usable() {
+        use crate::client::ops::install;
+
+        let (home, connect) = old_host("");
+        std::fs::remove_file(home.path().join("romacs-remote")).expect("Python-only host");
+        let path = std::env::var("PATH").expect("path");
+        for tool in ["sh", "python3"] {
+            let program = std::env::split_paths(&path).map(|dir| dir.join(tool)).find(|bin| bin.is_file()).expect("tool");
+            std::os::unix::fs::symlink(program, home.path().join(tool)).expect("link");
+        }
+        let conn = connect(Serve::Deploy, &path).expect("deploy");
+        let bad = b"#!/no/such/interpreter\n".to_vec();
+        install(&conn, bad.clone(), &mut || false).expect_err("missing loader");
+        assert_eq!(connect(Serve::Stdio, "/nonexistent").expect("fallback").hello.backend, "python3-fallback");
+
+        for (body, detail) in [("echo missing-lib >&2; exit 127", "missing-lib"), ("exit 1", "RMTR"), ("exec sleep 60", "timed out")] {
+            let script = format!("#!/bin/sh\n{body}\n");
+            let err = install(&conn, script.into_bytes(), &mut || false).expect_err("failed startup");
+            assert!(err.message.contains(detail), "{err:?}");
+            assert!(!home.path().join(".cache/romacs/bin/romacs-remote").exists());
+        }
+
+        let good = b"#!/bin/sh\nif [ \"$1\" = stdio ]; then printf RMTR; exit; fi\nexec cat\n";
+        let bin = install(&conn, good.to_vec(), &mut || false).expect("install");
+        conn.close();
+        assert!(connect(Serve::Stdio, &path).is_err());
+        assert_eq!(std::fs::read(&bin).expect("survives disconnect"), good);
+        let mut running = Command::new(&bin).stdin(Stdio::piped()).spawn().expect("another session");
+        let next = connect(Serve::Deploy, &path).expect("redeploy");
+        install(&next, bad, &mut || false).expect_err("missing loader");
+        assert_eq!(std::fs::read(&bin).expect("previous installation"), good);
+        assert!(running.try_wait().expect("status").is_none());
+        assert!(running.wait().expect("close stdin").success());
     }
 
     #[test]

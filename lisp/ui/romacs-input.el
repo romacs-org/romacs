@@ -323,13 +323,13 @@ BUFFER defaults to the current buffer."
           (romacs-input-session-suspended-p session) t
           (romacs-input-session-last-geom session) nil)
     (when return-p
-      (romacs-input--restore-focus (romacs-input-session-owner session) win root))
+      (romacs-floater-return-focus root win (romacs-input-session-owner session)))
     (romacs-input-sync-pill session win)))
 
 (defun romacs-input--session-geometry (session win root)
   "Compute `romacs-input-geometry' for SESSION over WIN on ROOT."
   (let ((edges (window-edges win t nil t))
-        (border (if romacs-layer-glass romacs-input--padding 1)))
+        (border (if romacs-layer-glass (romacs-input--look :padding) 1)))
     (cons edges
           (romacs-input-geometry
            (- (nth 2 edges) (nth 0 edges)) (- (nth 3 edges) (nth 1 edges))
@@ -425,7 +425,7 @@ When INITIAL-TEXT is a character or string, insert it at the end of BUFFER."
             (romacs-input-session-last-geom session) nil)
       (romacs-input--hide-frame frame)
       (when return-p
-        (romacs-input--restore-focus (romacs-input-session-owner session) win root))
+        (romacs-floater-return-focus root win (romacs-input-session-owner session)))
       (romacs-input-sync-pill session win))))
 
 (defun romacs-input-other-window (session count)
@@ -459,7 +459,7 @@ When INITIAL-TEXT is a character or string, insert it at the end of BUFFER."
             (romacs-input-session-frame session) nil
             (romacs-input-session-pill-frame session) nil)
       (when return-p
-        (romacs-input--restore-focus (romacs-input-session-owner session) win root))
+        (romacs-floater-return-focus root win (romacs-input-session-owner session)))
       (romacs-input--sync-hooks))))
 
 (defun romacs-input--follow (&optional _frame)

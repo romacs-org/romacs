@@ -266,7 +266,8 @@ def verdict(output, status):
     counts, execution = report['summary'], report['execution']
     slow = [(row['cpu'], name) for name, row in report['results'].items() if row.get('cpu', 0) > SLOW_CPU]
     local = any(row.get('defined_here') and row['outcome'] != 'skipped' for row in report['results'].values())
-    return dict(status='pass' if status == 0 else 'fail', reason=None, local=local, slow=slow,
+    skipped = counts['skipped'] == execution['selected']
+    return dict(status='fail' if status else 'skip' if skipped else 'pass', reason=None, local=local, slow=slow,
                 selected=execution['selected'], started=execution['started'],
                 completed=execution['terminal'], passed=counts['passed'],
                 failed=counts['failed'], skipped=counts['skipped'])
@@ -310,7 +311,7 @@ def report(result, logs):
     if logs:
         target = logs / (str(shown(path)).replace('/', '_') + '.log')
         target.write_text(result['output'], encoding='utf-8')
-    if result['status'] not in ('pass', 'empty'):
+    if result['status'] not in ('pass', 'skip', 'empty'):
         lines = [l for l in result['output'].split('\n') if not l.startswith(PREFIX)]
         print('\n'.join(lines), flush=True)
         if result['reason']:

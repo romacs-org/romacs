@@ -524,32 +524,32 @@ With prefix 3, restrict index to region."
       ;; buffer is empty - fill it
       (message "Building %s buffer..." buffer-name)
 
-      (setq buffer-read-only nil)
-      (insert (format
-               "INDEX <%s> on %s
+      (setq buffer-read-only t)
+      (let ((buffer-read-only nil))
+	(insert (format
+		 "INDEX <%s> on %s
 Restriction: <%s>
 SPC=view TAB=goto RET=goto+hide [e]dit [q]uit [r]escan [f]ollow [?]Help
 ------------------------------------------------------------------------------
 "
-               index-tag (reftex--abbreviate-name master)
-               (if (eq (car (car reftex-index-restriction-data)) 'toc)
-                   (nth 2 (car reftex-index-restriction-data))
-                 reftex-index-restriction-indicator)))
+		 index-tag (reftex--abbreviate-name master)
+		 (if (eq (car (car reftex-index-restriction-data)) 'toc)
+                     (nth 2 (car reftex-index-restriction-data))
+                   reftex-index-restriction-indicator)))
 
-      (if reftex-use-fonts
-          (put-text-property (point-min) (point)
-                             'face reftex-index-header-face))
-      (cursor-intangible-mode 1)
-      (add-text-properties (point-min) (point)
-                           '(cursor-intangible t
-                             front-sticky (cursor-intangible)
-                             rear-nonsticky (cursor-intangible)))
+	(if reftex-use-fonts
+            (put-text-property (point-min) (point)
+                               'face reftex-index-header-face))
+	(cursor-intangible-mode 1)
+	(add-text-properties (point-min) (point)
+                             '(cursor-intangible t
+						 front-sticky (cursor-intangible)
+						 rear-nonsticky (cursor-intangible)))
 
-      (reftex-insert-index docstruct index-tag)
-      (goto-char (point-min))
-      (run-hooks 'reftex-display-copied-context-hook)
-      (message "Building %s buffer...done." buffer-name)
-      (setq buffer-read-only t))
+	(reftex-insert-index docstruct index-tag)
+	(goto-char (point-min))
+	(run-hooks 'reftex-display-copied-context-hook)
+	(message "Building %s buffer...done." buffer-name)))
     (and locations (apply #'reftex-find-start-point (point) locations))
     (if reftex-index-restriction-indicator
         (message "Index restricted: <%s>" reftex-index-restriction-indicator))))

@@ -32,6 +32,20 @@
   "Pre-encoding text of this message, captured before `message-send-hook' runs.
 Named as `message-romacs-mail-replied-id', to reach the send buffer too.")
 
+(defun romacs-mail-sending-p ()
+  "Return non-nil while a send is queued or awaiting the daemon's answer."
+  (and romacs-mail--conn
+       (or (romacs-mail--conn-sends romacs-mail--conn)
+           (assoc "send" (romacs-mail--conn-queued romacs-mail--conn)))))
+
+(defun romacs-mail-send--query-exit ()
+  "Ask once before leaving queued mail or losing a send's reply."
+  (or noninteractive
+      (not (romacs-mail-sending-p))
+      (yes-or-no-p "Mail is still being sent and may be lost. Quit Romacs anyway? ")))
+
+(add-hook 'kill-emacs-query-functions #'romacs-mail-send--query-exit)
+
 (defvar romacs-mail-send--last-failed nil
   "Plist (:spool PATH :from ADDR :draft TEXT) of the last failed send.
 Its :buffer is the draft reopened for it, and its :unconfirmed is non-nil

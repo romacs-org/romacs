@@ -5,7 +5,7 @@
 
 use std::hash::{DefaultHasher, Hash, Hasher};
 
-use romacs_display_protocol::frame_glyphs::{FrameGlyph, FrameGlyphBuffer, GlyphRowRole, TextBlock};
+use romacs_display_protocol::frame_glyphs::{FrameGlyph, FrameGlyphBuffer, GlyphRowRole, RoundBox, TextBlock};
 use romacs_display_protocol::types::{Color, DisplayWindowId, Rect};
 
 use super::super::vertex::RoundedRectVertex;
@@ -82,7 +82,7 @@ pub(super) fn key(key: u64, frame: &FrameGlyphBuffer, segment: &Segment<'_>, ori
     let mut met = false;
     for block in frame.blocks.iter().filter(|block| segment.meets(block.window, block.bounds)) {
         // Its corners and outline are drawn apart from the rows.
-        let TextBlock { window: _, depth, bounds, clip, radius: _, fill, edge: _, rail, base } = block;
+        let TextBlock { window: _, depth, bounds, clip, radius: _, fill, edge: _, rail, base, within: _ } = block;
         let top = (bounds.y + REACH > segment.top).then(|| (bounds.y - origin).to_bits());
         let bottom = (bounds.bottom() - REACH < segment.bottom).then(|| (bounds.bottom() - origin).to_bits());
         (depth, top, bottom, [bounds.x, bounds.width, clip.x, clip.width].map(f32::to_bits)).hash(&mut h);
@@ -104,12 +104,21 @@ pub(super) struct BlockVertices {
     pub(super) rails: Vec<RoundedRectVertex>,
 }
 
-/// BLOCK's box in PARAMS' target, its sides on whole device pixels.
-fn placed(block: &TextBlock, params: &FrameParams<'_>) -> Rect {
-    let ((dx, dy), scale, b) = (params.offset, params.device_scale.get(), block.bounds);
+/// BLOCK's box in PARAMS' target (`snapped`).
+fn placed(block: &TextBlock, params: &FrameParams<'_>) -> Rect { snapped(block.bounds, params) }
+
+/// B in PARAMS' target, its sides on whole device pixels, one apart at least.
+fn snapped(b: Rect, params: &FrameParams<'_>) -> Rect {
+    let ((dx, dy), scale) = (params.offset, params.device_scale.get());
     let snap = |v: f32| (v * scale).round() / scale;
     let (x, y) = (snap(b.x + dx), snap(b.y + dy));
-    Rect::new(x, y, snap(b.right() + dx) - x, snap(b.bottom() + dy) - y)
+    Rect::new(x, y, (snap(b.right() + dx) - x).max(1.0 / scale), (snap(b.bottom() + dy) - y).max(1.0 / scale))
+}
+
+/// OUTER in PARAMS' target less the outline it has, and its corners' radius.
+fn inside(outer: &RoundBox, params: &FrameParams<'_>) -> (Rect, f32) {
+    let (b, edge) = (snapped(outer.bounds, params), if outer.edge { 1.0 / params.device_scale.get() } else { 0.0 });
+    (Rect::new(b.x + edge, b.y + edge, b.width - 2.0 * edge, b.height - 2.0 * edge), (outer.radius - edge).max(0.0))
 }
 
 /// PARAMS' frame's boxes by depth, each cut to its window's text area.
@@ -122,13 +131,18 @@ pub(super) fn vertices(params: &FrameParams<'_>) -> Vec<BlockVertices> {
         let depth = usize::from(block.depth);
         if depths.len() <= depth { depths.resize_with(depth + 1, BlockVertices::default); }
         let out = &mut depths[depth];
-        let add = |to: &mut Vec<RoundedRectVertex>, color: Option<Color>, border: f32, clip: Rect| {
+        let draw = |to: &mut Vec<RoundedRectVertex>, (b, radius): (Rect, f32), color: Option<Color>, border: f32, clip: Rect| {
             let Some(color) = color else { return };
             let start = to.len();
-            add_rounded_rect(to, b.x, b.y, b.width, b.height, border, block.radius, &color);
+            add_rounded_rect(to, b.x, b.y, b.width, b.height, border, radius, &color);
             clip_new_rounded_vertices(to, start, Some(&clip));
         };
-        add(&mut out.fills, block.fill, 0.0, clip);
+        let add = |to: &mut Vec<RoundedRectVertex>, color, border, clip| draw(to, (b, block.radius), color, border, clip);
+        // A square box in a round one is as much of that as lies in it.
+        if let Some(outer) = block.within {
+            let clip = Rect::new(b.x.max(clip.x), b.y.max(clip.y), b.right().min(clip.right()) - b.x.max(clip.x), b.bottom().min(clip.bottom()) - b.y.max(clip.y));
+            if clip.width > 0.0 && clip.height > 0.0 { draw(&mut out.fills, inside(&outer, params), block.fill, 0.0, clip); }
+        } else { add(&mut out.fills, block.fill, 0.0, clip); }
         add(&mut out.edges, block.edge, 1.0 / scale, clip);
         let width = (b.x + RAIL).min(clip.right()) - b.x.max(clip.x);
         if width > 0.0 { add(&mut out.rails, block.rail, 0.0, Rect::new(b.x.max(clip.x), clip.y, width, clip.height)); }

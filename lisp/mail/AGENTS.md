@@ -53,8 +53,8 @@ Mail UI for the `romacs-mail` daemon (NDJSON, `doc/mail-protocol.org`); thread l
 - `h` is `keymap-popup`'s menu key (`?` too) in every map: binding it breaks `?`.
 - `message-send-mail-function` gets `mail-header-separator` still in: call
   `mail-sendmail-undelimit-header`, strip `Fcc`; the daemon owns sent copies.
-- Tree: a row shows read when its viewer sends the `unread` removal
-  (`romacs-mail-tree-message-read`), skipping that `changed` (`romacs-mail-tree--own-changes`);
-  others refetch `tree`, redrawn in place; the viewer keeps point and window start.
+- Show a read immediately with `romacs-mail-tree-message-read`. Refresh once per burst of matching
+  `changed` events. Failed or unchanged tags emit none, so the next event can belong to another change.
+  Preserve point, selection, folds, marks and the viewer's window start.
 - A `tree` reply reads the index only; `snippets` events fill rows later and
   survive refetches: a cold disk never delays rows.  No hard-coded face colours, nor the theme's dim/comment shade.

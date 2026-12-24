@@ -16,31 +16,35 @@ before.
              (two a second while it blinks) and no others.  It blinks ten
              times, about ten seconds, which bounds how long a state is held.
   chat       an agent chat beside *scratch*, its turn running: the live
-             rule's clock, one frame a second, and no others.
+             rule's clock, one frame a second, and, on a real GPU, the
+             frames of the light that sweeps the rule, at most 33 a second.
   chat-poll  the same with a timer 20 times a second that changes nothing
              (the rate of the MCP endpoint's deferred poll): still the
-             clock's frames alone.
+             same frames alone.
 
-Every frame presented in any state answers a scene the evaluator sent
-(`scene_commits') and names `redisplay' alone as its reason.  A frame the
-render thread asked for itself (an effect left standing, a platform
-redraw) fails the state it shows up in.  That is narrower than "a named,
-wanted reason": these states have no effect of their own, so on a real GPU
-a wanted effect that outlasts the settling would fail them too, and would
-then need its reason allowed in its state.
+Every frame presented answers a scene the evaluator sent (`scene_commits')
+and names `redisplay' alone as its reason, except in the chat's two states
+on a real GPU: there the rule's light moves, and a frame may name `motion'
+(the window's motion clock, motion_clock.rs) instead or beside it.  Any
+other frame the render thread asked for itself (an effect left standing, a
+platform redraw) fails the state it shows up in, and so does `motion' in
+the idle and blink states, or in any on a software renderer, which draws no
+text animation.
 
 The chat is a session made in place, with no harness behind it: its state
 is `running', which is all the live rule and its timer read.
 
-A state that should draw must also be seen to: the blink and the chat's
-clock have a least number of frames, counted against the time the state
-was held, so a session that stopped drawing does not pass as one at rest.
+A state that should draw must also be seen to: the blink, the chat's clock
+and its light have a least number of frames, counted against the time the
+state was held, so a session that stopped drawing does not pass as one at
+rest.
 
 ROMACS_HARNESS_WLR_ENV (KEY=VALUE ...) is added to the session's
-environment, to run the private compositor on a real GPU, where effects
-the software renderer suppresses can stand.  Every process gets a private
-HOME/XDG tree and the compositor's WAYLAND_DISPLAY; DISPLAY is never set.
-labwc, wlr-randr and wtype come from --tools or PATH.
+environment, to run the private compositor on a real GPU, where what the
+software renderer suppresses moves: a run without it says nothing of
+motion.  Every process gets a private HOME/XDG tree and the compositor's
+WAYLAND_DISPLAY; DISPLAY is never set.  labwc, wlr-randr and wtype come
+from --tools or PATH.
 
 usage: rest_live.py --binary PATH --output DIR [--seconds 3..6] [--tools DIR]
 """
@@ -73,7 +77,7 @@ INIT = ''';; -*- lexical-binding: t -*-
                                      :turn-start (float-time) :dir rest-live-work :cwd rest-live-work)))
     (puthash (romacs-agent-id session) session romacs-agent--sessions)
     (delete-other-windows)
-    (romacs-agent-show session)
+    (romacs-agent-show session '(display-buffer-pop-up-window))
     (rest-live-record (cons 'shown (sort (mapcar (lambda (window) (buffer-name (window-buffer window)))
                                                  (window-list))
                                          #'string<)))))
@@ -88,6 +92,9 @@ COUNTS = ('redraw_requests', 'redraw_events', 'scene_commits', 'presents')
 # Seconds a line may follow the frame work it reports (frame_stats.rs
 # writes one a second), and then some for a loaded host.
 SETTLE = 2.5
+# The frames a second the motion clock keeps a loop to (motion_clock.rs,
+# LOOP_RATE), and the least that shows one moving on a loaded host.
+MOTION_RATE, LEAST_MOTION_RATE = 33, 5
 
 
 def stats(text):
@@ -110,6 +117,11 @@ def frames(first, last):
     out['presented'] = {name: count for name, count in reasons.items() if count}
     out['seconds'] = round((last['at_us'] - first['at_us']) / 1e6, 2)
     return out
+
+
+def scene_frames(state):
+    """STATE's frames that drew a scene, whatever else they were for."""
+    return state['presented'].get('redisplay', 0)
 
 
 def main_thread_percent(pid, seconds):
@@ -141,16 +153,24 @@ def measured(binary, args, output, report):
         if not ok:
             report['failures'].append(name)
 
-    def evaluators_only(name, state):
-        """Each frame answers a scene the evaluator sent.  The reason alone
-        does not say so: a frame the render pass asked to follow (an effect
-        it is still drawing) is named `redisplay' too, beside its effect.
-        The totals are compared, so two scenes drawn as one frame would
-        hide one frame nobody sent: the bounds on each state's rate hold
-        that, and idle is exact."""
-        others = {reason: count for reason, count in state['presented'].items() if reason != 'redisplay'}
-        check(f'{name}: no frame names a reason but redisplay', not others, state['presented'])
-        check(f'{name}: no frame but those the evaluator sent', state['presents'] <= state['scene_commits'] + 1, state)
+    def wanted_only(name, state, moving=False):
+        """Each frame answers a scene the evaluator sent or, in a state
+        whose text is MOVING, the motion clock.  The reason alone does not
+        say so: a frame the render pass asked to follow (an effect it is
+        still drawing) is named `redisplay' too, beside its effect.  The
+        totals are compared, so two scenes drawn as one frame would hide
+        one frame nobody sent: the bounds on each state's rate hold that,
+        and idle is exact."""
+        wanted = {'redisplay', 'motion'} if moving else {'redisplay'}
+        check(f'{name}: no frame names a reason but {" and ".join(sorted(wanted))}',
+              state['presented'].keys() <= wanted, state['presented'])
+        motion = state['presented'].get('motion', 0) if moving else 0
+        sent = max(scene_frames(state), state['presents'] - motion)
+        check(f'{name}: no frame but those the evaluator sent{" and motion" if moving else ""}',
+              sent <= state['scene_commits'] + 1, state)
+        if moving:
+            check(f'{name}: its light moves', motion >= LEAST_MOTION_RATE * state['window_seconds'], state)
+            check(f'{name}: its light keeps to the motion clock', motion <= MOTION_RATE * state['seconds'] + 2, state)
 
     # The compositor's own renderer on a real GPU, when asked.
     gpu = dict(pair.split('=', 1) for pair in os.environ.get('ROMACS_HARNESS_WLR_ENV', '').split())
@@ -168,6 +188,10 @@ def measured(binary, args, output, report):
         report['renderer'] = next((line for line in log.read_text(errors='replace').splitlines()
                                    if line.startswith('romacs: gpu ')), None)
 
+        # A real GPU alone draws text animations; a session that does not name
+        # its renderer is allowed none.
+        gpu_drawn = report['renderer'] is not None and 'type=Cpu' not in report['renderer']
+
         idle = report['idle'] = held(log, process.pid, seconds)
         check('idle: no frame is presented', idle['presents'] == 0 and not idle['presented'], idle)
         check('idle: no redraw is asked for', idle['redraw_requests'] == 0 and idle['redraw_events'] == 0, idle)
@@ -179,7 +203,7 @@ def measured(binary, args, output, report):
         # hold.  Half its frames, by the time held, say it blinks.
         enter('F5', 'blink')
         blink = report['blink'] = held(log, process.pid, seconds)
-        evaluators_only('blink', blink)
+        wanted_only('blink', blink)
         check('blink: it blinks', blink['presents'] >= seconds, blink)
         check('blink: two frames a second and no more', blink['presents'] <= 2 * blink['seconds'] + 2, blink)
 
@@ -188,15 +212,15 @@ def measured(binary, args, output, report):
               '(shown "*agent: at rest*" "*scratch*")' in tl.records(records), tl.records(records))
         tl.quiet(process, .5, args.timeout)
         chat = report['chat'] = held(log, process.pid, seconds)
-        evaluators_only('chat', chat)
-        check('chat: its clock ticks', chat['presents'] >= seconds - 2, chat)
-        check('chat: one frame a second and no more', chat['presents'] <= chat['seconds'] + 2, chat)
+        wanted_only('chat', chat, gpu_drawn)
+        check('chat: its clock ticks', scene_frames(chat) >= seconds - 2, chat)
+        check('chat: one scene a second and no more', scene_frames(chat) <= chat['seconds'] + 2, chat)
 
         enter('F7', 'chat-poll')
         poll = report['chat_poll'] = held(log, process.pid, seconds)
-        evaluators_only('chat-poll', poll)
-        check('chat-poll: the clock still ticks', poll['presents'] >= seconds - 2, poll)
-        check('chat-poll: a timer that changes nothing presents nothing', poll['presents'] <= poll['seconds'] + 2, poll)
+        wanted_only('chat-poll', poll, gpu_drawn)
+        check('chat-poll: the clock still ticks', scene_frames(poll) >= seconds - 2, poll)
+        check('chat-poll: a timer that changes nothing presents nothing', scene_frames(poll) <= poll['seconds'] + 2, poll)
 
 
 def main():

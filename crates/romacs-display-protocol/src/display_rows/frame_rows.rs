@@ -71,6 +71,17 @@ impl FrameRow {
         }
     }
 
+    /// Whether it may show text of WINDOW between TOP and BOTTOM: a run may,
+    /// a placed row says so with no look at its glyphs.
+    #[must_use]
+    pub fn may_show_text(&self, window: u64, (top, bottom): (f32, f32)) -> bool {
+        let Self::Placed(placed) = self else { return true };
+        placed.role.is_text_row()
+            && placed.window.get().cast_unsigned() == window
+            && placed.origin.1 + placed.row.extent.1 > top
+            && placed.origin.1 + placed.row.extent.0 < bottom
+    }
+
     /// Its glyph AT, as a frame's.
     #[must_use]
     pub fn glyph(&self, at: usize) -> Option<FrameGlyph> {
@@ -82,6 +93,7 @@ impl FrameRow {
 
     /// Its glyphs, as a frame's.
     pub fn glyphs(&self) -> impl Iterator<Item = FrameGlyph> + '_ {
+        crate::call_count::add(super::GLYPHS_READ, self.len() as u64);
         (0..self.len()).filter_map(|at| self.glyph(at))
     }
 
@@ -91,6 +103,7 @@ impl FrameRow {
             Self::Loose { glyphs, .. } => &glyphs[..],
             Self::Placed(_) => &[],
         };
+        crate::call_count::add(super::GLYPHS_READ, run.len() as u64);
         let placed = matches!(self, Self::Placed(_)).then(|| self.glyphs().map(Cow::Owned));
         run.iter().map(Cow::Borrowed).chain(placed.into_iter().flatten())
     }

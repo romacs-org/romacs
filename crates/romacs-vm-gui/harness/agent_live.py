@@ -576,15 +576,11 @@ def providers(args, base):
         a.idle(first)
         a.idle(other)
         started = {'default': a.config_dirs(first), 'claude2': a.config_dirs(other)}
-        # The board names each session's harness, its account on hover.
+        # The board's footer names a session's harness, its account on hover.
         hovers = parity_live.read_sexp(a.eval('(progn (require (quote romacs-agent-board)) (with-temp-buffer (romacs-agent-board-mode) '
-                                              '(romacs-list-draw (romacs-agent-board-rows (romacs-agent-summary nil) '
-                                              'nil (romacs-agent-board--view)) 120) '
-                                              '(let ((pos (point-min)) (found nil)) '
-                                              '(while (setq pos (next-single-property-change pos (quote help-echo))) '
-                                              '(let ((h (get-text-property pos (quote help-echo)))) '
-                                              '(when (and (stringp h) (string-prefix-p "account " h)) (push (substring h 8) found)))) '
-                                              'found)))'))
+                                              '(mapcar (lambda (row) (string-remove-prefix "account " '
+                                              '(get-text-property 0 (quote help-echo) (romacs-agent-board-details row)))) '
+                                              '(romacs-agent-board-rows (romacs-agent-summary nil) nil (romacs-agent-board--view)))))'))
         shown = sorted(set(hovers or []))
         a.eval(f'(romacs-agent-stop {a.s(other)})')
         until(lambda: a.state(other) in ('ended', 'detached'), 15, 'session ended')
@@ -4840,9 +4836,9 @@ def chat_images(args, base):
     """Images in the chat as links to their files (romacs-agent-log-images.el),
     by real keys: C-c C-a with a screenshot in the clipboard links the saved
     file, copying nothing; with an image of no file, saves it once in the
-    screenshots directory; a link pasted in shows its image too.  The
-    composer and the sent message show each image under the text, the
-    harness gets the links as typed.  Shots across UI_THEMES."""
+    screenshots directory.  The composer labels the links, the sent
+    message shows the images, and the harness gets the links as typed.
+    Shots across UI_THEMES."""
     a = Agents(args, base, 'ci')
     try:
         a.up()
@@ -4866,11 +4862,10 @@ def chat_images(args, base):
                 f'(with-current-buffer {chat} (buffer-substring-no-properties romacs-agent-log--input (point-max)))'))
 
         def drawn():
-            """The composer's drawn links' files, and whether images show under it."""
-            files, block = parity_live.read_sexp(a.eval(
-                f'(with-current-buffer {chat} (list (cons 0 (mapcar (lambda (o) (overlay-get o (quote romacs-agent-log-image))) '
-                '(car romacs-agent-log-images--composer))) (if (cdr romacs-agent-log-images--composer) 1 0)))'))
-            return [files[1:], block == 1]
+            """The composer's drawn links' files."""
+            return parity_live.read_sexp(a.eval(
+                f'(with-current-buffer {chat} (cons 0 (mapcar (lambda (o) (overlay-get o (quote romacs-agent-log-image))) '
+                'romacs-agent-log-images--composer)))'))[1:]
 
         def copy(path):
             with path.open('rb') as image:
@@ -4915,7 +4910,7 @@ def chat_images(args, base):
         subprocess.run(['wl-copy', f'[image]({typed})'], env=a.env, check=True, timeout=15)
         a.keys('-M', 'ctrl', '-k', 'y', '-m', 'ctrl')
         try:
-            until(lambda: len(drawn()[0]) == 2, 10, 'the pasted link drawn')
+            until(lambda: len(drawn()) == 2, 10, 'the pasted link drawn')
         except RuntimeError as error:
             raise RuntimeError(f'{error}: {composer()!r} {drawn()!r}') from None
         result['typed_drawn'] = drawn()
@@ -4925,10 +4920,10 @@ def chat_images(args, base):
             shots.append(picture(f'{theme}-composer'))
         result['shots'] = shots
         result['ok'] = (result['screenshot'] == f'say look at [image]({shot}) what is wrong'
-                        and result['screenshot_drawn'] == [[str(shot)], True]
+                        and result['screenshot_drawn'] == [str(shot)]
                         and result['screenshots_after'] == [shot.name]
                         and result['echoed'] and result['loose_saved']
-                        and result['typed_drawn'] == [[str(saved[0]), str(typed)], True]
+                        and result['typed_drawn'] == [str(saved[0]), str(typed)]
                         and not result['session_copies'])
         return result
     finally:

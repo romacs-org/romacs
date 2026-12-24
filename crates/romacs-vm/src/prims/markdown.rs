@@ -40,7 +40,7 @@ fn markdown_labels(cx, beg: Value, end: Value) {
 // buffer, one Markdown document: each (KIND START END . PLIST) in document
 // order, nested ones after their container. KIND is `heading', `code',
 // `table', `item', `quote', `rule' or `html'; PLIST has `:depth', and
-// `:level' (heading), `:language' and `:body' (code), `:ordered' (item).
+// `:level' (heading), `:language', `:body' and `:lines' (code), `:ordered' (item).
 defsubr! { name = "romacs-markdown--blocks", gnu = "romacs:markdown", effect = Reads,
 fn markdown_blocks(cx, beg: Value, end: Value) {
     cx.markdown_blocks(beg, end)
@@ -48,8 +48,7 @@ fn markdown_blocks(cx, beg: Value, end: Value) {
 
 // (romacs-markdown--table-grid SOURCE WIDTH FACES &optional LITERAL LABELS LINKS):
 // SOURCE, a pipe table, drawn at most WIDTH columns wide: its header, then
-// its rows, ruled below the header and between the rows when one takes more
-// lines than one. Columns share the width by what they hold and stand as the source
+// its rows, ruled below the header and between the rows. Columns share the width by what they hold and stand as the source
 // aligns them, cells wrap at spaces, and a table too wide for its narrowest
 // columns is drawn as panels of columns, each with its header. Its kinds'
 // faces come from FACES, as `romacs-markdown--fontify' takes them. When
@@ -58,11 +57,12 @@ fn markdown_blocks(cx, beg: Value, end: Value) {
 // labels defined outside SOURCE. LINKS are SOURCE's links, each (BEG END
 // LABEL DEST) with offsets from 0: their text gets
 // `romacs-markdown-link-target' (LABEL . DEST), but for an empty DEST.
-// Return (GRID NATURAL-WIDTH PIECES RULES), or nil when SOURCE holds no
+// Return (GRID NATURAL-WIDTH PIECES RULES STARTS), or nil when SOURCE holds no
 // table: GRID ends in a newline if SOURCE does, PIECES is a vector of each
 // stretch of SOURCE's text it shows, in GRID's order, as three elements,
-// its offset in GRID, its offset in SOURCE and its length, and RULES are
-// the lines ruled below, each (BEG . END), as wide as the table.
+// its offset in GRID, its offset in SOURCE and its length, RULES are
+// the lines ruled below, each (BEG . END), as wide as the table, and STARTS
+// is where each column but the first starts, nil with more panels than one.
 defsubr! { name = "romacs-markdown--table-grid", gnu = "romacs:markdown", effect = Reads,
 fn markdown_table_grid(cx, source: Value, width: Value, faces: Value; optional literal: Value, labels: Value, links: Value) {
     cx.markdown_table_grid([source, width, faces, literal, labels, links])
@@ -99,7 +99,7 @@ fn markdown_links(cx, beg: Value, end: Value) {
 
 // (romacs-markdown--table-align SOURCE): SOURCE, a pipe table, its columns
 // padded to their widest cell on the side its delimiter row names; nil when
-// SOURCE holds no table.
+// SOURCE holds no table, an error when a row has more cells than its header.
 defsubr! { name = "romacs-markdown--table-align", gnu = "romacs:markdown", effect = Reads,
 fn markdown_table_align(cx, source: Value) {
     cx.markdown_table_align(source)

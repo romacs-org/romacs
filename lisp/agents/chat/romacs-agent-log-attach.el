@@ -329,8 +329,6 @@ the separator, written again, takes that line's start with it."
    :redisplay (lambda ()
                 (romacs-agent-log-attach--redisplay)
                 (when refit (funcall refit))))
-  ;; The chips show the composer's images: not again under the draft.
-  (setq romacs-agent-log-images-under-draft nil)
   (add-hook 'after-change-functions #'romacs-agent-log-attach--changed 90 t)
   (add-hook 'romacs-agent-log-draft-replaced-hook #'romacs-agent-log-attach--draft-replaced nil t))
 
