@@ -35,8 +35,14 @@ them to (`romacs-agent--takes-ends-p'), or is cancelled: a newer end
 answered leaves an older one still on its way, or not yet known, marked."
   (unless (and (not (romacs-agent-cancelled session))
                (romacs-agent--takes-ends-p (plist-get (romacs-agent-options session) :parent))
-               (or (gethash session romacs-agent-tools--held) (romacs-agent--ends-unknown-p session)
-                   (cl-some (lambda (end) (romacs-agent-tools--wanted-p session (car end))) (romacs-agent-ends session))))
+               (or (memq (romacs-agent-state session) '(starting running waiting-approval))
+                   (> (or (romacs-agent-input-seq session) 0) (romacs-agent-done-seq session))
+                   (romacs-agent-queue session) (romacs-agent--pending-renewal-input session)
+                   (gethash session romacs-agent--unconfirmed)
+                   (gethash session romacs-agent-tools--held)
+                   (cl-some (lambda (end) (romacs-agent-tools--wanted-p session (car end))) (romacs-agent-ends session))
+                   ;; Receipt reads above can discover damage.
+                   (romacs-agent--ends-unknown-p session)))
     (romacs-agent-mark (romacs-agent-id session) 'owed nil)))
 
 (defconst romacs-agent-tools--wake-limit 16000
@@ -185,7 +191,7 @@ it catches up or its attachment goes: `romacs-agent-tools--on-event')."
 rule says; an end no rule lets wake it is done with.  Each end is handed
 on once; none while CHILD may move on at its usage limit
 \=(`romacs-agent-tools--wake-held-p'), nor while its older ends are read back."
-  (unless (or (romacs-agent--recovering-ends-p child)
+  (unless (or (romacs-agent--ends-unknown-p child)
               (romacs-agent-tools--wake-held-p (romacs-agent-limited child)
                                                (and (process-live-p (romacs-agent-connection child)) (not (romacs-agent-caught-up child)))))
     (romacs-agent-tools--hand-on child)))
@@ -211,7 +217,8 @@ CHILD's, when read already."
         (summary (and (romacs-agent-ends child) (romacs-agent-summary-held child)))
         (answered nil))
     (romacs-agent-tools--prune-ends child summary)
-    (when parent
+    (when (and parent (not (romacs-agent-cancelled parent)) (not (romacs-agent--ends-unknown-p child))
+               (equal (romacs-agent-id parent) (plist-get (romacs-agent-options child) :parent)))
       (dolist (end ends)
         (puthash child (car end) romacs-agent-tools--handed)
         ;; One held before is superseded: its receipt never stops END.
@@ -227,12 +234,12 @@ CHILD's, when read already."
            ;; A coordinator whose own tasks still work: its turn after
            ;; theirs ends its task; held till then, should none wake it.
            ((and (not (nth 2 end)) (romacs-agent-tools--delegates-working-p summary))
-            (romacs-agent-mark (romacs-agent-id child) 'owed t)
+            (romacs-agent--mark-owed child)
             (puthash child end romacs-agent-tools--held))
            (t
             ;; Owed to its parent till delivered: a restart meanwhile
             ;; loads it (its mark), and hands it on again.
-            (romacs-agent-mark (romacs-agent-id child) 'owed t)
+            (romacs-agent--mark-owed child)
             ;; Newest first: an end is added in constant time.
             (push (cons child end) (gethash (romacs-agent-id parent) romacs-agent-tools--pending))))))
       ;; They go at once, in one walk of the new ends alone.
@@ -324,6 +331,7 @@ returns an unheld item whose validator will ask again."
 (defun romacs-agent-tools--claim-end (child seq parent)
   "Reserve CHILD's end SEQ for the current wait by PARENT until send."
   (when (and (romacs-agent-tools--wanted-p child seq)
+             (not (romacs-agent--ends-unknown-p child))
              (equal parent (plist-get (romacs-agent-options child) :parent))
              (not (romacs-agent--end-in-flight-p child seq parent))
              (not (gethash child romacs-agent-tools--wait-claims)))
@@ -382,7 +390,10 @@ settled: its ends wait till it is brought back) with the ends still
 wanted, rebuilt in its place should a wait have answered one, so each
 child's ends still go in order.  Else it is dropped, and, once, the
 ends still wanted wait with its copies for the next wake."
-  (let ((wanted (cl-remove-if-not (lambda (end) (romacs-agent-tools--wanted-p (car end) (cadr end))) (car state))))
+  (let ((wanted (cl-loop for end in (car state) for child = (car end)
+                         when (and (romacs-agent-tools--wanted-p child (cadr end))
+                                   (equal (romacs-agent-id parent) (plist-get (romacs-agent-options child) :parent)))
+                         collect end)))
     (if (and wanted (romacs-agent--goes-on-p parent) (or item (equal wanted (car state)))
              (not (cl-some (lambda (end) (gethash (car end) romacs-agent-tools--wait-claims)) wanted)))
         (progn
@@ -430,7 +441,6 @@ launches' failures, each numbered as the first, so the next one wakes
 its parent again."
   (delete-file (romacs-agent-tools--woken-file child))
   (remhash child romacs-agent-tools--woken-seqs)
-  (romacs-agent-mark (romacs-agent-id child) 'owed nil)
   (delete-file (expand-file-name "answered" (romacs-agent-dir child)))
   (remhash (romacs-agent-id child) romacs-agent-tools--answered)
   (remhash child romacs-agent-tools--handed)
@@ -521,91 +531,62 @@ a turn of its own, nothing sent again."
 
 ;;; Recover results across a restart
 
-(defun romacs-agent--recover-owed-ends (session)
-  "SESSION, its ends partial (`romacs-agent--ends-partial'), takes back
-the turn ends it owes its parent from before those it folded, its last
-run's or an earlier one's: from its last delivered
-\(`romacs-agent-tools--woken') on, read from its journal a slice at a
-time (`romacs-agent--read-owed-ends').  Run at its replay's end, before
-its ends go on, or when it was cut."
-  (when (gethash session romacs-agent--ends-partial)
-    (remhash session romacs-agent--ends-partial)
-    (when (and (plist-get (romacs-agent-options session) :parent)
-               (not (romacs-agent-events-p session)) (romacs-agent--owed-p session))
-      (let* ((woken (romacs-agent-tools--woken session))
-             (ends (romacs-agent-ends session))
-             ;; Older than the oldest folded, else than all it has.
-             (stop (if ends (caar (last ends))
-                     (1+ (max (romacs-agent-done-seq session) (romacs-agent-seq session))))))
-        (when (< (1+ woken) stop)
-          (romacs-agent--read-owed-ends session woken stop))))))
+(defun romacs-agent--recover-owed-ends (session &optional manifest)
+  "Read SESSION's outstanding journal through its latest turn.
+MANIFEST is supplied on load.  A live attachment waits for replay."
+  (when (and (gethash session romacs-agent--ends-partial)
+             (not (and manifest (romacs-agent-connection session))))
+    (unwind-protect
+        (when (and (plist-get (romacs-agent-options session) :parent)
+                   (not (or (romacs-agent-cancelled session) (romacs-agent-events-p session)
+                            (romacs-agent--recovering-ends-p session)))
+                   (romacs-agent--owed-p session) (not (romacs-agent--ring-host-p session)))
+          (condition-case err
+              (let ((woken (romacs-agent-tools--woken session)))
+                (romacs-agent-tools--answered-table session)
+                (unless (romacs-agent--recovering-ends-p session)
+                  (when (and manifest (gethash session romacs-agent--turns-partial))
+                    (setf (romacs-agent-ends session) nil))
+                  (romacs-agent--read-owed-ends session woken (1+ (romacs-agent-seq session)))))
+            (error (romacs-agent--hold-ends session (error-message-string err)))))
+      (remhash session romacs-agent--ends-partial)
+      (romacs-agent--summary-stale (romacs-agent-id session)))))
 
+(add-hook 'romacs-agent-loaded-functions #'romacs-agent--recover-owed-ends -10)
 (add-hook 'romacs-agent-caught-up-functions #'romacs-agent--recover-owed-ends -10)
 (add-hook 'romacs-agent-replay-aborted-functions #'romacs-agent--recover-owed-ends -10)
 
 (defun romacs-agent--read-owed-ends (session woken stop)
-  "Read SESSION's turn ends after its record WOKEN and before STOP back
-from its journal into a copy, `romacs-agent--drain-turn' at a time on a
-timer: its ends and `owed' mark wait (`romacs-agent--recovering-ends-p').
-Read, or failed, they join its own, and go on when not read at once.
-The copy's harness is its start's, its run notes telling each switch."
+  "Replay SESSION's ends after WOKEN up to but excluding STOP.
+While reading or after a failure, keep the mark and hold delivery."
+  (puthash session t romacs-agent--recovering-ends)
+  (romacs-agent--summary-stale (romacs-agent-id session))
   (let* ((probe (romacs-agent--scratch session))
          (journal (expand-file-name "journal.jsonl" (romacs-agent-dir session)))
          (switched (romacs-agent--switched-from session))
-         ;; Its place looked for near the end alone; else read from the start.
-         (after (and (> woken 0) (not switched) (romacs-agent--journal-file-after session woken (* 2 1024 1024))))
+         (after (and (> woken 0) (< woken (romacs-agent-done-seq session)) (not switched)
+                     (romacs-agent--journal-file-after session woken (* 2 1024 1024))))
          (at (if (integerp after) after 0))
          (late nil) (step nil))
-    (setf (romacs-agent-ends probe) nil)
+    (setf (romacs-agent-ends probe) nil (romacs-agent-answering probe) nil
+          (romacs-agent-state probe) 'detached (romacs-agent-interrupted probe) nil
+          (romacs-agent-reply probe) nil (romacs-agent-failed probe) nil
+          (romacs-agent-own-turn probe) nil (romacs-agent-seq probe) (if (> at 0) woken 0))
     (romacs-agent--place probe (if switched (intern switched) (romacs-agent-harness session)))
-    (setq step (lambda ()
-                 (condition-case err
-                     (when (setq at (romacs-agent--fold-slices probe journal at stop))
-                       (puthash session t romacs-agent--recovering-ends)
-                       (run-at-time 0 nil step))
-                   (error (setq at nil)
-                          (message "romacs-agent: reading back %s's owed ends failed: %s"
-                                   (romacs-agent-id session) (error-message-string err))))
-                 (unless at
-                   (remhash session romacs-agent--recovering-ends)
-                   (romacs-agent--merge-ends session woken (romacs-agent-ends probe))
-                   (when late (romacs-agent-tools--wake-replayed session))
-                   (romacs-agent-tools--owed-paid session))))
+    (setq step
+          (lambda ()
+            (condition-case err
+                (if (setq at (romacs-agent--fold-slices probe journal at stop))
+                    (run-at-time 0 nil step)
+                  (romacs-agent--restore-ends session probe woken)
+                  (remhash session romacs-agent--recovering-ends)
+                  (romacs-agent--summary-stale (romacs-agent-id session))
+                  (when late
+                    (romacs-agent-tools--wake-replayed session)
+                    (romacs-agent--changed session)))
+              (error (romacs-agent--hold-ends session (error-message-string err))))))
     (funcall step)
     (setq late t)))
-
-(defun romacs-agent--fold-slices (probe journal at stop)
-  "Fold JOURNAL's records from byte AT into PROBE, up to its record STOP,
-a slice at a time for `romacs-agent--drain-turn', one at least: the byte
-to go on from, or nil once done."
-  (let ((deadline (+ (float-time) romacs-agent--drain-turn))
-        (romacs-agent--journal-slice 65536)
-        (romacs-agent-event-functions nil))
-    (while (and (setq at (romacs-agent--fold-slice probe journal at stop)) (< (float-time) deadline)))
-    at))
-
-(defun romacs-agent--fold-slice (probe journal at stop)
-  "Fold a slice of JOURNAL's records from byte AT into PROBE, up to its
-record STOP: the byte after it, or nil once done."
-  (when-let* ((page (romacs-agent--journal-lines journal at)))
-    (catch 'stop
-      (dolist (line (car page) (cdr page))
-        (when-let* ((record (romacs-agent--parse-line line)) ((hash-table-p record)))
-          (when (>= (or (gethash "seq" record) 0) stop) (throw 'stop nil))
-          (romacs-agent--record probe record))))))
-
-(defun romacs-agent--merge-ends (session woken found)
-  "Merge FOUND after WOKEN into SESSION's ends, newest first.
-Keep SESSION's own results for any sequence it already has."
-  (let ((ends (romacs-agent-ends session))
-        (present (make-hash-table)))
-    (dolist (end ends) (puthash (car end) t present))
-    (setf (romacs-agent-ends session)
-          (sort (append ends (cl-loop for end in found
-                                      for seq = (car end)
-                                      when (and (> seq woken) (not (gethash seq present)))
-                                      collect end))
-                :key #'car :lessp #'>))))
 
 (defun romacs-agent-tools--wake-replayed (session)
   "The turn ends SESSION, a delegated task, held from its parent while it

@@ -182,6 +182,119 @@
                   (should (= (romacs-agent-tools--woken child) (if free 0 5))))
               (delete-process (romacs-agent-connection parent)))))))))
 
+(defun romacs-agent-kept-tests--store (session root dir)
+  "Check SESSION's store across first launch, relaunch and switching."
+  (should-not (romacs-agent--ring-launch-p session))
+  (setf (romacs-agent-seq session) 5)
+  (unless (eq (romacs-agent-harness session) 'agy)
+    (should (romacs-agent--ring-launch-p session))
+    (let ((romacs-agent-providers (list (cons "agy" root))))
+      (should (string-search "memory alone"
+                             (cadr (should-error (romacs-agent-renew--check-switch
+                                                  session '(:provider "agy" :harness agy))
+                                                 :type 'user-error))))))
+  (romacs-agent-kept-tests--write dir (romacs-agent-kept-tests--claude))
+  (should-not (romacs-agent--ring-launch-p session)))
+
+(ert-deftest romacs-agent-kept-delegated-store-and-work-mark ()
+  (dolist (harness '(claude codex agy))
+    (romacs-agent-kept-tests--with
+      (let* ((id (romacs-agent--uuid))
+             (session (romacs-agent--make :id romacs-agent-kept-tests--id :harness harness
+                                          :dir dir :cwd root :state 'idle :harness-session "native"))
+             (options (list :parent id)))
+        (puthash id (romacs-agent--make :id id :dir root) romacs-agent--sessions)
+        (puthash (romacs-agent-id session) session romacs-agent--sessions)
+        (setf (romacs-agent-options session) options)
+        (romacs-agent-kept-tests--store session root dir)
+        (romacs-agent-test-attach session t)
+        (unwind-protect
+            (dolist (case (list (list nil nil nil) (list options "maintenance" nil)
+                                (list options nil t) (list options romacs-agent--renew-continuation t)
+                                (list options romacs-agent--limit-continue t)))
+              (setf (romacs-agent-options session) (car case) (romacs-agent-state session) 'idle)
+              (cl-letf (((symbol-function 'romacs-agent--line)
+                         (lambda (&rest _) (should (eq (romacs-agent--owed-p session) (nth 2 case))))))
+                (romacs-agent--input session "work" nil nil (cadr case)))
+              (romacs-agent-tools--owed-paid session)
+              (should (eq (romacs-agent--owed-p session) (nth 2 case)))
+              (setf (romacs-agent-state session) 'idle)
+              (when (nth 2 case)
+                (setf (romacs-agent-queue session) (list (romacs-agent-item "deferred")))
+                (romacs-agent-tools--owed-paid session)
+                (should (romacs-agent--owed-p session))
+                (setf (romacs-agent-queue session) nil))
+              (romacs-agent-tools--owed-paid session)
+              (should-not (romacs-agent--owed-p session)))
+          (delete-process (romacs-agent-connection session)))))))
+
+(ert-deftest romacs-agent-kept-codex-resume-before-cut-is-no-second-failure ()
+  "The last exit must not make an earlier resume end a phantom turn."
+  (romacs-agent-kept-tests--with
+    (let* ((id (romacs-agent--uuid))
+           (session (romacs-agent--make :id romacs-agent-kept-tests--id :harness 'codex :dir dir
+                                        :options (list :parent id) :interrupted t :state 'ended)))
+      (cl-flet ((o (&rest args) (apply #'romacs-mcp--object args)))
+        (romacs-agent-kept-tests--write
+         dir (list (romacs-agent-kept-tests--record 1 "note" (o "type" "run" "harness" "codex"))
+                   (romacs-agent-kept-tests--record 2 "out" (o "id" "thread/resume:3" "result"
+                                                             (o "thread" (o "id" "native"))))
+                   (romacs-agent-kept-tests--record 3 "in" (o "method" "turn/start" "id" "turn/start:4"
+                                                            "params" (o "input" (vector (o "type" "text" "text" "go")))
+                                                            "romacsRequest" 4))
+                   (romacs-agent-kept-tests--record 4 "exit" 137))))
+      (romacs-agent--read-owed-ends session 0 5)
+      (should (equal (mapcar #'car (romacs-agent-ends session)) '(4))))))
+
+(defun romacs-agent-kept-tests--long-turns (dir)
+  "Two turns in DIR whose opening messages precede the last page."
+  (let* ((records (romacs-agent-kept-tests--claude))
+         (next (copy-tree (cl-subseq (romacs-agent-kept-tests--claude) 2)))
+         (second (gethash "in" (car next))))
+    (puthash "romacsRequest" 2 second)
+    (puthash "romacsMessages" (vector (romacs-agent--message-json
+                                     (romacs-agent-make-message "opening" "parent" '(:session "p" :name "P") nil "go")))
+             second)
+    (let ((seq 7))
+      (dolist (row (cdr next)) (puthash "seq" (cl-incf seq) row)))
+    (puthash "seq" 6 (car next))
+    (romacs-agent-kept-tests--write
+     dir (append (butlast records) (list (car next) (romacs-agent-kept-tests--record
+                                                    7 "out" (romacs-mcp--object "padding" (make-string 300000 ?x))))
+                 (cdr next)))))
+
+(ert-deftest romacs-agent-kept-sleeping-child-recovers-through-last-end ()
+  (dolist (case '(both newer paid none cancelled gap torn receipt))
+    (ert-info ((symbol-name case))
+      (romacs-agent-kept-tests--with
+        (let* ((id (romacs-agent--uuid)) (parent (romacs-agent--make :id id :dir root :state 'idle :harness 'claude))
+               (romacs-agent-tools--pending (make-hash-table :test #'equal))
+               (romacs-agent-tools--answered (make-hash-table :test #'equal))
+               (romacs-agent-tools--waking (make-hash-table :test #'equal))
+               (romacs-agent--drain-turn 0) (broken (memq case '(gap torn receipt))))
+          (puthash id parent romacs-agent--sessions)
+          (puthash id t romacs-agent-tools--waking)
+          (romacs-agent--manifest-put (romacs-agent--make :dir dir)
+                                      "options" (romacs-mcp--object "parent" id "wake" (if (eq case 'none) "none" "end")))
+          (romacs-agent-kept-tests--long-turns dir)
+          (pcase case
+            ('cancelled (write-region "" nil (expand-file-name "cancelled" dir) nil 'silent))
+            ('gap (romacs-agent-kept-tests--write dir (list (romacs-agent-kept-tests--record 12 "exit" 0)) t))
+            ('torn (write-region "{bad" nil (expand-file-name "journal.jsonl" dir) t 'silent))
+            ('receipt (write-region "x" nil (expand-file-name "woken" dir) nil 'silent))
+            ('newer (write-region "9\n" nil (expand-file-name "answered" dir) nil 'silent))
+            ('paid (write-region "9" nil (expand-file-name "woken" dir) nil 'silent)))
+          (romacs-agent-mark romacs-agent-kept-tests--id 'owed t)
+          (romacs-agent-kept-tests--stepping
+            (let ((child (romacs-agent--load dir)))
+              (romacs-agent-tools--wake-missed)
+              (romacs-agent-kept-tests--step-all)
+              (let ((ends (reverse (gethash id romacs-agent-tools--pending))))
+                (should (equal (mapcar #'cadr ends) (pcase case ('both '(5 9)) ('newer '(5)))))
+                (when (eq case 'both) (should (equal (nth 4 (cadr ends)) "opening"))))
+              (unless broken (should (equal (romacs-agent-reply child) "hello")))
+              (should (eq (romacs-agent--owed-p child) (and (or broken (memq case '(both newer))) t))))))))))
+
 (ert-deftest romacs-agent-kept-journal-after-either-key-order ()
   (romacs-agent-kept-tests--with
     (let ((session (romacs-agent--make :dir dir))

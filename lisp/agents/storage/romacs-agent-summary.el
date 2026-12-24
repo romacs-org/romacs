@@ -277,6 +277,9 @@ its user: as data, its reply shared, not copied
           (romacs-agent-summary--plain (romacs-agent--without (romacs-agent-limited session) '(:moving :moving-since)))
           (romacs-agent-summary-reply summary) (romacs-agent-summary--shared (romacs-agent-reply session))
           (romacs-agent-summary-watches summary) (romacs-agent-summary--plain (romacs-agent-watch-waits session)))
+    (when (and (plist-get options :parent) (romacs-agent--partial-ends-p session))
+      (setf (romacs-agent-summary-state summary) 'running
+            (romacs-agent-summary-reply summary) nil))
     ;; Its cancellation read first, above.
     ;; Of the ends it keeps for its parent alone: a seq a note advanced is
     ;; none, and one with no ends kept reads no file.

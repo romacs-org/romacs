@@ -10,6 +10,7 @@
 
 (require 'cl-lib)
 (require 'romacs-agent-core)
+(require 'romacs-agent-transport)
 
 (defvar romacs-agent--recovering-ends (make-hash-table :test #'eq :weakness 'key)
   "Sessions whose older turn ends owed their parent are still being read
@@ -29,13 +30,16 @@ may be older (`romacs-agent--recover-owed-ends').")
   "Whether SESSION's `owed' mark says it has a turn end to give its parent."
   (file-exists-p (expand-file-name (format "%s.owed" (romacs-agent-id session)) (romacs-agent--marks-dir))))
 
+(defun romacs-agent--partial-ends-p (session)
+  "Whether SESSION still lacks the evidence to report its result."
+  (or (gethash session romacs-agent--ends-partial) (romacs-agent--recovering-ends-p session)))
+
 (defun romacs-agent--ends-unknown-p (session)
   "Whether SESSION's turn ends are not all known yet: still replayed
 \(`romacs-agent--replaying-p'), folded from its journal's end alone till
 its replay ends (`romacs-agent--ends-partial'), or older ones still read
 back (`romacs-agent--recovering-ends-p'): what it owes is not known."
-  (or (romacs-agent--replaying-p session) (gethash session romacs-agent--ends-partial)
-      (romacs-agent--recovering-ends-p session)))
+  (or (romacs-agent--replaying-p session) (romacs-agent--partial-ends-p session)))
 
 (defun romacs-agent--cancelled-on-disk-p (dir)
   "Whether session directory DIR holds a cancellation marker."
@@ -57,6 +61,25 @@ tasks' ends: recorded, and not cancelled."
          (let ((dir (expand-file-name parent (romacs-agent--state-root))))
            (and (file-directory-p dir) (not (romacs-agent--cancelled-on-disk-p dir)))))))
 
+(defun romacs-agent--mark-owed (session)
+  "Keep SESSION discoverable after a restart even without a live socket."
+  (with-demoted-errors "romacs-agent: could not mark a delegated result owed: %S"
+    (romacs-agent-mark (romacs-agent-id session) 'owed t)))
+
+(defun romacs-agent--owe-input (session own)
+  "Mark delegated work before SESSION sends OWN, including continuations.
+A deferred write is still owed.  Only payment or recovery clears the
+mark after checking the queue, the open turn and every older debt."
+  (when (and (romacs-agent--work-turn-p own)
+             (romacs-agent--takes-ends-p (plist-get (romacs-agent-options session) :parent))
+             (not (romacs-agent-cancelled session)))
+    (romacs-agent--mark-owed session)))
+
+(defun romacs-agent--hold-ends (session reason)
+  "Keep SESSION's mark and withhold uncertain results for REASON."
+  (puthash session 'damaged romacs-agent--recovering-ends)
+  (message "romacs-agent: holding %s's results: %s" (romacs-agent-id session) reason))
+
 (defvar romacs-agent-tools--held (make-hash-table :test #'eq :weakness 'key)
   "A coordinator to its end held while the tasks it delegated worked
 \(`romacs-agent-tools--hand-on').  A restart loses none: the end stays
@@ -69,14 +92,22 @@ unanswered and its `owed' mark loads it, handed on anew.")
   "Each session's last turn end delivered to its parent, as its file was
 read or written here: an end is checked against it without reading it.")
 
+(defun romacs-agent--receipts (session file multiple)
+  "Read SESSION's FILE as one decimal receipt, or MULTIPLE lines."
+  (condition-case err
+      (when (file-exists-p file)
+        (let ((text (with-temp-buffer (insert-file-contents file) (buffer-string))))
+          (unless (string-match-p (if multiple "\\`\\(?:[0-9]+\n\\)+\\'" "\\`[0-9]+\n?\\'") text)
+            (error "Malformed receipt in %s" file))
+          (mapcar #'string-to-number (split-string text "\n" t))))
+    (error (romacs-agent--hold-ends session (error-message-string err)) nil)))
+
 (defun romacs-agent-tools--woken (session)
   "The journal seq of SESSION's last turn end delivered to its parent."
   (or (gethash session romacs-agent-tools--woken-seqs)
-      (puthash session
-               (or (ignore-errors (with-temp-buffer (insert-file-contents (romacs-agent-tools--woken-file session))
-                                                    (string-to-number (buffer-string))))
-                   0)
-               romacs-agent-tools--woken-seqs)))
+      (let ((seq (car (romacs-agent--receipts session (romacs-agent-tools--woken-file session) nil))))
+        (or (gethash session romacs-agent-tools--woken-seqs)
+            (puthash session (or seq 0) romacs-agent-tools--woken-seqs)))))
 
 (defvar romacs-agent-tools--answered (make-hash-table :test #'equal)
   "A child's id to a table of its turn ends' seqs a `wait' answered with,
@@ -85,10 +116,9 @@ read once from its `answered' file.")
 (defun romacs-agent-tools--answered-table (session)
   (or (gethash (romacs-agent-id session) romacs-agent-tools--answered)
       (let ((table (make-hash-table)) (file (expand-file-name "answered" (romacs-agent-dir session))))
-        (when (file-readable-p file)
-          (dolist (line (split-string (with-temp-buffer (insert-file-contents file) (buffer-string)) "\n" t))
-            (puthash (string-to-number line) t table)))
-        (puthash (romacs-agent-id session) table romacs-agent-tools--answered))))
+        (dolist (seq (romacs-agent--receipts session file t)) (puthash seq t table))
+        (or (gethash (romacs-agent-id session) romacs-agent-tools--answered)
+            (puthash (romacs-agent-id session) table romacs-agent-tools--answered)))))
 
 (defun romacs-agent-tools--write-answered (session seq)
   "Keep that SESSION's turn end SEQ is answered, in its `answered' file."
@@ -97,7 +127,8 @@ read once from its `answered' file.")
 (defun romacs-agent--unacknowledged-p (session seq)
   "Whether SESSION's end SEQ has neither a wake nor a wait receipt."
   (and (> seq (romacs-agent-tools--woken session))
-       (not (gethash seq (romacs-agent-tools--answered-table session)))))
+       (not (gethash seq (romacs-agent-tools--answered-table session)))
+       (not (romacs-agent--recovering-ends-p session))))
 
 (defvar romacs-agent-tools--handed (make-hash-table :test #'eq :weakness 'key)
   "A child to the seq of its last turn end handed to its parent's wake by

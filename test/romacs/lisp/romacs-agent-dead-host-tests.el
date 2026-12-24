@@ -511,8 +511,11 @@ middle of a turn: a restart that owes its parent that end tells it alone."
          (delete-process connection))
        (romacs-agent-dead-host-tests--kill run)
        (delete-file (expand-file-name "status.json" dir))
-       (write-region (format "{\"seq\":%d,\"t\":3.0,\"exit\":9}\n" (+ 10 (romacs-agent-seq session)))
-                     nil (expand-file-name "journal.jsonl" dir) t 'silent)
+       ;; The editor may trail the last write.  Append at the journal's
+       ;; next sequence: a gap withholds the whole result.
+       (let ((journal (expand-file-name "journal.jsonl" dir)))
+         (write-region (format "{\"seq\":%d,\"t\":3.0,\"exit\":9}\n" (1+ (romacs-agent-store--last-seq journal)))
+                       nil journal t 'silent))
        (romacs-agent-mark (romacs-agent-id session) 'owed t)
        (dotimes (_ 2) (romacs-agent-dead-host-tests--load run) (romacs-agent-dead-host-tests--settle))
        (should (= (romacs-agent-dead-host-tests--told run) 1))

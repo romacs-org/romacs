@@ -457,7 +457,13 @@ A new run can be the first evidence that the earlier supervisor died."
           (romacs-agent-driver-state session) (romacs-agent--driver-anew session)
           (romacs-agent-startup-pending session) nil)
     (romacs-agent--clear-approvals session)
-    (when-let* ((failure (plist-get transition :failure)))
+    (when-let* ((failure (plist-get transition :failure))
+                ((or (not (plist-get (romacs-agent-options session) :parent))
+                     (and (not (romacs-agent-cancelled session))
+                          (not (romacs-agent-renewing session))
+                          (not (eq (plist-get (romacs-agent-pending-selection session) :state) 'restarting))
+                          (romacs-agent--work-turn-p (romacs-agent-own-turn session))
+                          (> (or (romacs-agent-input-seq session) 0) (romacs-agent-done-seq session))))))
       (setf (romacs-agent-failed session) t
             (romacs-agent-reply session) failure
             (romacs-agent-done-seq session) (plist-get transition :seq))

@@ -477,8 +477,13 @@ keeps across runs (`:rolled-back', `:resume-at', `:renew-block', and
   "Launch target for SESSION in `--ring' mode: log path string, t, or nil.
 Returns the log path its harness's `:log-path' names (Claude, a resumed
 Codex thread), t when none exists yet and it declares `:ring t' (a fresh
-Codex thread), or nil otherwise (agy, per-turn harnesses)."
-  (unless (romacs-agent--per-turn-p session)
+Codex thread), or nil for a journal.  New delegated
+tasks keep a journal.  Keep the ring for one with earlier ring history."
+  (unless (or (romacs-agent--per-turn-p session)
+              (and (plist-get (romacs-agent-options session) :parent)
+                   (or (zerop (romacs-agent-seq session))
+                       (and (romacs-agent-dir session)
+                            (file-regular-p (expand-file-name "journal.jsonl" (romacs-agent-dir session)))))))
     (let ((log-fn (romacs-agent--harness-get session :log-path)))
       (or (and log-fn (funcall log-fn session))
           (and (romacs-agent--harness-get session :ring) t)))))
