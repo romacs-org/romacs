@@ -264,7 +264,8 @@ mod tests {
                 Ok(())
             }
         }
-        let busy = Busy { peer: "caller", since: AtomicU64::new(0), start: Instant::now() - DEADLINE - POLL };
+        let start = Instant::now().checked_sub(DEADLINE + POLL).expect("start before the stall deadline");
+        let busy = Busy { peer: "caller", since: AtomicU64::new(0), start };
         let mut drain = Drain(&busy, Vec::new());
         let line = "x".repeat(8192);
         busy.write(&mut drain, &line).unwrap();
