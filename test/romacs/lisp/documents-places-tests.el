@@ -1,0 +1,84 @@
+;;; documents-places-tests.el --- Saving while a document opens  -*- lexical-binding: t; -*-
+;; SPDX-License-Identifier: GPL-3.0-or-later
+
+(require 'ert)
+(require 'bookmark)
+(require 'documents)
+(require 'documents-places)
+
+(defmacro documents-places-tests--opening (page top &rest body)
+  "Run BODY while the view is opening at PAGE and TOP."
+  (declare (indent 2))
+  `(with-temp-buffer
+     (let* ((dir (make-temp-file "document-place-" t))
+            (documents-database (expand-file-name "documents.sqlite" dir))
+            (documents-store--connection nil)
+            (buffer-file-name (expand-file-name "book.pdf" dir))
+            (documents--identity "book") (documents--title "Book")
+            (documents--id 23) (documents--views nil) (documents--place-timer t))
+       (unwind-protect
+           (cl-letf (((symbol-function 'romacs-document--goto) #'ignore)
+                     ((symbol-function 'romacs-surface-destroy) #'ignore)
+                     ((symbol-function 'documents--paint-marks) #'ignore))
+             (setq-local bookmark-make-record-function #'documents-bookmark-record)
+             (documents-goto-page ,page ,top)
+             ,@body)
+         (when documents-store--connection (sqlite-close (cdr documents-store--connection)))
+         (delete-directory dir t)))))
+
+(defun documents-places-tests--bookmark ()
+  "The page and top saved for the Library."
+  (let ((record (cdr (bookmark-make-record))))
+    (cons (alist-get 'page record) (alist-get 'top record))))
+
+(ert-deftest documents-places-keep-the-first-page-offset ()
+  (documents-places-tests--opening 1 123
+    (documents--ready 50)
+    (documents--moved '(:page 1 :top 0 :goto 0))
+    (should (equal '(1 . 123) (documents-places-tests--bookmark)))
+    (should (equal '(:page 1 :top 123) (documents--desktop-data nil)))))
+
+(ert-deftest documents-places-leave-before-the-jump-lands ()
+  (documents-places-tests--opening 42 17
+    (documents--ready 50)
+    (documents--moved '(:page 1 :top 0 :goto 0))
+    (documents--forget)
+    (should (= 42 (documents-store-page "book")))))
+
+(ert-deftest documents-places-accept-a-landing-on-another-page ()
+  (documents-places-tests--opening 42 17
+    (documents--ready 50)
+    (documents--moved '(:page 1 :top 0 :goto 0))
+    (documents--moved '(:page 1 :top 45 :goto 1))
+    (should (equal '(1 . 45) (documents-places-tests--bookmark)))))
+
+(ert-deftest documents-places-scroll-supersedes-a-jump ()
+  (documents-places-tests--opening 42 17
+    (documents--ready 50)
+    (documents--moved '(:page 1 :top 0 :goto 0))
+    (documents--moved '(:page 1 :top 45 :goto nil))
+    (should (equal '(1 . 45) (documents-places-tests--bookmark)))))
+
+(ert-deftest documents-places-only-the-latest-request-settles ()
+  (documents-places-tests--opening 2 17
+    (documents--ready 50)
+    (documents-goto-page 99 80)
+    (documents--moved '(:page 2 :top 17 :goto 1))
+    (should (equal '(50 . 80) (documents-places-tests--bookmark)))
+    (documents--moved '(:page 49 :top 100 :goto 2))
+    (should (equal '(49 . 100) (documents-places-tests--bookmark)))))
+
+(ert-deftest documents-places-no-jump-survives-a-lost-view ()
+  (documents-places-tests--opening 42 17
+    (documents--forget)
+    (should-not documents--pending)
+    (should-not documents-store--connection))
+  (documents-places-tests--opening 42 17
+    (documents--failed '(:error "Cannot open document"))
+    (should-not documents--pending)
+    (should-not documents--id)
+    (should-error (bookmark-make-record) :type 'user-error)
+    (should-not documents-store--connection)))
+
+(provide 'documents-places-tests)
+;;; documents-places-tests.el ends here

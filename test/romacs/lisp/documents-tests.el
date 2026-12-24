@@ -317,9 +317,9 @@ With DENSE, repeat the word page 100 times on the first page."
                 (should (= (page) 3))
                 (documents--ready 3)
                 (should (= (page) 3))
-                (documents--moved '(:page 1 :top 0))
+                (documents--moved '(:page 1 :top 0 :goto 0))
                 (should (= (page) 3))
-                (documents--moved '(:page 3 :top 5))
+                (documents--moved '(:page 3 :top 5 :goto 1))
                 (documents--moved '(:page 1 :top 0))
                 (should (= (page) 1)))
               (setq documents--id nil)))
@@ -703,7 +703,7 @@ database is not made, and the selected window and current buffer stay."
   (with-temp-buffer
     (let ((documents--id 23) (documents--pages 7) (documents--page 1) jumps)
       (cl-letf (((symbol-function 'romacs-document--goto)
-                 (lambda (_id page _y _center) (push page jumps))))
+                 (lambda (_id page _y _center sequence) (push (cons page sequence) jumps))))
         (documents-next-page)
         (documents-next-page)
         (documents-goto-page 6)
@@ -711,7 +711,7 @@ database is not made, and the selected window and current buffer stay."
         (documents-back)
         (documents-back)
         (documents-forward)
-        (should (equal (reverse jumps) '(2 3 6 7 6 3 6)))))))
+        (should (equal (reverse jumps) '((2 . 1) (3 . 2) (6 . 3) (7 . 4) (6 . 5) (3 . 6) (6 . 7))))))))
 
 (ert-deftest documents-inverted-default-toggles-off ()
   (with-temp-buffer
