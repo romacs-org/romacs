@@ -74,6 +74,9 @@ the marked wash tint while lifting cleanly above unfocused marked rows.")
 row: the kit's calmer band (`romacs-ui-row-inactive'), so a pane out of
 focus does not shout; the focused row's until the theme derives it.")
 
+(defface romacs-list-pending '((t :inherit shadow))
+  "Rows shown until those asked for come (`romacs-list-pending')." :group 'romacs-list)
+
 (defface romacs-list-rule '((t :inherit romacs-ui-rule))
   "The rule before a list's group.")
 
@@ -141,6 +144,11 @@ again of, once a second.")
 
 ;;; Rows in the buffer
 
+(defvar-local romacs-list-pending nil
+  "Non-nil while the rows asked for have not come (romacs-list-rows.el):
+those that still show are of what was asked for before, and none of them
+is the row at point to any command.")
+
 (defun romacs-list--row-at (position)
   "The row whose line POSITION is on, as its properties there say, or nil.
 A line of a source's row (romacs-list-rows.el) holds the row itself, and
@@ -152,12 +160,14 @@ what names it: the row is made a plist, its :cells the source's."
 
 (defun romacs-list-row ()
   "The row on point's line, or nil: anywhere on it, its newline too, as a
-mark put over its first columns (`tabulated-list-put-tag') carries none."
-  (let ((start (pos-bol)))
-    (or (romacs-list--row-at start)
-        (let* ((end (min (point-max) (1+ (pos-eol))))
-               (at (next-single-property-change start 'romacs-list-row nil end)))
-          (and (< at end) (romacs-list--row-at at))))))
+mark put over its first columns (`tabulated-list-put-tag') carries none.
+There is none while the list's rows are still to come."
+  (unless romacs-list-pending
+    (let ((start (pos-bol)))
+      (or (romacs-list--row-at start)
+          (let* ((end (min (point-max) (1+ (pos-eol))))
+                 (at (next-single-property-change start 'romacs-list-row nil end)))
+            (and (< at end) (romacs-list--row-at at)))))))
 
 (defun romacs-list--find (id)
   "Where the line of the row named ID starts, or nil."
@@ -298,25 +308,7 @@ native try a row, never all the rows' again."
   "How a list shows FILTER, its active filter, in `mode-line-process'."
   (and filter (list " /" (string-replace "%" "%%" filter))))
 
-(defvar-local romacs-list-filter-lighter-function #'romacs-list-filter-lighter
-  "How a list of a source's rows shows its filter in `mode-line-process',
-a function of it or nil.  `ignore' where the header says it.")
-
-(defun romacs-list-read-filter (initial show)
-  "Read a list's filter in the minibuffer from INITIAL, calling SHOW with
-its text as it is typed and once read.  Quitting shows INITIAL again."
-  (let ((done nil))
-    (unwind-protect
-        (progn (funcall show (minibuffer-with-setup-hook
-                                 (lambda ()
-                                   (add-hook 'post-command-hook
-                                             (lambda ()
-                                               (with-demoted-errors "Filter: %S"
-                                                 (funcall show (minibuffer-contents-no-properties))))
-                                             nil t))
-                               (read-from-minibuffer "Filter: " initial)))
-               (setq done t))
-      (unless done (funcall show initial)))))
+(autoload 'romacs-list-read-filter "romacs-list-filter")
 
 ;;; The banner
 
@@ -488,7 +480,7 @@ where that has the property `romacs-list-selected', its box when selected."
 (defun romacs-list--show-selected (overlay window face)
   "Give OVERLAY, in WINDOW alone, the look of the row at point: the list's
 `romacs-list-selection-box', none off a row, or FACE in a list without."
-  (let* ((row (get-text-property (overlay-start overlay) 'romacs-list-row))
+  (let* ((row (and (not romacs-list-pending) (get-text-property (overlay-start overlay) 'romacs-list-row)))
          (box (and row romacs-list-selection-box (funcall romacs-list-selection-box row))))
     (mapc #'delete-overlay (overlay-get overlay 'romacs-list-parts))
     (cl-loop for (property value) on `( priority -50 romacs-block ,box face ,(unless romacs-list-selection-box face)
@@ -718,9 +710,10 @@ is no stop (`romacs-list-stop-function')."
 (defun romacs-list-next (&optional n)
   "Move to the Nth next row (previous, N negative)."
   (interactive "p" romacs-list-mode)
-  (let ((step (if (< (or n 1) 0) -1 1)))
-    (dotimes (_ (abs (or n 1)))
-      (romacs-list--step step))))
+  (if romacs-list-pending (message "Still looking for the rows")
+    (let ((step (if (< (or n 1) 0) -1 1)))
+      (dotimes (_ (abs (or n 1)))
+        (romacs-list--step step)))))
 
 (defun romacs-list-previous (&optional n)
   "Move to the Nth previous row."

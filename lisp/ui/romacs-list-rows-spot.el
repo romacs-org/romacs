@@ -5,8 +5,8 @@
 
 ;;; Commentary:
 ;; Where a row is in the text of a list of a source's rows
-;; (romacs-list-rows.el), and point and windows put there.  What of the rows
-;; is text, and what is still to come, is that file's.  Before and after the
+;; (romacs-list-rows.el), and point and windows put there.  Which of the rows
+;; are text is noted here; that file adds to them, and asks for those to come.  Before and after the
 ;; rows a list may show lines of its own, its head and foot
 ;; (`romacs-list-rows-frame'): they are no rows, and nothing counts, pages or
 ;; selects them.
@@ -18,11 +18,24 @@
 (require 'romacs-list-rows-print)
 (require 'romacs-rows)
 
-;; The stretch, and what waits for rows in it (romacs-list-rows.el).
-(defvar romacs-list-rows-limit)
-(defvar romacs-list-rows--ends)
-(defvar romacs-list-rows--spots)
-(defvar romacs-list-rows--asked)
+(defcustom romacs-list-rows-limit 1000000
+  "The most rows a list holds as text.  Past it the list ends in a line
+saying how many it holds.  A filtered list may go past it by a slice."
+  :type 'natnum
+  :group 'romacs-list)
+
+(defvar-local romacs-list-rows--ends nil
+  "The stretch, a plist: :first and :last, (ID . KEY) of its first and last
+row, :less and :more, whether rows come past them, :rows, how many it has,
+:stamp, the source's when it was last read, and :since and :read, its stamp
+when all of it was and the time: a row read anew alone tells nothing of the
+others.")
+(defvar-local romacs-list-rows--spots nil
+  "What is to go to a row that has not come yet: each (WHERE . SPOT), WHERE a
+window, or for the mark a marker where the mark was left.")
+(defvar-local romacs-list-rows--asked nil
+  "Where the windows and the mark were when the list was asked for: what
+moves until it is drawn stays on the row it moved to.")
 
 ;;; The head and the foot
 
@@ -67,7 +80,7 @@ windows on them, stay as they are, and so does what shows TEXT already."
   "Move point off the head or the foot, where a click or a scroll may leave
 it, to the row next to it; over the first row show the head."
   (let ((from (romacs-list-rows--from)))
-    (when (and (or (> from (point-min)) (< (romacs-list-rows--to) (point-max))) (get-text-property from 'romacs-list-row))
+    (when (and (not romacs-list-pending) (or (> from (point-min)) (< (romacs-list-rows--to) (point-max))) (get-text-property from 'romacs-list-row))
       (cond ((< (point) from) (goto-char from) (romacs-list--to-stop))
             ((>= (point) (romacs-list-rows--to)) (romacs-list-rows--to-last)))
       (when (and (= (pos-bol) from) (eq (window-buffer) (current-buffer)) (> (window-start) from))
