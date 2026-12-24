@@ -51,15 +51,16 @@
       (set-file-modes file #o600)
       (with-temp-file (concat file ".name") (insert name))))
   (when (and buffer-file-name (not (verify-visited-file-modtime buffer)))
-    (user-error "Changed on disk, resolve before editing %s" buffer-file-name))
+    (user-error "%s changed on disk since the buffer was read. Read both versions and resolve or ask the user." buffer-file-name))
   (undo-boundary))
 
-(defun romacs-agent-tools--unattended (handler)
+(defun romacs-agent-tools--no-prompts (handler)
+  ;; All agents share a tool slot. A question here would stall every caller.
   (lambda (args)
     (let ((inhibit-interaction t))
       (condition-case nil (funcall handler args)
         (inhibited-interaction
-         (user-error "Resolve the prompt for %s interactively and check its contents before retrying"
+         (user-error "Prompt blocked for %s. Compare disk and buffer, resolve changes or ask the user."
                      (or (gethash "path" args) (gethash "name" args))))))))
 
 (defun romacs-agent-tools--live-buffer (name)
@@ -438,7 +439,7 @@ first character); edits must not overlap. With expectedTick the edit is refused 
 read it (romacs_buffer_read gives the tick). Safe to repeat with expectedTick."
  (romacs-mcp--schema '(("instance" . "string") ("name" . "string") ("expectedTick" . "integer") ("edits" . "array"))
                      '("name" "edits"))
- (romacs-agent-tools--unattended #'romacs-agent-tools--buffer-edit))
+ (romacs-agent-tools--no-prompts #'romacs-agent-tools--buffer-edit))
 
 (romacs-mcp-register-tool
  "romacs_file_write"
@@ -446,13 +447,13 @@ read it (romacs_buffer_read gives the tick). Safe to repeat with expectedTick."
 file's earlier content is kept for this session."
  (romacs-mcp--schema '(("instance" . "string") ("path" . "string") ("text" . "string") ("save" . "boolean"))
                      '("path" "text"))
- (romacs-agent-tools--unattended #'romacs-agent-tools--file-write))
+ (romacs-agent-tools--no-prompts #'romacs-agent-tools--file-write))
 
 (romacs-mcp-register-tool
  "romacs_visit"
  "Visit a file in a buffer (not shown), optionally at a line, and return the buffer's name and tick."
  (romacs-mcp--schema '(("path" . "string") ("line" . "integer")) '("path"))
- (romacs-agent-tools--unattended #'romacs-agent-tools--visit))
+ (romacs-agent-tools--no-prompts #'romacs-agent-tools--visit))
 
 (romacs-mcp-register-tool
  "romacs_call_outcome"

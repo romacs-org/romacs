@@ -50,7 +50,7 @@
       (should (romacs-agent-tools-summary-tests--guard
                (lambda () (romacs-agent-tools--wakes-p ends '(1 "done" nil))) t)))))
 
-(ert-deftest romacs-agent-tools-guard-unattended-file-conflict ()
+(ert-deftest romacs-agent-tools-guard-no-prompts-on-file-conflict ()
   (let* ((file (make-temp-file "agent-file-" nil ".txt" "old"))
          (buffer (find-file-noselect file))
          (name (buffer-name buffer))
@@ -66,8 +66,9 @@
                    (params (romacs-mcp--object "name" (car call) "arguments" args))
                    (reply (romacs-mcp--call params nil)))
               (should (eq t (gethash "isError" reply)))
-              (should (string-match-p (regexp-quote name)
-                                      (gethash "text" (aref (gethash "content" reply) 0))))))
+              (let ((text (gethash "text" (aref (gethash "content" reply) 0))))
+                (should (string-match-p (regexp-quote name) text))
+                (should (string-match-p "disk.*buffer.*ask the user" text)))))
           (should (equal "old" (with-current-buffer buffer (buffer-string))))
           (should (equal "changed on disk" (with-temp-buffer (insert-file-contents file) (buffer-string)))))
       (kill-buffer buffer)
