@@ -134,8 +134,11 @@ command is the plain session."
     (format "*romacs-term* [%s]" (string-remove-prefix "ssh:" route))))
 
 (defun romacs-remote-term--route-suffix (base)
-  "Return the PTY suffix for BASE, empty on a direct connection."
-  (if (string-search "|" base)
+  "Keep legacy PTY names only for a single SSH hop on its default port."
+  ;; BASE omits ssh:.  A method starts at the outer bracket, IPv6 inside it.
+  (if (or (string-search "|" base)
+          (string-match-p "#[0-9]+\\]\\'" base)
+          (string-match-p " \\[[[:alnum:]_-]+:" base))
       (concat "-" (substring (secure-hash 'sha256 base) 0 12))
     ""))
 
