@@ -1046,24 +1046,31 @@ This puts point at the start of the current subtree, and mark at the end."
 The function is called with the overlay as its only argument.")
 
 (put 'outline 'reveal-toggle-invisible #'outline-reveal-toggle-invisible)
+
+(defvar-local outline-flag-region-function nil
+  "What `outline-flag-region' calls here in place of its own work, or nil.
+A mode with folds of its own sets it.  It is called with FROM, TO and FLAG.")
+
 (defun outline-flag-region (from to flag)
   "Hide or show lines from FROM to TO, according to FLAG.
 If FLAG is nil then text is shown, while if FLAG is t the text is hidden."
-  (remove-overlays from to 'invisible 'outline)
-  (when flag
-    ;; We use `front-advance' here because the invisible text begins at the
-    ;; very end of the heading, before the newline, so text inserted at FROM
-    ;; belongs to the heading rather than to the entry.
-    (let ((o (make-overlay from to nil 'front-advance)))
-      (overlay-put o 'evaporate t)
-      (overlay-put o 'invisible 'outline)
-      (overlay-put o 'isearch-open-invisible
-		   (or outline-isearch-open-invisible-function
-		       #'outline-isearch-open-invisible))))
-  ;; Jit-lock won't be triggered because we only touched overlays, so we have
-  ;; to update "by hand".
-  (outline--fix-buttons from to)
-  (run-hooks 'outline-view-change-hook))
+  (if outline-flag-region-function
+      (funcall outline-flag-region-function from to flag)
+    (remove-overlays from to 'invisible 'outline)
+    (when flag
+      ;; We use `front-advance' here because the invisible text begins at the
+      ;; very end of the heading, before the newline, so text inserted at FROM
+      ;; belongs to the heading rather than to the entry.
+      (let ((o (make-overlay from to nil 'front-advance)))
+        (overlay-put o 'evaporate t)
+        (overlay-put o 'invisible 'outline)
+        (overlay-put o 'isearch-open-invisible
+                     (or outline-isearch-open-invisible-function
+                         #'outline-isearch-open-invisible))))
+    ;; Jit-lock won't be triggered because we only touched overlays, so we have
+    ;; to update "by hand".
+    (outline--fix-buttons from to)
+    (run-hooks 'outline-view-change-hook)))
 
 (defun outline-reveal-toggle-invisible (o hidep)
   (save-excursion
