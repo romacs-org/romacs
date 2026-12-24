@@ -212,7 +212,7 @@ impl WgpuRenderer {
             out.underline.end();
         } else {
             let color = rf.underline_color.unwrap_or(rf.fg);
-            let geometry = out.underline.geometry((window_id.get(), gx, gy, *width), ul_position, rf.underline == UnderlineStyle::Wave,
+            let geometry = out.underline.geometry((window_id.get(), gx, baseline_y, *width), ul_position, rf.underline == UnderlineStyle::Wave,
                                                   || ul_position.resolve(gy, *height, baseline_y, ul_thick));
             underline_segments(rf.underline, (gx, *width), (geometry.top_y, geometry.thickness),
                                |x, y, w, h| add_rect(vertices, x, y, w, h, &color));

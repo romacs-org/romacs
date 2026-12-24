@@ -65,6 +65,30 @@ fn a_character_inks_past_the_text_area_where_its_box_does_not() {
     assert_eq!(overhang_seen(&read_back(&h)), (false, true, true, false), "child frame content");
 }
 
+/// xterm.c: characters of two sizes on one baseline are one underlined
+/// run, which keeps the line of its first.
+#[test]
+fn an_underline_runs_straight_under_characters_of_two_sizes() {
+    let Some(mut h) = try_harness() else { eprintln!("SKIP: no GPU adapter"); return };
+    let mut frame = FrameGlyphBuffer::with_size(SIZE.0, SIZE.1);
+    frame.background = Color::BLACK;
+    for (id, size, offset) in [(31, 24.0, 6), (32, 10.0, 2)] {
+        frame.set_face_with_font(FaceId::new(id), Color::BLACK, Some(Color::BLACK), "monospace", 400, false, size, 1, Some(Color::GREEN), 0, None, 0, None);
+        let face = frame.faces.get_mut(&FaceId::new(id)).unwrap();
+        face.underline_placement = romacs_display_protocol::face::UnderlinePosition::FontMetric { offset_from_baseline: offset };
+    }
+    let mut frame_b = romacs_display_protocol::FrameGlyphBuilder::new(&mut frame);
+    frame_b.set_draw_context(DisplayWindowId::new(1), GlyphRowRole::Text, None);
+    let row = frame_b.slot_row(10.0);
+    // Both on the baseline at 34.
+    frame_b.add_char('M', (16.0, 10.0, row), (16.0, 34.0, 24.0), FaceId::new(31), romacs_display_protocol::BoxVerticalEdges::Both);
+    frame_b.add_char('M', (32.0, 24.0, row), (16.0, 14.0, 10.0), FaceId::new(32), romacs_display_protocol::BoxVerticalEdges::Both);
+    h.renderer.render_frame_glyphs(&h.view, &frame, &mut h.atlas, mapping_for(&frame, W, H), false);
+    let pixels = read_back(&h);
+    let line = |x| (0..H).find(|&y| green(px(&pixels, x, y)));
+    assert_eq!([line(20), line(40)], [Some(40); 2]);
+}
+
 /// Paint the whole target COLOR.
 fn clear(h: &mut Harness, color: Color) {
     let mut frame = FrameGlyphBuffer::with_size(SIZE.0, SIZE.1);
