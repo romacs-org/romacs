@@ -131,7 +131,7 @@ An identity lost on the way to an image would fold right and cost much."
   (outline-fold-tests--in-lisp ";;; a\nx\n;;;; b\ny\n;;; c\nz\n"
     (goto-char (point-min))
     (outline-hide-subtree)
-    (search-forward "b")
+    (goto-char (+ 3 (search-forward "\n;")))
     (should (outline-invisible-p))
     (let* ((runs 0)
            (outline-view-change-hook (list (lambda () (setq runs (1+ runs))))))
