@@ -456,8 +456,8 @@ impl Vm {
     pub(crate) fn find_places<const N: usize>(&mut self, places: &mut Places<N>) -> Result<[Value; N]> {
         places.index = self.buffer_index()?;
         places.buffer = self.buffer_cell();
-        // Before the reads: a local one of them makes moves the others, which
-        // the next read of these places then finds again.
+        // Taken before the reads, so that a change of the locals during them
+        // would make the next read find these places again.
         places.version = self.objects.per_buffer(places.index).map_or(0, |b| b.locals().version());
         places.epoch = self.forwarded.collection_epoch;
         let mut values = [Value::NIL; N];
