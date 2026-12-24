@@ -199,15 +199,20 @@
             (should (= (window-start) (romacs-agent-log-activity-tests--mark "s"))))
           (deliver '(:type task :state progress :id "s" :time 131 :activity "Review"))
           (should (equal (moving) '(romacs-working-wave nil romacs-working-wave)))
-          (deliver '(:type task-end :state completed :id "s" :time 132))
+          ;; Heard again it moves on, though its row says the same; and it
+          ;; is looked at when only it still works.
+          (deliver '(:type task :state progress :id "s" :time 150 :activity "Review"))
+          (setf (romacs-agent-state session) 'idle)
+          (should (tick 170))
+          (should (equal (moving) '(romacs-working-wave nil nil)))
+          (deliver '(:type task-end :state completed :id "s" :time 170))
           (dolist (child (list a b))
             (setf (romacs-agent-state child) 'waiting-approval)
             (romacs-agent-ui--track-children child '(:type approval))
             (flush))
           ;; Waiting is no work: no mark, and the clock ends with it.
           (should-not (text-property-not-all (point-min) (point-max) 'romacs-film nil))
-          (setf (romacs-agent-state session) 'idle)
-          (should-not (tick 133)))))))
+          (should-not (tick 171)))))))
 
 (provide 'romacs-agent-log-activity-tests)
 ;;; romacs-agent-log-activity-tests.el ends here
