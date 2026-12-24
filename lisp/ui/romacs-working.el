@@ -176,22 +176,27 @@ two, running a line the display sets moving."
 ;;; The thread of rows at work
 ;;
 ;; A thread is COLS columns of 8 by 16 samples, wound from 0, at rest, to 1.
-;; At work two strands go round one another, once in 4 columns and half as
-;; often in 2, and meet at its ends.  At rest it lies a little slack, in less
-;; ink: a line that is neither a rule nor a cursor.
+;; At work two strands go round one another, once in 4 columns and less in 2,
+;; where a whole turn closes to a blot, and meet at its ends.  At rest it lies
+;; a little slack, in less ink: a line that is neither a rule nor a cursor.
+
+(defun romacs-working--lay (long)
+  "How far round the strands of a thread LONG samples long go in one of them."
+  (/ (* 2 float-pi (if (< long 32) 0.75 1)) long))
 
 (defun romacs-working--strand (at angle wound long)
   "How far from its middle a strand of a thread LONG samples long is at AT.
 It is at ANGLE there round the other, and the thread is WOUND so far."
   (let* ((open (min 1.0 (max 0.0 (/ (min at (- long at)) (* 0.3 long))))) (open (* open open (- 3 (* 2 open)))))
-    (* open (+ (* 2.0 (- 1 wound) (sin (/ (* 2 float-pi at) long)))
-               (* (min 4.0 (* 0.19 long)) wound (sin angle))))))
+    (* open (- (* (min 4.0 (* 0.22 long)) wound (sin angle))
+               ;; Up, then down: the other way round is a tick, for what is done.
+               (* (min 2.0 (* 0.08 long)) (- 1 wound) (sin (/ (* 2 float-pi at) long)))))))
 
 (defun romacs-working--strand-slice (at angle wound long half)
   "Where a strand (`romacs-working--strand') of HALF a breadth is at AT.
 A function of a place across the thread and how much broader to take it: its
 ink there, from 0 to 1."
-  (let* ((by (/ float-pi long)) (middle (romacs-working--strand at angle wound long))
+  (let* ((by (/ (romacs-working--lay long) 2)) (middle (romacs-working--strand at angle wound long))
          (climbs (- (romacs-working--strand (+ at 0.5) (+ angle by) wound long)
                     (romacs-working--strand (- at 0.5) (- angle by) wound long)))
          ;; Across a strand that climbs is more than its breadth.
@@ -201,10 +206,10 @@ ink there, from 0 to 1."
 (defun romacs-working--slice (at step wound long)
   "The inks of the 16 samples across a thread LONG samples long at AT.
 STEP of 20 turns its strands until each is where the other was."
-  (let* ((angle (- (/ (* 2 float-pi at) long) (/ (* step float-pi) 20))) (depth (cos angle))
+  (let* ((angle (- (* (- at (/ long 2.0)) (romacs-working--lay long)) (/ (* step float-pi) 20))) (depth (cos angle))
          (angles (list angle (+ angle float-pi))) (angles (if (< depth 0) (nreverse angles) angles)) (depth (abs depth))
-         (near (romacs-working--strand-slice at (car angles) wound long (+ 0.75 (* 0.2 depth wound))))
-         (far (romacs-working--strand-slice at (cadr angles) wound long (- 0.75 (* 0.2 depth))))
+         (near (romacs-working--strand-slice at (car angles) wound long (+ 0.7 (* 0.2 depth wound))))
+         (far (romacs-working--strand-slice at (cadr angles) wound long (- 0.7 (* 0.2 depth))))
          (all (* (min 1.0 (/ (min at (- long at)) 2.5)) (+ 0.65 (* 0.35 wound)))) (behind (- 1 (* 0.25 depth))))
     (cl-loop for across from -7.5 to 7.5 collect
              ;; The one behind is thinner, and cut where the other passes.
