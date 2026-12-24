@@ -2759,6 +2759,38 @@ refresh, and legacy row-view clearing."
       (should (memq 'romacs-mail-match (ensure-list (get-text-property 5 'face text))))
       (should-not (memq 'romacs-mail-match (ensure-list (get-text-property 1 'face text)))))))
 
+(ert-deftest romacs-mail-compose-completes-recipients ()
+  "A person found by name replaces the entry at point, and only that one."
+  (let ((romacs-mail-tests--capabilities (vconcat romacs-mail-tests--capabilities ["addresses"]))
+        (message-signature nil))
+    (romacs-mail-tests--with-daemon
+        (lambda (method params id)
+          (if (equal method "addresses")
+              (romacs-agent-rpc-result
+               id (romacs-agent-rpc-object
+                   "addresses" (vector (romacs-agent-rpc-object
+                                        "name" "Kamen, Jo" "address" "jk@example.org" "count" 3))))
+            (romacs-mail-tests--default-handler method params id)))
+      (save-window-excursion
+        (romacs-mail-compose "\"Doe, Ann\" <ann@example.org>, kam, bob@example.org" "Hi")
+        (goto-char (point-min))
+        (search-forward "kam")
+        (cl-letf (((symbol-function 'completing-read)
+                   (lambda (_prompt table _pred _match initial &rest _)
+                     (should (equal initial "kam"))
+                     (let (found)
+                       (should (romacs-mail-tests--wait
+                                (lambda () (setq found (all-completions initial table)))))
+                       (car found)))))
+          (call-interactively #'complete-symbol))
+        (should (equal (message-fetch-field "to")
+                       "\"Doe, Ann\" <ann@example.org>, \"Kamen, Jo\" <jk@example.org>, bob@example.org"))
+        ;; Elsewhere the draft's ordinary completion is asked.
+        (message-goto-subject)
+        (should-not (romacs-mail-address-at-point))
+        (message-goto-body)
+        (should-not (romacs-mail-address-at-point))))))
+
 (ert-deftest romacs-mail-search-live-hits-and-keep ()
   "A query typed shows its newest threads; rows show why they matched; RET keeps all."
   (let ((romacs-mail-tests--capabilities ["client" "search" "count" "tag" "status" "configure" "hits" "tree" "filter"]))
