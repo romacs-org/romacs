@@ -275,9 +275,18 @@ Each is [TITLE WORDS TYPE YEAR DIGEST TAGS MINE].  TAGS are what a scan gave it 
     (and (equal title (aref known 0)) (equal words (aref known 1)) (equal type (aref known 2)) (eql year (aref known 3))
          (equal (seq-difference tags (aref known 6)) (aref known 5)))))
 
+(defun library-scan-batch (entries)
+  "ENTRIES as one text, JSON, which SQLite takes apart by itself."
+  (let ((text (json-serialize (vconcat (mapcar (lambda (entry)
+                                                 (vconcat (mapcar (lambda (field) (cond ((null field) :null) ((consp field) (vconcat field)) (t field)))
+                                                                  entry)))
+                                               entries)))))
+    (if (multibyte-string-p text) text (decode-coding-string text 'utf-8))))
+
 (defun library-scan--batches (entries)
-  "ENTRIES as strings of 20 to read: the session takes them one at a time."
-  (mapcar #'prin1-to-string (seq-partition entries 20)))
+  "ENTRIES as batches the session writes one at a time, each in 1 to 4 ms.
+In the order of their paths each batch changes few pages of an index."
+  (mapcar #'library-scan-batch (seq-partition (sort entries :key #'car) 10)))
 
 (defun library-scan--compare (entries known extensions)
   "What makes KNOWN into ENTRIES: (:moves MOVES :written BATCHES :gone PATHS).
@@ -300,7 +309,8 @@ Each path there still is goes from KNOWN."
 What an earlier source has, TAKEN by path, is that one's."
   (let ((known (library-scan--known database (car source))) (entries nil))
     (dolist (row (funcall (or (plist-get (cdr source) :scan) #'library-scan-folder) (cdr source)))
-      (unless (gethash (car row) taken)
+      ;; A name with bytes that are no text cannot be written, or found.
+      (unless (or (gethash (car row) taken) (string-match-p "[\x3fff80-\x3fffff]" (car row)))
         (puthash (car row) t taken)
         (push (library-scan-entry row source) entries)))
     (library-scan--compare (nreverse entries) known (plist-get (cdr source) :extensions))))

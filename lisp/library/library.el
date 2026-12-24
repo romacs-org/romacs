@@ -75,8 +75,9 @@ Without a TAG a folder so named gives none.  A search for NAME finds TAG."
 
 (defconst library--schema
   (append
+   ;; With row numbers the small indexes hold those and not the long paths.
    '("CREATE TABLE IF NOT EXISTS items (path TEXT PRIMARY KEY, title TEXT NOT NULL, words TEXT NOT NULL, type TEXT,
-        year INTEGER, source TEXT, id TEXT NOT NULL UNIQUE, digest TEXT, place TEXT, opened REAL, done REAL) WITHOUT ROWID"
+        year INTEGER, source TEXT, id TEXT NOT NULL UNIQUE, digest TEXT, place TEXT, opened REAL, done REAL)"
      "CREATE TABLE IF NOT EXISTS tags (tag TEXT, path TEXT, mine INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (tag, path)) WITHOUT ROWID"
      "CREATE TABLE IF NOT EXISTS counts (field TEXT, value TEXT, n INTEGER NOT NULL, PRIMARY KEY (field, value)) WITHOUT ROWID"
      ;; A search reads this one from end to end, so it has all a row is told by.
@@ -108,6 +109,8 @@ Of `tags', what is `mine' the user or an agent wrote and no scan touches.
     (let ((database (sqlite-open library-database)))
       (sqlite-pragma database "journal_mode = WAL")
       (sqlite-pragma database "synchronous = NORMAL")
+      ;; 16 MiB holds what a search reads of 50,000 items.
+      (sqlite-pragma database "cache_size = -16384")
       (with-sqlite-transaction database (dolist (form library--schema) (sqlite-execute database form)))
       (setq library--connection (cons library-database database))))
   (cdr library--connection))
@@ -131,17 +134,24 @@ Of `tags', what is `mine' the user or an agent wrote and no scan touches.
               `(,name :name ,name :extensions ,extensions :tag-names ,library-tag-names ,@plist))
             library-sources)))
 
+(defconst library--writing
+  '("INSERT INTO items (path, title, words, type, year, source, place, id)
+       SELECT value ->> 0, value ->> 1, value ->> 2, value ->> 3, value ->> 4, value ->> 5, value ->> 7,
+              lower(hex(randomblob(6))) FROM json_each(?) WHERE true
+       ON CONFLICT (path) DO UPDATE SET title = excluded.title, words = excluded.words, type = excluded.type,
+         year = excluded.year, source = excluded.source, place = ifnull(place, excluded.place)"
+    "DELETE FROM tags WHERE mine = 0 AND path IN (SELECT value ->> 0 FROM json_each(?))"
+    "INSERT OR IGNORE INTO tags SELECT tag.value, entry.value ->> 0, 0 FROM json_each(?) entry, json_each(entry.value, '$[6]') tag")
+  "What makes items what the entries of a batch say, but for what is the user's.
+An id is a row's own: what takes the path of one that is no more has another.")
+
+(defun library--write-batch (batch)
+  "Make the items at the paths of BATCH, of `library-scan-batch', what it says."
+  (dolist (sql library--writing) (library--do sql batch)))
+
 (defun library--write-entry (entry)
-  "Make the item at ENTRY's path what ENTRY says, but for what is the user's."
-  (pcase-let ((`(,path ,title ,words ,type ,year ,source ,tags ,place) entry))
-    ;; A row's id is its own: what takes the path of one that is no more has another.
-    (library--do "INSERT INTO items (path, title, words, type, year, source, place, id)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, lower(hex(randomblob(6))))
-                  ON CONFLICT (path) DO UPDATE SET title = excluded.title, words = excluded.words, type = excluded.type,
-                    year = excluded.year, source = excluded.source, place = ifnull(place, excluded.place)"
-                 path title words type year source place)
-    (library--do "DELETE FROM tags WHERE path = ? AND mine = 0" path)
-    (dolist (tag tags) (library--do "INSERT OR IGNORE INTO tags VALUES (?, ?, 0)" tag path))))
+  "Make the item at ENTRY's path what ENTRY says."
+  (library--write-batch (library-scan-batch (list entry))))
 
 (defun library--write-move (move)
   "Have the item MOVE names, (OLD DIGEST . ENTRY), be at ENTRY's path.
@@ -155,7 +165,7 @@ One made there meanwhile that is kept has the path."
   "What writes RESULTS, what scans found: a list of (FUNCTION . ARGUMENT)."
   (cl-loop for (_ . result) in results
            nconc (mapcar (lambda (move) (cons #'library--write-move move)) (plist-get result :moves))
-           nconc (mapcar (lambda (batch) (cons (lambda (batch) (mapc #'library--write-entry (read batch))) batch)) (plist-get result :written))
+           nconc (mapcar (lambda (batch) (cons #'library--write-batch batch)) (plist-get result :written))
            ;; One that is kept stays, to be found again.
            nconc (mapcar (lambda (path) (cons (lambda (path) (library--do "DELETE FROM items WHERE path = ? AND digest IS NULL" path)) path))
                          (plist-get result :gone))))
@@ -234,21 +244,29 @@ It has :id, :path, :title, :type, a symbol or nil, :year, :source, :tags,
   "How many items have each value of FIELD: ((VALUE N)...), the most first."
   (library--select "SELECT value, n FROM counts WHERE field = ? AND n > 0 ORDER BY n DESC, value" field))
 
-(defun library--names (field)
-  "The names FIELD, \"tag\" or \"in\", has now, as `library-query-parse' takes them."
-  (mapcar (pcase-lambda (`(,value ,_))
-            (cons value (and (equal field "tag") (mapcar #'car (seq-filter (lambda (name) (and (cdr name) (equal (library-query-tag (cdr name)) value)))
-                                                                           library-tag-names)))))
-          (library--counts (if (equal field "in") "source" field))))
+(defun library--tags-named (name whole)
+  "The tags there are that NAME stands for, as `library--known' has it."
+  (cl-flet ((tags (condition &rest values)
+              (mapcar #'car (apply #'library--select (concat "SELECT value FROM counts WHERE field = 'tag' AND n > 0 AND " condition) values))))
+    (or (tags "value = ?" name)
+        (and-let* ((tag (cdr (assoc name library-tag-names)))) (tags "value = ?" (library-query-tag tag)))
+        (unless whole (tags "value >= ?1 AND value < ?1 || char(1114111)" name)))))
+
+(defun library--known (field name whole)
+  "The names of FIELD, \"tag\" or \"in\", that NAME stands for now.
+FIELD, NAME and WHOLE are as `library-query-parse' says."
+  (if (equal field "tag") (library--tags-named name whole)
+    (library-query-named name (mapcar (pcase-lambda (`(,source ,_)) (list source (library-query-fold source))) (library--counts "source"))
+                         whole)))
 
 (defun library-query (text)
   "What the search TEXT says of the items there are.
 It is `library-query-parse' of TEXT, a tag or source half typed standing
 for those it begins and one nothing has being unknown."
-  (library-query-parse text #'library--names))
+  (library-query-parse text #'library--known))
 
 (defconst library--few 1000 "The most items looked at one by one rather than in order.")
-(defconst library--stretch 1000 "The items in order looked at, at once, for those a search finds.")
+(defconst library--stretch 2000 "The items in order looked at, at once, for those a search finds.")
 (defconst library--budget 0.002 "The seconds one page of a search is looked for.")
 
 (defun library--driver (query)
@@ -280,7 +298,10 @@ for those it begins and one nothing has being unknown."
   "The page of up to N items that meet CONDITION in the stretch at ANCHOR."
   (let* ((backward (or (eq anchor 'last) (eq (car-safe anchor) 'before)))
          (end (library--stretch-end (and (consp anchor) (cddr anchor)) backward))
-         (all (library--and condition (and end (cons (if backward "(words, path) >= (?, ?)" "(words, path) <= (?, ?)") end))))
+         (all (library--and condition
+                           ;; The first is one the index ends at, the second is exact.
+                           (and end (cons (if backward "words >= ? AND (words, path) >= (?, ?)" "words <= ? AND (words, path) <= (?, ?)")
+                                          (cons (car end) end)))))
          (page (romacs-rows-ask (library--rows-of "items INDEXED BY items_words" (car all) (cdr all)) nil anchor n #'ignore)))
     ;; What is past the stretch is still to see.
     (cond ((or (null end) (plist-get page (if backward :less :more))) page)
@@ -314,7 +335,7 @@ and more to come.  QUERY is `library-query''s."
   (let* ((where (library-query-where query)) (driver (library--driver query)))
     (cond ((null (car where)) (library--rows-of "items INDEXED BY items_words" nil nil))
           (driver (let ((all (library--and (cons (format "path IN (%s)" (car driver)) (cdr driver)) where)))
-                    (library--rows-of "items NOT INDEXED" (car all) (cdr all))))
+                    (library--rows-of "items INDEXED BY sqlite_autoindex_items_1" (car all) (cdr all))))
           (t (let ((plain (library--rows-of "items" nil nil)))
                (romacs-rows-source (lambda (_view anchor n _land) (library--looked-for where anchor n))
                                    :filters t :key (romacs-rows-source-key plain) :current (romacs-rows-source-current plain)))))))
@@ -340,12 +361,15 @@ of them, which is too much to do at every key."
               (`((,all)) (library--select "SELECT ifnull(sum(n), 0) FROM counts WHERE field = 'type'")))
     `(("reading" ,reading clock) ("done" ,done check) ("new" ,(- all reading done) library))))
 
-(defun library--candidates (field)
-  "The values of FIELD, as `library-query-candidates' takes them."
+(defun library--candidates (field typed)
+  "The values of FIELD, as `library-query-candidates' takes them.
+Of tags they are the first 200 with TYPED in them."
   (pcase field
     ("type" (cl-loop for (type . n) in (library-count-by 'type) when type
                      collect (list (library-query-type-names type) (symbol-name type) n (library-type-get type :icon))))
-    ("tag" (mapcar (pcase-lambda (`(,tag ,n)) (list (list tag) tag n 'tag)) (library--counts "tag")))
+    ("tag" (mapcar (pcase-lambda (`(,tag ,n)) (list (list tag) tag n 'tag))
+                   (library--select "SELECT value, n FROM counts WHERE field = 'tag' AND n > 0 AND instr(value, ?1)
+                                     ORDER BY instr(value, ?1) > 1, n DESC, value LIMIT 200" typed)))
     ("in" (cl-loop for (source n) in (library--counts "source") unless (equal source "")
                    collect (list (list (library-query-fold source)) source n
                                  (library-type-get (plist-get (cdr (assoc source library-sources)) :type) :icon))))

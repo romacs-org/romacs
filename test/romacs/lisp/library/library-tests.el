@@ -102,7 +102,7 @@ KNOWN is as `library-query-parse' takes it, by default the database's."
   "Fields complete, then their values, the one typed replaced as a whole."
   (cl-flet ((at (text) (library-query-candidates
                         text (length text)
-                        (lambda (field) (pcase field ("type" '((("book" "books") "book" 5 b) (("film" "movie") "film" 2 f)))
+                        (lambda (field _) (pcase field ("type" '((("book" "books") "book" 5 b) (("film" "movie") "film" 2 f)))
                                                ("in" '((("my films") "My Films" 3 f))))))))
     (should (equal (at "x -ty") '(3 5 (("type:" nil nil)))))
     (should (equal (at "type:") '(5 5 (("book" 5 b) ("film" 2 f)))))
@@ -141,7 +141,7 @@ KNOWN is as `library-query-parse' takes it, by default the database's."
     (should (= (length (library-tests--titles "tag:zzz")) 44))
     (should (equal (library-tests--titles "year:2015 -tag:atlas") '("Hands")))
     (should (= (length (library-tests--titles "-year:2015")) 42))
-    (should-not (library-tests--titles "tag:zzz" (lambda (_) '(("zzz")))))
+    (should-not (library-tests--titles "tag:zzz" (lambda (&rest _) '("zzz"))))
     ;; With nothing few to go by, the items are looked at a stretch at a time.
     (let ((library--few 0) (library--stretch 3) (library--budget 0))
       (should (equal (library-tests--titles "type:book filler") (cl-loop for i to 40 collect (format "Filler %02d" i))))
