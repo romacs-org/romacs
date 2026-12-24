@@ -78,7 +78,8 @@ default as tall as its line."
 (defun romacs-ui-card--padded (text &optional inset)
   "TEXT, its lines and those they wrap onto standing in from the box, which
 stands INSET columns in from the window."
-  (let ((pad (concat (make-string (or inset 0) ?\s) romacs-ui-card--pad)))
+  ;; A space of no text is no higher than what it is before, a progress bar.
+  (let ((pad (if inset `(space :width ,(+ inset (length romacs-ui-card--pad))) romacs-ui-card--pad)))
     (propertize text 'line-prefix pad 'wrap-prefix pad)))
 
 (defun romacs-ui-card--ink (look)
@@ -258,9 +259,10 @@ Each element of CARDS is a list of lines, a string, or a plist with
 `:lines' (and optional `:look', `:id', `:selected', and `:props' attached
 to the card's text).  A character has at most four boxes, so there are at
 most three cards a row when a card's text has a box, and none can hold text
-that has four already.  Avoid rules and table rows inside these cards.  WIDTH is the container width in columns (default
-`window-body-width').  Stacked rows are separated by a blank line; the
-caller leaves a blank line above and below the returned text."
+that has four already.  Avoid rules and table rows inside these cards.
+WIDTH is the container width in columns (default `window-body-width').
+Stacked rows are separated by a blank line; the caller leaves a blank
+line above and below the returned text."
   (when cards
     (let* ((norm (mapcar #'romacs-ui-cards--normalize cards))
            (inner (apply #'max 0

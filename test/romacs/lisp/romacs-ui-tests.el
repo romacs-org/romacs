@@ -430,9 +430,15 @@ Nord's frost cyan on info.")
         (let ((bar (romacs-ui-progress progress 10)))
           (should (equal (substring-no-properties bar) text))
           (when graphic
-            ;; Drawn, each run is as wide as its characters.
-            (let* ((run (get-text-property 0 'display bar)) (filled (cl-count ?━ text)))
-              (should (= (plist-get (cdr run) :width) (if (= filled 0) 10 filled))))))))))
+            ;; Drawn, a run is as wide as its characters.  The last leaves the
+            ;; pixel of the last character, which would show in a run's face.
+            (let ((widths (cl-loop for at = 0 then (next-single-property-change at 'display bar)
+                                   while at collect (plist-get (cdr (get-text-property at 'display bar)) :width)))
+                  (filled (cl-count ?━ text)))
+              (unless (memq filled '(0 10)) (should (= (car widths) filled)))
+              (should (equal (last widths) '((1))))
+              (should (< 9.5 (apply #'+ (butlast widths)) 10))
+              (should-not (get-text-property 9 'face bar)))))))))
 
 (provide 'romacs-ui-tests)
 ;;; romacs-ui-tests.el ends here
