@@ -231,6 +231,10 @@ ended left to write is not written: the files may have changed since."
                                        :isolate (isolate-create :name "Library" :require '(library-scan))))
     (isolate-on-done library--scan #'library--scanned)))
 
+(defun library-refreshing-p ()
+  "Whether the sources are being looked at now."
+  (and library--scan t))
+
 ;;;; Items
 
 (defconst library--columns

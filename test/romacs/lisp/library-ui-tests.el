@@ -197,6 +197,18 @@ Idle timers run in no batch session by themselves."
       (library-ui-tests--keys "DEL" "a demo:other RET Pair RET book RET")
       (should (string-search "Books 1" (buffer-string))))))
 
+(ert-deftest library-ui-first-open-looks-at-the-sources ()
+  "By itself once in a session, though they have nothing, and never in batch."
+  (library-ui-tests--with nil
+    (let* ((library-sources `(("Shelf" :type book :folder ,dir))) (library-ui--looked nil)
+           (open (lambda (batch) (let ((noninteractive batch)) (library-ui)) library--scan)))
+      (should-not (funcall open t))
+      (should (funcall open nil))
+      (should (string-search "Looking at your folders" (buffer-string)))
+      (while library--scan (isolate-poll) (accept-process-output nil 0.01))
+      (should (string-search "Your library is empty" (buffer-string)))
+      (should-not (funcall open nil)))))
+
 ;;;; Results
 
 (ert-deftest library-ui-results-are-the-items-under-one-search-line ()

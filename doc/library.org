@@ -13,8 +13,10 @@ Each source has a name, the type of its items and a folder.
         ("Films" :type film :folder "/mnt/disk/Films" :depth 1)))
 #+end_src
 
-Run ~library-refresh~ after a change. It looks at the folders in a worker, so
-a slow disk keeps nothing waiting. When a disk is not there, its items stay.
+The first time the Library is opened with nothing in it, it looks at them
+by itself. Run ~library-refresh~ after a change. It looks at the folders in a
+worker, so a slow disk keeps nothing waiting. When a disk is not there, its
+items stay.
 
 With =:depth 1= each folder directly in the source is one item, with all it
 holds. Use it for films, courses and albums. =:holders '("Boxed sets")= names

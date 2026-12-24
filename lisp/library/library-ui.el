@@ -80,6 +80,10 @@ selected item, `few' under a few results alone, or nil."
   "Home's facts."
   (with-memoization (library-ui--screen-facts library-ui--now) (library-ui-home-read)))
 
+(defun library-ui--empty-p ()
+  "Whether the Library has no item."
+  (= (plist-get (library-ui--facts) :total) 0))
+
 (defun library-ui--places ()
   "Where each window is, for `library-ui--draw' to put it back."
   (if (library-ui--results-p) (romacs-list-rows-spots) (library-ui-home-places)))
@@ -384,6 +388,7 @@ in the Library since."
   "Look for what is new in `library-sources', in the background."
   (interactive nil library-ui-mode)
   (library-refresh)
+  (when (library-ui--empty-p) (library-ui--redraw))
   (message "Looking for what is new..."))
 
 ;;;; The mode
@@ -462,7 +467,7 @@ line: the name's icon, lock and box, and the gaps between them.")
                  '((library-ui-open . "open") (library-ui-filter . "filter")
                    (library-ui-home . "home") (library-ui-toggle-preview . "preview")
                    (quit-window . "quit")))
-                ((= (plist-get (library-ui--facts) :total) 0)
+                ((library-ui--empty-p)
                  '((library-ui-add . "add") (library-ui-refresh . "refresh")
                    (quit-window . "quit")))
                 (t '((library-ui-open . "open") (library-ui-filter . "filter")
@@ -511,6 +516,14 @@ line: the name's icon, lock and box, and the gaps between them.")
 
 (add-hook 'library-refresh-hook #'library-ui--changed)
 
+(defvar library-ui--looked nil "Whether a Library with sources was opened in this session.")
+
+(defun library-ui--look-first ()
+  "Look at `library-sources' by itself, once, when there is nothing yet."
+  (when (and library-sources (not library-ui--looked) (not noninteractive))
+    (setq library-ui--looked t)
+    (when (library-ui--empty-p) (with-demoted-errors "Library: %S" (library-refresh)))))
+
 ;;;###autoload
 (defun library-ui (&optional search)
   "Show the Library, or what SEARCH finds in it."
@@ -518,6 +531,7 @@ line: the name's icon, lock and box, and the gaps between them.")
   (pop-to-buffer-same-window (get-buffer-create "*Library*"))
   (unless (derived-mode-p 'library-ui-mode) (library-ui-mode))
   (setf (library-ui--screen-facts library-ui--now) nil)
+  (library-ui--look-first)
   (library-ui--show (and search (not (string-empty-p search))) search))
 
 ;;;###autoload
