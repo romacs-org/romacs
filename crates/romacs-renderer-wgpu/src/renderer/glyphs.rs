@@ -60,7 +60,7 @@ fn assert_frame_mapping(
 }
 
 impl WgpuRenderer {
-    /// The box cursors FRAME draws filled when CURSOR_VISIBLE, the selected
+    /// The box cursors FRAME draws filled when `cursor_visible`, the selected
     /// window's or not: each paints under the character it covers, which
     /// then draws in its inverse video.
     pub(super) fn inverse_cells(&self, frame: &FrameGlyphBuffer, cursor_visible: bool) -> Vec<InverseVideoCell> {
