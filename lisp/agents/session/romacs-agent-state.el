@@ -711,6 +711,13 @@ Return the public events in their original order."
   (let ((romacs-agent--journal-replay session))
     (romacs-agent--record session record)))
 
+(defun romacs-agent--fold-unseen (session)
+  "Fold SESSION's journal past the last record seen here.
+A note the host wrote before exiting is applied and acknowledged once."
+  (romacs-agent--read-on-from-seen session)
+  (romacs-agent--read-journal session (lambda (record) (romacs-agent--record-from-disk session record))
+                              (romacs-agent-journal-start session)))
+
 (defun romacs-agent--record (session record)
   "Apply one journal RECORD of SESSION.
 The original session acknowledges held notes during catch-up."

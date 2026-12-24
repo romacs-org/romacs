@@ -234,6 +234,15 @@ views are told.  What is kept stays its records' state
     (setf (romacs-agent-state session) state)
     (romacs-agent--changed session)))
 
+(defun romacs-agent--check-result (session manifest)
+  "Require SESSION's reported result before recovering any earlier ends.
+A load from MANIFEST alone did not apply the supervisor's status."
+  (let ((late (and manifest (romacs-agent--result-ahead session (romacs-agent--read-status session)))))
+    (when late (romacs-agent--fold-unseen session))
+    (let ((done (or late (romacs-agent-completed-seq session))))
+      (when (> done (romacs-agent-seq session))
+        (error "Missing result record %d" done)))))
+
 (defun romacs-agent--fold-slices (probe journal at stop)
   "Fold JOURNAL's records from byte AT into PROBE, up to its record STOP,
 a slice at a time for `romacs-agent--drain-turn', one at least: the byte
