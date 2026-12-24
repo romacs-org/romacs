@@ -17,7 +17,8 @@ import sys
 
 WORKFLOW = 'pr.yml'
 # pr.yml's job names, held to that file by tools/tests/test_hosted_checks.py.
-REQUIRED = ('Source checks', 'Linux workspace', 'macOS base crates and host layer', 'macOS GUI and helpers')
+REQUIRED = ('Source checks', 'Linux workspace', 'ARM Linux release', 'macOS base crates and host layer',
+            'macOS GUI and helpers')
 PASSED, FAILED, INCOMPLETE = 0, 1, 2
 
 

@@ -168,6 +168,168 @@
             (should (equal (mapcar #'car (romacs-agent-unconfirmed-messages fresh))
                            (unless (eq when-ack 'echo) '("retry"))))))))))
 
+;; A message waits in the queue before its row is written, and that write
+;; can wait while the message is sent, dropped or moved.
+
+(defmacro romacs-agent-attach-race-tests--saving (during &rest body)
+  "Run BODY in an open session, and DURING within its first save of a queue.
+WRITES has the connections written to."
+  (declare (indent 1))
+  `(romacs-agent-attach-race-tests--replay
+     (let ((temporary (symbol-function 'romacs-mcp-private-temporary))
+           (romacs-agent--dispatching nil) (paused t) writes)
+       (process-put old 'ring-host t)
+       (process-put old 'host-run "same")
+       (setf (romacs-agent-caught-up session) t)
+       (cl-letf (((symbol-function 'process-send-string) (lambda (p _) (push p writes)))
+                 ((symbol-function 'run-at-time) #'ignore)
+                 ((symbol-function 'romacs-mcp-private-temporary)
+                  (lambda (file)
+                    (when (and (not paused) (equal (file-name-nondirectory file) "queued.json"))
+                      (setq paused t)
+                      ,during)
+                    (funcall temporary file))))
+         ,@body))))
+
+(defun romacs-agent-attach-race-tests--restart (session)
+  "What a restart of SESSION finds: (WAITING . UNCONFIRMED) texts."
+  (let ((fresh (romacs-agent--make :id (romacs-agent-id session) :dir (romacs-agent-dir session)
+                                   :state 'ended :harness (romacs-agent-harness session))))
+    (romacs-agent--restore-queue fresh nil)
+    (cons (mapcar #'car (romacs-agent-queue fresh)) (mapcar #'car (romacs-agent-unconfirmed-messages fresh)))))
+
+(ert-deftest romacs-agent-attach-race-sent-while-it-is-saved ()
+  (pcase-dolist (`(,meanwhile . ,found) '((sent nil "once") (echoed nil) (dropped nil) (waiting ("once"))))
+    (let ((item (romacs-agent-item "once" :id "once" :user t)) (echo (romacs-mcp--object "romacsQueued" "once")))
+      (romacs-agent-attach-race-tests--saving
+          (pcase meanwhile
+            ('sent (romacs-agent--dispatch session))
+            ('echoed (romacs-agent--dispatch session) (romacs-agent--confirm-input session echo))
+            ('dropped (should (romacs-agent-queue-drop session item))))
+        (setq paused nil)
+        (romacs-agent--enqueue session item)
+        (should (equal writes (and (memq meanwhile '(sent echoed)) (list old))))
+        (should (equal (romacs-agent-attach-race-tests--restart session) found))
+        ;; Its echo, come later, leaves nothing kept.
+        (when (eq meanwhile 'sent)
+          (romacs-agent--confirm-input session echo)
+          (should-not (romacs-agent-store-queued id)))
+        (should-not romacs-agent-store--saving)))))
+
+(ert-deftest romacs-agent-attach-race-uncertain-while-it-is-saved ()
+  ;; Its connection replaced as it is sent: every message of its group stays to be reviewed.
+  (dolist (enqueue '(romacs-agent--enqueue romacs-agent--enqueue-first))
+    (romacs-agent-attach-race-tests--saving (romacs-agent--dispatch session)
+      (cl-flet ((message-item (text) (romacs-agent-item text :id text :kind 'next
+                                                        :messages (list (romacs-agent-make-message text "p" '(:session "p"))))))
+        (cl-letf (((symbol-function 'romacs-agent--read-status) (lambda (_) (romacs-mcp--object "hostRun" "other")))
+                  ((symbol-function 'process-send-string)
+                   (lambda (p _)
+                     (when (eq p old)
+                       (replace-host)
+                       (romacs-agent--supervisor-attached session new ack)
+                       (error "Closed before sending")))))
+          (when (eq enqueue 'romacs-agent--enqueue) (romacs-agent--enqueue session (message-item "head")))
+          (setq paused nil)
+          (funcall enqueue session (message-item "late")))
+        (should (equal (romacs-agent-attach-race-tests--restart session)
+                       (if (eq enqueue 'romacs-agent--enqueue) '(nil "head" "late") '(nil "late"))))))))
+
+(ert-deftest romacs-agent-attach-race-unsent-while-it-is-saved ()
+  ;; Its write fails, or is proved missing, once its row is `sending': it waits again, on disk too.
+  (dolist (how '(ring journal perturn missing))
+    (let ((put (symbol-function 'romacs-agent-store-queued-put)) (save #'ignore)
+          (item (romacs-agent-item "never" :id "never" :user t)))
+      (romacs-agent-attach-race-tests--saving nil
+        (process-put old 'ring-host (eq how 'ring))
+        (romacs-agent-attach-race-tests--journal dir)
+        (when (eq how 'perturn) (setf (romacs-agent-connection session) nil (romacs-agent-harness session) 'perturn))
+        (cl-letf (((symbol-function 'romacs-agent-store-queued-put)
+                   (lambda (&rest args)
+                     (setq save (lambda () (setq save #'ignore) (apply put args)))
+                     (romacs-agent--dispatch session)
+                     (when (eq how 'missing)
+                       (replace-host)
+                       (process-put new 'host-run "same")
+                       (romacs-agent--recover-writes session))
+                     (funcall save)))
+                  ((symbol-function 'romacs-agent--turn) (lambda (&rest _) (funcall save) (error "No launch")))
+                  ((symbol-function 'process-send-string)
+                   (lambda (&rest _) (funcall save) (unless (eq how 'missing) (error "No write")))))
+          (romacs-agent--enqueue session item))
+        (should (equal (romacs-agent-queue session) (list item)))
+        (should (equal (romacs-agent-attach-race-tests--restart session) '(("never"))))))))
+
+(ert-deftest romacs-agent-attach-race-changed-while-it-is-moved ()
+  ;; B moves before A.  What is done while that is saved stays done.
+  (pcase-dolist (`(,during ,moved ,held ,found)
+                 `((,#'ignore t nil (("B" "A" "C")))
+                   (,(lambda (s _) (romacs-agent--dispatch s)) nil nil (("B" "C") "A"))
+                   (,(lambda (s b) (romacs-agent-queue-hold s b t)) t t (("B" "A" "C")))
+                   (,(lambda (s b) (romacs-agent-queue-edit s b "new")) t nil (("new" "A" "C")))
+                   (,(lambda (s b) (romacs-agent-queue-drop s b)) nil nil (("A" "C")))
+                   (,(lambda (s b) (romacs-agent-queue-move s b 1)) t nil (("A" "B" "C")))
+                   (,(lambda (_ _) (error "Disk full")) nil nil (("A" "B" "C")))))
+    (let ((b (romacs-agent-item "B" :id "B" :kind 'next :user t)))
+      (romacs-agent-attach-race-tests--saving (funcall during session b)
+        (romacs-agent--enqueue session (romacs-agent-item "A" :id "A" :kind 'next :user t))
+        (romacs-agent--enqueue session b)
+        (romacs-agent--enqueue session (romacs-agent-item "C" :id "C" :kind 'next :user t))
+        (setq paused nil)
+        (should (eq (ignore-errors (romacs-agent-queue-move session b -1)) moved))
+        (should paused)
+        (should (eq (romacs-agent-item-held b) held))
+        (should (equal (mapcar #'car (romacs-agent-queue session)) (car found)))
+        (should (equal (romacs-agent-attach-race-tests--restart session) found))))))
+
+(defun romacs-agent-attach-race-tests--quit-once-written (change &rest args)
+  "Quit as CHANGE, given ARGS, writes its first file; t if so before sending."
+  (let ((rename (symbol-function 'rename-file)) (come nil)
+        (poll (lambda (&rest _) (dotimes (_ 10000) (expand-file-name "poll")))))
+    (cl-letf (((symbol-function 'romacs-agent--write) poll)
+              ((symbol-function 'rename-file)
+               (lambda (&rest args)
+                 (let ((inhibit-quit t)) (prog1 (apply rename args) (unless come (setq come t quit-flag t)))))))
+      (condition-case nil (progn (apply change args) (funcall poll)) (quit t)))))
+
+(ert-deftest romacs-agent-attach-race-quit-as-it-is-saved ()
+  ;; The message is known as kept: its sending is marked in its row.
+  (let ((item (romacs-agent-item "once" :id "once" :user t)))
+    (romacs-agent-attach-race-tests--saving nil
+      (should (romacs-agent-attach-race-tests--quit-once-written #'romacs-agent--enqueue session item))
+      (should (equal (romacs-agent-attach-race-tests--restart session) '(("once"))))
+      (romacs-agent--dispatch session)
+      (should (equal writes (list old)))
+      (should (equal (romacs-agent-attach-race-tests--restart session) '(nil "once"))))))
+
+(ert-deftest romacs-agent-attach-race-quit-as-it-is-let-go ()
+  ;; A drop is whole, and a turn not launched yet keeps its message, saved BEFORE or not.
+  (pcase-dolist (`(,before . ,found) '((t) (nil) (t "once") (nil "once")))
+    (let ((item (romacs-agent-item "once" :id "once" :user t))
+          (change (if found (lambda (session _) (romacs-agent--dispatch session)) #'romacs-agent-queue-drop)))
+      (romacs-agent-attach-race-tests--saving
+          (romacs-agent-attach-race-tests--quit-once-written change session item)
+        (setf (romacs-agent-connection session) nil (romacs-agent-harness session) 'perturn paused before)
+        (romacs-agent--enqueue session item)
+        (when before (should (romacs-agent-attach-race-tests--quit-once-written change session item)))
+        (should (equal (mapcar #'car (romacs-agent-queue session)) found))
+        (should (equal (mapcar #'car (romacs-agent-store-queued id)) found))))))
+
+(ert-deftest romacs-agent-attach-race-not-dropped-while-it-is-saved ()
+  ;; A drop that fails or is quit leaves the message and its save.  A cancel takes both.
+  (pcase-dolist (`(,why . ,found) '((error ("A" "B")) (quit ("A" "B")) (cancel nil)))
+    (let ((b (romacs-agent-item "B" :id "B" :user t)))
+      (romacs-agent-attach-race-tests--saving
+          (if (eq why 'cancel)
+              (progn (setf (romacs-agent-cancelled session) t) (romacs-agent--clear-queue session))
+            (cl-letf (((symbol-function 'romacs-mcp-private-temporary) (lambda (_) (signal why '("No delete")))))
+              (condition-case nil (should-not (romacs-agent-queue-drop session b)) (quit nil))))
+        (romacs-agent--enqueue session (romacs-agent-item "A" :id "A" :user t))
+        (setq paused nil)
+        (romacs-agent--enqueue session b)
+        (should (equal (mapcar #'car (romacs-agent-queue session)) (car found)))
+        (should (equal (mapcar #'car (romacs-agent-store-queued id)) (car found)))))))
+
 (ert-deftest romacs-agent-attach-race-stop-during-recovery ()
   (dolist (close-during '(t nil))
     (let* ((romacs-agent--unit-stops (make-hash-table :test #'equal))

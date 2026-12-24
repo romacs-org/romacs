@@ -113,6 +113,31 @@ jobs:
           } 2>&1 | tee "$log" || exit
           if grep -E 'skipped:|^test result: ok\. 0 passed' "$log"; then exit 1; fi
 
+  # release.yml builds this archive only once master has the commit.
+  linux-arm:
+    if: github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/ci/full'
+    needs: source
+    name: ARM Linux release
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libclang-dev libfontconfig-dev libfreetype-dev zlib1g-dev \
+            fonts-dejavu-core
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      - name: Build, package and run the release as a new user would
+        run: |
+          export JEMALLOC_SYS_WITH_LG_PAGE=16  # as release.yml: pages of up to 64 KiB
+          tools/build-release
+          tools/package-release romacs-aarch64-linux target/release dist
+          tools/ci/smoke-release dist/romacs-aarch64-linux.tar.gz "$RUNNER_TEMP/smoke"
+
   macos:
     if: github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/ci/full'
     needs: source
