@@ -195,7 +195,8 @@ and takes point to its place in it."
 (ert-deftest romacs-markdown-code-edit-list-marker-change-and-undo ()
   "Undo restores a no-op, while an edit to a literal marker is written."
   (romacs-markdown-code-tests--with "- ~~~\n\tpass\n  - |\n  ~~~\n"
-    (let ((original (buffer-string))
+    (let ((source (current-buffer))
+          (original (buffer-string))
           (source-undo buffer-undo-list))
       (romacs-markdown-code-tests--editing
         (undo-boundary)
@@ -212,6 +213,14 @@ and takes point to its place in it."
       (romacs-markdown-code-tests--editing
         (delete-char -1)
         (insert "\t")
+        (with-current-buffer source
+          (goto-char (point-min))
+          (search-forward "pa")
+          (undo-boundary)
+          (insert "x")
+          (undo-boundary)
+          (undo)
+          (should (equal (buffer-string) original)))
         (romacs-markdown-code-finish))
       (should (equal (buffer-string) "- ~~~\n    pass\n  -\t\n  ~~~\n")))))
 
