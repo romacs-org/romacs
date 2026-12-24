@@ -91,7 +91,7 @@ fn first_argument(p: Primitive) -> Option<&'static str> {
         Op::WindowBuffer | Op::WindowParameter | Op::SetWindowParameter | Op::DeleteWindowInternal => "windowp",
         Op::WindowStart | Op::WindowPoint | Op::WindowVscroll | Op::SetWindowVscroll | Op::WindowMargins => "window-live-p",
         Op::WindowTotalHeight | Op::WindowTotalWidth | Op::WindowPixelHeight | Op::WindowPixelWidth | Op::WindowNewPixel
-        | Op::WindowParent | Op::WindowChild | Op::WindowNextSibling | Op::WindowPrevSibling | Op::WindowParameters => "window-valid-p",
+        | Op::WindowParent | Op::WindowNextSibling | Op::WindowPrevSibling | Op::WindowParameters => "window-valid-p",
         _ => return None,
     })
 }

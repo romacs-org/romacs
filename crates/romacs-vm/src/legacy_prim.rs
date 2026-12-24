@@ -31,7 +31,8 @@ impl Primitive {
             Op::BareSymbol | Op::Nconc | Op::Message | Op::ExpandFileName | Op::FileDirectoryP
             | Op::LookupKey | Op::InsertInherit | Op::Widen | Op::HashTableKeys | Op::HashTableValues
             | Op::HashTableContainsP | Op::HashNext | Op::HashKeyAt | Op::HashValueAt | Op::CustomVariableP
-            | Op::KillNew | Op::CurrentKill | Op::YankPart | Op::YankFinalize | Op::YankPropertyRun => |_, p, _, _| Err(format!("retired primitive {}", p.name())),
+            | Op::KillNew | Op::CurrentKill | Op::YankPart | Op::YankFinalize | Op::YankPropertyRun
+            | Op::WindowChild => |_, p, _, _| Err(format!("retired primitive {}", p.name())),
             Op::ClosureMetadata | Op::ClosureDocument | Op::MakeInterpretedClosure => Vm::interpreted_closure_primitive,
             Op::MakeObsolete | Op::MakeObsoleteVariable | Op::SetAdvertisedCallingConvention => Vm::metadata_primitive,
             Op::SymbolValue | Op::SpecialVariableP | Op::MakeVariableBufferLocal
@@ -74,7 +75,7 @@ fn editor_kernel(p: Op) -> Kernel {
         | Op::FrameSelectedWindow | Op::MinibufferWindow | Op::SetWindowMargins | Op::SetWindowParameter
         | Op::SetWindowPoint | Op::SetWindowStart | Op::WindowTotalHeight | Op::SplitWindowInternal
         | Op::WindowResizeApply | Op::SetWindowNewPixel | Op::WindowNewPixel | Op::WindowParent
-        | Op::WindowNextSibling | Op::WindowPrevSibling | Op::WindowChild | Op::FrameRootWindow
+        | Op::WindowNextSibling | Op::WindowPrevSibling | Op::FrameRootWindow
         | Op::Windowp | Op::WindowLiveP | Op::WindowParameter | Op::WindowParameters | Op::WindowMargins
         | Op::WindowPixelWidth | Op::WindowPixelHeight | Op::WindowTotalWidth => Vm::window_primitive,
         _ => unreachable!("not an editor primitive: {p:?}"),

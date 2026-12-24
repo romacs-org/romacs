@@ -204,7 +204,7 @@ legacy! {
     WindowParent = "window-parent", (0, Some(1));
     WindowNextSibling = "window-next-sibling", (0, Some(1));
     WindowPrevSibling = "window-prev-sibling", (0, Some(1));
-    WindowChild = "window-child", (0, Some(1));
+    WindowChild = "#:vm2-window-child", (0, Some(1));
     FrameRootWindow = "frame-root-window", (0, Some(1));
     Windowp = "windowp", (1, Some(1));
     WindowLiveP = "window-live-p", (1, Some(1));
