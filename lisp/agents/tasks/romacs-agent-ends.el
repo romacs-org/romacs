@@ -66,6 +66,13 @@ tasks' ends: recorded, and not cancelled."
   (with-demoted-errors "romacs-agent: could not mark a delegated result owed: %S"
     (romacs-agent-mark (romacs-agent-id session) 'owed t)))
 
+(defun romacs-agent--stopped-work (session)
+  "SESSION's explicit stop identifying a run and turn, if any."
+  (when-let* ((dir (romacs-agent-dir session))
+              (marker (ignore-error file-missing (romacs-agent--read-json (expand-file-name "stopped" dir))))
+              ((hash-table-p marker)) ((gethash "run" marker)) ((integerp (gethash "turn" marker))))
+    marker))
+
 (defun romacs-agent--open-work-p (session)
   "Whether SESSION has an input or a harness-opened turn still to end.
 A tentative local write (turn-open sent) is not proof of a new turn."

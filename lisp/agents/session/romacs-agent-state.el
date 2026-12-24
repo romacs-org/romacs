@@ -252,9 +252,10 @@ when its parent has it already."
 cut in, that run's end told already: known here, or, by an editor before
 this one, given to its parent."
   (and (plist-get event :interrupted) (romacs-agent-interrupted session)
-       (> (max (romacs-agent-done-seq session)
-               (if (romacs-agent--live-p session) (funcall romacs-agent--delivered-seq-function session) 0))
-          (or (romacs-agent-input-seq session) 0))))
+       ;; A stopped ring has only its opening record to name the end.
+       (>= (max (romacs-agent-done-seq session)
+                (if (romacs-agent--live-p session) (funcall romacs-agent--delivered-seq-function session) 0))
+           (max 1 (or (romacs-agent-input-seq session) 0)))))
 
 (defun romacs-agent--complete-turn (session event)
   "Finish SESSION's turn from EVENT, then schedule any waiting work."

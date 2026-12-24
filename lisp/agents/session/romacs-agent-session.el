@@ -277,8 +277,8 @@ own: the task's parent merges the task's.  Return the new session."
 
 (defun romacs-agent--record-stop (session turn run)
   "After draining SESSION's RUN, record a failed end for its open TURN.
-A notes host numbers it after any final records.  On a ring alone,
-reserve the next number here, reproducible from the stopped host."
+A notes host numbers it after any final records.  A ring has no new
+record.  Its turn opening identifies the same end across reloads."
   (let ((ring (romacs-agent--ring-host-p session)))
     (unless ring (romacs-agent--caught-up-p session))
     (when-let* ((status (romacs-agent--read-status session))
@@ -292,10 +292,10 @@ reserve the next number here, reproducible from the stopped host."
                       (> turn (romacs-agent-done-seq session)))))
       (if ring
           (progn
-            (setf (romacs-agent-seq session) (1+ (max (romacs-agent-seq session) (gethash "seq" status)))
+            (setf (romacs-agent-seq session) (max (romacs-agent-seq session) (gethash "seq" status))
                   (romacs-agent-input-seq session) (max turn (or (romacs-agent-input-seq session) 0)))
             (romacs-agent--raise session (append romacs-agent--stop-exit
-                                                 (list :seq (romacs-agent-seq session) :time (float-time)))))
+                                                 (list :seq turn :time (float-time)))))
         (romacs-agent--note session (romacs-mcp--object "type" "stopped" "turn" turn))))))
 
 (defun romacs-agent--finish-stop (session &optional tries)
@@ -304,10 +304,9 @@ Wait TRIES more tenths of a second for proof.  The marker also survives
 a restart before the turn end could be recorded."
   (when-let* (((eq (romacs-agent-state session) 'ended))
               ((romacs-agent--stop-work-p session))
-              (dir (romacs-agent-dir session))
-              (marker (ignore-error file-missing (romacs-agent--read-json (expand-file-name "stopped" dir))))
-              ((hash-table-p marker)) (run (gethash "run" marker)) (turn (gethash "turn" marker))
-              ((and (integerp turn) (> turn (romacs-agent-done-seq session)))))
+              (marker (romacs-agent--stopped-work session))
+              (run (gethash "run" marker)) (turn (gethash "turn" marker))
+              ((> turn (romacs-agent-done-seq session))))
     (cond ((and (not (romacs-agent-connection session)) (romacs-agent--host-dead-p session))
            (romacs-agent--record-stop session turn run))
           ((> (or tries romacs-agent--exit-tries) 0)
@@ -334,7 +333,8 @@ marker file for a reaper that has just checked the attachment."
         (let ((work (romacs-agent--stop-work-p session)))
           (romacs-agent--revoke session)
           (romacs-agent-watch-stop session)
-          (romacs-agent--set-stopped session (or (and work (romacs-agent--stop-marker session)) t) temporary)))
+          (unless (romacs-agent--stopped-work session)
+            (romacs-agent--set-stopped session (or (and work (romacs-agent--stop-marker session)) t) temporary))))
     ((error quit)
      (when (romacs-agent-cancelled session) (romacs-agent--stop-harness session))
      (signal (car err) (cdr err))))
