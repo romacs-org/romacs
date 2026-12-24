@@ -231,7 +231,11 @@ Tags that begin with TEXT may be one value, (begins . TEXT), however many.
       ("type" (cons (format "type IN (%s)" (library-query--marks values)) (mapcar #'symbol-name values)))
       ;; The empty name is what those of no source have.
       ("in" (let ((names (remove "" values)))
-              (cons (format "source IN (%s)%s" (library-query--marks names) (if (member "" values) " OR source IS NULL" "")) names)))
+              ;; SQLite reads every item for an empty IN with an OR.
+              (cons (string-join (append (and names (list (format "source IN (%s)" (library-query--marks names))))
+                                         (and (member "" values) '("source IS NULL")))
+                                 " OR ")
+                    names)))
       ("year" (library-query--years values))
       ("is" (list (mapconcat (lambda (state)
                                (pcase state ("reading" "(opened IS NOT NULL AND done IS NULL)") ("done" "done IS NOT NULL")

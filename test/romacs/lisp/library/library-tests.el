@@ -184,6 +184,12 @@ KNOWN is as `library-query-parse' takes it, by default the database's."
     (library-add "https://a.org" "Loose" :source "")
     (should (equal (library-tests--titles (library-query-term "in" nil)) '("Loose")))
     (should (equal (library-tests--titles "in:B,\"\" loose") '("Loose")))
+    ;; An index finds them, not a look at every item.
+    (dolist (search '("in:\"\"" "in:B,\"\""))
+      (pcase-let ((`((,sql . ,values)) (library-query-drivers (library-query search))))
+        (let ((plan (mapcar (lambda (row) (nth 3 row)) (sqlite-select (library--database) (concat "EXPLAIN QUERY PLAN " sql) values))))
+          (should (seq-some (lambda (step) (string-search "USING INDEX items_source" step)) plan))
+          (should-not (seq-some (lambda (step) (string-prefix-p "SCAN" step)) plan)))))
     (dolist (half '("in: loose" "in:\" loose" "in:\u0301 loose")) (should (plist-get (library-query half) :unknown)))
     (dolist (search '("" "tag:anatomy" "type:book" "in:B" "type:film" "in:\"\""))
       (should (equal (library-count-stored (library-query search)) (length (library-tests--titles search)))))
