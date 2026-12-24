@@ -427,6 +427,33 @@ Each is a function that has it arrive."
         (library-done id)
         (should (equal (mapcar (lambda (item) (plist-get item :title)) (library-continue 5)) '("B"))))))))
 
+(ert-deftest library-saves-later-what-a-lock-keeps-out ()
+  "A place met by another's lock holds nothing up and is saved once that goes."
+  (library-tests--here
+   (library-tests--with nil nil
+    (let ((other nil) (library--left nil) (debug-on-error nil))
+      (cl-flet ((opened (name)
+                  (let ((told nil))
+                    (library-open (library-add (library-tests--file name (make-string 500 ?x)) name) nil (lambda (&rest what) (setq told what)))
+                    (library-tests--await (lambda () told))
+                    (car told)))
+                (position (name) (alist-get 'position (plist-get (library-tests--at name) :place))))
+        (let ((gone (opened "a.txt")) (live (opened "b.txt")) (start (float-time)))
+          (with-current-buffer live (goto-char 200))
+          (setq other (sqlite-open library-database))
+          (sqlite-execute other "BEGIN IMMEDIATE")
+          (with-current-buffer gone (goto-char 300) (kill-buffer))
+          (library-save-all)
+          (should-not (buffer-live-p gone))
+          (should (< (- (float-time) start) 2))
+          (should-not (position "a.txt"))
+          (sqlite-execute other "ROLLBACK")
+          (sqlite-close other)
+          (library-save-all)
+          (should (equal (list (position "a.txt") (position "b.txt")) '(300 200)))
+          (should-not library--left)
+          (kill-buffer live)))))))
+
 (ert-deftest library-keeps-what-is-visited ()
   "A file opened anywhere goes on where it was left, unless none are kept."
   (library-tests--here

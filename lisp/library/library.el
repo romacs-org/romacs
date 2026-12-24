@@ -40,6 +40,9 @@ It is then listed and goes on where it was left.  Batch runs keep none."
 
 (defvar-local library--item nil "(ID . PATH) of the item this buffer shows.")
 (defvar-local library--saved nil "The place last saved from this buffer.")
+(defvar library--left nil
+  "Places a lock kept from being saved as their buffers went, the newest first.
+Each is as `library--write-place' takes it.")
 (defvar library--timer nil)
 
 (defun library--told (record)
@@ -58,23 +61,43 @@ When it was asked is no part of that, and a file's name is a whole one."
              (seq-some (lambda (cell) (and (stringp (cdr-safe cell)) (string-prefix-p library-scan-mark (cdr cell)))) place))
          place)))
 
+(defun library--write-place (place opened id)
+  "Save that the item ID was left at PLACE at the time OPENED."
+  (library--do "UPDATE items SET place = ?, opened = ? WHERE id = ?" (prin1-to-string place) opened id))
+
 (defun library-save ()
   "Save the place of the item the current buffer shows, if it moved."
   (when library--item
     (let ((place (library--place (cdr library--item))))
       (when (and place (not (equal place library--saved)))
-        (library--do "UPDATE items SET place = ?, opened = ? WHERE id = ?" (prin1-to-string place) (float-time) (car library--item))
+        (library--write-place place (float-time) (car library--item))
         (setq library--saved place)))))
 
 (defun library--leave ()
-  "Save the place as its buffer goes, which nothing here keeps from going."
-  (with-demoted-errors "Library: %S" (library-save)))
+  "Save the place as its buffer goes, which nothing here keeps from going.
+If another Romacs has the database locked it is saved later."
+  (with-demoted-errors "Library: %S"
+    (condition-case nil (library-save)
+      (sqlite-locked-error
+       (push (list (library--place (cdr library--item)) (float-time) (car library--item)) library--left)))))
+
+(defun library--save-left ()
+  "Save the places in `library--left', unless the database is still locked."
+  (with-demoted-errors "Library: %S"
+    (while library--left
+      (pcase-let ((`(,place ,opened ,id) (pop library--left)))
+        (condition-case err
+            ;; It may have been read again since.
+            (unless (> (or (plist-get (library-item id) :opened) 0) opened) (library--write-place place opened id))
+          (sqlite-locked-error (push (list place opened id) library--left) (signal (car err) (cdr err))))))))
 
 (defun library-save-all ()
   "Save the place of every item being read."
+  (library--save-left)
   (dolist (buffer (buffer-list))
     (when (buffer-local-value 'library--item buffer)
-      (with-current-buffer buffer (library--leave)))))
+      ;; One that cannot be saved now is not counted as saved.
+      (with-current-buffer buffer (with-demoted-errors "Library: %S" (library-save))))))
 
 (defun library--track (id path)
   "Keep the place of the item ID at PATH, which the current buffer shows."
@@ -170,6 +193,7 @@ Of the one opened with THEN alone, unless nil.  Its THEN is called."
 A worker reads it first, so a disk that sleeps or is gone keeps nothing
 waiting, and this returns at once.  THEN, if a function, is called once,
 with the buffer that shows it, or nil and why not, a string."
+  (library--save-left)
   (let ((last library--awaited) (request (library--request (library--id id-or-path) fields then)))
     ;; The last is told when this one is in its place: it may open another.
     (setq library--awaited request)
@@ -238,6 +262,7 @@ with the buffer that shows it, or nil and why not, a string."
   "Make the file just visited an item, and show it where it was left."
   (when (and library-keep-visits (not noninteractive) buffer-file-name (not library--opening) (not (file-in-directory-p buffer-file-name temporary-file-directory)))
     ;; The file is visited whatever becomes of its item.
+    (library--save-left)
     (with-demoted-errors "Library: %S"
       (let* ((path (library--found buffer-file-name)) (id (library-id path)) (place (plist-get (library-item id) :place)))
         ;; Of a folder it may be another part that was left.
