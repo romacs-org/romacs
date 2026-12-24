@@ -112,7 +112,7 @@ there."
      (when (equal (gethash "role" payload) "assistant")
        (let ((id (format "history:%d" message))
              (text (romacs-agent--text-of (gethash "content" payload))))
-         (unless (string-empty-p text)
+         (unless (string-blank-p text)
            (list (list :type 'delta :text (concat text "\n") :message id)
                  (list :type 'message-end :message id))))))
     ((or "function_call" "custom_tool_call")
@@ -148,13 +148,13 @@ there."
   "Attach transcript coordinate AT to EVENT when AT is non-nil."
   (if at (append event (list :at at)) event))
 
-(defun romacs-agent-codex-history--tool (payload)
-  "Decode a completed tool in PAYLOAD with the live Codex decoder."
+(defun romacs-agent-codex-history--tool (payload direct)
+  "Decode a completed tool in PAYLOAD unless DIRECT already covers its ID."
   (when-let* ((item (gethash "item" payload))
               ((hash-table-p item))
               (type (cdr (assoc (gethash "type" item) romacs-agent-codex-history--tools)))
               (id (gethash "id" item))
-              ((stringp id)))
+              ((and (stringp id) (not (gethash id direct)))))
     (let ((live (copy-hash-table item)))
       (puthash "type" type live)
       (pcase-dolist (`(,saved . ,key) '(("aggregated_output" . "aggregatedOutput")
@@ -163,44 +163,22 @@ there."
       (romacs-agent--codex-tool-events id live t nil))))
 
 (defun romacs-agent-codex-history--direct-calls (lines)
-  "Index matching payloads in LINES by identity, regardless of record order.
-Draw the completed item once at the direct call's coordinate."
-  (let ((calls (make-hash-table :test #'equal))
-        (outputs (make-hash-table :test #'equal))
-        (matched (make-hash-table :test #'eq))
-        items)
+  "IDs drawn by direct calls or their results anywhere on this page of LINES."
+  (let ((ids (make-hash-table :test #'equal)))
     (pcase-dolist (`(,_ ,_ ,payload ,kind ,type ,_) lines)
-      (pcase kind
-        ("response_item"
-         (let ((id (or (romacs-agent--value (gethash "call_id" payload)) (gethash "id" payload))))
-           (pcase type
-             ((or "function_call" "local_shell_call") (puthash id payload calls))
-             ("function_call_output" (puthash id payload outputs)))))
-        ("event_msg" (when (equal type "item_completed") (push payload items)))))
-    (dolist (item items matched)
-      (when-let* ((id (romacs-agent-codex-history--field item "item" "id"))
-                  (call (gethash id calls))
-                  (tool (romacs-agent-codex-history--tool item)))
-        (when-let* ((result (gethash id outputs)))
-          (let* ((end (cadr tool))
-                 (saved (or (plist-get end :output) ""))
-                 (output (romacs-agent-codex-history--output (gethash "output" result)))
-                 (body (string-trim saved))
-                 (reply (string-trim output)))
-            ;; Codex often repeats the command output under a process header.
-            (cond ((string-empty-p reply))
-                  ((string-empty-p body) (plist-put end :output output))
-                  ((or (string-search body reply) (string-search reply body)))
-                  (t (plist-put end :output (concat saved "\n" output)))))
-          (puthash result 'skip matched))
-        (puthash call tool matched)
-        (puthash item 'skip matched)))))
+      (when (and (equal kind "response_item")
+                 (member type '("function_call" "function_call_output" "local_shell_call" "custom_tool_call")))
+        (let ((id (or (romacs-agent--value (gethash "call_id" payload))
+                      (and (equal type "local_shell_call") (gethash "id" payload)))))
+          (when (stringp id) (puthash id t ids)))))
+    ids))
 
 (defun romacs-agent-codex-history--unwrap (events payload)
   "Replace an exec wrapper by its represented tool in reversed EVENTS.
 Only consume a complete pair on this page enclosing the same result.
-Keep distinct output, older calls, and wrappers with several commands
-or split across pages.  A partial match could hide a distinct result."
+Keep distinct output, older calls and multi-command wrappers.  A page
+boundary can leave a wrapper or a direct call on one page and its item
+on another.  Draw both in that case to avoid losing a distinct result."
   (let ((id (gethash "call_id" payload)))
     (pcase events
       (`(,end ,start ,wrapper . ,rest)
@@ -247,9 +225,7 @@ at the end of the last page closes provisionally."
                 (dolist (ev batch) (push (romacs-agent-codex-history--tag ev at) events))))
       (pcase-dolist (`(,at ,line ,payload ,kind ,type ,time) lines)
         (setq last (or time last))
-        (pcase (gethash payload direct kind)
-          ('skip)
-          ((and batch (pred consp)) (emit batch at))
+        (pcase kind
           ("turn_context"
            (when-let* ((name (romacs-agent-codex-history--model payload model)))
              (push (list :type 'meta :model (setq model name)) events)))
@@ -259,7 +235,7 @@ at the end of the last page closes provisionally."
              ("turn_aborted" (close (romacs-agent-codex-history--tag
                                      '(:error t :interrupted t :reason "Interrupted") at)))
              ("token_count" (when-let* ((u (romacs-agent-codex-history--usage payload))) (push u events)))
-             (_ (if-let* ((tool (romacs-agent-codex-history--tool payload)))
+             (_ (if-let* ((tool (romacs-agent-codex-history--tool payload direct)))
                     (progn (emit tool at) (setq completed events))
                   (when-let* ((begun (romacs-agent-codex-history--turn-start payload time)))
                     (close)
