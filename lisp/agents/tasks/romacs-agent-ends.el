@@ -26,6 +26,17 @@ ends wait to go to its parent till they are all there, in order."
 cold summary, a long journal's last turns): an end they owe their parent
 may be older (`romacs-agent--recover-owed-ends').")
 
+(defun romacs-agent--finish-attachment (session)
+  "Release SESSION's partial ends when its attachment is over.
+Live catch-up already runs the recovery observers.  A final disconnect
+runs them here, unlike an intermediate refusal that will be retried."
+  (when (eq (gethash session romacs-agent--ends-partial) 'attaching)
+    (puthash session t romacs-agent--ends-partial)
+    (unless (romacs-agent-caught-up session)
+      (romacs-agent--run-hook 'romacs-agent-replay-aborted-functions session))))
+
+(add-hook 'romacs-agent-caught-up-functions #'romacs-agent--finish-attachment -11)
+
 (defun romacs-agent--owed-p (session)
   "Whether SESSION's `owed' mark says it has a turn end to give its parent."
   (file-exists-p (expand-file-name (format "%s.owed" (romacs-agent-id session)) (romacs-agent--marks-dir))))

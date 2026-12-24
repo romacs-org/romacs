@@ -556,14 +556,13 @@ for that parent: the ends it held may go now."
 (defun romacs-agent--recover-owed-ends (session &optional manifest)
   "Read SESSION's outstanding journal through its latest turn.
 MANIFEST is supplied on load.  A live attachment waits for replay."
-  (when (and (gethash session romacs-agent--ends-partial)
-             (or (not (eq (gethash session romacs-agent--ends-partial) 'attaching))
-                 (and (not manifest) (or (romacs-agent-caught-up session) (romacs-agent--replayed-through-end-p session)))))
+  (when (eq (gethash session romacs-agent--ends-partial) t)
     (unwind-protect
         (when (and (plist-get (romacs-agent-options session) :parent)
                    (not (or (romacs-agent-cancelled session) (romacs-agent-events-p session)
                             (romacs-agent--recovering-ends-p session)))
-                   (romacs-agent--owed-p session) (not (romacs-agent--ring-host-p session)))
+                   (> (romacs-agent-seq session) 0) (romacs-agent--owed-p session)
+                   (not (romacs-agent--ring-host-p session)))
           (condition-case err
               (progn
                 (when (and manifest (gethash session romacs-agent--turns-partial))

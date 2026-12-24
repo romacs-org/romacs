@@ -252,16 +252,44 @@
               (should-not (romacs-agent--owed-p session)))
           (delete-process (romacs-agent-connection session)))))))
 
+(defun romacs-agent-kept-tests--finish-replay (child outcome)
+  (pcase outcome
+    ('attached
+     (setf (romacs-agent-seq child) 6 (romacs-agent-caught-up child) t)
+     (romacs-agent--run-hook 'romacs-agent-caught-up-functions child))
+    ('restart
+     (romacs-agent--unpublish child)
+     (cl-letf (((symbol-function 'romacs-agent--supervisor-listens-p) #'ignore))
+       (setq child (romacs-agent--load (romacs-agent-dir child)))
+       (romacs-agent-tools--wake-missed)))
+    ((or 'gone 'retry)
+     (romacs-agent-kept-tests--write (romacs-agent-dir child) (butlast (romacs-agent-kept-tests--claude)))
+     (if (eq outcome 'gone) (romacs-agent--connect-failed child 0 nil)
+       (let ((romacs-agent--reattach-delays nil)) (romacs-agent--reattach-later child))
+       (should-not (romacs-agent--partial-ends-p child))
+       (setf (romacs-agent-caught-up child) t)
+       (romacs-agent--run-hook 'romacs-agent-caught-up-functions child)))
+    (_
+     (when (eq outcome 'malformed)
+       (write-region "bad tail\n" nil (expand-file-name "journal.jsonl" (romacs-agent-dir child)) t 'silent))
+     (cl-letf* ((read-all (symbol-function 'romacs-agent--read-journal))
+                ((symbol-function 'romacs-agent--read-journal)
+                 (lambda (&rest args)
+                   (apply read-all args)
+                   (when (eq outcome 'append)
+                     (romacs-agent-kept-tests--write (romacs-agent-dir child) (list (romacs-agent-kept-tests--record 7 "exit" 0)) t)))))
+       (should (romacs-agent--caught-up-p child)))))
+  child)
+
 (ert-deftest romacs-agent-kept-refused-before-replay-still-owes ()
-  (dolist (offline '(t nil))
+  (dolist (outcome '(malformed append gone retry restart ended attached))
     (romacs-agent-kept-tests--with
       (let ((parent (romacs-agent--make :id "parent" :dir root :state 'idle :harness 'claude))
             (romacs-agent-tools--waking (make-hash-table :test #'equal))
             (romacs-agent-tools--pending (make-hash-table :test #'equal)))
         (puthash "parent" parent romacs-agent--sessions)
         (puthash "parent" t romacs-agent-tools--waking)
-        (romacs-agent--manifest-put (romacs-agent--make :dir dir)
-                                    "options" (romacs-mcp--object "parent" "parent"))
+        (romacs-agent--manifest-put (romacs-agent--make :dir dir) "options" (romacs-mcp--object "parent" "parent"))
         (romacs-agent-kept-tests--write dir (romacs-agent-kept-tests--claude))
         (romacs-agent-mark romacs-agent-kept-tests--id 'owed t)
         (cl-letf (((symbol-function 'romacs-agent--supervisor-listens-p) #'always)
@@ -275,18 +303,11 @@
             (should (romacs-agent--partial-ends-p child))
             (should (romacs-agent--owed-p child))
             (should-not (gethash "parent" romacs-agent-tools--pending))
-            (setf (romacs-agent-seq child) 3)
+            (setf (romacs-agent-seq child) 3 (romacs-agent-journal-start child) 0)
             (romacs-agent--run-hook 'romacs-agent-replay-aborted-functions child)
             (should (romacs-agent--partial-ends-p child))
             (should (romacs-agent--owed-p child))
-            (if offline
-                (progn
-                  (setf (romacs-agent-journal-start child) 0)
-                  (should (romacs-agent--caught-up-p child)))
-              (setf (romacs-agent-seq child) 6 (romacs-agent-caught-up child) t)
-              (romacs-agent--recover-owed-ends child)
-              (romacs-agent-tools--wake-replayed child))
-            (should-not (romacs-agent--partial-ends-p child))
+            (should-not (romacs-agent--partial-ends-p (romacs-agent-kept-tests--finish-replay child outcome)))
             (should (equal (mapcar #'cadr (gethash "parent" romacs-agent-tools--pending)) '(5)))))))))
 
 (ert-deftest romacs-agent-kept-codex-resume-before-cut-is-no-second-failure ()
@@ -420,7 +441,7 @@
         (let* ((id (romacs-agent--uuid)) (parent (romacs-agent--make :id id :dir root :state 'idle :harness 'claude))
                (romacs-agent-tools--pending (make-hash-table :test #'equal))
                (romacs-agent-tools--waking (make-hash-table :test #'equal))
-               (romacs-agent--drain-turn 0) (broken (memq case '(gap torn))) notices)
+               (romacs-agent--drain-turn 0) (broken (eq case 'gap)) notices)
           (puthash id parent romacs-agent--sessions)
           (puthash id t romacs-agent-tools--waking)
           (romacs-agent--manifest-put (romacs-agent--make :dir dir)
@@ -442,7 +463,7 @@
                 (romacs-agent-tools--wake-missed)
                 (romacs-agent-kept-tests--step-all)
                 (let ((ends (reverse (gethash id romacs-agent-tools--pending))))
-                  (should (equal (mapcar #'cadr ends) (pcase case ((or 'both 'receipt 'empty) '(5 9)) ('newer '(5)))))
+                  (should (equal (mapcar #'cadr ends) (pcase case ((or 'both 'torn 'receipt 'empty) '(5 9)) ('newer '(5)))))
                   (when (eq case 'both) (should (equal (nth 4 (cadr ends)) "opening"))))
                 (if broken
                     (progn
@@ -454,7 +475,7 @@
                   (should-not notices)
                   (should (equal (romacs-agent-reply child) "hello")))
                 (should (eq (romacs-agent--owed-p child)
-                            (and (or broken (memq case '(both newer receipt empty))) t)))))))))))
+                            (and (or broken (memq case '(both newer torn receipt empty))) t)))))))))))
 
 (ert-deftest romacs-agent-kept-adopter-cancelled-during-receipt ()
   (romacs-agent-kept-tests--with

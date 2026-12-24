@@ -264,12 +264,11 @@ the lines after it waiting."
 (defun romacs-agent--connection-closed (session &optional refused)
   "Handle SESSION's attachment ending, delaying held notes if REFUSED."
   (remhash (romacs-agent-id session) romacs-agent--launched)
-  (let ((aborted (not (romacs-agent-caught-up session))))
-    (setf (romacs-agent-connection session) nil)
-    ;; What fails there never keeps it attached nor from attaching again.
-    (when aborted
-      (with-demoted-errors "romacs-agent: after a replay cut short: %S"
-        (romacs-agent--run-hook 'romacs-agent-replay-aborted-functions session))))
+  (setf (romacs-agent-connection session) nil)
+  ;; What fails there never keeps it attached nor from attaching again.
+  (unless (romacs-agent-caught-up session)
+    (with-demoted-errors "romacs-agent: after a replay cut short: %S"
+      (romacs-agent--run-hook 'romacs-agent-replay-aborted-functions session)))
   (romacs-agent-relay-detached (romacs-agent-id session))
   ;; A run so short its supervisor left before answering the
   ;; attachment: its journal has what was not sent.
@@ -346,12 +345,14 @@ Once at least in the middle of a turn, its socket there or not: who found
 nothing listening took a dead one's away."
   (let* ((tries (gethash session romacs-agent--reattaching 0))
          (delay (nth tries romacs-agent--reattach-delays)))
-    (when (and delay (not (romacs-agent--per-turn-p session)) (not (romacs-agent-cancelled session))
-               (not (eq (romacs-agent-state session) 'ended)) (not (romacs-agent-stopped session))
-               (or (file-exists-p (romacs-agent-host-socket session))
-                   (and (zerop tries) (romacs-agent--cut-turn session))))
-      (puthash session (1+ tries) romacs-agent--reattaching)
-      (run-at-time delay nil #'romacs-agent--reattach session))))
+    (if (and delay (not (romacs-agent--per-turn-p session)) (not (romacs-agent-cancelled session))
+             (not (eq (romacs-agent-state session) 'ended)) (not (romacs-agent-stopped session))
+             (or (file-exists-p (romacs-agent-host-socket session))
+                 (and (zerop tries) (romacs-agent--cut-turn session))))
+        (progn (puthash session (1+ tries) romacs-agent--reattaching)
+               (run-at-time delay nil #'romacs-agent--reattach session))
+      (when (eq (gethash session romacs-agent--ends-partial) 'attaching)
+        (unless (romacs-agent--caught-up-p session) (romacs-agent--finish-attachment session))))))
 
 (defun romacs-agent--reattach (session)
   "Attach SESSION again, unless something has meanwhile."
@@ -473,6 +474,7 @@ while it does not yet listen; the connection it replaces is let go."
 (defun romacs-agent--no-supervisor (session)
   "Stop awaiting SESSION's supervisor and send held notes through another host."
   (remhash (romacs-agent-id session) romacs-agent--launched)
+  (romacs-agent--finish-attachment session)
   (romacs-agent--held-host session))
 
 (defun romacs-agent--held-host (session)
@@ -503,21 +505,19 @@ What the replay folded is kept, so the next start reads on from there."
                         (setq ended t)))
                  (romacs-agent--record-from-disk session record))
        (romacs-agent-journal-start session))
-      (when (eq (gethash session romacs-agent--ends-partial) 'attaching)
-        (romacs-agent--run-hook 'romacs-agent-replay-aborted-functions session))
-      (when (and (not ended)
-                 (let ((status (romacs-agent--read-status session)))
-                   (and status (equal (gethash "state" status) "exited")
-                        (or (not launching) (> (or (gethash "seq" status) 0) seen)))))
-        (let ((status (romacs-agent--read-status session)))
-          (romacs-agent--apply-status session status)
-          (setf (romacs-agent-state session) (romacs-agent--ended-state session))
-          (setq ended t)))
-      ended)))
+      (when-let* ((status (and (not ended) (romacs-agent--read-status session)))
+                  ((equal (gethash "state" status) "exited"))
+                  ((or (not launching) (> (or (gethash "seq" status) 0) seen))))
+        ;; An exit missing from disk is not a record for recovery to fold.
+        (romacs-agent--apply-status session status (eq (gethash session romacs-agent--ends-partial) 'attaching))
+        (setf (romacs-agent-state session) (romacs-agent--ended-state session))
+        (setq ended t))
+      (when ended (romacs-agent--finish-attachment session) t))))
 
 (defun romacs-agent--run-ended (session)
   "Finish SESSION's confirmed run, including a replacement that never attached.
 For a per-turn harness a new selection applies before the next turn."
+  (romacs-agent--finish-attachment session)
   (when (romacs-agent--finish-selection-resume session)
     (romacs-agent--changed session))
   (when (and romacs-agent--settle-function (romacs-agent--per-turn-p session) (eq (romacs-agent-state session) 'idle))

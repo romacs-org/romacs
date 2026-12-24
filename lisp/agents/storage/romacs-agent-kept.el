@@ -234,15 +234,6 @@ views are told.  What is kept stays its records' state
     (setf (romacs-agent-state session) state)
     (romacs-agent--changed session)))
 
-(defun romacs-agent--replayed-through-end-p (session)
-  "Whether SESSION lost its acknowledgement after the last journal record.
-A refusal before replay or an earlier cut proves nothing about its ends."
-  (let ((seq (romacs-agent-seq session)))
-    (and (> seq 0) (not (romacs-agent-events-p session))
-         (eql (romacs-agent--journal-file-after session seq (* 2 1024 1024))
-              (romacs-agent--journal-end session))
-         (= seq (romacs-agent-seq session)))))
-
 (defun romacs-agent--fold-slices (probe journal at stop)
   "Fold JOURNAL's records from byte AT into PROBE, up to its record STOP,
 a slice at a time for `romacs-agent--drain-turn', one at least: the byte
@@ -265,9 +256,9 @@ Never treat a damaged or incomplete slice as proof of delivery."
                (seq (and (hash-table-p record) (gethash "seq" record))))
           (unless (eql seq (1+ (romacs-agent-seq probe)))
             (error "Invalid result journal after record %d" (romacs-agent-seq probe)))
-          (when (>= seq stop) (throw 'stop nil))
-          (romacs-agent--record probe record)))
-      (unless (or (cdr page) (= (1+ (romacs-agent-seq probe)) stop))
+          (romacs-agent--record probe record)
+          (when (= (1+ seq) stop) (throw 'stop nil))))
+      (unless (cdr page)
         (error "Missing result records through %d" (1- stop)))
       (cdr page))))
 
@@ -345,8 +336,8 @@ query finds it.  Non-nil when handled."
 supervisor runs, else its journal read on here."
   (if (romacs-agent--supervisor-listens-p session)
       (progn
-        ;; Refusal can precede even the end of load.  Only catch-up
-        ;; proves which records to recover from this attachment.
+        ;; A refusal can precede even the end of load.  Defer recovery
+        ;; until catch-up, the end of the run or the last retry.
         (when (gethash session romacs-agent--ends-partial)
           (puthash session 'attaching romacs-agent--ends-partial))
         (romacs-agent--attach session 0))
