@@ -105,6 +105,17 @@
       (should-not (gethash parent romacs-agent--unconfirmed))
       (should (eq missing (and (romacs-agent-queue parent) t))))))
 
+(defun romacs-agent-kept-tests--retry-at-receipt (parent wire)
+  "Retry while recording the receipt of PARENT's echoed WIRE."
+  (let ((write (symbol-function 'write-region)) (reply 'not-polled))
+    (cl-letf (((symbol-function 'write-region)
+               (lambda (start end path &rest args)
+                 (when (and (stringp path) (string-suffix-p "/woken" path))
+                   (setq reply (romacs-agent-kept-tests--retry-wait parent)))
+                 (apply write start end path args))))
+      (romacs-agent--record parent (romacs-mcp--object "seq" 1 "in" wire)))
+    reply))
+
 (defun romacs-agent-kept-tests--retry-during-wake (parent phase)
   "Flush a wake to PARENT and retry its wait at PHASE."
   (let ((send (symbol-function 'process-send-string)) wire (reply 'not-polled) prepared)
@@ -130,8 +141,9 @@
         (should (gethash parent romacs-agent--unconfirmed)))
       (pcase phase
         ((or 'missing 'unsure) (romacs-agent-kept-tests--lost-wake parent (eq phase 'missing)))
+        ('receipt (setq reply (romacs-agent-kept-tests--retry-at-receipt parent wire)))
         ('echoed (romacs-agent--record parent (romacs-mcp--object "seq" 1 "in" wire))))
-      (unless (memq phase '(preparing writing)) (setq reply (romacs-agent-kept-tests--retry-wait parent)))
+      (unless (memq phase '(preparing writing receipt)) (setq reply (romacs-agent-kept-tests--retry-wait parent)))
       (cond ((memq phase '(queued deferred missing))
              (setf (romacs-agent-caught-up parent) t)
              (romacs-agent--dispatch parent)
@@ -143,7 +155,7 @@
 
 (ert-deftest romacs-agent-kept-wait-retry-during-wake ()
   (dolist (harness '(claude codex agy))
-    (dolist (phase '(sent queued preparing writing echoed deferred missing unsure))
+    (dolist (phase '(sent queued preparing writing echoed receipt deferred missing unsure))
       (ert-info ((format "%s retry when %s" harness phase))
         (romacs-agent-kept-tests--with
           (let* ((romacs-agent--children (make-hash-table :test #'equal))

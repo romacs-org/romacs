@@ -20,8 +20,8 @@
   "SESSION's turn ends through SEQ are delivered (never moving back): the
 parent's harness takes them in order."
   (when (> seq (romacs-agent-tools--woken session))
-    (with-temp-file (romacs-agent-tools--woken-file session) (insert (number-to-string seq)))
     (puthash session seq romacs-agent-tools--woken-seqs)
+    (with-temp-file (romacs-agent-tools--woken-file session) (insert (number-to-string seq)))
     (romacs-agent-tools--owed-paid session)
     ;; Its summary says whether an end waits to be delivered.
     (romacs-agent--summary-stale (romacs-agent-id session))))
