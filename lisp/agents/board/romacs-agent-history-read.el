@@ -166,21 +166,34 @@ use their `:describe' hook.  I/O failures are never cached."
                        (plist-get entry :provider) (plist-get entry :config-dir) description)
            when item collect item))
 
+(defun romacs-agent-history--by-place (rows)
+  "A table from the (HARNESS PROVIDER CONFIG-DIR) of ROWS to its rows, in order."
+  (let ((table (make-hash-table :test #'equal)))
+    (dolist (row (reverse rows) table)
+      (push row (gethash (list (plist-get row :harness) (plist-get row :provider) (plist-get row :config-dir))
+                         table)))))
+
 (defun romacs-agent-history--scan-native (places from-t3 stores)
   "Fill each native directory's quota with external transcripts.
-Widen only a full scan that left too few after filtering.  Each pass
-reuses unchanged heads but revisits every file, so widen eightfold."
-  (when (and places (> romacs-agent-history-limit 0))
-    (let ((cache (romacs-agent-history--cache-entries)))
-      (cl-loop for place in places append
-               (let ((limit romacs-agent-history-limit) entries items)
-                 (while (progn
-                          (setq entries (romacs--agent-transcripts-scan (list place) limit cache)
-                                items (romacs-agent-history--external
-                                       (romacs-agent-history--native-items entries from-t3 stores)))
-                          (and (length= entries limit) (length< items romacs-agent-history-limit)))
-                   (setq limit (* 8 limit) cache (romacs-agent-history--cache-entries)))
-                 (seq-take items romacs-agent-history-limit))))))
+A scan reads the whole cache, so one covers every directory.  Those a full
+scan left too few after filtering are scanned again together, each time
+eightfold wider: a scan revisits every file."
+  (let ((limit romacs-agent-history-limit)
+        (short places)
+        (found (make-hash-table :test #'equal)))
+    (while (and short (> limit 0))
+      (let* ((entries (romacs--agent-transcripts-scan short limit (romacs-agent-history--cache-entries)))
+             (items (romacs-agent-history--external (romacs-agent-history--native-items entries from-t3 stores)))
+             (scanned (romacs-agent-history--by-place entries))
+             (kept (romacs-agent-history--by-place items)))
+        (dolist (place short) (puthash (cdr place) (gethash (cdr place) kept) found))
+        (setq short (cl-remove-if-not (lambda (place)
+                                        (and (length= (gethash (cdr place) scanned) limit)
+                                             (length< (gethash (cdr place) kept) romacs-agent-history-limit)))
+                                      short)
+              limit (* 8 limit))))
+    (cl-loop for place in places
+             append (seq-take (gethash (cdr place) found) romacs-agent-history-limit))))
 
 (defun romacs-agent-history--scan-custom (places from-t3 stores)
   "Scan non-native harness PLACES via their Lisp `:files' and `:describe' hooks."

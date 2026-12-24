@@ -141,10 +141,47 @@
               (dotimes (_ 2)
                 (setq passes 0)
                 (romacs-agent-history-list)
-                ;; One scan per home and at most one refill for the two continuations.
-                (should (<= 2 passes 3))
+                ;; One scan for both homes and one refill for the two continuations.
+                (should (= passes 2))
                 (should (equal (mapcar (lambda (item) (plist-get item :path)) (romacs-agent-history-items))
                                (list (car distinct) (car first))))))))
+      (delete-directory root t))))
+
+(ert-deftest romacs-agent-c1-external-history-finds-unclaimed-below-many-claimed ()
+  (let* ((root (make-temp-file "claimed" t))
+         (process-environment (cons (concat "XDG_STATE_HOME=" root "/state") process-environment))
+         (romacs-agent-history-limit 2)
+         (scan (symbol-function 'romacs--agent-transcripts-scan)))
+    (unwind-protect
+        (dolist (h '(claude codex))
+          (let* ((romacs-agent--sessions (make-hash-table :test #'equal))
+                 (romacs-agent-history--descriptions (make-hash-table :test #'equal))
+                 (romacs-agent-history--listing nil)
+                 (other (expand-file-name "other" root))
+                 (scans nil)
+                 (paths (lambda (dir first)
+                          (mapcar (lambda (n) (car (romacs-agent-c1-tests--external dir h (+ first n) 1 (+ first n))))
+                                  '(4 3 2 1))))
+                 (deep (funcall paths root 0))
+                 (free (funcall paths other 200)))
+            ;; Claimed: the newest 20 of ROOT, past its first two scans.
+            (dotimes (n 20)
+              (let ((id (format "s%d" n)))
+                (puthash id (romacs-agent--make
+                             :id id :harness h :config-dir root
+                             :harness-session (cdr (romacs-agent-c1-tests--external root h (+ n 100) 1 (+ n 100))))
+                         romacs-agent--sessions)))
+            (cl-letf (((symbol-function 'romacs-agent-history--places)
+                       (lambda () (list (list root h "home" root) (list other h "away" other))))
+                      ((symbol-function 'romacs--agent-transcripts-scan)
+                       (lambda (places limit cache)
+                         (push (cons limit (mapcar #'car places)) scans)
+                         (funcall scan places limit cache))))
+              (romacs-agent-history-list)
+              (should (equal (mapcar (lambda (item) (plist-get item :path)) (romacs-agent-history-items))
+                             (append (seq-take free 2) (seq-take deep 2))))
+              ;; Both homes at once, then only the one left short.
+              (should (equal (nreverse scans) (list (list 2 root other) (list 16 root) (list 128 root)))))))
       (delete-directory root t))))
 
 (ert-deftest romacs-agent-c1-codex-history-orders-by-update ()
