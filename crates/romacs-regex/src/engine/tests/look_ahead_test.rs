@@ -115,7 +115,12 @@ fn work(source: &str, text: &str, forward: bool, states: Option<usize>) -> u64 {
 #[test]
 fn a_scan_that_sees_a_match_adds_little() {
     for n in [1 << 16, 1 << 18] {
-        for (source, text, forward) in [(r"\(?:a\|aa\)*?q\|a+b[^x]*x", "a".repeat(40) + "b" + &"c".repeat(n) + "x", true), (r"xa+c\|a*a*a*q", format!("x{}c", "a".repeat(n)), false)] {
+        // Each `a` more doubles what an attempt does.
+        let (slow, dear, quiet) = (r"\(?:a\|aa\)*?q\|a+b[^x]*x", "a".repeat(40), "c".repeat(n));
+        for (source, text, forward) in [
+            (slow, format!("{dear}b{quiet}x"), true), (slow, format!("{dear}{quiet}{dear}bx"), true),
+            (r"xa+c\|a*a*a*q", format!("x{}c", "a".repeat(n)), false),
+        ] {
             let [with, without] = [None, Some(0)].map(|states| work(source, &text, forward, states));
             assert!(with <= without + 6 * n as u64, "{source} on {n}: {} a byte, {} without", with / n as u64, without / n as u64);
         }
