@@ -277,7 +277,10 @@ its user: as data, its reply shared, not copied
           (romacs-agent-summary--plain (romacs-agent--without (romacs-agent-limited session) '(:moving :moving-since)))
           (romacs-agent-summary-reply summary) (romacs-agent-summary--shared (romacs-agent-reply session))
           (romacs-agent-summary-watches summary) (romacs-agent-summary--plain (romacs-agent-watch-waits session)))
-    (when (and (plist-get options :parent) (romacs-agent--partial-ends-p session))
+    (when (and (plist-get options :parent)
+               (or (romacs-agent--partial-ends-p session)
+                   (and (eq (romacs-agent-state session) 'idle) (not (romacs-agent-failed session))
+                        (romacs-agent-live-subagent-p session t))))
       (setf (romacs-agent-summary-state summary) 'running
             (romacs-agent-summary-reply summary) nil))
     ;; Its cancellation read first, above.
@@ -411,18 +414,22 @@ waits on (`romacs-agent-tools--waits') it is waiting, not completed."
           ((eq state 'ended) "failed")
           (t (symbol-name state)))))
 
-(defun romacs-agent-tools--delegates-working-p (summary)
+(defun romacs-agent-tools--delegates-working-p (summary &optional sessions-only)
   "Whether a task the session SUMMARY says delegated will yet wake that
 session with its end: it is at work, or its end waits to be delivered.
 A turn of the session's ending then is not its own task's end.  Only a
 task whose every end wakes it (rule end or all) counts: one that wakes
-it only on failure, or never, may end and leave it asleep."
+it only on failure, or never, may end and leave it asleep.  A harness
+subagent counts while its own background task is still running, unless
+SESSIONS-ONLY (an older end with no such worker of its own)."
   (cl-some (lambda (row)
-             (when-let* ((id (plist-get row :id)) (child (romacs-agent-summary id)))
-               (and (member (or (romacs-agent-summary-wake-rule child) "end") '("end" "all"))
-                    (or (romacs-agent-tools--at-work-p child)
-                        ;; Ended, its end not yet in this session's harness.
-                        (romacs-agent-summary-undelivered child)))))
+             (if (plist-get row :subagent)
+                 (and (not sessions-only) (plist-get row :task) (equal (plist-get row :state) "running"))
+               (when-let* ((id (plist-get row :id)) (child (romacs-agent-summary id)))
+                 (and (member (or (romacs-agent-summary-wake-rule child) "end") '("end" "all"))
+                      (or (romacs-agent-tools--at-work-p child)
+                          ;; Ended, its end not yet in this session's harness.
+                          (romacs-agent-summary-undelivered child))))))
            (romacs-agent-summary-children-rows summary)))
 
 (defun romacs-agent-tools--waits (summary)

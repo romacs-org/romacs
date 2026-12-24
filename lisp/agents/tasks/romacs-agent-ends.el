@@ -80,6 +80,42 @@ mark after checking the queue, the open turn and every older debt."
   (puthash session 'damaged romacs-agent--recovering-ends)
   (message "romacs-agent: holding %s's results: %s" (romacs-agent-id session) reason))
 
+(defun romacs-agent-live-subagent-p (session &optional background)
+  "Whether loaded SESSION has a subagent active in the last six hours.
+Allow long quiet commands, but bound a missing end.  Unloaded sessions
+lack worker activity in host status.  For BACKGROUND, count only tasks
+that continue after turn end, until a terminal notice or run end."
+  (when-let* ((rows (romacs-agent-subagents session)))
+    (cl-loop with cutoff = (- (float-time) (* 6 3600))
+             for row being the hash-values of rows
+             thereis (and (plist-get row :subagent) (equal (plist-get row :state) "running")
+                          (if background (plist-get row :task)
+                            (> (or (plist-get row :time) (romacs-agent-last-time session) 0) cutoff))))))
+
+(defun romacs-agent--note-end (session &optional told)
+  "Keep SESSION's turn end for its parent, when it has one.
+Exclude Romacs's maintenance turns, but report work after a handoff or a
+usage limit.
+Each end is (SEQ RESULT FAILED ANSWERS [SUBAGENT]), ANSWERS the id of the message
+the turn began with.  One TOLD already says nothing: it wakes nobody."
+  (when (and (plist-get (romacs-agent-options session) :parent)
+             (romacs-agent--work-turn-p (romacs-agent-own-turn session)))
+    (push (cl-list* (romacs-agent-done-seq session) (unless told (romacs-agent-reply session))
+                    (and (not told) (romacs-agent-failed session)) (romacs-agent-answering session)
+                    (and (not (romacs-agent-failed session)) (romacs-agent-live-subagent-p session t) '(subagent)))
+          (romacs-agent-ends session))))
+
+(defun romacs-agent--superseded-p (session end)
+  "Whether SESSION finished a turn after its interim worker result END."
+  (and (nth 4 end) (< (car end) (romacs-agent-done-seq session))))
+
+(defun romacs-agent--worker-pending-p (session)
+  "Whether SESSION still has a worker or its follow-up waiting to fold."
+  (or (memq (romacs-agent-state session) '(starting running waiting-approval))
+      (romacs-agent-live-subagent-p session t)
+      (when-let* ((process (romacs-agent-connection session)))
+        (or (process-get process 'draining) (process-get process 'frames)))))
+
 (defvar romacs-agent-tools--held (make-hash-table :test #'eq :weakness 'key)
   "A coordinator to its end held while the tasks it delegated worked
 \(`romacs-agent-tools--hand-on').  A restart loses none: the end stays

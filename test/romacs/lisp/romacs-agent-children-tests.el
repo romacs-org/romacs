@@ -702,3 +702,80 @@
           (when romacs-agent-ui--children-timer (cancel-timer romacs-agent-ui--children-timer))
           (when romacs-agent-watch--timer (cancel-timer romacs-agent-watch--timer))
           (delete-directory root t))))))
+
+(defun romacs-agent-children-tests--start-worker (driver command)
+  "DRIVER's event for a continuing agent, or a background COMMAND."
+  (pcase driver
+    ('claude (car (romacs-agent--claude-task
+                   (romacs-mcp--object "subtype" "task_started" "task_id" "job" "tool_use_id" "tool"
+                                       "is_backgrounded" t "task_type" (if command "local_bash" "local_agent")))))
+    ('codex (romacs-agent--codex-agent-event "tool" 'started))
+    ('agy (cadr (romacs-agent--agy-subagent-start "invoke_subagent" "tool" nil (make-hash-table) nil nil nil)))))
+
+(defun romacs-agent-children-tests--turn (session seq text &optional failed)
+  "Finish SESSION's turn at SEQ with TEXT, optionally FAILED, and hand it on."
+  (setf (romacs-agent-state session) 'running)
+  (romacs-agent--raise session (list :type 'done :seq seq :text text :error failed))
+  (romacs-agent-ui--children-flush)
+  (romacs-agent-tools--wake session))
+
+(defun romacs-agent-children-tests--continue (session parent case)
+  "End SESSION's worker and check the wake to PARENT in CASE."
+  (let ((poll (cadr (romacs-agent-tools--wait session 60000 (float-time)))))
+    (should (equal (romacs-agent-tools--status (romacs-agent-summary-held session)) "running"))
+    (should-not (funcall poll))
+    (clrhash romacs-agent-tools--scheduled)
+    (should (romacs-agent-tools--all-pending-p parent))
+    (should-not (gethash (romacs-agent-id parent) romacs-agent-tools--pending))
+    (romacs-agent--raise session '(:type task :id "tool" :state completed :seq 6))
+    (romacs-agent-ui--children-flush)
+    (should (gethash (romacs-agent-id parent) romacs-agent-tools--pending))
+    (pcase case
+      ('wait
+       (let ((romacs-mcp-deferred-finish-function nil))
+         (should (equal (gethash "result" (car (funcall poll))) "working"))
+         (funcall romacs-mcp-deferred-finish-function t)))
+      ((or 'follow 'quiet)
+       ;; Its follow-up begins after the wake was queued, before dispatch.
+       (setf (romacs-agent-state session) 'running)
+       (let ((state (list (gethash (romacs-agent-id parent) romacs-agent-tools--pending))))
+         (remhash (romacs-agent-id parent) romacs-agent-tools--pending)
+         (should-not (romacs-agent-tools--wake-still parent nil state)))
+       (romacs-agent-children-tests--turn session 8 (if (eq case 'quiet) "[quiet] done" "final"))))))
+
+(ert-deftest romacs-agent-children-wait-for-a-continuing-subagent ()
+  (dolist (driver '(claude codex agy))
+    (dolist (case (append '(follow quiet alone failure wait) (and (eq driver 'claude) '(command))))
+      (ert-info ((format "%s %s" driver case))
+        (romacs-agent-children-tests--with
+          (let* ((dir (make-temp-file "worker-end" t))
+                 (task (romacs-agent--make :id (romacs-agent--uuid) :state 'running :title "worker" :dir dir
+                                           :harness driver :options '(:parent "parent" :wake "all")))
+                 (romacs-agent-tools--pending (make-hash-table :test #'equal))
+                 (romacs-agent-tools--held (make-hash-table :test #'eq))
+                 (romacs-agent-tools--answered (make-hash-table :test #'equal))
+                 (romacs-agent-tools--scheduled (make-hash-table :test #'equal))
+                 (romacs-agent-tools--waking (make-hash-table :test #'equal))
+                 (sent nil))
+            (setf (romacs-agent-dir parent) dir (romacs-agent-state parent) 'idle)
+            (puthash (romacs-agent-id task) task romacs-agent--sessions)
+            (romacs-agent--index task)
+            (cl-letf (((symbol-function 'run-at-time) #'ignore)
+                      ((symbol-function 'romacs-agent--marks-dir) (lambda () dir))
+                      ((symbol-function 'romacs-agent-tools--deliver)
+                       (lambda (_ text done valid &rest _)
+                         (when (funcall valid) (push text sent) (funcall done)))))
+              (unwind-protect
+                  (progn
+                    (romacs-agent--raise task (romacs-agent-children-tests--start-worker driver (eq case 'command)))
+                    (romacs-agent-children-tests--turn task 5 "working" (eq case 'failure))
+                    (unless (memq case '(failure command))
+                      (romacs-agent-children-tests--continue task parent case))
+                    (clrhash romacs-agent-tools--scheduled)
+                    (romacs-agent-tools--flush parent)
+                    (romacs-agent-tools--flush parent)
+                    (should (equal (mapcar (lambda (w) (plist-get w :result))
+                                           (and sent (romacs-agent-tools--wakes-parse (car sent))))
+                                   (pcase case ((or 'quiet 'wait) nil) ('follow '("final")) (_ '("working")))))
+                    (should (<= (length sent) 1)))
+                (delete-directory dir t)))))))))

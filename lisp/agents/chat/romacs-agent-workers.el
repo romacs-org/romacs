@@ -33,6 +33,9 @@
   "The sessions whose rows are to be made again.")
 (defvar romacs-agent-ui--children-timer nil)
 
+(defvar romacs-agent-worker-rows-functions nil
+  "Functions called with a session once its worker rows are refreshed.")
+
 (defvar romacs-agent-ui-changed-hook nil
   "Run once per batch of events that may change sessions' states.
 The agent board and chat headers follow.")
@@ -88,6 +91,8 @@ follow, and the parent of one whose state that changed, in the next batch."
     (let* ((owner (or (romacs-agent-loaded (romacs-agent-id session)) session))
            (romacs-agent-ui--live-change (and romacs-agent-ui--live-change (eq session owner))))
       (romacs-agent-ui--summarize-children owner)
+      (when (eq owner session)
+        (romacs-agent--run-hook 'romacs-agent-worker-rows-functions owner))
       (when (romacs-agent-ui--worker-state-moved-p owner)
         (romacs-agent-ui--parent-changed owner))
       (romacs-agent-ui--header-refresh owner)

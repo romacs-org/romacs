@@ -85,7 +85,9 @@ otherwise withdraw the call (and retire this wait) and drop its answer."
        (let* ((summary (romacs-agent-summary-held child))
               (status (romacs-agent-tools--status summary)) (seq (romacs-agent-summary-done-seq summary)))
          ;; Waiting on its watches alone, its turn is over: its result too.
-         (cond ((or (member status '("completed" "failed" "limited"))
+         (cond ((and (equal status "completed") (nth 4 (car (romacs-agent-ends child)))
+                     (romacs-agent--worker-pending-p child) (<= (float-time) deadline)) nil)
+               ((or (member status '("completed" "failed" "limited"))
                     (and (equal status "waiting") (not (romacs-agent-tools--at-work-p summary))))
                 (let ((result (when (romacs-agent-tools--claim-end child seq parent)
                                 (romacs-agent-tools--wake-result (romacs-agent-id child)

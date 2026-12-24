@@ -16,6 +16,7 @@
 (require 'romacs-agent-providers)
 (require 'romacs-agent-room)
 (require 'romacs-agent-transport)
+(require 'romacs-agent-ends)
 (require 'romacs-agent-journal)
 (require 'romacs-agent-checkpoint)
 (require 'romacs-agent-status)
@@ -634,18 +635,6 @@ stream's increment (`romacs-agent--increments'), which only retimes it."
   "SESSION was recorded before its turn ends were kept as seen: what it
 caught up with counts as seen, not news."
   (unless (romacs-agent-seen-seq session) (romacs-agent-mark-seen session)))
-
-(defun romacs-agent--note-end (session &optional told)
-  "Keep SESSION's turn end for its parent, when it has one.
-Exclude Romacs's maintenance turns, but report work after a handoff or a
-usage limit.
-Each end is (SEQ RESULT FAILED ANSWERS), ANSWERS the id of the message
-the turn began with.  One TOLD already says nothing: it wakes nobody."
-  (when (and (plist-get (romacs-agent-options session) :parent)
-             (romacs-agent--work-turn-p (romacs-agent-own-turn session)))
-    (push (list (romacs-agent-done-seq session) (unless told (romacs-agent-reply session))
-                (and (not told) (romacs-agent-failed session)) (romacs-agent-answering session))
-          (romacs-agent-ends session))))
 
 ;;; Journal record folding and replay
 
