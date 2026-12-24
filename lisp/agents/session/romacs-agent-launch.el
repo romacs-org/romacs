@@ -20,6 +20,7 @@
 (require 'romacs-agent-providers)
 (require 'romacs-agent-transport)
 (require 'romacs-agent-journal)
+(require 'romacs-agent-events)
 (require 'romacs-agent-relay)
 (require 'romacs-agent-state)
 (require 'romacs-agent-attach)
@@ -382,6 +383,23 @@ resumed for a message (`romacs-agent-resume')."
                          ;; Its two parts: the file, and its time to the nanosecond.
                          "credentials" (if (romacs-agent--valid-stamp-p stamp) (car stamp) :null)
                          "stamp" (if (romacs-agent--valid-stamp-p stamp) (romacs-agent--time-text (cdr stamp)) :null)))))
+
+(defun romacs-agent--ring-launch-p (session)
+  "Launch target for SESSION in `--ring' mode: log path string, t, or nil.
+Returns the log path its harness's `:log-path' names (Claude, a resumed
+Codex thread), t when none exists yet and it declares `:ring t' (a fresh
+Codex thread), or nil for a journal.  New delegated
+tasks keep a journal.  Keep the ring for one with earlier ring history."
+  (unless (or (romacs-agent--per-turn-p session)
+              (and (plist-get (romacs-agent-options session) :parent)
+                   (or (zerop (romacs-agent-seq session))
+                       ;; A notes host above a ring starts past sequence one.
+                       (when-let* ((dir (romacs-agent-dir session))
+                                   (journal (expand-file-name "journal.jsonl" dir)))
+                         (eql 1 (ignore-error file-missing (romacs-agent-events--first-seq journal)))))))
+    (let ((log-fn (romacs-agent--harness-get session :log-path)))
+      (or (and log-fn (funcall log-fn session))
+          (and (romacs-agent--harness-get session :ring) t)))))
 
 (defun romacs-agent--host-command (session argv input images)
   "Build `romacs-agent-host' argv for SESSION running ARGV with INPUT/IMAGES.
