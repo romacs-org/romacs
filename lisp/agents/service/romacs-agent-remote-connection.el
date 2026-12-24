@@ -217,28 +217,33 @@ an ssh pipe, or a relay URL through `romacs-relay connect'.  A connection
 that cannot be made, or that ends as it is made, is one that ended: it is
 tried again (`romacs-agent-remote--again'), what failed said."
   (romacs-agent-remote--cancel-retry source)
-  (let ((old (romacs-agent-remote-client source)) (place (romacs-agent-remote-place source)) (dial (list nil)))
-    ;; Not SOURCE's once closed: its end is no reason to connect again.
-    (setf (romacs-agent-remote-client source) nil (romacs-agent-remote-dial source) dial
-          (romacs-agent-remote-retry source) nil)
-    (when old (romacs-agent-client-close old))
-    (condition-case err
-        (let* ((ssh (and (consp place) (plist-get place :ssh)))
-               (control (and ssh (romacs-agent-remote--control-dir)))
-               (url (romacs-agent-remote--url place)))
-          (when url (setcar dial (romacs-agent-remote--socket (romacs-agent-remote-name source))))
-          (when (eq dial (romacs-agent-remote-dial source))
-            (if url (romacs-agent-remote--relay source url dial)
-              (romacs-agent-remote--dialed
-               source dial
-               (if (stringp place) (romacs-agent-client-connect place)
-                 (romacs-agent-client-connect (romacs-agent-remote--ssh-command place control)
-                                              (romacs-agent-remote--stderr source)))))))
-      (error
-       (when (eq dial (romacs-agent-remote-dial source))
-         (setf (romacs-agent-remote-dial source) nil)
-         (message "Agents on %s: not connected: %s" (romacs-agent-remote-name source) (error-message-string err))
-         (romacs-agent-remote--again source))))))
+  (let ((old (romacs-agent-remote-client source)) (place (romacs-agent-remote-place source))
+        (dial (list nil)) handed-off)
+    (unwind-protect
+        (condition-case err
+            (progn
+              ;; Detach OLD before closing it so its sentinel cannot retry.
+              (setf (romacs-agent-remote-client source) nil (romacs-agent-remote-retry source) nil
+                    (romacs-agent-remote-dial source) dial)
+              (when old (romacs-agent-client-close old))
+              (let* ((ssh (and (consp place) (plist-get place :ssh)))
+                     (control (and ssh (romacs-agent-remote--control-dir)))
+                     (url (romacs-agent-remote--url place)))
+                (when url (setcar dial (romacs-agent-remote--socket (romacs-agent-remote-name source))))
+                (when (eq dial (romacs-agent-remote-dial source))
+                  (if url
+                      (progn (romacs-agent-remote--relay source url dial) (setq handed-off t))
+                    (romacs-agent-remote--dialed
+                     source dial
+                     (if (stringp place) (romacs-agent-client-connect place)
+                       (romacs-agent-client-connect (romacs-agent-remote--ssh-command place control)
+                                                    (romacs-agent-remote--stderr source))))))))
+          (error
+           (when (eq dial (romacs-agent-remote-dial source))
+             (message "Agents on %s: not connected: %s" (romacs-agent-remote-name source) (error-message-string err))
+             (romacs-agent-remote--again source))))
+      (when (and (not handed-off) (eq dial (romacs-agent-remote-dial source)))
+        (setf (romacs-agent-remote-dial source) nil)))))
 
 (defun romacs-agent-remote--dialed (source dial client)
   "Keep CLIENT only while DIAL is SOURCE's current connection attempt."
