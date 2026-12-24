@@ -141,16 +141,13 @@ known: a harness not asked yet in this run is asked in the background."
 
 (defun romacs-agent-tools--turn-obstacle (session)
   "A restart check for SESSION's current turn only."
-  (when (romacs-agent--turn-under-way-p session)
-    (let ((done (romacs-agent-done-seq session)))
-      (lambda ()
-        ;; A lost attachment can leave the harness running without a peer.
-        (when (and (not (romacs-agent-stopped session))
-                   (eq session (or (romacs-agent-loaded (romacs-agent-id session)) session))
-                   (not (memq (romacs-agent-state session) '(ended unstarted)))
-                   (eql done (romacs-agent-done-seq session))
-                   (romacs-agent--turn-under-way-p session))
-          '("Requesting turn still running"))))))
+  (let ((done (romacs-agent-done-seq session)))
+    (lambda ()
+      ;; A resumed turn may lose its attachment before any new input.
+      (when (and (not (romacs-agent-stopped session))
+                 (eql done (romacs-agent-done-seq session))
+                 (not (memq (romacs-agent-state session) '(idle ended unstarted))))
+        '("Requesting turn still running")))))
 
 (defun romacs-agent-tools--restart (arguments &optional after-turn)
   "Schedule a supervised restart, waiting for the caller when AFTER-TURN."
