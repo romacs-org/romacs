@@ -84,11 +84,9 @@
     (chip-failed "✘" "A chip: failed")
     (chip-working "●" "A chip: working")
     ;; The board and the answering layer
-    (board-threads "▸" "Before a session's thread count on the board")
-    (board-settled "✓" "Before the project's settled thread count on the board")
+    (board-mark "•" "Before a thread on the board that works or has news")
     (board-history "◇" "Before a session from history on the board")
-    (board-open "▾" "A board row whose threads show")
-    (board-closed "▸" "A board row whose threads are folded")
+    (board-closed "›" "After a project on the board whose threads are folded")
     (off "·" "Off: an instance disabled, an account not picked")
     (picked "●" "A choice picked, one of several")
     (unpicked "○" "A choice not picked, one of several")

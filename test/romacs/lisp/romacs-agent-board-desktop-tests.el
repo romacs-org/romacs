@@ -132,7 +132,7 @@ the readings of sessions and transcripts."
     (romacs-agent-board-narrow-project)
     (let ((project romacs-agent-board--project)
           (board (romacs-agent-board-desktop-tests--restart (current-buffer))))
-      (should (stringp project))
+      (should (stringp (car project)))
       ;; Opened by its command: filled once, its view kept.
       (setq drawn nil listed 0)
       (romacs-agent-board--show)
@@ -141,7 +141,7 @@ the readings of sessions and transcripts."
       (set-buffer board)
       (romacs-agent-board-store-tests--after-paint)
       (should (equal (romacs-agent-board--view)
-                     `(:settled t :words ("stored") :reading nil :project ,project :all-history t)))
+                     `(:settled t :words ("stored") :reading nil :project ,(car project) :all-history t)))
       (should (equal (romacs-agent-board-desktop-tests--at) "done"))
       (should (string-search "Settled" header-line-format))
       (let ((before listed))

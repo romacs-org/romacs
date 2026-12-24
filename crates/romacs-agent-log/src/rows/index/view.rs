@@ -14,13 +14,15 @@ pub enum Term {
     Parent(String),
     /// What the title, project, provider or model holds, in any case.
     Text(String),
-    /// The directory it works in, written without the slash at its end.
-    Directory(String),
+    /// The directories it may work in, each without the slash at its end.
+    Directories(HashSet<String>),
 }
 
 impl Term {
     #[must_use]
-    pub fn directory(name: &str) -> Self { Self::Directory(bare(name).to_owned()) }
+    pub fn directories<S: AsRef<str>>(names: impl IntoIterator<Item = S>) -> Self {
+        Self::Directories(names.into_iter().map(|name| bare(name.as_ref()).to_owned()).collect())
+    }
 }
 
 /// Directory NAME without the slash at its end.
@@ -106,7 +108,7 @@ impl Entry {
         words.iter().all(|word| match word {
             Term::Parent(id) => row.is_some_and(|row| row.parent.as_ref() == Some(id)),
             Term::Text(word) => memchr::memmem::find(self.text.as_bytes(), word.as_bytes()).is_some(),
-            Term::Directory(name) => row.and_then(|row| row.cwd.as_deref()).is_some_and(|cwd| bare(cwd) == name),
+            Term::Directories(names) => row.and_then(|row| row.cwd.as_deref()).is_some_and(|cwd| names.contains(bare(cwd))),
         })
     }
 }

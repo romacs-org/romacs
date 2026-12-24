@@ -3,8 +3,8 @@
 //! much of their width as its extent says. The rows know nothing of it.
 use crate::color;
 use romacs_display_protocol::display_rows::{DisplayRow, RowGlyph};
-use romacs_display_protocol::{DisplayWindowId, Rect, TextBlock};
-use romacs_layout_input::{Block, Extent, WindowSnapshot};
+use romacs_display_protocol::{DisplayWindowId, Rect, RoundBox, TextBlock};
+use romacs_layout_input::{Block, Extent, FaceHandle, WindowSnapshot};
 use std::ops::Range;
 use std::sync::Arc;
 
@@ -35,6 +35,11 @@ impl Line {
     }
 }
 
+/// Less than a device pixel at any scale: a box is drawn one wide at least.
+const HAIRLINE: f32 = 0.01;
+/// Past any block's: a line between columns lies over the boxes of its rows.
+const COLUMN_DEPTH: u8 = 8;
+
 /// Where a line's byte starts, from the line's number and the byte.
 type Edge<'a> = dyn FnMut(usize, usize) -> Result<f32, String> + 'a;
 
@@ -42,6 +47,7 @@ type Edge<'a> = dyn FnMut(usize, usize) -> Result<f32, String> + 'a;
 /// after a line number GUTTER wide. EDGE says where a byte inside a line is.
 pub(crate) fn boxes(snapshot: &WindowSnapshot, (window, area, gutter): (DisplayWindowId, Rect, f32), lines: &[Line], edge: &mut Edge<'_>) -> Result<Vec<TextBlock>, String> {
     let mut out = vec![];
+    let mut round: Vec<(&Block, RoundBox)> = vec![];
     for block in &snapshot.blocks {
         let first = lines.partition_point(|line| line.bytes.end <= block.bytes.start);
         let end = lines.partition_point(|line| line.bytes.start < block.bytes.end);
@@ -53,7 +59,7 @@ pub(crate) fn boxes(snapshot: &WindowSnapshot, (window, area, gutter): (DisplayW
         if block.extent == Extent::Inline {
             for (at, line) in lines.iter().enumerate().take(end).skip(first) {
                 for (left, right) in runs(line, at, &block.bytes, edge)? {
-                    add(grown(block, (left, right), (line.top, line.bottom)));
+                    add(grown(block.bleed, (left, right), (line.top, line.bottom)));
                 }
             }
             continue;
@@ -63,9 +69,35 @@ pub(crate) fn boxes(snapshot: &WindowSnapshot, (window, area, gutter): (DisplayW
             Extent::Fit => fitted(block, area, (gutter, first..end), lines, edge)?,
             Extent::Full | Extent::Inline => (area.x + gutter + block.left, area.right() - block.inset_right),
         };
-        if width.0 < width.1 { add(grown(block, width, rows)); }
+        if width.0 >= width.1 { continue; }
+        let mut whole = text_block(snapshot, block, window, grown((block.bleed.0, reach(block, lines, first..end)), width, rows), area);
+        if whole.radius > 0.0 { round.push((block, RoundBox { bounds: whole.bounds, radius: whole.radius, edge: whole.edge.is_some() })); } else {
+            whole.within = round.iter().rev().find(|(outer, _)| outer.depth < block.depth && holds(&outer.bytes, &block.bytes)).map(|(_, round)| *round);
+        }
+        // A row's line alone paints no box.
+        if whole.shown().is_some() && (whole.fill.is_some() || whole.edge.is_some() || whole.rail.is_some()) { out.push(whole); }
+        let start = if block.extent == Extent::Fit { lines[first].origin } else { area.x };
+        out.extend(columns(snapshot, block, start + gutter, &whole));
     }
     Ok(out)
+}
+
+fn holds(outer: &Range<usize>, inner: &Range<usize>) -> bool { outer.start <= inner.start && inner.end <= outer.end }
+
+/// The lines between the columns of BLOCK, and the one along its bottom,
+/// where its box is WHOLE and its text area's left edge is LEFT.
+fn columns(snapshot: &WindowSnapshot, block: &Block, left: f32, whole: &TextBlock) -> Vec<TextBlock> {
+    let line = |bounds: Rect, face: FaceHandle, within| {
+        let fill = Some(color(snapshot.faces[face.0 as usize].foreground));
+        TextBlock { depth: COLUMN_DEPTH, bounds, radius: 0.0, fill, edge: None, rail: None, within, ..*whole }
+    };
+    let down = block.columns.iter().map(|column| Rect { x: left + column, width: HAIRLINE, ..whole.bounds })
+        .filter(|line| line.x > whole.bounds.x && line.right() < whole.bounds.right())
+        .filter_map(|bounds| Some(line(bounds, block.face?, None)));
+    let round = whole.within.or((whole.radius > 0.0).then_some(RoundBox { bounds: whole.bounds, radius: whole.radius, edge: whole.edge.is_some() }));
+    // From side to side of a table, though its own row is no wider than its text.
+    let along = Rect { y: whole.bounds.bottom() - 1.0, height: HAIRLINE, ..round.map_or(whole.bounds, |round| round.bounds) };
+    down.chain(block.rule.map(|face| line(along, face, round))).filter(|line| line.shown().is_some()).collect()
 }
 
 /// The top and bottom of BLOCK over the lines COVERED of LINES, past them
@@ -148,9 +180,16 @@ fn reordered(line: &Line, row: &DisplayRow, bytes: &Range<usize>) -> Vec<(f32, f
     out
 }
 
-/// BLOCK's box on what it covers, grown by its bleed.
-fn grown(block: &Block, (left, right): (f32, f32), (top, bottom): (f32, f32)) -> Rect {
-    let (h, [up, down]) = block.bleed;
+/// How far up and down BLOCK grows past the lines COVERED of LINES: over a
+/// blank one alone.  Past the first or last one shown it would lose its edge.
+fn reach(block: &Block, lines: &[Line], covered: Range<usize>) -> [f32; 2] {
+    let [up, down] = block.bleed.1;
+    let least = |by: f32, line: Option<&Line>| if line.is_some_and(|line| line.text_end == line.bytes.start) { by } else { by.min(0.0) };
+    [least(up, covered.start.checked_sub(1).map(|above| &lines[above])), least(down, lines.get(covered.end))]
+}
+
+/// The box on what a block covers, grown by its bleed, H on each side.
+fn grown((h, [up, down]): (f32, [f32; 2]), (left, right): (f32, f32), (top, bottom): (f32, f32)) -> Rect {
     Rect::new(left - h, top - up, right - left + 2.0 * h, bottom - top + up + down)
 }
 
@@ -167,5 +206,6 @@ fn text_block(snapshot: &WindowSnapshot, block: &Block, window: DisplayWindowId,
         edge: face.filter(|_| block.edge).map(|face| color(face.foreground)),
         rail: block.rail.map(|rail| color(faces[rail.0 as usize].foreground)),
         base: color(base),
+        within: None,
     }
 }

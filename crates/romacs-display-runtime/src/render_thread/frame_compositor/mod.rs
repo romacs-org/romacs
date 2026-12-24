@@ -13,7 +13,9 @@
 use std::collections::HashSet;
 
 use super::child_frames::ChildFrameManager;
+use super::motion_clock::Motion;
 use romacs_display_protocol::frame_glyphs::FrameGlyphBuffer;
+use romacs_display_protocol::types::Point;
 use romacs_renderer_wgpu::WgpuGlyphAtlas;
 
 mod child_frames;
@@ -59,6 +61,13 @@ impl FrameCompositor {
     pub(in crate::render_thread) fn occlude_animations(&mut self, occluded: bool) {
         self.text_animations.occlude(occluded);
         self.face_transitions.occlude(occluded);
+    }
+
+    /// What the text animations, the pointer at POINTER, and the face
+    /// transitions ask of the window's clock.
+    pub(in crate::render_thread) fn motion(&mut self, pointer: Option<Point>) -> Motion {
+        self.text_animations.point(pointer);
+        self.text_animations.motion().and(self.face_transitions.motion())
     }
 
     /// A compositor holding no scene yet.

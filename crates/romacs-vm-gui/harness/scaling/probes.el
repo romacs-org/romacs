@@ -318,6 +318,8 @@ comment and string syntax, its summaries made by one parse to the end."
 (defun scaling--agent-board ()
   "The agent board's buffer, not shown."
   (require 'romacs-agent-board)
+  ;; Every row drawn, none folded.
+  (setq romacs-agent-board-finished-limit nil)
   (romacs-agent-board--buffer))
 
 ;; The harnesses' history: N Claude Code transcripts in one configuration

@@ -243,7 +243,7 @@ mod tests {
             let text = vm.eval_source("(buffer-string)").and_then(crate::Local::display).unwrap();
             (ran, version(&vm) - before, text)
         };
-        // Each span must still make a separate edit in the store's log.
+        // Each span must still make a separate edit of the store's text.
         let all = (5, 5, String::from("\"keep\\n\""));
         assert_eq!(run_case("(defvar m (copy-marker 6))"), all);
         assert_eq!(run_case("(setq buffer-undo-list t) (defvar m (copy-marker 6))"), all);
