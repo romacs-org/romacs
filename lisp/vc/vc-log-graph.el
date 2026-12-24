@@ -133,15 +133,9 @@ in its lanes' faces, the commit's mark in its own: LIMIT columns of it
             (apply #'concat (nreverse pieces))
             (if (> (length graph) to) ellipsis ""))))
 
-(defun vc-log-graph--tag (ref)
-  "REF, (KIND . NAME), as a tag, and a space after."
-  (concat (vc-ref-tag (car ref) (cdr ref)) " "))
-
-(defun vc-log-graph--cut-tag (ref width)
-  "REF's tag, its name cut so that it and the space after take WIDTH columns."
-  (pcase-let* ((`(,kind . ,name) ref)
-               (around (- (string-width (vc-log-graph--tag ref)) (string-width name))))
-    (vc-log-graph--tag (cons kind (romacs-truncate name (- width around))))))
+(defun vc-log-graph--tag (ref &optional width)
+  "REF, (KIND . NAME), as a tag, and a space after, in WIDTH columns if given."
+  (concat (vc-ref-tag (car ref) (cdr ref) (and width (1- width))) " "))
 
 (defun vc-log-graph--fit-tags (refs room)
   "REFS as tags in ROOM columns (nil: any): the first that fit whole, else
@@ -155,7 +149,7 @@ the first cut to fit, then how many did not."
           (push (pop tags) kept))
         (when (and (null kept) tags (>= left 12))
           (pop tags)
-          (push (vc-log-graph--cut-tag (car refs) left) kept))
+          (push (vc-log-graph--tag (car refs) left) kept))
         (concat (apply #'concat (nreverse kept))
                 (if tags (propertize (format "+%d " (length tags)) 'face 'vc-log-graph-hint) ""))))))
 

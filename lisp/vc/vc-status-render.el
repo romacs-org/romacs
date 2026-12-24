@@ -55,9 +55,6 @@
 (defface vc-status-worktree-path '((t :inherit font-lock-type-face :weight semi-bold))
   "A worktree directory name in a status buffer.")
 
-(defface vc-status-worktree-branch '((t :inherit font-lock-constant-face))
-  "A worktree's branch name in the worktrees section.")
-
 (defface vc-status-worktree-owner '((t :inherit font-lock-variable-name-face))
   "An agent owning a worktree in a status buffer.")
 
@@ -444,14 +441,12 @@ it, ruled to the edge: a function of whether the section is open, for
     ('unknown (propertize "?" 'face 'vc-status-age 'help-echo "Worktree state unknown"))
     (_ " ")))
 
-(defun vc-status-render--wt-where (row settled)
-  "Return the branch or detached commit label of worktree ROW."
-  (if-let* ((branch (plist-get row :branch)))
-      (let ((face (if settled 'vc-status-worktree-settled 'vc-status-worktree-branch)))
-        (concat (vc-status-render--icon-space 'vc-branch face)
-                (propertize branch 'face face)))
+(defun vc-status-render--wt-where (row &optional width)
+  "What worktree ROW has checked out, its branch or a lone commit, as a tag
+in at most WIDTH columns."
+  (if-let* ((branch (plist-get row :branch))) (vc-ref-tag 'branch branch width)
     (let ((head (vc-change-short (or (plist-get row :head) ""))))
-      (propertize (if (string-empty-p head) "detached" head) 'face 'warning))))
+      (vc-ref-tag 'head (if (string-empty-p head) "detached" head) width))))
 
 (defun vc-status-render--wt-counts (row)
   "Return the ahead/behind badge of worktree ROW, or `≡' when even."
@@ -482,17 +477,13 @@ it, ruled to the edge: a function of whether the section is open, for
                                                            (directory-file-name (or (plist-get r :path) "")))))
                                           rows)))
          (max-branch (apply #'max 8 (mapcar (lambda (r)
-                                              (string-width (vc-status-render--wt-where r (plist-get r :settled))))
+                                              (string-width (vc-status-render--wt-where r)))
                                             rows)))
          (max-counts (apply #'max 1 (mapcar (lambda (r) (string-width (vc-status-render--wt-counts r))) rows)))
          (name-w (min max-name (max 10 (/ width 6))))
          (branch-w (min max-branch (max 12 (/ width 4))))
          (owner-w (if has-owner (min 22 (max 12 (/ width 5))) 0)))
     (list :name name-w :branch branch-w :counts max-counts :owner owner-w)))
-
-(defun vc-status-render--wt-chip-cell (row settled width)
-  "Format ROW's branch label padded to WIDTH columns."
-  (vc-status-render--pad (vc-status-render--wt-where row settled) width))
 
 (defun vc-status-render-worktree (row now width &optional col-widths)
   "Render worktree ROW at NOW within WIDTH columns using COL-WIDTHS."
@@ -504,7 +495,7 @@ it, ruled to the edge: a function of whether the section is open, for
          (icon (vc-status-render--icon-space 'worktree
                                              (if settled 'vc-status-worktree-settled 'vc-status-worktree-path)))
          (dirty (vc-status-render--wt-dirty row))
-         (where (vc-status-render--wt-chip-cell row settled (plist-get cols :branch)))
+         (where (vc-status-render--pad (vc-status-render--wt-where row (plist-get cols :branch)) (plist-get cols :branch)))
          (counts (vc-status-render--pad (vc-status-render--wt-counts row) (plist-get cols :counts) 'right))
          (prog (vc-status-render--wt-progress row))
          (age (vc-change-age (plist-get row :time) now))

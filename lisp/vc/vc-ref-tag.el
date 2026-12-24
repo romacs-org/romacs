@@ -13,10 +13,11 @@
 
 (require 'seq)
 (require 'romacs-icons-roles)
+(require 'romacs-truncate)
 (require 'romacs-ui-card)
 
 (defconst vc-ref-tag--looks
-  '((current accent check) (head warning commit)
+  '((current accent check) (head info commit)
     (bisect-first error error) (bisect-current warning search)
     (bisect-bad error error) (bisect-good success check) (bisect-skip muted missing)
     (branch info vc-branch) (remote muted remote) (tag note tag) (other muted vc-stash) (worktree muted worktree))
@@ -28,10 +29,14 @@
   (if (romacs-icons-p 'vc) (romacs-icon role)
     (let ((romacs-icons-source 'text)) (romacs-icon role))))
 
-(defun vc-ref-tag (kind name)
-  "The ref NAME of KIND as a tag."
-  (pcase-let ((`(,tone ,role) (alist-get kind vc-ref-tag--looks)))
-    (romacs-ui-tag (concat (vc-ref-tag--sign role) " " name) :look tone)))
+(defun vc-ref-tag (kind name &optional width)
+  "The ref NAME of KIND as a tag, NAME cut so that it takes at most WIDTH
+columns: cut from outside, a tag would lose its right edge."
+  (pcase-let* ((`(,tone ,role) (alist-get kind vc-ref-tag--looks))
+               (sign (concat (vc-ref-tag--sign role) " "))
+               (truncate-string-ellipsis "…")) ; One column, in every view.
+    (romacs-ui-tag (concat sign (if width (romacs-truncate name (- width 2 (string-width sign))) name))
+                   :look tone)))
 
 (defun vc-ref-tag-order (refs)
   "REFS, each (KIND . NAME), in the order their tags show, kind by kind."
