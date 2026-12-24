@@ -290,7 +290,7 @@ a plan only when it is offered to proceed with (`romacs-agent-plan-offer')."
 (defun romacs-agent-ui--aim-moved-p (session)
   "Note SESSION's objective and return whether it is another than before."
   (let ((aim (plist-get (romacs-agent-options session) :objective)))
-    (unless (equal aim (gethash session romacs-agent-ui--aims 'unknown))
+    (unless (equal aim (gethash session romacs-agent-ui--aims))
       (puthash session aim romacs-agent-ui--aims)
       t)))
 
@@ -299,11 +299,10 @@ a plan only when it is offered to proceed with (`romacs-agent-plan-offer')."
 For `changed', `handshake' or a settled session going to sleep, redraw
 only if its state key or objective moved.  Other state events can change
 row contents."
-  (let ((type (plist-get event :type)))
+  (let ((type (plist-get event :type)) (aimed (romacs-agent-ui--aim-moved-p session)))
     (if (or (memq type '(changed handshake))
             (and (eq type 'status) (equal (plist-get event :text) "asleep") (romacs-agent-settled-p session)))
-        (let ((aimed (romacs-agent-ui--aim-moved-p session)))
-          (or (romacs-agent-ui--announce session event) aimed))
+        (or (romacs-agent-ui--announce session event) aimed)
       (and (romacs-agent-ui--state-event-p event)
            (progn (romacs-agent-ui--announce session event) t)))))
 

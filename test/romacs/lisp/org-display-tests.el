@@ -504,7 +504,7 @@ back as Org's own rebuild makes it."
         (dolist (active '(nil t nil))
           (romacs-org-table--set-row-active ov active)
           (should (equal (overlay-get ov 'display) " 2           4      8% ")))
-        (should (plist-get (overlay-get ov 'romacs-org-table-meta) :bottom)))
+        (should (plist-get (overlay-get ov 'romacs-org-table-meta) :ruled)))
       (forward-line 1)
       (should (overlay-get (romacs-org-table--overlay-at (point)) 'invisible)))))
 

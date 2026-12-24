@@ -16,7 +16,7 @@
   "What EVENT, a request, asks in a line, as (TOOL . TEXT): the call it
 wants to make, by what it acts on; TOOL nil for a question or a plan."
   (let ((input (plist-get event :input)) (questions (plist-get event :questions)))
-    (cond (questions (cons nil (car (split-string (or (caar questions) "") "\n" t))))
+    (cond (questions (cons nil (car (split-string (or (car-safe (car questions)) "") "\n" t))))
           ((plist-get event :plan) (cons nil nil))
           (t (cons (plist-get event :tool)
                    (when-let* (((hash-table-p input))
