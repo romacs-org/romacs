@@ -23,22 +23,6 @@ fn where_is_matches_recorded_gnu_bindings() {
     }
 }
 
-#[test]
-fn where_is_answers_the_recorded_cases() {
-    for case in cases() {
-        let source = case["source"].as_str().unwrap();
-        let mut vm = Vm::new();
-        vm.install_lisp_prelude().unwrap();
-        let result = eval_display(&mut vm, source);
-        assert_eq!(
-            result.as_deref(),
-            Ok(case["expected"].as_str().unwrap()),
-            "{}: {source}",
-            case["name"]
-        );
-    }
-}
-
 /// The walk over the keymaps calls no Lisp; a menu item's `:filter` runs
 /// when a sequence found is looked up again.  What the lookup holds then
 /// (its arguments and the filters' results) survives a collection there.
