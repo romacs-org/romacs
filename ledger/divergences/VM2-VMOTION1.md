@@ -9,6 +9,7 @@
 One line each; no code handles them (motion design, owner 2026-12-03).
 
 - Display or overlay strings several rows tall: no sub-row carry across a 1024-row step.
+- `vertical-motion` that would end where it started, on another row of a string at point, goes on to the row beyond the string. GNU stops at the end of the replaced text first.
 - Newlines a `display` property or a display table replaces, and `selective-display`: only `invisible` hides a newline from motion.
 - Batch cells: control characters, icons and glyphless characters take paint's cells; batch moves over cell rows where GNU's batch vmotion moves over buffer lines.
 - Moving into the rows of an ellipsis (an `invisible` spec's or an overlay's, mid-line too) may land elsewhere than GNU.
