@@ -5,7 +5,7 @@ use super::gap;
 use super::parse::MAX_LITERAL;
 use super::one_char::{Class, Fold, Kin, first_word, literal_first};
 use super::search::starts::{ByteScan, StartAnchor};
-use super::facts::Mark;
+use super::facts::{Behind, Mark};
 use super::syntax_lead::SyntaxLead;
 
 /// How a one-character loop leaves its run.
@@ -154,6 +154,8 @@ pub(crate) struct Program {
     /// nor does it count the turns of a loop over more than a character, which
     /// a set of paths does not know.
     pub(crate) scans: bool,
+    /// Asks where words or symbols begin or end.
+    pub(crate) words: bool,
     /// Asks where the caller's mark is.
     pub(crate) placed: bool,
     /// The slots a path keeps from one position to the next.
@@ -370,6 +372,7 @@ impl Program {
             alone: false,
             counted: false,
             scans: !has(|inst| matches!(inst, Inst::Inc { .. })) && (!draft.nullable || has(|inst| matches!(inst, Inst::Assert(_)))),
+            words: has(|inst| matches!(inst, Inst::Assert(mark) if mark.asks_behind().has(Behind::WORD | Behind::SYMBOL))),
             placed: has(|inst| matches!(inst, Inst::Assert(Mark::Placed))),
             written: 0,
             kept: 0,

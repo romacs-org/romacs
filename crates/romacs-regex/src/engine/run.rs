@@ -33,9 +33,12 @@ const SHORT: i64 = 256;
 /// Characters a loop, or bytes a comparison, passes between looks for `C-g`.
 const STRETCH: usize = 4096;
 /// Work a search may do before it asks a scan whether there is a match at all:
-/// so much, or one for so many bytes it has covered.
+/// so much, or one for so many bytes it has covered, twice that where the
+/// scan would change its state at each word. A start counts for some more
+/// here, being dear for the little it runs if it fails.
 const SCAN_WORK: u64 = 4 << 10;
 const BYTES_PER_WORK: u64 = 4;
+const START_WORK: u64 = 4;
 /// And after that, if there is one or no telling, before it goes on in
 /// lockstep: so much more, or in all as much per byte.
 const FREE_WORK: u64 = 8 << 10;
@@ -130,6 +133,8 @@ pub(crate) struct Matcher {
     /// Those read in the windows before this one, and the stretch of this.
     covered: u64,
     read: Range<usize>,
+    /// The starts tried.
+    starts: u64,
     /// Work paths did at once, which no attempt is charged with.
     apart: u64,
     pace: Pace,
@@ -175,6 +180,7 @@ impl Matcher {
             before: 0,
             covered: 0,
             read: 0..0,
+            starts: 0,
             apart: 0,
             pace: Pace::Short,
             run: UNSET,
@@ -231,7 +237,7 @@ impl Matcher {
     pub(crate) fn renew(&mut self) {
         self.unlooked += SHORT - self.fuel;
         (self.fuel, self.filled) = (SHORT, SHORT);
-        (self.work, self.bytes) = (0, 0);
+        (self.work, self.bytes, self.starts) = (0, 0, 0);
         if self.busy() { self.end_busy(); }
     }
 
@@ -318,8 +324,11 @@ impl Matcher {
         if let Some(work) = self.forced() { return work > 0; }
         self.settle(self.fuel);
         let bytes = self.covered + self.read.len() as u64;
-        let most = if self.scan.helps(program, pos) { SCAN_WORK.max(bytes / BYTES_PER_WORK) } else { (FREE_WORK + self.scan.spent).max(WORK_PER_BYTE * bytes) };
-        self.work - self.apart <= most
+        let work = self.work - self.apart;
+        if self.scan.helps(program, pos) {
+            return work + START_WORK * self.starts <= SCAN_WORK.max((1 + u64::from(program.words)) * bytes / BYTES_PER_WORK);
+        }
+        work <= (FREE_WORK + self.scan.spent).max(WORK_PER_BYTE * bytes)
     }
 
     /// Whether an attempt may go on.
@@ -437,6 +446,7 @@ impl Matcher {
             self.breathe(subject)?;
             return Ok(None);
         }
+        self.starts += 1;
         self.reset();
         let reader = subject.reader();
         let exact = reader.translate.is_none() && (program.ascii || subject.pattern.multibyte() == reader.multibyte);
