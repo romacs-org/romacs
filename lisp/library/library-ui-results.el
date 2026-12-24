@@ -73,16 +73,17 @@ first would go with that, its middle."
 
 ;;;; A row
 
-(defun library-ui-results--joined (lead title &rest cells)
+(defun library-ui-results--joined (lead title cells)
   "LEAD and TITLE, then each of CELLS, (COLUMN . TEXT) or nil, at its column.
 Of plain spaces: text with a display property is drawn, and its window laid
 out again, in a way that takes several times as long for each key."
   (let ((parts (list title lead)) (at (+ (string-width lead) (string-width title))))
-    (pcase-dolist (`(,column . ,text) (delq nil cells))
-      (let ((column (max (1+ at) column)))
-        (push (make-string (- column at) ?\s) parts)
-        (push text parts)
-        (setq at (+ column (string-width text)))))
+    (dolist (cell cells)
+      (when cell
+        (let ((column (max (1+ at) (car cell))))
+          (push (make-string (- column at) ?\s) parts)
+          (push (cdr cell) parts)
+          (setq at (+ column (string-width (cdr cell)))))))
     (apply #'concat (nreverse parts))))
 
 (defvar library-ui-results--made (make-hash-table :test #'equal)
@@ -117,20 +118,20 @@ out again, in a way that takes several times as long for each key."
 
 (defun library-ui-results-line (item layout)
   "ITEM's line, as LAYOUT has it."
-  (pcase-let* (((map :year :end :words (:place place-end)) layout)
-               (lead (concat "   " (library-ui-results--icon (plist-get item :type) layout) "  "))
-               (place (and place-end (not (plist-get item :done)) (library-place-text item)))
-               (place (and place (library-ui--muted (romacs-truncate place 11))))
-               (chips (library-ui-results--chips (plist-get item :tags) layout)))
+  (let* ((lead (concat "   " (library-ui-results--icon (plist-get item :type) layout) "  "))
+         (place-end (plist-get layout :place))
+         (place (and place-end (not (plist-get item :done)) (library-place-text item)))
+         (place (and place (library-ui--muted (romacs-truncate place 11))))
+         (year-at (plist-get layout :year)) (year (and year-at (plist-get item :year)))
+         (chips (library-ui-results--chips (plist-get item :tags) layout))
+         (title (library-ui-results--title
+                 (plist-get item :title) (max 10 (- (plist-get layout :end) (string-width lead)))
+                 (plist-get layout :words))))
     (library-ui-results--joined
-     lead
-     (propertize (library-ui-results--title (plist-get item :title)
-                                            (max 10 (- end (string-width lead))) words)
-                 'mouse-face 'highlight 'help-echo "Open")
-     (and place (cons (- place-end (string-width place)) place))
-     (and year (plist-get item :year)
-          (cons year (library-ui--muted (number-to-string (plist-get item :year)))))
-     (and chips (cons (+ year 7) chips)))))
+     lead (propertize title 'mouse-face 'highlight 'help-echo "Open")
+     (list (and place (cons (- place-end (string-width place)) place))
+           (and year (cons year-at (library-ui--muted (number-to-string year))))
+           (and chips (cons (+ year-at 7) chips))))))
 
 ;;;; The rows
 
