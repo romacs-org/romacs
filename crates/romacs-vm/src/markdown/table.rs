@@ -355,7 +355,7 @@ fn align_rows(source: &str) -> Result<(Vec<Alignment>, Vec<Vec<String>>), Unalig
             }
             Event::End(TagEnd::TableRow) if in_table => {
                 // Only the last cell's closing pipe may follow it.
-                let rest = source[cells_end..range.end].trim();
+                let rest = source[cells_end..range.end].trim_matches([' ', '\t', '\r', '\n', '\x0b', '\x0c']);
                 if !rest.strip_prefix('|').unwrap_or(rest).is_empty() {
                     return Err(Unaligned::ExtraCells { row: rows.len() });
                 }
@@ -491,7 +491,7 @@ mod tests {
     #[test]
     fn align_refuses_cells_past_the_header() {
         let table = |row: &str| align(&format!("| A | B |\n|---|---|\n| 1 | 2 |\n{row}\n"), &narrow);
-        for row in ["| x | y | KEEP |", "| x | y | KEEP", "x | y | KEEP", "| x | y | |"] {
+        for row in ["| x | y | KEEP |", "| x | y | KEEP", "x | y | KEEP", "| x | y | |", "| x | y | \u{a0}"] {
             assert_eq!(table(row), Err(Unaligned::ExtraCells { row: 3 }), "{row}");
         }
         for (row, aligned) in [
