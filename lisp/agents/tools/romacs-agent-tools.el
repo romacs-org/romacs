@@ -141,12 +141,15 @@ known: a harness not asked yet in this run is asked in the background."
 
 (defun romacs-agent-tools--turn-obstacle (session)
   "A restart check for SESSION's current turn only."
-  (when (memq (romacs-agent-state session) '(running waiting-approval))
+  (when (romacs-agent--turn-under-way-p session)
     (let ((done (romacs-agent-done-seq session)))
       (lambda ()
-        (when (and (eq (romacs-agent-loaded (romacs-agent-id session)) session)
+        ;; A lost attachment can leave the harness running without a peer.
+        (when (and (not (romacs-agent-stopped session))
+                   (eq session (or (romacs-agent-loaded (romacs-agent-id session)) session))
+                   (not (memq (romacs-agent-state session) '(ended unstarted)))
                    (eql done (romacs-agent-done-seq session))
-                   (memq (romacs-agent-state session) '(running waiting-approval)))
+                   (romacs-agent--turn-under-way-p session))
           '("Requesting turn still running"))))))
 
 (defun romacs-agent-tools--restart (arguments &optional after-turn)
