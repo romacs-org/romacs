@@ -86,6 +86,10 @@ What shows until then is dim, but not at once: most pages come within a key."
       (overlay-put romacs-list-rows--waiting 'face 'romacs-list-pending)
       (romacs-list-highlight))))
 
+(defun romacs-list-rows-dim-p ()
+  "Whether the rows that show are dim: those asked for take long."
+  (overlayp romacs-list-rows--waiting))
+
 (defun romacs-list-rows--arrive ()
   "Have rows again: those drawn are what was asked for."
   (pcase (prog1 romacs-list-rows--waiting (setq romacs-list-rows--waiting nil romacs-list-pending nil))
