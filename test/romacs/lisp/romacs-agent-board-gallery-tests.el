@@ -40,9 +40,10 @@ WIDTH columns wide."
           (let ((romacs-agent-glyphs glyphs))
             (draw width)
             (dolist (row (romacs-list-shown-rows))
-              (let ((lines (romacs-agent-board-gallery-tests--lines row)) (thread (eq (plist-get row :kind) 'thread)))
+              (let ((lines (romacs-agent-board-gallery-tests--lines row)) (thread (eq (plist-get row :kind) 'thread))
+                    (heading (romacs-agent-board--heading-p row)))
                 (ert-info ((format "%s at %d: %S" (plist-get row :id) width lines))
-                  (should (= (length lines) (if thread 2 1)))
+                  (should (= (length lines) (if heading 1 2)))
                   (dolist (line lines) (should (<= (string-width line) width)))
                   (when thread
                     ;; Words, then room, then when; under it, words.
@@ -59,6 +60,28 @@ WIDTH columns wide."
       (should (equal threads (cl-loop repeat (length threads)
                                       collect (plist-get (romacs-list-row) :id) do (romacs-list-next)))))))
 
+;; Defect: scrolled by lines, the window started in the middle of an entry.
+(ert-deftest romacs-agent-board-gallery-scrolls-by-whole-entries ()
+  (romacs-agent-board-gallery-tests--with
+    (save-window-excursion
+      (switch-to-buffer (current-buffer))
+      (draw 55)
+      (goto-char (point-min))
+      ;; Batch shows no text: a window here is of twenty lines.
+      (cl-letf (((symbol-function 'pos-visible-in-window-p)
+                 (lambda (at &rest _) (<= (count-lines (window-start) at) 20))))
+        (dolist (step '(1 -1))
+          (dotimes (_ (length (romacs-list-shown-rows)))
+            (romacs-list-next step)
+            (romacs-list-show-whole)
+            (let ((start (window-start)))
+              (should (or (= start (point-min)) (= start (car (romacs-list-row-bounds start)))))
+              (should (<= start (point)))
+              (should (pos-visible-in-window-p (1- (cdr (romacs-list-row-bounds)))))))
+          ;; It did scroll, and shows the first heading again once back.
+          (should (if (= step 1) (> (window-start) (point-min))
+                    (<= (window-start) (car (romacs-list-row-bounds (romacs-list--find '(section . needs))))))))))))
+
 ;; Defect: the counts of a folded project ran past a narrow drawer.
 (ert-deftest romacs-agent-board-gallery-folded-headings-fit ()
   (romacs-agent-board-gallery-tests--with
@@ -68,8 +91,10 @@ WIDTH columns wide."
                    when (eq (plist-get row :kind) 'section) collect (cons (plist-get row :section) 'closed)))
     (draw 32)
     (dolist (row (romacs-list-shown-rows))
-      (dolist (line (romacs-agent-board-gallery-tests--lines row))
-        (ert-info (line) (should (<= (string-width line) 32)))))))
+      (let ((lines (romacs-agent-board-gallery-tests--lines row)))
+        ;; A box of the size a thread has.
+        (should (= (length lines) 2))
+        (dolist (line lines) (ert-info (line) (should (<= (string-width line) 32))))))))
 
 ;; Defect: kept from the draw before, a row still names the one project shown.
 (ert-deftest romacs-agent-board-gallery-settled-names-projects-only-among-others ()

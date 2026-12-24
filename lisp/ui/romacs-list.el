@@ -215,7 +215,7 @@ mark put over its first columns (`tabulated-list-put-tag') carries none."
 (defun romacs-list--back (spot &optional snap-row)
   "Where SPOT (`romacs-list--spot') is in the list drawn anew: its row,
 else the start of its line.  When SNAP-ROW is non-nil in a multi-line
-list, snap to the start of a row."
+list, snap to the start of a row motion stops on."
   (or (romacs-list--find (car spot))
       (save-excursion
         (goto-char (point-min))
@@ -223,7 +223,7 @@ list, snap to the start of a row."
         (if (not (and snap-row romacs-list-multiline))
             (point)
           (if-let* ((bounds (romacs-list-row-bounds)))
-              (car bounds)
+              (progn (goto-char (car bounds)) (romacs-list--to-stop) (point))
             (romacs-list-next 1)
             (unless (romacs-list-row) (romacs-list-previous 1))
             (point))))))
@@ -446,7 +446,7 @@ row, in a level past its heading.  REUSE is as in `romacs-list-render'."
            (when (and (romacs-list--level) (cadr rows)) (romacs-list-next 1)))
           (t (forward-line (max 1 (1- line)))
              (if-let* ((bounds (romacs-list-row-bounds)))
-                 (goto-char (car bounds))
+                 (progn (goto-char (car bounds)) (romacs-list--to-stop))
                (romacs-list-next 1)
                (unless (romacs-list-row) (romacs-list-previous 1)))))))
 

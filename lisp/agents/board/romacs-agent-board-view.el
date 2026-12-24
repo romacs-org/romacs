@@ -317,11 +317,11 @@ Each row is a plist of :kind (`thread', `history' or `more'),
   "ROW, WIDTH columns wide."
   (pcase (plist-get row :kind)
     ('section (romacs-agent-board--section-line row width))
-    ('fold (romacs-agent-board--fold-line row))
+    ('fold (romacs-agent-board--fold-line row width))
     ((or 'thread 'history) (romacs-agent-board--thread-line row width))
-    ('more (romacs-key-hint
-            (format "    %d more  (\\[romacs-agent-board-history] shows all)" (plist-get row :count))
-            'romacs-agent-board-meta))))
+    ('more (romacs-agent-board--entry (romacs-agent-glyph 'board-closed) (format "%d more" (plist-get row :count))
+                                      (romacs-key-hint "\\[romacs-agent-board-history] shows all" 'romacs-ui-card-note)
+                                      width))))
 
 (defun romacs-agent-board--looks-finished-p (row)
   "Whether ROW and its displayed workers look finished, without reading the store."
