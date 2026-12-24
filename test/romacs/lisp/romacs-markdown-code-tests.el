@@ -314,7 +314,7 @@ changed one is refused, for the fence's indentation as for the body."
     (should (equal (buffer-string) "> ```py\n> a = 1\n>\n> b = 2\n> c = 3\n> ```\n"))))
 
 (ert-deftest romacs-markdown-code-edit-quoted-indentation-round-trips ()
-  "Container prefixes preserve the edited code and the bytes of untouched lines."
+  "Container prefixes preserve the edited code and the bytes at matching ends."
   (pcase-dolist (`(,open ,first ,blank ,last ,close)
                  '((">~~~" ">\tfoo" ">" ">bar" ">~~~")
                    ("> ~~~" ">\tfoo" ">" ">bar" "> ~~~")
@@ -322,7 +322,7 @@ changed one is refused, for the fence's indentation as for the body."
                    ("> > ~~~" "> >\tfoo" "> >" "> >bar" "> > ~~~")
                    ("- >~~~" "  >\tfoo" "  >" "  >bar" "  >~~~")
                    ("> - ~~~" ">   \tfoo" ">" ">   bar" ">   ~~~")))
-    (dolist (action '(before after between indent fill remove))
+    (dolist (action '(before after between indent fill remove both-ends))
       (ert-info ((format "%S %S" open action))
         (romacs-markdown-code-tests--with
             (concat (mapconcat #'identity (list open first blank last close) "\n") "\n")
@@ -338,7 +338,9 @@ changed one is refused, for the fence's indentation as for the body."
                          (delete-region (point-min) (point))
                          (insert "\t "))
                 ('fill (forward-line 1) (insert "  new"))
-                ('remove (delete-region (point) (line-beginning-position 2))))
+                ('remove (delete-region (point) (line-beginning-position 2)))
+                ('both-ends (end-of-line) (insert " one")
+                            (forward-line 2) (end-of-line) (insert " two")))
               (setq expected (buffer-substring-no-properties (point-min) (point-max)))
               (romacs-markdown-code-finish))
             (goto-char (point-min))
@@ -347,12 +349,12 @@ changed one is refused, for the fence's indentation as for the body."
                   (lines (split-string (buffer-string) "\n")))
               (should code)
               (should (equal (romacs-markdown-code-text code) expected))
-              (unless (memq action '(indent remove)) (should (member first lines)))
-              (unless (eq action 'fill) (should (member blank lines)))
-              (should (member last lines)))))))))
+              (unless (memq action '(indent remove both-ends)) (should (member first lines)))
+              (unless (memq action '(fill both-ends)) (should (member blank lines)))
+              (unless (eq action 'both-ends) (should (member last lines))))))))))
 
-(ert-deftest romacs-markdown-code-edit-keeps-the-surviving-duplicate-line ()
-  "Equal code lines can have different source spellings, including after undo."
+(ert-deftest romacs-markdown-code-edit-matches-duplicate-lines-from-the-start ()
+  "Equal code lines keep the opening spelling when either match is possible."
   (dolist (restore '(nil t))
     (romacs-markdown-code-tests--with "> ~~~|\n>foo\n >foo\n> ~~~\n"
       (romacs-markdown-code-tests--editing
@@ -364,7 +366,7 @@ changed one is refused, for the fence's indentation as for the body."
         (insert "new\n")
         (romacs-markdown-code-finish))
       (should (equal (buffer-string)
-                     (concat "> ~~~\n" (when restore ">foo\n") " >foo\n> new\n> ~~~\n"))))))
+                     (concat "> ~~~\n>foo\n" (when restore " >foo\n") "> new\n> ~~~\n"))))))
 
 (ert-deftest romacs-markdown-code-edit-in-a-quote-edge-cases ()
   ;; Emptied, the closing fence stays the quote's.
