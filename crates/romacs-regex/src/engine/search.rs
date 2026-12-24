@@ -58,12 +58,20 @@ thread_local! {
 }
 
 impl Drop for Search {
+    #[inline]
     fn drop(&mut self) {
-        KEPT.set(self.matcher.take());
+        if let Some(other) = KEPT.replace(self.matcher.take()) { discard(other); }
     }
 }
 
+/// Two searches ran at once: one matcher is enough to keep.
+#[cold]
+fn discard(matcher: Box<Matcher>) {
+    drop(matcher);
+}
+
 impl Default for Search {
+    #[inline]
     fn default() -> Self {
         let mut matcher = KEPT.take().unwrap_or_else(|| Box::new(Matcher::new()));
         matcher.renew();
