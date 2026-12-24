@@ -17,6 +17,7 @@ mod prefixes;
 mod rows;
 mod scaling;
 mod long_line;
+mod window_sides;
 
 struct Hosted { vm: Vm, engine: Rc<RefCell<romacs_layout::LayoutEngine>>, width: u32, height: u32 }
 

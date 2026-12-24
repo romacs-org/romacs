@@ -523,8 +523,8 @@ impl Vm {
             chrome: {
                 let top = self.top_frame(self.window(window)?.frame);
                 let pane = self.frame_parameter_of(top, "romacs-pane-chrome")?.is_some_and(|v| v != Value::NIL);
-                let w = self.window(window)?;
-                (self.window_fringe_widths(window)?, [w.left_margin, w.right_margin], w.fringes.outside_margins, pane)
+                let sides = self.window_sides(window)?;
+                (sides.fringes, sides.margins, sides.fringes_outside_margins, pane)
             },
             root,
             metrics: (self.window_state.line, self.window_state.column),
