@@ -280,16 +280,17 @@ accumulated, and tries to keep it close to zero."
 	(let ((i 0.0)
 	      (incr (max .1 (/ 1.0 mouse-avoidance-nudge-dist))))
 	  (setq mouse-avoidance-animating-pointer t)
-	  (while (<= i 1)
-	    (mouse-avoidance-set-mouse-position
-	     (cons (+ (car cur-pos) (round (* i deltax)))
-		   (+ (cdr cur-pos) (round (* i deltay)))))
-    	    (setq i (+ i incr))
-	    (if (eq mouse-avoidance-mode 'proteus)
-		(mouse-avoidance-set-pointer-shape
-		 (mouse-avoidance-random-shape)))
-	    (sit-for mouse-avoidance-animation-delay))
-	  (setq mouse-avoidance-animating-pointer nil))
+	  (unwind-protect
+	      (while (<= i 1)
+		(mouse-avoidance-set-mouse-position
+		 (cons (+ (car cur-pos) (round (* i deltax)))
+		       (+ (cdr cur-pos) (round (* i deltay)))))
+		(setq i (+ i incr))
+		(if (eq mouse-avoidance-mode 'proteus)
+		    (mouse-avoidance-set-pointer-shape
+		     (mouse-avoidance-random-shape)))
+		(sit-for mouse-avoidance-animation-delay))
+	    (setq mouse-avoidance-animating-pointer nil)))
       (mouse-avoidance-set-mouse-position (cons (+ (car (cdr cur)) deltax)
 						(+ (cdr (cdr cur)) deltay))))))
 

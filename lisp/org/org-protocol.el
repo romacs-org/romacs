@@ -660,9 +660,10 @@ CLIENT is ignored."
               (when (string-match proto fname)
                 (let* ((func (plist-get (cdr prolist) :function))
                        (greedy (plist-get (cdr prolist) :greedy))
+                       ;; Read before `split-string' matches again.
+		       (new-style (not (= ?: (aref (match-string 1 fname) 0))))
                        (split (split-string fname proto))
-                       (result (if greedy restoffiles (cadr split)))
-		       (new-style (not (= ?: (aref (match-string 1 fname) 0)))))
+                       (result (if greedy restoffiles (cadr split))))
                   (when (plist-get (cdr prolist) :kill-client)
 		    (message "Greedy org-protocol handler.  Killing client.")
 		    ;; If not fboundp, there's no client to kill.
