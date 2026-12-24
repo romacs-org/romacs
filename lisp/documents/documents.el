@@ -99,7 +99,7 @@
 (defvar-local documents--forward nil "Pages left by going back, latest first.")
 (defvar-local documents--sought nil "The text last searched for, or nil.")
 (defvar-local documents--seeking nil "The search running, or nil.")
-(defvar-local documents--destination nil "Where the view was sent, (PAGE . TOP), until it is there; it may tell of page 1 first.")
+(defvar-local documents--destination nil "Where the view was sent, (PAGE . TOP), until there; page 1 may come first.")
 (defvar-local documents--pending nil "Where to go once the document is open: (PAGE . TOP), or nil.")
 
 (defvar documents--views nil "Each live view's (ID . BUFFER).")
