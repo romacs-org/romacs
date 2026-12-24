@@ -228,27 +228,34 @@ known: a harness not asked yet in this run is asked in the background."
 (defvar romacs-restart-requester)
 (declare-function romacs-restart-record "warm-restart" (&optional id))
 
-(defun romacs-agent-tools--restart (arguments)
-  "Schedule a supervised restart once this call's reply is out and the
-editor is between commands; tell the calling session its verdict."
+(defun romacs-agent-tools--turn-obstacle (session)
+  "A restart check for SESSION's current turn only."
+  (when (memq (romacs-agent-state session) '(running waiting-approval))
+    (let ((done (romacs-agent-done-seq session)))
+      (lambda ()
+        (when (and (eq (romacs-agent-loaded (romacs-agent-id session)) session)
+                   (eql done (romacs-agent-done-seq session))
+                   (memq (romacs-agent-state session) '(running waiting-approval)))
+          '("Requesting turn still running"))))))
+
+(defun romacs-agent-tools--restart (arguments &optional after-turn)
+  "Schedule a supervised restart, waiting for the caller when AFTER-TURN."
   (romacs-mcp-check-instance arguments)
-  (require 'warm-restart)
   (let* ((id (romacs-agent-tools--caller))
          (session (and id (romacs-agent-get id)))
+         (ready (and after-turn session (romacs-agent-tools--turn-obstacle session)))
          (target (or (gethash "target" arguments)
                      (and (eq (gethash "fresh" arguments) t) (romacs-session-reset-target)))))
+    (require 'warm-restart)
     (warm-restart-request
+     :ready ready
      :target target
      :fresh (and (eq (gethash "fresh" arguments) t)
                  (if (eq (gethash "keepBuffers" arguments) t) 'buffers 'unsaved))
      :delay (gethash "delay" arguments)
      :expiry (gethash "expiry" arguments)
-     ;; What the image cannot carry ends, or comes back with its package:
-     ;; no process of the user's holds a restart.
      :force t
-     ;; Just before the restart: the supervisor's verdict is told this
-     ;; session; a build without verdicts (a rollback to an older one)
-     ;; tells it from the wake file.
+     ;; Older builds use the wake file to tell this session about a rollback.
      :before (and session (lambda ()
                             (setq romacs-restart-requester id)
                             (romacs-agent-mark id 'wake t)
@@ -266,7 +273,7 @@ editor is between commands; tell the calling session its verdict."
        "status" (symbol-name (plist-get state :status))
        "target" (or target :null)
        "check" (symbol-name (plist-get state :check))
-       "waitsFor" "this call's reply, then the editor between commands and the target's check"
+       "waitsFor" (if ready "requesting turn, idle editor and target check" "reply, idle editor and target check")
        "verdict" "told this session when the new Romacs is judged, or why it did not restart; \
 romacs_restart_status reads the request and the record"))))
 
@@ -721,21 +728,15 @@ or failed. failure is null unless the check failed: its step, exit (null: it did
 
 (romacs-mcp-register-tool
  "romacs_restart_request"
- "Restart Romacs into a new process once your turn ends, carrying the session (buffers, windows; \
-histories and recent files as savehist-mode and recentf-mode save them) and its agent sessions: after an install, the \
-new build runs, without the live Lisp files. target is a build \
-directory (one holding romacs-vm-gui and lisp, e.g. the launcher's current) or a binary; omitted, the session's restart \
-command or its own binary. fresh true makes it a reset (romacs-session-reset): onto the installed build \
-when target is omitted, carrying no live Lisp files, kill ring or registers, only unsaved text and agent sessions; \
-keepBuffers true carries the file buffers and their windows too. It waits until your turn has ended, nothing is \
-BLOCKED (unsaved work that cannot be carried), no Romacs tool call is in flight and the editor is between commands, for delay seconds (default 2), up \
-to expiry seconds (default 900). The same check of the target and supervised restart as romacs_restart, whose verdict \
-this session is told."
+ "Like romacs_restart, also wait for the calling agent's current turn to end when known. \
+Wait for delay seconds (default 2) of readiness within expiry seconds (default 900). Both tools ignore process \
+objections regardless of force. Unsaved work that cannot carry over still blocks. fresh resets to unsaved text \
+and agent sessions on target (default installed build). keepBuffers also carries file buffers and windows."
  (romacs-mcp--schema '(("instance" . "string") ("target" . "string") ("delay" . "number")
                        ("expiry" . "number") ("force" . "boolean") ("fresh" . "boolean")
                        ("keepBuffers" . "boolean"))
                      nil)
- #'romacs-agent-tools--restart)
+ (lambda (args) (romacs-agent-tools--restart args t)))
 
 (romacs-mcp-register-tool
  "romacs_orchestrator_capabilities"
