@@ -406,6 +406,33 @@
   (romacs-agent--record session (romacs-mcp--object "seq" 1 "t" 1.0 "in"
                                                    (json-parse-string (gethash "journal" (json-parse-string line))))))
 
+(ert-deftest romacs-agent-attach-race-failed-result-callback ()
+  (dolist (harness '(claude codex agy))
+    (romacs-agent-attach-race-tests--replay
+      (setf (romacs-agent-harness session) harness (romacs-agent-caught-up session) t
+            (romacs-agent-harness-session session) "thread")
+      (romacs-agent--apply-driver-state session '(:thread "thread" :session "thread"))
+      (let* ((writes 0) (callbacks 0) errors
+             (from (list :session (romacs-agent--uuid) :name "child"))
+             (result (append (romacs-agent-make-message "m-1" "child" from nil "done")
+                             '(:wake (:state "completed" :chars 4))))
+             (romacs-agent-event-functions
+              (list (lambda (_ event)
+                      (when (eq (plist-get event :type) 'error) (push (plist-get event :text) errors))))))
+        (romacs-agent--enqueue
+         session (romacs-agent-item "done" :kind 'next :messages (list result)
+                                    :delivered (lambda () (cl-incf callbacks) (error "Cannot save woken"))))
+        (cl-letf (((symbol-function 'process-send-string)
+                   (lambda (_ line)
+                     (cl-incf writes)
+                     (romacs-agent-attach-race-tests--echo session line))))
+          (let ((item (romacs-agent-send-later session "new" nil nil nil
+                                               (list (romacs-agent-make-message "m-2" "child" from nil "new")))))
+            (should (equal (romacs-agent-queue session) (list item)))))
+        (should (= writes callbacks 1))
+        (should (equal errors '("Cannot save woken")))
+        (should (equal (mapcar #'car (romacs-agent-store-queued id)) '("new")))))))
+
 (ert-deftest romacs-agent-attach-race-fast-turn ()
   (dolist (timing '(log send echo later))
     (romacs-agent-attach-race-tests--replay

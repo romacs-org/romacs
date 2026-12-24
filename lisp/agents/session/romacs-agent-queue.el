@@ -287,7 +287,9 @@ A ring may prune an input but never lowers its request counter."
 (defun romacs-agent--send-queue-group (session next)
   "Write NEXT with its group and dequeue it once written.
 On a persistent connection keep the rows and callbacks until echoed."
-  (pcase-let ((`(,parts . ,stale) (romacs-agent--validate-queue-group session next))
+  ;; A fast echo retires the row before its delivery callback can fail.
+  (pcase-let ((queued (memq next (romacs-agent-queue session)))
+              (`(,parts . ,stale) (romacs-agent--validate-queue-group session next))
               (romacs-agent--write-group nil) (pending nil))
     (condition-case err
         (progn
@@ -312,8 +314,7 @@ On a persistent connection keep the rows and callbacks until echoed."
                   (romacs-agent--observe (lambda () (romacs-agent--notify-delivered parts)))))))
           (romacs-agent--after-write "romacs-agent--changed" (lambda () (romacs-agent--changed session))))
       (error
-       (if (and (memq next (romacs-agent-queue session))
-                (not (memq romacs-agent--admitting-item parts)))
+       (if (and queued (not (memq romacs-agent--admitting-item parts)))
            (throw 'queued-write-failed err)
          (signal (car err) (cdr err)))))))
 
