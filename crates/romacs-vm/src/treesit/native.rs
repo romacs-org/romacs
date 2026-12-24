@@ -4,6 +4,7 @@
 //! owner of its generation, so a method can borrow the node for a call.
 //! Type names are read raw because the binding panics on a missing name.
 //! The Rust query engine borrows this module's trees for structural search.
+use crate::quit::{NativeStop, Steps, Stopped};
 use std::ffi::{CStr, CString};
 use std::sync::Arc;
 use tree_sitter::ffi;
@@ -595,45 +596,60 @@ pub(crate) fn cursor_on(tree: &Generation, node: Node, limit: i64) -> Option<Cur
     goto_node(&mut cursor, node, node.start(), node.end(), limit).then_some(cursor)
 }
 
-/// `treesit_traverse_sibling_helper`.
-pub(crate) fn step_sibling(cursor: &mut Cursor, forward: bool, named: bool) -> bool {
+/// `treesit_traverse_sibling_helper`. Where STOP says to, it stops with
+/// CURSOR at a sibling it passes over: the same call goes on from there.
+pub(crate) fn step_sibling(cursor: &mut Cursor, forward: bool, named: bool, stop: &NativeStop) -> Result<bool, Stopped> {
+    let mut steps = Steps::default();
     loop {
+        // One step back can cost a pass over all the siblings before.
+        if (!forward || steps.tick()) && stop.due() { return Err(Stopped); }
         let moved = if forward { cursor.next_sibling() } else { cursor.previous_sibling() };
-        if !moved { return false; }
-        if !named || cursor.node().is_named() { return true; }
+        if !moved { return Ok(false); }
+        if !named || cursor.node().is_named() { return Ok(true); }
     }
 }
 
-/// `treesit_traverse_child_helper`.
-pub(crate) fn step_child(cursor: &mut Cursor, forward: bool, named: bool) -> bool {
-    if !cursor.first_child() { return false; }
-    if !forward { while cursor.next_sibling() {} }
-    if !named || cursor.node().is_named() || step_sibling(cursor, forward, true) { return true; }
-    cursor.parent();
-    false
+/// `treesit_traverse_child_helper`. Where STOP says to, it stops with
+/// CURSOR where it was.
+pub(crate) fn step_child(cursor: &mut Cursor, forward: bool, named: bool, stop: &NativeStop) -> Result<bool, Stopped> {
+    if !cursor.first_child() { return Ok(false); }
+    let entered = step_from_first(cursor, forward, named, stop);
+    if !matches!(entered, Ok(true)) { cursor.parent(); }
+    entered
+}
+
+/// From the first child to the first one to visit.
+fn step_from_first(cursor: &mut Cursor, forward: bool, named: bool, stop: &NativeStop) -> Result<bool, Stopped> {
+    let mut steps = Steps::default();
+    while !forward && cursor.next_sibling() {
+        if steps.tick() && stop.due() { return Err(Stopped); }
+    }
+    Ok(!named || cursor.node().is_named() || step_sibling(cursor, forward, true, stop)?)
 }
 
 /// What `treesit-subtree-stat` tells of a subtree.
 pub(crate) struct Stat { pub depth: i64, pub width: i64, pub count: i64 }
 
 /// NODE's subtree's greatest depth and width and its node count, stopping
-/// early once LIMIT `(depth, width)` is exceeded.
-pub(crate) fn subtree_stat(node: Node, limit: Option<(i64, i64)>) -> Stat {
+/// early once LIMIT `(depth, width)` is exceeded; `Stopped` where STOP says to.
+pub(crate) fn subtree_stat(node: Node, limit: Option<(i64, i64)>, stop: &NativeStop) -> Result<Stat, Stopped> {
     with_scratch_cursor(node, |cursor| {
         let mut stat = Stat { depth: 1, width: 0, count: 0 };
         let mut depth = 0i64;
+        let mut steps = Steps::default();
         let over = |stat: &Stat| limit.is_some_and(|(d, w)| stat.depth > d || stat.width > w);
         loop {
+            if steps.tick() && stop.due() { return Err(Stopped); }
             stat.count += 1;
             stat.width = stat.width.max(i64::from(cursor.node().child_count(false)));
             stat.depth = stat.depth.max(depth);
-            if over(&stat) { return stat; }
+            if over(&stat) { return Ok(stat); }
             if cursor.first_child() {
                 depth += 1;
                 continue;
             }
             while !cursor.next_sibling() {
-                if cursor.parent() { depth -= 1; } else { return stat; }
+                if cursor.parent() { depth -= 1; } else { return Ok(stat); }
             }
         }
     })
