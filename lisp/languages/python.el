@@ -1257,6 +1257,19 @@ work on `python-indent-calculate-indentation' instead."
               (message "Can't guess python-indent-offset, using defaults: %s"
                        python-indent-offset))))))))
 
+(defvar python-indent--last-string nil
+  "While a region is indented, (START . DOCSTRING-P) of its last string.")
+
+(defun python-indent--docstring-p (start)
+  "Return non-nil if point is in a docstring, in the string from START.
+The lines of one string share the answer while a region is indented."
+  (cond ((null python-indent--last-string) (python-info-docstring-p))
+        ((eq start (car python-indent--last-string))
+         (cdr python-indent--last-string))
+        (t (setq python-indent--last-string
+                 (cons start (and (python-info-docstring-p) t)))
+           (cdr python-indent--last-string))))
+
 (defun python-indent-context ()
   "Get information about the current indentation context.
 Context is returned in a cons with the form (STATUS . START).
@@ -1340,7 +1353,7 @@ keyword
        ;; Inside a string.
        ((let ((start (python-syntax-context 'string ppss)))
           (when start
-            (cons (if (python-info-docstring-p)
+            (cons (if (python-indent--docstring-p start)
                       :inside-docstring
                     :inside-string) start))))
        ;; Inside a paren.
@@ -1665,6 +1678,35 @@ the mark is active, and ARG is 1."
 
 (put 'python-indent-dedent-line-backspace 'delete-selection 'supersede)
 
+(defun python-indent--region-line-p ()
+  "Return non-nil if `python-indent-region' should indent the current line.
+Point is at the start of the line."
+  (and (not (eolp))
+       ;; Skip if previous line is empty or a comment.
+       (save-excursion
+         (let ((line-is-comment-p (python-info-current-line-comment-p)))
+           (forward-line -1)
+           (not (or (and (python-info-current-line-comment-p)
+                         ;; Unless this line is a comment too.
+                         (not line-is-comment-p))
+                    (python-info-current-line-empty-p)))))
+       ;; Don't mess with strings, unless it's the
+       ;; enclosing set of quotes or a docstring.
+       (let ((string (python-syntax-context 'string)))
+         (or (not string)
+             (equal (syntax-after
+                     (+ (1- (point))
+                        (current-indentation)
+                        (python-syntax-count-quotes (char-after) (point))))
+                    (string-to-syntax "|"))
+             (python-indent--docstring-p string)))
+       ;; Skip if current line is a block start, a
+       ;; dedenter or block ender.
+       (save-excursion
+         (back-to-indentation)
+         (not (looking-at
+               (python-rx (or block-start dedenter block-ender)))))))
+
 (defun python-indent-region (start end)
   "Indent a Python region automagically.
 
@@ -1675,39 +1717,19 @@ Called from a program, START and END specify the region to indent."
       (setq end (point-marker))
       (goto-char start)
       (or (bolp) (forward-line 1))
-      (while (< (point) end)
-        (or (and (bolp) (eolp))
-            (when (and
-                   ;; Skip if previous line is empty or a comment.
-                   (save-excursion
-                     (let ((line-is-comment-p
-                            (python-info-current-line-comment-p)))
-                       (forward-line -1)
-                       (not
-                        (or (and (python-info-current-line-comment-p)
-                                 ;; Unless this line is a comment too.
-                                 (not line-is-comment-p))
-                            (python-info-current-line-empty-p)))))
-                   ;; Don't mess with strings, unless it's the
-                   ;; enclosing set of quotes or a docstring.
-                   (or (not (python-syntax-context 'string))
-                       (equal
-                        (syntax-after
-                         (+ (1- (point))
-                            (current-indentation)
-                            (python-syntax-count-quotes (char-after) (point))))
-                        (string-to-syntax "|"))
-                       (python-info-docstring-p))
-                   ;; Skip if current line is a block start, a
-                   ;; dedenter or block ender.
-                   (save-excursion
-                     (back-to-indentation)
-                     (not (looking-at
-                           (python-rx
-                            (or block-start dedenter block-ender))))))
-              (python-indent-line)))
-        (forward-line 1))
-      (move-marker end nil))))
+      (syntax-propertize end)
+      (unwind-protect
+          ;; Indentation changes no string, so the syntax properties stay
+          ;; right.  Asking for them again after each line it changes would
+          ;; have a tree-sitter mode compare the whole tree every time.
+          (let ((syntax-propertize-function nil)
+                (python-indent--last-string (list nil)))
+            (while (< (point) end)
+              (when (python-indent--region-line-p)
+                (indent-line-to (python-indent-calculate-indentation)))
+              (forward-line 1)))
+        (syntax-ppss-flush-cache start)
+        (move-marker end nil)))))
 
 (defun python-indent-shift-left (start end &optional count)
   "Shift lines contained in region START END by COUNT columns to the left.
