@@ -229,7 +229,6 @@ impl Vm {
             // access_keymap_1: a vector binds each character below its
             // length, a nil slot an explicit nil that shadows a parent.
             Some(Object::Vector(slots)) => event.index_value().and_then(|c| slots.get(c).copied()).map(Element::Binding),
-            Some(Object::SyntaxTable(_)) => return Err("dense keymaps are not supported".into()),
             _ => None,
         })
     }

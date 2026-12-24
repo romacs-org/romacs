@@ -161,7 +161,7 @@ impl Vm {
                 Some(Object::String(s) | Object::RawString(s)) => Ok(s.len()),
                 Some(Object::Vector(v) | Object::Record(v)) => Ok(v.len()),
                 Some(Object::BoolVector(v)) => Ok(v.len),
-                Some(Object::CharTable(_) | Object::SyntaxTable(_)) => Ok(char_table::CharTable::LEN),
+                Some(Object::CharTable(_)) => Ok(char_table::CharTable::LEN),
                 Some(Object::Bytes(v)) => Ok(v.len()),
                 _ => Err(prim::Fault::Wrong("sequencep", value)),
             },
