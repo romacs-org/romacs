@@ -75,6 +75,23 @@
             (should (eq (plist-get (nth 5 events) :state) 'failed))))
       (delete-file file))))
 
+(ert-deftest romacs-agent-c1-claude-interruptions-end-the-current-turn ()
+  (let ((file (make-temp-file "interrupt")))
+    (unwind-protect
+        (dolist (marker '("[Request interrupted by user]" "[Request interrupted by user for tool use]"))
+          (with-temp-file file
+            (insert "{\"type\":\"user\",\"timestamp\":\"2026-12-20T10:00:00Z\",\"message\":{\"content\":\"run\"}}\n"
+                    "{\"type\":\"user\",\"timestamp\":\"2026-12-20T10:00:01Z\",\"message\":{\"content\":[{\"type\":\"text\",\"text\":\"" marker "\"}]}}\n"
+                    "{\"type\":\"user\",\"timestamp\":\"2026-12-20T10:00:02Z\",\"promptId\":\"u\",\"message\":{\"content\":\"" marker "\"}}\n"))
+          (dolist (budget '(nil (1 64 4096)))
+            (let* ((events (romacs-agent-c1-tests--pages 'claude file budget))
+                   (inputs (cl-remove-if-not (lambda (e) (eq (plist-get e :type) 'input)) events)))
+              (should (equal (mapcar (lambda (e) (plist-get e :text)) inputs) (list "run" marker)))
+              (let ((end (cl-find 'done events :key (lambda (e) (plist-get e :type)))))
+                (should (plist-get end :interrupted))
+                (should (equal (plist-get end :reason) marker))))))
+      (delete-file file))))
+
 (defun romacs-agent-c1-tests--host ()
   "Return the path to the sibling `romacs-agent-host' binary, or nil."
   (let ((path (expand-file-name "romacs-agent-host" invocation-directory)))

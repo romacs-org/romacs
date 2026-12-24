@@ -181,6 +181,7 @@ fn feed_claude_line(line: &[u8], head: &mut HeadResult) {
     if head.cwd.is_none() { head.cwd = rec.get("cwd").and_then(Json::as_str).map(str::to_owned); }
     if head.prompt.is_some() || rec.get("isMeta").and_then(Json::as_bool) == Some(true) { return; }
     let Some(content) = rec.get("message").and_then(|m| m.get("content")) else { return };
+    if super::claude::claude_interrupted(content, rec.get("promptId")) { return; }
     let text = match content {
         Json::String(s) => s.clone(),
         Json::Array(bs) if !bs.iter().any(|b| b.get("type").and_then(Json::as_str) == Some("tool_result")) => text_of_blocks(bs),
