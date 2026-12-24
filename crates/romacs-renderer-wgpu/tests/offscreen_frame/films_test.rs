@@ -118,6 +118,23 @@ fn each_tick_shows_what_a_fresh_frame_shows() {
     }
 }
 
+/// A film drawn at one scale, then at another, then at the first again: its
+/// old place in the atlas went with the pages.
+#[test]
+fn a_film_is_drawn_anew_when_a_scale_comes_back() {
+    let mut h = try_harness().expect("films need a GPU adapter");
+    let (wave, blink) = (wave(), blink());
+    let mut kept = RowCache::default();
+    for (at, scale) in [1.0, 1.5, 1.0].into_iter().enumerate() {
+        // Another film first, for the pages to fill in another order.
+        let mut rows = vec![row(14.0, 5, (7.0, 12.0), Some(&wave))];
+        if at == 2 { rows.insert(0, row(2.0, 5, (7.0, 12.0), Some(&blink))); }
+        let frame = frame(rows, scale, 7 + u64::try_from(at).unwrap());
+        let (pixels, ..) = draw(&mut h, Some(&mut kept), &frame, scale, (TICK, true));
+        assert!(pixels == draw(&mut h, None, &frame, scale, (TICK, true)).0, "showing {at}, at {scale}");
+    }
+}
+
 /// Of three columns the middle is inked: its cells are full to their edges
 /// and the others bare, where a cell is 8.75 or 11.25 pixels wide and
 /// whichever column the row starts with.
