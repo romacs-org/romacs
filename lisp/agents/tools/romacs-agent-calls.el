@@ -17,6 +17,7 @@
 (require 'romacs-mcp)
 (require 'romacs-agent-core)
 (require 'romacs-agent-relay)
+(require 'romacs-agent-colleagues)
 
 (defconst romacs-agent-tools--kept 1024
   "Calls a new server keeps from a session's log.")
@@ -143,7 +144,9 @@ ID, so a resumed harness reusing ids never reads another's record."
 (defun romacs-agent-tools--call (peer id name run)
   "Run the tool call NAME, RUN, for PEER, recorded when PEER is a session's
 relay (but romacs_call_outcome, which reads the record): `running' first,
-then `done' with its result.  A deferred call runs until it answers."
+then `done' with its result.  A deferred call runs until it answers.
+The answer may say what SESSION's colleagues work on
+\(`romacs-agent-colleagues-add')."
   (let ((session (romacs-agent--peer-session peer)))
     (if (or (not session) (not id) (equal name "romacs_call_outcome"))
         (funcall run)
@@ -162,10 +165,10 @@ then `done' with its result.  A deferred call runs until it answers."
                    (lambda ()
                      (when-let* ((answer (invoke poll)))
                        (romacs-agent-tools--finish session key name start (car answer) nil)
-                       answer))
+                       (cons (romacs-agent-colleagues-add session name (car answer)) (cdr answer))))
                    (nth 2 value) (nth 3 value)))
               (romacs-agent-tools--finish session key name start value nil)
-              value)))))))
+              (romacs-agent-colleagues-add session name value))))))))
 
 (defun romacs-agent-tools--outcome (arguments)
   "Read the log again for the call named by ARGUMENTS.
