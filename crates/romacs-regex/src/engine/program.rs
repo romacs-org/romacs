@@ -30,18 +30,16 @@ pub(crate) enum Inst {
     Split { first: u32, second: u32 },
     Jump(u32),
     Save(u32),
-    /// Leave the loop if its body was already entered at this position.
+    /// Leave the loop if this iteration began at this position.
     Check { slot: u32, exit: u32 },
     /// The loop's body is entered here.
     Open(u32),
-    /// The loop is entered: its body has not been.
-    Clear(u32),
     Zero(u32),
     /// Fewer than `min` iterations: another is due.
-    Need { slot: u32, min: u16, body: u32 },
+    Need { slot: u32, min: u32, body: u32 },
     Full { slot: u32, max: u16, exit: u32 },
     /// Count up to `limit` and no further.
-    Inc { slot: u32, limit: u16 },
+    Inc { slot: u32, limit: u32 },
     Assert(Assertion),
     Backref(u8),
     Match,
@@ -264,7 +262,7 @@ fn first_sets(draft: &Draft, fold: Option<&Fold<'_>>) -> Vec<First> {
                 // Both are asked only before the end of the text.
                 Inst::Assert(Assertion::LineEnd) => First::new(1 << b'\n', false).and(next(pc + 1)),
                 Inst::Assert(Assertion::TextEnd) | Inst::Fail => First::default(),
-                Inst::Assert(_) | Inst::Save(_) | Inst::Open(_) | Inst::Clear(_) | Inst::Zero(_) | Inst::Inc { .. } => next(pc + 1),
+                Inst::Assert(_) | Inst::Save(_) | Inst::Open(_) | Inst::Zero(_) | Inst::Inc { .. } => next(pc + 1),
                 Inst::Backref(_) | Inst::Match => First::ALL,
             };
             changed |= new != first[pc];
@@ -290,7 +288,7 @@ struct Counted {
 
 /// The counted loops in program order, so that one comes before those in it.
 fn counted_loops(insts: &[Inst], slots: usize) -> Vec<Counted> {
-    let mut found: Vec<(Option<u16>, usize)> = vec![(None, 0); slots];
+    let mut found: Vec<(Option<u32>, usize)> = vec![(None, 0); slots];
     for (pc, inst) in insts.iter().enumerate() {
         match *inst {
             Inst::Inc { slot, limit } => found[slot as usize].0 = Some(limit),
@@ -301,7 +299,7 @@ fn counted_loops(insts: &[Inst], slots: usize) -> Vec<Counted> {
     insts.iter().enumerate().filter_map(|(pc, inst)| {
         let Inst::Zero(slot) = *inst else { return None };
         let (limit, last) = found[slot as usize];
-        Some(Counted { slot, states: u32::from(limit?) + 1, first: pc + 1, last })
+        Some(Counted { slot, states: limit? + 1, first: pc + 1, last })
     }).collect()
 }
 

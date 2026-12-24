@@ -144,7 +144,7 @@ pub(crate) fn compile(bytes: &[u8], multibyte: bool, posix: bool, translate: Opt
     draft.slots = captures + parser.loops as usize;
     let base = index(captures);
     for inst in &mut draft.insts {
-        if let Inst::Check { slot, .. } | Inst::Open(slot) | Inst::Clear(slot) | Inst::Zero(slot) | Inst::Need { slot, .. }
+        if let Inst::Check { slot, .. } | Inst::Open(slot) | Inst::Zero(slot) | Inst::Need { slot, .. }
             | Inst::Full { slot, .. } | Inst::Inc { slot, .. } = inst
         {
             *slot = *slot - LOOP_SLOTS + base;
@@ -498,32 +498,36 @@ impl Parser<'_> {
             let end = distance(start, self.here() + 1);
             self.insert(start, &[prefer(greedy, 1, end)]);
         } else if !self.run(start, u16::from(!zero), 0, mode) {
-            self.repeat(start, zero, greedy, atom.empty);
+            if !zero && atom.empty { self.counted(start, 1, None, true, greedy); } else { self.repeat(start, zero, greedy, atom.empty); }
         }
     }
 
-    /// `*` tests before its body, `+` after it.
+    /// Whether what follows START is one loop without a least: around it a
+    /// greedy one adds no match, nor another order of them.
+    fn is_star(&self, start: usize) -> bool {
+        let end = self.here() - 1;
+        match self.draft.insts[end] {
+            Inst::Run { min: 0, max: 0, .. } => end == start,
+            Inst::Jump(to) => to == distance(end, start),
+            _ => false,
+        }
+    }
+
+    /// `*` tests before its body, `+` after it. An iteration that ends where
+    /// it began is the last.
     fn repeat(&mut self, start: usize, zero: bool, greedy: bool, empty: bool) {
         let body = self.here() - start;
-        let slot = if empty { self.loop_slot() } else { 0 };
+        if greedy && self.is_star(start) { return; }
         let to = |n: usize| distance(0, n);
-        match (zero, empty) {
-            (true, false) => self.insert(start, &[prefer(greedy, 1, to(body + 2))]),
-            (true, true) => self.insert(start, &[
-                Inst::Check { slot, exit: to(body + 4) },
-                prefer(greedy, 1, to(body + 3)),
-                Inst::Open(slot),
-            ]),
-            (false, false) => return self.draft.insts.push(prefer(greedy, distance(body, 0), 1)),
-            (false, true) => self.draft.insts.extend([
-                Inst::Check { slot, exit: 4 },
-                prefer(greedy, 1, 3),
-                Inst::Open(slot),
-            ]),
+        if !zero { return self.draft.insts.push(prefer(greedy, distance(body, 0), 1)); }
+        if empty {
+            let slot = self.loop_slot();
+            self.insert(start, &[prefer(greedy, 1, to(body + 4)), Inst::Open(slot)]);
+            self.draft.insts.push(Inst::Check { slot, exit: 2 });
+        } else {
+            self.insert(start, &[prefer(greedy, 1, to(body + 2))]);
         }
-        // Only the way in passes the first.
-        if empty { self.insert(start, &[Inst::Clear(slot)]); }
-        let back = distance(self.here(), start + usize::from(empty));
+        let back = distance(self.here(), start);
         self.draft.insts.push(Inst::Jump(back));
     }
 
@@ -549,36 +553,40 @@ impl Parser<'_> {
                 self.insert(start, &[prefer(true, 1, end)]);
             }
             _ if self.run(start, min, max.unwrap_or(0), Mode::Greedy) => {}
-            (0 | 1, None) => self.repeat(start, min == 0, true, atom.empty),
-            _ => self.counted(start, min, max, atom.empty),
+            (0, None) => self.repeat(start, true, true, atom.empty),
+            (1, None) if !atom.empty => self.repeat(start, false, true, false),
+            _ => self.counted(start, min, max, atom.empty, true),
         }
         Ok(())
     }
 
-    /// `Clear; Zero; Need; Full; Check; Split; Open; Inc; body; Jump Need`, less
-    /// the parts the bounds make pointless.
-    fn counted(&mut self, start: usize, min: u16, max: Option<u16>, empty: bool) {
+    /// `Zero; S: Need B; Full; Split; B: Open; Inc; body; Need S; Check; Jump S`,
+    /// less the parts the bounds make pointless. An iteration past the least
+    /// that ends where it began is the last, so there the count tells the
+    /// least from more.
+    fn counted(&mut self, start: usize, min: u16, max: Option<u16>, empty: bool, greedy: bool) {
+        let more = max != Some(min);
+        let empty = empty && more;
         let count = self.loop_slot();
         let position = if empty { self.loop_slot() } else { 0 };
-        let more = max != Some(min);
-        let parts = [min > 0, max.is_some(), more && empty, more, more && empty];
-        let head = 1 + parts.iter().filter(|&&part| part).count();
-        // From the start: Inc sits at `head`, the exit past the final jump.
-        let exit = head + 1 + (self.here() - start) + 1;
+        let least = u32::from(min);
+        let limit = max.map_or(least + u32::from(empty), u32::from);
+        let begin = 1 + [min > 0, max.is_some(), more].iter().filter(|&&part| part).count();
+        let head = begin + usize::from(empty) + 1;
+        let tail = 1 + usize::from(empty) + usize::from(empty && min > 0);
+        let exit = head + (self.here() - start) + tail;
         let mut insts = vec![Inst::Zero(count)];
-        let mut add = |wanted: bool, inst: &dyn Fn(usize) -> Inst| {
-            if wanted { insts.push(inst(insts.len())); }
-        };
-        add(parts[0], &|at| Inst::Need { slot: count, min, body: distance(at, head) });
-        add(parts[1], &|at| Inst::Full { slot: count, max: max.unwrap_or(0), exit: distance(at, exit) });
-        add(parts[2], &|at| Inst::Check { slot: position, exit: distance(at, exit) });
-        add(parts[3], &|at| prefer(true, 1, distance(at, exit)));
-        add(parts[4], &|_| Inst::Open(position));
-        add(true, &|_| Inst::Inc { slot: count, limit: max.unwrap_or(min) });
+        if min > 0 { insts.push(Inst::Need { slot: count, min: least, body: distance(1, begin) }); }
+        if let Some(max) = max { insts.push(Inst::Full { slot: count, max, exit: distance(insts.len(), exit) }); }
+        if more { insts.push(prefer(greedy, 1, distance(insts.len(), exit))); }
+        if empty { insts.push(Inst::Open(position)); }
+        insts.push(Inst::Inc { slot: count, limit });
         self.insert(start, &insts);
-        if parts[2] { self.insert(start, &[Inst::Clear(position)]); }
-        let back = distance(self.here(), start + 1 + usize::from(parts[2]));
-        self.draft.insts.push(Inst::Jump(back));
+        let back = |at: usize| distance(at, start + 1);
+        if empty && min > 0 { let at = self.here(); self.draft.insts.push(Inst::Need { slot: count, min: least + 1, body: back(at) }); }
+        if empty { self.draft.insts.push(Inst::Check { slot: position, exit: 2 }); }
+        let at = self.here();
+        self.draft.insts.push(Inst::Jump(back(at)));
     }
 
     fn literal(&mut self, first: u8) {

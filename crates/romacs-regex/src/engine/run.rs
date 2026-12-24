@@ -523,23 +523,19 @@ impl Machine<'_> {
                             pc + 1
                         };
                     }
-                    Inst::Clear(slot) => {
-                        flow!(self.set(slot, UNSET));
-                        pc += 1;
-                    }
                     Inst::Zero(slot) => {
                         flow!(self.set(slot, 0));
                         pc += 1;
                     }
                     Inst::Need { slot, min, body } => {
-                        pc = if self.matcher.slots[slot as usize] < usize::from(min) { body as usize } else { pc + 1 };
+                        pc = if self.matcher.slots[slot as usize] < min as usize { body as usize } else { pc + 1 };
                     }
                     Inst::Full { slot, max, exit } => {
                         pc = if self.matcher.slots[slot as usize] >= usize::from(max) { exit as usize } else { pc + 1 };
                     }
                     Inst::Inc { slot, limit } => {
                         let count = self.matcher.slots[slot as usize];
-                        if count < usize::from(limit) { flow!(self.set(slot, count + 1)); }
+                        if count < limit as usize { flow!(self.set(slot, count + 1)); }
                         pc += 1;
                     }
                     Inst::Assert(assertion) => {

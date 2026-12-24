@@ -31,7 +31,12 @@ impl StartAnchor {
             match program.insts[pc] {
                 Inst::Assert(Assertion::TextStart) => {}
                 Inst::Assert(Assertion::LineStart) => found = Self::Line,
-                Inst::Split { .. } | Inst::Jump(_) | Inst::Save(_) | Inst::Clear(_) => left.extend(program.insts[pc].successors(pc)),
+                // The count is no longer zero.
+                inst if !matches!(inst, Inst::Need { .. }) && inst.successors(pc).any(|to| to <= pc) => return Self::None,
+                Inst::Split { .. } | Inst::Jump(_) | Inst::Save(_) => left.extend(program.insts[pc].successors(pc)),
+                Inst::Zero(_) | Inst::Open(_) | Inst::Inc { .. } => left.push(pc + 1),
+                // The count is zero on the way in.
+                Inst::Need { body, .. } if body as usize > pc => left.push(body as usize),
                 _ => return Self::None,
             }
         }
