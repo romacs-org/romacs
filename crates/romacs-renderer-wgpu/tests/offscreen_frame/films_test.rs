@@ -119,18 +119,22 @@ fn each_tick_shows_what_a_fresh_frame_shows() {
 }
 
 /// Of three columns the middle is inked: its cells are full to their edges
-/// and the others bare, where a cell is 8.75 pixels wide.
+/// and the others bare, where a cell is 8.75 or 11.25 pixels wide and
+/// whichever column the row starts with.
 #[test]
 fn no_column_shows_in_another_cell() {
     let mut h = try_harness().expect("films need a GPU adapter");
     let bar = film(3, 1, |_, column, _| if column == 1 { 255 } else { 0 });
-    let frame = frame(vec![row(2.0, 8, (7.0, 12.0), Some(&bar))], 1.25, 7);
-    let (pixels, ..) = draw(&mut h, None, &frame, 1.25, (TICK, true));
-    let edge = |at: u32| ((3.0 + 7.0 * px::of(at)) * 1.25 + 0.5).floor();
-    for x in 0..W {
-        let cell = (0..8).find(|&at| px::of(x) >= edge(at) && px::of(x) < edge(at + 1));
-        let expected = if cell.is_some_and(|at| at % 3 == 1) { [255; 4] } else { px(&pixels, 0, 0) };
-        assert_eq!(px(&pixels, x, 10), expected, "pixel {x}, cell {cell:?}");
+    for (width, starts) in [(7.0, 0), (9.0, 0), (9.0, 2)] {
+        let mut placed = row(2.0, 6, (width, 12.0), Some(&bar));
+        Arc::make_mut(&mut placed.row).films[0].column = starts;
+        let (pixels, ..) = draw(&mut h, None, &frame(vec![placed], 1.25, 7), 1.25, (TICK, true));
+        let edge = |at: u32| ((3.0 + width * px::of(at)) * 1.25 + 0.5).floor();
+        for x in 0..W {
+            let cell = (0..6).find(|&at| px::of(x) >= edge(at) && px::of(x) < edge(at + 1));
+            let expected = if cell.is_some_and(|at| (at + starts) % 3 == 1) { [255; 4] } else { px(&pixels, 0, 0) };
+            assert_eq!(px(&pixels, x, 10), expected, "pixel {x}, cell {cell:?} of {width}, from column {starts}");
+        }
     }
 }
 
@@ -177,14 +181,14 @@ fn only_a_change_in_sight_asks_for_a_frame() {
     assert!(resting != moved);
 }
 
-/// A child frame and its root show one film: a tick writes it once, and both
-/// draw from what they kept.
+/// A child frame shows its root's film and one of its own: a tick writes
+/// each once, and both frames draw from what they kept.
 #[test]
 fn a_child_frame_ticks_with_its_root() {
     let mut h = try_harness().expect("films need a GPU adapter");
-    let wave = wave();
+    let (wave, blink) = (wave(), blink());
     let root = frame(vec![row(2.0, 5, (7.0, 12.0), Some(&wave))], 1.0, 7);
-    let mut child = frame(vec![row(2.0, 3, (7.0, 12.0), Some(&wave))], 1.0, 8);
+    let mut child = frame(vec![row(2.0, 3, (7.0, 12.0), Some(&wave)), row(14.0, 3, (7.0, 6.0), Some(&blink))], 1.0, 8);
     (child.width, child.height, child.background) = (40.0, 20.0, Color::BLACK);
     let (mut kept, mut picture) = (RowCache::default(), GlyphPicture::default());
     let both = |h: &mut Harness, kept: Option<(&mut RowCache, &mut GlyphPicture)>, at: u32| {
@@ -209,7 +213,7 @@ fn a_child_frame_ticks_with_its_root() {
     both(&mut h, Some((&mut kept, &mut picture)), 0);
     for tick in 1..8 {
         let (pixels, cost) = both(&mut h, Some((&mut kept, &mut picture)), tick);
-        assert_eq!(cost, [u64::from(tick % 2 == 0), 0, 1], "tick {tick}");
+        assert_eq!(cost, [if tick % 2 == 0 { 2 } else { 0 }, 0, 1], "tick {tick}");
         h.atlas.clear();
         let (fresh, _) = both(&mut h, None, tick);
         assert!(pixels == fresh, "tick {tick}");
