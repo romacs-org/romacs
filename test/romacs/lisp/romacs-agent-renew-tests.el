@@ -1068,7 +1068,7 @@ call and result, an answer and its result each."
   ;; A prompt written and not read back yet: its turn is on its way, the
   ;; renewal waits.  Read back, it may go.
   (romacs-agent-renew-tests--with 'claude
-    (run-hook-with-args 'romacs-agent-input-functions session 7)
+    (run-hook-with-args 'romacs-agent-input-functions session (setf (romacs-agent-requests session) 7))
     (should (string-match-p "busy" (cadr (should-error (romacs-agent-renew session) :type 'user-error))))
     ;; One its harness ended without reading back is on its way no more.
     (run-hook-with-args 'romacs-agent-input-functions session 6)

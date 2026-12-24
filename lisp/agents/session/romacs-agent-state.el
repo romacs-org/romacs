@@ -585,6 +585,9 @@ stream's increment (`romacs-agent--increments'), which only retimes it."
   (when-let* ((time (plist-get event :time))
               ((not (eq (plist-get event :type) 'rate-limit))))
     (setf (romacs-agent-last-time session) time))
+  ;; A held observer can run after a new prompt has already been written.
+  (when (memq (plist-get event :type) '(run exit unstarted))
+    (setq event (cons :request-cutoff (cons (romacs-agent-requests session) event))))
   (romacs-agent--expire-contact session event)
   (romacs-agent--apply-event session event)
   (if (memq (plist-get event :type) romacs-agent--increments)

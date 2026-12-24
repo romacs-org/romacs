@@ -406,6 +406,63 @@
   (romacs-agent--record session (romacs-mcp--object "seq" 1 "t" 1.0 "in"
                                                    (json-parse-string (gethash "journal" (json-parse-string line))))))
 
+(ert-deftest romacs-agent-attach-race-startup-dispatches-once ()
+  (dolist (harness '(claude codex agy))
+    (dolist (attached '(nil t))
+      (romacs-agent-attach-race-tests--replay
+        (setf (romacs-agent-harness session) harness (romacs-agent-harness-session session) "thread"
+              (romacs-agent-state session) 'starting (romacs-agent-caught-up session) (not attached))
+        (romacs-agent--apply-driver-state session '(:ready nil :thread "thread" :session "thread"))
+        (process-put old 'ring-host t)
+        (let* ((item (romacs-agent-item "retry" :kind 'next :user t))
+               (romacs-agent--dispatching nil) (attempts 0) timers errors
+               (romacs-agent-event-functions
+                (list (lambda (_ event)
+                        (when (eq (plist-get event :type) 'error) (push (plist-get event :text) errors))))))
+          (romacs-agent--enqueue session item)
+          (cl-letf (((symbol-function 'romacs-agent-store--queued-write-file)
+                     (lambda (&rest _) (cl-incf attempts) (error "Disk full")))
+                    ((symbol-function 'run-at-time)
+                     (lambda (delay _repeat fn &rest args)
+                       (when (equal delay 0) (push (cons fn args) timers)))))
+            (if attached
+                (romacs-agent--supervisor-attached session old ack)
+              (romacs-agent--advance session))
+            (dolist (timer (nreverse timers)) (apply (car timer) (cdr timer))))
+          (should (= attempts 1))
+          (should (= (length errors) 1))
+          (should (string-search "Disk full" (car errors)))
+          (should (equal (romacs-agent-queue session) (list item)))
+          (should-not (romacs-agent-item-held item))
+          (should (equal (mapcar #'car (romacs-agent-store-queued id)) '("retry"))))))))
+
+(ert-deftest romacs-agent-attach-race-failed-result-callback ()
+  (dolist (harness '(claude codex agy))
+    (romacs-agent-attach-race-tests--replay
+      (setf (romacs-agent-harness session) harness (romacs-agent-caught-up session) t
+            (romacs-agent-harness-session session) "thread")
+      (romacs-agent--apply-driver-state session '(:thread "thread" :session "thread"))
+      (let* ((writes 0) (callbacks 0) errors
+             (from (list :session (romacs-agent--uuid) :name "child"))
+             (result (append (romacs-agent-make-message "m-1" "child" from nil "done")
+                             '(:wake (:state "completed" :chars 4))))
+             (romacs-agent-event-functions
+              (list (lambda (_ event)
+                      (when (eq (plist-get event :type) 'error) (push (plist-get event :text) errors))))))
+        (romacs-agent--enqueue
+         session (romacs-agent-item "done" :kind 'next :messages (list result)
+                                    :delivered (lambda () (cl-incf callbacks) (error "Cannot save woken"))))
+        (cl-letf (((symbol-function 'process-send-string)
+                   (lambda (_ line)
+                     (cl-incf writes)
+                     (romacs-agent-attach-race-tests--echo session line))))
+          (let ((item (romacs-agent-send-later session "new" nil nil nil
+                                               (list (romacs-agent-make-message "m-2" "child" from nil "new")))))
+            (should (equal (romacs-agent-queue session) (list item)))))
+        (should (= writes callbacks 1))
+        (should (equal errors '("Cannot save woken")))
+        (should (equal (mapcar #'car (romacs-agent-store-queued id)) '("new")))))))
+
 (ert-deftest romacs-agent-attach-race-fast-turn ()
   (dolist (timing '(log send echo later))
     (romacs-agent-attach-race-tests--replay
@@ -517,6 +574,65 @@
               (should (= (length writes) 1))
               (should (string-search "continue" (car writes)))
               (should (equal (gethash "phase" (gethash "checkpoint" (romacs-agent--manifest-of cold))) "sending")))))))))
+
+(ert-deftest romacs-agent-attach-race-cancel-during-preparation ()
+  (require 'romacs-agent-tools)
+  (dolist (harness '(claude codex agy))
+    (romacs-agent-attach-race-tests--replay
+      (setf (romacs-agent-harness session) harness (romacs-agent-caught-up session) t
+            (romacs-agent-harness-session session) "thread")
+      (romacs-agent--apply-driver-state session '(:thread "thread" :session "thread"))
+      (process-put old 'ring-host t)
+      (romacs-agent--enqueue session (romacs-agent-item "cancel me" :user t))
+      (let ((temporary (symbol-function 'romacs-mcp-private-temporary)) writes)
+        (cl-letf (((symbol-function 'romacs-mcp-check-instance) #'ignore)
+                  ((symbol-function 'romacs-agent-tools--caller) #'ignore)
+                  ((symbol-function 'romacs-agent--stop-harness) #'ignore)
+                  ((symbol-function 'process-send-string) (lambda (_ line) (push line writes)))
+                  ((symbol-function 'romacs-mcp-private-temporary)
+                   (lambda (file)
+                     (when (and (not paused) (string-suffix-p "queued.json" file))
+                       (setq paused t)
+                       (romacs-agent-tools--cancel (romacs-mcp--object "taskId" id)))
+                     (funcall temporary file))))
+          (romacs-agent--dispatch session)
+          (should (romacs-agent-cancelled session))
+          (should-not writes)
+          (should-not (romacs-agent-store-queued id))
+          (should-not (romacs-agent-queue session)))))))
+
+(ert-deftest romacs-agent-attach-race-renew-after-echo ()
+  (require 'romacs-agent-renew)
+  (dolist (harness '(claude codex agy))
+    (dolist (timing '(later fast completed lost held-run))
+      (romacs-agent-attach-race-tests--replay
+        (setf (romacs-agent-harness session) harness (romacs-agent-caught-up session) t
+              (romacs-agent-harness-session session) "thread")
+        (romacs-agent--apply-driver-state session '(:thread "thread" :session "thread"))
+        (let ((romacs-agent-event-functions (list #'romacs-agent-renew--read-back))
+              (romacs-agent--held (and (eq timing 'held-run) (romacs-agent--hold-make))) sent)
+          (when romacs-agent--held
+            (setf (romacs-agent-requests session) 20)
+            (romacs-agent--raise session '(:type run :seq 0))
+            (romacs-agent--apply-driver-state session '(:ready t :thread "thread" :session "thread")))
+          (cl-letf (((symbol-function 'process-send-string)
+                     (lambda (_ line)
+                       (setq sent line)
+                       (when (memq timing '(fast completed))
+                         (romacs-agent-attach-race-tests--echo session line))
+                       (when (eq timing 'completed)
+                         (romacs-agent--raise session '(:type done :seq 2 :text "done")))
+                       (when (memq timing '(completed lost))
+                         (romacs-agent--record session (romacs-mcp--object "seq" 3 "t" 3.0 "exit" 0))))))
+            (romacs-agent-send session "prompt" nil nil nil nil t)
+            (should sent)
+            (when (eq timing 'held-run)
+              (should (= (romacs-agent-requests session) 21))
+              (romacs-agent--release))
+            (when (memq timing '(later held-run))
+              (should (romacs-agent-renew--unechoed-p session))
+              (romacs-agent-attach-race-tests--echo session sent))
+            (should-not (romacs-agent-renew--unechoed-p session))))))))
 
 (provide 'romacs-agent-attach-race-tests)
 ;;; romacs-agent-attach-race-tests.el ends here

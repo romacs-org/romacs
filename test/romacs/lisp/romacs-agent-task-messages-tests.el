@@ -367,7 +367,7 @@ and kept."
        (romacs-agent-task-messages-tests--three a)
        (setf (romacs-agent-state a) 'idle)
        (cl-letf (((symbol-function 'romacs-agent--line) (lambda (&rest _) (error "Gone"))))
-         (should-error (romacs-agent--dispatch a)))
+         (romacs-agent-test-dispatch-error a "Gone"))
        (should (= (romacs-agent-queue-length a) 3))
        (should (= (length (romacs-agent-task-messages-tests--kept a)) 3))
        (romacs-agent--dispatch a)
