@@ -277,7 +277,10 @@ returns an unheld item whose validator will ask again."
                 (when (and sent (equal parent (plist-get (romacs-agent-options child) :parent)))
                   (romacs-agent-tools--answer child seq)
                   (romacs-agent-settle-delivered child seq parent))
-              (remhash child romacs-agent-tools--wait-claims))))
+              (remhash child romacs-agent-tools--wait-claims)
+              (when-let* (((gethash parent romacs-agent-tools--pending))
+                          (waiting (romacs-agent-get parent t)))
+                (romacs-agent-tools--wake-soon waiting)))))
     (puthash child seq romacs-agent-tools--wait-claims)))
 
 (defun romacs-agent-tools--delivered-ends (parent ends)
@@ -297,14 +300,16 @@ last.  Its tasks' copies ride it, given back should it go unwanted."
          (summaries (make-hash-table :test #'eq))
          (summary (lambda (child) (with-memoization (gethash child summaries)
                                     (romacs-agent-summary-held child))))
+         (blocked (make-hash-table :test #'equal))
          (held nil) (ready nil) (superseded nil))
     ;; One pass, oldest first: the ends still wanted, held or ready.
-    (dolist (item (reverse (gethash id romacs-agent-tools--pending)))
+    (dolist (item (romacs-agent-tools--in-order (reverse (gethash id romacs-agent-tools--pending))))
       (when (romacs-agent-tools--wanted-p (car item) (cadr item) (funcall summary (car item)))
         (cond ((romacs-agent--superseded-p (car item) (cdr item)) (push item superseded))
+              ((romacs-agent--wake-blocked-p (car item) (cdr item) blocked) (push item held))
               ((and hold (equal (romacs-agent-summary-wake-rule (funcall summary (car item))) "all")) (push item held))
               (t (push item ready)))))
-    (setq ready (romacs-agent-tools--in-order (nreverse ready)))
+    (setq ready (nreverse ready))
     (puthash id held romacs-agent-tools--pending)
     (when ready
       ;; Its copies ride this wake alone: a wake after it waits with it.
@@ -333,18 +338,18 @@ with the ready part, or go back too when nothing can be sent."
          (later (and (cl-some (lambda (entry) (cdr (romacs-agent-ends (car entry)))) (car state))
                      (cdr (memq item (romacs-agent-queue parent)))))
          (blocked (romacs-agent--wake-barriers (gethash id romacs-agent-tools--pending) later))
-         (ready nil) (held nil))
+         (ready nil) (held nil) (recheck nil))
     (dolist (entry (car state))
       (pcase-let ((`(,child . ,end) entry))
         (when (and (romacs-agent-tools--wanted-p child (car end))
                    (equal id (plist-get (romacs-agent-options child) :parent)))
-          (if (or (not (romacs-agent--goes-on-p parent))
-                  (romacs-agent--wake-blocked-p child end blocked))
-              (push entry held)
-            (push entry ready)))))
+          (pcase (or (not (romacs-agent--goes-on-p parent)) (romacs-agent--wake-blocked-p child end blocked))
+            ('recheck (setq recheck t) (push entry held))
+            ('nil (push entry ready))
+            (_ (push entry held))))))
     (when held
       (puthash id (append (gethash id romacs-agent-tools--pending) held) romacs-agent-tools--pending)
-      (romacs-agent-tools--wake-soon parent))
+      (when recheck (romacs-agent-tools--wake-soon parent)))
     (setq ready (nreverse ready))
     (unless (equal ready (car state))
       (setcar state ready)
@@ -449,16 +454,14 @@ its parent's end held while it worked may go now
   "The events of a turn under way, which never end a task's work.")
 
 (defun romacs-agent-tools--released (session event)
-  "Wake SESSION's parent soon when SESSION, delegated with the \"all\" rule,
-is no longer at work after EVENT (`romacs-agent-tools--at-work-p': a plan
-offer withdrawn or settled, an ask gone, its run ended) while ends wait
-for that parent: the ends it held may go now."
+  "Recheck ends after EVENT frees an all-rule sibling or an interim result."
   (when-let* (((not (memq (plist-get event :type) romacs-agent-tools--streaming-events)))
               (parent (plist-get (romacs-agent-options session) :parent))
-              ((gethash parent romacs-agent-tools--pending))
+              (pending (gethash parent romacs-agent-tools--pending))
               (summary (romacs-agent-summary-held session))
-              ((equal (romacs-agent-summary-wake-rule summary) "all"))
-              ((not (romacs-agent-tools--at-work-p summary)))
+              ((or (and (equal (romacs-agent-summary-wake-rule summary) "all")
+                        (not (romacs-agent-tools--at-work-p summary)))
+                   (and (nth 5 (assq session pending)) (not (romacs-agent--worker-pending-p session t)))))
               (waiting (romacs-agent-load-session parent)))
     (romacs-agent-tools--wake-soon waiting)))
 
