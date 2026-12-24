@@ -74,5 +74,63 @@
       (kill-buffer buffer)
       (delete-file file))))
 
+(ert-deftest romacs-agent-file-write-refuses-without-leaving-an-edit ()
+  (dolist (stage '(newline before dirty after))
+    (let* ((file (make-temp-file "agent-write-" nil ".txt" "old\n"))
+           (buffer (find-file-noselect file))
+           (args (romacs-mcp--object "path" file "text" "replacement" "save" t))
+           (params (romacs-mcp--object "name" "romacs_file_write" "arguments" args)))
+      (unwind-protect
+          (with-current-buffer buffer
+            (setq-local require-final-newline (if (eq stage 'newline) 'ask nil))
+            (when (eq stage 'dirty) (insert "draft"))
+            (unless (eq stage 'newline)
+              (add-hook (if (eq stage 'after) 'after-save-hook 'before-save-hook)
+                        (lambda () (y-or-n-p "Confirm? ")) nil t))
+            (let* ((old (buffer-string)) (modified (buffer-modified-p)) (lock (file-locked-p file))
+                   (reply (romacs-mcp--call params nil)))
+              (should (eq t (gethash "isError" reply)))
+              (if (eq stage 'after)
+                  (progn
+                    (should (string-match-p "may already have been written"
+                                            (gethash "text" (aref (gethash "content" reply) 0))))
+                    (should (equal "replacement" (buffer-string))))
+                (should (equal old (buffer-string)))
+                (should (eq modified (buffer-modified-p)))
+                (should (equal lock (file-locked-p file))))
+              (should (equal (if (eq stage 'after) "replacement" "old\n")
+                             (with-temp-buffer (insert-file-contents file) (buffer-string))))))
+        (with-current-buffer buffer (set-buffer-modified-p nil))
+        (kill-buffer buffer)
+        (delete-file file)))))
+
+(ert-deftest romacs-agent-file-write-checks-both-sides-of-backup ()
+  (let* ((file (make-temp-file "agent-conflict-" nil ".txt" "old"))
+         (buffer (find-file-noselect file))
+         (dir (make-temp-file "agent-backup-" t))
+         (args (romacs-mcp--object "name" (buffer-name buffer) "edits"
+                                   (vector (romacs-mcp--object "start" 1 "end" 1 "text" "new"))))
+         (params (romacs-mcp--object "name" "romacs_buffer_edit" "arguments" args))
+         (modes (symbol-function 'set-file-modes)))
+    (unwind-protect
+        (cl-letf (((symbol-function 'romacs-agent-tools--caller) (lambda () "caller"))
+                  ((symbol-function 'romacs-agent-tools--dir) (lambda (_) dir))
+                  ((symbol-function 'set-file-modes)
+                   (lambda (path &rest rest)
+                     (when (string-suffix-p ".pre" path)
+                       (with-current-buffer buffer (set-visited-file-modtime '(1 0))))
+                     (apply modes path rest))))
+          (with-current-buffer buffer
+            (set-visited-file-modtime '(1 0))
+            (should (eq t (gethash "isError" (romacs-mcp--call params nil))))
+            (should-not (file-exists-p (expand-file-name "pre-images" dir)))
+            (set-visited-file-modtime)
+            (should (eq t (gethash "isError" (romacs-mcp--call params nil))))
+            (should (file-directory-p (expand-file-name "pre-images" dir)))
+            (should (equal "old" (buffer-string)))))
+      (kill-buffer buffer)
+      (delete-directory dir t)
+      (delete-file file))))
+
 (provide 'romacs-agent-tools-guard-tests)
 ;;; romacs-agent-tools-guard-tests.el ends here
