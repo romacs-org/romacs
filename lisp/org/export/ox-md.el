@@ -489,20 +489,23 @@ as a communication channel."
 
 ;;;; Item
 
+(defun org-md--item-number (item info)
+  "Return the number of ITEM in its list.
+INFO is a plist used as a communication channel."
+  (let* ((struct (org-element-property :structure item))
+	 (lists (org-md--memo info :org-md--item-numbers
+			      (lambda () (make-hash-table :test #'eq))))
+	 (numbers (or (gethash struct lists)
+		      (puthash struct (org-list-item-numbers struct) lists))))
+    (gethash (org-element-property :begin item) numbers 1)))
+
 (defun org-md-item (item contents info)
   "Transcode ITEM element into Markdown format.
 CONTENTS is the item contents.  INFO is a plist used as
 a communication channel."
   (let* ((type (org-element-property :type (org-element-parent item)))
-	 (struct (org-element-property :structure item))
 	 (bullet (if (not (eq type 'ordered)) "-"
-		   (concat (number-to-string
-			    (car (last (org-list-get-item-number
-					(org-element-property :begin item)
-					struct
-					(org-list-prevs-alist struct)
-					(org-list-parents-alist struct)))))
-			   "."))))
+		   (format "%d." (org-md--item-number item info)))))
     (concat bullet
 	    (make-string (max 1 (- 4 (length bullet))) ? )
 	    (pcase (org-element-property :checkbox item)

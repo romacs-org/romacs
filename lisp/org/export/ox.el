@@ -2629,7 +2629,8 @@ channel, as a plist.  It must return a string or nil.")
                  :org-export--table-cache
                  :org-export--sibling-cache
                  :org-md--toc-headlines
-                 :org-md--linked-headlines))
+                 :org-md--linked-headlines
+                 :org-md--item-numbers))
       (when (plist-get info k)
         (plist-put info k nil)))))
 
