@@ -491,3 +491,73 @@ fn a_film_leaves_the_ink_that_leans_into_its_cell() {
     assert!(!h.atlas.subpixel_enabled(), "the letters were drawn in grayscale");
     assert!(leaning > 0, "no letter leans into the cell before it");
 }
+
+/// Films of half ink over a box, a filled cursor on the first or the second,
+/// at scales where a cell ends between device pixels and the film's column,
+/// on whole ones, does not end where the cursor does: each pixel of a film is
+/// mixed with the colour that is there, the cursor's ink on the cursor alone.
+#[test]
+fn a_film_takes_the_cursors_ink_where_the_cursor_is() {
+    use romacs_display_protocol::frame_glyphs::TextBlock;
+    let mut h = try_harness().expect("films need a GPU adapter");
+    let [bare, half] = [0, 128].map(|ink| film(1, 1, move |_, _, _| ink));
+    let (mut on, mut off) = (0, 0);
+    for order in [FontconfigSubpixelOrder::None, FontconfigSubpixelOrder::Rgb, FontconfigSubpixelOrder::Bgr] {
+        h.atlas.set_subpixel_order(order);
+        for (scale, at) in [1.0_f32, 1.05, 1.25, 1.3, 1.5].into_iter().flat_map(|scale| [0.0, 9.0].map(|at| (scale, at))) {
+            let [behind, inked] = [&bare, &half].map(|film| {
+                let mut frame = frame(vec![row(3.0, 2, (9.0, 22.0), Some(film))], scale, 0);
+                let clip = Rect::new(0.0, 0.0, 30.0, 30.0);
+                Arc::make_mut(&mut frame.blocks).push(TextBlock {
+                    window: DisplayWindowId::new(1), depth: 0, bounds: clip, clip, radius: 0.0,
+                    fill: Some(Color::BLUE), edge: None, rail: None, base: BG, within: None,
+                });
+                frame.window_cursors.push(WindowCursor {
+                    window_id: DisplayWindowId::new(1), x: 3.0 + at, y: 3.0, width: 9.0, height: 22.0, style: CursorStyle::FilledBox,
+                    color: Color::WHITE, cursor_fg: Color::BLACK, active: true,
+                    char_cell: Some(romacs_display_protocol::CharCell { x: 3.0 + at, width: 9.0, byte: Some(u32::from(at > 0.0)) }),
+                });
+                let pixels = draw(&mut h, Some(&mut RowCache::default()), &frame, scale, (TICK, true)).0;
+                assert!(pixels == draw(&mut h, None, &frame, scale, (TICK, true)).0, "at {scale}: kept rows or none");
+                pixels
+            });
+            let edge = |at: f32| px::extent((at * scale + 0.5).floor());
+            for (x, y) in (0..px::extent(28.0 * scale)).flat_map(|y| (0..px::extent(28.0 * scale)).map(move |x| (x, y))) {
+                let (under, shown) = (px(&behind, x, y), px(&inked, x, y));
+                let film = (edge(3.0)..edge(21.0)).contains(&x) && (edge(3.0)..edge(25.0)).contains(&y);
+                let wanted = match under {
+                    [255, 255, 255, _] if film => [127, 127, 127],
+                    [_, _, 255, _] if film => [128, 128, 255],
+                    [r, g, b, _] => [r, g, b],
+                };
+                (on, off) = (on + u32::from(film && under[0] == 255), off + u32::from(!film && under[0] == 255));
+                assert!((0..3).all(|c| shown[c].abs_diff(wanted[c]) <= 1), "at {scale}, cursor at {at}, {x}, {y}: {shown:?} on {under:?}");
+            }
+        }
+    }
+    assert!(on > 0 && off > 0, "the cursor and the film end apart: {on}, {off}");
+}
+
+/// A film under a filled cursor shows in a child frame what it shows in the
+/// root: the cursor is looked for where the frame is.
+#[test]
+fn a_cursor_on_a_film_of_a_child_frame_is_as_in_the_root() {
+    let mut h = try_harness().expect("films need a GPU adapter");
+    let half = film(1, 1, |_, _, _| 128);
+    let mut child = frame(vec![row(2.0, 3, (7.0, 12.0), Some(&half))], 1.0, 8);
+    (child.width, child.height) = (40.0, 20.0);
+    cursor(&mut child, 7.0);
+    let alone = draw(&mut h, None, &child, 1.0, (TICK, true)).0;
+    let root = frame(vec![], 1.0, 7);
+    let (texture, view) = make_tex(&h.renderer, "child");
+    h.atlas.set_current_frame_fonts(root.font_bindings());
+    h.renderer.begin_frame_submission();
+    h.renderer.render_frame_rows(&view, &root, &mut h.atlas, &mut RowCache::default(), mapping_for(&root, W, H), false);
+    let prepared = PreparedChildFrame::new(&child, 1.0, SnapshotSize::new(W, H).unwrap(), None).unwrap();
+    let clip = RootSurfaceRect::new(40.0, 30.0, 40.0, 20.0).unwrap();
+    h.renderer.render_child_frame_prepared(&view, prepared, 40.0, 30.0, clip, (&mut h.atlas, None), true, 0.0, false, 0, 0.0, 0.0);
+    h.renderer.finish_frame_submission();
+    let pixels = read_tex(&h.renderer, &texture);
+    let other = (0..20).flat_map(|y| (0..40).map(move |x| (x, y))).find(|&(x, y)| px(&pixels, x + 40, y + 30) != px(&alone, x, y));
+    assert_eq!(other, None);
+}

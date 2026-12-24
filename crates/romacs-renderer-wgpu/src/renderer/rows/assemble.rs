@@ -11,10 +11,9 @@ use super::super::cursor_presentation::InverseVideoCell;
 use super::super::films::PlacedFilms;
 use super::super::frame_pass::FrameParams;
 use super::super::glyph_pass::{GlyphLayers, LayerUploads, Tessellated, Under, count_text};
-use super::super::glyphs::{coverage_background_color, coverage_foreground_color};
 use super::super::layer_backgrounds::RowBgBands;
 use super::super::panes::PaneVertices;
-use super::super::layer_text::{CoveragePaint, SeenGlyphKeys};
+use super::super::layer_text::SeenGlyphKeys;
 use super::super::{GlyphRenderStats, WgpuRenderer};
 use super::key::{Paints, clipped_key, row_key};
 use super::segments::{Segment, opened, rows};
@@ -188,21 +187,21 @@ fn from_origin<'f>(params: &FrameParams<'f>, origin: f32) -> FrameParams<'f> {
 /// is, its films in the target of PLACE: each character a visible filled
 /// box cursor covers painted inverse.
 fn move_row<'f>((out, films): &mut (Tessellated, PlacedFilms), place: (&FrameParams<'f>, f32), (segment, origin): (&Segment<'f>, f32), row: &Tessellated) {
+    let boxed = |inverse: &&InverseVideoCell| segment.meets(inverse.cursor.window_id, inverse.drawn((0.0, 0.0)));
+    let cursor = place.0.inverse.iter().find(boxed).map(|inverse| (inverse.drawn(place.0.offset), inverse.coverage()));
+    row.place_films(films, place, (segment, origin), cursor);
     let on_row = |inverse: &&InverseVideoCell| {
         inverse.cursor.inverse_bounds().is_some_and(|bounds| segment.meets(inverse.cursor.window_id, bounds))
     };
     // A segment is one window's, which has one cursor.
     let Some(inverse) = place.0.inverse.iter().find(on_row) else {
         out.extend_moved(row, origin, None);
-        row.place_films(films, place, (segment, origin), None);
         return;
     };
-    let (fg, bg) = (inverse.paint.glyph_foreground, inverse.paint.body_background);
-    let paint: CoveragePaint = (coverage_foreground_color(fg, fg.a), coverage_background_color(bg));
+    let paint = inverse.coverage();
     segment.with_glyphs(|glyphs| {
         let patch = |rank: u32| glyphs.get(rank as usize).filter(|glyph| inverse.covers(glyph)).map(|_| paint);
         out.extend_moved(row, origin, Some(&patch));
-        row.place_films(films, place, (segment, origin), Some(&patch));
     });
     cost::add(cost::CURSOR_ROWS, 1);
 }

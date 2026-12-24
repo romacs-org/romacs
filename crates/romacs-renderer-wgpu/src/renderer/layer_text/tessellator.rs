@@ -222,7 +222,6 @@ impl TextTessellator<'_, '_> {
         let cell = Rect::new(x + self.params.offset.0, y + self.params.offset.1, *width, *height);
         // A film keeps to the text area: nothing of it hangs over.
         let paint = FilmPaint {
-            owner: u32::try_from(paint.index).unwrap_or(u32::MAX),
             clips: [paint.strict, paint.ink_clip],
             paint: (paint.fg, paint.bg),
             boxed: (!paint.boxes.is_empty()).then_some(paint.base),

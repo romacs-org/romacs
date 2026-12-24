@@ -3,7 +3,10 @@
 //! covers in inverse video.
 
 use romacs_display_protocol::frame_glyphs::{FrameGlyph, WindowCursor};
-use romacs_display_protocol::types::Color;
+use romacs_display_protocol::types::{Color, Rect};
+
+use super::glyphs::{coverage_background_color, coverage_foreground_color};
+use super::layer_text::CoveragePaint;
 
 /// GNU-compatible paint resolved by layout from the cursor face, glyph face,
 /// and frame cursor colors.  Visual effects cannot construct this type from a
@@ -51,5 +54,17 @@ impl InverseVideoCell {
     /// Whether GLYPH draws in the inverse video (`WindowCursor::covers`).
     pub(super) fn covers(&self, glyph: &FrameGlyph) -> bool {
         self.cursor.covers(glyph)
+    }
+
+    /// Where the box is drawn in a target its frame is at OFFSET in.
+    pub(super) fn drawn(&self, (dx, dy): (f32, f32)) -> Rect {
+        let (x, y, width, height) = self.cursor.rect();
+        Rect::new(x + dx, y + dy, width, height)
+    }
+
+    /// The paint of what is drawn over the box.
+    pub(super) fn coverage(&self) -> CoveragePaint {
+        let PresentedCursorPaint { body_background, glyph_foreground } = self.paint;
+        (coverage_foreground_color(glyph_foreground, glyph_foreground.a), coverage_background_color(body_background))
     }
 }

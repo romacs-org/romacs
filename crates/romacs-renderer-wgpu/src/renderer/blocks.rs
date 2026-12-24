@@ -88,8 +88,8 @@ pub(super) fn pieces(params: &FrameParams<'_>, boxes: &[&TextBlock], base: Color
     pieces
 }
 
-/// The parts of PIECE, painted COLOR inside RECT and as it is outside.
-fn repainted((piece, own): (Rect, Color), rect: Rect, color: Color) -> impl Iterator<Item = (Rect, Color)> {
+/// The parts of PIECE, in PAINT inside RECT and as it is outside.
+pub(super) fn repainted<P: Copy>((piece, own): (Rect, P), rect: Rect, paint: P) -> impl Iterator<Item = (Rect, P)> {
     let across = |piece: Rect, from: f32, to: f32| Rect::new(from, piece.y, to - from, piece.height);
     let down = |piece: Rect, from: f32, to: f32| Rect::new(piece.x, from, piece.width, to - from);
     let (left, right) = (rect.x.clamp(piece.x, piece.right()), rect.right().clamp(piece.x, piece.right()));
@@ -98,7 +98,7 @@ fn repainted((piece, own): (Rect, Color), rect: Rect, color: Color) -> impl Iter
     [
         (across(piece, piece.x, left), own), (across(piece, right, piece.right()), own),
         (down(inner, piece.y, top), own), (down(inner, bottom, piece.bottom()), own),
-        (down(inner, top, bottom), color),
+        (down(inner, top, bottom), paint),
     ].into_iter().filter(|(rect, _)| rect.width > 0.0 && rect.height > 0.0)
 }
 
