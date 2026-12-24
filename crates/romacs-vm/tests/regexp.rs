@@ -221,8 +221,10 @@ fn multi_chunk_seam_searches_match_pinned_gnu() {
 /// piece by piece: each is a descriptor, a table or neither, some across a
 /// seam.
 #[test]
-fn syntax_properties_in_a_narrowing_match_pinned_gnu() {
-    assert_matches_pinned_gnu([r#"(with-temp-buffer
+fn searches_in_a_narrowing_read_each_syntax_property_where_it_stands() {
+    let mut vm = Vm::new();
+    vm.install_lisp_prelude().unwrap();
+    let found = eval_printed(&mut vm, r#"(prin1-to-string (with-temp-buffer
       (let ((parse-sexp-lookup-properties t) (table (copy-syntax-table)) (i 0) (out nil))
         (modify-syntax-entry ?- "w" table)
         (modify-syntax-entry ?e "_" table)
@@ -242,7 +244,16 @@ fn syntax_properties_in_a_narrowing_match_pinned_gnu() {
               (while (re-search-backward rx nil t)
                 (setq n (1+ n) h (% (+ (* h 31) (match-end 0) (* 7 (point))) 1000000007)))
               (setq out (cons (list from rx n h) out)))))
-        out))"#]);
+        out)))"#).unwrap();
+    // From, pattern, matches both ways, and a sum of where they lie.
+    assert_eq!(found, concat!(
+        r#"((40 "\\b;\\b" 1876 140612027) (40 "\\S-+$" 17595 20458970) "#,
+        r#"(40 "\\sw+;\\=?" 16408 364091112) (40 "\\s_+" 28866 642049280) "#,
+        r#"(40 "\\_<\\w+\\_>" 18580 212491176) (40 "\\w-+\\w" 17396 249417649) (40 "\\`\\w" 0 0) "#,
+        r#"(5 "\\b;\\b" 1876 140612027) (5 "\\S-+$" 17603 310222057) "#,
+        r#"(5 "\\sw+;\\=?" 16416 144138051) (5 "\\s_+" 28882 715892636) "#,
+        r#"(5 "\\_<\\w+\\_>" 18588 581659543) (5 "\\w-+\\w" 17404 469734093) (5 "\\`\\w" 2 1498))"#,
+    ));
 }
 
 #[test]
