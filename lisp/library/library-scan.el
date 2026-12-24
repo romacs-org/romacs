@@ -143,12 +143,19 @@ A year or a count, as in 2015-exam, does not.")
   "NAME, a folder's, less the number that puts it in its place, as 05. or 01 -."
   (if (string-match library-scan--order name) (match-string 1 name) name))
 
-(defun library-scan--folder-tags (names tag-names)
-  "The tags folders called NAMES give, by TAG-NAMES, as `library-tag-names'.
+(defun library-scan-tag-names (tag-names)
+  "TAG-NAMES, as `library-tag-names', as a table to look the tags of folders up.
+A name in it may be spelled as the folder's or as the tag it would be."
+  (let ((table (make-hash-table :test #'equal)))
+    ;; Of two that are the same the first counts.
+    (dolist (entry (reverse tag-names) table) (puthash (library-query-tag (car entry)) entry table))))
+
+(defun library-scan--folder-tags (names table)
+  "The tags folders called NAMES give, by TABLE, of `library-scan-tag-names'.
 A number or a lone letter sorts folders and tells nothing of an item."
   (library-scan-tags
    (cl-loop for name in names for tag = (library-query-tag (library-scan--unnumbered name))
-            for said = (or (assoc (library-query-tag name) tag-names) (assoc tag tag-names))
+            for said = (or (gethash (library-query-tag name) table) (gethash tag table))
             if said when (cdr said) collect it end
             else unless (string-match-p "\\`\\(?:[-.0-9]*\\|.\\)\\'" tag) collect tag)))
 
@@ -170,14 +177,15 @@ By the first word of each phrase it has ((MORE-WORDS . TAG)...)."
 
 (defun library-scan-entry (row source)
   "The entry the session writes for ROW of SOURCE, (NAME . PLIST).
-Its :subjects are `library-subjects' or the table of those."
+Its :subjects are `library-subjects' and its :tag-names `library-tag-names',
+or the tables of those."
   (pcase-let* ((`(,path ,title . ,more) row) (`(,name . ,plist) source) (type (or (plist-get more :type) (plist-get plist :type)))
-               (subjects (plist-get plist :subjects)))
+               (subjects (plist-get plist :subjects)) (names (plist-get plist :tag-names)))
     (list path title
           (library-query-fold (string-join (delq nil (list title (plist-get more :author))) " "))
           (and type (symbol-name type)) (plist-get more :year) (unless (equal name "") name)
           (library-scan-tags (nconc (library-scan--subjects-of title (if (hash-table-p subjects) subjects (library-scan-subjects subjects)))
-                                    (library-scan--folder-tags (plist-get more :tags) (plist-get plist :tag-names))))
+                                    (library-scan--folder-tags (plist-get more :tags) (if (hash-table-p names) names (library-scan-tag-names names)))))
           (and-let* ((place (plist-get more :place))) (prin1-to-string (library-scan-swap place path library-scan-mark))))))
 
 (defun library-scan--in-p (address path)
@@ -465,8 +473,9 @@ FOLDERS are true names, so that a link hides none."
 (defun library-scan--told (sources)
   "SOURCES with what they share made ready, once for a scan."
   (let* ((shared (cdar sources)) (extensions (library-scan-extensions (plist-get shared :extensions))) (subjects (library-scan-subjects (plist-get shared :subjects)))
+         (names (library-scan-tag-names (plist-get shared :tag-names)))
          (folders (mapcar #'library-scan--true (plist-get shared :folders))))
-    (mapcar (pcase-lambda (`(,name . ,plist)) `(,name :extensions ,extensions :subjects ,subjects ,@(library-scan--resolved plist folders))) sources)))
+    (mapcar (pcase-lambda (`(,name . ,plist)) `(,name :extensions ,extensions :tag-names ,names :subjects ,subjects ,@(library-scan--resolved plist folders))) sources)))
 
 (defun library-scan-sources (file sources)
   "Scan SOURCES and compare what they have with the database FILE.
