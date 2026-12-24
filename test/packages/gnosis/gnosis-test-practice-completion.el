@@ -107,6 +107,23 @@
             (should (equal id (plist-get (car events) :session-id)))
             (should (= 2 (length (gnosis-study-practice-events id))))))))))
 
+(ert-deftest gnosis-completion-empty-cancelled-unfinished-and-scheduled-do-not-notify ()
+  (gnosis-test-completion
+    (let* (events
+           (gnosis-practice-completed-hook (list (lambda (event) (push event events)))))
+      (gnosis-review-loop nil 'practice)
+      (cl-letf (((symbol-function 'gnosis-review-process-thema)
+                 (lambda (&rest _) (signal 'quit nil))))
+        (condition-case nil (gnosis-review-loop '(101) 'practice) (quit nil)))
+      (should-not events)
+      (let ((id (gnosis-review-state-session-id (gnosis-review--read-session))))
+        (gnosis-agent-cancel id)
+        (should (equal "cancelled" (plist-get (gnosis-agent-status id) :status))))
+      (cl-letf (((symbol-function 'gnosis-review-process-thema)
+                 #'gnosis-test-completion-answer))
+        (gnosis-review-loop '(102) 'due))
+      (should-not events))))
+
 (ert-deftest gnosis-completion-subscriber-errors-quits-and-payload-mutation-isolated ()
   (gnosis-test-completion
     (let* (events
@@ -156,6 +173,40 @@
         (should (equal other (gnosis-select '* 'scheduler-state '(in thema-id [103 104]))))
         (should (= 1 (length (gnosis-select '* 'review-events))))))))
 
+(ert-deftest gnosis-completion-scheduled-cancel-quit-and-setup-error-preserve-checkpoint ()
+  (gnosis-test-completion
+    (gnosis-test-completion-run '(101))
+    (let ((target (gnosis-review--session-target))
+          (history (gnosis-select '* 'study-history))
+          (events (gnosis-select '* 'practice-events)))
+      (dolist (failure '(decline quit error setup))
+        (ert-info ((symbol-name failure))
+          (let ((prompt-count 0) (setup-count 0) outcome)
+            (cl-letf (((symbol-function 'y-or-n-p)
+                       (lambda (_)
+                         (cl-incf prompt-count)
+                         (pcase failure
+                           ('decline nil) ('quit (signal 'quit nil))
+                           ('error (error "Prompt failed")) (_ t))))
+                      ((symbol-function 'gnosis-review--setup-buffer)
+                       (lambda (&rest _)
+                         (cl-incf setup-count)
+                         ;; Bound setup even if a declined prompt is ignored.
+                         (error "Setup failed"))))
+              (setq outcome
+                    (condition-case err (gnosis-review-summary-scheduled)
+                      ((error quit) err))))
+            (should (= prompt-count 1))
+            (should (= setup-count (if (eq failure 'setup) 1 0)))
+            (should (equal outcome (pcase failure
+                                     ('decline nil) ('quit '(quit))
+                                     ('error '(error "Prompt failed"))
+                                     ('setup '(error "Setup failed")))))
+            (should (equal target (gnosis-review--session-target)))
+            (should (equal history (gnosis-select '* 'study-history)))
+            (should (equal events (gnosis-select '* 'practice-events)))
+            (should-not (gnosis-select '* 'review-events))))))))
+
 (ert-deftest gnosis-completion-scheduled-refuses-retired-or-changed-owner ()
   (dolist (change '(file checkpoint eligibility))
     (gnosis-test-completion
@@ -174,6 +225,24 @@
         (unless (eq change 'checkpoint)
           (should (equal before (gnosis-review--session-target))))
         (should-not (gnosis-select '* 'review-events))))))
+
+(ert-deftest gnosis-completion-undo-and-recompletion-keeps-dedup-identity ()
+  (gnosis-test-completion
+    (let* (events
+           (gnosis-practice-completed-hook (list (lambda (event) (push event events))))
+           (state (gnosis-test-completion-run '(101)))
+           (id (gnosis-review-state-session-id state)))
+      (gnosis-review-undo)
+      (cl-letf (((symbol-function 'gnosis-review-process-thema)
+                 #'gnosis-test-completion-answer))
+        (with-current-buffer (window-buffer (selected-window))
+          (gnosis-review-resume)))
+      (should (= 2 (length events)))
+      (should (equal (car events) (cadr events)))
+      (let ((result (gnosis-agent-results id)))
+        (should (equal "completed" (plist-get result :status)))
+        (should (= 1 (plist-get (plist-get result :summary) :attempts)))
+        (should (= 2 (plist-get (aref (plist-get result :items) 0) :total-attempts)))))))
 
 (provide 'gnosis-test-practice-completion)
 ;;; gnosis-test-practice-completion.el ends here

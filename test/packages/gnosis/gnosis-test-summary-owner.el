@@ -109,5 +109,21 @@
         (when (eq mode 'practice)
           (should (equal schedule (gnosis-test-study-snapshot))))))))
 
+(ert-deftest gnosis-summary-owner-discard-cancel-preserves-checkpoint ()
+  (dolist (mode '(due practice))
+    (gnosis-test-study
+      (let* ((id (gnosis-test--add-basic-thema "A" "A"))
+             (summary (gnosis-test-study-summary (list id id) mode))
+             (before (gnosis-test-summary-owner-evidence)))
+        (with-current-buffer summary
+          (cl-letf (((symbol-function 'y-or-n-p) (lambda (&rest _) nil)))
+            (call-interactively (local-key-binding (kbd "d"))))
+          (cl-letf (((symbol-function 'y-or-n-p) (lambda (&rest _) (signal 'quit nil))))
+            (should (eq 'cancelled
+                        (condition-case nil
+                            (call-interactively (local-key-binding (kbd "d")))
+                          (quit 'cancelled))))))
+        (should (equal before (gnosis-test-summary-owner-evidence)))))))
+
 (provide 'gnosis-test-summary-owner)
 ;;; gnosis-test-summary-owner.el ends here
