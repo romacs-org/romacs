@@ -82,7 +82,7 @@ impl Walk<'_> {
         let pen = &mut row.pen;
         pen.x = self.prefix(pen.state.at, pen.state.continuation, pen.x0, |walk, item, x, width, shaped| {
             pen.row_height = pen.row_height.max(item.height);
-            pen.mixed |= item.mixed;
+            pen.baseline.meet(Some(item.ascent), item.mixed);
             row.min_height = row.min_height.min(item.height);
             if let Some(ops) = ask.ops.as_deref_mut() && below(ask.clip, item.height)
                 && (if walk.line.rtl() {
@@ -154,7 +154,7 @@ impl Walk<'_> {
         }) { return true; }
         pen.row_height = pen.row_height.max(item.height);
         row.min_height = row.min_height.min(item.height);
-        pen.mixed |= item.mixed;
+        pen.baseline.meet(item.baseline(), item.mixed);
         // A tree connector stretches to the settled row height.
         let visible = pen.x - context.shift < context.width && ask.clip.is_none_or(|clip| {
             clip.body > 0.0 && clip.y < clip.body && (clip.y + item.height > 0.0 ||
@@ -280,6 +280,7 @@ impl Progress {
         self.pen.x = x0;
         self.pen.row_height = height;
         self.pen.has_glyph = false;
+        self.pen.baseline.begin_row();
     }
 
     fn truncated_point(&mut self, shift: f32, width: f32, ascent: f32) {
@@ -313,7 +314,7 @@ impl Progress {
 
     fn finish(self, line: &super::LineText, next: Option<Restart>, ask: Ask) -> Walked {
         let pen = self.pen;
-        let needs_glyphs = pen.mixed || self.settle;
+        let needs_glyphs = pen.baseline.mixed || self.settle;
         let unsettled = needs_glyphs && ask.ops.is_none();
         let mut height = pen.row_height;
         let mut settled = None;
@@ -327,7 +328,7 @@ impl Progress {
         }
         let row = Row { restart: self.restart, end: next.map_or(line.len(), |r| r.at), horizon: self.horizon,
             min_height: self.min_height, raw_height: pen.row_height, height, settled, continued: next.is_some(), truncated: pen.cut.is_some(),
-            mixed: pen.mixed, pen: pen.x, x0: pen.x0, stops: None, spans: None, ops: None };
+            mixed: pen.baseline.mixed, pen: pen.x, x0: pen.x0, stops: None, spans: None, ops: None };
         Walked::Row { row, next, point: self.point, unsettled, started: self.started }
     }
 }

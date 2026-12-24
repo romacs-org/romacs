@@ -8,7 +8,7 @@ use rustc_hash::FxHashMap as HashMap;
 pub use crate::cursor::CursorStyle;
 mod blocks;
 mod buffer;
-pub use blocks::TextBlock;
+pub use blocks::{RoundBox, TextBlock};
 mod builder;
 mod elements;
 mod glyph;

@@ -3,10 +3,9 @@
 use super::{Schema, Settle, Walk};
 use crate::copy::{Copier, Partial, broken, next_field, unbox};
 use romacs_store::overlays::Overlays;
-use romacs_store::props::{Prop, Sticky};
-use romacs_store::{Buffer, Op, OverlayEdit, Piece, PropSet, ReadCursor, Runs, Slice, Text, Typed, Value};
+use romacs_store::props::Prop;
+use romacs_store::{Buffer, Op, OverlayEdit, Piece, PropSet, ReadCursor, Runs, Slice, Text, Value};
 use std::any::Any;
-use std::sync::Arc;
 
 impl<V: Value + Schema> Schema for Buffer<V> {
     fn walk(&self, w: &mut Walk<'_>) {
@@ -73,7 +72,7 @@ fn rebuild<V: Value>(source: &Buffer<V>, chunks: Vec<Vec<u8>>, props: Option<Run
     } else {
         Piece::from_raw_chunks(chunks, false)
     };
-    let mut buffer = Buffer::unlogged(&piece, multibyte);
+    let mut buffer = Buffer::new(&piece, multibyte);
     let len = buffer.text().len_bytes();
     if let Some(props) = props {
         buffer.splice_props(0..len, props);
@@ -157,19 +156,11 @@ impl<V: Value + Schema> Schema for Runs<PropSet<V>> {
 }
 
 fn copy_prop_set<V: Value + Schema>(set: &PropSet<V>, c: &mut Copier) -> PropSet<V> {
-    let mut pair = |p: &Prop<V>| (p.key, p.value.copy(c), copy_typed(&p.typed));
+    let mut pair = |p: &Prop<V>| (p.key, p.value.copy(c), p.typed.clone());
     match set.props() {
         [] => PropSet::default(),
         [p] => PropSet::from_pairs(&[pair(p)]),
         props => PropSet::from_pairs(&props.iter().map(pair).collect::<Vec<_>>()),
-    }
-}
-
-fn copy_typed(typed: &Typed) -> Typed {
-    match typed {
-        Typed::FrontSticky(Sticky::Keys(keys)) => Typed::FrontSticky(Sticky::Keys(Arc::from(&**keys))),
-        Typed::RearNonsticky(Sticky::Keys(keys)) => Typed::RearNonsticky(Sticky::Keys(Arc::from(&**keys))),
-        other => other.clone(),
     }
 }
 
@@ -187,6 +178,7 @@ impl Schema for ReadCursor {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use romacs_store::Typed;
     use romacs_store::props::{DisplayKey, FaceKey, InvisibleKey};
     use romacs_store::{AnchorId, Bias, Key};
 
@@ -238,8 +230,6 @@ mod tests {
     struct TestVal(u64);
     impl Value for TestVal {
         fn is_nil(&self) -> bool { self.0 == 0 }
-        fn key_list(_: &[Key]) -> Self { Self(0) }
-        fn fixnum(n: u64) -> Self { Self(n) }
     }
     impl Schema for TestVal {
         fn walk(&self, _: &mut Walk<'_>) {}

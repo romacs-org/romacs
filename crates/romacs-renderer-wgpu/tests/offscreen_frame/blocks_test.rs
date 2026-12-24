@@ -3,7 +3,7 @@
 //! whole does, while the boxes grow, move, recolour and go.
 use super::*;
 use romacs_display_protocol::FrameGlyphBuilder;
-use romacs_display_protocol::frame_glyphs::{StretchLook, TextBlock};
+use romacs_display_protocol::frame_glyphs::{RoundBox, StretchLook, TextBlock};
 use romacs_display_protocol::types::Rect;
 use romacs_renderer_wgpu::RowCache;
 
@@ -18,7 +18,7 @@ const BAND: Color = Color::rgb(1.0, 1.0, 0.0);
 const ROW: f32 = 10.0;
 
 fn block(bounds: Rect) -> TextBlock {
-    TextBlock { window: WINDOW, depth: 0, bounds, clip: Rect::new(4.0, 0.0, 88.0, 60.0), radius: 0.0, fill: Some(FILL), edge: None, rail: None, base: BASE }
+    TextBlock { window: WINDOW, depth: 0, bounds, clip: Rect::new(4.0, 0.0, 88.0, 60.0), radius: 0.0, fill: Some(FILL), edge: None, rail: None, base: BASE, within: None }
 }
 
 /// LINES in one window at SCALE over BLOCKS, painted as text with no
@@ -81,6 +81,19 @@ fn an_edge_is_a_device_pixel_and_a_rail_three_logical_ones() {
 }
 
 #[test]
+fn a_line_between_columns_is_a_device_pixel() {
+    let Some(mut h) = try_harness() else { eprintln!("SKIP: no GPU adapter"); return };
+    let line = TextBlock { depth: 8, fill: Some(EDGE), ..block(Rect::new(20.0, 4.0, 0.01, 20.0)) };
+    for (scale, at) in [(1.0, 20), (1.5, 30), (2.0, 40), (3.0, 60)] {
+        let seen = colours(&mut h, &frame(scale, &BLANK, &[line]), scale, &[(at - 1, 20), (at, 20), (at + 1, 20)]);
+        assert_eq!(seen, [BASE, EDGE, BASE].map(rgb), "{scale}");
+    }
+    // Where its two sides fall on one device pixel.
+    let line = TextBlock { bounds: Rect::new(21.0, 4.0, 0.01, 20.0), ..line };
+    assert_eq!(colours(&mut h, &frame(1.5, &BLANK, &[line]), 1.5, &[(31, 20), (32, 20), (33, 20)]), [BASE, EDGE, BASE].map(rgb));
+}
+
+#[test]
 fn a_corner_is_round_where_the_box_ends_and_square_where_it_is_cut() {
     let Some(mut h) = try_harness() else { eprintln!("SKIP: no GPU adapter"); return };
     let round = TextBlock { radius: 8.0, rail: Some(RAIL), ..block(Rect::new(10.0, 10.0, 60.0, 40.0)) };
@@ -103,6 +116,18 @@ fn a_box_inside_another_lies_over_it() {
     let inner = TextBlock { depth: 1, fill: Some(EDGE), ..block(Rect::new(20.0, 22.0, 30.0, 6.0)) };
     let shown = frame(1.0, &BLANK, &[block(Rect::new(10.0, 0.0, 60.0, 40.0)), inner]);
     assert_eq!(colours(&mut h, &shown, 1.0, &[(15, 25), (25, 25), (25, 30)]), [FILL, EDGE, FILL].map(rgb));
+}
+
+/// Defect: a row's square fill standing past its card's round corner, or on
+/// its outline.
+#[test]
+fn a_square_box_keeps_to_the_round_one_it_lies_in() {
+    let Some(mut h) = try_harness() else { eprintln!("SKIP: no GPU adapter"); return };
+    let outer = TextBlock { radius: 8.0, edge: Some(EDGE), ..block(Rect::new(10.0, 10.0, 60.0, 40.0)) };
+    let within = Some(RoundBox { bounds: outer.bounds, radius: 8.0, edge: true });
+    let row = TextBlock { depth: 1, fill: Some(BAND), within, ..block(Rect::new(10.0, 10.0, 60.0, 15.0)) };
+    let seen = colours(&mut h, &frame(1.0, &BLANK, &[outer, row]), 1.0, &[(10, 10), (30, 10), (10, 22), (11, 22), (30, 12), (68, 24), (30, 26)]);
+    assert_eq!(seen, [BASE, EDGE, EDGE, BAND, BAND, BAND, FILL].map(rgb));
 }
 
 #[test]

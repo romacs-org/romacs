@@ -4,9 +4,9 @@
 //!
 //! Pure render-thread state, driven by explicit instants: `observe` compares
 //! each committed frame's text cells with the last one's, `paint` recolours
-//! the transitioning cells of the copy about to be drawn, and `tick` and
-//! `deadline` pace the redraws until every transition has settled.  No Lisp
-//! runs and the evaluator never waits.
+//! the transitioning cells of the copy about to be drawn, and `motion` asks
+//! the window's clock for redraws until every transition has settled.  No
+//! Lisp runs and the evaluator never waits.
 //!
 //! A cell transitions only when the same character stayed at the same place
 //! in the same window, on the same background, and its foreground, weight or
@@ -25,6 +25,8 @@ use romacs_display_protocol::{Color, FaceAttributes, FaceId, FrameFaceMap, Frame
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
+
+use super::motion_clock::Motion;
 
 /// Past this many cells changing face in one frame, the change is instant.
 const MAX_BULK_CELLS: usize = 160;
@@ -221,8 +223,8 @@ pub(crate) struct FaceTransitions {
     /// The cells of the frame being observed; its allocation is kept.
     scratch: Vec<(CellKey, Cell)>,
     active: FxHashMap<CellKey, Transition>,
-    /// Last frame boundary while a redraw is owed, starting with the commit.
-    phase: Option<Instant>,
+    /// No frame has drawn every transition settled yet.
+    owed: bool,
     unfocused: bool,
     occluded: bool,
 }
@@ -256,15 +258,15 @@ impl FaceTransitions {
         } else {
             std::mem::swap(&mut self.cells, &mut self.scratch);
         }
-        self.apply_changes(changes, now);
+        self.apply_changes(changes);
     }
 
-    fn apply_changes(&mut self, Changes { started, kept, bulk }: Changes, now: Instant) {
+    fn apply_changes(&mut self, Changes { started, kept, bulk }: Changes) {
         self.active = kept.into_iter().collect();
         if bulk {
             self.active.clear();
         } else if !started.is_empty() {
-            if self.active.is_empty() { self.phase = Some(now); }
+            self.owed = true;
             self.active.extend(started);
         }
     }
@@ -302,7 +304,7 @@ impl FaceTransitions {
             }
         }
         self.rows = new_rows;
-        self.apply_changes(changes, now);
+        self.apply_changes(changes);
     }
 
     fn diff_placed(&self, new_rows: &[KeptRow], prev_matched: &[bool], new_matched: &[bool], now: Instant, duration: Duration) -> Changes {
@@ -372,7 +374,7 @@ impl FaceTransitions {
     pub(crate) fn paint(&mut self, frame: &mut Arc<FrameGlyphBuffer>, now: Instant) -> bool {
         self.prune(now);
         if self.active.is_empty() {
-            self.phase = None;
+            self.owed = false;
             return false;
         }
         let active_ys = index_active_ys(&self.active);
@@ -408,27 +410,14 @@ impl FaceTransitions {
     }
 
     /// Whether a transition runs: whether `paint` may change a frame.
+    #[cfg(test)]
     pub(crate) fn is_active(&self) -> bool {
         !self.active.is_empty()
     }
 
-    /// Includes the final redraw after settlement.
-    pub(super) fn redraw_pending(&self) -> bool {
-        self.phase.is_some()
-    }
-
-    pub(super) fn deadline(&self, period: Duration) -> Option<Instant> {
-        self.phase.map(|at| at + period)
-    }
-
-    pub(super) fn tick(&mut self, now: Instant, period: Duration) -> bool {
-        let Some(due) = self.deadline(period).filter(|&due| due <= now) else { return false };
-        self.prune(now);
-        self.phase = self.is_active().then(|| {
-            let next = now + super::frame_sched::phase_delay(now - due, period);
-            next.checked_sub(period).expect("the preceding boundary is at or after due")
-        });
-        true
+    /// Its redraws until one has drawn every transition settled.
+    pub(super) fn motion(&self) -> Motion {
+        if self.owed { Motion::one_shot() } else { Motion::default() }
     }
 
     pub(crate) fn focus(&mut self, focused: bool) {

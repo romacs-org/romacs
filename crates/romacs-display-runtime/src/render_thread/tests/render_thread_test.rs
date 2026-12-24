@@ -755,7 +755,7 @@ fn turning_face_transitions_off_settles_them_at_once() {
     app.handle_config(crate::thread_comm::ConfigCommand::SetVisualConfig(reduced));
     let transitions = &app.frame_windows.primary_window().unwrap().render.compositor.face_transitions;
     assert!(!transitions.is_active(), "reduced motion lands the new colour at once");
-    assert!(transitions.redraw_pending(), "with one redraw to show it");
+    assert_ne!(transitions.motion(), super::motion_clock::Motion::default(), "with one redraw to show it");
 }
 
 /// `(set-frame-parameter nil 'fullscreen ...)` reaches the frame's window,

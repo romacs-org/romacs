@@ -1,15 +1,17 @@
-;;; romacs-agent-board-row.el --- A board row's cells and lines  -*- lexical-binding: t; -*-
+;;; romacs-agent-board-row.el --- The board's lines  -*- lexical-binding: t; -*-
 
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 ;; Maintainer: Thanos Apollo <public@thanosapollo.org>
 
 ;;; Commentary:
-;; A thread or transcript drawn as a two-line card: its state's mark, title
-;; and time, then its project, what it does, its model and context.  A rail
-;; in the project's hue runs down both lines.  Only a thread that waits for
-;; the user or failed stands on a box, and the one at point: the rest is
-;; plain text, so what needs you is what stands out.
-;; Rows are made in romacs-agent-board-view.el.
+;; A thread is one line: its state's mark, its title, and small at the
+;; right what it does and since when.  A second, small line says what a
+;; thread at work is after, when it said so.  Threads that need the user
+;; stand on cards, the only fill there is, with a second line that names
+;; the project and what is asked.  Titles are in the text's own weight
+;; and dim at rest: headings alone are bold.
+;; The rows are made in romacs-agent-board-view.el and put under headings
+;; in romacs-agent-board-project.el.
 
 ;;; Code:
 (require 'cl-lib)
@@ -26,19 +28,20 @@
 (require 'romacs-truncate)
 (require 'romacs-ui)
 (require 'romacs-ui-card)
+(defvar romacs-agent-board--settled)
 
 ;;; Faces
 
-(defface romacs-agent-unread '((t :weight bold))
-  "A session whose last turn ended since its chat was shown.")
-
-(defface romacs-agent-board-project '((t :inherit romacs-popup-also))
-  "The project in a board item's subtitle, its own hue over this face."
+(defface romacs-agent-board-small '((t :height 0.85))
+  "The size of what stands beside a title on the board, or under it."
   :group 'romacs-agent)
 
-(defface romacs-agent-board-meta '((t :inherit romacs-ui-card-note))
-  "Secondary metadata (time, model, context) of a board item, legible on its
-box."
+(defface romacs-agent-board-meta '((t :inherit (romacs-agent-board-small romacs-ui-card-note)))
+  "What a thread on the board does, since when, and what it is after."
+  :group 'romacs-agent)
+
+(defface romacs-agent-board-heading '((t :weight bold))
+  "A project's heading on the board."
   :group 'romacs-agent)
 
 (defface romacs-agent-board-settled '((t :inherit romacs-ui-card-note))
@@ -50,7 +53,10 @@ box."
   :group 'romacs-agent)
 
 (defconst romacs-agent-board--context-threshold 60
-  "Minimum context fill percentage shown in a board item's subtitle.")
+  "Minimum context fill percentage the board says of the thread at point.")
+
+(defconst romacs-agent-board--text-column 4
+  "Where a title starts, past its mark.")
 
 (defun romacs-agent-board--age (time now)
   "Return the age of TIME at NOW as a compact label."
@@ -61,72 +67,88 @@ box."
             ((< seconds 86400) (format "%dh" (/ seconds 3600)))
             (t (format "%dd" (/ seconds 86400)))))))
 
-;;; Cells and subtitles
+;;; Small text beside large
+
+(defvar romacs-agent-board--small-width nil
+  "Pixels a column of small text takes, or nil to measure it anew.")
+
+(defun romacs-agent-board--small-width ()
+  "Pixels a column of `romacs-agent-board-small' takes."
+  (or romacs-agent-board--small-width
+      (setq romacs-agent-board--small-width
+            (/ (string-pixel-width (propertize (make-string 20 ?0) 'face 'romacs-agent-board-small)) 20.0))))
+
+(defun romacs-agent-board--small (text &optional face)
+  "TEXT small, in FACE's colour, by default the text's own."
+  (propertize text 'face (if face (list face 'romacs-agent-board-small) 'romacs-agent-board-small)))
+
+(defun romacs-agent-board--columns (small)
+  "The columns of the board's text that SMALL columns of small text take."
+  (if (display-graphic-p) (ceiling (* small (romacs-agent-board--small-width)) (frame-char-width)) small))
+
+(defun romacs-agent-board--small-room (columns)
+  "The columns of small text that fit in COLUMNS of the board's text."
+  (if (display-graphic-p) (floor (* columns (frame-char-width)) (romacs-agent-board--small-width)) columns))
+
+(defun romacs-agent-board--align-right (left right width &optional small)
+  "Place RIGHT after LEFT, one column short of WIDTH's right edge.
+SMALL: RIGHT is all small text."
+  (let* ((columns (string-width right))
+         (taken (cond ((not (display-graphic-p)) (1+ columns))
+                      (small (list (+ (ceiling (* columns (romacs-agent-board--small-width))) (frame-char-width))))
+                      ;; Its glyphs may be wider than their columns.
+                      ((string-match-p "[^[:ascii:]]" right) (list (+ (string-pixel-width right) (frame-char-width))))
+                      (t (1+ columns))))
+         (gap (max 1 (- width (string-width left) columns 1))))
+    (concat left (propertize (make-string gap ?\s) 'display `(space :align-to (- right ,taken))) right)))
+
+(defun romacs-agent-board--right-cell (text width)
+  "Right-align small TEXT inside WIDTH columns."
+  (let ((cut (if (<= (string-width text) width) text (romacs-truncate text width))))
+    (concat (propertize (make-string (max 0 (- width (string-width cut))) ?\s) 'face 'romacs-agent-board-small) cut)))
+
+;;; What a thread's line says
 
 (defun romacs-agent-board-state (row)
-  "ROW's state: its 1-cell HUD mark when glyphs are on, else its word.
-A worker that waits for the user makes it ROW's."
-  (when-let* ((key (romacs-agent-board--row-priority row)))
-    (let* ((state (romacs-agent-ui--state-of key (romacs-agent-summary-watch-unit (plist-get row :summary))))
-           (word (nth 2 state)))
-      (if romacs-agent-glyphs
-          (let ((mark (if (eq key 'settled)
-                          (propertize (romacs-agent-glyph 'board-settled) 'face 'romacs-agent-dim)
-                        (romacs-agent-ui--mark (romacs-agent-ui--chip-kind key)))))
-            (if word (propertize mark 'help-echo word) mark))
-        (romacs-agent-ui--label state)))))
-
-(defun romacs-agent-board-state-width ()
-  "The state column's width: 1 cell with monochrome glyphs, else up to 9."
-  (if romacs-agent-glyphs
-      1
-    (min 9 (apply #'max 1 (mapcar (lambda (state) (string-width (or (romacs-agent-ui--label state) "")))
-                                  romacs-agent-ui--states)))))
+  "ROW's mark, its word on hover: its state's (`romacs-agent-ui--marks'), but
+a dot while it works or is held up.  A worker that waits for the user
+makes it ROW's.  Empty when words stand for marks."
+  (let* ((key (romacs-agent-board--row-priority row)) (kind (romacs-agent-ui--chip-kind key)))
+    (cond ((not romacs-agent-glyphs) "")
+          ((eq (plist-get row :kind) 'history) (propertize (romacs-agent-glyph 'board-history) 'face 'romacs-agent-dim))
+          ((not (memq kind '(working limited))) (romacs-agent-ui--mark kind))
+          (t (propertize (romacs-agent-glyph 'board-mark)
+                         'face (nth 2 (assq kind romacs-agent-ui--marks))
+                         'help-echo (nth 2 (romacs-agent-ui--state-of key)))))))
 
 (defun romacs-agent-board-title (row)
-  "ROW's title: bold unread, crisp active, softer when idle or settled."
-  (let* ((summary (plist-get row :summary))
-         (key (plist-get row :key))
-         (text (or (romacs-agent-summary-title summary) "")))
-    (propertize text
-                'help-echo text
-                'face (cond ((eq key 'settled) 'romacs-agent-board-settled)
-                            ((romacs-agent--unseen-p (romacs-agent-summary-seen-seq summary)
-                                                     (romacs-agent-summary-done-seq summary))
-                             'romacs-agent-unread)
-                            ((memq key '(idle ended detached)) 'romacs-agent-board-settled)
-                            (t 'default)))))
+  "ROW's title: in the text's own colour, dim at rest."
+  (let ((text (or (if-let* ((summary (plist-get row :summary))) (romacs-agent-summary-title summary)
+                    (plist-get (plist-get row :item) :title))
+                  "")))
+    (propertize text 'help-echo text
+                'face (if (memq (plist-get row :key) '(nil settled idle ended detached))
+                          'romacs-agent-board-settled 'default))))
 
-(defun romacs-agent-board--status-word (row)
-  "Short semantic status cue for ROW when glyph mode hides the state word."
-  (when romacs-agent-glyphs
-    (pcase (plist-get row :key)
-      ('approval (propertize "approval" 'face 'romacs-agent-approval))
-      ('question (propertize "question" 'face 'romacs-agent-approval))
-      ('failed (propertize "failed" 'face 'romacs-agent-failed))
-      ('watching (let* ((unit (romacs-agent-summary-watch-unit (plist-get row :summary)))
-                        (label (and unit (nth 2 (romacs-agent-ui--state-of 'watching unit)))))
-                   (propertize (or label "watching") 'face 'romacs-agent-running)))
-      ('working (propertize "working" 'face 'romacs-agent-running)))))
+(defun romacs-agent-board--workers (row)
+  "How many of ROW's workers still go on, in words, or nil."
+  (let ((live (cl-count-if (lambda (key) (memq key romacs-agent-ui--live-keys)) (plist-get row :children))))
+    (when (> live 0) (format "%d worker%s" live (if (= live 1) "" "s")))))
 
 (defun romacs-agent-board-doing (row)
-  "ROW's worker rollup, active tool, or concise status cue."
-  (let ((children (plist-get row :children)))
-    (or (and (plist-get row :worker-asks)
-             (propertize "Worker needs you" 'face 'romacs-agent-approval))
-        (and children
-             (if romacs-agent-glyphs
-                 (romacs-agent-ui--kind-counts children)
-               (romacs-agent-ui--rollup children)))
-        (and (eq (plist-get row :key) 'working)
-             (when-let* ((tool (romacs-agent-summary-active-tool (plist-get row :summary))))
-               (propertize (romacs-agent-rows-name tool) 'face 'romacs-agent-running)))
-        (and children romacs-agent-glyphs
-             (let ((n (length children)))
-               (propertize (format "%s %d" (romacs-agent-glyph 'delegate) n)
-                           'face 'romacs-agent-board-meta
-                           'help-echo (format "%d delegated thread%s" n (if (= n 1) "" "s")))))
-        (romacs-agent-board--status-word row))))
+  "What goes on in ROW, in a word or two: its workers, its tool, what it
+waits on; nil at rest.  Without marks, its state's word stands for them."
+  (let* ((key (plist-get row :key)) (summary (plist-get row :summary))
+         (state (romacs-agent-ui--state-of key (and summary (romacs-agent-summary-watch-unit summary))))
+         (text (or (romacs-agent-board--workers row)
+                   (pcase key
+                     ('working (if-let* ((tool (romacs-agent-summary-active-tool summary)))
+                                   (romacs-agent-rows-name tool) "working"))
+                     ('watching (nth 2 state))
+                     ((or 'waiting 'queued 'limited) (symbol-name key))
+                     (_ (unless romacs-agent-glyphs (nth 2 state)))))))
+    ;; Its mark says its state in colour, so its words are quiet.
+    (and text (propertize text 'face 'romacs-agent-board-meta))))
 
 (defun romacs-agent-board-context (row)
   "How full ROW's context is when it meets the display threshold.
@@ -135,23 +157,21 @@ Returns nil below `romacs-agent-board--context-threshold' percent."
               (pct (romacs-agent-context-share (romacs-agent-summary-context-used summary)
                                                (romacs-agent-summary-context-window summary)))
               ((>= pct romacs-agent-board--context-threshold)))
-    (propertize (format "%d%%" pct)
-                'face (if (>= pct 85) 'romacs-ui-warning 'romacs-agent-board-meta))))
+    (format "%d%%" pct)))
 
 (defun romacs-agent-board-instance (row)
   "ROW's harness and model; its account on hover."
   (let* ((summary (plist-get row :summary))
          (harness (romacs-agent-summary-harness summary))
-         (model (or (romacs-agent-summary-model summary)
-                    (romacs-agent-summary-selected-model summary)))
-         (short (romacs-agent-ui--instance nil harness model nil))
-         (icon (and romacs-agent-glyphs (fboundp 'romacs-agent-ui--harness-icon)
-                    (romacs-agent-ui--harness-icon harness)))
-         (text (if icon
-                   (concat icon (if (string-empty-p short) "" (concat " " short)))
-                 (romacs-agent-ui--instance (and harness (symbol-name harness)) harness model nil))))
-    (propertize text 'face 'romacs-agent-board-meta
+         (model (or (romacs-agent-summary-model summary) (romacs-agent-summary-selected-model summary)))
+         (icon (and romacs-agent-glyphs (fboundp 'romacs-agent-ui--harness-icon) (romacs-agent-ui--harness-icon harness)))
+         (text (romacs-agent-ui--instance (and (not icon) harness (symbol-name harness)) harness model nil)))
+    (propertize (string-join (delq nil (list icon (and (not (string-empty-p text)) text))) " ")
                 'help-echo (format "account %s" (romacs-agent-summary-provider summary)))))
+
+(defun romacs-agent-board-details (row)
+  "What the footer says of thread ROW: its harness, model and full context."
+  (string-join (delq nil (list (romacs-agent-board-instance row) (romacs-agent-board-context row))) " "))
 
 (defun romacs-agent-board--span (seconds)
   "SECONDS, compactly."
@@ -161,166 +181,128 @@ Returns nil below `romacs-agent-board--context-threshold' percent."
 
 (defun romacs-agent-board-time (row)
   "How long ROW's turn has run, else how long ago it last did something."
-  (let* ((summary (plist-get row :summary)) (start (romacs-agent-summary-turn-start summary)))
+  (let* ((summary (plist-get row :summary)) (start (and summary (romacs-agent-summary-turn-start summary))))
     (propertize (if (and (eq (plist-get row :key) 'working) (numberp start))
                     (romacs-agent-board--span (max 0 (floor (- (float-time) start))))
                   (or (plist-get row :age)
                       (romacs-agent-board--age (romacs-agent-summary-last-time summary) (float-time))))
                 'face 'romacs-agent-board-meta)))
 
-(defun romacs-agent-board--right-cell (text width)
-  "Right-align TEXT inside WIDTH columns."
-  (let* ((text (or text ""))
-         (cut (if (<= (string-width text) width) text (romacs-truncate text width)))
-         (pad (max 0 (- width (string-width cut)))))
-    (concat (make-string pad ?\s) cut)))
+(defun romacs-agent-board--ask (row)
+  "What ROW asks of the user, or why it stopped, in a line: its own request
+before a worker's, as it is what `romacs-agent-board-approve' allows."
+  (let* ((summary (plist-get row :summary)) (ask (romacs-agent-summary-ask summary)))
+    (cond ((and (plist-get row :worker-asks) (not (memq (plist-get row :key) '(approval question)))) (concat "a worker asks: " (or (nth 2 (car (plist-get row :worker-asks))) "")))
+          ((and (eq (plist-get row :key) 'failed)
+                (car (split-string (or (romacs-agent-summary-reply summary) "") "\n" t "[ \t]+"))))
+          ((cadr ask) (string-join (delq nil (list (romacs-agent-rows-name (cadr ask)) (cddr ask))) "  "))
+          ((cddr ask))
+          ((eq (romacs-agent-summary-user-wait-kind summary) 'plan) "presents its plan")
+          (t (nth 2 (romacs-agent-ui--state-of (plist-get row :key)))))))
 
-(defun romacs-agent-board--time-cell (row)
-  "Right-aligned 4-column time cell for ROW."
-  (romacs-agent-board--right-cell (romacs-agent-board-time row) 4))
-
-(defun romacs-agent-board--project-face (row)
-  "The face of ROW's project: its hue, quiet at rest, over the common face."
-  (if-let* ((hue (plist-get row :hue)))
-      (list (if (romacs-agent-board--at-rest-p row) (romacs-ui-hue-quiet hue) hue)
-            'romacs-agent-board-project)
-    'romacs-agent-board-project))
-
-(defun romacs-agent-board-project (row)
-  "ROW's project in its hue, its directory on hover."
-  (when-let* ((name (plist-get row :project)))
-    (propertize name 'face (romacs-agent-board--project-face row) 'help-echo (plist-get row :cwd))))
-
-(defun romacs-agent-board--subtitle (row parts)
-  "Show ROW's project unless shown alone, then the non-nil PARTS."
-  (string-join (delq nil (cons (unless (plist-get row :alone) (romacs-agent-board-project row)) parts))
-               (propertize " · " 'face 'romacs-agent-board-meta)))
-
-(defun romacs-agent-board--subtitle-text (row)
-  "Second-line subtitle for thread ROW: project, activity/rollup, model, context."
-  (let ((instance (romacs-agent-board-instance row)))
-    (romacs-agent-board--subtitle row (list (romacs-agent-board-doing row)
-                                            (and (not (string-empty-p instance)) instance)
-                                            (romacs-agent-board-context row)))))
-
-;;; Lines (2-line todo cards)
-
-(defun romacs-agent-board--align-pad (text col &optional align-col)
-  "Pad TEXT to width COL, snapping visually to ALIGN-COL (default COL)."
-  (let ((n (max 1 (- col (string-width text)))))
-    (concat text (propertize (make-string n ?\s) 'display `(space :align-to ,(or align-col col))))))
-
-(defun romacs-agent-board--rail-column ()
-  "Where a card's rail stands: past its margin, its state and a space (a
-mark is wide in some fonts)."
-  (+ 2 (romacs-agent-board-state-width)))
-
-(defun romacs-agent-board--text-column ()
-  "Where a card's title and subtitle start: past its rail."
-  (1+ (romacs-agent-board--rail-column)))
-
-(defun romacs-agent-board--margin (state)
-  "The space before STATE.  Marks are drawn two columns wide: a narrower
-one stands in the middle of them, under the others."
-  (let ((spare (if (and (display-graphic-p) (= (string-width state) 1))
-                   (- (* 2 (frame-char-width)) (string-pixel-width state))
-                 0)))
-    (if (< spare 4) " "
-      (propertize " " 'display `(space :width (,(+ (frame-char-width) (/ spare 2))))))))
-
-(defun romacs-agent-board--lead (state)
-  "STATE past a margin, up to the text column."
-  (let* ((text (romacs-agent-board--text-column))
-         (width (- text 2))
-         ;; A mark two columns wide takes the space after it.
-         (cell (if (> (string-width state) width) (romacs-truncate state (1- width)) state)))
-    (concat (romacs-agent-board--margin cell) (romacs-agent-board--align-pad cell (1- text) text))))
+(defun romacs-agent-board--note (row room)
+  "ROW's second line, or nil: its project and what it asks, when it needs
+the user; what a thread at work says it is after.  Of ROOM columns a
+project's name takes a third at most, for what is asked to show."
+  (cond ((romacs-agent-board--tone row)
+         (concat (propertize (concat (romacs-truncate (or (plist-get row :project) "") (/ room 3)) " · ") 'face 'romacs-agent-board-meta)
+                 (romacs-agent-board--small (romacs-agent-board--ask row))))
+        ((memq (plist-get row :key) '(working waiting))
+         (when-let* ((objective (romacs-agent-summary-objective (plist-get row :summary)))
+                     ((not (member objective (list "" (romacs-agent-summary-title (plist-get row :summary)))))))
+           (propertize objective 'face 'romacs-agent-board-meta 'help-echo objective)))))
 
 ;;; Boxes
 
 (defun romacs-agent-board--tone (row)
-  "The tone of ROW's box: `warning' when it or a worker of its waits for
+  "The tone of ROW's card: `warning' when it or a worker of its waits for
 the user, `error' when it failed or never started, else nil."
   (pcase (romacs-agent-board--row-priority row)
     ((or 'approval 'question) 'warning)
     ((or 'failed 'unstarted) 'error)))
 
-(defun romacs-agent-board--on-box (row face &optional edge)
-  "The `romacs-block' of ROW: a box in FACE, none when nil, with an outline
-when EDGE, and on it the rail in its project's hue.  The box stands a
-little lower than its lines, which puts their words in its middle, and
-clear of the next row's."
-  (let* ((id (plist-get row :id))
-         (rail `(romacs-block :id ,id :rail ,(romacs-agent-board--project-face row)
-                              :radius 1 :left ,(romacs-agent-board--rail-column) :bleed (0 -7 . -5))))
-    (if face (list `(romacs-block :id ,id :face ,face :edge ,edge :radius 8 :bleed (0 -2 . 0)) rail)
-      rail)))
-
-(defun romacs-agent-board--surface (row)
-  "The surface ROW stands on away from point: its tone's, if it has one."
-  (when-let* ((tone (romacs-agent-board--tone row)))
-    (romacs-ui-surface-face tone)))
+(defun romacs-agent-board--box (row face &optional edge)
+  "The `romacs-block' of ROW: a box in FACE, with an outline when EDGE."
+  (romacs-ui-row-box (plist-get row :id) face :edge edge :spaced (eq (plist-get row :kind) 'section)))
 
 (defun romacs-agent-board--selected-box (row)
   "The `romacs-block' of ROW at point: the fill still says its state, the
 outline that point is here."
   (let ((tone (romacs-agent-board--tone row)))
-    (romacs-agent-board--on-box row (if tone (romacs-ui-selected-face tone) 'romacs-agent-board-row) t)))
+    (romacs-agent-board--box row (if tone (romacs-ui-selected-face tone) 'romacs-agent-board-row) t)))
 
-(defun romacs-agent-board--card (row width state title time subtitle)
-  "ROW's two lines, WIDTH wide: STATE, TITLE and TIME over SUBTITLE.
-TIME and SUBTITLE are cut to fit already."
-  (let ((title (romacs-truncate title (max 8 (- width (romacs-agent-board--text-column) 6)))))
-    (romacs-ui-on-block
-     (concat (romacs-agent-board--align-right
-              (concat (romacs-agent-board--lead state) (propertize title 'romacs-agent-board-title t))
-              time width)
-             "\n" (romacs-agent-board--lead "") subtitle)
-     (romacs-agent-board--on-box row (romacs-agent-board--surface row)))))
+;;; Lines
 
-(defun romacs-agent-board--subtitle-width (width)
-  "The columns a subtitle has in a card WIDTH wide."
-  (max 8 (- width (romacs-agent-board--text-column) 1)))
+(defun romacs-agent-board--lead (mark)
+  "MARK in the middle of the columns before a title."
+  (let* ((text romacs-agent-board--text-column) (columns (string-width mark))
+         (before (max 1 (/ (- text columns) 2)))
+         (pixels (and (display-graphic-p) (> columns 0)
+                      (max 0 (/ (- (* text (frame-char-width)) (string-pixel-width mark)) 2)))))
+    (concat (if pixels (propertize (make-string before ?\s) 'display `(space :width (,pixels))) (make-string before ?\s))
+            mark
+            (propertize (make-string (max 1 (- text before columns)) ?\s) 'display `(space :align-to ,text)))))
 
-(defun romacs-agent-board--align-right (left right width)
-  "Place RIGHT after LEFT, one column short of WIDTH's right edge.
-Glyphs of RIGHT may be wider than their columns: those are measured."
-  (let* ((target (1+ (string-width right)))
-         (gap (max 1 (- width (string-width left) target)))
-         (taken (if (and (display-graphic-p) (string-match-p "[^[:ascii:]]" right))
-                    (list (+ (string-pixel-width right) (frame-char-width)))
-                  target)))
-    (concat left
-            (propertize (make-string gap ?\s) 'display `(space :align-to (- right ,taken)))
-            right)))
+(defun romacs-agent-board--status (row)
+  "What ROW does and since when, small."
+  (let ((doing (if (romacs-agent-board--tone row) nil (romacs-agent-board-doing row))))
+    (concat (if doing (concat doing (propertize "  " 'face 'romacs-agent-board-small)) "")
+            (romacs-agent-board--right-cell (romacs-agent-board-time row) 4))))
 
-(defun romacs-agent-board--live-cell (fn row width live)
-  "Format FN on ROW to WIDTH, marking it live when LIVE is non-nil."
-  (let ((cell (romacs-list-cell (funcall fn row) width)))
-    (if live (propertize cell 'romacs-list-live (list fn width)) cell)))
+(defun romacs-agent-board--status-cell (row)
+  "ROW's status: one that works is asked again in the same columns, so it
+has room for another tool's name."
+  (let ((status (romacs-agent-board--status row)))
+    (if (not (eq (plist-get row :key) 'working)) status
+      (let ((width (min 24 (max 12 (string-width status)))))
+        (cl-flet ((cell (row) (romacs-agent-board--right-cell (romacs-agent-board--status row) width)))
+          (propertize (cell row) 'romacs-list-live (list #'cell width)))))))
 
 (defun romacs-agent-board--thread-line (row width)
-  "Thread ROW as a card WIDTH columns wide."
-  (let ((live (eq (plist-get row :key) 'working))
-        (room (romacs-agent-board--subtitle-width width)))
-    (romacs-agent-board--card
-     row width (or (romacs-agent-board-state row) "") (romacs-agent-board-title row)
-     (romacs-agent-board--live-cell #'romacs-agent-board--time-cell row 4 live)
-     (if live (romacs-agent-board--live-cell #'romacs-agent-board--subtitle-text row room t)
-       (romacs-truncate (romacs-agent-board--subtitle-text row) room)))))
+  "Thread or transcript ROW, WIDTH columns wide."
+  (let* ((status (romacs-agent-board--status-cell row))
+         (project (if (and romacs-agent-board--settled (not romacs-agent-board--project))
+                      (propertize (concat (or (plist-get row :project) "") " ") 'face 'romacs-agent-board-meta) ""))
+         (right (concat project status))
+         (room (max 8 (- width romacs-agent-board--text-column 2 (romacs-agent-board--columns (string-width right)))))
+         (line (romacs-agent-board--align-right
+                (concat (romacs-agent-board--lead (romacs-agent-board-state row))
+                        (propertize (romacs-truncate (romacs-agent-board-title row) room) 'romacs-agent-board-title t))
+                right width t))
+         (small (romacs-agent-board--small-room (- width romacs-agent-board--text-column 1)))
+         (note (romacs-agent-board--note row small))
+         (text (if (not note) line
+                 (concat line "\n" (romacs-agent-board--lead "") (romacs-truncate note small)))))
+    (if-let* ((tone (romacs-agent-board--tone row)))
+        (romacs-ui-on-block text (romacs-agent-board--box row (romacs-ui-surface-face tone)))
+      text)))
 
-(defun romacs-agent-board--history-line (row width)
-  "Transcript ROW as a card WIDTH columns wide."
-  (let* ((item (plist-get row :item))
-         (title (or (plist-get item :title) "")))
-    (romacs-agent-board--card
-     row width (propertize (romacs-agent-glyph 'board-history) 'face 'romacs-agent-dim)
-     (propertize title 'face 'romacs-agent-board-settled 'help-echo title)
-     (romacs-agent-board--right-cell (propertize (plist-get row :age) 'face 'romacs-agent-board-meta) 4)
-     (romacs-truncate
-      (romacs-agent-board--subtitle
-       row (list (when-let* ((h (plist-get item :harness))) (propertize (format "%s" h) 'face 'romacs-agent-board-meta))))
-      (romacs-agent-board--subtitle-width width)))))
+(defun romacs-agent-board--counts-text (counts)
+  "COUNTS, (WORKING . DONE), small: what works in its colour, what ended quiet."
+  (cl-flet ((said (n word face) (and (> n 0) (romacs-agent-board--small (format "%d %s" n word) face))))
+    (string-join (delq nil (list (said (car counts) "working" 'romacs-agent-running) (said (cdr counts) "done" 'romacs-ui-card-note)))
+                 (propertize "  " 'face 'romacs-agent-board-small))))
+
+(defun romacs-agent-board--section-line (row width)
+  "The heading of the section ROW, WIDTH columns wide, under a blank line."
+  (let* ((counts (plist-get row :counts))
+         (right (if (or (plist-get row :closed) (not counts))
+                    (concat (romacs-agent-board--counts-text (or counts '(0 . 0)))
+                            (propertize (format "  %d" (plist-get row :total)) 'face 'romacs-agent-board-meta))
+                  (romacs-agent-board--counts-text counts)))
+         (name (concat " " (propertize (if counts (or (plist-get row :project) "") "Needs you")
+                                       'face 'romacs-agent-board-heading 'help-echo (plist-get row :cwd))
+                       (if (plist-get row :closed)
+                           (propertize (concat " " (romacs-agent-glyph 'board-closed)) 'face 'romacs-agent-dim) ""))))
+    (concat "\n" (romacs-agent-board--align-right
+                  (romacs-truncate name (max 8 (- width 2 (romacs-agent-board--columns (string-width right)))))
+                  right width t))))
+
+(defun romacs-agent-board--fold-line (row)
+  "The line of ROW, the finished threads a project folds."
+  (concat (romacs-agent-board--lead (propertize (romacs-agent-glyph 'board-closed) 'face 'romacs-agent-dim))
+          (propertize (if (zerop (plist-get row :count)) "Show fewer" (format "%d more done" (plist-get row :count)))
+                      'face 'romacs-agent-board-meta)))
 
 (provide 'romacs-agent-board-row)
 ;;; romacs-agent-board-row.el ends here

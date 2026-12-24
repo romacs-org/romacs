@@ -71,6 +71,17 @@ impl FrameRow {
         }
     }
 
+    /// Whether it may show text of WINDOW between TOP and BOTTOM: a run may,
+    /// a placed row says so with no look at its glyphs.
+    #[must_use]
+    pub fn may_show_text(&self, window: u64, (top, bottom): (f32, f32)) -> bool {
+        let Self::Placed(placed) = self else { return true };
+        placed.role.is_text_row()
+            && placed.window.get().cast_unsigned() == window
+            && placed.origin.1 + placed.row.extent.1 > top
+            && placed.origin.1 + placed.row.extent.0 < bottom
+    }
+
     /// Its glyph AT, as a frame's.
     #[must_use]
     pub fn glyph(&self, at: usize) -> Option<FrameGlyph> {

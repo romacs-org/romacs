@@ -13,6 +13,7 @@ struct Cell {
     end: usize,
     width: f32,
     height: f32,
+    ascent: Option<f32>,
     mixed: bool,
     open: bool,
     first: bool,
@@ -68,8 +69,8 @@ impl<'a> Walk<'a> {
             let rule = self.mode == LineWrap::Truncate && item.stretch.is_some_and(|s| s.rule.is_some());
             let width = tree::rule_fit(self.width(frame, &item), self.pen.x, rule.then_some(self.last_x + self.pen.shift));
             let (ascent, height, ..) = self.chrome.metrics[item.index];
-            let mixed = (item.ascent, item.height) != (ascent, height) && !matches!(item.shown, Shown::Image(_));
-            cells.push(Cell { byte, end, width, height: item.height, mixed, open, first });
+            let mixed = (item.ascent, item.height) != (ascent, height);
+            cells.push(Cell { byte, end, width, height: item.height, ascent: item.baseline(), mixed, open, first });
             self.pen.x += width;
             if self.mode != LineWrap::Truncate && before > origin && self.pen.x > self.last_x && self.pen.x > before {
                 let split = if self.mode == LineWrap::Word { word_break(text, &snapshot.wrap_flips, &cells, group, end) } else { group };
@@ -81,7 +82,7 @@ impl<'a> Walk<'a> {
         }
         for cell in &cells {
             self.pen.height = self.pen.height.max(cell.height);
-            self.ink.settle |= cell.mixed;
+            self.ink.baseline.meet(cell.ascent, cell.mixed);
         }
         Ok(cells)
     }
@@ -110,6 +111,7 @@ impl Walk<'_> {
     fn continue_at(&mut self, byte: usize, drawing: bool) {
         let snapshot = self.chrome.snapshot;
         let tab = snapshot.text.utf8[byte..].starts_with('\t');
+        self.ink.baseline.begin_row();
         let pen = &mut self.pen;
         if pen.x > pen.x0 { pen.continued += if tab { self.last_x } else { pen.x }; }
         let top = if pen.drawing { pen.y + pen.height } else { -px::of(snapshot.vscroll_px) };
@@ -126,14 +128,14 @@ impl Walk<'_> {
         while from < target {
             // A word can break before the window start because of a
             // character after it. Find that break before forcing the start.
-            let (open, settle) = (self.ink.box_open, self.ink.settle);
+            let (open, baseline) = (self.ink.box_open, self.ink.baseline);
             let limit = if self.mode == LineWrap::Word { end } else { target };
             let origin = self.pen.x;
             let prefix = self.fit(frame, script, from..limit)?;
             let next = prefix.last().map_or(target, |cell| cell.end);
             if next > target && limit > target {
                 self.pen.x = origin;
-                (self.ink.box_open, self.ink.settle) = (open, settle);
+                (self.ink.box_open, self.ink.baseline) = (open, baseline);
                 self.fit(frame, script, from..target)?;
             }
             from = next.min(target);

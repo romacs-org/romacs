@@ -33,7 +33,7 @@ the in-buffer UI kit.  Full UI language and `7+1` surface contract: `doc/ui.org`
   background (`romacs-color-legible`, `romacs-theme-roles-floors`).
 - Rules are `(space ... :rule STYLE)` stretches in a foreground-only face;
   animated kinds anchor on a real character the kit inserted, never a stretch.
-- A box behind text is one `romacs-block`, never a face run on each line.
+- A box behind text is one `romacs-block`, which `romacs-ui-card.el` alone writes.
 - `romacs-layer-glass` nil falls back to a 1px child frame (single-line
   `romacs-input`: `read-string`); `--batch` skips frames.
 

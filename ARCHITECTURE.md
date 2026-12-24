@@ -131,8 +131,8 @@ Each top-level entry, and what it holds:
   branding; `test/`: the test suites; `tools/`: commands and their modules;
   `ledger/`: decisions checks enforce; `doc/`: documentation; `nix/`:
   packaging; `lean/`: the Lake project for the Lean specs, whose sources sit
-  beside their crate in `crates/romacs-store/lean/` and
-  `crates/romacs-display-runtime/lean/`.
+  beside their crate in `crates/romacs-display-runtime/lean/` and
+  `crates/romacs-layout/lean/`.
 - `Cargo.toml` and `Cargo.lock`: the workspace; `.cargo/`: Cargo and
   cargo-deny configuration; `.config/`: nextest; `rust-toolchain.toml`.
 - `flake.nix` and `flake.lock`: the toolchain and packages.

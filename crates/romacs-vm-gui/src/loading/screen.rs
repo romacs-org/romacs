@@ -101,7 +101,7 @@ impl Screen {
             if let Some(ink) = colour { self.highlight(start, look.ink(ink)); }
         }
         self.text.push_str("\n\n");
-        // The scene runs at the display's rate. On software, in a small
+        // The scene runs on the window's motion clock. On software, in a small
         // window or if the GPU refuses it, keep the still text above.
         TextAnimation {
             window: 1, top: 0, cols: self.cols, rows, anchor: None, rise: None, row_byte: None,

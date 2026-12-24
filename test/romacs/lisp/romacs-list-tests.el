@@ -329,7 +329,18 @@ level, that colour's alone."
               (switch-to-buffer "*scratch*")
               (should (equal (mapcar look '(((:kind item :id one)) nil ((:kind item :id two))))
                              '(((romacs-block :id one) nil) (nil nil) ((romacs-block :id two) nil))))
-              (should (= (length overlays) 1)))))
+              (should (= (length overlays) 1))
+              ;; A command run in the window alone, as a drawer's is, moves the
+              ;; one box there: the unfocused one does not stay behind.
+              (with-current-buffer list (romacs-list-render list '((:kind item :id one) (:kind item :id two)) 24))
+              (with-selected-window window
+                (goto-char (romacs-list--find 'two))
+                ;; After a command, in a list made multi-line by its mode.
+                (romacs-list--sync-selection)
+                (should (equal (cl-loop for overlay in (overlays-in (point-min) (point-max))
+                                        when (and (eq (overlay-get overlay 'window) window) (overlay-get overlay 'romacs-block))
+                                        collect it)
+                               '((romacs-block :id two))))))))
       (romacs-working-stop (romacs-list--banner-id)))))
 
 (ert-deftest romacs-list-reuses-unchanged-multiline-rows-across-inserts-and-removals ()

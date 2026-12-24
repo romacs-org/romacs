@@ -105,9 +105,6 @@ any, which only the states (`romacs-ui-faces--states') keep apart.")
 (defface romacs-ui-note '((t :inherit romacs-layer-glow))
   "Text in the note tone: an aside's, legible on its card.")
 
-(defface romacs-ui-ruled '((t :underline (:position t)))
-  "A row with a hairline along its bottom, as a table's header.")
-
 (defface romacs-ui-card-note '((t :inherit shadow))
   "Secondary text on a card: quieter than its words, legible on any tint.")
 
@@ -120,6 +117,9 @@ any, which only the states (`romacs-ui-faces--states') keep apart.")
   "A card's plain surface.")
 (defface romacs-ui-code-surface '((t :inherit romacs-ui-surface))
   "The surface a block of code stands on, in a chat and in a file.")
+
+(defface romacs-ui-table-surface '((t :inherit romacs-ui-surface))
+  "The surface a chat's table stands on: its hairlines are a rule's.")
 
 (defconst romacs-ui-who-faces (vconcat (seq-drop romacs-ui-hue-faces 4))
   "The hues that say who, where a card also says how it went: cyan, blue,
@@ -393,7 +393,6 @@ the wave under each, and the glyph beside its text."
   "The rule faces' attributes from COLOURS."
   (let ((bg (plist-get colours :bg)) (fg (plist-get colours :fg)) (glass (plist-get colours :glass)))
     `((romacs-ui-rule :foreground ,(romacs-ui-faces--on (romacs-color-mix bg fg 0.26) (list bg glass) 1.6))
-      (romacs-ui-ruled :underline (:color ,(romacs-color-mix bg fg 0.42) :position t))
       (romacs-ui-rule-accent :foreground ,(romacs-ui-faces--on (plist-get colours :accent) (list bg glass) 3.0))
       (romacs-ui-rule-label :foreground ,(romacs-ui-faces--on (romacs-color-mix fg bg 0.4) (list bg glass) 4.5)))))
 
@@ -494,6 +493,9 @@ of `romacs-ui-selected-tones': outlined near the text's own colour."
     (romacs-ui-faces--with-note
      colours
      `((romacs-ui-surface ,@(romacs-ui-faces--surface-look colours nil))
+       ,(let ((fill (romacs-ui-faces-surface (plist-get colours :bg) (plist-get colours :fg))))
+          (list 'romacs-ui-table-surface :background fill
+                :foreground (romacs-ui-faces--on (romacs-color-mix fill (plist-get colours :fg) 0.26) (list fill) 1.6)))
       ,muted
       ,@(romacs-ui-faces--selected colours)
       ,@(mapcar (lambda (tone) (cons (romacs-ui-surface-face tone)
