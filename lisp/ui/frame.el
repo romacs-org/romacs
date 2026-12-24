@@ -1857,7 +1857,7 @@ FRAME defaults to the selected frame."
 FRAME defaults to the selected frame."
   (setq frame (window-normalize-frame frame))
   (- (frame-native-height frame)
-     (if (fboundp 'tab-bar-height) (tab-bar-height frame t) 0)
+     (tab-bar-height frame t)
      (* 2 (frame-internal-border-width frame))))
 
 (defun frame-outer-width (&optional frame)
@@ -2636,9 +2636,7 @@ frame's display)."
 
 DISPLAY can be a display name, a frame, or nil (meaning the selected
 frame's display)."
-  (and (display-graphic-p display)
-       (fboundp 'image-mask-p)
-       (fboundp 'image-size)))
+  (display-graphic-p display))
 
 (defalias 'display-blink-cursor-p #'display-graphic-p)
 (defalias 'display-multi-frame-p #'display-graphic-p)
