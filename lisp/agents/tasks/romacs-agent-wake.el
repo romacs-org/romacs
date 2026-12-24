@@ -36,7 +36,6 @@ answered leaves an older one still on its way, or not yet known, marked."
                    (gethash session romacs-agent--unconfirmed)
                    (gethash session romacs-agent-tools--held)
                    (cl-some (lambda (end) (romacs-agent-tools--wanted-p session (car end))) (romacs-agent-ends session))
-                   ;; Receipt reads above can discover damage.
                    (romacs-agent--ends-unknown-p session)))
     (romacs-agent-mark (romacs-agent-id session) 'owed nil)))
 
@@ -534,9 +533,7 @@ for that parent: the ends it held may go now."
 (add-hook 'romacs-agent-worker-rows-functions #'romacs-agent-tools--workers-refreshed)
 
 (defun romacs-agent-tools--say-unsure (session event)
-  "Tell SESSION's parent, when it has one, EVENT's error saying messages
-kept for SESSION may not have reached it (`romacs-agent--delivery-status'):
-a turn of its own, nothing sent again."
+  "Tell SESSION's parent of EVENT's uncertain delivery or unreadable result."
   (when-let* (((eq (plist-get event :type) 'error)) ((plist-get event :unsure))
               (parent (romacs-agent-load-session (plist-get (romacs-agent-options session) :parent))))
     (romacs-agent-tools--deliver parent (plist-get event :text) #'ignore nil nil 'next)))
@@ -544,6 +541,17 @@ a turn of its own, nothing sent again."
 (add-hook 'romacs-agent-event-functions #'romacs-agent-tools--say-unsure)
 
 ;;; Recover results across a restart
+
+(defun romacs-agent--hold-ends (session reason)
+  "Keep SESSION's mark and tell its parent once this load about REASON."
+  (unless (romacs-agent--damaged-ends-p session)
+    (puthash session 'damaged romacs-agent--recovering-ends)
+    (romacs-agent--summary-stale (romacs-agent-id session))
+    (let ((text (format "Could not read back the result of task %s (%s). Use romacs_task_read for its history."
+                        (romacs-agent-id session) reason)))
+      (message "%s" text)
+      (with-demoted-errors "romacs-agent: could not notify parent: %S"
+        (romacs-agent-tools--say-unsure session (list :type 'error :unsure t :text text))))))
 
 (defun romacs-agent--recover-owed-ends (session &optional manifest)
   "Read SESSION's outstanding journal through its latest turn.
@@ -556,12 +564,10 @@ MANIFEST is supplied on load.  A live attachment waits for replay."
                             (romacs-agent--recovering-ends-p session)))
                    (romacs-agent--owed-p session) (not (romacs-agent--ring-host-p session)))
           (condition-case err
-              (let ((woken (romacs-agent-tools--woken session)))
-                (romacs-agent-tools--answered-table session)
-                (unless (romacs-agent--recovering-ends-p session)
-                  (when (and manifest (gethash session romacs-agent--turns-partial))
-                    (setf (romacs-agent-ends session) nil))
-                  (romacs-agent--read-owed-ends session woken (1+ (romacs-agent-seq session)))))
+              (progn
+                (when (and manifest (gethash session romacs-agent--turns-partial))
+                  (setf (romacs-agent-ends session) nil))
+                (romacs-agent--read-owed-ends session (romacs-agent-tools--woken session) (1+ (romacs-agent-seq session))))
             (error (romacs-agent--hold-ends session (error-message-string err)))))
       (remhash session romacs-agent--ends-partial)
       (romacs-agent--summary-stale (romacs-agent-id session)))))
@@ -593,11 +599,11 @@ While reading or after a failure, keep the mark and hold delivery."
                     (run-at-time 0 nil step)
                   (romacs-agent--restore-ends session probe woken)
                   (remhash session romacs-agent--recovering-ends)
-                  (romacs-agent--summary-stale (romacs-agent-id session))
-                  (when late
-                    (romacs-agent-tools--wake-replayed session)
-                    (romacs-agent--changed session)))
-              (error (romacs-agent--hold-ends session (error-message-string err))))))
+                  (romacs-agent--summary-stale (romacs-agent-id session)))
+              (error (romacs-agent--hold-ends session (error-message-string err))))
+            (when (and late (not (romacs-agent--recovering-ends-p session)))
+              (romacs-agent-tools--wake-replayed session)
+              (romacs-agent--changed session))))
     (funcall step)
     (setq late t)))
 

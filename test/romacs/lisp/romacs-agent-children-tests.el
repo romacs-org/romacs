@@ -745,7 +745,7 @@
 
 (ert-deftest romacs-agent-children-wait-for-a-continuing-subagent ()
   (dolist (driver '(claude codex agy))
-    (dolist (case (append '(follow quiet alone failure wait) (and (eq driver 'claude) '(command))))
+    (dolist (case (append '(follow quiet alone failure wait expired) (and (eq driver 'claude) '(command))))
       (ert-info ((format "%s %s" driver case))
         (romacs-agent-children-tests--with
           (let* ((dir (make-temp-file "worker-end" t))
@@ -767,9 +767,10 @@
                          (when (funcall valid) (push text sent) (funcall done)))))
               (unwind-protect
                   (progn
-                    (romacs-agent--raise task (romacs-agent-children-tests--start-worker driver (eq case 'command)))
+                    (romacs-agent--raise task (plist-put (romacs-agent-children-tests--start-worker driver (eq case 'command))
+                                                         :time (- (float-time) (if (eq case 'expired) 21601 0))))
                     (romacs-agent-children-tests--turn task 5 "working" (eq case 'failure))
-                    (unless (memq case '(failure command))
+                    (unless (memq case '(failure command expired))
                       (romacs-agent-children-tests--continue task parent case))
                     (clrhash romacs-agent-tools--scheduled)
                     (romacs-agent-tools--flush parent)

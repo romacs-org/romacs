@@ -88,22 +88,23 @@ mark after checking the queue, the open turn and every older debt."
              (not (romacs-agent-cancelled session)))
     (romacs-agent--mark-owed session)))
 
-(defun romacs-agent--hold-ends (session reason)
-  "Keep SESSION's mark and withhold uncertain results for REASON."
-  (puthash session 'damaged romacs-agent--recovering-ends)
-  (message "romacs-agent: holding %s's results: %s" (romacs-agent-id session) reason))
+(defun romacs-agent--damaged-ends-p (session)
+  "Whether reading SESSION's result journal failed this load."
+  (eq (gethash session romacs-agent--recovering-ends) 'damaged))
+
+(defun romacs-agent--active-subagent-p (row time background)
+  "Whether ROW shows a recent subagent, using TIME as fallback.
+For BACKGROUND, count only tasks continuing after turn end."
+  (and (plist-get row :subagent) (equal (plist-get row :state) "running")
+       (or (not background) (plist-get row :task))
+       (> (or (plist-get row :time) time 0) (- (float-time) (* 6 3600)))))
 
 (defun romacs-agent-live-subagent-p (session &optional background)
   "Whether loaded SESSION has a subagent active in the last six hours.
-Allow long quiet commands, but bound a missing end.  Unloaded sessions
-lack worker activity in host status.  For BACKGROUND, count only tasks
-that continue after turn end, until a terminal notice or run end."
+For BACKGROUND, count only tasks that can continue after turn end."
   (when-let* ((rows (romacs-agent-subagents session)))
-    (cl-loop with cutoff = (- (float-time) (* 6 3600))
-             for row being the hash-values of rows
-             thereis (and (plist-get row :subagent) (equal (plist-get row :state) "running")
-                          (if background (plist-get row :task)
-                            (> (or (plist-get row :time) (romacs-agent-last-time session) 0) cutoff))))))
+    (cl-loop for row being the hash-values of rows
+             thereis (romacs-agent--active-subagent-p row (romacs-agent-last-time session) background))))
 
 (defun romacs-agent--note-end (session &optional told)
   "Keep SESSION's turn end for its parent, when it has one.
@@ -141,20 +142,26 @@ unanswered and its `owed' mark loads it, handed on anew.")
   "Each session's last turn end delivered to its parent, as its file was
 read or written here: an end is checked against it without reading it.")
 
-(defun romacs-agent--receipts (session file multiple)
-  "Read SESSION's FILE as one decimal receipt, or MULTIPLE lines."
-  (condition-case err
-      (when (file-exists-p file)
-        (let ((text (with-temp-buffer (insert-file-contents file) (buffer-string))))
-          (unless (string-match-p (if multiple "\\`\\(?:[0-9]+\n\\)+\\'" "\\`[0-9]+\n?\\'") text)
-            (error "Malformed receipt in %s" file))
-          (mapcar #'string-to-number (split-string text "\n" t))))
-    (error (romacs-agent--hold-ends session (error-message-string err)) nil)))
+(defun romacs-agent--receipts (file &optional table)
+  "Read FILE's wake sequence, or collect complete wait receipts in TABLE."
+  (with-demoted-errors "romacs-agent: could not read receipts: %S"
+    (when (file-exists-p file)
+      (with-temp-buffer
+        (insert-file-contents file)
+        (goto-char (point-min))
+        (if table
+            (progn
+              (while (re-search-forward "^[0-9]+\n" nil t)
+                (puthash (string-to-number (match-string 0)) t table))
+              (goto-char (point-max))
+              (unless (bolp) (puthash :torn t table)))
+          (when (looking-at "[0-9]+\n?\\'")
+            (string-to-number (match-string 0))))))))
 
 (defun romacs-agent-tools--woken (session)
   "The journal seq of SESSION's last turn end delivered to its parent."
   (or (gethash session romacs-agent-tools--woken-seqs)
-      (let ((seq (car (romacs-agent--receipts session (romacs-agent-tools--woken-file session) nil))))
+      (let ((seq (romacs-agent--receipts (romacs-agent-tools--woken-file session))))
         (or (gethash session romacs-agent-tools--woken-seqs)
             (puthash session (or seq 0) romacs-agent-tools--woken-seqs)))))
 
@@ -168,10 +175,12 @@ Validation already read each child's receipt.  Save just its newest."
     (pcase-dolist (`(,child ,seq . ,_) ends)
       (when (> seq (gethash child romacs-agent-tools--woken-seqs 0))
         (puthash child seq romacs-agent-tools--woken-seqs)
-        (puthash child seq changed)
+        (puthash child t changed)
         (romacs-agent--summary-stale (romacs-agent-id child))))
-    (maphash (lambda (child seq)
-               (with-temp-file (romacs-agent-tools--woken-file child) (insert (number-to-string seq)))
+    (maphash (lambda (child _)
+               (romacs-mcp-write-private
+                (romacs-agent-tools--woken-file child)
+                (lambda () (insert (number-to-string (gethash child romacs-agent-tools--woken-seqs)))))
                (romacs-agent-tools--owed-paid child))
              changed)))
 
@@ -182,13 +191,17 @@ read once from its `answered' file.")
 (defun romacs-agent-tools--answered-table (session)
   (or (gethash (romacs-agent-id session) romacs-agent-tools--answered)
       (let ((table (make-hash-table)) (file (expand-file-name "answered" (romacs-agent-dir session))))
-        (dolist (seq (romacs-agent--receipts session file t)) (puthash seq t table))
+        (romacs-agent--receipts file table)
         (or (gethash (romacs-agent-id session) romacs-agent-tools--answered)
             (puthash (romacs-agent-id session) table romacs-agent-tools--answered)))))
 
 (defun romacs-agent-tools--write-answered (session seq)
   "Keep that SESSION's turn end SEQ is answered, in its `answered' file."
-  (write-region (format "%d\n" seq) nil (expand-file-name "answered" (romacs-agent-dir session)) t 'silent))
+  (let ((table (romacs-agent-tools--answered-table session)))
+    ;; Never join a torn number to this one, or complete it by accident.
+    (write-region (format "%s%d\n" (if (gethash :torn table) "!\n" "") seq)
+                  nil (expand-file-name "answered" (romacs-agent-dir session)) t 'silent)
+    (remhash :torn table)))
 
 (defun romacs-agent--unacknowledged-p (session seq)
   "Whether SESSION's end SEQ has neither a wake nor a wait receipt."

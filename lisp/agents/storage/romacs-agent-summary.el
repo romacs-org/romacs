@@ -277,15 +277,15 @@ its user: as data, its reply shared, not copied
           (romacs-agent-summary--plain (romacs-agent--without (romacs-agent-limited session) '(:moving :moving-since)))
           (romacs-agent-summary-reply summary) (romacs-agent-summary--shared (romacs-agent-reply session))
           (romacs-agent-summary-watches summary) (romacs-agent-summary--plain (romacs-agent-watch-waits session)))
-    (when (and (plist-get options :parent)
-               (or (romacs-agent--partial-ends-p session)
-                   (and (eq (romacs-agent-state session) 'ended) (not (romacs-agent-cancelled session))
-                        (romacs-agent--open-work-p session)
-                        (romacs-agent-stopped session))
-                   (and (eq (romacs-agent-state session) 'idle) (not (romacs-agent-failed session))
-                        (romacs-agent-live-subagent-p session t))))
-      (setf (romacs-agent-summary-state summary) 'running
-            (romacs-agent-summary-reply summary) nil))
+    (when (plist-get options :parent)
+      (cond ((romacs-agent--damaged-ends-p session)
+             (setf (romacs-agent-summary-failed summary) t (romacs-agent-summary-reply summary) nil))
+            ((or (romacs-agent--partial-ends-p session)
+                 (and (eq (romacs-agent-state session) 'ended) (not (romacs-agent-cancelled session))
+                      (romacs-agent--open-work-p session) (romacs-agent--stopped-work session))
+                 (and (eq (romacs-agent-state session) 'idle) (not (romacs-agent-failed session))
+                      (romacs-agent-live-subagent-p session t)))
+             (setf (romacs-agent-summary-state summary) 'running (romacs-agent-summary-reply summary) nil))))
     ;; Its cancellation read first, above.
     ;; Of the ends it keeps for its parent alone: a seq a note advanced is
     ;; none, and one with no ends kept reads no file.
@@ -427,7 +427,8 @@ subagent counts while its own background task is still running, unless
 SESSIONS-ONLY (an older end with no such worker of its own)."
   (cl-some (lambda (row)
              (if (plist-get row :subagent)
-                 (and (not sessions-only) (plist-get row :task) (equal (plist-get row :state) "running"))
+                 (and (not sessions-only)
+                      (romacs-agent--active-subagent-p row (romacs-agent-summary-last-time summary) t))
                (when-let* ((id (plist-get row :id)) (child (romacs-agent-summary id)))
                  (and (member (or (romacs-agent-summary-wake-rule child) "end") '("end" "all"))
                       (or (romacs-agent-tools--at-work-p child)
