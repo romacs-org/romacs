@@ -4,15 +4,19 @@
 ;;; Commentary:
 ;; Code from GNU asks which Emacs runs it: XEmacs, an old version, one
 ;; without some C function.  The answer never changes here, so the test and
-;; the branch it rules out are dead.  A guard of a romacs- primitive is no
-;; such test, an installed host may run Lisp newer than itself.
+;; the branch it rules out are dead.  A guard of a primitive that only
+;; Romacs has is no such test, an installed host may run Lisp newer than
+;; itself.
 
 ;;; Code:
 
 (defun romacs-lint-guard--primitive-p (name)
   "Is NAME a function of GNU's that this machine implements natively?"
+  ;; GNU's docstrings are found by position in etc/DOC.  Romacs keeps those of
+  ;; its own primitives as text, and 0 says that neither has one.
   (and (symbolp name) (fboundp name) (subrp (symbol-function name))
-       (not (string-prefix-p "romacs-" (symbol-name name)))))
+       (let ((doc (internal-subr-documentation (symbol-function name))))
+         (and (integerp doc) (> doc 0)))))
 
 (defun romacs-lint-guard--version (op number)
   "The settled answer, `true' or `false', to OP of the major version and NUMBER.

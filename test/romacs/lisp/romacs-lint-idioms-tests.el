@@ -47,6 +47,7 @@
                       ;; Lisp a later file defines, and a primitive an older host lacks.
                       "(when (fboundp 'org-mode) (org-mode))"
                       "(when (fboundp 'romacs--subr-effect) (print 1))"
+                      "(when (fboundp 'thaw) (print 1))"
                       "(defun fboundp (x) x) (when (fboundp 'process-list) (print 1))"
                       ,(format "(when (< emacs-major-version %d) (print 1))" (1+ now))
                       ,(format "(when (<= emacs-major-version %d) (print 1))" now)
