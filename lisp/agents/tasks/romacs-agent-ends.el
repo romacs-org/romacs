@@ -244,6 +244,7 @@ read once from its `answered' file.")
     ;; Never join a torn number to this one, or complete it by accident.
     (write-region (format "%s%d\n" (if (gethash :torn table) "!\n" "") seq)
                   nil (expand-file-name "answered" (romacs-agent-dir session)) t 'silent)
+    (puthash seq t table)
     (remhash :torn table)))
 
 (defun romacs-agent-tools--drop-answered (child handed answered)
