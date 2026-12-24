@@ -5616,8 +5616,6 @@ The return value is always nil.
 This function lists only processes that were launched by Romacs.  To
 see other processes running on the system, use `list-system-processes'."
   (interactive)
-  (or (fboundp 'process-list)
-      (error "Asynchronous subprocesses are not supported on this system"))
   (unless (bufferp buffer)
     (setq buffer (get-buffer-create "*Process List*")))
   (with-current-buffer buffer

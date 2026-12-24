@@ -255,14 +255,7 @@ Major modes are expected to set this buffer-locally.")
  "Guess which variables to set to for the indentation step to have size SIZE.
 This relies on `editorconfig-indentation-alist' supplemented with a crude
 heuristic for those modes not found there."
-  (let ((parents (if (fboundp 'derived-mode-all-parents) ;Emacs-30
-                     (derived-mode-all-parents major-mode)
-                   (let ((modes nil)
-                         (mode major-mode))
-                     (while mode
-                       (push mode modes)
-                       (setq mode (get mode 'derived-mode--parent)))
-                     (nreverse modes))))
+  (let ((parents (derived-mode-all-parents major-mode))
         entry)
     (let ((parents parents))
       (while (and parents (not entry))
