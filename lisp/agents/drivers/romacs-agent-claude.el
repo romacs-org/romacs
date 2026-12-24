@@ -530,16 +530,6 @@ environment."
                                                   (file-expand-wildcards (expand-file-name (format "projects/*/%s" id) home))))
                         (list (concat "file-history/" id) (concat "session-env/" id))))))
 
-(defconst romacs-agent--claude-project-max 200
-  "The longest project name Claude Code files under projects/ as it is:
-a longer one is cut there and given a hash this cannot make.")
-
-(defun romacs-agent--claude-project (directory)
-  "The directory under projects/ where Claude Code files the
-conversations run in DIRECTORY: its path, each character but an ASCII
-letter or digit a hyphen."
-  (replace-regexp-in-string "[^A-Za-z0-9]" "-" (directory-file-name (expand-file-name directory))))
-
 (defun romacs-agent--claude-cwd-copies (home session froms to)
   "The copies, (SOURCE . TARGET) under HOME, that let SESSION's Claude
 Code conversation resume from TO, where Claude Code looks: its transcript
@@ -567,11 +557,8 @@ name is longer than Claude Code keeps."
     ;; has no log to look for in every project.
     (or (and (or (romacs-agent-harness-session session)
                  (file-exists-p (expand-file-name "manifest.json" (romacs-agent-dir session))))
-             (romacs-agent-claude-history--find home id))
-        (when-let* ((cwd (romacs-agent-cwd session))
-                    (proj (romacs-agent--claude-project cwd))
-                    ((<= (length proj) romacs-agent--claude-project-max)))
-          (expand-file-name (format "projects/%s/%s.jsonl" proj id) home)))))
+             (romacs-agent-claude-history--find home id (romacs-agent-cwd session)))
+        (romacs-agent-claude-history--file home id (romacs-agent-cwd session)))))
 
 (defun romacs-agent--claude-mode-kind (mode)
   "Claude Code's permission MODE among every harness's (`romacs-agent-mode-kind')."

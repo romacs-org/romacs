@@ -306,15 +306,15 @@ by HARNESS's history, or nil."
 
 (declare-function romacs-agent--record-answer "romacs-agent-record" (note))
 
-(defun romacs-agent-history--resolve-segment (_session seg)
-  "Resolve manifest segment SEG into a `paged' or `missing' entry."
+(defun romacs-agent-history--resolve-segment (session seg)
+  "Resolve SESSION's manifest segment SEG into a `paged' or `missing' entry."
   (let* ((harness (plist-get seg :harness))
          (id (plist-get seg :id))
          (config-dir (plist-get seg :config-dir)))
     (or (when (romacs-agent-history-paged-p harness)
           (let* ((finder (romacs-agent-history--get harness :find))
                  (dir (romacs-agent--home harness config-dir))
-                 (path (and finder dir id (funcall finder dir id)))
+                 (path (and finder dir id (funcall finder dir id (romacs-agent-cwd session))))
                  (size (and path (file-readable-p path) (file-attribute-size (file-attributes path)))))
             (when size (list :kind 'paged :harness harness :path path :size size))))
         (list :kind 'missing :harness harness :id id))))
@@ -380,7 +380,7 @@ when SESSION has recorded segments but no readable transcript."
     (when-let* ((seg seg)
                 (finder (romacs-agent-history--get harness :find))
                 (dir (romacs-agent--home harness (plist-get seg :config-dir)))
-                (path (funcall finder dir (plist-get seg :id)))
+                (path (funcall finder dir (plist-get seg :id) (romacs-agent-cwd session)))
                 ((file-readable-p path))
                 (size (file-attribute-size (file-attributes path))))
       (> size 0))))
