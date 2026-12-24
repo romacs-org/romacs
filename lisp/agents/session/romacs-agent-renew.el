@@ -137,7 +137,7 @@ A submitted journal entry still folds for an intentional resume."
   (let* ((last (gethash session romacs-agent-renew--written '(0 . 0)))
          (id (pcase (plist-get event :type)
                ('input (plist-get event :request))
-               ((or 'exit 'run 'unstarted) (max (car last) (romacs-agent-requests session))))))
+               ((or 'exit 'run 'unstarted) (plist-get event :request-cutoff)))))
     (when (integerp id)
       (puthash session (cons (car last) (max id (cdr last))) romacs-agent-renew--written))))
 
