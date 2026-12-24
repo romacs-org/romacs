@@ -1,0 +1,171 @@
+;;; library-ui-search.el --- The Library screen's search line  -*- lexical-binding: t; -*-
+;; SPDX-License-Identifier: GPL-3.0-or-later
+;; Maintainer: Thanos Apollo <public@thanosapollo.org>
+
+;;; Commentary:
+;; A search as the Library screen shows it, in a box over what it finds, and
+;; as it is typed: `library-ui-search-read' completes its fields and values
+;; where the cursor is.
+
+;;; Code:
+
+(require 'library)
+(require 'library-ui-look)
+(require 'romacs-truncate)
+
+(defvar romacs-complete-preselect)
+(defvar romacs-complete-count-format)
+(defvar library-ui-search-history nil "The searches typed.")
+
+;;;; What may be typed
+
+(defvar library-ui-search--asked nil
+  "What the core said last of an input: ((TEXT . AT) . (BEG END CANDIDATES)).
+What completes, draws and marks the same input asks once.")
+
+(defun library-ui-search--ask (text at)
+  "What may stand AT in the search TEXT, as `library-query-complete' says."
+  (unless (equal (car library-ui-search--asked) (cons text at))
+    (setq library-ui-search--asked (cons (cons text at) (library-query-complete text at))))
+  (cdr library-ui-search--asked))
+
+(defun library-ui-search--table (string _pred action)
+  "A completion table of what may stand at the end of the search STRING."
+  (pcase action
+    ('metadata '(metadata (category . library-query) (display-sort-function . identity)
+                          (affixation-function . library-ui-search--affixes)))
+    (`(boundaries . ,after)
+     (let ((at (length string)))
+       (pcase-let ((`(,beg ,end) (library-ui-search--ask (concat string after) at)))
+         `(boundaries ,(or beg at) . ,(- (or end at) at)))))
+    ('t (mapcar #'car (nth 2 (library-ui-search--ask string (length string)))))
+    ('nil string)))
+
+(defun library-ui-search--try (string _table _pred point)
+  "Complete STRING at POINT if one value alone may stand there."
+  (pcase (library-ui-search--ask string point)
+    (`(,beg ,end (,(and `(,value . ,_) (let done (concat (substring string 0 beg) value)))))
+     (cons (concat done (substring string end)) (length done)))
+    (`(,_ ,_ ,(pred consp)) (cons string point))))
+
+(defun library-ui-search--all (string _table _pred point)
+  "What may stand at POINT in STRING, whatever comes after it."
+  (pcase (library-ui-search--ask string point)
+    (`(,beg ,_ ,(and candidates (pred consp))) (nconc (mapcar #'car candidates) beg))))
+
+(add-to-list 'completion-styles-alist
+             '(library-ui-search library-ui-search--try library-ui-search--all
+                                 "A Library search, as its core reads it."))
+(add-to-list 'completion-category-defaults '(library-query (styles library-ui-search)))
+
+(defun library-ui-search--affixes (values)
+  "VALUES as they are listed: an icon before, how many items have one after."
+  (let* ((found (mapcar (lambda (value) (cdr (assoc value (nth 3 library-ui-search--asked))))
+                        values))
+         (counts (mapcar (lambda (candidate)
+                           (if (car candidate) (library-ui--count (car candidate)) ""))
+                         found))
+         (width (seq-max (cons 0 (mapcar #'string-width values))))
+         (room (seq-max (cons 0 (mapcar #'length counts)))))
+    (cl-mapcar (lambda (value candidate count)
+                 (let ((icon (library-ui--icon (cadr candidate)
+                                               (if (eq (cadr candidate) 'tag) 'romacs-ui-info
+                                                 'romacs-ui-accent))))
+                   (list value (if (string-empty-p icon) "   " (concat " " icon " "))
+                         (if (string-empty-p count) ""
+                           (concat (make-string (+ 3 (- width (string-width value))
+                                                   (- room (length count)))
+                                                ?\s)
+                                   (library-ui--muted count))))))
+               values found counts)))
+
+(defun library-ui-search-read (text show)
+  "Read a search, TEXT at first, calling SHOW with it and where the cursor is
+in it, each time that changes."
+  (setq library-ui-search--asked nil)
+  (let ((shown nil))
+    (minibuffer-with-setup-hook
+        (lambda ()
+          (setq-local romacs-complete-preselect 'prompt)
+          (add-hook 'post-command-hook
+                    (lambda ()
+                      (let ((input (cons (minibuffer-contents-no-properties)
+                                         (- (point) (minibuffer-prompt-end)))))
+                        (unless (equal input shown)
+                          (setq shown input)
+                          (with-demoted-errors "Library: %S"
+                            (funcall show (car input) (cdr input))))))
+                    nil t))
+      (let ((romacs-complete-count-format nil))
+        (completing-read "Library: " #'library-ui-search--table nil nil text
+                         'library-ui-search-history)))))
+
+;;;; What is shown
+
+(defun library-ui-search--typing-p (text span at)
+  "Whether what is at SPAN in the search TEXT, unknown, is still typed AT it."
+  (and at (<= (car span) at (cdr span))
+       (let ((token (substring text (car span) (cdr span))))
+         (or (string-match-p ":\\'\\|\\`-?year:[0-9.]*\\'" token)
+             (nth 2 (library-ui-search--ask text at))))))
+
+(defun library-ui-search--box (text term)
+  "TEXT, TERM's of a search: a word as it is, a field and its values in a box."
+  (if-let* ((field (plist-get term :field)))
+      (romacs-ui-tag text :bleed '(0 . -3)
+                     :look (if (plist-get term :not) 'warning
+                             (pcase field
+                               ("type" 'accent) ("tag" 'info) ("is" 'success) (_ 'muted))))
+    text))
+
+(defun library-ui-search--drawn (text query at)
+  "TEXT, whose QUERY is parsed, term by term: (DRAWN . IGNORED).
+IGNORED is what nothing is known by, unless it is still typed AT it."
+  (let ((text (copy-sequence text))
+        (terms (seq-filter (lambda (term) (plist-get term :beg)) (plist-get query :terms)))
+        (parts nil) (ignored nil))
+    (pcase-dolist ((and span `(,beg . ,end)) (plist-get query :unknown))
+      (let ((typing (library-ui-search--typing-p text span at)))
+        (unless typing
+          (push (substring-no-properties text beg end) ignored)
+          (add-face-text-property beg end 'library-ui-ignored nil text))
+        ;; One of a term's values is drawn with the term.
+        (unless (seq-some (lambda (term) (<= (plist-get term :beg) beg end (plist-get term :end)))
+                          terms)
+          (push (cons beg
+                      (if typing
+                          (romacs-ui-tag (substring text beg end) :look 'muted :bleed '(0 . -3))
+                        (substring text beg end)))
+                parts))))
+    (pcase-dolist ((and term (map :beg :end)) terms)
+      (push (cons beg (library-ui-search--box (substring text beg end) term)) parts))
+    (cons (mapconcat #'cdr (sort parts :key #'car) " ") (nreverse ignored))))
+
+(defun library-ui-search-line (width drawn &optional ignored count)
+  "The search line, WIDTH columns wide: DRAWN, and at its right the words
+IGNORED and COUNT, a text."
+  (let* ((icon (library-ui--icon 'search 'romacs-ui-accent))
+         (notes (delq nil
+                      (list (and ignored (concat (string-join ignored ", ") " ignored")) count)))
+         (right (if (and notes (>= width 44)) (library-ui--muted (string-join notes " · ")) ""))
+         (room (- width 6 (if (string-empty-p right) 0 (+ 3 (string-width right)))))
+         (left (romacs-truncate (concat "   " (if (string-empty-p icon) "/" icon) "  " drawn)
+                                (max 10 room)))
+         (gap (propertize " " 'display `(space :align-to ,(- width 4 (string-width right))))))
+    (concat "\n"
+            (romacs-ui-block (library-ui--stop
+                              (if (string-empty-p right) left (concat left gap right))
+                              '(search) "Search the Library")
+                             :id 'library-search :face 'romacs-ui-surface :edge t :radius 12
+                             :left 2 :inset-right 2 :bleed '(0 . 7))
+            "\n\n")))
+
+(defun library-ui-search-head (text query width &optional at count)
+  "The search TEXT, whose QUERY is parsed, over what it finds, COUNT of them.
+AT is where the cursor is in it while it is typed."
+  (pcase-let ((`(,drawn . ,ignored) (library-ui-search--drawn text query at)))
+    (library-ui-search-line width (if (string-empty-p text) (library-ui--muted "All") drawn)
+                            ignored count)))
+
+(provide 'library-ui-search)
+;;; library-ui-search.el ends here

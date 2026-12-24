@@ -39,6 +39,12 @@ A section ends where the next heading starts, at any level."
     (insert-file-contents (expand-file-name (or file "manual.org") data-directory))
     (buffer-string)))
 
+(defun romacs-manual-titles (&optional text)
+  "The titles of the main sections of the manual, whose TEXT is read if nil."
+  (let ((text (or text (romacs-manual--text))) (start 0))
+    (cl-loop while (string-match "^\\* \\(.+\\)$" text start)
+             do (setq start (match-end 0)) collect (match-string 1 text))))
+
 (defun romacs-manual--by-name (name)
   "What the reader types to run command NAME by its name."
   (concat (key-description (romacs-key-hint-key 'execute-extended-command)) " " name))

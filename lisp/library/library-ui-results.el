@@ -1,0 +1,157 @@
+;;; library-ui-results.el --- What a Library search finds, as rows  -*- lexical-binding: t; -*-
+;; SPDX-License-Identifier: GPL-3.0-or-later
+;; Maintainer: Thanos Apollo <public@thanosapollo.org>
+
+;;; Commentary:
+;; The rows of `library-rows' as a list's (romacs-list-rows.el), a line each:
+;; an icon, the title with what was searched for in it, the place, the year
+;; and the tags.  `library-ui-results-source' draws those a window shows and
+;; a few more; the list asks for the rest as it needs them.
+
+;;; Code:
+
+(require 'library)
+(require 'library-ui-look)
+(require 'romacs-list-rows)
+(require 'romacs-truncate)
+
+(defconst library-ui-results-box
+  (romacs-ui-box :id 'library-row :face 'library-ui-row-selected :rail 'romacs-ui-accent :radius 0
+                 :bleed '(0 . 0))
+  "The box of the selected row.")
+
+(defun library-ui-results--layout (words width)
+  "Where a row WIDTH columns wide has what, and the regexp of WORDS in it."
+  (let* ((tags (and (>= width 66) (max 12 (min 34 (/ width 3)))))
+         (year (and (>= width 44) (- width 8 (or tags 0)))))
+    (list :width width :words (and words (regexp-opt words)) :tags tags :year year
+          :icons (make-hash-table :test #'eq))))
+
+;;;; A title
+
+(defun library-ui-results--matches (title regexp)
+  "TITLE with what matches REGEXP, folded, in `library-ui-match'."
+  (let ((title (copy-sequence title)) (at 0) (folded (and regexp (library-query-fold title))))
+    ;; Folded otherwise, as decomposed accents are, no place in it is one here.
+    (when (and folded (= (length folded) (length title)))
+      (while (string-match regexp folded at)
+        (add-face-text-property (match-beginning 0) (match-end 0) 'library-ui-match nil title)
+        (setq at (match-end 0))))
+    title))
+
+(defun library-ui-results--start (title room)
+  "The words TITLE starts with that are kept when its middle is cut for ROOM."
+  (let* ((start (string-trim-right (truncate-string-to-width title (min 22 (max 6 (/ room 3))))))
+         (space (string-match-p " [^ ]*\\'" start)))
+    (if (and space (>= space (/ (length start) 2))) (substring start 0 space) start)))
+
+(defun library-ui-results--rest (title from match room)
+  "TITLE's text past FROM that has MATCH, (BEG . END), and fits ROOM."
+  (let* ((at (max from (- (car match) (min 14 (/ room 3)))))
+         (word (if (or (= at 0) (eq (aref title (1- at)) ?\s)) at
+                 (1+ (or (string-search " " (substring title 0 (car match)) at) (1- at)))))
+         (at (if (> (string-width (substring title word (cdr match))) room) (car match) word)))
+    (romacs-truncate (substring title at) room)))
+
+(defun library-ui-results--title (title room regexp)
+  "TITLE in ROOM columns.  What is cut is its end or, when what REGEXP finds
+first would go with that, its middle."
+  (let* ((marked (library-ui-results--matches title regexp))
+         (beg (and (> (string-width title) room)
+                   (text-property-not-all 0 (length marked) 'face nil marked)))
+         (end (and beg (next-single-property-change beg 'face marked (length marked)))))
+    (if (or (null beg) (< (string-width (substring title 0 end)) room))
+        (if (<= (string-width title) room) marked (romacs-truncate marked room))
+      (let ((start (library-ui-results--start title room)))
+        (concat (substring marked 0 (length start)) " … "
+                (library-ui-results--rest marked (length start) (cons beg end)
+                                          (max 8 (- room (string-width start) 3))))))))
+
+;;;; A row
+
+(defun library-ui-results--to (column)
+  "What takes a line to COLUMN."
+  (propertize " " 'display `(space :align-to ,column)))
+
+(defvar library-ui-results--made (make-hash-table :test #'equal)
+  "The boxes of some tags: many searches show the same.")
+
+(defun library-ui-results--chip (tag)
+  "TAG in a box, which has another face in the selected row."
+  (let ((bleed '(0 . -3)))
+    (concat (propertize (romacs-ui-tag tag :face 'library-ui-tag-surface :edge nil :bleed bleed)
+                        'romacs-list-selected
+                        (romacs-ui-box :id (cons 'library-tag tag) :face 'library-ui-tag-selected
+                                       :radius 9 :extent 'inline :bleed bleed))
+            " ")))
+
+(defun library-ui-results--chips (tags layout)
+  "Those of TAGS that fit in LAYOUT, or nil."
+  (when-let* ((room (plist-get layout :tags)) (tags) (made library-ui-results--made))
+    (when (> (hash-table-count made) 1000) (clrhash made))
+    (romacs-ui-fit-chips
+     (mapcar (lambda (tag)
+               (with-memoization (gethash tag made) (library-ui-results--chip tag)))
+             tags)
+     room)))
+
+(defun library-ui-results-line (item layout)
+  "ITEM's line, as LAYOUT has it: the title takes what the others leave."
+  (let* ((width (plist-get layout :width)) (year-at (plist-get layout :year))
+         (type (plist-get item :type)) (year (plist-get item :year))
+         (icon (with-memoization (gethash type (plist-get layout :icons))
+                 (let ((icon (library-ui--icon type 'romacs-ui-accent)))
+                   (if (string-empty-p icon) " " icon))))
+         (place (and (>= width 60) (not (plist-get item :done)) (library-place-text item)))
+         (place (and place (library-ui--muted (romacs-truncate place 11))))
+         (place-at (and place (- year-at 3 (string-width place))))
+         (year (and year-at year (library-ui--muted (number-to-string year))))
+         (chips (library-ui-results--chips (plist-get item :tags) layout))
+         (lead (concat "   " icon "  "))
+         (end (cond (place (- place-at 2)) (year (- year-at 2)) (chips (+ year-at 5))
+                    (t (- width 2)))))
+    (concat lead
+            (propertize (library-ui-results--title (plist-get item :title)
+                                                   (max 10 (- end (string-width lead)))
+                                                   (plist-get layout :words))
+                        'mouse-face 'highlight 'help-echo "Open")
+            (and place (concat (library-ui-results--to place-at) place))
+            (and year (concat (library-ui-results--to year-at) year))
+            (and chips (concat (library-ui-results--to (+ year-at 7)) chips)))))
+
+;;;; The rows
+
+(defun library-ui-results-source (query)
+  "The items QUERY finds as the rows of the current buffer's list, each
+[PATH LINE ITEM ROW], ROW being `library-rows''s."
+  (let* ((items (library-rows query)) (key (romacs-rows-source-key items)) (layout nil))
+    (romacs-rows-source
+     (lambda (view anchor n land)
+       (unless (eql (plist-get layout :width) (library-ui-width))
+         (setq layout (library-ui-results--layout (plist-get query :words) (library-ui-width))))
+       (let ((page (romacs-rows-ask items view anchor (min n (library-ui-height)) land)))
+         (plist-put (copy-sequence page) :rows
+                    (mapcar (lambda (row)
+                              (let ((item (library-row-item row)))
+                                (vector (plist-get item :path)
+                                        (library-ui-results-line item layout) item row)))
+                            (plist-get page :rows)))))
+     :filters t
+     :key (and key (lambda (row first index) (funcall key (aref row 3) first index)))
+     :current (lambda (stamp read) (romacs-rows-current-p items stamp read)))))
+
+(defun library-ui-results-item ()
+  "The item of the row at point, or nil."
+  (when-let* ((row (plist-get (romacs-list-row) :cells))) (and (vectorp row) (aref row 2))))
+
+(defun library-ui-results-count (stored held)
+  "How many results there are, in words, or nil while nothing is known.
+STORED is how many the Library knows there are, or nil, and HELD how many
+the list has, `romacs-list-rows-held''s: with more to come it says so."
+  (pcase (if stored (cons stored t) held)
+    ('nil nil)
+    ('(1 . t) "1 result")
+    (`(,n . ,whole) (format "%s%s results" (library-ui--count n) (if whole "" "+")))))
+
+(provide 'library-ui-results)
+;;; library-ui-results.el ends here

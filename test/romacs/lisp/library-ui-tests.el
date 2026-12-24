@@ -1,11 +1,11 @@
-;;; library-ui-tests.el --- Tests for the Romacs Library screen  -*- lexical-binding: t; -*-
+;;; library-ui-tests.el --- The Library screen, used by hand  -*- lexical-binding: t; -*-
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 ;; Maintainer: Thanos Apollo <public@thanosapollo.org>
 
 ;;; Commentary:
-;; Focused ERT tests for `library-ui', `library-ui-home', and `library-manuals'
-;; backed by the real SQLite `library' core and real Gnosis backlinks over
-;; isolated temporary databases.
+;; What people do on the Library screen, done with their keys in a window over
+;; the real core with a database of its own.  A test says what the screen
+;; shows and what the Library then knows, not how the screen keeps it.
 
 ;;; Code:
 
@@ -14,425 +14,395 @@
 (require 'library)
 (require 'library-ui)
 (require 'library-manuals)
-(require 'romacs-menus-prefixes)
-(require 'which-key)
-(require 'romacs-editing-style)
-(require 'romacs-evil-views)
-(require 'org-id)
 (require 'gnosis)
 (require 'gnosis-nodes)
 (require 'gnosis-links)
+(require 'org-id)
+(require 'romacs-editing-style)
+(require 'romacs-evil-views)
 
-;;;; Isolated real-core SQLite fixture helpers
+(defvar manual-program)
 
-(defun library-ui-tests--seed (items)
-  "Populate the current isolated `library-database' with ITEMS."
-  (let ((db (library--database))
-        (ids nil))
-    (dolist (it items (nreverse ids))
-      (let* ((id (apply #'library-add (plist-get it :path) (plist-get it :title)
-                        (list :type (plist-get it :type)
-                              :year (plist-get it :year)
-                              :source (plist-get it :source)
-                              :tags (plist-get it :tags)
-                              :place (plist-get it :place)))))
-        (when (plist-get it :opened)
-          (sqlite-execute db "UPDATE items SET opened = ? WHERE id = ?"
-                          (list (plist-get it :opened) id)))
-        (push (cons (plist-get it :path) id) ids)))))
+;;;; A Library of invented things, on the screen
 
-(defconst library-ui-tests--items
-  '((:path "demo:atlas" :title "Atlas of Coastal Flora"
-     :type book :year 2021 :source "Books" :tags ("botany" "atlas" "fieldwork" "ecology")
-     :place ((page . 118) (pages . 280)) :opened 1798113900.0)
-    (:path "demo:civic" :title "Foundations of Civic Architecture"
-     :type course :year 2019 :source "Courses" :tags ("architecture" "history" "urbanism")
-     :place ((part . 4) (parts-count . 16) (time . 870) (duration . 2400)) :opened 1798034000.0)
-    (:path "demo:elements" :title "Éléments of Coastal Navigation"
-     :type book :year 2018 :source "Books" :tags ("botany" "coastal" "cartography")
-     :place ((page . 44)) :opened 1797950000.0)
-    (:path "demo:harbor" :title "Lanterns Over Harbor"
-     :type film :year 2020 :source "Films" :tags ("cinema" "lighting")
-     :place nil :opened nil))
-  "Invented fixture items for Library UI tests over real SQLite.")
+(defun library-ui-tests--add (items)
+  "Put ITEMS, each (PATH TITLE . FIELDS), in the Library.
+Of FIELDS, `library-add's, :opened is when it was last opened; :source is
+\"Shelf\" by default."
+  (pcase-dolist (`(,path ,title . ,fields) items)
+    (let ((id (apply #'library-add path title
+                     (cl-loop for (key value) on (append fields '(:source "Shelf")) by #'cddr
+                              unless (eq key :opened) nconc (list key value)))))
+      (when-let* ((opened (plist-get fields :opened)))
+        (sqlite-execute (library--database) "UPDATE items SET opened = ? WHERE id = ?"
+                        (list opened id))))))
 
-(defun library-ui-tests--with-db (items fn)
-  "Run FN in a fresh `*Library*' buffer over a temporary SQLite core DB."
-  (let* ((dir (make-temp-file "library-ui-test-" t))
-         (library-database (expand-file-name "library.sqlite" dir))
-         (library--connection nil)
-         (library-sources nil)
-         (buf (generate-new-buffer " *library-ui-test*"))
-         (opened nil))
-    (unwind-protect
-        (let ((ids (library-ui-tests--seed items)))
-          (cl-letf (((symbol-function 'library-open)
-                     (lambda (id &optional _fields) (push id opened))))
-            (with-current-buffer buf
-              (library-ui-mode)
-              (library-ui--load-counts)
-              (library-ui--set-query "")
-              (funcall fn ids (lambda () opened)))))
-      (when (buffer-live-p buf) (kill-buffer buf))
-      (when (sqlitep (cdr library--connection)) (sqlite-close (cdr library--connection)))
-      (delete-directory dir t))))
+(defun library-ui-tests--books (n &rest fields)
+  "N books, `Book 001' and on, each with FIELDS."
+  (cl-loop for i from 1 to n
+           collect `(,(format "demo:book-%03d" i) ,(format "Book %03d" i) :type book ,@fields)))
 
-;;;; Tests
+(defun library-ui-tests--settle ()
+  "Do what the screens would once keys rest, for two seconds at most.
+Idle timers run in no batch session by themselves."
+  (let ((until (+ (float-time) 2)))
+    (while (progn (sit-for 0.02)
+                  (and (< (float-time) until)
+                       (cl-loop for buffer in (buffer-list)
+                                for timer = (buffer-local-value 'romacs-list-rows--timer buffer)
+                                when timer
+                                do (when (memq timer timer-idle-list) (timer-event-handler timer))
+                                and return t))))))
 
-(ert-deftest library-ui-empty-library-guides-user ()
-  "An empty library shows the neutral one-sentence card with no search line."
-  (library-ui-tests--with-db nil
-    (lambda (_ids _opened)
-      (let ((text (buffer-string))
-            (hdr (library-ui--header)))
-        (should (string-search "Your library is empty" text))
-        (should (string-search "library-sources" text))
-        (should-not (string-search "type:book" text))
-        (should-not (text-property-not-all (point-min) (point-max) 'library-ui-stop nil))
-        (should-not (string-search "Continue" text))
-        (should (string-search "add" hdr))
-        (should (string-search "refresh" hdr))
-        (should (string-search "quit" hdr))
-        (should-not (string-search "open" hdr))
-        (should-not (string-search "filter" hdr))))))
+(defun library-ui-tests--keys (&rest keys)
+  "Type KEYS, as `kbd' has them, in the selected window; then wait."
+  (dolist (key keys)
+    (with-current-buffer (window-buffer)
+      (condition-case nil (execute-kbd-macro (if (stringp key) (kbd key) key)) (quit nil))))
+  (library-ui-tests--settle)
+  (set-buffer (window-buffer)))
 
-(ert-deftest library-ui-home-cards-subjects-romacs-progress-and-resume ()
-  "Home shows icon-prefixed cards, Subjects, Romacs manuals, progress bars, and RET resumes."
-  (library-ui-tests--with-db library-ui-tests--items
-    (lambda (ids opened-fn)
-      (let ((text (buffer-string)))
-        (should (string-search "Continue" text))
-        (should (string-search "Atlas of Coastal Flora" text))
-        ;; Cards drop uppercase type words like BOOK and COURSE.
-        (should-not (string-search "BOOK" text))
-        (should-not (string-search "COURSE" text))
-        (should (string-search "Subjects" text))
-        (should (string-search "botany" text))
-        ;; Romacs's own manuals appear on Home dynamically from manual.org.
-        (should (string-search "Romacs" text))
-        (should (string-search "Tutorial" text))
-        (should-not (string-search "Sources:" text))
-        (should (string-search "━" text))
-        ;; Course with duration + parts-count has real progress; book without total does not.
-        (should (numberp (library-progress (library-item "demo:civic"))))
-        (let* ((it3 (library-item "demo:elements"))
-               (card3 (library-ui-home--continue-card it3 34 2 3)))
-          (should-not (library-progress it3))
-          (should-not (seq-some (lambda (l) (string-search "━" l)) (plist-get card3 :lines))))
-        (library-ui-open)
-        (should (equal (funcall opened-fn) (list (cdr (assoc "demo:atlas" ids)))))))))
+(defmacro library-ui-tests--with (items &rest body)
+  "BODY on the screen, in one window, of a Library that has ITEMS."
+  (declare (indent 1) (debug t))
+  `(let* ((dir (make-temp-file "library-ui-test-" t))
+          (library-database (expand-file-name "library.sqlite" dir))
+          (library--connection nil) (library-sources nil) (kill-ring nil)
+          (buffers (buffer-list)))
+     (unwind-protect
+         (with-timeout (30 (ert-fail "The screen hung"))
+           (library-ui-tests--add ,items)
+           (delete-other-windows)
+           (set-frame-size nil 120 44)
+           (save-current-buffer
+             (library-ui)
+             (library-ui-tests--settle)
+             ,@body))
+       (delete-other-windows)
+       (dolist (buffer (buffer-list)) (unless (memq buffer buffers) (kill-buffer buffer)))
+       (when (sqlitep (cdr library--connection)) (sqlite-close (cdr library--connection)))
+       (delete-directory dir t))))
 
-(ert-deftest library-ui-home-2d-keyboard-navigation-and-selection ()
-  "Every chip, Continue card, Subject, and Romacs manual is keyboard-reachable and actionable."
-  (library-ui-tests--with-db library-ui-tests--items
-    (lambda (ids opened-fn)
-      (cl-letf (((symbol-function 'library-ui--body-width) (lambda () 120)))
-        (library-ui--set-query "")
-        ;; Starts on Continue card 0, visibly highlighted.
-        (should (eq (plist-get (library-ui-home-stop-at) :kind) 'card))
-        (should (eql (plist-get (library-ui-home-stop-at) :idx) 0))
-        (should (overlayp library-ui-home--sel-ov))
-        (let ((blk (overlay-get library-ui-home--sel-ov 'romacs-block)))
-          (should (eq (plist-get (cdr (nth 0 blk)) :face) 'romacs-ui-surface-selected))
-          (should (eq (plist-get (cdr (nth 1 blk)) :face) 'romacs-ui-surface)))
-        ;; Right steps across Continue cards.
-        (library-ui-right)
-        (should (eql (plist-get (library-ui-home-stop-at) :idx) 1))
-        (library-ui-open)
-        (should (equal (car (funcall opened-fn)) (cdr (assoc "demo:civic" ids))))
-        ;; Up reaches Type chips keeping column 1 (`Books'); RET filters.
-        (library-ui-up)
-        (should (eq (plist-get (library-ui-home-stop-at) :kind) 'chip))
-        (should (equal (plist-get (library-ui-home-stop-at) :query) "type:book"))
-        (library-ui-open)
-        (should (equal library-ui--query "type:book"))
-        ;; Back Home: Down reaches Subjects, preserving column across rows.
-        (library-ui-home)
-        (library-ui-down)
-        (should (eq (plist-get (library-ui-home-stop-at) :kind) 'subject))
-        (library-ui-right)
-        (let ((col (cdr library-ui-home--pos)))
-          (should (= col 1))
-          (library-ui-down)
-          (should (eq (plist-get (library-ui-home-stop-at) :kind) 'subject))
-          (should (= (cdr library-ui-home--pos) col))
-          (let ((want-q (plist-get (library-ui-home-stop-at) :query)))
-            (should (string-prefix-p "tag:" want-q))
-            (library-ui-open)
-            (should (equal library-ui--query want-q))))
-        ;; Down past Subjects reaches Romacs manuals and RET opens the selected one.
-        (library-ui-home)
-        (let (manual-opened)
-          (cl-letf (((symbol-function 'library-manuals-open-romacs)
-                     (lambda (sec) (setq manual-opened (or sec 'tutorial)))))
-            (while (not (eq (plist-get (library-ui-home-stop-at) :kind) 'manual))
-              (library-ui-down))
-            (library-ui-open)
-            (should manual-opened)))))))
+(defun library-ui-tests--id (path)
+  (caar (library--select "SELECT id FROM items WHERE path = ?" path)))
 
-(ert-deftest library-ui-results-count-place-tags-hl-line-and-header ()
-  "Results show count in search bar, dim place, borderless tags, hl-line, and no duplicate keys."
-  (library-ui-tests--with-db library-ui-tests--items
-    (lambda (_ids _opened)
-      ;; Lone type: query knows exact count immediately in the search line.
-      (should (string-search "4 items" (library-ui--header)))
-      (library-ui--set-query "type:book")
-      (let ((text (buffer-string)))
-        (should (string-search "2 results" text))
-        (should (string-search "p. 118" text))
-        ;; Selected row uses left accent rail plus nested selected-tag overlays.
-        (should-not (bound-and-true-p hl-line-mode))
-        (should (consp library-ui--sel-ovs))
-        (should (eq (plist-get (cdr library-ui--row-sel-box) :rail) 'romacs-ui-accent))
-        ;; Header drops total count in Results and keeps screen keys only.
-        (let ((hdr (library-ui--header)))
-          (should-not (string-search "items" hdr))
-          (should (string-search "preview" hdr))
-          (should-not (string-search "cite" hdr))
-          (should-not (string-search "done" hdr))
-          (should (string-search "cite" text))
-          (should (string-search "Book" text))
-          (should (string-search "Left at p. 118 of 280" text)))
-        ;; Toggling preview off and back on restores inline preview cleanly.
-        (library-ui-toggle-preview)
-        (should-not library-ui-preview)
-        (should-not (library-ui--inline-preview-p))
-        (library-ui-toggle-preview)
-        (should library-ui-preview)
-        (should (library-ui--inline-preview-p)))
-      ;; Middle-elision keeps late matches visible; early matches avoid elision.
-      (let* ((long "Lecture 04 Structural Timber Connections and Long Span Trusses Revised Working Notes")
-             (late (library-ui--fit-title long '("working" "notes") 42))
-             (early (library-ui--fit-title long '("lecture") 42))
-             (wpos (string-search "Working" late)))
-        (should (string-search " … " late))
-        (should wpos)
-        (should (eq (get-text-property wpos 'face late) 'library-ui-match))
-        (should-not (string-search " … " early)))
-      ;; Dynamic title room: rows without place/year claim that free space.
-      (let* ((base-title "A Very Long Botanical Monograph Title Extending Past Place Column")
-             (with-place (library-ui--result-row
-                          (list :title base-title :type 'book :year 2021
-                                :place '((page . 118)) :tags '("botany"))
-                          nil 100))
-             (no-place (library-ui--result-row
-                        (list :title base-title :type 'book :year 2021 :tags '("botany"))
-                        nil 100))
-             (no-year (library-ui--result-row
-                       (list :title base-title :type 'book :tags '("botany"))
-                       nil 100)))
-        (should (< (string-search "…" with-place) (string-search "…" no-place)))
-        (should (or (null (string-search "…" no-year))
-                    (< (string-search "…" no-place) (string-search "…" no-year)))))
-      ;; Completion rows lead with a space and tint tag icons in info colour.
-      (let* ((meta (let ((ht (make-hash-table :test #'equal)))
-                     (puthash "botany" '(12 . tag) ht) ht))
-             (row (car (library-ui--complete-rows '("botany") meta)))
-             (pref (cadr row)))
-        (should (string-prefix-p " " pref))
-        (should (or (= (length pref) 3)
-                    (eq (get-text-property 1 'face pref) 'romacs-ui-info))))
-      ;; Row tags use soft fill with no border (:edge nil).
-      (let* ((row (library-ui--result-row (library-item "demo:atlas") nil 100))
-             (pos (string-search "botany" row))
-             (blk (and pos (get-text-property pos 'romacs-block row))))
-        (should blk)
-        (should-not (plist-get (cdr blk) :edge)))
-      ;; Accented match highlighting via real `library-query-fold'.
-      (library-ui--set-query "type:book elements")
-      (let* ((buf-str (buffer-string))
-             (pos (string-search "Éléments" buf-str)))
-        (should pos)
-        (should (eq (get-text-property pos 'face buf-str) 'library-ui-match)))
-      ;; Unknown field shows plain ignored text inline without shifting rows or hiding matches.
-      (library-ui--set-query "bogus:123 coastal")
-      (let ((text (buffer-string)))
-        (should (string-search "bogus:123 ignored" text))
-        (should-not (string-search "bogus:123 ?" text))
-        (should (string-search "Atlas of Coastal Flora" text))
-        ;; Search line sits on line 2 and first result on line 4 (never pushed down).
-        (should (string-search "Atlas of Coastal Flora" (nth 3 (split-string text "\n")))))
-      ;; While prompting, unfinished `type:' is neutral, no ignored note, and uses stored total.
-      (let ((library-ui--prompting t))
-        (library-ui--set-query "type:")
-        (let ((text (buffer-string)))
-          (should-not (string-search "ignored" text))
-          (should-not (string-search "type: ?" text))
-          (should (string-search "4 results" text))))
-      ;; Half-typed tag prefix `(begins . TEXT)' routes through idle `library-count' cleanly.
-      (library-ui--set-query "tag:bot")
-      (should (string-search "Atlas of Coastal Flora" (buffer-string)))
-      ;; Exact lone type: count > filter-limit is never capped; bounded idle count caps at N+.
-      (let ((library-ui-filter-limit 2))
-        (should (equal (substring-no-properties (library-ui--count-label 1500)) "1,500 results"))
-        (should (equal (substring-no-properties (library-ui--count-label 3 t)) "2+ results"))
-        (library-ui--set-query "year:2018..2021")
-        (library-ui--run-idle-count (current-buffer) library-ui--count-gen library-ui--parsed)
-        (should (string-search "2+ results" (buffer-string)))))))
+(defun library-ui-tests--tags (path)
+  (plist-get (library-item path) :tags))
 
-(ert-deftest library-ui-preview-shows-real-gnosis-backlinks ()
-  "Preview renders real Gnosis note and card backlinks in neutral pills with glyphs."
-  (let* ((gdir (file-name-as-directory (make-temp-file "library-ui-gnosis-" t)))
-         (gnosis-dir gdir)
-         (gnosis-nodes-dir gdir)
-         (gnosis-testing t)
-         (gnosis-vc-auto-push nil)
-         (gnosis-db--failed-integrity (make-hash-table :test 'equal))
-         (gnosis--id-cache nil)
-         (org-id-locations (make-hash-table :test 'equal))
-         (org-id-files nil)
-         (org-id-locations-file (expand-file-name "org-ids" gdir))
-         (gnosis-db (gnosis-sqlite-open (expand-file-name "gnosis.db" gdir))))
-    (unwind-protect
-        (progn
-          (gnosis-db-init)
-          (library-ui-tests--with-db library-ui-tests--items
-            (lambda (ids _opened)
-              (let* ((atlas-id (cdr (assoc "demo:atlas" ids)))
-                     (note-file (expand-file-name "coastal-field-notes.org" gdir))
-                     (cite (format "[[library:%s::page=118][Atlas of Coastal Flora]]" atlas-id)))
-                (with-temp-file note-file
-                  (insert ":PROPERTIES:\n:ID: note-coastal-1\n:END:\n"
-                          "#+title: Salt Marsh Zonation Notes\n\n"
-                          "See " cite ".\n"))
-                (gnosis-nodes-update-file note-file)
-                (gnosis-add-thema-fields "basic" "What zone borders tidal flats?" nil '("Low marsh")
-                                         cite nil 0 (gnosis-extract-id-links cite))
-                (library-ui--set-query "type:book atlas")
-                (let* ((text (buffer-string))
-                       (np (string-search "1 note" text))
-                       (cp (string-search "1 card" text)))
-                  (should np)
-                  (should cp)
-                  (should (string-search "Salt Marsh Zonation Notes" text))
-                  ;; Neutral pills (no green success or orange warning wash).
-                  (should-not (eq (plist-get (cdr (get-text-property np 'romacs-block text)) :face)
-                                  'romacs-ui-surface-success))
-                  (should-not (eq (plist-get (cdr (get-text-property cp 'romacs-block text)) :face)
-                                  'romacs-ui-surface-warning)))))))
-      (gnosis-sqlite-close gnosis-db)
-      (delete-directory gdir t))))
+(defun library-ui-tests--selected ()
+  "The title of the selected item, as its copied link has it."
+  (library-ui-tests--keys "c")
+  (and (string-match "\\]\\[\\(.*\\)\\]\\]" (car kill-ring)) (match-string 1 (car kill-ring))))
 
-(ert-deftest library-ui-quiet-sources-and-subjects-overflow ()
-  "Quiet Sources shows only when distinct; Subjects reports `+N more' when cut."
-  (should-not (library-ui-home--sources-line '(("Books" . 10) ("Films" . 2))
-                                             '((book . 10) (film . 2)) 100))
-  (let ((line (library-ui-home--sources-line '(("Research" . 10) ("Films" . 2))
-                                             '((book . 10) (film . 2)) 100)))
-    (should line)
-    (should (string-search "Research" line)))
-  (let* ((tags (cl-loop for i from 1 to 20 collect (cons (format "subj-%02d" i) i)))
-         (res (library-ui-home--columns tags 100 'subject 4)))
-    (should (= (length (car res)) 5))
-    (should (= (length (cdr res)) 4)))
-  ;; Narrow window fits 2 columns for subjects instead of collapsing to 1.
-  (should (= (library-ui-home--auto-cols 30 50) 2)))
+(defun library-ui-tests--result-count ()
+  "What the screen says of how many results there are, as (N . MORE)."
+  (save-excursion
+    (goto-char (point-min))
+    (when (re-search-forward "\\([0-9,]+\\)\\(\\+\\)? results?" nil t)
+      (cons (string-to-number (string-replace "," "" (match-string 1))) (and (match-string 2) t)))))
 
-(ert-deftest library-ui-narrow-window-stacks-and-fits ()
-  "Narrow windows stack cards, wrap chips across reachable rows, and drop overflow columns."
-  (library-ui-tests--with-db library-ui-tests--items
-    (lambda (_ids _opened)
-      (cl-letf (((symbol-function 'library-ui--body-width) (lambda () 42)))
-        (library-ui--set-query "")
-        (should (string-search "Atlas of Coastal Flora" (buffer-string)))
-        (should (eql (plist-get (library-ui-home-stop-at) :idx) 0))
-        (library-ui-down)
-        (should (eql (plist-get (library-ui-home-stop-at) :idx) 1))
-        (library-ui--set-query "coastal")
-        (let ((row (library-ui--result-row (library-item "demo:atlas") '("coastal") 42)))
-          (should (<= (string-width row) 44))
-          (should-not (string-search "botany" row)))))))
+(defun library-ui-tests--stop (text)
+  "Move from one stop of Home to the next until TEXT is at point."
+  (library-ui-tests--keys "M-<")
+  (cl-loop repeat 200
+           until (save-excursion (skip-chars-forward " ")
+                                 (looking-at-p (concat "\\(?:[^[:alnum:]\n]* \\)?"
+                                                       (regexp-quote text))))
+           do (execute-kbd-macro (kbd "TAB"))
+           finally (library-ui-tests--settle)))
 
-(ert-deftest library-ui-icon-styles-and-emoji-single-line ()
-  "`library-icons' switches cleanly, emoji chips stay on one line at desktop width, and string wins."
-  (let ((library-icons 'emoji))
-    (should (equal (library-ui--icon 'book) "📖"))
-    (should (equal (library-ui--icon 'film) "🎬"))
-    (let ((lines (library-ui-home--chip-lines
-                  '((book . 18420) (manual . 4120) (film . 518)
-                    (audiobook . 344) (course . 290) (series . 41))
-                  23733 124)))
-      (should (= 1 (length lines)))))
-  (let ((library-icons 'icons)
-        (library-types '((book :label "Book" :plural "Books" :icon "📚"))))
-    (should (equal (library-ui--icon 'book) "📚"))))
+;;;; What a command acts on
 
-(ert-deftest library-ui-completion-table-uses-real-core ()
-  "Completion over real `library-query-complete' preserves boundaries, icons, and muted counts."
-  (library-ui-tests--with-db library-ui-tests--items
-    (lambda (_ids _opened)
-      (let* ((library-icons 'emoji)
-             (table (library-ui--complete-table))
-             (cands (all-completions "tag:botany type:" table))
-             (bounds (completion-boundaries "tag:botany type:" table nil " rest"))
-             (meta (completion-metadata "tag:botany type:" table nil))
-             (aff (cdr (assq 'affixation-function meta)))
-             (rows (funcall aff cands)))
-        (should (equal cands '("book" "course" "film")))
-        (should (equal bounds '(16 . 0)))
-        (should (string-search "📖" (nth 1 (car rows))))
-        (should (string-search "2" (nth 2 (car rows))))
-        (should (eq (get-text-property (1- (length (nth 2 (car rows)))) 'face (nth 2 (car rows)))
-                    'library-ui-muted))))))
+(ert-deftest library-ui-tag-is-the-selected-items ()
+  "Also when a scan ends, and draws the screen again, while it asks."
+  (library-ui-tests--with '(("demo:one" "First" :type book :tags ("topic") :opened 300.0)
+                            ("demo:two" "Second" :type book :tags ("topic") :opened 200.0))
+    (library-ui-tests--keys "TAB")
+    (should (equal (library-ui-tests--selected) "Second"))
+    (let ((minibuffer-setup-hook (cons (lambda ()
+                                         (run-hooks 'library-refresh-hook))
+                                       minibuffer-setup-hook)))
+      (library-ui-tests--keys "t RET topic RET"))
+    (should (equal (library-ui-tests--tags "demo:one") '("topic")))
+    (should-not (library-ui-tests--tags "demo:two"))
+    (should (equal (library-ui-tests--selected) "Second"))))
 
-(ert-deftest library-ui-help-key-menu-which-key-and-evil ()
-  "`C-h i' dispatches per `library-info-command' and Evil h/j/k/l keys activate."
-  (should (eq (keymap-lookup help-map "i") 'library-info-dispatch))
-  (should (assoc '(nil . "\\`library-info-dispatch\\'") which-key-replacement-alist))
-  (let (ran)
-    (cl-letf (((symbol-function 'romacs-manuals) (lambda () (interactive) (setq ran 'manuals)))
-              ((symbol-function 'info) (lambda () (interactive) (setq ran 'info))))
-      (let ((library-info-command 'romacs-manuals))
-        (library-info-dispatch)
-        (should (eq ran 'manuals)))
-      (let ((library-info-command 'info))
-        (library-info-dispatch)
-        (should (eq ran 'info)))))
+(ert-deftest library-ui-done-leaves-a-search-for-what-is-not ()
+  "Its row goes, the count goes with it, and the next is selected."
+  (library-ui-tests--with (library-ui-tests--books 6)
+    (library-ui-tests--keys "/ is:new RET" "n n")
+    (should (equal (library-ui-tests--result-count) '(6)))
+    (should (equal (library-ui-tests--selected) "Book 003"))
+    (library-ui-tests--keys "d")
+    (should (plist-get (library-item "demo:book-003") :done))
+    (should-not (string-search "Book 003" (buffer-string)))
+    (should (equal (library-ui-tests--result-count) '(5)))
+    (should (equal (library-ui-tests--selected) "Book 004"))))
+
+(ert-deftest library-ui-one-item-changed-is-one-row-drawn ()
+  (library-ui-tests--with (library-ui-tests--books 99)
+    (library-ui-tests--keys "/ type:book RET" "n n n")
+    (let* ((drawn 0) (count (lambda (&rest _) (cl-incf drawn))))
+      (advice-add 'library-place-text :before count)
+      (unwind-protect (library-ui-tests--keys "t fresh RET RET")
+        (advice-remove 'library-place-text count))
+      (should (< drawn 5)))
+    (should (equal (library-ui-tests--tags "demo:book-004") '("fresh")))
+    (should (string-match-p "Book 004.*fresh" (buffer-string)))
+    (should (equal (library-ui-tests--selected) "Book 004"))
+    (should (equal (library-ui-tests--result-count) '(99)))))
+
+;;;; The first item
+
+(ert-deftest library-ui-first-item-is-added-by-hand ()
+  "Of no source, and of no type; the empty screen's keys are those bound."
+  (let ((key (key-description (where-is-internal 'library-ui-add library-ui-mode-map t))))
+    (library-ui-tests--with nil
+      (should (string-search "Your library is empty" (buffer-string)))
+      (unwind-protect
+          (progn
+            (keymap-set library-ui-mode-map "A" #'library-ui-add)
+            (keymap-set library-ui-mode-map key nil)
+            (with-current-buffer (window-buffer) (run-hooks 'library-refresh-hook))
+            (should (string-match-p "press A to add" (buffer-string)))
+            (library-ui-tests--keys "A demo:single RET Solo RET RET"))
+        (keymap-set library-ui-mode-map key #'library-ui-add)
+        (keymap-set library-ui-mode-map "A" nil))
+      (should-not (string-search "Your library is empty" (buffer-string)))
+      (library-ui-tests--keys "/ solo RET")
+      (should (equal (library-ui-tests--selected) "Solo"))
+      (library-ui-tests--keys "DEL" "a demo:other RET Pair RET book RET")
+      (should (string-search "Books 1" (buffer-string))))))
+
+;;;; Results
+
+(ert-deftest library-ui-results-are-the-items-under-one-search-line ()
+  "From the last to the first, and from a refresh deep in them."
+  (library-ui-tests--with (library-ui-tests--books 300)
+    (library-ui-tests--keys "/ book RET")
+    (cl-flet ((check (at)
+                (should (= 1 (how-many "[0-9]\\+? results" (point-min) (point-max))))
+                (should (equal (library-ui-tests--selected) (format "Book %03d" at)))
+                (should (equal (cl-loop for row in (romacs-list-shown-rows)
+                                        collect (plist-get row :id))
+                               (cl-loop for i from 1 to 300
+                                        collect (format "demo:book-%03d" i))))
+                (should (equal (library-ui-tests--result-count) '(300)))))
+      (library-ui-tests--keys "C-u 199 n")
+      (check 200)
+      (run-hooks 'library-refresh-hook)
+      ;; At once, not only once the rest is there again.
+      (should (= 1 (how-many "[0-9]\\+? results" (point-min) (point-max))))
+      (library-ui-tests--settle)
+      (check 200)
+      (library-ui-tests--keys "M->")
+      (check 300)
+      (library-ui-tests--keys "M-<")
+      (check 1)
+      (should (= (window-start) (point-min))))))
+
+;;;; Places
+
+(ert-deftest library-ui-quitting-a-search-goes-back ()
+  "To the item and the place in each window; from Home too."
+  (library-ui-tests--with (library-ui-tests--books 90 :opened 100.0)
+    (library-ui-tests--keys "/ type:book RET" "C-u 40 n")
+    (let* ((one (selected-window)) (two (split-window-below))
+           (selected (library-ui-tests--selected)))
+      (with-selected-window two
+        (library-ui-tests--keys "C-u 9 n")
+        (recenter 4))
+      (recenter 2)
+      (let ((places (mapcar (lambda (window)
+                              (list (window-point window)
+                                    (window-start window))) (list one two))))
+        (select-window one)
+        (library-ui-tests--keys "/ SPC 0 4 C-g")
+        (should (equal places
+                       (mapcar (lambda (window)
+                                 (list (window-point window)
+                                       (window-start window)))
+                               (list one two))))
+        (should (equal selected (library-ui-tests--selected))))
+      (delete-window two))
+    (library-ui-tests--keys "DEL" "<right>")
+    (let ((selected (library-ui-tests--selected)))
+      (library-ui-tests--keys "/ b o o C-g")
+      (should (string-search "Continue" (buffer-string)))
+      (should (equal selected (library-ui-tests--selected))))))
+
+(ert-deftest library-ui-refresh-keeps-every-screen-at-its-item ()
+  "Whatever their buffers are called, and the item where it is now."
+  (library-ui-tests--with '(("demo:one" "First" :type book :opened 300.0)
+                            ("demo:two" "Second" :type book :opened 200.0))
+    (library-ui-tests--keys "<right>")
+    (rename-buffer "*Shelf*")
+    (split-window-below)
+    (other-window 1)
+    (library-ui "type:book")
+    (library-ui-tests--settle)
+    (should (equal (buffer-name) "*Library*"))
+    (library-ui-tests--add '(("demo:new" "Newest" :type book :opened 400.0)))
+    (run-hooks 'library-refresh-hook)
+    (library-ui-tests--settle)
+    (should (string-search "Newest" (buffer-string)))
+    (should (equal (library-ui-tests--result-count) '(3)))
+    (other-window 1)
+    (set-buffer (window-buffer))
+    (should (string-search "Newest" (buffer-string)))
+    (should (equal (library-ui-tests--selected) "Second"))))
+
+(defun library-ui-tests--boxed-p (window)
+  "Whether WINDOW alone shows its own selection at its point."
+  (with-current-buffer (window-buffer window)
+    (cl-some (lambda (overlay)
+               (and (overlay-get overlay 'romacs-block) (eq (overlay-get overlay 'window) window)))
+             (overlays-at (window-point window)))))
+
+(ert-deftest library-ui-each-window-shows-what-it-has-selected ()
+  (library-ui-tests--with (library-ui-tests--books 9 :opened 100.0 :tags '("topic"))
+    (dolist (keys '(("<right>") ("/ type:book RET" "n n n")))
+      (delete-other-windows)
+      (let ((one (selected-window)) (two (split-window-below)))
+        (apply #'library-ui-tests--keys keys)
+        (let ((selected (library-ui-tests--selected)))
+          (select-window two)
+          (library-ui-tests--keys "<down>")
+          (should-not (equal selected (library-ui-tests--selected)))
+          (should (library-ui-tests--boxed-p one))
+          (should (library-ui-tests--boxed-p two))
+          (select-window one)
+          (set-buffer (window-buffer))
+          (should (equal selected (library-ui-tests--selected))))))))
+
+;;;; The search line
+
+(ert-deftest library-ui-completes-a-value-among-others ()
+  "What comes after it stays, and the core is asked once for each input."
+  (library-ui-tests--with '(("demo:one" "One" :type book) ("demo:two" "Two" :type film)
+                            ("demo:three" "Three" :type course))
+    (let* ((asked nil) (note (lambda (text at) (push (cons text at) asked))))
+      (advice-add 'library-query-complete :before note)
+      (unwind-protect (library-ui-tests--keys "/ type:b,film C-b C-b C-b C-b C-b TAB RET")
+        (advice-remove 'library-query-complete note))
+      (should (string-search "type:book,film" (buffer-string)))
+      (should (equal (library-ui-tests--result-count) '(2)))
+      (should asked)
+      ;; One after another the same is one input asked for twice.
+      (should-not (cl-loop for (one two) on asked thereis (equal one two))))))
+
+;;;; Home
+
+(ert-deftest library-ui-home-goes-by-stops ()
+  "Arrows leave a card at once, and each stop opens what it says."
+  (library-ui-tests--with (append (library-ui-tests--books 3 :opened 100.0 :source "Library,One")
+                                  '(("demo:film" "Some Film" :type film :source "Library,Two"
+                                     :tags ("two words"))))
+    (let ((first (library-ui-tests--selected)))
+      (library-ui-tests--keys "<right>")
+      (should-not (equal first (library-ui-tests--selected)))
+      (library-ui-tests--keys "<left>")
+      (should (equal first (library-ui-tests--selected))))
+    (pcase-dolist (`(,stop . ,count)
+                   '(("All" . 4) ("Films" . 1) ("two-words" . 1)
+                     ("Library,One" . 3)))
+      (library-ui-tests--stop stop)
+      (library-ui-tests--keys "RET")
+      (should (equal (library-ui-tests--result-count) (list count)))
+      (library-ui-tests--keys "DEL"))))
+
+(ert-deftest library-ui-home-with-evil-keys ()
+  "`l' goes to the next card and `G' to the last stop."
   (unwind-protect
       (progn
         (romacs-set-editing-style 'vim)
-        (with-temp-buffer
-          (library-ui-mode)
-          (should romacs-evil-views--active)
-          (should (eq (key-binding "h") 'library-ui-left))
-          (should (eq (key-binding "l") 'library-ui-right))
-          (should (eq (key-binding "j") 'library-ui-down))
-          (should (eq (key-binding "k") 'library-ui-up))
-          (should (eq (key-binding "G") 'romacs-list-rows-last))
-          (should (eq (key-binding "/") 'library-ui-filter))
-          (should (eq (key-binding "g") 'library-ui-refresh))
-          (should (keymapp (key-binding (kbd "C-w"))))
-          (should (eq (key-binding (kbd "SPC f f")) 'find-file))))
+        (library-ui-tests--with (library-ui-tests--books 3 :opened 100.0 :source "Shelf")
+          (let ((first (library-ui-tests--selected)))
+            (library-ui-tests--keys "l")
+            (should-not (equal first (library-ui-tests--selected))))
+          (library-ui-tests--keys "G" "RET")
+          (should (string-search "in:Shelf" (buffer-string)))))
     (romacs-set-editing-style 'emacs)))
 
-(ert-deftest library-manuals-scan-and-romacs-entries ()
-  "`library-manuals-scan' builds bookmark items and `library-manuals-romacs' reads manual.org."
-  (let ((romacs (library-manuals-romacs)))
-    (should (equal (car romacs) '("Tutorial")))
-    (should (> (length romacs) 5)))
-  (let* ((dir (make-temp-file "library-manuals-test-" t))
-         (man-sh (expand-file-name "fake-man.sh" dir)))
+(ert-deftest library-ui-titles-are-links ()
+  "On Home and among results; what is beside them is not."
+  (library-ui-tests--with (library-ui-tests--books 3 :opened 100.0)
+    (dolist (keys '("M-<" "/ type:book RET"))
+      (library-ui-tests--keys keys)
+      (goto-char (point-min))
+      (search-forward "Book 002")
+      (should (mouse-on-link-p (1- (point))))
+      (should-not (mouse-on-link-p (point-min))))))
+
+;;;; The preview
+
+(ert-deftest library-ui-preview-goes-and-comes-back ()
+  (library-ui-tests--with (library-ui-tests--books 6)
+    (library-ui-tests--keys "/ type:book RET")
+    (cl-flet ((shown () (string-search "· Shelf" (buffer-string))))
+      (should (shown))
+      (library-ui-tests--keys "v")
+      (should-not (shown))
+      (library-ui-tests--keys "v")
+      (should (shown)))))
+
+;;;; What links to an item
+
+(ert-deftest library-ui-preview-tells-what-gnosis-has-of-an-item ()
+  "A note and a card that link to it, from a Gnosis of its own."
+  (let* ((dir (file-name-as-directory (make-temp-file "library-ui-gnosis-" t)))
+         (gnosis-dir dir) (gnosis-nodes-dir dir) (gnosis-testing t) (gnosis-vc-auto-push nil)
+         (gnosis-db--failed-integrity (make-hash-table :test 'equal)) (gnosis--id-cache nil)
+         (org-id-locations (make-hash-table :test 'equal)) (org-id-files nil)
+         (org-id-locations-file (expand-file-name "org-ids" dir))
+         (gnosis-db (gnosis-sqlite-open (expand-file-name "gnosis.db" dir))))
+    (unwind-protect
+        (library-ui-tests--with (library-ui-tests--books 2)
+          (gnosis-db-init)
+          (let ((note (expand-file-name "field-notes.org" dir))
+                (cite (format "[[library:%s::page=118][Book]]"
+                              (library-ui-tests--id "demo:book-002"))))
+            (with-temp-file note
+              (insert ":PROPERTIES:\n:ID: note-1\n:END:\n#+title: Notes of the Shore\n\nSee "
+                      cite ".\n"))
+            (gnosis-nodes-update-file note)
+            (gnosis-add-thema-fields "basic" "What is there?" nil '("Sand") cite nil 0
+                                     (gnosis-extract-id-links cite)))
+          (library-ui-tests--keys "/ type:book RET")
+          (should-not (string-search "1 note" (buffer-string)))
+          (library-ui-tests--keys "n")
+          (should (string-match-p "1 note.*Notes of the Shore.*1 card" (buffer-string))))
+      (gnosis-sqlite-close gnosis-db)
+      (delete-directory dir t))))
+
+;;;; Manuals
+
+(ert-deftest library-ui-opens-a-man-page ()
+  "The page is in the window the Library was in, and not the Library."
+  (let* ((bin (make-temp-file "library-ui-man-" t)) (program (expand-file-name "man" bin)))
     (unwind-protect
         (progn
-          (write-region "Tools\n* Elisp: (elisp).  The Emacs Lisp Reference Manual.\n"
-                        nil (expand-file-name "dir" dir))
-          (write-region "#!/bin/sh\necho 'ls (1) - list directory contents'\n" nil man-sh)
-          (set-file-modes man-sh #o755)
-          (let* ((rows (library-manuals-scan (list :directories (list dir) :program man-sh)))
-                 (info-row (assoc "info:(elisp)Top" rows))
-                 (man-row (assoc "man:ls(1)" rows)))
-            (should info-row)
-            (should (eq (plist-get (cddr info-row) :type) 'manual))
-            (should (eq (alist-get 'handler (plist-get (cddr info-row) :place)) 'Info-bookmark-jump))
-            (should man-row)
-            (should (eq (alist-get 'handler (plist-get (cddr man-row) :place))
-                        'library-manuals-man-jump))
-            (let (opened)
-              (cl-letf (((symbol-function 'man) (lambda (p) (setq opened p))))
-                (library-manuals-man-jump (plist-get (cddr man-row) :place))
-                (should (equal opened "ls(1)"))))
-            (should-error (library-manuals-man-jump '((man-page . ""))) :type 'user-error)))
-      (delete-directory dir t))))
+          (write-region (concat "#!/bin/sh\ncase \"$*\" in *-k*) echo 'demo (1) - a tool';;"
+                                " *) printf 'DEMO(1)\\n\\nNAME\\n       demo - a tool\\n';; esac\n")
+                        nil program)
+          (set-file-modes program #o755)
+          (let* ((process-environment (cons (format "PATH=%s:%s" bin (getenv "PATH"))
+                                            process-environment))
+                 (exec-path (cons bin exec-path)) (manual-program program)
+                 (row (assoc "man:demo(1)"
+                             (library-manuals-scan (list :directories nil :program program)))))
+            (should row)
+            (library-ui-tests--with (list row)
+              (library-ui-tests--keys "/ demo RET" "RET")
+              (cl-loop repeat 100
+                       until (string-search "a tool"
+                                            (with-current-buffer
+                                                (window-buffer)
+                                              (buffer-string)))
+                       do (accept-process-output nil 0.05))
+              (should (string-prefix-p "*Man"
+                                       (buffer-name (window-buffer)))))))
+      (delete-directory bin t))))
 
 (provide 'library-ui-tests)
 ;;; library-ui-tests.el ends here

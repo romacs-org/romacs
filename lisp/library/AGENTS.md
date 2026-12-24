@@ -10,13 +10,13 @@ What there is to read, watch and hear, in one SQLite database: found by scans, s
   in a worker, takes and returns plain data and writes nothing.
 - `lisp/library/library-query.el` is pure: the grammar of a search, its SQL as text
   and values, what completes it, and `library-types`.
+- `lisp/library/library-ui.el` is the screen, the other `library-ui` files its text.
 - A screen, an agent tool and Gnosis use the functions without `--`. The core
   knows none of them.
 
 ## Contracts
 
-- A new type is an entry of `library-types` and a new kind of source a `:scan`
-  function in `library-sources`. Neither edits the core.
+- A new type is an entry of `library-types`, a new source a `:scan` in `library-sources`.
 - The user's are tags that are `mine`, `place`, `opened`, `done` and `id`. A scan
   writes none of them, but a place where there is none. A tag may be both `mine`
   and `found`, and goes when it is neither.
@@ -31,24 +31,24 @@ What there is to read, watch and hear, in one SQLite database: found by scans, s
   a row share that digest. `library--write-move` checks digest and path again.
 - One plan compares all sources with the database at once, moves last. Each slice
   checks that its scan is alive. A source that fails or is not there loses no item.
-- A lookup makes no database: read by `library--select`. A write makes it, and so
-  does `library-rows`, whose source needs one.
+- A lookup, by `library--select`, makes no database. A write and `library-rows` do.
 - A page of rows looks at one stretch of the items for each `library--budget`, so
   it may be short or empty with `:more`. No turn looks at them all.
 - A title or year is read from a name only when its whole form is one of those
   in `library-scan-name`. Anything else stays as it is.
-- What a worker read counts only if it is the last read of its item and nothing has
-  moved since (`library--read-holds-p`).
-- `library--awaited`, the request made last, is what is shown. Each ends once, in
-  `library--finish`, also when a quit, a failure or another open ends it.
+- What a worker read counts only while `library--read-holds-p`: read last, nothing moved.
+- `library--awaited`, asked last, is what is shown. Each ends once, in `library--finish`.
 - Tags that begin as typed are one value, `(begins . TEXT)`, however many they are.
+
+- A command of the screen takes its item's id before it asks anything.
 
 ## Tests
 
-`tools/test-ert` on `library-tests.el` and `library-moves-tests.el` in
-`test/romacs/lisp/library`. The second does random things to files during scans, and
-tells the seed that failed: `LIBRARY_SEED=N` runs it alone. The probes `library-rows.el` and `library-scan.el` in
-`crates/romacs-vm-gui/harness/scaling/probes` hold the cost of a key and of a piece of a scan.
+`tools/test-ert` on `test/romacs/lisp/library-ui-tests.el`, the screen by its keys, and on
+`library-tests.el` and `library-moves-tests.el` in `test/romacs/lisp/library`. The last does
+random things to files during scans: `LIBRARY_SEED=N` runs the seed it tells alone. The probes
+`library-rows.el` and `library-scan.el` in `crates/romacs-vm-gui/harness/scaling/probes`
+hold the cost of a key and of a piece of a scan.
 
 ## Traps
 
