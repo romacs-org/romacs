@@ -6551,16 +6551,6 @@ comment at the start of cc-engine.el for more info."
 	     (goto-char (c-previous-single-property-change
 			 (point) 'face nil (point-min)))) ; No limit.  FIXME, perhaps?  2020-12-07.
 
-	   ;; XEmacs doesn't fontify the quotes surrounding string
-	   ;; literals.
-	   (and (featurep 'xemacs)
-		(eq (get-text-property (point) 'face)
-		    'font-lock-string-face)
-		(not (bobp))
-		(progn (backward-char)
-		       (not (looking-at c-string-limit-regexp)))
-		(forward-char))
-
 	   ;; Don't trust the literal to contain only literal faces
 	   ;; (the font lock package might not have fontified the
 	   ;; start of it at all, for instance) so check that we have

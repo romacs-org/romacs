@@ -252,9 +252,7 @@
     ;;
     ;; This function does a hidden buffer change.
     (declare (debug t))
-    (if (featurep 'xemacs)
-	`(c-put-font-lock-face (1+ ,from) (1- ,to) 'font-lock-string-face)
-      `(c-put-font-lock-face ,from ,to 'font-lock-string-face)))
+    `(c-put-font-lock-face ,from ,to 'font-lock-string-face))
 
   (defmacro c-fontify-types-and-refs (varlist &rest body)
     (declare (indent 1) (debug let*))
@@ -588,7 +586,7 @@ stuff.  Used on level 1 and higher."
 		     ,(+ ncle-depth 1
 			 (regexp-opt-depth (c-lang-const c-cpp-include-key))
 			 sws-depth
-			 (if (featurep 'xemacs) 2 1))
+			 1)
 		     font-lock-string-face t)))
 
 	      ;; #define.
@@ -1998,13 +1996,10 @@ casts and declarations are fontified.  Used on level 2 and higher."
        ((and string-delims
 	     (cdr string-delims)
 	     (>= (point) (cadr string-delims)))
-	(unless (featurep 'xemacs)
-	  (c-put-font-lock-face (cadr string-delims) (1+ (cadr string-delims))
-				'font-lock-string-face))
+	(c-put-font-lock-face (cadr string-delims) (1+ (cadr string-delims))
+			      'font-lock-string-face)
 	(c-remove-font-lock-face
-	 (if (featurep 'xemacs)
-	     (cadr string-delims)
-	   (1+ (cadr string-delims)))
+	 (1+ (cadr string-delims))
 	 (caddr string-delims))
 	(goto-char (caddr string-delims))
 	(setq string-delims nil))
@@ -2015,10 +2010,9 @@ casts and declarations are fontified.  Used on level 2 and higher."
 	    (progn
 	      (c-remove-font-lock-face (caar string-delims)
 				       (cadar string-delims))
-	      (unless (featurep 'xemacs)
-		(c-put-font-lock-face (1- (cadar string-delims))
-				      (cadar string-delims)
-				      'font-lock-string-face)))
+	      (c-put-font-lock-face (1- (cadar string-delims))
+				    (cadar string-delims)
+				    'font-lock-string-face))
 	  (c-put-font-lock-face (caar string-delims) (cadar string-delims)
 				'font-lock-warning-face))
 	(goto-char (cadar string-delims)))))
@@ -2223,11 +2217,8 @@ casts and declarations are fontified.  Used on level 2 and higher."
 		(goto-char (match-end 0))
 		(when (match-end 1)
 		  (setq end (point)))
-		(if (featurep 'xemacs)
-		    (c-put-font-lock-face
-		     (1+ beg) (if end (1- end) (point)) font-lock-string-face)
-		  (c-put-font-lock-face
-		   beg (or end (point)) 'font-lock-string-face))
+		(c-put-font-lock-face
+		 beg (or end (point)) 'font-lock-string-face)
 		(c-forward-syntactic-ws limit)
 		t)
 	       (t nil)))

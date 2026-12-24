@@ -73,16 +73,6 @@
 	     ;; XEmacs 21.4 doesn't have `delete-dups'.
 	     (not (fboundp 'delete-dups))))
 
-(cc-conditional-require-after-load
- 'cc-fix "font-lock"
- (and
-  (featurep 'xemacs)
-  (progn
-    (require 'font-lock)
-    (let (font-lock-keywords)
-      (font-lock-compile-keywords (list regexp-unmatchable))
-      font-lock-keywords))))
-
 
 ;;; Variables also used at compile time.
 
@@ -564,9 +554,7 @@ to it is returned.  This function does not modify the point or the mark."
 (defmacro c-last-command-char ()
   ;; The last character just typed.  Note that `last-command-event' exists in
   ;; both Emacs and XEmacs, but with confusingly different meanings.
-  (if (featurep 'xemacs)
-      'last-command-char
-    'last-command-event))
+  'last-command-event)
 
 (defmacro c-sentence-end ()
   ;; Get the regular expression `sentence-end'.
@@ -807,9 +795,7 @@ for unbalanced parens.
 A limit for the search may be given.  FROM is assumed to be on the
 right side of it."
   (declare (debug t))
-  (let ((res (if (featurep 'xemacs)
-		 `(scan-lists ,from ,count ,depth nil t)
-	       `(c-safe (scan-lists ,from ,count ,depth)))))
+  (let ((res `(c-safe (scan-lists ,from ,count ,depth))))
     (if limit
 	`(save-restriction
 	   (let ((-limit- ,limit))
