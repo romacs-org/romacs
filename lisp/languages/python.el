@@ -1616,12 +1616,18 @@ level."
               (>= (+ (line-beginning-position)
                      (current-indentation))
                   (point)))))
+    ;; Whether the statement closes a block is asked before the line
+    ;; moves: a syntax question after an edit has a tree-sitter mode
+    ;; compare its whole tree.
     (save-excursion
-      (indent-line-to
-       (python-indent-calculate-indentation previous))
-      (python-info-dedenter-opening-block-message))
+      (let ((closes-block (python-info-dedenter-statement-p)))
+        (indent-line-to
+         (python-indent-calculate-indentation previous))
+        (when closes-block
+          (python-info-dedenter-opening-block-message))))
     (when follow-indentation-p
-      (back-to-indentation))))
+      (forward-line 0)
+      (skip-chars-forward " \t\f"))))
 
 (defun python-indent-calculate-levels ()
   "Return possible indentation levels."

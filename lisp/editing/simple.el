@@ -1116,7 +1116,10 @@ is intended to be useful for editing binary files."
   (beginning-of-line 1)
   (skip-syntax-forward " " (line-end-position))
   ;; Move back over chars that have whitespace syntax but have the p flag.
-  (backward-prefix-chars))
+  ;; An unindented line has none, and asking makes a mode bring its syntax
+  ;; properties up to date, which a new line in a large file would wait for.
+  (unless (bolp)
+    (backward-prefix-chars)))
 
 (defun fixup-whitespace ()
   "Fixup white space between objects around point.
