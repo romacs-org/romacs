@@ -1218,6 +1218,8 @@ and predictable visual expansion."
   "Hide all body lines in buffer, leaving all headings visible.
 Note that this does not hide the lines preceding the first heading line."
   (interactive)
+  ;; Headings hidden with their subtree are to be seen too.
+  (let (outline-view-change-hook) (outline-show-all))
   (outline-hide-region-body (point-min) (point-max)))
 
 (define-obsolete-function-alias 'hide-body #'outline-hide-body "25.1")

@@ -126,4 +126,18 @@ An identity lost on the way to an image would fold right and cost much."
                  (should-not (outline-fold-tests--folds)))
         (kill-buffer indirect)))))
 
+(ert-deftest outline-fold-hide-body-shows-hidden-headings ()
+  "Headings hidden with their subtree are visible after hiding the bodies."
+  (outline-fold-tests--in-lisp ";;; a\nx\n;;;; b\ny\n;;; c\nz\n"
+    (goto-char (point-min))
+    (outline-hide-subtree)
+    (search-forward "b")
+    (should (outline-invisible-p))
+    (let* ((runs 0)
+           (outline-view-change-hook (list (lambda () (setq runs (1+ runs))))))
+      (outline-hide-body)
+      (should (= runs 1)))
+    (should-not (outline-invisible-p))
+    (should (= 3 (length (outline-fold-tests--folds))))))
+
 ;;; outline-fold-tests.el ends here
