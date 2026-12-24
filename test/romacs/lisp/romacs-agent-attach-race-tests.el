@@ -547,7 +547,7 @@
 (ert-deftest romacs-agent-attach-race-renew-after-echo ()
   (require 'romacs-agent-renew)
   (dolist (harness '(claude codex agy))
-    (dolist (fast '(nil t))
+    (dolist (timing '(later fast completed lost))
       (romacs-agent-attach-race-tests--replay
         (setf (romacs-agent-harness session) harness (romacs-agent-caught-up session) t
               (romacs-agent-harness-session session) "thread")
@@ -556,10 +556,15 @@
           (cl-letf (((symbol-function 'process-send-string)
                      (lambda (_ line)
                        (setq sent line)
-                       (when fast (romacs-agent-attach-race-tests--echo session line)))))
+                       (when (memq timing '(fast completed))
+                         (romacs-agent-attach-race-tests--echo session line))
+                       (when (eq timing 'completed)
+                         (romacs-agent--raise session '(:type done :seq 2 :text "done")))
+                       (when (memq timing '(completed lost))
+                         (romacs-agent--record session (romacs-mcp--object "seq" 3 "t" 3.0 "exit" 0))))))
             (romacs-agent-send session "prompt" nil nil nil nil t)
             (should sent)
-            (unless fast
+            (when (eq timing 'later)
               (should (romacs-agent-renew--unechoed-p session))
               (romacs-agent-attach-race-tests--echo session sent))
             (should-not (romacs-agent-renew--unechoed-p session))))))))

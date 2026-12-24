@@ -126,20 +126,20 @@ A submitted journal entry still folds for an intentional resume."
     (unless quiet (romacs-agent--dispatch session))))
 
 (defvar romacs-agent-renew--written (make-hash-table :test #'eq :weakness 'key)
-  "SESSION to (WRITTEN . ECHOED) prompt request ids.  Either hook may run first.")
+  "SESSION to (WRITTEN . SETTLED) prompt request ids.  Either hook may run first.")
 
 (defun romacs-agent-renew--wrote (session id)
   (let ((last (gethash session romacs-agent-renew--written '(0 . 0))))
     (puthash session (cons (max id (car last)) (cdr last)) romacs-agent-renew--written)))
 
 (defun romacs-agent-renew--read-back (session event)
-  "Remember SESSION's prompt echo even when EVENT precedes the write hook."
-  (pcase (plist-get event :type)
-    ('input
-     (when-let* ((id (plist-get event :request)) ((integerp id))
-                 (last (gethash session romacs-agent-renew--written '(0 . 0))))
-       (puthash session (cons (car last) (max id (cdr last))) romacs-agent-renew--written)))
-    ((or 'exit 'run 'unstarted) (remhash session romacs-agent-renew--written))))
+  "An echo or the end of SESSION's run settles writes even before their hooks."
+  (let* ((last (gethash session romacs-agent-renew--written '(0 . 0)))
+         (id (pcase (plist-get event :type)
+               ('input (plist-get event :request))
+               ((or 'exit 'run 'unstarted) (max (car last) (romacs-agent-requests session))))))
+    (when (integerp id)
+      (puthash session (cons (car last) (max id (cdr last))) romacs-agent-renew--written))))
 
 (defun romacs-agent-renew--unechoed-p (session)
   "Whether SESSION wrote a prompt its journal has yet to echo."
