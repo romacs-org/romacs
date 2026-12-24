@@ -358,7 +358,9 @@ them inherits."
         (romacs-agent-ui--summarize-children session)
         (romacs-agent-log--activity-refresh)
         (pcase-let ((`(,start . ,end) (romacs-agent-log-activity-bounds)))
-          (should (string-search "Needs approval" (buffer-substring-no-properties start end))))
+          (should (string-search "Needs approval" (buffer-substring-no-properties start end)))
+          ;; Its mark is no fainter than those of threads at work.
+          (should (text-property-any start end 'face 'romacs-working-waiting)))
         (setf (romacs-agent-state child) 'idle
               (romacs-agent-settled-seq child) romacs-agent--inactive-settlement)
         (romacs-agent-ui--summarize-children session)

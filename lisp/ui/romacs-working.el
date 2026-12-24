@@ -184,7 +184,7 @@ two, running a line the display sets moving."
   "How far from its middle a strand of a thread LONG samples long is at AT.
 It is at ANGLE there round the other, and the thread is WOUND so far."
   (let* ((open (min 1.0 (max 0.0 (/ (min at (- long at)) (* 0.3 long))))) (open (* open open (- 3 (* 2 open)))))
-    (* open (+ (* 1.5 (- 1 wound) (sin (/ (* 2 float-pi at) long)))
+    (* open (+ (* 2.0 (- 1 wound) (sin (/ (* 2 float-pi at) long)))
                (* (min 4.0 (* 0.19 long)) wound (sin angle))))))
 
 (defun romacs-working--strand-slice (at angle wound long half)
@@ -205,7 +205,7 @@ STEP of 20 turns its strands until each is where the other was."
          (angles (list angle (+ angle float-pi))) (angles (if (< depth 0) (nreverse angles) angles)) (depth (abs depth))
          (near (romacs-working--strand-slice at (car angles) wound long (+ 0.75 (* 0.2 depth wound))))
          (far (romacs-working--strand-slice at (cadr angles) wound long (- 0.75 (* 0.2 depth))))
-         (all (* (min 1.0 (/ (min at (- long at)) 2.5)) (+ 0.55 (* 0.45 wound)))) (behind (- 1 (* 0.25 depth))))
+         (all (* (min 1.0 (/ (min at (- long at)) 2.5)) (+ 0.65 (* 0.35 wound)))) (behind (- 1 (* 0.25 depth))))
     (cl-loop for across from -7.5 to 7.5 collect
              ;; The one behind is thinner, and cut where the other passes.
              (let ((ink (funcall far across 0)))
@@ -240,7 +240,9 @@ One on its way is seen for a moment, and has fewer."
 (dolist (cols '(2 4))
   (dotimes (wound (length romacs-working--wound))
     (let ((film (romacs-working--film cols wound)))
-      (define-film film :columns cols :frames (romacs-working--frames cols (aref romacs-working--wound wound)))
+      ;; Still, its strands cross off its middle: a twist, and no infinity sign.
+      (define-film film :columns cols :still (if (= wound 3) 5 0)
+        :frames (romacs-working--frames cols (aref romacs-working--wound wound)))
       (put film 'romacs-working-wound wound))))
 
 (defun romacs-working-mark (cols &optional face silent)

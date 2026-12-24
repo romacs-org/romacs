@@ -186,6 +186,7 @@ MODEL comes last, and only where all of it fits in what these leave."
             (let ((glyph (romacs-agent-glyph (nth 1 (assq key romacs-agent-log-activity--delegated-states))))
                   (face (pcase key
                           ('failed 'romacs-agent-error)
+                          ((or 'approval 'question) 'romacs-working-waiting)
                           ((or 'watching 'completed) 'default)
                           (_ 'shadow))))
               (propertize glyph 'face face)))
