@@ -1,6 +1,6 @@
 //! Legacy `Primitive` window dispatch (`Vm::window_primitive`), split into
 //! focused helpers so every function stays small and legible.
-use romacs_core::window_geometry;
+use romacs_core::window_geometry::{self, Sides};
 
 use super::{SELECTED, WindowReq};
 use crate::{Primitive, Result, Value, Vm, data::Object};
@@ -196,10 +196,10 @@ impl Vm {
             }
         };
         let new = [dim(left)?, dim(right)?];
-        let col = self.window_state.column;
-        let fringes = self.window_fringe_widths(v)?;
+        let column = self.window_state.column;
+        let sides = Sides { margins: Sides::margin_pixels(new, column), ..self.window_sides(v)? };
         let w = self.window_mut(v)?;
-        if !window_geometry::margins_update_allowed(w.width, [w.left_margin, w.right_margin], new, fringes, col) {
+        if new == [w.left_margin, w.right_margin] || !sides.leave_text(w.width, column) {
             return Ok(Value::NIL);
         }
         w.left_margin = new[0];

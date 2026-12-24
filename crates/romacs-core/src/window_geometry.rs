@@ -434,78 +434,97 @@ pub const fn window_dividers(
     if is_mini || (frame_dividers[0] == 0 && frame_dividers[1] == 0) {
         return [0, 0];
     }
-    let rightmost = window.x + window.width >= root.x + root.width;
     let bottommost = window.y + window.height >= root.y + root.height;
     let below = !bottommost || !is_child_frame;
     [
-        if rightmost { 0 } else { frame_dividers[0] },
+        if rightmost(window, root) { 0 } else { frame_dividers[0] },
         if below { frame_dividers[1] } else { 0 },
     ]
 }
 
-/// Outcome of validating a `set-window-fringes` width update.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct FringeUpdate {
-    pub fits: bool,
-    pub widths_changed: bool,
+/// What stands beside a window's text, left and right, in pixels: its
+/// margins, its fringes and its right divider. Where the text starts, how
+/// wide it is and what a pixel beside it hits all come from here.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Sides {
+    pub margins: [u32; 2],
+    pub fringes: [u32; 2],
+    /// The fringes stand outside the margins, not between them and the text.
+    pub fringes_outside_margins: bool,
+    pub divider: u32,
 }
 
-/// Check whether `new_fringes` leave at least two canonical columns of text
-/// area and whether the effective fringe widths change.
-#[must_use]
-pub fn evaluate_fringe_update(
-    window_width: u32,
-    margins: [u32; 2],
-    old_fringes: [Option<u32>; 2],
-    new_fringes: [Option<u32>; 2],
-    frame_fringes: [u32; 2],
-    column: u32,
-) -> FringeUpdate {
-    let eff = |set: [Option<u32>; 2]| [set[0].unwrap_or(frame_fringes[0]), set[1].unwrap_or(frame_fringes[1])];
-    let old = eff(old_fringes);
-    let next = eff(new_fringes);
-    let remaining = i64::from(window_width)
-        - i64::from((margins[0] + margins[1]) * column)
-        - i64::from(next[0] + next[1]);
-    let fits = remaining >= i64::from(2 * column);
-    FringeUpdate { fits, widths_changed: fits && next != old }
-}
+impl Sides {
+    /// MARGINS, in columns COLUMN wide, as pixels.
+    #[must_use]
+    pub fn margin_pixels(margins: [u32; 2], column: u32) -> [u32; 2] { margins.map(|columns| columns.saturating_mul(column)) }
 
-/// Check whether new margins `(left, right)` fit in `window_width` alongside
-/// `fringes` while keeping at least 2 columns of text area, and differ from
-/// `old_margins`.
-#[must_use]
-pub fn margins_update_allowed(
-    window_width: u32,
-    old_margins: [u32; 2],
-    new_margins: [u32; 2],
-    fringes: [u32; 2],
-    column: u32,
-) -> bool {
-    let needed = (u64::from(new_margins[0]) + u64::from(new_margins[1]) + 2) * u64::from(column)
-        + u64::from(fringes[0])
-        + u64::from(fringes[1]);
-    needed <= u64::from(window_width) && new_margins != old_margins
-}
+    /// Where the text starts, from the window's left edge.
+    #[must_use]
+    pub const fn start(self) -> u32 { self.margins[0].saturating_add(self.fringes[0]) }
 
-/// Left and right pixel insets around a window's text area (margins, fringes,
-/// and right divider).
-#[must_use]
-pub const fn text_insets(margins: [u32; 2], fringes: [u32; 2], right_divider: u32, column: u32) -> [u32; 2] {
-    [
-        margins[0] * column + fringes[0],
-        margins[1] * column + fringes[1] + right_divider,
-    ]
-}
+    /// The text's width in a window WIDTH wide: negative where the sides
+    /// alone are wider, as a split can leave a window with margins.
+    #[must_use]
+    pub fn body_width(self, width: u32) -> i64 {
+        let sides = [self.margins[0], self.margins[1], self.fringes[0], self.fringes[1], self.divider];
+        i64::from(width) - sides.map(i64::from).iter().sum::<i64>()
+    }
 
-/// Text area rectangle inside `window` given horizontal `insets` and `bottom_divider`.
-#[must_use]
-pub const fn text_area_rect(window: Rect, insets: [u32; 2], bottom_divider: u32) -> Rect {
-    Rect {
-        x: window.x + insets[0],
-        y: window.y,
-        width: window.width.saturating_sub(insets[0] + insets[1]),
-        height: window.height.saturating_sub(bottom_divider),
+    /// The text's width where a window shows it: none at least.
+    #[must_use]
+    pub fn shown_width(self, width: u32) -> u32 { u32::try_from(self.body_width(width)).unwrap_or(0) }
+
+    /// Whether a window WIDTH wide keeps the two COLUMNs of text GNU's
+    /// `set-window-fringes` and `set-window-margins` ask for. They leave
+    /// the divider out.
+    #[must_use]
+    pub fn leave_text(self, width: u32, column: u32) -> bool {
+        Self { divider: 0, ..self }.body_width(width) >= 2 * i64::from(column)
+    }
+
+    /// The text's box in WINDOW, above its BOTTOM divider.
+    #[must_use]
+    pub fn text_rect(self, window: Rect, bottom: u32) -> Rect {
+        Rect {
+            x: window.x + self.start(),
+            y: window.y,
+            width: self.shown_width(window.width),
+            height: window.height.saturating_sub(bottom),
+        }
+    }
+
+    /// Where each side starts, from the window's left edge, beside text
+    /// BODY wide: `[[left_fringe, left_margin], [right_fringe, right_margin]]`.
+    #[must_use]
+    pub fn edges(self, body: i64) -> [[i64; 2]; 2] {
+        let [fringes, margins] = [self.fringes, self.margins].map(|side| side.map(i64::from));
+        let right = i64::from(self.start()) + body;
+        if self.fringes_outside_margins {
+            [[0, fringes[0]], [right + margins[1], right]]
+        } else {
+            [[margins[0], 0], [right, right + fringes[1]]]
+        }
+    }
+
+    /// The part X is in beside or on text BODY wide.
+    fn part(self, body: i64, x: i64) -> Part {
+        let start = i64::from(self.start());
+        if (start..start + body).contains(&x) { return Part::Text; }
+        let [fringes, margins] = [self.fringes, self.margins].map(|side| side.map(i64::from));
+        let (left, past) = (x < start, x - start - body);
+        let fringe = match (left, self.fringes_outside_margins) {
+            (true, true) => x < fringes[0],
+            (true, false) => x >= margins[0],
+            (false, true) => past >= margins[1],
+            (false, false) => past < fringes[1],
+        };
+        match (left, fringe) {
+            (true, true) => Part::LeftFringe,
+            (true, false) => Part::LeftMargin,
+            (false, true) => Part::RightFringe,
+            (false, false) => Part::RightMargin,
+        }
     }
 }
 
@@ -515,13 +534,12 @@ pub const fn text_area_rect(window: Rect, insets: [u32; 2], bottom_divider: u32)
 pub fn stable_body_cells(
     width: u32,
     height: u32,
-    insets: [u32; 2],
+    sides: Sides,
     bottom_divider: u32,
     has_mode_line: bool,
     cell: CellSize,
 ) -> (u16, u16) {
-    let text_w = width.saturating_sub(insets[0] + insets[1]);
-    let columns = (text_w / cell.column.max(1)).clamp(2, u32::from(u16::MAX)) as u16;
+    let columns = (sides.shown_width(width) / cell.column.max(1)).clamp(2, u32::from(u16::MAX)) as u16;
     let band = u32::from(has_mode_line);
     let rows = (height.saturating_sub(bottom_divider) / cell.line.max(1))
         .saturating_sub(band)
@@ -529,32 +547,9 @@ pub fn stable_body_cells(
     (columns, rows)
 }
 
-/// Inputs for horizontal text-area width calculation.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct BodyWidthSpec {
-    pub window: Rect,
-    pub root: Option<Rect>,
-    pub margins: [u32; 2],
-    pub fringes: [u32; 2],
-    pub right_divider: u32,
-    pub column: u32,
-    pub count_border: bool,
-    pub window_system: bool,
-}
-
-/// Horizontal text-area width in pixels for `window-body-width` / `window-text-width`.
+/// Whether WINDOW reaches the right edge of its frame's ROOT.
 #[must_use]
-pub fn body_width_pixels(spec: BodyWidthSpec) -> i64 {
-    let right = i64::from(spec.window.x) + i64::from(spec.window.width);
-    let rightmost = spec.root.is_none_or(|r| right >= i64::from(r.x) + i64::from(r.width));
-    let bar = if spec.count_border && !rightmost && !spec.window_system {
-        i64::from(spec.column)
-    } else {
-        0
-    };
-    let margin_px = i64::from(spec.margins[0] + spec.margins[1]) * i64::from(spec.column);
-    i64::from(spec.window.width) - bar - margin_px - i64::from(spec.fringes[0] + spec.fringes[1] + spec.right_divider)
-}
+pub const fn rightmost(window: Rect, root: Rect) -> bool { window.x + window.width >= root.x + root.width }
 
 /// Vertical text-area height in pixels for `window-body-height` / `window-text-height`:
 /// the window less its mode, tab and header lines and its bottom divider.
@@ -619,72 +614,25 @@ pub struct WindowPartMetrics {
     pub width: i64,
     pub height: i64,
     pub body_width: i64,
+    pub sides: Sides,
     pub mode_line: i64,
     /// The tab line above the header line (Romacs's pane header).
     pub tab_line: i64,
     pub header_line: i64,
-    pub margins_px: [i64; 2],
-    pub fringes: [i64; 2],
-    pub dividers: [i64; 2],
-    pub fringes_outside_margins: bool,
+    pub bottom_divider: i64,
 }
 
 /// Classify pixel `(x, y)` relative to a window's top-left corner (`window.c`
 /// `coordinates_in_window`).
 #[must_use]
-pub const fn part_at(m: WindowPartMetrics, x: i64, y: i64) -> Part {
-    if y >= m.height - m.dividers[1] {
-        return Part::BottomDivider;
-    }
-    if x >= m.width - m.dividers[0] {
-        return Part::RightDivider;
-    }
-    if y >= m.height - m.dividers[1] - m.mode_line {
-        return Part::ModeLine;
-    }
-    if y < m.tab_line {
-        return Part::TabLine;
-    }
-    if y < m.tab_line + m.header_line {
-        return Part::HeaderLine;
-    }
-    let text = m.fringes[0] + m.margins_px[0];
-    if x < text {
-        let fringe = if m.fringes_outside_margins {
-            x < m.fringes[0]
-        } else {
-            x >= m.margins_px[0]
-        };
-        return if fringe { Part::LeftFringe } else { Part::LeftMargin };
-    }
-    let end = text + m.body_width;
-    if x < end {
-        return Part::Text;
-    }
-    let right = x - end;
-    let fringe = if m.fringes_outside_margins {
-        right >= m.margins_px[1]
-    } else {
-        right < m.fringes[1]
-    };
-    if fringe { Part::RightFringe } else { Part::RightMargin }
-}
-
-/// Starting x offsets `[[left_fringe, left_margin], [right_fringe, right_margin]]`
-/// from a window's left edge.
-#[must_use]
-pub const fn side_edges(
-    fringes: [i64; 2],
-    margins_px: [i64; 2],
-    body_width: i64,
-    fringes_outside_margins: bool,
-) -> [[i64; 2]; 2] {
-    let right = fringes[0] + margins_px[0] + body_width;
-    if fringes_outside_margins {
-        [[0, fringes[0]], [right + margins_px[1], right]]
-    } else {
-        [[margins_px[0], 0], [right, right + fringes[1]]]
-    }
+pub fn part_at(m: WindowPartMetrics, x: i64, y: i64) -> Part {
+    let bottom = m.height - m.bottom_divider;
+    if y >= bottom { return Part::BottomDivider; }
+    if x >= m.width - i64::from(m.sides.divider) { return Part::RightDivider; }
+    if y >= bottom - m.mode_line { return Part::ModeLine; }
+    if y < m.tab_line { return Part::TabLine; }
+    if y < m.tab_line + m.header_line { return Part::HeaderLine; }
+    m.sides.part(m.body_width, x)
 }
 
 #[cfg(test)]
@@ -924,23 +872,24 @@ mod tests {
         assert_eq!(window_dividers(right, root, false, true, [4, 2]), [0, 0]);
         assert_eq!(window_dividers(left, root, true, false, [4, 2]), [0, 0]);
 
-        let update = evaluate_fringe_update(100, [2, 2], [None, None], [Some(12), Some(12)], [8, 8], 10);
-        assert_eq!(update, FringeUpdate { fits: true, widths_changed: true });
-        let too_wide = evaluate_fringe_update(100, [4, 4], [None, None], [Some(8), Some(8)], [8, 8], 10);
-        assert_eq!(too_wide, FringeUpdate { fits: false, widths_changed: false });
+        // Two columns of text must stay; the divider does not count.
+        let sides = |columns, fringe| Sides {
+            margins: Sides::margin_pixels(columns, 10), fringes: [fringe; 2], fringes_outside_margins: false, divider: 4,
+        };
+        assert!(sides([3, 3], 10).leave_text(100, 10));
+        assert!(!sides([3, 3], 11).leave_text(100, 10));
+        assert!(!sides([429_496_730, 3], 10).leave_text(100, 10), "a margin past every width is refused, not wrapped to 4 pixels");
 
-        assert!(margins_update_allowed(100, [0, 0], [3, 3], [8, 8], 10));
-        assert!(!margins_update_allowed(100, [3, 3], [3, 3], [8, 8], 10));
-        assert!(!margins_update_allowed(100, [0, 0], [4, 4], [8, 8], 10));
-
-        let insets = text_insets([1, 2], [8, 8], 4, 10);
-        assert_eq!(insets, [18, 32]);
-        assert_eq!(text_area_rect(Rect::new(10, 20, 200, 100), insets, 2), Rect::new(28, 20, 150, 98));
-        assert_eq!(stable_body_cells(200, 100, insets, 2, true, CELL), (15, 3));
+        let sides = sides([1, 2], 8);
+        assert_eq!((sides.start(), sides.body_width(200), sides.body_width(40)), (18, 150, -10));
+        assert_eq!(sides.text_rect(Rect::new(10, 20, 200, 100), 2), Rect::new(28, 20, 150, 98));
+        assert_eq!(sides.text_rect(Rect::new(10, 20, 40, 100), 2).width, 0);
+        assert_eq!(stable_body_cells(200, 100, sides, 2, true, CELL), (15, 3));
     }
 
     #[test]
     fn part_at_and_side_edges_respect_fringes_outside_margins() {
+        let sides = Sides { margins: [20, 20], fringes: [8, 8], fringes_outside_margins: false, divider: 4 };
         let inside = WindowPartMetrics {
             width: 200,
             height: 120,
@@ -948,10 +897,8 @@ mod tests {
             mode_line: 20,
             tab_line: 0,
             header_line: 16,
-            margins_px: [20, 20],
-            fringes: [8, 8],
-            dividers: [4, 2],
-            fringes_outside_margins: false,
+            sides,
+            bottom_divider: 2,
         };
         assert_eq!(part_at(inside, 10, 118), Part::BottomDivider);
         assert_eq!(part_at(inside, 196, 50), Part::RightDivider);
@@ -962,14 +909,20 @@ mod tests {
         assert_eq!(part_at(inside, 30, 50), Part::Text);
         assert_eq!(part_at(inside, 150, 50), Part::RightFringe);
         assert_eq!(part_at(inside, 160, 50), Part::RightMargin);
-        assert_eq!(side_edges([8, 8], [20, 20], 120, false), [[20, 0], [148, 156]]);
+        assert_eq!(sides.edges(120), [[20, 0], [148, 156]]);
 
-        let outside = WindowPartMetrics { fringes_outside_margins: true, ..inside };
+        let outside = WindowPartMetrics { sides: Sides { fringes_outside_margins: true, ..sides }, ..inside };
         assert_eq!(part_at(outside, 5, 50), Part::LeftFringe);
         assert_eq!(part_at(outside, 10, 50), Part::LeftMargin);
         assert_eq!(part_at(outside, 150, 50), Part::RightMargin);
         assert_eq!(part_at(outside, 170, 50), Part::RightFringe);
-        assert_eq!(side_edges([8, 8], [20, 20], 120, true), [[0, 8], [168, 148]]);
+        assert_eq!(outside.sides.edges(120), [[0, 8], [168, 148]]);
+        // Without margins each side is all fringe, wherever it stands.
+        for fringes_outside_margins in [false, true] {
+            let bare = WindowPartMetrics { sides: Sides { margins: [0, 0], fringes_outside_margins, ..sides }, ..inside };
+            assert_eq!([0, 7, 8, 127, 128, 135].map(|x| part_at(bare, x, 50)),
+                       [Part::LeftFringe, Part::LeftFringe, Part::Text, Part::Text, Part::RightFringe, Part::RightFringe]);
+        }
         assert_eq!(Part::Text.name(), None);
         assert_eq!(Part::ModeLine.name(), Some("mode-line"));
 
@@ -993,19 +946,6 @@ mod tests {
         assert_eq!(compute_new_pixel(100, 50, true), Some(150));
         assert_eq!(compute_new_pixel(100, -150, true), None);
         assert_eq!(compute_new_pixel(100, 50, false), Some(50));
-        assert_eq!(
-            body_width_pixels(BodyWidthSpec {
-                window: Rect::new(0, 0, 200, 100),
-                root: Some(Rect::new(0, 0, 400, 100)),
-                margins: [1, 1],
-                fringes: [0, 0],
-                right_divider: 0,
-                column: 10,
-                count_border: true,
-                window_system: false,
-            }),
-            170
-        );
         assert_eq!(body_height_pixels(200, 20, 0, 20, 2), 158);
         assert_eq!(body_height_pixels(200, 20, 24, 20, 2), 134);
     }

@@ -1,8 +1,12 @@
 # Testing Romacs
 
-Run from the repository root in the prepared environment. Keep the configured
-GNU source mirror and oracle. The [root instructions](../AGENTS.md) cover
-working on a branch and landing it.
+Run from the repository root in the prepared environment. The
+[root instructions](../AGENTS.md) cover working on a branch and landing it.
+
+Romacs owes GNU Emacs no match: a test states what Romacs, its packages and
+agents need. Some older tests still start GNU or compare with its recorded
+answers. They are being removed, so add none and do not repair one to keep the
+match.
 
 ## Choose a check
 
@@ -207,6 +211,9 @@ wrote meanwhile. Add its two operations as a pair to
 `python3 crates/romacs-vm-gui/harness/turn_stress_live.py --pair NAME`. It lets
 the second in at each wait of the first and wants the result of running them
 one after the other. `--load FILE` plants the defect the pair must catch.
+Better, leave no wait between the read and the write and mark the pair
+`atomic`: `romacs-mcp-write-private` replaces a file without one,
+`make-temp-file` does not.
 
 A small state machine with pure transitions is better searched than sampled:
 `crates/romacs-core/src/claims/model.rs` visits every state a few turns can

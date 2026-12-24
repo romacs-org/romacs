@@ -3,10 +3,13 @@
 //! box runs), then a walk emitting every layer glyph by glyph into buckets
 //! kept in draw order.
 
+use romacs_display_protocol::display_rows::RowFilm;
 use romacs_display_protocol::frame_glyphs::FrameGlyph;
+use romacs_display_protocol::types::DisplayWindowId;
 
 use super::super::super::glyph_atlas::{AnyAtlasEntry, WgpuGlyphAtlas};
 use super::super::super::vertex::RectInstance;
+use super::super::films::{FilmRuns, PlacedFilms};
 use super::super::frame_pass::{BoxSpan, BoxSpanAccumulator, FrameParams};
 use super::super::layer_backgrounds::{BackgroundBuckets, RowBgBands, RowBgBandsBuilder};
 use super::super::layer_media::Media;
@@ -81,8 +84,21 @@ impl Tessellated {
             + size_of_val(&*self.media)
     }
 
-    /// The layers a pass draws at SCALE, with STATS.
-    pub(in crate::renderer) fn finish(self, scale: f32, stats: GlyphRenderStats) -> GlyphLayers {
+    /// Add its films to FILMS, DY further down in the target of PLACE, painted
+    /// as `extend_moved` does by PAINT; WINDOW gives a character's by its place
+    /// among them.
+    pub(in crate::renderer) fn place_films(&self, films: &mut PlacedFilms, (params, scale): (&FrameParams<'_>, f32), dy: f32,
+                                           paint: Option<&dyn Fn(u32) -> Option<CoveragePaint>>, window: impl Fn(u32) -> Option<DisplayWindowId>) {
+        for (pass, text) in self.text.iter().enumerate() {
+            for mark in text.films() {
+                if let Some(window) = window(mark.owner()) { films.add(pass, &mark.moved(dy, paint), window, (params, scale)); }
+            }
+        }
+    }
+
+    /// The layers a pass draws at SCALE, with FILMS and STATS.
+    pub(in crate::renderer) fn finish(mut self, scale: f32, films: PlacedFilms, stats: GlyphRenderStats) -> GlyphLayers {
+        for (pass, text) in self.text.iter_mut().enumerate() { text.add_films(films.quads(pass)); }
         let ([backgrounds, fringes, overlay_backgrounds], windows) = self.backgrounds.finish();
         GlyphLayers {
             backgrounds,
@@ -96,6 +112,7 @@ impl Tessellated {
             lines: self.lines.map(PassLines::finish),
             vectors: self.marks.map(|marks| StretchVectors::of(&marks, scale)),
             media: self.media,
+            films: films.cast,
             panes: PaneVertices::default(),
             stats,
         }
@@ -103,12 +120,14 @@ impl Tessellated {
 }
 
 impl WgpuRenderer {
-    /// Tessellate GLYPHS, some of PARAMS' frame's in its order, their text
-    /// through ATLAS, its keys counted in SEEN when the stats count them.
+    /// Tessellate GLYPHS, some of PARAMS' frame's in its order, which show
+    /// FILMS, their text through ATLAS, its keys counted in SEEN when the
+    /// stats count them.
     pub(in crate::renderer) fn tessellate<'g>(
         &self,
         params: &FrameParams<'_>,
         glyphs: impl Iterator<Item = &'g FrameGlyph> + Clone,
+        films: &[(usize, &RowFilm)],
         atlas: &mut WgpuGlyphAtlas,
         seen: Option<&mut SeenGlyphKeys>,
     ) -> Tessellated {
@@ -116,7 +135,7 @@ impl WgpuRenderer {
         let mut out = Tessellated::default();
         Self::push_box_spans((&mut out.box_fills, &mut out.box_edges), params, &spans);
         let enable_subpixel = subpixel_allowed(atlas, params.frame_glyphs);
-        let mut text = TextTessellator { renderer: self, atlas, params, enable_subpixel, seen, glyph_face_cache: None };
+        let mut text = TextTessellator { renderer: self, atlas, params, enable_subpixel, seen, glyph_face_cache: None, films: FilmRuns(films) };
         let mut glyphs = glyphs.enumerate().peekable();
         let mut previous = None;
         while let Some((index, glyph)) = glyphs.next() {
@@ -149,9 +168,13 @@ impl WgpuRenderer {
         count_text(glyphs.iter(), &mut stats);
         crate::cost::add(crate::cost::GLYPHS_WALKED, glyphs.len());
         let mut seen = super::super::stats::stats_enabled().then(SeenGlyphKeys::default);
-        let tessellated = self.tessellate(params, glyphs.iter(), atlas, seen.as_mut());
+        let films: Vec<_> = params.frame_glyphs.rows.films().collect();
+        let tessellated = self.tessellate(params, glyphs.iter(), &films, atlas, seen.as_mut());
         (stats.unique_single_glyph_keys, stats.unique_composed_glyph_keys) = seen.map_or((0, 0), |seen| seen.counts());
-        tessellated.finish(self.scale_factor, stats)
+        let mut films = PlacedFilms::default();
+        let window = |at: u32| glyphs.get(at as usize).and_then(FrameGlyph::window_id);
+        tessellated.place_films(&mut films, (params, self.scale_factor), 0.0, None, window);
+        tessellated.finish(self.scale_factor, films, stats)
     }
 }
 

@@ -11,7 +11,7 @@ use crate::types::{Color, FaceId};
 use rustc_hash::FxHashMap;
 
 mod motion;
-pub use motion::{BEACON_PERIOD, LOOP_CYCLE, MARK_PERIOD, SPIN_FLOOR, MarkSample, MarkStyle, MotionOverlay, SWEEP, beacon_pulse, clear_within, flash_alpha, sweep_head};
+pub use motion::{BEACON_PERIOD, Block, LOOP_CYCLE, MARK_PERIOD, SPIN_FLOOR, MarkSample, MarkStyle, MotionOverlay, SWEEP, beacon_pulse, clear_within, flash_alpha, sweep_head};
 
 /// One animation over window WINDOW's text: its ROWS by COLS cells,
 /// whose first row is the window's visual row TOP (negative when scrolled
@@ -369,7 +369,7 @@ pub fn clear(frame: &mut FrameGlyphBuffer, animation: &TextAnimation) {
     let in_block = |glyph: &FrameGlyph| text_slot(glyph, animation).and_then(|slot| cell_of(animation, origin, &slot)).is_some();
     let plain = motion::plain_faces(frame);
     frame.retain_glyphs(|glyph| !(in_block(glyph) && face_of(glyph).is_some_and(|id| plain.contains(&id))));
-    frame.edit_glyphs(|glyph| if in_block(glyph) && let FrameGlyph::Char { char, .. } = glyph { *char = ' '; });
+    frame.blank_glyphs(in_block);
 }
 
 fn face_of(glyph: &FrameGlyph) -> Option<FaceId> {

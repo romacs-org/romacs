@@ -152,7 +152,7 @@ uncounted (`romacs-agent--turns-partial') when ROW says none."
                  id dir harness provider model title cwd config-dir
                  (append (and parent (list :parent parent)) (and effort (list :effort effort))
                          (and (eql plan 1) (list :plan t)) (and resume (list :resume-at resume)))
-                 (intern (or state "detached")) last cost input (or done 0) seen settled (eql failed 1) mode used window
+                 (intern (or state "detached")) last cost input (or done 0) seen settled (and (eql failed 1) 'stored) mode used window
                  offer native)))
     (if turns (setf (romacs-agent-turns session) turns)
       (puthash session 0 romacs-agent--turns-partial))

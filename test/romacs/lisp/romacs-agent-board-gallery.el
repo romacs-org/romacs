@@ -36,7 +36,8 @@
     ("starting" "romacs" starting 1 :turn-start 1)
     ("working" "Full gate runtime and memory reduction" running 9 :turn-start 660
      :options (:objective "Lead one test command (tools/test), cheap fresh builds and the Forge boundary"))
-    ("tool" "Verus for the Rust codebase" running 2 :turn-start 5000 :activity "Bash" :options (:objective "Delete the dead models"))
+    ("tool" "Verus for the Rust codebase" running 2 :turn-start 5000 :activity "Bash" :options (:objective "Delete the dead models")
+     :reply "The dead models are gone, 3 proofs stay.")
     ("tool-long" ,romacs-agent-board-gallery-long running 2 :turn-start 86000 :activity "mcp__romacs__romacs_orchestrator_capabilities")
     ("lead" "Elisp tree review" idle 30)
     ("lead-tool" "Cards against Electron" running 3 :turn-start 200 :activity "Edit" :options (:objective "Lead the motion campaign: cheap animations as their own module, on one clock"))
@@ -48,9 +49,9 @@
     ("wide" "日本語のタイトル: ελληνικά και emoji 🚀 μαζί" running 4 :turn-start 45 :cwd "/w/gnosis/" :options (:objective "Schrift, 漢字かな交じり文 and Ελληνικά in one long line that has to be cut somewhere"))
     ("lines" "A title\nof two lines" running 4 :turn-start 45 :cwd "/w/gnosis/" :options (:objective "First line\nand a second"))
     ;; What ended.
-    ("done" "References to the old name" idle 180 :done-seq 3)
+    ("done" "References to the old name" idle 180 :done-seq 3 :reply "**Done.** All 14 references are gone, `beta` has it.\n\nMore")
     ("done-long" ,romacs-agent-board-gallery-long idle 7300 :done-seq 3)
-    ("idle" "forge: hardware" idle 18000 :cwd "/w/forge/")
+    ("idle" "forge: hardware" idle 18000 :cwd "/w/forge/" :reply "The new machine takes the heavy lanes.")
     ("ended" "forge: draining" ended 200000 :done-seq 3 :seen-seq 3 :cwd "/w/forge/")
     ("detached" "One letter" detached 9000000 :cwd "/w/forge/")
     ("namesake" "Another forge" idle 70 :cwd "/play/forge/")

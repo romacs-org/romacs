@@ -90,8 +90,8 @@ FILE is replaced through TEMPORARY, made before it was read."
 
 (defun romacs-agent-tools--load (session-id)
   "Read SESSION-ID's call log, compacting it when long.
-Making the temporary file can let another turn log a call, so the log is
-read again after it."
+The log is read again just before it is replaced: no other turn logs a
+call between the two."
   (let ((table (make-hash-table :test #'equal)) (file (romacs-agent-tools--log-file session-id)))
     (if (not (file-readable-p file))
         (puthash :forgotten "Romacs has no call log for this session" table)

@@ -53,7 +53,8 @@ pub struct FrameGlyphBuffer {
     /// The producer's identity for this frame's glyphs: two buffers with
     /// the same nonzero identity carry the same glyphs, faces and fonts,
     /// so one paints as the other but for their cursors and opacity. Zero
-    /// promises nothing.
+    /// promises nothing. Layout counts them up from one; the upper half
+    /// names layouts the render thread took covered text out of.
     pub layout_identity: u64,
 
     /// All glyphs to render this frame, row by row, shared by its copies
@@ -202,6 +203,12 @@ impl FrameGlyphBuffer {
     /// Keep the glyphs KEEP says, in order, copying only the rows one goes from.
     pub fn retain_glyphs(&mut self, keep: impl FnMut(&FrameGlyph) -> bool) {
         self.rows.retain(keep);
+    }
+
+    /// Blank the glyphs INSIDE says for what is drawn over them: each keeps
+    /// its face and shows no text and no film.
+    pub fn blank_glyphs(&mut self, inside: impl Fn(&FrameGlyph) -> bool) {
+        self.rows.blank_rows(|_| true, inside);
     }
 
     /// Change every glyph with CHANGE, copying only the rows it changes.

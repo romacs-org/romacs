@@ -394,6 +394,7 @@ impl RenderApp {
         self.frame_coordinator
             .prune_windows(|id| self.frame_windows.contains_native_id(id));
 
+        let plays_move = self.render_policy.plays_move();
         for (key, window) in &mut self.frame_windows.windows {
             let id = key.native_id();
             if window.window().is_none() {
@@ -409,7 +410,7 @@ impl RenderApp {
                 shader,
                 || Self::window_max_rate(window),
             );
-            let motion = window.render.motion();
+            let motion = window.render.motion(plays_move);
             let paced = self.frame_coordinator.pace_motion(id, motion, || Self::window_max_rate(window), now);
             if [action, paced].contains(&PacingAction::RequestRedraw) {
                 window.request_redraw();
@@ -631,7 +632,7 @@ mod tests {
         window.render.set_current_frame(Some(FrameGlyphBuffer::with_size(800.0, 600.0)));
         window.render.set_dirty(false);
         window.render.compositor.text_animations.replace(vec![(1, logo)]);
-        assert_ne!(window.render.motion(), crate::render_thread::motion_clock::Motion::default());
+        assert_ne!(window.render.motion(true), crate::render_thread::motion_clock::Motion::default());
         let tick = FrameTick { frame_time: now, estimated_interval: Duration::from_millis(6) };
         let plan = app.frame_coordinator.platform_redraw_plan(id, tick, true);
         app.frame_coordinator.finish_frame(id, &plan, SubmissionResult::Submitted, now);

@@ -42,16 +42,17 @@ impl Under {
 }
 
 /// Where a frame's instances were placed: its offset in the target, and
-/// the bounds glyphs were culled to.
+/// the bounds glyphs and films were culled to.
 #[derive(Clone, Copy, PartialEq)]
 struct Place {
     offset: (f32, f32),
     cull: Option<Rect>,
+    drawable: Rect,
 }
 
 impl Place {
     fn of(params: &FrameParams<'_>) -> Self {
-        Self { offset: params.offset, cull: params.glyph_cull_bounds }
+        Self { offset: params.offset, cull: params.glyph_cull_bounds, drawable: params.drawable }
     }
 }
 

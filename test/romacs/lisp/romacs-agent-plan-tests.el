@@ -265,11 +265,11 @@
         (if request (gethash "mode" request) (gethash "type" obj))))))
 
 (defun romacs-agent-plan-tests--on-save (function)
-  "Wrap `make-temp-file' to call FUNCTION during a manifest write."
-  (let ((make (symbol-function 'make-temp-file)))
-    (lambda (prefix &rest args)
-      (prog1 (apply make prefix args)
-        (when (string-suffix-p "/manifest.json." prefix) (funcall function))))))
+  "Wrap `romacs-mcp-private-temporary' to call FUNCTION during a manifest write."
+  (let ((make (symbol-function 'romacs-mcp-private-temporary)))
+    (lambda (file)
+      (prog1 (funcall make file)
+        (when (string-suffix-p "/manifest.json" file) (funcall function))))))
 
 (defun romacs-agent-plan-tests--claude-wire (replace)
   "Return the frames for a plan toggle and acceptance interrupted at REPLACE."
@@ -287,7 +287,7 @@
         (progn
           (puthash "p" session romacs-agent--sessions)
           (romacs-agent--manifest session nil)
-          (cl-letf (((symbol-function 'make-temp-file)
+          (cl-letf (((symbol-function 'romacs-mcp-private-temporary)
                      (romacs-agent-plan-tests--on-save
                       (lambda () (when (eq phase replace) (setf (romacs-agent-connection session) new)))))
                     ((symbol-function 'process-send-string)
@@ -333,7 +333,7 @@
     (unwind-protect
         (progn
           (romacs-agent--manifest session nil)
-          (cl-letf (((symbol-function 'make-temp-file)
+          (cl-letf (((symbol-function 'romacs-mcp-private-temporary)
                      (romacs-agent-plan-tests--on-save
                       (lambda () (when (eq state 'manifest) (setf (romacs-agent-connection session) new)))))
                     ((symbol-function 'process-send-string)
@@ -390,7 +390,7 @@
           (puthash "p" session romacs-agent--sessions)
           (romacs-agent--manifest session nil)
           (cl-letf (((symbol-function 'romacs-agent--reattach-later) #'ignore)
-                    ((symbol-function 'make-temp-file)
+                    ((symbol-function 'romacs-mcp-private-temporary)
                      (romacs-agent-plan-tests--on-save
                       (lambda ()
                         (unless changed
@@ -439,7 +439,7 @@
            refused)
       (unwind-protect
           (cl-letf (((symbol-function 'process-send-string) #'ignore)
-                    ((symbol-function 'make-temp-file)
+                    ((symbol-function 'romacs-mcp-private-temporary)
                      (romacs-agent-plan-tests--on-save
                       (lambda ()
                         (when (and (romacs-agent-options session) (not refused))

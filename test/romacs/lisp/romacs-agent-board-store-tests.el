@@ -214,6 +214,18 @@ views asked for, `known' the looks for new sessions, `drawn' row draws,
       (should (equal (romacs-agent-board-store-tests--ids) '("live2" "live1" "live0" "u2" "u3" "u4" "u5")))
       (should (= romacs-agent-board--more-sessions 0)))))
 
+;; Defect: at the only row drawn, moving on loaded nothing.
+(ert-deftest romacs-agent-board-store-moving-on-from-the-only-row-loads-more ()
+  (romacs-agent-board-store-tests--with
+    (setq stored (cl-loop for i below 3 collect (romacs-agent-board-store-tests--row (format "u%d" i) (- 1e9 i) t)))
+    (let ((romacs-agent-board-window-limit 1))
+      (romacs-agent-board--show)
+      (romacs-agent-board-toggle-settled)
+      (romacs-agent-board--maybe-grow)
+      (should (equal (romacs-agent-board-store-tests--ids) '("u0")))
+      (let ((this-command 'romacs-list-next)) (romacs-agent-board--maybe-grow))
+      (should (equal (romacs-agent-board-store-tests--ids) '("u0" "u1"))))))
+
 (ert-deftest romacs-agent-board-store-every-view-paints-before-it-reads ()
   (romacs-agent-board-store-tests--with
     (setq stored (list (romacs-agent-board-store-tests--row "kept" 1e9)

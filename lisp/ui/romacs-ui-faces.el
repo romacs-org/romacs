@@ -470,10 +470,12 @@ the text a step toward the background, at 4.5:1 on each of them."
 
 (defun romacs-ui-faces--selected-fill (colours tone)
   "The fill of the box at point from COLOURS.
-A card in TONE keeps its own, which says its state; a plain one is
-lifted, on a light theme by most of the way to the background."
+A card in TONE takes more of it, so that it stands out among its like and
+still says its state; a plain one is lifted, on a light theme by most of
+the way to the background."
   (let* ((bg (plist-get colours :bg)) (glass (or (plist-get colours :glass) bg)))
-    (cond (tone (romacs-ui-faces--card colours (romacs-ui-faces--tone colours tone)))
+    (cond (tone (let ((ink (romacs-ui-faces--tone colours tone)))
+                  (romacs-color-mix (romacs-ui-faces--card colours ink) ink 0.1)))
           ((romacs-ui-faces-light-p bg) (romacs-color-mix bg glass 0.12))
           (t (romacs-ui-faces-surface glass (plist-get colours :fg))))))
 

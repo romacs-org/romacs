@@ -31,7 +31,7 @@ data, edited by ops.
 
 ## Tests
 
-- `cargo test --offline -p romacs-store`: unit tests and GNU semantics.
+- `cargo test --offline -p romacs-store`: unit tests and editing semantics.
 
 ## Traps
 
