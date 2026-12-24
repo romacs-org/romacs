@@ -139,6 +139,13 @@ KNOWN is as `library-query-parse' takes it, by default the database's."
   '(("2015-Basic_Pathology-10e--Ann_Smith+Bo_Jones" "Basic Pathology, 10e" 2015 "Ann Smith, Bo Jones")
     ("Some Film (1982) [1080p]" "Some Film" 1982 nil)
     ("Some.Film.2049.2017.1080p.BluRay-GRP" "Some Film 2049" 2017 nil)
+    ("Some Film 2021 BluRay 1080p REMUX-GRP" "Some Film" 2021 nil)
+    ("A.Show.of.Ours.S01-S03.1080p.WEBRip.x265-GRP" "A Show of Ours" nil nil)
+    ("Our Show (2021) S01 (1080p WEB x265 10bit)" "Our Show" 2021 nil)
+    ("Our.Show.2021.S02.720p.WEB" "Our Show" 2021 nil)
+    ("Our Show - Season 01 [2021] 1080p WEB" "Our Show" 2021 nil)
+    ("Our Show Season 1-3 (1999) [480p]" "Our Show" 1999 nil)
+    ("[Group] Our Show - 01-12 [720p]" "Our Show" nil nil)
     ("how-to-read-a-book" "how to read a book" nil nil)
     ("Field_Notes-0123456789abcdef0123456789abcdef" "Field Notes" nil nil)
     ;; A title may begin or end in a year, and be no year of its own.
@@ -146,12 +153,26 @@ KNOWN is as `library-query-parse' takes it, by default the database's."
     ("2001-A_Space_Odyssey" "2001-A Space Odyssey" nil nil)
     ("Some.Film.2049.1080p" "Some.Film.2049.1080p" nil nil)
     ("x-ray-guide" "x-ray-guide" nil nil)
+    ;; Nor is every S and number a season, or an episode the whole.
+    ("Phone S21 User Guide" "Phone S21 User Guide" nil nil)
+    ("Phone S21" "Phone S21" nil nil)
+    ("Phone S20-S23 Repair" "Phone S20-S23 Repair" nil nil)
+    ("The Dry Season 2 Years On" "The Dry Season 2 Years On" nil nil)
+    ("Our.Show.S01E05.1080p.WEB" "Our.Show.S01E05.1080p.WEB" nil nil)
+    ("[Group] Our Show - 05 [720p]" "[Group] Our Show - 05 [720p]" nil nil)
+    ("Season 01" "Season 01" nil nil)
     ("0123456789abcdef0123456789abcdef" "0123456789abcdef0123456789abcdef" nil nil))
   "Names, each with its title, year and author.")
 
 (ert-deftest library-scan-name-never-guesses ()
   (pcase-dolist (`(,name . ,read) library-tests--named)
     (should (equal (cons name (library-scan-name name)) (cons name read)))))
+
+(ert-deftest library-scan-numbers-of-folders-are-no-tags ()
+  (pcase-dolist (`(,folder . ,tags) '(("05.-survival-phrases" "survival-phrases") ("01 - Bones" "bones") ("02_Joints" "joints") ("03 Skin" "skin")
+                                      ("7) anat" "anatomy") ("3d-graphics" "3d-graphics") ("20th-century" "20th-century") ("100 Days of Code" "100-days-of-code")
+                                      ("20-20-vision" "20-20-vision") ("2015") ("01. a")))
+    (should (equal (cons folder (library-scan--folder-tags (list folder) '(("anat" . "anatomy")))) (cons folder tags)))))
 
 (ert-deftest library-rows-find-what-a-search-says ()
   "Every way a search is looked up finds the same, over many pages."
@@ -204,6 +225,48 @@ KNOWN is as `library-query-parse' takes it, by default the database's."
     (should (equal (library-query-complete "type:book tag:an" 16) '(14 16 (("anatomy" 2 tag) ("many" 41 tag))))))))
 
 ;;;; Scans
+
+(ert-deftest library-subjects-are-tags-by-words-of-titles ()
+  "They come and go with the option, and leave the user's own."
+  (library-tests--here
+   (library-tests--with '("B/Atlas of Anatomy.pdf" "B/Anatomic Drawing.pdf" "B/Internal Médicine (2010).pdf" "B/Internal Notes.pdf") (list (library-tests--source "B"))
+    (let ((library-subjects '(("Anatomy") ("Medicine" "internal medicine" "surgery"))) (anatomy (plist-get (library-tests--at "B/Atlas of Anatomy.pdf") :id)))
+      (library-tag anatomy '("anatomy" "exam") nil)
+      (library-add "https://a.org" "Surgery, at once")
+      (library-tests--refresh)
+      (should (equal (library-tests--titles "tag:anatomy") '("Atlas of Anatomy")))
+      (should (equal (library-tests--titles "tag:medicine") '("Internal Médicine" "Surgery, at once")))
+      (should (equal (plist-get (library-item (library--found (library-tests--file "Else/Hand Surgery.pdf"))) :tags) '("medicine")))
+      ;; What no source has follows the option too.
+      (setq library-subjects '(("notes")))
+      (library-tests--refresh)
+      (should (equal (library-tests--titles "tag:notes") '("Internal Notes")))
+      (should (equal (library-count-by 'tag) '(("anatomy" . 1) ("exam" . 1) ("notes" . 1))))
+      (should (equal (plist-get (library-item anatomy) :tags) '("anatomy" "exam")))))))
+
+(ert-deftest library-source-in-a-source-is-its-own ()
+  "The one around it has none of it, in any order of the two."
+  (library-tests--here
+   (library-tests--with '("B/book.pdf" "B/Course/1/lesson.pdf" "B/Course/2/lesson.pdf") (list (library-tests--source "B"))
+    (cl-flet ((items () (mapcar (lambda (row) (cons (file-relative-name (car row) library-tests--root) (cdr row)))
+                                (library--select "SELECT path, source, type FROM items ORDER BY path")))
+              (at (name) (expand-file-name name library-tests--root)))
+      (let ((kept (library-id (at "B/Course/2/lesson.pdf"))) (inner (library-tests--source "B/Course" :type 'course :depth 1)))
+        (library-tag kept '("mine") nil)
+        (library-tests--await #'library-tests--settled-p)
+        (setq library-sources (append library-sources (list (cons "Course" (append '(:type course) (cdr inner))))))
+        (library-tests--refresh)
+        ;; One that is kept stays though its path is no item any more.
+        (should (equal (items) '(("B/Course/1/" "Course" "course") ("B/Course/2/" "Course" "course") ("B/Course/2/lesson.pdf" "B" "book") ("B/book.pdf" "B" "book"))))
+        (should (equal (plist-get (library-item kept) :tags) '("course" "mine")))
+        ;; A file that is visited is told the same.
+        (library--do "DELETE FROM items WHERE path = ?" (at "B/Course/1/"))
+        (should (equal (library--found (at "B/Course/1/lesson.pdf")) (at "B/Course/1/")))
+        ;; And back: none is left of a source that is no more.
+        (setq library-sources (take 1 library-sources))
+        (library-tests--refresh)
+        (should (assoc "B/Course/1/lesson.pdf" (items)))
+        (should (equal (plist-get (library-item kept) :path) (at "B/Course/2/lesson.pdf"))))))))
 
 (ert-deftest library-keeps-what-is-the-user-s ()
   "A moved item keeps its id, place and own tags, and takes its new folder's."

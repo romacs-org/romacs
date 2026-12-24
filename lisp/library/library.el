@@ -268,7 +268,7 @@ with the buffer that shows it, or nil and why not, a string."
   (or (library--holding file)
       (let ((entry (or (seq-some (lambda (source) (library-scan-found source file)) (library--sources))
                        (pcase-let ((`(,title ,year ,author) (library-scan-parsed file)))
-                         (library-scan-entry (list file title :year year :author author) '(nil))))))
+                         (library-scan-entry (list file title :year year :author author) (list nil :subjects library-subjects))))))
         (with-sqlite-transaction (library--database) (library--write-entry entry))
         (car entry))))
 

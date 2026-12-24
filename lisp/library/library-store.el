@@ -44,6 +44,13 @@ sources have is the first's.  \\[library-refresh] looks at them."
 Without a TAG a folder so named gives none.  A search for NAME finds TAG."
   :type '(alist :key-type string :value-type (choice (const :tag "None" nil) string)))
 
+(defcustom library-subjects nil
+  "What words of titles say an item is about: each (TAG WORD...).
+An item whose title has one of the words has TAG, as if a folder said so.
+A WORD is whole, or a phrase of whole words; case and accents don't matter.
+Without any TAG itself is the word.  \\[library-refresh] brings what changed."
+  :type '(alist :key-type string :value-type (repeat string)))
+
 (defvar library-refresh-hook nil "Run once what a scan found is written.")
 
 ;;;; The database
@@ -131,9 +138,9 @@ Looking makes none: links are looked up for who never had a Library."
 
 (defun library--sources ()
   "`library-sources' with what else a scan of each is told."
-  (let ((extensions (library--extensions)))
+  (let ((extensions (library--extensions)) (folders (delq nil (mapcar (lambda (source) (plist-get (cdr source) :folder)) library-sources))))
     (mapcar (pcase-lambda (`(,name . ,plist))
-              `(,name :name ,name :extensions ,extensions :tag-names ,library-tag-names ,@plist))
+              `(,name :name ,name :extensions ,extensions :tag-names ,library-tag-names :subjects ,library-subjects :folders ,folders ,@plist))
             library-sources)))
 
 (defconst library--writing
@@ -439,7 +446,7 @@ Kept, it is found again when it moves, and its id with it."
 PLIST may have :type, :year, :author, :tags, kept as the user's own, :source
 and :place, a bookmark record's alist to begin at.  An item that is there
 gains the :tags alone."
-  (let ((entry (library-scan-entry (append (list path title :tags nil) plist) (list (plist-get plist :source)))))
+  (let ((entry (library-scan-entry (append (list path title :tags nil) plist) (list (plist-get plist :source) :subjects library-subjects))))
     (unless (library-item path) (with-sqlite-transaction (library--database) (library--write-entry entry)))
     (let ((id (library-id path)))
       (library-tag id (plist-get plist :tags) nil)

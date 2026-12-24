@@ -226,8 +226,11 @@ Each thing done is there at once, and `library-moves--check' sees it stay."
 
 (defun library-moves--snapshot ()
   "What a scan has to go by now: (FILES ITEMS REACHED).
-FILES are (PATH . TEXT) of what the sources have, ITEMS (PATH SOURCE DIGEST)."
-  (let ((folders (seq-filter (lambda (source) (ignore-errors (directory-files-recursively (plist-get (cdr source) :folder) "\\.pdf\\'")))
+FILES are (PATH . TEXT) of what the sources have, ITEMS (PATH SOURCE DIGEST).
+S does not look into the folder of Sub, but one that is there says S is."
+  (let ((folders (seq-filter (lambda (source)
+                               (or (and (equal (car source) "S") (assoc "Sub" library-sources) (file-directory-p (concat library-moves--root "S/sub")))
+                                   (ignore-errors (directory-files-recursively (plist-get (cdr source) :folder) "\\.pdf\\'"))))
                              library-sources)))
     (list (cl-loop for name in library-moves--names for path = (library-moves--path name) for text = (library-moves--text path)
                    when (and text (seq-some (lambda (source) (string-prefix-p (plist-get (cdr source) :folder) path)) folders))

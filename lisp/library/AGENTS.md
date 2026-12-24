@@ -39,7 +39,7 @@ What there is to read, watch and hear, in one SQLite database: found by scans, s
 - What a worker read counts only while `library--read-holds-p`: read last, nothing moved.
 - `library--awaited`, asked last, is what is shown. Each ends once, in `library--finish`.
 - Tags that begin as typed are one value, `(begins . TEXT)`, however many they are.
-
+- A folder that is another source's own is not looked into: `library-scan--apart`.
 - A command of the screen takes its item's id before it asks anything.
 
 ## Tests
