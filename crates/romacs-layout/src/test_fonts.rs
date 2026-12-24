@@ -20,7 +20,7 @@ pub(crate) fn icons() {
 
 /// The bundled Iosevka Regular.
 pub(crate) fn iosevka() {
-    assert!(romacs_font::register_font_file(&std::path::Path::new(env!("CARGO_WORKSPACE_DIR")).join("assets/fonts/Iosevka-Regular.ttf")));
+    assert!(romacs_font::register_font_file(&std::path::Path::new(env!("ROMACS_WORKSPACE_DIR")).join("assets/fonts/Iosevka-Regular.ttf")));
 }
 
 /// An engine under the catalog every test here leaves: each font they
