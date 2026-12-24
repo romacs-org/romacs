@@ -679,26 +679,3 @@ fn inheritance_cycle(
             .expect("a blocked face has a blocked parent");
     }
 }
-
-/// The active theme: switching is replacing a value, O(1).
-#[derive(Clone, Debug)]
-pub struct ActiveTheme {
-    current: Theme,
-}
-
-impl ActiveTheme {
-    #[must_use]
-    pub fn new(theme: Theme) -> ActiveTheme {
-        ActiveTheme { current: theme }
-    }
-
-    #[must_use]
-    pub fn get(&self) -> &Theme {
-        &self.current
-    }
-
-    /// Install NEXT and return the previous theme.
-    pub fn switch(&mut self, next: Theme) -> Theme {
-        std::mem::replace(&mut self.current, next)
-    }
-}

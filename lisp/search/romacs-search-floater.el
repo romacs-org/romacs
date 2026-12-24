@@ -142,14 +142,10 @@ match ends within them, else what leaves the match its columns."
         (setq at next)))
     plain))
 
-(defvar romacs-search-floater--legible (make-hash-table :test 'equal)
-  "(FOREGROUND . BACKGROUND) -> FOREGROUND as it reads on BACKGROUND.")
-
 (defun romacs-search-floater--on (foreground background)
   "FOREGROUND moved until it reads on BACKGROUND, or as it is if either is unknown."
   (if (not (and (stringp foreground) (stringp background))) foreground
-    (with-memoization (gethash (cons foreground background) romacs-search-floater--legible)
-      (or (romacs-color-legible foreground background romacs-popup-key-contrast) foreground))))
+    (or (romacs-color-legible foreground background romacs-popup-key-contrast) foreground)))
 
 (defun romacs-search-floater--legibly (line background)
   "Make each face of LINE read on BACKGROUND, and return it."
