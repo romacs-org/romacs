@@ -117,7 +117,8 @@ selected item, `few' under a few results alone, or nil."
   "Draw the search over its results, HELD of them (`romacs-list-rows-held')."
   (pcase-let* (((cl-struct library-ui--screen text query stored at) library-ui--now)
                (head (list text query (library-ui-width) at
-                           (library-ui-results-count stored held))))
+                           (if (romacs-list-rows-dim-p) "searching…"
+                             (library-ui-results-count stored held)))))
     (unless (equal head library-ui--headed)
       (setq library-ui--headed head)
       (romacs-list-rows-frame 'head (apply #'library-ui-search-head head)))))
@@ -167,9 +168,10 @@ selected item, `few' under a few results alone, or nil."
 
 (defun library-ui--sync ()
   "Show what is selected in each window, and the preview of the item at point."
-  (unless (library-ui--results-p)
-    (library-ui-home-settle)
-    (library-ui-home-highlight))
+  (cond ((not (library-ui--results-p))
+         (library-ui-home-settle)
+         (library-ui-home-highlight))
+        ((romacs-list-rows-dim-p) (library-ui--draw-head nil)))
   ;; Whatever moved, the text or its size.
   (when-let* ((window (get-buffer-window))) (library-ui-preview-keep-clear window))
   (library-ui--tell (and (library-ui--screen-preview library-ui--now) (library-ui--item))))
@@ -191,17 +193,19 @@ else over the last rows if the screen is to tell of any.  Of nil, not at all."
                          under))
              (over (and item asked window (not under) (display-graphic-p)
                         ;; Its text is the frame's size, whatever the screen's.
-                        (library-ui--lines item (window-body-width window)))))
+                        (library-ui--lines item (window-body-width window) t))))
         (romacs-list-rows-frame
          'foot (and under (concat "\n\n" (library-ui-preview-card under) "\n")))
         (if over (library-ui-preview-float over window) (library-ui-preview-hide))
         (setq library-ui--telling (and (or under over) t))))))
 
-(defun library-ui--lines (item width)
-  "What to tell of ITEM on a card in a window WIDTH columns wide."
+(defun library-ui--lines (item width &optional whole)
+  "What to tell of ITEM on a card in a window WIDTH columns wide.
+WHOLE is `library-ui-preview-lines''s."
   (and item (library-ui-preview-lines item (max 20 (- width 8))
                                       '((library-ui-cite . "cite") (library-ui-done . "done")
-                                        (library-ui-tag . "tag")))))
+                                        (library-ui-tag . "tag"))
+                                      whole)))
 
 ;;;; Searching
 

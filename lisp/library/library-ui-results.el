@@ -97,7 +97,7 @@ out again, in a way that takes several times as long for each key."
                         'romacs-list-selected-face 'library-ui-tag-current
                         'romacs-list-selected
                         (romacs-ui-box :id (cons 'library-tag tag) :face 'library-ui-tag-selected
-                                       :radius 9 :extent 'inline :bleed bleed))
+                                       :edge t :radius 9 :extent 'inline :bleed bleed))
             " ")))
 
 (defun library-ui-results--chips (tags layout)

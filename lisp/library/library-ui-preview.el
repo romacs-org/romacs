@@ -24,8 +24,20 @@ the notes' titles.")
 
 ;;;; What is told
 
-(defun library-ui-preview--fields (item)
-  "ITEM's year, type, source and tags on a line, or nil."
+(defun library-ui-preview--named (names room)
+  "NAMES with commas between, and how many more there are than fit in ROOM."
+  (let ((text (string-join names (library-ui--muted ", "))) (count (length names)))
+    (if (<= (string-width text) room) text
+      (let* ((more (lambda (n) (if (> n 0) (library-ui--muted (format " +%d" n)) "")))
+             (room (- room (string-width (funcall more count)))) (kept 0) (used 0))
+        (cl-loop for name in names for width = (+ (string-width name) (if (= kept 0) 0 2))
+                 while (<= (+ used width) room) do (cl-incf kept) (cl-incf used width))
+        (if (= kept 0) (concat (romacs-truncate (car names) (max 4 room)) (funcall more (1- count)))
+          (concat (string-join (take kept names) (library-ui--muted ", "))
+                  (funcall more (- count kept))))))))
+
+(defun library-ui-preview--fields (item width)
+  "ITEM's year, type, source and tags on a line WIDTH columns wide, or nil."
   (pcase-let* (((map :year :type :source :tags) item)
                (names (and type
                            (list (library-type-get type :label) (library-type-get type :plural))))
@@ -33,9 +45,13 @@ the notes' titles.")
                                        ;; One called as its type says nothing more.
                                        (and source (not (member-ignore-case source names))
                                             source))))
-               (parts (append (mapcar #'library-ui--muted fields)
-                              (and tags (list (string-join tags (library-ui--muted ", ")))))))
-    (and parts (string-join parts (library-ui--muted " · ")))))
+               (dot (library-ui--muted " · "))
+               (told (string-join (mapcar #'library-ui--muted fields) dot))
+               (told (if (and fields tags) (concat told dot) told))
+               (told (romacs-truncate told width)))
+    (and (or fields tags)
+         (concat told (and tags (library-ui-preview--named
+                                 tags (max 4 (- width (string-width told)))))))))
 
 (defun library-ui-preview--place (item)
   "Where ITEM was left, in words, or nil."
@@ -43,6 +59,11 @@ the notes' titles.")
     (cond ((plist-get item :done) (propertize "Finished" 'face 'romacs-ui-success))
           ((and (integerp .page) (integerp .pages)) (format "Left at p. %d of %d" .page .pages))
           (t (when-let* ((place (library-place-text item))) (concat "Left at " place))))))
+
+(defun library-ui-preview--unplaced (item)
+  "What to say of ITEM when it was left nowhere."
+  (if-let* ((ago (library-ui--ago (plist-get item :opened)))) (concat "Opened " ago)
+    (library-ui--muted "Not started")))
 
 (defun library-ui-preview--count (role things name)
   "THINGS, each a NAME, counted in a box after ROLE's icon; nil for none."
@@ -60,20 +81,27 @@ the notes' titles.")
                (cards (library-ui-preview--count 'study themata "card"))
                (room (- width 6 (string-width (concat notes cards)))))
     (and (or notes cards)
-         (let ((titles (and titles (romacs-truncate (string-join titles ", ") (max 8 room)))))
+         (let ((titles (and titles (library-ui-preview--named titles (max 8 room)))))
            (string-join (delq nil (list notes titles cards)) "  ")))))
 
-(defun library-ui-preview-lines (item width commands)
+(defun library-ui-preview-lines (item width commands &optional whole)
   "What to tell of ITEM, lines WIDTH columns wide at most: its title first and
-last the keys, here, of COMMANDS, as `romacs-key-hints' has them."
-  (let ((progress (library-progress item)) (links (library-ui-preview--links item width))
-        (icon (library-ui--icon (plist-get item :type))))
+last the keys, here, of COMMANDS, as `romacs-key-hints' has them.  WHOLE is
+to say as well what there is not, so that every item takes as many lines."
+  (let* ((progress (if (and whole (plist-get item :done)) 1.0 (library-progress item)))
+         (progress (or progress (and whole 0.0)))
+         (place (or (library-ui-preview--place item)
+                    (and whole (library-ui-preview--unplaced item))))
+         (fields (or (library-ui-preview--fields item width)
+                     (and whole (library-ui--muted "No type, year or tags"))))
+         (links (or (library-ui-preview--links item width)
+                    (and whole (library-ui--muted "No notes or cards"))))
+         (icon (library-ui--icon (plist-get item :type))))
     (delq nil
           (list (romacs-ui-card-head (romacs-truncate (plist-get item :title) (max 8 (- width 3)))
                                      :look 'accent :icon (unless (string-empty-p icon) icon))
-                (when-let* ((fields (library-ui-preview--fields item)))
-                  (romacs-truncate fields width))
-                (library-ui-preview--place item)
+                fields
+                (and place (romacs-truncate place width))
                 (and progress (romacs-ui-progress progress width nil nil 'top))
                 links
                 ;; The bar parts the keys from the rest as well.
