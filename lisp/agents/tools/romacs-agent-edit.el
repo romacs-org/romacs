@@ -105,7 +105,9 @@
         (let ((before (visited-file-modtime)))
           (condition-case err (save-buffer)
             ((error quit)
-             (if (time-equal-p before (visited-file-modtime)) (signal (car err) (cdr err))
+             ;; A save that got as far as the file marks the buffer unmodified.
+             (if (and (buffer-modified-p) (time-equal-p before (visited-file-modtime)))
+                 (signal (car err) (cdr err))
                (setq failure err)))))))
     (undo-boundary)
     (when failure
