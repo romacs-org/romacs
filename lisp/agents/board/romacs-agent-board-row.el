@@ -339,7 +339,9 @@ count or by what goes on there; open, its rows say that."
 (defun romacs-agent-board--section-line (row width)
   "The heading of the section ROW, WIDTH columns wide, under a blank line
 but for the first, right under the header's rule."
-  (let* ((right (romacs-agent-board--section-said row))
+  (let* ((right (romacs-agent-board--cut (romacs-agent-board--section-said row)
+                                         ;; Its name keeps eight columns.
+                                         (romacs-agent-board--small-room (- width 13))))
          (room (max 8 (- width 4 (romacs-agent-board--columns (string-width right)))))
          (name (propertize (if (eq (plist-get row :section) 'needs) "Needs you" (or (plist-get row :project) ""))
                            'face 'romacs-agent-board-heading 'help-echo (plist-get row :cwd)))

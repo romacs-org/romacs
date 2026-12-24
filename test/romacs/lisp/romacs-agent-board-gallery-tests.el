@@ -47,6 +47,18 @@ WIDTH columns wide."
                     ;; Words, then two columns of room, then when.
                     (should (string-match-p "[[:alpha:]].*  +\\(?:now\\|[0-9]+[smhd]\\)\\'" (car lines)))))))))))))
 
+;; Defect: the counts of a folded project ran past a narrow drawer.
+(ert-deftest romacs-agent-board-gallery-folded-headings-fit ()
+  (romacs-agent-board-gallery-tests--with
+    (draw 32)
+    (setq romacs-agent-board--folds
+          (cl-loop for row in (romacs-list-shown-rows)
+                   when (eq (plist-get row :kind) 'section) collect (cons (plist-get row :section) 'closed)))
+    (draw 32)
+    (dolist (row (romacs-list-shown-rows))
+      (dolist (line (romacs-agent-board-gallery-tests--lines row))
+        (ert-info (line) (should (<= (string-width line) 32)))))))
+
 ;; Defect: kept from the draw before, a row still names the one project shown.
 (ert-deftest romacs-agent-board-gallery-settled-names-projects-only-among-others ()
   (romacs-agent-board-gallery-tests--with
