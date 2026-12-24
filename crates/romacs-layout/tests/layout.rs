@@ -547,6 +547,25 @@ fn a_surface_takes_its_slot_on_the_rows_baseline() {
     assert_eq!(outline, 0);
 }
 
+/// Two sizes of one font on a row share its baseline, whichever is first,
+/// in rows drawn left to right and in visual order.
+#[test]
+fn two_sizes_of_a_font_share_their_rows_baseline() {
+    for text in ["ab", "ba", "a \u{5d0} b"] {
+        let mut s = scene();
+        s.faces[1] = support::face("Liberation Mono", 14.0);
+        let small = text.find('b').unwrap();
+        s.text = TextSlice { face_runs: vec![FaceRun { bytes: small..small + 1, face: FaceHandle(1) }], ..support::slice(text) };
+        let frame = romacs_layout::LayoutEngine::new().unwrap().layout(&s, 1).unwrap();
+        let baselines: Vec<_> = frame.glyph_list().iter().filter_map(|g| match g {
+            FrameGlyph::Char { char: 'a' | 'b', baseline, .. } => Some(Px(*baseline)),
+            _ => None,
+        }).collect();
+        assert_eq!(baselines.len(), 2, "{text}");
+        assert_eq!(baselines[0], baselines[1], "{text}");
+    }
+}
+
 /// A character of another font that wraps to a new row sets that row on
 /// its baseline, though it was reached on the row before.
 #[test]
