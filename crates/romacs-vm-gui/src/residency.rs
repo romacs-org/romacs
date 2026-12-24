@@ -29,11 +29,11 @@ const ASSETS_PER_PUBLICATION: usize = 16;
 /// Where images go: the renderer, through the paint channel.  `load' and
 /// `retire' answer false, sending nothing, while the channel is full.
 pub trait Sink {
-    /// Queue the pixels for an upload attempt.
+    /// Queue the pixels for upload.
     ///
     /// # Errors
     /// Returns an error when the render thread has stopped.
-    fn load(&self, id: u32, attempt: u64, decoded: Arc<SemanticImageDecoded>) -> Result<bool, String>;
+    fn load(&self, id: u32, decoded: Arc<SemanticImageDecoded>) -> Result<bool, String>;
     /// Queue retirement of the renderer's copy.
     ///
     /// # Errors
@@ -53,8 +53,8 @@ pub trait Sink {
 }
 
 impl Sink for PaintSender {
-    fn load(&self, id: u32, attempt: u64, decoded: Arc<SemanticImageDecoded>) -> Result<bool, String> {
-        self.load_image(id, attempt, decoded)
+    fn load(&self, id: u32, decoded: Arc<SemanticImageDecoded>) -> Result<bool, String> {
+        self.load_image(id, decoded)
     }
     fn retire(&self, id: u32) -> Result<bool, String> { self.retire_image(id) }
     fn free_surface(&self, id: u32) -> Result<bool, String> { PaintSender::free_surface(self, id) }
@@ -74,10 +74,7 @@ struct Publication {
 #[derive(Default)]
 pub struct Images {
     decoded: HashMap<u32, Arc<SemanticImageDecoded>>,
-    /// The images the renderer has, by the attempt that sent each.
-    resident: HashMap<u32, u64>,
-    /// The last attempt sent for each image the VM still holds.
-    attempts: HashMap<u32, u64>,
+    resident: HashSet<u32>,
     released: VecDeque<u32>,
     /// A publication left retirements unsent: the next one sends them.
     retiring: bool,
@@ -109,8 +106,7 @@ impl Images {
     /// Drop ID's pixels; the renderer's copy goes at the next publication.
     pub fn release(&mut self, id: u32) {
         self.decoded.remove(&id);
-        self.attempts.remove(&id);
-        if self.resident.remove(&id).is_some() { self.released.push_back(id); }
+        if self.resident.remove(&id) { self.released.push_back(id); }
     }
 
     /// Retire native surface ID at the next publication: the loop paints
@@ -194,13 +190,11 @@ impl Images {
             for glyph in frame.rows.glyphs_where(|flags| flags.images) {
                 let FrameGlyph::Image { image_id, .. } = &*glyph else { continue };
                 let id = image_id.get();
-                if self.resident.contains_key(&id) { drawn.insert(id); continue; }
+                if self.resident.contains(&id) { drawn.insert(id); continue; }
                 let Some(decoded) = self.decoded.get(&id) else { continue };
-                let attempt = self.attempts.get(&id).map_or(1, |a| a + 1);
-                if *budget == 0 || !sink.load(id, attempt, decoded.clone())? { return Ok(false); }
+                if *budget == 0 || !sink.load(id, decoded.clone())? { return Ok(false); }
                 *budget -= 1;
-                self.attempts.insert(id, attempt);
-                self.resident.insert(id, attempt);
+                self.resident.insert(id);
                 drawn.insert(id);
             }
         }
@@ -256,9 +250,9 @@ mod tests {
     }
 
     impl Sink for Renderer {
-        fn load(&self, id: u32, attempt: u64, _: Arc<SemanticImageDecoded>) -> Result<bool, String> {
+        fn load(&self, id: u32, _: Arc<SemanticImageDecoded>) -> Result<bool, String> {
             if !self.take() { return Ok(false) }
-            self.sent.borrow_mut().push(format!("load {id}/{attempt}"));
+            self.sent.borrow_mut().push(format!("load {id}"));
             Ok(true)
         }
         fn retire(&self, id: u32) -> Result<bool, String> {
@@ -353,7 +347,7 @@ mod tests {
         images.release(2);
         images.release(1);
         images.publish(&renderer, [&drawing(&[1])]).unwrap();
-        assert_eq!(*renderer.sent.borrow(), ["load 1/1", "retire 1"]);
+        assert_eq!(*renderer.sent.borrow(), ["load 1", "retire 1"]);
     }
 
     #[test]
@@ -369,7 +363,7 @@ mod tests {
         renderer.lost.borrow_mut().1 = true;
         assert!(images.must_repaint(&renderer, 0));
         images.publish(&renderer, [&drawing(&[2]), &drawing(&[1])]).unwrap();
-        assert_eq!(*renderer.sent.borrow(), ["load 1/1", "load 2/1", "load 1/2", "load 2/2", "load 1/3"]);
+        assert_eq!(*renderer.sent.borrow(), ["load 1", "load 2", "load 1", "load 2", "load 1"]);
     }
 
     /// Forty new images in one frame go sixteen at a time, the frame marked
@@ -401,7 +395,7 @@ mod tests {
         renderer.room.set(None);
         images.publish(&renderer, [&drawing(&[41])]).unwrap();
         assert!(!images.must_repaint(&renderer, 0));
-        assert_eq!(renderer.sent.borrow()[40..], ["load 41/1", "retire 1", "retire 2"]);
+        assert_eq!(renderer.sent.borrow()[40..], ["load 41", "retire 1", "retire 2"]);
         // Forty retirements go sixteen at a time too.
         for id in 3..=41 { images.release(id); }
         let mut publications = 0;
@@ -419,7 +413,7 @@ mod tests {
     fn many_retirements_keep_their_order_through_a_full_channel() {
         let (mut images, renderer) = (Images::default(), Renderer::default());
         let pixels = Arc::new(decoded());
-        for id in 0..2000 { images.decoded.insert(id, pixels.clone()); images.resident.insert(id, 1); }
+        for id in 0..2000 { images.decoded.insert(id, pixels.clone()); images.resident.insert(id); }
         for id in 0..2000 { images.release(id); }
         for turn in 0..400 {
             renderer.room.set((turn % 2 == 0).then_some(turn % 16));
@@ -500,7 +494,7 @@ mod tests {
         assert!(!images.behind(&renderer));
         renderer.lost.borrow_mut().1 = true;
         assert_eq!(settle(&mut images, &renderer, &roots), [vec![1, 2, 3]]);
-        assert_eq!(loads(&renderer), ["load 10/1", "load 10/2", "load 20/1", "load 20/2", "load 30/1", "load 30/2"]);
+        assert_eq!(loads(&renderer), ["load 10", "load 10", "load 20", "load 20", "load 30", "load 30"]);
     }
 
     /// An image evicted before the scene that draws it reached the render
@@ -520,7 +514,7 @@ mod tests {
         images.publish(&renderer, [&on(2, None, &[20])]).unwrap();
         assert!(!images.must_repaint(&renderer, 2));
         assert_eq!(settle(&mut images, &renderer, &roots), [vec![1]]);
-        assert_eq!(loads(&renderer), ["load 10/1", "load 10/2", "load 20/1", "load 30/1"]);
+        assert_eq!(loads(&renderer), ["load 10", "load 10", "load 20", "load 30"]);
     }
 
     /// The selected frame, changed, drains a reset after the peers were
@@ -535,7 +529,7 @@ mod tests {
         images.publish(&renderer, [&on(2, None, &[20])]).unwrap();
         assert!(images.must_repaint(&renderer, 1) && !images.must_repaint(&renderer, 2));
         assert_eq!(settle(&mut images, &renderer, &roots), [vec![1]]);
-        assert_eq!(loads(&renderer), ["load 10/1", "load 10/2", "load 20/1", "load 20/2"]);
+        assert_eq!(loads(&renderer), ["load 10", "load 10", "load 20", "load 20"]);
     }
 
     /// Forty images on one peer go sixteen at a time though other roots
@@ -549,13 +543,12 @@ mod tests {
         let roots: [(u64, &[u32]); 3] = [(1, &many[..]), (2, &[41]), (3, &[])];
         for &(root, ids) in &roots { images.publish(&renderer, [&on(root, None, ids)]).unwrap(); }
         assert_eq!(settle(&mut images, &renderer, &roots), [vec![1], vec![1]]);
-        let once: Vec<_> = (1..=41).map(|id| format!("load {id}/1")).collect();
-        let mut expected = once.clone();
+        let mut expected: Vec<_> = (1..=41).map(|id| format!("load {id}")).collect();
         expected.sort();
         assert_eq!(loads(&renderer), expected);
         renderer.lost.borrow_mut().1 = true;
         assert_eq!(settle(&mut images, &renderer, &roots), [vec![1, 2, 3], vec![1], vec![1]]);
-        let mut expected: Vec<_> = once.into_iter().chain((1..=41).map(|id| format!("load {id}/2"))).collect();
+        expected.extend_from_within(..);
         expected.sort();
         assert_eq!(loads(&renderer), expected);
     }
@@ -573,7 +566,7 @@ mod tests {
         images.publish(&renderer, [&on(2, None, &[2])]).unwrap();
         assert!(images.must_repaint(&renderer, 1) && !images.must_repaint(&renderer, 2));
         assert_eq!(settle(&mut images, &renderer, &roots), [vec![1]]);
-        assert_eq!(*renderer.sent.borrow(), ["load 2/1", "load 1/1"]);
+        assert_eq!(*renderer.sent.borrow(), ["load 2", "load 1"]);
         renderer.room.set(Some(0));
         images.hold(3, decoded());
         images.publish(&renderer, [&on(1, None, &[3])]).unwrap();
@@ -596,7 +589,7 @@ mod tests {
         renderer.room.set(None);
         assert_eq!(cycle(&mut images, &renderer, &roots[1..]), [2, 3]);
         assert_eq!(settle(&mut images, &renderer, &roots), [vec![1]]);
-        assert_eq!(loads(&renderer), ["load 1/1", "load 1/2", "load 2/1", "load 2/2", "load 3/1", "load 3/2"]);
+        assert_eq!(loads(&renderer), ["load 1", "load 1", "load 2", "load 2", "load 3", "load 3"]);
     }
 
     /// Pixels landing reach each root published before; a scene's child
@@ -611,6 +604,6 @@ mod tests {
         assert!(images.must_repaint(&renderer, 1) && images.must_repaint(&renderer, 2));
         let roots: [(u64, &[u32]); 2] = [(1, &[5]), (2, &[])];
         assert_eq!(settle(&mut images, &renderer, &roots), [vec![1, 2]]);
-        assert_eq!(*renderer.sent.borrow(), ["load 1/1", "load 5/1"]);
+        assert_eq!(*renderer.sent.borrow(), ["load 1", "load 5"]);
     }
 }

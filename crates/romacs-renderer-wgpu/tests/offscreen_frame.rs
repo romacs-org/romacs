@@ -40,20 +40,13 @@ use romacs_display_protocol::types::{
     Color, DisplayWindowId, FaceId,
 };
 use romacs_display_protocol::{
-    BoxType, Face, FaceAttributes, ImageId, ImageLoadAttempt,
-    ImageLoadToken, ImageRealization, ImageRotation, ImageSizeSpec, ImageSourceRect, PresentationId,
+    BoxType, Face, FaceAttributes, ImageId, ImageRealization,
+    ImageRotation, ImageSizeSpec, ImageSourceRect, PresentationId,
 };
 use romacs_renderer_wgpu::types::SubpixelRequest;
 use romacs_renderer_wgpu::{WgpuGlyphAtlas, WgpuRenderer};
 
 use romacs_display_protocol::px;
-
-fn test_image_load(image: u32) -> ImageLoadToken {
-    ImageLoadToken::new(
-        ImageId::new(image),
-        ImageLoadAttempt::new(1).expect("non-zero test image load attempt"),
-    )
-}
 
 /// Make an RGBA raster resident as image `image`, the way a finished
 /// off-thread decode arrives.
@@ -70,7 +63,7 @@ fn upload_test_image(renderer: &mut WgpuRenderer, image: u32, (width, height): (
         romacs_display_protocol::ImageEmbeddedMetadata::default(),
     );
     let decoded = romacs_renderer_wgpu::image_cache::SemanticImageDecoded { metadata, geometry, data: rgba };
-    renderer.upload_semantic_image(test_image_load(image), &decoded);
+    renderer.upload_semantic_image(ImageId::new(image), &decoded);
     assert!(renderer.is_image_ready(ImageId::new(image)), "test image must be resident");
 }
 
