@@ -95,7 +95,7 @@ impl Tessellated {
 
     /// The layers a pass draws of PARAMS' frame at SCALE, with FILMS and STATS.
     pub(in crate::renderer) fn finish(mut self, (params, scale): (&FrameParams<'_>, f32), films: PlacedFilms, stats: GlyphRenderStats) -> GlyphLayers {
-        for (pass, text) in self.text.iter_mut().enumerate() { text.add_films(films.quads(pass)); }
+        for (text, quads) in self.text.iter_mut().zip(films.quads) { text.put_films_under(quads); }
         let ([backgrounds, fringes, overlay_backgrounds], windows) = self.backgrounds.finish();
         GlyphLayers {
             backgrounds,

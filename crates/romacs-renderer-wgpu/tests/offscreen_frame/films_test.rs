@@ -8,6 +8,7 @@ use std::time::Duration;
 
 use romacs_display_protocol::display_rows::{DisplayRow, Look, PlacedRow, RowFilm, RowGlyph, RowInk, RowKind};
 use romacs_display_protocol::{Rect, RootSurfaceRect, call_count};
+use romacs_font::subpixel::FontconfigSubpixelOrder;
 use romacs_motion::{Cell, Film, Frame, Grid};
 use romacs_renderer_wgpu::renderer::{PlayTime, PreparedChildFrame};
 use romacs_renderer_wgpu::{GlyphPicture, RowCache, SnapshotSize, cost};
@@ -459,4 +460,34 @@ fn a_thin_line_shows_at_every_step_in_every_cell() {
             }
         }
     }
+}
+
+/// A letter that leans into the cell of a film before it keeps all its ink
+/// there, over what the film draws, in grayscale too: its masks and the
+/// film's are drawn as one there.
+#[test]
+fn a_film_leaves_the_ink_that_leans_into_its_cell() {
+    let mut h = try_harness().expect("films need a GPU adapter");
+    h.atlas.set_subpixel_order(FontconfigSubpixelOrder::None);
+    let faint = film(1, 1, |_, _, _| 17);
+    let mut leaning = 0;
+    for (family, letter) in [("monospace", 'j'), ("monospace", 'p'), ("serif", 'j'), ("serif", 'y')] {
+        let pixels = [Some(&faint), None].map(|film| {
+            let mut placed = row(2.0, 2, (12.0, 26.0), film);
+            let content = Arc::make_mut(&mut placed.row);
+            if film.is_some() { content.films = vec![RowFilm { glyphs: 0..1, film: faint.clone(), column: 0 }].into(); }
+            (content.glyphs[0].ch, content.glyphs[1].ch, content.glyphs[1].slot) = (u32::from(' '), u32::from(letter), 1);
+            placed.palette = Arc::from([0, 0, 0, 1, 1, 1].map(FaceId::new));
+            let mut frame = frame(vec![placed], 1.0, 0);
+            frame.set_face_with_font(FaceId::new(1), Color::GREEN, Some(BG), family, 400, true, 20.0, 0, None, 0, None, 0, None);
+            draw(&mut h, Some(&mut RowCache::default()), &frame, 1.0, (TICK, true)).0
+        });
+        for (x, y) in (2..28).flat_map(|y| (3..15).map(move |x| (x, y))) {
+            let [with, without] = [0, 1].map(|at| px(&pixels[at], x, y)[1]);
+            leaning += u32::from(without > 40);
+            assert!(with.saturating_add(2) >= without, "{family} {letter} at {x}, {y}: {with} of {without}");
+        }
+    }
+    assert!(!h.atlas.subpixel_enabled(), "the letters were drawn in grayscale");
+    assert!(leaning > 0, "no letter leans into the cell before it");
 }

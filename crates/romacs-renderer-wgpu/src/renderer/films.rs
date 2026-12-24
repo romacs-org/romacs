@@ -87,14 +87,11 @@ pub(super) struct FilmMark {
 /// rows' and the chrome rows', and which films play.
 #[derive(Default)]
 pub(super) struct PlacedFilms {
-    quads: [PageRuns<CoverageGlyphInstance>; 2],
+    pub(super) quads: [PageRuns<CoverageGlyphInstance>; 2],
     pub(super) cast: Cast,
 }
 
 impl PlacedFilms {
-    /// The quads of PASS, to draw after its mask text.
-    pub(super) fn quads(&self, pass: usize) -> &PageRuns<CoverageGlyphInstance> { &self.quads[pass] }
-
     /// Add MARK, a character's of SEGMENT in PASS, in PARAMS' target at SCALE:
     /// nothing where no pixel of it is drawn.
     pub(super) fn add<'f>(&mut self, pass: usize, mark: &FilmMark, segment: &Segment<'f>, (params, scale): (&FrameParams<'f>, f32)) {

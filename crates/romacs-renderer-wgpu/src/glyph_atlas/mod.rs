@@ -724,7 +724,11 @@ impl WgpuGlyphAtlas {
         }
     }
 
-    pub(crate) fn subpixel_enabled(&self) -> bool {
+    /// Draw text for a display whose subpixels are in ORDER, until the font
+    /// catalog changes. Glyphs drawn before keep their place in the atlas.
+    pub fn set_subpixel_order(&mut self, order: FontconfigSubpixelOrder) { self.subpixel_order = order; }
+
+    pub fn subpixel_enabled(&self) -> bool {
         self.subpixel_order.allows_horizontal_subpixel()
     }
 

@@ -74,9 +74,12 @@ impl TextStreams {
     /// The films its characters show.
     pub(in crate::renderer) fn films(&self) -> &[FilmMark] { &self.films }
 
-    /// Draw FILMS after its mask text.
-    pub(in crate::renderer) fn add_films(&mut self, films: &PageRuns<CoverageGlyphInstance>) {
-        self.mask.extend_mapped(films, |_, quad| quad);
+    /// Draw FILMS before all of its text, grayscale or not: a letter beside
+    /// one that leans into its cell is over it.
+    pub(in crate::renderer) fn put_films_under(&mut self, films: PageRuns<CoverageGlyphInstance>) {
+        if films.quads().is_empty() { return; }
+        let text = std::mem::replace(&mut self.mask, films);
+        self.mask.extend_mapped(&text, |_, quad| quad);
     }
 
     /// The top and bottom of every quad it holds.
