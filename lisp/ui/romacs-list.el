@@ -465,12 +465,14 @@ single-line lists keep emoji slack."
 
 (defun romacs-list--parts (overlay box)
   "Overlays drawing again, on BOX, OVERLAY's, the boxes its row's text has:
-where that has the property `romacs-list-selected', its box when selected."
+where that has the property `romacs-list-selected', its box when selected,
+and `romacs-list-selected-face', if it has that, the face of its text."
   (cl-loop with at = (overlay-start overlay) with end = (overlay-end overlay)
            while (setq at (text-property-not-all at end 'romacs-list-selected nil))
            for own = (get-text-property at 'romacs-list-selected)
+           for face = (get-text-property at 'romacs-list-selected-face)
            for part = (make-overlay at (setq at (next-single-property-change at 'romacs-list-selected nil end)))
-           do (overlay-put part 'priority -40) (overlay-put part 'romacs-block (list box own))
+           do (overlay-put part 'priority -40) (overlay-put part 'romacs-block (list box own)) (overlay-put part 'face face)
            collect part))
 
 (defun romacs-list--selected-in (overlay window)
