@@ -97,6 +97,12 @@ A tentative local write (turn-open sent) is not proof of a new turn."
   (or (> (or (romacs-agent-input-seq session) 0) (romacs-agent-done-seq session))
       (eq (plist-get (romacs-agent-driver-state session) :turn-open) t)))
 
+(defun romacs-agent--unfinished-run-p (session)
+  "Whether SESSION exited with work open or before its first turn ended.
+A failed start can leave the brief queued, with no input to record."
+  (or (> (or (plist-get (romacs-agent-driver-state session) :run) 0) (romacs-agent-done-seq session))
+      (romacs-agent--open-work-p session)))
+
 (defconst romacs-agent--stop-exit '(:type exit :status "Stopped by the user" :stopped t))
 
 (defun romacs-agent--stop-note (session turn)

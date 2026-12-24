@@ -455,7 +455,7 @@ A new run can be the first evidence that the earlier supervisor died."
 (defun romacs-agent--apply-exit-event (session event)
   "End SESSION's run from EVENT and keep any failed turn for its parent."
   (let ((transition (romacs-agent--exit-transition session event))
-        (open (romacs-agent--open-work-p session)))
+        (open (romacs-agent--unfinished-run-p session)))
     (setf (romacs-agent-interrupted session) (plist-get transition :interrupted)
           (romacs-agent-driver-state session) (romacs-agent--driver-anew session)
           (romacs-agent-startup-pending session) nil)

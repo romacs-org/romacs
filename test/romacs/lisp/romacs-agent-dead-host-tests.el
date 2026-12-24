@@ -477,6 +477,29 @@ done
         (let ((pid (gethash "pid" (romacs-agent--read-json (expand-file-name "host.json" (romacs-agent-dir session))))))
           (unless (eql pid old) (signal-process pid 'SIGTERM)))))))
 
+(ert-deftest romacs-agent-dead-host-exit-before-resumed-message ()
+  (romacs-agent-dead-host-tests--with
+   'claude (format "while read -r line; do case $line in *'\"go\"'*) echo '%s';; esac; done"
+                   (cdar romacs-agent-dead-host-tests--done))
+   (lambda (run)
+     (romacs-agent-dead-host-tests--resuming
+      run
+      (lambda (session)
+        (with-temp-file romacs-agent-claude-program (insert "#!/bin/sh\nexit 1\n"))
+        (romacs-agent-dead-host-tests--prompt run 'claude)
+        (romacs-agent-dead-host-tests--wait "answer" (lambda () (romacs-agent-dead-host-tests--wakes run)))
+        (setf (romacs-agent-dead-host-tests--wakes run) nil)
+        (romacs-agent-stop session 'reaped)
+        (delete-process (romacs-agent-dead-host-tests--host run))
+        (romacs-agent-dead-host-tests--settle)
+        (let ((parent (romacs-agent-get (plist-get (romacs-agent-options session) :parent))))
+          (romacs-agent-tools--message-to parent session "one more" "auto"))
+        (romacs-agent-dead-host-tests--wait "exit" (lambda () (eq (romacs-agent-state session) 'ended)))
+        (romacs-agent-dead-host-tests--settle)
+        (should (romacs-agent-failed session))
+        (should (= (romacs-agent-dead-host-tests--told run) 1))
+        (should (string-search "harness exited" (car (romacs-agent-dead-host-tests--wakes run)))))))))
+
 (ert-deftest romacs-agent-dead-host-resumed-for-a-message-reads-it-first ()
   "A message to a task whose host died in the middle of a turn resumes it,
 and is the first its harness reads: that turn is not taken up before it.
