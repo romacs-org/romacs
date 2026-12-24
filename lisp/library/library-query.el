@@ -100,9 +100,10 @@ plural are names of it too."
 word; :phrase when that is quoted; :foreign when the field is no field."
   (let* ((not (and (eq (aref text at) ?-) (eql (string-match-p "-[^[:space:]]" text at) at) t))
          (from (if not (1+ at) at))
-         (field (and (eq (string-match "\\([[:alpha:]]+\\):" text from) from) (downcase (match-string 1 text)))))
+         (stop (string-match-p "[^[:alpha:]]" text from))
+         (field (and stop (> stop from) (eq (aref text stop) ?:) (downcase (substring text from stop)))))
     (if (member field library-query-fields)
-        (let ((pieces (library-query--pieces text (match-end 0))))
+        (let ((pieces (library-query--pieces text (1+ stop))))
           (list :beg at :end (cadar (last pieces)) :not not :field field :pieces pieces))
       (let* ((phrase (eq (aref text from) ?\"))
              (piece (if phrase (library-query--piece text from)
