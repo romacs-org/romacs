@@ -1,0 +1,274 @@
+;;; library-tests.el --- What the Library finds, keeps and opens  -*- lexical-binding: t; -*-
+;; SPDX-License-Identifier: GPL-3.0-or-later
+
+(require 'ert)
+(require 'cl-lib)
+(require 'library)
+
+;;;; A library of our own
+
+(defvar library-tests--root nil "The folder that holds the test's files.")
+
+(defun library-tests--file (name &optional text)
+  "Make the file NAME, its text TEXT or its own; its path."
+  (let ((file (expand-file-name name library-tests--root)))
+    (make-directory (file-name-directory file) t)
+    (write-region (or text (concat "%PDF " name)) nil file nil 'silent)
+    file))
+
+(defun library-tests--await (done)
+  "Wait until DONE returns non-nil."
+  (with-timeout (60 (error "Nothing came")) (while (not (funcall done)) (isolate-poll) (accept-process-output nil 0.01))))
+
+(defun library-tests--settled-p ()
+  "Whether no worker or write is under way."
+  (not (or library--scan library--reading library--unread)))
+
+(defun library-tests--refresh ()
+  "Scan the sources and wait until what changed is written."
+  (library-refresh)
+  (library-tests--await #'library-tests--settled-p))
+
+;; A worker is long to start here, so what one does is done in its place, on
+;; a copy as it would get.  The last test has a real one.
+(defun library-tests--spawn (function &rest arguments)
+  "What `isolate-spawn' of FUNCTION on ARGUMENTS would come to."
+  (condition-case err (list nil (apply function (read (prin1-to-string (take (- (length arguments) 2) arguments)))))
+    (error (list err))))
+
+(defmacro library-tests--here (&rest body)
+  "Evaluate BODY with workers' work done in this VM."
+  `(cl-letf (((symbol-function 'isolate-spawn) #'library-tests--spawn)
+             ((symbol-function 'isolate-on-done) (lambda (job callback) (run-with-timer 0 nil callback job)))
+             ((symbol-function 'isolate-await) (lambda (job) (if (car job) (signal (caar job) (cdar job)) (cadr job)))))
+     ,@body))
+
+(defmacro library-tests--with (files sources &rest body)
+  "Evaluate BODY in a library of FILES and SOURCES, scanned once."
+  (declare (indent 2))
+  `(let* ((library-tests--root (file-name-as-directory (file-truename (make-temp-file "library-tests-" t))))
+          (library-database (expand-file-name "library.sqlite" library-tests--root))
+          (temporary-file-directory "/nowhere/")
+          (isolate-boot 'source) (library--connection nil) (library-tag-names '(("anat" . "anatomy"))) (library-sources ,sources))
+     (unwind-protect
+         (progn (dolist (file ,files) (library-tests--file file))
+                (library-tests--refresh)
+                ,@body)
+       (library-tests--await #'library-tests--settled-p)
+       (when library--connection (sqlite-close (cdr library--connection)))
+       (delete-directory library-tests--root t))))
+
+(defun library-tests--source (name &rest plist)
+  "A source NAME of books in the folder NAME, with PLIST."
+  `(,name :type book :folder ,(expand-file-name name library-tests--root) ,@plist))
+
+(defun library-tests--titles (text &optional known)
+  "The titles of what the search TEXT finds, asked for a page at a time.
+KNOWN is as `library-query-parse' takes it, by default the database's."
+  (let ((source (library-rows (if known (library-query-parse text known) (library-query text))))
+        (titles nil) (anchor 'first) (page nil))
+    (while (progn (setq page (romacs-rows-ask source nil anchor 7 #'ignore)
+                        titles (nconc titles (mapcar (lambda (row) (nth 2 row)) (plist-get page :rows)))
+                        anchor `(after nil . ,(plist-get page :last)))
+                  (plist-get page :more)))
+    titles))
+
+(defun library-tests--at (name)
+  "The item at the file NAME."
+  (library-item (expand-file-name name library-tests--root)))
+
+;;;; Searches
+
+(ert-deftest library-query-reads-what-is-typed ()
+  "Fields, phrases, negation and commas parse, and half of one hides nothing."
+  (cl-flet ((read (text) (let ((query (library-query-parse text)))
+                           (cons (mapcar (lambda (term) (list (plist-get term :field) (plist-get term :not) (plist-get term :values)))
+                                         (plist-get query :terms))
+                                 (plist-get query :unknown)))))
+    (should (equal (read "type:movie,book -tag:\"Upper Limb\" \"a phrase\" Netter")
+                   '((("type" nil (film book)) ("tag" t ("upper-limb")) (nil nil ("a phrase")) (nil nil ("netter"))))))
+    (should (equal (read "year:2015 year:>2015 year:<=2015 year:2010..2015 year:201")
+                   '((("year" nil ((2015 . 2015))) ("year" nil ((2016))) ("year" nil ((nil . 2015)))
+                      ("year" nil ((2010 . 2015))) ("year" nil ((2010 . 2019)))))))
+    ;; Each filters nothing, and says so.
+    (dolist (text '("type:" "type:zz" "-type:bo" "tag:\"" "year:>20" "colour:red" "-" "in:"))
+      (should (equal (read text) `(nil (0 . ,(length text))))))
+    (should (equal (read "type:book,zz") '((("type" nil (book))) (10 . 12))))
+    (should (equal (read "Matrix: \"half") '(((nil nil ("matrix")) (nil nil ("half"))))))
+    ;; Accents and case tell nothing apart.
+    (should (equal (read "Ὀδύσσεια Café") '(((nil nil ("οδυσσεια")) (nil nil ("cafe"))))))))
+
+(ert-deftest library-query-completes-at-point ()
+  "Fields complete, then their values, the one typed replaced as a whole."
+  (cl-flet ((at (text) (library-query-candidates
+                        text (length text)
+                        (lambda (field) (pcase field ("type" '((("book" "books") "book" 5 b) (("film" "movie") "film" 2 f)))
+                                               ("in" '((("my films") "My Films" 3 f))))))))
+    (should (equal (at "x -ty") '(3 5 (("type:" nil nil)))))
+    (should (equal (at "type:") '(5 5 (("book" 5 b) ("film" 2 f)))))
+    (should (equal (at "type:book,mo") '(10 12 (("film" 2 f)))))
+    (should (equal (at "in:\"my") '(3 6 (("\"My Films\"" 3 f)))))
+    (should-not (at "\"type"))))
+
+(defconst library-tests--named
+  '(("2015-Basic_Pathology-10e--Ann_Smith+Bo_Jones" "Basic Pathology, 10e" 2015 "Ann Smith, Bo Jones")
+    ("Some Film (1982) [1080p]" "Some Film" 1982 nil)
+    ("Some.Film.2049.2017.1080p.BluRay-GRP" "Some Film 2049" 2017 nil)
+    ("how-to-read-a-book" "how to read a book" nil nil)
+    ("Field_Notes-0123456789abcdef0123456789abcdef" "Field Notes" nil nil)
+    ;; A title may begin or end in a year, and be no year of its own.
+    ("1984 - George Orwell" "1984 - George Orwell" nil nil)
+    ("2001-A_Space_Odyssey" "2001-A Space Odyssey" nil nil)
+    ("Some.Film.2049.1080p" "Some.Film.2049.1080p" nil nil)
+    ("x-ray-guide" "x-ray-guide" nil nil)
+    ("0123456789abcdef0123456789abcdef" "0123456789abcdef0123456789abcdef" nil nil))
+  "Names, each with its title, year and author.")
+
+(ert-deftest library-scan-name-never-guesses ()
+  (pcase-dolist (`(,name . ,read) library-tests--named)
+    (should (equal (cons name (library-scan-name name)) (cons name read)))))
+
+(ert-deftest library-rows-find-what-a-search-says ()
+  "Every way a search is looked up finds the same, over many pages."
+  (library-tests--here
+   (library-tests--with (append '("B/Anat/Atlas/2015-Bones--Ann_Smith.pdf" "B/Anat/Joints (2010).pdf" "B/Art/2015-Hands--Bo_Lee.pdf")
+                               (cl-loop for i to 40 collect (format "B/Many/Filler %02d.pdf" i)))
+      (list (library-tests--source "B"))
+    (should (equal (library-tests--titles "tag:anatomy") '("Bones" "Joints")))
+    ;; Half typed or by its short name, a tag narrows; no tag at all hides nothing.
+    (should (equal (library-tests--titles "tag:ana smith") '("Bones")))
+    (should (equal (library-tests--titles "tag:anat -tag:atlas") '("Joints")))
+    (should (= (length (library-tests--titles "tag:zzz")) 44))
+    (should (equal (library-tests--titles "year:2015 -tag:atlas") '("Hands")))
+    (should (= (length (library-tests--titles "-year:2015")) 42))
+    (should-not (library-tests--titles "tag:zzz" (lambda (_) '(("zzz")))))
+    ;; With nothing few to go by, the items are looked at a stretch at a time.
+    (let ((library--few 0) (library--stretch 3) (library--budget 0))
+      (should (equal (library-tests--titles "type:book filler") (cl-loop for i to 40 collect (format "Filler %02d" i))))
+      (should (equal (library-tests--titles "lee tag:art year:2015") '("Hands")))
+      (let ((source (library-rows (library-query "tag:many"))) (anchor 'last) (rows nil) (page nil))
+        (while (progn (setq page (romacs-rows-ask source nil anchor 7 #'ignore) rows (append (plist-get page :rows) rows)
+                            anchor `(before nil . ,(plist-get page :first)))
+                      (plist-get page :less)))
+        (should (equal (mapcar #'caddr rows) (cl-loop for i to 40 collect (format "Filler %02d" i))))))
+    (should (equal (library-count-by 'tag) '(("many" . 41) ("anatomy" . 2) ("art" . 1) ("atlas" . 1))))
+    (should (equal (library-count-by 'tag (library-query "year:2015")) '(("anatomy" . 1) ("art" . 1) ("atlas" . 1))))
+    (should (equal (library-query-complete "type:book tag:an" 16) '(14 16 (("anatomy" 2 tag) ("many" 41 tag))))))))
+
+;;;; Scans
+
+(ert-deftest library-keeps-what-is-the-user-s ()
+  "A moved item keeps its id, place and own tags, and takes its new folder's."
+  (library-tests--here
+   (library-tests--with '("B/Old/a.pdf" "B/Old/b.pdf" "B/Old/same.pdf") (list (library-tests--source "B"))
+    (let* ((a (expand-file-name "B/Old/a.pdf" library-tests--root)) (id (library-id a)))
+      (library-tag id '("Exam Soon") nil)
+      (library-done id)
+      (library-tests--await #'library-tests--settled-p)
+      (library--do "UPDATE items SET place = '((filename . \"\\0library/\") (page . 12))' WHERE id = ?" id)
+      (make-directory (expand-file-name "B/Fresh" library-tests--root))
+      (rename-file a (expand-file-name "B/Fresh/2015-A--Ann_Smith.pdf" library-tests--root))
+      (library-tests--refresh)
+      (let ((item (library-item id)))
+        (should (equal (plist-get item :path) (expand-file-name "B/Fresh/2015-A--Ann_Smith.pdf" library-tests--root)))
+        (should (equal (sort (plist-get item :tags) #'string<) '("exam-soon" "fresh")))
+        (should (equal (library-place-text item) "p. 12"))
+        (should (and (plist-get item :done) (equal (plist-get item :year) 2015))))
+      (should-not (library-item a))
+      ;; What takes its old path is another item, which no link to it opens.
+      (library-tests--file "B/Old/a.pdf" "another")
+      (library-tests--refresh)
+      (should-not (equal (library-id a) id))
+      (library-tests--await #'library-tests--settled-p)
+      (should (equal (library-count-by 'tag) '(("old" . 3) ("exam-soon" . 1) ("fresh" . 1))))
+      ;; Its folder is gone, as with a disk that is not there, then only the file is.
+      (rename-file (expand-file-name "B" library-tests--root) (expand-file-name "away" library-tests--root))
+      (library-tests--refresh)
+      (should (= (length (library-tests--titles "")) 4))
+      (library-tests--file "B/other.pdf")
+      (library-tests--refresh)
+      (should (equal (library-tests--titles "") '("a" "A" "other")))
+      (should (member "exam-soon" (plist-get (library-item id) :tags)))))))
+
+(ert-deftest library-scan-tells-only-certain-moves ()
+  "Of two that are the same neither is taken for the other."
+  (library-tests--here
+   (library-tests--with nil (list (library-tests--source "B"))
+    (library-tests--file "B/one.pdf" "same") (library-tests--file "B/two.pdf" "same") (library-tests--file "B/three.pdf" "alone")
+    (library-tests--refresh)
+    (let ((ids (mapcar (lambda (name) (library-id (expand-file-name name library-tests--root))) '("B/one.pdf" "B/two.pdf" "B/three.pdf"))))
+      (library-tests--await #'library-tests--settled-p)
+      (rename-file (expand-file-name "B" library-tests--root) (expand-file-name "D" library-tests--root))
+      (make-directory (expand-file-name "B" library-tests--root))
+      (rename-file (expand-file-name "D" library-tests--root) (expand-file-name "B/D" library-tests--root))
+      (library-tests--refresh)
+      (should (equal (mapcar (lambda (id) (string-search "/D/" (plist-get (library-item id) :path))) ids)
+                     (list nil nil (length (expand-file-name "B" library-tests--root)))))))))
+
+(ert-deftest library-scan-follows-its-sources ()
+  "A folder at the depth is one item, holders are none, and a change of names is seen."
+  (library-tests--here
+   (library-tests--with '("B/Set/One/1.mp4" "B/Set/One/2.mp4" "B/Two/x/1.mp4" "B/Empty/readme.txt" "B/2020/1.mp4")
+      (list (library-tests--source "B" :depth 1 :holders '("Set")))
+    (should (equal (mapcar (lambda (row) (file-relative-name (car row) (expand-file-name "B" library-tests--root)))
+                           (plist-get (romacs-rows-ask (library-rows (library-query "")) nil 'first 9 #'ignore) :rows))
+                   '("2020/" "Set/One/" "Two/")))
+    ;; A file of one, opened from elsewhere, is of the same item.
+    (should (equal (car (library-scan-found (car (library--sources)) (expand-file-name "B/Set/One/2.mp4" library-tests--root)))
+                   (expand-file-name "B/Set/One/" library-tests--root)))
+    (let ((library-tag-names '(("set" . "collection"))) (library-sources (list (append (car library-sources) nil))))
+      (library-tests--refresh)
+      (should (equal (library-tests--titles "tag:collection") '("One"))))
+    (let ((library-sources nil))
+      (library-tests--refresh)
+      (should-not (library-tests--titles ""))))))
+
+;;;; Opening
+
+(ert-deftest library-open-goes-back-to-the-place ()
+  "An item opens where it was left, by its id or a link, after a move too."
+  (library-tests--here
+   (library-tests--with '("B/a.txt") nil
+    (let* ((file (library-tests--file "B/a.txt" (make-string 500 ?x))) (id (library-add file "A" :type 'book :tags '("mine"))) (told nil))
+      (cl-flet ((opened (&rest arguments)
+                  (setq told nil)
+                  (apply #'library-open (append arguments (list (lambda (&rest what) (setq told what)))))
+                  (library-tests--await (lambda () told))
+                  (car told)))
+        (with-current-buffer (opened id nil) (goto-char 300) (kill-buffer))
+        (with-current-buffer (opened id nil) (should (= (point) 300)) (kill-buffer))
+        (should (equal (mapcar (lambda (item) (plist-get item :title)) (library-continue 5)) '("A")))
+        (should (string-match-p (format "\\`\\[\\[library:%s::position=300\\]\\[A\\]\\]\\'" id) (library-link id)))
+        (with-current-buffer (opened id "position=20&handler=kill-emacs&filename=/etc/passwd")
+          (should (and (= (point) 20) (equal buffer-file-name file)))
+          (kill-buffer))
+        ;; One asked for later is the one shown.
+        (let ((first nil))
+          (library-open id nil (lambda (&rest what) (setq first what)))
+          (kill-buffer (opened id nil))
+          (should (equal first '(nil "Cancelled"))))
+        (delete-file file)
+        (should-not (opened id nil))
+        (should (stringp (cadr told)))
+        (library-done id)
+        (should-not (library-continue 5)))))))
+
+(ert-deftest library-progress-is-told-only-when-known ()
+  (cl-flet ((far (&rest place) (library-progress (list :path "/x" :place place))))
+    (should (= (far '(page . 5) '(pages . 10)) 0.5))
+    (should (= (far '(time . 30) '(duration . 60) '(part . 1) '(parts-count . 4)) 0.375))
+    (should-not (or (far '(page . 5)) (far '(time . 30)) (far '(position . 3))))))
+
+(ert-deftest library-scan-runs-in-a-worker ()
+  "What a scan needs is there in a worker, which finds and tells files."
+  (library-tests--with '("B/Anat/2015-Bones--Ann_Smith.pdf") (list (library-tests--source "B"))
+    (should (equal (library-tests--titles "tag:anatomy smith") '("Bones")))
+    (let ((told nil))
+      (library-open (caar (library--select "SELECT path FROM items")) nil (lambda (&rest what) (setq told what)))
+      (library-tests--await (lambda () told))
+      (should (bufferp (car told)))
+      (kill-buffer (car told)))
+    (should-not (member (caar (library--select "SELECT digest FROM items")) '(nil "")))))
+
+(provide 'library-tests)
+;;; library-tests.el ends here
