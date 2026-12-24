@@ -100,9 +100,17 @@ out again, in a way that takes several times as long for each key."
                                        :edge t :radius 9 :extent 'inline :bleed bleed))
             " ")))
 
+(defconst library-ui-results--short-tag 16 "The columns a short tag has at most.")
+
+(defun library-ui-results--short-p (tag)
+  "Whether TAG is a short one."
+  (<= (string-width tag) library-ui-results--short-tag))
+
 (defun library-ui-results--chips (tags layout)
-  "Those of TAGS that fit in LAYOUT, or nil: the first cut if it must be."
-  (when-let* ((room (plist-get layout :tags)) (tags) (made library-ui-results--made))
+  "Those of TAGS that fit in LAYOUT, or nil: short ones first, else a long one cut."
+  (when-let* ((room (plist-get layout :tags)) (tags) (made library-ui-results--made)
+              (tags (append (seq-filter #'library-ui-results--short-p tags)
+                            (seq-remove #'library-ui-results--short-p tags))))
     (when (> (hash-table-count made) 1000) (clrhash made))
     (romacs-ui-fit-chips
      (mapcar (lambda (tag)

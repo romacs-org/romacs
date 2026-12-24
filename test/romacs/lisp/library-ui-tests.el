@@ -256,12 +256,14 @@ Idle timers run in no batch session by themselves."
 ;; A window with a display property in its text is laid out whole for each key,
 ;; at several times the cost of one without: who types feels one here.  The
 ;; preview has two, its bar and its rule, and shows under a few rows only.
-(ert-deftest library-ui-results-show-a-tag-however-long ()
-  "The first, cut if it must be, and how many more there are."
+(ert-deftest library-ui-results-show-the-short-tags-first ()
+  "Each group as the item has it; a long one alone is cut, and the rest counted."
   (let ((long "charts-and-sailing-directions-for-coastal-waters"))
-    (dolist (case `(((,long "reefs" "tides") . "charts-and-[a-z-]*… +\\+2 *\\'")
-                    ((,long) . "charts-and-[a-z-]*… *\\'")
-                    (("reefs" ,long) . "reefs +\\+1 *\\'")))
+    (dolist (case `(((,long "tides" "fieldwork" "reefs")
+                     . "[0-9 ] tides +fieldwork +reefs +\\+1 *\\'")
+                    (("tides" ,long "reefs") . "[0-9 ] tides +reefs +\\+1 *\\'")
+                    ((,long "archives-of-lighthouse-keepers") . "charts-and-[a-z-]*… +\\+1 *\\'")
+                    ((,long) . "charts-and-[a-z-]*… *\\'")))
       (let ((line (library-ui-results-line (list :title "Harbours" :tags (car case))
                                            (library-ui-results--layout nil 100))))
         (should (string-match-p (cdr case) line))
