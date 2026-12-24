@@ -31,12 +31,12 @@
 
 (defcustom library-sources nil
   "Where items are found: each (NAME :type TYPE . PLIST).
-NAME says which items are its own and TYPE, of `library-types', what they
-are.  A folder needs only :folder DIR.  With :depth N a folder that deep is
-one item with all it holds, and :holders are folders in it that only hold
-items.  Anything else has :scan FUNCTION, as library-scan.el says; it runs
-in a worker, which autoloads it.  An item two sources have is the first's.
-\\[library-refresh] looks at them."
+NAME, not empty, says which items are its own and TYPE, of `library-types',
+what they are.  A folder needs only :folder DIR.  With :depth N a folder
+that deep is one item with all it holds, and :holders are folders in it
+that only hold items.  Anything else has :scan FUNCTION, as
+library-scan.el says; it runs in a worker, which autoloads it.  An item two
+sources have is the first's.  \\[library-refresh] looks at them."
   :type '(repeat sexp))
 
 (defcustom library-tag-names '(("misc") ("other") ("unsorted") ("new") ("new-folder"))
@@ -74,7 +74,7 @@ Without a TAG a folder so named gives none.  A search for NAME finds TAG."
      "CREATE INDEX IF NOT EXISTS items_source ON items (source)"
      "CREATE INDEX IF NOT EXISTS items_opened ON items (opened) WHERE opened IS NOT NULL"
      "CREATE INDEX IF NOT EXISTS items_done ON items (done) WHERE done IS NOT NULL"
-     "CREATE INDEX IF NOT EXISTS items_unread ON items (id) WHERE digest = ''"
+     "CREATE INDEX IF NOT EXISTS items_digest ON items (digest) WHERE digest IS NOT NULL"
      "CREATE INDEX IF NOT EXISTS tags_path ON tags (path)"
      "CREATE TRIGGER IF NOT EXISTS items_go AFTER DELETE ON items BEGIN DELETE FROM tags WHERE path = OLD.path; END"
      "CREATE TRIGGER IF NOT EXISTS items_move AFTER UPDATE OF path ON items WHEN OLD.path <> NEW.path
@@ -159,10 +159,13 @@ An id is a row's own: what takes the path of one that is no more has another.")
 
 (defun library--write-move (move)
   "Have the item MOVE names, (OLD DIGEST . ENTRY), be at ENTRY's path.
-Unless it is no longer what and where it was, or one there is kept."
+Unless it is no longer what and where it was, an item is there, or another
+one is known by the same digest, whether it is gone or not."
   (pcase-let ((`(,old ,digest ,path . ,_) move))
-    (library--do "DELETE FROM items WHERE path = ? AND digest IS NULL" path)
-    (library--do "UPDATE OR IGNORE items SET path = ? WHERE path = ? AND digest = ?" path old digest)
+    (library--do "UPDATE items SET path = ?1 WHERE path = ?2 AND digest = ?3
+                    AND NOT EXISTS (SELECT 1 FROM items WHERE path = ?1)
+                    AND NOT EXISTS (SELECT 1 FROM items WHERE digest = ?3 AND path <> ?2)"
+                 path old digest)
     (library--write-entry (cddr move))
     ;; What is being read may be of a file that lay where an item is now.
     (clrhash library--reads)))

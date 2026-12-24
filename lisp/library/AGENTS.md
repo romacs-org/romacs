@@ -23,12 +23,12 @@ What there is to read, watch and hear, in one SQLite database: found by scans, s
 - An item with a `digest` is kept: opened, linked, tagged or added by hand. It
   stays when its file is gone. One nobody used has none, and is deleted and made
   anew. An empty digest is one still to be read, after a scan or at the next use.
-- An id belongs to a row and is never made from a path, so what takes the path of
-  a kept item that moved is another item. A kept item with no file left and a new
-  one at its path is the same item, replaced.
-- An id on another file is worse than one lost sight of. An item moves only if its
-  digest was read, no source has its path, and one gone item and one path without
-  a row share that digest. `library--write-move` checks digest and path again.
+- An id belongs to a row, never to a path: what takes the path of an item that moved
+  is another item. A new file at the path of one that did not is that item, replaced.
+- An id on another file is worse than one lost sight of. An item moves only if no
+  source has its path and one new path has its digest. The worker looks at both files
+  again before it sends the move, and the one UPDATE of `library--write-move` refuses
+  if the new path has a row or another item, gone or not, has the digest.
 - One plan compares all sources with the database at once, moves last. Each slice
   checks that its scan is alive. A source that fails or is not there loses no item.
 - A lookup makes no database: read by `library--select`. A write makes it, and so
