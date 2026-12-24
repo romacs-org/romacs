@@ -26,7 +26,8 @@
   "Retire SESSION's ends through SEQ.
 A delivered wake is already paid.  During adoption, write the prepared
 TEMPORARY first so a failed rename leaves the old owner its result."
-  (when (> seq (romacs-agent-tools--woken session))
+  (when (> seq (if temporary (gethash session romacs-agent-tools--woken-seqs 0)
+                 (romacs-agent-tools--woken session)))
     (let ((ends (list (list session seq))))
       (if temporary
           (progn (romacs-agent-tools--write-woken session temporary seq)
