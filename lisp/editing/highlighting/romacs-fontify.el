@@ -372,14 +372,13 @@ has, never in a pause between keys."
       (run-at-time 0 nil #'romacs-fontify--cancel future))))
 
 (defun romacs-fontify--schedule-retry (&rest change)
-  "Schedule a refill after the last edit.
-With CHANGE from `after-change-functions', restart the delay only for
-edits during idle time.  Keyboard input resets idle time itself."
-  (let ((idle (current-idle-time)))
-    (when (or idle (null change))
-      (when (timerp romacs-fontify--timer) (cancel-timer romacs-fontify--timer))
-      (if idle (romacs-fontify--later)
-        (romacs-fontify--retry (current-buffer))))))
+  "Restart the delay on idle edits.  Keyboard input resets idle time itself."
+  (let ((idle (current-idle-time)) (timer romacs-fontify--timer))
+    (when (or idle (and (null change)
+                        (not (and (timerp timer) (timer--idle-delay timer)
+                                  (= (float-time (timer--time timer)) romacs-fontify-isolate-delay)))))
+      (when (timerp timer) (cancel-timer timer))
+      (if idle (romacs-fontify--later) (romacs-fontify--retry (current-buffer))))))
 
 (defun romacs-fontify--drop (&optional again)
   "Forget the current buffer's worker results and stop its job; with
