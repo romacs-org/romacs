@@ -69,12 +69,23 @@ impl<'f> RowBoxes<'f> {
     }
 }
 
-/// Whether one of BOXES shows behind GLYPH, whose background is BG: it then
-/// paints none of its own.
+/// The background of the window whose BOXES show behind GLYPH, when one does.
+/// All its boxes name the same.
+fn base_under(boxes: &[&TextBlock], glyph: &FrameGlyph) -> Option<Color> {
+    let cell = glyph.box_rect().filter(|_| !boxes.is_empty())?;
+    let shows = |block: &&&TextBlock| columns(block.bounds, block.clip).is_some_and(|shown| shown.intersects(&cell));
+    boxes.iter().find(shows).map(|block| block.base)
+}
+
+/// Whether one of BOXES shows behind GLYPH, whose background is BG.
 pub(super) fn behind(boxes: &[&TextBlock], glyph: &FrameGlyph, bg: Color) -> bool {
-    !boxes.is_empty() && glyph.box_rect().is_some_and(|cell| {
-        boxes.iter().any(|block| block.base == bg && columns(block.bounds, block.clip).is_some_and(|shown| shown.intersects(&cell)))
-    })
+    base_under(boxes, glyph) == Some(bg)
+}
+
+/// Whether GLYPH paints none of BG, its background: it is its window's where
+/// one of BOXES shows behind it, else FRAME's, which the frame clears to.
+pub(super) fn bare(boxes: &[&TextBlock], glyph: &FrameGlyph, bg: Color, frame: Color) -> bool {
+    base_under(boxes, glyph).unwrap_or(frame) == bg
 }
 
 /// INK, where a character over BOXES with the background BASE draws in

@@ -186,9 +186,15 @@ fn text_round_the_text_area_stands_on_no_box() {
 #[test]
 fn a_window_draws_its_own_boxes_alone() {
     let Some(mut h) = try_harness() else { eprintln!("SKIP: no GPU adapter"); return };
-    // Text of another window over the box's place keeps its background.
-    let other = TextBlock { window: DisplayWindowId::new(2), ..block(Rect::new(72.0, 20.0, 10.0, 10.0)) };
-    assert_eq!(colours(&mut h, &frame(1.0, &BLANK, &[other]), 1.0, &[(75, 25)]), [BASE].map(rgb));
+    h.renderer.set_scale_factor(1.0);
+    // A box of the window below, its rows scrolled up past that window's top.
+    let below = TextBlock { window: DisplayWindowId::new(2), clip: Rect::new(4.0, 50.0, 88.0, 10.0), ..block(Rect::new(4.0, -20.0, 88.0, 80.0)) };
+    let [bare, shown] = [&[][..], &[below]].map(|blocks| frame(1.0, &TEXT[..4], blocks));
+    h.atlas.set_current_frame_fonts(bare.font_bindings());
+    let [bare, shown] = [bare, shown].map(|frame| whole(&mut h, &frame, 1.0, false));
+    assert_eq!(px(&shown, 50, 55)[..3], rgb(FILL), "it shows in its own window");
+    let above = (W * 50 * 4) as usize;
+    assert!(bare[..above] == shown[..above], "and changes no text of the window above");
 }
 
 #[test]

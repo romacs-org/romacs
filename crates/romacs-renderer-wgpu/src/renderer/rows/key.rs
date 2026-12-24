@@ -128,7 +128,11 @@ pub(super) fn row_key(paints: &mut Paints<'_>, segment: &Segment<'_>, origin: f3
         Glyphs::Placed(placed) if placed.row.id.lasts() => placed_key(paints, placed, origin),
         _ => segment.with_glyphs(|glyphs| glyphs_key(paints, glyphs, origin)),
     };
-    super::super::blocks::key(key, paints.frame, segment, origin)
+    // A cell of the frame's own background paints none.
+    let mut h = DefaultHasher::new();
+    key.hash(&mut h);
+    hash_color(&mut h, paints.frame.background);
+    super::super::blocks::key(h.finish(), paints.frame, segment, origin)
 }
 
 /// The key of a placed row: its id, where it is from ORIGIN, its clips'

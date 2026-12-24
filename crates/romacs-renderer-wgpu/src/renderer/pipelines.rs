@@ -134,13 +134,13 @@ impl PipelineKit {
             quad: self.quad("quad", alpha),
             background_quad: self.quad("background_quad", background_blend(false)),
             background_rounded_rect: self.rounded("background_rounded_rect", background_blend(true)),
-            transparent_glyph: self.coverage(GlyphCoverageMask::Grayscale, true),
+            transparent_glyph: self.transparent_glyph(),
             rounded_rect: self.rounded("rounded_rect", alpha),
             // SDF fills emit premultiplied RGB; border blending is straight.
             rounded_fill: self.rounded("rounded_fill", premultiplied),
             glyph: self.glyph(),
-            grayscale_glyph: self.coverage(GlyphCoverageMask::Grayscale, false),
-            subpixel_glyph: self.coverage(GlyphCoverageMask::Subpixel, false),
+            grayscale_glyph: self.coverage(GlyphCoverageMask::Grayscale),
+            subpixel_glyph: self.coverage(GlyphCoverageMask::Subpixel),
             image: self.image(Some(alpha), "fs_main"),
             native_copy: self.image(None, srgb_native),
             composition: self.image(Some(premultiplied), "fs_copy"),
@@ -201,13 +201,20 @@ impl PipelineKit {
         self.build(Spec::new(("Glyph Pipeline", &self.textured, shader), GlyphVertex::desc(), ("fs_main", blend)))
     }
 
-    /// Coverage glyphs in MASK's composite, or blended over what is there when TRANSPARENT.
-    fn coverage(&self, mask: GlyphCoverageMask, transparent: bool) -> Pipeline {
-        let fragment = if transparent { "fs_transparent" } else { mask.fragment_entry_point() };
-        let blend = transparent.then_some(wgpu::BlendState::ALPHA_BLENDING);
+    /// Coverage glyphs from MASK, right over the background each carries.
+    fn coverage(&self, mask: GlyphCoverageMask) -> Pipeline {
+        self.coverage_glyph(mask.fragment_entry_point(), wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING)
+    }
+
+    /// Coverage glyphs from any mask as grayscale, over whatever is there.
+    fn transparent_glyph(&self) -> Pipeline {
+        self.coverage_glyph("fs_transparent", wgpu::BlendState::ALPHA_BLENDING)
+    }
+
+    fn coverage_glyph(&self, fragment: &'static str, blend: wgpu::BlendState) -> Pipeline {
         let shader = &self.shaders.coverage;
         let label = "Coverage Glyph Pipeline";
-        let spec = Spec::new((label, &self.textured, shader), CoverageGlyphInstance::desc(), (fragment, blend));
+        let spec = Spec::new((label, &self.textured, shader), CoverageGlyphInstance::desc(), (fragment, Some(blend)));
         self.build(Spec { topology: wgpu::PrimitiveTopology::TriangleStrip, ..spec })
     }
 

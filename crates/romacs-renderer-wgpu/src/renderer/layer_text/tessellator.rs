@@ -369,15 +369,15 @@ impl TextTessellator<'_, '_> {
             out.color.push(entry, GlyphVertex::quad(quad.bounds, quad.uv, [1.0; 4]));
             return;
         }
-        let opaque = if matches!(entry, AnyAtlasEntry::Subpixel(_)) { &mut out.subpixel } else { &mut out.mask };
+        let inside = if matches!(entry, AnyAtlasEntry::Subpixel(_)) { &mut out.subpixel } else { &mut out.mask };
         if paint.boxes.is_empty() {
-            push_coverage((entry, quad), (paint.strict, paint.ink_clip), opaque, &mut out.overhang);
+            push_coverage((entry, quad), (paint.strict, paint.ink_clip), inside, &mut out.overhang);
             return;
         }
         for (piece, color) in super::super::blocks::pieces(self.params, paint.boxes, paint.base, ink) {
             let Some(part) = clip_coverage(quad, Some(&piece)) else { continue };
             let part = CoverageGlyphInstance { bg_color: coverage_background_color(color), ..part };
-            push_coverage((entry, part), (paint.strict, paint.ink_clip), opaque, &mut out.overhang);
+            push_coverage((entry, part), (paint.strict, paint.ink_clip), inside, &mut out.overhang);
         }
     }
 }

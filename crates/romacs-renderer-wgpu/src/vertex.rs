@@ -115,8 +115,8 @@ impl GlyphVertex {
 /// One grayscale or LCD coverage glyph, drawn as an instanced quad: four
 /// strip vertices the vertex shader places from these, where a vertex list
 /// would repeat them six times. Unlike an image quad, a coverage quad
-/// cannot omit its background: grayscale and LCD coverage both compose the
-/// linear foreground over it.
+/// carries the background it stands on: its blend is made to come out right
+/// over that (`glyph_coverage.wgsl`).
 #[repr(C)]
 #[derive(Copy, Clone, Debug, PartialEq, Pod, Zeroable)]
 pub(crate) struct CoverageGlyphInstance {

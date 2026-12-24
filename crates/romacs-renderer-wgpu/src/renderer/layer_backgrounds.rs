@@ -360,10 +360,11 @@ fn cached_face(
 
 impl WgpuRenderer {
     /// Add GLYPH's background, or its fringe bitmap, to OUT: a text row's
-    /// as tall as BANDS make its row, none where one of BOXES shows.
+    /// as tall as BANDS make its row, none where the frame's own background
+    /// or one of BOXES shows.
     pub(super) fn push_background(out: &mut BackgroundBuckets, params: &FrameParams<'_>, (bands, boxes): (&RowBgBands, &[&TextBlock]), glyph: &FrameGlyph) {
         let (frame, faces, (dx, dy)) = (params.frame_glyphs, params.faces, params.offset);
-        let bare = |bg: Color| super::blocks::behind(boxes, glyph, bg);
+        let bare = |bg: Color| super::blocks::bare(boxes, glyph, bg, frame.background);
         match glyph {
             FrameGlyph::Background { bounds, color } => {
                 add_rect(&mut out.window, bounds.x + dx, bounds.y + dy, bounds.width, bounds.height, color);
