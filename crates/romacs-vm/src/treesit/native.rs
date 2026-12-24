@@ -625,18 +625,13 @@ pub(crate) fn subtree_stat(node: Node, limit: Option<(i64, i64)>) -> Stat {
         let over = |stat: &Stat| limit.is_some_and(|(d, w)| stat.depth > d || stat.width > w);
         loop {
             stat.count += 1;
-            while cursor.first_child() {
-                depth += 1;
-                stat.count += 1;
-                let mut width = 1;
-                while cursor.next_sibling() { width += 1; }
-                stat.width = stat.width.max(width);
-                stat.depth = stat.depth.max(depth);
-                if over(&stat) { return stat; }
-                cursor.parent();
-                cursor.first_child();
-            }
+            stat.width = stat.width.max(i64::from(cursor.node().child_count(false)));
             stat.depth = stat.depth.max(depth);
+            if over(&stat) { return stat; }
+            if cursor.first_child() {
+                depth += 1;
+                continue;
+            }
             while !cursor.next_sibling() {
                 if cursor.parent() { depth -= 1; } else { return stat; }
             }

@@ -9,8 +9,8 @@
 
 use super::geometry::add_rounded_rect;
 use super::super::vertex::RoundedRectVertex;
-use super::clip::{clip_geometry, clip_new_rounded_vertices, moved};
-use romacs_display_protocol::frame_glyphs::{FrameGlyph, TreeConnector, TreeNodeKind};
+use super::clip::{clip_geometry, clip_new_rounded_vertices};
+use romacs_display_protocol::frame_glyphs::{TreeConnector, TreeNodeKind};
 use romacs_display_protocol::types::{Color, Rect};
 
 /// A rail's width, a lit one's, and the left inset keeping a lane-0 node
@@ -166,13 +166,11 @@ impl Row<'_> {
     }
 }
 
-/// Add the vertices of GLYPH's reply tree connector, if it is a stretch
-/// with one, moved by OFFSET, to VERTICES, at SCALE: the rounded-rect
-/// pipeline's solid style, a fill as a ring wider than its box.
-pub(super) fn add_tree_connector(vertices: &mut Vec<RoundedRectVertex>, glyph: &FrameGlyph, offset: (f32, f32), scale: f32) {
-    let FrameGlyph::Stretch { x, y, width, height, clip_rect, tree: Some(tree), .. } = glyph else { return };
-    let cell = Rect::new(x + offset.0, y + offset.1, *width, *height);
-    for piece in pieces(tree, cell, moved(*clip_rect, offset), scale) {
+/// Add the vertices of the reply tree connector TREE in CELL, cut to CLIP,
+/// to VERTICES, at SCALE: the rounded-rect pipeline's solid style, a fill
+/// as a ring wider than its box.
+pub(super) fn add_tree_connector(vertices: &mut Vec<RoundedRectVertex>, tree: &TreeConnector, (cell, clip): (Rect, Option<Rect>), scale: f32) {
+    for piece in pieces(tree, cell, clip, scale) {
         let start = vertices.len();
         let b = piece.bounds;
         let ring = piece.ring.unwrap_or(b.width.max(b.height) + 1.0);

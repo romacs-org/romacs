@@ -371,7 +371,8 @@
               (romacs-agent-composer-open chat nil ?z)
               (should (buffer-live-p romacs-agent-log--composer))
               (should-not (eq romacs-agent-log--composer old-comp))
-              (should (equal (romacs-agent-log--draft) "z")))
+              ;; What the one killed held comes first, whoever opens it again.
+              (should (equal (romacs-agent-log--draft) "pasted textz")))
             ;; Killing chat cleans up its companion composer buffer and input session.
             (let ((comp romacs-agent-log--composer)
                   (in-sess (romacs-agent-composer--session-of chat)))

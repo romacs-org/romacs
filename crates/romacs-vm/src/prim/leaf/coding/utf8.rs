@@ -63,8 +63,8 @@ fn coding_decode_utf8(tokens: &[CodingToken], bom: bool, dos: bool, pass: &mut P
             next = at + CHUNK;
             if !pass.check() { break; }
         }
-        // GNU saves src_base after the CR lookahead, including on retry/EOF.
-        let base = at;
+        // Retry or flush from the lookahead byte itself, including a final CR.
+        let base = at - usize::from(after_cr.is_some());
         let Some(token) = after_cr.take().or_else(|| {
             let token = tokens.get(at).copied()?;
             at += 1;
@@ -127,7 +127,7 @@ fn decode_multibyte(tokens: &[CodingToken], byte: u8, base: usize, mut at: usize
     }
 }
 
-// Retry from the saved input position, which can be at EOF after a DOS CR.
+// Retry after emitting the invalid lead byte.
 fn coding_invalid_utf8(tokens: &[CodingToken], base: usize, chars: &mut Vec<i32>) -> usize {
     let Some(&token) = tokens.get(base) else { return base };
     chars.push(match token {

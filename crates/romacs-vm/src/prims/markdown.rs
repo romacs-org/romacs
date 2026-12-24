@@ -40,7 +40,7 @@ fn markdown_labels(cx, beg: Value, end: Value) {
 // buffer, one Markdown document: each (KIND START END . PLIST) in document
 // order, nested ones after their container. KIND is `heading', `code',
 // `table', `item', `quote', `rule' or `html'; PLIST has `:depth', and
-// `:level' (heading), `:language' and `:body' (code), `:ordered' (item).
+// `:level' (heading), `:language', `:body' and `:lines' (code), `:ordered' (item).
 defsubr! { name = "romacs-markdown--blocks", gnu = "romacs:markdown", effect = Reads,
 fn markdown_blocks(cx, beg: Value, end: Value) {
     cx.markdown_blocks(beg, end)
@@ -99,7 +99,7 @@ fn markdown_links(cx, beg: Value, end: Value) {
 
 // (romacs-markdown--table-align SOURCE): SOURCE, a pipe table, its columns
 // padded to their widest cell on the side its delimiter row names; nil when
-// SOURCE holds no table.
+// SOURCE holds no table, an error when a row has more cells than its header.
 defsubr! { name = "romacs-markdown--table-align", gnu = "romacs:markdown", effect = Reads,
 fn markdown_table_align(cx, source: Value) {
     cx.markdown_table_align(source)

@@ -521,8 +521,8 @@ impl Leaf<'_> {
     /// `heading`, `code`, `table`, `item`, `quote`, `rule` or `html`; PLIST
     /// has `:depth` (nesting in lists and quotes), and `:level` for a
     /// heading, `:language`, `:body` (START . END) and `:lines` (list of
-    /// (START . END) per line of code content) for code, `:ordered` for an
-    /// item.
+    /// (START END . PAD) per line of code content, PAD the spaces a tab
+    /// before START leaves the line) for code, `:ordered` for an item.
     pub(crate) fn markdown_blocks(&mut self, beg: Value, end: Value) -> R<Value> {
         let (beg, end) = self.validate_region(beg, end)?;
         let text = self.markdown_text(beg, end)?;
@@ -532,7 +532,7 @@ impl Leaf<'_> {
             offsets.extend([b.range.start, b.range.end]);
             if let BlockKind::Code { body, lines, .. } = &b.kind {
                 offsets.extend([body.start, body.end]);
-                offsets.extend(lines.iter().flat_map(|r| [r.start, r.end]));
+                offsets.extend(lines.iter().flat_map(|l| [l.range.start, l.range.end]));
             }
         }
         let positions = Positions::new(&text, offsets, beg);
@@ -565,8 +565,9 @@ impl Leaf<'_> {
                 let body = self.cons(positions.at(body.start)?, positions.at(body.end)?);
                 let mut line_list = Value::NIL;
                 for line in lines.iter().rev() {
-                    let pair = self.cons(positions.at(line.start)?, positions.at(line.end)?);
-                    line_list = self.cons(pair, line_list);
+                    let entry = self.cons(positions.at(line.range.end)?, at(0, line.pad)?);
+                    let entry = self.cons(positions.at(line.range.start)?, entry);
+                    line_list = self.cons(entry, line_list);
                 }
                 plist.extend([
                     self.intern(":language"), language,

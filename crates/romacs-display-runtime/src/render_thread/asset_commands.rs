@@ -6,9 +6,9 @@ use crate::thread_comm::AssetCommand;
 impl RenderApp {
     pub(super) fn handle_asset(&mut self, cmd: AssetCommand) {
         match cmd {
-            AssetCommand::ImageLoadDecoded { load, decoded } => {
+            AssetCommand::ImageLoadDecoded { image, decoded } => {
                 if let Some(renderer) = self.renderer.as_mut() {
-                    renderer.upload_semantic_image(load, &decoded);
+                    renderer.upload_semantic_image(image, &decoded);
                 }
             }
             AssetCommand::ImageRetire { image } => {

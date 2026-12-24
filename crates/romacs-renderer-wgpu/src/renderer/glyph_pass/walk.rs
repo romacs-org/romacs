@@ -19,7 +19,7 @@ use super::super::layer_text::{
 use super::super::{GlyphRenderStats, WgpuRenderer};
 use super::super::panes::PaneVertices;
 use super::GlyphLayers;
-use super::vectors::StretchVectors;
+use super::vectors::{Mark, StretchVectors};
 
 /// Every layer some of a frame's glyphs draw, kept apart by kind, each in
 /// glyph order: the text rows' lines, text and boxes apart from the chrome
@@ -33,8 +33,8 @@ pub(in crate::renderer) struct Tessellated {
     /// Box runs' fills (where an image leaves its slot bare) and edges.
     box_fills: [Vec<RectInstance>; 2],
     box_edges: [Vec<RectInstance>; 2],
-    /// Tree connectors and rules.
-    vectors: [StretchVectors; 2],
+    /// What draws tree connectors and rules.
+    marks: [Vec<Mark>; 2],
     media: Vec<Media>,
     /// The films its text draws.
     pub(in crate::renderer) films: Cast,
@@ -54,7 +54,7 @@ impl Tessellated {
             self.text[pass].extend_moved(&other.text[pass], dy, paint);
             extend_moved_rects(&mut self.box_fills[pass], &other.box_fills[pass], dy);
             extend_moved_rects(&mut self.box_edges[pass], &other.box_edges[pass], dy);
-            self.vectors[pass].extend_moved(&other.vectors[pass], dy);
+            self.marks[pass].extend(other.marks[pass].iter().map(|mark| mark.moved(dy)));
         }
     }
 
@@ -70,7 +70,7 @@ impl Tessellated {
     pub(in crate::renderer) fn y_extent(&self) -> Option<(f32, f32)> {
         let rects = self.rects().map(|rect| (rect.bounds[1], rect.bounds[3]));
         rects.chain(self.text.iter().flat_map(TextStreams::y_extents))
-            .chain(self.vectors.iter().flat_map(StretchVectors::y_extents))
+            .chain(self.marks.iter().flatten().map(Mark::reach))
             .chain(self.media.iter().filter_map(Media::y_extent))
             .reduce(|(top, bottom), (t, b)| (top.min(t), bottom.max(b)))
     }
@@ -83,12 +83,12 @@ impl Tessellated {
     /// The bytes it holds.
     pub(in crate::renderer) fn bytes(&self) -> usize {
         let rects = self.rects().count() * size_of::<RectInstance>();
-        rects + self.text.iter().map(TextStreams::bytes).sum::<usize>() + self.vectors.iter().map(StretchVectors::bytes).sum::<usize>()
+        rects + self.text.iter().map(TextStreams::bytes).sum::<usize>() + self.marks.iter().map(|marks| size_of_val(&**marks)).sum::<usize>()
             + size_of_val(&*self.media)
     }
 
-    /// The layers a pass draws, with STATS.
-    pub(in crate::renderer) fn finish(self, stats: GlyphRenderStats) -> GlyphLayers {
+    /// The layers a pass draws at SCALE, with STATS.
+    pub(in crate::renderer) fn finish(self, scale: f32, stats: GlyphRenderStats) -> GlyphLayers {
         let ([backgrounds, fringes, overlay_backgrounds], windows) = self.backgrounds.finish();
         GlyphLayers {
             backgrounds,
@@ -100,7 +100,7 @@ impl Tessellated {
             box_edges: self.box_edges,
             text: self.text,
             lines: self.lines.map(PassLines::finish),
-            vectors: self.vectors,
+            vectors: self.marks.map(|marks| StretchVectors::of(&marks, scale)),
             media: self.media,
             films: self.films,
             panes: PaneVertices::default(),
@@ -138,7 +138,7 @@ impl WgpuRenderer {
         out
     }
 
-    /// Add GLYPH's background, border, lines, vectors and media, as BANDS make its row, to OUT.
+    /// Add GLYPH's background, border, lines, marks and media, as BANDS make its row, to OUT.
     pub(in crate::renderer) fn push_glyph(&self, out: &mut Tessellated, params: &FrameParams<'_>, bands: &RowBgBands, glyph: &FrameGlyph) {
         Self::push_background(&mut out.backgrounds, params, bands, glyph);
         Self::push_border(&mut out.borders, glyph, params.offset);
@@ -146,7 +146,7 @@ impl WgpuRenderer {
         let pass = usize::from(role.is_chrome());
         Self::push_lines(&mut out.lines[pass], params, glyph);
         match glyph {
-            FrameGlyph::Stretch { .. } => out.vectors[pass].push(params, self.scale_factor, glyph),
+            FrameGlyph::Stretch { .. } => out.marks[pass].extend(Mark::of(params, self.scale_factor, glyph)),
             FrameGlyph::Image { .. } | FrameGlyph::Surface { .. } => out.media.extend(Media::of(glyph, params.offset)),
             _ => {}
         }
@@ -162,7 +162,7 @@ impl WgpuRenderer {
         let films: Vec<_> = params.frame_glyphs.rows.films().collect();
         let tessellated = self.tessellate(params, glyphs.iter(), &films, atlas, seen.as_mut());
         (stats.unique_single_glyph_keys, stats.unique_composed_glyph_keys) = seen.map_or((0, 0), |seen| seen.counts());
-        tessellated.finish(stats)
+        tessellated.finish(self.scale_factor, stats)
     }
 }
 

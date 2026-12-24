@@ -105,7 +105,7 @@ impl WgpuRenderer {
                 move_row(&mut out, params, (segment, origin(segment.top, period)), &row.layers);
             }
         }
-        out.finish(stats)
+        out.finish(self.scale_factor, stats)
     }
 
     /// The key of SEGMENT's row from ORIGIN as LOOK found it, tessellating

@@ -142,6 +142,43 @@
           (romacs-agent--restore-queue fresh nil)
           (should (equal sent '("edited"))))))))
 
+(ert-deftest romacs-agent-log-queue-interrupt-puts-back-the-edit-first ()
+  (dolist (scenario '(edited empty failure))
+    (ert-info ((format "%s" scenario))
+      (romacs-agent-test-with-store
+        (make-directory (file-name-directory (romacs-agent-store--file)) t)
+        (let* ((id "abcdabcd-0000-4000-8000-000000000000")
+               (session (romacs-agent-test-attach (romacs-agent--make :id id :harness 'claude :state 'running) t))
+               (sent nil) (interrupts 0))
+          (romacs-agent-log-queue-tests--writing sent
+            (romacs-agent-log-queue-tests--chat session
+              (dolist (text '("first" "second" "third"))
+                (romacs-agent-log-queue-tests--queue text))
+              (romacs-agent-log-queue-tests--row 2)
+              (romacs-agent-log-queue-edit)
+              (romacs-agent-log-queue-tests--compose (if (eq scenario 'empty) "" "edited"))
+              (cl-letf (((symbol-function 'romacs-agent-interrupt)
+                         (lambda (live)
+                           (cl-incf interrupts)
+                           (should (eq live session))
+                           (should-not romacs-agent-log-queue--editing)
+                           (let ((expected (list "first" (if (eq scenario 'empty) "second" "edited") "third")))
+                             (should (equal (mapcar #'car (romacs-agent-queue live)) expected))
+                             (should (equal (mapcar #'car (romacs-agent-store-queued id)) expected))))))
+                (if (eq scenario 'failure)
+                    (cl-letf (((symbol-function 'romacs-agent-store--queued-write-file) (lambda (&rest _) (error "disk full"))))
+                      (should (string-match-p
+                               "disk full"
+                               (error-message-string
+                                (should-error (romacs-agent-log-queue-tests--key romacs-agent-log-mode-map "C-c C-k")
+                                              :type 'user-error))))
+                      (should (equal (romacs-agent-log--draft-raw) "edited"))
+                      (should (eq romacs-agent-log-queue--editing (cadr (romacs-agent-queue session))))
+                      (should (romacs-agent-item-held romacs-agent-log-queue--editing)))
+                  (romacs-agent-log-queue-tests--key romacs-agent-log-mode-map "C-c C-k")))
+              (should (= interrupts (if (eq scenario 'failure) 0 1)))
+              (should-not sent))))))))
+
 (ert-deftest romacs-agent-log-queue-acceptance ()
   ;; Three queued as the user does; the second edited in the composer, the
   ;; first dropped, by their keys: from the first write to the last, the

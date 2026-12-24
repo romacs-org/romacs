@@ -10,10 +10,9 @@
 
 use super::geometry::add_rect;
 use super::super::vertex::RectInstance;
-use super::clip::{clip_geometry, moved};
-use super::frame_pass::FrameParams;
-use romacs_display_protocol::frame_glyphs::{FrameGlyph, RuleStyle};
-use romacs_display_protocol::types::Rect;
+use super::clip::clip_geometry;
+use romacs_display_protocol::frame_glyphs::RuleStyle;
+use romacs_display_protocol::types::{Color, Rect};
 
 /// A hairline's thickness, an accent's, the gap between a double rule's
 /// lines, and a dash and the gap after it, in logical pixels.
@@ -99,15 +98,23 @@ fn dashes(left: f32, right: f32, scale: f32) -> Vec<(f32, f32)> {
     out
 }
 
-/// Add the rule of GLYPH, if it is a stretch of PARAMS' frame with one, to
-/// RECTS, on the physical pixels of SCALE.
-pub(super) fn add_rule(rects: &mut Vec<RectInstance>, params: &FrameParams<'_>, glyph: &FrameGlyph, scale: f32) {
-    let FrameGlyph::Stretch { x, y, width, height, clip_rect, face_id, rule: Some(style), .. } = glyph else { return };
-    let color = params.frame_glyphs.resolved_face(*face_id).fg;
-    let cell = Rect::new(x + params.offset.0, y + params.offset.1, *width, *height);
-    for r in rule_rects(*style, cell, moved(*clip_rect, params.offset), scale) {
+/// Add the rule STYLE in COLOR across CELL, cut to CLIP, to RECTS, on the
+/// physical pixels of SCALE.
+pub(super) fn add_rule(rects: &mut Vec<RectInstance>, (style, color): (RuleStyle, Color), (cell, clip): (Rect, Option<Rect>), scale: f32) {
+    for r in rule_rects(style, cell, clip, scale) {
         add_rect(rects, r.x, r.y, r.width, r.height, &color);
     }
+}
+
+/// The top and bottom of all the rule STYLE may draw across CELL at SCALE,
+/// however CELL's place rounds: a rail's ends each to a physical row beside
+/// them, a line's middle to a row either way.
+pub(super) fn rule_reach(style: RuleStyle, cell: Rect, scale: f32) -> (f32, f32) {
+    if style == RuleStyle::Rail {
+        return ((cell.y * scale).floor() / scale, (cell.bottom() * scale).ceil() / scale);
+    }
+    let (mid, half) = (cell.y + cell.height * 0.5, DOUBLE_GAP * 0.5 + HAIRLINE + 2.0 / scale);
+    (mid - half, mid + half)
 }
 
 #[cfg(test)]

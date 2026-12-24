@@ -68,21 +68,6 @@ fn display_ids_preserve_raw_values_without_sharing_types() {
 }
 
 #[test]
-fn image_load_token_cannot_confuse_identity_with_attempt() {
-    assert!(ImageLoadAttempt::new(0).is_none());
-
-    let image = ImageId::new(7);
-    let attempt = ImageLoadAttempt::new(3).expect("nonzero attempt");
-    let token = ImageLoadToken::new(image, attempt);
-
-    assert_eq!(token.image(), image);
-    assert_eq!(token.attempt(), attempt);
-    assert_eq!(attempt.get(), 3);
-    assert_eq!(attempt.to_string(), "3");
-    assert_eq!(token.to_string(), "7@3");
-}
-
-#[test]
 fn px_cells_rounded_guards_nonpositive_cells_and_scales_offsets() {
     // Rounding edge cases are covered exhaustively by `round_cells_tests`; this
     // covers `Px::cells_rounded`'s own non-positive cell guard and pixel division.

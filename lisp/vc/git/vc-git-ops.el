@@ -32,16 +32,22 @@
                    (format "git ended: %s %s" (process-status process) (process-exit-status process))
                  text)))))
 
-(defun vc-git--ops-run (root args callback &optional environment)
+(defun vc-git--ops-run (root args callback &optional environment output)
   "Run git ARGS in ROOT, its input closed; return a stopper.
 CALLBACK gets nil, or git's output, both streams, when it fails.
-ENVIRONMENT, variables as `process-environment' has them, comes first."
+ENVIRONMENT, variables as `process-environment' has them, comes first.
+OUTPUT, when non-nil, receives each chunk as it arrives."
   (let* ((default-directory (file-name-as-directory root))
          (process-environment (append environment vc-git--ops-environment process-environment))
          (out (generate-new-buffer " *vc-git-ops*" t))
          (process (make-process
                    :name "vc-git-ops" :buffer out :noquery t :connection-type 'pipe :coding 'utf-8-unix
                    :command (append (list vc-git-program "--no-pager" "-c" "core.quotepath=false") args)
+                   :filter (when output
+                             (lambda (_process text)
+                               (when (buffer-live-p out)
+                                 (with-current-buffer out (goto-char (point-max)) (insert text)))
+                               (funcall output text)))
                    :sentinel (lambda (process _)
                                (unless (process-live-p process) (vc-git--ops-done process out callback))))))
     (process-send-eof process)
