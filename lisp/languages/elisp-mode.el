@@ -665,6 +665,20 @@ use with `elisp-scope-analyze-form' as its CALLBACK argument."
                       (nth 8 (syntax-ppss (match-beginning 0)))))))
       search-success)))
 
+(defun elisp--outline-headings ()
+  "List what `elisp-outline-search' finds from the start of the buffer.
+Return t when a match is empty or longer than a line: what the next search
+finds then depends on where it starts."
+  (let ((regexp (concat "^\\(?:" outline-regexp "\\)")) (plain t) starts)
+    (goto-char (point-min))
+    (while (and (re-search-forward regexp nil t)
+                (setq plain (<= (pos-bol) (match-beginning 0) (1- (point)))))
+      (push (match-beginning 0) starts))
+    (or (not plain) (syntax-ppss-code-positions (nreverse starts)))))
+
+(put 'elisp-outline-search 'outline-headings
+     (cons (symbol-function 'elisp-outline-search) #'elisp--outline-headings))
+
 (defcustom emacs-lisp-mode-hook nil
   "Hook run when entering Romacs Lisp mode."
   :options '(eldoc-mode imenu-add-menubar-index checkdoc-minor-mode)

@@ -705,6 +705,10 @@ at the end of the buffer."
     (goto-char (match-beginning 0))
     ;; Compensate "\n" from the beginning of regexp
     (when (and outline-search-function (not (bobp))) (forward-char -1)))
+  (outline--before-blank-line))
+
+(defun outline--before-blank-line ()
+  "From before a heading or the end, go back over a line kept visible."
   ;; FIXME: Use `outline--end-of-previous'.
   (when (and (bolp) (or outline-blank-line (eobp)) (not (bobp)))
     (forward-char -1)))
@@ -1051,22 +1055,25 @@ The function is called with the overlay as its only argument.")
   "What `outline-flag-region' calls here in place of its own work, or nil.
 A mode with folds of its own sets it.  It is called with FROM, TO and FLAG.")
 
+(defun outline--make-fold (from to)
+  "Hide the text from FROM to TO."
+  ;; We use `front-advance' here because the invisible text begins at the
+  ;; very end of the heading, before the newline, so text inserted at FROM
+  ;; belongs to the heading rather than to the entry.
+  (let ((o (make-overlay from to nil 'front-advance)))
+    (overlay-put o 'evaporate t)
+    (overlay-put o 'invisible 'outline)
+    (overlay-put o 'isearch-open-invisible
+                 (or outline-isearch-open-invisible-function
+                     #'outline-isearch-open-invisible))))
+
 (defun outline-flag-region (from to flag)
   "Hide or show lines from FROM to TO, according to FLAG.
 If FLAG is nil then text is shown, while if FLAG is t the text is hidden."
   (if outline-flag-region-function
       (funcall outline-flag-region-function from to flag)
     (remove-overlays from to 'invisible 'outline)
-    (when flag
-      ;; We use `front-advance' here because the invisible text begins at the
-      ;; very end of the heading, before the newline, so text inserted at FROM
-      ;; belongs to the heading rather than to the entry.
-      (let ((o (make-overlay from to nil 'front-advance)))
-        (overlay-put o 'evaporate t)
-        (overlay-put o 'invisible 'outline)
-        (overlay-put o 'isearch-open-invisible
-                     (or outline-isearch-open-invisible-function
-                         #'outline-isearch-open-invisible))))
+    (when flag (outline--make-fold from to))
     ;; Jit-lock won't be triggered because we only touched overlays, so we have
     ;; to update "by hand".
     (outline--fix-buttons from to)
@@ -1215,28 +1222,78 @@ Note that this does not hide the lines preceding the first heading line."
 
 (define-obsolete-function-alias 'hide-body #'outline-hide-body "25.1")
 
+;; Hiding every body asks for each heading in turn.  Where the functions it
+;; would call for each are the ones defined here, one listing of the headings
+;; and the bare overlays do the same.  Any other keeps being called.
+
+(defun outline--shipped-p (function)
+  "Whether FUNCTION is as this library defined it: not advised or replaced."
+  (eq (symbol-function function) (get function 'outline--shipped)))
+
+(defun outline--folds-plain-p ()
+  "Whether hiding text here takes no more than an overlay for each range."
+  (not (or outline-flag-region-function
+           outline-minor-mode-use-buttons
+           (not (outline--shipped-p 'outline-flag-region))
+           (seq-some (lambda (o) (eq (overlay-get o 'invisible) 'outline))
+                     (overlays-in (point-min) (point-max))))))
+
+(defun outline--headings-function ()
+  "The function listing what `outline-search-function' would find, or nil.
+The search function's symbol names it in its property `outline-headings',
+as (DEFINITION . FUNCTION).  FUNCTION counts while DEFINITION is still the
+symbol's: advice or a new definition may find other headings.  It takes no
+arguments and returns the starts of the accessible buffer's heading lines,
+hidden ones too, in order; or t when it cannot tell."
+  (when-let* (((symbolp outline-search-function))
+              (headings (get outline-search-function 'outline-headings))
+              ((eq (car headings) (symbol-function outline-search-function)))
+              ((outline--shipped-p 'outline-next-preface)))
+    (cdr headings)))
+
+(defun outline--next-preface-function ()
+  "What `outline--hide-bodies' calls to go to just before the next heading."
+  (let* ((list (outline--headings-function))
+         (headings (if list (save-excursion (funcall list)) t)))
+    (if (eq headings t)
+        #'outline-next-preface
+      (lambda ()
+        (while (and headings (<= (car headings) (point))) (pop headings))
+        (goto-char (if headings (1- (car headings)) (point-max)))
+        (outline--before-blank-line)))))
+
+(defun outline--hide-bodies (next-preface hide)
+  "Hide the accessible bodies, each by calling HIDE with its start and end.
+NEXT-PREFACE goes from one to the next, as `outline-next-preface' does."
+  (goto-char (point-min))
+  (if (outline-on-heading-p)
+      (outline-end-of-heading)
+    (funcall next-preface))
+  (while (not (eobp))
+    (funcall hide (point) (progn (funcall next-preface) (point)))
+    (unless (eobp)
+      (forward-char (if (looking-at "\n\n") 2 1))
+      (outline-end-of-heading))))
+
 (defun outline-hide-region-body (start end)
   "Hide all body lines between START and END, but not headings."
-  ;; Nullify the hook to avoid repeated calls to `outline-flag-region'
-  ;; wasting lots of time running `lazy-lock-fontify-after-outline'
-  ;; and run the hook finally.
-  ;; FIXME: The above comment seems outdated, as lazy-lock has been
-  ;;        removed from Emacs.
-  (let (outline-view-change-hook)
+  (let ((outline-view-change-hook nil)  ; once, below
+        (plain (and (= start (point-min)) (= end (point-max))
+                    (outline--folds-plain-p))))
     (save-excursion
       (save-restriction
-	(narrow-to-region start end)
-	(goto-char (point-min))
-	(if (outline-on-heading-p)
-	    (outline-end-of-heading)
-	  (outline-next-preface))
-	(while (not (eobp))
-	  (outline-flag-region (point)
-			       (progn (outline-next-preface) (point)) t)
-	  (unless (eobp)
-	    (forward-char (if (looking-at "\n\n") 2 1))
-	    (outline-end-of-heading))))))
+        (narrow-to-region start end)
+        (if plain
+            (outline--hide-bodies
+             (outline--next-preface-function)
+             (lambda (from to) (unless (= from to) (outline--make-fold from to))))
+          (outline--hide-bodies
+           #'outline-next-preface
+           (lambda (from to) (outline-flag-region from to t)))))))
   (run-hooks 'outline-view-change-hook))
+
+(dolist (function '(outline-flag-region outline-next-preface))
+  (put function 'outline--shipped (symbol-function function)))
 
 (define-obsolete-function-alias
     'hide-region-body #'outline-hide-region-body "25.1")
