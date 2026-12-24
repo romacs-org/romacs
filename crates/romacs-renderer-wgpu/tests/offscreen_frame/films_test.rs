@@ -414,10 +414,10 @@ fn alike_rows_of_two_windows_have_each_its_own_box_behind_their_films() {
     let mut h = try_harness().expect("films need a GPU adapter");
     let half = film(1, 1, |_, _, _| 128);
     for lasts in [true, false] {
-        let mut frame = frame(vec![], 1.0, 0);
+        let (mut frame, alike) = (frame(vec![], 1.0, 0), row(0.0, 3, (7.0, 12.0), Some(&half)));
         for (id, y) in [(1, 4.0), (2, 36.0)] {
             let (window, clip) = (DisplayWindowId::new(id), Rect::new(0.0, y - 4.0, 90.0, 32.0));
-            frame.rows.place(PlacedRow { window, clip: Some(clip), ink_clip: Some(clip), ..row(y, 3, (7.0, 12.0), Some(&half)) });
+            frame.rows.place(PlacedRow { origin: (3.0, y), window, clip: Some(clip), ink_clip: Some(clip), ..alike.clone() });
             frame.blocks.push(TextBlock { window, depth: 0, bounds: Rect::new(3.0, y, 60.0, 16.0), clip, radius: 0.0, fill: Some(Color::GREEN),
                                           edge: None, rail: None, base: BG, within: None });
         }
