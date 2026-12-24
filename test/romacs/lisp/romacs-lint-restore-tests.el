@@ -42,6 +42,15 @@
                   ;; The command loop sets it again.
                   ((setq this-command 'demo-start) (find-file name) (setq this-command 'demo))
                   ((setq demo-busy t) (when (find-file name) (setq demo-busy nil)) (setq demo-busy nil))
+                  ;; The cleanup around it puts it back.
+                  ((unwind-protect (progn (setq buffer-read-only nil) (insert name) (setq buffer-read-only t))
+                     (setq buffer-read-only name)))
+                  ;; An error leaves the buffer closed.
+                  ((setq buffer-read-only t) (write-region nil nil name) (setq buffer-read-only nil))
+                  ;; Names that are not calls.
+                  ((setq demo-busy t) (let ((read name)) (setq name read)) (setq demo-busy nil))
+                  ((setq demo-busy t) (condition-case nil (car name) (error nil)) (setq demo-busy nil))
+                  ((let* ((demo-busy nil) (all (progn (setq demo-busy t) (find-file name) (setq demo-busy nil)))) all))
                   ((setq demo-busy t) (find-file name))))
     (should (equal (cons body (apply #'romacs-lint-restore-tests--findings body)) (list body)))))
 
