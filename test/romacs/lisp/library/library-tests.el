@@ -244,15 +244,16 @@ KNOWN is as `library-query-parse' takes it, by default the database's."
           (should (and (= (point) 20) (equal buffer-file-name file)))
           (kill-buffer))
         ;; One asked for later is the one shown.
-        (let ((first nil))
-          (library-open id nil (lambda (&rest what) (setq first what)))
-          (kill-buffer (opened id nil))
-          (should (equal first '(nil "Cancelled"))))
+        (let ((first nil) (other (library-tests--file "B/b.txt")))
+          (library-open id nil (lambda (&rest what) (push what first)))
+          (with-current-buffer (opened (library-add other "B") nil) (should (equal buffer-file-name other)) (kill-buffer))
+          (should-not (get-file-buffer file))
+          (should (equal first '((nil "Cancelled")))))
         (delete-file file)
         (should-not (opened id nil))
         (should (stringp (cadr told)))
         (library-done id)
-        (should-not (library-continue 5)))))))
+        (should (equal (mapcar (lambda (item) (plist-get item :title)) (library-continue 5)) '("B"))))))))
 
 (ert-deftest library-lookups-make-no-database ()
   "Who never used the Library has none for a link looked up in it."
