@@ -174,5 +174,17 @@ AT is where the cursor is in it while it is typed."
     (library-ui-search-line width (if (string-empty-p text) (library-ui--muted "All") drawn)
                             ignored count)))
 
+;; For a header line, which reads a % as the start of a construct, and which
+;; is made for each redisplay.
+(defun library-ui-search-brief (text count room)
+  "The search TEXT and COUNT, a text, in ROOM columns; nil where they have none."
+  (let* ((text (if (string-empty-p text) "All" text)) (width (string-width text))
+         (count (if count (concat " · " count) ""))
+         (left (- room (string-width count))))
+    (when (>= left (min 8 width))
+      (library-ui--muted
+       (string-replace "%" "%%" (concat (if (> width left) (romacs-truncate text left) text)
+                                        count))))))
+
 (provide 'library-ui-search)
 ;;; library-ui-search.el ends here

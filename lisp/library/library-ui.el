@@ -67,7 +67,8 @@ selected item, `few' under a few results alone, or nil."
   results (text "") query source stored facts at (preview (and library-ui-preview 'few)))
 
 (defvar-local library-ui--now nil "What this screen shows, a `library-ui--screen'.")
-(defvar-local library-ui--headed nil "What the head over the results was drawn of last, or nil.")
+(defvar-local library-ui--headed nil
+  "How long the head over the results is, and what it was drawn of last; or nil.")
 (defvar-local library-ui--told nil "What the preview was drawn of last, or nil for nothing.")
 (defvar-local library-ui--telling nil "Whether the preview shows.")
 
@@ -119,9 +120,10 @@ selected item, `few' under a few results alone, or nil."
                (head (list text query (library-ui-width) at
                            (if (romacs-list-rows-dim-p) "searching…"
                              (library-ui-results-count stored held)))))
-    (unless (equal head library-ui--headed)
-      (setq library-ui--headed head)
-      (romacs-list-rows-frame 'head (apply #'library-ui-search-head head)))))
+    (unless (equal head (cdr library-ui--headed))
+      (let ((drawn (apply #'library-ui-search-head head)))
+        (setq library-ui--headed (cons (length drawn) head))
+        (romacs-list-rows-frame 'head drawn)))))
 
 (defun library-ui--held ()
   "Count the results anew: the list has more of them, or others."
@@ -437,18 +439,38 @@ in the Library since."
 
 (romacs-mode-menu-register 'library-ui-mode 'library-ui-mode-map)
 
+(defconst library-ui--header-taken 10
+  "The columns a pane's header takes beside its buffer's name and the header
+line: the name's icon, lock and box, and the gaps between them.")
+
+(defun library-ui--header-search (hints)
+  "What is searched, once the window is scrolled past it, or nil: before HINTS."
+  (pcase library-ui--headed
+    ;; The blank line that ends the head is no more of it to see.
+    ((and `(,long ,text ,_ ,_ ,_ ,count)
+          (guard (and (>= (window-start) long) (library-ui--results-p))))
+     (library-ui-search-brief text count (- (window-width) (string-width hints)
+                                            (string-width (buffer-name))
+                                            library-ui--header-taken)))))
+
 (defun library-ui--header ()
-  "The header line: the keys to know."
-  (romacs-key-hints-after
-   " "
-   (cond ((library-ui--results-p)
-          '((library-ui-open . "open") (library-ui-filter . "filter") (library-ui-home . "home")
-            (library-ui-toggle-preview . "preview") (quit-window . "quit")))
-         ((= (plist-get (library-ui--facts) :total) 0)
-          '((library-ui-add . "add") (library-ui-refresh . "refresh") (quit-window . "quit")))
-         (t '((library-ui-open . "open") (library-ui-filter . "filter")
-              (library-ui-refresh . "refresh") (quit-window . "quit"))))
-   'library-ui-muted))
+  "The header line: the search once it is out of sight, and the keys to know."
+  (let ((hints
+         (romacs-key-hints-after
+          " "
+          (cond ((library-ui--results-p)
+                 '((library-ui-open . "open") (library-ui-filter . "filter")
+                   (library-ui-home . "home") (library-ui-toggle-preview . "preview")
+                   (quit-window . "quit")))
+                ((= (plist-get (library-ui--facts) :total) 0)
+                 '((library-ui-add . "add") (library-ui-refresh . "refresh")
+                   (quit-window . "quit")))
+                (t '((library-ui-open . "open") (library-ui-filter . "filter")
+                     (library-ui-refresh . "refresh") (quit-window . "quit"))))
+          'library-ui-muted)))
+    (if-let* ((search (library-ui--header-search hints)))
+        (concat " " search "  " hints)
+      hints)))
 
 (defun library-ui--none ()
   "What the list says when it has no row."

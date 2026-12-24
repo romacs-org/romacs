@@ -484,6 +484,25 @@ Idle timers run in no batch session by themselves."
                                                   (overlays-in (point-min) (point-max)))))
       (should (equal text (buffer-string))))))
 
+(ert-deftest library-ui-a-scrolled-window-says-what-is-searched ()
+  "In the header, once the search has scrolled off that window and no sooner."
+  (library-ui-tests--with (library-ui-tests--books 90)
+    (library-ui-tests--keys "/ type:book RET")
+    (let ((one (selected-window)) (two (split-window-below))
+          (header (lambda (window)
+                    ;; As it is drawn: batch draws none, in windows of 80 columns always.
+                    (with-selected-window window
+                      (cl-letf (((symbol-function 'window-width) (lambda (&rest _) 120)))
+                        (substring-no-properties (eval (cadar header-line-format) t)))))))
+      (let ((keys (funcall header one)))
+        (should (string-search "open" keys))
+        (library-ui-tests--keys "C-v")
+        (should (string-search "type:book · 90 results" (funcall header one)))
+        (should (string-suffix-p (string-trim keys) (funcall header one)))
+        (should (equal keys (funcall header two)))
+        (library-ui-tests--keys "M-<")
+        (should (equal keys (funcall header one)))))))
+
 (ert-deftest library-ui-home-in-a-narrow-window ()
   "Each card is a line of its own, no wider than the window."
   (library-ui-tests--with (library-ui-tests--books 3 :opened 100.0)
