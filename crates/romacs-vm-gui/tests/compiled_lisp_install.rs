@@ -1,8 +1,9 @@
 //! An installer's `--compile-lisp-tree`, as an install runs it: the
 //! executable in an installation's `bin/` with its fresh compiled-Lisp
 //! store beside it, the runtime tree in `share/romacs` (a copy of the
-//! checkout's lisp/ and etc/, as an installation has), and the installer's
-//! own environment, a user's: the test's own without its ROMACS_ variables
+//! checkout's lisp/ and etc/, as an installation has, with only the
+//! libraries its session loads: `lisp_tree_compiles` compiles them all), and
+//! the installer's own environment, a user's: the test's own without its ROMACS_ variables
 //! but the tree's two, a private HOME, XDG directories and TMPDIR, and
 //! LOGNAME and USER set, which no compile process has (src/batch.rs
 //! `compile_environment`). The tree's process keys what its compile
@@ -16,25 +17,23 @@
 //! which must be the same tree by every name a compile identity keys.
 // Linux's: world images are written from the world arena, which macOS does not have (src/world/arena.rs).
 #![cfg(target_os = "linux")]
+#[path = "support/lisp_tree.rs"]
+mod lisp_tree;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-/// The `.el` files under DIR, by their true names, as the tree's compile
-/// walks it: names starting with a dot left out, at every level.
-fn lisp_files(dir: &Path, found: &mut HashSet<PathBuf>) {
-    for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
-        let (path, name) = (entry.path(), entry.file_name());
-        if name.to_string_lossy().starts_with('.') {
-            continue;
-        }
-        if path.is_dir() {
-            lisp_files(&path, found);
-        } else if path.extension().is_some_and(|e| e == "el") {
-            found.insert(path.canonicalize().unwrap());
-        }
-    }
-}
+/// What the session of `check_session` loads: the stock theme, dired-x and Org.
+const LOADS: &str = "(load (expand-file-name \"themes/romacs-theme-rum\" data-directory) nil t)
+      (require 'dired-x)
+      (require 'org)
+      (with-temp-buffer
+        (insert \"* Heading\\nParagraph.\\n\")
+        (org-mode)
+        (goto-char (point-min))
+        (unless (and (org-romacs-engine--active-p)
+                     (eq (org-element-type (org-element-at-point)) 'headline))
+          (error \"Org engine failed to recognize a headline\")))";
 
 struct Installation {
     root: PathBuf,
@@ -76,7 +75,40 @@ impl Installation {
             let copied = Command::new("cp").args(["-a", "--reflink=auto"]).arg(checkout.join(dir)).arg(&share).status().unwrap();
             assert!(copied.success(), "copying {dir}");
         }
-        Self { root, exe, home, share, store: bin.join("romacs-vm-gui.lisp") }
+        let install = Self { root, exe, home, share, store: bin.join("romacs-vm-gui.lisp") };
+        let read = install.libraries_read();
+        for file in lisp_tree::inventory(&install.share).difference(&read) {
+            std::fs::remove_file(file).unwrap();
+        }
+        install
+    }
+
+    /// The files LOADS, a compile process and the boot of either read: those a
+    /// session loads, with what the build of the batch world it restores read,
+    /// as that world's manifest records.
+    fn libraries_read(&self) -> HashSet<PathBuf> {
+        use std::os::unix::fs::DirBuilderExt;
+        // A store of its own, gone before the tree's compile.
+        let worlds = self.root.join("worlds");
+        std::fs::DirBuilder::new().mode(0o700).create(&worlds).unwrap();
+        let run = |args: &[&str]| {
+            let output = self.command().env("ROMACS_COMPILED_LISP", "off").arg("--world-store").arg(&worlds).args(args).output().unwrap();
+            assert!(output.status.success(), "{args:?}: {}", String::from_utf8_lossy(&output.stderr));
+            String::from_utf8(output.stdout).unwrap()
+        };
+        run(&["--world-build", "--batch"]);
+        let loaded = run(&["-Q", "--batch", "--eval", &format!("(progn {LOADS} (require 'romacs-compile)
+      (dolist (entry load-history) (when (stringp (car entry)) (princ (concat (car entry) \"\\n\")))))")]);
+        let mut read: HashSet<PathBuf> = loaded.lines().map(PathBuf::from).collect();
+        for path in std::fs::read_dir(&worlds).unwrap().flatten().map(|entry| entry.path()) {
+            if path.extension().is_some_and(|e| e == "json") {
+                let manifest: serde_json::Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+                read.extend(manifest["records"].as_array().unwrap().iter()
+                    .filter(|record| record["kind"] == "file-read").map(|record| record["path"].as_str().unwrap().into()));
+            }
+        }
+        std::fs::remove_dir_all(&worlds).unwrap();
+        read
     }
 
     fn command(&self) -> Command {
@@ -105,25 +137,22 @@ impl Installation {
         for field in ["failed", "lost"] {
             assert!(summary[field].as_array().is_some_and(Vec::is_empty), "{field}: files without a usable artifact: {summary}");
         }
-        // Every file of the runtime trees, lisp/ and the installation's themes,
-        // was reached, and each has an outcome.
-        let mut inventory = HashSet::new();
-        lisp_files(&self.share.join("lisp"), &mut inventory);
-        lisp_files(&self.share.join("etc/themes"), &mut inventory);
+        // Every file of the runtime trees was reached, and each has an outcome.
         // The counters are numbers and the lists lists, or the summary is no tree compile's.
         let count = |field: &str| match field {
             "files" | "compiled" | "compiled_before" => summary[field].as_u64(),
             _ => summary[field].as_array().map(|list| list.len() as u64),
         }.unwrap_or_else(|| panic!("{field} malformed: {summary}"));
-        assert_eq!(count("files"), inventory.len() as u64, "the run did not reach every file of the tree: {summary}");
+        assert_eq!(count("files"), lisp_tree::inventory(&self.share).len() as u64, "the run did not reach every file of the tree: {summary}");
         assert_eq!(["compiled", "compiled_before", "source_only", "errors", "failed"].iter().map(|field| count(field)).sum::<u64>(),
                    count("files"), "a file without an outcome: {summary}");
         // Parallel compile jobs count nested require/load hits under compiled_before.
-        assert!(count("compiled") > 0 && count("compiled") + count("compiled_before") > 1000,
+        assert!(count("compiled") > 0 && count("compiled") + count("compiled_before") > 200,
                 "the run did not compile the tree: {summary}");
-        // The files whose compile refused them or signalled: a session reads them as source.
-        ["source_only", "errors"].iter()
-            .flat_map(|field| summary[field].as_array().into_iter().flatten())
+        // The files whose compile refused them: a session reads them as source.
+        // It loads none whose compile signalled, for want of a library left
+        // out of this tree, say.
+        summary["source_only"].as_array().into_iter().flatten()
             .filter_map(|entry| entry["file"].as_str().map(str::to_owned))
             .collect()
     }
@@ -142,24 +171,15 @@ impl Installation {
         // the tree's compile found refused (`not-compiled'). -Q: the system's
         // site-lisp, which no installation holds, stays out. With no compile
         // identity, every load compiled again.
-        let form = "(progn (load (expand-file-name \"themes/romacs-theme-rum\" data-directory) nil t)
-      (require 'dired-x)
-      (require 'org)
-      (with-temp-buffer
-        (insert \"* Heading\\nParagraph.\\n\")
-        (org-mode)
-        (goto-char (point-min))
-        (unless (and (org-romacs-engine--active-p)
-                     (eq (org-element-type (org-element-at-point)) 'headline))
-          (error \"Org engine failed to recognize a headline\")))
+        let form = format!("(progn {LOADS}
       (let ((s (romacs-compiled-lisp-stats)))
         (with-temp-file (expand-file-name \"stats\" (getenv \"HOME\"))
           (prin1 (list (featurep 'dired-x) (plist-get s :taken) (plist-get s :compiled)
                        (plist-get s :source-on-miss) (plist-get s :misses))
-                 (current-buffer)))))";
+                 (current-buffer)))))");
         let before = ["/etc/themes/romacs-theme-rum.el", "/lisp/files/dired-x.el", "/lisp/org/org-romacs-engine.el"]
             .map(|file| (file, self.hits(file)));
-        let output = self.command().args(["-Q", "--batch", "--eval", form])
+        let output = self.command().args(["-Q", "--batch", "--eval", &form])
             .env("ROMACS_COMPILED_LISP", "on").env("ROMACS_COMPILED_LISP_STORE", &self.store)
             .env("ROMACS_RUNTIME_ROOT", tree).env("ROMACS_LISP_DIR", lisp)
             .env("ROMACS_COMPILED_LISP_TRACE", "1").output().unwrap();
