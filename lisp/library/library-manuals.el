@@ -16,6 +16,8 @@
 
 (declare-function Info-bookmark-jump "info" (bookmark))
 (declare-function info-initialize "info" ())
+(declare-function romacs-manual "romacs-manual" (&optional section))
+(declare-function romacs-tutorial "romacs-tutorial" ())
 (defvar Info-directory-list)
 (defvar Info-additional-directory-list)
 (defvar Man-notify-method)
@@ -82,6 +84,28 @@ Runs in a worker VM and returns a list of (PATH TITLE . PLIST) rows."
              nconc (cl-loop for row across rows
                             for item = (library-manuals--row-to-item group row)
                             when item collect item))))
+
+;;;###autoload
+(defun library-manuals-romacs ()
+  "Return Romacs's own manual entries as `((TITLE . SECTION) ...)'.
+SECTION is nil for the tutorial or the heading title in `manual.org'.
+Reads `manual.org' directly rather than a hard-coded list."
+  (let ((file (expand-file-name "manual.org" data-directory))
+        (sections nil))
+    (when (file-readable-p file)
+      (with-temp-buffer
+        (insert-file-contents file)
+        (goto-char (point-min))
+        (while (re-search-forward "^\\* \\(.+\\)$" nil t)
+          (push (cons (match-string 1) (match-string 1)) sections))))
+    (cons (cons "Tutorial" nil) (nreverse sections))))
+
+;;;###autoload
+(defun library-manuals-open-romacs (section)
+  "Open Romacs's own manual SECTION, or the tutorial when SECTION is nil."
+  (if section
+      (romacs-manual section)
+    (romacs-tutorial)))
 
 (defconst library-manuals-source
   '("Manuals" :type manual :scan library-manuals-scan)
