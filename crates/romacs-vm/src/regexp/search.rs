@@ -36,7 +36,11 @@ pub(super) fn string_positions(view: StrView<'_>, mut last: (usize, usize)) -> i
     move |byte| {
         if !view.multibyte || end.0 == end.1 { return byte; }
         let byte = byte.min(end.0);
-        let (at, chars) = [(0, 0), end, last].into_iter().min_by_key(|&(at, _)| at.abs_diff(byte)).unwrap_or(last);
+        // Compared one by one: a minimum over an iterator made a match cost
+        // a tenth more instructions.
+        let (mut at, mut chars) = last;
+        if byte < at.abs_diff(byte) { (at, chars) = (0, 0); }
+        if end.0 - byte < at.abs_diff(byte) { (at, chars) = end; }
         let counted = if byte >= at {
             chars + characters_in(&view.bytes[at..byte])
         } else {

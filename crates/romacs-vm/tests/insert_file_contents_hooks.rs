@@ -248,3 +248,30 @@ fn insert_file_contents_keeps_the_text_a_change_hook_inserted_as_gnu() {
     let expected = r#"("Romacs VM insert-file-contents unibyte toggle of a buffer sharing its text is unsupported" "hook" nil)"#;
     assert_eq!(refused, serde_json::to_string(expected).unwrap());
 }
+
+/// An overlay in an empty unibyte buffer spans what is read into it, its
+/// ends inside the text, also when deciding the coding escapes.
+const OVERLAY_CASES: &str = r#"
+(let ((ov (make-overlay 1 1 nil nil t))) (insert-file-contents FILE) (list (append (buffer-string) nil) (overlay-start ov) (overlay-end ov) (progn (delete-region 1 6) (list (overlay-start ov) (overlay-end ov)))))
+(let ((ov (make-overlay 1 1 nil nil nil))) (insert-file-contents FILE) (list (append (buffer-string) nil) (overlay-start ov) (overlay-end ov) (progn (delete-region 1 6) (list (overlay-start ov) (overlay-end ov)))))
+(let ((ov (make-overlay 1 1 nil t t))) (insert-file-contents FILE) (list (append (buffer-string) nil) (overlay-start ov) (overlay-end ov) (progn (delete-region 1 3) (list (overlay-start ov) (overlay-end ov)))))
+(let ((ov (make-overlay 1 1 nil nil t)) (m (copy-marker 1)) (k (copy-marker 1 t))) (list (condition-case e (let ((set-auto-coding-function (lambda (&rest _) (error "stop")))) (insert-file-contents FILE)) (error e)) (append (buffer-string) nil) (point) buffer-undo-list enable-multibyte-characters (marker-position m) (marker-position k) (overlay-start ov) (overlay-end ov) (progn (insert "xy") (list (overlay-start ov) (overlay-end ov) (marker-position m) (marker-position k)))))
+"#;
+
+#[test]
+fn insert_file_contents_keeps_a_unibyte_buffers_overlays_in_its_text_as_gnu() {
+    let path = std::env::temp_dir().join(format!("romacs-ifc-overlays-{}", std::process::id()));
+    std::fs::write(&path, b"\xc3\xa9abc").unwrap();
+    let file = lisp(&path);
+    let mut vm = gnu_ert_vm::bootstrapped();
+    let failures: Vec<String> = OVERLAY_CASES.lines().filter(|line| !line.is_empty())
+        .map(|line| format!("(with-temp-buffer (set-buffer-multibyte nil) (buffer-enable-undo) (setq buffer-undo-list nil) {})",
+            template::fill(line, &[("FILE", &file)])))
+        .filter_map(|expression| {
+            let (gnu, ours) = (oracle(&expression), romacs(&mut vm, &expression));
+            (gnu != ours).then(|| format!("{expression}\n  gnu:    {gnu}\n  romacs: {ours}"))
+        })
+        .collect();
+    let _ = std::fs::remove_file(&path);
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}

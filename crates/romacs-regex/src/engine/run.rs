@@ -236,9 +236,10 @@ impl Matcher {
         if self.recording.after.is_none() && !program.backrefs { self.start_record(program); }
     }
 
-    /// Whether SPAN more bytes complete a STRETCH of those searched.
+    /// Whether SPAN more bytes complete a STRETCH of those searched in the
+    /// windows before. The first window ends none: its own scan looks as it goes.
     pub(crate) fn ends_stretch(&self, span: usize, stretch: usize) -> bool {
-        self.bytes / stretch as u64 != (self.bytes + span as u64) / stretch as u64
+        self.bytes != 0 && self.bytes / stretch as u64 != (self.bytes + span as u64) / stretch as u64
     }
 
     /// Done with a window. Keep a little storage for the next.

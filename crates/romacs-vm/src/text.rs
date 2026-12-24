@@ -208,6 +208,14 @@ pub(crate) fn char_start_in(bytes: &[u8], base: usize, end: usize) -> usize {
     base + i
 }
 
+/// STORE's property runs once TO has moved each byte offset. A run left with
+/// no length goes, so a character joined from several bytes keeps its first
+/// byte's properties (ledger/divergences/STORE-RECODE-PROPS.md).
+fn moved_props(store: &StoreBuf, to: impl Fn(ByteOffset) -> ByteOffset) -> Runs<PropSet<StoreVal>> {
+    let runs = store.prop_runs(0..store.text().len_bytes());
+    Runs::from_runs(runs.map(|(r, set)| (to(ByteOffset(r.end)).0 - to(ByteOffset(r.start)).0, set.clone())))
+}
+
 /// Borrow the contiguous GNU-internal bytes from AT to the end of its chunk;
 /// for a multibyte raw chunk, returns the leading ASCII prefix (empty on a raw byte).
 pub(crate) fn store_chunk_from(text: &romacs_store::Text, at: usize) -> &[u8] {
@@ -382,28 +390,7 @@ impl Text {
             &bytes,
         );
         if !self.store.props_is_empty() {
-            let mut runs: Vec<(usize, PropSet<StoreVal>)> = Vec::new();
-            let mut cursor = 0usize;
-            for (r, set) in self.store.prop_runs(0..self.len_bytes()) {
-                if set.is_empty() {
-                    continue;
-                }
-                let mut at = r.start;
-                while at < r.end {
-                    let width = self.char_width_at(at);
-                    let dst = map(ByteOffset(at)).0;
-                    if dst > cursor {
-                        runs.push((dst - cursor, PropSet::default()));
-                    }
-                    runs.push((1, set.clone()));
-                    cursor = dst + 1;
-                    at += width;
-                }
-            }
-            if cursor < bytes.len() {
-                runs.push((bytes.len() - cursor, PropSet::default()));
-            }
-            out.store_mut().splice_props(0..bytes.len(), Runs::from_runs(runs));
+            out.store_mut().splice_props(0..bytes.len(), moved_props(&self.store, map));
         }
         out.syntax_table = self.syntax_table;
         out.category_table = self.category_table;
@@ -441,29 +428,8 @@ impl Text {
         };
         let (point, restriction) = (past(b.point), past(b.restriction.start)..past(b.restriction.end));
         if !b.store().props_is_empty() {
-            let mut runs: Vec<(usize, PropSet<StoreVal>)> = Vec::new();
-            let mut cursor = 0usize;
-            for (r, set) in b.store().prop_runs(0..b.len_bytes()) {
-                if set.is_empty() {
-                    continue;
-                }
-                for p in r {
-                    let dst = map(ByteOffset(p));
-                    text.boundary(dst)?;
-                    if dst.0 < len {
-                        let width = text.char_width_at(dst.0);
-                        if dst.0 > cursor {
-                            runs.push((dst.0 - cursor, PropSet::default()));
-                        }
-                        runs.push((width, set.clone()));
-                        cursor = dst.0 + width;
-                    }
-                }
-            }
-            if cursor < len {
-                runs.push((len - cursor, PropSet::default()));
-            }
-            text.store_mut().splice_props(0..len, Runs::from_runs(runs));
+            let runs = moved_props(b.store(), past);
+            text.store_mut().splice_props(0..len, runs);
         }
         text.point = point;
         text.state = b.state.clone();
@@ -579,7 +545,6 @@ impl Text {
         };
         let linecols = self.ts_linecols_before(r.start.0..r.end.0);
         let (changed, emptied) = self.body.replace_body(&r, piece, before_markers)?;
-        self.ts_record(r.start.0..r.end.0, ins_len, linecols, r.end.0 - r.start.0 + ins_len);
         self.point = shift(self.point);
         let old = self.restriction.clone();
         self.restriction = (if old.start <= r.start {
@@ -587,6 +552,8 @@ impl Text {
         } else {
             shift(old.start)
         })..shift(old.end);
+        // The line caches end at the narrowing as it is after the edit.
+        self.ts_record(r.start.0..r.end.0, ins_len, linecols, r.end.0 - r.start.0 + ins_len);
         self.state.record_text_change(changed);
         Ok(emptied)
     }

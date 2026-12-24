@@ -148,12 +148,13 @@ impl Worlds {
         batch::run_emacs(args, quick, self.store, self.preload)
     }
 
-    /// The named store wins. Otherwise try the installation before the user.
+    /// The store a launch would boot from: the one named, on the command line
+    /// or in the environment, else the installation's before the user's.
     fn show_census(&self) -> Result<(), String> {
         let user = || default_store().ok_or_else(|| "no world store".to_owned())
             .and_then(|store| world::census(&store));
-        let census = match &self.store {
-            Some(store) => world::census(store),
+        let census = match self.store.clone().or_else(batch::environment_store) {
+            Some(store) => world::census(&store),
             None => world::installed_store().map(|store| world::census(&store)).filter(Result::is_ok).unwrap_or_else(user),
         };
         println!("{}", census?);

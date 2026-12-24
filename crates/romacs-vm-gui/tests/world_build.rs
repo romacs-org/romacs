@@ -322,6 +322,34 @@ fn an_installed_batch_world_serves_any_home() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// A batch world binds the runtime tree, not how its builder's environment
+/// spelled it: with the Lisp directory named too, nothing needs the tree
+/// before the build records, and the world still serves a session naming the
+/// tree through a link.
+#[test]
+fn a_batch_world_serves_a_session_naming_its_tree_through_a_link() {
+    let root = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("romacs-world-spelled-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    let tree = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().and_then(std::path::Path::parent).unwrap();
+    let link = root.join("current");
+    std::os::unix::fs::symlink(tree, &link).unwrap();
+    let run = |named: &std::path::Path, args: &[&str]| {
+        let output = installed_batch_command(std::path::Path::new(env!("CARGO_BIN_EXE_romacs-vm-gui")), &root, "C.UTF-8")
+            .env("ROMACS_RUNTIME_ROOT", named).env("ROMACS_LISP_DIR", tree.join("lisp")).env("ROMACS_DIAGNOSTICS", "1")
+            .arg("--world-store").arg(root.join("worlds")).args(args).output().unwrap();
+        let said = String::from_utf8_lossy(&output.stderr).into_owned();
+        assert!(output.status.success(), "{}: {said}", output.status);
+        said
+    };
+    run(tree, &["--world-build", "--batch"]);
+    for named in [tree, &link] {
+        let said = run(named, &["--batch", "--eval", "t"]);
+        assert!(said.contains(r#""mode":"restored""#), "{}: {said}", named.display());
+    }
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// An installation's GUI world (`--world-build` into `EXECUTABLE.worlds`,
 /// as an installer runs it) serves a launch under any HOME: the launch finds
 /// it beside the executable before any store of the user's, restores it
@@ -354,6 +382,9 @@ fn an_installed_gui_world_serves_any_home_without_replaying_installation_inputs(
     assert!(census.status.success(), "the installed world did not serve: {}", String::from_utf8_lossy(&census.stderr));
     assert_eq!(files(&installed), before, "a launch wrote to the installation's store");
     assert!(!b.join("cache/romacs/worlds-2").exists(), "a launch made a store of its own");
+    // A store the environment names is the launch's, so the census's too.
+    let named = command(&b).env("ROMACS_WORLD_STORE", b.join("named")).args(["--loadup", "--world-census"]).output().unwrap();
+    assert!(!named.status.success(), "the census described the installation's world, which such a launch skips");
     // The installer asks every record again before it keeps a world: a
     // recorded fact that changed builds the batch world anew, as the GUI's.
     let again = command(&a).env("EMACS_TEST_DIRECTORY", "/elsewhere").arg("--loadup").arg("--world-store").arg(&installed)

@@ -108,6 +108,7 @@ fn failed_byte_decoding_is_atomic_and_byte_properties_are_gc_edges() {
     ))));
     let mut b = bytes::ByteBuffer::from_bytes(bytes::BufferState::default(), crate::forwarded::PerBuffer::default(), &[0xce, 0xbb]);
     b.point = ByteOffset(1);
+    b.restriction = ByteOffset(0)..ByteOffset(1);
     let x_key = crate::store_val::store_key(vm.intern_property_key("x"));
     let leaf_sv = vm.intern_store_val(leaf);
     b.store_mut().put_props(1..2, &[(x_key, leaf_sv, romacs_store::Typed::None)]);
@@ -118,7 +119,7 @@ fn failed_byte_decoding_is_atomic_and_byte_properties_are_gc_edges() {
         .unwrap();
     assert!(
         vm.execute_raw(f).is_err(),
-        "an interior byte boundary cannot become text"
+        "a narrowed buffer keeps its kind"
     );
     let mut roots = [buffer];
     vm.collect(&mut roots);
@@ -132,10 +133,14 @@ fn failed_byte_decoding_is_atomic_and_byte_properties_are_gc_edges() {
     let Object::ByteBuffer(b) = vm.objects.entry_mut(roots[0].index(0).unwrap() - 1) else {
         panic!()
     };
-    b.point = ByteOffset(0);
-    b.store_mut().reset_props();
+    b.restriction = ByteOffset(0)..ByteOffset(2);
     assert!(vm.execute_raw(f).is_ok());
     assert!(vm.buffer_text_p());
+    // Point inside the character moves past it, and the character has its
+    // first byte's properties: none.
+    let Object::Buffer(t) = vm.object(roots[0]).unwrap() else { panic!() };
+    assert_eq!(t.point, ByteOffset(2));
+    assert!(t.store().props_is_empty());
     assert_eq!(vm.text(roots[0]).unwrap().all_internal_bytes().as_ref(), "λ".as_bytes());
 }
 #[test]

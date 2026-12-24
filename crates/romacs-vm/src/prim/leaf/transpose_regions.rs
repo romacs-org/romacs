@@ -201,7 +201,7 @@ impl Leaf<'_> {
         if !bytes.is_empty() {
             for (id, byte, bias) in text.markers().between(bytes.start.0, bytes.end.0 - 1) {
                 let bias = match id.origin {
-                    0 => bias,
+                    0 | crate::change_hold::HOLD_ORIGIN => bias,
                     crate::match_save::PIN_ORIGIN => romacs_store::Bias::Left,
                     _ => continue,
                 };

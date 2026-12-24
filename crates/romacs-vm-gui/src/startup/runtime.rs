@@ -11,9 +11,12 @@ pub fn lisp_dir() -> std::path::PathBuf {
 }
 
 /// Whether DIR is a Lisp tree: GNU's original lisp/ (loadup.el at its top,
-/// [`lisp_layout::gnu_original`]) or a runtime tree's (its `bundled.json`).
+/// [`lisp_layout::gnu_original`]) or a runtime tree's (its `bundled.json`),
+/// whose true name is `lisp`: [`own_lisp`] and the layout's paths look for
+/// it by that name in the directory around it.
 pub(super) fn is_lisp_tree(dir: &std::path::Path) -> bool {
     lisp_layout::gnu_original(dir) || dir.join("bundled.json").is_file()
+        && dir.canonicalize().is_ok_and(|dir| dir.file_name().is_some_and(|name| name == "lisp"))
 }
 
 /// `ROMACS_LISP_DIR` when `IS_LISP_TREE` says it holds a Lisp tree, else the

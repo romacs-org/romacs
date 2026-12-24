@@ -95,7 +95,7 @@ impl Vm {
     fn eval_symbol(&mut self, symbol: Value, lexical: Value) -> Result<Value> {
         if lexical.tag() == 3 {
             let conses = self.conses();
-            let bound = conses.find_in_list(lexical, |entry| conses.pair_if(entry).is_some_and(|(name, _)| name == symbol));
+            let bound = conses.find_in_list(lexical, |entry| conses.pair_if(entry).is_some_and(|(name, _)| self.sympos_bare(name) == symbol));
             match bound {
                 Ok(Some(binding)) => return self.cons_pair(binding).map(|(_, value)| value),
                 Ok(None) => {}
@@ -125,13 +125,15 @@ impl Vm {
         let mut tail = lexical;
         let mut walk = TailWalk::new(lexical);
         while let Some((entry, next)) = self.cons_pair_if(tail) {
+            let special = self.sympos_bare(entry);
             if let Some((name, value)) = self.cons_pair_if(entry) {
+                let name = self.sympos_bare(name);
                 if name.tag() == 7 && name != Value::UNBOUND {
                     let name = self.expansion_form(name, 0)?.name()?;
                     env.pairs.entry(name).or_insert((entry, value));
                 }
-            } else if entry.tag() == 7 && entry != Value::TRUE && entry != Value::UNBOUND
-                && let Some(name) = self.expansion_form(entry, 0)?.name()?.source()
+            } else if special.tag() == 7 && special != Value::TRUE && special != Value::UNBOUND
+                && let Some(name) = self.expansion_form(special, 0)?.name()?.source()
             {
                 env.specials.insert(name.to_owned());
             }
