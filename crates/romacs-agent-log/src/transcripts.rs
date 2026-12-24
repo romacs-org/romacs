@@ -137,7 +137,7 @@ fn discover_codex(dir: &Path, limit: usize, stop: super::Stop<'_>) -> Vec<(PathB
         for month in numeric_subdirs(&year).take_while(|_| !stop()) {
             for day in numeric_subdirs(&month).take_while(|_| !stop()) {
                 for (name, path) in read_dir_entries(&day).take_while(|_| !stop()) {
-                    if name.starts_with("rollout-") && name.ends_with(".jsonl")
+                    if name.starts_with("rollout-") && name.strip_suffix(".jsonl").is_some()
                         && let Some((size, mtime)) = statx_size_mtime(&path)
                     {
                         found.push((path, size, mtime));
