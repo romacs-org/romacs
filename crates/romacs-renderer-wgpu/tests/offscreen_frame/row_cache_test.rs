@@ -44,7 +44,7 @@ pub(super) fn whole(h: &mut Harness, frame: &FrameGlyphBuffer, scale: f32, visib
 }
 
 /// Where A and B differ, as pixel coordinates.
-fn differing(a: &[u8], b: &[u8]) -> Vec<(u32, u32)> {
+pub(super) fn differing(a: &[u8], b: &[u8]) -> Vec<(u32, u32)> {
     (0..W * H).filter(|&i| a[i as usize * 4..i as usize * 4 + 4] != b[i as usize * 4..i as usize * 4 + 4]).map(|i| (i % W, i / W)).collect()
 }
 

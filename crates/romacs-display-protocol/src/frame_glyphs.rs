@@ -205,6 +205,12 @@ impl FrameGlyphBuffer {
         self.rows.retain(keep);
     }
 
+    /// Blank the glyphs INSIDE says for what is drawn over them: each keeps
+    /// its face and shows no text and no film.
+    pub fn blank_glyphs(&mut self, inside: impl Fn(&FrameGlyph) -> bool) {
+        self.rows.blank_rows(|_| true, inside);
+    }
+
     /// Change every glyph with CHANGE, copying only the rows it changes.
     pub fn edit_glyphs(&mut self, mut change: impl FnMut(&mut FrameGlyph)) {
         self.rows.update(0..usize::MAX, |_, glyph| change(glyph));

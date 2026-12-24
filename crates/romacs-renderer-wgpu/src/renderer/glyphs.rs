@@ -9,6 +9,7 @@ use super::glyph_pass::GlyphPassOptions;
 use super::panes::PaneVertices;
 use super::{PassPipelines, WgpuRenderer};
 use romacs_display_protocol::frame_glyphs::{CursorStyle, FrameGlyphBuffer};
+use romacs_display_protocol::px;
 use romacs_display_protocol::types::{Color, Rect};
 
 /// Default glyph metrics carried by a frame, or None when the frame has no
@@ -213,6 +214,7 @@ impl WgpuRenderer {
             cursor_inverse_video: self.active_cursor_inverse_video(frame_glyphs, cursor_visible),
             device_scale: surface.device_scale(),
             glyph_cull_bounds: None,
+            drawable: Rect::new(0.0, 0.0, px::of(surface.device_width().get()), px::of(surface.device_height().get())),
             offset: (0.0, 0.0),
         };
         let whole;
@@ -225,6 +227,7 @@ impl WgpuRenderer {
             whole = layers;
             (&whole, None)
         };
+        self.play_films(&layers.0.films, glyph_atlas);
         let root_gpu_timing = self.root_gpu_timer.begin(&self.device);
         let mut encoder = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("Frame Glyphs Encoder") });
         let pass = super::glyph_pass::begin_glyph_pass(&mut encoder, view, &options, &draw, root_gpu_timing.as_ref().map(|timing| timing.writes()));

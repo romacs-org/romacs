@@ -163,8 +163,5 @@ pub(super) fn clear_within_pruned(frame: &mut FrameGlyphBuffer, window: u64, rec
         touched,
         |glyph| !(inside(glyph) && matches!(glyph, FrameGlyph::Char { face_id, .. } if plain.contains(face_id))),
     );
-    frame.rows.update_rows(
-        touched,
-        |_, glyph| if inside(glyph) && let FrameGlyph::Char { char, .. } = glyph { *char = ' '; },
-    );
+    frame.rows.blank_rows(touched, inside);
 }

@@ -100,7 +100,7 @@ impl Display {
     /// and its next wake.
     fn pass(&mut self) -> (bool, Option<EventTime>) {
         for root in &mut self.roots {
-            let motion = root.compositor.motion(None);
+            let motion = root.compositor.motion(None, true);
             root.due = std::mem::take(&mut root.asked);
             root.due |= self.coordinator.pace_motion(root.id, motion, || root.hz, self.now) == PacingAction::RequestRedraw;
         }

@@ -270,15 +270,7 @@ pub fn clear_within(frame: &mut FrameGlyphBuffer, window: u64, rect: Rect) {
     };
     let plain = plain_faces(frame);
     frame.retain_glyphs(|glyph| !(inside(glyph) && char_face(glyph).is_some_and(|id| plain.contains(&id))));
-    frame.edit_glyphs(|glyph| {
-        if inside(glyph) {
-            match glyph {
-                FrameGlyph::Char { char, .. } => *char = ' ',
-                FrameGlyph::Shaped { span, .. } => span.glyphs = std::sync::Arc::default(),
-                _ => {}
-            }
-        }
-    });
+    frame.blank_glyphs(inside);
 }
 
 /// The faces of FRAME that paint nothing past its own background.
