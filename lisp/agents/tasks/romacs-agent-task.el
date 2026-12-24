@@ -35,7 +35,8 @@
 what it does now (`romacs-agent-task-read-progress') and had of its parent's
 messages (`romacs-agent-task-read-messages'); one still running says what to
 do next, and one whose plan offer waits on its user says so (planOffered).
-Its turns are null while not counted (`romacs-agent-tools--count-turns')."
+Its turns are null while not counted (`romacs-agent-tools--count-turns').
+With BRIEF, its workers are left out."
   (let* ((null (lambda (v) (or v :null)))
          (status (romacs-agent-tools--status summary))
          (task (romacs-mcp--object
