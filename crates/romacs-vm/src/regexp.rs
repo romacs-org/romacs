@@ -536,7 +536,7 @@ impl Vm {
 
     fn regexp_put_point(&mut self, index: usize, byte: usize) -> SearchResult<()> {
         // A legacy primitive entered with no park holds its claim.
-        self.put_point(index, ByteOffset(byte)).map(|_| ()).map_err(|_| Fault::Internal("point".into()))
+        self.put_point(index, ByteOffset(byte)).map_err(|_| Fault::Internal("point".into()))
     }
 
     fn regexp_primitive(&mut self, primitive: Primitive, start: usize, n: usize) -> SearchResult<Value> {
