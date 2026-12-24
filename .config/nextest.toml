@@ -41,9 +41,9 @@ threads-required = 4
 # processes: it takes four test threads. Its store under the target is reused,
 # but a new build's compile identity compiles every file of lisp/ again, which
 # took 2 to 7 min at load 30 and 19 min under heavier load. An installer's
-# tree compile (compiled_lisp_install.rs) is the same, in a fresh store. A
-# wrong verdict is its failure, not time. tools/gate writes the same override
-# for its runs.
+# tree compile (compiled_lisp_install.rs) is the same over the libraries its
+# session loads, in a fresh store. A wrong verdict is its failure, not time.
+# tools/gate writes the same override for its runs.
 [[profile.default.overrides]]
 filter = 'test(/(^|::)(every_file_of_the_lisp_tree_compiles_but_the_known_failures|an_installers_tree_compile_keys_by_the_world_its_first_compile_built)$/)'
 slow-timeout = { period = "1800s", terminate-after = 1, grace-period = "0s" }

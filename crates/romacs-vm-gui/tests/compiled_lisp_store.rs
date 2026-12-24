@@ -244,13 +244,12 @@ fn reload_session(root: &Path, setting: &str) -> String {
           (buffer-string)))))\n(provide 't-user)\n").unwrap();
     // Siblings `.elc`: GNU would load compiled code, so Romacs does.
     for name in ["a/t-value.elc", "b/t-value.elc", "lib/t-user.elc"] { std::fs::write(root.join(name), "").unwrap(); }
-    let tree = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().unwrap();
     let output = Command::new(env!("CARGO_BIN_EXE_romacs-vm-gui"))
         .args(["-Q", "--batch", "-L"]).arg(&lib).arg("-L").arg(&current).args(["--eval", RELOAD])
         .env_clear().env("PATH", "/usr/bin:/bin").env("HOME", root).env("TMPDIR", root.join("tmp")).env("LANG", "C.UTF-8")
-        .env("ROMACS_RUNTIME_ROOT", &tree)
         .env("ROMACS_COMPILED_LISP", setting).env("ROMACS_COMPILED_LISP_STORE", root.join("store"))
-        .envs(std::env::var_os("LD_LIBRARY_PATH").map(|v| ("LD_LIBRARY_PATH", v)))
+        .envs(["ROMACS_RUNTIME_ROOT", "ROMACS_LISP_DIR", "LD_LIBRARY_PATH"].iter()
+            .filter_map(|name| Some((name, std::env::var_os(name)?))))
         .output().unwrap();
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(output.status.success(), "{setting}: {stderr}");
@@ -264,6 +263,7 @@ fn reload_session(root: &Path, setting: &str) -> String {
 fn a_library_reloaded_after_its_inputs_changed_is_not_the_old_artifact() {
     let root = std::env::temp_dir().join(format!("romacs-reload-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
+    compiled_store::seed(&root.join("store"));
     for (setting, second) in [("off", "nil"), ("on", "t")] {
         let want: String = ["old \"old\"", "edited \"old\"", "edited \"edited\"", "linked \"edited\""]
             .map(|user| format!("({user}) nil\n({user}) {second}\n")).concat();
