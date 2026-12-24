@@ -12,6 +12,7 @@
 
 ;;; Code:
 
+(require 'org-id)
 (require 'gnosis)
 
 (defvar gnosis-test--db-file nil
@@ -43,7 +44,8 @@ Capture them before any test body can change the file."
 
 (defmacro gnosis-test-with-db (&rest body)
   "Run BODY with an isolated temporary Gnosis environment.
-Rebind the database, data directory, and version-control guards."
+Rebind the database, data directory, version-control guards and Org's ID
+map, so no ID of a test leads to a real note."
   (declare (indent 0) (debug t))
   `(let* ((gnosis-test--dir (make-temp-file "gnosis-test-" t))
           (gnosis-dir (file-name-as-directory gnosis-test--dir))
@@ -51,7 +53,10 @@ Rebind the database, data directory, and version-control guards."
           (gnosis-testing t)
           (gnosis-vc-auto-push nil)
           (gnosis-db--failed-integrity (make-hash-table :test 'equal))
-          (gnosis--id-cache nil))
+          (gnosis--id-cache nil)
+          (org-id-locations (make-hash-table :test 'equal))
+          (org-id-files nil)
+          (org-id-locations-file (expand-file-name "org-ids" gnosis-dir)))
      (unwind-protect
          (progn
            (gnosis-test--prepare-db gnosis-test--db-file)

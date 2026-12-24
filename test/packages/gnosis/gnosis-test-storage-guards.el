@@ -10,6 +10,7 @@
 
 (require 'ert)
 (require 'gnosis-test-helpers)
+(require 'gnosis-review-test-support)
 (require 'gnosis-fixture-schema-v9)
 (require 'gnosis-test-schema-v8)
 (require 'gnosis-exam)
@@ -39,6 +40,7 @@
     (gnosis-db--migrate-v10)
     (gnosis-db--migrate-v11)
     (gnosis-fixture-add-basic 101 "Question")
+    (gnosis-update 'themata '(= type "agent-eval") '(= id 101))
     (gnosis-update 'themata '(= rubric "Names both causes") '(= id 101))
     (let ((gnosis-db--failed-integrity (make-hash-table :test #'equal))
           (select (symbol-function 'sqlite-select)))
@@ -81,22 +83,22 @@
 
 (ert-deftest gnosis-storage-practice-answer-is-kept-once-as-first-given ()
   (gnosis-test-with-db
-    (gnosis-test--add-basic-thema "Question" "a" nil nil 101)
-    (cl-flet ((answer (text)
-                (gnosis-study-accept-practice
-                 (list :mode 'practice :event-id "event" :thema-id 101 :session-id "batch"
-                       :attempt 1 :reviewed-at-us 1000000 :outcome 'success
-                       :encounter (list :version 1 :kind "basic" :prompt "Question"
-                                        :hypothesis [""] :expected-answers ["a"]
-                                        :accepted-aliases [] :hints-available []
-                                        :hints-shown [] :original-outcome "success"
-                                        :coaching nil :parathema "" :response text)))))
-      (answer "a")
-      (gnosis-test-storage--refuses "Practice identity conflict" 'error
-                                    (lambda () (answer "b")))
-      (answer "a")
-      (should (equal '("a") (mapcar (lambda (data) (plist-get data :response))
-                                    (gnosis-select 'data 'practice-encounters nil t)))))))
+    (gnosis-test-content--add "basic")
+    (with-temp-buffer
+      (gnosis-mode)
+      (gnosis-test-content--state 'practice)
+      (pcase-let* ((`(,ok . ,first) (gnosis-test-content--answer "basic" nil "old"))
+                   (`(,also-ok . ,other) (gnosis-test-content--answer "basic" nil "Old"))
+                   ;; The same attempt sent again with another accepted spelling.
+                   (again (plist-put (copy-sequence first) :encounter (plist-get other :encounter))))
+        (should (and ok also-ok))
+        (gnosis-study-accept-practice first)
+        (gnosis-test-storage--refuses "Practice identity conflict" 'error
+                                      (lambda () (gnosis-study-accept-practice again)))
+        (gnosis-study-accept-practice first)
+        (should (equal '((:kind "text" :text "old"))
+                       (mapcar (lambda (data) (plist-get data :response))
+                               (gnosis-select 'data 'practice-encounters nil t))))))))
 
 ;;; Exam plans
 
@@ -132,7 +134,7 @@
       (write-region "whole image" nil file nil 'silent)
       (cl-letf (((symbol-function 'copy-file)
                  (lambda (from &rest args)
-                   (write-region "half" nil from nil 'silent)
+                   (when (equal from file) (write-region "half" nil from nil 'silent))
                    (apply copy from args))))
         (should (equal '(user-error "Asset changed during import")
                        (should-error (gnosis-assets-import gnosis-dir '("heart.png"))))))

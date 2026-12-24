@@ -77,6 +77,7 @@
           (gnosis-test-library-ui--hits nil)
           (gnosis-test-library-ui--calls nil)
           (gnosis-test-library-ui--sources ,sources)
+          (gnosis-library-ui-buffer-name (generate-new-buffer-name "*Gnosis Library Test*"))
           (kill-ring nil))
      (unwind-protect
          (cl-letf (((symbol-function 'gnosis-library-sources)
