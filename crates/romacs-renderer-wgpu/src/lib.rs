@@ -12,7 +12,7 @@ pub mod diagnostics;
 pub mod font_materializer;
 pub mod glyph_atlas;
 pub mod image_cache;
-pub use romacs_imaging::{image_probe, image_sequence, svg, xbm, xpm};
+pub use romacs_imaging::{image_probe, image_sequence, svg};
 pub mod model;
 pub mod document;
 pub mod renderer;
@@ -28,16 +28,15 @@ pub use svg::SvgResourceContext;
 pub mod vertex;
 
 pub use gpu_policy::{choose_adapter, new_instance, request_renderer_device};
-pub use image_cache::{ImageCache, ImageMetadata};
-pub use image_probe::{ImageProbeSource, admit, probe_image_layout};
+pub use image_cache::ImageCache;
+pub use image_probe::{ImageProbeSource, probe_image_layout};
 pub use renderer::{
     BudgetExceeded, GlyphPicture, GpuBudgetOwner, RowCache, SnapshotLease, SnapshotSize,
-    UnpooledTexture, WgpuRenderer, texture_bytes,
+    WgpuRenderer,
 };
 pub use shader_surface::{
     ShaderValidationError, SurfaceContract, SurfaceUniformInit, compose_surface_wgsl,
     validate_surface_wgsl,
 };
-pub use vertex::Uniforms;
-pub use glyph_atlas::{WgpuGlyphAtlas, allocator, pages, types};
+pub use glyph_atlas::{WgpuGlyphAtlas, pages, types};
 pub use shader_surface_cache::ShaderSurfaceCache;
