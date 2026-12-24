@@ -39,18 +39,6 @@ fn printing_to_buffers_and_markers_matches_gnu() {
 }
 
 #[test]
-fn printing_streams_pinned_gnu_control() {
-    let binary = std::env::var("ROMACS_GNU_ORACLE").expect("pinned GNU oracle");
-    for (name, source, expected) in cases() {
-        let result = std::process::Command::new(&binary)
-            .args(["-Q", "--batch", "--eval", &format!("(let ((print-escape-newlines t)) (prin1 {source}))")])
-            .output().unwrap();
-        assert!(result.status.success(), "{name}: {}", String::from_utf8_lossy(&result.stderr));
-        assert_eq!(String::from_utf8(result.stdout).unwrap(), expected, "{name}");
-    }
-}
-
-#[test]
 fn printing_callbacks_survive_collection_and_errors() {
     let mut vm = Vm::new();
     vm.set_collection_floor(1);

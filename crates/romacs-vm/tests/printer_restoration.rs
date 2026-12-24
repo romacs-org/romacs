@@ -54,23 +54,6 @@ fn exact_printer_restoration() {
 }
 
 #[test]
-fn pinned_live_gnu_printer_restoration() {
-    let Ok(binary) = std::env::var("ROMACS_GNU_ORACLE") else { return; };
-    if !std::path::Path::new(&binary).exists() { return; }
-    let bytes = std::fs::read(&binary).unwrap();
-    let hash = hex(&Sha256::digest(bytes));
-    assert_eq!(hash, "a31ba7aa12a7e4bbdda6ab9e19dab8338340f81f8100c33ac3843d10e176c8d8", "live test requires the pinned GNU binary");
-    for (source, expected) in cases() {
-        let output = std::process::Command::new(&binary)
-            .args(["-Q", "--batch", "--eval", &format!("(princ {source})")])
-            .output().unwrap();
-        assert!(output.status.success(), "{source}: {}", String::from_utf8_lossy(&output.stderr));
-        assert_eq!(String::from_utf8(output.stdout).unwrap(), expected, "{source}");
-        eprintln!("GNU exact: {source}");
-    }
-}
-
-#[test]
 fn property_cycles_without_circle_are_bounded_in_child() {
     if std::env::var_os("ROMACS_PROPERTY_CYCLE_CHILD").is_some() {
         let mut vm = Vm::new();

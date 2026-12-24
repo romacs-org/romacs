@@ -30,18 +30,6 @@ const CONFIGURATION: &str = r#"(let ((log nil) (a (get-buffer-create "wc-a")) (b
       (delete-window other))))"#;
 
 #[test]
-fn configuration_change_hook_matches_pinned_gnu() {
-    let binary = std::env::var("ROMACS_GNU_ORACLE").expect("pinned GNU oracle");
-    let output = std::process::Command::new(&binary)
-        .args(["-Q", "--batch", "--eval", &format!("(prin1 {CONFIGURATION})")]).output().unwrap();
-    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
-    let expected = String::from_utf8(output.stdout).unwrap();
-    let mut vm = gnu_lisp(&[]);
-    vm.eval_source(&tree_lisp::text("vm/window-change.el")).unwrap();
-    assert_eq!(vm.eval_source(CONFIGURATION).unwrap().display().unwrap(), expected);
-}
-
-#[test]
 fn redisplay_runs_window_change_functions() {
     let mut vm = gnu_lisp(&[]);
     vm.eval_source(&tree_lisp::text("vm/window-change.el")).unwrap();

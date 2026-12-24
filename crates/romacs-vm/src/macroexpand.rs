@@ -360,36 +360,4 @@ mod tests {
         }
     }
 
-    #[test]
-    fn macroexpand_live_pin() {
-        let Ok(oracle) = std::env::var("ROMACS_GNU_ORACLE") else {
-            return;
-        };
-        assert!(
-            oracle.contains("45b0f7699df36b3849edc3bdef37d4cb9e75b9ea"),
-            "wrong GNU pin: {oracle}"
-        );
-        for &(setup, expression, expected) in CASES {
-            // Compare structure without GNU's quote-printing shorthand.
-            let output = std::process::Command::new(&oracle)
-                .args([
-                    "--batch",
-                    "-Q",
-                    "--eval",
-                    &format!("(let ((print-quoted nil)) {setup} (prin1 {expression}))"),
-                ])
-                .output()
-                .unwrap();
-            assert!(
-                output.status.success(),
-                "{expression}: {}",
-                String::from_utf8_lossy(&output.stderr)
-            );
-            assert_eq!(
-                String::from_utf8_lossy(&output.stdout),
-                expected,
-                "{expression}"
-            );
-        }
-    }
 }

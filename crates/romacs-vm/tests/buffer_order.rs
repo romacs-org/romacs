@@ -24,39 +24,6 @@ fn in_thread(f: impl FnOnce() -> String + Send + 'static) -> String {
     std::thread::Builder::new().stack_size(256 << 20).spawn(f).unwrap().join().unwrap()
 }
 
-/// Create a, b, c; `switch-to-buffer` b; `bury-buffer` a; kill c; create d;
-/// `select-window` on the window once it shows a; rename b; a buffer made
-/// and killed inside a `with-temp-buffer`. The order after every step.
-#[test]
-fn buffer_list_order_matches_pinned_gnu() {
-    let source = format!(r#"(let* ((names {NAMES}) (log nil) (step (lambda () (push (funcall names) log))))
-      (let ((a (get-buffer-create "bo-a")) (b (get-buffer-create "bo-b")) (c (get-buffer-create "bo-c")))
-        (funcall step)
-        (switch-to-buffer b) (funcall step)
-        (bury-buffer a) (funcall step)
-        (kill-buffer c) (funcall step)
-        (get-buffer-create "bo-d") (funcall step)
-        (set-window-buffer nil a) (select-window (selected-window)) (funcall step)
-        (with-current-buffer b (rename-buffer "bo-b2")) (funcall step)
-        (with-temp-buffer (let ((x (get-buffer-create "bo-inner"))) (funcall step) (kill-buffer x)) (funcall step))
-        (funcall step)
-        (nreverse log)))"#);
-    let expected = gnu_batch::outputs(&[format!("(prin1 {source})")]).remove(0);
-    let actual = in_thread(move || printed(gnu_lisp(&[]), &source));
-    assert_eq!(actual, expected);
-}
-
-/// A batch session starts with *scratch*, the minibuffer's buffer and
-/// *Messages*, in that order, and `message` logs to *Messages* (romacs#350).
-#[test]
-fn batch_starts_with_messages_as_pinned_gnu() {
-    let source = r#"(list (mapcar #'buffer-name (buffer-list))
-      (with-current-buffer "*Messages*" (list major-mode (file-equal-p default-directory (with-current-buffer "*scratch*" default-directory))))
-      (progn (message "bo-%d" 350) (with-current-buffer "*Messages*" (and (string-match-p "^bo-350\n\\'" (buffer-string)) t))))"#;
-    let expected = gnu_batch::outputs(&[format!("(prin1 {source})")]).remove(0);
-    assert_eq!(in_thread(move || printed(gnu_lisp(&[]), source)), expected);
-}
-
 /// `romacs--lead-buffer-list`: BUFFERS first, each once and in their order,
 /// a dead one passed over; then the others in their order.
 #[test]

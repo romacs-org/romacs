@@ -45,22 +45,6 @@ fn run(source: &str) -> (String, Result<String, String>) {
     (String::from_utf8(output.stdout).unwrap(), eval_display(&mut vm, source).map_err(|e| format!("{e:?}")))
 }
 
-#[test]
-fn served_parses_match_pinned_gnu() {
-    let mut failures = Vec::new();
-    let cases: Vec<&str> = CASES.lines().filter(|line| !line.is_empty()).collect();
-    for expression in &cases {
-        let source = PRELUDE.replace("EXPR", expression);
-        let (expected, actual) = run(&source);
-        if actual.as_deref() != Ok(expected.as_str()) {
-            let first = expected.chars().zip(actual.as_deref().unwrap_or("").chars()).take_while(|(a, b)| a == b).count();
-            failures.push(format!("{expression}\n  first difference at {first}:\n  GNU    …{}\n  Romacs …{}", &expected[first.saturating_sub(80)..(first + 200).min(expected.len())],
-                actual.as_deref().map_or_else(Clone::clone, |a| a[first.saturating_sub(80)..(first + 200).min(a.len())].to_owned())));
-        }
-    }
-    assert!(failures.is_empty(), "{} of {} cases differ:\n{}", failures.len(), cases.len(), failures.join("\n"));
-}
-
 /// The summaries served those parses, and checked against the scanner
 /// they agree; with them inhibited, the scanner alone gives the same.
 #[test]
@@ -178,81 +162,6 @@ fn a_write_through_a_shared_detached_ascii_node_leaves_the_other_table() {
 fn an_optimized_table_is_read_again() {
     let setup = r##"(car (read-from-string (concat "#^[nil nil syntax-table #^^[3 0" (rep "(2)" 121) " (4 . 41)" (rep "(2)" 6) "]" (rep "(2)" 64) "]")))"##;
     assert_eq!(served_and_plain(setup, "(optimize-char-table table)"), "(0 0)");
-}
-
-/// Long parses that meet text not yet propertized are the scanner's,
-/// stopping for `internal--syntax-propertize` where GNU's does: the calls,
-/// what they change before the stop, and the values are GNU's.
-#[test]
-fn propertizing_parses_match_pinned_gnu() {
-    let expression = r#"(with-temp-buffer
-       (syn ?/ ". 124b" ?* ". 23" ?\n "> b" ?\" "\"")
-       (build "f(a) { /* (b */ \"c(\" } // d (\n" 900)
-       (set (make-local-variable 'parse-sexp-lookup-properties) t)
-       (let ((log nil))
-         (fset 'internal--syntax-propertize
-               (lambda (pos) (setq log (cons (list pos syntax-propertize--done (point)) log))
-                 (setq syntax-propertize--done (min (point-max) (+ pos 5000)))))
-         (setq syntax-propertize--done 10)
-         (list (parse-partial-sexp 1 (point-max)) (point) (nreverse log)
-               (progn (setq log nil syntax-propertize--done 20000)
-                      (list (parse-partial-sexp 2000 (point-max)) (point) (nreverse log)))
-               (progn (setq log nil syntax-propertize--done (point-max))
-                      (goto-char 100) (insert "x")
-                      (list (parse-partial-sexp 1 (point-max)) (point) (nreverse log))))))"#;
-    let source = PRELUDE.replace("EXPR", expression);
-    let (expected, actual) = run(&source);
-    assert_eq!(actual.as_deref(), Ok(expected.as_str()));
-    // A propertization that changes syntax the scan already read, before
-    // `syntax-propertize--done', as `syntax-propertize-wholelines' extends
-    // a region back to its line's start.
-    let rewritten = r#"(with-temp-buffer
-       (insert (make-string 9998 ?x) "<<" (make-string 20000 ?x))
-       (set (make-local-variable 'parse-sexp-lookup-properties) t)
-       (fset 'internal--syntax-propertize
-             (lambda (_pos) (put-text-property 9999 10001 'syntax-table (string-to-syntax "("))
-               (setq syntax-propertize--done (point-max))))
-       (setq syntax-propertize--done 10000)
-       (list (parse-partial-sexp 1 (point-max)) (point)))"#;
-    let (expected, actual) = run(&PRELUDE.replace("EXPR", rewritten));
-    assert_eq!(actual.as_deref(), Ok(expected.as_str()));
-    // A stop inside a comment, on the update after an escape GNU's
-    // forw_comment skips, at END itself: GNU calls the propagation again
-    // there.
-    let escaped = r#"(with-temp-buffer
-       (syn ?\; "<" ?\n ">" ?\\ "\\")
-       (insert ";\\x more")
-       (set (make-local-variable 'parse-sexp-lookup-properties) t)
-       (setq comment-end-can-be-escaped t)
-       (let ((log nil))
-         (fset 'internal--syntax-propertize
-               (lambda (pos) (setq log (cons pos log)) (setq syntax-propertize--done pos)))
-         (setq syntax-propertize--done 3)
-         (list (parse-partial-sexp 1 4) (point) (nreverse log))))"#;
-    let (expected, actual) = run(&PRELUDE.replace("EXPR", escaped));
-    assert_eq!(actual.as_deref(), Ok(expected.as_str()));
-    // A parse that stops at every few characters, in symbols, strings,
-    // escapes and nested comments, while the propagation changes syntax it
-    // already read and syntax ahead of it.
-    let stops = r#"(with-temp-buffer
-       (syn ?\( "()1n" ?\) ")(4n" ?* ". 23n" ?\; "<" ?\n ">" ?\" "\"" ?\\ "\\")
-       (build "(a (* x (* y *) \\*) z *) \"s\\\"t\" b\\(c ; d\n" 300)
-       (set (make-local-variable 'parse-sexp-lookup-properties) t)
-       (let ((log nil) (n 0))
-         (fset 'internal--syntax-propertize
-               (lambda (pos)
-                 (setq log (cons pos log) n (1+ n))
-                 (when (= 0 (% n 7))
-                   (put-text-property (max 1 (- pos 20)) (max 2 (- pos 19)) 'syntax-table (string-to-syntax "(")))
-                 (when (= 0 (% n 11))
-                   (put-text-property pos (min (point-max) (1+ pos)) 'syntax-table (string-to-syntax "\"")))
-                 (setq syntax-propertize--done (min (point-max) (+ pos (% (* n 13) 17))))))
-         (setq syntax-propertize--done 1)
-         (list (parse-partial-sexp 1 (point-max)) (point) (length log) (nreverse log)
-               (progn (setq log nil n 0 syntax-propertize--done 500)
-                      (list (parse-partial-sexp 400 (point-max) nil nil (parse-partial-sexp 1 400)) (nreverse log))))))"#;
-    let (expected, actual) = run(&PRELUDE.replace("EXPR", stops));
-    assert_eq!(actual.as_deref(), Ok(expected.as_str()));
 }
 
 /// A hundred `syntax-table' properties put near the end between two

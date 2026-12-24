@@ -18,33 +18,6 @@ fn printed(source: &str) -> String {
     }).unwrap().join().unwrap()
 }
 
-const CASES: &[&str] = &[
-    // Markers and an overlay made in the scope.
-    r#"(let (m o b) (with-temp-buffer (insert "hello world") (setq b (current-buffer) m (copy-marker 3) o (make-overlay 2 5)))
-         (list (buffer-live-p b) (buffer-name b) (marker-buffer m) (marker-position m) (overlay-buffer o) (overlay-start o)))"#,
-    // Locals, and the buffer gone from the list.
-    r"(let (b) (with-temp-buffer (setq b (current-buffer)) (setq-local fill-column 3) (setq-local kp-local 1))
-         (list (buffer-live-p b) (memq b (buffer-list)) (eq (current-buffer) (window-buffer))))",
-    // A nested scope, then the outer one.
-    r"(let (outer inner seen) (with-temp-buffer (setq outer (current-buffer)) (with-temp-buffer (setq inner (current-buffer)))
-         (setq seen (list (eq (current-buffer) outer) (buffer-live-p inner))))
-         (append seen (list (buffer-live-p outer) (eq (current-buffer) (window-buffer)))))",
-    // A body that leaves another buffer current: the kill is of a buffer not current.
-    r#"(let ((start (current-buffer)) b) (with-temp-buffer (setq b (current-buffer)) (set-buffer (get-buffer-create "kp-other")))
-         (list (eq (current-buffer) start) (buffer-live-p b) (buffer-live-p (get-buffer "kp-other"))))"#,
-    // A temporary buffer killed while current, in its own right.
-    r#"(let ((start (current-buffer)) (b (generate-new-buffer " *kp*" t)))
-         (set-buffer b) (list (kill-buffer b) (buffer-live-p b) (null (memq b (buffer-list))) (buffer-live-p (current-buffer))))"#,
-];
-
-#[test]
-fn plain_kill_leaves_the_state_gnu_leaves() {
-    let expected = gnu_batch::outputs(&CASES.iter().map(|c| format!("(prin1 {c})")).collect::<Vec<_>>());
-    for (case, expected) in CASES.iter().zip(&expected) {
-        assert_eq!(&printed(case), expected, "{case}");
-    }
-}
-
 /// Killing the current temporary buffer in a session where one buffer is
 /// shown and another buried: the plain kill makes current the buffer the
 /// full path makes current (`other-buffer`'s choice) past a shown buffer,

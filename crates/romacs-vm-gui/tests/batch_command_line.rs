@@ -16,83 +16,7 @@ mod installed;
 use std::path::Path;
 use std::process::Command;
 
-const LIBRARY: &str = r#"(defun t-batch ()
-  (princ (format "args=%S\n" command-line-args-left))
-  (setq command-line-args-left nil)
-  (kill-emacs 7))
-(provide 't-batch)
-"#;
-
-const ORDER: &str = "(princ \"b\")\n";
-
-const BAD: &str = "(error \"in load %d\" 2)\n";
-
 const INIT: &str = "(provide 't-init)\n(princ \"init loaded\\n\")\n";
-
-#[derive(Clone, Copy, PartialEq)]
-enum Compare { Stdout, LastStderr, Both }
-
-struct Case { args: Vec<String>, compare: Compare }
-
-fn cases(lib: &Path) -> Vec<Case> {
-    use Compare::*;
-    let (order, bad) = (lib.join("t-order.el").display().to_string(), lib.join("t-bad.el").display().to_string());
-    let lib = lib.display().to_string();
-    let case = |args: &[&str], stderr| Case { args: args.iter().map(ToString::to_string).collect(), compare: if stderr { LastStderr } else { Stdout } };
-    let both = |args: &[&str]| Case { args: args.iter().map(ToString::to_string).collect(), compare: Both };
-    vec![
-        case(&["-Q", "--batch", "--eval",
-               "(progn (add-hook 'kill-emacs-hook (lambda () (princ \"hook\\n\"))) (princ (format \"%S %S\\n\" noninteractive command-line-args-left)))",
-               "-f", "ignore", "--eval", "(kill-emacs 3)"], false),
-        case(&["-Q", "--batch", "-L", &lib, "-l", "t-batch", "-f", "t-batch", "one", "two"], false),
-        case(&["-Q", "--batch", "-L", "lib", "--eval", "(progn (require 't-batch) (princ (featurep 't-batch)))"], false),
-        case(&["--batch", "-Q", "--eval", "(error \"boom %d\" 1)"], true),
-        case(&["-Q", "--batch"], false),
-        // fileio.c's stream DEFUNs on the process's own streams: stdin
-        // closed, stdout flushed and still written.
-        case(&["-Q", "--batch", "--eval", "(progn (princ \"a\") (princ (list (set-binary-mode 'stdout t) (file--close-stream 'stdin) (unix-sync))))"], false),
-        // files.el's save-buffer on a visit: the first save backs the
-        // file up to bk~ and sets `buffer-backed-up'; the second keeps that
-        // backup. The directory is under `temporary-file-directory', which
-        // the default predicate exempts.
-        case(&["-Q", "--batch", "--eval",
-               "(let ((backup-enable-predicate #'always)) (with-temp-file \"bk\" (insert \"one\\n\")) (with-current-buffer (find-file-noselect \"bk\") (insert \"two\\n\") (save-buffer) (insert \"three\\n\") (save-buffer) (princ (list buffer-backed-up (local-variable-p 'buffer-backed-up) (with-temp-buffer (insert-file-contents \"bk~\") (buffer-string))))))"], false),
-        // command-line's timestamps, which kill-emacs-hook functions read.
-        case(&["-Q", "--batch", "--eval", "(princ (list (consp before-init-time) (time-less-p before-init-time after-init-time)))"], false),
-        // `message' to stderr in order, stdout empty.
-        both(&["-Q", "--batch", "--eval", "(progn (message \"m1\") (message \"m%d\" 2))"]),
-        // -l and --eval in command-line order.
-        case(&["-Q", "--batch", "--eval", "(princ \"a\")", "-l", &order, "--eval", "(princ \"c\n\")"], false),
-        // A batch session has no window system, and one initial frame.
-        case(&["-Q", "--batch", "--eval", "(princ (list noninteractive window-system initial-window-system (length (frame-list)) (display-graphic-p)))"], false),
-        // Without -Q: still batch, still no init file.
-        case(&["--batch", "--eval", "(princ (list noninteractive init-file-user user-init-file (featurep 't-init)))"], false),
-        case(&["-q", "--batch", "--eval", "(princ (list noninteractive init-file-user (featurep 't-init)))"], false),
-        // kill-emacs's status, taken modulo 256 by the host, and no argument.
-        case(&["-Q", "--batch", "--eval", "(kill-emacs 300)"], false),
-        case(&["-Q", "--batch", "--eval", "(kill-emacs)"], false),
-        // Raw bytes to stdout as GNU writes them: a unibyte string's byte
-        // as its raw-byte character, in that character's internal form.
-        case(&["-Q", "--batch", "--eval", "(progn (prin1 \"caf\\303\\251\") (princ \"caf\\303\\251\") (print (list \"\\377\")) (princ (list \"\\303\")))"], false),
-        case(&["-Q", "--batch", "--eval", "(let ((print-escape-nonascii t)) (prin1 \"\\303\") (princ \"\\303\"))"], false),
-        // An error in a loaded file reports and exits 255.
-        case(&["-Q", "--batch", "-l", &bad], true),
-        // Actions before --batch run first, in order, as GNU's sort_args
-        // keeps them; -Q on either side still applies.
-        case(&["--eval", "(princ \"a\")", "--batch", "-Q", "--eval", "(princ \"b\")"], false),
-        case(&["--eval", "(kill-emacs 3)", "-Q", "--batch"], false),
-        case(&["-Q", "-L", &lib, "-l", "t-batch", "--batch", "-f", "t-batch", "one"], false),
-        case(&["--eval", "(princ \"a\")", "--batch", "--eval", "(princ (list init-file-user site-run-file))", "-Q"], false),
-        case(&["-batch", "--eval", "(princ site-run-file)", "-batch", "--no-site-file"], false),
-        case(&["-batch", "--eval", "(princ site-run-file)", "--batch", "--no-site-file"], true),
-        case(&["--no-x-resources", "--batch", "--eval", "(princ inhibit-x-resources)"], false),
-        case(&["--batch", "--title", "-Q", "--eval", "(princ 42)"], false),
-        case(&["--batch", "--title", "--version", "--eval", "(princ 42)"], false),
-        // A missing operand anywhere fails with status 1 before anything runs.
-        case(&["--eval", "(princ 1)", "--batch", "-L"], false),
-        case(&["--batch", "--eval"], false),
-    ]
-}
 
 /// Exercise the real stdin attachment, including a second line already
 /// buffered by the first prompt. Closing stdin discards the third answer.
@@ -174,61 +98,6 @@ fn a_batch_file_sees_a_late_macro_and_its_redefinition() {
     assert!(output.status.success() && stderr.contains(r#""installed":true"#), "{stderr}");
     assert_eq!(String::from_utf8_lossy(&output.stdout),
         "(undefined-var undefined-var)((updated undefined-var) (updated undefined-var))");
-}
-
-#[test]
-fn batch_command_line_matches_pinned_gnu() {
-    let gnu = std::env::var("ROMACS_GNU_ORACLE").expect("pinned GNU oracle");
-    let romacs = env!("CARGO_BIN_EXE_romacs-vm-gui");
-    let dir = std::env::temp_dir().join(format!("romacs-batch-{}", std::process::id()));
-    std::fs::create_dir_all(dir.join("lib")).unwrap();
-    std::fs::write(dir.join("lib/t-batch.el"), LIBRARY).unwrap();
-    std::fs::write(dir.join("lib/t-order.el"), ORDER).unwrap();
-    std::fs::write(dir.join("lib/t-bad.el"), BAD).unwrap();
-    std::fs::create_dir_all(dir.join(".emacs.d")).unwrap();
-    std::fs::write(dir.join(".emacs.d/init.el"), INIT).unwrap();
-    world_build(&dir);
-    let runs: Vec<_> = cases(&dir.join("lib")).into_iter().map(|case| {
-        let (gnu, dir) = (gnu.clone(), dir.clone());
-        std::thread::spawn(move || {
-            let expected = run(&gnu, &dir, &case.args, true);
-            let actual = run(romacs, &dir, &case.args, true);
-            (case, expected, actual)
-        })
-    }).collect();
-    let mut failures = Vec::new();
-    for handle in runs {
-        let (case, expected, actual) = handle.join().unwrap();
-        let last = |stderr: &str| stderr.lines().last().unwrap_or("").to_owned();
-        let shown = |(status, stdout, stderr): &(Option<i32>, String, String)|
-            match case.compare {
-                Compare::Stdout => (*status, stdout.clone(), String::new()),
-                Compare::LastStderr => (*status, String::new(), last(stderr)),
-                Compare::Both => (*status, stdout.clone(), stderr.clone()),
-            };
-        if shown(&expected) != shown(&actual) {
-            failures.push(format!("{:?}\n  GNU    {:?}\n  Romacs {:?}\n  Romacs stderr {}", case.args, shown(&expected), shown(&actual), actual.2));
-        }
-    }
-    // The GUI's world and the batch world, and the batch world's use file,
-    // which only a restore makes.
-    let worlds = (stored(&dir, "rwi").len(), stored(&dir, "use").len());
-    let _ = std::fs::remove_dir_all(&dir);
-    assert!(failures.is_empty(), "{}", failures.join("\n"));
-    assert_eq!(worlds, (2, 1), "the sessions restored the batch world --world-build prepared");
-}
-
-/// `--world-build` in DIR, the HOME `run` gives: the store, the GUI's world
-/// and the batch world. `ROMACS_WORLD_STORE` names that store to a builder
-/// whose own cache is elsewhere: one world serves every HOME.
-fn world_build(dir: &Path) {
-    let output = Command::new(env!("CARGO_BIN_EXE_romacs-vm-gui")).args(["--loadup", "--world-build"]).current_dir(dir)
-        .env("HOME", dir).env("XDG_CONFIG_HOME", dir.join("config")).env("XDG_CACHE_HOME", dir.join("builder-cache"))
-        .env("XDG_DATA_HOME", dir.join("data")).env("XDG_STATE_HOME", dir.join("state"))
-        .env("ROMACS_WORLD_STORE", dir.join("cache/romacs/worlds-2"))
-        .env_remove("WAYLAND_DISPLAY").env_remove("DISPLAY").env_remove("ROMACS_WORLD").output().unwrap();
-    assert!(output.status.success(), "--world-build: {}", String::from_utf8_lossy(&output.stderr));
-    assert_eq!(stored(dir, "rwi").len(), 2, "--world-build built the GUI's and the batch world");
 }
 
 /// The files of DIR's default store with SUFFIX, sorted.

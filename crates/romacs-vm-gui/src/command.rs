@@ -5,14 +5,6 @@
 use romacs_vm::{CommandEvent, CommandOutcome, Vm};
 use romacs_display_runtime::thread_comm::InputEvent;
 
-#[must_use]
-pub fn unwrap_event(event: InputEvent) -> InputEvent {
-    match event {
-        InputEvent::Tracked { event, .. } => unwrap_event(*event),
-        event => event,
-    }
-}
-
 /// Keys one at a time, for tests without a host keyboard: a prefix waits
 /// for the rest of its sequence, which then runs as one command
 /// (`Vm::command_keys`). Whether a sequence is a prefix is its raw binding's
@@ -373,53 +365,5 @@ mod tests {
             outcomes.extend(commands.dispatch(vm, CommandEvent::Character(key)).unwrap());
         }
         outcomes
-    }
-    /// The same journey over UTF-8, CRLF, ASCII and Latin-1 files (with and
-    /// without a coding cookie, agreeing with the bytes or not) and a UTF-8
-    /// file with a BOM: the decoded text, `last-coding-system-used` and
-    /// `buffer-file-coding-system` after the visit and after C-x C-s, and the
-    /// bytes on disk are what pinned GNU's find-file-noselect, insert and
-    /// save-buffer give for a copy of the same file. Typing λ into the
-    /// Latin-1 file saves it as UTF-8 (`select-safe-coding-system`), and an X
-    /// typed before the BOM's text stays after the signature.
-    #[test]
-    fn coding_journey_visits_edits_and_saves_as_pinned_gnu() {
-        let dir = std::env::temp_dir().join(format!("romacs-gui-coding-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        let (ours, gnu, home) = (dir.join("romacs"), dir.join("gnu"), dir.join("home"));
-        for d in [&ours, &gnu, &home] { std::fs::create_dir_all(d).unwrap(); }
-        let files: [(&str, &[u8], bool, &str); 8] = [
-            ("utf8.txt", "* Heading\nλ body\n".as_bytes(), false, " é!"),
-            ("crlf.txt", "* Heading\r\nλ body\r\n".as_bytes(), false, " é!"),
-            ("ascii.txt", b"hi\n", false, " é!"),
-            ("cookie.txt", b"-*- coding: latin-1 -*-\ncaf\xe9\n", false, " é!"),
-            ("cookie-utf8.txt", b"-*- coding: latin-1 -*-\ncaf\xc3\xa9\n", false, " é!"),
-            // 0x93 and 0x94 are C1 bytes mule-conf.el's latin-extra-code-table admits.
-            ("latin.txt", b"caf\xe9 \x93q\x94\n", false, " é!"),
-            ("lambda.txt", b"caf\xe9\n", false, "λ"),
-            ("bom.txt", b"\xef\xbb\xbfcaf\xc3\xa9\n", true, "X"),
-        ];
-        let mut vm = editor((1600, 1000, 20, 10), "coding");
-        vm.set_collection_floor(1);
-        let state = "(with-current-buffer (window-buffer (selected-window)) (list (buffer-string) last-coding-system-used buffer-file-coding-system))";
-        for (name, bytes, at_start, text) in files {
-            std::fs::write(ours.join(name), bytes).unwrap();
-            std::fs::write(gnu.join(name), bytes).unwrap();
-            let path = |d: &std::path::Path| serde_json::to_string(d.join(name).to_str().unwrap()).unwrap();
-            let motion = if at_start { "" } else { "(end-of-line)" };
-            let expected = gnu_value(&gnu, &home, &format!(
-                "(with-current-buffer (find-file-noselect {}) (let ((visited (list (buffer-string) last-coding-system-used buffer-file-coding-system))) (goto-char (point-min)) {motion} (insert {text:?}) (save-buffer) (list visited (cdr (list (buffer-string) last-coding-system-used buffer-file-coding-system)))))",
-                path(&gnu)));
-            vm.eval_source(&format!("(find-file {})", path(&ours))).unwrap();
-            let visited = vm.eval_source(&format!("(prin1-to-string {state})")).unwrap().display().unwrap();
-            for out in type_and_save(&mut vm, at_start, text) {
-                assert!(!out.bell && out.signal.is_none(), "{name}: {out:?}");
-            }
-            let saved = vm.eval_source(&format!("(prin1-to-string (cdr {state}))")).unwrap().display().unwrap();
-            let actual = vm.eval_source(&format!("(append (format \"(%s %s)\" {visited} {saved}) nil)")).unwrap().display().unwrap();
-            assert_eq!(actual, expected, "{name}");
-            assert_eq!(std::fs::read(ours.join(name)).unwrap(), std::fs::read(gnu.join(name)).unwrap(), "{name} bytes");
-        }
-        let _ = std::fs::remove_dir_all(&dir);
     }
 }

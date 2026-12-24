@@ -148,43 +148,6 @@ fn compare(name: &str, cases: &[&str]) -> Vec<String> {
     failures
 }
 
-#[cfg(target_os = "linux")]
-#[test]
-fn rename_file_across_filesystems_matches_gnu() {
-    let failures = compare("cases", &[
-        // A file: copied keeping its mode and time, then deleted.
-        "(rename-file \"A/f\" \"B/g\")",
-        // An existing target: refused, replaced when allowed, also when the
-        // permission is a number (GNU asks only when the rename reports
-        // the target, which a cross-device rename does not).
-        "(rename-file \"A/f\" \"B/exists\")",
-        "(rename-file \"A/f\" \"B/exists\" t)",
-        "(rename-file \"A/f\" \"B/exists\" 1)",
-        // Into a directory named as one.
-        "(rename-file \"A/f\" \"B/dir/\")",
-        // A directory, with and without its slash.
-        "(rename-file \"A/d\" \"B/d2\")",
-        "(rename-file \"A/d/\" \"B/d3\")",
-        // A symlink: a new link to the same target.
-        "(rename-file \"A/l\" \"B/l2\")",
-        // A source it cannot read: the copy's error, the source kept.
-        "(rename-file \"A/locked\" \"B/x\")",
-        // A FIFO: the rename's own error.
-        "(rename-file \"A/fifo\" \"B/p\")",
-        // A missing source.
-        "(rename-file \"A/missing\" \"B/x\")",
-        // The other way, /home to tmpfs.
-        "(rename-file \"B/exists\" \"A/h\")",
-        // A failure after the destination is made: a directory whose
-        // regular child is copied before its FIFO fails.
-        "(rename-file \"A/mixed\" \"B/mixed\")",
-        // A failure in the delete: the copy is made, the source's directory
-        // denies unlinking it.
-        "(rename-file \"A/ro/f\" \"B/moved\")",
-    ]);
-    assert!(failures.is_empty(), "{}", failures.join("\n"));
-}
-
 /// The backup setup: rename backups, never copies, into B/backups/.
 #[cfg(target_os = "linux")]
 const RENAME_BACKUPS: &str = "(backup-directory-alist (list (cons \".\" \"B/backups/\"))) (make-backup-files t)

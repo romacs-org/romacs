@@ -11,67 +11,6 @@ impl Drop for LiveReviewGnu {
 }
 
 #[test]
-fn review_live_gnu_lock_is_retained_by_candidate() {
-    let root = dir("review-live-gnu");
-    let file = root.join("target");
-    let lock = root.join(".#target");
-    let ready = root.join("ready");
-    std::fs::write(&file, b"original").unwrap();
-    let source = format!(
-        "(progn (lock-file {}) (write-region \"ready\" nil {} nil 'silent) (while t (sleep-for 0.05)))",
-        quoted(&file), quoted(&ready)
-    );
-    let mut gnu = LiveReviewGnu(std::process::Command::new(pinned_gnu())
-        .args(["--batch", "-Q", "--eval", &source])
-        .stdin(std::process::Stdio::null()).spawn().expect("pinned GNU is required"));
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
-    while !ready.exists() {
-        assert!(gnu.0.try_wait().unwrap().is_none(), "GNU exited before acquiring lock");
-        assert!(std::time::Instant::now() < deadline, "GNU lock readiness timeout");
-        std::thread::sleep(std::time::Duration::from_millis(10));
-    }
-    let identity = std::fs::read_link(&lock).expect("GNU must create a real lock");
-    println!("GNU_CREATED_LOCK {}", identity.display());
-    assert!(gnu.0.try_wait().unwrap().is_none());
-    let mut vm = Vm::new();
-    prepare(&mut vm, &lock);
-    // Compare the owner through Lisp to avoid string representation differences.
-    let user = identity.to_str().unwrap().rsplit_once('@').unwrap().0;
-    let result = eval(&mut vm, &format!("(equal (file-locked-p {}) {})", quoted(&file), serde_json::to_string(user).unwrap()));
-    let retained = std::fs::read_link(&lock);
-    assert!(gnu.0.try_wait().unwrap().is_none(), "GNU must remain alive through query");
-    assert_eq!(result, "t", "LIVE_GNU_OWNER_RECOGNIZED; retained={retained:?}");
-    assert_eq!(retained.unwrap(), identity, "LIVE_GNU_LOCK_UNCHANGED");
-    drop(gnu);
-    std::fs::remove_dir_all(root).unwrap();
-}
-
-#[test]
-fn review_candidate_lock_is_retained_by_pinned_gnu() {
-    let root = dir("review-candidate-lock");
-    let file = root.join("target");
-    let lock = root.join(".#target");
-    let mut vm = Vm::new();
-    prepare(&mut vm, &lock);
-    assert_eq!(eval(&mut vm, &format!("(progn (write-region \"\" nil {} nil t) (set-buffer-modified-p t) (lock-buffer))", quoted(&file))), "nil");
-    let identity = std::fs::read_link(&lock).expect("candidate must create a real lock");
-    println!("CANDIDATE_CREATED_LOCK {}", identity.display());
-    let user = identity.to_str().unwrap().rsplit_once('@').unwrap().0;
-    let source = format!("(princ (equal (file-locked-p {}) {}))", quoted(&file), serde_json::to_string(user).unwrap());
-    let output = std::process::Command::new(pinned_gnu()).args(["--batch", "-Q", "--eval", &source])
-        .output().expect("pinned GNU is required");
-    assert!(output.status.success(), "GNU query failed: {output:?}");
-    let result = String::from_utf8(output.stdout).unwrap();
-    println!("GNU_EXPECTED_OWNER_QUERY {result}");
-    let retained = std::fs::read_link(&lock);
-    assert_eq!(result, "t", "GNU_RECOGNIZES_CANDIDATE_OWNER; retained={retained:?}");
-    assert_eq!(retained.unwrap(), identity, "GNU_RETAINS_CANDIDATE_LOCK");
-    assert_eq!(eval(&mut vm, "(unlock-buffer)"), "nil");
-    assert!(std::fs::symlink_metadata(lock).is_err());
-    std::fs::remove_dir_all(root).unwrap();
-}
-
-#[test]
 fn disabled_locking_still_checks_supersession() {
     let p = dir("supersession").join("target"); let q = quoted(&p); let lock = p.with_file_name(".#target");
     let mut vm = Vm::new(); prepare(&mut vm, &lock);

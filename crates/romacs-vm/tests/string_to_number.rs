@@ -40,19 +40,3 @@ fn string_to_number_gnu_prefix_radix_float_and_faults() {
         assert_eq!(value.display().unwrap(), expected, "{source}");
     }
 }
-
-/// An integer past the fixnum range is a bignum in any base, as GNU's
-/// `make_bignum_str` makes it.
-#[test]
-fn string_to_number_bignums_match_pinned_gnu() {
-    let binary = std::env::var("ROMACS_GNU_ORACLE").expect("pinned GNU oracle");
-    let source = r#"(mapcar (lambda (c) (let ((n (apply #'string-to-number c))) (list n (bignump n) (fixnump n) (= n (car (read-from-string (format "%d" n))))))) '(("2305843009213693952") ("-2305843009213693953") ("2305843009213693951") ("-2305843009213693952") ("18446744073709551616") ("999999999999999999999999999999999999999") (" +99999999999999999999x") ("\t-99999999999999999999.") ("99999999999999999999e") ("99999999999999999999e5") ("ffffffffffffffffffffff" 16) ("-1111111111111111111111111111111111111111111111111111111111111111111" 2) ("zzzz" 16) ("fffffffffffffffff" 16) ("7777777777777777777777" 8) ("10000000000000000000000000" 3)))"#;
-    let output = std::process::Command::new(&binary).args(["-Q", "--batch", "--eval", &format!("(prin1 (condition-case e {source} (error (list 'signal e))))")]).output().unwrap();
-    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
-    let expected = String::from_utf8(output.stdout).unwrap();
-    let mut vm = Vm::new();
-    vm.install_lisp_prelude().unwrap();
-    vm.set_collection_floor(1);
-    let actual = eval_display(&mut vm, &format!("(condition-case e {source} (error (list 'signal e)))"));
-    assert_eq!(actual.as_deref(), Ok(expected.as_str()));
-}

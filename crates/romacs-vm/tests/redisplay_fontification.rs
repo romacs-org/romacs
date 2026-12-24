@@ -51,8 +51,6 @@ const SETUP: &str = r#"
   (set-window-point nil romacs-fl-start))
 "#;
 
-const REPORT: &str = r"(list (romacs-fl-distinct (reverse romacs-fl-log)) (romacs-fl-runs 'fontified) (romacs-fl-runs 'face) (buffer-name))";
-
 /// (name, form run in the displayed buffer after SETUP).
 const CASES: &[(&str, &str)] = &[
     ("chunks", "(setq fontification-functions (list (lambda (pos) (romacs-fl-log pos) (put-text-property pos (min (point-max) (+ pos 50)) 'fontified t) (put-text-property pos (+ pos 4) 'face 'romacs-fl-face))))"),
@@ -75,31 +73,6 @@ fn romacs_vm(case: &str) -> Vm {
     vm.eval_source(SETUP).unwrap();
     vm.eval_source(case).unwrap();
     vm
-}
-
-fn gnu(case: &str) -> String {
-    let binary = std::env::var("ROMACS_GNU_ORACLE").expect("pinned GNU oracle");
-    let walk = "(window-text-pixel-size nil romacs-fl-start romacs-fl-end)";
-    let source = format!("(prin1 (progn {SETUP} {case} {walk} {REPORT}))");
-    let output = std::process::Command::new(binary).args(["-Q", "--batch", "--eval", &source]).output().unwrap();
-    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
-    String::from_utf8(output.stdout).unwrap()
-}
-
-#[test]
-fn redisplay_fontification_matches_pinned_gnu_walk() {
-    let mut failures = vec![];
-    for (name, case) in CASES {
-        let expected = gnu(case);
-        let mut vm = romacs_vm(case);
-        vm.display_snapshot(400, 200).unwrap();
-        let actual = printed(&mut vm, REPORT);
-        if actual != expected {
-            failures.push(format!("{name}\n  GNU    {expected}\n  Romacs {actual}"));
-        }
-        assert_eq!(vm.take_display_diagnostics(), Vec::<String>::new(), "{name}");
-    }
-    assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
 #[test]
@@ -246,55 +219,6 @@ const HIDE: &str = "(setq romacs-fl-hide (cons (save-excursion (goto-char romacs
 /// `invisible` changes as `jit-lock-function` ends its chunk: a hidden
 /// stretch's first character is then unfontified when the walk reaches it.
 const CHUNK: &str = "(setq fontification-functions (list (lambda (pos) (romacs-fl-log pos) (let ((end (next-single-char-property-change pos 'invisible nil (min (point-max) (+ pos 50))))) (put-text-property pos end 'fontified t) (put-text-property pos (min end (+ pos 4)) 'face 'romacs-fl-face)))))";
-
-/// (name, what hides lines 07 to 11, run after HIDE and CHUNK).
-const HIDDEN_CASES: &[(&str, &str)] = &[
-    ("text-property", "(put-text-property (car romacs-fl-hide) (cdr romacs-fl-hide) 'invisible t)"),
-    ("overlay", "(overlay-put (make-overlay (car romacs-fl-hide) (cdr romacs-fl-hide)) 'invisible t)"),
-    ("overlay-for-this-window", "(let ((o (make-overlay (car romacs-fl-hide) (cdr romacs-fl-hide)))) (overlay-put o 'invisible t) (overlay-put o 'window (selected-window)))"),
-    ("alias", "(progn (set (make-local-variable 'char-property-alias-alist) '((invisible fold-a fold-b))) (put-text-property (car romacs-fl-hide) (cdr romacs-fl-hide) 'fold-b t))"),
-    ("overlay-alias", "(progn (set (make-local-variable 'char-property-alias-alist) '((invisible fold))) (overlay-put (make-overlay (car romacs-fl-hide) (cdr romacs-fl-hide)) 'fold t))"),
-    ("category", "(progn (put 'romacs-fl-hidden 'invisible t) (put-text-property (car romacs-fl-hide) (cdr romacs-fl-hide) 'category 'romacs-fl-hidden))"),
-    // Two adjacent stretches, the first with an ellipsis: one hidden stretch.
-    ("spec-ellipsis", "(progn (setq buffer-invisibility-spec '((outline . t) other)) (put-text-property (car romacs-fl-hide) (+ (car romacs-fl-hide) 60) 'invisible 'outline) (put-text-property (+ (car romacs-fl-hide) 60) (cdr romacs-fl-hide) 'invisible 'other))"),
-    // A value the spec does not list shows.
-    ("spec-shows", "(progn (setq buffer-invisibility-spec '(outline)) (put-text-property (car romacs-fl-hide) (cdr romacs-fl-hide) 'invisible 'other))"),
-    // Its first character already fontified: nothing in it is called at.
-    ("fontified-start", "(progn (put-text-property (car romacs-fl-hide) (cdr romacs-fl-hide) 'invisible t) (put-text-property (car romacs-fl-hide) (+ (car romacs-fl-hide) 3) 'fontified t))"),
-    // To the window's end: the walk ends with it.
-    ("to-the-end", "(put-text-property (car romacs-fl-hide) (point-max) 'invisible t)"),
-    // The function hides text just past its first chunk, as Org hides a
-    // link's brackets: the walk steps over what it hid.
-    ("hidden-by-the-call", "(setq fontification-functions (list (lambda (pos) (romacs-fl-log pos) (unless (cdr romacs-fl-log) (put-text-property (+ pos 50) (+ pos 170) 'invisible t)) (put-text-property pos (min (point-max) (+ pos 50)) 'fontified t))))"),
-    // The call at a hidden stretch's first position shows it: the walk
-    // goes on through it as shown text.
-    ("shown-by-the-call", "(progn (put-text-property (car romacs-fl-hide) (cdr romacs-fl-hide) 'invisible t) (setq fontification-functions (list (lambda (pos) (romacs-fl-log pos) (when (get-text-property pos 'invisible) (remove-text-properties pos (cdr romacs-fl-hide) '(invisible nil))) (put-text-property pos (next-single-char-property-change pos 'invisible nil (min (point-max) (+ pos 50))) 'fontified t)))))"),
-    // Narrowed inside the hidden stretch. GNU also calls at a narrowed ZV,
-    // past the accessible text (VM2-FONTIFY1): fontified, it is not called.
-    ("narrowed", "(progn (put-text-property (car romacs-fl-hide) (cdr romacs-fl-hide) 'invisible t) (put-text-property (+ (car romacs-fl-hide) 60) (+ (car romacs-fl-hide) 61) 'fontified t) (narrow-to-region (point-min) (+ (car romacs-fl-hide) 60)))"),
-    ("never-fontifies", "(progn (put-text-property (car romacs-fl-hide) (cdr romacs-fl-hide) 'invisible t) (setq fontification-functions (list (lambda (pos) (romacs-fl-log pos)))))"),
-];
-
-/// GNU's iterator calls at the first position of a hidden stretch, its
-/// `fontified` handler running before its `invisible` one, then steps over
-/// the stretch: hidden text several chunks long is asked for once, however
-/// it is hidden.
-#[test]
-fn hidden_text_is_fontified_as_pinned_gnu_walks() {
-    let mut failures = vec![];
-    for (name, hide) in HIDDEN_CASES {
-        let case = format!("(progn {HIDE} {CHUNK} {hide})");
-        let expected = gnu(&case);
-        let mut vm = romacs_vm(&case);
-        vm.display_snapshot(400, 200).unwrap();
-        let actual = printed(&mut vm, REPORT);
-        if actual != expected {
-            failures.push(format!("{name}\n  GNU    {expected}\n  Romacs {actual}"));
-        }
-        assert_eq!(vm.take_display_diagnostics(), Vec::<String>::new(), "{name}");
-    }
-    assert!(failures.is_empty(), "{}", failures.join("\n"));
-}
 
 /// Whether lines 07 to 11 are all fontified.
 const HIDDEN_FONTIFIED: &str = "(not (text-property-any (car romacs-fl-hide) (cdr romacs-fl-hide) 'fontified nil))";

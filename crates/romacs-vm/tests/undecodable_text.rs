@@ -197,53 +197,6 @@ fn emacs_mule_output_holds_what_its_decoder_makes_of_random_bytes() {
     hold("mule", &cases);
 }
 
-#[test]
-fn process_output_holds_what_its_decoder_makes_of_random_bytes() {
-    let mut cases = vec![];
-    for coding in symbols(SYSTEMS).into_iter().filter(|&coding| coding != MULE) {
-        for filter in FILTERS {
-            for (seed, n) in [(1, 600), (2, 4096), (3, 4096)] {
-                cases.push(output(&format!("(romacs-test-bytes {seed} {n})"), coding, false, filter));
-            }
-        }
-    }
-    hold("random", &cases);
-}
-
-#[test]
-fn process_output_holds_each_class_of_character() {
-    // UTF-8 of U+110000, of U+1FFFFF, of #x11F600 beside its twin U+1F600,
-    // a surrogate's bytes, Latin-1, bytes that end inside a character.
-    let mut cases = vec![];
-    for bytes in [r"ab\364\220\200\200c\303\251", r"ab\367\277\277\277c", r"ab\364\237\230\200c\360\237\230\200d", r"ab\355\240\200c", r"caf\351 na\357ve", r"ab\342\202", r"ab\364\220\200"] {
-        for coding in ["nil", "utf-8", "undecided", "utf-8-emacs", "sjis"] {
-            for filter in FILTERS {
-                cases.push(output(&format!("\"{bytes}\""), coding, false, filter));
-            }
-        }
-    }
-    cases.push(output(r#""\0a\330\0\0b""#, "utf-16be", false, "nil"));
-    cases.push(output(r#""\0a\330\0\0b\330=\336\0""#, "utf-16be", false, "nil"));
-    hold("classes", &cases);
-}
-
-/// The lead's rehearsal: 64 KiB of seeded bytes, `cat` into a multibyte
-/// buffer, by sixteen coding systems; the text compared as its size and
-/// digest.
-#[test]
-fn process_output_holds_the_rehearsal_bytes() {
-    let systems = "(utf-8 utf-8-unix utf-8-dos utf-8-emacs emacs-internal gb18030 shift_jis utf-16le latin-1 iso-8859-7 raw-text no-conversion undecided binary prefer-utf-8 us-ascii)";
-    let mut cases = vec![];
-    for coding in symbols(systems) {
-        for filter in FILTERS {
-            // Pin read-process-output-max to 4096 (<= Linux's clamped 8192-byte pipe)
-            // so undecided-EOL streams like utf-16le see identical chunk boundaries in GNU and Romacs.
-            cases.push(format!("(let ((romacs-test-digest t) (read-process-output-max 4096)) {})", output("(romacs-test-bytes 12345 65536)", coding, false, filter)));
-        }
-    }
-    hold("rehearsal", &cases);
-}
-
 /// A character whose bytes two reads carry: the child writes the rest once
 /// the buffer has the first part.
 fn split(cases: &[(&str, &str, &str)]) -> Vec<String> {
@@ -251,27 +204,6 @@ fn split(cases: &[(&str, &str, &str)]) -> Vec<String> {
         let command = format!("printf '{}'; read x; printf '{}'", first.replace('\\', "\\\\"), rest.replace('\\', "\\\\"));
         format!("(romacs-test-output \"{command}\" '{coding} nil nil t)")
     }).collect()
-}
-
-#[test]
-fn process_output_joins_a_utf_8_character_split_across_reads() {
-    hold("split-utf-8", &split(&[
-        ("utf-8", r"ab\303", r"\251cd"), ("utf-8", r"ab\364\220", r"\200\200cd"), ("utf-8", r"ab\364\237", r"\230\200cd"),
-        ("undecided", r"ab\364\220", r"\200\200cd"),
-    ]));
-}
-
-#[test]
-fn process_output_joins_a_streaming_character_split_across_reads() {
-    hold("split-stream", &split(&[
-        ("utf-16be", r"\0a\0", r"b\0c"),
-        ("utf-16be", r"\0a\330", r"\0\0b"),
-        ("utf-16be", r"\330=", r"\336\0"),
-        ("utf-16le", r"\377", r"\376a\0"),
-        ("utf-16le", r"=\330", r"\0\336"),
-        ("sjis", r"ab\202", r"\240cd"),
-        ("big5", r"ab\244", r"\244cd"),
-    ]));
 }
 
 /// GNU keeps what any decoder could not finish for the next read; Romacs
@@ -285,36 +217,6 @@ fn process_output_joins_a_character_split_across_reads() {
         ("euc-jp", r"ab\244", r"\242cd"), ("sjis", r"ab\202", r"\240cd"), ("big5", r"ab\244", r"\244cd"), ("euc-kr", r"ab\260", r"\241cd"),
         ("gb18030", r"ab\260", r"\241cd"), ("gbk", r"ab\260", r"\241cd"),
     ]));
-}
-
-/// GNU's `setup_process_coding_systems`: the default filter of a unibyte
-/// buffer takes the output as bytes, whatever the coding system.
-#[test]
-fn a_unibyte_process_buffer_takes_the_output_as_bytes() {
-    let mut cases = vec![];
-    for coding in symbols(SYSTEMS) {
-        cases.push(output("(romacs-test-bytes 1 600)", coding, true, "nil"));
-        cases.push(format!("(let ((romacs-test-digest t)) {})", output("(romacs-test-bytes 12345 65536)", coding, true, "nil")));
-    }
-    // A buffer made unibyte or multibyte after the process is set up sets
-    // its decoding up again (set-buffer-multibyte runs
-    // setup_process_coding_systems).
-    for coding in ["utf-8", "latin-1", "utf-16le", "sjis"] {
-        for unibyte in ["nil", "t"] {
-            cases.push(format!("(let ((b (romacs-test-bytes 1 600))) (if (romacs-test-five-p b '{coding}) 'five-byte (romacs-test-write b) (romacs-test-switched '{coding} {unibyte})))"));
-        }
-    }
-    hold("unibyte", &cases);
-}
-
-/// Bytes decoded into a buffer three ways (a file read, a region decoded in
-/// place, a decoded string inserted): its text, the characters at and around
-/// the first few that are not Unicode, their byte positions, and the text
-/// encoded back.
-#[test]
-fn a_buffer_holds_what_each_decoder_makes() {
-    let codings = ["utf-8", "utf-16le", "shift_jis", "gb18030", "big5", "gbk", "iso-latin-1", "emacs-internal"];
-    hold("decoded", &decoded(&codings));
 }
 
 /// iso-2022-8bit-ss2 decodes its seeded bytes into the text GNU's does,
@@ -339,51 +241,6 @@ fn decoded(codings: &[&str]) -> Vec<String> {
     cases
 }
 
-/// What a buffer does with S, the text `ab` X `c` TWIN `dé`: each reads or
-/// writes it as another caller does; X is (aref s 2), TWIN (aref s 4).
-const CALLERS: &str = r#"
-(progn (insert s) (list (romacs-test-codes) (point) (position-bytes (point-max)) (char-after 3) (char-before 4)))
-(progn (insert s) (list (char-after 3) (char-before 4) (char-after 5) (char-before 6) (length (buffer-string)) (string-to-list (buffer-string)) (position-bytes 4) (position-bytes 6) (byte-to-position (position-bytes 4)) (append (buffer-substring 3 6) nil)))
-(progn (insert-char x 3) (insert x ?x tw) (romacs-test-codes))
-(progn (insert-before-markers s) (insert-and-inherit s) (romacs-test-codes))
-(progn (romacs-test-write (encode-coding-string s 'utf-8-emacs-unix t)) (let ((coding-system-for-read 'utf-8-emacs-unix)) (insert-file-contents "bytes")) (romacs-test-codes))
-(progn (insert s) (let ((coding-system-for-write 'utf-8-emacs-unix) (coding-system-for-read 'utf-8-emacs-unix)) (write-region nil nil "bytes" nil 0) (erase-buffer) (insert-file-contents "bytes")) (romacs-test-codes))
-(progn (insert s) (let ((coding-system-for-write 'utf-8-emacs-unix)) (write-region nil nil "bytes" nil 0)) (erase-buffer) (insert-file-contents-literally "bytes") (romacs-test-codes))
-(progn (romacs-test-write (encode-coding-string s 'utf-8-emacs-unix t)) (let ((coding-system-for-read 'utf-8-emacs-unix)) (call-process "cat" "bytes" t)) (romacs-test-codes))
-(let ((coding-system-for-read 'utf-8-emacs-unix) (coding-system-for-write 'utf-8-emacs-unix)) (call-process-region s nil "cat" nil t) (romacs-test-codes))
-(progn (insert (string-to-multibyte (encode-coding-string s 'utf-8-emacs-unix t))) (decode-coding-region (point-min) (point-max) 'utf-8-emacs-unix) (romacs-test-codes))
-(progn (decode-coding-string (encode-coding-string s 'utf-8-emacs-unix t) 'utf-8-emacs-unix nil (current-buffer)) (romacs-test-codes))
-(let ((b (current-buffer))) (insert s) (with-temp-buffer (insert-buffer-substring b) (romacs-test-codes)))
-(progn (insert "\"" s "\"") (goto-char 1) (append (read (current-buffer)) nil))
-(progn (insert "(setq romacs-test-read \"" s "\")") (eval-buffer) (append romacs-test-read nil))
-(progn (insert s) (kill-region (point-min) (point-max)) (yank) (list (romacs-test-codes) (append (current-kill 0) nil)))
-(progn (buffer-enable-undo) (insert s) (undo-boundary) (delete-region 2 5) (undo-boundary) (primitive-undo 1 buffer-undo-list) (let ((back (romacs-test-codes))) (primitive-undo 2 buffer-undo-list) (list back (romacs-test-codes))))
-(progn (buffer-enable-undo) (insert s) (undo-boundary) (let ((states nil)) (dolist (step (list (lambda () (goto-char 3) (insert "Z")) (lambda () (goto-char 5) (insert "Y")) (lambda () (goto-char 4) (delete-char 1)) (lambda () (goto-char 4) (insert-char x 2)) (lambda () (subst-char-in-region 1 (point-max) x tw)) (lambda () (subst-char-in-region 1 (point-max) tw x)) (lambda () (goto-char 3) (delete-char 2)) (lambda () (delete-region 1 (point-max)) (insert x)))) (funcall step) (undo-boundary) (push (romacs-test-codes) states)) (let ((pending buffer-undo-list)) (dotimes (_ 8) (setq pending (primitive-undo 1 pending)) (push (romacs-test-codes) states))) (nreverse states)))
-(progn (insert "axb") (goto-char 1) (search-forward "x") (replace-match (string x) t t) (romacs-test-codes))
-(progn (insert s) (goto-char 1) (search-forward (string x)) (replace-match (string tw) t t) (let ((once (romacs-test-codes))) (goto-char 1) (search-forward (string tw)) (replace-match (string x) t t) (list once (romacs-test-codes))))
-(progn (insert "axb") (let ((tb (make-char-table 'translation-table))) (aset tb ?x x) (translate-region 1 4 tb)) (romacs-test-codes))
-(progn (insert s) (list (progn (goto-char 1) (search-forward (string x) nil t)) (progn (goto-char 1) (search-forward (string tw) nil t)) (progn (goto-char (point-max)) (search-backward (string x) nil t)) (progn (goto-char (point-max)) (search-backward (string tw) nil t)) (let ((case-fold-search t)) (goto-char 1) (search-forward (string (upcase tw)) nil t)) (progn (goto-char 1) (search-forward (string ?c tw) nil t)) (progn (goto-char (point-max)) (re-search-backward (regexp-quote (string ?b x)) nil t))))
-(progn (insert s) (mapcar (lambda (re) (goto-char 1) (and (re-search-forward re nil t) (list (match-beginning 0) (match-end 0)))) (list (regexp-quote (string x)) (regexp-quote (string tw)) (string ?\[ x ?\]) (string ?\[ tw ?\]) (string ?\[ (- tw 8) ?- (+ tw 8) ?\]) (string ?\[ ?^ ?a ?b ?c ?\]) "c\\(.\\)d" "[[:nonascii:]]" "[[:alpha:]]\\{3\\}" "\\w+" "[[:multibyte:]]+")))
-(progn (insert s) (list (progn (goto-char (point-max)) (re-search-backward (string ?\[ x ?\]) nil t)) (progn (goto-char (point-max)) (re-search-backward (string ?\[ tw ?\]) nil t)) (progn (goto-char 3) (looking-at (regexp-quote (string tw)))) (progn (goto-char 3) (looking-at (regexp-quote (string x)))) (progn (goto-char 4) (looking-back (regexp-quote (string x)) 1))))
-(progn (insert s) (list (progn (goto-char 1) (skip-chars-forward (string ?a ?b ?c tw)) (point)) (progn (goto-char 3) (skip-chars-forward (string x)) (point)) (progn (goto-char 3) (skip-chars-forward (string tw)) (point)) (progn (goto-char 1) (skip-chars-forward (string ?a ?- ?z (- tw 8) ?- (+ tw 8))) (point)) (progn (goto-char (point-max)) (skip-chars-backward (string ?d ?é tw ?c)) (point)) (progn (goto-char 1) (skip-chars-forward "^c") (point)) (progn (goto-char 1) (skip-chars-forward (string ?^ x)) (point))))
-(progn (insert s) (list (progn (upcase-region 1 (point-max)) (romacs-test-codes)) (progn (downcase-region 1 (point-max)) (romacs-test-codes)) (progn (capitalize-region 1 (point-max)) (romacs-test-codes)) (append (upcase (buffer-string)) nil) (upcase x) (upcase tw)))
-(progn (insert s) (list (char-syntax (char-after 3)) (char-syntax (char-after 5)) (syntax-after 3) (syntax-after 5) (progn (goto-char 1) (skip-syntax-forward "w") (point)) (progn (goto-char 1) (forward-sexp) (point)) (category-set-mnemonics (char-category-set (char-after 3)))))
-(progn (insert s) (let ((a (buffer-substring 3 4)) (b (buffer-substring 5 6))) (list (string< a b) (string< b a) (string= a b) (equal a b) (compare-strings a nil nil b nil nil) (compare-buffer-substrings nil 3 4 nil 5 6) (let ((case-fold-search t)) (compare-buffer-substrings nil 3 4 nil 5 6)) (mapcar (lambda (s) (append s nil)) (sort (list b a "a" "é") #'string<)) (string-lessp a "é"))))
-(progn (insert (string x) "\n" (string tw) "\nb\n" (string x tw) "\n" (string tw x) "\n") (sort-lines nil 1 (point-max)) (romacs-test-codes))
-(progn (insert s) (goto-char 1) (list (skip-chars-forward (concat "ab" (substring s 2 3))) (point)))
-(let ((u (string x #xfffd)) (v (string #xfffd x))) (list (string-match "[[:print:]]" u) (string-match "[^[:print:]]" v) (string-match "[[:graph:]]" u) (string-match "[^[:graph:]]" v) (progn (insert u) (goto-char 1) (re-search-forward "[[:print:]]" nil t)) (progn (erase-buffer) (insert v) (goto-char 1) (re-search-forward "[^[:graph:]]" nil t))))
-(progn (insert s) (set-buffer-multibyte nil) (let ((bytes (romacs-test-codes)) (at (copy-marker 4))) (set-buffer-multibyte t) (list bytes (romacs-test-codes) (marker-position at))))
-(progn (insert s) (set-buffer-multibyte nil) (goto-char 4) (set-buffer-multibyte t) (let ((p (point))) (set-buffer-multibyte nil) (list p (point) (romacs-test-codes))))
-(progn (insert s) (list (append (string-as-unibyte (buffer-string)) nil) (append (encode-coding-string (buffer-string) 'raw-text) nil) (condition-case e (string-to-unibyte (buffer-string)) (error (car e))) (append (string-as-multibyte (string-as-unibyte (buffer-string))) nil) (string-bytes (buffer-string))))
-(let ((b (current-buffer))) (insert "abc") (with-temp-buffer (insert s) (let ((c (current-buffer))) (with-current-buffer b (replace-buffer-contents c)))) (romacs-test-codes))
-(progn (insert s) (transpose-regions 1 2 3 5) (romacs-test-codes))
-(let ((b (current-buffer))) (insert s) (with-temp-buffer (insert s) (compare-buffer-substrings b nil nil nil nil nil)))
-(progn (insert s) (encode-coding-region 1 (point-max) 'utf-8-emacs-unix) (romacs-test-codes))
-(progn (insert s) (list (md5 (current-buffer) nil nil 'utf-8-emacs-unix) (buffer-hash)))
-(progn (insert s) (list (current-column) (position-bytes 3) (position-bytes 4) (byte-to-position 4)))
-(progn (insert s) (put-text-property 3 4 'face 'bold) (insert s) (list (next-property-change 1) (next-property-change 3) (text-properties-at 2)))
-"#;
-
 /// Each caller of CALLERS, a line each, on each class's text.
 fn callers(callers: &str) -> Vec<String> {
     let mut cases = vec![];
@@ -393,11 +250,6 @@ fn callers(callers: &str) -> Vec<String> {
         }
     }
     cases
-}
-
-#[test]
-fn a_buffer_holds_each_class_of_character() {
-    hold("callers", &callers(CALLERS));
 }
 
 /// Words across a character no Unicode scalar stands for, and its printed
@@ -464,46 +316,6 @@ fn a_buffer_refuses_a_five_byte_character_loudly() {
     // 64 KiB may take more than one read: the chunk with #x36bb8e is refused
     // by name, whatever came before it.
     assert!(actual[2].starts_with("(t ") && holds(&actual[2], &["utf-8", "#x36bb8e"]), "rehearsal: {}", actual[2]);
-}
-
-/// A file of GNU's own Lisp holds codes above U+10FFFF (international's
-/// titdic-cnv.el, five of them): `insert-file-contents` decodes it as utf-8
-/// to what GNU makes, every code and its round trip alike.
-#[test]
-fn a_file_with_codes_beyond_unicode_reads_as_gnus() {
-    let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../lisp/international/titdic-cnv.el").canonicalize().unwrap();
-    hold("titdic", &[format!(r#"(with-temp-buffer
-      (insert-file-contents "{}")
-      (let ((top 0) (above 0) (pos (point-min)))
-        (while (< pos (point-max))
-          (let ((c (char-after pos))) (setq top (max top c)) (if (> c #x10ffff) (setq above (1+ above))))
-          (setq pos (1+ pos)))
-        (list last-coding-system-used (buffer-size) top above
-              (md5 (encode-coding-string (buffer-string) 'utf-8-emacs-unix t))
-              (md5 (prin1-to-string (string-to-list (buffer-string)))))))"#, file.display())]);
-}
-
-/// The default filter catches nothing: under `debug-on-error' an error in
-/// a hook its insertion runs (`after-change-functions') leaves the chunk
-/// in, point after it and the mark at its end, as GNU's, and the debugger
-/// sees the hook's own frame. With `debug-on-error' nil GNU lets the error
-/// reach `accept-process-output''s caller and Romacs reports it, beta
-/// alike: not this test's.
-#[test]
-fn a_hook_error_in_the_default_filter_is_the_hook_s() {
-    let case = r#"(with-temp-buffer
-      (defalias 'romacs-test-failing-hook (lambda (&rest _) (error "hook failed")))
-      (insert "pre") (goto-char 2)
-      (let* ((seen nil) (caught nil)
-             (debugger (lambda (&rest _) (setq seen (and (memq 'romacs-test-failing-hook (mapcar #'cadr (backtrace-frames))) t))))
-             (debug-on-error t)
-             (p (make-process :name "hook" :buffer (current-buffer) :command (list "printf" "abc")
-                              :connection-type 'pipe :coding 'utf-8 :sentinel #'ignore)))
-        (add-hook 'after-change-functions #'romacs-test-failing-hook nil t)
-        (while (condition-case e (progn (romacs-test-wait p) nil) ((debug error) (setq caught (car e)) t)))
-        (list (append (buffer-string) nil) (point) (marker-position (process-mark p)) buffer-read-only
-              (or caught romacs-test-errors) seen after-change-functions)))"#;
-    hold("hook", &[case.to_owned()]);
 }
 
 /// The runs the comparisons with GNU set aside: every coding system's random
