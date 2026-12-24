@@ -26,16 +26,16 @@
 (defvar Info-additional-directory-list)
 
 (defconst romacs-manuals--groups
-  '((romacs "Romacs" romacs) (guides "Guides" info) (commands "Commands" term)
+  '((romacs "Romacs" romacs) (guides "Guides" book) (commands "Commands" term)
     (administration "Administration" process) (formats "File formats" text) (concepts "Concepts" help)
-    (more-guides "More guides" info t) (chapters "Guide chapters" tag t) (programming "Programming" data t))
+    (more-guides "More guides" book t) (chapters "Guide chapters" tag t) (programming "Programming" data t))
   "The groups in order: (GROUP TITLE ICON QUIET).
 A QUIET one lists its manuals only when filtered.")
 
 (defface romacs-manuals-heading '((t :inherit (romacs-ui-mark-accent romacs-ui-section-heading)))
   "The title of a group of manuals.")
 
-(defface romacs-manuals-count '((t :inherit romacs-ui-row-muted))
+(defface romacs-manuals-count '((t :inherit romacs-ui-muted))
   "How many manuals a group has.")
 
 (defvar romacs-manuals--installed nil
@@ -78,14 +78,13 @@ has it, and the others.  A FILTER of more than a word has no best."
 
 (defun romacs-manuals--heading (group count shown)
   "The row of GROUP's heading, with COUNT manuals, SHOWN or not."
-  (pcase-let ((`(,name ,title ,icon . ,_) group)
-              (face (if shown 'romacs-manuals-heading 'romacs-manuals-count)))
-    (vector (list 'heading name) nil nil nil
-            (concat (propertize title 'face face) "  "
-                    (propertize (romacs-manuals--count count) 'face 'romacs-manuals-count)
-                    (unless shown (concat "  " (romacs-key-hints '((romacs-list-rows-filter . "to list")) 'romacs-manuals-count))))
+  (pcase-let ((`(,name ,title ,icon . ,_) group))
+    (vector (list 'heading name) nil nil
+            (unless shown (substring-no-properties (romacs-key-hints '((romacs-list-rows-filter . "to list")))))
+            (concat (if shown (propertize title 'face 'romacs-manuals-heading) title) "  "
+                    (propertize (romacs-manuals--count count) 'face 'romacs-manuals-count))
             ;; Bold, a glyph is wider than its place.
-            (romacs-icon icon (if shown 'romacs-ui-mark-accent face)))))
+            (romacs-icon icon (if shown 'romacs-ui-mark-accent 'romacs-manuals-count)))))
 
 (defun romacs-manuals--part (group rows filter)
   "GROUP's part of a list filtered by FILTER, or nil: (RANK SHOWN . LINES).
@@ -213,7 +212,7 @@ With KEEP, its filter and each window's row stay."
 (defun romacs-manuals--fit ()
   "Set the list's columns for its width."
   (setq romacs-list-rows-columns
-        `(("" 5 2) ("Manual" 4 ,(max 20 (min 36 (/ (romacs-list-columns (current-buffer)) 3)))) ("About" 3 fill :face romacs-ui-muted))))
+        `(("" 5 2) ("Manual" 4 ,(max 20 (min 32 (/ (romacs-list-columns (current-buffer)) 3)))) ("About" 3 fill :face romacs-ui-muted))))
 
 (defun romacs-manuals--redraw (&rest _)
   "Draw the list again, as after its width changed."

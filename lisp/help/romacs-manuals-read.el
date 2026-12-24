@@ -30,7 +30,7 @@
   "TEXT on one line, without its final period."
   (string-remove-suffix "." (string-trim (replace-regexp-in-string "[ \t\n]+" " " text))))
 
-(defface romacs-manuals-where '((t :inherit romacs-ui-row-muted))
+(defface romacs-manuals-where '((t :inherit romacs-ui-muted))
   "A man page's section or the guide a chapter is in, after its name.")
 
 (defun romacs-manuals-read-row (kind target name where text)
