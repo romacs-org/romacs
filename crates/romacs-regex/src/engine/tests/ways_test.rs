@@ -7,11 +7,12 @@ use crate::EmacsStr;
 use crate::case_table::CaseTable;
 use crate::engine::pattern::{CompiledPattern, regex_compile_lisp_with_translation};
 use crate::engine::run::Stop;
-use crate::engine::facts::{Run, Tables};
+use crate::engine::facts::{Facts, Run, Tables};
+use crate::engine::search::{Search, Window};
 use crate::standard::Standard;
 use crate::engine::translate::CaseTranslation;
 use crate::syntax_class::SyntaxClass;
-use crate::test_utils::{Answer, Rng, find_within, lab, match_at};
+use crate::test_utils::{Answer, Rng, as_good, find_within, lab, match_at};
 use std::cell::Cell;
 use std::sync::Arc;
 
@@ -120,6 +121,12 @@ fn impatient() -> bool {
     LOOKS.get() == 0
 }
 
+/// The work an attempt may do, the states a scan may hold, and whether every
+/// start is tried.
+const WAYS: [(Option<u64>, Option<usize>, bool); 7] = [
+    (Some(0), Some(0), false), (Some(0), None, false), (Some(0), Some(3), false), (Some(2), None, false), (Some(17), Some(0), false), (None, None, false), (None, None, true),
+];
+
 struct Case<'a> {
     pattern: &'a CompiledPattern,
     text: &'a [u8],
@@ -131,13 +138,40 @@ struct Case<'a> {
 }
 
 impl Case<'_> {
-    fn ask(&self, allowance: Option<u64>, every_start: bool) -> [Answer; 2] {
+    /// The answers with this allowance, states of a scan and filters off or on.
+    fn ask(&self, allowance: Option<u64>, states: Option<usize>, every_start: bool) -> [Answer; 2] {
         let [start, last, stop, point] = self.at;
         LOOKS.set(self.looks);
-        lab(|lab| (lab.allowance, lab.every_start, lab.quit) = (allowance, every_start, impatient), || [
+        lab(|lab| (lab.allowance, lab.states, lab.every_start, lab.quit) = (allowance, states, every_start, impatient), || [
             find_within(self.pattern, self.text, start, last.cast_signed() - start.cast_signed(), (stop, self.more), &self.table, point),
             match_at(self.pattern, self.text, start, stop, &self.table, point, self.more),
         ]).0
+    }
+
+    /// Where the match a forward search finds lies, and that of its groups,
+    /// when one search sees the text in pieces that end at random.
+    fn in_pieces(&self, multibyte: bool, states: usize, rng: &mut Rng) -> Option<Vec<Option<(usize, usize)>>> {
+        let ([mut from, last, stop, mark], facts) = (self.at, Facts::new(&self.table as &dyn Tables));
+        let places = starts(self.text, multibyte);
+        let mut search = Search::default();
+        search.matcher().allowance = Some(0);
+        search.matcher().set_states(Some(states));
+        let mut end = from;
+        while from <= last {
+            // The character before the start is always there.
+            let low = places.iter().rev().find(|&&at| at < from).copied().unwrap_or(0);
+            end = places.iter().copied().filter(|&at| at > end).nth(rng.below(3)).unwrap_or(stop).min(stop);
+            let text = &self.text[low..if end == stop { self.text.len() } else { end }];
+            let window = Window { text, stop: end - low, more: end < stop, base: low, facts: Some(&facts), mark, quit: &|| false };
+            match search.find(self.pattern, window, from - low, last - low) {
+                Ok(Some(_)) => return Some(search.groups().map(|group| group.map(|(start, end)| (start + low, end + low))).collect()),
+                Ok(None) if end == stop => return None,
+                Ok(None) => from = end,
+                Err(Stop::More(at)) => from = low + at,
+                Err(stop) => panic!("{stop:?}"),
+            }
+        }
+        None
     }
 }
 
@@ -161,7 +195,7 @@ fn case<'a>(pattern: &'a CompiledPattern, text: &'a [u8], multibyte: bool, rng: 
 }
 
 #[derive(Debug, Default)]
-struct Tally { compared: usize, matched: usize, more: usize, slow: usize }
+struct Tally { compared: usize, matched: usize, more: usize, slow: usize, pieces: usize }
 
 fn compare(seed: u64, patterns: usize) -> Tally {
     let mut rng = Rng(seed);
@@ -179,13 +213,25 @@ fn compare(seed: u64, patterns: usize) -> Tally {
         for _ in 0..6 {
             let text: Vec<u8> = (0..rng.below(13)).flat_map(|_| letters(of_text)[rng.below(letters(of_text).len())]).copied().collect();
             let case = case(&pattern, &text, of_text, &mut rng);
-            let alone = case.ask(Some(u64::MAX), false);
+            let alone = case.ask(Some(u64::MAX), None, false);
             if alone.iter().any(|answer| matches!(answer, Err(Stop::Quit))) { tally.slow += 1; continue; }
-            for (allowance, every_start) in [(Some(0), false), (Some(2), false), (Some(17), false), (None, false), (None, true)] {
+            for (allowance, states, every_start) in WAYS {
                 // With every start tried, others may need the text to come.
                 if every_start && case.more { continue; }
-                assert_eq!(case.ask(allowance, every_start), alone, "{allowance:?} {every_start}: {:?} (multibyte {of_pattern}) on {:?} (multibyte {of_text}), {:?} {:x}, more {}",
+                let other = case.ask(allowance, states, every_start);
+                assert!(as_good(&other[0], &alone[0], case.at[0]) && other[1] == alone[1],
+                    "{allowance:?} {states:?} {every_start}: {other:?}, not {alone:?}: {:?} (multibyte {of_pattern}) on {:?} (multibyte {of_text}), {:?} {:x}, more {}",
                     String::from_utf8_lossy(&source), String::from_utf8_lossy(&text), case.at, case.table.places, case.more);
+            }
+            if !case.more && case.at[0] <= case.at[1] && case.at[1] <= case.at[2] && let Ok(whole) = &alone[0] {
+                let whole = whole.as_ref().map(|(_, found)| {
+                    found.start.iter().zip(&found.end).map(|(&start, &end)| Some((usize::try_from(start).ok()?, usize::try_from(end).ok()?))).collect()
+                });
+                for states in [0, 3, 1000] {
+                    assert_eq!(case.in_pieces(of_text, states, &mut rng), whole, "in pieces, {states}: {:?} (multibyte {of_pattern}) on {:?} (multibyte {of_text}), {:?} {:x}",
+                        String::from_utf8_lossy(&source), String::from_utf8_lossy(&text), case.at, case.table.places);
+                }
+                tally.pieces += 1;
             }
             tally.compared += 1;
             tally.matched += usize::from(matches!(alone[0], Ok(Some(_))));
@@ -198,7 +244,7 @@ fn compare(seed: u64, patterns: usize) -> Tally {
 #[test]
 fn attempts_and_lockstep_agree_over_any_text() {
     let tally = compare(0x2026_1228, 6000);
-    assert!(tally.compared > 20_000 && tally.matched > 5000 && tally.more > 2000 && tally.slow < 200, "{tally:?}");
+    assert!(tally.compared > 20_000 && tally.matched > 5000 && tally.more > 2000 && tally.slow < 200 && tally.pieces > 5000, "{tally:?}");
 }
 
 /// Patterns and texts as small as those above never do much in a row. These
@@ -299,7 +345,7 @@ fn compare_large(seed: u64, patterns: usize) -> Tally {
         for _ in 0..2 {
             let text = Large { rng: &mut rng, out: Vec::new() }.text();
             let case = Case { more: false, looks: 120, ..case(&pattern, &text, true, &mut rng) };
-            let [alone, at_once, usual] = [Some(u64::MAX), Some(0), None].map(|allowance| case.ask(allowance, false));
+            let [alone, at_once, usual] = [Some(u64::MAX), Some(0), None].map(|allowance| case.ask(allowance, None, false));
             for (one, other) in [(&alone, &at_once), (&alone, &usual), (&at_once, &usual)].iter().flat_map(|(one, other)| one.iter().zip(*other)) {
                 if one.is_err() || other.is_err() { tally.slow += 1; continue; }
                 assert_eq!(one, other, "{:.300} on {} bytes, {:?} {:x}", String::from_utf8_lossy(&source), text.len(), case.at, case.table.places);

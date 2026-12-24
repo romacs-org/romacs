@@ -14,18 +14,20 @@ use super::super::gap;
 use super::super::program::{Inst, Mode, NO_NODE, Node};
 use super::super::search::Found;
 use super::super::facts::text_char;
-use super::{End, Flow, Machine, Pace, STACK_KEPT, STRETCH, Stop, UNSET, slot_work};
+use super::{End, Flow, Machine, Matcher, Pace, STACK_KEPT, STRETCH, Stop, UNSET, slot_work};
 use std::ops::Range;
 
 /// The least a backward search looks back at once.
 const BACK: usize = 64;
+/// How far a scan looks back first: that costs it as much as BACK does paths.
+const SPAN: usize = 1 << 12;
 /// Bytes a scan for the next start passes between looks for `C-g`.
 const FAR: usize = 1 << 16;
 
 /// Where a path goes on, after so many bytes of a literal or characters of a
 /// one-character loop there, and the start it came from.
 #[derive(Clone, Copy)]
-struct Path {
+pub(super) struct Path {
     pc: u32,
     passed: u32,
     start: usize,
@@ -102,6 +104,8 @@ impl Pool {
 pub(super) struct Crowd {
     /// Paths are being followed at once.
     pub(super) on: bool,
+    /// Only where they go matters: they keep no slots.
+    pub(super) blind: bool,
     /// The starts of this window decided so.
     pub(super) tried: Range<usize>,
     /// How far back to look next.
@@ -152,6 +156,23 @@ impl Crowd {
         self.step += 1;
     }
 
+    /// Bring the paths at PLACES to D, blind.
+    pub(super) fn gather(&mut self, states: usize, d: usize, places: &[(u32, u32)]) {
+        self.advance(states);
+        self.blind = true;
+        self.held = CHANGED;
+        self.now.clear();
+        self.now.extend(places.iter().map(|&(pc, passed)| Path { pc, passed, start: d, slots: BLANK }));
+    }
+
+    /// The PLACES the paths have gone to, and where that is in the text, if any
+    /// has gone on.
+    pub(super) fn scattered(&self, places: &mut Vec<(u32, u32)>) -> Option<usize> {
+        places.clear();
+        places.extend(self.next.iter().map(|path| (path.pc, path.passed)));
+        (!places.is_empty()).then_some(self.at)
+    }
+
     pub(super) fn shrink(&mut self) {
         for paths in [&mut self.now, &mut self.next] {
             paths.clear();
@@ -169,32 +190,110 @@ impl Crowd {
     }
 }
 
+impl Matcher {
+    /// The starts from LOW to HIGH have been looked at together, and the text
+    /// up to D for that.
+    pub(super) fn has_read(&mut self, low: usize, high: usize, d: usize) {
+        // At least what this one read: then each decides as many bytes as the
+        // one before it read, and all read at most three times the text, about
+        // twice as measured. At least twice as far, so that they are few.
+        self.crowd.back = (2 * (high - low)).max(d + 1 - low);
+        self.at = low;
+        self.saw(d);
+    }
+}
+
 impl Machine<'_> {
     /// The match of the first start from POS to LAST that has one, among those
     /// decided before no path is left.
     #[cold]
     #[inline(never)]
     pub(super) fn together(&mut self, pos: usize, last: usize) -> Result<Option<Found>, Stop> {
+        self.at_once();
+        let before = self.matcher.work;
+        let (low, high) = self.stretch_at(pos, last);
+        let found = self.sweep(low, high, last >= pos);
+        self.end_at_once(low);
+        self.matcher.apart += self.matcher.work - before;
+        found
+    }
+
+    /// Whether some match may start at POS, or for all a scan can say, at one
+    /// of the starts to look at with it, up to LAST. Those before it have none.
+    #[cold]
+    #[inline(never)]
+    pub(super) fn look_ahead(&mut self, pos: usize, last: usize) -> Result<bool, Stop> {
+        self.at_once();
+        let seen = if last >= pos { self.scan_on(pos, last) } else { self.scan_back(pos, last) };
+        self.end_at_once(pos);
+        let (tried, some) = seen?;
+        let first = if last >= pos { some.contains(&pos) } else { tried.is_empty() };
+        let matcher = &mut *self.matcher;
+        (matcher.crowd.tried, matcher.scan.some) = (tried, some);
+        matcher.scan.spent = matcher.work - matcher.apart;
+        Ok(first)
+    }
+
+    /// The starts from POS to LAST that have no match, and those which may.
+    fn scan_on(&mut self, pos: usize, last: usize) -> Result<(Range<usize>, Range<usize>), Stop> {
+        Ok(match self.scan(pos, last) {
+            // A start past the stop is out of its sight.
+            Ok(None) => (pos..last.min(self.subject.stop.max(pos)) + 1, 0..0),
+            Ok(Some(first)) => (pos..first, first..usize::MAX),
+            Err(End::Stopped(stop)) => return Err(stop),
+            Err(_) => (0..0, pos..usize::MAX),
+        })
+    }
+
+    /// The same backward, from POS down to LAST: some more at a time while
+    /// there are none, and then less.
+    fn scan_back(&mut self, pos: usize, last: usize) -> Result<(Range<usize>, Range<usize>), Stop> {
+        let (mut high, mut span, mut more) = (pos, SPAN, 4);
+        loop {
+            let low = self.char_from(if high - last <= span { last } else { high - span }, high);
+            let seen = self.scan(low, high);
+            // The next is of other starts.
+            self.matcher.scan.rest = None;
+            match seen {
+                Ok(None) if low == last => return Ok((low..pos + 1, 0..0)),
+                Ok(None) => (high, span) = (self.char_before(low), span * more),
+                Err(End::Stopped(Stop::Quit)) => return Err(Stop::Quit),
+                // Which start wants more text, or all there is to know, only
+                // the paths themselves can tell.
+                Ok(Some(_)) | Err(End::Stopped(_)) if high - low > BACK => (span, more) = ((high - low) / 8, 1),
+                _ => return Ok((high + 1..pos + 1, low..high + 1)),
+            }
+        }
+    }
+
+    /// From here on paths are followed at once.
+    fn at_once(&mut self) {
         let matcher = &mut *self.matcher;
         matcher.settle(matcher.fuel);
-        let before = matcher.work;
         // What an attempt held is gone before the paths need room.
         matcher.drop_stacks();
         if !matcher.busy() { matcher.start_busy(self.program); }
         matcher.pace = Pace::Broke;
         matcher.crowd.on = true;
-        // A few bytes only for a test of where one look back meets the next.
-        let shortest = if matcher.forced().is_some_and(|work| work > 0) { 2 } else { BACK };
-        let back = matcher.crowd.back.max(shortest);
-        let (low, high) = if last >= pos { (pos, last) } else { (self.char_from(if pos - last <= 2 * back { last } else { pos - back }, pos), pos) };
-        let found = self.sweep(low, high, last >= pos);
+    }
+
+    /// The starts from LOW on have been looked at so.
+    fn end_at_once(&mut self, low: usize) {
         let matcher = &mut *self.matcher;
         matcher.crowd.on = false;
         matcher.settle(matcher.fuel);
-        matcher.apart += matcher.work - before;
         matcher.dirty = true;
-        matcher.at = pos.min(low);
-        found
+        matcher.at = low;
+    }
+
+    /// The starts to decide at once from POS on, up to LAST: backward, twice as
+    /// many as the last time.
+    fn stretch_at(&self, pos: usize, last: usize) -> (usize, usize) {
+        if last >= pos { return (pos, last); }
+        // A few bytes only for a test of where one look back meets the next.
+        let shortest = if self.matcher.forced().is_some_and(|work| work > 0) { 2 } else { BACK };
+        let back = self.matcher.crowd.back.max(shortest);
+        (self.char_from(if pos - last <= 2 * back { last } else { pos - back }, pos), pos)
     }
 
     /// The match of the best start from LOW to HIGH, the first FORWARD and the
@@ -217,16 +316,11 @@ impl Machine<'_> {
             std::mem::swap(&mut crowd.now, &mut crowd.next);
             let idle = crowd.now.is_empty();
             if d >= stop || idle && (forward || d >= high) { break; }
-            d = if idle { self.next_start(d, high)? } else { self.matcher.crowd.at };
+            d = if idle { self.next_start(d + self.length(d), high)? } else { self.matcher.crowd.at };
         }
         let matcher = &mut *self.matcher;
         matcher.crowd.tried = low..if forward { d + 1 } else { high + 1 };
-        // At least what this one read: then each decides as many bytes as the
-        // one before it read, and all read at most three times the text, about
-        // twice as measured. At least twice as far, so that they are few.
-        matcher.crowd.back = (2 * (high - low)).max(d + 1 - low);
-        matcher.at = low;
-        matcher.saw(d);
+        matcher.has_read(low, high, d);
         if best.is_some() { matcher.slots.copy_from_slice(&matcher.crowd.best); }
         Ok(best)
     }
@@ -264,9 +358,8 @@ impl Machine<'_> {
         assert!(program.room() <= super::super::program::PATHS_ROOM);
     }
 
-    /// The next position past D, at most HIGH, that a match can start at.
-    fn next_start(&mut self, d: usize, high: usize) -> Result<usize, Stop> {
-        let next = d + text_char(self.subject.text, d, self.reader.multibyte).map_or(1, |(_, len)| len);
+    /// The first position from NEXT on, at most HIGH, that a match can start at.
+    pub(super) fn next_start(&mut self, next: usize, high: usize) -> Result<usize, Stop> {
         let text = &self.subject.text[..high.min(self.subject.stop)];
         let (Some(scan), Some(rest)) = (&self.program.scan, text.get(next..)) else { return Ok(next.min(high)) };
         for (n, some) in rest.chunks(FAR).enumerate() {
@@ -278,14 +371,25 @@ impl Machine<'_> {
         Ok(high)
     }
 
+    /// The length of the character at D.
+    pub(super) fn length(&self, d: usize) -> usize {
+        text_char(self.subject.text, d, self.reader.multibyte).map_or(1, |(_, len)| len)
+    }
+
     /// The first position from LOW to HIGH that is not inside a character.
     fn char_from(&self, low: usize, high: usize) -> usize {
         let text = self.subject.text;
         (low..high).find(|&at| !self.reader.multibyte || text.get(at).is_none_or(|b| b & 0xC0 != 0x80)).unwrap_or(high)
     }
 
+    /// Where the character before D begins.
+    fn char_before(&self, d: usize) -> usize {
+        let text = self.subject.text;
+        (0..d).rev().find(|&at| !self.reader.multibyte || text[at] & 0xC0 != 0x80).unwrap_or(0)
+    }
+
     /// Take every path at D one character on, and a new start with them.
-    fn step(&mut self, d: usize, forward: bool, high: usize, best: &mut Option<Found>) -> Result<(), Stop> {
+    pub(super) fn step(&mut self, d: usize, forward: bool, high: usize, best: &mut Option<Found>) -> Result<(), Stop> {
         let begins = d <= high && (d >= self.subject.stop || self.program.first[0].has(self.subject.text[d]));
         let start = Path { pc: 0, passed: 0, start: d, slots: BLANK };
         self.matcher.crowd.here = d;

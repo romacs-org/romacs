@@ -150,6 +150,12 @@ pub(crate) struct Program {
     pub(crate) alone: bool,
     /// Has a count above one.
     pub(crate) counted: bool,
+    /// A scan can tell something of it: it cannot match nothing just anywhere,
+    /// nor does it count the turns of a loop over more than a character, which
+    /// a set of paths does not know.
+    pub(crate) scans: bool,
+    /// Asks where the caller's mark is.
+    pub(crate) placed: bool,
     /// The slots a path keeps from one position to the next.
     pub(crate) kept: usize,
     pub(crate) backrefs: bool,
@@ -363,6 +369,8 @@ impl Program {
             scopes: scopes(&draft.insts, draft.slots),
             alone: false,
             counted: false,
+            scans: !has(|inst| matches!(inst, Inst::Inc { .. })) && (!draft.nullable || has(|inst| matches!(inst, Inst::Assert(_)))),
+            placed: has(|inst| matches!(inst, Inst::Assert(Mark::Placed))),
             written: 0,
             kept: 0,
             states: 0,
