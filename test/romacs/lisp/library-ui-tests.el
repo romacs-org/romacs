@@ -201,6 +201,12 @@ Idle timers run in no batch session by themselves."
       (check 1)
       (should (= (window-start) (point-min))))))
 
+(ert-deftest library-ui-count-of-a-part-says-there-are-more ()
+  (let ((library-ui-filter-limit 100))
+    (library-ui-tests--with (library-ui-tests--books 300)
+      (library-ui-tests--keys "/ book RET")
+      (should (equal (library-ui-tests--result-count) '(100 . t))))))
+
 ;;;; Places
 
 (ert-deftest library-ui-quitting-a-search-goes-back ()
@@ -229,6 +235,11 @@ Idle timers run in no batch session by themselves."
     (let ((selected (library-ui-tests--selected)))
       (library-ui-tests--keys "/ b o o C-g")
       (should (string-search "Continue" (buffer-string)))
+      (should (equal selected (library-ui-tests--selected)))
+      ;; A window that goes while the query is asked for takes its place with it.
+      (let ((gone (split-window-below)))
+        (minibuffer-with-setup-hook (lambda () (delete-window gone))
+          (library-ui-tests--keys "/ b o o C-g")))
       (should (equal selected (library-ui-tests--selected))))))
 
 (ert-deftest library-ui-refresh-keeps-every-screen-at-its-item ()

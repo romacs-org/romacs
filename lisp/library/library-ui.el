@@ -450,7 +450,7 @@ Quitting shows what was shown, each window where it was."
               romacs-list-selection-box (lambda (_row) library-ui-results-box)
               romacs-list-rows-columns '(("Item" 1 nil))
               romacs-list-rows-limit library-ui-filter-limit
-              romacs-list-rows-slice 40
+              romacs-list-rows-slice 10
               romacs-list-redraw-function #'library-ui--redraw
               romacs-list-shown-function (lambda () (library-ui--redraw t))
               romacs-list-empty-function #'library-ui--none
