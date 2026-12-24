@@ -123,7 +123,7 @@ impl WgpuRenderer {
         let mut glyphs = glyphs.enumerate().peekable();
         let mut previous = None;
         while let Some((index, glyph)) = glyphs.next() {
-            let boxes = rows.under(glyph);
+            let boxes = rows.under(glyph, &glyphs);
             self.push_glyph(&mut out, params, (&bands, boxes), glyph);
             let next = glyphs.peek().map(|(_, g)| *g);
             text.tessellate_glyph(&mut out.text, (index, glyph), [previous, next], boxes);

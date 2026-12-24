@@ -335,14 +335,14 @@ fn rows_kept_while_a_box_scrolls_equal_the_frame_drawn_whole() {
 fn a_row_looks_through_the_frame_s_boxes_at_most_once() {
     let Some(mut h) = try_harness() else { eprintln!("SKIP: no GPU adapter"); return };
     h.renderer.set_scale_factor(1.0);
-    // Each row in a box of its own, small characters among its large ones.
+    // Each row in a box of its own, small characters before its large ones.
     let blocks: Vec<_> = (0..5_u8).map(|row| block(Rect::new(4.0, f32::from(row) * ROW, 80.0, ROW))).collect();
     let mut shown = frame(1.0, &TEXT, &blocks);
-    shown.edit_glyphs(|glyph| if let FrameGlyph::Char { char: 'W', y, height, .. } = glyph { (*y, *height) = (*y + 2.0, *height - 2.0); });
+    shown.edit_glyphs(|glyph| if let FrameGlyph::Char { x, y, height, .. } = glyph && *x < 12.0 { (*y, *height) = (*y + 7.0, 2.0); });
     h.atlas.set_current_frame_fonts(shown.font_bindings());
     let before = call_count::of(cost::ROW_BOX_PICKS);
     let drawn = whole(&mut h, &shown, 1.0, false);
     let picks = call_count::of(cost::ROW_BOX_PICKS) - before;
-    assert!((1..=5).contains(&picks), "{picks} times for 5 rows");
+    assert_eq!(picks, 5, "once a row");
     assert_eq!(px(&drawn, 60, 45)[..3], rgb(FILL), "the last row stands on its box");
 }

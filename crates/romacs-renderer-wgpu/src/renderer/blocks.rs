@@ -47,27 +47,43 @@ impl<'f> RowBoxes<'f> {
         Self { frame, row: None, boxes: vec![] }
     }
 
-    /// The boxes that may lie under GLYPH or its ink: none under the
-    /// window's chrome.
-    pub(super) fn under(&mut self, glyph: &FrameGlyph) -> &[&'f TextBlock] {
-        if self.frame.blocks.is_empty() || glyph.row_role().is_none_or(GlyphRowRole::is_chrome) { return &[]; }
-        let Some((window, cell)) = glyph.window_id().zip(glyph.box_rect()) else { return &[] };
+    /// The boxes that may lie under GLYPH or its ink, REST the glyphs after
+    /// it: none under the window's chrome.
+    pub(super) fn under<'g>(&mut self, glyph: &FrameGlyph, rest: &(impl Iterator<Item = (usize, &'g FrameGlyph)> + Clone)) -> &[&'f TextBlock] {
+        if self.frame.blocks.is_empty() { return &[]; }
+        let Some((window, cell)) = text_cell(glyph) else { return &[] };
         let kept = self.row.is_some_and(|(of, top, bottom)| of == window && top <= cell.y - REACH && cell.bottom() + REACH <= bottom);
-        if !kept { self.pick(window, cell); }
+        if !kept { self.pick(window, row_extent(window, cell, rest.clone().map(|(_, glyph)| glyph))); }
         &self.boxes
     }
 
-    /// Pick the boxes of WINDOW a row and more around CELL, so that the smaller
-    /// and larger characters of its row find theirs too.
-    fn pick(&mut self, window: DisplayWindowId, cell: Rect) {
-        let room = cell.height + REACH;
-        let (top, bottom) = (cell.y - room, cell.bottom() + room);
+    /// Pick the boxes of WINDOW a row from TOP to BOTTOM may stand on.
+    fn pick(&mut self, window: DisplayWindowId, (top, bottom): (f32, f32)) {
+        let (top, bottom) = (top - REACH, bottom + REACH);
         crate::cost::add(crate::cost::ROW_BOX_PICKS, 1);
         self.boxes.clear();
         self.boxes.extend(self.frame.blocks.iter().filter(|block| block.window == window && top < block.bounds.bottom() && block.bounds.y < bottom));
         self.boxes.sort_by_key(|block| block.depth);
         self.row = Some((window, top, bottom));
     }
+}
+
+/// A text row's GLYPH's window and cell: None for the window's chrome.
+fn text_cell(glyph: &FrameGlyph) -> Option<(DisplayWindowId, Rect)> {
+    if glyph.row_role().is_none_or(GlyphRowRole::is_chrome) { return None; }
+    glyph.window_id().zip(glyph.box_rect())
+}
+
+/// The top and bottom of the row of WINDOW that CELL starts, its other
+/// glyphs, of whatever size, the first of REST: those that reach into it.
+/// Rows that only touch, or overlap by less than a pixel, are two.
+fn row_extent<'g>(window: DisplayWindowId, cell: Rect, rest: impl Iterator<Item = &'g FrameGlyph>) -> (f32, f32) {
+    let mut extent = (cell.y, cell.bottom());
+    for (of, cell) in rest.filter_map(text_cell) {
+        if of != window || cell.y > extent.1 - 1.0 || cell.bottom() < extent.0 + 1.0 { break; }
+        extent = (extent.0.min(cell.y), extent.1.max(cell.bottom()));
+    }
+    extent
 }
 
 /// The background of the window whose BOXES show behind GLYPH, when one does.
