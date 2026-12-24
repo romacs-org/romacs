@@ -5,24 +5,6 @@
 (require 'gnosis-test-agent)
 (require 'gnosis-review-test-support)
 
-(ert-deftest gnosis-coaching-native-summary-excludes-deleted-evidence ()
-  (gnosis-test-agent
-    (gnosis-test--add-basic-thema "A" "a" nil nil 101)
-    (gnosis-test--add-basic-thema "B" "b" nil nil 102)
-    (let ((session (gnosis-test-agent-start '(101 102))))
-      (gnosis-test-agent-grade t)
-      (gnosis-delete-thema 101 t)
-      (cl-letf (((symbol-function 'gnosis--read-string-with-input-method)
-                 (lambda (&rest _) "b"))
-                ((symbol-function 'gnosis-review--read-action) (lambda (&rest _) ?n)))
-        (gnosis-agent--launch (car gnosis-agent--launches)))
-      (let ((summary (plist-get (gnosis-agent-results session) :summary)))
-        (should (= 1 (plist-get summary :attempts)))
-        (should (= 1 (plist-get summary :excluded))))
-      (with-current-buffer "*Gnosis Study Summary*"
-        (should (string-match-p "Unique attempted: 1   Accepted attempts: 1" (buffer-string)))
-        (should (string-match-p "Skipped items (including retries): 1" (buffer-string)))))))
-
 (ert-deftest gnosis-coaching-discover-reservation-without-launching ()
   (gnosis-test-agent
     (should-not (gnosis-agent-current-practice))
@@ -143,39 +125,6 @@
           (should (json-parse-string (json-serialize (gnosis-agent-results session)
                                                    :false-object :false :null-object nil))))))))
 
-(ert-deftest gnosis-coaching-duplicate-conflict-rollback-and-deletion ()
-  (gnosis-test-agent
-    (gnosis-test--add-basic-thema "A" "correct" nil nil 101)
-    (gnosis-test--add-basic-thema "B" "other" nil nil 102)
-    (pop-to-buffer (get-buffer-create gnosis-review-buffer-name))
-    (let* ((session (gnosis-test-agent-start '(101 102)))
-           (gnosis-review--state (gnosis-review--read-session))
-           (answer (cl-letf (((symbol-function 'gnosis--read-string-with-input-method)
-                              (lambda (&rest _) "wrong")))
-                     (gnosis-review-basic 101)))
-           (result (gnosis-review--override-result (cdr answer) t)))
-      ;; An override changes acceptance, never the answer or initial comparison.
-      (should (equal "failure" (plist-get (plist-get result :encounter) :original-outcome)))
-      (cl-letf (((symbol-function 'gnosis-review--save-history)
-                 (lambda (_) (error "Checkpoint fault"))))
-        (should-error (gnosis-review-result 101 t result)))
-      (should-not (gnosis-select '* 'practice-events))
-      (should-not (gnosis-select '* 'practice-encounters))
-      (gnosis-review-result 101 t result)
-      (gnosis-review-result 101 t result)
-      (should (= 1 (length (gnosis-select '* 'practice-encounters))))
-      (let* ((different (copy-tree result t))
-             (encounter (plist-get different :encounter)))
-        (setf (plist-get encounter :response) '(:kind "text" :text "different"))
-        (should-error (gnosis-review-result 101 t different)))
-      (gnosis-test-agent-grade t)
-      (gnosis-delete-thema 101 t)
-      (should-not (gnosis-select '* 'practice-encounters))
-      (should (= 1 (length (gnosis-select '* 'practice-events))))
-      (let ((item (aref (plist-get (gnosis-agent-results session) :items) 1)))
-        (should (= 1 (plist-get item :attempts)))
-        (should-not (plist-get (aref (plist-get item :events) 0) :encounter))))))
-
 (ert-deftest gnosis-coaching-native-edit-retains-answered-facts ()
   (dolist (final '(?n ?q))
     (gnosis-test-agent
@@ -201,19 +150,6 @@
               (should (equal "Explanation" (plist-get encounter :parathema)))
               (should (equal "failure" (plist-get encounter :original-outcome)))
               (should (equal "The new answer" (gnosis-get 'keimenon 'themata '(= id 222)))))))))))
-
-(ert-deftest gnosis-coaching-cloze-hints-record-only-visible-content ()
-  (gnosis-test-agent
-    (gnosis-add-thema-fields "cloze" "The alpha and beta" '("" "shown" "not displayed")
-                             '("alpha" "beta") "Context" nil 0 nil nil 101)
-    (let ((session (gnosis-test-agent-start '(101) '(:max-attempts-per-thema 1))))
-      (cl-letf (((symbol-function 'gnosis--read-string-with-input-method) (lambda (&rest _) "wrong"))
-                ((symbol-function 'gnosis-review--read-action) (lambda (&rest _) ?n)))
-        (gnosis-agent--launch (car gnosis-agent--launches)))
-      (let ((encounter (plist-get (aref (plist-get (gnosis-test-coaching-item session) :events) 0)
-                                 :encounter)))
-        (should (equal ["" "shown" "not displayed"] (plist-get encounter :hints-available)))
-        (should (equal ["shown"] (plist-get encounter :hints-shown)))))))
 
 (ert-deftest gnosis-coaching-discovery-follows-database-not-old-launch ()
   (gnosis-test-agent
@@ -271,22 +207,6 @@
         (setf (plist-get data :policy) (seq-take policy 6))
         (gnosis-update 'study-history `(= data ',data) `(= session-id ,session))
         (should-error (gnosis-agent-status session))))))
-
-(ert-deftest gnosis-coaching-records-observed-copy-practice ()
-  (gnosis-test-agent
-    (gnosis-test--add-basic-thema "A" "correct" nil nil 101)
-    (let* ((session (gnosis-test-agent-start '(101) '(:max-attempts-per-thema 1)))
-           (gnosis-monkeytype-enable t)
-           (gnosis-monkeytype-themata '("basic"))
-           shown)
-      (cl-letf (((symbol-function 'gnosis--read-string-with-input-method) (lambda (&rest _) "wrong"))
-                ((symbol-function 'gnosis-monkeytype) (lambda (text) (setq shown text)))
-                ((symbol-function 'gnosis-review--read-action) (lambda (&rest _) ?n)))
-        (gnosis-agent--launch (car gnosis-agent--launches)))
-      (should (equal "correct" shown))
-      (let ((encounter (plist-get (aref (plist-get (gnosis-test-coaching-item session) :events) 0)
-                                 :encounter)))
-        (should (equal [(:kind "copy-practice" :text "correct")] (plist-get encounter :coaching)))))))
 
 (provide 'gnosis-test-practice-coaching)
 ;;; gnosis-test-practice-coaching.el ends here

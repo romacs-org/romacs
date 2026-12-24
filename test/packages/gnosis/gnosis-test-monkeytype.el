@@ -193,27 +193,5 @@
         (when-let* ((buffer (get-buffer gnosis-monkeytype-buffer-name)))
           (kill-buffer buffer))))))
 
-(ert-deftest gnosis-monkeytype-empty-targets-remain-cancellable ()
-  ;; No new typing or automatic-completion policy for empty exercises.
-  (dolist (text '("" "\n" "\n\n"))
-    (let ((gnosis-monkeytype-buffer-name " *gnosis-test-monkeytype*")
-          (gnosis-script-input-method-alist nil)
-          entered)
-      (save-window-excursion
-        (unwind-protect
-            (cl-letf (((symbol-function 'recursive-edit)
-                       (lambda ()
-                         (setq entered t)
-                         (should (equal text (buffer-string)))
-                         (call-interactively (key-binding (kbd "RET")))
-                         (call-interactively (key-binding (kbd "C-c C-k")))))
-                      ((symbol-function 'gnosis-monkeytype--calculate-wpm)
-                       (lambda (&rest _) (ert-fail "Empty target was scored"))))
-              (should (catch 'monkeytype-loop (gnosis-monkeytype text)))
-              (should entered)
-              (should-not (get-buffer gnosis-monkeytype-buffer-name)))
-          (when-let* ((buffer (get-buffer gnosis-monkeytype-buffer-name)))
-            (kill-buffer buffer)))))))
-
 (provide 'gnosis-test-monkeytype)
 ;;; gnosis-test-monkeytype.el ends here

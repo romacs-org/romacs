@@ -9,7 +9,8 @@
 
 ;;; Code:
 
-(require 'gnosis-test-interaction-integration)
+(require 'gnosis-test-dashboard-marks)
+(require 'gnosis-test-dashboard-owner)
 (require 'gnosis-review)
 
 (defun gnosis-test-dashboard-file--draft ()

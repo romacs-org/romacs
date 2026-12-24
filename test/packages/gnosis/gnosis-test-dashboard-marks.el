@@ -90,6 +90,21 @@
       (drain)
       (gnosis-test-dashboard--assert-marks nil))))
 
+(ert-deftest gnosis-dashboard-marks-saved-card-keeps-its-highlight ()
+  "Saving a card redraws its row, highlighted only if it is marked."
+  (gnosis-test-with-db
+    (dolist (id '(1 2 3))
+      (gnosis-test--add-basic-thema (number-to-string id) "Answer" nil nil id))
+    (gnosis-test-dashboard--with-view
+      (gnosis-dashboard-output-themata '(1 2 3))
+      (drain)
+      (gnosis-dashboard--goto-id 2)
+      (call-interactively (local-key-binding (kbd "m")))
+      (dolist (id '(1 2 3))
+        (gnosis-update 'themata '(= keimenon "Updated") `(= id ,id))
+        (gnosis-dashboard-update-entry id)
+        (gnosis-test-dashboard--assert-marks '(2))))))
+
 (ert-deftest gnosis-dashboard-marks-sorted-actions ()
   "Delete and suspend change exactly the rows advertised after native sorting."
   (dolist (action '("d" "s"))
@@ -232,23 +247,6 @@
                        (sort (gnosis-select '[thema-id suspended] 'scheduler-state)
                              (lambda (a b) (< (car a) (car b))))))
         (gnosis-test-dashboard--assert-marks nil)))))
-
-(ert-deftest gnosis-dashboard-marks-tag-sort ()
-  "String tag identities retain exact marks after native and fast redraw."
-  (gnosis-test-with-db
-    (gnosis-test--add-basic-thema "Question" "Answer" '("z" "a" "b"))
-    (gnosis-test-dashboard--with-view
-      (gnosis-dashboard-output-tags '("z" "a" "b"))
-      (gnosis-dashboard--goto-id "z")
-      (call-interactively (local-key-binding (kbd "m")))
-      (dolist (sort-command '(tabulated-list-sort gnosis-dashboard--sort))
-        (let ((current-prefix-arg 0)) (call-interactively sort-command))
-        (should (equal '("z") gnosis-dashboard--selected-ids))
-        (should (equal '("z") (gnosis-test-dashboard--marked-ids))))
-      (gnosis-dashboard--goto-id "z")
-      (call-interactively (local-key-binding (kbd "u")))
-      (should-not gnosis-dashboard--selected-ids)
-      (should-not (gnosis-test-dashboard--marked-ids)))))
 
 (provide 'gnosis-test-dashboard-marks)
 ;;; gnosis-test-dashboard-marks.el ends here

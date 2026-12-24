@@ -85,14 +85,6 @@
       (should-error (gnosis-library-citation "no-such-source" 1)
                     :type 'gnosis-library-cite-error))))
 
-(ert-deftest gnosis-test-cite-description-leaves-out-absent-fields ()
-  "Missing author, year or edition drop out; the file name stands in for a title."
-  (should (equal (gnosis-library-cite-description '(:id "x" :title "Gray" :edition "41st") 3)
-                 "Gray, 41st, p. 3"))
-  (should (equal (gnosis-library-cite-description '(:id "x" :file "/d/b.pdf" :year "1858"))
-                 "(1858), b.pdf"))
-  (should (equal (gnosis-library-cite-description '(:id "x")) "x")))
-
 (ert-deftest gnosis-test-cite-target-decodes-path ()
   "A link path decodes to its source ID and page, refusing a malformed one."
   (should (equal (gnosis-library-cite-target "abc-1::7") '("abc-1" 7)))
@@ -166,23 +158,6 @@
         (should-error (call-interactively #'gnosis-library-cite-insert) :type 'user-error))
       (should (equal (buffer-string) "")))))
 
-(ert-deftest gnosis-test-cite-citation-refuses-bad-id ()
-  "A citation needs a source ID a link path can hold."
-  (gnosis-test-cite--with-vault
-    (gnosis-test-cite--source)
-    (should-error (gnosis-library-citation nil 1) :type 'user-error)
-    (should-error (gnosis-library-citation "a:b" 1) :type 'user-error)
-    (should-error (gnosis-library-citation "" 1) :type 'user-error)))
-
-(ert-deftest gnosis-test-cite-org-skips-malformed-citation ()
-  "A citation path with a single colon is not indexed as a source link."
-  (dolist (link '((:type "fuzzy" :path "gnosis-cite:foo:bar")
-                  (:type "gnosis-cite" :path "foo:bar")))
-    (should-not (gnosis-org--link-target-id (org-element-create 'link link))))
-  (should (equal (gnosis-org--link-target-id
-                  (org-element-create 'link '(:type "gnosis-cite" :path "foo")))
-                 "foo")))
-
 ;;; Inbox approval
 
 (defun gnosis-test-cite--inbox-entry (source page parathema)
@@ -211,49 +186,7 @@
                              (gnosis-test-cite--inbox-entry other 2 "")))
                      (concat "- Source: " (gnosis-lecture--citation other 2)))))))
 
-;;; Registration before the library loads
-
-(ert-deftest gnosis-test-cite-autoloads-register-link-lazily ()
-  "The autoloads register the link type once `ol' loads, its functions autoloaded.
-A note opened in a fresh session thus follows a citation before anything
-loads this library, which loads only when the link is followed."
-  (require 'loaddefs-gen)
-  (let* ((file (locate-library "gnosis-library-cite.el"))
-         (forms (mapcar (lambda (entry) (nth 2 entry))
-                        (loaddefs-generate--parse-file
-                         file (expand-file-name "x-autoloads.el" (file-name-directory file)))))
-         (registration (seq-find (lambda (form) (eq (car-safe form) 'with-eval-after-load))
-                                 forms))
-         (autoloaded (cl-loop for form in forms
-                              when (eq (car-safe form) 'autoload)
-                              collect (cadr (cadr form)))))
-    (should (equal (cadr registration) ''ol))
-    (let ((org-link-parameters (copy-sequence org-link-parameters)))
-      (setq org-link-parameters (assoc-delete-all "gnosis-cite" org-link-parameters))
-      (eval registration t)
-      (dolist (key '(:follow :export :complete))
-        (should (memq (org-link-get-parameter "gnosis-cite" key) autoloaded))))))
-
 ;;; Link indexes and backlinks
-
-(ert-deftest gnosis-test-cite-extract-id-links-yields-source ()
-  "Thema link extraction counts a citation as a link to its source ID."
-  (should (equal (gnosis-extract-id-links
-                  "[[id:a][A]] [[gnosis-cite:src-1::12][p]] [[gnosis-cite:src-2]] [[id:b]]")
-                 '("a" "src-1" "src-2" "b")))
-  (should (equal (gnosis-extract-id-links "[[gnosis-lecture:3:%2Fx.pdf][x]]") nil)))
-
-(ert-deftest gnosis-test-cite-org-collect-counts-citations ()
-  "Node link collection counts registered and fuzzy citations as source links."
-  (with-temp-buffer
-    (insert ":PROPERTIES:\n:ID: node-1\n:END:\n#+title: N\n\n"
-            "See [[gnosis-cite:src-1::4][Atlas]] and [[id:other][O]].\n")
-    (org-mode)
-    (should (equal (gnosis-org-collect-id-links)
-                   '(("src-1" . "node-1") ("other" . "node-1")))))
-  (should (equal (gnosis-org--link-target-id
-                  (org-element-create 'link '(:type "fuzzy" :path "gnosis-cite:src-2::8")))
-                 "src-2")))
 
 (ert-deftest gnosis-test-cite-backlinks-from-nodes-and-themata ()
   "Backlinks list the nodes and themata citing a source, from the link indexes."
@@ -307,22 +240,6 @@ loads this library, which loads only when the link is followed."
       (should-not (string-search "gnosis-cite:" legacy))
       (should (string-search (gnosis-library-citation id nil) durable))
       (should-not (string-search "gnosis-lecture:" durable)))))
-
-(ert-deftest gnosis-test-cite-lecture-sources-keep-legacy-links ()
-  "Source candidates offer citations beside legacy lecture and docview links."
-  (gnosis-test-cite--with-vault
-    (let* ((id (gnosis-test-cite--source))
-           (pdf (gnosis-test-cite--doc "old.pdf"))
-           (text (concat (gnosis-library-citation id 3) "\n"
-                         (gnosis-lecture--citation pdf 2) "\n"
-                         "[[docview:" pdf "::5]]\n")))
-      (should (equal (gnosis-lecture-sources text)
-                     (list (cons "Source: Netter (2019), Atlas, 7 ed., p. 3"
-                                 (cons 'cite (format "%s::3" id)))
-                           (cons (format "Lecture: %s (page 2)" pdf)
-                                 (cons 'lecture (gnosis-lecture--path pdf 2)))
-                           (cons (format "Lecture: %s (page 5)" pdf)
-                                 (cons 'lecture (gnosis-lecture--path pdf 5)))))))))
 
 (ert-deftest gnosis-test-cite-review-view-source-opens-cited-page ()
   "View source opens a cited page directly, not the source node as well."

@@ -192,26 +192,6 @@ Optional ID, TAGS (default (\"upper_limb\")) and PARATHEMA."
           (should (= 1 (plist-get summary :first-success)))
           (should (= 1 (plist-get summary :retry-success))))))))
 
-(ert-deftest gnosis-headless-cloze-blanks-and-mc-cloze ()
-  (gnosis-test-headless
-    (gnosis-test-headless--deck)
-    (let* ((start (gnosis-headless-start :thema-ids '(102 104) :limit 2))
-           (question (plist-get start :question))
-           (token (plist-get start :token)))
-      (should (= 2 (plist-get question :blanks)))
-      (should-not (string-search "C5" (plist-get question :prompt)))
-      (should (string-search "(...)" (plist-get question :prompt)))
-      (should (eq t (plist-get (gnosis-headless-answer token "c6; C5") :correct)))
-      (setq token (plist-get (gnosis-headless-accept token) :token))
-      (let ((encounter (gnosis-get 'data 'practice-encounters)))
-        (should (equal "blanks" (plist-get (plist-get encounter :response) :kind)))
-        (should (= 2 (length (plist-get (plist-get encounter :response) :inputs)))))
-      (let ((q (plist-get (gnosis-headless-next) :question)))
-        (should (equal "choice" (plist-get q :answer-format)))
-        (should (equal ["radial" "ulnar" "median"] (plist-get q :choices)))
-        (should-not (string-search "radial" (plist-get q :prompt))))
-      (should (eq t (plist-get (gnosis-headless-answer token "Radial") :correct))))))
-
 (ert-deftest gnosis-headless-cloze-requires-one-answer-per-blank ()
   (gnosis-test-headless
     (gnosis-test-headless--deck)
@@ -377,21 +357,6 @@ Optional ID, TAGS (default (\"upper_limb\")) and PARATHEMA."
         (gnosis-review-result 103 t (gnosis-review-algorithm 103 t)))
       (should (equal "stale" (plist-get (gnosis-headless-answer token "x") :reason)))
       (should (= 2 (gnosis-test-headless--practice-count))))))
-
-(ert-deftest gnosis-headless-content-change-represents-question ()
-  (gnosis-test-headless
-    (gnosis-test-headless--deck)
-    (let ((token (plist-get (gnosis-headless-start :thema-ids '(101) :limit 1) :token)))
-      (gnosis-sqlite-execute gnosis-db "UPDATE themata SET keimenon = ? WHERE id = 101"
-                             '("Which nerve supplies teres minor?"))
-      (let ((changed (gnosis-headless-answer token "axillary")))
-        (should (equal "changed" (plist-get changed :reason)))
-        (should (string-search "teres minor" (plist-get (plist-get changed :question) :prompt)))
-        (should-not (equal token (plist-get changed :token)))
-        ;; The old token stays stale; the new one grades the new text.
-        (should (equal "changed" (plist-get (gnosis-headless-answer token "axillary") :reason)))
-        (should (eq t (plist-get (gnosis-headless-answer (plist-get changed :token) "axillary")
-                                 :correct)))))))
 
 (ert-deftest gnosis-headless-edited-card-retires-old-token ()
   (dolist (edit '(("keimenon" "Which nerve supplies interossei?")

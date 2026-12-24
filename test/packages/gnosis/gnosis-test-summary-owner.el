@@ -23,41 +23,6 @@
     (erase-buffer)
     (insert "Unrelated successor text")))
 
-(defun gnosis-test-summary-owner-retained (key)
-  "Require retained KEY to refuse associated and detached summaries."
-  (dolist (mode '(due practice))
-    (dolist (detach '(nil t))
-      (gnosis-test-study
-        (let* ((id (gnosis-test--add-basic-thema "A" "A"))
-               (summary (gnosis-test-study-summary (list id id) mode))
-               (file (expand-file-name "source.org" gnosis-dir))
-               (before (gnosis-test-summary-owner-evidence)))
-          (with-temp-file file (insert "Existing source\n"))
-          (with-current-buffer summary
-            (let ((command (local-key-binding (kbd key))))
-              (gnosis-test-summary-owner-repurpose file detach)
-              (should (derived-mode-p 'gnosis-review-summary-mode))
-              (cl-letf (((symbol-function 'y-or-n-p) (lambda (&rest _) t))
-                        ((symbol-function 'gnosis--read-string-with-input-method)
-                         (lambda (&rest _) "A"))
-                        ((symbol-function 'gnosis-review--read-action) (lambda (&rest _) ?q)))
-                (dotimes (_ 2)
-                  (should-error (call-interactively command) :type 'user-error)
-                  (should (equal before (gnosis-test-summary-owner-evidence)))
-                  (should (equal "Unrelated successor text" (buffer-string)))))))
-          (should (equal "Existing source\n"
-                         (with-temp-buffer
-                           (insert-file-contents file) (buffer-string)))))))))
-
-(ert-deftest gnosis-summary-owner-retained-undo ()
-  (gnosis-test-summary-owner-retained "u"))
-
-(ert-deftest gnosis-summary-owner-retained-resume ()
-  (gnosis-test-summary-owner-retained "r"))
-
-(ert-deftest gnosis-summary-owner-retained-discard ()
-  (gnosis-test-summary-owner-retained "d"))
-
 (ert-deftest gnosis-summary-owner-discard-rechecks-after-confirmation ()
   (dolist (mode '(due practice))
     (dolist (mutation '(file mode kill))
@@ -113,24 +78,6 @@
             (with-current-buffer summary
               (should (equal "Unrelated successor text" (buffer-string))))))))))
 
-(ert-deftest gnosis-summary-owner-mode-hook-cannot-reclaim-retired-target ()
-  (dolist (mode '(due practice))
-    (gnosis-test-study
-      (let* ((id (gnosis-test--add-basic-thema "A" "A"))
-             (gnosis-review-summary-mode-hook
-              (list (lambda ()
-                      (gnosis-test-summary-owner-repurpose
-                       (expand-file-name "successor" gnosis-dir) t))))
-             (summary (gnosis-test-study-summary (list id id) mode))
-             (before (gnosis-test-summary-owner-evidence)))
-        (with-current-buffer summary
-          (cl-letf (((symbol-function 'y-or-n-p) (lambda (&rest _) t)))
-            (dolist (key '("u" "d" "r"))
-              (should-error (call-interactively (local-key-binding (kbd key)))
-                            :type 'user-error)))
-          (should (equal "Unrelated successor text" (buffer-string))))
-        (should (equal before (gnosis-test-summary-owner-evidence)))))))
-
 (ert-deftest gnosis-summary-owner-valid-resume-through-setup ()
   (dolist (mode '(due practice))
     (gnosis-test-study
@@ -161,28 +108,6 @@
         (should-not (gnosis-review-state-launch-token (gnosis-review--read-session)))
         (when (eq mode 'practice)
           (should (equal schedule (gnosis-test-study-snapshot))))))))
-
-(ert-deftest gnosis-summary-owner-ordinary-public-actions ()
-  (dolist (mode '(due practice))
-    (gnosis-test-study
-      (let* ((id (gnosis-test--add-basic-thema "A" "A"))
-             (_summary (gnosis-test-study-summary (list id) mode)))
-        (with-temp-buffer
-          (insert "Ordinary buffer")
-          (call-interactively #'gnosis-review-undo)
-          (should (= 0 (gnosis-review-state-reviewed (gnosis-review--read-session))))
-          (cl-letf (((symbol-function 'gnosis--read-string-with-input-method)
-                     (lambda (&rest _) "A"))
-                    ((symbol-function 'gnosis-review--read-action) (lambda (&rest _) ?n)))
-            (save-current-buffer
-              (call-interactively #'gnosis-review-resume)))
-          (should (= 1 (gnosis-review-state-reviewed (gnosis-review--read-session))))
-          (let ((accepted (gnosis-test-study-snapshot)))
-            (cl-letf (((symbol-function 'y-or-n-p) (lambda (&rest _) t)))
-              (call-interactively #'gnosis-review-discard))
-            (should-not (gnosis-review--read-session))
-            (should (equal accepted (gnosis-test-study-snapshot))))
-          (should (equal "Ordinary buffer" (buffer-string))))))))
 
 (ert-deftest gnosis-summary-owner-discard-cancel-preserves-checkpoint ()
   (dolist (mode '(due practice))

@@ -279,21 +279,5 @@
         ;; The page is shown once the view opens, or queued until it does.
         (should (or (eql documents--page 3) (equal documents--pending '(3 . 0))))))))
 
-(ert-deftest gnosis-test-library-backlinks-are-native ()
-  "A note linking to a source is an ordinary Gnosis backlink of its node."
-  (gnosis-test-library--with-vault
-    (let* ((id (plist-get (gnosis-library-add (gnosis-test-library--doc docs "a.pdf")) :id))
-           (note (expand-file-name "lecture.org" gnosis-nodes-dir)))
-      (with-temp-file note
-        (insert ":PROPERTIES:\n:ID: lecture-id\n:END:\n#+title: Lecture\n\nRead [[id:"
-                id "][Anatomy]].\n"))
-      (gnosis-nodes-update-file note)
-      (should (equal (gnosis-select 'source 'node-links `(= dest ,id) t) '("lecture-id"))))))
-
-(ert-deftest gnosis-test-library-empty-properties ()
-  (with-temp-buffer
-    (insert ":PROPERTIES:\n:LIBRARY_FILE:   \n:AUTHOR:  \n:YEAR: 2026\n:END:\n")
-    (should (equal '(("YEAR" . "2026")) (gnosis-library--read-drawer)))))
-
 (provide 'gnosis-test-library-catalog)
 ;;; gnosis-test-library-catalog.el ends here

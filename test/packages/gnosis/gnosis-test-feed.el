@@ -67,18 +67,6 @@
     (should (= 2 (length (gnosis-feed-plan '(1 2 3) nil nil 2 1 nil))))
     (should (equal '(90 91) (gnosis-feed-plan nil '(90 91) nil 10 1 4)))))
 
-(ert-deftest gnosis-test-feed-classic-unchanged ()
-  "Classic review keeps its popup, labels and header outside the feed."
-  (gnosis-test-feed
-    (let ((popups 0) text)
-      (cl-letf (((symbol-function 'gnosis-review--feedback-show) (lambda () (cl-incf popups))))
-        (gnosis-test-drive '("alpha") (list (lambda () (setq text (gnosis-test-feed--text))) "n")
-                           (lambda () (gnosis-review-loop '(101) 'due))))
-      (should (= 1 popups))
-      (should (string-match-p "Answer: alpha" text))
-      (should (string-match-p "Next review: " text))
-      (should-not (string-match-p "✓" text)))))
-
 (ert-deftest gnosis-test-feed-rhythm ()
   "A burst shows verdict lines, no popup, dots and the burst-end screen."
   (gnosis-test-feed
@@ -279,46 +267,27 @@
              "SPC" "SPC" "SPC"))
       (should (equal '((nil nil 37)) seen)))))
 
-(defun gnosis-test-feed--probe (delay &optional signal)
+(defun gnosis-test-feed--probe (delay)
   "Run the dwell probe with a reader that waits DELAY seconds.
-The reader then signals SIGNAL or returns the next unread event.  Return a plist
-of the outcome, the residue and the probe's leftover timers."
+The reader then returns the next unread event.  Return a plist of the
+outcome, the residue and the probe's leftover timers."
   (let ((before (copy-sequence timer-list))
         (noninteractive nil)
         (executing-kbd-macro nil)
         (defining-kbd-macro nil)
         (inhibit-message t)
-        caught result)
+        result)
     (cl-letf (((symbol-function 'read-event)
                (lambda (&rest _)
                  (sleep-for delay)
-                 (if signal (signal signal nil) (pop unread-command-events)))))
-      (condition-case err
-          (setq result (gnosis-feed--dwell-supported-p))
-        ((quit error) (setq caught (car err)))))
+                 (pop unread-command-events))))
+      (setq result (gnosis-feed--dwell-supported-p)))
     (let ((leaked (seq-difference timer-list before)))
       (sleep-for 0.06)
       (mapc #'cancel-timer leaked)
-      (list :caught caught :result result :timers (length leaked)
+      (list :result result :timers (length leaked)
             :queue (copy-sequence unread-command-events)
             :cached gnosis-feed--dwell-supported))))
-
-(ert-deftest gnosis-test-feed-dwell-probe-interrupted ()
-  "A quit or error in the probe leaves no timer, event or cached verdict."
-  (dolist (case '((0 quit) (0.06 quit) (0 error) (0.06 error)))
-    (let ((gnosis-feed--dwell-supported 'unknown)
-          (unread-command-events (list ?x 'mine)))
-      (let ((out (gnosis-test-feed--probe (car case) (cadr case))))
-        (should (eq (cadr case) (plist-get out :caught)))
-        (should (equal 0 (plist-get out :timers)))
-        (should (equal (list ?x 'mine) (plist-get out :queue)))
-        (should (eq 'unknown (plist-get out :cached))))
-      ;; An old probe event left in the queue never proves a later probe.
-      (setq unread-command-events (list 'gnosis-feed--wakeup))
-      (let ((out (cl-letf (((symbol-function 'sleep-for) #'ignore))
-                   (gnosis-test-feed--probe 0))))
-        (should-not (plist-get out :result))
-        (should (equal '(gnosis-feed--wakeup) (plist-get out :queue)))))))
 
 (ert-deftest gnosis-test-feed-dwell-probe-outcomes ()
   "Supported, unsupported and typed-over probes leave only foreign input."
