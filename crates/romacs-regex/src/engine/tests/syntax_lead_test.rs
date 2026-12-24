@@ -1,6 +1,6 @@
 //! The syntax-aware first-character set: a pattern that can start with
-//! `\sC` enters the matcher only at characters of that class, where the
-//! table alone gives the classes.
+//! `\sC` enters the matcher only at characters of that class, by the table
+//! of the stretch each is in.
 
 use crate::engine::pattern::{MatchRegisters, regex_compile};
 use crate::engine::facts::{Run, Tables};
@@ -84,7 +84,7 @@ fn a_syntax_led_search_tries_its_classes_only() {
     assert!(found.is_none());
     assert!(tried <= 1, "{tried} starts tried with no candidate");
 
-    // Three propertied positions, one of them a fence: each is tried.
+    // Three propertied positions, one of them a fence: only that is tried.
     let mut properties = vec![None; text.len()];
     properties[100] = Some(SyntaxClass::Word);
     properties[2000] = Some(SyntaxClass::StringFence);
@@ -92,12 +92,12 @@ fn a_syntax_led_search_tries_its_classes_only() {
     let syntax = Propertized { properties };
     let (found, tried) = attempts(|| re_search(&compiled, text, 0, size, &syntax, 0));
     assert_eq!(found.map(|(at, _)| at), Some(2000));
-    assert!(tried <= 2, "{tried} starts tried for two propertied positions");
+    assert_eq!(tried, 1, "starts tried for one fence");
 }
 
-/// Random syntax-led patterns over texts with multibyte characters,
-/// properties and a propertize frontier, at every start and bound: the scan
-/// equals the exhaustive oracle.
+/// Random syntax-led patterns over texts with multibyte characters and
+/// properties, at every start and bound: the scan equals the exhaustive
+/// oracle.
 #[test]
 fn syntax_lead_fuzz_agrees_with_the_exhaustive_oracle() {
     let mut seed = 0x51a7_1ead_u64;

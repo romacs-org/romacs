@@ -9,9 +9,8 @@ use crate::engine::class::{
     CHARSET_CLASS_BIT_SPACE, CHARSET_CLASS_BIT_WORD, PosixClassCaseMode, posix_class_bits_read_ascii_syntax,
     posix_class_bits_read_syntax, posix_class_matches, regex_char_to_unibyte, regex_scalar_char,
 };
-use crate::engine::facts::{Facts, Tables, class_at, text_char};
+use crate::engine::facts::{Facts, class_at, class_in, member, run_at, text_char};
 use crate::engine::translate::{CaseTranslation, re_tr};
-use crate::standard::Standard;
 use crate::syntax_class::SyntaxClass;
 use std::ops::Range;
 
@@ -93,18 +92,17 @@ impl Reader<'_> {
     /// The class of CODE in TABLE.
     #[inline]
     pub(crate) fn class_in(&self, table: u64, code: u32) -> SyntaxClass {
-        self.facts.map_or_else(|| Standard.class(table, code), |facts| facts.class(table, code))
+        class_in(self.facts, table, code)
     }
 
     /// The table of the character at D, and how far around it holds.
     pub(crate) fn stretch(&self, d: usize) -> (u64, Range<usize>) {
-        let Some(run) = self.facts.map(|facts| facts.run_at(self.base + d)) else { return (0, 0..usize::MAX) };
+        let run = run_at(self.facts, self.base + d);
         (run.table, run.start.saturating_sub(self.base)..run.end - self.base)
     }
 
     fn member(&self, set: u8, code: u32) -> bool {
-        let code = u32::from(regex_scalar_char(code));
-        self.facts.map_or_else(|| Standard.member(set, code), |facts| facts.member(set, code))
+        member(self.facts, set, u32::from(regex_scalar_char(code)))
     }
 
     /// The ASCII characters whose syntax can decide for CODE, itself ASCII.
@@ -358,6 +356,8 @@ pub(crate) fn char_equal(reader: &Reader<'_>, code: u32, wanted: u32) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::engine::facts::Tables;
+    use crate::standard::Standard;
     use crate::engine::pattern::regex_compile;
     use crate::engine::syntax_lead::{LeadMemo, SyntaxLead};
 

@@ -55,7 +55,7 @@ mod test_utils;
 
 pub use case_table::{CaseTable, EmacsStr, EmacsText, emacs_downcase_compat};
 pub use syntax_class::{
-    SyntaxClass, standard_syntax_class_for_char, standard_syntax_class_for_code,
+    SyntaxClass, standard_syntax_class_for_code,
 };
 
 // Compile.

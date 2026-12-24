@@ -181,16 +181,17 @@ impl<'a> Subject<'a> {
         }
     }
 
-    /// Whether the gap at D has MARK. As in GNU, a word or symbol start fails
+    /// Whether the gap at D has MARK. The window's first gap begins the text:
+    /// no other window is asked about it ([`Window::base`]). As in GNU, a word or symbol start fails
     /// at the match limit, and the other marks look past it; both ends of the
     /// text are word boundaries, whatever is there.
     #[inline]
     pub(crate) fn has(&self, mark: Mark, d: usize) -> bool {
         let text = self.text;
         match mark {
-            Mark::LineStart => if d == 0 { self.base == 0 } else { text[d - 1] == b'\n' },
+            Mark::LineStart => d == 0 || text[d - 1] == b'\n',
             Mark::LineEnd => d >= text.len() || text[d] == b'\n',
-            Mark::TextStart => d == 0 && self.base == 0,
+            Mark::TextStart => d == 0,
             Mark::TextEnd => d == text.len(),
             Mark::Placed => self.base + d == self.mark,
             Mark::WordBound => self.word_bound(d),
@@ -234,10 +235,27 @@ fn in_symbol(class: Option<SyntaxClass>) -> bool {
     matches!(class, Some(SyntaxClass::Word | SyntaxClass::Symbol))
 }
 
-/// The class of CODE at AT in the whole text.
+/// The class of CODE at AT in the whole text. Without FACTS the standard
+/// tables answer, here and below.
 #[inline]
 pub(crate) fn class_at(facts: Option<&Facts<'_>>, code: u32, at: usize) -> SyntaxClass {
     facts.map_or_else(|| Standard.class(0, code), |facts| facts.class_at(code, at))
+}
+
+/// The class of CODE in TABLE.
+#[inline]
+pub(crate) fn class_in(facts: Option<&Facts<'_>>, table: u64, code: u32) -> SyntaxClass {
+    facts.map_or_else(|| Standard.class(table, code), |facts| facts.class(table, code))
+}
+
+/// The stretch AT is in.
+pub(crate) fn run_at(facts: Option<&Facts<'_>>, at: usize) -> Run {
+    facts.map_or(Run::ALL, |facts| facts.run_at(at))
+}
+
+/// Whether CODE is in SET.
+pub(crate) fn member(facts: Option<&Facts<'_>>, set: u8, code: u32) -> bool {
+    facts.map_or_else(|| Standard.member(set, code), |facts| facts.member(set, code))
 }
 
 /// The Emacs character at POS and its length.

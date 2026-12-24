@@ -249,8 +249,8 @@ fn an_ascii_letter_folding_out_of_ascii() {
     assert_eq!(hits("\u{131}", true), wide);
 }
 
-/// Where a window lies in the whole text: its first gap is neither the
-/// text's start nor a line's, and marks and tables are of the whole.
+/// Where a window lies in the whole text: it is asked for no start at its
+/// first gap, and marks and tables are of the whole.
 #[test]
 fn a_window_knows_where_it_begins() {
     /// The word constituents end at 6.
@@ -265,12 +265,12 @@ fn a_window_knows_where_it_begins() {
     }
     let facts = Facts::new(&Halves as &dyn Tables);
     let window = |base| Window { text: b"abc", stop: 3, more: false, base, facts: Some(&facts), mark: 5, quit: &|| false };
-    for (source, whole, piece) in [(r"\`", Some(0), None), ("^", Some(0), None), (r"\=", None, Some(0)), (r"\s-", None, Some(1)), (r"\w\>", Some(2), Some(0))] {
+    for (source, whole, piece) in [(r"\`", Some(0), None), ("^", Some(0), None), (r"\=", None, Some(1)), (r"\s-", None, Some(2)), (r"\w\>", Some(2), Some(1))] {
         let pattern = regex_compile(source, false, false).unwrap();
-        let find = |base| Search::default().find(&pattern, window(base), 0, 3).expect("an answer").map(|found| found.start);
-        assert_eq!((find(0), find(5)), (whole, piece), "{source}");
-        let back = |base| Search::default().find(&pattern, window(base), 2, 0).expect("an answer").map(|found| found.start);
-        assert_eq!((back(0), back(5)), (whole, if source == r"\s-" { Some(2) } else { piece }), "{source} back");
+        let find = |base| Search::default().find(&pattern, window(base), usize::from(base > 0), 3).expect("an answer").map(|found| found.start);
+        assert_eq!((find(0), find(4)), (whole, piece), "{source}");
+        let back = |base| Search::default().find(&pattern, window(base), 2, usize::from(base > 0)).expect("an answer").map(|found| found.start);
+        assert_eq!((back(0), back(4)), (whole, piece), "{source} back");
     }
 }
 
