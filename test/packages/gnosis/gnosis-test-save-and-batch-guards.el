@@ -164,7 +164,8 @@ ACTION gets a function to call when that moment may come."
       ;; The batch cannot be removed, so it is not called ended either.
       (sqlite-execute gnosis-db "CREATE TRIGGER full BEFORE DELETE ON study_session
                                  BEGIN SELECT RAISE(ABORT, 'disk full'); END")
-      (should-error (gnosis-agent-cancel session))
+      (should (string-search "disk full" (error-message-string
+                                          (should-error (gnosis-agent-cancel session)))))
       (should (equal before (gnosis-test-content--evidence)))
       (sqlite-execute gnosis-db "DROP TRIGGER full"))
     (cl-letf (((symbol-function 'y-or-n-p) #'always))
@@ -174,7 +175,9 @@ ACTION gets a function to call when that moment may come."
 
 (ert-deftest gnosis-guards-leaving-feedback-counts-nothing ()
   (gnosis-test-guards--with-batch _session
-    (let ((events (lambda () (gnosis-select '[thema-id rating] 'practice-events)))
+    (let ((events (lambda ()
+                    (sqlite-select gnosis-db "SELECT thema_id, rating FROM practice_events
+                                              ORDER BY attempt")))
           (gnosis-review-feedback-menu-style 'on-demand)
           (retries (list t nil)))
       ;; Cancelling, or leaving with no action chosen.
@@ -282,17 +285,23 @@ ACTION gets a function to call when that moment may come."
 
 (defmacro gnosis-test-guards--with-proposal (target &rest body)
   "Propose replacing a stored card, bind its ID to TARGET and run BODY.
-BODY runs in the inbox view."
+BODY runs in its own inbox view; one already open is set aside meanwhile."
   (declare (indent 1) (debug t))
   `(gnosis-test-with-db
      (let ((,target (gnosis-test--add-basic-thema "Old card" "old"))
-           (gnosis-save-hook nil) (gnosis-review-editing-p nil))
+           (gnosis-save-hook nil) (gnosis-review-editing-p nil)
+           (open (get-buffer "*Gnosis Inbox*")))
        (gnosis-inbox-propose-rework
         ,target (list (list :type "basic" :keimenon "New card" :answer '("new")))
         :agent "test" :reason "rework")
-       (gnosis-test-guards--own-buffers
-         (gnosis-inbox)
-         ,@body))))
+       (when open
+         (with-current-buffer open (rename-buffer " *Gnosis Inbox aside*" t)))
+       (unwind-protect
+           (gnosis-test-guards--own-buffers
+             (gnosis-inbox)
+             ,@body)
+         (when open
+           (with-current-buffer open (rename-buffer "*Gnosis Inbox*")))))))
 
 (defun gnosis-test-guards--inbox ()
   "Return stored questions, suspensions and the inbox file."
