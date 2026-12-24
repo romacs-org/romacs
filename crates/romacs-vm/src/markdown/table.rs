@@ -78,7 +78,7 @@ pub(crate) fn grid(source: &str, width: usize, descriptive_links: bool, known: &
         }
         draw(&mut out, &table, n * panel, &share(wants, width, minimum), columns);
     }
-    let Out { mut grid, mut spans } = out;
+    let Out { mut grid, mut spans, .. } = out;
     if !source.ends_with('\n') {
         grid.text.pop();
     }
@@ -105,6 +105,9 @@ fn drawn_width(widths: &[usize]) -> usize {
 struct Out {
     grid: Grid,
     spans: Vec<Span>,
+    // CELL(Plain)
+    #[cfg(test)]
+    visits: std::cell::Cell<usize>,
 }
 
 impl Out {
@@ -120,14 +123,18 @@ impl Out {
     }
 
     /// PIECE of CELL, a HEADER's or not, with its runs and links.
-    fn piece(&mut self, cell: &Cell, piece: &Range<usize>, run_cursor: &mut usize, header: bool) {
+    fn piece(&mut self, cell: &Cell, piece: &Range<usize>, cursors: &mut [RangeCursor; 3], header: bool) {
         let at = self.grid.text.len();
         self.grid.text.push_str(&cell.text[piece.clone()]);
         let placed = |start: usize, end: usize| {
+            #[cfg(test)]
+            self.visits.set(self.visits.get() + 1);
             let (start, end) = (start.max(piece.start), end.min(piece.end));
             (start < end).then(|| start - piece.start + at..end - piece.start + at)
         };
-        for run in runs_over(&cell.runs, run_cursor, piece) {
+        let [runs, links, pieces] = cursors;
+        let bounds = |(_, range): &(usize, Range<usize>)| (range.start, range.end);
+        for run in runs.over(&cell.runs, piece, |r| (r.start, r.end)) {
             let Some(Range { start, end }) = placed(run.start, run.end) else { continue };
             // Innermost first: the first kind deepest.
             self.spans.extend((INLINE..).zip(run.kinds.iter().rev()).map(|(depth, &kind)| Span { start, end, kind, depth }));
@@ -135,8 +142,8 @@ impl Out {
         if header {
             self.spans.push(Span { start: at, end: self.grid.text.len(), kind: Kind::TableHeader, depth: HEADER });
         }
-        self.grid.links.extend(cell.links.iter().filter_map(|(source, r)| Some((placed(r.start, r.end)?, *source))));
-        self.grid.pieces.extend(cell.pieces.iter().filter_map(|(source, r)| {
+        self.grid.links.extend(links.over(&cell.links, piece, bounds).filter_map(|(source, r)| Some((placed(r.start, r.end)?, *source))));
+        self.grid.pieces.extend(pieces.over(&cell.pieces, piece, bounds).filter_map(|(source, r)| {
             Some((placed(r.start, r.end)?, source + piece.start.saturating_sub(r.start)))
         }));
     }
@@ -151,8 +158,12 @@ fn draw(out: &mut Out, table: &Table, first: usize, widths: &[usize], columns: &
     let wrapped: Vec<_> = table.rows.iter().map(|row| cells(row)).collect();
     let height = |lines: &[Vec<Range<usize>>]| lines.iter().map(Vec::len).max().unwrap_or(0).max(1);
     let ruled = wrapped.iter().skip(1).any(|lines| height(lines) > 1);
+    let mut cursors = vec![<[RangeCursor; 3]>::default(); widths.len()];
     for (r, (row, lines)) in table.rows.iter().zip(&wrapped).enumerate() {
-        let mut run_cursors = vec![0; widths.len()];
+        for RangeCursor { next, active } in cursors.iter_mut().flatten() {
+            *next = 0;
+            active.clear();
+        }
         let last = height(lines) - 1;
         for l in 0..=last {
             let start = out.grid.text.len();
@@ -169,7 +180,7 @@ fn draw(out: &mut Out, table: &Table, first: usize, widths: &[usize], columns: &
                 blanks += before;
                 if let Some((cell, piece)) = cell.zip(piece).filter(|(_, piece)| !piece.is_empty()) {
                     out.blanks(std::mem::take(&mut blanks));
-                    out.piece(cell, piece, &mut run_cursors[k], r == 0);
+                    out.piece(cell, piece, &mut cursors[k], r == 0);
                 }
                 blanks += room - before + GAP;
             }
@@ -426,12 +437,25 @@ impl Cells<'_> {
     }
 }
 
-/// RUNS over PIECE, with CURSOR at the first run that can reach it.
-/// Successive pieces in order reuse the cursor.
-fn runs_over<'a>(runs: &'a [Run], cursor: &mut usize, piece: &Range<usize>) -> &'a [Run] {
-    *cursor += runs[*cursor..].iter().take_while(|r| r.end <= piece.start).count();
-    let over = runs[*cursor..].iter().take_while(|r| r.start < piece.end).count();
-    &runs[*cursor..*cursor + over]
+/// Start-ordered ranges over successive nonempty pieces. An autolink can
+/// end inside an outer link, so each active range expires independently.
+#[derive(Clone, Default)]
+struct RangeCursor {
+    next: usize,
+    active: Vec<usize>,
+}
+
+impl RangeCursor {
+    fn over<'a, T>(&'a mut self, ranges: &'a [T], piece: &Range<usize>, bounds: impl Fn(&T) -> (usize, usize)) -> impl Iterator<Item = &'a T> {
+        self.active.retain(|&i| bounds(&ranges[i]).1 > piece.start);
+        for range in &ranges[self.next..] {
+            let (start, end) = bounds(range);
+            if start >= piece.end { break; }
+            if end > piece.start { self.active.push(self.next); }
+            self.next += 1;
+        }
+        self.active.iter().map(|&i| &ranges[i])
+    }
 }
 
 /// Inline runs from sorted disjoint ALL intersecting BODY, advancing CURSOR.
@@ -439,7 +463,8 @@ fn slice_runs(all: &[Run], cursor: &mut usize, body: &Range<usize>) -> Vec<Run> 
     if *cursor > 0 && all[*cursor - 1].end > body.start {
         *cursor = all.partition_point(|r| r.end <= body.start);
     }
-    runs_over(all, cursor, body).iter().filter_map(|r| {
+    *cursor += all[*cursor..].iter().take_while(|r| r.end <= body.start).count();
+    all[*cursor..].iter().take_while(|r| r.start < body.end).filter_map(|r| {
         let kinds: Vec<Kind> = r.kinds.iter().copied().filter(|k| !matches!(k, Kind::Table | Kind::TableHeader)).collect();
         (!kinds.is_empty()).then(|| Run {
             start: r.start.max(body.start) - body.start,
@@ -509,15 +534,60 @@ mod tests {
     fn wrapped_pieces_take_their_runs_in_one_walk() {
         let runs: Vec<Run> = [(0, 2), (2, 9), (12, 14), (20, 30)]
             .map(|(start, end)| Run { start, end, kinds: vec![Kind::Strong] }).into();
-        let mut cursor = 0;
-        for piece in [0..4, 4..8, 8..13, 13..14, 14..20, 20..25, 25..30, 0..0, 0..0] {
+        let mut cursor = RangeCursor::default();
+        for piece in [0..4, 4..8, 8..13, 13..14, 14..20, 20..25, 25..30, 30..31, 31..32] {
             let over: Vec<&Run> = runs.iter().filter(|r| r.start < piece.end && r.end > piece.start).collect();
-            let before = cursor;
-            let found: Vec<&Run> = runs_over(&runs, &mut cursor, &piece).iter().collect();
+            let before = cursor.next;
+            let found: Vec<&Run> = cursor.over(&runs, &piece, |r| (r.start, r.end)).collect();
             assert_eq!(found, over, "{piece:?}");
-            assert!(cursor >= before, "{piece:?}");
+            assert!(cursor.next >= before, "{piece:?}");
         }
-        assert_eq!(cursor, 3);
+        assert_eq!(cursor.next, runs.len());
+    }
+
+    #[test]
+    fn wrapped_grid_walks_links_and_source_pieces_once() {
+        for count in [64, 128] {
+            let source = format!("| [**abcdefghijklmnop** {}](/long) {}| b | c |\n|---|---|---|\n",
+                                 "<xx:a> ".repeat(count), "**x** [y](/s) ".repeat(count));
+            let mut table = read(&source, &|_| false);
+            let row = &mut table.rows[0];
+            *row = std::mem::take(row).into_iter().map(|cell| shown(cell, true)).collect();
+            let cell = &table.rows[0][0];
+            let cuts = wrap(&cell.text, 6, &narrow);
+            assert!(cuts[0].end < cell.links[0].1.end);
+            assert!(cell.links[1].1.end < cell.links[0].1.end);
+            assert!(cuts[0].end < cell.pieces[0].1.end);
+            assert!(cuts[0].end < cell.runs[0].end && cell.runs[0].kinds.contains(&Kind::Strong));
+
+            let mut out = Out::default();
+            draw(&mut out, &table, 0, &[6, 2, 2], &narrow);
+            let scan = |ranges: &[(usize, Range<usize>)], source_pieces: bool| {
+                let mut found = Vec::new();
+                let mut at = INSET;
+                for (cut, line) in cuts.iter().zip(out.grid.text.lines()) {
+                    for (source, range) in ranges {
+                        let start = range.start.max(cut.start);
+                        let end = range.end.min(cut.end);
+                        if start < end {
+                            let offset = if source_pieces { start - range.start } else { 0 };
+                            found.push((at + start - cut.start..at + end - cut.start, source + offset));
+                        }
+                    }
+                    at += line.len() + 1;
+                }
+                found
+            };
+            let first_cell_end = source.find("| b").expect("second column");
+            let first_cell_pieces: Vec<_> = out.grid.pieces.iter()
+                .filter(|(_, source)| *source < first_cell_end).cloned().collect();
+            assert_eq!(out.grid.links, scan(&cell.links, false));
+            assert_eq!(first_cell_pieces, scan(&cell.pieces, true));
+
+            let visits = out.visits.get();
+            eprintln!("{count} repetitions: {visits} placement visits");
+            assert!(visits <= 20 * count, "{count} repetitions took {visits} placement visits");
+        }
     }
 
     #[test]
