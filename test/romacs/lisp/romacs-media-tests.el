@@ -213,5 +213,38 @@
             (should (one-window-p)))
         (when (buffer-live-p player) (kill-buffer player))))))
 
+(ert-deftest romacs-media-bookmark-resumes-in-a-playlist ()
+  "A bookmark goes on in its part, and the part before it can be reached."
+  (let ((player nil) (played nil) (sent nil) (status nil))
+    (cl-letf (((symbol-function 'display-graphic-p) #'always)
+              ((symbol-function 'romacs-media-client-open)
+               (lambda (source _ready on-status _error) (push source played) (setq status on-status)))
+              ((symbol-function 'romacs-media-client-command) (lambda (&rest command) (push command sent))))
+      (unwind-protect
+          (save-window-excursion
+            (romacs-media-bookmark-jump '("Course" (filename . "/c/2.mp4") (time . 30) (parts "/c/1.mp4" "/c/2.mp4" "/c/3.mp4")))
+            (setq player (current-buffer))
+            (switch-to-buffer player)
+            (romacs--run-window-change-functions)
+            (should (equal played '(["/c/2.mp4" "/c/3.mp4"])))
+            (funcall status '((index . 0) (time . 0.1) (duration . 100)))
+            (should (equal sent '(("seek" "30" "absolute"))))
+            (funcall status '((index . 0) (time . 31) (duration . 100)))
+            (should (equal (cdr (romacs-media-bookmark-record))
+                           '((filename . "/c/2.mp4") (time . 31) (duration . 100) (part . 1) (parts-count . 3)
+                             (handler . romacs-media-bookmark-jump))))
+            ;; What has ended begins again.
+            (funcall status '((index . 0) (time . 99.5) (duration . 100)))
+            (should (equal (alist-get 'time (cdr (romacs-media-bookmark-record))) 0))
+            (funcall status '((index . 1)))
+            (should (equal romacs-media--source "/c/3.mp4"))
+            (romacs-media-previous)
+            (should (equal (car sent) '("playlist-prev")))
+            (funcall status '((index . 0)))
+            (romacs-media-previous)
+            (should (equal (car played) ["/c/1.mp4" "/c/2.mp4" "/c/3.mp4"]))
+            (should-error (romacs-media-previous) :type 'user-error))
+        (when (buffer-live-p player) (kill-buffer player))))))
+
 (provide 'romacs-media-tests)
 ;;; romacs-media-tests.el ends here
