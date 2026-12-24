@@ -168,8 +168,8 @@ use their `:describe' hook.  I/O failures are never cached."
 
 (defun romacs-agent-history--scan-native (places from-t3 stores)
   "Fill each native directory's quota with external transcripts.
-Widen only a full scan that left too few after filtering.  The scanner
-reuses unchanged heads, and doubling bounds the total heads requested."
+Widen only a full scan that left too few after filtering.  Each pass
+reuses unchanged heads but revisits every file, so widen eightfold."
   (when (and places (> romacs-agent-history-limit 0))
     (let ((cache (romacs-agent-history--cache-entries)))
       (cl-loop for place in places append
@@ -179,7 +179,7 @@ reuses unchanged heads, and doubling bounds the total heads requested."
                                 items (romacs-agent-history--external
                                        (romacs-agent-history--native-items entries from-t3 stores)))
                           (and (length= entries limit) (length< items romacs-agent-history-limit)))
-                   (setq limit (* 2 limit) cache (romacs-agent-history--cache-entries)))
+                   (setq limit (* 8 limit) cache (romacs-agent-history--cache-entries)))
                  (seq-take items romacs-agent-history-limit))))))
 
 (defun romacs-agent-history--scan-custom (places from-t3 stores)
