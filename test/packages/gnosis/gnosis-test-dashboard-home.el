@@ -177,5 +177,10 @@
         (when-let* ((buffer (get-buffer gnosis-dashboard-buffer-name)))
           (kill-buffer buffer))))))
 
+(ert-deftest gnosis-test-dashboard-home-filter-keeps-order ()
+  "Keeping IDS found in a query keeps their order and drops the rest."
+  (should (equal '(5 3 1) (gnosis-dashboard--keep '(5 4 3 2 1) '(1 3 5 7))))
+  (should-not (gnosis-dashboard--keep '(1 2) nil)))
+
 (provide 'gnosis-test-dashboard-home)
 ;;; gnosis-test-dashboard-home.el ends here

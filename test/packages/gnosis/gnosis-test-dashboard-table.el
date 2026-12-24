@@ -317,6 +317,29 @@ row at point is drawn over its band, the glyph still showing."
                           (gnosis-test-dashboard-table--mark-overlays)))
         (forward-line 1)))))
 
+(ert-deftest gnosis-test-dashboard-table-a-filter-keeps-streamed-rows-out ()
+  "Rows streaming in under a filter, as a refresh redraws a filtered
+view, print only when the filter shows them."
+  (with-temp-buffer
+    (gnosis-dashboard-themata-mode)
+    (setq tabulated-list-format [("Keimenon" 20 t) ("Due" 10 t)]
+          tabulated-list--filter "Question 4")
+    (let ((gnosis-dashboard-render-chunk-size 2) (callbacks nil))
+      (cl-letf (((symbol-function 'run-with-timer)
+                 (lambda (_delay _repeat function &rest args)
+                   (setq callbacks (append callbacks (list (cons function args)))))))
+        (gnosis-dashboard--progressive-render
+         (cl-loop for id from 1 to 5
+                  collect (list id (vector (format "Question %d" id) "New")))
+         gnosis-dashboard--load-generation)
+        (should-not (romacs-list-shown-rows))
+        (while callbacks
+          (let ((callback (pop callbacks))) (apply (car callback) (cdr callback))))))
+    (should (= 5 (length tabulated-list-entries)))
+    (should (equal '((:id 4 :kind entry)) (romacs-list-shown-rows)))
+    (gnosis-dashboard-mark-all)
+    (should (equal '(4) gnosis-dashboard--selected-ids))))
+
 (defmacro gnosis-test-dashboard-table--with-two (&rest body)
   "Run BODY in a themata view of two themata, 9081 Alpha and 9082 Bravo."
   (declare (indent 0) (debug t))

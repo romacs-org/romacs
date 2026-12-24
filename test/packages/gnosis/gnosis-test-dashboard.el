@@ -47,9 +47,20 @@ Includes `gnosis-test-with-dashboard-state' for isolation."
           (when (get-buffer gnosis-dashboard-buffer-name)
             (kill-buffer gnosis-dashboard-buffer-name)))))))
 
+(defun gnosis-test--add-link (thema-id node-id)
+  "Insert a link from THEMA-ID to NODE-ID string."
+  (gnosis--insert-into 'thema-links `([,thema-id ,node-id])))
+
 ;; ──────────────────────────────────────────────────────────
 ;; Pure function tests
 ;; ──────────────────────────────────────────────────────────
+
+(ert-deftest gnosis-test-dashboard-streak-gap ()
+  "A gap in dates stops the streak."
+  ;; Yesterday and 3-days-ago, but NOT 2-days-ago
+  (let ((dates (list (gnosis--date-to-int (gnosis-date -1))
+                     (gnosis--date-to-int (gnosis-date -3)))))
+    (should (equal (gnosis-dashboard--streak dates) "1"))))
 
 (ert-deftest gnosis-test-dashboard-activity-renders-aggregate-evidence ()
   "Render today, average, streak, and history from aggregate activity."
@@ -141,6 +152,23 @@ Includes `gnosis-test-with-dashboard-state' for isolation."
 ;; Data-formatting function tests
 ;; ──────────────────────────────────────────────────────────
 
+(ert-deftest gnosis-test-dashboard-output-themata-due ()
+  "Reviewed themata distinguish overdue dates from due-today and future dates."
+  (gnosis-test-with-db
+   (gnosis-test-with-dashboard-state
+    (let ((id (gnosis-test--add-basic-thema "Q?" "A")))
+      (dolist (case '((-1 . gnosis-dashboard-overdue)
+                      (0 . gnosis-dashboard-due)
+                      (3 . gnosis-dashboard-scheduled)))
+        (let ((offset (car case))
+              (expected-face (cdr case)))
+          (gnosis-sqlite-execute
+           gnosis-db "UPDATE scheduler_state SET reps = 1, due_day = ? WHERE thema_id = ?"
+           (list (gnosis--date-to-int (gnosis-date offset)) id))
+          (let ((due (aref (cadar (gnosis-dashboard--output-themata (list id))) 5)))
+            (should (equal due (apply #'format "%04d-%02d-%02d" (gnosis-date offset))))
+            (should (eq expected-face (get-text-property 0 'face due))))))))))
+
 (ert-deftest gnosis-test-dashboard-suspend-tag-refreshes-entry ()
   "Suspend-by-tag makes the next formatted entry reflect SQLite state."
   (gnosis-test-with-db
@@ -182,6 +210,22 @@ Includes `gnosis-test-with-dashboard-state' for isolation."
      (should (equal (cadr result) "2")))
    (let ((result (gnosis-dashboard-output-tag "geo")))
      (should (equal (cadr result) "2")))))
+
+(ert-deftest gnosis-test-dashboard-get-themata-links ()
+  "Get-themata-links returns thema IDs linked to a node."
+  (gnosis-test-with-db
+   (let* ((id1 (gnosis-test--add-basic-thema "Q1" "A1"))
+          (id2 (gnosis-test--add-basic-thema "Q2" "A2"))
+          (_id3 (gnosis-test--add-basic-thema "Q3" "A3"))
+          (node-id "fake-node-uuid"))
+     ;; Link two themata to the node
+     (gnosis-test--add-link id1 node-id)
+     (gnosis-test--add-link id2 node-id)
+     (let ((result (gnosis-dashboard-get-themata-links node-id)))
+       (should (= (length result) 2))
+       ;; source column is TEXT but returns integers
+       (should (member id1 result))
+       (should (member id2 result))))))
 
 ;; ──────────────────────────────────────────────────────────
 ;; Entry manipulation tests
@@ -598,6 +642,17 @@ unused, the Keimenon takes what is left, Hypothesis fits its heading."
 ;; ──────────────────────────────────────────────────────────
 ;; Tag rename tests
 ;; ──────────────────────────────────────────────────────────
+
+(ert-deftest gnosis-test-tag-rename-simple ()
+  "Simple rename with no conflicts."
+  (gnosis-test-with-db
+   (gnosis-test--add-basic-thema "Q1" "A1" '("old_name"))
+   (gnosis-test--add-basic-thema "Q2" "A2" '("old_name" "other"))
+   (gnosis-tag-rename "old_name" "new_name")
+   (let ((tags (mapcar #'car (gnosis-select 'tag 'thema-tag))))
+     (should (member "new_name" tags))
+     (should-not (member "old_name" tags))
+     (should (member "other" tags)))))
 
 (ert-deftest gnosis-test-tag-rename-merge ()
   "Rename merges when thema already has the target tag."
