@@ -11,13 +11,13 @@
       (romacs-mcp-tools (copy-alist romacs-mcp-tools)))
   (require 'romacs-agent)
   (let ((load-path (cons (file-name-directory load-file-name) load-path)))
-  (require 'romacs-agent-test-stored))
-(require 'romacs-agent-board)
+    (require 'romacs-agent-test-stored)
+    (require 'romacs-agent-test-activity))
+  (require 'romacs-agent-board)
   (require 'romacs-agent-menu)
   (require 'romacs-agent-watch))
 
 (defvar romacs-agent-history-per-project)
-
 (defun romacs-agent-board-tests--rows (&rest view)
   "Return the board rows for VIEW using fresh summaries of the test sessions."
   (romacs-agent-board-rows
@@ -832,7 +832,7 @@ Record each chat shown in `shown' as (SESSION ACTION)."
     (romacs-agent-ui--children-flush)))
 
 (defun romacs-agent-board-tests--activity (session)
-  (romacs-agent-log-activity-lines (romacs-agent-children-rows session) 120))
+  (romacs-agent-test-activity-lines (romacs-agent-children-rows session) 120))
 
 (defun romacs-agent-board-tests--activity-rows (text)
   "Return the rendered thread IDs and their lines in TEXT."

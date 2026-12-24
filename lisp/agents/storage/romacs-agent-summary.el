@@ -106,6 +106,23 @@ SETTLED (`romacs-agent-ui--shown-key')."
                      (mapcar (lambda (row) (romacs-agent-summary--worker row settled)) rows))))
           (if settled data (puthash rows data romacs-agent-summary--worker-rows))))))
 
+(defun romacs-agent-summary--insert-worker (rows at row)
+  "Insert ROW at AT in ROWS without changing the existing list."
+  (cond ((not row) rows)
+        ((zerop at) (cons row rows))
+        (t (let* ((copy (copy-sequence rows)) (before (nthcdr (1- at) copy)))
+             (push row (cdr before))
+             copy))))
+
+(defun romacs-agent-summary--splice-workers (rows next old at row)
+  "Carry ROWS' cached plain data to NEXT, replacing OLD with ROW at AT.
+Only the changed row needs converting.  The old summary remains a snapshot."
+  (when-let* ((data (and next (gethash rows romacs-agent-summary--worker-rows))))
+    (let* ((prior (and old (nth (- (length rows) (length (memq old rows))) data)))
+           (plain (and row (romacs-agent-summary--plain (romacs-agent-summary--worker row nil)))))
+      (puthash next (romacs-agent-summary--insert-worker (if prior (remq prior data) data) at plain)
+               romacs-agent-summary--worker-rows))))
+
 (cl-defgeneric romacs-agent-summary--entries (source id)
   "SOURCE's session ID, nil when none is known by ID, else with ID nil
 every session SOURCE shows, as a list of (ID STAMP KNOWN . MAKE): STAMP
