@@ -35,7 +35,6 @@
 
 (declare-function image-dired-display-image "image-dired")
 (declare-function clear-image-cache "image.c" (&optional filter))
-(declare-function w32image-create-thumbnail "w32image.c")
 
 (defvar image-dired-dir)
 (defvar image-dired-thumb-size)
@@ -51,9 +50,7 @@
 (defcustom image-dired-cmd-create-thumbnail-program
   (if (executable-find "gm") "gm" "convert")
   "File name of the executable used to create thumbnails.
-Used together with `image-dired-cmd-create-thumbnail-options'.
-On MS-Windows, if such an executable is not available, Romacs
-will use `w32image-create-thumbnail' to create thumbnails."
+Used together with `image-dired-cmd-create-thumbnail-options'."
   :type 'file
   :version "29.1")
 
@@ -151,11 +148,7 @@ The value can use the same %-format specifiers as in
 Used with `image-dired-cmd-create-thumbnail-program', if that is available.
 The value can use the same %-format specifiers as in
 `image-dired-cmd-create-thumbnail-options', with \"%m\" for file
-modification time and \"%u\" for the URI of the file in \"%f\".
-On MS-Windows, if the `convert' command is not available, and
-`w32image-create-thumbnail' is used instead, the textual chunks
-specified by the \"-set\" options will not be injected, and instead
-they are added by `pngcrush' if that is available."
+modification time and \"%u\" for the URI of the file in \"%f\"."
   :type '(repeat (string :tag "Argument"))
   :version "29.1")
 
@@ -200,47 +193,12 @@ and %v which is replaced by the tag value."
 
 ;;; Util functions
 
-(defun image-dired--file-URI (file)
-  ;; https://en.wikipedia.org/wiki/File_URI_scheme
-  (if (memq system-type '(windows-nt ms-dos))
-      (concat "/" file)
-    file))
-
-(defun image-dired--probe-thumbnail-cmd (cmd)
-  "Check whether CMD is usable for thumbnail creation."
-  (cond
-   ;; MS-Windows has an incompatible 'convert' command.  Make sure this
-   ;; is the one we expect, from ImageMagick.  FIXME: Should we do this
-   ;; also on systems other than MS-Windows?
-   ((and (memq system-type '(windows-nt cygwin ms-dos))
-         (member (downcase (file-name-nondirectory cmd))
-                 '("convert" "convert.exe")))
-    (with-temp-buffer
-      (let (process-file-side-effects)
-        (and (equal (condition-case nil
-                        ;; Implementation note: 'process-file' below
-                        ;; returns non-zero status when convert.exe is
-                        ;; the Windows command, because we quote the
-                        ;; "/?" argument, and Windows is not smart
-                        ;; enough to process quoted options correctly.
-		        (apply #'process-file cmd nil t nil '("/?"))
-		      (error nil))
-		    0)
-	     (progn
-	       (goto-char (point-min))
-	       (looking-at-p "Version: ImageMagick"))))))
-   (t t)))
-
-(defun image-dired--check-executable-exists (executable &optional func)
-  "If program EXECUTABLE does not exist or cannot be used, signal an error.
-But if optional argument FUNC (which must be a symbol) names a known
-function, consider that function to be an alternative to running EXECUTABLE."
+(defun image-dired--check-executable-exists (executable)
+  "If program EXECUTABLE does not exist, signal an error."
   (let ((cmd (symbol-value executable)))
-    (or (and (executable-find cmd)
-             (image-dired--probe-thumbnail-cmd cmd))
-        (and func (fboundp func) 'function)
+    (or (executable-find cmd)
         (error "Executable named by `%S' (%s) not found or not pertinent"
-               executable (symbol-value executable)))))
+               executable cmd))))
 
 
 ;;; Creating thumbnails
@@ -270,12 +228,7 @@ Each item has the form (ORIGINAL-FILE TARGET-FILE).")
 Increase at your own risk.  If you want to experiment with this,
 consider setting `image-dired-debug' to a non-nil value to see
 the time spent on generating thumbnails.  Run `clear-image-cache'
-and remove the cached thumbnail files between each trial run.
-This is unused on MS-Windows when `w32image-create-thumbnail' is
-used instead of ImageMagick or GraphicsMagick commands.
-In addition, even if those commands are available, the actual number
-of concurrent jobs will be limited by 30 from above, since Romacs
-on MS-Windows cannot have too many concurrent sub-processes.")
+and remove the cached thumbnail files between each trial run.")
 
 (defun image-dired-pngnq-thumb (spec)
   "Quantize thumbnail described by format SPEC with command `pngnq'."
@@ -299,16 +252,9 @@ on MS-Windows cannot have too many concurrent sub-processes.")
          (proc
           (let ((args (mapcar (lambda (arg) (format-spec arg spec))
                               image-dired-cmd-pngnq-options)))
-            (if (eq system-type 'windows-nt)
-                ;; Cannot safely use 'start-process' here, since awe
-                ;; could be called to produce thumbnails for many
-                ;; images, and we have a hard limitation of 32
-                ;; simultaneous sub-processes on MS-Windows.
-                (apply #'call-process
-                       image-dired-cmd-pngnq-program nil nil nil args)
-              (apply #'start-process
-                     "image-dired-pngnq" nil
-                     image-dired-cmd-pngnq-program args)))))
+            (apply #'start-process
+                   "image-dired-pngnq" nil
+                   image-dired-cmd-pngnq-program args))))
     (if (processp proc)
         (setf (process-sentinel proc) snt)
       (unless (zerop proc)
@@ -344,13 +290,8 @@ on MS-Windows cannot have too many concurrent sub-processes.")
                   (let ((temp (cdr (assq ?q spec))))
                     (delete-file temp)))))
          (proc
-          (if (eq system-type 'windows-nt)
-              ;; See above for the reasons we don't use 'start-process'
-              ;; on MS-Windows.
-              (apply #'call-process
-                     image-dired-cmd-pngcrush-program nil nil nil args)
-            (apply #'start-process "image-dired-pngcrush" nil
-                   image-dired-cmd-pngcrush-program args))))
+          (apply #'start-process "image-dired-pngcrush" nil
+                 image-dired-cmd-pngcrush-program args)))
     (if (processp proc)
         (setf (process-sentinel proc) snt)
       (funcall snt image-dired-cmd-pngcrush-program proc))
@@ -373,13 +314,8 @@ on MS-Windows cannot have too many concurrent sub-processes.")
                     (message "command %S failed with status %s"
                              process status)))))
          (proc
-          (if (eq system-type 'windows-nt)
-              ;; See above for the reasons we don't use 'start-process'
-              ;; on MS-Windows.
-              (apply #'call-process
-                     image-dired-cmd-optipng-program nil nil nil args)
-            (apply #'start-process "image-dired-optipng" nil
-                   image-dired-cmd-optipng-program args))))
+          (apply #'start-process "image-dired-optipng" nil
+                 image-dired-cmd-optipng-program args)))
     (if (processp proc)
         (setf (process-sentinel proc) snt)
       (funcall snt image-dired-cmd-optipng-program proc))
@@ -396,7 +332,7 @@ on MS-Windows cannot have too many concurrent sub-processes.")
          (spec `((?s . ,size) (?w . ,size) (?h . ,size)
                  (?m . ,modif-time)
                  (?f . ,original-file)
-                 (?u . ,(image-dired--file-URI original-file))
+                 (?u . ,original-file)
                  (?q . ,thumbnail-nq8-file)
                  (?t . ,thumbnail-file)))
          (thumbnail-dir (file-name-directory thumbnail-file))
@@ -454,79 +390,17 @@ on MS-Windows cannot have too many concurrent sub-processes.")
                   (image-dired-optipng-thumb spec)))))))
     process))
 
-(defun image-dired-create-thumb-2 (original-file thumbnail-file)
-  "For ORIGINAL-FILE, create thumbnail image named THUMBNAIL-FILE.
-This is like `image-dired-create-thumb-1', but used when the thumbnail
-file is created by Romacs itself."
-  (let ((size (image-dired--thumb-size))
-        (thumbnail-dir (file-name-directory thumbnail-file)))
-    (when (not (file-exists-p thumbnail-dir))
-      (with-file-modes #o700
-        (make-directory thumbnail-dir t))
-      (message "Thumbnail directory created: %s" thumbnail-dir))
-    (image-dired-debug "Creating thumbnail for %s" original-file)
-    (if (null (w32image-create-thumbnail original-file thumbnail-file
-                                         (file-name-extension thumbnail-file)
-                                         size size))
-        (message "Failed to create a thumbnail for %s"
-                 (abbreviate-file-name original-file))
-      (clear-image-cache thumbnail-file)
-      ;; PNG thumbnail has been created since we are following the XDG
-      ;; thumbnail spec, so try to optimize.
-      (when (memq image-dired-thumbnail-storage
-                  image-dired--thumbnail-standard-sizes)
-        (let* ((modif-time (format-time-string
-                            "%s" (file-attribute-modification-time
-                                  (file-attributes original-file))))
-               (thumbnail-nq8-file (replace-regexp-in-string
-                                    ".png\\'" "-nq8.png" thumbnail-file))
-               (spec `((?s . ,size) (?w . ,size) (?h . ,size)
-                       (?m . ,modif-time)
-                       (?f . ,original-file)
-                       (?u . ,(image-dired--file-URI original-file))
-                       (?q . ,thumbnail-nq8-file)
-                       (?t . ,thumbnail-file))))
-          (cond
-           ((and image-dired-cmd-pngnq-program
-                 (executable-find image-dired-cmd-pngnq-program))
-            (image-dired-pngnq-thumb spec))
-           ((and image-dired-cmd-pngcrush-program
-                 (executable-find image-dired-cmd-pngcrush-program))
-            (image-dired-pngcrush-thumb spec))
-           ((and image-dired-cmd-optipng-program
-                 (executable-find image-dired-cmd-optipng-program))
-            (image-dired-optipng-thumb spec))))))
-    ;; Trigger next in queue once a thumbnail has been created.
-    (image-dired-thumb-queue-run)))
-
 (defun image-dired-thumb-queue-run ()
   "Run a queued job if one exists and not too many jobs are running.
 Queued items live in `image-dired-queue'.
 Number of simultaneous jobs is limited by `image-dired-queue-active-limit'."
-  (if (not (eq (image-dired--check-executable-exists
-                'image-dired-cmd-create-thumbnail-program
-                'w32image-create-thumbnail)
-               'function))
-      ;; We have a usable gm/convert command; queue thethumbnail jobs.
-      (let ((max-jobs
-             (if (eq system-type 'windows-nt)
-                 ;; Can't have more than 32 concurrent sub-processes on
-                 ;; MS-Windows.
-                 (min 30 image-dired-queue-active-limit)
-               image-dired-queue-active-limit)))
-        (while (and image-dired-queue
-                    (< image-dired-queue-active-jobs max-jobs))
-          (incf image-dired-queue-active-jobs)
-          (apply #'image-dired-create-thumb-1 (pop image-dired-queue))))
-    ;; We are on MS-Windows with ImageMagick/GraphicsMagick, and need to
-    ;; generate thumbnails by our lonesome selves.
-    (if image-dired-queue
-        (let* ((job (pop image-dired-queue))
-               (orig-file (car job))
-               (thumb-file (cadr job)))
-          (run-with-timer 0.05 nil
-                          #'image-dired-create-thumb-2
-                          orig-file thumb-file)))))
+  (image-dired--check-executable-exists
+   'image-dired-cmd-create-thumbnail-program)
+  (while (and image-dired-queue
+              (< image-dired-queue-active-jobs
+                 image-dired-queue-active-limit))
+    (incf image-dired-queue-active-jobs)
+    (apply #'image-dired-create-thumb-1 (pop image-dired-queue))))
 
 (defun image-dired-create-thumb (original-file thumbnail-file)
   "Add a job for generating ORIGINAL-FILE thumbnail to `image-dired-queue'.
@@ -632,7 +506,7 @@ is not desirable, wrap the call in `with-temp-buffer'."
   (let ((spec
          (list
           (cons ?f (expand-file-name file))
-          (cons ?u (image-dired--file-URI (expand-file-name file)))
+          (cons ?u (expand-file-name file))
           (cons ?t tag-name)
           (cons ?v tag-value))))
     (apply #'call-process image-dired-cmd-write-exif-data-program nil t nil
