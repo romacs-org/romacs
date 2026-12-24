@@ -17,20 +17,19 @@
 (autoload 'romacs-agent-settle-delivered "romacs-agent-settle")
 
 (defun romacs-agent-tools--receive-ends (ends)
-  "Publish all ENDS before the first receipt write can wait."
+  "Publish all ENDS, then write their receipts."
   (dolist (child (romacs-agent-tools--publish-ends ends))
     (romacs-agent-tools--write-woken child)
     (romacs-agent-tools--owed-paid child)))
 
-(defun romacs-agent-tools--mark-woken (session seq &optional temporary)
+(defun romacs-agent-tools--mark-woken (session seq &optional unpaid)
   "Retire SESSION's ends through SEQ.
-A delivered wake is already paid.  During adoption, write the prepared
-TEMPORARY first so a failed rename leaves the old owner its result."
-  (when (> seq (if temporary (gethash session romacs-agent-tools--woken-seqs 0)
-                 (romacs-agent-tools--woken session)))
+A delivered wake is already paid.  UNPAID, during adoption: the receipt is
+written first, so a failed write leaves the old owner its result."
+  (when (> seq (romacs-agent-tools--woken session))
     (let ((ends (list (list session seq))))
-      (if temporary
-          (progn (romacs-agent-tools--write-woken session temporary seq)
+      (if unpaid
+          (progn (romacs-agent-tools--write-woken session seq)
                  (romacs-agent-tools--publish-ends ends))
         (romacs-agent-tools--receive-ends ends)))))
 
@@ -718,21 +717,15 @@ ID (a loop among them ends the walk)."
       (user-error "Session %s belongs to session %s: pass steal true to take it over" id old))))
 
 (defun romacs-agent-tools--transfer (child old parent wake steal)
-  "Transfer CHILD from OLD to PARENT with WAKE, checking STEAL after I/O."
-  (romacs-agent-tools--woken child)
-  (let ((temp (romacs-mcp-private-temporary (romacs-agent-tools--woken-file child))))
-    (unwind-protect
-        (progn
-          (romacs-agent-tools--check-adoption child parent steal)
-          (unless (equal old (plist-get (romacs-agent-options child) :parent))
-            (user-error "Task changed parents during adoption"))
-          ;; With the file prepared, nothing waits until reparent saves.
-          (romacs-agent-tools--mark-woken child (romacs-agent-done-seq child) temp)
-          (romacs-agent-tools--drop-pending child old)
-          (remhash child romacs-agent-tools--held)
-          (romacs-agent--reparent child parent (or wake (romacs-agent-tools--wake-rule child)))
-          (romacs-agent-tools--owed-paid child))
-      (when (file-exists-p temp) (delete-file temp)))))
+  "Transfer CHILD from OLD to PARENT with WAKE, checking STEAL again as it is made."
+  (romacs-agent-tools--check-adoption child parent steal)
+  (unless (equal old (plist-get (romacs-agent-options child) :parent))
+    (user-error "Task changed parents during adoption"))
+  (romacs-agent-tools--mark-woken child (romacs-agent-done-seq child) t)
+  (romacs-agent-tools--drop-pending child old)
+  (remhash child romacs-agent-tools--held)
+  (romacs-agent--reparent child parent (or wake (romacs-agent-tools--wake-rule child)))
+  (romacs-agent-tools--owed-paid child))
 
 (defun romacs-agent-tools--free-parent (old)
   "OLD, a parent's id, lost a task: its own end held while that task

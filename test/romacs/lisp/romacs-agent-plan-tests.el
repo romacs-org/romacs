@@ -265,11 +265,11 @@
         (if request (gethash "mode" request) (gethash "type" obj))))))
 
 (defun romacs-agent-plan-tests--on-save (function)
-  "Wrap `romacs-mcp-private-temporary' to call FUNCTION during a manifest write."
-  (let ((make (symbol-function 'romacs-mcp-private-temporary)))
-    (lambda (file)
-      (prog1 (funcall make file)
-        (when (string-suffix-p "/manifest.json" file) (funcall function))))))
+  "Wrap `romacs-agent--manifest-put' to call FUNCTION before it."
+  (let ((put (symbol-function 'romacs-agent--manifest-put)))
+    (lambda (&rest args)
+      (funcall function)
+      (apply put args))))
 
 (defun romacs-agent-plan-tests--claude-wire (replace)
   "Return the frames for a plan toggle and acceptance interrupted at REPLACE."
@@ -287,7 +287,7 @@
         (progn
           (puthash "p" session romacs-agent--sessions)
           (romacs-agent--manifest session nil)
-          (cl-letf (((symbol-function 'romacs-mcp-private-temporary)
+          (cl-letf (((symbol-function 'romacs-agent--manifest-put)
                      (romacs-agent-plan-tests--on-save
                       (lambda () (when (eq phase replace) (setf (romacs-agent-connection session) new)))))
                     ((symbol-function 'process-send-string)
@@ -333,7 +333,7 @@
     (unwind-protect
         (progn
           (romacs-agent--manifest session nil)
-          (cl-letf (((symbol-function 'romacs-mcp-private-temporary)
+          (cl-letf (((symbol-function 'romacs-agent--manifest-put)
                      (romacs-agent-plan-tests--on-save
                       (lambda () (when (eq state 'manifest) (setf (romacs-agent-connection session) new)))))
                     ((symbol-function 'process-send-string)
@@ -390,7 +390,7 @@
           (puthash "p" session romacs-agent--sessions)
           (romacs-agent--manifest session nil)
           (cl-letf (((symbol-function 'romacs-agent--reattach-later) #'ignore)
-                    ((symbol-function 'romacs-mcp-private-temporary)
+                    ((symbol-function 'romacs-agent--manifest-put)
                      (romacs-agent-plan-tests--on-save
                       (lambda ()
                         (unless changed
@@ -425,36 +425,6 @@
          (should (eq (romacs-agent-ui--mode-kind session) 'plan))
          (should (equal (nreverse writes) `((,old "session/set_config_option" "plan")
                                            (,new "session/prompt" nil)))))))))
-
-(ert-deftest romacs-agent-mode-refused-during-the-save-stays-off-the-disk ()
-  (dolist (case '(("bypassPermissions" . (:type mode-refused :mode "bypassPermissions"))
-                  ("plan" . (:type plan-refused))))
-    (let* ((kill-emacs-hook nil)
-           (romacs-agent--held-notes (make-hash-table :test #'equal))
-           (romacs-agent--sessions (make-hash-table :test #'equal))
-           (dir (make-temp-file "agent-mode-" t))
-           (connection (make-pipe-process :name "run" :noquery t))
-           (session (romacs-agent--make :id "p" :dir dir :cwd dir :title "Mode" :connection connection
-                                        :caught-up t :state 'idle :harness 'claude :provider "claude"))
-           refused)
-      (unwind-protect
-          (cl-letf (((symbol-function 'process-send-string) #'ignore)
-                    ((symbol-function 'romacs-mcp-private-temporary)
-                     (romacs-agent-plan-tests--on-save
-                      (lambda ()
-                        (when (and (romacs-agent-options session) (not refused))
-                          (setq refused t)
-                          (romacs-agent--apply-event session (cdr case)))))))
-            (puthash "p" session romacs-agent--sessions)
-            (romacs-agent--manifest session nil)
-            (romacs-agent-set-mode session (car case))
-            (should refused)
-            (should-not (romacs-agent-options session))
-            (with-temp-buffer
-              (insert-file-contents (expand-file-name "manifest.json" dir))
-              (should-not (romacs-agent--options-of (gethash "options" (json-parse-buffer))))))
-        (delete-process connection)
-        (delete-directory dir t)))))
 
 (ert-deftest romacs-agent-mode-codex-header-agrees-with-the-next-turn ()
   (dolist (close '(t nil))

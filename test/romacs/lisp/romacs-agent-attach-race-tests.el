@@ -115,12 +115,12 @@
          (delete-process new)))))
 
 (defmacro romacs-agent-attach-race-tests--recover (during &rest after)
-  "Run DURING while saving a recovered row, then check AFTER."
+  "Run DURING just before a recovered row is saved, then check AFTER."
   (declare (indent 1))
   `(romacs-agent-attach-race-tests--replay
      (let ((previous (make-pipe-process :name "previous" :noquery t))
            (item (romacs-agent-item "retry" :id "retry" :user t))
-           (temporary (symbol-function 'romacs-mcp-private-temporary))
+           (save-queue (symbol-function 'romacs-agent-store--queued-change))
            (romacs-agent--dispatching nil) timers writes)
        (process-put previous 'host-run "same")
        (process-put previous 'ring-host t)
@@ -133,12 +133,12 @@
                  ((symbol-function 'process-send-string) (lambda (p _) (push p writes)))
                  ((symbol-function 'run-at-time) (lambda (delay _repeat fn &rest args)
                                                    (when (equal delay 0) (push (cons fn args) timers))))
-                 ((symbol-function 'romacs-mcp-private-temporary)
-                  (lambda (file)
-                    (when (and (not paused) (equal (file-name-nondirectory file) "queued.json"))
+                 ((symbol-function 'romacs-agent-store--queued-change)
+                  (lambda (&rest args)
+                    (unless paused
                       (setq paused t)
                       ,during)
-                    (funcall temporary file))))
+                    (apply save-queue args))))
          (romacs-agent--supervisor-attached session old ack)
          (should paused)
          ,@after))))
@@ -168,27 +168,27 @@
             (should (equal (mapcar #'car (romacs-agent-unconfirmed-messages fresh))
                            (unless (eq when-ack 'echo) '("retry"))))))))))
 
-;; A message waits in the queue before its row is written, and that write
-;; can wait while the message is sent, dropped or moved.
+;; A message waits in the queue before its row is written, and looking for
+;; the file it goes in can wait while the message is sent, dropped or moved.
 
 (defmacro romacs-agent-attach-race-tests--saving (during &rest body)
-  "Run BODY in an open session, and DURING within its first save of a queue.
+  "Run BODY in an open session, and DURING just before its first save of a queue.
 WRITES has the connections written to."
   (declare (indent 1))
   `(romacs-agent-attach-race-tests--replay
-     (let ((temporary (symbol-function 'romacs-mcp-private-temporary))
+     (let ((save-queue (symbol-function 'romacs-agent-store--queued-change))
            (romacs-agent--dispatching nil) (paused t) writes)
        (process-put old 'ring-host t)
        (process-put old 'host-run "same")
        (setf (romacs-agent-caught-up session) t)
        (cl-letf (((symbol-function 'process-send-string) (lambda (p _) (push p writes)))
                  ((symbol-function 'run-at-time) #'ignore)
-                 ((symbol-function 'romacs-mcp-private-temporary)
-                  (lambda (file)
-                    (when (and (not paused) (equal (file-name-nondirectory file) "queued.json"))
+                 ((symbol-function 'romacs-agent-store--queued-change)
+                  (lambda (&rest args)
+                    (unless paused
                       (setq paused t)
                       ,during)
-                    (funcall temporary file))))
+                    (apply save-queue args))))
          ,@body))))
 
 (defun romacs-agent-attach-race-tests--restart (session)
@@ -322,7 +322,7 @@ WRITES has the connections written to."
       (romacs-agent-attach-race-tests--saving
           (if (eq why 'cancel)
               (progn (setf (romacs-agent-cancelled session) t) (romacs-agent--clear-queue session))
-            (cl-letf (((symbol-function 'romacs-mcp-private-temporary) (lambda (_) (signal why '("No delete")))))
+            (cl-letf (((symbol-function 'romacs-agent-store--queued-change) (lambda (&rest _) (signal why '("No delete")))))
               (condition-case nil (should-not (romacs-agent-queue-drop session b)) (quit nil))))
         (romacs-agent--enqueue session (romacs-agent-item "A" :id "A" :user t))
         (setq paused nil)
@@ -357,16 +357,16 @@ WRITES has the connections written to."
     (romacs-agent-attach-race-tests--replay
       (when conversation (setf (romacs-agent-harness-session session) "first"))
       (puthash session t romacs-agent--manifest-owed)
-      (let ((temporary (symbol-function 'romacs-mcp-private-temporary)))
-        (cl-letf (((symbol-function 'romacs-mcp-private-temporary)
-                   (lambda (file)
-                     (when (and (not paused) (equal file manifest))
+      (let ((put (symbol-function 'romacs-agent--manifest-put)))
+        (cl-letf (((symbol-function 'romacs-agent--manifest-put)
+                   (lambda (&rest args)
+                     (unless paused
                        (replace-host)
                        (romacs-agent--apply-title-event session '(:title "new"))
                        (when conversation
                          (romacs-agent--apply-session-event session '(:harness-session "second")))
                        (romacs-agent--supervisor-attached session new ack))
-                     (funcall temporary file))))
+                     (apply put args))))
           (romacs-agent--supervisor-attached session old ack)))
       (should paused)
       (let ((saved (romacs-agent--read-json manifest)))
@@ -492,7 +492,7 @@ WRITES has the connections written to."
           (romacs-agent-harness-session session) "thread")
     (romacs-agent--apply-driver-state session (list :thread "thread" :session "thread"))
     (process-put old 'ring-host t)
-    (let ((temporary (symbol-function 'romacs-mcp-private-temporary))
+    (let ((change-queue (symbol-function 'romacs-agent-store--queued-change))
           (wanted (symbol-function 'romacs-agent--wanted-item-p)) hold writes)
       (cl-flet ((pause (where)
                   (when (and (not paused) (eq wait where))
@@ -509,10 +509,8 @@ WRITES has the connections written to."
           (cl-letf (((symbol-function 'process-send-string) (lambda (p _) (push p writes)))
                     ((symbol-function 'romacs-agent--wanted-item-p) (lambda (s i) (pause 'validate) (funcall wanted s i)))
                     ((symbol-function 'romacs-agent-checkpoint-before-input) (lambda (_) (pause 'checkpoint)))
-                    ((symbol-function 'romacs-mcp-private-temporary)
-                     (lambda (file)
-                       (when (equal (file-name-nondirectory file) "queued.json") (pause 'mark))
-                       (funcall temporary file))))
+                    ((symbol-function 'romacs-agent-store--queued-change)
+                     (lambda (&rest args) (pause 'mark) (apply change-queue args))))
             (romacs-agent--dispatch session)
             (should paused)
             (unless (eq change 'early)
@@ -712,16 +710,15 @@ WRITES has the connections written to."
       (romacs-agent-checkpoint-start session '(:source "source" :turn "turn" :marker "m"))
       (romacs-agent--apply-driver-state session '(:thread "source" :checkpoint-ready "m" :renew-continuation "continue"))
       (romacs-agent-checkpoint-observe session '(:type done))
-      (let ((temporary (symbol-function 'romacs-mcp-private-temporary)) writes
+      (let ((put (symbol-function 'romacs-agent--manifest-put)) writes
             (romacs-agent-hold-functions (list (lambda (s) (and paused (eq session s))))))
         (cl-letf (((symbol-function 'process-send-string) (lambda (_ line) (push line writes)))
-                  ((symbol-function 'romacs-mcp-private-temporary)
-                   (lambda (file)
-                     (when (equal file manifest)
-                       (setq paused (1+ (or paused 0)))
-                       (when (eql paused replace-at)
-                         (romacs-agent-checkpoint-start session '(:source "source" :turn "next" :marker "new"))))
-                     (funcall temporary file))))
+                  ((symbol-function 'romacs-agent--manifest-put)
+                   (lambda (&rest args)
+                     (setq paused (1+ (or paused 0)))
+                     (when (eql paused replace-at)
+                       (romacs-agent-checkpoint-start session '(:source "source" :turn "next" :marker "new")))
+                     (apply put args))))
           (romacs-agent--dispatch session)
           (should paused)
           (should-not writes)
@@ -746,17 +743,17 @@ WRITES has the connections written to."
       (romacs-agent--apply-driver-state session '(:thread "thread" :session "thread"))
       (process-put old 'ring-host t)
       (romacs-agent--enqueue session (romacs-agent-item "cancel me" :user t))
-      (let ((temporary (symbol-function 'romacs-mcp-private-temporary)) writes)
+      (let ((change (symbol-function 'romacs-agent-store--queued-change)) writes)
         (cl-letf (((symbol-function 'romacs-mcp-check-instance) #'ignore)
                   ((symbol-function 'romacs-agent-tools--caller) #'ignore)
                   ((symbol-function 'romacs-agent--stop-harness) #'ignore)
                   ((symbol-function 'process-send-string) (lambda (_ line) (push line writes)))
-                  ((symbol-function 'romacs-mcp-private-temporary)
-                   (lambda (file)
-                     (when (and (not paused) (string-suffix-p "queued.json" file))
+                  ((symbol-function 'romacs-agent-store--queued-change)
+                   (lambda (&rest args)
+                     (unless paused
                        (setq paused t)
                        (romacs-agent-tools--cancel (romacs-mcp--object "taskId" id)))
-                     (funcall temporary file))))
+                     (apply change args))))
           (romacs-agent--dispatch session)
           (should (romacs-agent-cancelled session))
           (should-not writes)

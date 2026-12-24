@@ -10,8 +10,9 @@ on:
 permissions:
   contents: read
 
-# Linux and ARM test every push. Macs are few: on beta one Mac job goes on while
-# the newest push waits. ci/full always runs whole.
+# Shift-left Linux CI: every PR and beta push gets fast Linux + macOS cross-check
+# answers in minutes. Real macOS builds run on our own Mac / Namespace before
+# releases; ARM Linux release tarballs build on ci/full and manual runs.
 concurrency:
   group: pr-${{ github.event_name }}-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -40,7 +41,7 @@ jobs:
   linux:
     name: Linux workspace
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v5
         with:
@@ -55,15 +56,8 @@ jobs:
       - run: cargo test --locked -p romacs-record -p romacs-infra -p romacs-browser-proto -p romacs-mail -p romacs-media -p romacs-relay
         env:
           ROMACS_DISPLAY_TOOLS: /usr/bin
-      # The helper's own tests need a CEF: the macOS GUI job runs them.
+      # The helper's own tests need a CEF: macos.yml runs them.
       - run: cargo test --locked -p romacs-browser --lib
-
-      - run: cargo test --locked -p romacs-vm-gui --test compiled_lisp_no_world --test compile_parent
-      - name: Test file watches and ACLs from Lisp
-        run: |
-          target/debug/romacs-vm-gui -Q --batch -l ert \
-            -l test/romacs/lisp/file-notify-native-tests.el \
-            -l test/romacs/lisp/file-acl-native-tests.el -f ert-run-tests-batch-and-exit
       # A worker's interrupted parse loads the C grammar Romacs ships.
       - name: Build the pinned C grammar for the VM tests
         run: |
@@ -71,7 +65,7 @@ jobs:
             jq -er '.packages[] | select(.name == "tree-sitter-c") | .manifest_path')
           src="$(dirname "$manifest")/src"
           cc -shared -fPIC -I "$src" "$src/parser.c" -o target/debug/deps/libtree-sitter-c.so
-      # The macOS job runs these files too. Here they reach Linux's own code:
+      # macos.yml runs these files too. Here they reach Linux's own code:
       # inotify, forked zygotes, image files and sealed memfds, X11 selections.
       - name: Test file watches, process attributes, the clipboard, isolates and live images
         shell: bash
@@ -92,11 +86,52 @@ jobs:
           } 2>&1 | tee "$log" || exit
           if grep -E 'skipped:|^test result: ok\. 0 passed' "$log"; then exit 1; fi
 
-  # release.yml builds this archive only once master has the commit.
+  # Apart from the job above, so that each ends in minutes.
+  linux-editor:
+    name: Linux editor
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libclang-dev libfontconfig-dev libfreetype-dev zlib1g-dev
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test --locked -p romacs-vm-gui --test compiled_lisp_no_world --test compile_parent
+      - name: Test file watches and ACLs from Lisp
+        run: |
+          target/debug/romacs-vm-gui -Q --batch -l ert \
+            -l test/romacs/lisp/file-notify-native-tests.el \
+            -l test/romacs/lisp/file-acl-native-tests.el -f ert-run-tests-batch-and-exit
+
+  # Type-checks the macOS side of every crate, tests included, without a Mac.
+  # Real macOS builds and tests run on our own Mac / Namespace before releases.
+  macos-check:
+    name: macOS check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libclang-dev libfontconfig-dev libfreetype-dev zlib1g-dev
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      - run: tools/check-macos
+
+  # Heavy release build: run before promotion (ci/full) or manually, not on every PR/beta push.
   linux-arm:
     name: ARM Linux release
+    if: github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/ci/full'
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: 60
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v5
         with:
@@ -114,29 +149,3 @@ jobs:
           tools/build-release
           tools/package-release romacs-aarch64-linux target/release dist
           tools/ci/smoke-release dist/romacs-aarch64-linux.tar.gz "$RUNNER_TEMP/smoke"
-
-  # Linux tests the code both systems share. macos.yml has the Mac's own tests.
-  macos:
-    name: macOS build
-    concurrency:
-      group: macos-${{ github.ref == 'refs/heads/beta' && 'beta' || github.run_id }}
-    env:
-      CARGO_PROFILE_DEV_DEBUG: "0"
-      CARGO_INCREMENTAL: "0"
-    runs-on: macos-15
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v5
-        with:
-          persist-credentials: false
-      - run: brew install pkgconf fontconfig freetype
-      - run: rustup toolchain install
-      - uses: Swatinem/rust-cache@v2
-      - name: Build the editor and companion binaries
-        run: |
-          source tools/lib/release-targets.sh
-          cargo build --locked "${release_targets[@]}"
-      - name: Open the packaged editor, save and quit
-        run: |
-          tools/package-release romacs-aarch64-macos target/debug "$RUNNER_TEMP/dist"
-          tools/ci/smoke-release "$RUNNER_TEMP/dist/romacs-aarch64-macos.tar.gz" "$RUNNER_TEMP/Mac smoke"

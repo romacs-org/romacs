@@ -10,4 +10,4 @@ workspace = true
 
 [dev-dependencies]
 # Compile-fail proofs of the rules (tests/compile_fail.rs).
-trybuild = "1.0"
+romacs-compile-fail = { path = "../romacs-compile-fail" }
