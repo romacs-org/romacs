@@ -1338,6 +1338,10 @@ keyboard macro being defined records the key returned."
                (setq romacs--kbd-macro-events (cons latin (cdr romacs--kbd-macro-events))))
              latin))))
 
+(defun romacs-query-replace-key-p (key)
+  "Whether KEY is an answer in `query-replace-map'."
+  (lookup-key query-replace-map (vector key) t))
+
 (defun make-composed-keymap (maps &optional parent)
   "Construct a new keymap composed of MAPS and inheriting from PARENT.
 When looking up a key in the returned map, the key is looked in each
@@ -3807,7 +3811,7 @@ causes it to evaluate `help-form' and display the result."
           ;; Display the on screen keyboard if it exists.
           (frame-toggle-on-screen-keyboard (selected-frame) nil)
 	  (setq char (let ((inhibit-quit inhibit-keyboard-quit))
-		       (read-key prompt)))
+		       (romacs-key-or-latin (read-key prompt) (lambda (key) (memq key chars)))))
 	  (and show-help (buffer-live-p (get-buffer helpbuf))
 	       (kill-buffer helpbuf))
 	  (cond
@@ -3953,6 +3957,7 @@ an error message."
     (discard-input)
     (minibuffer-message "Wrong answer")
     (sit-for 2)))
+(put 'read-char-from-minibuffer-insert-other 'romacs-refuses-key t)
 
 ;; Defined in textconv.c.
 (defvar overriding-text-conversion-style)
@@ -4101,6 +4106,7 @@ Also discard all previous input in the minibuffer."
     (discard-input)
     (minibuffer-message "Please answer y or n")
     (sit-for 2)))
+(put 'y-or-n-p-insert-other 'romacs-refuses-key t)
 
 (defvar y-or-n-p-use-read-key nil
   "Use `read-key' when reading answers to \"y or n\" questions by `y-or-n-p'.
@@ -4222,7 +4228,8 @@ like) while `y-or-n-p' is running)."
                                             (concat "Please answer y or n.  "
                                                     prompt))
                                           'face 'minibuffer-prompt)))))
-            (setq answer (lookup-key query-replace-map (vector key) t))
+            (setq key (romacs-key-or-latin key #'romacs-query-replace-key-p)
+                  answer (lookup-key query-replace-map (vector key) t))
             (cond
              ((memq answer '(skip act)) nil)
              ((eq answer 'recenter)

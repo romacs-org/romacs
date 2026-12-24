@@ -4020,7 +4020,9 @@ replacements made or found."
                       (when use-reveal
                         (reveal-post-command))
                       (catch 'exit-read-char
-                        (while (setq response (read-char prompt))
+                        (while (setq response (romacs-key-or-latin
+                                               (read-char prompt)
+                                               (lambda (key) (memq key '(?y ?n ?a ?q ?l ?\C-\[ ?\C-e ?\C-y)))))
                           (when (member response '(?y ?a ?l))
                             (unless count-only
                               (set-match-data match-data)
