@@ -29,7 +29,11 @@ fn pool() -> io::Result<&'static Pool> {
 fn start(job: Job) -> io::Result<Taking> {
     #[cfg(test)]
     tests::LOOKS.set(tests::LOOKS.get() + 1);
+    #[cfg(test)]
+    let ahead = tests::AHEAD.get();
     let ticket: Ticket<io::Result<Found>> = pool()?.start(move |stop| {
+        #[cfg(test)]
+        tests::AHEAD.set(ahead);
         #[cfg(test)]
         let root = job.root().to_owned();
         #[cfg(test)]
