@@ -6,7 +6,7 @@ use std::ops::Range;
 
 use super::elements::{
     CheckboxState, Element, ElementKind, ListItem, ListKind, find_balanced, find_balanced_bracket,
-    find_subslice, headline_level, is_blank_line, is_table_line, is_table_rule, line_bounds,
+    find_subslice, headline_level, indent_column, is_blank_line, is_table_line, is_table_rule, line_bounds,
     parse_footnote_def_start, parse_list_item_start, skip_indent, starts_with_ignore_ascii_case,
     trim_end_ws,
 };
@@ -49,7 +49,7 @@ pub(super) fn parse_plain_list(
     poll: &mut OrgPoll<'_>,
 ) -> Result<Element, OrgInterrupted> {
     let Some((base_indent, mut kind, _)) = parse_list_item_start(ctx.line) else {
-        return parse_paragraph(ctx, poll);
+        return parse_paragraph(ctx, cache, poll);
     };
     let (mut items, mut cur) = (Vec::new(), ctx.pos);
     while cur < ctx.bytes.len() {
@@ -122,7 +122,7 @@ fn scan_list_item_body(
             cur = lnext;
             continue;
         }
-        if headline_level(l).is_some() || parse_footnote_def_start(l).is_some() || skip_indent(l) <= indent {
+        if headline_level(l).is_some() || parse_footnote_def_start(l).is_some() || indent_column(l) <= indent {
             break;
         }
         let next = skip_enclosed_block(root_bytes, lnext, bytes.len(), l, cache, poll)?.unwrap_or(lnext);

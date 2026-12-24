@@ -226,6 +226,11 @@ pub(crate) fn skip_indent(line: &[u8]) -> usize {
     i
 }
 
+/// The column where the text of `line` starts, with a tab stop every eight.
+pub(crate) fn indent_column(line: &[u8]) -> usize {
+    line[..skip_indent(line)].iter().fold(0, |col, &b| if b == b'\t' { (col / 8 + 1) * 8 } else { col + 1 })
+}
+
 /// Trim trailing ASCII spaces, tabs, and `\r`.
 #[inline]
 pub(crate) fn trim_end_ws(mut s: &[u8]) -> &[u8] {
@@ -398,10 +403,7 @@ pub(crate) fn parse_block_open(line: &[u8]) -> Option<(IndexedBlockKind, &[u8], 
     }
     let after = &rest[7..];
     if let Some(after_colon) = after.strip_prefix(b":") {
-        if after_colon.is_empty() || matches!(after_colon[0], b' ' | b'\t') {
-            return Some((IndexedBlockKind::Dynamic, b"", after_colon));
-        }
-        return None;
+        return (!is_blank_line(after_colon)).then_some((IndexedBlockKind::Dynamic, &b""[..], after_colon));
     }
     let after_us = after.strip_prefix(b"_")?;
     let name_end = after_us.iter().position(|&b| matches!(b, b' ' | b'\t')).unwrap_or(after_us.len());
@@ -462,7 +464,8 @@ pub(crate) fn is_word_ident(bytes: &[u8]) -> bool {
         .is_ok_and(|s| s.chars().all(|c| c.is_alphanumeric() || c == '-' || c == '_'))
 }
 
-/// Match `^[ \t]*:[[:alnum:]_-]+:[ \t]*$` (excluding `:END:`).
+/// Match `^[ \t]*:[[:alnum:]_-]+:[ \t]*$`.  A stray `:END:` opens a drawer too,
+/// if another follows.
 /// Returns `(name_without_colons, is_property_drawer)`.
 pub(crate) fn parse_drawer_open(line: &[u8]) -> Option<(&[u8], bool)> {
     let trimmed = trim_end_ws(&line[skip_indent(line)..]);
@@ -470,7 +473,7 @@ pub(crate) fn parse_drawer_open(line: &[u8]) -> Option<(&[u8], bool)> {
         return None;
     }
     let name = &trimmed[1..trimmed.len() - 1];
-    if name.eq_ignore_ascii_case(b"end") || !is_word_ident(name) {
+    if !is_word_ident(name) {
         return None;
     }
     Some((name, name.eq_ignore_ascii_case(b"properties")))
@@ -494,11 +497,12 @@ pub(crate) fn parse_latex_env_open(line: &[u8]) -> Option<&[u8]> {
     Some(name)
 }
 
-/// True when `line` is solely `\end{env}` with optional surrounding horizontal whitespace.
+/// True when `line` ends in `\end{env}`, whatever comes before it.
 pub(crate) fn is_latex_env_close(line: &[u8], env: &[u8]) -> bool {
-    let trimmed = trim_end_ws(&line[skip_indent(line)..]);
-    let Some(after) = trimmed.strip_prefix(b"\\end{") else { return false };
-    after.len() == env.len() + 1 && &after[..env.len()] == env && after[env.len()] == b'}'
+    trim_end_ws(line)
+        .strip_suffix(b"}")
+        .and_then(|rest| rest.strip_suffix(env))
+        .is_some_and(|rest| rest.ends_with(b"\\end{"))
 }
 
 /// Match footnote definition at column 0: `^\[fn:[[:alnum:]_-]+\]`.
@@ -510,6 +514,11 @@ pub(crate) fn parse_footnote_def_start(line: &[u8]) -> Option<Range<usize>> {
     let label = &line[4..4 + close];
     is_word_ident(label).then_some(4..4 + close)
 }
+
+/// `org-element-affiliated-keywords` but the dual ones, old names included.
+const SINGLE_AFFILIATED: [&[u8]; 11] = [
+    b"data", b"header", b"headers", b"label", b"name", b"plot", b"resname", b"result", b"source", b"srcname", b"tblname",
+];
 
 /// Match `^[ \t]*#+KEY: VALUE` or dual `^[ \t]*#+KEY[OPT]: VALUE`.
 pub(crate) fn parse_affiliated_keyword(line: &[u8], line_start: usize) -> Option<AffiliatedKeyword> {
@@ -527,9 +536,7 @@ pub(crate) fn parse_affiliated_keyword(line: &[u8], line_start: usize) -> Option
     }
     let key_bytes = &after_hash[..key_end];
     let is_dual = key_bytes.eq_ignore_ascii_case(b"caption") || key_bytes.eq_ignore_ascii_case(b"results");
-    let is_single = key_bytes.eq_ignore_ascii_case(b"header")
-        || key_bytes.eq_ignore_ascii_case(b"name")
-        || key_bytes.eq_ignore_ascii_case(b"plot")
+    let is_single = SINGLE_AFFILIATED.iter().any(|name| key_bytes.eq_ignore_ascii_case(name))
         || starts_with_ignore_ascii_case(key_bytes, b"attr_");
     if !is_dual && !is_single {
         return None;
@@ -576,7 +583,7 @@ pub(crate) fn parse_keyword_line(line: &[u8], line_start: usize) -> Option<(Rang
     Some((key_start..(key_start + colon), (key_start + val_rel)..(key_start + val_end.max(val_rel))))
 }
 
-/// Match a plain list item bullet line. Returns `(indent, kind, bullet_rel_range)`.
+/// Match a plain list item bullet line. Returns `(column, kind, bullet_rel_range)`.
 pub(crate) fn parse_list_item_start(line: &[u8]) -> Option<(usize, ListKind, Range<usize>)> {
     let indent = skip_indent(line);
     let rest = &line[indent..];
@@ -586,12 +593,12 @@ pub(crate) fn parse_list_item_start(line: &[u8]) -> Option<(usize, ListKind, Ran
     match rest[0] {
         b'-' | b'+' => {
             if rest.len() == 1 || matches!(rest[1], b' ' | b'\t') {
-                return Some((indent, ListKind::Unordered, indent..(indent + 1)));
+                return Some((indent_column(line), ListKind::Unordered, indent..(indent + 1)));
             }
         }
         b'*' if indent > 0 => {
             if rest.len() == 1 || matches!(rest[1], b' ' | b'\t') {
-                return Some((indent, ListKind::Unordered, indent..(indent + 1)));
+                return Some((indent_column(line), ListKind::Unordered, indent..(indent + 1)));
             }
         }
         b'0'..=b'9' => {
@@ -603,7 +610,7 @@ pub(crate) fn parse_list_item_start(line: &[u8]) -> Option<(usize, ListKind, Ran
                 && matches!(rest[end], b'.' | b')')
                 && (end + 1 == rest.len() || matches!(rest[end + 1], b' ' | b'\t'))
             {
-                return Some((indent, ListKind::Ordered, indent..(indent + end + 1)));
+                return Some((indent_column(line), ListKind::Ordered, indent..(indent + end + 1)));
             }
         }
         _ => {}

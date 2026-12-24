@@ -5,7 +5,7 @@
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::elements::{
-    IndexedBlockKind, headline_level, is_block_close, is_drawer_end, is_latex_env_close,
+    IndexedBlockKind, find_subslice, headline_level, is_block_close, is_drawer_end, is_latex_env_close,
     line_bounds, parse_block_open, parse_drawer_open, parse_latex_env_open, skip_indent,
     starts_with_ignore_ascii_case, trim_end_ws,
 };
@@ -78,6 +78,7 @@ pub(crate) struct ScanCache {
     missing_blocks: FxHashSet<Vec<u8>>,
     missing_latex: FxHashSet<Vec<u8>>,
     block_ends: Option<BlockEndIndex>,
+    lisp_only: bool,
 }
 
 impl ScanCache {
@@ -87,6 +88,16 @@ impl ScanCache {
         self.flags = 0;
         self.missing_blocks.clear();
         self.missing_latex.clear();
+    }
+
+    /// Give the text of this scan up to the Lisp parser.
+    pub(super) fn hand_over(&mut self) {
+        self.lisp_only = true;
+    }
+
+    /// Whether the scan met a line that only the Lisp parser reads right.
+    pub(crate) fn is_handed_over(&self) -> bool {
+        self.lisp_only
     }
 
     #[inline]
@@ -243,7 +254,7 @@ pub(super) fn find_latex_close(
         if headline_level(line).is_some() {
             break;
         }
-        if !saw_any_end && line[skip_indent(line)..].starts_with(b"\\end{") {
+        if !saw_any_end && find_subslice(line, b"\\end{").is_some() {
             saw_any_end = true;
         }
         cur = lnext;

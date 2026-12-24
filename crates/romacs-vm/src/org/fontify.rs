@@ -15,7 +15,7 @@ use super::fontify_runs::{
 };
 use super::objects::{EmphasisKind, LinkKind, Object, ObjectKind, parse_objects_polled};
 use super::presentation::{PresentationSpan, block_span, properties_span};
-use super::scanner::{RangeStart, parse_elements_in_range, starts_new_element};
+use super::scanner::{RangeStart, ends_paragraph, parse_elements_in_range};
 use super::scanner_cache::ScanCache;
 use super::{Config, OrgInterrupted, OrgPoll};
 
@@ -515,7 +515,7 @@ impl EmitCtx<'_, '_, '_> {
             self.poll.tick()?;
             let (lend, lnext) = line_bounds(&self.bytes[..rel_end], cur);
             let line = &self.bytes[cur..lend];
-            if is_blank_line(line) || starts_new_element(line) { break; }
+            if ends_paragraph(self.bytes, line, lnext, rel_end, &mut self.cache, self.poll)? { break; }
             cur = lnext;
         }
         let first_para_end = self.base + cur;
