@@ -226,9 +226,8 @@ request comes first, as it is what `romacs-agent-board-approve' allows."
 
 (defun romacs-agent-board--reply (row)
   "The first line of ROW's last reply, as plain text, or nil."
-  (let ((reply (and (plist-get row :summary) (romacs-agent-summary-reply (plist-get row :summary)))))
-    (when (and reply (string-match "[^ \t\n].*" reply))
-      (substring-no-properties (romacs-markdown-plain-string (match-string 0 reply))))))
+  (when-let* ((summary (plist-get row :summary)) (said (romacs-agent-summary-said summary)))
+    (substring-no-properties (romacs-markdown-plain-string said))))
 
 (defun romacs-agent-board--objective (row)
   "What ROW said it is after, when its title does not say it, or nil."

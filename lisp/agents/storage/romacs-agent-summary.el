@@ -63,6 +63,14 @@ a copy without them (`romacs-agent-summary--plain')."
       text
     (substring-no-properties text)))
 
+(defun romacs-agent-summary-said (summary)
+  "The first line of SUMMARY's last reply, as written, or nil: a list
+asks for it at each draw, so a long one is cut, and no more of it read."
+  (let ((reply (romacs-agent-summary-reply summary)))
+    (when (and reply (string-match "[^ \t\n]" reply))
+      (let* ((start (match-beginning 0)) (most (min (length reply) (+ start 256))))
+        (substring reply start (min most (or (string-search "\n" reply start) most)))))))
+
 (defun romacs-agent-summary-alternatives (summary)
   "The enabled instances the session SUMMARY says could go on under, with
 room (`romacs-agent-alternatives'): read when asked, as room comes back
