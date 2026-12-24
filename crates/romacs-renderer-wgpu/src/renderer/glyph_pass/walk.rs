@@ -13,7 +13,7 @@ use super::super::frame_pass::{BoxSpan, BoxSpanAccumulator, FrameParams};
 use super::super::layer_backgrounds::{BackgroundBuckets, RowBgBands, RowBgBandsBuilder};
 use super::super::layer_media::Media;
 use super::super::layer_text::{
-    CoveragePaint, PassLines, SeenGlyphKeys, TextStreams, TextTessellator, extend_moved_rects, subpixel_allowed,
+    CoveragePaint, Inverse, PassLines, SeenGlyphKeys, TextStreams, TextTessellator, extend_moved_rects, subpixel_allowed,
 };
 use super::super::{GlyphRenderStats, WgpuRenderer};
 use super::super::panes::PaneVertices;
@@ -40,15 +40,14 @@ pub(in crate::renderer) struct Tessellated {
 
 impl Tessellated {
     /// Add OTHER's layers after these, each after its own kind, moved DY
-    /// down; its characters' coverage painted as PAINT gives the paint of
-    /// each by its place among them, when it gives one.
-    pub(in crate::renderer) fn extend_moved(&mut self, other: &Self, dy: f32, paint: Option<&dyn Fn(u32) -> Option<CoveragePaint>>) {
+    /// down, the characters CURSOR covers drawn inverse on it.
+    pub(in crate::renderer) fn extend_moved(&mut self, other: &Self, dy: f32, cursor: Option<&Inverse<'_>>) {
         self.backgrounds.extend_moved(&other.backgrounds, dy);
         extend_moved_rects(&mut self.borders, &other.borders, dy);
         self.media.extend(other.media.iter().map(|media| media.moved(dy)));
         for pass in 0..2 {
             self.lines[pass].extend_moved(&other.lines[pass], dy);
-            self.text[pass].extend_moved(&other.text[pass], dy, paint);
+            self.text[pass].extend_moved(&other.text[pass], dy, cursor);
             extend_moved_rects(&mut self.box_fills[pass], &other.box_fills[pass], dy);
             extend_moved_rects(&mut self.box_edges[pass], &other.box_edges[pass], dy);
             self.marks[pass].extend(other.marks[pass].iter().map(|mark| mark.moved(dy)));
@@ -85,7 +84,7 @@ impl Tessellated {
     }
 
     /// Add its films to FILMS, as those of SEGMENT, DY further down in the
-    /// target of PLACE, painted as `extend_moved` does by PAINT.
+    /// target of PLACE, painted by PAINT as `Inverse` tells.
     pub(in crate::renderer) fn place_films<'f>(&self, films: &mut PlacedFilms, place: (&FrameParams<'f>, f32), (segment, dy): (&Segment<'f>, f32),
                                                paint: Option<&dyn Fn(u32) -> Option<CoveragePaint>>) {
         for (pass, text) in self.text.iter().enumerate() {

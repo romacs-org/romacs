@@ -455,3 +455,48 @@ fn text_at_rest_is_its_two_colours_mixed_as_gnu_mixes_them() {
         }
     }
 }
+
+/// A letter that leans out of its cell, under a filled cursor of the text's
+/// own colour: what is past the cursor's box shows as without a cursor, and
+/// what is on it is in the cursor's own text colour.
+/// Defect: all of it in that colour, which is the window's: the tip vanished.
+#[test]
+fn ink_that_leans_out_of_a_box_cursor_keeps_its_own_colour() {
+    let mut h = try_harness().expect("ink needs a GPU adapter");
+    let mut leaning = 0;
+    for (scale, letter) in [1.0, 1.25].into_iter().flat_map(|scale| ['f', 'j', 'y'].map(|letter| (scale, letter))) {
+        let mut frame = FrameGlyphBuffer::with_size(SIZE.0 / scale, SIZE.1 / scale);
+        frame.background = Color::WHITE;
+        let face = FaceId::new(31);
+        frame.set_face_with_font(face, Color::BLACK, Some(Color::WHITE), "serif", 400, true, 20.0, 0, None, 0, None, 0, None);
+        let mut add = romacs_display_protocol::FrameGlyphBuilder::new(&mut frame);
+        add.set_draw_context(DisplayWindowId::new(1), GlyphRowRole::Text, None);
+        add.add_char(letter, (24.0, 8.0, add.slot_row(8.0)), (8.0, 28.0, 21.0), face, romacs_display_protocol::BoxVerticalEdges::Both);
+        let bare = frame.clone();
+        let cursor = Rect::new(24.0, 8.0, 8.0, 28.0);
+        frame.window_cursors.push(WindowCursor {
+            window_id: DisplayWindowId::new(1), x: cursor.x, y: cursor.y, width: cursor.width, height: cursor.height, style: CursorStyle::FilledBox,
+            color: Color::BLACK, cursor_fg: Color::WHITE, active: true,
+            char_cell: Some(romacs_display_protocol::CharCell { x: cursor.x, width: cursor.width, byte: None }),
+        });
+        h.renderer.set_scale_factor(scale);
+        h.atlas.set_scale_factor(scale);
+        h.atlas.set_current_frame_fonts(frame.font_bindings());
+        let [with, without] = [&frame, &bare].map(|frame| {
+            let (texture, view) = make_tex(&h.renderer, "cursor");
+            h.renderer.render_frame_glyphs(&view, frame, &mut h.atlas, mapping_for_scale(frame, W, H, scale), true);
+            read_tex(&h.renderer, &texture)
+        });
+        let mut inverse = 0;
+        for (x, y) in (0..H).flat_map(|y| (0..W).map(move |x| (x, y))) {
+            let (at, there) = (px(&with, x, y), px(&without, x, y));
+            let middle = |x: u32| (px::of(x) + 0.5) / scale;
+            let on = (cursor.x..cursor.right()).contains(&middle(x)) && (cursor.y..cursor.bottom()).contains(&middle(y));
+            if on { inverse += u32::from(at[1] > 128); continue; }
+            leaning += u32::from(there[1] < 160);
+            assert_eq!(at, there, "{letter} at {scale}: {x}, {y} is past the cursor");
+        }
+        assert!(inverse > 0, "{letter} at {scale} shows on the cursor");
+    }
+    assert!(leaning > 0, "no letter leans out of its cell");
+}
