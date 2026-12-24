@@ -1400,19 +1400,16 @@ Returns t if successful."
          (start (if (zerop (length filename)) (point) (match-beginning 0)))
          (end (if (zerop (length filename)) (point) (match-end 0)))
 	 (filenondir (file-name-nondirectory filename))
-	 (path-dirs
-	  ;; Ignore `exec-directory', the last entry in `exec-path'.
-          (append (cdr (reverse (exec-path)))
-	          (if (and (memq system-type '(windows-nt ms-dos))
-                           (not (file-remote-p default-directory)))
-                      '("."))))
+	 ;; Ignore `exec-directory', the last entry in `exec-path'.
+	 (path-dirs (cdr (reverse (exec-path))))
 	 (cwd (file-name-as-directory (expand-file-name default-directory)))
 	 (ignored-extensions
 	  (and comint-completion-fignore
                (mapconcat (lambda (x) (concat (regexp-quote x) "\\'"))
 			  comint-completion-fignore "\\|")))
 	 (dir "") (comps-in-dir ())
-	 (file "") (abs-file-name "") (completions ()))
+	 (file "") (abs-file-name "") (completions ())
+	 (seen (make-hash-table :test #'equal)))
     ;; Go thru each dir in the search path, finding completions.
     (while path-dirs
       (setq dir (file-name-as-directory (comint-directory (or (car path-dirs) ".")))
@@ -1427,14 +1424,15 @@ Returns t if successful."
       (while comps-in-dir
 	(setq file (car comps-in-dir)
 	      abs-file-name (concat dir file))
-	(if (and (not (member file completions))
+	(when (and (not (gethash file seen))
 		 (not (and ignored-extensions
 			   (string-match ignored-extensions file)))
 		 (or (string-equal dir cwd)
 		     (not (file-directory-p abs-file-name)))
 		 (or (null shell-completion-execonly)
 		     (file-executable-p abs-file-name)))
-	    (setq completions (cons file completions)))
+	  (puthash file t seen)
+	  (push file completions))
 	(setq comps-in-dir (cdr comps-in-dir)))
       (setq path-dirs (cdr path-dirs)))
     ;; OK, we've got a list of completions.
