@@ -58,7 +58,9 @@ queued message there is none until it is edited
 as it was sent or cleared away, the draft it found is one; that prompt,
 edited since, comes after it."
   (let ((text (romacs-agent-log--draft-text)) (recalled (car romacs-agent-log--recalled)))
-    (seq-remove (lambda (piece) (or (string-blank-p piece) (romacs-agent-log--draft-queued-p piece)))
+    (seq-remove (lambda (piece) (or (string-empty-p piece)
+                                   (and recalled (string-blank-p piece))
+                                   (romacs-agent-log--draft-queued-p piece)))
                 (list (or (and recalled romacs-agent-log--draft-kept) "")
                       (if (equal text (car recalled)) "" text)))))
 
@@ -192,7 +194,8 @@ one taken again while it was written."
 ;;; Closing
 
 (defvar romacs-agent-log--drafts-sending nil
-  "Drafts awaiting an answer after closing, each (ID CHAT-ID FILE SAVED REST).")
+  "Drafts awaiting an answer after closing, each (ID CHAT-ID FILE TEXT REST).
+REST is the unsent remainder of a recalled prompt, or nil for an ordinary send.")
 
 (defun romacs-agent-log--draft-close-p ()
   "Ask before the user closes a chat, or its composer, with a draft.
@@ -203,8 +206,9 @@ An agent or a timer that kills one is not held up: the draft stays."
         (with-current-buffer chat
           (or romacs-agent-log--sending
               ;; What waits for a composer outlives it.
-              (null (if (eq chat closing) (romacs-agent-log--draft-pieces)
-                      (romacs-agent-log--draft-composed-pieces)))
+              (seq-every-p #'string-blank-p
+                           (if (eq chat closing) (romacs-agent-log--draft-pieces)
+                             (romacs-agent-log--draft-composed-pieces)))
               (and (y-or-n-p "Discard this chat's unsent draft? ")
                    (setq romacs-agent-log--draft-discarded t)))))))
 
@@ -225,16 +229,14 @@ An agent or a timer that kills one is not held up: the draft stays."
              (romacs-agent-log--recall-end)
              (romacs-agent-log--draft-take ""))
     (romacs-agent-log--draft-take-unsent)
-    (when-let* ((id romacs-agent-log--sending) (file (romacs-agent-log--draft-file))
-                (saved romacs-agent-log--draft-held))
-      (push (list id romacs-agent-log--session-id file saved (romacs-agent-log--draft-remainder))
+    (when-let* ((id romacs-agent-log--sending) (file (romacs-agent-log--draft-file)))
+      (push (list id romacs-agent-log--session-id file (romacs-agent-log--draft-unsent)
+                  (and romacs-agent-log--recalled (romacs-agent-log--draft-remainder)))
             romacs-agent-log--drafts-sending))))
 
-(defun romacs-agent-log--draft-same-p (saved kept)
-  "Whether KEPT is the snapshot SAVED at close, possibly read from disk."
-  (and (cdr kept) (= (cdr saved) (cdr kept))
-       (or (equal (car saved) (car kept))
-           (equal (warm-restart-redacted (car saved)) (car kept)))))
+(defun romacs-agent-log--draft-same-p (sent kept)
+  "Whether KEPT is the text SENT, or its redacted form read from disk."
+  (and kept (or (equal sent kept) (equal (warm-restart-redacted sent) kept))))
 
 (defun romacs-agent-log--draft-answered-closed (answer)
   "Keep the unsent remainder after ANSWER accepts a closed chat's draft.
@@ -242,17 +244,18 @@ Update the file or a reopened composer if it still holds the saved draft."
   (when-let* ((sent (assoc (plist-get answer :draft-id) romacs-agent-log--drafts-sending)))
     (setq romacs-agent-log--drafts-sending (delq sent romacs-agent-log--drafts-sending))
     (when (eq (plist-get answer :status) 'accepted)
-      (pcase-let* ((`(,_ ,id ,file ,saved ,rest) sent) (chat (gethash id romacs-agent-log--chats)))
-        (unless (equal (car saved) rest)
-          (if (buffer-live-p chat)
-              (with-current-buffer chat
-                (unless (or romacs-agent-log--sending romacs-agent-log-queue--editing
-                            romacs-agent-log--recalled romacs-agent-log--draft-loose)
-                  (when (romacs-agent-log--draft-same-p
-                         saved (cons (romacs-agent-log--draft-text) (cdr romacs-agent-log--draft-held)))
-                    (romacs-agent-log--sent rest))))
-            (when (romacs-agent-log--draft-same-p saved (ignore-errors (romacs-agent-log--draft-of file)))
-              (romacs-agent-log--draft-hold file rest))))))))
+      (pcase-let* ((`(,_ ,id ,file ,text ,rest) sent) (chat (gethash id romacs-agent-log--chats)))
+        (cond ((equal text rest))
+              ((not (buffer-live-p chat))
+               (when (romacs-agent-log--draft-same-p text (car (ignore-errors (romacs-agent-log--draft-of file))))
+                 (romacs-agent-log--draft-hold file (or rest ""))))
+              (t (with-current-buffer chat
+                   (cond (romacs-agent-log--recalled
+                          (when (romacs-agent-log--draft-same-p text romacs-agent-log--draft-kept)
+                            (setq romacs-agent-log--draft-kept rest)
+                            (romacs-agent-log--draft-take-unsent)))
+                         ((romacs-agent-log--draft-same-p text (romacs-agent-log--draft-unsent))
+                          (romacs-agent-log--sent (or rest "")))))))))))
 
 (add-hook 'romacs-agent-log-draft-answered-closed-functions #'romacs-agent-log--draft-answered-closed)
 

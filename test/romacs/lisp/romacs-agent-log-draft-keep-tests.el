@@ -113,7 +113,10 @@ timers left, those they leave too; `floating' says which."
         (setq answer nil chat (open))
         (type chat " \n")
         (should (kill-buffer chat))
+        (later)
+        (should (equal (kept) " \n"))
         (setq chat (open) this-command nil)
+        (should (equal (draft chat) " \n"))
         (type chat "more")
         (should (kill-buffer chat))
         (should (= asked 1))))))
@@ -355,6 +358,49 @@ timers left, those they leave too; `floating' says which."
         (should (equal (draft chat) (if (equal edit "") "" "words more")))
         (should (equal (kept) (draft chat)))
         (kill-buffer chat)))))
+
+(ert-deftest romacs-agent-draft-table-of-late-acceptance-after-reopen ()
+  ;; Retain a reopened recall, including any edits, but remove the accepted
+  ;; draft from behind it.  Recreating a composer also leaves nothing to send.
+  (pcase-dolist (`(,action ,visible)
+                 '((none "") (composer-gone "") (composer-remade "") (m-p "old") (m-p-edited "old!")))
+    (ert-info ((format "%s" action))
+      (romacs-agent-draft-tests--with
+        (let ((chat (open)) (answer nil) (sent nil))
+          (cl-letf (((symbol-function 'romacs-agent-composer-open) #'ignore)
+                    ((symbol-function 'romacs-agent-composer-hide) #'ignore)
+                    ((symbol-function 'romacs-agent-log--act)
+                     (lambda (act &optional intent then)
+                       (when (eq act #'romacs-agent-log-source-submit)
+                         (push (plist-get intent :text) sent)
+                         (setq answer (lambda ()
+                                        (funcall then (list :status 'accepted :draft-id (plist-get intent :draft-id)))))))))
+            (type chat "mine")
+            (with-current-buffer chat (romacs-agent-log--submit 'send))
+            (kill-buffer chat)
+            (later)
+            (setq chat (open))
+            (pcase action
+              ((or 'composer-gone 'composer-remade)
+               (when floating
+                 (kill-buffer (buffer-local-value 'romacs-agent-log--composer chat))
+                 (when (eq action 'composer-remade) (later))))
+              ((or 'm-p 'm-p-edited)
+               (with-current-buffer chat
+                 (setq romacs-agent-log--prompts '("old"))
+                 (romacs-agent-log-history-previous))
+               (when (eq action 'm-p-edited) (type chat "!"))))
+            (funcall answer)
+            (later)
+            (should (equal (draft chat) visible))
+            (should (equal (kept) (if (eq action 'm-p-edited) "old!" "")))
+            (with-current-buffer chat
+              (when romacs-agent-log--recalled (romacs-agent-log-history-next))
+              (romacs-agent-log--submit 'send))
+            (later)
+            (should (equal sent '("mine")))
+            (should (equal (draft chat) ""))
+            (should (equal (kept) ""))))))))
 
 (ert-deftest romacs-agent-draft-sending-recall-keeps-the-unsent-draft ()
   (dolist (scenario '(accepted edited composer-gone composer-remade refused
