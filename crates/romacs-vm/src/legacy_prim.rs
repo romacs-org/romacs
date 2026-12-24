@@ -27,9 +27,10 @@ impl Primitive {
             Op::Length => length,
             Op::Consp | Op::CarSafe | Op::Symbolp | Op::Integerp | Op::Fixnump | Op::Bignump => Vm::surface_primitive,
             Op::List | Op::Member | Op::Stringp | Op::Boundp | Op::Defalias | Op::Fset => Vm::bootstrap_primitive,
-            // Only the image ordinals remain. Each public name resolves to a generated primitive.
+            // Only the image ordinals remain. Each public name resolves to a generated primitive or to Lisp.
             Op::BareSymbol | Op::Nconc | Op::Message | Op::ExpandFileName | Op::FileDirectoryP
-            | Op::LookupKey | Op::InsertInherit | Op::Widen => |_, p, _, _| Err(format!("retired primitive {}", p.name())),
+            | Op::LookupKey | Op::InsertInherit | Op::Widen | Op::HashTableKeys | Op::HashTableValues
+            | Op::HashTableContainsP | Op::HashNext | Op::HashKeyAt | Op::HashValueAt => |_, p, _, _| Err(format!("retired primitive {}", p.name())),
             Op::ClosureMetadata | Op::ClosureDocument | Op::MakeInterpretedClosure => Vm::interpreted_closure_primitive,
             Op::MakeObsolete | Op::MakeObsoleteVariable | Op::SetAdvertisedCallingConvention => Vm::metadata_primitive,
             Op::SymbolValue | Op::SpecialVariableP | Op::MakeVariableBufferLocal | Op::CustomVariableP

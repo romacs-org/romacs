@@ -135,7 +135,7 @@ legacy! {
     Symbolp = "symbolp", (1, Some(1));
     DefineError = "define-error", (2, Some(3));
     ErrorMessage = "error-message-string", (1, Some(1));
-    // The hash primitives are a contiguous range (hash.rs).
+    // The live hash primitives are a contiguous range (hash.rs).
     MakeHashTable = "make-hash-table", (0, None);
     Gethash = "gethash", (2, Some(3));
     Puthash = "puthash", (3, Some(3));
@@ -150,9 +150,9 @@ legacy! {
     HashTableRehashThreshold = "hash-table-rehash-threshold", (1, Some(1));
     CopyHashTable = "copy-hash-table", (1, Some(1));
     DefineHashTableTest = "define-hash-table-test", (3, Some(3));
-    HashTableKeys = "hash-table-keys", (1, Some(1));
-    HashTableValues = "hash-table-values", (1, Some(1));
-    HashTableContainsP = "hash-table-contains-p", (2, Some(2));
+    HashTableKeys = "#:vm2-hash-table-keys", (1, Some(1));
+    HashTableValues = "#:vm2-hash-table-values", (1, Some(1));
+    HashTableContainsP = "#:vm2-hash-table-contains-p", (2, Some(2));
     // Retired inline maphash cursors. Keep their image ordinals.
     HashNext = "#:vm2-hash-next", (2, Some(2));
     HashKeyAt = "#:vm2-hash-key", (2, Some(2));

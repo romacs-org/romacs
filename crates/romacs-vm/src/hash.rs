@@ -427,7 +427,7 @@ struct Lookup<T> {
 }
 
 pub(super) fn is_hash_primitive(p: Primitive) -> bool {
-    (Primitive::MakeHashTable as usize..=Primitive::HashValueAt as usize).contains(&(p as usize))
+    (Primitive::MakeHashTable as usize..=Primitive::DefineHashTableTest as usize).contains(&(p as usize))
 }
 
 impl Vm {
