@@ -1,4 +1,4 @@
-//! A string search of a cached pattern that reads no syntax or category
+//! A string search for a pattern that reads no syntax or category
 //! table (`reads_lookup`) skips the syntax a search would prepare. Each
 //! input that preparation reads is changed between two searches here: the
 //! plain pattern answers alike and prepares nothing, and a pattern that
@@ -21,10 +21,10 @@ fn prepared(vm: &mut Vm, source: &str) -> (String, usize) {
 const NEW_TABLE: &str = "(let ((table (make-char-table 'syntax-table))) (set-char-table-parent table (standard-syntax-table)) table)";
 
 #[test]
-fn a_plain_pattern_prepares_no_syntax_once_cached() {
+fn a_plain_pattern_prepares_no_syntax() {
     let mut vm = Vm::new();
-    // The first search compiles, against the syntax it prepares.
-    assert_eq!(prepared(&mut vm, r#"(string-match "a-c" "xa-c")"#), ("1".into(), 1));
+    // Not for the first search either, which compiles it.
+    assert_eq!(prepared(&mut vm, r#"(string-match "a-c" "xa-c")"#), ("1".into(), 0));
     assert_eq!(prepared(&mut vm, r#"(string-match "a-c" "xa-c")"#), ("1".into(), 0));
     // A pattern that reads the table prepares it every time.
     assert_eq!(prepared(&mut vm, r#"(string-match "\\w" "-a")"#), ("1".into(), 1));
