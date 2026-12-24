@@ -200,7 +200,10 @@ Uses fractional-height `(space ...)' stretches on a graphic display and
                                   'face `(:inherit ,face :inverse-video t)
                                   'display `(space :width ,n :height 0.16 :ascent 100))
                     (propertize (make-string n ?━) 'face face))))))
-    (concat (funcall seg filled ff) (funcall seg rest tf))))
+    (concat (funcall seg filled ff)
+            (funcall seg rest tf)
+            (when (display-graphic-p)
+              (propertize "\u200b" 'display '(space :width (1) :height 0.58 :ascent 100))))))
 
 (defun romacs-ui-state-slots (glyphs)
   "Lay GLYPHS (strings or nil) in fixed two-column slots from column 1.
