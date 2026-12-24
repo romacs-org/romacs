@@ -839,10 +839,10 @@ With prefix argument MINIMIZE, minimize it instead."
                         (replace-region-contents
                          beg (point) tmp-buf
                          json-pretty-print-max-secs
-                         ;; FIXME: What's a good value here?  Can we use
-                         ;; something better, e.g., by deriving a value
-                         ;; from the size of the region?
-                         64)
+                         ;; Compared with 64, this leaves about as much of a
+                         ;; minified text in place, and a little less of a
+                         ;; reindented one, for half the work or less.
+                         16)
                         'keep-going)
                     ;; EOF is expected because we read until we hit
                     ;; the end of the narrow region.
