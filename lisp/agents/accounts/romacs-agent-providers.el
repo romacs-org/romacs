@@ -212,13 +212,12 @@ harness last answered or a session's reported them.")
 (defvar romacs-agent--models-timer nil
   "Repeating timer refreshing stale model catalogs in interactive sessions.")
 
-(defcustom romacs-agent-models-refresh-interval 1800
-  "Seconds before a cached model list is re-probed in the background.
-Cached models stay immediately usable in pickers while stale entries are
-re-probed asynchronously (`romacs-agent--want-models').  In interactive
-sessions, a repeating timer checks for stale accounts at this interval
-once models have been requested.  Set to nil to disable age-based expiry
-and background polling."
+(defcustom romacs-agent-models-refresh-interval nil
+  "Seconds before cached models expire, or nil to disable periodic refresh.
+By default, request models when the current program has no cached list
+or on demand with `romacs-agent-refresh-models'.  Set to 1800 to check
+for stale lists every half hour after the first interactive request.
+Pickers keep showing cached models while a refresh runs."
   :type '(choice (number :tag "Seconds") (const :tag "Never" nil))
   :set (lambda (symbol value)
          (set-default symbol value)
@@ -418,7 +417,7 @@ program, nor currently being probed in ASKED."
   "Ask each of INSTANCES (every enabled one when nil) for its models in
 the background when it is due (`romacs-agent--models-due'): what is kept
 is shown meanwhile, and a picker open shows what it reports.  Arms the
-periodic refresh timer in interactive sessions."
+periodic refresh timer in interactive sessions if enabled."
   (romacs-agent--models-watch)
   (mapc #'romacs-agent--probe-models
         (romacs-agent--models-due (or instances (romacs-agent--enabled-instances)) romacs-agent--models-probes)))
