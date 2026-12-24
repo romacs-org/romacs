@@ -147,6 +147,20 @@ root frame's pixels, (LEFT TOP RIGHT BOTTOM)."
   (pcase-let ((`(,left ,top ,right ,bottom) (window-edges window t nil t)))
     (list (+ left 12) (+ top 12) (- right 12) (- bottom 12))))
 
+(defun romacs-popup-clear-drawers (root left width)
+  "Move a popup at LEFT of outer WIDTH clear of ROOT's visible drawers.
+Return its new left edge, or LEFT when it cannot fit beside them."
+  (let* ((total (frame-native-width root)) (lo 0) (hi total))
+    (dolist (frame (visible-frame-list))
+      (when (and (eq (frame-parent frame) root)
+                 (eq (frame-parameter frame 'romacs-popup-kind) 'drawer))
+        (let* ((x (car (frame-position frame))) (end (+ x (frame-native-width frame))))
+          (if (< x (- total end))
+              (setq lo (max lo end))
+            (setq hi (min hi x))))))
+    (cond ((or (< (- hi lo) width) (and (>= left lo) (<= (+ left width) hi))) left)
+          (t (+ lo (/ (- hi lo width) 2))))))
+
 (defun romacs-popup--card-place (window bounds width height)
   "The outer top left of a WIDTH by HEIGHT card in BOUNDS: bottom right,
 bottom left, top right or top left, the first over neither point's glyph

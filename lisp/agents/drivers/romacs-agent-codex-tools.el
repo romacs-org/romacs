@@ -40,6 +40,7 @@
          (input (romacs-mcp--object "command" (gethash "command" item))))
     (when-let* ((paths (romacs-agent--codex-reads actions)))
       (puthash "read_paths" paths input))
+    (when-let* ((cwd (romacs-agent--value (gethash "cwd" item)))) (puthash "cwd" cwd input))
     (when (hash-table-p action)
       (cl-flet ((field (key)
                   (let ((value (gethash key action)))

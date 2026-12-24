@@ -85,7 +85,9 @@ otherwise withdraw the call (and retire this wait) and drop its answer."
        (let* ((summary (romacs-agent-summary-held child))
               (status (romacs-agent-tools--status summary)) (seq (romacs-agent-summary-done-seq summary)))
          ;; Waiting on its watches alone, its turn is over: its result too.
-         (cond ((or (member status '("completed" "failed" "limited"))
+         (cond ((and (equal status "completed") (nth 4 (car (romacs-agent-ends child)))
+                     (romacs-agent--worker-pending-p child) (<= (float-time) deadline)) nil)
+               ((or (member status '("completed" "failed" "limited"))
                     (and (equal status "waiting") (not (romacs-agent-tools--at-work-p summary))))
                 (let ((result (when (romacs-agent-tools--claim-end child seq parent)
                                 (romacs-agent-tools--wake-result (romacs-agent-id child)
@@ -169,6 +171,8 @@ with resume it goes on with that conversation of the instance's
          ;; A brief is sent: its answer waits for the task to have it.
          (briefed (let ((task (gethash "task" arguments))) (and (stringp task) (not (string-empty-p task))))))
     (cond (known (funcall answer known))
+          ((and delegating (romacs-agent-summary-cancelled delegating))
+           (user-error "Cancelled task %s cannot delegate" parent))
           ((gethash "resume" arguments)
            (funcall answer (romacs-agent-tools--adopt arguments pinned start-options)))
           ((equal (gethash "isolation" arguments) "worktree")
@@ -224,13 +228,15 @@ romacs_task_list leaves out: advice, and progress romacs_task_status has.")
 (defun romacs-agent-tools--row (summary)
   "The task record of the session SUMMARY says, as romacs_task_list shows
 it: its result's head and length, its workers counted (workerCount, and
-activeWorkers still going on), and no advice."
+activeWorkers still going on), what it changes and shares with the
+caller (`romacs-agent-colleagues-describe'), and no advice."
   (let* ((task (romacs-agent-tools--task summary)) (result (gethash "result" task)))
     (dolist (key romacs-agent-tools--row-dropped) (remhash key task))
     (when-let* ((limit (gethash "limit" task)) ((hash-table-p limit)))
       (romacs-agent-tools--preview limit "text"))
     (puthash "workerCount" (length (romacs-agent-summary-children-rows summary)) task)
     (puthash "activeWorkers" (romacs-agent-task-read-workers-active summary) task)
+    (romacs-agent-colleagues-describe task (romacs-agent-summary-id summary) (romacs-agent-tools--caller))
     (when (stringp result)
       (puthash "resultChars" (length result) task)
       (romacs-agent-tools--preview task "result"))
@@ -460,8 +466,7 @@ the child START starts in it, whether or not anyone still waits."
                        (cond
                         ((plist-get made :error) made)
                         ;; Its parent cancelled meanwhile: no writer starts under it.
-                        ((when-let* ((parent (and (car key) (romacs-agent-loaded (car key)))))
-                           (romacs-agent-cancelled parent))
+                        ((romacs-agent--cancelled-parent-p (car key))
                          (list :error (format "Worktree %s (branch %s) was made, but the task that asked for it was cancelled"
                                               (plist-get made :path) (plist-get made :branch))))
                         (t

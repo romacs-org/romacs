@@ -764,14 +764,14 @@ record: a record an earlier definition made reads it the same."
     (file-exists-p (expand-file-name "stopped" dir))))
 
 (defun romacs-agent--set-stopped (session stopped &optional temporary)
-  "Mark SESSION STOPPED by this editor, or not; STOPPED `reaped' when it
-was put to sleep (`romacs-agent-reaped-p').
+  "Mark SESSION STOPPED.  A string identifies the run and turn cut,
+`reaped' means asleep and nil removes the marker.
 Return non-nil when an existing stop marker was removed."
   (when-let* ((dir (romacs-agent-dir session)))
     (let ((file (expand-file-name "stopped" dir)))
       (if stopped
-          ;; Replaced whole, as every file of a session is: none reads half of it.
-          (romacs-mcp-write-private file (lambda () (when (eq stopped 'reaped) (insert "reaped"))) temporary)
+          (let ((text (cond ((stringp stopped) stopped) ((eq stopped 'reaped) "reaped") (t ""))))
+            (romacs-mcp-write-private file (lambda () (insert text)) temporary))
         (when (file-exists-p file)
           (delete-file file)
           t)))))

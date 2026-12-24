@@ -14,11 +14,12 @@
 //! service's `service-relay.sock` and says first who called
 //! (`agents/transport`); a caller's message naming that method is dropped.
 //!
-//! `romacs-relay stdio [--service PATH]` is the far end of an ssh pipe
+//! `romacs-relay stdio [--owner | --service PATH]` is the far end of an ssh pipe
 //! (`ssh HOST romacs-relay stdio`): it says to `service-relay.sock` that
 //! the caller came over ssh, then copies lines between stdin and stdout and
 //! the service, until either ends.  With the default socket and nothing
-//! answering there, it starts the headless service as a user unit first.
+//! answering there, it starts the headless service as a user unit first,
+//! unless --owner selects the existing service only.
 //!
 //! `romacs-relay connect URL --socket PATH` runs on another machine: each
 //! connection to its local socket is carried over one WebSocket to URL
@@ -26,7 +27,7 @@
 //! does at home. When either end goes, so does the other.
 //!
 //! Its sockets are in directories of the user's alone, under
-//! `$XDG_RUNTIME_DIR`, the directories between them the user's and
+//! `$XDG_RUNTIME_DIR` (or `/tmp/romacsUID`), the directories between them the user's and
 //! writable by no one else: only a stale socket of the user's is ever
 //! replaced.
 //! Every read is bounded (a request head, a line, a WebSocket message), and
@@ -46,7 +47,7 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 use std::time::Duration;
 
-const USAGE: &str = "usage: romacs-relay serve [--socket PATH] [--service PATH] [--page FILE]\n       romacs-relay stdio [--service PATH]\n       romacs-relay connect URL --socket PATH\n       romacs-relay check [--socket PATH]";
+const USAGE: &str = "usage: romacs-relay serve [--socket PATH] [--service PATH] [--page FILE]\n       romacs-relay stdio [--owner | --service PATH]\n       romacs-relay connect URL --socket PATH\n       romacs-relay check [--socket PATH]";
 
 /// The most bytes of one protocol message (Framing), a line or a WebSocket
 /// message alike.
@@ -66,8 +67,7 @@ fn runtime_dir() -> Result<PathBuf, String> {
 }
 
 fn runtime_dir_of(value: Option<std::ffi::OsString>) -> Result<PathBuf, String> {
-    let dir = value.map(PathBuf::from)
-        .ok_or_else(|| "XDG_RUNTIME_DIR is not set: the relay's sockets live there".to_owned())?;
+    let dir = value.map_or_else(|| PathBuf::from(format!("/tmp/romacs{}", own_uid())), PathBuf::from);
     if !dir.is_absolute() { return Err(format!("{}: XDG_RUNTIME_DIR is not absolute", dir.display())) }
     Ok(dir.components().collect())
 }
@@ -77,7 +77,12 @@ fn default_socket() -> Result<PathBuf, String> {
 }
 
 fn default_service() -> Result<PathBuf, String> {
-    Ok(runtime_dir()?.join("romacs/agents/service/service-relay.sock"))
+    let runtime = runtime_dir()?;
+    let socket = runtime.join("romacs/agents/service/service-relay.sock");
+    if std::env::var_os("XDG_RUNTIME_DIR").is_none() {
+        private_dir_in(runtime, &socket, own_uid())?;
+    }
+    Ok(socket)
 }
 
 fn allowlist_file() -> PathBuf {
@@ -142,9 +147,8 @@ fn connect_within(service: &Path, limit: Duration) -> Option<UnixStream> {
     within(limit, move || UnixStream::connect(service).ok())
 }
 
-/// This process's user: the owner of its /proc entry.
-fn own_uid() -> Result<u32, String> {
-    std::fs::metadata("/proc/self").map(|meta| meta.uid()).map_err(|e| format!("/proc/self: {e}"))
+fn own_uid() -> u32 {
+    rustix::process::geteuid().as_raw()
 }
 
 /// Whether META is a directory of UID's alone.
@@ -164,11 +168,22 @@ fn closed(meta: &std::fs::Metadata, uid: u32) -> bool {
 /// already between them refused unless no one else may change it, and
 /// SOCKET's own refused unless it is the user's alone; none changed.
 fn private_dir_in(runtime: PathBuf, socket: &Path, uid: u32) -> Result<PathBuf, String> {
+    let fallback = runtime == Path::new(&format!("/tmp/romacs{uid}"));
+    if fallback && let Err(error) = std::fs::DirBuilder::new().mode(0o700).create(&runtime)
+        && error.kind() != std::io::ErrorKind::AlreadyExists {
+        return Err(format!("{}: {error}", runtime.display()));
+    }
     let meta = std::fs::symlink_metadata(&runtime).map_err(|e| format!("{}: {e}", runtime.display()))?;
     if !private(&meta, uid) { return Err(format!("{}: the runtime directory is not the user's alone", runtime.display())) }
     // No one else may replace it: each directory above it the user's or
     // root's, and writable by others only when sticky.
-    for above in runtime.ancestors().skip(1) {
+    // Resolve only the system temporary alias (/tmp on macOS).
+    let parent = if fallback {
+        Path::new("/tmp").canonicalize().map_err(|error| format!("/tmp: {error}"))?
+    } else {
+        runtime.parent().ok_or("Missing runtime parent")?.to_owned()
+    };
+    for above in parent.ancestors() {
         let meta = std::fs::symlink_metadata(above).map_err(|e| format!("{}: {e}", above.display()))?;
         if !meta.is_dir() || (meta.uid() != uid && meta.uid() != 0) || (meta.mode() & 0o022 != 0 && meta.mode() & 0o1000 == 0) {
             return Err(format!("{}: others could replace the runtime directory there", above.display()));
@@ -179,12 +194,15 @@ fn private_dir_in(runtime: PathBuf, socket: &Path, uid: u32) -> Result<PathBuf, 
     let mut dir = runtime;
     let mut parts = below.components().peekable();
     while let Some(part) = parts.next() {
+        if !matches!(part, std::path::Component::Normal(_)) {
+            return Err(format!("{}: invalid socket directory", socket.display()));
+        }
         dir.push(part);
         if std::fs::symlink_metadata(&dir).is_err() {
             std::fs::DirBuilder::new().mode(0o700).create(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
         }
         let meta = std::fs::symlink_metadata(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-        if parts.peek().is_some() {
+        if !fallback && parts.peek().is_some() {
             if !closed(&meta, uid) { return Err(format!("{}: a directory others may change", dir.display())) }
         } else if !private(&meta, uid) {
             return Err(format!("{}: not a directory of the user's alone", dir.display()));
@@ -203,7 +221,7 @@ fn listen(socket: &Path) -> Result<(UnixListener, std::fs::File), String> {
         return Err(format!("{}: Unix socket path is {len} bytes (maximum {PATH_MAX})", socket.display()));
     }
     let runtime = runtime_dir()?;
-    let uid = own_uid()?;
+    let uid = own_uid();
     private_dir_in(runtime, socket, uid)?;
     let lock_path = { let mut path = socket.as_os_str().to_owned(); path.push(".lock"); PathBuf::from(path) };
     let lock = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(&lock_path)
@@ -261,7 +279,11 @@ fn run() -> Result<(), String> {
             option("--page").as_deref(),
         ),
         "stdio" => {
-            stdio::run(option("--service"))?;
+            // Older relays ignore --owner and still require an explicit
+            // --service to prevent starting a second service.
+            let named = option("--service");
+            let service = if rest.iter().any(|arg| arg == "--owner") { Some(default_service()?) } else { named };
+            stdio::run(service)?;
             // A thread may still be reading stdin. Exit with the bridge.
             std::process::exit(0)
         }
@@ -287,7 +309,7 @@ mod tests {
     fn the_runtime_directory_is_read_as_its_components_spell_it() {
         assert_eq!(runtime_dir_of(Some("/run/user/1000/".into())).unwrap().as_os_str(), "/run/user/1000");
         assert!(runtime_dir_of(Some("relative".into())).is_err());
-        assert!(runtime_dir_of(None).is_err());
+        assert_eq!(runtime_dir_of(None).unwrap(), PathBuf::from(format!("/tmp/romacs{}", own_uid())));
     }
 
     #[test]
@@ -300,14 +322,15 @@ mod tests {
     #[test]
     fn a_socket_has_a_directory_of_its_own_below_an_editors() {
         let mode = |dir: &Path, mode| std::fs::set_permissions(dir, std::os::unix::fs::PermissionsExt::from_mode(mode)).unwrap();
-        let uid = own_uid().unwrap();
-        let runtime = std::env::temp_dir().join(format!("romacs-relay-dir-{}", std::process::id()));
+        let uid = own_uid();
+        let runtime = std::env::temp_dir().canonicalize().unwrap().join(format!("romacs-relay-dir-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&runtime);
         std::fs::create_dir_all(runtime.join("romacs/agents")).unwrap();
         mode(&runtime, 0o700);
         // As an editor makes them: 0755.
         mode(&runtime.join("romacs"), 0o755);
         mode(&runtime.join("romacs/agents"), 0o755);
+        assert!(private_dir_in(runtime.clone(), &runtime.join("service.sock"), uid.wrapping_add(1)).is_err());
         let private_dir = private_dir_in(runtime.clone(), &runtime.join("romacs/agents/remote/remote.sock"), uid).unwrap();
         assert_eq!(std::fs::metadata(&private_dir).unwrap().mode() & 0o777, 0o700);
         // The socket's own directory open to others: refused, not changed.

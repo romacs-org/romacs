@@ -248,6 +248,19 @@ started by older builds keep working.
 
 * Protocol v1: =romacs-agents/1=
 
+** Current implementation limits
+The remote chat reports a queued send and its position when supplied.
+The host owns the queue.  Open replies still send empty =queue=,
+=answering= and =undelivered= arrays.  Queue changes and edits,
+=pending.answering=, =pending.taken= and answering again remain planned.
+=request-gone= carries no resolution.  Questions use their own options
+and leave =choices= empty.  An oversized request retains its handle,
+kind and time, with no choices.
+
+The client reopens from recent history on reconnect.  Resuming from a
+cursor, paging project and provider catalogs and enforcing the 128-byte
+=cid= limit remain planned.  Clients should respect that limit today.
+
 ** Framing
 - *Messages:* JSON-RPC 2.0.  One message per line on a Unix socket, and
   one per reassembled WebSocket text message through the relay.  Messages
@@ -258,6 +271,8 @@ started by older builds keep working.
   - =service-relay.sock= beside it, for the relay alone (below).
 
   Both are separate from the MCP endpoint the harness relays use.
+  Without =XDG_RUNTIME_DIR= the relay and service use =/tmp/romacsUID=
+  with the effective numeric user ID.  The fallback directories are private.
 - *Limits*, on the encoded message, envelope included:
   - a message is at most 1 MiB;
   - a reply is at most 1 MiB encoded.  Its units (below) fill at most
@@ -904,7 +919,7 @@ was accepted on and, on =service-relay.sock=, from =agents/transport=.
   opened and no token is made: SSH is the authentication, as it is for a
   shell.  RELAY is the far side's =romacs-relay=, by its path there (no
   login shell is assumed to find it).
-- *On the far side*, =romacs-relay stdio [--service PATH]= connects to
+- *On the far side*, =romacs-relay stdio [--owner | --service PATH]= connects to
   =service-relay.sock= and says first
   ={"jsonrpc":"2.0","method":"agents/transport","params":{"via":"ssh","login":USER,"peer":"ADDR PORT"}}=,
   USER being the account ssh logged into and the peer the client's
@@ -913,7 +928,11 @@ was accepted on and, on =service-relay.sock=, from =agents/transport=.
   line that names the transport, reads every line bounded (1 MiB), gives
   each write a deadline, and exits when either side ends: a dead link
   is EOF to both.
-- *Starting the service.*  When nothing answers at the socket, the relay
+- *Starting the service.*  Both =--owner= (the default address) and
+  =--service PATH= (an explicit address) require an existing service.
+  Catalog clients pass both for compatibility.  New relays use =--owner=,
+  older relays use the path expanded by the remote shell, which needs
+  =XDG_RUNTIME_DIR=.  Without either option, when nothing answers, the relay
   starts the headless service (below) and waits for it, 30 s at most,
   saying on stderr what it waits for and why it gave up.
 - *The client's side.*  The pipe is a process, never a pty.  Its
@@ -924,12 +943,18 @@ was accepted on and, on =service-relay.sock=, from =agents/transport=.
   =ControlPersist=, so a reconnect costs a new channel, not a new
   handshake.  The master's socket is in the agents' runtime directory;
   where its name would not fit a socket's, there is no master.  When the
-  pipe ends the client connects again, after 0.25 s, doubled each time
+  service rejects the protocol major version, reconnect manually after
+  upgrading.  Otherwise the client retries a closed pipe after 0.25 s, doubled each time
   up to 30 s until the machine has listed its sessions; it says hello and watches the
-  list and the sessions it follows afresh.  A service that has sent
-  no part of its list 20 s after the connection is made, or that leaves
-  a check unanswered 20 s, is given up on the same way: a live ssh link
-  does not mean a live service.  The check is a request any service
+  list and the sessions it follows afresh.  The client checks every 20 s for the
+  first list page or a reply to its one outstanding ping.  On SSH and
+  local sockets, each interval with incoming bytes buys another interval,
+  up to five extra (120 s total).  An interval without progress ends the
+  connection.  A URL relay only delivers whole WebSocket messages, so
+  the client allows two extra intervals even without visible progress
+  (60 s total).  A full 1 MiB page needs about 17 KB/s.  Including the
+  wait before sending the ping, detecting a dead URL link can take about
+  80 s instead of 40 s on a silent stream.  The check is a request any service
   answers at once; =agents/ping=, an unknown method, is refused at once.  ssh's
   =RemoteCommand= is set to none, so a host's configuration cannot
   replace the relay; a master's socket name with a space or a =%= is

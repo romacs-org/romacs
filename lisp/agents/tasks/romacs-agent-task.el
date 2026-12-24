@@ -20,6 +20,7 @@
 (require 'romacs-agent-issues)
 (require 'romacs-agent-task-read)
 (require 'romacs-agent-wake)
+(require 'romacs-agent-colleagues)
 
 (defun romacs-agent-tools--running-next (summary)
   "What a caller is told to do about the task SUMMARY says, still running."
@@ -99,7 +100,8 @@ Its turns are null while not counted (`romacs-agent-tools--count-turns')."
 (defun romacs-agent-tools--status-of (arguments)
   "romacs_task_status's answer to ARGUMENTS: the whole record of task
 taskId (`romacs-agent-tools--task'), with sentMessages, what became of
-the caller's messages to it (`romacs-agent-sent-messages')."
+the caller's messages to it (`romacs-agent-sent-messages'), and what it
+changes and shares with the caller (`romacs-agent-colleagues-describe')."
   (romacs-mcp-check-instance arguments)
   (let ((caller (romacs-agent-tools--caller)) (id (romacs-agent-tools--resolve (gethash "taskId" arguments))))
     (romacs-agent-tools--count-turns id)
@@ -114,6 +116,7 @@ the caller's messages to it (`romacs-agent-sent-messages')."
                                   (when (eq (gethash "turns" task) :null)
                                     (seq-doseq (row sent) (puthash "turn" :null row)))
                                   (puthash "sentMessages" sent task)
+                                  (romacs-agent-colleagues-describe task id caller)
                                   (romacs-agent-tools--status-page task arguments))))))
 
 (defconst romacs-agent-tools--ack-keys

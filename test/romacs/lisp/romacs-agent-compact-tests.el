@@ -7,6 +7,8 @@
   (require 'romacs-agent)
   (require 'romacs-agent-history))
 
+(require 'romacs-agent-test-attached)
+
 (defconst romacs-agent-compact-tests--summary "This session continues: **Kept** facts.")
 
 (defun romacs-agent-compact-tests--lines ()
@@ -239,7 +241,7 @@
       (should (= (romacs-agent-queue-length s) 1))
       (setf (romacs-agent-state s) 'idle (romacs-agent-driver-state s) nil)
       (cl-letf (((symbol-function 'romacs-agent--line) (lambda (&rest _) (user-error "Disconnected"))))
-        (should-error (romacs-agent--dispatch s) :type 'user-error))
+        (romacs-agent-test-dispatch-error s "Disconnected"))
       (should (= (romacs-agent-queue-length s) 1))
       (romacs-agent--dispatch s)
       (should (equal (gethash "method" wire) "thread/compact/start")))))

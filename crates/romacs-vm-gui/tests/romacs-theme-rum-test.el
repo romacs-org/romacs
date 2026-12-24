@@ -51,6 +51,18 @@ glyphs derived from the interface's error, warning and info colours by
           (push (cons key value) out))))
     (sort out (lambda (a b) (string< (car a) (car b))))))
 
+(defun romacs-theme-test--expected (face attributes default)
+  "Normalise GNU ATTRIBUTES for FACE against DEFAULT without Org's bands.
+Rum uses a rounded code surface (VM2-BLOCK).  The block and its inline
+child lose the background, and delimiters also lose the line extension."
+  (let ((expected (romacs-theme-test--normalise attributes default)))
+    (cond
+     ((memq face '(org-block org-inline-src-block))
+      (remove '(:background . "#2f0c3f") expected))
+     ((memq face '(org-block-begin-line org-block-end-line))
+      (remove '(:extend . t) (remove '(:background . "#38325c") expected)))
+     (t expected))))
+
 (defun romacs-theme-test--rename (face)
   (if (and (symbolp face) (string-prefix-p "modus-themes-" (symbol-name face)))
       (intern (concat "romacs-theme-" (substring (symbol-name face) (length "modus-themes-"))))
@@ -93,7 +105,7 @@ glyphs derived from the interface's error, warning and info colours by
           (let ((face (romacs-theme-test--rename (car row))))
             (unless (or (memq face skip)
                         (and (facep face)
-                             (equal (romacs-theme-test--normalise (nth 2 row) gnu-default)
+                             (equal (romacs-theme-test--expected face (nth 2 row) gnu-default)
                                     (romacs-theme-test--normalise (romacs-theme-test--attributes face default-row) default-row))))
               (push face differing))))))
     (message "romacs-theme: the configured Rum look: %d of %d faces; differing %S"

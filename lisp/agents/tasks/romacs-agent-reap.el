@@ -85,16 +85,6 @@ PARENT, else `romacs-agent-reap-after', or 0 once PARENT was let go."
   "Seconds SESSION may sit idle, or nil (`romacs-agent-tools--idle-time')."
   (romacs-agent-tools--idle-time (plist-get (romacs-agent-options session) :parent)))
 
-(defun romacs-agent-live-subagent-p (session)
-  "Whether loaded SESSION has a subagent active in the last six hours.
-Allow long quiet commands, but bound a missing end.  Unloaded sessions
-lack worker activity in host status."
-  (when-let* ((rows (romacs-agent-subagents session)))
-    (cl-loop with cutoff = (- (float-time) (* 6 3600))
-             for row being the hash-values of rows
-             thereis (and (plist-get row :subagent) (equal (plist-get row :state) "running")
-                          (> (or (plist-get row :time) (romacs-agent-last-time session) 0) cutoff)))))
-
 (defun romacs-agent-tools--idle-p (session)
   "Whether SESSION has no turn, live subagent, messages or questions pending."
   (and (eq (romacs-agent-state session) 'idle)

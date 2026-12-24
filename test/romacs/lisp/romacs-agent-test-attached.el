@@ -10,6 +10,7 @@
 
 ;;; Code:
 
+(require 'ert)
 (require 'romacs-agent)
 
 (defun romacs-agent-test-attach (session &optional ready)
@@ -20,6 +21,17 @@ Return SESSION."
   (when ready
     (setf (romacs-agent-driver-state session) (plist-put (romacs-agent-driver-state session) :ready t)))
   session)
+
+(defun romacs-agent-test-dispatch-error (session text)
+  "Check that SESSION reports one failed dispatch matching TEXT."
+  (let* (errors
+         (romacs-agent-event-functions
+          (list (lambda (target event)
+                  (when (and (eq target session) (eq (plist-get event :type) 'error))
+                    (push (plist-get event :text) errors))))))
+    (romacs-agent--dispatch session)
+    (should (= (length errors) 1))
+    (should (string-search text (car errors)))))
 
 (provide 'romacs-agent-test-attached)
 ;;; romacs-agent-test-attached.el ends here

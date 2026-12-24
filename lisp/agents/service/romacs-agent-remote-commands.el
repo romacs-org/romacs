@@ -57,7 +57,9 @@ else refused, nothing done, for the reason its kind says
            (let ((place (gethash "queued" result)) (said (gethash "message" result)))
              (append (list :draft-id (plist-get intent :draft-id) :status 'accepted)
                      (and (integerp place) (list :queued place))
-                     (and (stringp said) (list :message said)))))
+                     (cond ((stringp said) (list :message said))
+                           ((equal state "queued")
+                            (list :message (if (integerp place) (format "Queued, number %d" place) "Queued")))))))
           ((or (not error) (member kind romacs-agent-remote--unsure-kinds))
            (romacs-agent-remote--unconfirmed intent (or minor 1)))
           (t (romacs-agent-submit-refused intent (romacs-agent-submit-reason kind) (gethash "message" error))))))
@@ -151,10 +153,16 @@ protocol says them for EVENT's questions: a table of question id to
   "Answer SESSION's request ID, a handle's id, through SOURCE's service."
   (romacs-agent-remote--answer source session (gethash id (romacs-agent-approvals session)) allow reason))
 
+(defun romacs-agent-remote--check-question (event)
+  (when (and (plist-get event :user) (not (plist-get event :plan))
+             (or (plist-get event :oversize) (plist-get event :truncated)))
+    (user-error "Incomplete question. Answer on the agent’s host.")))
+
 (defun romacs-agent-remote--answer (source session event allow reason)
   "Answer SESSION's request EVENT asks, as it was asked, its handle whole,
 through SOURCE's service."
   (unless event (user-error "That request is answered"))
+  (when allow (romacs-agent-remote--check-question event))
   (let* ((options (and (consp allow) allow))
          (chosen (plist-get options :chosen))
          (answers (plist-get options :answers))
@@ -173,6 +181,7 @@ through SOURCE's service."
   "Open the layer answering SESSION's request ID, its answers sent through
 SOURCE's service."
   (let ((event (gethash id (romacs-agent-approvals session))))
+    (romacs-agent-remote--check-question event)
     ;; Its request as asked now, its run too: the layer answers that one.
     (romacs-agent-ask-open session id questions nil
                            (lambda (allow) (romacs-agent-remote--answer source session event allow nil)))))
