@@ -17,11 +17,13 @@ What there is to read, watch and hear, in one SQLite database: found by scans, s
 
 - A new type is an entry of `library-types` and a new kind of source a `:scan`
   function in `library-sources`. Neither edits the core.
-- The user's are `mine` tags, `place`, `opened`, `done` and `id`. A scan writes none
-  of them, but a place where there is none.
+- The user's are tags that are `mine`, `place`, `opened`, `done` and `id`. A scan
+  writes none of them, but a place where there is none. A tag may be both `mine`
+  and `found`, and goes when it is neither.
 - An item with a `digest` is kept: opened, linked, tagged or added by hand. It
   stays when its file is gone and is found again by its digest where it moved to.
-  One nobody used has none, and is deleted and made anew.
+  One nobody used has none, and is deleted and made anew. An empty digest is one
+  still to be read, tried again after every scan and at every use.
 - An id belongs to a row and is never made from a path, so what takes the path of
   a kept item that moved is another item. A kept item with no file left and a new
   one at its path is the same item, replaced.
@@ -33,7 +35,12 @@ What there is to read, watch and hear, in one SQLite database: found by scans, s
   it may be short or empty with `:more`. No turn looks at them all.
 - A title or year is read from a name only when its whole form is one of those
   in `library-scan-name`. Anything else stays as it is.
-- What `library-open` was asked for last is what is shown. Its THEN is called once.
+- What a worker read counts only if it is the last read of its item and the item is
+  still at the path it read (`library--identified`, `library--probed`).
+- What `library-open` was asked for last is what is shown. Each THEN is called once,
+  also when another open, a quit or a failure ends it.
+- A folder is played if it has parts to play, and else shown as a folder.
+- Tags that begin as typed are one value, `(begins . TEXT)`, however many they are.
 
 ## Tests
 

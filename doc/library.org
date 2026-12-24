@@ -64,7 +64,8 @@ A name nothing has is shown as unknown and hides nothing.
 
 Tags you add stay with an item when its file moves, as do its place, its
 links and whether it is done. A tag that comes from a folder changes with the
-folder and can't be taken off by hand.
+folder and can't be taken off by hand. One you added yourself as well stays
+when the folder's goes.
 
 An item is known again after a move once you have opened, tagged or linked
 it. One you never used is listed anew at its new place. When two files are
