@@ -561,3 +561,45 @@ fn a_cursor_on_a_film_of_a_child_frame_is_as_in_the_root() {
     let other = (0..20).flat_map(|y| (0..40).map(move |x| (x, y))).find(|&(x, y)| px(&pixels, x + 40, y + 30) != px(&alone, x, y));
     assert_eq!(other, None);
 }
+
+/// A film as dark as ink goes on the row above a filled cursor, some of it
+/// left of the window: its whole pixels may reach the first of the cursor's,
+/// and there it is in the cursor's text colour, whether its row was kept from
+/// before the cursor came or is drawn anew. They meet where the edge between
+/// the rows is in the middle of a pixel.
+#[test]
+fn a_film_that_reaches_the_cursor_of_the_row_below_has_its_ink_there() {
+    let mut h = try_harness().expect("films need a GPU adapter");
+    let [bare, full] = [0, 255].map(|ink| film(1, 1, move |_, _, _| ink));
+    for scale in [1.05_f32, 1.25, 1.3, 1.5] {
+        let mut reached = 0;
+        for (left, middle) in [-5.0_f32, 3.0].into_iter().flat_map(|left| [30.5_f32, 31.5, 40.5].map(|middle| (left, middle))) {
+            let top = middle / scale - 21.0;
+            let edge = |at: f32| px::extent((at * scale + 0.5).floor().max(0.0));
+            let [behind, inked] = [&bare, &full].map(|film| {
+                let mut above = row(top, 2, (9.0, 21.0), Some(film));
+                above.origin.0 = left;
+                let mut frame = frame(vec![above], scale, 0);
+                let mut kept = RowCache::default();
+                draw(&mut h, Some(&mut kept), &frame, scale, (TICK, true));
+                // Another window has one too, elsewhere.
+                for (window, x) in [(2, left + 40.0), (1, left)] {
+                    frame.window_cursors.push(WindowCursor {
+                        window_id: DisplayWindowId::new(window), x, y: top + 21.0, width: 9.0, height: 21.0, style: CursorStyle::FilledBox,
+                        color: Color::WHITE, cursor_fg: Color::BLACK, active: true,
+                        char_cell: Some(romacs_display_protocol::CharCell { x, width: 9.0, byte: Some(40) }),
+                    });
+                }
+                let pixels = draw(&mut h, Some(&mut kept), &frame, scale, (TICK, true)).0;
+                assert!(pixels == draw(&mut h, None, &frame, scale, (TICK, true)).0, "at {scale}, {left}, {top}: kept rows or none");
+                pixels
+            });
+            for (x, y) in (edge(top)..edge(top + 21.0)).flat_map(|y| (edge(left)..edge(left + 18.0)).map(move |x| (x, y))) {
+                let on = px(&behind, x, y)[0] == 255;
+                reached += u32::from(on);
+                assert_eq!(px(&inked, x, y)[0], if on { 0 } else { 255 }, "at {scale}, {left}, {top}: {x}, {y}");
+            }
+        }
+        assert!(reached > 0, "at {scale} no film reaches the cursor");
+    }
+}

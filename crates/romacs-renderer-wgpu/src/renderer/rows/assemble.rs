@@ -187,8 +187,9 @@ fn from_origin<'f>(params: &FrameParams<'f>, origin: f32) -> FrameParams<'f> {
 /// is, its films in the target of PLACE: each character a visible filled
 /// box cursor covers painted inverse.
 fn move_row<'f>((out, films): &mut (Tessellated, PlacedFilms), place: (&FrameParams<'f>, f32), (segment, origin): (&Segment<'f>, f32), row: &Tessellated) {
-    let boxed = |inverse: &&InverseVideoCell| segment.meets(inverse.cursor.window_id, inverse.drawn((0.0, 0.0)));
-    let cursor = place.0.inverse.iter().find(boxed).map(|inverse| (inverse.drawn(place.0.offset), inverse.coverage()));
+    // One on the next row too: a film's whole pixels may reach it.
+    let cursor = place.0.inverse.iter().find(|inverse| inverse.cursor.window_id == segment.window)
+        .map(|inverse| (inverse.drawn(place.0.offset), inverse.coverage()));
     row.place_films(films, place, (segment, origin), cursor);
     let on_row = |inverse: &&InverseVideoCell| {
         inverse.cursor.inverse_bounds().is_some_and(|bounds| segment.meets(inverse.cursor.window_id, bounds))
