@@ -130,7 +130,7 @@ class Deleted(unittest.TestCase):
                            'crates/p/tests/live.rs': 'load("p-test.el") // #[path = "shared.rs"]',
                            'tools/tests/test_user.py': 'import test_shared', 'tools/lib/map.py': "('test_named',)",
                            'crates/p/tests/all/standalone.txt': 'lone: owns its process',
-                           impact.NONINCREMENTAL_TESTS: 'p::all folded::costs # why\np::lone wakes # why'}.items():
+                           impact.NONINCREMENTAL_TESTS: 'p::all folded::costs # why\np::lone wakes # why\nother::all gone::costs # why'}.items():
             (self.root / path).parent.mkdir(parents=True, exist_ok=True)
             (self.root / path).write_text(text + '\n')
         subprocess.run(['git', 'init', '-q', self.root], check=True)

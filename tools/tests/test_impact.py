@@ -384,9 +384,15 @@ class Select(unittest.TestCase):
                          ['tools/tests/test_cef_packaging.py', 'tools/tests/test_install.py'])
         paths = impact.quick_paths(['crates/romacs-vm-gui/harness/test_find_file_live.py'])
         self.assertEqual(paths, {'crates/romacs-vm-gui/tests/find_file.rs'})
-        self.assertEqual(impact.quick_paths(['test/gnu/ert_report.py', 'test/gnu/harness/romacs-real-ert-reporter.el']),
-                         {'crates/romacs-gnu-tests/tests/python_contract.rs'})
         self.assertFalse(impact.python_files(paths, quick=True))
+        runner = {'test/gnu/ert_report.py', 'test/gnu/harness/romacs-real-ert-reporter.el'}
+        self.assertEqual(impact.quick_paths(runner), runner | {'crates/romacs-gnu-tests/tests/python_contract.rs'})
+
+    def test_every_mapped_suite_exists(self):
+        named = {f'tools/tests/{name}.py' for names in impact.QUICK_TOOLS.values() for name in names}
+        named.update(f'tools/tests/{name}.py' for _, name in impact.QUICK_LAYOUT)
+        named.update(suite for suites in impact.PYTHON_ONLY.values() for suite in suites)
+        self.assertEqual([path for path in sorted(named) if not (ROOT / path).is_file()], [])
 
     def test_quick_uses_direct_targets_and_keeps_unmapped_paths_visible(self):
         paths = ['crates/romacs-vm/src/gc.rs', 'crates/romacs-vm-gui/tests/scaling.rs']

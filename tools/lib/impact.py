@@ -411,9 +411,11 @@ def users_of(gone, root):
         raise RuntimeError(f'git grep: {done.stderr.strip()}')
     found = {name for name in done.stdout.split('\0') if name}
     if test := re.fullmatch(r'(crates/[^/]+)/tests/([^/]+)\.rs', gone):
-        found |= {listing for listing in (f'{test[1]}/tests/all/standalone.txt', NONINCREMENTAL_TESTS)
+        package = test[1].removeprefix('crates/')
+        found |= {listing for listing, entry in ((f'{test[1]}/tests/all/standalone.txt', f'{test[2]}:'),
+                                                 (NONINCREMENTAL_TESTS, rf'{package}::(?:{test[2]} |\S+ {test[2]}::)'))
                   if (file := pathlib.Path(root) / listing).is_file()
-                  and re.search(rf'(?m)^(?:\S+ )?{test[2]}:|^\S+::{test[2]} ', file.read_text())}
+                  and re.search(f'(?m)^{entry}', file.read_text())}
     if gone.startswith('lisp/') and path.suffix == '.el':
         suites = [p for d in ERT_ROOTS for p in (pathlib.Path(root) / d).rglob('*.el')]
         named = set(ert_names(path.stem, [p.name for p in suites]))
@@ -447,10 +449,11 @@ GNU_RUNNER = re.compile(r'^test/gnu/(?:[^/]+\.py|harness/.+\.el)$')
 
 
 def quick_paths(paths):
-    """Run host-dependent Python suites through the tests which supply their binaries."""
+    """Run host-dependent Python suites through the tests which supply their
+    binaries, and the GNU runner's own code through its contract tests too."""
     import python_tests
-    contract = python_tests.ELSEWHERE['test/gnu/tests/test_ert_report.py']
-    return {contract if GNU_RUNNER.match(path) else python_tests.ELSEWHERE.get(path, path) for path in paths}
+    contract = {python_tests.ELSEWHERE['test/gnu/tests/test_ert_report.py']} if any(map(GNU_RUNNER.match, paths)) else set()
+    return contract.union(python_tests.ELSEWHERE.get(path, path) for path in paths)
 
 
 def python_files(paths, quick=False):
