@@ -283,7 +283,7 @@ WRITES has the connections written to."
         (should (equal (romacs-agent-attach-race-tests--restart session) found))))))
 
 (defun romacs-agent-attach-race-tests--quit-once-written (change &rest args)
-  "Call CHANGE with ARGS, a quit come as its first file is written; t once taken, before any sending."
+  "Quit as CHANGE, given ARGS, writes its first file; t if so before sending."
   (let ((rename (symbol-function 'rename-file)) (come nil)
         (poll (lambda (&rest _) (dotimes (_ 10000) (expand-file-name "poll")))))
     (cl-letf (((symbol-function 'romacs-agent--write) poll)
