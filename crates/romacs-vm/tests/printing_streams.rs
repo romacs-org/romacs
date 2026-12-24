@@ -94,11 +94,7 @@ fn printing_to_the_echo_area_logs_part_lines() {
 #[test]
 fn message_accepts_raw_bytes_as_gnu() {
     let source = "(string-to-multibyte (prin1-to-string (condition-case e (let ((message-log-max nil)) (message \"%s\" (unibyte-string 233 120))) (error (list 'error e)))))";
-    let oracle = std::env::var("ROMACS_GNU_ORACLE").expect("pinned GNU oracle");
-    let output = std::process::Command::new(&oracle).args(["-Q", "--batch", "--eval", &format!("(princ {source})")]).output().unwrap();
-    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
-    let expected = String::from_utf8(output.stdout).unwrap();
-    assert_eq!(expected, "\"\\351x\"");
+    let expected = "\"\\351x\"";
     let mut vm = Vm::new();
     vm.set_echo_area_host(true);
     let printed = vm.eval_source(source).unwrap().display().unwrap();

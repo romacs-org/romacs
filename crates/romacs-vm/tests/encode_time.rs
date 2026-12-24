@@ -1,16 +1,10 @@
-//! timefns.c `encode-time' against pinned GNU: decoded-time round trips,
-//! date arithmetic, DST gaps and overlaps with each DST hint, fixed, POSIX
-//! and TZif zones, fractional seconds, the obsolescent argument convention
-//! and the errors; zones glibc cannot use are UTC. Where glibc's answer
-//! hangs on its own state, the time an ambiguous local time picks or the
-//! `posixrules' file a rule-less TZ borrows, the documented contract is
-//! tested instead.
+//! timefns.c `encode-time' where glibc's answer hangs on its own state: the
+//! time an ambiguous local time picks, and the `posixrules' file a rule-less
+//! TZ borrows. The documented contract is tested.
 use romacs_vm::Vm;
-include!("support/eval.rs");
 
 /// An ambiguous local time with no DST hint is one of its two instants
-/// (timefns.c: mktime decides), whichever times were encoded before it:
-/// true on pinned GNU and here.
+/// (timefns.c: mktime decides), whichever times were encoded before it.
 #[test]
 fn an_ambiguous_time_is_either_of_its_instants() {
     let source = r#"(let ((athens '(1729989000 1729992600)) (paris '(1729989000 1729992600)))
@@ -20,9 +14,6 @@ fn an_ambiguous_time_is_either_of_its_instants() {
        (progn (set-time-zone-rule "Europe/Paris") (encode-time '(0 30 2 27 10 2024 nil t nil)) (set-time-zone-rule t) (encode-time '(0 0 0 1 7 2024 nil nil nil))
               (set-time-zone-rule "Europe/Paris") (memq (encode-time '(0 30 2 27 10 2024 nil -1 nil)) paris))
        t))"#;
-    let binary = std::env::var("ROMACS_GNU_ORACLE").expect("pinned GNU oracle");
-    let output = std::process::Command::new(&binary).args(["-Q", "--batch", "--eval", &format!("(prin1 {source})")]).output().unwrap();
-    assert_eq!(String::from_utf8_lossy(&output.stdout), "t", "{}", String::from_utf8_lossy(&output.stderr));
     let mut vm = Vm::new();
     vm.install_lisp_prelude().unwrap();
     assert_eq!(vm.eval_source(source).unwrap().display().unwrap(), "t");

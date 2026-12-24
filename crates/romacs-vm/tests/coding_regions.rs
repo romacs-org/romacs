@@ -1,7 +1,4 @@
-//! `decode-coding-region' and `encode-coding-region' (coding.c
-//! `code_convert_region`) against the pinned GNU, and how much Lisp one runs.
-#[path = "support/gnu_batch.rs"]
-mod gnu_batch;
+//! How much Lisp `decode-coding-region' and `encode-coding-region' run.
 use romacs_vm::Vm;
 
 const SETUP: &str = r#"

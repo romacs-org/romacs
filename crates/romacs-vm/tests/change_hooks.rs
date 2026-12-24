@@ -3,7 +3,6 @@
 //! character modification hooks, no-op edits, inhibited and failing hooks,
 //! other buffers, strings, read-only text, the undo switches and boundaries.
 use romacs_vm::Vm;
-include!("support/eval.rs");
 
 /// The calls a form enters when run COUNT times, less the loop's own.
 fn calls(vm: &mut Vm, form: &str, count: usize) -> usize {

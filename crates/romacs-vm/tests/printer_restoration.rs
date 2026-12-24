@@ -1,7 +1,5 @@
 //! Exact printer witnesses recorded from GNU 45b0f769. No class-only pins.
 use romacs_vm::Vm;
-use sha2::{Digest, Sha256};
-include!("support/hex.rs");
 #[path = "support/own_test.rs"]
 mod own_test;
 

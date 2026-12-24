@@ -1,5 +1,4 @@
 use romacs_vm::Vm;
-include!("support/eval.rs");
 #[path = "support/own_test.rs"]
 mod own_test;
 
@@ -48,13 +47,6 @@ fn environment_snapshot_is_local_to_each_vm() {
         .output().unwrap();
     assert!(result.status.success(), "synthetic snapshot child failed: {}", String::from_utf8_lossy(&result.stdout));
 }
-
-// GNU appends its installation's libexec helper directory (exec-directory) to
-// exec-path; Romacs installs no helpers, so the comparison drops GNU's tail.
-const EXEC_PATH_PROBE: &str = r#"(prin1 (list (butlast exec-path) (special-variable-p 'exec-path)
-  (let ((exec-path '("/let"))) (garbage-collect) exec-path)))"#;
-const EXEC_PATH_ROMACS: &str = r#"(prin1-to-string (list exec-path (special-variable-p 'exec-path)
-  (let ((exec-path '("/let"))) (garbage-collect) exec-path)))"#;
 
 /// A primitive that resolves an environment variable reads the session's
 /// `process-environment`, as `getenv` does, never the process's own: the

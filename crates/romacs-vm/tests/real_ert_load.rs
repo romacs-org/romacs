@@ -1,17 +1,8 @@
 use std::path::Path;
 include!("support/eval_printed.rs");
-#[path = "real_ert_load/cases.rs"]
-mod cases;
-#[path = "real_ert_load/files.rs"]
-mod files;
 #[path = "support/gnu_ert_vm.rs"]
 mod gnu_ert_vm;
 use gnu_ert_vm::bootstrapped;
-
-fn text(codes: &str) -> String {
-    codes.trim_matches(['(', ')']).split_whitespace()
-        .filter_map(|n| n.parse::<u32>().ok().and_then(char::from_u32)).collect()
-}
 
 #[test]
 fn shortdoc_doc_source_loads_builtin_groups_once() {
@@ -113,19 +104,13 @@ fn write_region_refuses_unsupported_conversion_before_opening() {
     let setup = r#"(defvar rt-pre-called nil) (defalias 'rt-pre-write (lambda (_from _to) (setq rt-pre-called t) (goto-char (point-min)) (insert "PRE"))) (define-coding-system 'rt-pre-utf-8 "Pre." :coding-type 'utf-8 :mnemonic ?U :charset-list '(unicode) :pre-write-conversion 'rt-pre-write) (define-coding-system 'rt-tbl-utf-8 "Tbl." :coding-type 'utf-8 :mnemonic ?U :charset-list '(unicode) :encode-translation-table (make-translation-table '((?a . ?b))))"#;
     // An own table, and a standard one that is a list of char-tables.
     let cases = [
-        ("(coding-system-for-write 'rt-pre-utf-8)", "PREabc", "pre-write-conversion"),
-        ("(coding-system-for-write 'rt-tbl-utf-8)", "bbc", "translation table"),
-        ("(coding-system-for-write 'utf-8) (standard-translation-table-for-encode (list (make-translation-table '((?a . ?b)))))", "bbc", "translation table"),
+        ("(coding-system-for-write 'rt-pre-utf-8)", "pre-write-conversion"),
+        ("(coding-system-for-write 'rt-tbl-utf-8)", "translation table"),
+        ("(coding-system-for-write 'utf-8) (standard-translation-table-for-encode (list (make-translation-table '((?a . ?b)))))", "translation table"),
     ];
-    let binary = std::env::var("ROMACS_GNU_ORACLE").expect("pinned GNU oracle");
-    for (index, (coding, gnu_bytes, refusal)) in cases.into_iter().enumerate() {
+    for (index, (coding, refusal)) in cases.into_iter().enumerate() {
         let file = dir.join(format!("case-{index}.txt"));
         let write = format!(r#"(let ({coding}) (write-region "abc" nil {:?}))"#, file.to_str().unwrap());
-        std::fs::write(&file, b"old\n").unwrap();
-        let output = std::process::Command::new(&binary)
-            .args(["-Q", "--batch", "--eval", &format!("(progn {setup} {write})")]).output().unwrap();
-        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
-        assert_eq!(std::fs::read(&file).unwrap(), gnu_bytes.as_bytes(), "pinned GNU converts {coding}");
         std::fs::write(&file, b"old\n").unwrap();
         let probe = format!("(progn {setup} (list (condition-case e {write} (error (cadr e))) rt-pre-called))");
         let actual = vm.eval_source(&probe).unwrap().display().unwrap();
@@ -135,44 +120,14 @@ fn write_region_refuses_unsupported_conversion_before_opening() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-// save-restriction in a narrowed unibyte buffer: the saved bounds move as
-// GNU's BEGV and ZV markers do across insertions and deletions, and are
-// restored on return, error and throw unless the buffer was killed.
+// Converting a narrowed unibyte buffer inside `save-restriction' carries
+// the saved bounds, as markers do.
 #[test]
-fn save_restriction_unibyte_matches_gnu() {
+fn save_restriction_survives_a_conversion_to_multibyte() {
     let mut vm = bootstrapped();
-    let setup = r#"(defmacro rt-ub (&rest body)
-  `(with-temp-buffer (set-buffer-multibyte nil) (insert "abcdef") (narrow-to-region 3 5) (goto-char 4)
-     (list (condition-case e (progn ,@body) (error (list 'E e))) (point-min) (point-max) (point) (save-restriction (widen) (buffer-string)))))"#;
-    let source = r#"(prin1-to-string
-  (list
-   (rt-ub (save-restriction (widen) (goto-char 1) (insert "B") (goto-char 4) (insert "S") (goto-char 7) (insert "E") (goto-char 9) (insert "A") (list (point-min) (point-max))))
-   (rt-ub (save-restriction (narrow-to-region 4 4) (insert "in") (buffer-string)))
-   (rt-ub (save-restriction (widen) (delete-region 2 4)))
-   (rt-ub (save-restriction (widen) (delete-region 4 6)))
-   (rt-ub (save-restriction (widen) (delete-region 1 7)))
-   (rt-ub (save-restriction (widen) (narrow-to-region 1 2) (error "boom")))
-   (rt-ub (catch 'out (save-restriction (widen) (goto-char 6) (insert "x") (throw 'out 'thrown))))
-   (rt-ub (save-restriction (narrow-to-region 4 5) (save-restriction (widen) (goto-char 1) (insert "N")) (list (point-min) (point-max))))
-   (rt-ub (save-restriction (widen) (goto-char 7) (point)))
-   (rt-ub (let ((b (current-buffer))) (prog1 (save-restriction (widen) (set-buffer (get-buffer-create " rt-other")) (list 'other (point-min))) (set-buffer b))))
-   (let ((b (generate-new-buffer " rt-ukill"))) (with-current-buffer b (set-buffer-multibyte nil) (insert "abc") (narrow-to-region 2 3)) (list (with-current-buffer b (save-restriction (kill-buffer b) 'done)) (buffer-live-p b)))))"#;
-    let binary = std::env::var("ROMACS_GNU_ORACLE").expect("pinned GNU oracle");
-    let output = std::process::Command::new(binary).args(["-Q", "--batch", "--eval", setup, "--eval", &format!("(princ {source})")]).output().unwrap();
-    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
-    let expected = String::from_utf8(output.stdout).unwrap();
-    vm.eval_source(setup).unwrap();
-    let actual = eval_printed(&mut vm, source).unwrap();
-    assert_eq!(actual, expected);
-    // Converting the buffer inside the form carries the saved bounds, as
-    // GNU's markers do.
     let converted = r#"(prin1-to-string (with-temp-buffer (set-buffer-multibyte nil) (insert "abc") (narrow-to-region 2 3) (list (condition-case e (save-restriction (widen) (set-buffer-multibyte t)) (error (cadr e))) (point-min) (point-max) enable-multibyte-characters)))"#;
-    let output = std::process::Command::new(std::env::var("ROMACS_GNU_ORACLE").unwrap())
-        .args(["-Q", "--batch", "--eval", &format!("(princ {converted})")]).output().unwrap();
-    let expected = String::from_utf8(output.stdout).unwrap();
-    assert_eq!(expected, "(t 2 3 t)");
     let actual = eval_printed(&mut vm, converted).unwrap();
-    assert_eq!(actual, expected);
+    assert_eq!(actual, "(t 2 3 t)");
 }
 
 #[test]

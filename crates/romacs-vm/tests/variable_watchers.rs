@@ -11,9 +11,6 @@
 //! variables `load` binds, and an unlet watcher's signal after a load.
 use romacs_vm::Vm;
 include!("support/eval.rs");
-#[path = "support/gnu_lisp.rs"]
-mod gnu_lisp;
-use gnu_lisp::gnu_lisp;
 
 fn prelude() -> Vm {
     let mut vm = Vm::new();

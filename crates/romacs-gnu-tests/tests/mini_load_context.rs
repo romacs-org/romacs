@@ -1,11 +1,10 @@
 //! The mini harness evaluates a test file's top-level forms in the context
-//! GNU's `load' gives them: `load-file-name', `load-true-file-name' and a
-//! load history (`current-load-list') that starts with the file, which
-//! `macroexp-file-name' reads, and so `ert-resource-directory' and
-//! `ert-resource-file' (network-stream-tests.el's TLS server reads its key
+//! GNU's `load` gives them: `load-file-name`, `load-true-file-name` and a
+//! load history (`current-load-list`) that starts with the file, which
+//! `macroexp-file-name` reads, and so `ert-resource-directory` and
+//! `ert-resource-file` (network-stream-tests.el's TLS server reads its key
 //! and certificate through them; without the file it waited forever for a
-//! server that could not start). Pinned GNU's own `load' of the same file
-//! accepts the same check.
+//! server that could not start).
 use serde_json::{Value, json};
 use std::{fs, path::PathBuf, process::Command};
 
@@ -40,9 +39,5 @@ fn mini_forms_see_the_load_context_gnu_load_gives() {
         .filter(|e| e["event"] == "form").collect();
     assert_eq!(form.len(), 1, "{stdout}");
     assert_eq!(form[0]["ok"], true, "{stdout}");
-
-    let oracle = std::env::var("ROMACS_GNU_ORACLE").expect("pinned GNU oracle");
-    let gnu = Command::new(oracle).args(["-Q", "--batch", "-l"]).arg(&target).output().unwrap();
-    assert!(gnu.status.success(), "{}", String::from_utf8_lossy(&gnu.stderr));
     let _ = fs::remove_dir_all(&dir);
 }

@@ -5,6 +5,14 @@
 use romacs_vm::{CommandEvent, CommandOutcome, Vm};
 use romacs_display_runtime::thread_comm::InputEvent;
 
+#[must_use]
+pub fn unwrap_event(event: InputEvent) -> InputEvent {
+    match event {
+        InputEvent::Tracked { event, .. } => unwrap_event(*event),
+        event => event,
+    }
+}
+
 /// Keys one at a time, for tests without a host keyboard: a prefix waits
 /// for the rest of its sequence, which then runs as one command
 /// (`Vm::command_keys`). Whether a sequence is a prefix is its raw binding's
@@ -341,29 +349,5 @@ mod tests {
         assert_eq!(out.command.as_deref(), Some("save-buffer"));
         assert_eq!(std::fs::read(&file).unwrap(), "* Heading λ!\nλ body\n".as_bytes());
         let _ = std::fs::remove_dir_all(&dir);
-    }
-    /// Pinned GNU's `prin1' of EXPRESSION's value as a list of characters,
-    /// evaluated with `-Q --batch' in DIR under a private HOME and UTF-8 locale.
-    fn gnu_value(dir: &std::path::Path, home: &std::path::Path, expression: &str) -> String {
-        let oracle = std::env::var("ROMACS_GNU_ORACLE").expect("pinned GNU oracle");
-        let output = std::process::Command::new(&oracle).current_dir(dir)
-            .env("HOME", home).env("LANG", "C.UTF-8").env_remove("LC_ALL")
-            .args(["-Q", "--batch", "--eval", &format!("(prin1 (append (prin1-to-string {expression}) nil))")])
-            .output().unwrap();
-        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
-        String::from_utf8(output.stdout).unwrap()
-    }
-    /// Type TEXT through the real key path, at the start of the first line
-    /// or at its end, then C-x C-s; each command's outcome in order.
-    fn type_and_save(vm: &mut Vm, at_start: bool, text: &str) -> Vec<CommandOutcome> {
-        let motion: &[i64] = if at_start { &[1] } else { &[1, 5] };
-        let keys = motion.iter().copied().chain(text.chars().map(|c| i64::from(u32::from(c)))).chain([24, 19]);
-        let mut commands = Commands::default();
-        let mut outcomes = Vec::new();
-        for key in keys {
-            vm.eval_source("(set-buffer (window-buffer (selected-window)))").unwrap();
-            outcomes.extend(commands.dispatch(vm, CommandEvent::Character(key)).unwrap());
-        }
-        outcomes
     }
 }

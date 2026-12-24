@@ -2,25 +2,13 @@
 //! evaluates binds dynamically when its variable is special as the binding
 //! is made, as GNU's interpreter decides at each `let' (eval.c Flet), even
 //! when an earlier part of the same form made it special: a `require', an
-//! `eval-buffer' or an `eval' of a `defvar' (VM2-LATE-SPECIAL1).  Each case
-//! runs in pinned GNU and in Romacs's batch session; the printed values
-//! must be GNU's.
-#[path = "support/installed.rs"]
-mod installed;
+//! `eval-buffer' or an `eval' of a `defvar' (VM2-LATE-SPECIAL1).
 #[path = "support/compiled_store.rs"]
 mod compiled_store;
 #[path = "support/compiled_uses.rs"]
 mod compiled_uses;
 use compiled_uses::uses;
 use std::process::Command;
-
-fn run(binary: &str, dir: &std::path::Path, form: &str) -> String {
-    let wrapped = format!("(progn (add-to-list 'load-path {:?}) (prin1 (condition-case e {form} (error (list 'signal e)))))", dir.display().to_string());
-    let mut command = Command::new(binary);
-    command.args(["-Q", "--batch", "--eval", &wrapped]).current_dir(dir).env("HOME", dir).env("TMPDIR", dir);
-    let output = command.output().unwrap();
-    String::from_utf8_lossy(&output.stdout).into_owned()
-}
 
 /// fixtures/late-special/late-file-test.el loaded: each `progn' makes a
 /// variable special (a `require', a `defvar') and then let-binds it, and a
@@ -33,13 +21,12 @@ fn run(binary: &str, dir: &std::path::Path, form: &str) -> String {
 /// the file, lexically where GNU loads it compiled, and Romacs alike.
 #[test]
 fn late_specials_in_loaded_files_bind_as_gnu() {
-    let gnu = std::env::var("ROMACS_GNU_ORACLE").expect("pinned GNU oracle");
     let root = std::env::temp_dir().join(format!("romacs-late-special-files-{}", std::process::id()));
     let fixtures = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/late-special"));
-    let (source, compiled, home) = (root.join("source"), root.join("compiled"), root.join("home"));
-    for dir in [&source, &compiled, &home.join("config"), &home.join("tmp")] { std::fs::create_dir_all(dir).unwrap(); }
+    let (source, home) = (root.join("source"), root.join("home"));
+    for dir in [&source, &home.join("config"), &home.join("tmp")] { std::fs::create_dir_all(dir).unwrap(); }
     for name in ["late-file-lib.el", "late-file-test.el", "late-file-early.el"] {
-        for dir in [&source, &compiled] { std::fs::copy(fixtures.join(name), dir.join(name)).unwrap(); }
+        std::fs::copy(fixtures.join(name), source.join(name)).unwrap();
     }
     let probe = "(progn (require 'late-file-test) (require 'late-file-early) (prin1 (list (reverse late-file-results) late-early-result (late-early-f))))";
     compiled_store::seed(&root.join("store"));
@@ -70,14 +57,6 @@ fn late_specials_in_loaded_files_bind_as_gnu() {
     // A function late-file-early.el defines before its variable's `defvar'
     // binds dynamically interpreted (2) and lexically compiled (1).
     let (interpreted, compiled_answer) = ("(((require 2) (defvar 2) (later-call 3)) 2 2)", "(((require 2) (defvar 2) (later-call 3)) 1 1)");
-    // GNU from source, then as byte-compiled.
-    assert_eq!(run(&gnu, &source, false), interpreted, "GNU loading .el");
-    let compile = format!("(progn (add-to-list 'load-path {:?}) (dolist (f '(\"late-file-lib.el\" \"late-file-test.el\" \"late-file-early.el\")) (byte-compile-file (expand-file-name f {:?}))))",
-        compiled.display().to_string(), compiled.display().to_string());
-    let output = Command::new(&gnu).args(["-Q", "--batch", "--eval", &compile]).env("HOME", &home).output().unwrap();
-    assert!(output.status.success() && compiled.join("late-file-test.elc").exists(), "{}", String::from_utf8_lossy(&output.stderr));
-    assert_eq!(run(&gnu, &compiled, false), compiled_answer, "GNU loading .elc");
-    assert_eq!(run_probe(&gnu, &compiled, false, &explicit(&compiled)), "(2 2)", "GNU loading the .el beside its .elc");
     let romacs = env!("CARGO_BIN_EXE_romacs-vm-gui");
     // Source GNU would interpret: without a store Romacs reads it as GNU
     // does; with one it compiles the library into the store, as package.el

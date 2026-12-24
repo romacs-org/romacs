@@ -1,12 +1,8 @@
 //! `save-match-data` compiled natively (`match_save.rs`), its macro
 //! defined here as subr.el defines it and marked as Romacs's own, as
 //! subr.el marks it; `smd-macro` is the same macro unmarked,
-//! compiled as its expansion. Against pinned GNU: the pins moved as GNU
-//! moves markers, by an edit (an insertion before markers too, at the end
-//! as inside), `transpose-regions` and a multibyte
-//! conversion. Then what no oracle answers: unset match data, which GNU's
-//! batch session never has, restores as the expansion does; and the
-//! marked macro compiles to the native form.
+//! compiled as its expansion. Unset match data restores as the expansion
+//! does, and the marked macro compiles to the native form.
 use romacs_vm::Vm;
 include!("support/eval.rs");
 

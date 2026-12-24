@@ -1,13 +1,4 @@
-//! C primitives and variables bundled packages reach, against pinned GNU:
-//! line-number-at-pos, text-property-any, get-buffer-process (no process
-//! exists), frame-first-window, timer-idle-list, and the subrs in the
-//! special forms' function cells, print-gensym as gnosis's serializer
-//! binds it, `random` seeded as GNU seeds glibc's generator,
-//! overlay-properties, byte-to-string, the base64 region coders,
-//! command-modes, local-minor-modes, replace-region-contents and
-//! insert-before-markers into a unibyte buffer.
-#[path = "support/gnu_batch.rs"]
-mod gnu_batch;
+//! A base64 region coder bundled packages reach.
 use romacs_vm::Vm;
 include!("support/eval.rs");
 

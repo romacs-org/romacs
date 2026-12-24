@@ -1,5 +1,4 @@
 use romacs_vm::Vm;
-include!("support/eval.rs");
 
 #[test]
 fn property_boundaries_drive_pristine_printer_loops() {

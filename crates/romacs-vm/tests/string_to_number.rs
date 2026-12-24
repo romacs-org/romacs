@@ -1,5 +1,4 @@
 use romacs_vm::Vm;
-include!("support/eval.rs");
 
 #[test]
 fn string_to_number_gnu_prefix_radix_float_and_faults() {

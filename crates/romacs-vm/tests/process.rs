@@ -1,46 +1,11 @@
-//! Subprocesses against pinned GNU (process.c, callproc.c): process objects
-//! and their accessors, make-process with pipes and a pty, pipe processes as
-//! stderr, filters, sentinels and their default insertion (decoded output into
-//! a unibyte buffer as bytes, as a filter's own insert), call-process and
-//! call-process-region destinations and statuses, signals, and loopback
-//! network servers and clients (blocking and :nowait), decoding carried
-//! across reads, waits for children that already exited, sleep-for's
-//! deadline and reaping after the VM is gone. Every case starts its own
-//! children and waits for them with accept-process-output; none sleeps to
-//! synchronize. A child that must split its output across reads waits for a
-//! line the test sends once the filter has seen the first part; a part has
-//! a newline only at its end, since sh's printf may write before one.
-#[path = "support/gnu_batch.rs"]
-mod gnu_batch;
+//! Subprocesses (process.c, callproc.c): their signals, quits held or taken
+//! while output is read, reaping after the VM is gone, and a filter's cost.
 use romacs_vm::Vm;
 use std::path::Path;
 include!("support/eval.rs");
 #[path = "support/gnu_lisp.rs"]
 mod gnu_lisp;
 use gnu_lisp::gnu_lisp;
-
-/// The prologue both sides run: GNU's batch UTF-8 process coding, a wait
-/// for a process to finish, whether its child has exited (Linux drops a
-/// process's exe link once it is a zombie), and the chunks a filter sees
-/// from a child that reads a line before each further part of its output.
-const PROLOGUE: &str = r#"(progn
-  (setq default-process-coding-system '(utf-8-unix . utf-8-unix))
-  (defun romacs-test-wait (p)
-    (while (memq (process-status p) '(run open listen connect stop))
-      (accept-process-output p 1))
-    (accept-process-output nil 0.01))
-  (defun romacs-test-note (_p m) (setq romacs-test-events (cons m romacs-test-events)))
-  (defun romacs-test-exited (p)
-    (not (file-symlink-p (format "/proc/%d/exe" (process-id p)))))
-  (defun romacs-test-chunks (command coding phases)
-    (let* ((chunks nil)
-           (p (make-process :name "chunks" :command (list "sh" "-c" command) :connection-type 'pipe
-                            :coding coding :filter (lambda (_p s) (setq chunks (cons s chunks))))))
-      (dotimes (i phases)
-        (while (<= (length chunks) i) (accept-process-output p 1))
-        (process-send-string p "go\n"))
-      (romacs-test-wait p)
-      (reverse chunks))))"#;
 
 fn scratch(name: &str) -> std::path::PathBuf {
     std::env::temp_dir().join(format!("romacs-process-{name}-{}", std::process::id()))

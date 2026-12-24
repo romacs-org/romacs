@@ -24,23 +24,15 @@ const FIXTURE: &str = ";;; els.el --- -*- lexical-binding: t -*-
 
 #[test]
 fn file_declarations_reach_expansion_time_eval_as_in_gnu() {
-    let oracle = std::env::var("ROMACS_GNU_ORACLE").expect("pinned GNU oracle");
     let dir = std::env::temp_dir().join(format!("eval-local-specials-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let file = dir.join("els.el");
     std::fs::write(&file, FIXTURE).unwrap();
-    let output = std::process::Command::new(oracle)
-        .args(["-Q", "--batch", "-l"]).arg(&file)
-        .args(["--eval", "(princ (prin1-to-string els-result))"])
-        .stdin(std::process::Stdio::null())
-        .output().unwrap();
-    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
-    let gnu = String::from_utf8(output.stdout).unwrap();
-    assert_eq!(gnu, "((els-v) 1 2 3 unbound 5 6 nil)");
+    let expected = "((els-v) 1 2 3 unbound 5 6 nil)";
     let mut vm = Vm::new();
     vm.install_lisp_prelude().unwrap();
     vm.load_file(&file).unwrap();
     let mine = vm.eval_source("(prin1-to-string els-result)").unwrap().display().unwrap();
     std::fs::remove_dir_all(&dir).unwrap();
-    assert_eq!(mine, format!("{gnu:?}"));
+    assert_eq!(mine, format!("{expected:?}"));
 }

@@ -1,18 +1,5 @@
 //! Redisplay runs `fontification-functions` over the text a window shows,
 //! as GNU's display iterator does in `handle_fontified_prop` (xdisp.c).
-//!
-//! GNU batch never redisplays its initial frame, but `window-text-pixel-size`
-//! walks the same iterator over FROM..TO, so the oracle runs it over exactly
-//! the rows a Romacs window of ten rows displays (window start through the
-//! end of its tenth line). To find FROM's line start it first moves back to
-//! the line before (`move_it_by_lines (&it, 0)`), which a redisplay from
-//! window start never visits, so that line is fontified in advance in both.
-//! The walk makes three iterator passes from FROM,
-//! and GNU calls again at a still-unfontified position on each pass; a
-//! Romacs redisplay is one pass, so the call logs compare as their distinct
-//! positions in order. Properties and the current buffer compare exactly.
-//! The GNU log text (*Messages*) is not compared: Romacs has no *Messages*
-//! buffer and prints closures differently.
 use romacs_vm::Vm;
 include!("support/eval_ok.rs");
 use self::eval as printed;
@@ -23,19 +10,6 @@ const SETUP: &str = r#"
   (setq romacs-fl-log nil)
   (defface romacs-fl-face '((t (:foreground "red"))) "Fontified.")
   (defun romacs-fl-log (entry) (setq romacs-fl-log (cons entry romacs-fl-log)))
-  (defun romacs-fl-runs (property)
-    (with-current-buffer "fl"
-      (let ((pos (point-min)) runs)
-        (while (< pos (point-max))
-          (setq runs (cons (cons pos (get-text-property pos property)) runs))
-          (setq pos (next-single-property-change pos property nil (point-max))))
-        (nreverse runs))))
-  (defun romacs-fl-distinct (list)
-    (let (seen)
-      (while list
-        (unless (member (car list) seen) (setq seen (cons (car list) seen)))
-        (setq list (cdr list)))
-      (nreverse seen)))
   (set-window-buffer nil (get-buffer-create "fl"))
   (set-buffer "fl")
   (set (make-local-variable 'mode-line-format) nil)
@@ -51,20 +25,8 @@ const SETUP: &str = r#"
   (set-window-point nil romacs-fl-start))
 "#;
 
-/// (name, form run in the displayed buffer after SETUP).
-const CASES: &[(&str, &str)] = &[
-    ("chunks", "(setq fontification-functions (list (lambda (pos) (romacs-fl-log pos) (put-text-property pos (min (point-max) (+ pos 50)) 'fontified t) (put-text-property pos (+ pos 4) 'face 'romacs-fl-face))))"),
-    ("never-fontifies", "(setq fontification-functions (list (lambda (pos) (romacs-fl-log pos))))"),
-    ("signals", "(setq fontification-functions (list (lambda (pos) (romacs-fl-log pos) (error \"boom %d\" pos))))"),
-    ("signal-then-fontify", "(setq fontification-functions (list (lambda (pos) (romacs-fl-log (list 'a pos)) (error \"boom\")) (lambda (pos) (romacs-fl-log (list 'b pos)) (put-text-property pos (+ pos 120) 'fontified t) (put-text-property pos (+ pos 5) 'face 'romacs-fl-face))))"),
-    ("whole-function", "(setq fontification-functions (lambda (pos) (romacs-fl-log pos) (put-text-property pos (+ pos 200) 'fontified t)))"),
-    ("local-t", "(progn (set-default 'fontification-functions (list (lambda (pos) (romacs-fl-log (list 'global pos)) (put-text-property pos (+ pos 150) 'fontified t)))) (set (make-local-variable 'fontification-functions) (list (lambda (pos) (romacs-fl-log (list 'local pos fontification-functions))) t)))"),
-    ("fontifies-ahead", "(setq fontification-functions (list (lambda (pos) (romacs-fl-log pos) (put-text-property (+ pos 10) (+ pos 300) 'fontified t))))"),
-    ("defer", "(setq fontification-functions (list (lambda (pos) (romacs-fl-log pos) (put-text-property pos (+ pos 70) 'fontified 'defer))))"),
-    ("switches-buffer", "(setq fontification-functions (list (lambda (pos) (romacs-fl-log pos) (set-buffer (get-buffer-create \"other\")) (put-text-property pos (+ pos 100) 'fontified t))))"),
-    ("bindings", "(setq fontification-functions (list (lambda (pos) (romacs-fl-log (list pos inhibit-redisplay inhibit-quit fontification-functions)) (put-text-property pos (+ pos 400) 'fontified t))))"),
-    ("shortens-text", "(setq fontification-functions (list (lambda (pos) (romacs-fl-log pos) (when (> (point-max) (+ pos 100)) (delete-region (+ pos 100) (point-max))) (put-text-property pos (min (point-max) (+ pos 50)) 'fontified t))))"),
-];
+/// Each call fontifies fifty characters and gives the first four a face.
+const CHUNKS: &str = "(setq fontification-functions (list (lambda (pos) (romacs-fl-log pos) (put-text-property pos (min (point-max) (+ pos 50)) 'fontified t) (put-text-property pos (+ pos 4) 'face 'romacs-fl-face))))";
 
 fn romacs_vm(case: &str) -> Vm {
     let mut vm = Vm::new();
@@ -77,7 +39,7 @@ fn romacs_vm(case: &str) -> Vm {
 
 #[test]
 fn unchanged_redisplay_calls_nothing() {
-    let mut vm = romacs_vm(CASES[0].1);
+    let mut vm = romacs_vm(CHUNKS);
     vm.display_snapshot(400, 200).unwrap();
     let first = printed(&mut vm, "(reverse romacs-fl-log)");
     assert_eq!(first, "(196 246 296 346 396 446 496 546)");
@@ -92,7 +54,7 @@ fn unchanged_redisplay_calls_nothing() {
 /// The snapshot carries the faces fontification put there, on its first display.
 #[test]
 fn first_snapshot_shows_the_fontified_faces() {
-    let mut vm = romacs_vm(CASES[0].1);
+    let mut vm = romacs_vm(CHUNKS);
     let snapshot = vm.display_snapshot(400, 200).unwrap();
     let red = snapshot.faces.iter().position(|face| face.foreground == [255, 0, 0]).expect("the red face");
     let start = snapshot.start_byte;

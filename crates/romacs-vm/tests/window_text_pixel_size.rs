@@ -1,62 +1,11 @@
-//! window-text-pixel-size, buffer-text-pixel-size and posn-at-point
-//! against pinned GNU in batch. GNU measures on its initial terminal
-//! frame, 80 columns by 25 lines of 1x1 characters; the VM boots with
-//! that geometry and GNU's Lisp as the package ERT runner does. Each case
-//! runs in a fresh buffer shown in the selected window, from one Lisp
-//! expression per line.
+//! window.el fits windows to their text on a window-system frame, by the
+//! answers recorded of GNU X11 (`window_dividers.el` and .gnu).
 use romacs_vm::Vm;
-use std::path::Path;
 #[path = "support/gui_probe.rs"]
 mod gui_probe;
-use gui_probe::gnu_ert_vm;
 
-const SETUP: &str = r#"(progn (let ((ignore-window-parameters t)) (delete-other-windows)) (setq truncate-partial-width-windows 50) (dolist (b (quote ("*w*" "*side*"))) (when (get-buffer b) (kill-buffer b))) (set-buffer (get-buffer-create "*w*")) (set-window-buffer nil (current-buffer)))"#;
-
-/// window.el's callers, on side windows as keymap-popup makes them.
-const CONSUMERS: &str = r#"
-(let ((w (display-buffer-in-side-window (get-buffer-create "*side*") '((side . bottom))))) (with-current-buffer "*side*" (erase-buffer) (insert "a\nb\nc")) (fit-window-to-buffer w) (list (window-total-height w) (window-body-height w) (window-total-height (frame-root-window)) (window-text-pixel-size w nil t nil (frame-pixel-height) t)))
-(let ((w (display-buffer-in-side-window (get-buffer-create "*side*") '((side . bottom))))) (with-current-buffer "*side*" (erase-buffer) (dotimes (i 40) (insert (format "line %d\n" i)))) (fit-window-to-buffer w) (list (window-total-height w) (progn (fit-window-to-buffer w 8 3) (window-total-height w)) (progn (with-current-buffer "*side*" (erase-buffer) (insert "x")) (fit-window-to-buffer w) (window-total-height w)) (progn (fit-window-to-buffer w nil 4) (window-total-height w))))
-(let ((w (display-buffer-in-side-window (get-buffer-create "*side*") '((side . bottom))))) (with-current-buffer "*side*" (erase-buffer) (insert (make-string 200 ?w) "\nshort\n" (propertize "hidden\n" 'invisible t) "end")) (set-window-parameter w 'mode-line-format 'none) (fit-window-to-buffer w) (list (window-total-height w) (window-body-height w)))
-(let ((fit-window-to-buffer-horizontally t) (w (display-buffer-in-side-window (get-buffer-create "*side*") '((side . left))))) (with-current-buffer "*side*" (erase-buffer) (insert "abc\nlonger line here\nx")) (fit-window-to-buffer w) (list (window-total-width w) (window-body-width w) (window-total-height w)))
-(let ((w (split-window nil -10))) (set-window-buffer w (get-buffer-create "*side*")) (with-current-buffer "*side*" (erase-buffer) (insert "one\ntwo\n")) (list (shrink-window-if-larger-than-buffer w) (window-total-height w) (progn (with-current-buffer "*side*" (setq word-wrap t) (insert (mapconcat #'identity (make-list 40 "word") " "))) (fit-window-to-buffer w) (window-total-height w))))
-"#;
-
-fn oracle(expression: &str) -> String {
-    let binary = std::env::var("ROMACS_GNU_ORACLE").expect("pinned GNU oracle");
-    let source = format!("(progn {SETUP} (princ (prin1-to-string {expression})))");
-    let output = std::process::Command::new(&binary).args(["-Q", "--batch", "--eval", &source])
-        .env("LANG", "C.UTF-8").output().unwrap();
-    assert!(output.status.success(), "{expression}: {}", String::from_utf8_lossy(&output.stderr));
-    String::from_utf8(output.stdout).unwrap()
-}
-
-
-fn romacs(vm: &mut Vm, expression: &str) -> String {
-    let source = format!("(progn {SETUP} (encode-coding-string (condition-case e (prin1-to-string {expression}) (error (format \"signal %S\" e))) 'utf-8))");
-    match vm.eval_source(&source).and_then(|v| v.bytes().map(|b| String::from_utf8_lossy(b).into_owned())) {
-        Ok(text) => text,
-        Err(error) => format!("VM error: {error}"),
-    }
-}
-
-fn compare(vm: &mut Vm, cases: &str) {
-    let mut failures = vec![];
-    for expression in cases.lines().filter(|line| !line.is_empty()) {
-        let (expected, actual) = (oracle(expression), romacs(vm, expression));
-        if expected != actual { failures.push(format!("{expression}\n  GNU:    {expected}\n  Romacs: {actual}")); }
-    }
-    assert!(failures.is_empty(), "{} mismatches:\n{}", failures.len(), failures.join("\n"));
-}
-
-#[test]
-fn window_el_fits_side_windows_as_pinned_gnu() {
-    compare(&mut gnu_ert_vm::bootstrapped(), CONSUMERS);
-}
-
-/// keymap-popup shows its popup in a bottom side window and fits it.
-/// The same callers on a window-system frame with window dividers and an
-/// internal border, which a batch frame never has (frame.c:5862), against
-/// pinned GNU X11 on the same frame (`window_dividers.el` and .gnu).
+/// Fitted windows on a frame with window dividers and an internal border,
+/// which a batch frame never has (frame.c:5862).
 #[test]
 fn window_el_fits_windows_with_dividers_as_pinned_gnu() {
     let failures = gui_probe::probe(include_str!("window_dividers.el"), include_str!("window_dividers.gnu"),

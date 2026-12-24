@@ -1,5 +1,4 @@
 use romacs_vm::Vm;
-include!("support/eval.rs");
 
 #[test]
 fn uncaught_macro_errors_retain_their_native_diagnostic() {

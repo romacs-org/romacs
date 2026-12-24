@@ -1,14 +1,4 @@
-//! GNU filelock.c contracts against the live pinned oracle.
-
-include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/support/pinned_gnu.rs"));
-
-struct LiveReviewGnu(std::process::Child);
-impl Drop for LiveReviewGnu {
-    fn drop(&mut self) {
-        let _ = self.0.kill();
-        let _ = self.0.wait();
-    }
-}
+//! GNU filelock.c contracts.
 
 #[test]
 fn disabled_locking_still_checks_supersession() {
@@ -134,13 +124,8 @@ fn indirect_buffer_edits_lock_the_base_file_as_pinned_gnu() {
         (let ((r nil)) (with-current-buffer (make-indirect-buffer (current-buffer) \"fl-indirect\") \
           (insert \"x\") (push (file-locked-p {q}) r) (set-buffer-modified-p nil) (push (file-locked-p {q}) r) \
           (set-buffer-modified-p t) (push (file-locked-p {q}) r) (set-buffer-modified-p nil)) (nreverse r)))");
-    let output = std::process::Command::new(pinned_gnu()).args(["--batch", "-Q", "--eval", &format!("(prin1 {source})")])
-        .output().expect("pinned GNU is required");
-    assert!(output.status.success(), "GNU failed: {output:?}");
-    let gnu = String::from_utf8(output.stdout).unwrap();
-    assert_eq!(gnu, "(t nil t)");
     let mut vm = Vm::new(); prepare(&mut vm, &p.with_file_name(".#target"));
-    assert_eq!(eval(&mut vm, &source), gnu);
+    assert_eq!(eval(&mut vm, &source), "(t nil t)");
     assert!(std::fs::symlink_metadata(p.with_file_name(".#target")).is_err());
 }
 

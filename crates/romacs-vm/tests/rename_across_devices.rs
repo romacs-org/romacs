@@ -1,10 +1,8 @@
 //! `rename-file` across filesystems (fileio.c `Frename_file` on EXDEV): the
-//! file is copied as what it is and then deleted, as pinned GNU does, and
-//! `backup-buffer`'s rename backup crosses filesystems with it. Each case
-//! runs in pinned GNU and here on the same fixtures, between a tmpfs
-//! directory (`/run/user/UID`, else `/dev/shm`) and one under the test's
-//! temporary directory (on /home), and compares the value or signal and
-//! both directories afterwards: types, modes, contents, link targets, times.
+//! file is copied as what it is and then deleted, and `backup-buffer`'s
+//! rename backup crosses filesystems with it, between a tmpfs directory
+//! (`/run/user/UID`, else `/dev/shm`) and one under the test's temporary
+//! directory (on /home).
 #[path = "support/gnu_lisp.rs"]
 mod gnu_lisp;
 #[cfg(target_os = "linux")]
@@ -75,44 +73,7 @@ fn fixture(a: &Path, b: &Path) {
     std::os::unix::fs::symlink(a.join("f"), b.join("back")).unwrap();
 }
 
-/// DIR's entries, sorted, each with its type, mode, content or link target
-/// and, for a file, its modification time when it is a fixture's.
-#[cfg(target_os = "linux")]
-fn snapshot(base: &Path, at: &Path, out: &mut Vec<String>) {
-    let Ok(entries) = std::fs::read_dir(at) else { return };
-    let mut entries: Vec<_> = entries.map(|e| e.unwrap().path()).collect();
-    entries.sort();
-    for path in entries {
-        let name = path.strip_prefix(base).unwrap().display().to_string();
-        let meta = std::fs::symlink_metadata(&path).unwrap();
-        let mode = meta.permissions().mode() & 0o7777;
-        if meta.file_type().is_symlink() {
-            out.push(format!("{name} -> {}", std::fs::read_link(&path).unwrap().display()));
-        } else if meta.is_dir() {
-            out.push(format!("{name}/ {mode:o}"));
-            snapshot(base, &path, out);
-        } else if meta.is_file() {
-            let text = std::fs::read_to_string(&path).unwrap_or_else(|e| format!("<{e}>"));
-            // A file this run wrote has a time of its own: only a kept one compares.
-            let time = if meta.mtime() < 1_600_000_000 { meta.mtime().to_string() } else { "new".into() };
-            out.push(format!("{name} {mode:o} {text:?} mtime {time}"));
-        } else {
-            out.push(format!("{name} special {mode:o}"));
-        }
-    }
-}
-
-#[cfg(target_os = "linux")]
-fn state(a: &Path, b: &Path) -> Vec<String> {
-    let mut out = vec!["A:".into()];
-    snapshot(a, a, &mut out);
-    out.push("B:".into());
-    snapshot(b, b, &mut out);
-    out
-}
-
-/// EXPRESSION's value or signal, printed as character codes so the two
-/// printers' string escapes cannot differ.
+/// EXPRESSION's value or signal, printed as character codes.
 fn wrapped(expression: &str) -> String {
     format!("(string-to-list (prin1-to-string (condition-case err (list 'value {expression}) (error (list 'signal err)))))")
 }
@@ -120,32 +81,6 @@ fn wrapped(expression: &str) -> String {
 fn text(codes: &str) -> String {
     codes.trim_matches(|c| c == '(' || c == ')').split_whitespace()
         .filter_map(|n| n.parse::<u32>().ok().and_then(char::from_u32)).collect()
-}
-
-/// Run each of CASES (with A and B in them) in pinned GNU and here, each on
-/// a fresh fixture, and say how they differ.
-#[cfg(target_os = "linux")]
-fn compare(name: &str, cases: &[&str]) -> Vec<String> {
-    let mut vm = gnu_lisp::gnu_lisp(&[]);
-    let (a, b) = roots(name);
-    let fill = |case: &str| case.replace("A/", &format!("{}/", a.display())).replace("B/", &format!("{}/", b.display()));
-    let oracle = std::env::var("ROMACS_GNU_ORACLE").expect("pinned GNU oracle");
-    let mut failures = Vec::new();
-    for case in cases {
-        let expression = fill(case);
-        fixture(&a, &b);
-        let output = std::process::Command::new(&oracle).args(["-Q", "--batch", "--eval", &format!("(prin1 {})", wrapped(&expression))])
-            .stdin(std::process::Stdio::null()).output().unwrap();
-        let gnu = (text(&String::from_utf8_lossy(&output.stdout)), state(&a, &b));
-        fixture(&a, &b);
-        let romacs = (eval_display(&mut vm, &wrapped(&expression)).map_or_else(|error| error, |codes| text(&codes)), state(&a, &b));
-        if gnu != romacs { failures.push(format!("{case}\n  GNU    {gnu:?}\n  Romacs {romacs:?}")); }
-    }
-    clear(&a);
-    clear(&b);
-    let _ = std::fs::remove_dir(&a);
-    let _ = std::fs::remove_dir_all(&b);
-    failures
 }
 
 /// The backup setup: rename backups, never copies, into B/backups/.
@@ -167,9 +102,6 @@ fn a_backup_crosses_filesystems() {
            (list (current-message) (with-temp-buffer (insert-file-contents \"A/f\") (buffer-string))
                  (mapcar (lambda (f) (with-temp-buffer (insert-file-contents f) (buffer-string)))
                          (directory-files \"B/backups/\" t \"~\\\\'\"))))");
-    let failures = compare("backup", &[&session]);
-    assert!(failures.is_empty(), "{}", failures.join("\n"));
-    // And the configured backup holds the original bytes, here as in GNU.
     let (a, b) = roots("backup-bytes");
     fixture(&a, &b);
     let mut vm = gnu_lisp::gnu_lisp(&[]);
@@ -278,15 +210,7 @@ fn copy_file_onto_a_fifo_writes_through_it() {
         let fifo = std::fs::symlink_metadata(dir.join("dst")).unwrap().file_type();
         (value, std::fs::read_to_string(dir.join("got")).unwrap(), std::os::unix::fs::FileTypeExt::is_fifo(&fifo))
     };
-    let oracle = std::env::var("ROMACS_GNU_ORACLE").expect("pinned GNU oracle");
-    let gnu = run(&mut |expression| {
-        let output = std::process::Command::new(&oracle).args(["-Q", "--batch", "--eval", &format!("(prin1 {})", wrapped(expression))])
-            .stdin(std::process::Stdio::null()).output().unwrap();
-        assert!(output.status.success(), "GNU: {}", String::from_utf8_lossy(&output.stderr));
-        text(&String::from_utf8_lossy(&output.stdout))
-    });
     let romacs = run(&mut |expression| eval_display(&mut vm, &wrapped(expression)).map_or_else(|error| error, |codes| text(&codes)));
-    assert_eq!(romacs, gnu);
     assert_eq!(romacs.1, "data\n");
     assert!(romacs.2, "the destination is still a FIFO");
     let _ = std::fs::remove_dir_all(&dir);

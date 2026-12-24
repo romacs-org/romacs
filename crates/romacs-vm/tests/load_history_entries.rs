@@ -1,17 +1,6 @@
-//! What a load records about its definitions (`LOADHIST_ATTACH`), against
-//! pinned GNU, so `symbol-file`, `feature-file` and `unload-feature` read the
-//! same `load-history`.
+//! What a load records about its definitions (`LOADHIST_ATTACH`).
 use romacs_vm::Vm;
 include!("support/eval.rs");
-
-/// Outside a load: an uninvolved `require` records nothing, the rest attach.
-const OUTSIDE: &str = "(let ((current-load-list nil))
-  (provide 'lhe-out)
-  (require 'lhe-out)
-  (let ((after-provide (copy-sequence current-load-list)))
-    (setq current-load-list (list \"file\"))
-    (require 'lhe-out)
-    (list after-provide current-load-list)))";
 
 /// Romacs loads source where GNU loads `.elc`: a `require` an expansion runs
 /// is not the file's (loadhist-tests-file-requires), and one `eval-and-compile`

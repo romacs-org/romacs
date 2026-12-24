@@ -1,12 +1,9 @@
 //! The buffer list's order (`buffer_order.rs`), linked through an arena the VM
-//! owns: against pinned GNU after each step that changes it; the lead step
-//! `romacs--lead-buffer-list`, as its comment states; across a moving
+//! owns: the lead step `romacs--lead-buffer-list`, as its comment states; across a moving
 //! collection; and through a world image, which keeps the name slots the
 //! VM's own.
 #[path = "support/gnu_lisp.rs"]
 mod gnu_lisp;
-#[path = "support/gnu_batch.rs"]
-mod gnu_batch;
 use gnu_lisp::gnu_lisp;
 use romacs_vm::world::store::World;
 use std::path::Path;

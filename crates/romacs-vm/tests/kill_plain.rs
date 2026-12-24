@@ -1,11 +1,8 @@
 //! The plain kill (`plain_kill`): `kill-buffer` of an inhibited buffer the
-//! full path would only make not current, done without its phases. Against
-//! pinned GNU, the state `with-temp-buffer` scopes leave; against the full
-//! path, the buffer made current when the killed one was.
+//! full path would only make not current, done without its phases, makes the
+//! same buffer current as the full path when the killed one was.
 #[path = "support/gnu_lisp.rs"]
 mod gnu_lisp;
-#[path = "support/gnu_batch.rs"]
-mod gnu_batch;
 use gnu_lisp::gnu_lisp;
 include!("support/eval.rs");
 

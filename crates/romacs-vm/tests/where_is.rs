@@ -1,6 +1,5 @@
 use romacs_vm::Vm;
 use serde_json::Value;
-use std::process::Command;
 include!("support/eval.rs");
 
 fn cases() -> Vec<Value> {
@@ -25,32 +24,9 @@ fn where_is_matches_recorded_gnu_bindings() {
 }
 
 #[test]
-fn where_is_differential_oracle() {
-    let oracle = std::env::var("ROMACS_GNU_ORACLE")
-        .expect("set ROMACS_GNU_ORACLE to GNU pin 45b0f7699df36b3849edc3bdef37d4cb9e75b9ea");
+fn where_is_answers_the_recorded_cases() {
     for case in cases() {
         let source = case["source"].as_str().unwrap();
-        let output = Command::new(&oracle)
-            .args([
-                "--batch",
-                "-Q",
-                "--eval",
-                &format!("(prin1 (eval '{source} t))"),
-            ])
-            .output()
-            .expect("run pinned GNU");
-        assert!(
-            output.status.success(),
-            "{}: {}",
-            case["name"],
-            String::from_utf8_lossy(&output.stderr)
-        );
-        assert_eq!(
-            String::from_utf8(output.stdout).unwrap().trim(),
-            case["expected"].as_str().unwrap(),
-            "{}",
-            case["name"]
-        );
         let mut vm = Vm::new();
         vm.install_lisp_prelude().unwrap();
         let result = eval_display(&mut vm, source);

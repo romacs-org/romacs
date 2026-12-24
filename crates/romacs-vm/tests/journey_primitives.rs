@@ -1,15 +1,8 @@
-//! Primitives the paired GNU/Romacs daily-journey bench found void, each
-//! against pinned GNU, alone and through the command that reached it:
-//! the posix- searches (ange-ftp's file-name test on every visit),
-//! `ngettext' (query-replace's count, occur's header), `system-users' and
-//! `system-groups' (file-name completion), `internal-event-symbol-parse-
-//! modifiers' (`event-modifiers', C-h f), `accessible-keymaps' and
-//! `keymap--get-keyelt' (C-h m, where-is), `print-unreadable-function'
-//! (`readablep', C-h v) and `buffer-size' of a given buffer (help-fns).
+//! What a daily journey found: keys unbound in the minibuffer's map.
 #[path = "support/gnu_lisp.rs"]
 mod gnu_lisp;
 use gnu_lisp::gnu_lisp;
-include!("support/eval_printed.rs");
+include!("support/eval.rs");
 
 /// GNU's minibuffer.el binds C-g, C-j and RET; a key a user unbinds stays
 /// unbound across minibuffer reads, which bind their stand-ins only where

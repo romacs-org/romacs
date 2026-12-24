@@ -1,10 +1,4 @@
 use romacs_vm::Vm;
-include!("support/eval.rs");
-
-#[path = "support/gnu_batch.rs"]
-mod gnu_batch;
-#[path = "support/gnu_lisp.rs"]
-mod gnu_lisp;
 
 /// What the buffer cannot hold: a table casing 中 to a five-byte code. The
 /// edit loop cases the characters before it, then refuses (pinned GNU stores

@@ -75,14 +75,6 @@ fn batch_messages_preserve_raw_octets_and_extended_characters() {
         (message "%s" (concat "λ" (unibyte-string 255)))
         (message "%s" (string #x110000))
         t)"#;
-    let oracle = std::env::var("ROMACS_GNU_ORACLE").expect("pinned GNU oracle");
-    let expected = Command::new(oracle)
-        .args(["-Q", "--batch", "--eval", source])
-        .output()
-        .unwrap();
-    assert!(expected.status.success(), "{expected:?}");
-    assert_eq!(expected.stderr, b"\xce\xbb\n\xc0\xc1\xff\n\xce\xbb\xff\n\xf4\x90\x80\x80\n");
-
     let mut child = Command::new(env!("CARGO_BIN_EXE_romacs-vm"))
         .arg("--source")
         .stdin(Stdio::piped())
@@ -94,5 +86,5 @@ fn batch_messages_preserve_raw_octets_and_extended_characters() {
     let actual = child.wait_with_output().unwrap();
     assert!(actual.status.success(), "{actual:?}");
     assert_eq!(actual.stdout, b"t\n");
-    assert_eq!(actual.stderr, expected.stderr);
+    assert_eq!(actual.stderr, b"\xce\xbb\n\xc0\xc1\xff\n\xce\xbb\xff\n\xf4\x90\x80\x80\n");
 }

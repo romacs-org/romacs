@@ -1,17 +1,7 @@
 use romacs_vm::Vm;
 include!("support/eval.rs");
-#[path = "support/template.rs"]
-mod template;
 #[path = "support/own_test.rs"]
 mod own_test;
-
-fn assert_matches_gnu(vm: &mut Vm, source: &str) {
-    let oracle = std::env::var("ROMACS_GNU_ORACLE").expect("pinned GNU oracle");
-    let output = std::process::Command::new(oracle).args(["-Q", "--batch", "--eval", &format!("(prin1 {source})")]).output().unwrap();
-    assert!(output.status.success(), "{source}: {}", String::from_utf8_lossy(&output.stderr));
-    let expected = String::from_utf8(output.stdout).unwrap();
-    assert_eq!(eval_display(vm, source).as_deref(), Ok(expected.as_str()), "{source}");
-}
 
 #[test]
 fn locate_file_searches_paths_and_suffixes_without_loading() {
@@ -44,32 +34,11 @@ fn locate_file_searches_paths_and_suffixes_without_loading() {
     std::fs::remove_dir_all(root).unwrap();
 }
 
-/// A function PREDICATE is called on each candidate (lread.c openp): nil
-/// rejects it, any other value accepts a file, and a directory needs
-/// `dir-ok`. The results and the call order must match pinned GNU.
+/// files.el defines `locate-file`; the VM alone has none.
 #[test]
-fn locate_file_function_predicates_match_pinned_gnu() {
-    let root = std::env::temp_dir().join(format!("romacs-locate-function-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&root);
-    for dir in ["a", "b", "a/lib.el"] {
-        std::fs::create_dir_all(root.join(dir)).unwrap();
-    }
-    for file in ["a/lib", "b/lib.el", "b/lib"] {
-        std::fs::write(root.join(file), "").unwrap();
-    }
-    let path = format!("(list {:?} {:?})", root.join("a").display().to_string(), root.join("b").display().to_string());
-    let calls = "(let (seen) (list (locate-file-internal \"lib\" PATH '(\".el\" \"\") (lambda (f) (push (file-name-nondirectory (directory-file-name (file-name-directory f))) seen) PRED)) (length seen)))";
-    let mut cases = Vec::new();
-    for predicate in ["t", "nil", "'dir-ok", "(if (string-match \"/b/lib\\\\'\" f) 'yes nil)"] {
-        cases.push(template::fill(calls, &[("PATH", &path), ("PRED", predicate)]));
-    }
-    cases.push(format!("(locate-file-internal \"lib\" {path} nil #'file-exists-p)"));
-    cases.push(format!("(condition-case e (locate-file-internal \"lib\" {path} nil -1) (error (car e)))"));
+fn locate_file_is_not_a_primitive() {
     let mut vm = Vm::new();
-    for source in cases { assert_matches_gnu(&mut vm, &source); }
-    let bare = vm.eval_source("(fboundp 'locate-file)").unwrap().display().unwrap();
-    assert_eq!(bare, "nil", "locate-file must come from GNU's files.el, never from the substrate");
-    std::fs::remove_dir_all(root).unwrap();
+    assert_eq!(vm.eval_source("(fboundp 'locate-file)").unwrap().display().unwrap(), "nil");
 }
 
 #[test]

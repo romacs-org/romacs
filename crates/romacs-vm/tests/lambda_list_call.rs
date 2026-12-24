@@ -1,8 +1,6 @@
 //! A quoted `(lambda ...)` list is a function: eval.c `funcall_lambda` calls
-//! it as a dynamically scoped interpreted function, through funcall, apply
-//! and hooks, as pinned GNU answers.
+//! it as a dynamically scoped interpreted function, compiled once.
 use romacs_vm::Vm;
-include!("support/eval_printed.rs");
 
 /// A list called again is not compiled again; a changed one is.
 #[test]

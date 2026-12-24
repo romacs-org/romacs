@@ -1,5 +1,4 @@
 use romacs_vm::Vm;
-include!("support/eval.rs");
 
 fn check(name: &str, source: &str, expected: &str) {
     let mut vm = Vm::new();

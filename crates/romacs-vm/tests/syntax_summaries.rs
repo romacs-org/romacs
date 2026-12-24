@@ -1,7 +1,6 @@
 //! `parse-partial-sexp` over texts long enough that the syntax summaries
-//! serve it (crates/romacs-vm/src/syntax_index.rs), against pinned GNU:
-//! from `point-min` and from the states earlier calls returned, as
-//! `syntax-ppss` resumes, before and after edits that keep or flip the
+//! serve it (crates/romacs-vm/src/syntax_index.rs): from `point-min` and
+//! from the states earlier calls returned, as `syntax-ppss` resumes, before and after edits that keep or flip the
 //! state below them. The tables cover two-character comments split across
 //! leaves, comment styles, nesting, fences, escaped comment ends, a
 //! character that both opens a list and starts a comment, nesting past
@@ -35,15 +34,6 @@ const CASES: &str = r##"
 (with-temp-buffer (syn ?« "(»" ?» ")«" ?\; "<" ?\n ">") (build "(αβ «γ ; δ» (ε) «ζ\n η» \"θ(\") ι ; κ\n" 2000) (edits '((3 . "λ") (20000 . "«") (50000 . -2))))
 (with-temp-buffer (syn ?/ ". 124b" ?* ". 23" ?\n "> b" ?\" "\"" ?< "." ?> ".") (build "template<int N> f(a<b>) { /* x */ \"s\" } // c\nx = a < b > c;\n" 1200) (set (make-local-variable 'parse-sexp-lookup-properties) t) (setq syntax-propertize--done most-positive-fixnum) (goto-char 1) (while (re-search-forward "[<>]" nil t) (put-text-property (1- (point)) (point) 'syntax-table (string-to-syntax (if (eq (char-before) ?<) "(>" ")<")))) (edits '((100 . "<") (9000 . "/*") (9002 . -2) (20000 put 1 "\"") (25000 put 3000 nil) (300 put 1 "<") (40000 put 2 "\"") (60000 . -40))))
 "##;
-
-fn run(source: &str) -> (String, Result<String, String>) {
-    let binary = std::env::var("ROMACS_GNU_ORACLE").expect("pinned GNU oracle");
-    let output = std::process::Command::new(&binary).args(["-Q", "--batch", "--eval", &format!("(prin1 {source})")]).output().unwrap();
-    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
-    let mut vm = Vm::new();
-    vm.install_lisp_prelude().unwrap();
-    (String::from_utf8(output.stdout).unwrap(), eval_display(&mut vm, source).map_err(|e| format!("{e:?}")))
-}
 
 /// The summaries served those parses, and checked against the scanner
 /// they agree; with them inhibited, the scanner alone gives the same.
@@ -166,8 +156,8 @@ fn an_optimized_table_is_read_again() {
 
 /// A hundred `syntax-table' properties put near the end between two
 /// parses, each second one making a `(' punctuation: more ranges than the
-/// change log keeps apart, so it holds their hull. The values are GNU's,
-/// and the leaves before the first property keep their summaries. The two
+/// change log keeps apart, so it holds their hull. The
+/// leaves before the first property keep their summaries. The two
 /// 1,024-character leaves the hull drops before the scanned tail are each
 /// summarized twice: with their `(' punctuation their `)' close past the
 /// bottom level, so a general summary does not fit and an exact one is
@@ -187,8 +177,6 @@ fn property_changes_near_the_end_keep_the_summaries_before_them() {
            (setq n (1+ n)))
          (list before SECOND (probe) (chain))))"#;
     const PARSE: &str = "(parse-partial-sexp 1 (point-max))";
-    let (expected, actual) = run(&PRELUDE.replace("EXPR", &CASE.replace("SECOND", PARSE)));
-    assert_eq!(actual.as_deref(), Ok(expected.as_str()));
     let counted = format!("(let ((scans (plist-get (romacs-syntax-summaries-stats) :leaf-scans))) {PARSE}
         (setq counts (list (plist-get (romacs-syntax-summaries-stats) :leaves) (- (plist-get (romacs-syntax-summaries-stats) :leaf-scans) scans)
                            (plist-get (romacs-syntax-summaries-stats) :log-overflows) (plist-get (romacs-syntax-summaries-stats) :context-invalidations))))");

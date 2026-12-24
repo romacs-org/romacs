@@ -1,5 +1,4 @@
 use romacs_vm::Vm;
-include!("support/eval_printed.rs");
 
 #[test]
 fn binary_match_data_uses_integer_registers() {

@@ -1,5 +1,4 @@
 use romacs_vm::Vm;
-include!("support/eval.rs");
 
 #[test]
 fn bulk_merge_retains_presence_order_and_changed_result() {

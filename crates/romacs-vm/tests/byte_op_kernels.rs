@@ -1,11 +1,8 @@
-//! The byte-op kernels answer as pinned GNU's byte codes do: every case of
-//! `byte_op_kernels.el', as a compiled call and through `funcall', over fixnum
-//! limits, bignums, floats, markers and wrong types, with condition data.
-use std::path::{Path, PathBuf};
-include!("support/eval_printed.rs");
+//! The byte-op kernels, run as compiled code.
 #[path = "support/gnu_lisp.rs"]
 mod gnu_lisp;
 use gnu_lisp::gnu_lisp;
+include!("support/eval.rs");
 
 /// The float and list kernels allocate between collections that move: every
 /// value they leave in a register or a cell survives, with a moving collector

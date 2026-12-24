@@ -224,7 +224,7 @@ fn key_description(cx, keys: Value; optional prefix: Value) {
 
 #[cfg(test)]
 mod tests {
-    use crate::{Value, Vm};
+    use crate::Vm;
 
     /// A symbol event with one character after its modifiers keeps them
     /// outside the brackets, where GNU writes `<C-m>' and `C-<M-m>'.

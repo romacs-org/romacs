@@ -1,21 +1,9 @@
-//! GNU DEFUNs daily commands found void, against pinned GNU in batch, each
-//! through the Lisp that calls it: `other-window-for-scrolling` under
-//! `scroll-other-window` and its siblings, `window-bump-use-time` under
-//! `display-buffer-use-least-recent-window`, `buffer-line-statistics` under
-//! so-long, `internal-lisp-face-empty-p` under `face-nontrivial-p`,
-//! `bitmap-spec-p` under `face-attributes-as-vector`, `tty-type`, and
-//! `x-display-pixel-width` and `-height` under `temp-buffer-max-height` and
-//! `frame-geom-value-cons`.
-//!
-//! Known difference: GNU's `buffer-line-statistics` answers differently
-//! when its gap splits a line (`prims/line_statistics.rs`); these cases put
-//! the gap at the end or at a line's start. Pinned GNU crashes on a killed
-//! buffer that held text (it reads the freed text); Romacs answers as for
-//! an empty one, which the last test checks.
+//! GNU DEFUNs daily commands found void, each through the Lisp that calls it:
+//! `other-window-for-scrolling` under `scroll-other-window` and its siblings,
+//! `buffer-line-statistics`, `tty-type`, and `x-display-pixel-width` and
+//! `-height` under `temp-buffer-max-height` and `frame-geom-value-cons`.
 #[path = "support/gnu_lisp.rs"]
 mod gnu_lisp;
-#[path = "support/gnu_batch.rs"]
-mod gnu_batch;
 use gnu_lisp::gnu_lisp;
 include!("support/eval_printed.rs");
 

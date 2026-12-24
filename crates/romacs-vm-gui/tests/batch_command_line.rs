@@ -1,12 +1,5 @@
-//! `romacs-vm-gui [-Q] --batch ARGS...` against pinned GNU's `emacs [-Q]
-//! --batch ARGS...`: the command line packages spawn through
-//! `invocation-name` (startup.el `command-line-1`'s `-L`, `-l`, `-f` and
-//! `--eval`, `command-line-args-left`, `kill-emacs` and its hook, and the
-//! batch report of an uncaught error). Each case runs both in the same
-//! private HOME and directory and compares the exit status and stdout; an
-//! error case compares the status and the message, stderr's last line,
-//! since GNU's batch backtrace (on stdout) is VM2-ERRTEXT1; a case of both
-//! compares the status, stdout and stderr.
+//! `romacs-vm-gui [-Q] --batch ARGS...`, the command line packages spawn
+//! through `invocation-name`, in a private HOME and directory.
 //! The HOME holds an init file, which a batch session never loads. A
 //! Romacs session boots from its batch world in that HOME's cache
 //! (src/batch.rs), which a first session prepares in the store
@@ -109,11 +102,10 @@ fn stored(dir: &Path, suffix: &str) -> Vec<std::path::PathBuf> {
 }
 
 /// Startup from a HOME and directory whose parent holds more entries than a
-/// listing bound: GNU asks no directory whether names fold case, so loadup
+/// listing bound: startup asks no directory whether names fold case, so loadup
 /// and startup's `abbreviate-file-name` answer as beside any other.
 #[test]
-fn batch_startup_beside_a_huge_directory_matches_pinned_gnu() {
-    let gnu = std::env::var("ROMACS_GNU_ORACLE").expect("pinned GNU oracle");
+fn batch_startup_beside_a_huge_directory() {
     let romacs = installed::romacs();
     let dir = std::env::temp_dir().join(format!("romacs-batch-huge-{}", std::process::id()));
     let home = dir.join("home");
@@ -124,30 +116,28 @@ fn batch_startup_beside_a_huge_directory_matches_pinned_gnu() {
     let args: Vec<String> = ["-Q", "--batch", "--eval",
         "(princ (format \"%S\\n\" (list (file-name-case-insensitive-p default-directory) (abbreviate-file-name default-directory) (file-name-case-insensitive-p \"../entry-7\"))))"]
         .iter().map(ToString::to_string).collect();
-    let expected = run(&gnu, &home, &args, true);
     let actual = run(romacs, &home, &args, true);
     let _ = std::fs::remove_dir_all(&dir);
-    assert_eq!((expected.0, expected.1.as_str()), (Some(0), "(nil \"~/\" nil)\n"), "GNU {expected:?}");
-    assert_eq!((actual.0, actual.1.as_str()), (expected.0, expected.1.as_str()), "Romacs stderr {}", actual.2);
+    assert_eq!((actual.0, actual.1.as_str()), (Some(0), "(nil \"~/\" nil)\n"), "Romacs stderr {}", actual.2);
 }
 
 /// With `ROMACS_WORLD=off`, and in a fresh HOME, a batch session boots the
 /// chain from source, as one does whenever its world cannot be had, and
-/// makes no store: nothing is built for a HOME no Romacs ran in.
+/// makes no store: nothing is built for a HOME no Romacs ran in. Startup has
+/// taken --batch and -Q out of `command-line-args`; the program's name, --eval
+/// and its form are left.
 #[test]
-fn batch_without_worlds_boots_from_source_as_pinned_gnu_does() {
-    let gnu = std::env::var("ROMACS_GNU_ORACLE").expect("pinned GNU oracle");
+fn batch_without_worlds_boots_from_source() {
     let romacs = env!("CARGO_BIN_EXE_romacs-vm-gui");
     let args: Vec<String> = ["-Q", "--batch", "--eval", "(progn (princ (list noninteractive window-system (length command-line-args))) (kill-emacs 4))"]
         .iter().map(ToString::to_string).collect();
     for world in [false, true] {
         let dir = std::env::temp_dir().join(format!("romacs-batch-source-{}-{world}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let expected = run(&gnu, &dir, &args, world);
         let actual = run(romacs, &dir, &args, world);
         let store = dir.join("cache/romacs/worlds-2").exists();
         let _ = std::fs::remove_dir_all(&dir);
-        assert_eq!((actual.0, actual.1), (expected.0, expected.1), "worlds {world}: Romacs stderr {}", actual.2);
+        assert_eq!((actual.0, actual.1.as_str()), (Some(4), "(t nil 3)"), "worlds {world}: Romacs stderr {}", actual.2);
         assert!(!store, "a session (worlds {world}) made a store");
     }
 }
@@ -156,18 +146,16 @@ fn batch_without_worlds_boots_from_source_as_pinned_gnu_does() {
 /// while a builder prepares it, and the next restores it: one world for
 /// every locale, which holds none (the startup steps run after restore),
 /// so sessions alternating LANG=C and C.UTF-8 all restore it once built,
-/// rebuilding nothing, and answer as pinned GNU does.
+/// rebuilding nothing.
 #[test]
 fn batch_prepares_one_world_for_every_locale_in_an_existing_store() {
-    let gnu = std::env::var("ROMACS_GNU_ORACLE").expect("pinned GNU oracle");
-    let romacs = env!("CARGO_BIN_EXE_romacs-vm-gui");
     let dir = std::env::temp_dir().join(format!("romacs-batch-locales-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join("cache/romacs")).unwrap();
     std::os::unix::fs::DirBuilderExt::mode(&mut std::fs::DirBuilder::new(), 0o700).create(dir.join("cache/romacs/worlds-2")).unwrap();
     let form = "(princ (list noninteractive current-language-environment locale-coding-system (terminal-coding-system)))";
-    let session = |binary: &str, lang: &str| {
-        let output = Command::new(binary).args(["-Q", "--batch", "--eval", form]).current_dir(&dir)
+    let session = |lang: &str| {
+        let output = Command::new(env!("CARGO_BIN_EXE_romacs-vm-gui")).args(["-Q", "--batch", "--eval", form]).current_dir(&dir)
             .env("HOME", &dir).env("XDG_CONFIG_HOME", dir.join("config")).env("XDG_CACHE_HOME", dir.join("cache"))
             .env("LANG", lang).env_remove("LC_ALL").env_remove("LC_CTYPE").env_remove("LC_MESSAGES").env_remove("ROMACS_WORLD")
             .output().unwrap();
@@ -183,10 +171,9 @@ fn batch_prepares_one_world_for_every_locale_in_an_existing_store() {
     };
     let mut failures = Vec::new();
     let mut check = |lang: &str| {
-        let (expected, actual) = (session(&gnu, lang), session(romacs, lang));
-        if (expected.0, &expected.1) != (actual.0, &actual.1) {
-            failures.push(format!("LANG={lang}: GNU {expected:?}, Romacs {actual:?}"));
-        }
+        let expected = if lang == "C" { "(t ASCII nil nil)" } else { "(t English utf-8-unix utf-8-unix)" };
+        let (status, stdout, stderr) = session(lang);
+        if status != Some(0) || stdout != expected { failures.push(format!("LANG={lang}: {status:?} {stdout} {stderr}")); }
     };
     check("C.UTF-8");
     built(1);

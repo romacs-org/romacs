@@ -1,5 +1,4 @@
 use romacs_vm::Vm;
-include!("support/eval.rs");
 
 #[test]
 fn read_from_string_positions_and_faults() {

@@ -1,7 +1,4 @@
-#[path = "support/gnu_batch.rs"]
-mod gnu_batch;
 use romacs_vm::Vm;
-include!("support/eval.rs");
 
 #[test]
 fn ert_and_json_numeric_formats_are_supported() {

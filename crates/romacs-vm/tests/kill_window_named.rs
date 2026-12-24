@@ -1,13 +1,7 @@
-//! A kill of a buffer, with window.el, against pinned GNU: a buffer a window
-//! showed, or named only in its previous or next buffers or its
-//! `quit-restore` parameter, is gone from all of them afterwards; advice on
-//! `replace-buffer-in-windows`, or a redefinition, runs at every kill, named
-//! or not. Romacs skips window.el's walk for a buffer no window named
-//! (`romacs--windows-may-name-p`), which the last test counts.
+//! A kill of a buffer, with window.el: Romacs skips window.el's walk for a
+//! buffer no window named (`romacs--windows-may-name-p`).
 #[path = "support/gnu_lisp.rs"]
 mod gnu_lisp;
-#[path = "support/gnu_batch.rs"]
-mod gnu_batch;
 use gnu_lisp::gnu_lisp;
 include!("support/eval_printed.rs");
 

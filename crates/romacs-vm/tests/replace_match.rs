@@ -96,17 +96,6 @@ fn replace_match_infers_case_after_set_match_data() {
     check(r#"(progn (set-match-data '(0 1)) (replace-match "x" nil t "A"))"#, r#""X""#);
 }
 
-/// Replace each string with properties in a value by its text and the
-/// properties at each character.
-const FLATTEN: &str = r"(defun romacs-test-flatten (value)
-  (cond ((and (stringp value) (or (next-property-change 0 value) (text-properties-at 0 value)))
-         (let ((i 0) (props nil))
-           (while (< i (length value))
-             (setq props (cons (text-properties-at i value) props) i (1+ i)))
-           (list 'props (substring-no-properties value) (nreverse props))))
-        ((consp value) (cons (romacs-test-flatten (car value)) (romacs-test-flatten (cdr value))))
-        (t value)))";
-
 /// A character whose case is several characters (casefiddle.c's special
 /// casing) replaces it as one character for several: its text properties
 /// cover them all and markers after it follow the text. GNU's

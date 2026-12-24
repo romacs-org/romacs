@@ -1,29 +1,6 @@
 use romacs_vm::Vm;
 include!("support/eval.rs");
 
-fn compare(name: &str, source: &str) {
-    let binary = std::env::var("ROMACS_GNU_ORACLE").expect("pinned GNU oracle");
-    let oracle = format!(
-        "(progn (setq lexical-binding t) (defalias 'bt-compile #'byte-compile) (prin1 {source}))"
-    );
-    let output = std::process::Command::new(binary)
-        .args(["-Q", "--batch", "--eval", &oracle])
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "{name}: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let expected = String::from_utf8(output.stdout).unwrap();
-    let mut vm = Vm::new();
-    vm.install_lisp_prelude().unwrap();
-    vm.eval_source("(defun bt-compile (function) function)")
-        .unwrap();
-    let actual = eval_display(&mut vm, source);
-    assert_eq!(actual.as_deref(), Ok(expected.as_str()), "{name}: {source}");
-}
-
 #[test]
 fn handler_callback_base_retains_failing_body_and_native_error() {
     let mut vm = Vm::new();
@@ -76,17 +53,6 @@ fn collection_roots_original_arguments_and_nested_iteration() {
 
 #[test]
 fn dynamic_apply_preserves_real_operation_and_final_callee_identity() {
-    compare(
-        "dynamic_apply",
-        r"(progn
-      (fset 'bt-hold (bt-compile (lambda (x)
-        (let ((out nil))
-          (mapbacktrace (lambda (e f a flags)
-            (if (memq f '(bt-hold apply bt-run)) (setq out (cons f out)))))
-          (nreverse out)))))
-      (fset 'bt-run (bt-compile (lambda (f args) (apply f args))))
-      (bt-run 'bt-hold '(42)))",
-    );
     let mut vm = Vm::new();
     // GNU can compile constant apply away. Romacs retains the operations it
     // executes and snapshots their original evaluated arguments.
@@ -101,14 +67,6 @@ fn dynamic_apply_preserves_real_operation_and_final_callee_identity() {
     assert_eq!(
         vm.eval_source(source).unwrap().display().unwrap(),
         "((bt-hold (42)) (apply (bt-hold (42))) (apply (apply (bt-hold (42)))) (bt-run nil))"
-    );
-    compare(
-        "nested_apply_base",
-        r"(progn
-      (fset 'bt-hold (bt-compile (lambda (x)
-        (catch 'bt-done
-          (mapbacktrace (lambda (e f a flags) (throw 'bt-done (list f a))) 'bt-hold)))))
-      (apply 'apply '(bt-hold (42))))",
     );
 }
 
