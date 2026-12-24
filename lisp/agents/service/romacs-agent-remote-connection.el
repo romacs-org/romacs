@@ -207,6 +207,10 @@ the board left as it is."
   (let ((retry (romacs-agent-remote-retry source)))
     (when (timerp retry) (cancel-timer retry))))
 
+(defun romacs-agent-remote--url (place)
+  "Return the relay URL when PLACE uses a WebSocket."
+  (and (consp place) (not (plist-get place :ssh)) (plist-get place :url)))
+
 (defun romacs-agent-remote--open (source)
   "Connect SOURCE to its machine's service afresh, by its place: a socket,
 an ssh pipe, or a relay URL through `romacs-relay connect'.  A connection
@@ -221,7 +225,7 @@ tried again (`romacs-agent-remote--again'), what failed said."
     (condition-case err
         (let* ((ssh (and (consp place) (plist-get place :ssh)))
                (control (and ssh (romacs-agent-remote--control-dir)))
-               (url (and (consp place) (not ssh) (plist-get place :url))))
+               (url (romacs-agent-remote--url place)))
           (when url (setcar dial (romacs-agent-remote--socket (romacs-agent-remote-name source))))
           (when (eq dial (romacs-agent-remote-dial source))
             (if url (romacs-agent-remote--relay source url dial)
@@ -307,11 +311,12 @@ A CLIENT ended already, or whose service stops answering
 
 (defun romacs-agent-remote--check (client source asked &optional extensions)
   "Wait for CLIENT's first list or ASKED, the outstanding ping on SOURCE.
-A history page may fill a single frame.  Count bytes before framing,
-giving a reply up to five extra intervals while data keeps arriving."
-  (let* ((process (romacs-agent-rpc-process (romacs-agent-client-rpc client)))
-         (before (romacs--proc-get process 'nbytes-read))
-         (left (or extensions 5)))
+A URL relay hides partial pages, so allow two extra intervals there.
+For streaming transports allow five, each conditional on progress."
+  (let* ((url (romacs-agent-remote--url (romacs-agent-remote-place source)))
+         (process (romacs-agent-rpc-process (romacs-agent-client-rpc client)))
+         (before (unless url (romacs--proc-get process 'nbytes-read)))
+         (left (or extensions (if url 2 5))))
     (run-at-time
      romacs-agent-remote--answer-within nil
      (lambda ()
@@ -322,7 +327,7 @@ giving a reply up to five extra intervals while data keeps arriving."
              (romacs-agent-client-request client "agents/ping" (romacs-agent-rpc-object)
                                           (lambda (_result _error) (setcar answered t)))
              (romacs-agent-remote--check client source answered)))
-          ((and (> left 0) (> (romacs--proc-get process 'nbytes-read) before))
+          ((and (> left 0) (or url (> (romacs--proc-get process 'nbytes-read) before)))
            (romacs-agent-remote--check client source asked (1- left)))
           (t (romacs-agent-client-close client))))))))
 

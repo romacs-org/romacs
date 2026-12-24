@@ -947,9 +947,14 @@ was accepted on and, on =service-relay.sock=, from =agents/transport=.
   upgrading.  Otherwise the client retries a closed pipe after 0.25 s, doubled each time
   up to 30 s until the machine has listed its sessions; it says hello and watches the
   list and the sessions it follows afresh.  The client checks every 20 s for the
-  first list page or a reply to its one outstanding ping.  While bytes
-  arrive, even within a single page, it waits up to five extra intervals
-  (120 s total).  An interval without progress ends the connection.  The check is a request any service
+  first list page or a reply to its one outstanding ping.  On SSH and
+  local sockets, each interval with incoming bytes buys another interval,
+  up to five extra (120 s total).  An interval without progress ends the
+  connection.  A URL relay only delivers whole WebSocket messages, so
+  the client allows two extra intervals even without visible progress
+  (60 s total).  A full 1 MiB page needs about 17 KB/s.  Including the
+  wait before sending the ping, detecting a dead URL link can take about
+  80 s instead of 40 s on a silent stream.  The check is a request any service
   answers at once; =agents/ping=, an unknown method, is refused at once.  ssh's
   =RemoteCommand= is set to none, so a host's configuration cannot
   replace the relay; a master's socket name with a space or a =%= is

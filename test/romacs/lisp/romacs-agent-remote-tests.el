@@ -110,11 +110,41 @@
           (should-error (romacs-agent-remote--control-dir)))
       (delete-directory temporary t))))
 
+(ert-deftest romacs-agent-remote-url-waits-for-whole-pages-but-not-indefinitely ()
+  (let* ((process (make-pipe-process :name "relay" :noquery t))
+         (client (romacs-agent-client--make :revision 1 :rpc (romacs-agent-rpc-make process)))
+         (source (romacs-agent-remote--make :client client :place '(:url "unused")))
+         (cursor (romacs-agent-rpc-object "seq" 3))
+         (draws nil)
+         (romacs-agent-client-follow-functions
+          (list (lambda (_client _id notice) (when (eq (car notice) 'drawn) (push notice draws)))))
+         timer)
+    (unwind-protect
+        (cl-letf (((symbol-function 'run-at-time)
+                   (lambda (seconds _ callback &rest _)
+                     (when (equal seconds romacs-agent-remote--answer-within) (setq timer callback))))
+                  ((symbol-function 'romacs-agent-rpc-send) #'ignore))
+          (romacs-agent-client-follow client "chat" 3 10)
+          (romacs-agent-client--receive client (romacs-agent-rpc-result 1 (romacs-agent-rpc-object "cursor" cursor)))
+          (romacs-agent-remote--check client source nil)
+          (funcall timer) ; The ping queues behind history.
+          (dotimes (_ 2) (funcall timer) (should (process-live-p process)))
+          (should (= (romacs-agent-client-next client) 3))
+          (romacs-agent-client--receive client (romacs-agent-rpc-result 2 (romacs-agent-rpc-object
+                                                                           "cursor" cursor "units" [1 2 3])))
+          (romacs-agent-client--receive client (romacs-agent-rpc-error 3 -32601 "unknown" "Unknown method"))
+          (funcall timer) ; A fresh ping gets its own deadline.
+          (should (equal draws '((drawn (1 2 3) nil))))
+          (dotimes (_ 2) (funcall timer) (should (process-live-p process)))
+          (funcall timer)
+          (should-not (process-live-p process)))
+      (when (process-live-p process) (delete-process process)))))
+
 (ert-deftest romacs-agent-remote-waits-for-partial-lines-but-not-a-stall ()
   (let* ((process (make-process :name "slow" :command '("cat") :connection-type 'pipe
                                 :noquery t :coding 'no-conversion :filter #'ignore))
          (client (romacs-agent-client--make :revision 1 :rpc (romacs-agent-rpc-make process)))
-         (source (romacs-agent-remote--make :client client))
+         (source (romacs-agent-remote--make :client client :place '(:ssh "unused")))
          (sent 0) timer closed)
     (unwind-protect
         (cl-letf (((symbol-function 'run-at-time)
