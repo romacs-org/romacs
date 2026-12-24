@@ -2134,22 +2134,15 @@ If DELIMITED is `symbol', only select matches that span full symbols."
 ;; Ripgrep gets jumbled output, though, even with --line-buffered.
 ;; But Grep seems to be stable. Even without --line-buffered.
 (defcustom xref-search-program-alist
-  (let ((xargs-max-chars
-         (and (memq system-type '(windows-nt ms-dos))
-              "-s 10000 ")))
-    `((grep
-       .
-       ;; '-s' because 'git ls-files' can output broken symlinks.
-       ,(concat "xargs -0 " xargs-max-chars "grep <C> --null -snHE -e <R>"))
-      (ripgrep
-       .
-       ;; '!*/' is there to filter out dirs (e.g. submodules).
-       ,(concat "xargs -0 "
-                xargs-max-chars
-                "rg <C> --null -nH --no-heading --no-messages -g '!*/' -e <R>"))
-      (ugrep
-       .
-       ,(concat "xargs -0 " xargs-max-chars "ugrep <C> --null -ns -e <R>"))))
+  '((grep
+     .
+     ;; '-s' because 'git ls-files' can output broken symlinks.
+     "xargs -0 grep <C> --null -snHE -e <R>")
+    (ripgrep
+     .
+     ;; '!*/' is there to filter out dirs (e.g. submodules).
+     "xargs -0 rg <C> --null -nH --no-heading --no-messages -g '!*/' -e <R>")
+    (ugrep . "xargs -0 ugrep <C> --null -ns -e <R>"))
   "Association list mapping program identifiers to command templates.
 
 Program identifier should be a symbol, named after the search program.
