@@ -1,0 +1,12 @@
+[package]
+name = "romacs-compile-fail"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Proofs that the compiler refuses a program, checked with the rustc and libraries that built the test"
+
+[lib]
+proc-macro = true
+
+[lints]
+workspace = true
