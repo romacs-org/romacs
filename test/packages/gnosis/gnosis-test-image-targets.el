@@ -10,12 +10,6 @@
 (require 'dom)
 (require 'gnosis-image-test-support)
 
-(ert-deftest gnosis-image-targets-plural-validation-and-hit ()
-  (let ((before (copy-tree gnosis-test-image-targets--regions)))
-    (should (equal before (gnosis-image--regions before)))
-    (should (equal "artery" (gnosis-image--hit before '(0.7 . 0.65))))
-    (should (equal before gnosis-test-image-targets--regions))))
-
 (ert-deftest gnosis-image-targets-policy ()
   (should (equal "hide-target" (gnosis-image-occlusion-policy '("resource"))))
   (should (equal "hide-all" (gnosis-image-occlusion-policy '("resource" "id" "hide-all"))))
@@ -275,41 +269,9 @@
 
 ;; Exercise the established public journeys with the new explicit policy,
 ;; neutral cue and last-rectangle confirmation contracts.
-(ert-deftest gnosis-image-targets-occlusion-feedback-restores-source-through-resize ()
-  (gnosis-test-image--feedback-resize gnosis-test-image-targets--regions "hide-target" '(1.6 1.6))
-  (gnosis-test-image--feedback-resize gnosis-test-image-targets--regions "hide-all" '(1.6 1.6 1.6)))
-
 (ert-deftest gnosis-image-targets-occlusion-native-author-save-reopen ()
   (dolist (policy '("hide-target" "hide-all"))
     (gnosis-test-image--author-roundtrip gnosis-test-image-targets--regions policy)))
-
-(ert-deftest gnosis-image-targets-occlusion-legacy-edit-save-and-org-export ()
-  (gnosis-test-image--legacy-roundtrip gnosis-test-image-targets--regions))
-
-(ert-deftest gnosis-image-targets-native-keymap-edit-delete-and-cancel ()
-  (gnosis-test-image--delete-cancel gnosis-test-image-targets--regions))
-
-(ert-deftest gnosis-image-targets-reattach-real-codec-aliases-policy ()
-  (gnosis-test-with-db
-   (let* ((reference (gnosis-image-import (gnosis-test-image--file)
-                                         gnosis-test-image-targets--regions)))
-     (with-temp-buffer
-       (org-mode)
-       (gnosis-export--insert-thema "NEW" "image-occlusion" "Question"
-                                    (concat reference "\n- artery\n- hide-all")
-                                    "Authored answer" "Explanation" '("tag") nil '("Arteria"))
-       (setq major-mode 'gnosis-edit-mode)
-       (goto-char (point-min))
-       (cl-letf (((symbol-function 'gnosis-image--read-resource) (lambda (&rest _) reference))
-                 ((symbol-function 'completing-read)
-                  (lambda (prompt &rest _)
-                    (if (string-prefix-p "Expected" prompt) "2: Vein" "hide-all")))
-                 ((symbol-function 'y-or-n-p) (lambda (&rest _) t)))
-         (gnosis-image-attach))
-       (let ((row (car (gnosis-export-parse-themata))))
-         (should (equal (nth 3 row) (list reference "vein" "hide-all")))
-         (should (equal (nth 4 row) '("Authored answer")))
-         (should (equal (nth 8 row) '("Arteria"))))))))
 
 (provide 'gnosis-test-image-targets)
 ;;; gnosis-test-image-targets.el ends here

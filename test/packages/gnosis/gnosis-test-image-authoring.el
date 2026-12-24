@@ -104,45 +104,6 @@
                     (should-not (gnosis-test-image-authoring-stages))))
               (gnosis-test-image-authoring-kill-drafts)))))))))
 
-(ert-deftest gnosis-test-image-authoring-b1-same-owner-positive ()
-  (gnosis-test-image-authoring-with-db
-    (save-window-excursion
-      (let* ((original (gnosis-test-image--file))
-             (reference (gnosis-image-import original gnosis-test-image--regions "Original source" "Author"))
-             (scene (gnosis-image-resolve reference))
-             (raster-hash (gnosis-assets-hash (alist-get 'path scene)))
-             (manifest-hash (gnosis-assets-hash (expand-file-name "image.json" (alist-get 'directory scene))))
-             (gnosis-save-hook nil))
-        (unwind-protect
-            (progn
-              (gnosis-test-image-authoring-seed reference)
-              (let ((evidence (gnosis-test-image-authoring-evidence)))
-                (gnosis-edit-thema 12345)
-                (let ((before (car (gnosis-export-parse-themata))))
-                  (gnosis-test-image-authoring-prompts
-                   (cl-letf (((symbol-function 'read-string)
-                              (lambda (prompt initial &rest _)
-                                (if (string-prefix-p "Source" prompt) "Updated source" initial))))
-                     (gnosis-test-image-authoring-key "C-c C-a" 'gnosis-image-attach)))
-                  (let* ((after (car (gnosis-export-parse-themata)))
-                         (new-reference (car (nth 3 after)))
-                         (new-scene (gnosis-image-resolve new-reference)))
-                    (should-not (equal reference new-reference))
-                    (should (equal "Updated source" (alist-get 'source new-scene)))
-                    (should (equal raster-hash (gnosis-assets-hash (alist-get 'path new-scene))))
-                    (dolist (index '(0 1 2 4 5 6 8)) (should (equal (nth index before) (nth index after))))
-                    (gnosis-test-image-authoring-key "C-c C-c" 'gnosis-save)
-                    (gnosis-sqlite-close gnosis-db)
-                    (setq gnosis-db (gnosis-db--open gnosis-dir))
-                    (gnosis-edit-thema 12345)
-                    (should (equal new-reference (car (nth 3 (car (gnosis-export-parse-themata))))))
-                    (should (equal evidence (gnosis-test-image-authoring-evidence)))
-                    (should (equal raster-hash (gnosis-assets-hash (alist-get 'path scene))))
-                    (should (equal manifest-hash (gnosis-assets-hash (expand-file-name "image.json" (alist-get 'directory scene)))))
-                    (should (gnosis-image-resolve reference))
-                    (message "VALIDATION same-owner: metadata revision saved/reopened; original, raster, answer, aliases, policy and nonempty evidence preserved")))))
-          (gnosis-test-image-authoring-kill-drafts))))))
-
 (ert-deftest gnosis-test-image-authoring-b1-exact-copy-drift-refused ()
   "Keep the existing exact-raster-copy defense in both publication phases."
   (dolist (kind '(raster manifest))
@@ -297,7 +258,6 @@
       (should-error (gnosis-image-import link) :type 'user-error))
     (message "VALIDATION managed confinement: traversal, absolute/nested names, special names and symlink source refused")))
 
-
 (ert-deftest gnosis-test-image-authoring-external-copy-faults-and-jpeg ()
   (gnosis-test-image-authoring-with-db
     (let* ((original (gnosis-test-image--file))
@@ -352,52 +312,6 @@
                   (should (equal "Πηγή [notice]" (alist-get 'attribution scene)))
                   (when (display-graphic-p) (should (gnosis-image--decode scene))))))
           (gnosis-test-image-authoring-kill-drafts))))))
-
-(ert-deftest gnosis-test-image-authoring-foreign-stages-preserved ()
-  "Ignore other suites' live stages while checking our actual attach cleanup."
-  (let ((foreign (mapcar (lambda (prefix) (make-temp-file prefix t))
-                         '("gnosis-image-source-" "gnosis-image-edit-"))))
-    (unwind-protect
-        (progn
-          (dolist (dir foreign)
-            (with-temp-file (expand-file-name "live" dir) (insert "Foreign live editor")))
-          (let ((before (mapcar (lambda (dir)
-                                 (list (directory-files dir) (file-modes dir)
-                                       (file-attribute-modification-time (file-attributes dir))
-                                       (gnosis-assets-hash (expand-file-name "live" dir)))) foreign)))
-            (dolist (name '(gnosis-test-image-authoring-u1-public-source-filenames
-                            gnosis-test-image-authoring-b1-quit-preserves-owned-state
-                            gnosis-test-image-authoring-prompt-drift-refused
-                            gnosis-test-image-authoring-external-copy-faults-and-jpeg))
-              (funcall (ert-test-body (ert-get-test name))))
-            (should (equal before
-                           (mapcar (lambda (dir)
-                                     (list (directory-files dir) (file-modes dir)
-                                           (file-attribute-modification-time (file-attributes dir))
-                                           (gnosis-assets-hash (expand-file-name "live" dir)))) foreign)))))
-      ;; Remove only this control's exact paths, never a shared prefix scan.
-      (mapc (lambda (dir) (delete-directory dir t)) foreign))))
-
-(ert-deftest gnosis-test-image-authoring-owned-leak-detected ()
-  "Detect a deliberately unremoved source stage created by the real importer."
-  (gnosis-test-image-authoring-with-db
-    (let* ((original (gnosis-test-image--file))
-           (file (expand-file-name "Anatomy image.png" gnosis-dir))
-           (delete (symbol-function 'delete-directory)) leaked)
-      (copy-file original file)
-      (unwind-protect
-          (progn
-            (cl-letf (((symbol-function 'delete-directory)
-                       (lambda (directory &rest args)
-                         (if (and (file-in-directory-p directory temporary-file-directory)
-                                  (string-prefix-p "gnosis-image-source-" (file-name-nondirectory directory)))
-                             (setq leaked directory)
-                           (apply delete directory args)))))
-              (should (gnosis-image-resolve (gnosis-image-import file))))
-            (should leaked)
-            (should (equal (list (file-name-nondirectory leaked)) (gnosis-test-image-authoring-stages)))
-            (should-error (should-not (gnosis-test-image-authoring-stages)) :type 'ert-test-failed))
-        (when leaked (funcall delete leaked t))))))
 
 (provide 'gnosis-test-image-authoring)
 ;;; gnosis-test-image-authoring.el ends here

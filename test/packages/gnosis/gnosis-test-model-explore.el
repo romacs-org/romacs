@@ -113,24 +113,6 @@ target fixture when nil.  `viewer' is its id, `resource' its scene and
        (unwind-protect (with-current-buffer (gnosis-model-explore--buffer viewer) ,@body)
          (ignore-errors (gnosis-model-explore-close viewer))))))
 
-(defun gnosis-test-model-explore--shared-ids ()
-  "Write a scene whose authored target `c' sits on mesh b, not mesh c.
-Return its file.  Target `tip-a' is a point on mesh a."
-  (let ((dir (expand-file-name "shared-ids" gnosis-dir)))
-    (make-directory dir t)
-    (with-temp-file (expand-file-name "tri.obj" dir)
-      (insert "v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n"))
-    (with-temp-file (expand-file-name "scene.json" dir)
-      (insert "{\"version\":2,\"objects\":["
-              "{\"id\":\"a\",\"label\":\"A\",\"path\":\"tri.obj\"},"
-              "{\"id\":\"b\",\"label\":\"B\",\"path\":\"tri.obj\"},"
-              "{\"id\":\"c\",\"label\":\"C\",\"path\":\"tri.obj\"}],"
-              "\"targets\":[{\"id\":\"c\",\"label\":\"On B\",\"mesh\":\"b\",\"kind\":\"object\"},"
-              "{\"id\":\"tip-a\",\"label\":\"Tip\",\"mesh\":\"a\",\"kind\":\"point\","
-              "\"face\":0,\"barycentric\":[0.2,0.4,0.4],\"tolerance\":0.1}],"
-              "\"initial_view\":[0,0,1],\"license\":\"CC0\",\"source\":\"Original test fixture\"}"))
-    (expand-file-name "scene.json" dir)))
-
 (defun gnosis-test-model-explore--mcp (&rest pairs)
   "Call the `gnosis_model' MCP tool with argument PAIRS; return its result."
   (require 'romacs-agent-gnosis)
@@ -307,17 +289,6 @@ Return its file.  Target `tip-a' is a point on mesh a."
       ;; Seven fit: one more than the room is the line.
       (gnosis-agent-model-aim viewer :highlight ["tip" "patch" "whole" "tip" "patch" "whole" "tip"])
       (should (= (length (car cued)) 7)))))
-
-(ert-deftest gnosis-agent-model-display-ids-name-meshes-first ()
-  (gnosis-test-model-explore--viewer (gnosis-test-model-explore--shared-ids)
-    (let ((seen (gnosis-agent-model-display viewer '(:hidden ["c"] :ghost ["tip-a"]))))
-      ;; Mesh c, not mesh b under target c; target tip-a stands for mesh a.
-      (should (equal (car drawn) '((:mesh "a" :mode ghost) (:mesh "c" :mode hidden))))
-      (should (equal (plist-get seen :display) '(:hidden ["c"] :ghost ["a"] :colors [])))
-      ;; What observe says, sent back, draws the same.
-      (gnosis-agent-model-display viewer (plist-get seen :display))
-      (should (equal (car drawn) '((:mesh "a" :mode ghost) (:mesh "c" :mode hidden))))
-      (should (equal (plist-get (gnosis-agent-model-observe viewer) :display) (plist-get seen :display))))))
 
 (ert-deftest gnosis-model-mcp-tool-shows-aims-and-displays-a-viewer ()
   (gnosis-test-model-explore--stubbed

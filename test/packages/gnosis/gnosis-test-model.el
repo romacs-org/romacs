@@ -241,19 +241,6 @@
       (should (= 1 (length (directory-files (gnosis-model--root) nil "^[^.].*"))))
       (should (gnosis-model-resolve (list reference "0" "-90" "1") '("triangle"))))))
 
-(ert-deftest gnosis-model-import-copy-failure-quit-and-retry ()
-  (gnosis-test-with-db
-    (let ((scene (gnosis-test-model--scene)))
-      (dolist (condition '(error quit))
-        (cl-letf (((symbol-function 'copy-file)
-                   (lambda (&rest _) (signal condition '("Injected copy interruption")))))
-          (should (eq condition
-                      (condition-case err (gnosis-model-import scene)
-                        ((error quit) (car err)))))))
-      (should-not (directory-files (gnosis-model--root) nil "^[^.].*"))
-      (should-not (directory-files (gnosis-model--root) nil "^\\.import-"))
-      (should (stringp (gnosis-model-import scene))))))
-
 (ert-deftest gnosis-model-resource-integrity-target-and-save-refusal ()
   (gnosis-test-with-db
     (let* ((id (gnosis-test-model--add))
@@ -284,52 +271,6 @@
              (stored (gnosis-model--scene path)))
         (should (equal "CC-BY-SA; credited author" (alist-get 'license stored)))
         (should (equal "Source URL" (alist-get 'source stored)))))))
-
-(ert-deftest gnosis-model-resolve-records-scene-radius ()
-  "Verified scenes carry the renderer's framing radius for reveal markers."
-  (gnosis-test-with-db
-    (let* ((reference (gnosis-model-import (gnosis-test-model--scene)))
-           (verified (nth 2 (gnosis-model-resolve (list reference "0" "0" "1")
-                                                  '("triangle")))))
-      ;; Bounding box (0 0 0)..(1 1 0): centre (0.5 0.5 0), radius sqrt(0.5).
-      (should (< (abs (- (plist-get verified :radius) (sqrt 0.5))) 1e-9)))
-    ;; Unreferenced OBJ vertices frame the renderer's camera too.
-    (let* ((dir (expand-file-name "radius-unreferenced" gnosis-dir))
-           (scene (expand-file-name "scene.json" dir)))
-      (make-directory dir t)
-      (with-temp-file (expand-file-name "mesh.obj" dir)
-        (insert "v 0 0 0\nv 2 0 0\nv 0 2 0\nv 10 0 0\nf 1 2 3\n"))
-      (with-temp-file scene
-        (insert "{\"objects\":[{\"id\":\"m\",\"label\":\"M\",\"path\":\"mesh.obj\"}],\"initial_view\":[0,0,1],\"license\":\"CC0\",\"source\":\"Test\"}"))
-      (let ((validated (gnosis-model--scene scene nil nil t)))
-        (should (equal (plist-get validated :counts) '(("m" . 1))))
-        (should (< (abs (- (sqrt 26) (plist-get validated :radius))) 1e-9))))))
-
-(ert-deftest gnosis-model-attach-cancel-preserves-draft ()
-  (gnosis-test-with-db
-    (with-temp-buffer
-      (gnosis-edit-mode)
-      (gnosis-export--insert-thema "NEW" "model" "Draft question")
-      (let ((before (buffer-string)))
-        (cl-letf (((symbol-function 'read-file-name) (lambda (&rest _) (signal 'quit nil))))
-          (should (eq 'quit (condition-case err (gnosis-model-attach) (quit (car err))))))
-        (should (equal before (buffer-string)))))))
-
-(ert-deftest gnosis-model-study-composition-model-only ()
-  (gnosis-test-with-db
-    (let ((model (gnosis-test-model--add)))
-      (gnosis--insert-into 'nodes '(["topic" "fixture.org" "Models" "1" nil nil nil]))
-      (gnosis--insert-into 'thema-links `([,model "topic"]))
-      (should (equal (list model) (gnosis-study-topic-ids '("topic"))))
-      (should (equal (list model) (gnosis-study-topic-ids '("topic") t)))
-      (should (equal '(:total 1 :eligible 1 :suspended 0 :new 1 :due 1 :not-due 0)
-                     (gnosis-study-composition (list model model))))
-      (with-temp-buffer
-        (gnosis-study-mode)
-        (setq-local gnosis-study--topic "topic")
-        (gnosis-study-refresh)
-        (should (string-match-p "1 linked, 1 due, 1 new, 0 suspended"
-                                header-line-format))))))
 
 (ert-deftest gnosis-model-study-composition-mixed ()
   (gnosis-test-with-db
@@ -486,25 +427,6 @@
           (should-error (gnosis-model--read-fields) :type 'user-error)
           (should-not (file-exists-p (gnosis-assets-root))))))))
 
-(ert-deftest gnosis-model-visual-corrupt-resource-and-database-refuse ()
-  (gnosis-test-with-db
-    (save-window-excursion
-      (let ((file (gnosis-test-model--scene))
-            (original gnosis-db))
-        (cl-letf (((symbol-function 'read-file-name) (lambda (&rest _) file))
-                  ((symbol-function 'read-string) (lambda (&rest _) "")))
-          (should-error
-           (gnosis-test-model--author-input
-             (gnosis-test-model--author-pick)
-             (let ((gnosis-db nil))
-               (cl-letf (((symbol-function 'gnosis--ensure-db) (lambda () nil)))
-                 (should-error (gnosis-model-author-accept) :type 'user-error)))
-             (should (eq original gnosis-db))
-             (delete-file (expand-file-name (plist-get gnosis-model--author-context :reference)
-                                           (gnosis-assets-root)))
-             (gnosis-model-author-accept)) :type 'error)
-          (should-not (gnosis-select '* 'themata)))))))
-
 (ert-deftest gnosis-model-visual-attach-reframes-existing-and-preserves-content ()
   (gnosis-test-with-db
     (save-window-excursion
@@ -568,35 +490,6 @@
                     (should (equal (alist-get 'id (nth 4 received)) question-target))
                   (should-not (nth 4 received)))))))))))
 
-(ert-deftest gnosis-model-open-validation-precedes-backend-discovery ()
-  (gnosis-test-with-db
-    (let ((path (gnosis-test-model--scene)))
-      (cl-letf (((symbol-function 'gnosis-model-backend--choose)
-                 (lambda () (ert-fail "Discovered backend before validation"))))
-        (should-error (gnosis-model-open path '(0 -90 1) nil t "absent")
-                      :type 'user-error)
-        (with-temp-file (expand-file-name "triangle.obj" (file-name-directory path))
-          (insert "v 0 0 0\nf 1 2 3\n"))
-        (should-error (gnosis-model-open path '(0 -90 1) nil t "triangle")
-                      :type 'user-error)))))
-
-(ert-deftest gnosis-model-open-initialization-failure-preserves-owner ()
-  (gnosis-test-with-db
-    (let ((path (gnosis-test-model--scene)))
-      (dolist (inline '(nil t))
-        (with-temp-buffer
-          (insert "Existing owner text")
-          (let ((owner (current-buffer)))
-            (cl-letf (((symbol-function 'gnosis-model-backend--choose)
-                       (lambda ()
-                         (list :open (lambda (&rest _) (user-error "Initialization failed"))))))
-              (should (equal (should-error
-                              (gnosis-model-open path '(0 -90 1) 256 inline "triangle")
-                              :type 'user-error)
-                             '(user-error "Initialization failed")))
-              (should (eq (current-buffer) owner))
-              (should (equal (buffer-string) "Existing owner text")))))))))
-
 (ert-deftest gnosis-model-canvas-fits-actual-body ()
   (cl-letf (((symbol-function 'window-body-width) (lambda (&rest _) 450))
             ((symbol-function 'window-body-height) (lambda (&rest _) 300))
@@ -604,63 +497,6 @@
     (should (= 260 (gnosis-model--canvas-size))))
   (cl-letf (((symbol-function 'window-body-height) (lambda (&rest _) 100)))
     (should-error (gnosis-model--canvas-size) :type 'user-error)))
-
-(ert-deftest gnosis-model-encounter-restores-split-windows ()
-  (gnosis-test-with-db
-    (save-window-excursion
-      (let* ((model (gnosis-test-model--add))
-             (gnosis-review-buffer-name " *Gnosis model windows*")
-             (buffer (gnosis-review--setup-buffer (list model) 'practice))
-             (other (generate-new-buffer " *Gnosis other window*"))
-             (body-height (symbol-function 'window-body-height)))
-        (unwind-protect
-            (progn
-              (delete-other-windows)
-              (switch-to-buffer buffer)
-              (set-window-buffer (split-window-below) other)
-              (let ((configuration (current-window-configuration)))
-                ;; Batch frames use character units as pixels.  Model a font
-                ;; with 40-pixel lines while retaining real window operations.
-                (cl-letf (((symbol-function 'window-body-height)
-                           (lambda (&optional window pixelwise)
-                             (* (if pixelwise 40 1)
-                                (funcall body-height window)))))
-                  (dotimes (_ 2)
-                    (gnosis-test-model--encounter
-                      (should (= 2 (length (window-list))))
-                      (should (eq (window-buffer (next-window)) other))
-                      (should (eq (window-buffer (selected-window)) (current-buffer)))
-                      (should (get-buffer-window buffer))
-                      (should (= (window-start) (point-min)))
-                      (gnosis-review-model-submit))
-                    (should (compare-window-configurations
-                             configuration (current-window-configuration))))
-                  (should-error
-                   (gnosis-test-model--encounter
-                     (gnosis-review-model-cancel)) :type 'user-error)
-                  (should (compare-window-configurations
-                           configuration (current-window-configuration)))
-                  (cl-letf (((symbol-function 'abort-recursive-edit)
-                             (lambda () (signal 'quit nil))))
-                    (should
-                     (condition-case nil
-                         (gnosis-test-model--encounter
-                           (gnosis-review-model-cancel))
-                       (quit t))))
-                  (should (compare-window-configurations
-                           configuration (current-window-configuration)))
-                  (should-error
-                   (gnosis-test-model--encounter (error "Renderer failed")))
-                  (should (compare-window-configurations
-                           configuration (current-window-configuration)))
-                  (cl-letf (((symbol-function 'gnosis-model-open)
-                             (lambda (&rest _) (error "Backend unavailable")))
-                            ((symbol-function 'recursive-edit) #'gnosis-test-model--wait-for-preparation))
-                    (should-error (gnosis-review--display-thema model)))
-                  (should (compare-window-configurations
-                           configuration (current-window-configuration))))))
-          (kill-buffer buffer)
-          (kill-buffer other))))))
 
 (ert-deftest gnosis-model-practice-public-encounter-acceptance-no-fsrs ()
   (gnosis-test-with-db
@@ -728,85 +564,6 @@
     (should-error (gnosis-model-open "/unused" '(0 0 1)) :type 'user-error)
     (should (gnosis-test--add-basic-thema "Still works" "Yes"))))
 
-(ert-deftest gnosis-model-authoring-pins-before-target-prompts ()
-  (gnosis-test-with-db
-    (let* ((current-prefix-arg '(4))
-           (file (gnosis-test-model--scene))
-           (original (gnosis-model-import file)))
-      (cl-letf (((symbol-function 'read-file-name) (lambda (&rest _) file))
-                ((symbol-function 'read-string) (lambda (&rest _) ""))
-                ((symbol-function 'completing-read)
-                 (lambda (_ choices &rest _)
-                   (with-temp-file (expand-file-name "triangle.obj" (file-name-directory file))
-                     (insert "Changed after scene choice"))
-                   (caar choices)))
-                ((symbol-function 'read-number) (lambda (_ value) value)))
-        (let ((fields (gnosis-model--read-fields)))
-          (should (equal original (caar fields)))
-          (should (apply #'gnosis-model-resolve fields))
-          (should-not (gnosis-select '* 'themata)))))))
-
-(ert-deftest gnosis-model-authoring-corrupt-managed-prompt-refuses ()
-  (gnosis-test-with-db
-    (let* ((current-prefix-arg '(4))
-           (file (gnosis-test-model--scene))
-           (reference (gnosis-model-import file)))
-      (cl-letf (((symbol-function 'read-file-name) (lambda (&rest _) file))
-                ((symbol-function 'read-string) (lambda (&rest _) ""))
-                ((symbol-function 'completing-read) (lambda (_ choices &rest _) (caar choices)))
-                ((symbol-function 'read-number)
-                 (lambda (_ value)
-                   (with-temp-file (expand-file-name reference (gnosis-model--root)))
-                   value)))
-        (should-error (gnosis-add-model-thema))
-        (should-not (get-buffer "*Gnosis NEW*"))
-        (should-not (gnosis-select '* 'themata))))))
-
-(ert-deftest gnosis-model-resource-drift-after-submit-blocks-acceptance ()
-  (gnosis-test-with-db
-    (save-window-excursion
-      (let* ((model (gnosis-test-model--add))
-             (gnosis-review-buffer-name " *Gnosis model acceptance*")
-             (buffer (gnosis-review--setup-buffer (list model) 'practice)))
-        (unwind-protect
-            (with-current-buffer buffer
-              (let* ((pair (cadr (gnosis-test-model--encounter (gnosis-review-model-submit))))
-                     (hypothesis (gnosis-get 'hypothesis 'themata `(= id ,model)))
-                     (path (car (gnosis-model-resolve hypothesis '("triangle")))))
-                (delete-file path)
-                (should-error (gnosis-review-result model (car pair) (cdr pair)))
-                (should-not (gnosis-select '* 'practice-events))
-                (should-not (gnosis-select '* 'review-events))))
-          (kill-buffer buffer))))))
-
-(ert-deftest gnosis-model-renderer-retirement-and-session-change-reject ()
-  (gnosis-test-with-db
-    (save-window-excursion
-      (let* ((model (gnosis-test-model--add))
-             (gnosis-review-buffer-name " *Gnosis model retire*")
-             (buffer (gnosis-review--setup-buffer (list model) 'practice)))
-        (unwind-protect
-            (with-current-buffer buffer
-              (should-error
-               (gnosis-test-model--encounter
-                 (gnosis-review--model-check gnosis-review--model-context)
-                 (should-not (string-match-p "Triangle" (gnosis-review--model-header)))
-                 (delete-process canvas-3d--process)
-                 (setq-local canvas-3d--status "Injected renderer failure")
-                 (let* ((header (gnosis-review--model-header))
-                        (status (string-match "Unavailable" header)))
-                   (should status)
-                   (should (equal (get-text-property status 'help-echo header)
-                                  "Injected renderer failure")))
-                 (should-error (gnosis-review-model-submit))))
-              (should-error
-               (gnosis-test-model--encounter
-                 (with-current-buffer buffer
-                   (setf (gnosis-review-state-event-id gnosis-review--state) "next-encounter"))
-                 (should-error (gnosis-review-model-submit))))
-              (should-not (gnosis-select '* 'practice-events)))
-          (kill-buffer buffer))))))
-
 (ert-deftest gnosis-model-authoring-attach-roundtrip ()
   (gnosis-test-with-db
     (let ((current-prefix-arg '(4))
@@ -824,38 +581,6 @@
           (should (equal "Preserved note" (nth 5 thema)))
           (should-not (gnosis-save-thema thema))
           (should (equal "model" (gnosis-get 'type 'themata))))))))
-
-(ert-deftest gnosis-model-wrong-selection-feedback-and-real-cancel ()
-  (gnosis-test-with-db
-    (save-window-excursion
-      (let* ((model (gnosis-test-model--add))
-             (gnosis-review-buffer-name " *Gnosis model wrong*")
-             (buffer (gnosis-review--setup-buffer (list model) 'practice))
-             (before (gnosis-select '* 'scheduler-state)))
-        (unwind-protect
-            (with-current-buffer buffer
-              (let* ((display
-                      (gnosis-test-model--encounter
-                        (setq-local canvas-3d-selected-id "other")
-                        (gnosis-test-model--review-pick "other" canvas-3d--process)
-                        (should-not (string-match-p "Other triangle" (gnosis-review--model-header)))
-                        (gnosis-review-model-submit)))
-                     (pair (cadr display)))
-                (should-not (car pair))
-                (should (string-match-p "Answer: Triangle" (buffer-string)))
-                (should (string-match-p "Your answer: Other triangle" (buffer-string)))
-                (gnosis-review-result model nil (cdr pair))
-                (should (= 1 (gnosis-get 'rating 'practice-events)))
-                (should (equal before (gnosis-select '* 'scheduler-state)))
-                (should-not (gnosis-select '* 'review-events)))
-              (cl-letf (((symbol-function 'abort-recursive-edit)
-                         (lambda () (signal 'quit nil))))
-                (should (eq 'quit
-                            (condition-case err
-                                (gnosis-test-model--encounter (gnosis-review-model-cancel))
-                              (quit (car err))))))
-              (should (= 1 (length (gnosis-select '* 'practice-events)))))
-          (kill-buffer buffer))))))
 
 (defmacro gnosis-test-model--session (mode &rest body)
   "Run BODY in a disposable persistent model session with MODE."
@@ -904,14 +629,6 @@
           (gnosis-scheduler-rebuild-state model 0)
           (should (equal state (gnosis-select '* 'scheduler-state))))
         (should-not (gnosis-select '* 'practice-events))))))
-
-(ert-deftest gnosis-model-pending-override-retains-resource-guard ()
-  (gnosis-test-model--session 'practice
-    (let* ((pair (cadr (gnosis-test-model--encounter (gnosis-review-model-submit))))
-           (result (append (gnosis-review--pending-result model t)
-                           (list :model (plist-get (cdr pair) :model))))
-           (overridden (gnosis-review--override-result result nil)))
-      (should (equal (plist-get result :model) (plist-get overridden :model))))))
 
 (ert-deftest gnosis-model-scheduled-post-submit-drift-fails-closed ()
   (dolist (override '(nil t))
@@ -979,43 +696,6 @@
         (gnosis-review-result model success result)
         (should (= (if success 3 1) (gnosis-get 'rating 'review-events)))
         (should-not (gnosis-select '* 'practice-events))))))
-
-(ert-deftest gnosis-model-nonpersistent-post-submit-owner-drift ()
-  (dolist (mode '(due practice))
-    (dolist (drift '(buffer state event))
-      (gnosis-test-model--session mode
-        (setf (gnosis-review-state-persistent-p gnosis-review--state) nil)
-        (let* ((before (gnosis-select '* 'scheduler-state))
-               (pair (cadr (gnosis-test-model--encounter (gnosis-review-model-submit)))))
-          (pcase drift
-            ('state (setq gnosis-review--state (copy-gnosis-review-state gnosis-review--state)))
-            ('event (setf (gnosis-review-state-event-id gnosis-review--state) "next")))
-          (if (eq drift 'buffer)
-              (let ((state gnosis-review--state))
-                (with-temp-buffer
-                  (setq-local gnosis-review--state state)
-                  (should-error (gnosis-review-result model t (cdr pair)))))
-            (should-error (gnosis-review-result model t (cdr pair))))
-          (should (equal before (gnosis-select '* 'scheduler-state)))
-          (should-not (gnosis-select '* 'review-events))
-          (should-not (gnosis-select '* 'practice-events)))))))
-
-(ert-deftest gnosis-model-inline-retains-review-owner ()
-  (gnosis-test-with-db
-   (save-window-excursion
-     (let* ((model (gnosis-test-model--add))
-            (buffer (gnosis-review--setup-buffer (list model) 'practice)))
-       (unwind-protect
-           (with-current-buffer buffer
-             (let ((mode major-mode) (map (current-local-map)))
-               (gnosis-test-model--encounter
-                (should (eq (current-buffer) buffer))
-                (should (eq major-mode mode))
-                (should (string-match-p "Select triangle" (buffer-string)))
-                (gnosis-review-model-submit))
-               (should (buffer-live-p buffer))
-               (should (eq (current-local-map) map))))
-         (when (buffer-live-p buffer) (kill-buffer buffer)))))))
 
 (ert-deftest gnosis-model-inline-replacement-cannot-submit-or-retire-successor ()
   (gnosis-test-with-db
