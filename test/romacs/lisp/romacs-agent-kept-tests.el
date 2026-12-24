@@ -308,7 +308,7 @@
       (should (equal (mapcar #'car (romacs-agent-ends session)) '(4))))))
 
 (ert-deftest romacs-agent-kept-quiet-follow-up-supersedes-interim-on-disk ()
-  (dolist (large '(nil t))
+  (dolist (age '(28800 30))
     (romacs-agent-kept-tests--with
       (let* ((parent (romacs-agent--make :id "parent" :dir root :state 'idle :harness 'claude))
              (romacs-agent-tools--pending (make-hash-table :test #'equal))
@@ -326,9 +326,9 @@
                                          "tool_use_id" "tool" "task_id" "job")
                                     (out "type" "result" "result" "interim")
                                     (out "type" "system" "subtype" "task_notification" "task_id" "job" "status" "completed")
-                                    (out "type" "result" "result" "[quiet] final" "padding" (make-string (if large 300000 0) ?x))
+                                    (out "type" "result" "result" "[quiet] final" "padding" (make-string (if (> age 3600) 300000 0) ?x))
                                     (romacs-agent-kept-tests--record 8 "exit" 0)))))
-            (dolist (row rows) (puthash "t" (float-time) row))
+            (dolist (row rows) (puthash "t" (- (float-time) age) row))
             (romacs-agent-kept-tests--write dir rows)))
         (romacs-agent-mark romacs-agent-kept-tests--id 'owed t)
         (romacs-agent-kept-tests--stepping

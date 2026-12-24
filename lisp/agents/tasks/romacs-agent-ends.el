@@ -102,19 +102,19 @@ mark after checking the queue, the open turn and every older debt."
   "Whether reading SESSION's result journal failed this load."
   (eq (gethash session romacs-agent--recovering-ends) 'damaged))
 
-(defun romacs-agent--active-subagent-p (row time background)
-  "Whether ROW shows a recent subagent, using TIME as fallback.
+(defun romacs-agent--active-subagent-p (row time background &optional at)
+  "Whether ROW shows a recent subagent at AT or now, using TIME as fallback.
 For BACKGROUND, count only tasks continuing after turn end."
   (and (plist-get row :subagent) (equal (plist-get row :state) "running")
        (or (not background) (plist-get row :task))
-       (> (or (plist-get row :time) time 0) (- (float-time) (* 6 3600)))))
+       (> (or (plist-get row :time) time 0) (- (or at (float-time)) (* 6 3600)))))
 
-(defun romacs-agent-live-subagent-p (session &optional background)
-  "Whether loaded SESSION has a subagent active in the last six hours.
+(defun romacs-agent-live-subagent-p (session &optional background at)
+  "Whether SESSION has a subagent active in the six hours before AT or now.
 For BACKGROUND, count only tasks that can continue after turn end."
   (when-let* ((rows (romacs-agent-subagents session)))
     (cl-loop for row being the hash-values of rows
-             thereis (romacs-agent--active-subagent-p row (romacs-agent-last-time session) background))))
+             thereis (romacs-agent--active-subagent-p row (romacs-agent-last-time session) background at))))
 
 (defun romacs-agent--note-end (session &optional told)
   "Keep SESSION's turn end for its parent, when it has one.
@@ -126,7 +126,8 @@ the opening message.  An end already TOLD wakes nobody."
              (romacs-agent--work-turn-p (romacs-agent-own-turn session)))
     (push (cl-list* (romacs-agent-done-seq session) (unless told (romacs-agent-reply session))
                     (and (not told) (romacs-agent-failed session)) (romacs-agent-answering session)
-                    (and (not (romacs-agent-failed session)) (romacs-agent-live-subagent-p session t) '(subagent)))
+                    (and (not (romacs-agent-failed session))
+                         (romacs-agent-live-subagent-p session t (romacs-agent-last-time session)) '(subagent)))
           (romacs-agent-ends session))))
 
 (defun romacs-agent--superseded-p (session end)
