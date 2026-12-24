@@ -111,10 +111,10 @@ nobody re-litigates them.
   differs from GNU only for keys mutated after insertion (undefined in GNU).
 - H7: `make-hash-table :size` is recorded exactly but slots are materialized on
   first use; `:size` ≥ 2^30 fails before allocating.
-- The regexp matcher records the (state, position) pairs that failed once a
-  search has done much work for its text, and tries none twice.  Same matches
-  and registers as GNU's backtracker; what it answers where GNU overflows or
-  never finishes is [RX1](RX1.md), and a loop entered again [RX2](RX2.md).
+- The regexp matcher follows every path at once, best first, when a search has
+  done much work for its text.  Same matches and registers as GNU's
+  backtracker; what it answers where GNU overflows or never finishes is
+  [RX1](RX1.md), and a loop entered again [RX2](RX2.md).
 
 ---
 

@@ -1,5 +1,5 @@
 //! The compiled program: a flat instruction list, its character classes,
-//! what each instruction can start with, and the states a search records.
+//! what each instruction can start with, and the states a search can be in.
 
 use super::gap;
 use super::parse::MAX_LITERAL;
@@ -81,21 +81,51 @@ impl First {
     }
 }
 
-/// The states of one instruction in the record: `base` plus the counts of
-/// the counted loops around it.
+/// The states of one instruction, which decide with the text ahead what can
+/// follow, from `base` up: for each count of the characters a loop over one
+/// has passed, what the loops around it have counted. Then, past `all` of
+/// these, the same with none passed for each number of the loops that began
+/// their iteration here, up to `begun`, and once more for its going on.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Node {
     pub(crate) base: u32,
-    pub(crate) counters: (u32, u32),
+    /// The innermost of the loops around it.
+    pub(crate) within: u32,
+    pub(crate) counts: u32,
+    pub(crate) all: u32,
+    pub(crate) begun: u32,
 }
 
-/// No record is kept for this instruction.
+/// Only one path leads here.
 pub(crate) const NO_NODE: u32 = u32::MAX;
-/// States one instruction may have: the product of the counts around it.
-const MAX_STATES: usize = 4096;
-/// States a program may have, one word each in a block of the record.
-/// Instructions past it are tried without a record.
-const MAX_ALL_STATES: usize = 1 << 14;
+/// No loop is around an instruction or a loop.
+pub(crate) const OUTSIDE: u32 = u32::MAX;
+/// The instructions a pattern with counts may have, each as often as its
+/// counts repeat it, for its paths to be followed at once.
+const MAX_WRITTEN: u64 = 1 << 13;
+/// The instructions there may be to run at one position, each in every state.
+/// Each changes at most one slot and leaves one choice, so no stack fills.
+const MAX_VISITS: u64 = 1 << 16;
+/// What the paths at two positions may take, with the slots of each.
+pub(crate) const PATHS_ROOM: u64 = 72 << 20;
+
+/// What a slot says while a path is in part of the program: how many
+/// iterations of a loop there were, `stride` apart, or, if 0, where the last
+/// began. An inner loop's began no earlier than an outer's. So of the loops
+/// that began one here, only their number counts, from the innermost out.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Scope {
+    pub(crate) slot: u32,
+    pub(crate) stride: u32,
+    pub(crate) outside: u32,
+    /// The states of the counts of it and those around it.
+    counts: u64,
+    /// The iterations begun it and those around it know.
+    begun: u32,
+    first: usize,
+    last: usize,
+}
+
 /// Passes over a program for its first bytes. Each settles one more level
 /// of nested loops.
 const MAX_PASSES: usize = 32;
@@ -110,22 +140,18 @@ pub(crate) struct Program {
     pub(crate) classes: Vec<Class>,
     pub(crate) kin: Option<Kin>,
     pub(crate) first: Vec<First>,
-    /// Arrivals at each instruction, for those more than one path reaches.
+    /// For each instruction more than one path reaches.
     pub(crate) nodes: Vec<Node>,
-    /// Positions passed by each unbounded one-character loop.
-    pub(crate) stars: Vec<Node>,
-    pub(crate) counters: Vec<(u32, u32)>,
-    pub(crate) states: usize,
-    /// How many one-character loops have a bound, and the characters all of
-    /// these bounds allow.
-    pub(crate) runs: (u64, u64),
-    /// Some loop can iterate without consuming, so an instruction can be
-    /// reached again before its first visit has failed.
-    pub(crate) reentrant: bool,
-    /// From a loop's slot to the one for the saved slots there were when its
-    /// last iteration began. Zero unless some loop counts its iterations and
-    /// one is `reentrant`, when `keep_private` needs them.
-    pub(crate) begun: u32,
+    pub(crate) scopes: Vec<Scope>,
+    pub(crate) written: u64,
+    pub(crate) states: u32,
+    /// Its paths cannot be followed at once: what follows depends on more
+    /// than its states, a back reference, or its counts allow too many.
+    pub(crate) alone: bool,
+    /// Has a count above one.
+    pub(crate) counted: bool,
+    /// The slots a path keeps from one position to the next.
+    pub(crate) kept: usize,
     pub(crate) backrefs: bool,
     pub(crate) posix: bool,
     pub(crate) groups: usize,
@@ -277,39 +303,46 @@ fn first_sets(draft: &Draft, fold: Option<&Fold<'_>>) -> Vec<First> {
     first
 }
 
-/// A counted loop: its counter, the values it takes, and the first and
-/// last instruction that run while it counts.
-struct Counted {
-    slot: u32,
-    states: u32,
-    first: usize,
-    last: usize,
-}
-
-/// The counted loops in program order, so that one comes before those in it.
-fn counted_loops(insts: &[Inst], slots: usize) -> Vec<Counted> {
-    let mut found: Vec<(Option<u32>, usize)> = vec![(None, 0); slots];
+/// The scopes of INSTS in program order, so that one comes before those in it.
+fn scopes(insts: &[Inst], slots: usize) -> Vec<Scope> {
+    let (mut limits, mut checks) = (vec![0; slots], vec![0; slots]);
+    let mut jumps = vec![0; insts.len() + 1];
     for (pc, inst) in insts.iter().enumerate() {
         match *inst {
-            Inst::Inc { slot, limit } => found[slot as usize].0 = Some(limit),
-            Inst::Jump(to) if to > 0 && let Inst::Zero(slot) = insts[to as usize - 1] => found[slot as usize].1 = pc,
+            Inst::Inc { slot, limit } => limits[slot as usize] = u64::from(limit),
+            Inst::Check { slot, .. } => checks[slot as usize] = pc,
+            Inst::Jump(to) => jumps[to as usize] = pc,
             _ => {}
         }
     }
-    insts.iter().enumerate().filter_map(|(pc, inst)| {
-        let Inst::Zero(slot) = *inst else { return None };
-        let (limit, last) = found[slot as usize];
-        Some(Counted { slot, states: limit? + 1, first: pc + 1, last })
-    }).collect()
+    let mut found: Vec<Scope> = Vec::new();
+    for (pc, inst) in insts.iter().enumerate() {
+        let first = pc + 1;
+        let (slot, values, last) = match *inst {
+            Inst::Zero(slot) => (slot, limits[slot as usize] + 1, jumps[first]),
+            Inst::Open(slot) => (slot, 0, checks[slot as usize]),
+            _ => continue,
+        };
+        let mut outside = found.len().checked_sub(1).map_or(OUTSIDE, index);
+        while let Some(of) = found.get(outside as usize) && of.last < pc { outside = of.outside; }
+        let (counts, begun) = found.get(outside as usize).map_or((1, 0), |of| (of.counts, of.begun));
+        let stride = if values == 0 { 0 } else { u32::try_from(counts).unwrap_or(u32::MAX) };
+        found.push(Scope { slot, stride, outside, counts: counts.saturating_mul(values.max(1)), begun: begun + u32::from(values == 0), first, last });
+    }
+    found
 }
 
-/// `Program::runs` of INSTS.
-fn bounded_runs(insts: &[Inst]) -> (u64, u64) {
-    let bounds = insts.iter().filter_map(|inst| match *inst {
-        Inst::Run { min, max, .. } if min > 1 || max > 0 => Some(u64::from(min.max(max))),
-        _ => None,
-    });
-    bounds.fold((0, 0), |(runs, chars), bound| (runs + 1, chars + bound))
+/// A greedy loop gives nothing back if what follows cannot begin with a
+/// character of it, or is the match.
+fn keep_all(draft: &mut Draft, first: &[First]) {
+    for pc in 0..draft.insts.len() {
+        let matches = draft.insts.get(pc + 1) == Some(&Inst::Match);
+        if let Inst::Run { class, mode: mode @ Mode::Greedy, .. } = &mut draft.insts[pc]
+            && (matches || first[pc + 1].and(draft.classes[*class as usize].first()) == First::default())
+        {
+            *mode = Mode::Possessive;
+        }
+    }
 }
 
 impl Program {
@@ -318,31 +351,17 @@ impl Program {
         resolve(&mut draft.insts);
         draft.insts = join_literals(draft.insts);
         let first = first_sets(&draft, fold);
-        for pc in 0..draft.insts.len() {
-            if let Inst::Run { class, mode: mode @ Mode::Greedy, .. } = &mut draft.insts[pc]
-                && (first[pc + 1].and(draft.classes[*class as usize].first()) == First::default())
-            {
-                *mode = Mode::Possessive;
-            }
-        }
-        for pc in 0..draft.insts.len() {
-            if draft.insts.get(pc + 1) == Some(&Inst::Match)
-                && let Inst::Run { mode: mode @ Mode::Greedy, .. } = &mut draft.insts[pc]
-            {
-                *mode = Mode::Possessive;
-            }
-        }
+        keep_all(&mut draft, &first);
         let has = |f: fn(&Inst) -> bool| draft.insts.iter().any(f);
-        let reentrant = has(|inst| matches!(inst, Inst::Open(_)));
-        let begun = if reentrant && has(|inst| matches!(inst, Inst::Inc { .. })) { draft.slots } else { 0 };
+        let captures = 2 * (draft.groups.min(super::parse::MAX_GROUP) + 1);
         let mut program = Self {
-            reentrant,
-            begun: index(begun),
-            runs: bounded_runs(&draft.insts),
             backrefs: has(|inst| matches!(inst, Inst::Backref(_))),
             nodes: Vec::new(),
-            stars: Vec::new(),
-            counters: Vec::new(),
+            scopes: scopes(&draft.insts, draft.slots),
+            alone: false,
+            counted: false,
+            written: 0,
+            kept: 0,
             states: 0,
             first,
             insts: draft.insts,
@@ -352,7 +371,7 @@ impl Program {
             classes: draft.classes,
             posix: draft.posix,
             groups: draft.groups,
-            slots: draft.slots + begun,
+            slots: draft.slots,
             nullable: draft.nullable,
             reads_lookup: draft.reads_lookup,
             anchor: StartAnchor::None,
@@ -362,50 +381,97 @@ impl Program {
         program.anchor = StartAnchor::of(&program);
         program.scan = ByteScan::new(program.first[0]);
         program.lead = SyntaxLead::of(&program);
-        program.number_states();
+        let few = program.number_states();
+        program.share_slots(captures);
+        program.alone = program.backrefs || !few || program.room() > PATHS_ROOM;
         program
     }
 
-    /// Only an instruction several paths reach can be tried twice at one
-    /// position without its predecessor being tried twice, so only those
-    /// need a record. The exits of a bounded run are reached from many
-    /// starts of the run.
-    fn number_states(&mut self) {
-        let loops = counted_loops(&self.insts, self.slots);
-        let mut ahead = loops.iter().peekable();
-        // The loops around an instruction, the innermost last.
-        let mut around: Vec<&Counted> = Vec::new();
-        let degree = in_degrees(&self.insts);
-        for (pc, &paths) in degree.iter().enumerate() {
-            while around.pop_if(|inner| inner.last < pc).is_some() {}
-            around.extend(std::iter::from_fn(|| ahead.next_if(|inner| inner.first <= pc)));
+    /// Only an instruction several paths reach can be reached twice at one
+    /// position without its predecessor being. The exits of a bounded run are
+    /// reached from many counts, and a run from itself. One that reads a
+    /// character does not care which loops began here. Whether there are few
+    /// enough states.
+    fn number_states(&mut self) -> bool {
+        let (mut ahead, mut within) = (0, OUTSIDE);
+        let (mut states, mut written, mut visits) = (0u64, 0u64, 0u64);
+        for (pc, &paths) in in_degrees(&self.insts).iter().enumerate() {
+            while let Some(of) = self.scopes.get(within as usize) && of.last < pc { within = of.outside; }
+            while self.scopes.get(ahead).is_some_and(|of| of.first <= pc) {
+                within = index(ahead);
+                ahead += 1;
+            }
+            let (counts, begun) = self.scopes.get(within as usize).map_or((1, 0), |of| (of.counts, of.begun));
             let after_bounded = pc > 0 && matches!(self.insts[pc - 1], Inst::Run { max: 1.., .. });
-            let star = matches!(self.insts[pc], Inst::Run { max: 0, .. });
-            let joined = (paths > 1 || after_bounded) && !matches!(self.insts[pc], Inst::Fail);
-            let node = self.node(joined, &around);
-            self.nodes.push(node);
-            let node = self.node(star, &around);
-            self.stars.push(node);
+            let joined = u64::from(paths > 1 || after_bounded);
+            let (passed, begun) = match self.insts[pc] {
+                Inst::Run { min: 0, max: 0, .. } => (1, begun),
+                Inst::Run { min, max, .. } => (u64::from(min.max(max)) + 1, if min > 0 { 0 } else { begun }),
+                Inst::Fail => (0, 0),
+                Inst::One(_) | Inst::Lit { .. } => (joined | u64::from(begun > 0), 0),
+                _ => (joined, begun),
+            };
+            let each = counts.saturating_mul(passed.max(1));
+            let goes = u64::from(begun > 0 && matches!(self.insts[pc], Inst::Run { .. }));
+            let here = counts.saturating_mul(u64::from(begun) + goes);
+            written = written.saturating_add(each);
+            visits = visits.saturating_add(each).saturating_add(here);
+            let small = |n: u64| u32::try_from(n).unwrap_or(u32::MAX);
+            let base = if passed == 0 { NO_NODE } else { small(states) };
+            self.nodes.push(Node { base, within, counts: small(counts), all: small(counts.saturating_mul(passed)), begun: if passed == 0 { 0 } else { begun } });
+            if passed > 0 { states = states.saturating_add(each).saturating_add(here); }
+        }
+        self.states = u32::try_from(states).unwrap_or(u32::MAX);
+        self.written = written;
+        let counted = self.scopes.iter().any(|of| of.stride > 0) || self.insts.iter().any(|inst| matches!(inst, Inst::Run { min, max, .. } if *min.max(max) > 1));
+        self.counted = counted;
+        let few = visits <= MAX_VISITS && (!counted || written <= MAX_WRITTEN);
+        if !few { self.states = 0; }
+        few
+    }
+
+    /// The paths PC may send past a character: one from each state that reads
+    /// it, and from each byte of a literal.
+    pub(crate) fn paths_at(&self, pc: usize) -> u64 {
+        let node = &self.nodes[pc];
+        match self.insts[pc] {
+            Inst::Lit { len, .. } => u64::from(node.counts) * u64::from(len),
+            Inst::Run { .. } => u64::from(node.all),
+            Inst::One(_) => u64::from(node.counts),
+            _ => 0,
         }
     }
 
-    /// The states of an instruction within the loops AROUND it, if WANTED.
-    fn node(&mut self, wanted: bool, around: &[&Counted]) -> Node {
-        const NONE: Node = Node { base: NO_NODE, counters: (0, 0) };
-        if !wanted { return NONE; }
-        let from = self.counters.len();
-        let mut states = 1usize;
-        for counted in around {
-            self.counters.push((counted.slot, index(states)));
-            states *= counted.states as usize;
-            if states > MAX_STATES { break; }
+    /// The bytes all of them can take, and those at the position before: a
+    /// path is 24 and its block 8 a slot and 8 in the pool's lists. A list may
+    /// have grown to twice its length.
+    pub(crate) fn room(&self) -> u64 {
+        let paths = (0..self.insts.len()).map(|pc| self.paths_at(pc)).fold(0, u64::saturating_add);
+        paths.saturating_mul(2 * (2 * (24 + 8) + 8 * self.kept as u64))
+    }
+
+    /// Loops that are never around each other share slots: from CAPTURES,
+    /// those for counts by how many are around, then those for where an
+    /// iteration began, which no path keeps.
+    fn share_slots(&mut self, captures: usize) {
+        let mut deep: Vec<[usize; 2]> = Vec::new();
+        for of in &self.scopes {
+            let mut own = deep.get(of.outside as usize).copied().unwrap_or_default();
+            own[usize::from(of.stride == 0)] += 1;
+            deep.push(own);
         }
-        if states > MAX_STATES || self.states + states > MAX_ALL_STATES {
-            self.counters.truncate(from);
-            return NONE;
+        let most = |kind: usize| deep.iter().map(|own| own[kind]).max().unwrap_or(0);
+        self.kept = captures + most(0);
+        let mut places = vec![0; self.slots];
+        for (of, own) in self.scopes.iter_mut().zip(&deep) {
+            let place = index(if of.stride == 0 { self.kept + own[1] } else { captures + own[0] } - 1);
+            places[of.slot as usize] = place;
+            of.slot = place;
         }
-        let base = index(self.states);
-        self.states += states;
-        Node { base, counters: (index(from), index(self.counters.len())) }
+        self.slots = self.kept + most(1);
+        for inst in &mut self.insts {
+            if let Inst::Check { slot, .. } | Inst::Open(slot) | Inst::Zero(slot) | Inst::Need { slot, .. }
+                | Inst::Full { slot, .. } | Inst::Inc { slot, .. } = inst { *slot = places[*slot as usize]; }
+        }
     }
 }

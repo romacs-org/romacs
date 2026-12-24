@@ -123,6 +123,19 @@ If the new build doesn't start, Romacs goes back to the old one.
 A mode you turned on by hand in one buffer doesn't come back. Put it in your
 init file to keep it.
 
+* Searches that give up
+
+A regexp search answers however hard the pattern is, with two exceptions. It
+may stop with an error if the pattern has a back reference like =\1=, or if
+it is too large.
+
+Counts multiply. =\(?:a\{100\}\)\{100\}= stands for 10,000 copies of =a=, and a
+search for a pattern that large may stop with an error. Use smaller counts,
+or =*= and =+=.
+
+A pattern just small enough is searched for in full. That can take minutes
+for each megabyte of text, or even an hour or more. ~keyboard-quit~ stops it.
+
 * Changing Romacs
 
 Most of Romacs is Lisp that you can change while it runs.

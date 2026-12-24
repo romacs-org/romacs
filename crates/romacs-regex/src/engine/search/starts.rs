@@ -71,7 +71,7 @@ impl ByteScan {
     }
 
     #[inline]
-    fn find<const REVERSE: bool>(&self, text: &[u8]) -> Option<usize> {
+    pub(crate) fn find<const REVERSE: bool>(&self, text: &[u8]) -> Option<usize> {
         let found = match (self, REVERSE) {
             (&Self::One(a), false) => memchr::memchr(a, text),
             (&Self::One(a), true) => memchr::memrchr(a, text),
@@ -82,7 +82,7 @@ impl ByteScan {
             (Self::Table(set), false) => text.iter().position(|&b| set[usize::from(b)]),
             (Self::Table(set), true) => text.iter().rposition(|&b| set[usize::from(b)]),
         };
-        gap::step(found.map_or(text.len(), |at| if REVERSE { text.len() - at } else { at }) / 16);
+        gap::pass(found.map_or(text.len(), |at| if REVERSE { text.len() - at } else { at }) / 16);
         found
     }
 }
@@ -134,11 +134,11 @@ impl Scan<'_, '_> {
                 if pos < plain_until {
                     let hi = plain_until.min(text.len()).min(self.last + 1);
                     let Some(index) = text[pos..hi].iter().position(|&b| lead.admits(b, &mut memo, &reader)) else {
-                        gap::step(hi - pos);
+                        gap::pass(hi - pos);
                         pos = hi;
                         continue;
                     };
-                    gap::step(index);
+                    gap::pass(index);
                     pos += index;
                 }
             }
@@ -157,7 +157,7 @@ impl Scan<'_, '_> {
         let tail = cut.min(self.last + 1);
         let mut window = Span { start, end: self.last.saturating_add(scan.longest).min(self.subject.stop) };
         while let Some(hit) = scan.find(text, window) {
-            gap::step((hit - window.start) / 16);
+            gap::pass((hit - window.start) / 16);
             if hit >= tail { break; }
             window.start = hit + 1;
             if !self.inside_char(hit) && let Some(end) = self.candidate(hit) { return Some(end); }

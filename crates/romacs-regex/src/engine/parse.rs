@@ -129,7 +129,7 @@ const MAX_INSTS: usize = 1 << 15;
 /// Bytes one literal instruction may have, so that each compares few.
 pub(super) const MAX_LITERAL: u32 = 4096;
 /// Alternatives of one character each that one class may test in turn.
-const MAX_UNION: usize = 32;
+const MAX_UNION: usize = 4;
 /// Characters or operators read between looks for a quit.
 const POLL: usize = 64;
 

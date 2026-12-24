@@ -16,7 +16,7 @@
 //! | `run` | the matcher | `re_match_2_internal` |
 //! | `run::loops` | loops over one character | `re_match_2_internal`'s `on_failure_jump_smart` |
 //! | `gap` | the work between looks for `C-g`, for tests | none |
-//! | `memo` | the failures it has recorded | none |
+//! | `run::lockstep` | every path at once, for a search that takes long | none |
 //! | `search` | one match, and the search loops | `re_match_2`, `re_search_2` |
 //! | `literals`, `required`, `syntax_lead` | what a match must begin with or hold | `re_compile_fastmap` |
 //! | `translate` | case folding | `RE_TRANSLATE`, `TRANSLATE` |
@@ -28,9 +28,8 @@
 
 mod charset;
 pub(crate) mod class;
-mod gap;
+pub(crate) mod gap;
 mod literals;
-mod memo;
 mod one_char;
 pub(crate) mod parse;
 pub(crate) mod pattern;
@@ -74,6 +73,9 @@ mod loops_tests;
 #[cfg(test)]
 #[path = "tests/reads_lookup_test.rs"]
 mod reads_lookup_tests;
+#[cfg(test)]
+#[path = "tests/ways_test.rs"]
+mod ways_tests;
 #[cfg(test)]
 #[path = "tests/reference_test.rs"]
 mod reference_tests;
