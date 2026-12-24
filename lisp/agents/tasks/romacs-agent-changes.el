@@ -44,7 +44,7 @@ base=$(git merge-base HEAD $trunk) || base=$(git rev-parse HEAD)
 merged=$(git merge-base \"$(git rev-parse -q --verify MERGE_HEAD)\" $trunk) &&
   git merge-base --is-ancestor \"$base\" \"$merged\" && base=$merged
 printf '%s\\n' \"$common\" \"$(git symbolic-ref -q --short HEAD)\"
-git diff --raw -z --abbrev=40 -M -l1000 --no-ext-diff --ignore-submodules=dirty \"$base\" -- | head -c 1000000"
+git diff --raw -z --abbrev=40 -M -l1000 --no-ext-diff --ignore-submodules=dirty \"$base\" --"
   "Say worktree $1's repository and branch, a line each, then its changes.
 The main checkout's own branch is no trunk to itself.  What an unfinished
 merge brings of the trunk is not the worktree's either.")
@@ -55,7 +55,9 @@ fails or passes `romacs-agent-changes--deadline'."
   (let* ((output (generate-new-buffer " *romacs-agent-changes*")) (timer nil)
          (finish (lambda (good)
                    (when timer (cancel-timer timer))
-                   (let ((text (and good (with-current-buffer output (buffer-string)))))
+                   ;; The start of a change too large to read whole says enough.
+                   (let ((text (and good (with-current-buffer output
+                                           (buffer-substring 1 (min (point-max) 1000000))))))
                      (kill-buffer output)
                      ;; Never from the sentinel: the next one's start could run
                      ;; its own sentinel, one inside the other for each worktree.
@@ -101,16 +103,22 @@ failed waits as long."
     (or (null changes) (and marked (romacs-agent-changes-files changes))
         (> (- (float-time) (romacs-agent-changes-time changes)) 600))))
 
-(defun romacs-agent-changes-scan (roots then)
-  "Scan ROOTS one after another in the background, then call THEN."
-  (if (null roots) (funcall then)
-    (romacs-agent-changes--git
-     (car roots)
-     (lambda (text)
-       (puthash (car roots) (or (and text (ignore-errors (romacs-agent-changes--read text)))
-                                (romacs-agent-changes--make))
-                romacs-agent-changes--known)
-       (romacs-agent-changes-scan (cdr roots) then)))))
+(defun romacs-agent-changes-scan (roots then &optional scanned)
+  "Scan ROOTS one after another in the background, then call THEN.
+What was known stays until the last is SCANNED, so a reader meanwhile
+never sees some old and some new."
+  (if roots
+      (romacs-agent-changes--git
+       (car roots)
+       (lambda (text)
+         (let ((changes (or (and text (ignore-errors (romacs-agent-changes--read text))) (romacs-agent-changes--make))))
+           (romacs-agent-changes-scan (cdr roots) then (cons (cons (car roots) changes) scanned)))))
+    (maphash (lambda (root changes)
+               (when (> (- (float-time) (romacs-agent-changes-time changes)) 86400)
+                 (remhash root romacs-agent-changes--known)))
+             romacs-agent-changes--known)
+    (pcase-dolist (`(,root . ,changes) scanned) (puthash root changes romacs-agent-changes--known))
+    (funcall then)))
 
 (defun romacs-agent-changes-meet (path here there)
   "How the changes HERE and THERE meet at PATH, which both change: (HOW . TO).

@@ -99,6 +99,7 @@
             (romacs-agent--summaries (make-hash-table :test #'equal)) (romacs-mcp-full-access t)
             (romacs-agent-changes--known (make-hash-table :test #'equal))
             (romacs-agent-colleagues--places (make-hash-table :test #'equal))
+            (romacs-agent-colleagues--owners (make-hash-table)) (romacs-agent-colleagues--roots (make-hash-table))
             (romacs-agent-colleagues--marked nil) (romacs-agent-colleagues--timer nil))
        (unwind-protect
            (progn
@@ -160,6 +161,10 @@ the main checkout, one committed and one not: each hears of it once."
         (setq romacs-agent-colleagues--places nil)
         (romacs-agent-colleagues-tests--round)
         (should-not (romacs-agent-colleagues-line romacs-agent-colleagues-tests--a))
+        ;; Nor once its own tools have not run for long.
+        (setcar (romacs-agent-colleagues--place romacs-agent-colleagues-tests--a) nil)
+        (romacs-agent-colleagues--save)
+        (should (assoc romacs-agent-colleagues-tests--b (cdr (romacs-agent-colleagues--place romacs-agent-colleagues-tests--a))))
         ;; One more file changed on both sides is no news; one deleted is.
         (romacs-agent-colleagues-tests--edit one "old.el" 3)
         (romacs-agent-colleagues-tests--edit two "old.el" 9)
@@ -201,7 +206,12 @@ edits, of those who work elsewhere."
       (should (= 2 (hash-table-count (romacs-agent-changes-files (romacs-agent-changes-of one)))))
       (should (= 0 (hash-table-count (romacs-agent-changes-files (romacs-agent-changes-of two)))))
       (should-not (romacs-agent-colleagues--sharing romacs-agent-colleagues-tests--a))
-      (should-not (romacs-agent-colleagues--sharing romacs-agent-colleagues-tests--b)))))
+      (should-not (romacs-agent-colleagues--sharing romacs-agent-colleagues-tests--b))
+      ;; Nor does ONE become the reader's once its author is gone.
+      (romacs-agent-colleagues-tests--works reader one)
+      (setf (romacs-agent-cancelled sweep) t)
+      (romacs-agent-colleagues-tests--round)
+      (should-not (member one (romacs-agent-colleagues--worktrees romacs-agent-colleagues-tests--b))))))
 
 (ert-deftest romacs-agent-colleagues-a-file-every-branch-touches-is-no-news ()
   "Sessions that share only such a file hear nothing, until one deletes it."
@@ -219,6 +229,28 @@ edits, of those who work elsewhere."
       (romacs-agent-colleagues-tests--works (gethash romacs-agent-colleagues-tests--b romacs-agent--sessions) two)
       (romacs-agent-colleagues-tests--round)
       (should (string-search "both.el" (or (romacs-agent-colleagues-line romacs-agent-colleagues-tests--a) ""))))))
+
+(ert-deftest romacs-agent-colleagues-a-look-during-a-round-is-answered ()
+  "While worktrees are scanned, one of them gone, a look has the last round's."
+  (romacs-agent-colleagues-tests--with
+    (let ((sweep (romacs-agent-colleagues-tests--session romacs-agent-colleagues-tests--a 'claude "Sweep" main))
+          (widgets (romacs-agent-colleagues-tests--session romacs-agent-colleagues-tests--b 'claude "Widgets" main)))
+      (cl-loop for (session . root) in (list (cons sweep one) (cons widgets two))
+               do (romacs-agent-colleagues-tests--edit root "both.el" 3)
+               (romacs-agent-colleagues-tests--works session root))
+      (romacs-agent-colleagues-tests--round)
+      (delete-directory two t)
+      (dolist (session (list sweep widgets)) (romacs-agent-colleagues-tests--works session one))
+      (romacs-agent-colleagues-tests--works widgets two)
+      (setq romacs-agent-colleagues--marked (list one two))
+      (romacs-agent-colleagues--round)
+      (with-timeout (30 (error "The round did not end"))
+        (while (eq t romacs-agent-colleagues--timer)
+          (clrhash romacs-agent-colleagues--shared)
+          (should (equal (gethash "taskId" (romacs-agent-colleagues-tests--call
+                                            sweep "romacs_task_status" "taskId" romacs-agent-colleagues-tests--b))
+                         romacs-agent-colleagues-tests--b))
+          (accept-process-output nil 0.005))))))
 
 (ert-deftest romacs-agent-colleagues-a-stuck-git-holds-nothing ()
   "A Git that never answers is ended with its children, its worktree left

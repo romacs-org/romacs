@@ -9,9 +9,10 @@
 ;;
 ;; A session works where its commands and edits go, not in its recorded
 ;; directory, which often stays at the main checkout.  A worktree is whose
-;; tools go there most, so reading a colleague's does not claim it.  A
-;; delegated task's work is its lead's, the independent session it came
-;; from, and only leads are colleagues.
+;; tools go there most, so reading a colleague's does not claim it, nor
+;; does a second session in one checkout.  A delegated task's work is its
+;; lead's, the independent session it came from, and only leads are
+;; colleagues.
 ;;
 ;; Soon after a tool call its worktree is scanned (romacs-agent-changes.el).
 ;; Task records then show what a session changes and shares with their
@@ -38,7 +39,7 @@ It is knowledge only, so `romacs-agent-contact' does not affect it."
   "How many tool calls in a worktree make it one a session works in.")
 
 (defconst romacs-agent-colleagues--common 3
-  "A file changed in more worktrees than this is no news, unless deleted.
+  "A file more leads than this change is no news, unless deleted.
 Every branch touches a few, such as generated ones.")
 
 (defconst romacs-agent-colleagues--shown 8
@@ -58,15 +59,13 @@ it knows of and the files it knows one side deleted.")
 
 ;; What the last round found.
 (defvar romacs-agent-colleagues--owners (make-hash-table :test #'equal)
-  "Worktree roots to the leads who work there.")
+  "Worktree roots to the lead who works there.")
 (defvar romacs-agent-colleagues--roots (make-hash-table :test #'equal)
   "Leads to the worktree roots they work in.")
 (defvar romacs-agent-colleagues--changed (make-hash-table :test #'equal)
   "(REPOSITORY . PATH) to the worktree roots that change it.")
 (defvar romacs-agent-colleagues--shared (make-hash-table :test #'equal)
-  "Session ids to what they share, once asked for (`romacs-agent-colleagues--sharing').")
-(defvar romacs-agent-colleagues--asked (make-hash-table :test #'equal)
-  "Session ids that made a call since, and have heard what there was.")
+  "Session ids to a list of what they share (`romacs-agent-colleagues--sharing').")
 
 ;;; Where sessions work
 
@@ -86,10 +85,12 @@ it knows of and the files it knows one side deleted.")
   (with-memoization (gethash id (romacs-agent-colleagues--all)) (list nil)))
 
 (defun romacs-agent-colleagues--save ()
-  "Keep where sessions worked in the last day."
+  "Keep where sessions worked in the last day, and what those still at
+work were told."
   (let ((since (- (float-time) 86400)) (print-length nil) (print-level nil))
     (maphash (lambda (id place)
-               (unless (setcar place (cl-remove-if (lambda (use) (< (nth 2 use) since)) (car place)))
+               (unless (or (setcar place (cl-remove-if (lambda (use) (< (nth 2 use) since)) (car place)))
+                           (romacs-agent-colleagues--present-p id))
                  (remhash id (romacs-agent-colleagues--all))))
              (romacs-agent-colleagues--all))
     (with-demoted-errors "romacs-agent-colleagues: %S"
@@ -149,13 +150,12 @@ Its end marks the worktree again, which the call may have changed."
     (not (or (romacs-agent-summary-cancelled summary) (eq (romacs-agent-summary-state-key summary) 'settled)))))
 
 (defun romacs-agent-colleagues--count ()
-  "Worktree roots to ((LEAD . CALLS)...), of the leads at work."
+  "Worktree roots to ((LEAD . CALLS)...)."
   (let ((counts (make-hash-table :test #'equal)))
     (maphash (lambda (id place)
                (let ((lead (romacs-agent-colleagues--lead id)))
-                 (when (romacs-agent-colleagues--present-p lead)
-                   (pcase-dolist (`(,root ,calls ,_) (car place))
-                     (cl-incf (alist-get lead (gethash root counts) 0 nil #'equal) calls)))))
+                 (pcase-dolist (`(,root ,calls ,_) (car place))
+                   (cl-incf (alist-get lead (gethash root counts) 0 nil #'equal) calls))))
              (romacs-agent-colleagues--all))
     counts))
 
@@ -171,24 +171,25 @@ when it has a linked worktree of the repository too."
                   roots)))
 
 (defun romacs-agent-colleagues--assign ()
-  "Say again which leads work where: those who made most calls there, or
-at least half as many."
+  "Say again which lead works where: who made most calls there.
+One no longer at work leaves it no one's, not a later reader's."
   (let ((owners (make-hash-table :test #'equal)) (roots (make-hash-table :test #'equal)))
     (maphash (lambda (root counts)
-               (let ((least (max romacs-agent-colleagues--uses (/ (apply #'max (mapcar #'cdr counts)) 2.0))))
-                 (pcase-dolist (`(,lead . ,calls) counts)
-                   (when (>= calls least) (push root (gethash lead roots))))))
+               (pcase-let ((`(,lead . ,calls) (car (sort counts (lambda (a b) (> (cdr a) (cdr b)))))))
+                 (when (and (>= calls romacs-agent-colleagues--uses) (romacs-agent-colleagues--present-p lead))
+                   (push root (gethash lead roots)))))
              (romacs-agent-colleagues--count))
     (maphash (lambda (lead all)
                (dolist (root (puthash lead (romacs-agent-colleagues--leave-main all) roots))
-                 (push lead (gethash root owners))))
+                 (puthash root lead owners)))
              roots)
     (setq romacs-agent-colleagues--owners owners romacs-agent-colleagues--roots roots)))
 
 (defun romacs-agent-colleagues--compare ()
   "Say again which worktrees change each file."
   (romacs-agent-colleagues--assign)
-  (mapc #'clrhash (list romacs-agent-colleagues--changed romacs-agent-colleagues--shared romacs-agent-colleagues--asked))
+  (clrhash romacs-agent-colleagues--changed)
+  (clrhash romacs-agent-colleagues--shared)
   (dolist (root (hash-table-keys romacs-agent-colleagues--owners))
     (when-let* ((changes (romacs-agent-changes-of root)))
       (dolist (path (hash-table-keys (romacs-agent-changes-files changes)))
@@ -220,7 +221,7 @@ One replayed as an editor attaches was made before, and maybe counted."
   (when (and romacs-agent-colleagues (eq (plist-get event :type) 'tool)
              (romacs-agent--event-live-p session event))
     (romacs-agent-colleagues--note session event)
-    (romacs-agent-colleagues--soon)))
+    (when romacs-agent-colleagues--marked (romacs-agent-colleagues--soon))))
 
 (add-hook 'romacs-agent-event-functions #'romacs-agent-colleagues--on-event)
 
@@ -232,33 +233,36 @@ One replayed as an editor attaches was made before, and maybe counted."
     (if (equal id lead) (gethash lead romacs-agent-colleagues--roots)
       (cl-loop for (root calls _) in (car (romacs-agent-colleagues--place id))
                when (and (>= calls romacs-agent-colleagues--uses)
-                         (member lead (gethash root romacs-agent-colleagues--owners)))
+                         (equal lead (gethash root romacs-agent-colleagues--owners)))
                collect root))))
+
+(defun romacs-agent-colleagues--common-p (roots)
+  "Whether more leads than a few work in ROOTS, which change one file."
+  (and (length> roots romacs-agent-colleagues--common)
+       (length> (delete-dups (mapcar (lambda (root) (gethash root romacs-agent-colleagues--owners)) roots))
+                romacs-agent-colleagues--common)))
 
 (defun romacs-agent-colleagues--meetings (here lead)
   "Where worktree HERE of LEAD meets those of others: (LEAD THERE HOW
-PATH TO)..., HOW as `romacs-agent-changes-meet' says it, `common' for a
-file many worktrees change, or `same-checkout'."
+PATH TO)..., HOW as `romacs-agent-changes-meet' says it, or `common' for
+a file many change."
   (when-let* ((changes (romacs-agent-changes-of here)))
-    (let ((found nil))
-      (unless (hash-table-empty-p (romacs-agent-changes-files changes))
-        (dolist (theirs (remove lead (gethash here romacs-agent-colleagues--owners)))
-          (push (list theirs here 'same-checkout here nil) found)))
-      (dolist (path (hash-table-keys (romacs-agent-changes-files changes)) found)
-        (let ((roots (gethash (cons (romacs-agent-changes-common changes) path) romacs-agent-colleagues--changed)))
-          (dolist (there (remove here roots))
-            (when-let* ((owners (gethash there romacs-agent-colleagues--owners)) ((not (member lead owners)))
-                        (met (romacs-agent-changes-meet path changes (romacs-agent-changes-of there)))
-                        (how (if (and (eq (car met) 'changed) (length> roots romacs-agent-colleagues--common)) 'common
-                               (car met))))
-              (dolist (theirs owners) (push (list theirs there how path (cdr met)) found)))))))))
+    (cl-loop
+     for path in (hash-table-keys (romacs-agent-changes-files changes))
+     for roots = (gethash (cons (romacs-agent-changes-common changes) path) romacs-agent-colleagues--changed)
+     for changed = (if (romacs-agent-colleagues--common-p roots) 'common 'changed)
+     append (cl-loop
+             for there in roots for theirs = (gethash there romacs-agent-colleagues--owners)
+             for met = (and theirs (not (equal theirs lead))
+                            (romacs-agent-changes-meet path changes (romacs-agent-changes-of there)))
+             when met collect (list theirs there (if (eq (car met) 'changed) changed (car met)) path (cdr met))))))
 
 (defun romacs-agent-colleagues--sharing (id)
   "What session ID shares with its colleagues (`romacs-agent-colleagues--meetings')."
-  (with-memoization (gethash id romacs-agent-colleagues--shared)
-    (let ((lead (romacs-agent-colleagues--lead id)))
-      (cl-loop for here in (romacs-agent-colleagues--worktrees id)
-               append (romacs-agent-colleagues--meetings here lead)))))
+  (car (with-memoization (gethash id romacs-agent-colleagues--shared)
+         (let ((lead (romacs-agent-colleagues--lead id)))
+           (list (cl-loop for here in (romacs-agent-colleagues--worktrees id)
+                          append (romacs-agent-colleagues--meetings here lead)))))))
 
 (defun romacs-agent-colleagues--files (items &rest hows)
   "The files of ITEMS that meet as one of HOWS, a moved one with where to:
@@ -298,8 +302,8 @@ with session READER (sharedWithYou), each only when there is any."
            (shared (romacs-mcp--object)))
       (when work (puthash "work" (vconcat (seq-take work romacs-agent-colleagues--shown)) task))
       (when items
-        (pcase-dolist (`(,key . ,hows) '(("sameCheckout" same-checkout) ("deletedThere" deleted-there)
-                                         ("deletedHere" deleted-here) ("sameFiles" changed common)))
+        (pcase-dolist (`(,key . ,hows) '(("deletedThere" deleted-there) ("deletedHere" deleted-here)
+                                         ("sameFiles" changed common)))
           (when-let* ((files (apply #'romacs-agent-colleagues--files items hows))) (puthash key (vconcat files) shared)))
         (puthash "sharedWithYou" shared task)
         (romacs-agent-colleagues--tell reader lead items)))))
@@ -310,8 +314,7 @@ with session READER (sharedWithYou), each only when there is any."
     (concat
      (format "\"%s\"%s is also at work in this repository." (romacs-agent-summary-title summary)
              (if objective (format " (now: %s)" objective) ""))
-     (cl-loop for (how . words) in '((same-checkout . "You both work in the checkout")
-                                     (deleted-there . "Deleted or moved there, changed here:")
+     (cl-loop for (how . words) in '((deleted-there . "Deleted or moved there, changed here:")
                                      (deleted-here . "Deleted or moved here, changed there:")
                                      (changed . "Changed on both sides:"))
               for files = (romacs-agent-colleagues--files items how)
@@ -321,14 +324,15 @@ with session READER (sharedWithYou), each only when there is any."
 
 (defun romacs-agent-colleagues-line (reader)
   "What session READER should know of its colleagues now, or nil.
-It is news once: asking again gives nil until a file is newly deleted."
-  (unless (or (not romacs-agent-colleagues) (gethash reader romacs-agent-colleagues--asked))
-    (puthash reader t romacs-agent-colleagues--asked)
-    (let ((lines (cl-loop for (lead . items) in (seq-group-by #'car (romacs-agent-colleagues--sharing reader))
-                          when (and (romacs-agent-colleagues--present-p lead)
-                                    (romacs-agent-colleagues--tell reader lead items))
-                          collect (romacs-agent-colleagues--sentence lead items))))
-      (when lines (string-join lines "\n")))))
+It is news once: asking again gives nil until a file is newly deleted.
+More than three colleagues wait for the next answer."
+  (when romacs-agent-colleagues
+    (cl-loop for (lead . items) in (seq-group-by #'car (romacs-agent-colleagues--sharing reader))
+             when (and (romacs-agent-colleagues--present-p lead)
+                       (romacs-agent-colleagues--tell reader lead items))
+             collect (romacs-agent-colleagues--sentence lead items) into lines
+             until (length> lines 2)
+             finally return (and lines (string-join lines "\n")))))
 
 (defun romacs-agent-colleagues-add (reader tool answer)
   "ANSWER of TOOL to session READER, with what it should know of its

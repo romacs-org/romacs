@@ -4,11 +4,13 @@
 (require 'romacs-mcp)
 
 (defun romacs-agent-page-fit (size build)
-  "Call BUILD with up to SIZE units until this request's whole reply fits."
+  "Call BUILD with up to SIZE units until this request's whole reply fits,
+and what `romacs-agent-colleagues-add' may add to it."
   (let* ((message (plist-get romacs-mcp--active :message))
          (id (or (nth 1 romacs-mcp--polling) (and message (gethash "id" message)) :null))
          (reply (funcall build size)))
-    (while (not (cdr (romacs-mcp--wire (romacs-agent-rpc-result id (romacs-mcp--result reply nil t)) t)))
+    (while (pcase-let ((`(,line . ,whole) (romacs-mcp--wire (romacs-agent-rpc-result id (romacs-mcp--result reply nil t)) t)))
+             (not (and whole (< (string-bytes line) (- romacs-mcp--output-limit 8192)))))
       (when (<= size 1) (user-error "A single record exceeds the MCP output limit even at minimum size"))
       (setq size (/ size 2) reply (funcall build size)))
     reply))
