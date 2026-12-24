@@ -298,6 +298,33 @@ With DENSE, repeat the word page 100 times on the first page."
 
 ;;;; Visiting
 
+(ert-deftest documents-bookmark-says-how-many-pages-there-are ()
+  "The Library tells how far a document was read by it."
+  (require 'documents-places)
+  (documents-tests--with-pdf file
+    (let ((buffer (find-file-noselect file)))
+      (unwind-protect
+          (with-current-buffer buffer
+            (cl-letf (((symbol-function 'documents--goto) #'ignore) ((symbol-function 'documents--paint-marks) #'ignore))
+              (documents--ready 3))
+            (documents--moved '(:page 2 :top 0))
+            (let ((record (cdr (documents-bookmark-record))))
+              (should (equal (list (alist-get 'page record) (alist-get 'pages record)) '(2 3))))
+            ;; Until it is where it was sent, that is its place.
+            (cl-letf (((symbol-function 'romacs-document--goto) #'ignore) ((symbol-function 'documents--paint-marks) #'ignore))
+              (cl-flet ((page () (alist-get 'page (cdr (documents-bookmark-record)))))
+                (setq documents--id 7 documents--page 1 documents--pages nil documents--pending '(3 . 5))
+                (should (= (page) 3))
+                (documents--ready 3)
+                (should (= (page) 3))
+                (documents--moved '(:page 1 :top 0))
+                (should (= (page) 3))
+                (documents--moved '(:page 3 :top 5))
+                (documents--moved '(:page 1 :top 0))
+                (should (= (page) 1)))
+              (setq documents--id nil)))
+        (kill-buffer buffer)))))
+
 (ert-deftest documents-find-file-reads-none-of-the-file ()
   (documents-tests--with-pdf file
     (let ((buffer (find-file-noselect file)))

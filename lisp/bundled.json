@@ -95,6 +95,7 @@
     "lisp/library/library-manuals.el",
     "lisp/library/library-query.el",
     "lisp/library/library-scan.el",
+    "lisp/library/library-store.el",
     "lisp/library/library-ui-format.el",
     "lisp/library/library-ui.el",
     "lisp/library/library.el",

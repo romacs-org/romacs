@@ -26,8 +26,8 @@
 
 (declare-function gnosis--draft-check-owner "gnosis" ())
 (declare-function gnosis-export-parse-themata "gnosis-export-import" (&optional separator))
-(declare-function library-item "library" (id-or-path))
-(declare-function library-id "library" (path))
+(declare-function library-item "library-store" (id-or-path))
+(declare-function library-id "library-store" (path))
 (declare-function library-open "library" (id-or-path &optional fields then))
 (declare-function library-open-cancel "library" (&optional then))
 (declare-function pdf-view-goto-page "ext:pdf-view" (page &optional window))

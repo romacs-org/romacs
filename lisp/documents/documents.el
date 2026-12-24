@@ -99,6 +99,7 @@
 (defvar-local documents--forward nil "Pages left by going back, latest first.")
 (defvar-local documents--sought nil "The text last searched for, or nil.")
 (defvar-local documents--seeking nil "The search running, or nil.")
+(defvar-local documents--destination nil "Where the view was sent, (PAGE . TOP), until there; page 1 may come first.")
 (defvar-local documents--pending nil "Where to go once the document is open: (PAGE . TOP), or nil.")
 
 (defvar documents--views nil "Each live view's (ID . BUFFER).")
@@ -285,6 +286,7 @@ The width leaves a column for the line's end, which would truncate it."
 (defun documents--moved (plist)
   "The view moved where PLIST says."
   (setq documents--jump-page nil documents--page (plist-get plist :page) documents--top (plist-get plist :top))
+  (unless (and (= documents--page 1) (/= 1 (or (car documents--destination) 1))) (setq documents--destination nil))
   (documents--leave-soon)
   (run-hooks 'documents-moved-functions)
   (force-mode-line-update))
@@ -369,10 +371,9 @@ Each is (:id :page :label :quote :note :areas :author)."
 
 (defun documents--goto (page y center)
   "Request PAGE at Y with CENTER and let repeated jumps build on it."
-  (let* ((id (documents--live))
-         (target (max 1 (min page documents--pages))))
+  (let* ((id (documents--live)) (target (max 1 (min page documents--pages))))
     (romacs-document--goto id target y center)
-    (setq documents--jump-page target)))
+    (setq documents--jump-page target documents--destination (cons target (or (and (not center) y) 0)))))
 
 (defun documents-goto-page (page &optional y center)
   "Go to PAGE, its number in the file, Y points down it; `documents-back' returns.

@@ -401,11 +401,12 @@ what plays and `parts-count' how many there are."
   "Play what BOOKMARK names from its time.
 Its `parts', files, are what it is one of: all of them are the playlist."
   (let-alist (cdr bookmark)
-    (let ((source (or .filename .location)) (time (or .time 0)))
-      ;; A buffer that visits it already is only told where to begin.
-      (unless (and (derived-mode-p 'romacs-media-mode) (equal source buffer-file-name))
+    (let* ((source (or .filename .location)) (time (or .time 0))
+           ;; A buffer that visits it already is only told where to begin.
+           (here (and (derived-mode-p 'romacs-media-mode) (equal source buffer-file-name))))
+      (unless here
         (set-buffer (romacs-media--player source (not (or .parts .location)) .parts (seq-position .parts source))))
-      (setq romacs-media--time time romacs-media--begin (> time 0)))))
+      (setq romacs-media--time time romacs-media--begin (or here (> time 0))))))
 
 (defun romacs-media-play-files (files)
   "Play readable local media in FILES in order, returning the player buffer.
