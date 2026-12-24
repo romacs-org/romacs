@@ -19,12 +19,12 @@
 (require 'romacs-ui)
 (require 'romacs-ui-card)
 
-(declare-function library-query-fold "library-query" (string))
-(declare-function library-query-complete "library-query" (text pos))
+(declare-function library-query-fold "library-query" (text))
+(declare-function library-query-complete "library" (text pos))
 (declare-function library-progress "library" (item))
 (declare-function library-place-text "library" (item))
-(declare-function library-type-get "library" (type key))
-(declare-function library-open "library" (id-or-path &optional fields))
+(declare-function library-type-get "library-query" (type prop))
+(declare-function library-open "library" (id-or-path &optional fields then))
 
 (defgroup library-ui nil
   "The Romacs Library screen."
@@ -178,9 +178,9 @@ Never uses fractional `:height' display spaces."
   (if (plist-get term :not)
       'warning
     (pcase (plist-get term :field)
-      ('type 'accent)
-      ('tag 'info)
-      ('is 'success)
+      ((or "type" 'type) 'accent)
+      ((or "tag" 'tag) 'info)
+      ((or "is" 'is) 'success)
       (_ 'muted))))
 
 (defun library-ui--format-query (query parsed)
@@ -252,7 +252,7 @@ ON-CLICK is invoked on mouse click; HINT is right-aligned key hint text."
                      :edge t :radius 12 :left 2 :inset-right 2 :bleed '(0 . 7))))
 
 (defun library-ui--fit-chip-row (chips limit sep)
-  "Join CHIPS with SEP inside LIMIT columns; drop trailing chips with `+N' if needed."
+  "Join CHIPS with SEP inside LIMIT columns, dropping trailing chips as `+N'."
   (let ((kept nil) (used 2) (sep-w (length sep)) (left chips))
     (while (and left (let* ((w (string-width (car left)))
                             (need (+ used (if kept sep-w 0) w))

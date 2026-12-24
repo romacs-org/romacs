@@ -3,81 +3,14 @@
 ;; Maintainer: Thanos Apollo <public@thanosapollo.org>
 
 ;;; Commentary:
-;; Focused ERT tests for `library-ui' and `library-manuals'.
-;; Includes a minimal test-only stand-in for the core `library' API when
-;; the core branch has not yet merged; once `library.el' is present, the
-;; real library loads and tests mock only the data fixtures they need.
+;; Focused ERT tests for `library-ui' and `library-manuals' backed by the
+;; real SQLite `library' core over isolated temporary databases.
 
 ;;; Code:
 
 (require 'ert)
 (require 'cl-lib)
-(require 'romacs-rows)
-
-;;;; Minimal test-only stand-in until core branch merges
-
-(unless (locate-library "library")
-  (defvar library-sources nil)
-  (defvar library-refresh-hook nil)
-  (defvar library-types
-    '((book :label "Book" :plural "Books" :icon library-book :names ("books"))
-      (paper :label "Paper" :plural "Papers" :icon library-paper :names ("papers"))
-      (film :label "Film" :plural "Films" :icon library-film :names ("movie" "movies"))
-      (series :label "Series" :plural "Series" :icon library-series :names ("tv"))
-      (course :label "Course" :plural "Courses" :icon library-course :names ("courses"))
-      (audiobook :label "Audiobook" :plural "Audiobooks" :icon library-audiobook)
-      (music :label "Music" :plural "Music" :icon library-music)
-      (manual :label "Manual" :plural "Manuals" :icon library-manual)
-      (web :label "Web" :plural "Web" :icon library-web)
-      (video :label "Video" :plural "Videos" :icon library-video)))
-  (defun library-type-get (type key)
-    (plist-get (cdr (assq type library-types)) key))
-  (defun library-query-fold (s)
-    (let ((out (downcase (or s ""))))
-      (dolist (pair '(("é" . "e") ("è" . "e") ("ê" . "e") ("á" . "a") ("ö" . "o") ("ü" . "u")))
-        (setq out (string-replace (car pair) (cdr pair) out)))
-      out))
-  (defun library-query-parse (text)
-    (let ((pos 0) (len (length text)) terms words unknown)
-      (while (< pos len)
-        (while (and (< pos len) (memq (aref text pos) '(?\s ?\t))) (setq pos (1+ pos)))
-        (when (< pos len)
-          (let* ((beg pos)
-                 (end (or (string-match-p "[ \t]" text beg) len))
-                 (tok (substring text beg end)))
-            (setq pos end)
-            (if (string-match "\\`\\(-?\\)\\([[:alpha:]]+\\):\\(.*\\)\\'" tok)
-                (let* ((neg (not (string-empty-p (match-string 1 tok))))
-                       (fname (match-string 2 tok))
-                       (val (match-string 3 tok))
-                       (fsym (intern fname)))
-                  (if (memq fsym '(type tag year is in))
-                      (let ((vals (split-string val "," t)))
-                        (push (list :field fsym :not neg
-                                    :values (if (eq fsym 'type) (mapcar #'intern vals) vals)
-                                    :beg beg :end end)
-                              terms))
-                    (push (cons beg end) unknown)))
-              (push (list :field nil :not nil :values (list tok) :beg beg :end end) terms)
-              (push (library-query-fold tok) words)))))
-      (list :text text :words (nreverse words) :terms (nreverse terms) :unknown (nreverse unknown))))
-  (defun library-query (text) (library-query-parse text))
-  (defun library-query-complete (_text _pos) nil)
-  (defun library-rows (_query) (romacs-rows-sequence []))
-  (defun library-row-item (row) (cadr row))
-  (defun library-item (_id) nil)
-  (defun library-count-by (_field &optional _query) nil)
-  (defun library-continue (_limit) nil)
-  (defun library-open (_id &optional _fields) nil)
-  (defun library-id (path) (format "id-%s" (sxhash-equal path)))
-  (defun library-add (_path _title &rest _plist) nil)
-  (defun library-done (_id &optional _undo) nil)
-  (defun library-tag (_id _add _remove) nil)
-  (defun library-refresh () nil)
-  (defun library-progress (item) (plist-get item :progress))
-  (defun library-place-text (item) (plist-get item :place-text))
-  (provide 'library))
-
+(require 'library)
 (require 'library-ui)
 (require 'library-manuals)
 (require 'romacs-menus-prefixes)
@@ -85,100 +18,75 @@
 (require 'romacs-editing-style)
 (require 'romacs-evil-views)
 
-;;;; Test fixture helpers
+;;;; Isolated real-core SQLite fixture helpers
+
+(defun library-ui-tests--seed (items)
+  "Populate the current isolated `library-database' with ITEMS."
+  (let ((db (library--database))
+        (ids nil))
+    (dolist (it items (nreverse ids))
+      (let* ((id (apply #'library-add (plist-get it :path) (plist-get it :title)
+                        (list :type (plist-get it :type)
+                              :year (plist-get it :year)
+                              :source (plist-get it :source)
+                              :tags (plist-get it :tags)
+                              :place (plist-get it :place)))))
+        (when (plist-get it :opened)
+          (sqlite-execute db "UPDATE items SET opened = ? WHERE id = ?"
+                          (list (plist-get it :opened) id)))
+        (push (cons (plist-get it :path) id) ids)))))
 
 (defconst library-ui-tests--items
-  '((:id "lib-1" :path "/lib/books/atlas.pdf" :title "Atlas of Coastal Flora"
+  '((:path "demo:atlas" :title "Atlas of Coastal Flora"
      :type book :year 2021 :source "Books" :tags ("botany" "atlas")
-     :place-text "p. 118" :opened 1798113900.0 :progress 0.42)
-    (:id "lib-2" :path "/lib/courses/roman-history/" :title "Foundations of Civic Architecture"
+     :place ((page . 118) (pages . 280)) :opened 1798113900.0)
+    (:path "demo:civic" :title "Foundations of Civic Architecture"
      :type course :year 2019 :source "Courses" :tags ("architecture" "history")
-     :place-text "Lesson 4 · 14:30" :opened 1798034000.0 :progress 0.25)
-    (:id "lib-3" :path "/lib/books/elements.pdf" :title "Éléments of Coastal Navigation"
+     :place ((part . 4) (parts-count . 16) (time . 870)) :opened 1798034000.0)
+    (:path "demo:elements" :title "Éléments of Coastal Navigation"
      :type book :year 2018 :source "Books" :tags ("botany" "coastal")
-     :place-text "p. 44" :opened 1797950000.0 :progress nil)
-    (:id "lib-4" :path "/lib/films/harbor.mkv" :title "Lanterns Over Harbor"
+     :place ((page . 44)) :opened 1797950000.0)
+    (:path "demo:harbor" :title "Lanterns Over Harbor"
      :type film :year 2020 :source "Films" :tags ("cinema")
-     :place-text nil :opened nil :progress nil))
-  "Invented fixture items for Library UI tests.")
+     :place nil :opened nil))
+  "Invented fixture items for Library UI tests over real SQLite.")
 
-(defun library-ui-tests--match-item (item parsed)
-  "Whether fixture ITEM matches PARSED query."
-  (let ((ok t))
-    (dolist (term (plist-get parsed :terms))
-      (let* ((field (plist-get term :field))
-             (vals (plist-get term :values))
-             (neg (plist-get term :not))
-             (hit (pcase field
-                    ('type (memq (plist-get item :type) vals))
-                    ('tag (cl-some (lambda (v) (member v (plist-get item :tags))) vals))
-                    ('in (member (plist-get item :source) vals))
-                    ('is (cond ((member "reading" vals) (and (plist-get item :opened) (not (plist-get item :done))))
-                               ((member "done" vals) (plist-get item :done))
-                               (t t)))
-                    ('year (cl-some (lambda (v) (eql (plist-get item :year) (string-to-number v))) vals))
-                    (_ (let ((hay (library-query-fold (plist-get item :title))))
-                         (cl-every (lambda (w) (string-search (library-query-fold w) hay)) vals))))))
-        (when (if neg hit (not hit)) (setq ok nil))))
-    ok))
-
-(defun library-ui-tests--with-fixture (items fn)
-  "Run FN in a fresh `*Library*' buffer backed by fixture ITEMS."
-  (let* ((buf (generate-new-buffer " *library-ui-test*"))
+(defun library-ui-tests--with-db (items fn)
+  "Run FN in a fresh `*Library*' buffer over a temporary SQLite core DB."
+  (let* ((dir (make-temp-file "library-ui-test-" t))
+         (library-database (expand-file-name "library.sqlite" dir))
+         (library--connection nil)
+         (library-sources nil)
+         (buf (generate-new-buffer " *library-ui-test*"))
          (opened nil))
     (unwind-protect
-        (cl-letf (((symbol-function 'library-count-by)
-                   (lambda (field &optional _q)
-                     (let ((tbl (make-hash-table :test #'equal)))
-                       (dolist (it items)
-                         (if (eq field 'tag)
-                             (dolist (tg (plist-get it :tags))
-                               (puthash tg (1+ (gethash tg tbl 0)) tbl))
-                           (let ((k (plist-get it (if (eq field 'type) :type :source))))
-                             (when k (puthash k (1+ (gethash k tbl 0)) tbl)))))
-                       (let (out)
-                         (maphash (lambda (k v) (push (cons k v) out)) tbl)
-                         (sort out (lambda (a b) (> (cdr a) (cdr b))))))))
-                  ((symbol-function 'library-continue)
-                   (lambda (limit)
-                     (seq-take (seq-filter (lambda (it) (and (plist-get it :opened) (not (plist-get it :done)))) items)
-                               limit)))
-                  ((symbol-function 'library-rows)
-                   (lambda (parsed)
-                     (let* ((kept (seq-filter (lambda (it) (library-ui-tests--match-item it parsed)) items))
-                            (rows (vconcat (mapcar (lambda (it) (list (plist-get it :path) it)) kept))))
-                       (romacs-rows-sequence rows))))
-                  ((symbol-function 'library-row-item) #'cadr)
-                  ((symbol-function 'library-item)
-                   (lambda (key)
-                     (seq-find (lambda (it) (or (equal (plist-get it :path) key) (equal (plist-get it :id) key)))
-                               items)))
-                  ((symbol-function 'library-open)
-                   (lambda (id &optional _fields) (push id opened)))
-                  ((symbol-function 'library-progress) (lambda (it) (plist-get it :progress)))
-                  ((symbol-function 'library-place-text) (lambda (it) (plist-get it :place-text))))
-          (with-current-buffer buf
-            (library-ui-mode)
-            (library-ui--load-counts)
-            (library-ui--set-query "")
-            (funcall fn (lambda () opened))))
-      (when (buffer-live-p buf) (kill-buffer buf)))))
+        (let ((ids (library-ui-tests--seed items)))
+          (cl-letf (((symbol-function 'library-open)
+                     (lambda (id &optional _fields) (push id opened))))
+            (with-current-buffer buf
+              (library-ui-mode)
+              (library-ui--load-counts)
+              (library-ui--set-query "")
+              (funcall fn ids (lambda () opened)))))
+      (when (buffer-live-p buf) (kill-buffer buf))
+      (when (sqlitep (cdr library--connection)) (sqlite-close (cdr library--connection)))
+      (delete-directory dir t))))
 
 ;;;; Tests
 
 (ert-deftest library-ui-empty-library-guides-user ()
   "An empty library renders the guidance card and omits Continue."
-  (library-ui-tests--with-fixture nil
-    (lambda (_)
+  (library-ui-tests--with-db nil
+    (lambda (_ids _opened)
       (let ((text (buffer-string)))
         (should (string-search "Your library is empty" text))
         (should (string-search "library-sources" text))
         (should-not (string-search "Continue" text))))))
 
-(ert-deftest library-ui-home-cards-progress-and-resume ()
+(ert-deftest library-ui-home-cards-subjects-progress-and-resume ()
   "Home renders Continue cards, Subjects grid, omits redundant Sources, and RET resumes."
-  (library-ui-tests--with-fixture library-ui-tests--items
-    (lambda (opened-fn)
+  (library-ui-tests--with-db library-ui-tests--items
+    (lambda (ids opened-fn)
       (let ((text (buffer-string)))
         (should (string-search "Continue" text))
         (should (string-search "Atlas of Coastal Flora" text))
@@ -194,70 +102,67 @@
               (when (eq (car-safe disp) 'space)
                 (should-not (plist-get (cdr disp) :height))))
             (setq pos (next-single-property-change pos 'display nil (point-max)))))
-        ;; Item 3 has nil progress: its card has no `━' bar on its text.
-        (let ((card3 (library-ui--continue-card (nth 2 library-ui-tests--items) 34 nil)))
+        ;; Item 3 has page 44 without total pages: library-progress is nil -> no bar.
+        (let* ((it3 (library-item "demo:elements"))
+               (card3 (library-ui--continue-card it3 34 nil)))
+          (should-not (library-progress it3))
           (should-not (seq-some (lambda (l) (string-search "━" l)) (plist-get card3 :lines))))
-        ;; RET right after open resumes the first Continue item.
+        ;; RET right after open resumes the most recent Continue item.
         (library-ui-open)
-        (should (equal (funcall opened-fn) '("lib-1")))))))
+        (should (equal (funcall opened-fn) (list (cdr (assoc "demo:atlas" ids)))))))))
 
-(ert-deftest library-ui-quiet-sources-and-header-no-query-repeat ()
-  "Quiet Sources line appears only for distinct source names; header omits query text."
-  (should-not (library-ui--distinct-sources '(("Books" . 10) ("Films" . 2)) '((book . 10) (film . 2))))
-  (should (library-ui--distinct-sources '(("Research" . 10) ("Films" . 2)) '((book . 10) (film . 2))))
-  (library-ui-tests--with-fixture library-ui-tests--items
-    (lambda (_)
-      (library-ui--set-query "type:book coastal")
-      (should-not (string-search "type:book" (library-ui--header)))
-      ;; Selected row preserves nested tag boxes (depth 2 <= 4).
-      (should library-ui--sel-ov)
-      (should library-ui--sel-inner-ovs)
-      (dolist (ov library-ui--sel-inner-ovs)
-        (should (<= (length (overlay-get ov 'romacs-block)) 4))))))
-
-(ert-deftest library-ui-results-highlight-backlinks-and-unknown ()
-  "Results highlight folded matches, show inline preview with backlinks, and warn on unknown fields."
-  (let ((library-backlinks-functions
-         (list (lambda (id)
-                 (when (equal id "lib-1")
-                   '(:nodes ("n1" "n2" "n3") :themata (1 2 3 4)
-                     :titles ("Salt marshes" "Dune flora")))))))
-    (library-ui-tests--with-fixture library-ui-tests--items
-      (lambda (_)
-        ;; Accented title match highlighting.
+(ert-deftest library-ui-results-highlight-backlinks-unknown-and-sel-tags ()
+  "Results highlight folded matches, preserve selected tag boxes, show backlinks, and warn on unknown."
+  (library-ui-tests--with-db library-ui-tests--items
+    (lambda (ids _opened)
+      (let* ((atlas-id (cdr (assoc "demo:atlas" ids)))
+             (library-backlinks-functions
+              (list (lambda (id)
+                      (when (equal id atlas-id)
+                        '(:nodes ("n1" "n2" "n3") :themata (1 2 3 4)
+                          :titles ("Salt marshes" "Dune flora")))))))
+        ;; Accented title match highlighting via real `library-query-fold'.
         (library-ui--set-query "type:book elements")
         (let* ((buf-str (buffer-string))
                (pos (string-search "Éléments" buf-str)))
           (should pos)
           (should (eq (get-text-property pos 'face buf-str) 'library-ui-match)))
-        ;; Inline preview card with Gnosis backlinks hook.
+        ;; Inline preview card with Gnosis backlinks, no query repeat in header, and nested tag boxes.
         (library-ui--set-query "type:book coastal")
         (let ((text (buffer-string)))
           (should (string-search "3 notes" text))
           (should (string-search "4 cards" text))
-          (should (string-search "Salt marshes, Dune flora" text)))
-        ;; Unknown field displays warning without signaling or hiding matches.
+          (should (string-search "Salt marshes, Dune flora" text))
+          (should-not (string-search "type:book" (library-ui--header)))
+          (should library-ui--sel-ov)
+          (should library-ui--sel-inner-ovs)
+          (dolist (ov library-ui--sel-inner-ovs)
+            (should (<= (length (overlay-get ov 'romacs-block)) 4))))
+        ;; Unknown field warns without signaling or hiding matches.
         (library-ui--set-query "bogus:123 coastal")
         (let ((text (buffer-string)))
           (should (string-search "Unknown: bogus:123" text))
           (should (string-search "Atlas of Coastal Flora" text)))))))
 
+(ert-deftest library-ui-quiet-sources-only-when-distinct ()
+  "Quiet Sources line shows only when source names convey info beyond types."
+  (should-not (library-ui--distinct-sources '(("Books" . 10) ("Films" . 2)) '((book . 10) (film . 2))))
+  (should (library-ui--distinct-sources '(("Research" . 10) ("Films" . 2)) '((book . 10) (film . 2)))))
+
 (ert-deftest library-ui-narrow-window-stacks-and-fits ()
   "Narrow windows stack cards, wrap type chips, and drop overflow columns cleanly."
-  (library-ui-tests--with-fixture library-ui-tests--items
-    (lambda (_)
-      (cl-letf (((symbol-function 'romacs-list-columns) (lambda (_) 42)))
+  (library-ui-tests--with-db library-ui-tests--items
+    (lambda (_ids _opened)
+      (cl-letf (((symbol-function 'library-ui--body-width) (lambda () 42)))
         (library-ui--set-query "")
-        ;; Narrow Home stacks 3 Continue cards (blank lines between stacked card rows).
         (should (string-search "Atlas of Coastal Flora" (buffer-string)))
         (library-ui--set-query "coastal")
-        ;; Narrow results drop tag chips so titles stay visible without errors.
-        (let ((row (library-ui--result-row (car library-ui-tests--items) '("coastal") 42)))
+        (let ((row (library-ui--result-row (library-item "demo:atlas") '("coastal") 42)))
           (should (<= (string-width row) 44))
           (should-not (string-search "botany" row)))))))
 
-(ert-deftest library-ui-icon-styles-and-emoji-override ()
-  "Icon style switches cleanly, emoji chips stay on one line at desktop width, and string :icon wins."
+(ert-deftest library-ui-icon-styles-and-emoji-single-line ()
+  "`library-icons' switches cleanly, emoji chips stay on one line at desktop width, and string :icon wins."
   (let ((library-icons 'emoji))
     (should (equal (library-ui--type-icon 'book) "📖"))
     (should (equal (library-ui--type-icon 'film) "🎬"))
@@ -269,26 +174,21 @@
         (library-types '((book :label "Book" :plural "Books" :icon "📚"))))
     (should (equal (library-ui--type-icon 'book) "📚"))))
 
-(ert-deftest library-ui-completion-table-affixates-icons-and-counts ()
-  "Completion table preserves boundaries, order, icons, and formatted counts."
-  (cl-letf (((symbol-function 'library-query-complete)
-             (lambda (text _pos)
-               (if (string-suffix-p "type:" text)
-                   (list (- (length text) 5) (length text)
-                         '(("type:book" 23000 library-book)
-                           ("type:film" 522 library-film)))
-                 (list 0 (length text) nil)))))
-    (let* ((library-icons 'emoji)
-           (table (library-ui--complete-table))
-           (cands (all-completions "tag:botany type:" table))
-           (bounds (completion-boundaries "tag:botany type:" table nil " rest"))
-           (meta (completion-metadata "tag:botany type:" table nil))
-           (aff (cdr (assq 'affixation-function meta)))
-           (rows (funcall aff cands)))
-      (should (equal cands '("type:book" "type:film")))
-      (should (equal bounds '(11 . 0)))
-      (should (string-search "📖" (nth 1 (car rows))))
-      (should (string-search "23,000" (nth 2 (car rows)))))))
+(ert-deftest library-ui-completion-table-uses-real-core ()
+  "Completion over real `library-query-complete' preserves boundaries, icons, and counts."
+  (library-ui-tests--with-db library-ui-tests--items
+    (lambda (_ids _opened)
+      (let* ((library-icons 'emoji)
+             (table (library-ui--complete-table))
+             (cands (all-completions "tag:botany type:" table))
+             (bounds (completion-boundaries "tag:botany type:" table nil " rest"))
+             (meta (completion-metadata "tag:botany type:" table nil))
+             (aff (cdr (assq 'affixation-function meta)))
+             (rows (funcall aff cands)))
+        (should (equal cands '("book" "course" "film")))
+        (should (equal bounds '(16 . 0)))
+        (should (string-search "📖" (nth 1 (car rows))))
+        (should (string-search "2" (nth 2 (car rows))))))))
 
 (ert-deftest library-ui-help-key-menu-which-key-and-evil ()
   "`C-h i' dispatches per `library-info-command' and Evil list keys activate."
