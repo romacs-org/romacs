@@ -580,6 +580,21 @@ changed one is refused, for the fence's indentation as for the body."
       (romacs-markdown-code-finish))
     (should (equal (buffer-string) "> ~~~~md\n> a\n> ~~~\n> b\n> ~~~~\n"))))
 
+(ert-deftest romacs-markdown-code-edit-lengthens-fence-on-a-tabbed-run ()
+  ;; Behind `> ' the tab is two columns wide, and the run would close the block.
+  (dolist (foo '("  > foo" "> foo"))
+    (romacs-markdown-code-tests--with (concat "> ~~~|\n" foo "\n> bar\n> ~~~\n")
+      (romacs-markdown-code-tests--editing
+        (goto-char (point-min))
+        (search-forward "foo")
+        (replace-match "\t~~~" t t)
+        (romacs-markdown-code-finish))
+      (goto-char (point-min))
+      (search-forward "~~~")
+      (should (equal (romacs-markdown-code-text (romacs-markdown-code-at (point))) "\t~~~\nbar\n"))
+      (should (string-prefix-p "> ~~~~\n" (buffer-string)))
+      (should (string-suffix-p "> ~~~~\n" (buffer-string))))))
+
 ;;; Indenting
 
 (ert-deftest romacs-markdown-code-tab-indents-as-its-language ()

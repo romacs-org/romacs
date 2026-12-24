@@ -116,9 +116,11 @@ given per-line PREFIXES."
       (cons ch (skip-chars-forward (char-to-string ch))))))
 
 (defun romacs-markdown-code--needed-fence (text ch min-len)
-  "Fence length >= MIN-LEN of character CH so no line in TEXT closes it."
+  "Fence length >= MIN-LEN of character CH so no line in TEXT closes it.
+A tab before a run counts too: behind a quote's prefix it can be under four
+columns wide."
   (let ((max-run 0)
-        (re (format "^ \\{0,3\\}\\(%c\\{3,\\}\\)[ \t]*\r?$" ch))
+        (re (format "^[ \t]\\{0,3\\}\\(%c\\{3,\\}\\)[ \t]*\r?$" ch))
         (pos 0))
     (while (string-match re text pos)
       (setq max-run (max max-run (- (match-end 1) (match-beginning 1)))
