@@ -70,7 +70,9 @@ fn ink_over_background(in: VertexOutput, coverage: vec3<f32>) -> vec4<f32> {
     let span = fg - bg;
     let differs = abs(span) > vec3(0.0001);
     let way = select(vec3(0.0), (wanted - bg) / select(vec3(1.0), span, differs), differs);
-    let alpha = clamp(max(way.r, max(way.g, way.b)), 0.0, 1.0);
+    // Up to a step a half float holds: a GPU hands its blend no more, and the
+    // ink makes up for just the alpha that is used.
+    let alpha = clamp(ceil(max(way.r, max(way.g, way.b)) * 2048.0) / 2048.0, 0.0, 1.0);
     // The pixels a clip's edge crosses are its rim's: ink stays out of them.
     let opacity = uniforms.content_alpha * step(1.0, clip_coverage(in.clip_position.xy));
     return vec4<f32>(wanted - (1.0 - alpha) * bg, alpha) * opacity;

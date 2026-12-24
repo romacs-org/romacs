@@ -385,3 +385,49 @@ fn a_rounded_layers_content_leaves_its_hairline_whole_at_a_scale_of_two() {
         }
     }
 }
+
+/// The pixels of two lines of text in INK on PAPER, sRGB pixels both.
+fn words(h: &mut Harness, ink: u32, paper: u32) -> Vec<u8> {
+    let (ink, paper) = (Color::from_pixel(ink), Color::from_pixel(paper));
+    let mut frame = FrameGlyphBuffer::with_size(SIZE.0, SIZE.1);
+    frame.background = paper;
+    let face = FaceId::new(33);
+    frame.set_face_with_font(face, ink, Some(paper), "monospace", 400, false, 14.0, 0, None, 0, None, 0, None);
+    let mut builder = romacs_display_protocol::FrameGlyphBuilder::new(&mut frame);
+    builder.set_draw_context(DisplayWindowId::new(1), GlyphRowRole::Text, None);
+    for (y, line) in [(4.0, "gW&s%"), (34.0, "ax/@k")] {
+        for (col, ch) in line.chars().enumerate() {
+            // Apart, so that no pixel holds the ink of two.
+            builder.add_char(ch, (4.0 + 18.0 * px::count(col), y, builder.slot_row(y)), (10.0, 18.0, 14.0), face, romacs_display_protocol::BoxVerticalEdges::Both);
+        }
+    }
+    h.atlas.set_current_frame_fonts(frame.font_bindings());
+    super::row_cache_test::whole(h, &frame, 1.0, false)
+}
+
+/// Defect: text blended in linear light, too thin or too bold, or a channel
+/// its two colours share tinted. Each channel is mixed in sRGB by its own
+/// share of the mask, which white text on black shows as it is.
+#[test]
+fn text_at_rest_is_its_two_colours_mixed_as_gnu_mixes_them() {
+    let Some(mut h) = try_harness() else {
+        eprintln!("SKIP: no GPU adapter");
+        return;
+    };
+    let mask = words(&mut h, 0x00ff_ffff, 0);
+    let partly = mask.chunks_exact(4).filter(|p| p[..3].iter().any(|&c| (32..224).contains(&c))).count();
+    assert!(partly > 100, "soft edges to compare, not {partly}");
+    for (ink, paper) in [(0x0000_0000, 0x00ff_ffff), (0x00d8_dee9, 0x002e_3440), (0x0080_40ff, 0x0080_ff40), (0x00ff_4040, 0x00fd_f6e3), (0x0030_3030, 0x0028_2828), (0, 0x0080_8080), (0x002e_3440, 0x00e6_ecfa)] {
+        let shown = words(&mut h, ink, paper);
+        for (at, (got, mask)) in shown.chunks_exact(4).zip(mask.chunks_exact(4)).enumerate() {
+            assert_eq!(got[3], 255, "pixel {at}");
+            // Blue first, as the target stores them and a pixel value ends.
+            for channel in 0..3 {
+                let [ink, paper] = [ink, paper].map(|pixel| f32::from(pixel.to_le_bytes()[channel]));
+                let mixed = paper + (ink - paper) * f32::from(mask[channel]) / 255.0;
+                let off = (f32::from(got[channel]) - mixed).abs();
+                assert!(off <= 1.0, "{ink} on {paper}, channel {channel} of pixel {at}: {} for {mixed}, mask {}", got[channel], mask[channel]);
+            }
+        }
+    }
+}
