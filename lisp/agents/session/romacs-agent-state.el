@@ -18,6 +18,7 @@
 (require 'romacs-agent-transport)
 (require 'romacs-agent-ends)
 (require 'romacs-agent-journal)
+(require 'romacs-agent-asks)
 (require 'romacs-agent-checkpoint)
 (require 'romacs-agent-status)
 (require 'romacs-agent-index)
@@ -417,29 +418,13 @@ A new run can be the first evidence that the earlier supervisor died."
         (romacs-agent-permission-mode session) nil
         (romacs-agent-startup-pending session) nil))
 
-(defun romacs-agent--ask-says (event)
-  "What EVENT, a request, asks in a line, as (TOOL . TEXT): the call it
-wants to make, by what it acts on; TOOL nil for a question or a plan."
-  (let ((input (plist-get event :input)) (questions (plist-get event :questions)))
-    (cond (questions (cons nil (car (split-string (or (caar questions) "") "\n" t))))
-          ((plist-get event :plan) (cons nil nil))
-          (t (cons (plist-get event :tool)
-                   (when-let* (((hash-table-p input))
-                               (text (cl-loop for key in '("command" "file_path" "path" "url" "query" "description")
-                                              for value = (gethash key input)
-                                              when (and (stringp value) (not (string-blank-p value))) return value)))
-                     (car (split-string text "\n" t))))))))
-
 (defun romacs-agent--apply-approval-event (session event)
   "Register what the user must answer in EVENT or arrange the policy reply."
   (let ((id (plist-get event :request-id)))
     (if (romacs-agent--auto-answer-p session event)
         (when (and romacs-agent--auto-answer-function (romacs-agent--live-p session))
           (run-at-time 0 nil romacs-agent--auto-answer-function session id))
-      (romacs-agent--set-asks session (cons id (romacs-agent-asks session)))
-      (romacs-agent--apply-driver-state session (list :ask-says (cons id (romacs-agent--ask-says event))))
-      (when (plist-get event :questions)
-        (romacs-agent--set-questions session (cons id (romacs-agent-questions session))))
+      (romacs-agent--add-ask session id event)
       (setf (romacs-agent-state session) 'waiting-approval))))
 
 (defun romacs-agent--apply-answered-event (session id)
