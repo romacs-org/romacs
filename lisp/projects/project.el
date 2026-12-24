@@ -1077,11 +1077,6 @@ If TIMEOUT is nil, the cache is not invalidated."
 
 ;;;###autoload (define-key ctl-x-map "p" project-prefix-map)
 
-;; We can't have these place-specific maps inherit from
-;; project-prefix-map because project--other-place-command needs to
-;; know which map the key binding came from, as if it came from one of
-;; these maps, we don't want to set display-buffer-overriding-action
-
 (defvar project-other-window-map
   (let ((map (make-sparse-keymap)))
     (define-key map "\C-o" #'project-display-buffer)
