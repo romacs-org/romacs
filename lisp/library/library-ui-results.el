@@ -100,17 +100,10 @@ out again, in a way that takes several times as long for each key."
                                        :edge t :radius 9 :extent 'inline :bleed bleed))
             " ")))
 
-(defconst library-ui-results--short-tag 16 "The columns a short tag has at most.")
-
-(defun library-ui-results--short-p (tag)
-  "Whether TAG is a short one."
-  (<= (string-width tag) library-ui-results--short-tag))
-
 (defun library-ui-results--chips (tags layout)
   "Those of TAGS that fit in LAYOUT, or nil: short ones first, else a long one cut."
   (when-let* ((room (plist-get layout :tags)) (tags) (made library-ui-results--made)
-              (tags (append (seq-filter #'library-ui-results--short-p tags)
-                            (seq-remove #'library-ui-results--short-p tags))))
+              (tags (library-ui--short-first tags)))
     (when (> (hash-table-count made) 1000) (clrhash made))
     (romacs-ui-fit-chips
      (mapcar (lambda (tag)
@@ -119,18 +112,23 @@ out again, in a way that takes several times as long for each key."
              (cons (romacs-truncate (car tags) (- room 3 (if (cdr tags) 4 0))) (cdr tags)))
      room)))
 
-(defun library-ui-results--icon (type layout)
-  "The icon of TYPE, which LAYOUT keeps."
-  (with-memoization (gethash type (plist-get layout :icons))
-    (let ((icon (library-ui--icon type 'romacs-ui-accent)))
+(defun library-ui-results--icon (spec layout &optional face)
+  "The icon of SPEC, an item's type or a role, in FACE; LAYOUT keeps it."
+  (with-memoization (gethash spec (plist-get layout :icons))
+    (let ((icon (library-ui--icon spec (or face 'romacs-ui-accent))))
       (if (string-empty-p icon) " " icon))))
+
+(defun library-ui-results--place (item layout)
+  "Where ITEM was left, or a check mark when it is done, or nil."
+  (if (plist-get item :done) (library-ui-results--icon 'check layout 'library-ui-muted)
+    (when-let* ((place (library-place-text item)))
+      (library-ui--muted (romacs-truncate place 11)))))
 
 (defun library-ui-results-line (item layout)
   "ITEM's line, as LAYOUT has it."
   (let* ((lead (concat "   " (library-ui-results--icon (plist-get item :type) layout) "  "))
          (place-end (plist-get layout :place))
-         (place (and place-end (not (plist-get item :done)) (library-place-text item)))
-         (place (and place (library-ui--muted (romacs-truncate place 11))))
+         (place (and place-end (library-ui-results--place item layout)))
          (year-at (plist-get layout :year)) (year (and year-at (plist-get item :year)))
          (chips (library-ui-results--chips (plist-get item :tags) layout))
          (title (library-ui-results--title

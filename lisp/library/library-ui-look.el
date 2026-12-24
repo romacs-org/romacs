@@ -140,6 +140,13 @@
   "Format integer N with thousands commas."
   (replace-regexp-in-string "\\B\\(?:[0-9]\\{3\\}\\)+\\'" ",\\&" (number-to-string n)))
 
+(defconst library-ui--short-tag 16 "The columns a short tag has at most.")
+
+(defun library-ui--short-first (tags)
+  "TAGS with the short ones first, each group as it was."
+  (let ((short (lambda (tag) (<= (string-width tag) library-ui--short-tag))))
+    (append (seq-filter short tags) (seq-remove short tags))))
+
 (defun library-ui--ago (ts)
   "Short relative age for Unix timestamp TS, or nil."
   (when (numberp ts)

@@ -111,6 +111,11 @@ Idle timers run in no batch session by themselves."
            do (execute-kbd-macro (kbd "TAB"))
            finally (library-ui-tests--settle)))
 
+(defun library-ui-tests--about ()
+  "What Home says of the manual selected."
+  (mapconcat (lambda (o) (or (overlay-get o 'after-string) ""))
+             (overlays-in (point-min) (point-max))))
+
 ;;;; What a command acts on
 
 (ert-deftest library-ui-tag-is-the-selected-items ()
@@ -137,7 +142,12 @@ Idle timers run in no batch session by themselves."
     (should (plist-get (library-item "demo:book-003") :done))
     (should-not (string-search "Book 003" (buffer-string)))
     (should (equal (library-ui-tests--result-count) '(5)))
-    (should (equal (library-ui-tests--selected) "Book 004"))))
+    (should (equal (library-ui-tests--selected) "Book 004"))
+    ;; Where it has room for the place an item was left, its row says so.
+    (cl-flet ((row (path) (library-ui-results-line (library-item path)
+                                                   (library-ui-results--layout nil 100))))
+      (should (string-search (library-ui--icon 'check) (row "demo:book-003")))
+      (should-not (string-search (library-ui--icon 'check) (row "demo:book-004"))))))
 
 (ert-deftest library-ui-one-item-changed-is-one-row-drawn ()
   (library-ui-tests--with (library-ui-tests--books 99)
@@ -206,9 +216,26 @@ Idle timers run in no batch session by themselves."
       (should-not (funcall open t))
       (should (funcall open nil))
       (should (string-search "Looking at your folders" (buffer-string)))
+      (should-not (string-search "refresh" (library-ui--header)))
       (while library--scan (isolate-poll) (accept-process-output nil 0.01))
       (should (string-search "Your library is empty" (buffer-string)))
       (should-not (funcall open nil)))))
+
+(ert-deftest library-ui-manuals-are-there-before-any-item ()
+  "While the first scan runs too; what it finds then shows from the start."
+  (library-ui-tests--with nil
+    (dolist (library--scan '(nil t))
+      (library-ui)
+      (library-ui-tests--stop "Media")
+      (should (equal (library-ui-home-stop) '(manual . "Media")))
+      (should (string-search "Media: " (library-ui-tests--about))))
+    (library-ui-tests--keys "RET")
+    (should-not (derived-mode-p 'library-ui-mode))
+    (library-ui)
+    (library-ui-tests--add (library-ui-tests--books 2))
+    (run-hooks 'library-refresh-hook)
+    (should (= (window-start) (point-min)))
+    (should (equal (library-ui-home-stop) '(type)))))
 
 ;;;; Results
 
@@ -480,7 +507,10 @@ Idle timers run in no batch session by themselves."
          (line (nth 3 (split-string (library-ui-home--subjects facts 4 2 138) "\n"))))
     ;; Of 34 columns 5 part a name from what is next to it, and 3 are its count's.
     (should (string-match-p "\\`  charts-and-sailing-direct… +120 " (substring-no-properties line)))
-    (should (= 4 (cl-count ?… line)))))
+    (should (= 4 (cl-count ?… line)))
+    ;; A short one has its count beside it all the same.
+    (let ((facts (list :tag-count 2 :tags `(("tides" . 3) (,name . 1200)))))
+      (should (string-match-p "^  tides  3 " (library-ui-home--subjects facts 2 2 138))))))
 
 (ert-deftest library-ui-home-tells-what-a-manual-is-about ()
   "On a line there is for it, but in a window with no room for one."
@@ -493,8 +523,7 @@ Idle timers run in no batch session by themselves."
     (let ((text (buffer-string)))
       (library-ui-tests--stop "Media")
       (library-ui--sync)
-      (should (string-search "Media: " (mapconcat (lambda (o) (or (overlay-get o 'after-string) ""))
-                                                  (overlays-in (point-min) (point-max)))))
+      (should (string-search "Media: " (library-ui-tests--about)))
       (should (equal text (buffer-string))))))
 
 (ert-deftest library-ui-a-scrolled-window-says-what-is-searched ()
@@ -585,7 +614,9 @@ Idle timers run in no batch session by themselves."
           (dolist (line (cdr lines)) (should (<= (string-width line) width))))))
     (should (equal (substring-no-properties
                     (nth 1 (library-ui-preview-lines
-                            '(:title "Tagged" :tags ("sand" "shore" "tides" "dunes")) 17 nil t)))
+                            '(:title "Tagged" :tags ("sailing-directions" "sand" "shore" "tides"))
+                            17 nil t)))
+                   ;; The short ones first, as in the rows.
                    "sand, shore +2"))))
 
 ;;;; What links to an item

@@ -167,19 +167,14 @@
                     id help))
 
 (defun library-ui-home--tag-cells (tags room)
-  "TAGS, (NAME . COUNT), as cells of ROOM columns, their counts in a column."
-  (let* ((counts (mapcar (lambda (tag) (library-ui--count (cdr tag))) tags))
-         (count-width (seq-max (mapcar #'length counts)))
-         (name-width (min (max 8 (- room count-width 2))
-                          (seq-max (mapcar (lambda (tag) (string-width (car tag))) tags)))))
-    (cl-mapcar (pcase-lambda (`(,tag . ,_) count)
-                 (let* ((name (romacs-truncate tag name-width))
-                        (gap (+ 2 (- name-width (string-width name))
-                                (- count-width (length count)))))
-                   (library-ui-home--entry
-                    (concat name (make-string gap ?\s) (library-ui--muted count))
-                    (cons 'tag tag) (format "Show what is tagged %s" tag))))
-               tags counts)))
+  "TAGS, (NAME . COUNT), as cells of ROOM columns, each count after its name."
+  (mapcar (pcase-lambda (`(,tag . ,count))
+            (let ((count (library-ui--count count)))
+              (library-ui-home--entry
+               (concat (romacs-truncate tag (max 8 (- room (length count) 2))) "  "
+                       (library-ui--muted count))
+               (cons 'tag tag) (format "Show what is tagged %s" tag))))
+          tags))
 
 ;;;; All of it
 
@@ -218,7 +213,7 @@
   "What the screen says of a Library with nothing in it, or nothing yet."
   (pcase-let ((`(,head . ,text)
                (if (library-refreshing-p)
-                   '("Looking at your folders" . "What is in them shows here when that is done.")
+                   '("Looking at your folders" . "Items appear here once your folders are read.")
                  (cons "Your library is empty"
                        (concat "Add a folder to " (propertize "library-sources" 'face 'bold)
                                " and press \\[library-ui-refresh] to scan,"
@@ -259,21 +254,21 @@
 
 (defun library-ui-home-text (facts width height)
   "Home, of FACTS, `library-ui-home-read''s, for a window WIDTH by HEIGHT."
-  (pcase-let* (((map :total :tags :manuals) facts))
-    (if (= total 0) (concat "\n" (library-ui-home--empty))
-      (let* ((columns (library-ui-home--columns-for (max (length tags) (length manuals)) width))
-             (sources (library-ui-home--sources facts width))
-             (top (library-ui-home--top facts width))
-             (grid (library-ui-home--manual-lines manuals columns width))
-             (sources (if sources (concat "\n" sources "\n") ""))
-             ;; A line kept empty for what the manual selected is about.
-             (about (concat "\n  " (propertize " " 'library-ui-about t) "\n"))
-             ;; What the rest and a heading leave, six lines at least.
-             (rows (- height 3 (cl-count ?\n (concat top grid about sources))))
-             (subjects (library-ui-home--subjects facts columns (max 6 rows) width)))
-        (concat top subjects grid
-                (if (<= (cl-count ?\n (concat top subjects grid about sources)) height) about "")
-                sources)))))
+  (pcase-let* (((map :total :tags :manuals) facts)
+               (columns (library-ui-home--columns-for (max (length tags) (length manuals)) width))
+               (sources (library-ui-home--sources facts width))
+               (top (if (= total 0) (concat "\n" (library-ui-home--empty))
+                      (library-ui-home--top facts width)))
+               (grid (library-ui-home--manual-lines manuals columns width))
+               (sources (if sources (concat "\n" sources "\n") ""))
+               ;; A line kept empty for what the manual selected is about.
+               (about (concat "\n  " (propertize " " 'library-ui-about t) "\n"))
+               ;; What the rest and a heading leave, six lines at least.
+               (rows (- height 3 (cl-count ?\n (concat top grid about sources))))
+               (subjects (library-ui-home--subjects facts columns (max 6 rows) width)))
+    (concat top subjects grid
+            (if (<= (cl-count ?\n (concat top subjects grid about sources)) height) about "")
+            sources)))
 
 ;;;; Its stops
 
@@ -354,12 +349,17 @@ A click may leave it between two."
 
 (defun library-ui-home-places ()
   "Where each window showing Home is: ((WINDOW ID CELL LINES)...).
-ID is its stop's, at CELL, LINES from the window's first line."
+ID is its stop's, at CELL, LINES from the window's first line, or nil for one
+that shows Home from its start.  CELL is nil at the first of an empty Library's
+manuals: point was put there, and goes elsewhere once there are items."
   (mapcar (lambda (window)
-            (let ((id (library-ui-home-stop (window-point window))))
-              (list window id (library-ui-home--cell id)
-                    (count-lines (window-start window)
-                                 (save-excursion (goto-char (window-point window)) (pos-bol))))))
+            (let* ((id (library-ui-home-stop (window-point window)))
+                   (cell (library-ui-home--cell id)))
+              (list window id
+                    (unless (and (eq (car-safe id) 'manual) (equal cell '(0 . 0))) cell)
+                    (unless (= (window-start window) (point-min))
+                      (count-lines (window-start window)
+                                   (save-excursion (goto-char (window-point window)) (pos-bol)))))))
           (get-buffer-window-list nil nil t)))
 
 (defun library-ui-home-go-back (places)
@@ -370,7 +370,10 @@ A stop that is no more is taken for the one where it was."
                library-ui-home--grid cell)
       (pcase-let* ((`(,line . ,place) (or (library-ui-home--cell id) cell))
                    (at (library-ui-home--at line place)))
-        (set-window-start window (save-excursion (goto-char at) (forward-line (- lines)) (point)) t)
+        (set-window-start window
+                          (if lines (save-excursion (goto-char at) (forward-line (- lines)) (point))
+                            (point-min))
+                          t)
         (set-window-point window at)
         (when (eq window (selected-window)) (goto-char at))))))
 

@@ -51,7 +51,8 @@ the notes' titles.")
                (told (romacs-truncate told width)))
     (and (or fields tags)
          (concat told (and tags (library-ui-preview--named
-                                 tags (max 4 (- width (string-width told)))))))))
+                                 (library-ui--short-first tags)
+                                 (max 4 (- width (string-width told)))))))))
 
 (defun library-ui-preview--place (item)
   "Where ITEM was left, in words, or nil."
