@@ -79,6 +79,16 @@ A tentative local write (turn-open sent) is not proof of a new turn."
   (or (> (or (romacs-agent-input-seq session) 0) (romacs-agent-done-seq session))
       (eq (plist-get (romacs-agent-driver-state session) :turn-open) t)))
 
+(defconst romacs-agent--stop-exit '(:type exit :status "Stopped by the user" :stopped t))
+
+(defun romacs-agent--stop-note (session turn)
+  "Honor a stop of SESSION's TURN only once, before a later run."
+  (when (and (integerp turn) (> turn (romacs-agent-done-seq session))
+             (romacs-agent--open-work-p session)
+             (< (or (plist-get (romacs-agent-driver-state session) :run) 0) turn)
+             (not (romacs-agent-cancelled session)))
+    romacs-agent--stop-exit))
+
 (defun romacs-agent--owe-input (session own)
   "Mark delegated work before SESSION sends OWN, including continuations.
 A deferred write is still owed.  Only payment or recovery clears the
@@ -110,8 +120,8 @@ For BACKGROUND, count only tasks that can continue after turn end."
   "Keep SESSION's turn end for its parent, when it has one.
 Exclude Romacs's maintenance turns, but report work after a handoff or a
 usage limit.
-Each end is (SEQ RESULT FAILED ANSWERS [SUBAGENT]), ANSWERS the id of the message
-the turn began with.  One TOLD already says nothing: it wakes nobody."
+Each end is (SEQ RESULT FAILED ANSWERS [SUBAGENT]).  ANSWERS identifies
+the opening message.  An end already TOLD wakes nobody."
   (when (and (plist-get (romacs-agent-options session) :parent)
              (romacs-agent--work-turn-p (romacs-agent-own-turn session)))
     (push (cl-list* (romacs-agent-done-seq session) (unless told (romacs-agent-reply session))
@@ -165,24 +175,24 @@ read or written here: an end is checked against it without reading it.")
         (or (gethash session romacs-agent-tools--woken-seqs)
             (puthash session (or seq 0) romacs-agent-tools--woken-seqs)))))
 
-(declare-function romacs-agent-tools--owed-paid "romacs-agent-wake" (session))
 (declare-function romacs-agent--summary-stale "romacs-agent-summary-cache" (id))
 
-(defun romacs-agent-tools--receive-ends (ends)
-  "Publish all ENDS in a wake before any receipt or settlement can wait.
-Validation already read each child's receipt.  Save just its newest."
+(defun romacs-agent-tools--publish-ends (ends)
+  "Publish all ENDS in memory and return the children with new receipts.
+Validation has already read each child's last receipt."
   (let ((changed (make-hash-table :test #'eq)))
     (pcase-dolist (`(,child ,seq . ,_) ends)
       (when (> seq (gethash child romacs-agent-tools--woken-seqs 0))
         (puthash child seq romacs-agent-tools--woken-seqs)
         (puthash child t changed)
         (romacs-agent--summary-stale (romacs-agent-id child))))
-    (maphash (lambda (child _)
-               (romacs-mcp-write-private
-                (romacs-agent-tools--woken-file child)
-                (lambda () (insert (number-to-string (gethash child romacs-agent-tools--woken-seqs)))))
-               (romacs-agent-tools--owed-paid child))
-             changed)))
+    (hash-table-keys changed)))
+
+(defun romacs-agent-tools--write-woken (child)
+  "Save CHILD's newest wake receipt after preparing the temporary file."
+  (romacs-mcp-write-private
+   (romacs-agent-tools--woken-file child)
+   (lambda () (insert (number-to-string (gethash child romacs-agent-tools--woken-seqs))))))
 
 (defvar romacs-agent-tools--answered (make-hash-table :test #'equal)
   "A child's id to a table of its turn ends' seqs a `wait' answered with,

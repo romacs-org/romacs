@@ -654,16 +654,6 @@ caught up with counts as seen, not news."
                                                          (romacs-agent-harness session))
                                   (plist-get event :models))))))
 
-(defconst romacs-agent--stop-exit '(:type exit :status "Stopped by the user" :stopped t))
-
-(defun romacs-agent--stop-note (session turn)
-  "Honor a stop of SESSION's TURN only once, before a later run."
-  (when (and (integerp turn) (> turn (romacs-agent-done-seq session))
-             (romacs-agent--open-work-p session)
-             (< (or (plist-get (romacs-agent-driver-state session) :run) 0) turn)
-             (not (romacs-agent-cancelled session)))
-    romacs-agent--stop-exit))
-
 (defun romacs-agent--apply-record-event (session event &optional next)
   "Apply EVENT's bookkeeping and return its public event, if any.
 SESSION owns the bookkeeping.  NEXT names the parent of a streamed delta."

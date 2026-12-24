@@ -52,6 +52,8 @@
                                              (concat "XDG_RUNTIME_DIR=" run))
                                        process-environment))
           (romacs-agent--sessions (make-hash-table :test #'equal))
+          ;; Each seeded directory reuses the same id.
+          (romacs-agent-tools--answered (make-hash-table :test #'equal))
           (dir (expand-file-name romacs-agent-kept-tests--id (romacs-agent--state-root))))
      (make-directory dir t)
      (romacs-agent--write-json
@@ -180,7 +182,6 @@
           (let* ((romacs-agent--children (make-hash-table :test #'equal))
                  (romacs-agent--requests (make-hash-table :test #'equal))
                  (romacs-agent-tools--pending (make-hash-table :test #'equal))
-                 (romacs-agent-tools--answered (make-hash-table :test #'equal))
                  (romacs-agent-tools--waking (make-hash-table :test #'equal))
                  (id (romacs-agent--uuid))
                  (parent (romacs-agent--make :id id :dir root :harness harness :harness-session "native"
@@ -273,6 +274,10 @@
           (should (romacs-agent--partial-ends-p child))
           (should (romacs-agent--owed-p child))
           (should-not (gethash "parent" romacs-agent-tools--pending))
+          (setf (romacs-agent-seq child) 3)
+          (romacs-agent--run-hook 'romacs-agent-replay-aborted-functions child)
+          (should (romacs-agent--partial-ends-p child))
+          (should (romacs-agent--owed-p child))
           (setf (romacs-agent-seq child) 6 (romacs-agent-caught-up child) t)
           (romacs-agent--recover-owed-ends child)
           (romacs-agent-tools--wake-replayed child)
@@ -352,7 +357,6 @@
       (romacs-agent-kept-tests--with
         (let* ((id (romacs-agent--uuid)) (parent (romacs-agent--make :id id :dir root :state 'idle :harness 'claude))
                (romacs-agent-tools--pending (make-hash-table :test #'equal))
-               (romacs-agent-tools--answered (make-hash-table :test #'equal))
                (romacs-agent-tools--waking (make-hash-table :test #'equal))
                (romacs-agent--drain-turn 0) (broken (memq case '(gap torn))) notices)
           (puthash id parent romacs-agent--sessions)
@@ -422,8 +426,7 @@
 
 (ert-deftest romacs-agent-kept-torn-receipt-does-not-join-the-next ()
   (romacs-agent-kept-tests--with
-    (let ((session (romacs-agent--make :id romacs-agent-kept-tests--id :dir dir))
-          (romacs-agent-tools--answered (make-hash-table :test #'equal)))
+    (let ((session (romacs-agent--make :id romacs-agent-kept-tests--id :dir dir)))
       (write-region "5\n9" nil (expand-file-name "answered" dir) nil 'silent)
       (should (romacs-agent--unacknowledged-p session 9))
       (romacs-agent-tools--write-answered session 12)
@@ -436,6 +439,7 @@
     (let ((session (romacs-agent--make :id romacs-agent-kept-tests--id :dir dir :state 'ended
                                        :harness 'claude :input-seq 3 :options '(:parent "parent"))))
       (romacs-agent--set-stopped session t)
+      (puthash (romacs-agent-id session) session romacs-agent--sessions)
       (should (equal "failed" (romacs-agent-tools--status (romacs-agent-summary-held session)))))))
 
 (ert-deftest romacs-agent-kept-journal-after-either-key-order ()
@@ -524,8 +528,7 @@
     (romacs-agent-kept-tests--with
       (let* ((id "a0a0a0a0-0000-4000-8000-000000000000")
              (parent (romacs-agent--make :id id :harness 'claude :state 'idle :dir root))
-             (romacs-agent--children (make-hash-table :test #'equal))
-             (romacs-agent-tools--answered (make-hash-table :test #'equal)))
+             (romacs-agent--children (make-hash-table :test #'equal)))
         (puthash id parent romacs-agent--sessions)
         (romacs-agent--manifest-put (romacs-agent--make :dir dir)
                                     "options" (romacs-mcp--object "parent" id "wake" "all"))

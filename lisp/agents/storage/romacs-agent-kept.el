@@ -234,6 +234,15 @@ views are told.  What is kept stays its records' state
     (setf (romacs-agent-state session) state)
     (romacs-agent--changed session)))
 
+(defun romacs-agent--replayed-through-end-p (session)
+  "Whether SESSION lost its acknowledgement after the last journal record.
+A refusal before replay or an earlier cut proves nothing about its ends."
+  (let ((seq (romacs-agent-seq session)))
+    (and (> seq 0) (not (romacs-agent-events-p session))
+         (eql (romacs-agent--journal-file-after session seq (* 2 1024 1024))
+              (romacs-agent--journal-end session))
+         (= seq (romacs-agent-seq session)))))
+
 (defun romacs-agent--fold-slices (probe journal at stop)
   "Fold JOURNAL's records from byte AT into PROBE, up to its record STOP,
 a slice at a time for `romacs-agent--drain-turn', one at least: the byte

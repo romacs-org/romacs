@@ -16,6 +16,12 @@
 (require 'romacs-agent-incoming)
 (autoload 'romacs-agent-settle-delivered "romacs-agent-settle")
 
+(defun romacs-agent-tools--receive-ends (ends)
+  "Publish all ENDS before the first receipt write can wait."
+  (dolist (child (romacs-agent-tools--publish-ends ends))
+    (romacs-agent-tools--write-woken child)
+    (romacs-agent-tools--owed-paid child)))
+
 (defun romacs-agent-tools--mark-woken (session seq)
   "Retire SESSION's ends through SEQ when it changes parents."
   (when (> seq (romacs-agent-tools--woken session))
@@ -24,10 +30,8 @@
 (setq romacs-agent--delivered-seq-function #'romacs-agent-tools--woken)
 
 (defun romacs-agent-tools--owed-paid (session)
-  "SESSION's `owed' mark goes once none of its ends is still to be given
-to its parent (`romacs-agent-tools--hand-on'), or it has none to give
-them to (`romacs-agent--takes-ends-p'), or is cancelled: a newer end
-answered leaves an older one still on its way, or not yet known, marked."
+  "Clear SESSION's mark on cancellation, loss of its parent or full payment.
+Queued work, unresolved writes and unknown ends all keep the mark."
   (unless (and (not (romacs-agent-cancelled session))
                (romacs-agent--takes-ends-p (plist-get (romacs-agent-options session) :parent))
                (or (memq (romacs-agent-state session) '(starting running waiting-approval))
@@ -40,8 +44,7 @@ answered leaves an older one still on its way, or not yet known, marked."
     (romacs-agent-mark (romacs-agent-id session) 'owed nil)))
 
 (defconst romacs-agent-tools--wake-limit 16000
-  "The most of a child's result a wake carries: the rest is
-romacs_task_status's.")
+  "Maximum result length in a wake.  romacs_task_status has the rest.")
 
 (defun romacs-agent-tools--wake-result (id result)
   "RESULT, of task ID, as a wake carries it: whole, or its start and where
@@ -557,7 +560,8 @@ for that parent: the ends it held may go now."
   "Read SESSION's outstanding journal through its latest turn.
 MANIFEST is supplied on load.  A live attachment waits for replay."
   (when (and (gethash session romacs-agent--ends-partial)
-             (not (and manifest (eq (gethash session romacs-agent--ends-partial) 'attaching))))
+             (or (not (eq (gethash session romacs-agent--ends-partial) 'attaching))
+                 (and (not manifest) (or (romacs-agent-caught-up session) (romacs-agent--replayed-through-end-p session)))))
     (unwind-protect
         (when (and (plist-get (romacs-agent-options session) :parent)
                    (not (or (romacs-agent-cancelled session) (romacs-agent-events-p session)
@@ -574,6 +578,7 @@ MANIFEST is supplied on load.  A live attachment waits for replay."
 
 (add-hook 'romacs-agent-loaded-functions #'romacs-agent--recover-owed-ends -10)
 (add-hook 'romacs-agent-caught-up-functions #'romacs-agent--recover-owed-ends -10)
+(add-hook 'romacs-agent-replay-aborted-functions #'romacs-agent--recover-owed-ends -10)
 
 (defun romacs-agent--read-owed-ends (session woken stop)
   "Replay SESSION's ends after WOKEN up to but excluding STOP.
@@ -608,10 +613,7 @@ While reading or after a failure, keep the mark and hold delivery."
     (setq late t)))
 
 (defun romacs-agent-tools--wake-replayed (session)
-  "The turn ends SESSION, a delegated task, held from its parent while it
-replayed go on (`romacs-agent-tools--wake') once all are known.
-With none, its `owed' mark, kept while its ends were not known, goes
-when nothing is owed (`romacs-agent-tools--owed-paid')."
+  "Hand on SESSION's known ends or retire its mark after replay."
   (when (and (plist-get (romacs-agent-options session) :parent) (not (romacs-agent--partial-ends-p session)))
     (if (romacs-agent-tools--unhanded session) (romacs-agent-tools--wake session)
       (romacs-agent-tools--owed-paid session))))
