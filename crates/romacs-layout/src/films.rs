@@ -67,3 +67,30 @@ fn takes_a_film(glyph: &RowGlyph, line: &LineText, byte: usize) -> bool {
         && line.text.get(byte..).and_then(|rest| rest.chars().next()).is_some_and(|ch| glyph.ch == u32::from(ch))
         && (0.5..1.5).contains(&(glyph.width / column))
 }
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use crate::differential_tests::{Rng, both, frame, snapshot};
+
+    /// TEXT's second line marked with a film of three columns from its first `e`.
+    pub(crate) fn marked(text: &str) -> Vec<romacs_layout_input::FilmRun> {
+        let drawing = romacs_motion::Frame { hold: std::time::Duration::from_millis(60), samples: vec![0, 1, 2] };
+        let film = romacs_motion::Film::new(3, romacs_motion::Cell { width: 1, height: 1 }, &[drawing], 0).unwrap();
+        text[5..].find('e').map(|at| romacs_layout_input::FilmRun { bytes: 5 + at..text.rfind('\n').unwrap(), film: film.into(), column: 0 }).into_iter().collect()
+    }
+
+    /// A row kept past its line's last mark is told apart from the text the
+    /// line shows now, by `Store::check`.
+    #[test]
+    fn a_mark_taken_away_takes_its_film() {
+        let mut engine = crate::test_fonts::engine();
+        let mut window = snapshot(&mut Rng(5), 1);
+        window.text = romacs_layout_input::TextSlice { utf8: "head\nthe mark\ntail".into(), face_runs: vec![], raw: vec![], extends: vec![] };
+        (window.start_byte, window.point_byte) = (0, 0);
+        (window.stretches, window.images, window.wrap_flips, window.line_numbers) = (vec![], vec![], vec![], None);
+        window.films = marked(&window.text.utf8);
+        both(&mut engine, &frame(vec![window.clone()]), 1);
+        window.films.clear();
+        both(&mut engine, &frame(vec![window]), 2);
+    }
+}

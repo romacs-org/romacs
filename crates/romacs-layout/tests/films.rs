@@ -103,6 +103,18 @@ fn lines_scrolled_into_view_show_their_marks() {
     }
 }
 
+/// Folded lines make a window read on for more, past what it read first.
+/// No two neighbours are of one length, so no mark fits another's place.
+#[test]
+fn lines_after_a_fold_show_their_marks() {
+    let mut show = Show::new(40, r#"(let ((n 0)) (while (< n 60) (insert (format "%02d" n) (mark 'three (make-string (+ 3 (% n 4)) ?.)) "\n") (setq n (1+ n))))"#);
+    // Lines 1 to 5.
+    let rows = show.reads("(put-text-property 7 44 'invisible t)");
+    assert!(rows.len() > 8, "{rows:?}");
+    let expected: Vec<String> = std::iter::once(0).chain(6..).take(rows.len()).map(|line| format!("{line:02}{}", &"012012"[..3 + line % 4])).collect();
+    assert_eq!(rows, expected);
+}
+
 /// In right to left text a mark still counts in reading order, whichever
 /// way its glyphs go.
 #[test]

@@ -199,12 +199,13 @@ impl Store {
         let before = self.check.then(|| frame.clone());
         let end = self.kept(columns, |kept| window::append_window(snapshot, window::Paint::Whole(frame, next_face), kept, origin, padding, cursor))?;
         if let Some(mut whole) = before {
-            if !snapshot.films.is_empty() { self.check_films(snapshot, frame, whole.clone(), (origin, padding), columns)?; }
+            let filmed = !snapshot.films.is_empty();
+            if filmed { self.check_films(snapshot, frame, whole.clone(), (origin, padding), columns)?; }
             let oracle = whole::append_window(snapshot, &mut FrameGlyphBuilder::new(&mut whole), self.resolver()?, origin, padding, cursor, no_font)?;
             // Its blocks are measured on the kept rows alone (`blocks`).
             whole.blocks.clone_from(&frame.blocks);
-            // It draws the text of the films, which `check_films` compares.
-            if whole.rows.glyphs().eq(frame.rows.glyphs()) { whole.rows = frame.rows.clone(); }
+            // It draws the text of the films, which `check_films` compared.
+            if filmed && whole.rows.glyphs().eq(frame.rows.glyphs()) { whole.rows = frame.rows.clone(); }
             if oracle != end { self.mismatch(&format!("window {} ends {end:?}, whole {oracle:?}", snapshot.id)); }
             else if whole != *frame { self.mismatch(&format!("window {} paints otherwise than whole: {}", snapshot.id, differ(&whole, frame))); }
         }
@@ -243,6 +244,7 @@ impl Store {
 /// Where frames A and B, which should be equal, first differ.
 fn differ(a: &FrameGlyphBuffer, b: &FrameGlyphBuffer) -> String {
     if a.rows != b.rows {
+        if a.glyphs().eq(b.glyphs()) { return format!("films {:?} / {:?}", a.rows.films().collect::<Vec<_>>(), b.rows.films().collect::<Vec<_>>()); }
         let at = a.glyphs().zip(b.glyphs()).position(|(a, b)| a != b).unwrap_or(a.len().min(b.len()));
         return format!("glyph {at} of {}/{}: {:?} / {:?}", a.len(), b.len(), a.rows.get(at), b.rows.get(at));
     }
