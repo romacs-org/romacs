@@ -162,10 +162,40 @@ there."
         (when-let* ((value (gethash saved item))) (puthash key value live)))
       (romacs-agent--codex-tool-events id live t nil))))
 
+(defun romacs-agent-codex-history--direct-calls (lines)
+  "Index matching payloads in LINES by identity, regardless of record order.
+Draw the completed item once at the direct call's coordinate."
+  (let ((calls (make-hash-table :test #'equal))
+        (outputs (make-hash-table :test #'equal))
+        (matched (make-hash-table :test #'eq))
+        items)
+    (pcase-dolist (`(,_ ,_ ,payload ,kind ,type ,_) lines)
+      (pcase kind
+        ("response_item"
+         (let ((id (or (romacs-agent--value (gethash "call_id" payload)) (gethash "id" payload))))
+           (pcase type
+             ((or "function_call" "local_shell_call") (puthash id payload calls))
+             ("function_call_output" (puthash id payload outputs)))))
+        ("event_msg" (when (equal type "item_completed") (push payload items)))))
+    (dolist (item items matched)
+      (when-let* ((id (romacs-agent-codex-history--field item "item" "id"))
+                  (call (gethash id calls))
+                  (tool (romacs-agent-codex-history--tool item)))
+        (when-let* ((result (gethash id outputs)))
+          (let* ((output (romacs-agent-codex-history--output (gethash "output" result)))
+                 (end (cadr tool))
+                 (saved (plist-get end :output)))
+            (unless (or (string-empty-p output) (equal saved output))
+              (plist-put end :output (if (string-empty-p saved) output (concat saved "\n" output)))))
+          (puthash result 'skip matched))
+        (puthash call tool matched)
+        (puthash item 'skip matched)))))
+
 (defun romacs-agent-codex-history--unwrap (events payload)
   "Replace an exec wrapper by its represented tool in reversed EVENTS.
 Only consume a complete pair on this page enclosing the same result.
-Keep distinct output and unpaired calls, including older rollouts."
+Keep distinct output, older calls, and wrappers with several commands
+or split across pages.  A partial match could hide a distinct result."
   (let ((id (gethash "call_id" payload)))
     (pcase events
       (`(,end ,start ,wrapper . ,rest)
@@ -195,39 +225,42 @@ Keep distinct output and unpaired calls, including older rollouts."
   "Read OBJECTS, possibly tagged with (SEGMENT . OFFSET), as chat events.
 ABOVE and BELOW indicate earlier and later pages.  A turn still open
 at the end of the last page closes provisionally."
-  (let ((events nil) (turn (and above 'above)) last model completed (messages 0))
+  (let* ((lines (mapcar #'romacs-agent-codex-history--line objects))
+         (direct (romacs-agent-codex-history--direct-calls lines))
+         (events nil) (turn (and above 'above)) last model completed (messages 0))
     (cl-flet ((close (&optional flags)
                 (when (or (plist-get flags :interrupted) (if (eq turn 'above) events turn))
                   (push (append (list :type 'done :duration (romacs-agent-transcript-duration turn last)) flags) events))
                 (setq turn nil))
               (emit (batch at)
                 (dolist (ev batch) (push (romacs-agent-codex-history--tag ev at) events))))
-      (dolist (entry objects)
-        (pcase-let ((`(,at ,line ,payload ,kind ,type ,time) (romacs-agent-codex-history--line entry)))
-          (setq last (or time last))
-          (pcase kind
-            ("turn_context"
-             (when-let* ((name (romacs-agent-codex-history--model payload model)))
-               (push (list :type 'meta :model (setq model name)) events)))
-            ("event_msg"
-             (pcase type
-               ("task_complete" (close))
-               ("turn_aborted" (close (romacs-agent-codex-history--tag
-                                       '(:error t :interrupted t :reason "Interrupted") at)))
-               ("token_count" (when-let* ((u (romacs-agent-codex-history--usage payload))) (push u events)))
-               (_ (if-let* ((tool (romacs-agent-codex-history--tool payload)))
-                      (progn (emit tool at) (setq completed events))
-                    (when-let* ((begun (romacs-agent-codex-history--turn-start payload time)))
-                      (close)
-                      (setq turn time)
-                      (emit begun at))))))
-            ("response_item"
-             (when (and (equal type "message") (equal (gethash "role" payload) "assistant")) (cl-incf messages))
-             (if-let* ((unwrapped (and (eq events completed) (equal type "custom_tool_call_output")
-                                       (romacs-agent-codex-history--unwrap events payload))))
-                 (setq events unwrapped)
-               (emit (romacs-agent-codex-history--response type payload messages) at)))
-            (_ (unless (hash-table-p line) (push line events))))))
+      (pcase-dolist (`(,at ,line ,payload ,kind ,type ,time) lines)
+        (setq last (or time last))
+        (pcase (gethash payload direct kind)
+          ('skip)
+          ((and batch (pred consp)) (emit batch at))
+          ("turn_context"
+           (when-let* ((name (romacs-agent-codex-history--model payload model)))
+             (push (list :type 'meta :model (setq model name)) events)))
+          ("event_msg"
+           (pcase type
+             ("task_complete" (close))
+             ("turn_aborted" (close (romacs-agent-codex-history--tag
+                                     '(:error t :interrupted t :reason "Interrupted") at)))
+             ("token_count" (when-let* ((u (romacs-agent-codex-history--usage payload))) (push u events)))
+             (_ (if-let* ((tool (romacs-agent-codex-history--tool payload)))
+                    (progn (emit tool at) (setq completed events))
+                  (when-let* ((begun (romacs-agent-codex-history--turn-start payload time)))
+                    (close)
+                    (setq turn time)
+                    (emit begun at))))))
+          ("response_item"
+           (when (and (equal type "message") (equal (gethash "role" payload) "assistant")) (cl-incf messages))
+           (if-let* ((unwrapped (and (eq events completed) (equal type "custom_tool_call_output")
+                                     (romacs-agent-codex-history--unwrap events payload))))
+               (setq events unwrapped)
+             (emit (romacs-agent-codex-history--response type payload messages) at)))
+          (_ (unless (hash-table-p line) (push line events)))))
       (unless below (close '(:provisional t))))
     (nreverse events)))
 

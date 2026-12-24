@@ -179,6 +179,39 @@
       (setq n (1+ n) pos (1+ pos)))
     n))
 
+(defun romacs-agent-c1-tests--draw (events)
+  "Draw Codex EVENTS in a chat and return its transcript."
+  (with-temp-buffer
+    (romacs-agent-log-mode)
+    (setq romacs-agent-log--session (romacs-agent--make :id "test" :harness 'codex :state 'running)
+          romacs-agent-log--end (copy-marker (point-min) t)
+          romacs-agent-log--input (point-min-marker))
+    (romacs-agent-log--separator t)
+    (dolist (event events) (romacs-agent-log-draw romacs-agent-log--session event))
+    (romacs-agent-c1-tests--chat-text (current-buffer))))
+
+(ert-deftest romacs-agent-c1-codex-direct-call-keeps-its-row ()
+  (cl-flet ((response (payload) (romacs-mcp--object "type" "response_item" "payload" payload)))
+    (let ((item (romacs-mcp--object "type" "event_msg" "payload"
+                                    (romacs-mcp--object "type" "item_completed" "item"
+                                                        (romacs-mcp--object "type" "CommandExecution" "id" "c"
+                                                                            "command" ["false"] "exit_code" 1
+                                                                            "aggregated_output" "failure"))))
+          (reply (response (romacs-mcp--object "type" "message" "role" "assistant" "content" "middle")))
+          (output (response (romacs-mcp--object "type" "function_call_output" "call_id" "c" "output" "failure"))))
+      (dolist (call (list (response (romacs-mcp--object "type" "function_call" "name" "exec_command"
+                                                       "call_id" "c" "arguments" "{\"cmd\":\"false\"}"))
+                          (response (romacs-mcp--object "type" "local_shell_call" "id" "c"))))
+        (dolist (lines (list (list call reply item output) (list item reply call output) (list call output reply item)))
+          (let* ((events (romacs-agent-codex-history--events lines))
+                 (text (romacs-agent-c1-tests--draw events)))
+            (should (= (romacs-agent-c1-tests--count "false" text) 1))
+            (should (= (romacs-agent-c1-tests--count "failure" text) 1))
+            (should-not (string-search "tool ended" text))
+            (should-not (string-search "local_shell_call" text))
+            (should (eq (< (string-search "✗ false" text) (string-search "middle" text))
+                        (eq (car lines) call)))))))))
+
 (defun romacs-agent-c1-tests--write-codex-rollout (path turns)
   "Write a synthetic Codex rollout JSONL at PATH for TURNS.
 Each turn is `(TID PROMPT TOOL-ID TOOL-CMD TOOL-OUT REPLY)'."
