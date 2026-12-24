@@ -189,11 +189,12 @@ Validation has already read each child's last receipt."
         (romacs-agent--summary-stale (romacs-agent-id child))))
     (hash-table-keys changed)))
 
-(defun romacs-agent-tools--write-woken (child)
-  "Save CHILD's newest wake receipt after preparing the temporary file."
+(defun romacs-agent-tools--write-woken (child &optional temporary seq)
+  "Save CHILD's latest receipt, or SEQ using a prepared TEMPORARY."
   (romacs-mcp-write-private
    (romacs-agent-tools--woken-file child)
-   (lambda () (insert (number-to-string (gethash child romacs-agent-tools--woken-seqs))))))
+   (lambda () (insert (number-to-string (or seq (gethash child romacs-agent-tools--woken-seqs)))))
+   temporary))
 
 (defvar romacs-agent-tools--answered (make-hash-table :test #'equal)
   "A child's id to a table of its turn ends' seqs a `wait' answered with,
@@ -213,6 +214,15 @@ read once from its `answered' file.")
     (write-region (format "%s%d\n" (if (gethash :torn table) "!\n" "") seq)
                   nil (expand-file-name "answered" (romacs-agent-dir session)) t 'silent)
     (remhash :torn table)))
+
+(defun romacs-agent-tools--drop-answered (child handed answered)
+  "Let go of CHILD's ends whose seqs ANSWERED (a table) holds, all newer
+than HANDED: only its ends newer than that are walked."
+  (let ((kept nil) (rest (romacs-agent-ends child)))
+    (while (and rest (> (car (car rest)) handed))
+      (unless (gethash (car (car rest)) answered) (push (car rest) kept))
+      (setq rest (cdr rest)))
+    (setf (romacs-agent-ends child) (nconc (nreverse kept) rest))))
 
 (defun romacs-agent--unacknowledged-p (session seq)
   "Whether SESSION's end SEQ has neither a wake nor a wait receipt."

@@ -22,10 +22,16 @@
     (romacs-agent-tools--write-woken child)
     (romacs-agent-tools--owed-paid child)))
 
-(defun romacs-agent-tools--mark-woken (session seq)
-  "Retire SESSION's ends through SEQ when it changes parents."
+(defun romacs-agent-tools--mark-woken (session seq &optional temporary)
+  "Retire SESSION's ends through SEQ.
+A delivered wake is already paid.  During adoption, write the prepared
+TEMPORARY first so a failed rename leaves the old owner its result."
   (when (> seq (romacs-agent-tools--woken session))
-    (romacs-agent-tools--receive-ends (list (list session seq)))))
+    (let ((ends (list (list session seq))))
+      (if temporary
+          (progn (romacs-agent-tools--write-woken session temporary seq)
+                 (romacs-agent-tools--publish-ends ends))
+        (romacs-agent-tools--receive-ends ends)))))
 
 (setq romacs-agent--delivered-seq-function #'romacs-agent-tools--woken)
 
@@ -148,15 +154,6 @@ down to it: a wait answers its newest end."
       (let ((cell ends))
         (while (and (cdr cell) (> (car (cadr cell)) seq)) (setq cell (cdr cell)))
         (when (and (cdr cell) (eql (car (cadr cell)) seq)) (setcdr cell (cddr cell)))))))
-
-(defun romacs-agent-tools--drop-answered (child handed answered)
-  "Let go of CHILD's ends whose seqs ANSWERED (a table) holds, all newer
-than HANDED: only its ends newer than that are walked."
-  (let ((kept nil) (rest (romacs-agent-ends child)))
-    (while (and rest (> (car (car rest)) handed))
-      (unless (gethash (car (car rest)) answered) (push (car rest) kept))
-      (setq rest (cdr rest)))
-    (setf (romacs-agent-ends child) (nconc (nreverse kept) rest))))
 
 (defvar romacs-agent-tools--pending (make-hash-table :test #'equal)
   "A parent's id to the ends of its children waiting to wake it, newest
@@ -736,27 +733,32 @@ ID (a loop among them ends the walk)."
       (setq id (romacs-agent-tools--parent-id id)))
     (equal id ancestor)))
 
-(defun romacs-agent-tools--check-adopter (parent)
-  "Refuse a cancelled PARENT before preparation and again after receipt I/O."
-  (when (romacs-agent--cancelled-parent-p parent) (user-error "Cancelled task %s cannot adopt" parent)))
-
 (defun romacs-agent-tools--check-adoption (child parent steal)
   "Check PARENT can adopt CHILD, taking it from another only with STEAL."
   (let ((id (romacs-agent-id child)) (old (plist-get (romacs-agent-options child) :parent)))
     (unless (romacs-agent-get parent t) (user-error "No session %s" parent))
     (when (romacs-agent-tools--under-p parent id)
       (user-error "Cannot adopt self or ancestor: %s is %s or runs under it" parent id))
-    (romacs-agent-tools--check-adopter parent)
+    (when (romacs-agent--cancelled-parent-p parent) (user-error "Cancelled task %s cannot adopt" parent))
     (when (and old (not (equal old parent)) (not steal))
       (user-error "Session %s belongs to session %s: pass steal true to take it over" id old))))
 
-(defun romacs-agent-tools--quiet-ends (child old)
-  "Let CHILD's ends so far wake no one: those waiting for OLD, the id of
-its parent till now (nil: none), go, and its last turn's end counts as
-delivered, kept so across a restart (`romacs-agent-tools--mark-woken')."
-  (romacs-agent-tools--drop-pending child old)
-  (remhash child romacs-agent-tools--held)
-  (romacs-agent-tools--mark-woken child (romacs-agent-done-seq child)))
+(defun romacs-agent-tools--transfer (child old parent wake steal)
+  "Transfer CHILD from OLD to PARENT with WAKE, checking STEAL after I/O."
+  (romacs-agent-tools--woken child)
+  (let ((temp (romacs-mcp-private-temporary (romacs-agent-tools--woken-file child))))
+    (unwind-protect
+        (progn
+          (romacs-agent-tools--check-adoption child parent steal)
+          (unless (equal old (plist-get (romacs-agent-options child) :parent))
+            (user-error "Task changed parents during adoption"))
+          ;; With the file prepared, nothing waits until reparent saves.
+          (romacs-agent-tools--mark-woken child (romacs-agent-done-seq child) temp)
+          (romacs-agent-tools--drop-pending child old)
+          (remhash child romacs-agent-tools--held)
+          (romacs-agent--reparent child parent (or wake (romacs-agent-tools--wake-rule child)))
+          (romacs-agent-tools--owed-paid child))
+      (when (file-exists-p temp) (delete-file temp)))))
 
 (defun romacs-agent-tools--free-parent (old)
   "OLD, a parent's id, lost a task: its own end held while that task
@@ -784,9 +786,7 @@ WAKE, when given.  Kept in its manifest: a restart keeps it.  The
     (if (equal old new-parent-id)
         (when wake
           (romacs-agent--set-options child (plist-put (copy-sequence (romacs-agent-options child)) :wake wake)))
-      (romacs-agent-tools--quiet-ends child old)
-      (romacs-agent-tools--check-adopter new-parent-id)
-      (romacs-agent--reparent child new-parent-id (or wake (romacs-agent-tools--wake-rule child)))
+      (romacs-agent-tools--transfer child old new-parent-id wake steal)
       ;; Its parents' rows are made again by it: what frees OLD reads them.
       (romacs-agent--raise child (list :type 'reparented :from old))
       (when old (romacs-agent-tools--free-parent old))
