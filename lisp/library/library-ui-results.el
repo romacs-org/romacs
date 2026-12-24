@@ -121,19 +121,29 @@ first would go with that, its middle."
 
 ;;;; The rows
 
+(defun library-ui-results--anchor (anchor)
+  "ANCHOR (romacs-rows.el), of a row these name by its item's id, as one of
+`library-rows'.  An item may have another path and title since it was read."
+  (pcase anchor
+    (`(at ,id . ,key)
+     (let ((key (or (car (library--select "SELECT words, path FROM items WHERE id = ?" id)) key)))
+       `(at ,(cadr key) . ,key)))
+    (_ anchor)))
+
 (defun library-ui-results-source (query)
   "The items QUERY finds as the rows of the current buffer's list, each
-[PATH LINE ITEM ROW], ROW being `library-rows''s."
+[ID LINE ITEM ROW], ROW being `library-rows''s."
   (let* ((items (library-rows query)) (key (romacs-rows-source-key items)) (layout nil))
     (romacs-rows-source
      (lambda (view anchor n land)
        (unless (eql (plist-get layout :width) (library-ui-width))
          (setq layout (library-ui-results--layout (plist-get query :words) (library-ui-width))))
-       (let ((page (romacs-rows-ask items view anchor (min n (library-ui-height)) land)))
+       (let ((page (romacs-rows-ask items view (library-ui-results--anchor anchor)
+                                    (min n (library-ui-height)) land)))
          (plist-put (copy-sequence page) :rows
                     (mapcar (lambda (row)
                               (let ((item (library-row-item row)))
-                                (vector (plist-get item :path)
+                                (vector (plist-get item :id)
                                         (library-ui-results-line item layout) item row)))
                             (plist-get page :rows)))))
      :filters t

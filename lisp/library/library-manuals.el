@@ -13,6 +13,7 @@
 (require 'cl-lib)
 (require 'romacs-manuals-read)
 
+(declare-function Man-translate-references "man" (ref))
 (declare-function info-initialize "info" ())
 (defvar Info-directory-list)
 (defvar Info-additional-directory-list)
@@ -47,7 +48,8 @@
       ('man
        (list (concat "man:" target) title
              :type 'manual :tags tags
-             :place `((man-args . ,target) (handler . Man-bookmark-jump))))
+             ;; As `man' itself notes them, for its command line.
+             :place `((man-args . ,(Man-translate-references target)) (handler . Man-bookmark-jump))))
       (_ nil))))
 
 ;;;###autoload
@@ -55,6 +57,7 @@
   "Scan installed Info manuals and man pages for Library SOURCE.
 SOURCE is the source plist (`:directories', `:program' optional).
 Runs in a worker VM and returns a list of (PATH TITLE . PLIST) rows."
+  (require 'man)
   (let* ((dirs (or (plist-get source :directories)
                    (progn
                      (require 'info)

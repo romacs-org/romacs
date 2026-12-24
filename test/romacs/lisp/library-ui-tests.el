@@ -152,6 +152,23 @@ Idle timers run in no batch session by themselves."
     (should (equal (library-ui-tests--selected) "Book 004"))
     (should (equal (library-ui-tests--result-count) '(99)))))
 
+(ert-deftest library-ui-acts-on-nothing-while-a-search-looks ()
+  "The rows of the search before are no longer what a key means."
+  (library-ui-tests--with (library-ui-tests--books 60)
+    (library-ui-tests--keys "/ book RET" "n n")
+    ;; As among many items: a few are looked at, and the rest in turns.
+    (let ((library--few 0) (library--stretch 3) (library--budget 0))
+      (dolist (key '("d" "c" "n"))
+        (library-ui-tests--keys "/ C-a C-k b o o k RET")
+        (condition-case err (execute-kbd-macro (kbd (concat "/ SPC 0 5 5 RET " key)))
+          (user-error (should (string-search "Still searching" (cadr err)))))
+        (should-not (string-search "library:" (or (car kill-ring) "")))
+        (should-not (cl-loop for i from 1 to 60
+                             thereis (plist-get (library-item (format "demo:book-%03d" i)) :done))))
+      (library-ui-tests--settle)
+      (set-buffer (window-buffer))
+      (should (equal (library-ui-tests--selected) "Book 055")))))
+
 ;;;; The first item
 
 (ert-deftest library-ui-first-item-is-added-by-hand ()
@@ -186,7 +203,7 @@ Idle timers run in no batch session by themselves."
                 (should (equal (cl-loop for row in (romacs-list-shown-rows)
                                         collect (plist-get row :id))
                                (cl-loop for i from 1 to 300
-                                        collect (format "demo:book-%03d" i))))
+                                        collect (library-ui-tests--id (format "demo:book-%03d" i)))))
                 (should (equal (library-ui-tests--result-count) '(300)))))
       (library-ui-tests--keys "C-u 199 n")
       (check 200)
@@ -200,6 +217,35 @@ Idle timers run in no batch session by themselves."
       (library-ui-tests--keys "M-<")
       (check 1)
       (should (= (window-start) (point-min))))))
+
+(ert-deftest library-ui-a-search-that-ends-late-tells-of-its-item ()
+  "The count and the preview, without another key."
+  (library-ui-tests--with (library-ui-tests--books 60)
+    (let ((library--few 0) (library--stretch 3) (library--budget 0))
+      (library-ui-tests--keys "/ book SPC 001 RET")
+      (should (equal (library-ui-tests--result-count) '(1)))
+      (should (string-search "· Shelf" (buffer-string))))))
+
+(ert-deftest library-ui-a-search-line-is-made-when-it-changes ()
+  "Not for each row of a search whose count is known."
+  (library-ui-tests--with (library-ui-tests--books 300)
+    (let* ((made 0) (count (lambda (&rest _) (cl-incf made))))
+      (advice-add 'library-ui-search-head :before count)
+      (unwind-protect
+          (progn (library-ui "type:book") (library-ui-tests--settle))
+        (advice-remove 'library-ui-search-head count))
+      (should (equal (library-ui-tests--result-count) '(300)))
+      (should (< made 3)))))
+
+(ert-deftest library-ui-what-was-searched-for-shows-in-a-long-title ()
+  "Its middle is cut then, and not its end."
+  (library-ui-tests--with
+      `(("demo:long" ,(concat "Notes of the northern shore " (make-string 120 ?w) " with zephyr charts")
+         :type book))
+    (library-ui-tests--keys "/ zephyr RET")
+    (goto-char (point-min))
+    (should (re-search-forward "^.*Notes of the.*zephyr" nil t))
+    (should (<= (string-width (buffer-substring (pos-bol) (pos-eol))) (window-body-width)))))
 
 (ert-deftest library-ui-count-of-a-part-says-there-are-more ()
   (let ((library-ui-filter-limit 100))
@@ -241,6 +287,37 @@ Idle timers run in no batch session by themselves."
         (minibuffer-with-setup-hook (lambda () (delete-window gone))
           (library-ui-tests--keys "/ b o o C-g")))
       (should (equal selected (library-ui-tests--selected))))))
+
+(ert-deftest library-ui-quitting-a-search-shows-what-came-meanwhile ()
+  "On Home; and a screen that is no more is let be."
+  (library-ui-tests--with (library-ui-tests--books 4)
+    (minibuffer-with-setup-hook
+        (lambda ()
+          (library-ui-tests--add '(("demo:film" "Some Film" :type film)))
+          (run-hooks 'library-refresh-hook))
+      (library-ui-tests--keys "/ b o o C-g"))
+    (should (string-search "All 5" (buffer-string)))
+    (should (string-search "Films 1" (buffer-string)))
+    (dolist (keys '("/ b o o C-g" "/ b o o RET"))
+      (library-ui)
+      (minibuffer-with-setup-hook (lambda () (kill-buffer "*Library*"))
+        (library-ui-tests--keys keys))
+      (should-not (get-buffer "*Library*")))))
+
+(ert-deftest library-ui-selection-follows-an-item-that-moved ()
+  "To another path and another title, and so another place in the list."
+  (library-ui-tests--with '(("demo:a" "Alder" :type book) ("demo:b" "Birch" :type book)
+                            ("demo:c" "Cedar" :type book))
+    (library-ui-tests--keys "/ type:book RET" "n")
+    (let ((id (library-ui-tests--id "demo:b")))
+      (library-add "demo:z" "Willow" :type 'book :source "Shelf")
+      (sqlite-execute (library--database) "DELETE FROM items WHERE id = ?" (list id))
+      (sqlite-execute (library--database) "UPDATE items SET id = ? WHERE path = 'demo:z'" (list id))
+      (run-hooks 'library-refresh-hook)
+      (library-ui-tests--settle)
+      (should (equal (library-ui-tests--selected) "Willow"))
+      (library-ui-tests--keys "d")
+      (should (plist-get (library-item id) :done)))))
 
 (ert-deftest library-ui-refresh-keeps-every-screen-at-its-item ()
   "Whatever their buffers are called, and the item where it is now."
@@ -302,6 +379,20 @@ Idle timers run in no batch session by themselves."
       ;; One after another the same is one input asked for twice.
       (should-not (cl-loop for (one two) on asked thereis (equal one two))))))
 
+(ert-deftest library-ui-click-on-the-search-line-keeps-the-selection ()
+  (library-ui-tests--with (library-ui-tests--books 3)
+    (library-ui-tests--keys "/ type:book RET" "n n")
+    (dolist (button '(mouse-1 mouse-2))
+      (let* ((at (save-excursion (goto-char (point-min)) (search-forward "type:") (point)))
+             (posn (list (selected-window) at '(90 . 20) 0 nil at '(9 . 1))) (asked nil)
+             (down (intern (format "down-%s" button))))
+        ;; As the first one a pointer makes is noted.
+        (dolist (event (list button down)) (put event 'event-kind 'mouse-click))
+        (minibuffer-with-setup-hook (lambda () (setq asked t))
+          (library-ui-tests--keys (vconcat (list (list down posn) (list button posn)) (kbd "C-g"))))
+        (should asked))
+      (should (equal (library-ui-tests--selected) "Book 003")))))
+
 ;;;; Home
 
 (ert-deftest library-ui-home-goes-by-stops ()
@@ -321,6 +412,24 @@ Idle timers run in no batch session by themselves."
       (library-ui-tests--keys "RET")
       (should (equal (library-ui-tests--result-count) (list count)))
       (library-ui-tests--keys "DEL"))))
+
+(ert-deftest library-ui-home-says-how-many-subjects-there-are ()
+  "Those a window shows and those it does not, however many are read."
+  (library-ui-tests--with
+      `(("demo:one" "One" :type book :tags ,(cl-loop for i from 1 to 450 collect (format "topic-%03d" i))))
+    (goto-char (point-min))
+    (should (re-search-forward "Subjects +450 +\\+\\([0-9]+\\) more" nil t))
+    (should (= 450 (+ (string-to-number (match-string 1)) (how-many "topic-" (point-min) (point-max)))))))
+
+(ert-deftest library-ui-home-in-a-narrow-window ()
+  "Each card is a line of its own, no wider than the window."
+  (library-ui-tests--with (library-ui-tests--books 3 :opened 100.0)
+    (split-window-right 44)
+    (library-ui)
+    (dolist (n '(1 2 3))
+      (goto-char (point-min))
+      (search-forward (format "Book %03d" n))
+      (should (= 1 (how-many "Book 00" (pos-bol) (pos-eol)))))))
 
 (ert-deftest library-ui-home-with-evil-keys ()
   "`l' goes to the next card and `G' to the last stop."
@@ -388,14 +497,27 @@ Idle timers run in no batch session by themselves."
 
 ;;;; Manuals
 
+(defconst library-ui-tests--man
+  "#!/bin/sh
+case \"$*\" in
+  *-k*) echo 'demo (1) - a tool';;
+  '1 demo') printf 'DEMO(1)\\n\\nNAME\\n       demo - a tool\\n\\nSEE ALSO\\n       other\\n';;
+  *) echo \"No manual entry for $*\" >&2; exit 16;;
+esac
+" "A `man' that has one page, and takes a name and a section as one does.")
+
+(defun library-ui-tests--await (text)
+  "Wait until the selected window shows TEXT, and go to its buffer."
+  (cl-loop repeat 100 do (set-buffer (window-buffer))
+           until (string-search text (buffer-string)) do (accept-process-output nil 0.05))
+  (should (string-search text (buffer-string))))
+
 (ert-deftest library-ui-opens-a-man-page ()
-  "The page is in the window the Library was in, and not the Library."
+  "In the window the Library was in, and again where it was left."
   (let* ((bin (make-temp-file "library-ui-man-" t)) (program (expand-file-name "man" bin)))
     (unwind-protect
         (progn
-          (write-region (concat "#!/bin/sh\ncase \"$*\" in *-k*) echo 'demo (1) - a tool';;"
-                                " *) printf 'DEMO(1)\\n\\nNAME\\n       demo - a tool\\n';; esac\n")
-                        nil program)
+          (write-region library-ui-tests--man nil program)
           (set-file-modes program #o755)
           (let* ((process-environment (cons (format "PATH=%s:%s" bin (getenv "PATH"))
                                             process-environment))
@@ -405,14 +527,16 @@ Idle timers run in no batch session by themselves."
             (should row)
             (library-ui-tests--with (list row)
               (library-ui-tests--keys "/ demo RET" "RET")
-              (cl-loop repeat 100
-                       until (string-search "a tool"
-                                            (with-current-buffer
-                                                (window-buffer)
-                                              (buffer-string)))
-                       do (accept-process-output nil 0.05))
-              (should (string-prefix-p "*Man"
-                                       (buffer-name (window-buffer)))))))
+              (library-ui-tests--await "SEE ALSO")
+              (should (derived-mode-p 'Man-mode))
+              (goto-char (point-min))
+              (search-forward "SEE")
+              (kill-buffer)
+              (should (plist-get (library-item "man:demo(1)") :opened))
+              (library-ui)
+              (library-ui-tests--keys "/ demo RET" "RET")
+              (library-ui-tests--await "SEE ALSO")
+              (should (looking-back "SEE" (pos-bol))))))
       (delete-directory bin t))))
 
 (provide 'library-ui-tests)

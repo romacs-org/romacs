@@ -67,7 +67,7 @@ selected item, `few' under a few results alone, or nil."
   results (text "") query source stored facts at (preview (and library-ui-preview 'few)))
 
 (defvar-local library-ui--now nil "What this screen shows, a `library-ui--screen'.")
-(defvar-local library-ui--headed nil "Whether the head is that of the results shown.")
+(defvar-local library-ui--headed nil "What the head over the results was drawn of last, or nil.")
 (defvar-local library-ui--told nil "What the preview was drawn of last, or nil for nothing.")
 (defvar-local library-ui--telling nil "Whether the preview shows.")
 
@@ -115,11 +115,12 @@ selected item, `few' under a few results alone, or nil."
 
 (defun library-ui--draw-head (held)
   "Draw the search over its results, HELD of them (`romacs-list-rows-held')."
-  (setq library-ui--headed t)
-  (pcase-let (((cl-struct library-ui--screen text query stored at) library-ui--now))
-    (romacs-list-rows-frame
-     'head (library-ui-search-head text query (library-ui-width) at
-                                   (library-ui-results-count stored held)))))
+  (pcase-let* (((cl-struct library-ui--screen text query stored at) library-ui--now)
+               (head (list text query (library-ui-width) at
+                           (library-ui-results-count stored held))))
+    (unless (equal head library-ui--headed)
+      (setq library-ui--headed head)
+      (romacs-list-rows-frame 'head (apply #'library-ui-search-head head)))))
 
 (defun library-ui--held ()
   "Count the results anew: the list has more of them, or others."
@@ -131,20 +132,20 @@ selected item, `few' under a few results alone, or nil."
         (library-ui--screen-text library-ui--now) (or text ""))
   (library-ui--draw))
 
-(defun library-ui--changed (&optional path)
-  "Show on every screen what changed: the item at PATH alone, or anything."
+(defun library-ui--changed (&optional id)
+  "Show on every screen what changed: the item ID alone, or anything."
   (dolist (buffer (buffer-list))
     (when (provided-mode-derived-p (buffer-local-value 'major-mode buffer) 'library-ui-mode)
-      (with-current-buffer buffer (library-ui--update path)))))
+      (with-current-buffer buffer (library-ui--update id)))))
 
-(defun library-ui--update (path)
+(defun library-ui--update (id)
   "Show what changed (`library-ui--changed') on this screen."
   (pcase-let (((cl-struct library-ui--screen results text query source) library-ui--now))
     (setf (library-ui--screen-facts library-ui--now) nil)
-    (if (not (and path results (equal query (library-query text))))
+    (if (not (and id results (equal query (library-query text))))
         (library-ui--draw (library-ui--places))
       (setf (library-ui--screen-stored library-ui--now) (library-count-stored query))
-      (romacs-rows-changed source (list path)))))
+      (romacs-rows-changed source (list id)))))
 
 (defun library-ui--redraw (&optional anew)
   "Draw the screen in its windows as they are now, from facts read ANEW if so."
@@ -160,7 +161,9 @@ selected item, `few' under a few results alone, or nil."
 
 (defun library-ui--id ()
   "The id of the item selected, or an error."
-  (or (plist-get (library-ui--item) :id) (user-error "No item selected")))
+  (or (plist-get (library-ui--item) :id)
+      (user-error (if romacs-list-pending "Still searching: no item is selected yet"
+                    "No item selected"))))
 
 (defun library-ui--sync ()
   "Show what is selected in each window, and the preview of the item at point."
@@ -215,7 +218,8 @@ else over the last rows if the screen is to tell of any.  Of nil, not at all."
 
 (defun library-ui-filter ()
   "Search the Library: what is found shows as it is typed.
-Quitting shows what was shown, each window where it was."
+Quitting shows what was shown, each window where it was, with what changed
+in the Library since."
   (interactive nil library-ui-mode)
   (let ((screen (current-buffer)) (before (library-ui--copy library-ui--now))
         (places (library-ui--places)) (done nil))
@@ -225,11 +229,13 @@ Quitting shows what was shown, each window where it was."
                      (lambda (text at)
                        (when (buffer-live-p screen)
                          (with-current-buffer screen (library-ui--typed text at)))))))
-          (with-current-buffer screen (library-ui--typed (string-trim text) nil))
-          (setq done t))
+          (setq done t)
+          (when (buffer-live-p screen)
+            (with-current-buffer screen (library-ui--typed (string-trim text) nil))))
       (unless (or done (not (buffer-live-p screen)))
         (with-current-buffer screen
-          (setq library-ui--now before)
+          (setf (library-ui--screen-facts before) (library-ui--screen-facts library-ui--now)
+                library-ui--now before)
           (library-ui--draw places))))))
 
 (defun library-ui-home ()
@@ -308,10 +314,14 @@ Quitting shows what was shown, each window where it was."
     (library-open (library-ui--id))))
 
 (defun library-ui-open-clicked (event)
-  "Open what EVENT, a click, is on."
+  "Open what EVENT, a click, is on.  The search line takes no selection."
   (interactive "e" library-ui-mode)
-  (mouse-set-point event)
-  (library-ui-open))
+  (let* ((start (event-start event)) (window (posn-window start)))
+    (if (not (eq (get-text-property (posn-point start) 'keymap (window-buffer window))
+                 library-ui-search-line-map))
+        (progn (mouse-set-point event) (library-ui-open))
+      (select-window window)
+      (library-ui-filter))))
 
 (defun library-ui-toggle-preview ()
   "Tell of the item selected, also over many results, or tell of it no more."
@@ -331,7 +341,7 @@ Quitting shows what was shown, each window where it was."
   "Note that the item ID, the one selected, is done or, to UNDO that, is not."
   (interactive (list (library-ui--id) current-prefix-arg) library-ui-mode)
   (library-done id undo)
-  (library-ui--changed (plist-get (library-item id) :path)))
+  (library-ui--changed id))
 
 (defun library-ui-tag (id add remove)
   "Tag the item ID, the one selected, with ADD, and no more with REMOVE."
@@ -340,7 +350,7 @@ Quitting shows what was shown, each window where it was."
                        (split-string (read-string "Remove tags (space-separated): ") nil t)))
                library-ui-mode)
   (library-tag id add remove)
-  (library-ui--changed (plist-get (library-item id) :path)))
+  (library-ui--changed id))
 
 (defun library-ui-add (path title &optional type)
   "Add PATH, a file, a folder, a URL or a name, called TITLE and of TYPE."
@@ -391,6 +401,9 @@ Quitting shows what was shown, each window where it was."
   "a" #'library-ui-add
   "g" #'library-ui-refresh
   "?" #'romacs-mode-menu)
+
+;; Pressed there, the mouse leaves point, what is selected, where it is.
+(keymap-set library-ui-search-line-map "<mouse-1>" #'library-ui-open-clicked)
 
 (keymap-popup-annotate library-ui-mode-map
   :description "Library"

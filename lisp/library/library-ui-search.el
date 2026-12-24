@@ -102,6 +102,10 @@ in it, each time that changes."
 
 ;;;; What is shown
 
+(defvar-keymap library-ui-search-line-map
+  :doc "Keys of the mouse on the search line, which library-ui.el adds to."
+  "<down-mouse-1>" #'ignore)
+
 (defun library-ui-search--typing-p (text span at)
   "Whether what is at SPAN in the search TEXT, unknown, is still typed AT it."
   (and at (<= (car span) at (cdr span))
@@ -152,13 +156,15 @@ IGNORED and COUNT, a text."
          (left (romacs-truncate (concat "   " icon "  " drawn)
                                 (max 10 room)))
          (gap (propertize " " 'display `(space :align-to ,(- width 4 (string-width right))))))
-    (concat "\n"
+    (propertize
+     (concat "\n"
             (romacs-ui-block (library-ui--stop
                               (if (string-empty-p right) left (concat left gap right))
                               '(search) "Search the Library")
                              :id 'library-search :face 'romacs-ui-surface :edge t :radius 12
                              :left 2 :inset-right 2 :bleed '(0 . 7))
-            "\n\n")))
+            "\n\n")
+     'keymap library-ui-search-line-map)))
 
 (defun library-ui-search-head (text query width &optional at count)
   "The search TEXT, whose QUERY is parsed, over what it finds, COUNT of them.
