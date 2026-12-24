@@ -176,6 +176,13 @@ KNOWN is as `library-query-parse' takes it, by default the database's."
                             anchor `(before nil . ,(plist-get page :first)))
                       (plist-get page :less)))
         (should (equal (mapcar #'caddr rows) (cl-loop for i to 40 collect (format "Filler %02d" i))))))
+    ;; It goes on until the page is full or a key waits.
+    (let* ((library--few 0) (library--stretch 3) (library--budget 60)
+           (source (library-rows (library-query "tag:many"))) (ask (lambda () (romacs-rows-ask source nil 'first 7 #'ignore))))
+      (should (length= (plist-get (funcall ask) :rows) 7))
+      (let* ((unread-command-events (list ?x)) (page (funcall ask)))
+        (should (length< (plist-get page :rows) 4))
+        (should (plist-get page :more))))
     ;; A count that is kept is what the search finds, and there is none of others.
     ;; An entry of no source, or of one without a name, is in the source "" of a search.
     (library-add "https://a.org" "Loose" :source "")
