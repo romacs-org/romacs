@@ -92,6 +92,63 @@
                 (should (equal (plist-get end :reason) marker))))))
       (delete-file file))))
 
+(defun romacs-agent-c1-tests--external (root harness n day mtime)
+  "Write transcript N of HARNESS in ROOT under DAY, modified at MTIME."
+  (let* ((id (format "%08x-2222-4333-8444-555566667777" n))
+         (path (expand-file-name (if (eq harness 'codex)
+                                     (format "sessions/2026/12/%02d/rollout-x-%s.jsonl" day id)
+                                   (format "projects/-p/%s.jsonl" id)) root)))
+    (make-directory (file-name-directory path) t)
+    (with-temp-file path
+      (if (eq harness 'codex)
+          (insert "{\"type\":\"session_meta\",\"payload\":{\"id\":\"" id "\",\"cwd\":\"/p\"}}\n"
+                  "{\"type\":\"event_msg\",\"payload\":{\"type\":\"user_message\",\"message\":\"hello\"}}\n")
+        (insert "{\"type\":\"user\",\"cwd\":\"/p\",\"message\":{\"content\":\"hello\"}}\n")))
+    (set-file-times path (seconds-to-time (+ 1796200000 mtime)))
+    (cons path id)))
+
+(ert-deftest romacs-agent-c1-external-history-refills-after-continuations ()
+  (let* ((root (make-temp-file "external" t))
+         (process-environment (cons (concat "XDG_STATE_HOME=" root "/state") process-environment))
+         (romacs-agent-history-limit 1)
+         (romacs-agent-history--descriptions (make-hash-table :test #'equal))
+         (romacs-agent-history--listing nil))
+    (unwind-protect
+        (dolist (h '(claude codex))
+          (let* ((romacs-agent--sessions (make-hash-table :test #'equal))
+                 (other (expand-file-name "other" root))
+                 (first (romacs-agent-c1-tests--external root h 1 1 1))
+                 (loaded (romacs-agent-c1-tests--external root h 2 2 2))
+                 (import (romacs-agent-c1-tests--external root h 3 2 3))
+                 (distinct (romacs-agent-c1-tests--external other h 2 2 4))
+                 (sid "00000001-1111-4111-8111-000000000001")
+                 (dir (expand-file-name sid (romacs-agent--state-root))))
+            (puthash "s" (romacs-agent--make :id "s" :harness h :config-dir root :harness-session (cdr loaded))
+                     romacs-agent--sessions)
+            (make-directory dir t)
+            (romacs-agent--write-json (expand-file-name "manifest.json" dir)
+                                      (romacs-mcp--object "id" sid "harness" (symbol-name h)
+                                                          "imported" (romacs-mcp--object "path" (car import))))
+            (cl-letf (((symbol-function 'romacs-agent-history--places)
+                       (lambda () (list (list root h "home" root) (list other h "away" other)))))
+              (dotimes (_ 2)
+                (romacs-agent-history-list)
+                (should (equal (mapcar (lambda (item) (plist-get item :path)) (romacs-agent-history-items))
+                               (list (car distinct) (car first))))))))
+      (delete-directory root t))))
+
+(ert-deftest romacs-agent-c1-codex-history-orders-by-update ()
+  (let* ((root (make-temp-file "resumed" t))
+         (latest (romacs-agent-c1-tests--external root 'codex 1 1 100)))
+    (unwind-protect
+        (progn
+          (dotimes (n 64) (romacs-agent-c1-tests--external root 'codex (+ n 2) 2 n))
+          (dolist (limit '(1 8 50))
+            (let ((entries (romacs--agent-transcripts-scan (list (list root 'codex "home" root)) limit nil)))
+              (should (= (length entries) limit))
+              (should (equal (plist-get (car entries) :path) (car latest))))))
+      (delete-directory root t))))
+
 (defun romacs-agent-c1-tests--host ()
   "Return the path to the sibling `romacs-agent-host' binary, or nil."
   (let ((path (expand-file-name "romacs-agent-host" invocation-directory)))
